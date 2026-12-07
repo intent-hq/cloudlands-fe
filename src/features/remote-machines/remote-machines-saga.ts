@@ -17,6 +17,8 @@ import {
   type ExecutorBackend,
   type MachineOrderRow,
   type MachineStrategy,
+  type MachineTransferPreviewResult,
+  type MachineTransferRunResult,
   type RemoteMachine,
   type RemoteMachineExposeResult,
   type RemoteMachineFailure,
@@ -39,6 +41,10 @@ import {
   machineStrategySaveSettled,
   machineStrategySaveStarted,
   machineStrategySetRequested,
+  machineTransferPreviewRequested,
+  machineTransferPreviewSettled,
+  machineTransferRunRequested,
+  machineTransferRunSettled,
   remoteMachineChanged,
   remoteMachineExposeRequested,
   remoteMachineOperationSettled,
@@ -150,6 +156,7 @@ async function readSupported(): Promise<{
   claimInvites: boolean;
   machineOrder: boolean;
   machineStrategy: boolean;
+  machineTransfer: boolean;
 } | null> {
   try {
     const hello = (await observeBackendNodeCapabilities()) as {
@@ -160,6 +167,7 @@ async function readSupported(): Promise<{
           remoteMachineClaim?: unknown;
           machineOrder?: unknown;
           machineStrategy?: unknown;
+          machineTransfer?: unknown;
         } | null;
       };
     } | null;
@@ -174,6 +182,7 @@ async function readSupported(): Promise<{
       machineOrder,
       // Advertised only together with `machineOrder: 1`.
       machineStrategy: machineOrder && capabilities.machineStrategy === 1,
+      machineTransfer: supported && capabilities.machineTransfer === 1,
     };
   } catch {
     return null;
@@ -253,6 +262,7 @@ function* readSnapshot(): SagaGenerator<{
   const claimInvites = known?.claimInvites === true;
   const machineOrder = known?.machineOrder === true;
   const machineStrategy = machineOrder && known?.machineStrategy === true;
+  const machineTransfer = supported && known?.machineTransfer === true;
   let machines: RemoteMachine[] = [];
   let localFingerprint: string | null = null;
   let order: MachineOrderRow[] | null = null;
@@ -275,6 +285,7 @@ function* readSnapshot(): SagaGenerator<{
       machineOrder,
       order,
       machineStrategy,
+      machineTransfer,
       strategy: machineStrategy ? strategy : null,
       machines,
       localFingerprint,
@@ -551,6 +562,38 @@ function* announceRemoval(action: ReturnType<typeof remoteMachineRemoved>): Saga
   yield* call(notify.info, m.remoteMachines_removed_orchestrator_info({ machine: removal.name }));
 }
 
+function* previewTransfer(
+  action: ReturnType<typeof machineTransferPreviewRequested>,
+): SagaGenerator<void> {
+  const [request] = action.payload;
+  let result: MachineTransferPreviewResult;
+  try {
+    result = (yield* call(
+      [bridge(), 'invoke'],
+      IPC_CHANNELS.REMOTE_MACHINES.TRANSFER_PREVIEW,
+      request,
+    )) as MachineTransferPreviewResult;
+  } catch {
+    result = { success: false, code: 'failed' };
+  }
+  yield* put(machineTransferPreviewSettled(result));
+}
+
+function* runTransfer(action: ReturnType<typeof machineTransferRunRequested>): SagaGenerator<void> {
+  const [request] = action.payload;
+  let result: MachineTransferRunResult;
+  try {
+    result = (yield* call(
+      [bridge(), 'invoke'],
+      IPC_CHANNELS.REMOTE_MACHINES.TRANSFER_RUN,
+      request,
+    )) as MachineTransferRunResult;
+  } catch {
+    result = { success: false, code: 'failed' };
+  }
+  yield* put(machineTransferRunSettled(result));
+}
+
 export function* remoteMachinesSaga(): SagaGenerator<void> {
   snapshotGeneration = null;
   yield* takeLatest([remoteMachinesRefreshRequested, backendReconnected], refresh);
@@ -562,4 +605,6 @@ export function* remoteMachinesSaga(): SagaGenerator<void> {
   yield* takeEvery(remoteMachineRemoved, announceRemoval);
   yield* takeEvery(machineOrderSetRequested, setOrder);
   yield* takeEvery(machineStrategySetRequested, setStrategy);
+  yield* takeLatest(machineTransferPreviewRequested, previewTransfer);
+  yield* takeLatest(machineTransferRunRequested, runTransfer);
 }

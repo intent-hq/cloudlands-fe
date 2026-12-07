@@ -139,7 +139,6 @@
   const syncEnabled = $derived($syncState$?.enabled ?? false);
   const selfPublished = $derived($publication$?.published ?? false);
   const publishSuppressed = $derived($publication$?.suppressed ?? false);
-  const publishBusy = $derived($publicationBusy$);
 
   // Gate against overlapping toggle transitions: the awaited auto-unpublish
   // (toggle-off) keeps the toggle interactive otherwise, so a rapid off→on
@@ -263,10 +262,20 @@
     );
   }
   function handlePublishButton() {
+    if (toggleBusy || loading) return;
     appStore.dispatch(
       websocketApiRequested(
         { ...identity, resource: 'save', requestId: crypto.randomUUID() },
         { kind: 'publish', connectionId: $activeConnectionId$ },
+      ),
+    );
+  }
+  function handleUnpublishButton() {
+    if (toggleBusy || loading) return;
+    appStore.dispatch(
+      websocketApiRequested(
+        { ...identity, resource: 'save', requestId: crypto.randomUUID() },
+        { kind: 'unpublish', connectionId: $activeConnectionId$ },
       ),
     );
   }
@@ -459,26 +468,41 @@
 
           {#if enabled}
             <div transition:slide={{ tier: 'moderate' }} class="space-y-4">
-              <!-- Publish this backend to iCloud Keychain (local + macOS + sync on
-             + not currently published; re-publish clears the suppression) -->
-              {#if publishStateLoaded && syncSupported && syncEnabled && !selfPublished}
+              <!-- Publish or remove this backend in iCloud Keychain (local + macOS
+             + sync on; re-publish clears suppression, remove latches it) -->
+              {#if publishStateLoaded && syncSupported && syncEnabled}
                 <SettingsFieldRow
                   id="websocket-publish-self"
-                  label={m.settings_wsApi_publishSelf_label()}
-                  description={m.settings_wsApi_publishSelf_description()}
-                  disabled={publishBusy}
+                  label={selfPublished
+                    ? m.settings_wsApi_unpublishSelf_label()
+                    : m.settings_wsApi_publishSelf_label()}
+                  description={selfPublished
+                    ? m.settings_wsApi_unpublishSelf_description()
+                    : m.settings_wsApi_publishSelf_description()}
+                  disabled={toggleBusy || loading}
                 >
                   {#snippet control()}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onclick={handlePublishButton}
-                      disabled={publishBusy}
-                    >
-                      {publishSuppressed
-                        ? m.settings_wsApi_publishSelf_republish_label()
-                        : m.settings_wsApi_publishSelf_button_label()}
-                    </Button>
+                    {#if selfPublished}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onclick={handleUnpublishButton}
+                        disabled={toggleBusy || loading}
+                      >
+                        {m.settings_wsApi_unpublishSelf_button_label()}
+                      </Button>
+                    {:else}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onclick={handlePublishButton}
+                        disabled={toggleBusy || loading}
+                      >
+                        {publishSuppressed
+                          ? m.settings_wsApi_publishSelf_republish_label()
+                          : m.settings_wsApi_publishSelf_button_label()}
+                      </Button>
+                    {/if}
                   {/snippet}
                 </SettingsFieldRow>
               {/if}

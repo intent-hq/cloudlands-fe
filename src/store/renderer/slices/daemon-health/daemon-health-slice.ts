@@ -14,12 +14,26 @@ import type {
   AgentMemoryUsageWirePayload,
   DaemonHealthState,
   DaemonHealthStats,
+  DaemonLoadAverage,
   DaemonStatusCheckFailure,
   SidecarRunLog,
   SystemStatusWirePayload,
   UnslothStatusWirePayload,
   BackendTransportInfo,
 } from './daemon-health-types';
+
+function isValidLoadValue(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function parseLoadAverage(value: unknown): DaemonLoadAverage | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { one, five, fifteen } = value as Partial<DaemonLoadAverage>;
+  if (!isValidLoadValue(one) || !isValidLoadValue(five) || !isValidLoadValue(fifteen)) {
+    return undefined;
+  }
+  return { one, five, fifteen };
+}
 
 // ---------------------------------------------------------------------------
 // Initial state
@@ -419,6 +433,7 @@ daemonHealthReducer.with(
       protocolVersionText: wirePayload.protocolVersion,
       uptimeSeconds: wirePayload.uptimeSeconds,
       cpuPercent: wirePayload.cpuPercent,
+      loadAverage: parseLoadAverage(wirePayload.loadAverage),
       memoryBytes: wirePayload.memoryBytes,
       workspacesDiskAvailableBytes: wirePayload.workspacesDiskAvailableBytes,
       workspacesDiskTotalBytes: wirePayload.workspacesDiskTotalBytes,

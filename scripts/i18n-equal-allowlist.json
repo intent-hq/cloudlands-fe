@@ -1,4 +1,6 @@
 {
+  "resumeCost_header_size_label": "*",
+  "settings_links_section_title": ["de"],
   "settings_storage_chart_rate_readout": ["de"],
   "settings_storage_filter_category": ["de", "es", "fr", "ja", "ko"],
   "settings_storage_history_meta": ["de", "es", "fr", "ko"],
@@ -218,6 +220,7 @@
   "lib_commandPalette_categoryAgent_label": ["de", "fr"],
   "lib_commandPalette_categoryTerminal_label": ["de", "fr", "es"],
   "lib_commandPalette_categoryBrowser_label": ["de"],
+  "dock_composer_captureBrowser_label": ["de"],
   "lib_commandPalette_categoryWorkspace_label": ["de"],
   "lib_commandPalette_categoryRepo_label": ["de", "es"],
   "lib_commandPalette_categoryMessage_label": ["fr"],

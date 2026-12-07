@@ -45,7 +45,7 @@ describe('custom settings Select labels', () => {
   it('changes the link preference without executing a link command', async () => {
     render(GitHubLinkSettings);
     const trigger = screen.getByRole('combobox', {
-      name: m.settings_githubLinks_defaultAction_label(),
+      name: m.settings_githubLinks_issuesAndPrs_label(),
     });
     expect(
       document.getElementById(trigger.getAttribute('aria-describedby')!)?.textContent?.trim(),

@@ -47,6 +47,7 @@ import {
   providerInstallStarted,
   providerLoginRequested,
   providerLoginStarted,
+  providerLoginTerminalFallbackRequested,
   checkSingleProviderFailure,
   checkSingleProviderRequested,
   checkSingleProviderSuccess,
@@ -62,6 +63,12 @@ import {
   providerAvailabilityStopped,
 } from '../agent-availability-slice';
 import type { ProviderStatus } from '../agent-availability-types';
+import { isProviderAuthFlowSupported } from '$features/providers/provider-auth-flow.client';
+import { selectProviderAuthFlowOptional } from '$features/providers/provider-auth-flow-selectors';
+import {
+  claudeAuthFlowRequested,
+  providerAuthFlowCapabilityChanged,
+} from '$features/providers/provider-auth-flow-slice';
 import { hostExecutionConnectionChanged } from '../../host-execution/host-execution-slice';
 import { reloadModelsForProvider } from '../../model/model-slice';
 import { providerInstallCommand } from '$features/providers/utils/provider-install-commands';
@@ -250,7 +257,9 @@ function* handleSingleProviderRequest(action: ReturnType<typeof checkSingleProvi
   yield* call(checkSingleProviderWorker, action.payload[0]);
 }
 
-type LoginAction = ReturnType<typeof providerLoginRequested>;
+type LoginAction =
+  | ReturnType<typeof providerLoginRequested>
+  | ReturnType<typeof providerLoginTerminalFallbackRequested>;
 
 /**
  * Only the daemon catalog's login command runs, never a caller string. A
@@ -303,7 +312,27 @@ function* runInRootTerminal(
 
 /** @internal */
 export function* openProviderLoginWorker(action: LoginAction) {
-  const command = yield* resolveLoginCommand(action.payload[0]);
+  const [providerId] = action.payload;
+  const forceTerminal = action.type === providerLoginTerminalFallbackRequested.type;
+  if (providerId === 'claude-code' && !forceTerminal) {
+    const authFlowState = yield* selectProviderAuthFlowOptional.effect();
+    let supported = authFlowState?.supported === true;
+    if (authFlowState && !authFlowState.capabilityKnown) {
+      supported = yield* call(isProviderAuthFlowSupported);
+      yield* put(providerAuthFlowCapabilityChanged(supported));
+    }
+    if (supported) {
+      yield* put(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin' },
+          { kind: 'defaultLogin', providerId: 'claude-code' },
+        ),
+      );
+      yield* put(action.success(undefined));
+      return;
+    }
+  }
+  const command = yield* resolveLoginCommand(providerId);
   yield* call(runInRootTerminal, action, command, providerLoginStarted);
 }
 
@@ -375,7 +404,7 @@ export function* providerAvailabilitySaga() {
     // without initiating an extra sweep from provider availability itself.
     yield* takeEvery(checkSingleProviderRequested, handleSingleProviderRequest);
     yield* takeEvery(
-      providerLoginRequested,
+      [providerLoginRequested, providerLoginTerminalFallbackRequested],
       coalesceProviderTerminalRequests<LoginAction>,
       openProviderLoginWorker,
       new Map(),

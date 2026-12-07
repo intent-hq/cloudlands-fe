@@ -174,6 +174,25 @@ export const selectAgentSteerSupported = store.createSelector(
 );
 
 /**
+ * The connected daemon serves the resume-cost compaction contract
+ * (`client.hello` `server.capabilities.agentCompact: 1`): persisted
+ * `contextUsage.cacheExpiresAt`, `compactable` and `agent.compact`. Without it
+ * no resume prompt and no Compact first are shown.
+ */
+export const selectAgentCompactSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.agentCompact === 1,
+);
+
+/**
+ * The connected daemon serves `agent.handOff`
+ * (`client.hello` `server.capabilities.agentHandOff: 1`). Without it the
+ * resume prompt offers no Hand off.
+ */
+export const selectAgentHandOffSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.agentHandOff === 1,
+);
+
+/**
  * The connected daemon runs local Whisper transcription
  * (`server.capabilities.localWhisper === 1`): the `whisper` voice provider
  * and `voice.whisperModels.*`. False while the principal snapshot is not

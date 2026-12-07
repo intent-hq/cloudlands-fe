@@ -11,6 +11,7 @@ export interface DockConversationPreviewProps {
   workspaceTitle?: string;
   messages?: DockConversationMessage[];
   queuedMessages?: QueuedMessage[];
+  queuePrincipalId?: string | null;
   initialDraft?: string;
   width?: number;
   height?: number;
@@ -111,6 +112,20 @@ const longMessages: DockConversationMessage[] = Array.from(
     },
   ],
 ).flat();
+
+const queuedProps: DockConversationPreviewProps = {
+  running: true,
+  queuePrincipalId: 'preview-viewer',
+  queuedMessages: [
+    {
+      id: 'preview-queued',
+      content: 'Keep the navigation changes and check the keyboard path next.',
+      queuedAt: '2026-10-22T00:00:00Z',
+      position: 0,
+      messageMetadata: { fromPrincipalId: 'preview-viewer' },
+    },
+  ],
+};
 
 export const dockConversationPreview = definePreview<DockConversationPreviewProps>({
   id: 'dock-conversation',
@@ -225,18 +240,8 @@ export const dockConversationPreview = definePreview<DockConversationPreviewProp
         ],
       },
     },
-    queued: {
-      props: {
-        queuedMessages: [
-          {
-            id: 'preview-queued',
-            content: 'Keep the navigation changes and check the keyboard path next.',
-            queuedAt: '2026-10-22T00:00:00Z',
-            position: 0,
-          },
-        ],
-      },
-    },
+    queued: { props: queuedProps },
+    'queued-dark': { props: { ...queuedProps, theme: 'dark' } },
     loading: { props: { loading: true, messages: [] } },
     empty: { props: { messages: [] } },
     'load-error': {

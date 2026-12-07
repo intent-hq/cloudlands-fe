@@ -75,6 +75,10 @@ export const selectCollapseIntermediateOutput = store.createSelector((state) => 
   return state.userPreferences?.collapseIntermediateOutput ?? false;
 });
 
+export const selectShowContextUsageInPromptBox = store.createSelector(
+  (state) => state.userPreferences?.showContextUsageInPromptBox ?? false,
+);
+
 export const selectForceSendSteers = store.createSelector((state) => {
   return state.userPreferences?.forceSendSteers ?? false;
 });
@@ -234,6 +238,10 @@ export const selectLanguagePreference = store.createSelector((state) => {
 
 export const selectGithubLinkDefaultAction = store.createSelector((state) => {
   return state.userPreferences?.githubLinkDefaultAction ?? 'show-choices';
+});
+
+export const selectTerminalLinkDefaultAction = store.createSelector((state) => {
+  return state.userPreferences?.terminalLinkDefaultAction ?? 'open-in-browser';
 });
 
 export const selectShortcutOverrides = store.createSelector((state) => {

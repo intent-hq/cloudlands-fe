@@ -9,7 +9,10 @@ import { createBooleanPreference } from '@themislib/themis/utils/store/boolean-p
 import { isIntentOsRenderer } from '$lib/utils/intent-os-renderer';
 import { SYSTEM_LANGUAGE_PREFERENCE } from '$shared/i18n/locale-matcher';
 import { isChatContentWidth, type ChatContentWidth } from '$shared/chat-content-width';
-import type { GithubLinkDefaultAction } from '$shared/utils/link-helpers';
+import type {
+  GithubLinkDefaultAction,
+  TerminalLinkDefaultAction,
+} from '$shared/utils/link-helpers';
 import type { UpdateChannel } from '$features/auto-update/types';
 import type { AgentRulesEditorState, UserPreferencesStoreState } from './user-preferences-types';
 import {
@@ -71,6 +74,7 @@ export type UserPreferencesState = {
   collapseToolRuns: boolean;
   /** Whether a finished turn's work folds behind one "Worked for" row above its final reply. */
   collapseIntermediateOutput: boolean;
+  showContextUsageInPromptBox: boolean;
   /** ⌘Enter (`chat.force-send`) steers a busy steerable agent instead of interrupting it. */
   forceSendSteers: boolean;
   shellTransparencyEnabled: boolean;
@@ -119,6 +123,7 @@ export type UserPreferencesState = {
   /** BCP-47 locale tag of an available catalog, or "system" to follow the OS. */
   languagePreference: string;
   githubLinkDefaultAction: GithubLinkDefaultAction;
+  terminalLinkDefaultAction: TerminalLinkDefaultAction;
   shortcutOverrides: ShortcutOverrides;
 };
 
@@ -171,6 +176,7 @@ export const initialState: UserPreferencesStoreState = {
   chatContentWidth: 'full',
   collapseToolRuns: true,
   collapseIntermediateOutput: false,
+  showContextUsageInPromptBox: false,
   forceSendSteers: false,
   shellTransparencyEnabled: true,
   // Unsaved, on for Intent OS (main mirrors the same default).
@@ -195,6 +201,7 @@ export const initialState: UserPreferencesStoreState = {
   activityLogPresets: [],
   languagePreference: SYSTEM_LANGUAGE_PREFERENCE,
   githubLinkDefaultAction: 'show-choices',
+  terminalLinkDefaultAction: 'open-in-browser',
   shortcutOverrides: {},
 };
 
@@ -308,6 +315,10 @@ export const setGithubLinkDefaultAction = createAction<[action: GithubLinkDefaul
   'userPreferences/setGithubLinkDefaultAction',
 );
 
+export const setTerminalLinkDefaultAction = createAction<[action: TerminalLinkDefaultAction]>(
+  'userPreferences/setTerminalLinkDefaultAction',
+);
+
 export const dockShortcutSettingsReceived = createAction<[snapshot: DockShortcutSettingsSnapshot]>(
   'userPreferences/dockShortcutSettingsReceived',
 );
@@ -400,6 +411,10 @@ export const toggleChatAurora = chatAuroraPreference.toggleAction;
 
 export const setChatContentWidth = createAction<[width: ChatContentWidth]>(
   'userPreferences/setChatContentWidth',
+);
+
+export const setShowContextUsageInPromptBox = createAction<[enabled: boolean]>(
+  'userPreferences/setShowContextUsageInPromptBox',
 );
 
 const collapseToolRunsPreference = createBooleanPreference<UserPreferencesStoreState>({
@@ -673,6 +688,11 @@ userPreferencesReducer.with(setChatContentWidth, (state, { payload: [width] }) =
 );
 collapseToolRunsPreference.register(userPreferencesReducer);
 collapseIntermediateOutputPreference.register(userPreferencesReducer);
+userPreferencesReducer.with(setShowContextUsageInPromptBox, (state, { payload: [enabled] }) =>
+  state.showContextUsageInPromptBox === enabled
+    ? state
+    : { ...state, showContextUsageInPromptBox: enabled },
+);
 forceSendSteersPreference.register(userPreferencesReducer);
 shellTransparencyPreference.register(userPreferencesReducer);
 menuBarAutoHidePreference.register(userPreferencesReducer);
@@ -802,6 +822,10 @@ userPreferencesReducer.with(setLanguagePreference, (state, { payload: [preferenc
 userPreferencesReducer.with(setGithubLinkDefaultAction, (state, { payload: [action] }) => ({
   ...state,
   githubLinkDefaultAction: action,
+}));
+userPreferencesReducer.with(setTerminalLinkDefaultAction, (state, { payload: [action] }) => ({
+  ...state,
+  terminalLinkDefaultAction: action,
 }));
 userPreferencesReducer.with(hydrateShortcutOverrides, (state, { payload: [overrides] }) => ({
   ...state,

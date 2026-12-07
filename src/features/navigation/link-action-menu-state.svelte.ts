@@ -1,10 +1,10 @@
 /**
  * Singleton link action menu state.
  *
- * Shown when a GitHub issue/PR link is plain-clicked (see link-handler.ts).
- * Call `showLinkActionMenu` / `hideLinkActionMenu` from anywhere to control
- * it; the `LinkActionMenu.svelte` component (mounted in the root layout)
- * renders it.
+ * Shown when a GitHub issue/PR link or a terminal web link is plain-clicked
+ * (see link-handler.ts). Call `showLinkActionMenu` / `hideLinkActionMenu` from
+ * anywhere to control it; the `LinkActionMenu.svelte` component (mounted in the
+ * root layout) renders it.
  */
 
 import type { PullRequestWorkspace } from '$lib/client/app-client';
@@ -60,7 +60,7 @@ export const linkActionMenuState = $state<LinkActionMenuState>({
  */
 export function showLinkActionMenu(params: {
   url: string;
-  gitHubRef: GitHubIssueOrPrRef;
+  gitHubRef: GitHubIssueOrPrRef | null;
   x: number;
   y: number;
   workspaceId?: WorkspaceId;

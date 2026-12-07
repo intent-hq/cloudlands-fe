@@ -5284,6 +5284,103 @@ describe('ChatPanel mounted lifecycle', () => {
     expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
   });
 
+  it('keeps a retained transcript painted when the switch-back gate arms on a same-instance return', async () => {
+    // A hidden (retained) panel already painted this transcript; swapping it
+    // for the skeleton on return flashed text → blank → text.
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.agentMessages.set([
+      { id: 'm1', role: 'assistant', content: 'in flight', timestamp: '2026-01-01T00:00:00.000Z' },
+    ]);
+    const currentWorkspace = workspace('workspace-a');
+    const view = render(ChatPanel, {
+      props: { workspace: currentWorkspace, agentId: 'agent-a', isActive: true },
+    });
+    await tick();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: false });
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: true });
+    mocks.awaitingSwitchBackSnapshot.set(true);
+    await tick();
+
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).toBeNull();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+
+    mocks.awaitingSwitchBackSnapshot.set(false);
+    await tick();
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).toBeNull();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+  });
+
+  it('holds follow off on a retained return until progressive history completes', async () => {
+    // A reopened snapshot that streams history progressively latches the
+    // unread divider only at completion: following the bottom before then
+    // snaps to the newest rows and the divider landing scrolls back up.
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.agentMessages.set([
+      { id: 'm1', role: 'assistant', content: 'read', timestamp: '2026-01-01T00:00:00.000Z' },
+    ]);
+    const snapshot = { seq: 1, truncated: true, totalMessages: 400 };
+    mocks.transcriptSnapshotMeta.set(snapshot);
+    const currentWorkspace = workspace('workspace-a');
+    const view = render(ChatPanel, {
+      props: { workspace: currentWorkspace, agentId: 'agent-a', isActive: true },
+    });
+    await tick();
+    flushFrame();
+
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: false });
+    // Workspace boundary: the divider session ends and the hidden panel's
+    // subscription closes.
+    mocks.dividerSessionValue = null;
+    mocks.transcriptSnapshotMeta.set(undefined);
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: true });
+    mocks.awaitingSwitchBackSnapshot.set(true);
+    await tick();
+    vi.mocked(scrollToBottomUtil).mockClear();
+    expect(mocks.followBottomOptions?.follow).toBe(false);
+
+    // Snapshot lands, but history is still streaming in.
+    mocks.initialHistoryPending.set(true);
+    mocks.transcriptSnapshotMeta.set(snapshot);
+    mocks.awaitingSwitchBackSnapshot.set(false);
+    await tick();
+    await Promise.resolve();
+    await tick();
+    flushFrame();
+
+    expect(mocks.followBottomOptions?.follow).toBe(false);
+    expect(scrollToBottomUtil).not.toHaveBeenCalled();
+
+    // Completion without a divider: the landing follows the bottom.
+    mocks.initialHistoryPending.set(false);
+    await tick();
+    await Promise.resolve();
+    await tick();
+    flushFrame();
+
+    expect(mocks.followBottomOptions?.follow).toBe(true);
+  });
+
+  it('holds the skeleton on a same-instance return for a different agent', async () => {
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.agentMessages.set([
+      { id: 'm1', role: 'assistant', content: 'hello', timestamp: '2026-01-01T00:00:00.000Z' },
+    ]);
+    const currentWorkspace = workspace('workspace-a');
+    const view = render(ChatPanel, {
+      props: { workspace: currentWorkspace, agentId: 'agent-a', isActive: true },
+    });
+    await tick();
+
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: false });
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-b', isActive: true });
+    mocks.awaitingSwitchBackSnapshot.set(true);
+    await tick();
+
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).not.toBeNull();
+  });
+
   it('reveals the retained transcript when the bounded fallback clears the gate', async () => {
     // The saga-owned fallback (no snapshot within the wait window) clears the
     // same flag — the retained messages must come back rather than a

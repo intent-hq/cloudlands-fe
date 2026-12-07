@@ -11,7 +11,14 @@ const rerun =
 
 const item = (page: Page, id: string) => page.locator(`[data-home-workspace="${id}"]`);
 const bar = (page: Page) => page.getByRole('toolbar', { name: 'Selected workspaces' });
-const toggle = (page: Page, id: string) => item(page, id).click({ modifiers: ['ControlOrMeta'] });
+// Off the title: Cmd/Ctrl-click on a title opens a background tab instead.
+const toggle = async (page: Page, id: string) => {
+  const box = await item(page, id).boundingBox();
+  await item(page, id).click({
+    modifiers: ['ControlOrMeta'],
+    position: { x: 4, y: box!.height / 2 },
+  });
+};
 const relayCalls = (page: Page) => page.evaluate(() => window.__homeBulkTransfer!.calls());
 const rows = (page: Page) => page.getByTestId('bulk-transfer-items').getByRole('listitem');
 const errors = new WeakMap<Page, string[]>();

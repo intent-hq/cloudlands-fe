@@ -104,6 +104,13 @@ export const setMultiSelectSidebarSelectedTabs = createAction<
 export const revealSidebarTabRequested = createAction<[workspaceId: string, tabId: TabId]>(
   'sidebarNav/revealSidebarTabRequested',
 );
+/**
+ * Switch a workspace's sidebar to `tabId` unless `tabId` is already selected
+ * (preserving a multi-select group that already includes `tabId`).
+ */
+export const showSidebarTabRequested = createAction<[workspaceId: string, tabId: TabId]>(
+  'sidebarNav/showSidebarTabRequested',
+);
 /** Hide or show one sidebar section's icon in the rail (Settings › Appearance, or its menu). */
 export const setSidebarTabHidden = createAction<[tabId: string, hidden: boolean]>(
   'sidebarNav/setSidebarTabHidden',

@@ -239,3 +239,105 @@ for (const width of [420, 1100]) {
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
   });
 }
+
+test('Quick Install shows 8 primary presets, reveals the rest under More, and installs both', async ({
+  mount,
+  page,
+}, testInfo) => {
+  const errors: string[] = [];
+  const saves: McpServerConfig[][] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 920, height: 1000 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+
+  const root = await mount(McpAdvancedEditor, {
+    props: {
+      interactive: true,
+      servers: [],
+      onPersist: (configs: McpServerConfig[]) => {
+        saves.push(configs);
+      },
+    },
+  });
+
+  const primaryGrid = root.getByTestId('mcp-primary-presets');
+  const expectedPrimary = [
+    'Linear',
+    'Notion',
+    'Sentry',
+    'Supabase',
+    'Vercel',
+    'Cloudflare',
+    'Snowflake',
+    'PostHog',
+  ];
+  for (const name of expectedPrimary) {
+    await expect(
+      primaryGrid.getByRole('button', { name: `Install ${name}`, exact: true }),
+    ).toBeVisible();
+  }
+  await expect(root.getByTestId('mcp-more-presets')).toHaveCount(0);
+
+  const moreToggle = root.getByTestId('mcp-more-presets-toggle');
+  await expect(moreToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(moreToggle).toHaveText('More');
+  await testInfo.attach('quick-install-primary-8', {
+    body: await root.screenshot(),
+    contentType: 'image/png',
+  });
+
+  await moreToggle.click();
+  await expect(moreToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(moreToggle).toHaveText('Less');
+  const moreGrid = root.getByTestId('mcp-more-presets');
+  await expect(
+    moreGrid.getByRole('button', { name: 'Install Atlassian', exact: true }),
+  ).toBeVisible();
+  await expect(
+    moreGrid.getByRole('button', { name: 'Install Context7', exact: true }),
+  ).toBeVisible();
+  await expect(
+    moreGrid.getByRole('button', { name: 'Install Playwright', exact: true }),
+  ).toBeVisible();
+  await expect(moreGrid.getByRole('button', { name: 'Install Exa', exact: true })).toBeVisible();
+  await expect(moreGrid.getByRole('button', { name: 'Install Redis', exact: true })).toBeVisible();
+  await testInfo.attach('quick-install-expanded-more', {
+    body: await root.screenshot(),
+    contentType: 'image/png',
+  });
+
+  // Open an inline input form in More, then collapse — reopening must not retain stale form state.
+  await moreGrid.getByRole('button', { name: 'Install Redis', exact: true }).click();
+  await expect(
+    moreGrid.getByPlaceholder('rediss://<USERNAME>:<PASSWORD>@<HOST>:<PORT>'),
+  ).toBeVisible();
+  await moreToggle.click();
+  await expect(root.getByTestId('mcp-more-presets')).toHaveCount(0);
+  await moreToggle.click();
+  await expect(
+    moreGrid.getByPlaceholder('rediss://<USERNAME>:<PASSWORD>@<HOST>:<PORT>'),
+  ).toHaveCount(0);
+
+  // Install a primary OAuth preset and a secondary zero-auth remote preset.
+  await primaryGrid.getByRole('button', { name: 'Install Linear', exact: true }).click();
+  await expect
+    .poll(() => saves.at(-1)?.find((s) => s.name === 'linear'))
+    .toMatchObject({
+      name: 'linear',
+      type: 'http',
+      url: 'https://mcp.linear.app/mcp',
+      authType: 'oauth',
+    });
+
+  await moreGrid.getByRole('button', { name: 'Install Exa', exact: true }).click();
+  await expect
+    .poll(() => saves.at(-1)?.find((s) => s.name === 'exa'))
+    .toMatchObject({
+      name: 'exa',
+      type: 'http',
+      url: 'https://mcp.exa.ai/mcp',
+      authType: 'none',
+    });
+
+  expect(errors).toEqual([]);
+});

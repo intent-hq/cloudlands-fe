@@ -553,6 +553,28 @@ describe('PR workflow production owner with mocked transport', () => {
     expect(selectGitOperationFlags.select(store.state, 'pr-alpha').isPulling).toBe(false);
   });
 
+  it('pulls using repositoryPath when worktreePath and path are absent', async () => {
+    store.dispatch(
+      setWorkspaceEntity({
+        ...workspace,
+        worktreePath: '',
+        repositoryPath: '/repo/direct-checkout',
+        path: undefined,
+      }),
+    );
+    handlers.set('git.pull', () => ({ ok: true }));
+    const request = prWorkflowRequested('pr-alpha', { kind: 'pull' });
+    store.dispatch(request);
+    await expect(request.promise).resolves.toMatchObject({ success: true });
+    expect(calls('git.pull')).toEqual([
+      [
+        'git.pull',
+        { repoPath: '/repo/direct-checkout', branchName: 'feature', workspaceId: 'pr-alpha' },
+        { timeoutMs: 150000 },
+      ],
+    ]);
+  });
+
   it('preserves an in-flight create across reconnect and reconciles the actual result without replay', async () => {
     const created = Promise.withResolvers<{
       success: boolean;

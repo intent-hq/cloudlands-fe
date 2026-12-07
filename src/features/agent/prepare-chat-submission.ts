@@ -19,7 +19,10 @@ import {
   evidenceMessageItems,
   prepareEvidenceMessage,
 } from '$features/hud/composer/prepare-evidence-message';
+import { DockSendError } from '$features/hud/composer/dock-send-diagnostics';
 import { createChatMediaNative } from '$features/hud/composer/chat-media-native';
+import { handOffCarryFromPrepared } from '$features/resume-cost/utils/hand-off-carry';
+import type { HandOffPrepareOutcome } from '$features/resume-cost/utils/hand-off';
 import { submitChatMessage } from './chat-submission';
 import { m } from '$shared/paraglide/messages.js';
 import type {
@@ -33,15 +36,19 @@ export interface PreparedChatDraftPort {
   flushDraft(capture: PreparedChatDraftCapture): Promise<boolean>;
 }
 const active = new Set<string>();
-/** Does not clean the editor. The owner conditionally clears only this exact capture after true. */
-export async function submitPreparedChatMessage(input: {
+
+type PreparedEvidenceResult =
+  | { ok: true; payload: SendMessagePayload & { wsId: string } }
+  | { ok: false; error: string; notifyCurrent: boolean };
+
+async function prepareChatEvidencePayload(input: {
   capture: PreparedChatDraftCapture;
   drafts: PreparedChatDraftPort;
   payload: SendMessagePayload & { wsId: string };
   items: ContextItem[];
   signal: AbortSignal;
   warm?: ChatRecordingWarmOwner;
-}): Promise<boolean> {
+}): Promise<PreparedEvidenceResult> {
   const { drafts, signal } = input;
   const capture = structuredClone(input.capture),
     clickedItems = structuredClone(input.items);
@@ -59,7 +66,7 @@ export async function submitPreparedChatMessage(input: {
     clickedPayload.wsId !== workspaceId ||
     active.has(key)
   )
-    return false;
+    return { ok: false, error: m.dock_conversation_sendFailed_error(), notifyCurrent: false };
   active.add(key);
   const abort = new AbortController();
   const cancelled = () => abort.abort();
@@ -76,8 +83,11 @@ export async function submitPreparedChatMessage(input: {
     if (!current()) abort.abort();
   });
   let native: ReturnType<typeof createChatMediaNative> | ChatRecordingWarmLease | null = null;
+  let prepared: (SendMessagePayload & { wsId: string }) | null = null;
+  let failure: { error: string; notifyCurrent: boolean } | null = null;
   try {
-    if (!current() || hasBlockingAttachments(clickedItems)) return false;
+    if (!current() || hasBlockingAttachments(clickedItems))
+      return { ok: false, error: m.dock_conversation_sendFailed_error(), notifyCurrent: false };
     const screens = readDraftAttachmentScreens(capture.attachments);
     const evidence = fromDockDraftEvidence(
       dockEvidenceId(workspaceId, agentId),
@@ -100,9 +110,11 @@ export async function submitPreparedChatMessage(input: {
     )
       throw new Error('invalid-evidence');
     native = input.warm?.take(capture, abort.signal) ?? null;
-    if (!(await drafts.flushDraft(capture)) || !current()) return false;
+    if (!(await drafts.flushDraft(capture)) || !current())
+      return { ok: false, error: m.dock_conversation_sendFailed_error(), notifyCurrent: false };
     const target = await appClient.agents.get(agentId, workspaceId);
-    if (!current()) return false;
+    if (!current())
+      return { ok: false, error: m.dock_conversation_sendFailed_error(), notifyCurrent: false };
     if (
       !target ||
       target.workspaceId !== workspaceId ||
@@ -143,17 +155,77 @@ export async function submitPreparedChatMessage(input: {
       current,
       onRecord: () => {},
     });
-    if (!payload || !current()) return false;
-    // Every retry and queue entry receives these exact prepared references/metadata.
-    return submitChatMessage(appStore, agentId, payload);
-  } catch {
-    if (current())
-      appStore.dispatch(chatSendFailed(agentId, m.dock_conversation_sendFailed_error()));
-    return false;
+    if (!payload || !current())
+      return { ok: false, error: m.dock_conversation_sendFailed_error(), notifyCurrent: false };
+    prepared = payload;
+  } catch (error) {
+    const message =
+      error instanceof DockSendError && error.code === 'image-budget-exceeded'
+        ? m.dock_conversation_imageBudget_error()
+        : m.dock_conversation_sendFailed_error();
+    failure = { error: message, notifyCurrent: current() };
   } finally {
     unsubscribe();
     signal.removeEventListener('abort', cancelled);
     await native?.dispose();
     active.delete(key);
   }
+  if (failure) return { ok: false, ...failure };
+  // Re-check ownership synchronously after native disposal so an abort or draft
+  // change during `native.dispose()` never admits or returns an obsolete payload.
+  if (!prepared || !current())
+    return { ok: false, error: m.dock_conversation_sendFailed_error(), notifyCurrent: false };
+  return { ok: true, payload: prepared };
+}
+
+/** Does not clean the editor. The owner conditionally clears only this exact capture after true. */
+export async function submitPreparedChatMessage(input: {
+  capture: PreparedChatDraftCapture;
+  drafts: PreparedChatDraftPort;
+  payload: SendMessagePayload & { wsId: string };
+  items: ContextItem[];
+  signal: AbortSignal;
+  warm?: ChatRecordingWarmOwner;
+}): Promise<boolean> {
+  const result = await prepareChatEvidencePayload(input);
+  if (!result.ok) {
+    if (result.notifyCurrent)
+      appStore.dispatch(chatSendFailed(input.capture.agentId, result.error));
+    return false;
+  }
+  // Every retry and queue entry receives these exact prepared references/metadata.
+  return submitChatMessage(appStore, input.capture.agentId, result.payload);
+}
+
+/**
+ * Prepare a composer draft with screen evidence for `agent.handOff`:
+ * burns composites, exports edited captures, places evidence images and
+ * returns the prepared blocks plus agent-readable evidence context.
+ */
+export async function prepareChatHandOffCarry(input: {
+  capture: PreparedChatDraftCapture;
+  drafts: PreparedChatDraftPort;
+  items: ContextItem[];
+  text: string;
+  noteIds?: string[];
+  signal: AbortSignal;
+  warm?: ChatRecordingWarmOwner;
+}): Promise<HandOffPrepareOutcome> {
+  const result = await prepareChatEvidencePayload({
+    capture: input.capture,
+    drafts: input.drafts,
+    items: input.items,
+    payload: {
+      wsId: input.capture.workspaceId,
+      text: input.text,
+      // Checked panels and selections are already in the modal's editable message;
+      // leave empty so `prepareEvidenceMessage` returns only screen-evidence context.
+      workspaceContextStr: '',
+      ...(input.noteIds?.length ? { noteIds: input.noteIds } : {}),
+    },
+    signal: input.signal,
+    warm: input.warm,
+  });
+  if (!result.ok) return { ok: false, error: result.error };
+  return { ok: true, carry: handOffCarryFromPrepared(result.payload) };
 }

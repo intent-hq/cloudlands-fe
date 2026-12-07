@@ -45,7 +45,7 @@ describe('remote machine matching', () => {
   it('offers expose for unexposed or revoked machines only', () => {
     expect(canOfferExpose(null)).toBe(true);
     expect(canOfferExpose(machine('m', 'x', 'revoked'))).toBe(true);
-    for (const state of ['connected', 'disconnected', 'unreachable', 'update-required'] as const)
+    for (const state of ['connected', 'standby', 'unreachable', 'update-required'] as const)
       expect(canOfferExpose(machine('m', 'x', state))).toBe(false);
   });
 });
@@ -148,6 +148,21 @@ describe('parseRemoteMachine', () => {
     }
   });
 
+  it('accepts standby, normalizes legacy disconnected to standby, and rejects unknown states', () => {
+    const base = {
+      id: 'd-mac',
+      name: 'Mac',
+      hosts: [],
+      port: 5179,
+      fingerprint: 'AA:BB',
+      runningAgents: 0,
+      addedAt: '2026-11-01T00:00:00Z',
+    };
+    expect(parseRemoteMachine({ ...base, state: 'standby' })?.state).toBe('standby');
+    expect(parseRemoteMachine({ ...base, state: 'disconnected' })?.state).toBe('standby');
+    expect(parseRemoteMachine({ ...base, state: 'unknown-state' })).toBeNull();
+  });
+
   it('keeps the link version negotiated at the last bind (nodeProtocol)', () => {
     const row = {
       id: 'd-mac',
@@ -155,7 +170,7 @@ describe('parseRemoteMachine', () => {
       hosts: [],
       port: 5179,
       fingerprint: 'AA:BB',
-      state: 'disconnected',
+      state: 'standby',
       runningAgents: 0,
       addedAt: '2026-11-01T00:00:00Z',
     };
@@ -172,7 +187,7 @@ describe('parseRemoteMachine', () => {
       hosts: [],
       port: 5179,
       fingerprint: 'AA:BB',
-      state: 'disconnected',
+      state: 'standby',
       runningAgents: 0,
       addedAt: '2026-11-01T00:00:00Z',
       capabilities: {

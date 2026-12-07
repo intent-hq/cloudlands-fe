@@ -95,7 +95,7 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
   {
     id: 'github-link-action',
     tab: 'app-behavior',
-    title: () => m.settings_githubLinks_section_title(),
+    title: () => m.settings_links_section_title(),
   },
   {
     id: 'notifications',

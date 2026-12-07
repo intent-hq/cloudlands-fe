@@ -10,7 +10,9 @@ import { applyLanguagePreference } from '$lib/i18n/locale';
 import { SYSTEM_CHANNELS } from '$shared/ipc/channels';
 import {
   isGithubLinkDefaultAction,
+  isTerminalLinkDefaultAction,
   type GithubLinkDefaultAction,
+  type TerminalLinkDefaultAction,
 } from '$shared/utils/link-helpers';
 import { isChatContentWidth, type ChatContentWidth } from '$shared/chat-content-width';
 import {
@@ -37,6 +39,7 @@ import {
   selectCodeFontFamily,
   selectGroupByRepo,
   selectGithubLinkDefaultAction,
+  selectTerminalLinkDefaultAction,
   selectHasCompletedProviderSetup,
   selectLabsSettingsVisible,
   selectLabsPlainFolderWorkspacesEnabled,
@@ -49,6 +52,7 @@ import {
   selectPauseAnimationsWhenUnfocused,
   selectReduceMotionOnBattery,
   selectShowArchived,
+  selectShowContextUsageInPromptBox,
   selectShowReasoningBlocks,
   selectShellTransparencyEnabled,
   selectShortcutOverrides,
@@ -73,6 +77,7 @@ import {
   setCodeFontFamily,
   setGroupByRepo,
   setGithubLinkDefaultAction,
+  setTerminalLinkDefaultAction,
   setHasCompletedProviderSetup,
   providerSetupHydrated,
   setLabsSettingsVisible,
@@ -86,6 +91,7 @@ import {
   setPauseAnimationsWhenUnfocused,
   setReduceMotionOnBattery,
   setShowArchived,
+  setShowContextUsageInPromptBox,
   setShowReasoningBlocks,
   setShellTransparencyEnabled,
   setShortcutOverride,
@@ -123,6 +129,7 @@ const CHAT_AURORA_STORAGE_KEY = 'chat:auroraEnabled';
 const CHAT_CONTENT_WIDTH_STORAGE_KEY = 'chat:contentWidth';
 const COLLAPSE_TOOL_RUNS_STORAGE_KEY = 'chat:collapseToolRuns';
 const COLLAPSE_INTERMEDIATE_OUTPUT_STORAGE_KEY = 'chat:collapseIntermediateOutput';
+const CONTEXT_USAGE_IN_PROMPT_BOX_STORAGE_KEY = 'appearance:showContextUsageInPromptBox';
 const FORCE_SEND_STEERS_STORAGE_KEY = 'chat:forceSendSteers';
 const SHELL_TRANSPARENCY_STORAGE_KEY = 'appearance:shellTransparencyEnabled';
 const MENU_BAR_AUTO_HIDE_STORAGE_KEY = 'appearance:menuBarAutoHide';
@@ -139,6 +146,7 @@ const CODE_STORAGE_KEY = 'code-font-settings';
 const ACTIVITY_LOG_PRESETS_STORAGE_KEY = 'activityLogPresets';
 const LANGUAGE_PREFERENCE_STORAGE_KEY = 'language-preference';
 const GITHUB_LINK_DEFAULT_ACTION_STORAGE_KEY = 'github-links:defaultAction';
+const TERMINAL_LINK_DEFAULT_ACTION_STORAGE_KEY = 'terminal-links:defaultAction';
 const SHORTCUT_OVERRIDES_STORAGE_KEY = 'keyboard-shortcut-overrides';
 
 type ListSystemFontsResponse = {
@@ -320,6 +328,12 @@ const PREFERENCES: readonly PersistedPreference[] = [
     selectCollapseIntermediateOutput.effect,
   ),
   booleanPreference(
+    CONTEXT_USAGE_IN_PROMPT_BOX_STORAGE_KEY,
+    setShowContextUsageInPromptBox,
+    setShowContextUsageInPromptBox,
+    selectShowContextUsageInPromptBox.effect,
+  ),
+  booleanPreference(
     FORCE_SEND_STEERS_STORAGE_KEY,
     setForceSendSteers,
     [setForceSendSteers, toggleForceSendSteers],
@@ -438,6 +452,14 @@ const PREFERENCES: readonly PersistedPreference[] = [
     hydrate: (action) => (action === undefined ? null : setGithubLinkDefaultAction(action)),
     persistOn: setGithubLinkDefaultAction,
     select: selectGithubLinkDefaultAction.effect,
+  }),
+  persisted<TerminalLinkDefaultAction>({
+    key: TERMINAL_LINK_DEFAULT_ACTION_STORAGE_KEY,
+    scope: 'app',
+    parse: (stored) => (isTerminalLinkDefaultAction(stored) ? stored : undefined),
+    hydrate: (action) => (action === undefined ? null : setTerminalLinkDefaultAction(action)),
+    persistOn: setTerminalLinkDefaultAction,
+    select: selectTerminalLinkDefaultAction.effect,
   }),
   persisted<unknown>({
     key: SHORTCUT_OVERRIDES_STORAGE_KEY,

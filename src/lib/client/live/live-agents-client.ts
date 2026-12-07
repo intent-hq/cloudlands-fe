@@ -1,4 +1,12 @@
 import { isSteerUnsupportedError } from '$features/agent-steer/steer-unsupported';
+import { parseContextUsage } from '$features/resume-cost/utils/context-usage';
+import type {
+  HandOffOutcome,
+  HandOffRequest,
+  HandOffResult,
+} from '$features/resume-cost/utils/hand-off';
+import type { AgentCompactOutcome } from '$features/resume-cost/resume-cost-types';
+import { isAgentBusyError } from '$features/resume-cost/utils/agent-busy';
 import { CHAT_PAGE_SIZE } from '$shared/constants';
 import { m } from '$shared/paraglide/messages.js';
 /**
@@ -137,6 +145,10 @@ export function normalizeAgent(raw: Record<string, unknown>): AgentSession {
   // Agent steer (`steerable`) is presence-detected: write it explicitly so a
   // row from a daemon that dropped the field clears a stale value.
   session.steerable = typeof raw.steerable === 'boolean' ? raw.steerable : undefined;
+  // Resume cost (`contextUsage`, `compactable`) is presence-detected: write
+  // both explicitly so a row that omits them clears stale values.
+  session.contextUsage = parseContextUsage(raw.contextUsage);
+  session.compactable = raw.compactable === true ? true : undefined;
   session.providerReplacementRequired = readProviderReplacementRequired(
     raw.providerReplacementRequired,
   );
@@ -1241,6 +1253,49 @@ export class LiveAgentsClient implements AgentsClient {
       );
     } catch (error) {
       return { success: false, error: mutationErrorMessage(error) };
+    }
+  }
+  async handOff(request: HandOffRequest): Promise<HandOffOutcome> {
+    const params: Record<string, unknown> = {
+      fromAgentId: request.fromAgentId,
+      workspaceId: request.workspaceId,
+      message: request.message,
+      ...(request.provider ? { provider: request.provider } : {}),
+      ...(request.model ? { model: request.model } : {}),
+      ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
+      ...(request.placement ? { placement: request.placement } : {}),
+      ...(request.idempotencyKey ? { idempotencyKey: request.idempotencyKey } : {}),
+      ...(request.imageBlocks?.length ? { imageBlocks: request.imageBlocks } : {}),
+      ...(request.fileBlocks?.length ? { fileBlocks: request.fileBlocks } : {}),
+      ...(request.noteIds?.length ? { noteIds: request.noteIds } : {}),
+    };
+    try {
+      const result = await backendRequest<HandOffResult>('agent.handOff', params);
+      if (!result || typeof result.agentId !== 'string' || !result.agentId)
+        return { ok: false, error: m.resumeCost_handOff_failed_error() };
+      return { ok: true, result };
+    } catch (error) {
+      return { ok: false, error: mutationErrorMessage(error) };
+    }
+  }
+  async compact(agentId: string, workspaceId: string): Promise<AgentCompactOutcome> {
+    try {
+      const result = await backendRequest<{ success?: unknown; compactionId?: unknown }>(
+        'agent.compact',
+        { agentId, workspaceId },
+      );
+      if (result?.success !== true) {
+        return { ok: false, error: m.resumeCost_compact_failed_error() };
+      }
+      return {
+        ok: true,
+        ...(typeof result.compactionId === 'string' ? { compactionId: result.compactionId } : {}),
+      };
+    } catch (error) {
+      if (isAgentBusyError(error)) {
+        return { ok: false, busy: true, error: m.resumeCost_compact_busy_warning() };
+      }
+      return { ok: false, error: mutationErrorMessage(error) };
     }
   }
   async restore(agentId: string, workspaceId?: string): Promise<MutationResult> {

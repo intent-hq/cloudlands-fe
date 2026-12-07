@@ -395,7 +395,7 @@ vi.mock('$features/external-editors/components/OpenComboButton.svelte', async ()
 }));
 
 vi.mock('$lib/components/ui/skeleton', () => ({
-  Skeleton: 'div',
+  Skeleton: () => {},
 }));
 
 vi.mock('svelte-fa', async () => {
@@ -2229,5 +2229,172 @@ describe('FileTabType Redux integration', () => {
     expect(dispatchMock).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'files/saveFileContentRequested' }),
     );
+  });
+
+  it('renders a binary workspace asset tab with originalName and downloads via assetId', async () => {
+    const zipBytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01]);
+    vi.mocked(backendRequest).mockImplementation(async (method) => {
+      if (method === 'note.readAssetChunk') {
+        return {
+          assetId: 'm1-12345678.zip',
+          mimeType: 'application/zip',
+          originalName: 'bundle.zip',
+          content: zipBytes.toString('base64'),
+          bytesRead: zipBytes.length,
+          size: zipBytes.length,
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+    vi.mocked(invoke).mockResolvedValue({ success: true });
+
+    renderFileTab({
+      ...fileTab,
+      id: 'tab-asset-zip',
+      title: 'bundle.zip',
+      filePath: 'm1-12345678.zip',
+      data: { assetId: 'm1-12345678.zip', assetName: 'bundle.zip' },
+    });
+
+    await screen.findByText(m.editor_fileViewer_binary_label());
+    expect(screen.getByText('bundle.zip')).toBeTruthy();
+    expect(actionMocks.loadFileContentRequested).not.toHaveBeenCalled();
+
+    await fireEvent.click(
+      screen.getByRole('button', { name: m.layout_fileTab_downloadFile_label() }),
+    );
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('file:download-attachment', {
+      workspaceId: 'ws-1',
+      assetId: 'm1-12345678.zip',
+      fileName: 'bundle.zip',
+    });
+  });
+
+  it('renders a text workspace asset read-only from note.readAssetChunk', async () => {
+    const text = 'col1,col2\n1,2\n';
+    vi.mocked(backendRequest).mockImplementation(async (method) => {
+      if (method === 'note.readAssetChunk') {
+        return {
+          assetId: 'm1-csv12345.csv',
+          mimeType: 'text/csv',
+          originalName: 'metrics.csv',
+          content: Buffer.from(text).toString('base64'),
+          bytesRead: text.length,
+          size: text.length,
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+
+    renderFileTab({
+      ...fileTab,
+      id: 'tab-asset-csv',
+      title: 'metrics.csv',
+      filePath: 'm1-csv12345.csv',
+      data: { assetId: 'm1-csv12345.csv', assetName: 'metrics.csv' },
+    });
+
+    const editor = await screen.findByTestId<HTMLTextAreaElement>('code-editor');
+    await waitFor(() => expect(editor.value).toBe(text));
+    expect(editor.readOnly).toBe(true);
+    expect(actionMocks.loadFileContentRequested).not.toHaveBeenCalled();
+  });
+
+  it('passes extension-bearing assetId to FileViewer and uses originalName for media downloads', async () => {
+    vi.mocked(backendRequest).mockImplementation(async (method) => {
+      if (method === 'note.readAssetChunk') {
+        return {
+          assetId: 'm1-shot1234.png',
+          mimeType: 'image/png',
+          originalName: 'dashboard-shot.png',
+          content: Buffer.from([0x89]).toString('base64'),
+          bytesRead: 1,
+          size: 100,
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+    vi.mocked(invoke).mockResolvedValue({ success: true });
+
+    renderFileTab({
+      ...fileTab,
+      id: 'tab-asset-png',
+      title: 'View screenshot',
+      filePath: 'm1-shot1234.png',
+      data: { assetId: 'm1-shot1234.png', assetName: 'View screenshot' },
+    });
+
+    const viewer = await screen.findByTestId('file-viewer');
+    expect(viewer.getAttribute('data-file-path')).toBe('m1-shot1234.png');
+    expect(viewer.getAttribute('data-source-url')).toBe('workspace-asset://ws-1/m1-shot1234.png');
+    await waitFor(() =>
+      expect(backendRequest).toHaveBeenCalledWith('note.readAssetChunk', {
+        workspaceId: 'ws-1',
+        asset: 'm1-shot1234.png',
+        offset: 0,
+        length: 1,
+      }),
+    );
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Download original video' }));
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('file:download-attachment', {
+      workspaceId: 'ws-1',
+      assetId: 'm1-shot1234.png',
+      fileName: 'dashboard-shot.png',
+    });
+  });
+
+  it('passes extension-bearing assetId to FileViewer for SVG assets with extensionless labels', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+    vi.mocked(backendRequest).mockImplementation(async (method) => {
+      if (method === 'note.readAssetChunk') {
+        return {
+          assetId: 'm1-diag1234.svg',
+          mimeType: 'image/svg+xml',
+          originalName: 'diagram.svg',
+          content: Buffer.from(svg).toString('base64'),
+          bytesRead: svg.length,
+          size: svg.length,
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+
+    renderFileTab({
+      ...fileTab,
+      id: 'tab-asset-svg',
+      title: 'View diagram',
+      filePath: 'm1-diag1234.svg',
+      data: { assetId: 'm1-diag1234.svg', assetName: 'View diagram' },
+    });
+
+    const viewer = await screen.findByTestId('file-viewer');
+    expect(viewer.getAttribute('data-file-path')).toBe('m1-diag1234.svg');
+  });
+
+  it('fails closed when note.readAssetChunk reports premature EOF before declared size', async () => {
+    vi.mocked(backendRequest).mockImplementation(async (method) => {
+      if (method === 'note.readAssetChunk') {
+        return {
+          assetId: 'm1-bad12345.csv',
+          mimeType: 'text/csv',
+          content: '',
+          bytesRead: 0,
+          size: 128,
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+
+    renderFileTab({
+      ...fileTab,
+      id: 'tab-asset-eof',
+      title: 'bad.csv',
+      filePath: 'm1-bad12345.csv',
+      data: { assetId: 'm1-bad12345.csv', assetName: 'bad.csv' },
+    });
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByTestId('code-editor')).toBeNull();
   });
 });

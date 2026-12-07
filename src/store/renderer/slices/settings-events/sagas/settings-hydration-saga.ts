@@ -20,6 +20,16 @@ import {
 import { notificationVolumeHydrationStarted } from '../../user-preferences/user-preferences-slice';
 import { selectModelSelectionState } from '../../model/model-selectors';
 import { autoArchiveIdleAfterDaysCleared } from '../../sidebar-nav/sidebar-nav-slice';
+import {
+  setupScriptBannerHydrationSettled,
+  setupScriptBannerHydrationStarted,
+  setupScriptBannerStateCleared,
+} from '../../setup-scripts/setup-scripts-slice';
+import { SETUP_SCRIPT_BANNER_SETTINGS_PATH } from '$features/setup-scripts/banner-state';
+import {
+  resumePromptEnabledHydrated,
+  resumePromptThresholdHydrated,
+} from '$features/resume-cost/resume-cost-slice';
 
 import {
   fastModeHydrationStarted,
@@ -91,10 +101,16 @@ export function* hydrateSettingsOnceSaga() {
   yield* put(autoArchiveIdleAfterDaysCleared());
   yield* put(notificationVolumeHydrationStarted());
   yield* put(fastModeHydrationStarted());
+  yield* put(setupScriptBannerHydrationStarted());
   const snapshot = yield* call(readSettingsSnapshotSaga);
   if (snapshot) {
     yield* call(applySettingsChanges, snapshot.changes, snapshot.revision);
+    if (!snapshot.changes.some(({ path }) => path === SETUP_SCRIPT_BANNER_SETTINGS_PATH)) {
+      yield* put(setupScriptBannerHydrationSettled());
+    }
     yield* put(fastModeSupportReceived(snapshot.fastModeSupported));
+  } else {
+    yield* put(setupScriptBannerHydrationSettled());
   }
 }
 
@@ -103,12 +119,18 @@ function* settingsSnapshotLoop() {
   try {
     yield* put(notificationVolumeHydrationStarted());
     yield* put(fastModeHydrationStarted());
+    yield* put(setupScriptBannerHydrationStarted());
     const snapshot = yield* call(readSettingsSnapshotSaga);
     const revisions = new Map<string, number>();
     if (snapshot) {
       yield* call(applySettingsChanges, snapshot.changes, snapshot.revision);
+      if (!snapshot.changes.some(({ path }) => path === SETUP_SCRIPT_BANNER_SETTINGS_PATH)) {
+        yield* put(setupScriptBannerHydrationSettled());
+      }
       for (const { path } of snapshot.changes) revisions.set(path, snapshot.revision);
       yield* put(fastModeSupportReceived(snapshot.fastModeSupported));
+    } else {
+      yield* put(setupScriptBannerHydrationSettled());
     }
     while (true) {
       const first = yield* take(channel);
@@ -169,6 +191,9 @@ export function* settingsHydrationSaga() {
       // Settings-derived UI must not keep another host's (or a revoked
       // owner's) value while the new snapshot is read.
       yield* put(autoArchiveIdleAfterDaysCleared());
+      yield* put(setupScriptBannerStateCleared());
+      yield* put(resumePromptEnabledHydrated(null));
+      yield* put(resumePromptThresholdHydrated(null));
       if (!context) return;
       yield* all([
         call(settingsMigrationsSaga),

@@ -20,6 +20,7 @@ const TEST_WORKTREE_ROOT = '/repo/root';
 
 const preferences = vi.hoisted(() => ({
   githubLinkDefaultAction: 'show-choices' as GithubLinkDefaultAction,
+  terminalLinkDefaultAction: 'show-choices',
 }));
 const showAssistantContentMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 vi.mock('$features/home/assistant-panels', () => ({
@@ -83,7 +84,8 @@ vi.mock('$app/navigation', async (importOriginal) => {
 // Workspace entity lookup used to relativize absolute paths
 const workspaceRoots = vi.hoisted(() => ({
   worktreePath: '/repo/root' as string | undefined,
-  path: '/repo/clone',
+  repositoryPath: undefined as string | undefined,
+  path: '/repo/clone' as string | undefined,
 }));
 vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
   ...(await importOriginal<
@@ -622,6 +624,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
           filePathIsLiteral: true,
           line: undefined,
           openInAdjacentPanel: false,
+          preferDiffIfChanged: true,
         }),
       );
       expect(invokeIpcMock).not.toHaveBeenCalled();
@@ -666,6 +669,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
           filePathIsLiteral: true,
           line: undefined,
           openInAdjacentPanel: false,
+          preferDiffIfChanged: true,
         }),
       );
       expect(invokeIpcMock).not.toHaveBeenCalled();
@@ -681,6 +685,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
           filePathIsLiteral: true,
           line: 17,
           openInAdjacentPanel: false,
+          preferDiffIfChanged: true,
         }),
       );
       expect(invokeIpcMock).not.toHaveBeenCalled();
@@ -712,6 +717,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
             filePathIsLiteral: true,
             line,
             openInAdjacentPanel: false,
+            preferDiffIfChanged: true,
           }),
         );
       }
@@ -733,6 +739,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
           filePathIsLiteral: true,
           line: undefined,
           openInAdjacentPanel: false,
+          preferDiffIfChanged: true,
         }),
       );
       expect(invokeIpcMock).not.toHaveBeenCalled();
@@ -747,6 +754,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -784,6 +792,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
     expect(openBrowserPanelMock).not.toHaveBeenCalled();
@@ -802,8 +811,36 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
+  });
+
+  it('relativizes an absolute raw href under repositoryPath for plain-folder workspaces', async () => {
+    const prev = { ...workspaceRoots };
+    workspaceRoots.worktreePath = '';
+    workspaceRoots.repositoryPath = '/Users/clement/Documents/grandma-memorial';
+    workspaceRoots.path = undefined;
+    try {
+      const rawHref = '/Users/clement/Documents/grandma-memorial/hymn.mp3';
+      const result = await handleLink(resolvedUrl(rawHref), {
+        workspaceId: TEST_WORKSPACE_ID,
+        rawHref,
+      });
+
+      expect(result).toBe(true);
+      expect(reduxDispatchMock).toHaveBeenCalledWith(
+        openWorkspaceFile(TEST_WORKSPACE_ID, 'hymn.mp3', {
+          filePathIsLiteral: true,
+          line: undefined,
+          openInAdjacentPanel: false,
+          preferDiffIfChanged: true,
+        }),
+      );
+      expect(invokeIpcMock).not.toHaveBeenCalled();
+    } finally {
+      Object.assign(workspaceRoots, prev);
+    }
   });
 
   it('keeps exact relative and absolute ignored artifact paths in the owning workspace', async () => {
@@ -820,6 +857,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
     expect(reduxDispatchMock).toHaveBeenNthCalledWith(
@@ -828,6 +866,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -841,6 +880,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -901,6 +941,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
     expect(openBrowserPanelMock).not.toHaveBeenCalled();
@@ -919,6 +960,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: 42,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -936,6 +978,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: 17,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -954,6 +997,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: true,
+        preferDiffIfChanged: true,
       }),
     );
   });
@@ -985,6 +1029,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
         sourcePanelId: 'panel-chat',
       }),
     );
@@ -1094,6 +1139,7 @@ describe('handleLink – path-like targets → workspace file viewer', () => {
         filePathIsLiteral: true,
         line: undefined,
         openInAdjacentPanel: false,
+        preferDiffIfChanged: true,
       }),
     );
 
@@ -1259,6 +1305,25 @@ describe('handleLink – flipped http(s) routing and link action menu', () => {
       expect.objectContaining({ x: 40, y: 90, anchorElement: anchor }),
     );
     container.remove();
+  });
+
+  it('uses returnFocusElement as the menu anchorElement while keeping click coordinates', async () => {
+    const url = 'https://github.com/acme/widgets/pull/7';
+    const canvas = document.createElement('canvas');
+    const textarea = document.createElement('textarea');
+    const event = new MouseEvent('mouseup', { clientX: 120, clientY: 210 });
+    Object.defineProperty(event, 'target', { value: canvas });
+
+    const result = await handleLink(url, {
+      workspaceId: TEST_WORKSPACE_ID,
+      event,
+      returnFocusElement: textarea,
+    });
+
+    expect(result).toBe(true);
+    expect(showLinkActionMenuMock).toHaveBeenCalledWith(
+      expect.objectContaining({ x: 120, y: 210, anchorElement: textarea }),
+    );
   });
 
   it('plain click on a GitHub PR link shows the menu with kind pr', async () => {
@@ -1460,6 +1525,125 @@ describe('handleLink – loopback alias links open in the app', () => {
       true,
     );
     expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url });
+    expect(openBrowserPanelMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://claude.ai/oauth/authorize?code=1',
+    'https://example.com/docs',
+    'http://localhost:5173/',
+    'http://daemon.localhost:8312/',
+  ])(
+    'plain click opens LinkActionMenu with gitHubRef=null for %s when showActionMenuForWebLinks is set',
+    async (url) => {
+      const event = new MouseEvent('mouseup', { clientX: 64, clientY: 96 });
+
+      expect(
+        await handleLink(url, {
+          workspaceId: TEST_WORKSPACE_ID,
+          event,
+          showActionMenuForWebLinks: true,
+        }),
+      ).toBe(true);
+
+      expect(showLinkActionMenuMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url,
+          gitHubRef: null,
+          x: 64,
+          y: 96,
+          workspaceId: TEST_WORKSPACE_ID,
+        }),
+      );
+      expect(loadLinkedWorkspacesMock).not.toHaveBeenCalled();
+      expect(invokeIpcMock).not.toHaveBeenCalled();
+      expect(openBrowserPanelMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('honors saved githubLinkDefaultAction for GitHub issue/PR links when showActionMenuForWebLinks is set', async () => {
+    const url = 'https://github.com/acme/widgets/pull/7';
+
+    expect(
+      await handleLink(url, {
+        workspaceId: TEST_WORKSPACE_ID,
+        event: new MouseEvent('mouseup', { clientX: 10, clientY: 20 }),
+        showActionMenuForWebLinks: true,
+        githubLinkDefaultAction: 'copy-link',
+      }),
+    ).toBe(true);
+
+    expect(writeTextToClipboardMock).toHaveBeenCalledWith(url);
+    expect(showLinkActionMenuMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://claude.ai/oauth/authorize?code=1',
+    'http://localhost:5173/',
+    'http://daemon.localhost:8312/',
+    'https://example.com/docs',
+  ])(
+    'Cmd/Ctrl+Click opens %s directly in the workspace browser panel when showActionMenuForWebLinks is set',
+    async (url) => {
+      resolveBrowserLinkForOpenMock.mockResolvedValueOnce({ url: tunneledUrl, requestedUrl: url });
+
+      expect(
+        await handleLink(url, {
+          workspaceId: TEST_WORKSPACE_ID,
+          event: new MouseEvent('mouseup', { metaKey: true, ctrlKey: true }),
+          showActionMenuForWebLinks: true,
+        }),
+      ).toBe(true);
+
+      expect(resolveBrowserLinkForOpenMock).toHaveBeenCalledWith(url);
+      expect(openBrowserPanelMock).toHaveBeenCalledWith(tunneledUrl, undefined, undefined, url);
+      expect(showLinkActionMenuMock).not.toHaveBeenCalled();
+      expect(invokeIpcMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('Cmd/Ctrl+Click falls back to external browser without a workspaceId, and forceExternal always opens externally', async () => {
+    const url = 'https://claude.ai/oauth/authorize?code=1';
+
+    expect(
+      await handleLink(url, {
+        event: new MouseEvent('mouseup', { metaKey: true, ctrlKey: true }),
+        showActionMenuForWebLinks: true,
+      }),
+    ).toBe(true);
+    expect(invokeIpcMock).toHaveBeenLastCalledWith('shell:openExternal', { url });
+
+    expect(
+      await handleLink(url, {
+        workspaceId: TEST_WORKSPACE_ID,
+        event: new MouseEvent('mouseup'),
+        forceExternal: true,
+        showActionMenuForWebLinks: true,
+      }),
+    ).toBe(true);
+    expect(invokeIpcMock).toHaveBeenLastCalledWith('shell:openExternal', { url });
+    expect(showLinkActionMenuMock).not.toHaveBeenCalled();
+    expect(openBrowserPanelMock).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the external browser in a popped-out tab window where LinkActionMenu is not mounted', async () => {
+    const previousPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const url = 'https://claude.ai/oauth/authorize?code=tab-window';
+    window.history.pushState({}, '', '/tab-window/tw-1');
+    try {
+      expect(
+        await handleLink(url, {
+          workspaceId: TEST_WORKSPACE_ID,
+          event: new MouseEvent('mouseup', { clientX: 80, clientY: 60 }),
+          showActionMenuForWebLinks: true,
+        }),
+      ).toBe(true);
+    } finally {
+      window.history.pushState({}, '', previousPath || '/');
+    }
+
+    expect(invokeIpcMock).toHaveBeenCalledExactlyOnceWith('shell:openExternal', { url });
+    expect(showLinkActionMenuMock).not.toHaveBeenCalled();
     expect(openBrowserPanelMock).not.toHaveBeenCalled();
   });
 });

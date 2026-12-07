@@ -20,6 +20,7 @@
   import {
     faPlus,
     faArrowUpRightFromSquare,
+    faDownload,
     faPencil,
     faTrash,
   } from '@fortawesome/free-solid-svg-icons';
@@ -61,6 +62,7 @@
   import {
     createNotePersistRequested,
     deleteNotePersistRequested,
+    downloadNoteMarkdownRequested,
     updateNoteTitlePersistRequested,
   } from '$store/renderer/slices/workspace-notes/workspace-notes-slice';
   import { notify } from '$lib/components/patterns/notify';
@@ -69,7 +71,6 @@
   import ResourceIconTile from '$lib/components/shared/ResourceIconTile.svelte';
   import { isCmdClickModifier } from '$shared/utils/link-helpers';
   import { getNoteTooltip } from '$features/notes/utils/note-tooltip';
-  import { hasCustomSpecTitle } from '$lib/notes/spec-title';
 
   type PaneOpenEvent = MouseEvent | KeyboardEvent;
 
@@ -170,12 +171,6 @@
     startEditing(note.id, getNoteTitle(note));
   }
 
-  function getSpecBadge(note: Note): string | undefined {
-    return isSpecNote(note.id) && hasCustomSpecTitle(note.title)
-      ? m.workspace_contextItem_spec_label()
-      : undefined;
-  }
-
   // Context menu handlers
   function handleContextMenu(e: MouseEvent | KeyboardEvent, note: Note) {
     const position = getSidebarContextPosition(e);
@@ -216,6 +211,16 @@
       icon: faPencil,
       onClick: () => {
         startEditing(note.id, getNoteTitle(note));
+        closeContextMenu();
+      },
+    });
+
+    items.push({
+      id: 'download-markdown',
+      label: m.workspace_notes_downloadMarkdown_label(),
+      icon: faDownload,
+      onClick: () => {
+        appStore.dispatch(downloadNoteMarkdownRequested(workspaceId, note.id));
         closeContextMenu();
       },
     });
@@ -607,7 +612,6 @@
                   iconClass="relative w-(--row-icon-box-regular) text-ghost"
                   title={getNoteTitle(note)}
                   titleClass="cursor-text type-caption font-normal"
-                  badge={getSpecBadge(note)}
                   active={selectedNoteId === note.id}
                   indent={depth}
                   {indentSize}
@@ -672,7 +676,6 @@
                   iconClass="relative w-(--row-icon-box-regular) text-ghost"
                   title={getNoteTitle(note)}
                   titleClass="cursor-text type-caption font-normal"
-                  badge={getSpecBadge(note)}
                   active={selectedNoteId === note.id}
                   indent={depth}
                   {indentSize}
@@ -756,7 +759,6 @@
                   iconClass="relative w-(--row-icon-box-regular)"
                   title={getNoteTitle(note)}
                   titleClass="cursor-text type-caption font-normal"
-                  badge={getSpecBadge(note)}
                   active={selectedNoteId === note.id}
                   indent={depth}
                   {indentSize}

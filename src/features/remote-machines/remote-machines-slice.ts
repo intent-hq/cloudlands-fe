@@ -5,12 +5,26 @@ import type {
   MachineOrderKey,
   MachineOrderRow,
   MachineStrategy,
+  MachineTransferPreviewResult,
+  MachineTransferRequest,
+  MachineTransferRunResult,
   RemoteMachine,
   RemoteMachineFailure,
   RemoteMachineListener,
 } from '$shared/types/remote-machines';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
-import type { RemoteMachineOperation, RemoteMachinesState } from './remote-machines-types';
+import type {
+  MachineTransferSliceState,
+  RemoteMachineOperation,
+  RemoteMachinesState,
+} from './remote-machines-types';
+
+const initialTransferState: MachineTransferSliceState = {
+  previewLoading: false,
+  preview: null,
+  running: false,
+  result: null,
+};
 
 export const initialState: RemoteMachinesState = {
   supported: false,
@@ -20,6 +34,7 @@ export const initialState: RemoteMachinesState = {
   order: null,
   orderSaving: null,
   machineStrategy: false,
+  machineTransfer: false,
   strategy: null,
   strategySaving: null,
   machines: {},
@@ -27,6 +42,8 @@ export const initialState: RemoteMachinesState = {
   executorBackends: null,
   pending: {},
   failures: {},
+  dismissedSetupFailures: {},
+  transfer: initialTransferState,
 };
 
 export const remoteMachinesRefreshRequested = createAction('remoteMachines/refreshRequested');
@@ -56,6 +73,8 @@ export const remoteMachinesLoaded = createAction<
       order?: MachineOrderRow[] | null;
       /** `machineStrategy: 1`; absent counts as unsupported. */
       machineStrategy?: boolean;
+      /** `machineTransfer: 1`; absent counts as unsupported. */
+      machineTransfer?: boolean;
       /** The `strategy` of `remoteMachines.order`; null when unread or unsupported. */
       strategy?: MachineStrategy | null;
       machines: RemoteMachine[];
@@ -134,6 +153,28 @@ export const executorBackendRevoked = createAction<[credentialId: string]>(
 export const remoteMachineFailureDismissed = createAction<[key: string]>(
   'remoteMachines/failureDismissed',
 );
+/** One failed setup of an agent: the agent and when that run ended (or started; both are optional). */
+export const agentSetupFailureKey = (
+  agentId: string,
+  setup: { finishedAt?: string; startedAt?: string } | undefined,
+) => `${agentId}|${setup?.finishedAt ?? setup?.startedAt ?? ''}`;
+/** Hide an agent's failed setup in its chat status bar (`agentSetupFailureKey`). */
+export const agentSetupFailureDismissed = createAction<[key: string]>(
+  'remoteMachines/setupFailureDismissed',
+);
+export const machineTransferPreviewRequested = createAction<[request: MachineTransferRequest]>(
+  'remoteMachines/transferPreviewRequested',
+);
+export const machineTransferPreviewSettled = createAction<[preview: MachineTransferPreviewResult]>(
+  'remoteMachines/transferPreviewSettled',
+);
+export const machineTransferRunRequested = createAction<[request: MachineTransferRequest]>(
+  'remoteMachines/transferRunRequested',
+);
+export const machineTransferRunSettled = createAction<[result: MachineTransferRunResult]>(
+  'remoteMachines/transferRunSettled',
+);
+export const machineTransferReset = createAction('remoteMachines/transferReset');
 
 function omit<T>(map: Record<string, T>, key: string): Record<string, T> {
   if (!(key in map)) return map;
@@ -143,7 +184,11 @@ function omit<T>(map: Record<string, T>, key: string): Record<string, T> {
 }
 
 export const remoteMachinesReducer = createReducer<RemoteMachinesState>(initialState);
-remoteMachinesReducer.with(backendReconnected, () => initialState);
+// Dismissals are the user's for this session, not backend state.
+remoteMachinesReducer.with(backendReconnected, (state) => ({
+  ...initialState,
+  dismissedSetupFailures: state.dismissedSetupFailures,
+}));
 remoteMachinesReducer.with(remoteMachinesLoaded, (state, { payload: [snapshot] }) => {
   const machineOrder = snapshot.supported && snapshot.machineOrder === true;
   const machineStrategy = machineOrder && snapshot.machineStrategy === true;
@@ -158,6 +203,7 @@ remoteMachinesReducer.with(remoteMachinesLoaded, (state, { payload: [snapshot] }
     localFingerprint: snapshot.localFingerprint,
     executorBackends: snapshot.executorBackends,
     machineStrategy,
+    machineTransfer: snapshot.supported && snapshot.machineTransfer === true,
     strategy: machineStrategy ? (snapshot.strategy ?? null) : null,
   };
 });
@@ -221,4 +267,29 @@ remoteMachinesReducer.with(executorBackendRevoked, (state, { payload: [credentia
 remoteMachinesReducer.with(remoteMachineFailureDismissed, (state, { payload: [key] }) => ({
   ...state,
   failures: omit(state.failures, key),
+}));
+remoteMachinesReducer.with(agentSetupFailureDismissed, (state, { payload: [key] }) =>
+  state.dismissedSetupFailures[key]
+    ? state
+    : { ...state, dismissedSetupFailures: { ...state.dismissedSetupFailures, [key]: true } },
+);
+remoteMachinesReducer.with(machineTransferPreviewRequested, (state) => ({
+  ...state,
+  transfer: { ...state.transfer, previewLoading: true },
+}));
+remoteMachinesReducer.with(machineTransferPreviewSettled, (state, { payload: [preview] }) => ({
+  ...state,
+  transfer: { ...state.transfer, previewLoading: false, preview },
+}));
+remoteMachinesReducer.with(machineTransferRunRequested, (state) => ({
+  ...state,
+  transfer: { ...state.transfer, running: true, result: null },
+}));
+remoteMachinesReducer.with(machineTransferRunSettled, (state, { payload: [result] }) => ({
+  ...state,
+  transfer: { ...state.transfer, running: false, result },
+}));
+remoteMachinesReducer.with(machineTransferReset, (state) => ({
+  ...state,
+  transfer: initialTransferState,
 }));

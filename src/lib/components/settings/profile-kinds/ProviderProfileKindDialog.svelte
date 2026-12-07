@@ -136,6 +136,8 @@
     onSignIn?: () => void;
     onRetry?: () => void;
     onSwitchToAdvanced?: () => void;
+    /** Claude Token: launch the guided `claude setup-token` browser flow. */
+    onGuidedTokenSignIn?: () => void;
   }
 
   let {
@@ -185,6 +187,7 @@
     onSignIn,
     onRetry,
     onSwitchToAdvanced,
+    onGuidedTokenSignIn,
   }: Props = $props();
 
   /** A provider with one specialized kind (Grok, Droid, Cursor, Auggie) skips the picker. */
@@ -427,6 +430,7 @@
           disabled={fieldsDisabled}
           {secretDisabled}
           {keyCheck}
+          {onGuidedTokenSignIn}
         />
       {:else if kind === 'advanced'}
         <ProviderProfileEnvEditor

@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   showSaveDialog: vi.fn(),
   stat: vi.fn(),
   copyFile: vi.fn(),
+  writeFile: vi.fn(),
   open: vi.fn(),
   unlink: vi.fn(),
   renameWithRetry: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock('fs', () => ({
     promises: {
       stat: mocks.stat,
       copyFile: mocks.copyFile,
+      writeFile: mocks.writeFile,
       open: mocks.open,
       unlink: mocks.unlink,
     },
@@ -39,6 +41,7 @@ vi.mock('fs', () => ({
   promises: {
     stat: mocks.stat,
     copyFile: mocks.copyFile,
+    writeFile: mocks.writeFile,
     open: mocks.open,
     unlink: mocks.unlink,
   },
@@ -225,6 +228,46 @@ describe('file:download-attachment IPC handler', () => {
       '/home/u/worktrees/ws-1/.intent/attachments/photo.png',
       expect.stringMatching(TEMP_PATH_RE),
     );
+  });
+
+  it('local backend: resolves plain-folder workspaces via repositoryPath when worktreePath and path are absent or empty', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/hymn.mp3', canceled: false });
+    mocks.backendRequest.mockResolvedValue({
+      workspace: {
+        worktreePath: '',
+        repositoryPath: '/Users/clement/Documents/grandma-memorial',
+        path: '',
+      },
+    });
+
+    const result = await getDownloadAttachmentHandler()(
+      {},
+      { workspaceId: 'small-mouse', path: 'hymn.mp3', fileName: 'hymn.mp3' },
+    );
+
+    expect(mocks.copyFile).toHaveBeenCalledWith(
+      '/Users/clement/Documents/grandma-memorial/hymn.mp3',
+      expect.stringMatching(/^\/dest\/hymn\.mp3\.\d+-[a-z0-9]+\.tmp$/),
+    );
+    expect(result).toEqual({ success: true, data: { filePath: '/dest/hymn.mp3' } });
+  });
+
+  it('local backend: prefers repositoryPath over path and handles a trailing slash on the root', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/photo.png', canceled: false });
+    mocks.backendRequest.mockResolvedValue({
+      workspace: {
+        repositoryPath: '/home/u/plain-folder/',
+        path: '/home/u/legacy-path',
+      },
+    });
+
+    const result = await getDownloadAttachmentHandler()({}, request);
+
+    expect(mocks.copyFile).toHaveBeenCalledWith(
+      '/home/u/plain-folder/.intent/attachments/photo.png',
+      expect.stringMatching(TEMP_PATH_RE),
+    );
+    expect(result).toEqual({ success: true, data: { filePath: '/dest/photo.png' } });
   });
 
   it('remote window: ignores a same-ID local workspace and owns the transfer on the sender backend', async () => {
@@ -506,6 +549,51 @@ describe('file:download-attachment IPC handler', () => {
     expect(mocks.withTransferConnection).not.toHaveBeenCalled();
   });
 
+  it('streams a workspace asset download via note.readAssetChunk', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/report.pdf', canceled: false });
+    const bytes = Buffer.from('%PDF-1.7 remote report');
+    mocks.backendRequest.mockResolvedValue({
+      assetId: 'm1-abcd1234.pdf',
+      mimeType: 'application/pdf',
+      content: bytes.toString('base64'),
+      bytesRead: bytes.length,
+      size: bytes.length,
+    });
+    const write = vi.fn().mockResolvedValue({ bytesWritten: bytes.length });
+    const close = vi.fn().mockResolvedValue(undefined);
+    mocks.open.mockResolvedValue({ write, close });
+
+    const result = await getDownloadAttachmentHandler()(
+      {},
+      { workspaceId: 'ws-1', assetId: 'm1-abcd1234.pdf', fileName: 'report.pdf' },
+    );
+
+    expect(result).toEqual({ success: true, data: { filePath: '/dest/report.pdf' } });
+    expect(mocks.backendRequest).toHaveBeenCalledWith('note.readAssetChunk', {
+      workspaceId: 'ws-1',
+      asset: 'm1-abcd1234.pdf',
+      offset: 0,
+      length: 16 * 1024 * 1024,
+    });
+    expect(write).toHaveBeenCalledWith(bytes, 0);
+    expect(close).toHaveBeenCalled();
+    expect(mocks.copyFile).not.toHaveBeenCalled();
+  });
+
+  it.each(['.', '..'])(
+    'rejects dot-segment assetId %s in download schema validation',
+    async (badId) => {
+      const { FileDownloadAttachmentSchema } = await import('../../../../main/ipc-schemas');
+      expect(
+        FileDownloadAttachmentSchema.safeParse({
+          workspaceId: 'ws-1',
+          assetId: badId,
+          fileName: 'report.pdf',
+        }).success,
+      ).toBe(false);
+    },
+  );
+
   it('returns a DOWNLOAD_FAILED error naming the attachment when the fetch fails', async () => {
     mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/photo.png', canceled: false });
     mocks.backendRequest.mockRejectedValue(new Error('daemon unreachable'));
@@ -520,5 +608,80 @@ describe('file:download-attachment IPC handler', () => {
       },
     });
     expect(result.error.message).not.toContain('daemon unreachable');
+  });
+});
+
+function getSaveMarkdownHandler(): Function {
+  setupFileIPC();
+  const handler = mocks.handlers.get(IPC_CHANNELS.FILE.SAVE_MARKDOWN);
+  expect(handler).toBeDefined();
+  return handler as Function;
+}
+
+describe('file:save-markdown IPC handler', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.handlers.clear();
+    mocks.writeFile.mockResolvedValue(undefined);
+    mocks.unlink.mockResolvedValue(undefined);
+    mocks.renameWithRetry.mockResolvedValue(undefined);
+  });
+
+  it('prompts with a .md filter and writes UTF-8 atomically', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/Spec.md', canceled: false });
+
+    const result = await getSaveMarkdownHandler()(
+      {},
+      { content: '# Spec\n\nDetails', fileName: 'Spec.md' },
+    );
+
+    expect(mocks.showSaveDialog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        defaultPath: 'Spec.md',
+        filters: [{ name: expect.any(String), extensions: ['md'] }],
+      }),
+    );
+    const stagedPath = mocks.writeFile.mock.calls[0]?.[0];
+    expect(stagedPath).toMatch(/^\/dest\/Spec\.md\.\d+-[a-z0-9]+\.tmp$/);
+    expect(mocks.writeFile).toHaveBeenCalledWith(stagedPath, '# Spec\n\nDetails', 'utf-8');
+    expect(mocks.renameWithRetry).toHaveBeenCalledWith(stagedPath, '/dest/Spec.md');
+    expect(result).toEqual({ success: true, data: { filePath: '/dest/Spec.md' } });
+  });
+
+  it('sanitizes traversal segments and appends .md when missing', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/plan.md', canceled: false });
+
+    await getSaveMarkdownHandler()({}, { content: 'body', fileName: '../nested/plan' });
+
+    expect(mocks.showSaveDialog).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultPath: '..-nested-plan.md' }),
+    );
+  });
+
+  it('returns canceled without writing when the save dialog is dismissed', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: undefined, canceled: true });
+
+    const result = await getSaveMarkdownHandler()({}, { content: 'body', fileName: 'Spec.md' });
+
+    expect(result).toEqual({ success: false, canceled: true });
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+    expect(mocks.renameWithRetry).not.toHaveBeenCalled();
+  });
+
+  it('cleans up the temp file and returns SAVE_MARKDOWN_FAILED when rename fails', async () => {
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/Spec.md', canceled: false });
+    mocks.renameWithRetry.mockRejectedValue(new Error('disk full'));
+
+    const result = await getSaveMarkdownHandler()({}, { content: 'body', fileName: 'Spec.md' });
+
+    const stagedPath = mocks.writeFile.mock.calls[0]?.[0];
+    expect(mocks.unlink).toHaveBeenCalledWith(stagedPath);
+    expect(result).toEqual({
+      success: false,
+      error: {
+        code: 'SAVE_MARKDOWN_FAILED',
+        message: expect.stringContaining('Spec.md'),
+      },
+    });
   });
 });

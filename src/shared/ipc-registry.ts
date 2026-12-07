@@ -12,6 +12,7 @@
  * answers `browserFallback(payload)` where no desktop bridge exists (browser build,
  * tests). Write a custom seeder only when the browser build needs more than that.
  */
+import type { ProviderAuthCallbackRelayResult } from './provider-auth-flow';
 import type { SshSetupDefaults, SshSetupStartResult } from './types/machine-setup';
 import type { MachineRailState } from './types/machine-rail';
 import type { PairLinkCommitResult } from './types/pair-link';
@@ -99,6 +100,11 @@ const releaseNotesUnavailable = () => ({
 const userActivityUnavailable = () => ({
   success: false,
   error: 'User-activity read tracking is not available in this build',
+});
+// Browser builds fall back to a Blob download when there is no native save dialog.
+const saveMarkdownUnavailable = () => ({
+  success: false,
+  unsupported: true,
 });
 
 export const IPC_CHANNELS = {
@@ -301,6 +307,15 @@ export const IPC_CHANNELS = {
     GET_PATHS: 'providers:get-paths',
     CHECK_SINGLE: 'providers:check-single',
   },
+  PROVIDER_AUTH_FLOW: {
+    /** Renderer → main: bind local loopback OAuth callback relay for a remote daemon. */
+    START_CALLBACK_RELAY: forwarded(
+      'provider-auth-flow:start-callback-relay',
+      () => ({ ok: false, unsupported: true }) satisfies ProviderAuthCallbackRelayResult,
+    ),
+    /** Renderer → main: close any active loopback OAuth callback relay. */
+    STOP_CALLBACK_RELAY: forwarded('provider-auth-flow:stop-callback-relay', ok),
+  },
 
   // File Management
   FILE: {
@@ -323,6 +338,7 @@ export const IPC_CHANNELS = {
     GET_DIRECTORY_STATUS: 'file:getDirectoryStatus',
     DOWNLOAD: 'file:download',
     DOWNLOAD_ATTACHMENT: 'file:download-attachment',
+    SAVE_MARKDOWN: forwarded('file:save-markdown', saveMarkdownUnavailable),
   },
 
   // Notes Primitives (ws-block rendering)
@@ -1476,6 +1492,10 @@ export const IPC_CHANNELS = {
     /** Claim a held node invite on the window's backend. */
     INVITE_CLAIM: 'remote-machines:invite-claim',
     INVITE_DISCARD: 'remote-machines:invite-discard',
+    /** Preview copy-only transfer of runners, cloud entries, order, and saved hosts to a target host. */
+    TRANSFER_PREVIEW: 'remote-machines:transfer-preview',
+    /** Execute copy-only transfer of runners, cloud entries, order, and saved hosts to a target host. */
+    TRANSFER_RUN: 'remote-machines:transfer-run',
   },
 
   // Set up a new machine over SSH (Labs). The start payload carries the SSH

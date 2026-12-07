@@ -365,6 +365,7 @@ describe('daemonEventsSaga', () => {
       'terminal:exit',
       'settings:changed',
       'providers:profiles-changed',
+      'providers:auth-flow-changed',
       'workspace:tokenUsage-changed',
       'workspace:context-changed',
       'workspace:activity-changed',

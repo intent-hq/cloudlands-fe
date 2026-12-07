@@ -314,6 +314,8 @@ describe('getFileChangesFromMessage', () => {
       const variants = [
         'workspace_api_workspace-mcp',
         'mcp__workspace-mcp__workspace_api',
+        'mcp_workspace-mcp_workspace_api',
+        'Run mcp_workspace-mcp_workspace_api',
         '//local/mcp/workspace_api',
         'workspace-mcp_workspace_api',
       ];

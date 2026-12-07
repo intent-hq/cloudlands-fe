@@ -49,6 +49,10 @@ interface HostCapabilities {
   agentSteer?: 1;
   /** `agent.retrySetup`: retry a remote agent's failed setup (PROTOCOL `methods/nodes.md`). */
   remoteSetupRetry?: 1;
+  /** Resume cost: persisted `contextUsage.cacheExpiresAt`, `compactable`, `agent.compact` (PROTOCOL `methods/agents.md`). */
+  agentCompact?: 1;
+  /** Resume cost: `agent.handOff` and retired transcript reads (PROTOCOL `methods/agents.md`). */
+  agentHandOff?: 1;
   /** `github.repos.owners/create` and, with `gitlabCheckout`, `sourceControl.checkout.namespaces/createProject`. */
   repoCreate?: 1;
   /** `Workspace.parentWorkspaceId` + `workspace.create { parentWorkspaceId }` (workspace lineage). */
@@ -118,6 +122,8 @@ export function parsePrincipalSnapshot(hello: unknown, value: unknown): Principa
     ...(bag.conversationGoal === 1 ? { conversationGoal: 1 as const } : {}),
     ...(bag.agentSteer === 1 ? { agentSteer: 1 as const } : {}),
     ...(bag.remoteSetupRetry === 1 ? { remoteSetupRetry: 1 as const } : {}),
+    ...(bag.agentCompact === 1 ? { agentCompact: 1 as const } : {}),
+    ...(bag.agentHandOff === 1 ? { agentHandOff: 1 as const } : {}),
     ...(bag.repoCreate === 1 ? { repoCreate: 1 as const } : {}),
     ...(bag.workspaceLineage === 1 ? { workspaceLineage: 1 as const } : {}),
     ...(bag.lineageSenderVerified === 1 ? { lineageSenderVerified: 1 as const } : {}),

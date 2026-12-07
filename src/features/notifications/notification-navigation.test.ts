@@ -144,6 +144,25 @@ describe('handleNotificationNavigate', () => {
     );
   });
 
+  it('forwards workspace asset identity from a dock handoff target', async () => {
+    await handleNotificationNavigate({
+      workspaceId: 'workspace-one',
+      workspaceTarget: {
+        type: 'file',
+        filePath: 'm1-report.pdf',
+        assetId: 'm1-report.pdf',
+        assetName: 'Quarterly report.pdf',
+      },
+    });
+    expect(dispatchSpy).toHaveBeenCalledWith(
+      openWorkspaceFile('workspace-one', 'm1-report.pdf', {
+        assetId: 'm1-report.pdf',
+        assetName: 'Quarterly report.pdf',
+        filePathIsLiteral: true,
+      }),
+    );
+  });
+
   it('does not open a stale note when a newer conversation overtakes navigation', async () => {
     let finishOlder!: () => void;
     mocks.route.mockReturnValueOnce(new Promise<void>((resolve) => (finishOlder = resolve)));

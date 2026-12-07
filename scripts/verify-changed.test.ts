@@ -27,6 +27,7 @@ import {
   collectChangedFiles,
   createVerificationPlan,
   CT_RELATED_CAP,
+  ctFanOut,
   expandInputPaths,
   findRelatedCtTests,
   importBase,
@@ -2070,12 +2071,71 @@ describe('verification planning', () => {
     expect(skipped.checks.filter((check) => check.id.startsWith('ct-'))).toEqual([]);
     expect(skipped.skipped).toMatchObject([{ id: 'ct-full', reasons: [reason] }]);
 
-    expect(
-      createVerificationPlan(['src/lib/Shared.svelte'], {
-        ...options,
-        ctTests: ctTests.slice(1),
-      }).checks.find((check) => check.id === 'ct-related')?.args,
-    ).toHaveLength(4 + CT_RELATED_CAP);
+    // A changed spec still runs when the sweep it is part of is deferred.
+    const withSpec = createVerificationPlan(['src/lib/Shared.svelte', ctTests[3]], {
+      ...options,
+      skipCtFull: true,
+    });
+    expect(withSpec.checks.filter((check) => check.id.startsWith('ct-'))).toMatchObject([
+      { id: 'ct-related', args: ['run', 'test:ct', '--', '--retries=2', ctTests[3]] },
+    ]);
+
+    const underCap = createVerificationPlan(['src/lib/Shared.svelte'], {
+      ...options,
+      ctTests: ctTests.slice(1),
+    });
+    expect(underCap.checks.find((check) => check.id === 'ct-related')?.args).toHaveLength(
+      4 + CT_RELATED_CAP,
+    );
+    expect(underCap.ctFanOut).toEqual([]);
+  });
+
+  it('attributes a wide component test fan-out to the importer that causes it', () => {
+    const hubSpecs = Array.from(
+      { length: CT_RELATED_CAP },
+      (_, index) => `src/lib/__tests__/hub-${index}.ct.spec.ts`,
+    );
+    const iconSpec = 'src/lib/__tests__/icon.ct.spec.ts';
+    const ctTests = [...hubSpecs, iconSpec];
+    const root = fixtureRoot({
+      'src/lib/Icon.svelte': '<svg />',
+      'src/lib/Unrelated.svelte': '<p />',
+      'src/lib/Card.svelte': "<script>import Icon from './Icon.svelte';</script>",
+      'src/lib/ToolLabel.svelte': "<script>import Icon from './Icon.svelte';</script>",
+      'src/lib/Feed.svelte': "<script>import ToolLabel from './ToolLabel.svelte';</script>",
+      [iconSpec]: "import Card from '../Card.svelte';",
+      ...Object.fromEntries(hubSpecs.map((spec) => [spec, "import Feed from '../Feed.svelte';"])),
+    });
+    const options = { root, ctTests };
+    const changed = ['src/lib/Icon.svelte', 'src/lib/Unrelated.svelte', iconSpec];
+
+    const [entry, ...rest] = ctFanOut(changed, options);
+    expect(rest).toEqual([]);
+    expect(entry).toMatchObject({
+      file: 'src/lib/Icon.svelte',
+      specs: CT_RELATED_CAP + 1,
+      via: 'src/lib/ToolLabel.svelte',
+      viaSpecs: CT_RELATED_CAP,
+    });
+    expect(entry.path.slice(0, 3)).toEqual([
+      'src/lib/Icon.svelte',
+      'src/lib/ToolLabel.svelte',
+      'src/lib/Feed.svelte',
+    ]);
+    expect(hubSpecs).toContain(entry.path[3]);
+    expect(entry.path).toHaveLength(4);
+
+    const plan = createVerificationPlan(changed, { ...options, skipCtFull: true });
+    expect(plan.ctFanOut).toEqual([entry]);
+    const lines: string[] = [];
+    printPlan(plan, true, (line: string) => lines.push(line));
+    expect(lines).toContain(
+      `  - src/lib/Icon.svelte: ${CT_RELATED_CAP + 1} spec(s), ${CT_RELATED_CAP} via src/lib/ToolLabel.svelte`,
+    );
+    expect(lines).toContain(`      ${entry.path.join(' -> ')}`);
+    expect(lines).toContainEqual(
+      expect.stringContaining('Playwright component tests (changed specs)'),
+    );
   });
 
   it('selects preview-based behavior tests through imports without inferring sibling files', () => {

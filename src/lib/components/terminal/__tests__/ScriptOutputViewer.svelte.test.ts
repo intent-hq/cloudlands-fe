@@ -29,6 +29,8 @@ const SYSTEM_DEFAULT =
 
 const {
   xtermMock,
+  webLinksMock,
+  handleTerminalLinkClickMock,
   fontReadableRef,
   scriptState,
   scriptSelectorArgs,
@@ -41,6 +43,8 @@ const {
   mockGetDefinition,
 } = vi.hoisted(() => ({
   xtermMock: { instances: [] as any[], constructorOptions: [] as any[] },
+  webLinksMock: { handlers: [] as Array<(event: MouseEvent, uri: string) => void> },
+  handleTerminalLinkClickMock: vi.fn(),
   fontReadableRef: { value: null as any },
   scriptState: { byWorkspaceId: {} as Record<string, Record<string, any>> },
   scriptSelectorArgs: [] as unknown[][],
@@ -91,6 +95,7 @@ vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
 vi.mock('@xterm/xterm', () => {
   class MockTerminal {
     element = document.createElement('div');
+    textarea = document.createElement('textarea');
     options: any;
     open = vi.fn((container: HTMLElement) => container.appendChild(this.element));
     loadAddon = vi.fn();
@@ -99,6 +104,7 @@ vi.mock('@xterm/xterm', () => {
     write = vi.fn();
     reset = vi.fn();
     dispose = vi.fn();
+    hasSelection = vi.fn(() => false);
     buffer = { active: { viewportY: 0, baseY: 0 } };
     viewportListeners: Array<() => void> = [];
     onScroll = vi.fn((fn: () => void) => this.listen(fn));
@@ -128,7 +134,15 @@ vi.mock('@xterm/addon-fit', () => ({
   },
 }));
 vi.mock('@xterm/addon-web-links', () => ({
-  WebLinksAddon: class {},
+  WebLinksAddon: class {
+    constructor(handler?: (event: MouseEvent, uri: string) => void) {
+      if (handler) webLinksMock.handlers.push(handler);
+    }
+  },
+}));
+
+vi.mock('$features/terminal/utils/terminal-link', () => ({
+  handleTerminalLinkClick: handleTerminalLinkClickMock,
 }));
 
 vi.mock('$features/terminal/terminal-theme-manager', () => ({
@@ -300,6 +314,8 @@ describe('ScriptOutputViewer.svelte code-font wiring', () => {
     vi.clearAllMocks();
     xtermMock.instances.length = 0;
     xtermMock.constructorOptions.length = 0;
+    webLinksMock.handlers.length = 0;
+    handleTerminalLinkClickMock.mockClear();
     scriptSelectorArgs.length = 0;
     lifecycleGate.hidesAgentLifecycleActions = false;
     outputReadableRef.value = null;
@@ -485,6 +501,8 @@ describe('retained output viewer lifecycle', () => {
     vi.clearAllMocks();
     xtermMock.instances.length = 0;
     xtermMock.constructorOptions.length = 0;
+    webLinksMock.handlers.length = 0;
+    handleTerminalLinkClickMock.mockClear();
     scriptSelectorArgs.length = 0;
     outputReadableRef.value = null;
     runtimeReadableRef.value = null;
@@ -1165,5 +1183,39 @@ describe('retained output viewer lifecycle', () => {
     await fireEvent.click(jump()!);
     expect(terminal.scrollToBottom).toHaveBeenCalledTimes(1);
     expect(jump()).toBeNull();
+  });
+
+  it('routes WebLinksAddon and OSC 8 link clicks through handleTerminalLinkClick', async () => {
+    outputReadableRef.value = createControllableReadable({
+      chunks: [
+        { text: 'https://github.com/intent-hq/cloudlands-fe/pull/5328\n', timestamp: 'now' },
+      ],
+      dropped: 0,
+    });
+    render(ScriptOutputViewer, { props: { workspaceId: 'ws-failed', scriptId: 's-1' } });
+    await waitForXTermInit();
+
+    const terminal = xtermMock.instances[0];
+    const plainEvent = new MouseEvent('mouseup', { button: 0, clientX: 40, clientY: 60 });
+    const prUrl = 'https://github.com/intent-hq/cloudlands-fe/pull/5328';
+    webLinksMock.handlers.at(-1)!(plainEvent, prUrl);
+
+    expect(handleTerminalLinkClickMock).toHaveBeenLastCalledWith(plainEvent, prUrl, {
+      workspaceId: 'ws-failed',
+      container: expect.any(HTMLDivElement),
+      returnFocusElement: terminal.textarea,
+      hasSelection: expect.any(Function),
+    });
+
+    const oscEvent = new MouseEvent('mouseup', { button: 0, clientX: 70, clientY: 90 });
+    const daemonUrl = 'http://daemon.localhost:5988/';
+    terminal.options.linkHandler.activate(oscEvent, daemonUrl);
+
+    expect(handleTerminalLinkClickMock).toHaveBeenLastCalledWith(oscEvent, daemonUrl, {
+      workspaceId: 'ws-failed',
+      container: expect.any(HTMLDivElement),
+      returnFocusElement: terminal.textarea,
+      hasSelection: expect.any(Function),
+    });
   });
 });

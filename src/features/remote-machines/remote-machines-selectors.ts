@@ -37,6 +37,15 @@ export const selectRemoteMachinesVisible = store.createSelector(
   (state) => state.remoteMachines?.supported === true,
 );
 
+/** Copy-only machine transfer shows while the backend advertises `machineTransfer: 1`. */
+export const selectMachineTransferSupported = store.createSelector(
+  (state) =>
+    state.remoteMachines?.supported === true && state.remoteMachines?.machineTransfer === true,
+);
+
+/** Active machine transfer preview/run state. */
+export const selectMachineTransfer = store.createSelector((state) => state.remoteMachines.transfer);
+
 /**
  * Remote-ready marks and the Default's "Use on remote machines" option: only
  * with remote machines visible and a backend that stores the choice. Never on
@@ -104,6 +113,11 @@ export const selectLocalMachineFingerprint = store.createSelector(
 
 export const selectRemoteMachineOperations = store.createSelector(
   (state) => state.remoteMachines.pending,
+);
+
+/** Agent setup failures dismissed this session, by `agentSetupFailureKey`. */
+export const selectDismissedSetupFailures = store.createSelector(
+  (state) => state.remoteMachines.dismissedSetupFailures,
 );
 
 export const selectRemoteMachineFailures = store.createSelector(

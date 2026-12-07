@@ -50,6 +50,7 @@ import {
   setCodeFontFamily,
   setGroupByRepo,
   setGithubLinkDefaultAction,
+  setTerminalLinkDefaultAction,
   setHasCompletedProviderSetup,
   providerSetupHydrated,
   setLabsMultiplayerEnabled,
@@ -65,6 +66,7 @@ import {
   setPauseAnimationsWhenUnfocused,
   setReduceMotionOnBattery,
   setShowArchived,
+  setShowContextUsageInPromptBox,
   setShowReasoningBlocks,
   setShellTransparencyEnabled,
   setMenuBarAutoHide,
@@ -222,6 +224,7 @@ describe('userPreferencesPersistenceSaga', () => {
       'chat:contentWidth': '800',
       'chat:collapseToolRuns': false,
       'chat:collapseIntermediateOutput': true,
+      'appearance:showContextUsageInPromptBox': true,
       'chat:forceSendSteers': true,
       'appearance:shellTransparencyEnabled': false,
       'appearance:menuBarAutoHide': true,
@@ -238,6 +241,7 @@ describe('userPreferencesPersistenceSaga', () => {
       activityLogPresets: [preset],
       'language-preference': 'de',
       'github-links:defaultAction': 'copy-link',
+      'terminal-links:defaultAction': 'open-in-browser',
     };
     mocks.getJSON.mockImplementation((key: string) => stored[key]);
     const dispatch = vi.fn();
@@ -258,6 +262,7 @@ describe('userPreferencesPersistenceSaga', () => {
       [setChatContentWidth('800')],
       [setCollapseToolRuns(false)],
       [setCollapseIntermediateOutput(true)],
+      [setShowContextUsageInPromptBox(true)],
       [setForceSendSteers(true)],
       [setShellTransparencyEnabled(false)],
       [setMenuBarAutoHide(true)],
@@ -274,6 +279,7 @@ describe('userPreferencesPersistenceSaga', () => {
       [hydrateActivityLogPresets([preset])],
       [setLanguagePreference('de')],
       [setGithubLinkDefaultAction('copy-link')],
+      [setTerminalLinkDefaultAction('open-in-browser')],
       [userPreferencesHydrated()],
     ]);
     expect(mocks.applyLanguagePreference.mock.calls).toEqual([]);

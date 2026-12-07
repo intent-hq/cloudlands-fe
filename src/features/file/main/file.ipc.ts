@@ -35,9 +35,11 @@ import {
   FileGetTreeWithSizesSchema,
   FileDownloadSchema,
   FileDownloadAttachmentSchema,
+  FileSaveMarkdownSchema,
 } from '../../../main/ipc-schemas';
 import { execAsync } from '../../../shared/git/git-env';
 import { renameWithRetry } from '../../../shared/main/file-sync-utils';
+import { getWorkspaceRootPath } from '../../../shared/workspace-root-path';
 import { createZipFromPaths } from '../../debug-export/main/zip-utils';
 import {
   shouldUseTransferConnection,
@@ -851,7 +853,7 @@ export function setupFileIPC() {
         event,
         validated,
       ): Promise<IpcResponse<FileIpc.DownloadAttachmentResponse> & { canceled?: boolean }> => {
-        const { workspaceId, path: sourcePath, fileName } = validated;
+        const { workspaceId, path: sourcePath, assetId, fileName } = validated;
         try {
           // Bind the source before the native dialog yields: changing the
           // window's connection must never retarget this download.
@@ -868,63 +870,109 @@ export function setupFileIPC() {
           // never truncates or partially overwrites the chosen destination.
           const randomSuffix = Math.random().toString(36).substring(2, 8);
           const tempPath = `${filePath}.${Date.now()}-${randomSuffix}.tmp`;
+          const streamChunksToTemp = async (
+            readChunk: (offset: number) => Promise<FileIpc.ReadChunkResponse>,
+            methodLabel: string,
+          ) => {
+            const handle = await fs.open(tempPath, 'w');
+            try {
+              let offset = 0;
+              for (;;) {
+                const chunk = await readChunk(offset);
+                // PROTOCOL §5.9 guarantees content decodes to bytesRead
+                // bytes; fail loudly rather than reassemble a corrupt
+                // file if they ever diverge.
+                const buffer = Buffer.from(chunk.content, 'base64');
+                if (buffer.length !== chunk.bytesRead) {
+                  throw new Error(
+                    `${methodLabel} content/bytesRead mismatch (${buffer.length} vs ${chunk.bytesRead})`,
+                  );
+                }
+                if (buffer.length > 0) {
+                  // FileHandle.write() may complete a short write; loop
+                  // until the whole chunk is on disk.
+                  let written = 0;
+                  while (written < buffer.length) {
+                    const { bytesWritten } = await handle.write(buffer, written);
+                    written += bytesWritten;
+                  }
+                  offset += buffer.length;
+                }
+                if (buffer.length < DOWNLOAD_CHUNK_BYTES || offset >= chunk.size) break;
+              }
+            } finally {
+              await handle.close();
+            }
+          };
           try {
-            if (shouldUseTransferConnection('file.readChunk', config)) {
+            if (assetId) {
+              if (shouldUseTransferConnection('note.readAssetChunk', config)) {
+                await withTransferConnection(
+                  config,
+                  async (connection) => {
+                    await streamChunksToTemp(
+                      (offset) =>
+                        connection.request<FileIpc.ReadChunkResponse>('note.readAssetChunk', {
+                          workspaceId,
+                          asset: assetId,
+                          offset,
+                          length: DOWNLOAD_CHUNK_BYTES,
+                        }),
+                      'note.readAssetChunk',
+                    );
+                  },
+                  backendId,
+                );
+              } else {
+                await streamChunksToTemp(
+                  (offset) =>
+                    client.request<FileIpc.ReadChunkResponse>('note.readAssetChunk', {
+                      workspaceId,
+                      asset: assetId,
+                      offset,
+                      length: DOWNLOAD_CHUNK_BYTES,
+                    }),
+                  'note.readAssetChunk',
+                );
+              }
+            } else if (sourcePath && shouldUseTransferConnection('file.readChunk', config)) {
               await withTransferConnection(
                 config,
                 async (connection) => {
-                  const handle = await fs.open(tempPath, 'w');
-                  try {
-                    let offset = 0;
-                    for (;;) {
-                      const chunk = await connection.request<FileIpc.ReadChunkResponse>(
-                        'file.readChunk',
-                        { workspaceId, path: sourcePath, offset, length: DOWNLOAD_CHUNK_BYTES },
-                      );
-                      // PROTOCOL §5.9 guarantees content decodes to bytesRead
-                      // bytes; fail loudly rather than reassemble a corrupt
-                      // file if they ever diverge.
-                      const buffer = Buffer.from(chunk.content, 'base64');
-                      if (buffer.length !== chunk.bytesRead) {
-                        throw new Error(
-                          `file.readChunk content/bytesRead mismatch (${buffer.length} vs ${chunk.bytesRead})`,
-                        );
-                      }
-                      if (buffer.length > 0) {
-                        // FileHandle.write() may complete a short write; loop
-                        // until the whole chunk is on disk.
-                        let written = 0;
-                        while (written < buffer.length) {
-                          const { bytesWritten } = await handle.write(buffer, written);
-                          written += bytesWritten;
-                        }
-                        offset += buffer.length;
-                      }
-                      if (buffer.length < DOWNLOAD_CHUNK_BYTES || offset >= chunk.size) break;
-                    }
-                  } finally {
-                    await handle.close();
-                  }
+                  await streamChunksToTemp(
+                    (offset) =>
+                      connection.request<FileIpc.ReadChunkResponse>('file.readChunk', {
+                        workspaceId,
+                        path: sourcePath,
+                        offset,
+                        length: DOWNLOAD_CHUNK_BYTES,
+                      }),
+                    'file.readChunk',
+                  );
                 },
                 backendId,
               );
-            } else {
-              // Same root resolution the daemon's file ops use: the worktree
-              // when one exists, else the workspace path.
+            } else if (sourcePath) {
+              // Same root resolution the daemon's file ops use: worktree,
+              // then repositoryPath (plain-folder / direct-checkout), else path.
               const response = await client.request<{
-                workspace?: { path?: string; worktreePath?: string };
+                workspace?: { path?: string; worktreePath?: string; repositoryPath?: string };
               }>('workspace.get', { workspaceId });
-              const workspacePath = response?.workspace?.worktreePath ?? response?.workspace?.path;
+              const workspacePath = getWorkspaceRootPath(response?.workspace);
               if (!workspacePath) {
                 throw new Error(`workspace ${workspaceId} has no path`);
               }
               // Mirror the daemon-side workspace containment the remote arm
               // gets from file.readChunk: reject paths escaping the root.
-              const resolved = path.resolve(workspacePath, sourcePath);
-              if (resolved !== workspacePath && !resolved.startsWith(workspacePath + path.sep)) {
+              const root = path.resolve(workspacePath);
+              const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+              const resolved = path.resolve(root, sourcePath);
+              if (resolved !== root && !resolved.startsWith(rootPrefix)) {
                 throw new Error(`attachment path escapes workspace root: ${sourcePath}`);
               }
               await fs.copyFile(resolved, tempPath);
+            } else {
+              throw new Error('Download requires path or assetId');
             }
             await renameWithRetry(tempPath, filePath);
           } catch (error) {
@@ -936,12 +984,17 @@ export function setupFileIPC() {
             throw error;
           }
 
-          logger.info('Attachment downloaded', { workspaceId, source: sourcePath, filePath });
+          logger.info('Attachment downloaded', {
+            workspaceId,
+            source: assetId ?? sourcePath,
+            filePath,
+          });
           return { success: true, data: { filePath } };
         } catch (error) {
           logger.error('Failed to download attachment', error as Error, {
             workspaceId,
             path: sourcePath,
+            assetId,
             errorMsg: error instanceof Error ? error.message : String(error),
           });
           return {
@@ -954,6 +1007,65 @@ export function setupFileIPC() {
         }
       },
       FILE_CHANNELS.DOWNLOAD_ATTACHMENT,
+    ),
+  );
+
+  ipcMain.handle(
+    FILE_CHANNELS.SAVE_MARKDOWN,
+    createValidatedHandler(
+      FileSaveMarkdownSchema,
+      async (
+        _,
+        validated,
+      ): Promise<IpcResponse<FileIpc.SaveMarkdownResponse> & { canceled?: boolean }> => {
+        const cleanedName = path
+          .basename(validated.fileName.replace(/[\\/]+/g, '-'))
+          .replace(/[\x00-\x1f\x7f]/g, '')
+          .trim();
+        const baseName =
+          cleanedName && cleanedName !== '.' && cleanedName !== '..' ? cleanedName : 'note.md';
+        const defaultPath = /\.md$/i.test(baseName) ? baseName : `${baseName}.md`;
+
+        try {
+          const { filePath, canceled } = await showSaveDialog(undefined, {
+            defaultPath,
+            filters: [{ name: m.dialog_markdown_files_filter(), extensions: ['md'] }],
+          });
+          if (canceled || !filePath) {
+            return { success: false, canceled: true };
+          }
+
+          const randomSuffix = Math.random().toString(36).substring(2, 8);
+          const tempPath = `${filePath}.${Date.now()}-${randomSuffix}.tmp`;
+          try {
+            await fs.writeFile(tempPath, validated.content, 'utf-8');
+            await renameWithRetry(tempPath, filePath);
+          } catch (error) {
+            try {
+              await fs.unlink(tempPath);
+            } catch {
+              // Ignore cleanup errors
+            }
+            throw error;
+          }
+
+          logger.info('Markdown file saved', { filePath });
+          return { success: true, data: { filePath } };
+        } catch (error) {
+          logger.error('Failed to save Markdown file', error as Error, {
+            fileName: defaultPath,
+            errorMsg: error instanceof Error ? error.message : String(error),
+          });
+          return {
+            success: false,
+            error: {
+              code: 'SAVE_MARKDOWN_FAILED',
+              message: m.file_ipc_downloadFailed_error({ path: defaultPath }),
+            },
+          };
+        }
+      },
+      FILE_CHANNELS.SAVE_MARKDOWN,
     ),
   );
 }

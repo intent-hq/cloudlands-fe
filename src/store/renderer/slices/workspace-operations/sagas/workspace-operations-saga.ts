@@ -45,6 +45,7 @@ import {
   removeRepo,
 } from '../../known-repos/known-repos-slice';
 import { restoreWorkspaceTab } from '../../tab-state/tab-state-slice';
+import { createWorkspaceWithLayout } from '../../workspace/sagas/create-workspace-saga';
 import {
   proposalApplyStarted,
   proposalApplySucceeded,
@@ -1025,7 +1026,7 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
         m.workspace_fileChanges_agent_label(),
       origin,
     });
-    const result = yield* call([workspaceClient, workspaceClient.create], request);
+    const result = yield* call(createWorkspaceWithLayout, request);
     if (!result.ok && result.errorCode === 'launch-failed') {
       // The workspace committed and the daemon resolved the card applied; only
       // its first agent failed to start (PROTOCOL nodes.md "Placement subset").

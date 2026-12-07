@@ -4,6 +4,287 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.439.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.439.0...v2.439.1) (2026-12-07)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.372 ([#5507](https://github.com/intent-hq/cloudlands-fe/issues/5507)) ([f6ab5d5](https://github.com/intent-hq/cloudlands-fe/commit/f6ab5d59a2f4b648473bb299f958c464488fb41f))
+* **dock:** edit queued messages and drop delivered rows in the notch ([#5505](https://github.com/intent-hq/cloudlands-fe/issues/5505)) ([5f5c38f](https://github.com/intent-hq/cloudlands-fe/commit/5f5c38f5fc732df2ec289264a5a4e14445a14640))
+
+## [2.439.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.438.0...v2.439.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* choose where agent context usage appears ([#5497](https://github.com/intent-hq/cloudlands-fe/issues/5497)) ([2c0af21](https://github.com/intent-hq/cloudlands-fe/commit/2c0af211dbb8c793815c35a0b8f60d77610f0a7a))
+
+
+### 🐛 Bug Fixes
+
+* **ipc:** guard forwarded channel seeder on Electron platform ([#5500](https://github.com/intent-hq/cloudlands-fe/issues/5500)) ([547068c](https://github.com/intent-hq/cloudlands-fe/commit/547068c3e74282a20a8c2e1ea7b0c8d8a7347ca3))
+* **model-picker:** stop the unavailable-model fallback loop and duplicate toasts ([#5502](https://github.com/intent-hq/cloudlands-fe/issues/5502)) ([cf6d075](https://github.com/intent-hq/cloudlands-fe/commit/cf6d07511e73b3181f28658dd4c77fba0b460ce0))
+* show Home title tooltips only when clipped ([#5499](https://github.com/intent-hq/cloudlands-fe/issues/5499)) ([eff8797](https://github.com/intent-hq/cloudlands-fe/commit/eff879793556e129fb9a0999635ad8630309e05b))
+
+## [2.438.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.437.0...v2.438.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* **files:** open, preview, and download general workspace-asset files ([#5486](https://github.com/intent-hq/cloudlands-fe/issues/5486)) ([36546eb](https://github.com/intent-hq/cloudlands-fe/commit/36546eb1d0dd3a2927e33de7b32889ced07eed74))
+* **home:** model archived and purged states as a tucked card footer ([#5490](https://github.com/intent-hq/cloudlands-fe/issues/5490)) ([f740baa](https://github.com/intent-hq/cloudlands-fe/commit/f740baafef9d4852c1a86a41cfdc292e625a0409))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.371 ([#5501](https://github.com/intent-hq/cloudlands-fe/issues/5501)) ([4cda9c2](https://github.com/intent-hq/cloudlands-fe/commit/4cda9c2d19bb43186e380e13c73775c982a7f24b))
+* **composer:** keep expired context ring icon-only without Expired label ([#5491](https://github.com/intent-hq/cloudlands-fe/issues/5491)) ([316e916](https://github.com/intent-hq/cloudlands-fe/commit/316e91625acb5afce0ee4bab721d7aed333ec968))
+* **composer:** tint only the expired context ring ([#5495](https://github.com/intent-hq/cloudlands-fe/issues/5495)) ([a9aa0f2](https://github.com/intent-hq/cloudlands-fe/commit/a9aa0f21867aaca9ef7025628d62612565460229))
+
+
+### ⚡ Performance
+
+* **dev:** open the app from pnpm run dev in ~20 s instead of ~3 min ([#5474](https://github.com/intent-hq/cloudlands-fe/issues/5474)) ([37817d0](https://github.com/intent-hq/cloudlands-fe/commit/37817d02a2794e27367482d8ae6d58bbd56e0099))
+
+## [2.437.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.436.0...v2.437.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* **intent-apps:** wire M2 workspaceRead bridge/approval UI and confirm Revoke & Close ([#5484](https://github.com/intent-hq/cloudlands-fe/issues/5484)) ([39c4962](https://github.com/intent-hq/cloudlands-fe/commit/39c496259081ba8f21bed20b66204808a682780d))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.370 ([#5492](https://github.com/intent-hq/cloudlands-fe/issues/5492)) ([ba892d4](https://github.com/intent-hq/cloudlands-fe/commit/ba892d4111ff7469d95951696ddbdb8c19da649f))
+* **files:** resolve repositoryPath fallback for plain-folder workspaces ([#5488](https://github.com/intent-hq/cloudlands-fe/issues/5488)) ([d6b906d](https://github.com/intent-hq/cloudlands-fe/commit/d6b906d5ab56f10f5eb113f8fbb277bcaeac505d))
+
+## [2.436.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.435.1...v2.436.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* allow downloading specs and notes as Markdown files ([#5480](https://github.com/intent-hq/cloudlands-fe/issues/5480)) ([f230075](https://github.com/intent-hq/cloudlands-fe/commit/f2300758550a4f3184217803e01eb95356adcad7))
+* **composer:** move context usage to ring beside Send with actions popover ([#5481](https://github.com/intent-hq/cloudlands-fe/issues/5481)) ([64e21ac](https://github.com/intent-hq/cloudlands-fe/commit/64e21ac545ba8568ec8350c6eaa11cc38f61a136))
+* **remote-machines:** show agent start and setup status in a bar at the top of the chat ([#5477](https://github.com/intent-hq/cloudlands-fe/issues/5477)) ([f08ed5b](https://github.com/intent-hq/cloudlands-fe/commit/f08ed5b43d7ec119760ba75c38b30f32a326ce7a))
+* **resume-cost:** carry screen evidence during agent hand-off ([#5482](https://github.com/intent-hq/cloudlands-fe/issues/5482)) ([2d8e376](https://github.com/intent-hq/cloudlands-fe/commit/2d8e376dccb0686621b04ea98fe82d43cef50fc9))
+* **status:** show host load averages in Daemon Status ([#5476](https://github.com/intent-hq/cloudlands-fe/issues/5476)) ([cf8398c](https://github.com/intent-hq/cloudlands-fe/commit/cf8398c52e90daf7abec0c8083018721004f1bbf))
+* **storage:** show workspace name and git repository on cleanup items ([#5467](https://github.com/intent-hq/cloudlands-fe/issues/5467)) ([8b15439](https://github.com/intent-hq/cloudlands-fe/commit/8b1543983421b28b4e72c90b280e94ff65a83dba))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.369 ([#5487](https://github.com/intent-hq/cloudlands-fe/issues/5487)) ([64b0748](https://github.com/intent-hq/cloudlands-fe/commit/64b0748a9cdd64a09607bf8e2efe77c0954def01))
+* **home:** keep workspace card footer on one line ([#5478](https://github.com/intent-hq/cloudlands-fe/issues/5478)) ([505e8cb](https://github.com/intent-hq/cloudlands-fe/commit/505e8cba4cf5fb60b370b90efba3a77fdf7f7e2e))
+
+## [2.435.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.435.0...v2.435.1) (2026-12-07)
+
+
+### 🐛 Bug Fixes
+
+* **remote-machines:** clear placementError when placed snapshots or events clear it ([#5475](https://github.com/intent-hq/cloudlands-fe/issues/5475)) ([37cf344](https://github.com/intent-hq/cloudlands-fe/commit/37cf344a8e894d518780373f038a22ae9a08db93))
+
+## [2.435.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.434.1...v2.435.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* **home:** open workspaces in a background tab from Home ([#5400](https://github.com/intent-hq/cloudlands-fe/issues/5400)) ([0d581f7](https://github.com/intent-hq/cloudlands-fe/commit/0d581f7090969c8a36c54ff9596b5aa65b730227))
+* **settings:** add Remove from iCloud Keychain button for this Mac ([#5471](https://github.com/intent-hq/cloudlands-fe/issues/5471)) ([8250213](https://github.com/intent-hq/cloudlands-fe/commit/8250213d53f3174ad509565941c432d418c19745))
+
+
+### 🐛 Bug Fixes
+
+* **markdown:** match pill shading and monospace font across all workspace file links ([#5465](https://github.com/intent-hq/cloudlands-fe/issues/5465)) ([2232ae7](https://github.com/intent-hq/cloudlands-fe/commit/2232ae788dfa56cc5014900960adcd0d1eb38a7c))
+
+## [2.434.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.434.0...v2.434.1) (2026-12-07)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.368 ([#5468](https://github.com/intent-hq/cloudlands-fe/issues/5468)) ([9471e5b](https://github.com/intent-hq/cloudlands-fe/commit/9471e5b0295844d00951c6478c257eb86236c80d))
+* **verify-changed:** cap related component tests at 40 specs and report fan-out ([#5431](https://github.com/intent-hq/cloudlands-fe/issues/5431)) ([ed4933e](https://github.com/intent-hq/cloudlands-fe/commit/ed4933ec10bb93e9e9168fa6e586fb68a63af0d6))
+
+## [2.434.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.433.2...v2.434.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* warn before resuming a large idle agent, with hand-off and compact ([#5451](https://github.com/intent-hq/cloudlands-fe/issues/5451)) ([8d23af8](https://github.com/intent-hq/cloudlands-fe/commit/8d23af891b10aa2b0d6984fa47b5784dd2f40e12))
+
+## [2.433.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.433.1...v2.433.2) (2026-12-07)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.367 ([#5462](https://github.com/intent-hq/cloudlands-fe/issues/5462)) ([cadb8da](https://github.com/intent-hq/cloudlands-fe/commit/cadb8dadfcecc26c7756d127bc2297940ed9281e))
+
+## [2.433.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.433.0...v2.433.1) (2026-12-07)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.366 ([#5460](https://github.com/intent-hq/cloudlands-fe/issues/5460)) ([96a2ad5](https://github.com/intent-hq/cloudlands-fe/commit/96a2ad5a30a63824410b52951027b63df3d2fe81))
+
+## [2.433.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.432.1...v2.433.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **navigation:** add inline file-link spinner and clickable inline-code file paths ([#5447](https://github.com/intent-hq/cloudlands-fe/issues/5447)) ([70a1a30](https://github.com/intent-hq/cloudlands-fe/commit/70a1a309b712ee76337bb3dda23354acb7486401))
+
+## [2.432.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.432.0...v2.432.1) (2026-12-06)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.365 ([#5457](https://github.com/intent-hq/cloudlands-fe/issues/5457)) ([b853d33](https://github.com/intent-hq/cloudlands-fe/commit/b853d33a60a7b350a86dbf8e74b2999374b4e94f))
+
+## [2.432.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.431.4...v2.432.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **providers:** add Gemini API key profiles and Set API key for Antigravity ([#5439](https://github.com/intent-hq/cloudlands-fe/issues/5439)) ([d33b363](https://github.com/intent-hq/cloudlands-fe/commit/d33b363015d6cb5028e50378fa764fc1e50fc82e))
+* **providers:** add guided Claude Code sign-in flow UI ([#5441](https://github.com/intent-hq/cloudlands-fe/issues/5441)) ([1da16b9](https://github.com/intent-hq/cloudlands-fe/commit/1da16b99dc75de97a6e2318c0d28d79627b9b184))
+* **remote-machines:** rename disconnected runner and host state to standby ([#5446](https://github.com/intent-hq/cloudlands-fe/issues/5446)) ([7b31b52](https://github.com/intent-hq/cloudlands-fe/commit/7b31b52f520676e714d8c5a959036d0a2050a3d3))
+* **terminal:** add a default action for terminal link clicks ([#5452](https://github.com/intent-hq/cloudlands-fe/issues/5452)) ([9baf7e9](https://github.com/intent-hq/cloudlands-fe/commit/9baf7e9dd231b1cf5e67af1cabcea85a22c595c6))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.364 ([#5456](https://github.com/intent-hq/cloudlands-fe/issues/5456)) ([782c677](https://github.com/intent-hq/cloudlands-fe/commit/782c6770fd2ae6b8db7c8e683a3a01d9f0f6c6d5))
+
+## [2.431.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.431.3...v2.431.4) (2026-12-06)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.363 ([#5453](https://github.com/intent-hq/cloudlands-fe/issues/5453)) ([cd140aa](https://github.com/intent-hq/cloudlands-fe/commit/cd140aa519f2fe9ef4c85b81bff3e4bbc47341c2))
+
+## [2.431.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.431.2...v2.431.3) (2026-12-06)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** handle Antigravity Run mcp_ tool titles ([#5443](https://github.com/intent-hq/cloudlands-fe/issues/5443)) ([5914975](https://github.com/intent-hq/cloudlands-fe/commit/591497500139ef0cbe4000448253048e14361f99))
+
+
+### ⚡ Performance
+
+* **test:** run design-token-audit tests in-process with single repo scan ([#5442](https://github.com/intent-hq/cloudlands-fe/issues/5442)) ([ea4e2ba](https://github.com/intent-hq/cloudlands-fe/commit/ea4e2ba1ec379f8ab7e0a48f933815ea1f5d3300))
+
+## [2.431.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.431.1...v2.431.2) (2026-12-06)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.362 ([#5448](https://github.com/intent-hq/cloudlands-fe/issues/5448)) ([66b9fc5](https://github.com/intent-hq/cloudlands-fe/commit/66b9fc5de017484f1ac89b858405a84554a2fce4))
+
+## [2.431.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.431.0...v2.431.1) (2026-12-06)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.361 ([#5444](https://github.com/intent-hq/cloudlands-fe/issues/5444)) ([2c89ff7](https://github.com/intent-hq/cloudlands-fe/commit/2c89ff7e5a56520ae31ca0d3bb7b4767ba3e242d))
+
+## [2.431.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.430.0...v2.431.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **eslint:** enforce host-scoped settings writes and fix bulk provider-switch saga ([#5436](https://github.com/intent-hq/cloudlands-fe/issues/5436)) ([a2b04d3](https://github.com/intent-hq/cloudlands-fe/commit/a2b04d3b354d81e47a43df36077c1ceedf4d990b))
+
+
+### 🐛 Bug Fixes
+
+* **remote-machines:** show Starting &lt;provider&gt; label after setup finishes ([#5434](https://github.com/intent-hq/cloudlands-fe/issues/5434)) ([448c62c](https://github.com/intent-hq/cloudlands-fe/commit/448c62ce2dbb7645f604629177bd272284f2050f))
+
+## [2.430.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.429.0...v2.430.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **navigation:** open diff for changed file links ([#5430](https://github.com/intent-hq/cloudlands-fe/issues/5430)) ([d86d1a7](https://github.com/intent-hq/cloudlands-fe/commit/d86d1a74b8c6b5ced07d9cd83542269282375c38))
+* **panel-layout:** open an unwritten Spec on first write in existing workspaces ([#5432](https://github.com/intent-hq/cloudlands-fe/issues/5432)) ([8cff668](https://github.com/intent-hq/cloudlands-fe/commit/8cff66856301a9d20d1bc84db344b21730b98687))
+* **terminal:** show link action menu for all web links in terminals ([#5435](https://github.com/intent-hq/cloudlands-fe/issues/5435)) ([43f3822](https://github.com/intent-hq/cloudlands-fe/commit/43f3822773a33b0bb37d2bfedbeebad822ddf347))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.360 ([#5438](https://github.com/intent-hq/cloudlands-fe/issues/5438)) ([7606608](https://github.com/intent-hq/cloudlands-fe/commit/76066083fd64dcb6bb91e38552f4e814f2221907))
+* **chat:** land a retained return on fresh rows without a bottom snap ([#5429](https://github.com/intent-hq/cloudlands-fe/issues/5429)) ([f465c66](https://github.com/intent-hq/cloudlands-fe/commit/f465c6688ac865317ecf525087b468474ceb4365))
+* **terminal:** align setup script banner and persist per-repo dismissal ([#5425](https://github.com/intent-hq/cloudlands-fe/issues/5425)) ([deb4b67](https://github.com/intent-hq/cloudlands-fe/commit/deb4b67e0c65ae5177bccac786f9ad7c4898b528))
+
+## [2.429.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.428.1...v2.429.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **terminal:** route terminal link clicks through unified link handler ([#5421](https://github.com/intent-hq/cloudlands-fe/issues/5421)) ([a1e3e85](https://github.com/intent-hq/cloudlands-fe/commit/a1e3e853ef8ddabddb7de7ca1dbb124f8ceb93ff))
+
+
+### 🐛 Bug Fixes
+
+* **chat:** keep a retained transcript painted on switch-back ([#5427](https://github.com/intent-hq/cloudlands-fe/issues/5427)) ([8feafaa](https://github.com/intent-hq/cloudlands-fe/commit/8feafaaf66f3e6bda39f76611691bd1eab677766))
+* **panel-layout:** stop opening an empty Spec in new workspaces ([#5426](https://github.com/intent-hq/cloudlands-fe/issues/5426)) ([7cfef37](https://github.com/intent-hq/cloudlands-fe/commit/7cfef37201ddb5f5a24f42dafaa1e96ebf5a6e95))
+
+## [2.428.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.428.0...v2.428.1) (2026-12-06)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.359 ([#5423](https://github.com/intent-hq/cloudlands-fe/issues/5423)) ([28d54f6](https://github.com/intent-hq/cloudlands-fe/commit/28d54f63f9bf3a01fc6f5283d7389e2382453952))
+
+## [2.428.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.427.2...v2.428.0) (2026-12-06)
+
+
+### 🚀 Features
+
+* **sidebar:** remove the Spec pill from the renamed root note ([#5420](https://github.com/intent-hq/cloudlands-fe/issues/5420)) ([f0182dc](https://github.com/intent-hq/cloudlands-fe/commit/f0182dceb1e56a91cf1e1015903ac371d7bddfe0))
+
+## [2.427.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.427.1...v2.427.2) (2026-12-06)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.358 ([#5418](https://github.com/intent-hq/cloudlands-fe/issues/5418)) ([2c3f0a5](https://github.com/intent-hq/cloudlands-fe/commit/2c3f0a5ea1766bca388d35c464bd0338a9096ef9))
+
+## [2.427.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.427.0...v2.427.1) (2026-12-05)
+
+
+### 🐛 Bug Fixes
+
+* **model-picker:** hide the Default profile label on the trigger ([#5416](https://github.com/intent-hq/cloudlands-fe/issues/5416)) ([a850098](https://github.com/intent-hq/cloudlands-fe/commit/a850098c961b68858ca3393754e15906c443ae35))
+
+## [2.427.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.426.3...v2.427.0) (2026-12-05)
+
+
+### 🚀 Features
+
+* **mcp:** revise Quick Install to 8 primary presets with More toggle ([#5414](https://github.com/intent-hq/cloudlands-fe/issues/5414)) ([8ee9df8](https://github.com/intent-hq/cloudlands-fe/commit/8ee9df86073a40b04099b149debd47cf20cf92a2))
+
+## [2.426.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.426.2...v2.426.3) (2026-12-05)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.357 ([#5412](https://github.com/intent-hq/cloudlands-fe/issues/5412)) ([f62af4e](https://github.com/intent-hq/cloudlands-fe/commit/f62af4ea6f804ff588447c7e24cb21d88857c1c8))
+
+## [2.426.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.426.1...v2.426.2) (2026-12-05)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.356 ([#5410](https://github.com/intent-hq/cloudlands-fe/issues/5410)) ([ed2e970](https://github.com/intent-hq/cloudlands-fe/commit/ed2e9702def93b048d424b34093f834b9541c6c2))
+
+## [2.426.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.426.0...v2.426.1) (2026-12-05)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.355 ([#5408](https://github.com/intent-hq/cloudlands-fe/issues/5408)) ([e20eee0](https://github.com/intent-hq/cloudlands-fe/commit/e20eee05f1374a9d6a74178a4bda466fa55558ab))
+
 ## [2.426.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.425.0...v2.426.0) (2026-12-05)
 
 

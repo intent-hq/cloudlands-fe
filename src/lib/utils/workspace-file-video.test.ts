@@ -185,4 +185,40 @@ describe('splitWorkspaceVideoMarkdown', () => {
       ],
     );
   });
+
+  it('validates ws-block:video poster workspace scope and drops cross-workspace assets', () => {
+    const sameWorkspace = splitWorkspaceVideoMarkdown(
+      `\`\`\`ws-block:video\n{"path":"workspace-asset://${WS}/demo.mp4","poster":"workspace-asset://${WS}/poster.png"}\n\`\`\``,
+      WS,
+    );
+    expect(sameWorkspace).toEqual([
+      {
+        type: 'video',
+        name: `workspace-asset://${WS}/demo.mp4`,
+        poster: `workspace-asset://${WS}/poster.png`,
+        source: {
+          kind: 'workspace',
+          url: `workspace-asset://${WS}/demo.mp4`,
+          mimeType: 'video/mp4',
+        },
+      },
+    ]);
+
+    const crossWorkspace = splitWorkspaceVideoMarkdown(
+      `\`\`\`ws-block:video\n{"path":"workspace-asset://${WS}/demo.mp4","poster":"workspace-asset://other-ws/secret.png"}\n\`\`\``,
+      WS,
+    );
+    expect(crossWorkspace).toEqual([
+      {
+        type: 'video',
+        name: `workspace-asset://${WS}/demo.mp4`,
+        poster: undefined,
+        source: {
+          kind: 'workspace',
+          url: `workspace-asset://${WS}/demo.mp4`,
+          mimeType: 'video/mp4',
+        },
+      },
+    ]);
+  });
 });

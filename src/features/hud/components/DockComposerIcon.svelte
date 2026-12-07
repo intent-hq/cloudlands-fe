@@ -3,6 +3,7 @@
     | 'viewfinder'
     | 'window'
     | 'region'
+    | 'browser'
     | 'video'
     | 'pencil'
     | 'target'
@@ -26,6 +27,7 @@
   import type { Component } from 'svelte';
   import AppWindowIcon from 'phosphor-svelte/lib/AppWindowIcon';
   import ArrowUpRightIcon from 'phosphor-svelte/lib/ArrowUpRightIcon';
+  import BrowserIcon from 'phosphor-svelte/lib/BrowserIcon';
   import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
   import CursorClickIcon from 'phosphor-svelte/lib/CursorClickIcon';
   import CursorIcon from 'phosphor-svelte/lib/CursorIcon';
@@ -54,6 +56,7 @@
     viewfinder: ScanIcon,
     window: AppWindowIcon,
     region: RectangleDashedIcon,
+    browser: BrowserIcon,
     video: VideoCameraIcon,
     pencil: PencilSimpleIcon,
     target: CursorClickIcon,

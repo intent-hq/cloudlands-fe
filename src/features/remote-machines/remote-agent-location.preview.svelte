@@ -8,12 +8,14 @@
     | 'remote-starting'
     | 'remote-preparing-checkout'
     | 'remote-running-setup'
+    | 'remote-starting-provider'
     | 'remote-setup-failed'
     | 'remote-setup-retry'
     | 'remote-setup-retrying'
     | 'remote-setup-retry-refused'
     | 'remote-update-required'
     | 'remote-failed'
+    | 'remote-start-timeout'
     | 'machine-unreachable'
     | 'machine-revoked'
     | 'picker'
@@ -61,6 +63,7 @@
       'remote-starting': sceneState('remote-starting'),
       'remote-preparing-checkout': sceneState('remote-preparing-checkout'),
       'remote-running-setup': sceneState('remote-running-setup'),
+      'remote-starting-provider': sceneState('remote-starting-provider'),
       'remote-setup-failed': sceneState('remote-setup-failed'),
       // Retry setup (`remoteSetupRetry: 1`): idle, the retried run, and a refused retry.
       'remote-setup-retry': sceneState('remote-setup-retry'),
@@ -68,6 +71,7 @@
       'remote-setup-retry-refused': sceneState('remote-setup-retry-refused'),
       'remote-update-required': sceneState('remote-update-required'),
       'remote-failed': sceneState('remote-failed'),
+      'remote-start-timeout': sceneState('remote-start-timeout'),
       'machine-unreachable': sceneState('machine-unreachable'),
       'machine-revoked': sceneState('machine-revoked'),
       picker: sceneState('picker'),
@@ -139,8 +143,8 @@
   import SimpleRichInput from '$lib/components/chat/input/SimpleRichInput.svelte';
   import AgentPlacementNotice from './AgentPlacementNotice.svelte';
   import StreamingStatus from '$lib/components/chat/StreamingStatus.svelte';
-  import { agentCloudStarting, agentCloudWaking } from './agent-location';
-  import { StartLineHosts } from './start-line-hosts.svelte';
+  import AgentStatusBar from './AgentStatusBar.svelte';
+  import { agentCloudWaking } from './agent-location';
   import QueuedMessageList from '$lib/components/chat/QueuedMessageList.svelte';
   import { remoteMachinesLoaded } from './remote-machines-slice';
   import { cloudMachinesLoaded } from '$features/cloud-machines/cloud-machines-slice';
@@ -288,13 +292,13 @@
   const SENT_PROMPT = [
     { phase: 'prompt', message: 'Sent prompt…', level: 'info' as const, timestamp: Date.parse(T) },
   ];
-  const startLineHosts = new StartLineHosts();
 
   const STARTING_SCENES: Scene[] = [
     'remote-starting-turn',
     'remote-starting',
     'remote-preparing-checkout',
     'remote-running-setup',
+    'remote-starting-provider',
   ];
   const SETUP_OUTPUT = [
     'Fetching the workspace from the backend…',
@@ -326,6 +330,13 @@
       state: 'running',
       startedAt: '2026-11-02T08:24:10.000Z',
       output: SETUP_OUTPUT,
+    },
+    'remote-starting-provider': {
+      state: 'completed',
+      exitCode: 0,
+      startedAt: '2026-11-02T08:24:10.000Z',
+      finishedAt: '2026-11-02T08:24:11.000Z',
+      output: `${SETUP_OUTPUT}Setup script completed in 1s (exit code 0)\n`,
     },
     'remote-setup-failed': FAILED_SETUP,
     'remote-setup-retry': FAILED_SETUP,
@@ -508,6 +519,7 @@
         'aarch64',
       ),
       effectiveIsolation: STARTING_SCENES.includes(s) ? 'pending' : 'isolated',
+      ...(s === 'remote-starting-provider' ? { status: AgentStatus.Active } : {}),
       ...(SETUP[s] ? { setup: SETUP[s] } : {}),
       ...(s === 'remote-update-required'
         ? {
@@ -524,6 +536,15 @@
             placementError: {
               code: 'remote-launch-failed',
               detail: "node-provider-unavailable: Claude Code isn't signed in on Mac mini.",
+            },
+          }
+        : {}),
+      ...(s === 'remote-start-timeout'
+        ? {
+            status: AgentStatus.Error,
+            placementError: {
+              code: 'node-agent-start-failed',
+              detail: 'request `initialize` timed out',
             },
           }
         : {}),
@@ -559,10 +580,8 @@
   const agents = $derived(agentsFor(scene));
   const e2bQueued = $derived(!!E2B_ERRORS[scene] && scene !== 'e2b-bootstrap-not-queued');
   const selected = $derived(agents.find((a) => a.id === selectedAgentId) ?? agents[0]!);
-  const turnStartLine = $derived(
-    isTurnScene(scene) &&
-      (agentCloudStarting(selected) ||
-        (scene === 'e2b-waking-turn' && agentCloudWaking(selected, e2bSandbox(scene)))),
+  const turnWakeLine = $derived(
+    scene === 'e2b-waking-turn' && agentCloudWaking(selected, e2bSandbox(scene)),
   );
   const tab = $derived<PanelTab>({
     id: 'ral-tab',
@@ -675,6 +694,8 @@
             0,
           ),
         );
+    } else {
+      store.dispatch(providerCatalogLoaded(MOCK_PROVIDER_CATALOG));
     }
     const mac = machine(
       MAC,
@@ -718,8 +739,8 @@
   });
 </script>
 
-{#snippet cloudStartLine()}
-  <AgentPlacementNotice agentId={selectedAgentId} phaseLine onPhaseLine={startLineHosts.register} />
+{#snippet cloudWakeLine()}
+  <AgentPlacementNotice agentId={selectedAgentId} phaseLine />
 {/snippet}
 
 <div
@@ -751,6 +772,9 @@
           isFocused
         />
       </div>
+      {#key selectedAgentId}
+        <AgentStatusBar agentId={selectedAgentId} />
+      {/key}
     {/if}
     <div class="flex min-h-0 flex-1 flex-col items-center">
       <div class="flex w-full max-w-[760px] flex-1 flex-col justify-end px-6 pb-4">
@@ -761,14 +785,13 @@
           <StreamingStatus
             isProcessing
             statusEvents={SENT_PROMPT}
-            startLine={turnStartLine ? cloudStartLine : null}
+            startLine={turnWakeLine ? cloudWakeLine : null}
           />
         {/if}
         {#if ready}
           {#key selectedAgentId}
             <AgentPlacementNotice
               agentId={selectedAgentId}
-              phaseLineShown={startLineHosts.shown}
               failedAt={E2B_ERRORS[scene] ? E2B_FAILED_AT : null}
               queued={e2bQueued}
               onRetry={() => {}}

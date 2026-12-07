@@ -33,6 +33,8 @@ export const spinnerMetadata = parseUiComponentMetadata({
     'src/features/onboarding/steps/OnboardingRequirementsStep.svelte',
     'src/features/passkeys/PasskeyDialog.svelte',
     'src/features/remote-machines/AgentPlacementNotice.svelte',
+    'src/features/remote-machines/AgentStatusBar.svelte',
+    'src/features/remote-machines/TransferMachinesModal.svelte',
     'src/features/scripts/components/ScriptDetectionControls.svelte',
     'src/features/settings/StorageSettings.svelte',
     'src/features/workspace-home/components/WorkspaceHomeBanner.svelte',

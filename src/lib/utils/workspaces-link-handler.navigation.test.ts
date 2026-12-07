@@ -109,6 +109,7 @@ describe('handleIntentLink panel navigation', () => {
         filePathIsLiteral: true,
         openInAdjacentPanel: false,
         sourcePanelId: 'panel-chat',
+        preferDiffIfChanged: true,
       }),
     );
     expect(mocks.backendRequest).not.toHaveBeenCalled();
@@ -126,6 +127,7 @@ describe('handleIntentLink panel navigation', () => {
         line: 10,
         openInAdjacentPanel: false,
         sourcePanelId: 'panel-chat',
+        preferDiffIfChanged: true,
       }),
     );
     expect(mocks.backendRequest).not.toHaveBeenCalled();
@@ -145,6 +147,7 @@ describe('handleIntentLink panel navigation', () => {
         filePathIsLiteral: true,
         openInAdjacentPanel: false,
         sourcePanelId: 'panel-chat',
+        preferDiffIfChanged: true,
       }),
     );
     expect(mocks.show).not.toHaveBeenCalled();
@@ -163,6 +166,7 @@ describe('handleIntentLink panel navigation', () => {
         line: 10,
         openInAdjacentPanel: true,
         sourcePanelId: 'panel-chat',
+        preferDiffIfChanged: true,
       }),
     );
     expect(mocks.navigateToRoute).not.toHaveBeenCalled();
@@ -181,6 +185,7 @@ describe('handleIntentLink panel navigation', () => {
         filePathIsLiteral: true,
         openInAdjacentPanel: false,
         sourcePanelId: undefined,
+        preferDiffIfChanged: true,
       }),
     );
   });

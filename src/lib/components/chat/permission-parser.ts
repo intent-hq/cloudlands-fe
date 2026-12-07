@@ -27,9 +27,18 @@ function cleanToolName(name: string): string {
   const mcpMatch = name.match(/\/\/local\/mcp\/(.+)$/);
   if (mcpMatch) name = mcpMatch[1];
 
+  const runMcpMatch = name
+    .trim()
+    .match(/^(?:run(?:ning)?\s+)?(mcp(?:__|\.|_(?!_)[^_\s]+_)\S+?)\??$/i);
+  if (runMcpMatch) name = runMcpMatch[1];
+
   // Strip common prefixes/suffixes
   return name
+    .replace(/^mcp__[^_]+__/, '')
     .replace(/^mcp__/, '')
+    .replace(/^mcp\.[^.]+\./, '')
+    .replace(/^mcp_(?!_)(?=[^_\s]+_\S+$)/i, '')
+    .replace(/^workspace[-_]mcp[-_]/i, '')
     .replace(/_workspace-mcp$/, '')
     .replace(/-workspace-mcp$/, '')
     .replace(/_Playwright$/, '')

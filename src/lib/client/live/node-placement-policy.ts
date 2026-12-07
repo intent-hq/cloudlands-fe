@@ -139,8 +139,14 @@ export async function prepareNodeRequest(
       if (!workspacePath && typeof workspaceId === 'string') {
         const current = await getWorkspace();
         // Public workspace checkout paths only; a nodePath is never a project root.
-        const checkoutPath = current.worktreePath ?? current.repositoryPath;
-        if (typeof checkoutPath === 'string' && checkoutPath) workspacePath = checkoutPath;
+        const checkoutPath =
+          (typeof current.worktreePath === 'string' && current.worktreePath.trim()
+            ? current.worktreePath
+            : undefined) ??
+          (typeof current.repositoryPath === 'string' && current.repositoryPath.trim()
+            ? current.repositoryPath
+            : undefined);
+        if (checkoutPath) workspacePath = checkoutPath;
       }
       const result = object(
         await request('specialist.get', {

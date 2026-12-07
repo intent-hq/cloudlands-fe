@@ -3,6 +3,7 @@
   import { Button } from '$lib/components/ui/button';
   import DockComposerIcon from './DockComposerIcon.svelte';
   import DockCaptureModeMenu, { DOCK_CAPTURE_GLYPHS } from './DockCaptureModeMenu.svelte';
+  import { DOCK_CAPTURE_MODES } from '$shared/dock-evidence';
   import type {
     DockComposerCaptureMode,
     DockComposerMediaLabels,
@@ -14,8 +15,10 @@
     labels,
     disabled = false,
     surface = 'notch',
+    browserLabel,
     onCapture,
     onSelect,
+    onBrowser,
     onAlert,
   }: {
     state: Pick<
@@ -37,8 +40,11 @@
     };
     disabled?: boolean;
     surface?: 'notch' | 'chat';
+    /** Set while a browser page is on screen: the menu also offers a capture of that page. */
+    browserLabel?: string;
     onCapture: () => void;
     onSelect?: (mode: DockComposerCaptureMode) => void;
+    onBrowser?: () => void;
     onAlert?: () => void;
   } = $props();
 
@@ -48,9 +54,12 @@
   const mode = $derived(media.captureMode ?? 'fullscreen');
   const blocked = $derived(disabled || !!media.captureDisabled || !!media.capturePending);
   const menuLabels = $derived(labels.captureModes);
-  const pickable = $derived(
-    !!media.captureModesAvailable && !!menuLabels && !blocked && !media.alerts?.capture,
+  const browserOffered = $derived(!!browserLabel && !!onBrowser);
+  const menuAvailable = $derived(!!media.captureModesAvailable || browserOffered);
+  const menuModes = $derived(
+    media.captureModesAvailable ? DOCK_CAPTURE_MODES : (['fullscreen'] as const),
   );
+  const pickable = $derived(menuAvailable && !!menuLabels && !blocked && !media.alerts?.capture);
   // In the chat composer a click opens the mode menu: one stray click must not capture the screen.
   const pressToPick = $derived(surface === 'chat');
   const modeLabel = $derived(
@@ -145,6 +154,11 @@
     open = false;
     onSelect?.(next);
   }
+  function chooseBrowser(): void {
+    cancelTimers();
+    open = false;
+    onBrowser?.();
+  }
 </script>
 
 <Button
@@ -222,7 +236,7 @@
   {/key}
   <DockComposerIcon glyph={DOCK_CAPTURE_GLYPHS[mode]} />
 </Button>
-{#if menuLabels && media.captureModesAvailable}
+{#if menuLabels && menuAvailable}
   <DockCaptureModeMenu
     bind:open
     anchor={trigger}
@@ -233,7 +247,10 @@
     shortcut={labels.actionHints?.capture.shortcut}
     focusChecked={keyboardOpen}
     {surface}
+    modes={menuModes}
+    browserLabel={browserOffered ? browserLabel : undefined}
     onSelect={choose}
+    onBrowser={chooseBrowser}
     onpointerenter={() => clearTimeout(closeTimer)}
     onpointerleave={leave}
     onInteractOutside={() => {

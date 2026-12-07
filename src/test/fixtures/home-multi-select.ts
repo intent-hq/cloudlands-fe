@@ -30,6 +30,8 @@ declare global {
         calls: HomeLifecycleCall[];
         selectedId: string | null;
         statuses: Record<string, string>;
+        openTabs: string[];
+        currentTabId: string | null;
       };
     };
   }
@@ -124,6 +126,8 @@ export function setupHomeMultiSelectFixtures(view: 'list' | 'board') {
     snapshot: () => ({
       calls: [...bridge.calls],
       selectedId: store.state.homeWorkspaces.selectedId,
+      openTabs: Object.keys(store.state.tabState.openTabs),
+      currentTabId: store.state.tabState.currentTabId,
       statuses: Object.fromEntries(
         getItems(store.state.workspace.workspaces).map((workspace) => [
           workspace.id,

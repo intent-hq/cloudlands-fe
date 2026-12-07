@@ -435,6 +435,21 @@ async function waitForResponsiveLayout(page, options, pageErrors, readiness) {
   );
 }
 
+// Use Playwright's default chromium-headless-shell (matching test:ct and test:playwright).
+// Opting into `channel: 'chromium'` runs full Chrome for Testing, whose GPU/renderer child
+// processes crash (SEGV_ACCERR / SIGABRT) on Linux arm64 64k-page dev hosts.
+export function sandboxBrowserLaunchOptions({ args } = {}) {
+  return {
+    headless: true,
+    ...(args?.length ? { args: [...args] } : {}),
+  };
+}
+
+export async function launchSandboxBrowser(options) {
+  const { chromium } = await import('playwright');
+  return chromium.launch(sandboxBrowserLaunchOptions(options));
+}
+
 export async function runSandbox(options, action) {
   let server;
   let browser;
@@ -458,8 +473,7 @@ export async function runSandbox(options, action) {
     const baseUrl = options.baseUrl ?? server.baseUrl;
     const url = buildSandboxUrl(baseUrl, options);
     debug(`opening ${url}`);
-    const { chromium } = await import('playwright');
-    browser = await chromium.launch({ headless: true, channel: 'chromium' });
+    browser = await launchSandboxBrowser();
     debug('Chromium started');
     const context = await browser.newContext({
       viewport: { width: options.width, height: 900 },

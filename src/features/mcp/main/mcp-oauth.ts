@@ -220,15 +220,27 @@ async function registerClient(
     throw new Error(m.mcp_oauth_registrationRestricted_error());
   }
   if (!response.ok) throw new Error(`OAuth client registration failed (HTTP ${response.status}).`);
-  const value = (await response.json()) as Partial<OAuthClient>;
+  const value = (await response.json()) as Partial<OAuthClient> & {
+    token_endpoint_auth_method?: string;
+  };
+  const grantedAuthMethod = value.token_endpoint_auth_method ?? tokenEndpointAuthMethod;
+  const authMethodAllowed =
+    grantedAuthMethod === tokenEndpointAuthMethod ||
+    (grantedAuthMethod === 'none' &&
+      (supportedMethods === undefined ||
+        (Array.isArray(supportedMethods) && supportedMethods.includes('none'))));
   if (
     !value.client_id ||
-    (tokenEndpointAuthMethod === 'client_secret_post' &&
+    !authMethodAllowed ||
+    (grantedAuthMethod === 'client_secret_post' &&
       (typeof value.client_secret !== 'string' || !value.client_secret))
   ) {
     throw new Error('The OAuth provider returned an invalid client registration.');
   }
-  return { client_id: value.client_id, client_secret: value.client_secret };
+  return {
+    client_id: value.client_id,
+    client_secret: grantedAuthMethod === 'client_secret_post' ? value.client_secret : undefined,
+  };
 }
 
 async function exchangeCode(

@@ -106,6 +106,10 @@
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 
   import { selectWorkspaceNavigationHistory } from '$store/renderer/slices/workspace-navigation/workspace-navigation-selectors';
+  import {
+    findClickableFileLinkElement,
+    registerClickedFileLink,
+  } from '$features/navigation/pending-file-link';
   import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { selectIsRawNoteViewEnabled } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
   import { createTiptapTaskListMarked } from '$lib/utils/tiptap-task-list-extension';
@@ -1314,8 +1318,16 @@
         const sourcePanelId = panelElement?.getAttribute('data-panel-id') ?? undefined;
         const wsId = workspace?.id;
         if (wsId) {
+          const clickedEl =
+            (event.target instanceof Element ? event.target.closest<HTMLElement>('code') : null) ??
+            findClickableFileLinkElement(event.target);
+          registerClickedFileLink(clickedEl, wsId, filePath);
           appStore.dispatch(
-            openWorkspaceFile(wsId, filePath, { openInAdjacentPanel, sourcePanelId }),
+            openWorkspaceFile(wsId, filePath, {
+              openInAdjacentPanel,
+              sourcePanelId,
+              preferDiffIfChanged: true,
+            }),
           );
         }
       },

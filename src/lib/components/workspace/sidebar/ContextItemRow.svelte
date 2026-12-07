@@ -10,6 +10,7 @@
   import ProviderIcon from '$features/context/components/ContextProviderIcon.svelte';
   import Fa from 'svelte-fa';
   import {
+    faDownload,
     faExternalLink,
     faTrash,
     faArrowUpRightFromSquare,
@@ -24,7 +25,6 @@
   import { m } from '$shared/paraglide/messages.js';
   import ResourceIconTile from '$lib/components/shared/ResourceIconTile.svelte';
   import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
-  import { hasCustomSpecTitle } from '$lib/notes/spec-title';
 
   interface Props {
     item: ContextItem;
@@ -33,6 +33,7 @@
     isActive?: boolean;
     onClick?: (item: ContextItem) => void;
     onExternalOpen?: (item: ContextItem) => void;
+    onDownloadNote?: (noteId: string) => void;
     onDelete?: (item: ContextItem) => void;
   }
 
@@ -43,6 +44,7 @@
     isActive = false,
     onClick,
     onExternalOpen,
+    onDownloadNote,
     onDelete,
   }: Props = $props();
 
@@ -118,6 +120,19 @@
       },
     ];
 
+    // Add download option for note items
+    if (item.type === 'note' && 'noteId' in item && onDownloadNote) {
+      items.push({
+        id: 'download-markdown',
+        label: m.workspace_notes_downloadMarkdown_label(),
+        icon: faDownload,
+        onClick: () => {
+          onDownloadNote(item.noteId);
+          closeContextMenu();
+        },
+      });
+    }
+
     // Add external link option if available
     if (hasExternalLink) {
       items.push({
@@ -183,14 +198,7 @@
 
     <!-- Content -->
     <div class="flex-1 flex items-baseline gap-2 min-w-0">
-      <div class="min-w-0 flex flex-1 items-center gap-1.5">
-        <span class="type-caption font-normal truncate">{displayTitle()}</span>
-        {#if item.type === 'note' && item.isSpec && hasCustomSpecTitle(item.title)}
-          <span class="type-caption px-1 rounded bg-muted text-muted-foreground font-normal"
-            >{m.workspace_contextItem_spec_label()}</span
-          >
-        {/if}
-      </div>
+      <span class="flex-1 min-w-0 type-caption font-normal truncate">{displayTitle()}</span>
       {#if subtitle()}
         <div class="max-w-[40%] shrink truncate type-caption text-muted-foreground">
           {subtitle()}

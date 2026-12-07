@@ -373,6 +373,7 @@
                         line,
                         openInAdjacentPanel,
                         sourcePanelId,
+                        preferDiffIfChanged: true,
                       }),
                     );
                   }}
@@ -420,6 +421,7 @@
                     openWorkspaceFile(workspaceId, parsedResult.filePath, {
                       openInAdjacentPanel,
                       sourcePanelId,
+                      preferDiffIfChanged: true,
                     }),
                   );
                 }}
@@ -566,6 +568,7 @@
                         line,
                         openInAdjacentPanel,
                         sourcePanelId,
+                        preferDiffIfChanged: true,
                       }),
                     );
                   }}

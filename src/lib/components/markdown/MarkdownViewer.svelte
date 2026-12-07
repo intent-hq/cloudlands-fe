@@ -1,5 +1,6 @@
 <script lang="ts">
   import './markdown-math.css';
+  import './markdown-file-links.css';
   import { folderSidebarTarget, readMentionChip } from '$lib/services/mentions/chip';
   import { locateItemInSidebarRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
   import { canLoadMediaUrl, filterFileMedia } from '$lib/utils/media-provenance';
@@ -8,7 +9,10 @@
   import { logger } from '$lib/utils/client-logger';
   import { processMarkdownToHTML } from '$lib/utils/markdown-processor';
   import { handleLink } from '$features/navigation/link-handler';
+  import { registerClickedFileLink } from '$features/navigation/pending-file-link';
   import { noteUrl } from '$shared/constants/intent-links';
+  import { parseDetectedFilePath } from '$lib/utils/file-path-detector';
+  import { decorateFilePathCodesInHtml } from '$lib/utils/markdown-file-path-codes';
   import { relabelNoteChipsInHtml } from '$lib/utils/note-mention-label';
   import { storeNoteTitleLookup } from '$lib/utils/store-note-title-lookup';
   import { getWorkspaceRouteContext } from '$lib/utils/workspace-route-context';
@@ -116,8 +120,26 @@
   const labeledContent = $derived(
     relabelNoteChipsInHtml(renderedContent, workspaceId, storeNoteTitleLookup),
   );
+  const hasWorkspaceFileContext = $derived(
+    Boolean(workspaceId && workspaceId !== CHIEF_WORKSPACE_ID),
+  );
+  const canOpenFileLinks = $derived.by(() => {
+    // Re-evaluate alongside reactive file-media authority transitions (agent hydration / placement)
+    // without requiring allowFileMedia to be true for surfaces that only restrict media.
+    void allowFileMedia;
+    return hasWorkspaceFileContext && canOpenFile?.() !== false;
+  });
+  // Keep file-anchor decoration stable across authority transitions so `{@html}` does not
+  // tear down existing `<a>` DOM nodes when an agent hydrates or changes placement; CSS
+  // gates the active pill appearance via `data-can-open-files` on the wrapper.
+  const interactiveContent = $derived(
+    decorateFilePathCodesInHtml(labeledContent, {
+      decorateInlineCodes: canOpenFileLinks,
+      decorateFileAnchors: hasWorkspaceFileContext,
+    }),
+  );
   // Keep a stable root while media fallbacks replace child nodes.
-  const contentHtml = $derived(`<div class="markdown-content">${labeledContent}</div>`);
+  const contentHtml = $derived(`<div class="markdown-content">${interactiveContent}</div>`);
   // Ignore obsolete worker results, including after streaming ends or unmount.
   let renderVersion = 0;
   const STREAMING_THROTTLE_MS = 150;
@@ -304,7 +326,8 @@
     }
 
     // Handle mention chip clicks (file mentions in chat)
-    const chip = readMentionChip(target.closest('[data-mention]'));
+    const mentionElement = target.closest<HTMLElement>('[data-mention]');
+    const chip = readMentionChip(mentionElement);
     if (chip) {
       const { type, meta } = chip;
 
@@ -320,6 +343,7 @@
         // Get source panel ID for same-panel navigation
         const sourcePanelId = getSourcePanelId(event);
         const openInAdjacentPanel = isCmdClickModifier({ event });
+        registerClickedFileLink(mentionElement, workspaceId, filePath);
 
         // Use onFileClick callback if provided, otherwise use direct navigation
         if (onFileClick) {
@@ -332,6 +356,7 @@
                 line: chip.line,
                 openInAdjacentPanel,
                 sourcePanelId,
+                preferDiffIfChanged: true,
               }),
             );
           }
@@ -376,6 +401,43 @@
           );
         }
       }
+      return;
+    }
+
+    // Handle clickable inline-code file paths (e.g. `src/foo.ts:100`)
+    const filePathCode = target.closest<HTMLElement>('code[data-file-path]');
+    if (filePathCode) {
+      if (canOpenFile?.() === false || !workspaceId || workspaceId === CHIEF_WORKSPACE_ID) return;
+      const rawTarget =
+        filePathCode.getAttribute('data-file-path') || filePathCode.textContent?.trim() || '';
+      const parsed = parseDetectedFilePath(rawTarget);
+      if (!parsed) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+
+      const sourcePanelId = getSourcePanelId(event);
+      const openInAdjacentPanel = isCmdClickModifier({ event });
+      registerClickedFileLink(filePathCode, workspaceId, parsed.path);
+
+      if (onFileClick) {
+        onFileClick(parsed.path, {
+          line: parsed.line,
+          openInAdjacentPanel,
+          sourcePanelId,
+        });
+      } else {
+        appStore.dispatch(
+          openWorkspaceFile(workspaceId, parsed.path, {
+            filePathIsLiteral: true,
+            line: parsed.line,
+            openInAdjacentPanel,
+            sourcePanelId,
+            preferDiffIfChanged: true,
+          }),
+        );
+      }
     }
   }
 
@@ -385,6 +447,14 @@
     if (
       event.target instanceof HTMLImageElement &&
       isActionableImage(event.target) &&
+      (event.key === 'Enter' || event.key === ' ')
+    ) {
+      handleLinkClick(event);
+      return;
+    }
+    if (
+      event.target instanceof HTMLElement &&
+      event.target.closest('code[data-file-path]') &&
       (event.key === 'Enter' || event.key === ' ')
     ) {
       handleLinkClick(event);
@@ -437,6 +507,7 @@
     {#each mediaSegments as segment}
       {#if segment.type === 'video'}
         <ChatVideoBlock
+          {workspaceId}
           {allowFileMedia}
           {canOpenFile}
           source={segment.source}
@@ -471,6 +542,7 @@
     role="group"
     class="markdown-viewer streaming-content {className}"
     class:chat-image-thumbnails={chatImageThumbnails}
+    data-can-open-files={canOpenFileLinks ? 'true' : 'false'}
     use:mediaFallbacks
     use:markdownDiagrams={{ enabled: renderDiagrams, workspaceId, context: diagramContext }}
     onclick={handleLinkClick}
@@ -494,6 +566,7 @@
     role="group"
     class="markdown-viewer static-content {className}"
     class:chat-image-thumbnails={chatImageThumbnails}
+    data-can-open-files={canOpenFileLinks ? 'true' : 'false'}
     bind:this={staticContentElement}
     use:mediaFallbacks
     use:markdownDiagrams={{ enabled: renderDiagrams, workspaceId, context: diagramContext }}

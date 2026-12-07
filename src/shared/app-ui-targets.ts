@@ -158,12 +158,7 @@ const APP_UI_TARGETS: AppUiTarget[] = [
     ['notifications', 'Notifications', 'Notification preferences.', 'app-behavior'],
     ['updates', 'Updates', 'Application update preferences.', 'app-behavior'],
     ['open-in', 'Open In', 'External editor/app launch preferences.', 'app-behavior'],
-    [
-      'github-link-action',
-      'GitHub Links',
-      'GitHub issue and pull request link behavior.',
-      'app-behavior',
-    ],
+    ['github-link-action', 'Links', 'Terminal and GitHub link click behavior.', 'app-behavior'],
     ['agent-features', 'Agent Features', 'Agent feature settings.', 'token-savings'],
     ['font-style', 'Font style', 'Font style settings.', 'display'],
     ['language', 'Language', 'Application language settings.', 'display'],

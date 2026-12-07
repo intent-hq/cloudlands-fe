@@ -50,6 +50,15 @@ export const preview = definePreview<Props>({
         defaultConfig: { baseProviderId: 'cursor', name: 'Default', env: [] },
       },
     },
+    antigravity: {
+      props: {
+        ...base,
+        providerId: 'antigravity',
+        providerName: 'Google Antigravity',
+        provider: 'antigravity',
+        defaultConfig: { baseProviderId: 'antigravity', name: 'Default', env: [] },
+      },
+    },
   },
 });
 

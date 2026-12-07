@@ -42,6 +42,25 @@ export interface DockConversationPrompt {
   forceSubmit?: boolean;
   /** Local editor correlation only; canonical delivery generates its own identity. */
   submissionId?: string;
+  /**
+   * The user's answer to the resume prompt (resume cost): `send` skips it,
+   * `compact` compacts the agent first. Absent asks when the rule applies.
+   */
+  resumeChoice?: 'send' | 'compact';
+  /** Frozen click snapshot recorded when the resume prompt holds this send for hand-off. */
+  draftRevision?: number;
+  contextFingerprint?: string;
+  evidenceFingerprint?: string;
+}
+
+/** Snapshot gating post-hand-off cleanup so newer edits or captures are never cleared. */
+export interface DockHandOffClearSnapshot {
+  workspaceId: string;
+  agentId: string;
+  revision: number;
+  contextFingerprint: string;
+  evidenceFingerprint?: string;
+  composerSubmissionId?: string | null;
 }
 
 export interface DockConversationAgent {

@@ -39,10 +39,16 @@ export const checkSingleProviderRequested = createAction<[providerId: string]>(
   'agentAvailability/checkSingleProviderRequested',
 );
 
-/** Run the provider's CLI login command in the root terminal drawer. */
+/** Run the provider's CLI login command (or guided auth flow when supported). */
 export const providerLoginRequested = createAsyncAction<[providerId: string], void>(
   'agentAvailability/providerLogin',
   'agentAvailability/providerLoginRequested',
+);
+
+/** Escape hatch from the guided auth flow: always open the root terminal drawer. */
+export const providerLoginTerminalFallbackRequested = createAsyncAction<[providerId: string], void>(
+  'agentAvailability/providerLoginTerminalFallback',
+  'agentAvailability/providerLoginTerminalFallbackRequested',
 );
 
 export const providerLoginStarted = createAction<[providerId: string, terminalId: string]>(

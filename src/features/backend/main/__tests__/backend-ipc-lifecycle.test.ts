@@ -895,6 +895,7 @@ describe('actual main finalization fence and original pool', () => {
             remoteMachineClaim: 0,
             machineOrder: 0,
             machineStrategy: 0,
+            machineTransfer: 0,
             cloudMachines: 0,
             cloudMachineEntries: 0,
             cloudMachineProviders: 0,
