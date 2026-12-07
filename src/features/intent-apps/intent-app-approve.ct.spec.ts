@@ -282,6 +282,16 @@ test.describe('level 3 window chrome (host-owned)', () => {
       { action: 'cancel-revoke-and-close' },
       { action: 'revoke-and-close' },
     ]);
+
+    await pushState(page, chromeState({ revokeConfirm: true, busy: true }));
+    await expect(page.locator('[data-revoke-cancel]')).toBeDisabled();
+    await expect(page.locator('[data-revoke-confirm]')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    expect(await actions(page)).toEqual([
+      { action: 'request-revoke-and-close' },
+      { action: 'cancel-revoke-and-close' },
+      { action: 'revoke-and-close' },
+    ]);
   });
 
   test('answers an exec prompt and provides a secret from host-owned UI', async ({ page }) => {

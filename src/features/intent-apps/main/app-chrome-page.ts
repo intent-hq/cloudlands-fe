@@ -113,10 +113,16 @@ const PAGE_SCRIPT = `
       const row = el('div', { class: 'actions' });
       const cancel = el('button', { type: 'button', class: 'secondary', 'data-revoke-cancel': '' }, state.labels.confirmCancel);
       cancel.disabled = state.busy;
-      cancel.addEventListener('click', () => send('cancel-revoke-and-close'));
+      cancel.addEventListener('click', () => {
+        if (!state || state.busy) return;
+        send('cancel-revoke-and-close');
+      });
       const submit = el('button', { type: 'button', class: 'primary', 'data-revoke-confirm': '' }, state.busy ? state.labels.revoking : state.labels.revokeAndClose);
       submit.disabled = state.busy;
-      submit.addEventListener('click', () => send('revoke-and-close'));
+      submit.addEventListener('click', () => {
+        if (!state || state.busy) return;
+        send('revoke-and-close');
+      });
       row.append(cancel, submit);
       panel.append(row);
       queueMicrotask(() => cancel.focus());
@@ -191,7 +197,9 @@ const PAGE_SCRIPT = `
   });
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || !state) return;
-    if (state.revokeConfirm) send('cancel-revoke-and-close');
+    if (state.revokeConfirm) {
+      if (!state.busy) send('cancel-revoke-and-close');
+    }
     else if (state.confirm) send('confirm-grant', { requestId: state.confirm.requestId, accept: false });
     else if (state.prompt) send('respond-permission', { requestId: state.prompt.requestId, optionId: null });
     else if (state.secret) send('dismiss-secret', { requestId: state.secret.requestId });

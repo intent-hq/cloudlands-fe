@@ -491,16 +491,19 @@ export class IntentAppHost {
     const body = (payload ?? {}) as Record<string, unknown>;
     try {
       if (action === 'request-revoke-and-close') {
+        if (chrome.busy) return { ok: false };
         chrome.revokeConfirm = true;
         this.updateChrome(entry);
         return { ok: true };
       }
       if (action === 'cancel-revoke-and-close') {
+        if (chrome.busy) return { ok: false };
         chrome.revokeConfirm = false;
         this.updateChrome(entry);
         return { ok: true };
       }
       if (action === 'revoke-and-close') {
+        if (chrome.busy) return { ok: false };
         await this.revokeAndClose(entry, chrome);
         return { ok: true };
       }
