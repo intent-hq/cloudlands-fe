@@ -49,15 +49,19 @@
 <section data-slot="settings-section-body" class="px-6 py-4">
   <SettingsFieldRow
     id="settings-appearance-context-usage-in-prompt-box"
-    label={m.settings_appearance_showContextUsageInPromptBox_label()}
+    label={m.settings_appearance_contextUsage_label()}
+    description={m.settings_appearance_contextUsage_description()}
   >
-    <Switch
-      id="context-usage-in-prompt-box-switch"
-      size="sm"
-      checked={$showContextUsageInPromptBox}
-      onCheckedChange={(enabled) => appStore.dispatch(setShowContextUsageInPromptBox(enabled))}
-      ariaLabel={m.settings_appearance_showContextUsageInPromptBox_label()}
-    />
+    {#snippet control({ labelId, descriptionId })}
+      <Switch
+        id="context-usage-in-prompt-box-switch"
+        size="sm"
+        checked={$showContextUsageInPromptBox}
+        onCheckedChange={(enabled) => appStore.dispatch(setShowContextUsageInPromptBox(enabled))}
+        ariaLabelledby={labelId}
+        ariaDescribedby={descriptionId}
+      />
+    {/snippet}
   </SettingsFieldRow>
 </section>
 <section
