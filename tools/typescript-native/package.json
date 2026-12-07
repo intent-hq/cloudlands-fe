@@ -1,0 +1,13 @@
+{
+  "name": "typescript-native",
+  "version": "7.0.2",
+  "private": true,
+  "description": "TypeScript 7 (native compiler) as `tsc-native`, so the root `tsc` bin stays TypeScript 6 for tools that need its JS API.",
+  "type": "module",
+  "bin": {
+    "tsc-native": "./tsc-native.mjs"
+  },
+  "dependencies": {
+    "typescript": "7.0.2"
+  }
+}
