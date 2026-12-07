@@ -4293,12 +4293,18 @@ describe('self-publish IPC', () => {
     expect(localPrefs.values.has('selfPublishSuppressed')).toBe(false);
   });
 
-  it('connections:unpublish-self with { suppress: true } removes the self entry AND latches suppression', async () => {
+  it('connections:unpublish-self with { suppress: true } removes the self entry AND latches suppression before broadcast', async () => {
     installPairingInfo();
     store.forget.mockResolvedValue(undefined);
     // Matched via the live fingerprint alone (no persisted selfBackendFingerprint).
     store.list.mockResolvedValue([LOCAL, { ...REMOTE, fingerprint: '11:22:33:44' }]);
-    installWindow();
+    const send = installWindow();
+    let suppressedAtBroadcast: unknown;
+    send.mockImplementation((channel: string) => {
+      if (channel === 'connections:changed') {
+        suppressedAtBroadcast = localPrefs.values.get('selfPublishSuppressed');
+      }
+    });
     const { mod } = await loadModule();
     mod.registerBackendHandlers();
 
@@ -4307,6 +4313,7 @@ describe('self-publish IPC', () => {
     ).resolves.toEqual({ removed: true });
     expect(store.forget).toHaveBeenCalledWith('remote-1');
     expect(localPrefs.values.get('selfPublishSuppressed')).toBe(true);
+    expect(suppressedAtBroadcast).toBe(true);
   });
 
   it('connections:unpublish-self with { suppress: true } is a no-op while unpublished and latches nothing', async () => {

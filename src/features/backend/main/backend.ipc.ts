@@ -4762,7 +4762,7 @@ export async function openLocalAndSpawn(): Promise<{
  */
 function forgetConnectionLocked(
   id: string,
-  latchSuppression: boolean,
+  latchSuppression: boolean | 'force',
   parent?: PoolOwner,
 ): Promise<void> {
   return poolWork('forgetConnectionLocked', parent, (owner) =>
@@ -4771,7 +4771,7 @@ function forgetConnectionLocked(
 }
 async function forgetConnectionLockedOriginal(
   id: string,
-  latchSuppression: boolean,
+  latchSuppression: boolean | 'force',
   owner?: PoolOwner,
 ): Promise<void> {
   const wasActive = (await connectionsStore.getActiveId()) === id;
@@ -4779,8 +4779,11 @@ async function forgetConnectionLockedOriginal(
   // readable), but the marker is set only AFTER the forget succeeds —
   // latching it first would leave a published entry with refresh-self
   // permanently disabled if the forget throws. Fail-soft on any lookup error.
-  let forgetsSelf = false;
-  if (latchSuppression) {
+  // `'force'` is used by explicit `connections:unpublish-self` after
+  // `findSelfRecord` already proved `id` is this machine's self entry, so
+  // suppression latches right after `forget` and before teardown/broadcast.
+  let forgetsSelf = latchSuppression === 'force';
+  if (latchSuppression === true) {
     try {
       const [records, selfFingerprint] = await Promise.all([
         connectionsStore.list(),
@@ -6113,8 +6116,7 @@ async function unpublishSelfBackend(suppress = false): Promise<UnpublishSelfResu
     if (!selfRecord) {
       return { removed: false } satisfies UnpublishSelfResult;
     }
-    await forgetConnectionLocked(selfRecord.id, false, owner);
-    if (suppress) await setAutoPublishSuppressed(true);
+    await forgetConnectionLocked(selfRecord.id, suppress ? 'force' : false, owner);
     return { removed: true } satisfies UnpublishSelfResult;
   });
 }

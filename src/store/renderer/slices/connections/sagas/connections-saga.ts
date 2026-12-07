@@ -1138,14 +1138,34 @@ function* publication(action: ReturnType<typeof selfPublicationRequested>): Saga
               ? yield* call([api, api.invoke], CONNECTIONS.UNPUBLISH_SELF, unpublishParams)
               : yield* call([api, api.invoke], CONNECTIONS.UNPUBLISH_SELF)
           ) as UnpublishSelfResult;
-          yield* put(
-            selfPublicationReceived({
-              published: false,
-              suppressed: result.removed && suppress ? true : (self?.suppressed ?? false),
-              selfConnectionId: null,
-            }),
-          );
-          if (result.removed) yield* call(notify.success, m.settings_wsApi_unpublishSelf_success());
+          if (result.removed) {
+            yield* put(
+              selfPublicationReceived({
+                published: false,
+                suppressed: suppress ? true : (self?.suppressed ?? false),
+                selfConnectionId: null,
+              }),
+            );
+            yield* call(notify.success, m.settings_wsApi_unpublishSelf_success());
+          } else {
+            let suppressed = self?.suppressed ?? false;
+            try {
+              const refreshed = (yield* call(
+                [api, api.invoke],
+                CONNECTIONS.SELF_PUBLISHED_STATE,
+              )) as SelfPublishedStateResult;
+              suppressed = refreshed.suppressed;
+            } catch {
+              // Fail-soft: keep last known suppression state if the refresh fails.
+            }
+            yield* put(
+              selfPublicationReceived({
+                published: false,
+                suppressed,
+                selfConnectionId: null,
+              }),
+            );
+          }
         }
       }
     }

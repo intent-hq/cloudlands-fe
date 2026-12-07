@@ -139,7 +139,6 @@
   const syncEnabled = $derived($syncState$?.enabled ?? false);
   const selfPublished = $derived($publication$?.published ?? false);
   const publishSuppressed = $derived($publication$?.suppressed ?? false);
-  const publishBusy = $derived($publicationBusy$);
 
   // Gate against overlapping toggle transitions: the awaited auto-unpublish
   // (toggle-off) keeps the toggle interactive otherwise, so a rapid off→on
@@ -263,6 +262,7 @@
     );
   }
   function handlePublishButton() {
+    if (toggleBusy || loading) return;
     appStore.dispatch(
       websocketApiRequested(
         { ...identity, resource: 'save', requestId: crypto.randomUUID() },
@@ -271,6 +271,7 @@
     );
   }
   function handleUnpublishButton() {
+    if (toggleBusy || loading) return;
     appStore.dispatch(
       websocketApiRequested(
         { ...identity, resource: 'save', requestId: crypto.randomUUID() },
@@ -478,7 +479,7 @@
                   description={selfPublished
                     ? m.settings_wsApi_unpublishSelf_description()
                     : m.settings_wsApi_publishSelf_description()}
-                  disabled={publishBusy}
+                  disabled={toggleBusy || loading}
                 >
                   {#snippet control()}
                     {#if selfPublished}
@@ -486,7 +487,7 @@
                         variant="secondary"
                         size="sm"
                         onclick={handleUnpublishButton}
-                        disabled={publishBusy}
+                        disabled={toggleBusy || loading}
                       >
                         {m.settings_wsApi_unpublishSelf_button_label()}
                       </Button>
@@ -495,7 +496,7 @@
                         variant="secondary"
                         size="sm"
                         onclick={handlePublishButton}
-                        disabled={publishBusy}
+                        disabled={toggleBusy || loading}
                       >
                         {publishSuppressed
                           ? m.settings_wsApi_publishSelf_republish_label()
