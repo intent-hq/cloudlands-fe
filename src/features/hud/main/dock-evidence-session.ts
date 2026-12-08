@@ -30,6 +30,7 @@ import type {
   DockNativeResult,
 } from '../../../shared/dock-evidence';
 import { cgWindowIdFromMediaSourceId, createDockScreenRecorder } from './dock-screen-recorder';
+import { selectCaptureRegion } from './capture-region-window';
 import type {
   DockEvidenceBeginRequest,
   DockEvidenceBeginResult,
@@ -559,7 +560,10 @@ async function captureSelectionReserved(
   excludeWindowIds: number[] = [],
   signal?: AbortSignal,
 ): Promise<DockNativeResult<SelectedImage>> {
-  if (process.platform !== 'darwin') return { ok: false, error: 'unavailable', detail: 'platform' };
+  if (process.platform !== 'darwin')
+    return mode === 'region'
+      ? selectCaptureRegion(signal)
+      : { ok: false, error: 'unavailable', detail: 'platform' };
   const roots = app.isPackaged
     ? [process.resourcesPath]
     : [

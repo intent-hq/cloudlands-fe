@@ -79,6 +79,13 @@ export function physicalCssColorViolations(value, messageId = 'cssColor') {
 
 export const namedColorAllowlist = [
   {
+    // Dims a frozen screenshot the same in both themes, like the OS snipping tools.
+    name: 'screenshot-selection-scrim',
+    files: ['src/features/hud/components/CaptureRegionSelect.svelte'],
+    colors: [],
+    utilities: ['bg-black', 'bg-black/40', 'outline-white'],
+  },
+  {
     name: 'terminal-output-theme',
     files: ['src/lib/components/chat/ToolDetails.svelte'],
     colors: ['#1a1b26', '#7aa2f7', '#9ece6a', '#a9b1d6', '#f7768e'],

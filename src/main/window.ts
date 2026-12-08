@@ -1,6 +1,7 @@
 import { registerChatWindow } from './chat-window-identity';
 import { isDevConsoleRoute } from '../shared/dev-console-route';
 import { isDesktopOverlayRoute } from '../shared/desktop-overlay';
+import { isCaptureRegionRoute } from '../shared/capture-region';
 import path from 'path';
 import { app, screen, nativeTheme, nativeImage, BrowserWindow } from 'electron';
 import type { BrowserWindow as BrowserWindowType } from 'electron';
@@ -40,7 +41,10 @@ import { isDockCaptureEditorWindow } from './dock-capture-editor-identity';
 const isTransientCaptureWindow = (window: BrowserWindowType): boolean =>
   isDockWindow(window) || isDockAnnotationWindow(window) || isDockCaptureEditorWindow(window);
 const isTransientCaptureRoute = (route: string): boolean =>
-  isDockRoute(route) || route === '/dock-annotation' || route === '/dock-capture-editor';
+  isDockRoute(route) ||
+  route === '/dock-annotation' ||
+  route === '/dock-capture-editor' ||
+  isCaptureRegionRoute(route);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);

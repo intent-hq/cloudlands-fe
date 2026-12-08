@@ -53,7 +53,7 @@ import {
 } from './dock-annotation-window';
 import { cgWindowIdFromMediaSourceId } from './dock-screen-recorder';
 import { startDockSpeech, probeDockSpeech, type DockSpeechHandle } from './dock-speech';
-import type { DockNativeResult } from '../../../shared/dock-evidence';
+import { dockCaptureModesFor, type DockNativeResult } from '../../../shared/dock-evidence';
 import type { DockSpeechEvent } from '../../../shared/dock-speech';
 
 const id = z.string().min(1).max(512);
@@ -525,7 +525,7 @@ function createMediaBinder() {
           ok: true,
           value: {
             capture: true,
-            captureModes: process.platform === 'darwin',
+            captureModes: dockCaptureModesFor(process.platform),
             annotate: recording.supported && recording.stillSupported,
             record: recording.supported,
             speech,

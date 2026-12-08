@@ -2795,7 +2795,9 @@ describe('dock annotate start feedback, refusals and dictation', () => {
 
   it('an annotate session captures the whole screen whatever the composer mode is', async () => {
     const native = scriptedNative();
-    Object.assign(native.service.capabilities!, { captureModes: true });
+    Object.assign(native.service.capabilities!, {
+      captureModes: ['fullscreen', 'window', 'region'],
+    });
     const modes: (string | undefined)[] = [];
     const captureDisplay = native.service.captureDisplay;
     native.service.captureDisplay = async (mode) => {
