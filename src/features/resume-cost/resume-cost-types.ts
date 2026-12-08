@@ -1,7 +1,7 @@
 import type { DockConversationPrompt } from '$store/renderer/slices/dock-conversation/dock-conversation-types';
 
 /** Defaults of `agents.resumePromptEnabled` / `agents.resumePromptThresholdTokens` (PROTOCOL `methods/settings.md`). */
-export const RESUME_PROMPT_DEFAULT_ENABLED = true;
+export const RESUME_PROMPT_DEFAULT_ENABLED = false;
 export const RESUME_PROMPT_DEFAULT_THRESHOLD_TOKENS = 200_000;
 /** Registered bounds of both `*ThresholdTokens` settings; the daemon's entry wins when it lists them. */
 export const RESUME_COST_THRESHOLD_MIN_TOKENS = 10_000;

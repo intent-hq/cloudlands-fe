@@ -1,8 +1,8 @@
 <script lang="ts">
   /**
    * Resume cost settings (PROTOCOL `methods/settings.md`, `agentCompact: 1`):
-   * the resume prompt switch and threshold, and idle auto-compaction (off by
-   * default) and its threshold. Daemon-owned `agents.*` keys read through
+   * the resume prompt switch (off by default) and threshold, and idle
+   * auto-compaction (off by default) and its threshold. Daemon-owned `agents.*` keys read through
    * settings.list / settings.update; the section shows only when the daemon
    * lists them. Thresholds are edited in thousands of tokens.
    */
@@ -59,7 +59,7 @@
   // Older daemons (no `agentCompact`) list none of these keys.
   const supported = $derived(!!$form$?.loaded && $entries$[PROMPT_ENABLED] !== undefined);
   const disabled = $derived(!$canEdit$ || !$form$?.loaded);
-  const promptEnabled = $derived(value(PROMPT_ENABLED) !== false);
+  const promptEnabled = $derived(value(PROMPT_ENABLED) === true);
   const autoEnabled = $derived(value(AUTO_ENABLED) === true);
   // Thresholds are tokens on the wire and thousands in the field. Bounds and
   // the default come from the daemon's registry entry when it lists them.
