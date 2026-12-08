@@ -162,4 +162,9 @@ describe('auto-pin "Wait for CI Gate on the pushed head"', () => {
     expect(run.state).toBe('pending:IN_PROGRESS');
     expect(run.stdout).toContain('not green');
   });
+
+  it('keeps the 10-minute cron backstop alongside repository_dispatch', () => {
+    expect(workflow.on.schedule).toEqual([{ cron: '*/10 * * * *' }]);
+    expect(workflow.on.repository_dispatch).toEqual({ types: ['intentd-alpha-published'] });
+  });
 });

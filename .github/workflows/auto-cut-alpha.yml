@@ -15,15 +15,23 @@
 # - Any push to main attempts a cut once. Release PR pin and post-push
 #   refresh checks ensure releasable pushes are included before merging.
 #   If release-please or CI is not ready, exit and let a later attempt retry.
+# - workflow_run on "Intent PR Checks" (completed, success, same-repo
+#   `release-please--*` branch) attempts a cut seconds after Release PR
+#   fast-path CI passes instead of waiting up to 10 min for cron.
 # - Cron attempts a cut every ten minutes. All run types check readiness
 #   once without sleeping; the cut's own chore(release) push is skipped.
 #
 # Guardrails:
-# - 60-minute throttle for every automated attempt, including sidecar-pin
-#   pushes. The next cron tick retries when the newest release tag is less
-#   than an hour old. A pre-merge tag re-check also defers if another cut
-#   landed during this run. Tag/date lookup errors retain the existing
-#   fail-open policy. workflow_dispatch bypasses the floor: manual means urgent.
+# - 15-minute default throttle floor (configurable via repository variable
+#   AUTO_CUT_THROTTLE_MINUTES, non-negative integer) for automated attempts.
+#   Sidecar pin-bump releases bypass the time throttle so a newly published
+#   intentd alpha never waits behind an earlier FE-only cut: `push` commits
+#   starting with `fix: bump intentd sidecar to v`, and `schedule` /
+#   `workflow_run` runs where `intentd.version` on main differs from the
+#   latest FE release tag. A pre-merge tag re-check still defers if another
+#   cut landed during this run. Tag/date/pin lookup errors retain the
+#   existing fail-open policy. workflow_dispatch bypasses the floor: manual
+#   means urgent.
 # - The `hold-release` label on the Release PR pauses auto-merge (skip with
 #   a notice) until the label is removed.
 # - An in-flight intentd release build defers the cut: when intent-hq/intentd
@@ -109,6 +117,12 @@ on:
     # pin bump) and attempts a cut once. The cut's own chore(release) merge
     # push is skipped at the job level; the throttle quiets other retriggers.
     branches: [main]
+  workflow_run:
+    # Fire seconds after Release PR fast-path CI passes instead of waiting
+    # up to 10 min for the next cron tick; job `if` filters to successful
+    # same-repo `release-please--*` runs.
+    workflows: ['Intent PR Checks']
+    types: [completed]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -140,12 +154,16 @@ jobs:
     # Self-retrigger guard: the cut's own squash-merge push to main
     # (release-please writes the `chore(release): X.Y.Z` commit title) fires
     # the broadened push trigger — skip it at the job level so the run never
-    # even starts. Everything else that lands right after a cut is quieted
-    # by the 60-min throttle step below.
+    # even starts. workflow_run fires for every completed Intent PR Checks
+    # run, so filter at the job level to successful same-repo Release PR runs.
     if: >-
       ${{ github.repository_owner == 'intent-hq' &&
           (github.event_name != 'push' ||
-           !startsWith(github.event.head_commit.message, 'chore(release):')) }}
+           !startsWith(github.event.head_commit.message, 'chore(release):')) &&
+          (github.event_name != 'workflow_run' ||
+           (github.event.workflow_run.conclusion == 'success' &&
+            github.event.workflow_run.head_repository.full_name == github.repository &&
+            startsWith(github.event.workflow_run.head_branch, 'release-please--'))) }}
     # Bound API/setup time; readiness checks never sleep or poll.
     timeout-minutes: 20
     permissions:
@@ -189,20 +207,33 @@ jobs:
             /scripts/intentd-skew-evidence.mjs
             /scripts/release-pr-fast-path.mjs
             /scripts/rolling-pr.mjs
-      # Every automated attempt obeys the hourly floor, including pin pushes.
-      # Manual dispatch bypasses it. The merge step re-checks the newest tag
-      # to close the race with another cut. Tag/date lookup errors fail open.
-      - name: Throttle to one cut per hour
+      # Automated attempts obey the configurable throttle floor (default 15
+      # minutes via vars.AUTO_CUT_THROTTLE_MINUTES), except sidecar pin-bump
+      # releases so a newly published intentd alpha never waits behind an
+      # earlier FE-only cut. Manual dispatch bypasses it. The merge step
+      # re-checks the newest tag to close the race with another cut.
+      # Tag/date/pin lookup errors fail open.
+      - name: Throttle automated cuts
         id: throttle
         if: steps.token.outputs.enabled == 'true' && github.event_name != 'workflow_dispatch'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          AUTO_CUT_THROTTLE_MINUTES: ${{ vars.AUTO_CUT_THROTTLE_MINUTES || '15' }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_SUBJECT: ${{ github.event.head_commit.message }}
         run: |
           # Deliberately no `set -e`: every lookup failure must fail OPEN
           # (defer=false), never fail the run.
           set -uo pipefail
           echo "defer=false" >> "$GITHUB_OUTPUT"
+
+          throttle_minutes="${AUTO_CUT_THROTTLE_MINUTES:-15}"
+          if [[ "$throttle_minutes" =~ ^[0-9]+$ ]]; then
+            throttle_minutes=$((10#$throttle_minutes))
+          else
+            throttle_minutes=15
+          fi
 
           # Latest release tag (release-please cuts plain vX.Y.Z tags),
           # SemVer-ordered with sort -V across all matching refs.
@@ -233,11 +264,34 @@ jobs:
             exit 0
           fi
           age_min=$(( ($(date +%s) - tag_epoch) / 60 ))
-          if (( age_min < 60 )); then
-            echo "::notice::last release $tag was cut ${age_min} min ago (<60 min); throttling this cut — the next cron tick retries"
+          if (( age_min < throttle_minutes )); then
+            # Exempt sidecar pin-bump releases from the time throttle so a
+            # newly published intentd alpha never waits behind an earlier
+            # FE-only cut.
+            if [[ "$EVENT_NAME" == "push" && "$PUSH_SUBJECT" == "fix: bump intentd sidecar to v"* ]]; then
+              echo "Last release $tag was cut ${age_min} min ago (<${throttle_minutes} min), but this push is a sidecar pin bump; bypassing throttle."
+              exit 0
+            fi
+            if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_run" ]]; then
+              main_pin=$(gh api "repos/$GITHUB_REPOSITORY/contents/intentd.version?ref=heads/main" \
+                --jq '.content' 2>/dev/null | base64 -d 2>/dev/null \
+                | grep -Ev '^[[:space:]]*(#|$)' | tr -d '[:space:]') || main_pin=""
+              tag_pin=$(gh api "repos/$GITHUB_REPOSITORY/contents/intentd.version?ref=tags/$tag" \
+                --jq '.content' 2>/dev/null | base64 -d 2>/dev/null \
+                | grep -Ev '^[[:space:]]*(#|$)' | tr -d '[:space:]') || tag_pin=""
+              if [[ -z "$main_pin" || -z "$tag_pin" ]]; then
+                echo "Could not compare intentd.version on main vs $tag (failing open)."
+                exit 0
+              fi
+              if [[ "$main_pin" != "$tag_pin" ]]; then
+                echo "Last release $tag was cut ${age_min} min ago (<${throttle_minutes} min), but main pins intentd $main_pin vs $tag's $tag_pin; bypassing throttle."
+                exit 0
+              fi
+            fi
+            echo "::notice::last release $tag was cut ${age_min} min ago (<${throttle_minutes} min); throttling this cut — the next cron tick retries"
             echo "defer=true" >> "$GITHUB_OUTPUT"
             # This run's decision line (see the merge step's decide()).
-            line="auto-cut-decision: throttle recent-cut Last release $tag was cut ${age_min} min ago (<60 min); the next cron tick retries"
+            line="auto-cut-decision: throttle recent-cut Last release $tag was cut ${age_min} min ago (<${throttle_minutes} min); the next cron tick retries"
             echo "$line"
             echo "$line" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           else
@@ -677,7 +731,7 @@ jobs:
             if [[ "$releasable" == "true" && -z "$required_epoch" ]]; then
               echo "::warning::could not read the push timestamp; proceeding without the refresh gate"
             fi
-          elif [[ "$EVENT_NAME" == "schedule" && -n "$THROTTLE_TAG" ]]; then
+          elif [[ ( "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_run" ) && -n "$THROTTLE_TAG" ]]; then
             # Reconstruct the pending release work, not just main's latest
             # subject: docs/ci commits can follow an unrefreshed feature/fix.
             # Walk every page and require the newest releasable commit date.
