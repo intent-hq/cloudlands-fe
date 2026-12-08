@@ -1,5 +1,6 @@
 import { mount, unmount } from 'svelte';
 import { logger } from '$lib/utils/client-logger';
+import { preservePatchedNodeIdentity } from '$lib/utils/patch-html-dom';
 
 interface DiagramOptions {
   enabled: boolean;
@@ -20,7 +21,10 @@ export function markdownDiagrams(node: HTMLElement, initialOptions: DiagramOptio
   function clear() {
     for (const [host, { component, source }] of mounted) {
       void unmount(component);
-      if (node.contains(host)) host.replaceWith(source);
+      if (node.contains(host)) {
+        preservePatchedNodeIdentity(host, source);
+        host.replaceWith(source);
+      }
     }
     mounted.clear();
   }
@@ -70,6 +74,7 @@ export function markdownDiagrams(node: HTMLElement, initialOptions: DiagramOptio
       }
       const host = document.createElement('div');
       host.dataset.markdownDiagram = kind;
+      preservePatchedNodeIdentity(source, host);
       source.replaceWith(host);
       const component = mount(renderer, {
         target: host,

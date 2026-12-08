@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { escapeCodeHtml, getCachedHighlight, highlightAsync } from '$lib/utils/code-highlighter';
+  import { patchHtml } from '$lib/utils/patch-html-dom';
   import '$lib/styles/syntax-highlighting.css';
   import CopyButton from '$lib/components/ui/CopyButton.svelte';
 
@@ -42,6 +44,10 @@
   // code (or a cache hit) immediately and swap in highlighted HTML async.
   // Initial values only; the $effect below tracks subsequent prop changes.
   // svelte-ignore state_referenced_locally
+  let lastCode = code;
+  // svelte-ignore state_referenced_locally
+  let lastLanguage = language;
+  // svelte-ignore state_referenced_locally
   let highlighted = $state(getCachedHighlight(code, language) ?? escapeCodeHtml(code));
 
   $effect(() => {
@@ -52,13 +58,28 @@
     const cached = getCachedHighlight(currentCode, currentLanguage);
     if (cached !== null) {
       highlighted = cached;
+      lastCode = currentCode;
+      lastLanguage = currentLanguage;
       return;
     }
 
-    // Show correct (unhighlighted) text right away; colors arrive async.
-    // The stale flag suppresses superseded results AND lets highlightAsync
-    // skip the highlight.js work entirely (e.g. replaced streaming chunks).
-    highlighted = escapeCodeHtml(currentCode);
+    // Preserve already-highlighted prefix lines during streaming appends so
+    // earlier lines do not flash unstyled or lose active text selections.
+    if (
+      currentLanguage === lastLanguage &&
+      lastCode.length > 0 &&
+      currentCode.startsWith(lastCode)
+    ) {
+      const suffix = currentCode.slice(lastCode.length);
+      if (suffix.length > 0) {
+        highlighted = untrack(() => highlighted) + escapeCodeHtml(suffix);
+      }
+    } else {
+      highlighted = escapeCodeHtml(currentCode);
+    }
+    lastCode = currentCode;
+    lastLanguage = currentLanguage;
+
     let stale = false;
     highlightAsync(currentCode, currentLanguage, () => stale).then((html) => {
       if (!stale) highlighted = html;
@@ -109,10 +130,10 @@
     <div class="flex-1 {doScroll ? 'overflow-x-auto' : ''}">
       <pre class="code-pre py-3 pr-3 bg-background!" class:pl-3={!showLineNumbers}><code
           class="hljs language-{language}"
-          >{#each lines as line, i}<div
+          >{#each lines as line, i (i)}<div
               class="code-line"
-              class:highlighted={highlightLines.includes(startLineNumber + i)}>{@html line ||
-                ' '}</div>{/each}</code
+              class:highlighted={highlightLines.includes(startLineNumber + i)}
+              use:patchHtml={line || ' '}></div>{/each}</code
         ></pre>
     </div>
   </div>
