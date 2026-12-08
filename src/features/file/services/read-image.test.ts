@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BackendTransport } from '$lib/client/live/backend-transport-types';
 import { resolveBackendTransport } from '$lib/client/live/backend-transport-factory';
 import { isElectronPlatform } from '$lib/utils/platform-capabilities';
-import { browserWorkspaceImageSource, readImageBlob } from './read-image';
+import {
+  browserWorkspaceImageReadsEnabled,
+  browserWorkspaceImageSource,
+  readImageBlob,
+} from './read-image';
+import { store as appStore } from '$store/renderer/store';
 
 vi.mock('$lib/client/live/backend-transport-factory', () => ({
   resolveBackendTransport: vi.fn(),
@@ -242,5 +247,20 @@ describe('fetch-backed image reads', () => {
     fetchImage.mockResolvedValueOnce({ ok: false, status: 404 });
     await expect(readImageBlob(source)).rejects.toThrow('404');
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('returns false before Store.init() instead of throwing out of image fallback handlers', async () => {
+    const stateSpy = vi.spyOn(appStore, 'state', 'get').mockImplementation(() => {
+      throw new Error('Cannot access Store.state before Store.init() has been called.');
+    });
+    try {
+      expect(browserWorkspaceImageReadsEnabled()).toBe(false);
+      const blob = new Blob([new Uint8Array([1, 2])], { type: 'image/png' });
+      fetchImage.mockResolvedValueOnce({ ok: true, blob: async () => blob });
+      await expect(readImageBlob(source)).resolves.toBe(blob);
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      stateSpy.mockRestore();
+    }
   });
 });
