@@ -7861,7 +7861,7 @@
     if (!isActive) return false;
 
     if (activeSelectionQuote) {
-      if (selectionQuotePopoverRef?.containsFocus(event.target)) return false;
+      if (!(selectionQuotePopoverRef?.isAwaitingInitialFocus() ?? true)) return false;
       if (event.isComposing) return false;
       if (event.key === 'Escape') {
         event.preventDefault();

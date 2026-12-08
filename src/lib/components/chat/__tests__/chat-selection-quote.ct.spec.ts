@@ -122,6 +122,29 @@ test('cancels on Escape, ignores modifier shortcuts, and stacks multiple quoted 
   await expect(page.getByTestId('chat-selection-quote-popover')).toHaveCount(0);
   await expect(editor).toHaveText('');
 
+  // Tabbing inside the popover moves to its submit button; tabbing out cancels cleanly and yields keys.
+  await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await page.keyboard.type('Tab test');
+  await expect(page.getByTestId('chat-selection-quote-popover')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('chat-selection-quote-submit')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('chat-selection-quote-popover')).toHaveCount(0);
+  await expect(editor).toHaveText('');
+
+  // Tabbing to the submit button and activating with Space inserts the quote into the composer.
+  await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await page.keyboard.type('Submit via Space');
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('chat-selection-quote-submit')).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('chat-selection-quote-popover')).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  await expect(editor).toContainText('> preserves the current behavior');
+  await expect(editor).toContainText('Submit via Space');
+  await editor.fill('');
+  await editor.evaluate((el) => (el as HTMLElement).blur());
+
   // Slash starts quoting when text is selected instead of merely focusing the empty composer.
   await selectSubstring(assistantMessage, 'preserves the current behavior');
   await page.keyboard.type('/explain this');
