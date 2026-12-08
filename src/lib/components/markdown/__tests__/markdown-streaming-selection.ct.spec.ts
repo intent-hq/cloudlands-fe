@@ -73,6 +73,51 @@ test('preserves pointer text selection in MarkdownViewer across streaming update
   );
 });
 
+test('keeps cross-paragraph selection intact when inline markdown closes during streaming', async ({
+  mount,
+  page,
+}) => {
+  const component = await mount(MarkdownViewer, {
+    props: {
+      content: 'First paragraph here.\n\nRead **important det',
+      isStreaming: true,
+    },
+  });
+
+  await expect(component.locator('p')).toHaveCount(2);
+
+  await component.evaluate((root) => {
+    const paragraphs = root.querySelectorAll('p');
+    const firstText = paragraphs[0]!.firstChild as Text;
+    const secondText = paragraphs[1]!.firstChild as Text;
+    const selection = window.getSelection()!;
+    const range = document.createRange();
+    range.setStart(firstText, 3);
+    range.setEnd(secondText, secondText.data.indexOf('important d') + 'important d'.length);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+
+  await component.update({
+    props: {
+      content: 'First paragraph here.\n\nRead **important detail** now.',
+      isStreaming: true,
+    },
+  });
+  await expect(component.locator('strong')).toHaveText('important detail');
+
+  const afterClose = await page.evaluate(() => {
+    const sel = window.getSelection();
+    return {
+      isCollapsed: sel?.isCollapsed ?? true,
+      text: sel?.toString() ?? '',
+    };
+  });
+  expect(afterClose.isCollapsed).toBe(false);
+  expect(afterClose.text).toContain('st paragraph here.');
+  expect(afterClose.text).toContain('Read important');
+});
+
 test('preserves text selection in CodeBlock while new lines stream and highlight', async ({
   mount,
   page,

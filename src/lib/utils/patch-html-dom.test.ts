@@ -156,6 +156,69 @@ describe('patchHtmlDom', () => {
     expect(childListMutations).toBeGreaterThan(0);
   });
 
+  it('restores selection spanning across paragraphs when inline formatting closes', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    patchHtmlDom(container, '<p>First paragraph here.</p>\n<p>Read **important det</p>');
+    const paragraphs = container.querySelectorAll('p');
+    const firstText = paragraphs[0]!.firstChild as Text;
+    const secondText = paragraphs[1]!.firstChild as Text;
+
+    const selection = window.getSelection()!;
+    const range = document.createRange();
+    range.setStart(firstText, 3);
+    range.setEnd(secondText, secondText.data.indexOf('important d') + 'important d'.length);
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    patchHtmlDom(
+      container,
+      '<p>First paragraph here.</p>\n<p>Read <strong>important detail</strong></p>',
+    );
+
+    expect(selection.isCollapsed).toBe(false);
+    expect(selection.getRangeAt(0).toString()).toContain('st paragraph here.');
+    expect(selection.getRangeAt(0).toString()).toContain('Read important');
+    expect(container.querySelector('strong')?.contains(selection.focusNode)).toBe(true);
+  });
+
+  it('falls back to saved offsets instead of collapsing when selected text includes vanishing markers', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    patchHtmlDom(container, '<ul><li><p>beta **bold it</p></li></ul>');
+    const textNode = container.querySelector('p')!.firstChild as Text;
+    const selection = selectSubstring(textNode, '**bold ');
+
+    patchHtmlDom(container, '<ul><li><p>beta <strong>bold item</strong></p></li></ul>');
+
+    expect(selection.isCollapsed).toBe(false);
+    expect(selection.getRangeAt(0).toString()).toBe('bold it');
+  });
+
+  it('replaces identity-transferred hosts instead of morphing them into unrelated same-tag elements', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    patchHtmlDom(container, '<p>x <img src="workspace-file://ws/missing.png" alt="i"></p>');
+    const img = container.querySelector('img')!;
+    const host = document.createElement('span');
+    host.className = 'media-unavailable-host';
+    preservePatchedNodeIdentity(img, host);
+    img.replaceWith(host);
+
+    patchHtmlDom(
+      container,
+      '<p>x <span class="math-inline">a</span><img src="workspace-file://ws/missing.png" alt="i"></p>',
+    );
+
+    const mathSpan = container.querySelector('span.math-inline');
+    expect(mathSpan).not.toBeNull();
+    expect(mathSpan).not.toBe(host);
+    expect(container.contains(host)).toBe(false);
+  });
+
   it('does not disturb selections outside the container', () => {
     const outside = document.createElement('p');
     outside.textContent = 'Outside selection text';

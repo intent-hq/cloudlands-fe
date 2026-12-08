@@ -1,5 +1,6 @@
 const sourceHtmlMap = new WeakMap<Node, string>();
 const lastAppliedHtmlMap = new WeakMap<HTMLElement, string>();
+const replacedHostNodes = new WeakSet<Node>();
 
 interface SelectionBookmark {
   anchorNode: Node;
@@ -38,6 +39,7 @@ export function preservePatchedNodeIdentity(from: Node, to: Node): void {
   if (snapshot !== undefined) {
     sourceHtmlMap.set(to, snapshot);
   }
+  replacedHostNodes.add(to);
 }
 
 function recordInsertSignatures(node: Node, isTopLevel: boolean): void {
@@ -132,6 +134,7 @@ function patchChildren(currentParent: Node, nextParent: Node, isTopLevel: boolea
         if (
           currentChild instanceof Element &&
           !isReplacedMediaElement(currentChild) &&
+          !replacedHostNodes.has(currentChild) &&
           currentChild.localName === nextChild.localName &&
           currentChild.namespaceURI === nextChild.namespaceURI
         ) {
@@ -149,6 +152,7 @@ function patchChildren(currentParent: Node, nextParent: Node, isTopLevel: boolea
       if (
         currentChild instanceof Element &&
         !isReplacedMediaElement(currentChild) &&
+        !replacedHostNodes.has(currentChild) &&
         currentChild.localName === nextChild.localName &&
         currentChild.namespaceURI === nextChild.namespaceURI
       ) {
@@ -207,7 +211,7 @@ function captureSelectionBookmark(container: HTMLElement): SelectionBookmark | n
       ? getTextOffsetInContainer(container, anchorNode, anchorOffset)
       : 0,
     focusTextOffset: focusInside ? getTextOffsetInContainer(container, focusNode, focusOffset) : 0,
-    selectedText: selection.toString(),
+    selectedText: selection.getRangeAt(0).toString(),
   };
 }
 
@@ -293,13 +297,14 @@ function restoreSelectionIfDisrupted(container: HTMLElement, bookmark: Selection
 
   const intact =
     !selection.isCollapsed &&
+    selection.rangeCount > 0 &&
     selection.anchorNode === bookmark.anchorNode &&
     selection.anchorOffset === bookmark.anchorOffset &&
     selection.focusNode === bookmark.focusNode &&
     selection.focusOffset === bookmark.focusOffset &&
     bookmark.anchorNode.isConnected &&
     bookmark.focusNode.isConnected &&
-    selection.toString() === bookmark.selectedText;
+    selection.getRangeAt(0).toString() === bookmark.selectedText;
   if (intact) return;
 
   if (bookmark.anchorInside && bookmark.focusInside) {
@@ -307,10 +312,18 @@ function restoreSelectionIfDisrupted(container: HTMLElement, bookmark: Selection
     const isBackward = bookmark.anchorTextOffset > bookmark.focusTextOffset;
     const expectedStart = Math.min(bookmark.anchorTextOffset, bookmark.focusTextOffset);
     const matchStart = findClosestOccurrence(text, bookmark.selectedText, expectedStart);
-    if (matchStart === -1) return;
 
-    const startPos = resolveTextOffset(container, matchStart, true);
-    const endPos = resolveTextOffset(container, matchStart + bookmark.selectedText.length, false);
+    const startOffset = matchStart !== -1 ? matchStart : expectedStart;
+    const endOffset =
+      matchStart !== -1
+        ? matchStart + bookmark.selectedText.length
+        : Math.max(bookmark.anchorTextOffset, bookmark.focusTextOffset);
+    const clampedStart = Math.min(startOffset, text.length);
+    const clampedEnd = Math.min(endOffset, text.length);
+    if (clampedStart === clampedEnd) return;
+
+    const startPos = resolveTextOffset(container, clampedStart, true);
+    const endPos = resolveTextOffset(container, clampedEnd, false);
     applySelectionEndpoints(
       selection,
       container.ownerDocument,
