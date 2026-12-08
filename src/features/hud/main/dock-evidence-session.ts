@@ -85,6 +85,11 @@ export interface DockEvidenceDependencies {
     excluded: BrowserWindow[],
     windowIds: number[],
   ): Promise<DockNativeResult<DockCapturedPixels>>;
+  /**
+   * The selection UI leaves out the excluded windows itself (macOS). Otherwise it freezes
+   * the live screen, so the caller hides them first.
+   */
+  selectionExcludesWindows?: boolean;
   /** The OS selection UI for a window or region; dismissing it fails with `detail: 'cancelled'`. */
   captureSelection?(
     mode: Exclude<DockCaptureMode, 'fullscreen'>,
@@ -298,11 +303,23 @@ export class DockEvidenceSessions {
         const windowIds = exclude
           .map((window) => cgWindowIdFromMediaSourceId(window.getMediaSourceId()))
           .filter((id): id is number => id !== null);
-        const result = await this.deps.captureSelection(
-          mode,
-          [...new Set([...windowIds, ...overlayIds])],
-          signal,
-        );
+        let restore = () => {};
+        if (!this.deps.selectionExcludesWindows) {
+          // Surfaces known only by native id cannot be hidden here: never freeze them.
+          if (overlayIds.length) return { ok: false, error: 'unavailable' };
+          restore = await this.hideForSelection(exclude);
+        }
+        let result: DockNativeResult<SelectedImage>;
+        try {
+          if (signal.aborted) return { ok: false, error: 'unavailable', detail: 'cancelled' };
+          result = await this.deps.captureSelection(
+            mode,
+            [...new Set([...windowIds, ...overlayIds])],
+            signal,
+          );
+        } finally {
+          restore();
+        }
         if (!result.ok) return result;
         image = result.value;
       } else {
@@ -332,6 +349,42 @@ export class DockEvidenceSessions {
     } finally {
       this.capturingChat = false;
     }
+  }
+
+  /**
+   * Hides the visible dock and capture overlays before a frozen-screen selection; the
+   * returned restore (idempotent) brings back exactly what was hidden.
+   */
+  private async hideForSelection(windows: BrowserWindow[]): Promise<() => void> {
+    const dock = this.deps.dock();
+    const hidden = windows.filter((window) => !window.isDestroyed() && window.isVisible());
+    for (const window of hidden) {
+      if (window === dock) this.deps.hiddenForSelection(window, true, false);
+      else window.hide();
+    }
+    let restored = false;
+    const restore = () => {
+      if (restored) return;
+      restored = true;
+      for (const window of hidden) {
+        if (window.isDestroyed()) continue;
+        try {
+          if (window === dock) this.deps.hiddenForSelection(window, false, true);
+          else window.showInactive();
+        } catch {
+          // A closing native window cannot be restored.
+        }
+      }
+    };
+    if (hidden.length) {
+      try {
+        await this.deps.settle(SELECTION_SETTLE_MS);
+      } catch (error) {
+        restore();
+        throw error;
+      }
+    }
+    return restore;
   }
 
   private async captureOnce(
@@ -670,6 +723,7 @@ export const dockEvidenceSessions = new DockEvidenceSessions({
     return { png: source.thumbnail.toPNG(), width, height };
   },
   id: randomUUID,
+  selectionExcludesWindows: process.platform === 'darwin',
   captureSelection,
   captureVisible: async (window, display, excluded, windowIds) => {
     if (process.platform !== 'darwin')

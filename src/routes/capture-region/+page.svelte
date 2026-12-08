@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import CaptureRegionSelect from '$features/hud/components/CaptureRegionSelect.svelte';
+  import { Screen } from '$lib/components/patterns/screen';
   import type { CaptureRegionBridge, CaptureRegionFrame } from '$shared/capture-region';
   const bridge =
     typeof window !== 'undefined'
@@ -25,13 +26,13 @@
   });
 </script>
 
-<div class="fixed inset-0">
+<Screen class="fixed inset-0 bg-transparent">
   <CaptureRegionSelect
     {frame}
     onPainted={() => bridge?.ready()}
     onDone={(selection) => bridge?.done(selection)}
   />
-</div>
+</Screen>
 
 <style>
   :global(html),

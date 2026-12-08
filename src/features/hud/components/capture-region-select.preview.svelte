@@ -55,7 +55,7 @@
   let result = $state('');
 </script>
 
-<div class="relative h-[384px] w-[640px] overflow-hidden rounded-lg" data-result={result}>
+<div class="relative h-96 w-160 overflow-hidden rounded-lg" data-result={result}>
   <CaptureRegionSelect
     {frame}
     {selection}
