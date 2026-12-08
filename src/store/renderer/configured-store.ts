@@ -11,8 +11,7 @@ type RendererStateMap = StoreStateFromReducers<typeof reducers>;
 type RendererBaseStore = Store<RendererStateMap, typeof reducers>;
 type RendererBoundState = ReturnType<RendererBaseStore['getStoreStateSnapshot']>;
 
-function isTestEnvironment(): boolean {
-  if (typeof process !== 'undefined' && process.env.NODE_ENV === 'test') return true;
+function isPlaywrightCtEnvironment(): boolean {
   // Playwright CT bundle: playwright/index.ts sets this flag before calling
   // store.init() outside Svelte component initialization (monorepo#2224).
   return (
@@ -20,6 +19,18 @@ function isTestEnvironment(): boolean {
     (window as { __PLAYWRIGHT_CT_STORE_BOOTSTRAP__?: boolean })
       .__PLAYWRIGHT_CT_STORE_BOOTSTRAP__ === true
   );
+}
+
+function isUnitTestEnvironment(): boolean {
+  return (
+    typeof process !== 'undefined' &&
+    process.env.NODE_ENV === 'test' &&
+    !isPlaywrightCtEnvironment()
+  );
+}
+
+function isTestEnvironment(): boolean {
+  return isUnitTestEnvironment() || isPlaywrightCtEnvironment();
 }
 
 function isReduxActionLoggingEnabled(): boolean {
@@ -37,13 +48,35 @@ class RendererStore extends Store<RendererStateMap, typeof reducers> {
     });
   }
 
+  dispose(): void {
+    try {
+      super.dispose();
+    } finally {
+      delete (this as any).dispatch;
+    }
+  }
+
   init(initialState?: Parameters<Store<RendererStateMap, typeof reducers>['init']>[0]) {
+    if (isUnitTestEnvironment() && (this as any).storeContext) {
+      this.dispose();
+    }
+
+    const previousContext = (this as any).storeContext;
     const dispose = super.init(initialState);
-    Object.defineProperty(this, 'dispatch', {
-      configurable: true,
-      value: super.dispatch,
-    });
+    const createdContext = (this as any).storeContext;
+    const ownsContext = createdContext !== undefined && createdContext !== previousContext;
+
+    if (ownsContext) {
+      Object.defineProperty(this, 'dispatch', {
+        configurable: true,
+        value: super.dispatch,
+      });
+    }
+
     return () => {
+      if (!ownsContext || (this as any).storeContext !== createdContext) {
+        return;
+      }
       try {
         dispose();
       } finally {
