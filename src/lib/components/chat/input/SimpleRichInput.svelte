@@ -254,6 +254,8 @@
     externalDropTarget?: boolean;
     onsubmit?: (value: string) => void;
     onforcesubmit?: (value: string) => void; // Interrupt streaming and send immediately
+    /** Called on `chat.force-send` when the composer is blank, to send queued messages immediately. */
+    onforcesubmitqueued?: () => void;
     onenhance?: () => void | Promise<void>;
     onstop?: () => void;
     /** Cancel callback for edit mode */
@@ -351,6 +353,7 @@
     externalDropTarget = false,
     onsubmit,
     onforcesubmit,
+    onforcesubmitqueued,
     onenhance,
     onstop,
     oncancel,
@@ -678,6 +681,7 @@
     }
     updateValue('');
     contextItems = [];
+    hasInlineImages = false;
   }
 
   // Export setContent method for parent components (e.g., suggested prompts)
@@ -1052,12 +1056,26 @@
 
   function handleForceSubmit() {
     if (screenReferences && !deferScreenEvidenceFlush && !flushScreenEvidence()) return;
-    if (!canSend || disabled || inputLocked || isEnhancing) {
+    if (disabled || inputLocked || isEnhancing) {
       return;
     }
-    handleCancelEnhance();
-    // Force submit interrupts streaming and sends immediately
-    onforcesubmit?.(value);
+    if (canSend) {
+      handleCancelEnhance();
+      // Force submit interrupts streaming and sends immediately
+      onforcesubmit?.(value);
+      return;
+    }
+    if (
+      !editMode &&
+      admitted &&
+      !hasComposerContent &&
+      !pendingContent &&
+      !screenshotRequest &&
+      !micRecording &&
+      !micTranscribing
+    ) {
+      onforcesubmitqueued?.();
+    }
   }
 
   async function handleEnhancePrompt() {
