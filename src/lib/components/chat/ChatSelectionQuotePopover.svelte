@@ -32,8 +32,10 @@
 
   const position = $derived(computeQuotePopoverPosition(anchorRect, bounds, popoverHeight));
 
-  export function isInputFocused(): boolean {
-    return !!textareaRef && document.activeElement === textareaRef;
+  export function containsFocus(target?: EventTarget | null): boolean {
+    if (!popoverRef) return false;
+    if (target instanceof Node && popoverRef.contains(target)) return true;
+    return popoverRef.contains(document.activeElement);
   }
 
   function focusAtEnd() {
@@ -56,6 +58,15 @@
 
   function handleSubmit() {
     onCommit(value);
+  }
+
+  function handleContainerKeyDown(event: KeyboardEvent) {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      onCancel();
+    }
   }
 
   function handleKeyDown(event: KeyboardEvent) {
@@ -98,7 +109,9 @@
     bind:this={popoverRef}
     bind:clientHeight={popoverHeight}
     role="dialog"
+    tabindex="-1"
     aria-label={m.chat_selectionQuote_dialog_ariaLabel()}
+    onkeydown={handleContainerKeyDown}
     data-testid="chat-selection-quote-popover"
     data-placement={position.placement}
     class="overlay-surface fixed flex flex-col gap-1.5 bg-popover p-2 text-foreground"

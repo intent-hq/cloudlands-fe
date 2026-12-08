@@ -88,12 +88,28 @@ describe('isSelectionQuoteTriggerKey', () => {
 });
 
 describe('isIndependentTextControl', () => {
-  it('returns true for form controls and false for contenteditable or plain elements', () => {
+  it('returns true for native form controls, EditContext hosts, and non-contenteditable ARIA textboxes', () => {
     expect(isIndependentTextControl(document.createElement('input'))).toBe(true);
     expect(isIndependentTextControl(document.createElement('textarea'))).toBe(true);
     expect(isIndependentTextControl(document.createElement('select'))).toBe(true);
+
+    const editContextHost = document.createElement('div');
+    Object.defineProperty(editContextHost, 'editContext', { value: {}, configurable: true });
+    const editContextChild = document.createElement('span');
+    editContextHost.append(editContextChild);
+    expect(isIndependentTextControl(editContextHost)).toBe(true);
+    expect(isIndependentTextControl(editContextChild)).toBe(true);
+
+    const monacoTextbox = document.createElement('div');
+    monacoTextbox.setAttribute('role', 'textbox');
+    monacoTextbox.setAttribute('aria-multiline', 'true');
+    expect(isIndependentTextControl(monacoTextbox)).toBe(true);
+  });
+
+  it('returns false for contenteditable elements (including role=textbox editors) and plain elements', () => {
     const editable = document.createElement('div');
     editable.setAttribute('contenteditable', 'true');
+    editable.setAttribute('role', 'textbox');
     expect(isIndependentTextControl(editable)).toBe(false);
     expect(isIndependentTextControl(document.body)).toBe(false);
     expect(isIndependentTextControl(null)).toBe(false);

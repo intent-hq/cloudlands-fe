@@ -120,16 +120,48 @@ function isSelectionNodeEditable(node: Node | null): boolean {
   return isTextEntryTarget(element);
 }
 
+function isContentEditableHost(element: Element): boolean {
+  if (element instanceof HTMLElement) {
+    if (
+      element.isContentEditable === true ||
+      element.contentEditable === 'true' ||
+      element.contentEditable === 'plaintext-only'
+    ) {
+      return true;
+    }
+  }
+  const editableHost = element.closest('[contenteditable]');
+  return editableHost !== null && editableHost.getAttribute('contenteditable') !== 'false';
+}
+
+function hasAttachedEditContext(element: Element): boolean {
+  let current: Element | null = element;
+  while (current) {
+    if ('editContext' in current && (current as { editContext?: unknown }).editContext != null) {
+      return true;
+    }
+    current = current.parentElement;
+  }
+  return false;
+}
+
 /**
- * Form controls (`input`, `textarea`, `select`) maintain their own caret/selection
- * independently of `document.getSelection()`. A `contenteditable` element shares
+ * Form controls (`input`, `textarea`, `select`), EditContext-backed editors (Monaco),
+ * and non-`contenteditable` ARIA textboxes maintain their caret independently of
+ * `document.getSelection()`. Plain `contenteditable` elements share
  * `document.getSelection()`, so a non-collapsed selection strictly inside the
  * non-editable transcript means that `contenteditable` is not actively being edited.
  */
 export function isIndependentTextControl(target: EventTarget | null | undefined): boolean {
   if (!(target instanceof Element)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  if (target.closest('input, textarea, select')) return true;
+  if (hasAttachedEditContext(target)) return true;
+  const island = target.closest('[contenteditable="false"]');
+  const textbox = target.closest('[role="textbox"]');
+  if (textbox && (!island || island.contains(textbox)) && !isContentEditableHost(textbox)) {
+    return true;
+  }
+  return false;
 }
 
 function containsComposedNode(root: ParentNode, node: Node | null): boolean {
