@@ -785,6 +785,54 @@ export function removeMachineFromAllRails(id: string): void {
 }
 
 /**
+ * Collapse a saved self-connection id into `LOCAL_CONNECTION_ID` across every
+ * live frame and aside list: when the frame already holds `local`, remove the
+ * duplicate (selecting `local` first if the duplicate was selected); otherwise
+ * replace `selfId` in place with `local`, preserving order, selection, and any
+ * restored route.
+ */
+export function coalesceMachineToLocal(selfId: string): void {
+  if (selfId === LOCAL_CONNECTION_ID) return;
+  for (const window of framesHolding(selfId)) {
+    if (window.isDestroyed()) continue;
+    const rail = readWindowRail(window);
+    if (!rail.machineIds.includes(selfId)) continue;
+    if (transitionOf(window).pendingId === selfId) clearPending(window);
+    if (rail.machineIds.includes(LOCAL_CONNECTION_ID)) {
+      if (rail.selectedId === selfId) {
+        writeWindowRail(window, { machineIds: rail.machineIds, selectedId: LOCAL_CONNECTION_ID });
+      }
+      removeMachine(window, selfId);
+      continue;
+    }
+    const machineIds = rail.machineIds.map((id) => (id === selfId ? LOCAL_CONNECTION_ID : id));
+    const selectedId = rail.selectedId === selfId ? LOCAL_CONNECTION_ID : rail.selectedId;
+    const routes = restoredRoutes.get(window);
+    const savedRoute = routes?.get(selfId);
+    if (savedRoute && !routes?.has(LOCAL_CONNECTION_ID)) {
+      routes?.set(LOCAL_CONNECTION_ID, savedRoute);
+    }
+    routes?.delete(selfId);
+    writeWindowRail(window, { machineIds, selectedId });
+    applySelection(window);
+    destroyView(window, selfId);
+    broadcastState(window);
+    releaseMachine(selfId);
+  }
+  for (const window of getAppWindows()) {
+    const aside = getFrameMachinesAside(window);
+    if (!aside?.includes(selfId) || window.isDestroyed()) continue;
+    const next: string[] = [];
+    for (const rawId of aside) {
+      const id = rawId === selfId ? LOCAL_CONNECTION_ID : rawId;
+      if (!next.includes(id)) next.push(id);
+    }
+    setFrameMachinesAside(window, next);
+    app.emit(FRAME_LAYOUT_CHANGED_EVENT, window);
+  }
+}
+
+/**
  * Open `machines` in `window`, a new frame: the shown machine's view starts at
  * once on its saved page; the others connect now and start in the background
  * once it is ready, as each one connects. With the rail lab off the frame

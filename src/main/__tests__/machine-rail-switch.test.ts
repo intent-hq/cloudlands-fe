@@ -178,6 +178,7 @@ import { IPC_CHANNELS } from '../../shared/ipc-registry';
 import type { MachineRailState } from '../../shared/types/machine-rail';
 import { registerChatWindow } from '../chat-window-identity';
 import {
+  coalesceMachineToLocal,
   loadMachineRailEnabled,
   openInvitedMachineInWindow,
   registerMachineRailHandlers,
@@ -1202,5 +1203,35 @@ describe('opening a frame', () => {
     // A machine whose renderer runs already settles at once, without a second view.
     await startRailMachineRenderer('b', Date.now() + 30_000);
     expect(fakes.views.length).toBe(2);
+  });
+
+  it('coalesces a self machine onto local, deduplicating when local is present (#10715)', async () => {
+    openFrame([{ id: 'local' }, { id: 'b' }, { id: 'c' }], 'b');
+    await invoke(RAIL.READY, viewOf('b').webContents);
+
+    coalesceMachineToLocal('b');
+    await invoke(RAIL.READY, local());
+
+    expect(await state()).toMatchObject({
+      machineIds: ['local', 'c'],
+      selectedId: 'local',
+      shownId: 'local',
+    });
+    expect(viewOf('b').webContents.close).toHaveBeenCalled();
+  });
+
+  it('replaces a self machine with local in place when local is not yet in the frame (#10715)', async () => {
+    openFrame([{ id: 'c' }, { id: 'b' }], 'b');
+    await invoke(RAIL.READY, viewOf('b').webContents);
+
+    coalesceMachineToLocal('b');
+    await invoke(RAIL.READY, local());
+
+    expect(await state()).toMatchObject({
+      machineIds: ['c', 'local'],
+      selectedId: 'local',
+      shownId: 'local',
+    });
+    expect(viewOf('b').webContents.close).toHaveBeenCalled();
   });
 });

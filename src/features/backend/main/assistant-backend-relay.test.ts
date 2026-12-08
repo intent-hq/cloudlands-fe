@@ -37,6 +37,7 @@ function deps(
 describe('assistant backend relay', () => {
   it('uses the Keychain machine identity', () => {
     expect(backendIdentity({ host: 'h', port: 1, fingerprint: ' aa:bb ' })).toBe('fp:AA:BB');
+    expect(backendIdentity({ host: 'h', port: 1, fingerprint: 'aabb' })).toBe('fp:AA:BB');
     expect(backendIdentity({ host: ' Home.Example ', port: 8843 })).toBe('addr:home.example:8843');
     expect(backendIdentity({ host: '', port: 0, tcAddress: 'route-1' })).toBe('tc:route-1');
   });

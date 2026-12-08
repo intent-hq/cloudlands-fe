@@ -90,13 +90,21 @@ export function extractSelfPairingInfo(result: unknown): SelfPairingInfo | null 
 }
 
 /**
- * Normalized fingerprint comparison key (trimmed, case-insensitive), or null
- * when unusable — mirrors the connections store's dedupe normalization so
- * self detection matches records the same way the store collapses them.
+ * Normalized fingerprint comparison key, or null when unusable — mirrors
+ * `backend-connection.ts` (`AA:BB:...` colon-separated uppercase hex byte
+ * pairs) for hex fingerprints with any case or delimiters, falling back to
+ * trimmed uppercase for non-hex strings.
  */
 export function normalizeFingerprint(fingerprint: string | undefined | null): string | null {
-  const key = (fingerprint ?? '').trim().toUpperCase();
-  return key === '' ? null : key;
+  const trimmed = (fingerprint ?? '').trim();
+  if (trimmed === '') return null;
+  if (/^[0-9a-fA-F:\-\s]+$/.test(trimmed)) {
+    const hex = trimmed.replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+    if (hex.length >= 2 && hex.length % 2 === 0) {
+      return hex.match(/.{2}/g)?.join(':') ?? null;
+    }
+  }
+  return trimmed.toUpperCase();
 }
 
 /** The persisted self cert fingerprint, or null when never published. */

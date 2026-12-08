@@ -5,6 +5,7 @@ import {
   orderFramesForRestore,
   parseWindowFramesFile,
   keepFrameMachines,
+  remapFrameMachines,
   routeFromRendererUrl,
   type FrameSessionFilter,
 } from '../frame-sessions';
@@ -267,6 +268,74 @@ describe('restore ordering and saving', () => {
       frame(['b', 'c'], 'c'),
     );
     expect(keepFrameMachines(frame(['gone']), isSaved)).toBeNull();
+  });
+
+  it('remaps and deduplicates self machine IDs onto local while preserving selection and routes (#10715)', () => {
+    const mapSelf = (id: string) => (id === 'self-1' ? 'local' : id);
+    const filter: FrameSessionFilter = { ...acceptAll, mapMachineId: mapSelf };
+
+    expect(
+      parseWindowFramesFile(
+        {
+          version: 1,
+          frames: [
+            {
+              bounds: BOUNDS,
+              machines: [
+                { id: 'local' },
+                { id: 'remote-1', route: '/workspace/r' },
+                { id: 'self-1', route: '/workspace/s' },
+              ],
+              selectedId: 'self-1',
+            },
+            {
+              bounds: OTHER_BOUNDS,
+              machines: [
+                { id: 'remote-1', route: '/workspace/r' },
+                { id: 'self-1', route: '/workspace/s2' },
+              ],
+              selectedId: 'self-1',
+            },
+          ],
+        },
+        filter,
+      ),
+    ).toEqual([
+      {
+        bounds: BOUNDS,
+        machines: [
+          { id: 'local', route: '/workspace/s' },
+          { id: 'remote-1', route: '/workspace/r' },
+        ],
+        selectedId: 'local',
+      },
+      {
+        bounds: OTHER_BOUNDS,
+        machines: [
+          { id: 'remote-1', route: '/workspace/r' },
+          { id: 'local', route: '/workspace/s2' },
+        ],
+        selectedId: 'local',
+      },
+    ]);
+
+    expect(
+      remapFrameMachines(
+        {
+          bounds: BOUNDS,
+          machines: [
+            { id: 'local', route: '/workspace/keep' },
+            { id: 'self-1', route: '/workspace/dup' },
+          ],
+          selectedId: 'self-1',
+        },
+        mapSelf,
+      ),
+    ).toEqual({
+      bounds: BOUNDS,
+      machines: [{ id: 'local', route: '/workspace/keep' }],
+      selectedId: 'local',
+    });
   });
 });
 

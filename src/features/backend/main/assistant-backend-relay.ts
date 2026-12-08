@@ -11,6 +11,7 @@ import type { ConnectionRecord } from '$shared/types/connections';
 import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
 import { JsonRpcError, type JsonRpcErrorShape } from './json-rpc-errors';
 import { ReverseRpcHandlerError, type JsonRpcClient } from './json-rpc-client';
+import { normalizeFingerprint } from './self-publish';
 
 const logger = new Logger('AssistantBackendRelay');
 
@@ -48,8 +49,8 @@ export function backendIdentity(backend: {
   fingerprint?: string | null;
   tcAddress?: string | null;
 }): string {
-  const fingerprint = backend.fingerprint?.trim();
-  if (fingerprint) return `fp:${fingerprint.toUpperCase()}`;
+  const fingerprint = normalizeFingerprint(backend.fingerprint);
+  if (fingerprint) return `fp:${fingerprint}`;
   const host = backend.host.trim().toLowerCase();
   if (host) return `addr:${host}:${backend.port}`;
   return `tc:${backend.tcAddress?.trim() ?? ''}`;

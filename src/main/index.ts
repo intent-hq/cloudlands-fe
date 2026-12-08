@@ -412,6 +412,7 @@ import {
   isBackendClientConnected,
   listMachineRailCandidateIds,
   listSavedMachineIds,
+  listSelfMachineIds,
   onAnyBackendStatus,
   retryBackendConnection,
   disposeAllBackendClients,
@@ -518,6 +519,7 @@ import {
   restoreAllBackendWindowSessions,
   saveAllWindowSessions,
   setSavedMachineIds,
+  setSelfMachineIds,
   setOnLastWindowClosedForBackend,
   stampWindowWithBackend,
 } from './window.js';
@@ -1967,7 +1969,12 @@ const bootFlow = app.whenReady().then(async () => {
     // Saved frames drop machines that are no longer saved (fail-soft: a
     // failed listing keeps every machine).
     try {
-      setSavedMachineIds(await listSavedMachineIds());
+      const [savedIds, selfIds] = await Promise.all([
+        listSavedMachineIds(),
+        listSelfMachineIds().catch(() => [] as string[]),
+      ]);
+      setSelfMachineIds(selfIds);
+      setSavedMachineIds(savedIds);
     } catch (error) {
       logger.warn('Could not list saved machines; keeping every machine of the saved frames', {
         error: error instanceof Error ? error.message : String(error),

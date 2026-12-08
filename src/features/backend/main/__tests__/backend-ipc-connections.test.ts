@@ -368,16 +368,19 @@ async function loadModule() {
   });
   const ensureLocalWindowBeforeClose = vi.fn();
   const closeForBackend = vi.fn();
+  const coalesceSelfBackend = vi.fn();
   mod.__setBackendWindowHooksForTesting({
     openOrFocus,
     ensureLocalWindowBeforeClose,
     closeForBackend,
+    coalesceSelfBackend,
   });
   return {
     mod,
     openOrFocus,
     ensureLocalWindowBeforeClose,
     closeForBackend,
+    coalesceSelfBackend,
   };
 }
 
@@ -5059,6 +5062,41 @@ describe('connections:list hides the self entry on the owning machine', () => {
       });
     });
     expect(rpc.calls.filter((m) => m === 'server.pairingInfo')).toHaveLength(2);
+  });
+
+  it('matches self fingerprints across colon-separated and bare hex formats (#10715)', async () => {
+    localPrefs.values.set('selfBackendFingerprint', '11223344');
+    store.list.mockResolvedValue([LOCAL, REMOTE, { ...SELF_ENTRY, fingerprint: '11:22:33:44' }]);
+    const { mod } = await loadModule();
+    mod.registerBackendHandlers();
+
+    await expect(findHandler('connections:list')!({}, undefined)).resolves.toMatchObject({
+      connections: [LOCAL, REMOTE],
+    });
+    await expect(mod.listSelfMachineIds()).resolves.toEqual([SELF_ENTRY.id]);
+    await expect(mod.isLocalSelfFingerprint('11:22:33:44')).resolves.toBe(true);
+    await expect(mod.isLocalSelfFingerprint('11223344')).resolves.toBe(true);
+  });
+
+  it('awaits the live self probe before returning rail candidates on a cold boot (#10715)', async () => {
+    rpc.handler = async (method) => (method === 'server.pairingInfo' ? LIVE_PAIRING_INFO : {});
+    store.list.mockResolvedValue([LOCAL, REMOTE, SELF_ENTRY]);
+    const { mod, coalesceSelfBackend } = await loadModule();
+
+    await expect(mod.listMachineRailCandidateIds()).resolves.toEqual(['local', REMOTE.id]);
+    expect(localPrefs.setLocalPref).toHaveBeenCalledWith('selfBackendFingerprint', '11:22:33:44');
+    expect(coalesceSelfBackend).toHaveBeenCalledWith(SELF_ENTRY.id);
+  });
+
+  it('routes openBackendWindow for a self record to local instead of connecting to itself (#10715)', async () => {
+    localPrefs.values.set('selfBackendFingerprint', '11:22:33:44');
+    store.list.mockResolvedValue([LOCAL, REMOTE, SELF_ENTRY]);
+    const { mod, openOrFocus } = await loadModule();
+
+    await expect(mod.openBackendWindow(SELF_ENTRY.id)).resolves.toEqual({ id: 'local' });
+
+    expect(openOrFocus).toHaveBeenCalledWith('local');
+    expect(mod.getBackendClientForConnection(SELF_ENTRY.id)).toBeUndefined();
   });
 });
 
