@@ -1,3 +1,7 @@
+<script module lang="ts">
+  let attachingDepth = 0;
+</script>
+
 <script
   lang="ts"
   generics="T extends {key:string; kind:'tool'|'reasoning'|'group'|'content';estimatedHeight:number}"
@@ -6,14 +10,54 @@
   import { useOperationalPanel, type WindowSegment } from './operational-panel.svelte';
   let { items, scope, row }: { items: T[]; scope: string; row: Snippet<[T, boolean]> } = $props();
   const panel = useOperationalPanel();
-  let segments = $state<WindowSegment[]>([]);
+  let segments = $state.raw<WindowSegment[]>([]);
   let publishedItems = $state.raw<T[]>([]);
-  function attach(node: HTMLElement) {
-    const detach = panel.attach(scope, node, items, (next) => (segments = next));
-    publishedItems = items;
-    return { destroy: detach };
+  let selfAttaching = false;
+  let detached = false;
+  let deferredSegments: WindowSegment[] | undefined;
+
+  function notify(next: WindowSegment[]) {
+    if (attachingDepth > 0 && !selfAttaching) {
+      // Another window's `use:attach` runs in Svelte's user-effect flush; defer
+      // displaced-sibling updates so eager `{#each}` runs cannot detach after an
+      // earlier row teardown in Svelte 5.60.
+      const scheduled = deferredSegments !== undefined;
+      deferredSegments = next;
+      if (!scheduled) {
+        queueMicrotask(() => {
+          const pending = deferredSegments;
+          deferredSegments = undefined;
+          if (!detached && pending !== undefined) segments = pending;
+        });
+      }
+      return;
+    }
+    deferredSegments = undefined;
+    segments = next;
   }
-  $effect(() => {
+
+  function attach(node: HTMLElement) {
+    detached = false;
+    selfAttaching = true;
+    attachingDepth++;
+    let detach: () => void;
+    try {
+      detach = panel.attach(scope, node, items, notify);
+      publishedItems = items;
+    } finally {
+      attachingDepth--;
+      selfAttaching = false;
+    }
+    return {
+      destroy() {
+        detached = true;
+        deferredSegments = undefined;
+        detach();
+      },
+    };
+  }
+
+  $effect.pre(() => {
     const next = items;
     untrack(() => {
       panel.update(scope, next);
