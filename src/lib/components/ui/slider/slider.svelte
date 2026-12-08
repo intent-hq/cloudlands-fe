@@ -49,6 +49,7 @@
   let previewValue = $state<number | null>(null);
   let tooltipReady = $state(false);
   let hoverTimeout: ReturnType<typeof setTimeout> | null = null;
+  let destroyed = false;
 
   const stepValues = $derived.by(() => {
     if (!steps?.length) return null;
@@ -173,6 +174,9 @@
   }
 
   function handleBlur(event: FocusEvent & { currentTarget: EventTarget & HTMLInputElement }) {
+    // A Portal can detach a focused input after this component is destroyed; Svelte prop
+    // getters then return an uninitialized sentinel instead of the callback.
+    if (destroyed) return;
     focused = false;
     onblur?.(event);
   }
@@ -271,7 +275,7 @@
   }
 
   function commitEditing() {
-    if (!editing) return;
+    if (!editing || destroyed) return;
     const parsed = Number.parseFloat(editValue);
     editing = false;
     if (!Number.isFinite(parsed)) return;
@@ -303,6 +307,7 @@
   });
 
   onDestroy(() => {
+    destroyed = true;
     if (hoverTimeout) clearTimeout(hoverTimeout);
   });
 </script>
