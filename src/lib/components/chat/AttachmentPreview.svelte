@@ -16,6 +16,7 @@
     faFileAlt,
     faCircleExclamation,
     faRotateRight,
+    faPen,
   } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
@@ -39,6 +40,8 @@
     /** Already stored image, such as a workspace asset URL. */
     imageUrl?: string;
     onRemove?: (id: string) => void;
+    /** Reopen an image in the screenshot editor. Pass only for editable images. */
+    onEdit?: (id: string) => void;
     class?: string;
     /** Display mode - 'chip' for small inline preview, 'thumbnail' for larger Slack-style preview */
     variant?: 'chip' | 'thumbnail';
@@ -78,6 +81,7 @@
     imageMimeType,
     imageUrl,
     onRemove,
+    onEdit,
     class: className = '',
     variant = 'chip',
     thumbnailClass = 'w-16 h-16',
@@ -166,6 +170,11 @@
     }
   }
 
+  function handleEditClick(e: MouseEvent) {
+    e.stopPropagation();
+    onEdit?.(id);
+  }
+
   function handleRemoveClick(e: MouseEvent) {
     e.stopPropagation();
     onRemove?.(id);
@@ -205,16 +214,35 @@
         </div>
       {/if}
     </Button>
-    {#if onRemove}
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        class="absolute top-0.5 right-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-spring-fast ease-spring-fast motion-reduce:transition-none bg-background/80 hover:bg-background shadow-sm"
-        onclick={handleRemoveClick}
-        aria-label={m.chat_attachmentPreview_remove_ariaLabel({ name })}
+    {#if onEdit || onRemove}
+      <div
+        class="absolute top-0.5 right-0.5 flex gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-spring-fast ease-spring-fast motion-reduce:transition-none"
       >
-        <Fa icon={faXmark} size="10" />
-      </Button>
+        {#if onEdit && thumbnailUrl}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            class="bg-background/80 hover:bg-background shadow-sm"
+            onclick={handleEditClick}
+            {disabled}
+            aria-label={m.chat_attachmentPreview_edit_ariaLabel({ name })}
+            data-testid="attachment-edit"
+          >
+            <Fa icon={faPen} size="10" />
+          </Button>
+        {/if}
+        {#if onRemove}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            class="bg-background/80 hover:bg-background shadow-sm"
+            onclick={handleRemoveClick}
+            aria-label={m.chat_attachmentPreview_remove_ariaLabel({ name })}
+          >
+            <Fa icon={faXmark} size="10" />
+          </Button>
+        {/if}
+      </div>
     {/if}
   </div>
 
