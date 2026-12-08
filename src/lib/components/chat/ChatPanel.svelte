@@ -7640,6 +7640,12 @@
     });
   }
 
+  function handleForceSubmitQueued() {
+    if (!workspace || !isActive || isRetiredSession) return;
+    if (pendingQuestions && !questionWizardCollapsed) return;
+    queuedMessageListRef?.forceSendQueued?.();
+  }
+
   // Handle editing a user message and regenerating. The confirmation gate
   // lives in ChatMessage (the edit UI) — by the time this runs the user has
   // already confirmed the destructive truncation. `blocks` carries the
@@ -9803,6 +9809,7 @@
                     }}
                     onsubmit={(text: string) => handleSend(text, 'composer')}
                     onforcesubmit={(text: string) => handleForceSubmit(text)}
+                    onforcesubmitqueued={handleForceSubmitQueued}
                     onstop={handleStop}
                     onHistoryPrev={handleHistoryPrev}
                     onHistoryNext={handleHistoryNext}

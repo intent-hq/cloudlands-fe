@@ -58,7 +58,11 @@
     isSupportedImageMimeType,
   } from './input/image-attachment-format';
   import { store as appStore } from '$store/renderer/store';
-  import { selectAgentCanSteer } from '$features/agent-steer/agent-steer-selectors';
+  import {
+    selectAgentCanSteer,
+    selectForceSendSteersAgent,
+  } from '$features/agent-steer/agent-steer-selectors';
+  import { sendQueuedMessagesNowRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { getWorkspaceRouteContext } from '$lib/utils/workspace-route-context';
   import { m } from '$shared/paraglide/messages.js';
   import { formatInteger } from '$lib/i18n/format';
@@ -94,6 +98,11 @@
      * (`agentSteer: 1`, busy and `steerable`); this overrides it.
      */
     canSteer?: boolean;
+    /**
+     * Override whether `chat.force-send` steers queued messages (used by
+     * non-store-backed previews/tests; store-backed lists read Redux state).
+     */
+    forceSendSteers?: boolean;
     onsendall?: (messageIds: string[]) => Promise<QueuedMessageSendOutcome | void>;
     onclearall?: (messageIds: string[]) => Promise<void>;
     ondone?: () => void;
@@ -129,6 +138,7 @@
     onremove,
     onsendnow,
     canSteer: canSteerOverride,
+    forceSendSteers: forceSendSteersOverride,
     onsendall,
     onclearall,
     ondone,
@@ -222,8 +232,27 @@
 
   const canMutateEdit = $derived(storeBacked || onedit !== undefined);
   const canSendNow = $derived(storeBacked || onsendnow !== undefined);
+  const canSendAll = $derived(
+    onsendall !== undefined || (storeBacked && !!agentId && !!queueWorkspaceId),
+  );
   const agentCanSteer$ = storeBacked ? selectAgentCanSteer(agentIdStore) : readable(false);
   const canSteer = $derived(canSendNow && (canSteerOverride ?? $agentCanSteer$));
+
+  function shouldSteerForceSend(): boolean {
+    if (forceSendSteersOverride !== undefined) return canSteer && forceSendSteersOverride;
+    if (!storeBacked || !agentId) return false;
+    return selectForceSendSteersAgent.select(appStore.state, agentId);
+  }
+
+  async function runSendAll(ids: string[]): Promise<QueuedMessageSendOutcome | void> {
+    if (onsendall) return onsendall(ids);
+    if (!storeBacked || !agentId || !queueWorkspaceId) return undefined;
+    const outcome = await appStore.dispatch(
+      sendQueuedMessagesNowRequested(agentId, queueWorkspaceId, [...ids]),
+    );
+    if (outcome === 'delivered') onsenddelivered?.(ids[0]);
+    return outcome;
+  }
 
   async function runEdit(
     messageId: string,
@@ -405,22 +434,30 @@
     });
   }
 
+  function readySendIds(): string[] {
+    const now = Date.now();
+    return messages
+      .filter(
+        (message) =>
+          permissions(message).sendNow &&
+          isQueuedMessageReadyForBatch(message, now) &&
+          message.id !== editingId &&
+          !mutationBlocked(message.id) &&
+          !isSending(message.id),
+      )
+      .map((message) => message.id);
+  }
+
   async function handleBulkAction(action: 'send' | 'clear') {
-    if (disabled || busy || batchBlocked || (action === 'send' ? !onsendall : !onclearall)) return;
-    const ids =
-      action === 'send'
-        ? readyIds.filter((id) => {
-            const message = messages.find((entry) => entry.id === id);
-            return message && isQueuedMessageReadyForBatch(message);
-          })
-        : [...removableIds];
+    if (disabled || busy || batchBlocked || (action === 'send' ? !canSendAll : !onclearall)) return;
+    const ids = action === 'send' ? readySendIds() : [...removableIds];
     if (!ids.length) return;
     bulkAction = action;
     bulkError = null;
     if (action === 'send') for (const id of ids) sendStates[id] = 'sending';
     try {
       if (action === 'send') {
-        const outcome = await onsendall!(ids);
+        const outcome = await runSendAll(ids);
         for (const id of ids)
           if (messages.some((entry) => entry.id === id)) sendStates[id] = outcome ?? undefined;
         if (outcome === 'queued' || outcome === 'quarantined') expanded = true;
@@ -439,6 +476,69 @@
             });
     } finally {
       bulkAction = null;
+    }
+  }
+
+  async function handleSteerBatch(ids: string[]) {
+    if (!canSendNow || disabled || busy || batchBlocked || ids.length === 0) return;
+    bulkAction = 'send';
+    bulkError = null;
+    for (const id of ids) {
+      sendingIds.add(id);
+      sendStates[id] = 'sending';
+      steeringIds[id] = true;
+      delete sendErrors[id];
+    }
+    const clearRemaining = (remaining: string[]) => {
+      for (const id of remaining) {
+        delete sendStates[id];
+        delete steeringIds[id];
+        sendingIds.delete(id);
+      }
+    };
+    try {
+      for (let index = 0; index < ids.length; index++) {
+        const id = ids[index];
+        if (!messages.some((entry) => entry.id === id)) {
+          delete sendStates[id];
+          delete steeringIds[id];
+          sendingIds.delete(id);
+          continue;
+        }
+        if (index > 0 && !shouldSteerForceSend()) {
+          clearRemaining(ids.slice(index));
+          break;
+        }
+        try {
+          const outcome = await runSendNow(id, 'steer');
+          if (outcome === 'delivered') onsenddelivered?.(id);
+          if (messages.some((entry) => entry.id === id)) sendStates[id] = outcome ?? undefined;
+          if (outcome === 'queued' || outcome === 'quarantined') {
+            expanded = true;
+            clearRemaining(ids.slice(index + 1));
+            break;
+          }
+        } catch (error) {
+          if (messages.some((entry) => entry.id === id)) {
+            delete sendStates[id];
+            sendErrors[id] = m.chat_queuedMessages_sendFailed_error({
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+          expanded = true;
+          clearRemaining(ids.slice(index + 1));
+          break;
+        } finally {
+          sendingIds.delete(id);
+          delete steeringIds[id];
+        }
+      }
+    } finally {
+      bulkAction = null;
+      for (const id of ids) {
+        sendingIds.delete(id);
+        delete steeringIds[id];
+      }
     }
   }
 
@@ -479,12 +579,14 @@
       const outcome = await runSendNow(id, mode);
       if (outcome === 'delivered') onsenddelivered?.(id);
       if (messages.some((entry) => entry.id === id)) sendStates[id] = outcome ?? undefined;
+      if (outcome === 'queued' || outcome === 'quarantined') expanded = true;
     } catch (error) {
       if (messages.some((entry) => entry.id === id)) {
         delete sendStates[id];
         sendErrors[id] = m.chat_queuedMessages_sendFailed_error({
           error: error instanceof Error ? error.message : String(error),
         });
+        expanded = true;
       }
     } finally {
       sendingIds.delete(id);
@@ -944,7 +1046,7 @@
   function handleDisplayKeydown(event: KeyboardEvent, message: QueuedMessage) {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      void handleSendNow(message.id);
+      void handleSendNow(message.id, shouldSteerForceSend() ? 'steer' : undefined);
     } else if (event.key === 'Enter' || event.key === 'F2') {
       event.preventDefault();
       void startEdit(message);
@@ -975,6 +1077,46 @@
       return false;
     void startEdit(last, true);
     return true;
+  }
+
+  /**
+   * Exposed function for parent composers when the user triggers `chat.force-send`
+   * on a blank input. Sends ready queued messages immediately, respecting steer
+   * vs. interrupt based on whether steer is supported and enabled.
+   */
+  export function forceSendQueued(): boolean {
+    if (disabled || busy || batchBlocked) return false;
+    const ids = readySendIds();
+    if (ids.length === 0) return false;
+    if (shouldSteerForceSend()) {
+      if (!canSendNow) return false;
+      if (ids.length === 1) {
+        void handleSendNow(ids[0], 'steer');
+        return true;
+      }
+      void handleSteerBatch(ids);
+      return true;
+    }
+    if (ids.length === 1) {
+      if (canSendNow) {
+        void handleSendNow(ids[0]);
+        return true;
+      }
+      if (onsendall) {
+        void handleBulkAction('send');
+        return true;
+      }
+      return false;
+    }
+    if (canSendAll) {
+      void handleBulkAction('send');
+      return true;
+    }
+    if (canSendNow) {
+      void handleSendNow(ids[0]);
+      return true;
+    }
+    return false;
   }
 </script>
 

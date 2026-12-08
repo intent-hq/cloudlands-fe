@@ -84,6 +84,7 @@
   let controller = $state.raw<DockComposerController | null>(null);
   let mediaLocal = $state.raw<DockComposerLocalState | null>(null);
   let composerInstance = $state<DockConversationComposer>();
+  let panelInstance = $state<DockConversationPanel>();
   $effect(() => {
     const key = $scope$;
     if (!key) return;
@@ -405,6 +406,9 @@
         onValueChange={(text) => changeComposerText(workspaceId, agentId, text)}
         onContextItemsChange={(items) => changeContext(workspaceId, agentId, items)}
         onSubmit={(snapshot) => submit(workspaceId, agentId, snapshot)}
+        onForceSubmitQueued={() => {
+          if (samePair(workspaceId, agentId)) panelInstance?.forceSendQueued();
+        }}
         onStop={() => stop(workspaceId, agentId)}
         onHistoryPrev={() => navigateHistory(workspaceId, agentId, -1)}
         onHistoryNext={() => navigateHistory(workspaceId, agentId, 1)}
@@ -423,6 +427,7 @@
 {/snippet}
 
 <DockConversationPanel
+  bind:this={panelInstance}
   questions={$view$.questionContext ? questions : undefined}
   questionsExpanded={!questionCollapsed}
   mediaStatus={$view$.workspaceId && $view$.agentId

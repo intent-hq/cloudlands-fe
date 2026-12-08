@@ -171,6 +171,7 @@
   const linkWorkspaceId = $derived(workspace ? String(workspace.id) : (workspaceId ?? null));
   let scrollArea: HTMLDivElement | undefined = $state();
   let transcript: HTMLDivElement | undefined = $state();
+  let queuedMessageListRef: QueuedMessageList | undefined = $state();
   let following = $state(true);
   let lastScrollTop = 0;
   let newActivity = $state(false);
@@ -286,6 +287,10 @@
       return;
     // eslint-disable-next-line intent/no-component-async-data-fetch -- fire-and-forget request for main to show its own window; nothing is loaded
     activateIntentFromDock();
+  }
+  export function forceSendQueued(): boolean {
+    if (blocked || (questions && questionsExpanded)) return false;
+    return queuedMessageListRef?.forceSendQueued?.() ?? false;
   }
 </script>
 
@@ -569,6 +574,7 @@
         {#if queuedMessages.length || queueRows?.length}
           <div class="conversation-queue">
             <QueuedMessageList
+              bind:this={queuedMessageListRef}
               messages={queuedMessages}
               displayRows={queueRows}
               agentId={agentId ?? undefined}
