@@ -237,6 +237,16 @@
   import { createChatRecordingWarm } from './chat-recording-warm.svelte';
   import ChatDraftLoadingGate from './ChatDraftLoadingGate.svelte';
   import SimpleRichInput from './input/SimpleRichInput.svelte';
+  import ChatSelectionQuotePopover from './ChatSelectionQuotePopover.svelte';
+  import {
+    captureTranscriptSelection,
+    formatQuotedChatComment,
+    getRangesBoundingRect,
+    isIndependentTextControl,
+    isSelectionQuoteTriggerKey,
+    type QuotePopoverBounds,
+    type SelectionAnchorRect,
+  } from './chat-selection-quote';
   import ChatMessage from './ChatMessage.svelte';
   import LiveRequestConversation from './LiveRequestConversation.svelte';
   import { projectLiveRequestTimeline, surfaceUpdateReplies } from './live-request-timeline';
@@ -7783,6 +7793,195 @@
     return false;
   }
 
+  interface ActiveSelectionQuote {
+    text: string;
+    comment: string;
+    ranges: Range[];
+    anchorRect: SelectionAnchorRect;
+    bounds: QuotePopoverBounds;
+  }
+
+  let activeSelectionQuote = $state<ActiveSelectionQuote | null>(null);
+  let selectionQuotePopoverRef = $state<ChatSelectionQuotePopover | null>(null);
+
+  function clearSelectionQuoteHighlight() {
+    if (typeof CSS !== 'undefined') {
+      CSS.highlights?.delete('chat-quote-selection');
+    }
+  }
+
+  function setSelectionQuoteHighlight(ranges: readonly Range[]) {
+    if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return;
+    CSS.highlights.set('chat-quote-selection', new Highlight(...ranges));
+  }
+
+  function measureQuotePopoverBounds(): QuotePopoverBounds {
+    const viewportRight = typeof window !== 'undefined' ? window.innerWidth : 1000;
+    const viewportBottom = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const rect = panelElement?.getBoundingClientRect();
+    if (!rect) {
+      return { left: 0, top: 0, right: viewportRight, bottom: viewportBottom };
+    }
+    return {
+      left: Math.max(0, rect.left),
+      top: Math.max(0, rect.top),
+      right: Math.min(viewportRight, rect.right),
+      bottom: Math.min(viewportBottom, rect.bottom),
+    };
+  }
+
+  function canStartSelectionQuote(): boolean {
+    if (!isActive || !scrollContainer || !panelElement || !inputComponent) return false;
+    if (!workspace || !$agentSession$ || isRetiredSession || draftManager.gateActive) return false;
+    if (pendingQuestions && !questionWizardCollapsed) return false;
+    return true;
+  }
+
+  function cancelSelectionQuote() {
+    if (untrack(() => activeSelectionQuote) !== null) {
+      activeSelectionQuote = null;
+      clearSelectionQuoteHighlight();
+    }
+  }
+
+  function commitSelectionQuote(comment: string) {
+    const quote = untrack(() => activeSelectionQuote);
+    if (!quote) return;
+    activeSelectionQuote = null;
+    clearSelectionQuoteHighlight();
+    window.getSelection()?.removeAllRanges();
+    const formatted = formatQuotedChatComment(quote.text, comment);
+    if (!formatted) return;
+    if (inputComponent?.appendText(formatted)) {
+      onFocus?.();
+    }
+  }
+
+  function handleSelectionQuoteKeyDown(event: KeyboardEvent): boolean {
+    if (!isActive) return false;
+
+    if (activeSelectionQuote) {
+      if (selectionQuotePopoverRef?.isInputFocused()) return false;
+      if (event.isComposing) return false;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelSelectionQuote();
+        return true;
+      }
+      if (
+        event.key === 'Enter' &&
+        !event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        commitSelectionQuote(activeSelectionQuote.comment);
+        return true;
+      }
+      if (event.key === 'Backspace' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        activeSelectionQuote = {
+          ...activeSelectionQuote,
+          comment: activeSelectionQuote.comment.slice(0, -1),
+        };
+        return true;
+      }
+      if (
+        isSelectionQuoteTriggerKey(event) ||
+        (!event.defaultPrevented &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          event.key === ' ')
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        activeSelectionQuote = {
+          ...activeSelectionQuote,
+          comment: activeSelectionQuote.comment + event.key,
+        };
+        return true;
+      }
+      return false;
+    }
+
+    if (!canStartSelectionQuote() || !isSelectionQuoteTriggerKey(event)) return false;
+    if (
+      isIndependentTextControl(event.target) ||
+      isIndependentTextControl(document.activeElement) ||
+      isFocusInTerminal(document.activeElement as HTMLElement | null)
+    ) {
+      return false;
+    }
+
+    const captured = captureTranscriptSelection(scrollContainer);
+    if (!captured) return false;
+
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectionQuoteHighlight(captured.ranges);
+    window.getSelection()?.removeAllRanges();
+    activeSelectionQuote = {
+      text: captured.text,
+      comment: event.key,
+      ranges: captured.ranges,
+      anchorRect: captured.anchorRect,
+      bounds: measureQuotePopoverBounds(),
+    };
+    return true;
+  }
+
+  $effect(() => {
+    if (!isActive) return;
+    const onCaptureKeyDown = (event: KeyboardEvent) => {
+      handleSelectionQuoteKeyDown(event);
+    };
+    window.addEventListener('keydown', onCaptureKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onCaptureKeyDown, true);
+    };
+  });
+
+  $effect(() => {
+    const active = isActive;
+    const currentAgentId = agentId;
+    const currentWorkspaceId = workspace?.id;
+    void currentAgentId;
+    void currentWorkspaceId;
+    if (!active) cancelSelectionQuote();
+    return () => {
+      cancelSelectionQuote();
+    };
+  });
+
+  $effect(() => {
+    const quote = activeSelectionQuote;
+    const container = scrollContainer;
+    if (!quote || !container) return;
+    const ranges = quote.ranges;
+
+    const updateAnchor = () => {
+      const current = untrack(() => activeSelectionQuote);
+      if (!current) return;
+      const nextRect = getRangesBoundingRect(ranges);
+      const nextBounds = measureQuotePopoverBounds();
+      if (!nextRect) return;
+      current.anchorRect = nextRect;
+      current.bounds = nextBounds;
+    };
+
+    container.addEventListener('scroll', updateAnchor, { passive: true });
+    window.addEventListener('resize', updateAnchor, { passive: true });
+    return () => {
+      container.removeEventListener('scroll', updateAnchor);
+      window.removeEventListener('resize', updateAnchor);
+    };
+  });
+
   export function scrollToTop() {
     if (!isActive) return;
     // Explicit navigation (controls outside the scroll container) ends the
@@ -9866,6 +10065,20 @@
       </ChatContentLane>
     </div>
   </div>
+  {#if activeSelectionQuote}
+    <ChatSelectionQuotePopover
+      bind:this={selectionQuotePopoverRef}
+      quotedText={activeSelectionQuote.text}
+      value={activeSelectionQuote.comment}
+      anchorRect={activeSelectionQuote.anchorRect}
+      bounds={activeSelectionQuote.bounds}
+      onValueChange={(nextValue) => {
+        if (activeSelectionQuote) activeSelectionQuote.comment = nextValue;
+      }}
+      onCommit={commitSelectionQuote}
+      onCancel={cancelSelectionQuote}
+    />
+  {/if}
 </div>
 
 <style>
@@ -10003,6 +10216,12 @@
   /* Transient query-term highlight for deep-open navigation (openMessage) */
   ::highlight(deep-open-match) {
     background-color: hsl(var(--primary) / 0.35);
+    color: inherit;
+  }
+
+  /* Active snippet highlight while typing an inline quoted comment */
+  ::highlight(chat-quote-selection) {
+    background-color: hsl(var(--primary) / 0.25);
     color: inherit;
   }
 </style>

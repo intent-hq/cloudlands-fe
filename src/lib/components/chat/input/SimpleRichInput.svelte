@@ -652,6 +652,12 @@
     return tiptap?.insertPlainText(text) ?? false;
   }
 
+  /** Append text at the end of the composer (preserving existing draft content) and focus at the end. */
+  export function appendText(text: string): boolean {
+    if (disposed || inputLocked || (disabled && !editableWhileDisabled)) return false;
+    return tiptap?.appendPlainText(text) ?? false;
+  }
+
   // Export clear method for parent components
   /** The text the editor holds now, including just-committed screen evidence. */
   export function getValue(): string {
