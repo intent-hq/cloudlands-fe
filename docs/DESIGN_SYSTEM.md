@@ -589,20 +589,21 @@ only scoped exceptions, one entry file per exempted source file with an owner an
 add a new one. The baseline test fails when a rule finds a file outside that checked-in set, and CI
 compares the tree with the PR base revision to reject baseline additions while allowing removals.
 
-| Rule                                     | Replace with                                         |
-| ---------------------------------------- | ---------------------------------------------------- |
-| `intent/no-raw-controls`                 | `Button`, `Input`, `Select`, or `Textarea`           |
-| `intent/no-raw-menu-surface`             | `Menu.Content` / the internal `menuOverlay()` recipe |
-| `intent/no-raw-menu-row`                 | Semantic Menu rows / the shared `menuItem()` recipe  |
-| `intent/no-raw-inverse-surface`          | `surface-inverse` or a Tooltip `variant`             |
-| `intent/no-direct-toast`                 | `notify` from the Notify pattern                     |
-| `intent/no-native-dialogs`               | `confirm()` from the Confirm pattern                 |
-| `intent/no-adhoc-transitions`            | shared motion tiers from `$lib/motion`               |
-| `intent/no-arbitrary-motion-or-color`    | semantic color and spring motion tokens              |
-| `intent/no-dialog-root-outside-patterns` | `FormDialog` (or the imperative Confirm service)     |
-| `intent/no-uppercase`                    | sentence-case labels without extra letter spacing    |
-| `intent/no-legacy-spinner`               | `IntentMarkLoader` from the indicators module        |
-| `intent/settings-use-schema`             | `defineSettings` rendered through `SettingsForm`     |
+| Rule                                     | Replace with                                                             |
+| ---------------------------------------- | ------------------------------------------------------------------------ |
+| `intent/no-raw-controls`                 | `Button`, `Input`, `Select`, or `Textarea`                               |
+| `intent/no-raw-menu-surface`             | `Menu.Content` / the internal `menuOverlay()` recipe                     |
+| `intent/no-raw-menu-row`                 | Semantic Menu rows / the shared `menuItem()` recipe                      |
+| `intent/no-raw-inverse-surface`          | `surface-inverse` or a Tooltip `variant`                                 |
+| `intent/no-raw-portal-zindex`            | semantic `layer` token on `Portal` (`popover`, `modal`, `tooltip`, etc.) |
+| `intent/no-direct-toast`                 | `notify` from the Notify pattern                                         |
+| `intent/no-native-dialogs`               | `confirm()` from the Confirm pattern                                     |
+| `intent/no-adhoc-transitions`            | shared motion tiers from `$lib/motion`                                   |
+| `intent/no-arbitrary-motion-or-color`    | semantic color and spring motion tokens                                  |
+| `intent/no-dialog-root-outside-patterns` | `FormDialog` (or the imperative Confirm service)                         |
+| `intent/no-uppercase`                    | sentence-case labels without extra letter spacing                        |
+| `intent/no-legacy-spinner`               | `IntentMarkLoader` from the indicators module                            |
+| `intent/settings-use-schema`             | `defineSettings` rendered through `SettingsForm`                         |
 
 `no-raw-controls` shares the narrow exception policy in
 `scripts/ui-component-raw-element-allowlist.json`; do not create a second lint-only exception.

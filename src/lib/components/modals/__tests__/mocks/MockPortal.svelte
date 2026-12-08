@@ -1,13 +1,7 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import type { PortalProps } from '$lib/components/ui/portal-layers';
 
-  interface Props {
-    target?: string | HTMLElement;
-    zIndex?: number;
-    children: Snippet;
-  }
-
-  let { children }: Props = $props();
+  let { children }: PortalProps = $props();
 </script>
 
 {@render children()}

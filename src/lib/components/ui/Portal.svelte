@@ -2,18 +2,19 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import type { Snippet } from 'svelte';
+  import { resolvePortalLayerZIndex, type PortalProps } from '$lib/components/ui/portal-layers';
 
-  interface Props {
-    target?: string | HTMLElement;
-    zIndex?: number | string;
-    children: Snippet;
-  }
+  let { target = 'body', layer = 'popover', children }: PortalProps = $props();
 
-  let { target = 'body', zIndex = 10, children }: Props = $props();
-
-  let portalElement: HTMLDivElement;
+  let portalElement: HTMLDivElement | null = null;
   let mounted = $state(false);
+
+  $effect(() => {
+    const zIndex = resolvePortalLayerZIndex(layer);
+    if (!mounted || !portalElement) return;
+    portalElement.dataset.portalLayer = layer;
+    portalElement.style.zIndex = zIndex;
+  });
 
   onMount(() => {
     // Find the target element
@@ -32,8 +33,8 @@
     // Create portal container
     portalElement = document.createElement('div');
     portalElement.className = 'portal-container';
-    // Use the provided z-index or default to 10
-    portalElement.style.zIndex = String(zIndex);
+    portalElement.dataset.portalLayer = layer;
+    portalElement.style.zIndex = resolvePortalLayerZIndex(layer);
     portalElement.style.position = 'relative';
 
     // Append to target
@@ -45,6 +46,7 @@
       if (portalElement && portalElement.parentNode) {
         portalElement.parentNode.removeChild(portalElement);
       }
+      portalElement = null;
     };
   });
 

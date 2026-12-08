@@ -88,9 +88,9 @@
 </script>
 
 {#if visible && payload}
-  <Portal target="body" zIndex={100}>
+  <Portal target="body" layer="modal">
     <div
-      class="fixed inset-0 z-50 flex items-center justify-center bg-background/60 p-4 backdrop-blur-[1px]"
+      class="fixed inset-0 z-(--layer-modal) flex items-center justify-center bg-background/60 p-4 backdrop-blur-[1px]"
       role="presentation"
       onkeydown={handleKeydown}
       onclick={cancel}

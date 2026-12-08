@@ -51,7 +51,7 @@
   );
 </script>
 
-<Portal zIndex={70}>
+<Portal layer="tooltip">
   {#if tooltip.visible}
     <div
       class="link-tooltip overlay-surface"

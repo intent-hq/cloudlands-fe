@@ -43,7 +43,7 @@
     {sourceKind}
     {mimeType}
     triggerClass="h-9 w-9 bg-white/0 hover:bg-white/20"
-    contentClass="z-[1003]"
+    contentClass="z-[calc(var(--layer-modal)+2)]"
   />
 {/snippet}
 

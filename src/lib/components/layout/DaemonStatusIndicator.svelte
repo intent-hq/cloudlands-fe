@@ -1112,7 +1112,7 @@
 
 <!-- Cert-mismatch failure modal — driven by the connections:cert-mismatch push. -->
 {#if $certMismatch$}
-  <Portal target="body" zIndex={100}>
+  <Portal target="body" layer="modal">
     <CertMismatchModal
       event={$certMismatch$}
       onOpenLocal={openLocalFromCertMismatch}
