@@ -296,6 +296,15 @@
     return queuedMessagePermissions(confirmed, ownPrincipalId, ownerPrincipalId, isHostOwner);
   }
 
+  function hasMessageActions(message: QueuedMessage): boolean {
+    const perms = permissions(message);
+    return (
+      perms.edit ||
+      perms.remove ||
+      (perms.sendNow && (canSendNow || canSteer || (singleMessage !== undefined && !!onsendall)))
+    );
+  }
+
   function canStartEdit(message: QueuedMessage) {
     return (
       permissions(message).edit &&
@@ -1291,7 +1300,7 @@
       </Button>
       {#if !disabled}
         {#if singleMessage}
-          {#if !editingId || !findQueuedMessageForEdit([singleMessage], editingId)}
+          {#if (!editingId || !findQueuedMessageForEdit([singleMessage], editingId)) && hasMessageActions(singleMessage)}
             <div class="flex shrink-0 items-center" data-testid="queued-message-actions">
               {@render messageActions(singleMessage)}
             </div>
@@ -1506,7 +1515,7 @@
                           </div>
                         {/each}
                       </div>
-                      {#if !disabled && !singleMessage}
+                      {#if !disabled && !singleMessage && hasMessageActions(message)}
                         <div
                           class="queued-message-actions {QUEUE_ACTION_CLUSTER_CLASS}"
                           data-testid="queued-message-actions"

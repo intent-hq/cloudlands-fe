@@ -1823,6 +1823,31 @@ describe('QueuedMessageList collaborator sender preamble', () => {
     await fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
     await waitFor(() => expect(onedit).toHaveBeenLastCalledWith('q-1', RAW, false));
   });
+
+  it('omits queued-message-actions when no row action is permitted', () => {
+    renderQueue({
+      props: {
+        ownPrincipalId: null,
+        ownerPrincipalId: OWNER,
+        messages: [memberEntry({ id: 'single-unadmitted' })],
+      },
+    });
+    expect(screen.queryByTestId('queued-message-actions')).toBeNull();
+  });
+
+  it('omits queued-message-actions on multi-message rows without permitted actions', () => {
+    renderQueue({
+      props: {
+        ownPrincipalId: 'other-collaborator',
+        ownerPrincipalId: OWNER,
+        messages: [
+          memberEntry({ id: 'other-1', position: 0 }),
+          memberEntry({ id: 'other-2', position: 1 }),
+        ],
+      },
+    });
+    expect(screen.queryByTestId('queued-message-actions')).toBeNull();
+  });
 });
 
 describe('QueuedMessageList forceSendQueued (blank Cmd+Enter)', () => {
