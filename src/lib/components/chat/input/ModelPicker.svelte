@@ -2624,6 +2624,7 @@
 
   let dropdownOpen = $state(false);
   let dropdownRef = $state<{
+    close: () => void;
     focusTrigger: () => void;
     dismissAndFocusTrigger: () => void;
     openAndFocusSearch: () => Promise<void>;
@@ -2682,7 +2683,7 @@
           normalizeModelIdForMatch(modelValue, pick?.providerId ?? effectiveProviderId) !==
             normalizeModelIdForMatch(localModel, fromProviderId);
     if (isActualChange && confirmModelChange) {
-      const confirmed = await confirmModelChange(
+      const confirmationResult = confirmModelChange(
         localModel,
         modelValue === USE_DEFAULT_VALUE ? null : modelValue,
         {
@@ -2696,6 +2697,16 @@
                 parseCompoundModelId(modelValue).modelId),
         },
       );
+      if (
+        dropdownOpen &&
+        typeof confirmationResult === 'object' &&
+        confirmationResult !== null &&
+        'then' in confirmationResult
+      ) {
+        dropdownRef?.close();
+        dropdownRef?.focusTrigger();
+      }
+      const confirmed = await confirmationResult;
       if (
         !confirmed ||
         connection !== selectPrincipalConnectionContext.select(appStore.state) ||
@@ -3179,11 +3190,16 @@
                 <span class="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true"></span>
               {/if}
             </Select.Trigger>
-            <!-- Dropdown's portal is at z-index 100; its nested popup must sit above it. -->
+            <!-- Keep profile Select above Dropdown's portal (and above an enclosing modal when modalAware). -->
             <Select.Content
               wrapperId={profileSelectContentId}
               portal
-              class="w-max min-w-(--bits-select-anchor-width) z-[101]!"
+              class={cn(
+                'w-max min-w-(--bits-select-anchor-width)',
+                modalAware
+                  ? 'z-[calc(var(--layer-tooltip)+1)]!'
+                  : 'z-[calc(var(--layer-popover)+1)]!',
+              )}
             >
               {#each profileSelectItems as option (option.value)}
                 <Select.Item value={option.value} label={option.label}>

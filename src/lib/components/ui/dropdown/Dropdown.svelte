@@ -732,6 +732,10 @@
     });
   });
 
+  export function close() {
+    handleClose();
+  }
+
   export function focusTrigger() {
     triggerRef?.focus();
   }
@@ -786,7 +790,7 @@
       <div
         bind:this={inlineContentRef}
         use:registerOwnedContent
-        class={cn(menuOverlay(), 'relative z-50 min-w-full w-full', contentClass)}
+        class={cn(menuOverlay(), 'relative z-(--layer-popover) min-w-full w-full', contentClass)}
         data-static-position
         data-slot="dropdown-content"
         onkeydown={handleKeyDown}
@@ -804,7 +808,7 @@
         out:panelExit={menuOverlayTransition.exit}
         class={cn(
           menuOverlay(),
-          'absolute z-50 min-w-full w-max',
+          'absolute z-(--layer-popover) min-w-full w-max',
           collisionBoundary ? 'flex flex-col' : 'top-full left-0 mt-1',
           contentClass,
         )}
@@ -822,7 +826,7 @@
 
 <!-- Portal content (renders outside overflow:hidden containers) -->
 {#if open && portal && !staticPosition}
-  <Portal target={portalTarget ?? popupOwner?.target() ?? 'body'} zIndex={100}>
+  <Portal target={portalTarget ?? popupOwner?.target() ?? 'body'} zIndex="var(--layer-popover)">
     <!-- svelte-ignore a11y_no_static_element_interactions (keyboard boundary for nested popup controls) -->
     <div
       bind:this={portalContentRef}
@@ -1083,7 +1087,10 @@
 
       <!-- Submenu (rendered in portal for proper positioning; owned via the trigger's aria-controls) -->
       {#if option.type === 'submenu' && option.children?.length && openSubmenu === option.value}
-        <Portal zIndex={101} target={popupOwner?.target() ?? 'body'}>
+        <Portal
+          zIndex="calc(var(--layer-popover) + 1)"
+          target={portalTarget ?? popupOwner?.target() ?? 'body'}
+        >
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             use:registerOwnedContent
