@@ -10,7 +10,7 @@ unsure, leave it out. One entry point per function, placed where it acts.
 - ✗ An "Export" button in a panel header that already has Export in its "…" menu.
   ✓ Keep one entry point. If it is hard to find, move it; do not copy it.
 
-Check: *Would anyone notice if this were gone? Does it exist elsewhere?*
+Check: _Would anyone notice if this were gone? Does it exist elsewhere?_
 
 ## 2. Quiet when normal
 
@@ -21,7 +21,7 @@ Normal state is silent. Problems get one clear signal.
 - ✗ An idle sync indicator: "Sync runs when changes are detected."
   ✓ Silent when idle; one word when it matters ("Syncing", "Failed").
 
-Check: *Is the app talking while nothing is wrong?*
+Check: _Is the app talking while nothing is wrong?_
 
 ## 3. Things stay put
 
@@ -34,7 +34,7 @@ In-content controls ("Show more", a stop button) are exempt. Transient UI never 
 - ✗ An "Offline" banner that pushes the page down.
   ✓ Float it over content or use reserved space.
 
-Check: *Did something move or vanish that the user did not move?*
+Check: _Did something move or vanish that the user did not move?_
 
 ## 4. Don't stand between the user and the obvious
 
@@ -46,7 +46,7 @@ thing off.
 - ✗ "Turn off" is disabled because something depends on the feature.
   ✓ Allow it; handle the dependents and report what changed.
 
-Check: *Did I add a step to the most common thing?*
+Check: _Did I add a step to the most common thing?_
 
 ## 5. Looks like it was always there
 
@@ -59,7 +59,7 @@ workspaces, assistant, PR, Machines (Hosts and Runners).
 - ✗ One screen says "Project" where the app says "Workspace".
   ✓ Use the existing name; rename only on purpose, everywhere at once.
 
-Check: *Could a user tell which part is new? Would the team call it this?*
+Check: _Could a user tell which part is new? Would the team call it this?_
 
 ## 6. New things start small
 
@@ -71,7 +71,7 @@ Once tested and better, they become the default.
 - ✗ A proven faster search left behind a "Try new search" switch for months.
   ✓ Make it the default; keep a switch only to go back.
 
-Check: *Does this deserve to be the first thing every user sees? If proven, why is it off?*
+Check: _Does this deserve to be the first thing every user sees? If proven, why is it off?_
 
 ## 7. One app on every platform
 
@@ -83,4 +83,4 @@ on every platform in one change, or log the gap.
 - ✗ Settings sits in the sidebar on desktop, a profile menu on iPad, a tab on iPhone.
   ✓ Same place on each platform, adapted to screen size.
 
-Check: *On another device, is it the same thing in the same place?*
+Check: _On another device, is it the same thing in the same place?_
