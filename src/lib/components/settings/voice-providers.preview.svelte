@@ -43,8 +43,6 @@
   const OS: VoiceProviderRow = {
     id: 'os',
     name: 'OS dictation',
-    detail:
-      "Uses macOS speech recognition on this Mac when possible, or Apple's servers otherwise.",
     isDefault: false,
     canSetDefault: true,
     canEdit: false,

@@ -32,6 +32,7 @@
   import KebabIcon from '$lib/components/icons/KebabIcon.svelte';
   import ElevenLabsIcon from '$lib/components/icons/ElevenLabsIcon.svelte';
   import OpenAIIcon from '$lib/components/icons/OpenAIIcon.svelte';
+  import FalIcon from '$lib/components/icons/FalIcon.svelte';
 
   interface Props {
     rows: VoiceProviderRow[];
@@ -184,8 +185,7 @@
     {:else if id === 'os'}
       <Fa icon={faApple} class="size-3.5" />
     {:else}
-      <!-- i18n-ignore (brand monogram) -->
-      <span class="type-caption font-medium leading-none">fal</span>
+      <FalIcon size={14} />
     {/if}
   </span>
 {/snippet}
