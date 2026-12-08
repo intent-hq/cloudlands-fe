@@ -199,6 +199,8 @@
 
   // Track which submenu is currently open (by option value)
   let openSubmenu = $state<string | null>(null);
+  let submenuRef = $state.raw<HTMLDivElement | null>(null);
+  let submenuAnchorRef = $state.raw<HTMLElement | null>(null);
   // Track submenu position
   let submenuStyle = $state('');
 
@@ -454,6 +456,7 @@
     open = false;
     searchValue = '';
     openSubmenu = null;
+    submenuAnchorRef = null;
     highlightedIndex = -1;
     onopenchange?.(false);
   }
@@ -500,14 +503,30 @@
     }
   }
 
+  function positionSubmenu(anchor: HTMLElement) {
+    const rect = anchor.getBoundingClientRect();
+    if (!portalTarget) {
+      submenuStyle = `position: fixed; top: ${rect.top + menuSubmenuAlignOffset}px; left: ${rect.right + 4}px;`;
+      return;
+    }
+    const parent = submenuRef?.offsetParent;
+    const bounds = (parent instanceof HTMLElement ? parent : portalTarget).getBoundingClientRect();
+    submenuStyle = `position: absolute; top: ${rect.top + menuSubmenuAlignOffset - bounds.top}px; left: ${rect.right + 4 - bounds.left}px;`;
+  }
+
+  $effect(() => {
+    if (!openSubmenu || !submenuRef || !submenuAnchorRef || !portalTarget) return;
+    positionSubmenu(submenuAnchorRef);
+  });
+
   // Handle submenu hover
   function handleSubmenuEnter(option: DropdownOption, event: Event) {
     if (option.type === 'submenu' && option.children?.length) {
       openSubmenu = option.value;
       // Position submenu to the right of the parent item
       const target = event.currentTarget as HTMLElement;
-      const rect = target.getBoundingClientRect();
-      submenuStyle = `position: fixed; top: ${rect.top + menuSubmenuAlignOffset}px; left: ${rect.right + 4}px;`;
+      submenuAnchorRef = target;
+      positionSubmenu(target);
     }
   }
 
@@ -516,6 +535,7 @@
     const relatedTarget = event.relatedTarget as HTMLElement;
     if (!relatedTarget?.closest('[data-submenu]')) {
       openSubmenu = null;
+      submenuAnchorRef = null;
     }
   }
 
@@ -732,6 +752,10 @@
     });
   });
 
+  export function close() {
+    handleClose();
+  }
+
   export function focusTrigger() {
     triggerRef?.focus();
   }
@@ -786,7 +810,7 @@
       <div
         bind:this={inlineContentRef}
         use:registerOwnedContent
-        class={cn(menuOverlay(), 'relative z-50 min-w-full w-full', contentClass)}
+        class={cn(menuOverlay(), 'relative z-(--layer-popover) min-w-full w-full', contentClass)}
         data-static-position
         data-slot="dropdown-content"
         onkeydown={handleKeyDown}
@@ -804,7 +828,7 @@
         out:panelExit={menuOverlayTransition.exit}
         class={cn(
           menuOverlay(),
-          'absolute z-50 min-w-full w-max',
+          'absolute z-(--layer-popover) min-w-full w-max',
           collisionBoundary ? 'flex flex-col' : 'top-full left-0 mt-1',
           contentClass,
         )}
@@ -822,7 +846,7 @@
 
 <!-- Portal content (renders outside overflow:hidden containers) -->
 {#if open && portal && !staticPosition}
-  <Portal target={portalTarget ?? popupOwner?.target() ?? 'body'} zIndex={100}>
+  <Portal target={portalTarget ?? popupOwner?.target() ?? 'body'} zIndex="var(--layer-popover)">
     <!-- svelte-ignore a11y_no_static_element_interactions (keyboard boundary for nested popup controls) -->
     <div
       bind:this={portalContentRef}
@@ -1083,9 +1107,13 @@
 
       <!-- Submenu (rendered in portal for proper positioning; owned via the trigger's aria-controls) -->
       {#if option.type === 'submenu' && option.children?.length && openSubmenu === option.value}
-        <Portal zIndex={101} target={popupOwner?.target() ?? 'body'}>
+        <Portal
+          zIndex="calc(var(--layer-popover) + 1)"
+          target={portalTarget ?? popupOwner?.target() ?? 'body'}
+        >
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
+            bind:this={submenuRef}
             use:registerOwnedContent
             id={submenuId}
             data-submenu
@@ -1093,7 +1121,10 @@
             out:panelExit={menuOverlayTransition.exit}
             class={cn(menuOverlay(), 'min-w-45 overflow-hidden py-1')}
             style={submenuStyle}
-            onmouseleave={() => (openSubmenu = null)}
+            onmouseleave={() => {
+              openSubmenu = null;
+              submenuAnchorRef = null;
+            }}
             role="menu"
             data-side="right"
             tabindex="-1"

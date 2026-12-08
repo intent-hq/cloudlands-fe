@@ -116,13 +116,15 @@ test('the notch model picker: provider, effort and model are clickable through t
   // Alternate model: the mid-conversation switch is confirmed in a dialog.
   await clickable(page, sonnet, 'sonnet option');
   await sonnet.click();
+  await expect(panel).toHaveCount(0);
   const dialog = page.getByRole('dialog', { name: 'Switch model?' });
   await expect(dialog).toBeVisible();
+  const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+  await clickable(page, cancel, 'cancel switch');
   const confirm = dialog.getByRole('button', { name: /^Switch/ });
   await clickable(page, confirm, 'confirm switch');
   await confirm.click();
   await expect(dialog).toHaveCount(0);
-  await page.keyboard.press('Escape');
   await expect(trigger).toContainText('Sonnet 4.5');
 
   await page.screenshot({ path: testInfo.outputPath('notch-picker-final.png') });

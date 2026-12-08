@@ -212,14 +212,17 @@
             {/if}
           </span>
         </Select.Trigger>
-        <!-- Dropdown's portal is at z-index 100; its nested popup must sit above it. -->
+        <!-- Keep embedded Select above Dropdown's portal (and above an enclosing modal when modalAware). -->
         <Select.Content
           wrapperId={contentId}
           portal
           dropUp={!embedded}
           class={cn(
             'effort-picker-content w-max min-w-(--bits-select-anchor-width)',
-            embedded && 'z-[101]!',
+            embedded &&
+              (modalAware
+                ? 'z-[calc(var(--layer-tooltip)+1)]!'
+                : 'z-[calc(var(--layer-popover)+1)]!'),
           )}
         >
           {#each options as option (option.value)}
