@@ -111,6 +111,24 @@ describe('agent rules persistence through the live wire adapter', () => {
     send(undoAgentRulesChanges());
     await vi.advanceTimersByTimeAsync(1500);
     expect(mocks.request).toHaveBeenCalledTimes(2);
+    // An echoed settings:changed broadcast for the in-flight write must not overwrite Undo.
+    applySettingsChanges([
+      {
+        path: 'endUserRules',
+        value: {
+          'base-system-prompt': {
+            enabled: true,
+            content: 'draft',
+            updatedAt: 1750000001000,
+          },
+        },
+      },
+    ]);
+    expect(editor()).toMatchObject({
+      content: rule.content,
+      originalContent: rule.content,
+      writeInFlight: true,
+    });
     write.resolve({ rules: { rules: [] } });
     await settle();
     expect(mocks.request.mock.calls.filter(([method]) => method === 'rules.update')).toEqual([
@@ -122,8 +140,28 @@ describe('agent rules persistence through the live wire adapter', () => {
     ]);
     expect(editor()).toMatchObject({
       content: rule.content,
+      originalContent: rule.content,
       persistedContent: rule.content,
       saveStatus: 'saved',
+      writeInFlight: false,
+    });
+    // Once writes settle, external updates hydrate cleanly again.
+    applySettingsChanges([
+      {
+        path: 'endUserRules',
+        value: {
+          'base-system-prompt': {
+            enabled: true,
+            content: 'External after settle',
+            updatedAt: 1750000002000,
+          },
+        },
+      },
+    ]);
+    expect(editor()).toMatchObject({
+      content: 'External after settle',
+      originalContent: 'External after settle',
+      persistedContent: 'External after settle',
     });
   });
 

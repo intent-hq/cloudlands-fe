@@ -10,6 +10,8 @@ export type AgentRulesEditorState = {
   loading: boolean;
   errorMessage: string | null;
   saveStatus: 'idle' | 'saving' | 'saved';
+  /** True while a rules.update write (or its reconciliation loop) is in flight. */
+  writeInFlight: boolean;
 };
 
 /** Editor state is renderer-only, not part of the persisted preferences contract. */
