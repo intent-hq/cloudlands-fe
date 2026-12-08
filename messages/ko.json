@@ -10089,7 +10089,7 @@
   "machineTransfer_error_sameMachine": "다른 대상 호스트를 선택하세요.",
   "machineTransfer_error_failed": "머신 전송에 실패했습니다.",
   "settings_voice_test_label": "받아쓰기 테스트",
-  "settings_voice_test_description": "선택한 마이크와 {engine}(으)로 짧은 클립을 녹음해 전사 결과를 확인합니다.",
+  "settings_voice_test_description": "몇 마디 말해서 받아쓰기가 작동하는지 확인하세요.",
   "settings_voice_test_defaultProvider": "기본 제공자",
   "settings_voice_test_start": "테스트 시작",
   "settings_voice_test_again": "다시 테스트",

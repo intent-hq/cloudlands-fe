@@ -10089,7 +10089,7 @@
   "machineTransfer_error_sameMachine": "Wähle einen anderen Ziel-Host.",
   "machineTransfer_error_failed": "Maschinenübertragung fehlgeschlagen.",
   "settings_voice_test_label": "Diktat testen",
-  "settings_voice_test_description": "Nimm mit dem ausgewählten Mikrofon und {engine} einen kurzen Clip auf, um das Transkript zu prüfen.",
+  "settings_voice_test_description": "Sag ein paar Worte, um zu prüfen, ob das Diktieren funktioniert.",
   "settings_voice_test_defaultProvider": "dem Standardanbieter",
   "settings_voice_test_start": "Test starten",
   "settings_voice_test_again": "Erneut testen",

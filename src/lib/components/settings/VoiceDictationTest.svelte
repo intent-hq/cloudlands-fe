@@ -114,7 +114,7 @@
     <div class="min-w-48 flex-1 space-y-1">
       <span class="type-body text-foreground">{m.settings_voice_test_label()}</span>
       <p class="type-body text-subtle">
-        {m.settings_voice_test_description({ engine: engineLabel })}
+        {m.settings_voice_test_description()}
       </p>
     </div>
     <div class="flex items-center gap-2 type-caption shrink-0">

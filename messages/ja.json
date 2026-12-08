@@ -10089,7 +10089,7 @@
   "machineTransfer_error_sameMachine": "別の転送先ホストを選択してください。",
   "machineTransfer_error_failed": "マシンの転送に失敗しました。",
   "settings_voice_test_label": "音声入力をテスト",
-  "settings_voice_test_description": "選択したマイクと {engine} で短いクリップを録音し、文字起こしを確認します。",
+  "settings_voice_test_description": "少し話して、音声入力が動作するか確認します。",
   "settings_voice_test_defaultProvider": "既定のプロバイダー",
   "settings_voice_test_start": "テストを開始",
   "settings_voice_test_again": "もう一度テスト",

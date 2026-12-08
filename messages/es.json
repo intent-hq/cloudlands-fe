@@ -10089,7 +10089,7 @@
   "machineTransfer_error_sameMachine": "Elige un host de destino diferente.",
   "machineTransfer_error_failed": "Error al transferir máquinas.",
   "settings_voice_test_label": "Probar dictado",
-  "settings_voice_test_description": "Graba un clip corto con el micrófono seleccionado y {engine} para comprobar la transcripción.",
+  "settings_voice_test_description": "Di unas palabras para comprobar que el dictado funciona.",
   "settings_voice_test_defaultProvider": "el proveedor predeterminado",
   "settings_voice_test_start": "Iniciar prueba",
   "settings_voice_test_again": "Volver a probar",

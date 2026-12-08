@@ -10090,7 +10090,7 @@
   "machineTransfer_error_sameMachine": "Choose a different destination host.",
   "machineTransfer_error_failed": "Machine transfer failed.",
   "settings_voice_test_label": "Test dictation",
-  "settings_voice_test_description": "Record a short clip with the selected microphone and {engine} to check the transcript.",
+  "settings_voice_test_description": "Say a few words to check that dictation works.",
   "settings_voice_test_defaultProvider": "the default provider",
   "settings_voice_test_start": "Start test",
   "settings_voice_test_again": "Test again",

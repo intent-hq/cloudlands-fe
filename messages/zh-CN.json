@@ -10089,7 +10089,7 @@
   "machineTransfer_error_sameMachine": "请选择其他目标主机。",
   "machineTransfer_error_failed": "机器传输失败。",
   "settings_voice_test_label": "测试听写",
-  "settings_voice_test_description": "使用所选麦克风和 {engine} 录制一段短音频，检查转写结果。",
+  "settings_voice_test_description": "说几句话，检查听写是否正常。",
   "settings_voice_test_defaultProvider": "默认提供商",
   "settings_voice_test_start": "开始测试",
   "settings_voice_test_again": "再次测试",
