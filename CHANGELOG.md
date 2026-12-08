@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.441.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.441.1...v2.441.2) (2026-12-08)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.376 ([#5536](https://github.com/intent-hq/cloudlands-fe/issues/5536)) ([bcedf5b](https://github.com/intent-hq/cloudlands-fe/commit/bcedf5b7b90cc761288e2bbbc67d547365affdc6))
+* **store:** dispose leftover renderer store on unit-test re-init ([#5534](https://github.com/intent-hq/cloudlands-fe/issues/5534)) ([2538d3b](https://github.com/intent-hq/cloudlands-fe/commit/2538d3bcd1a6e06668e6b45cf819a777882379d1))
+
 ## [2.441.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.441.0...v2.441.1) (2026-12-08)
 
 
