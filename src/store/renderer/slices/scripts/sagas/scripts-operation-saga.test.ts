@@ -95,6 +95,7 @@ afterEach(() => {
 });
 
 beforeEach(() => {
+  store.init();
   transport.detectCandidates.mockResolvedValue(emptyDetection);
 });
 
@@ -236,7 +237,6 @@ describe('scriptsOperationSaga definition ownership', () => {
   });
 
   it('reads before updating and holds the edit reservation through its upsert', async () => {
-    store.init();
     const current = {
       ...definition,
       healthUrl: 'http://localhost:3100/health',
@@ -472,7 +472,6 @@ describe('scriptsOperationSaga definition ownership', () => {
   });
 
   it('prepares a fix agent from the retained daemon output when the live tail is short', async () => {
-    store.init();
     transport.get.mockResolvedValueOnce({
       ...definition,
       command: 'pnpm check --full',
@@ -516,7 +515,6 @@ describe('scriptsOperationSaga definition ownership', () => {
   });
 
   it('prepares a fix agent from the live tail once it fills the 100-line window', async () => {
-    store.init();
     transport.get.mockResolvedValueOnce({
       ...definition,
       runtime: { status: 'exited', exitCode: 1, restartCount: 0 },
@@ -545,7 +543,6 @@ describe('scriptsOperationSaga definition ownership', () => {
   });
 
   it('suppresses fix-agent creation when its consumer releases during the definition read', async () => {
-    store.init();
     let resolveDefinition!: (value: typeof definition) => void;
     transport.get.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -572,7 +569,6 @@ describe('scriptsOperationSaga definition ownership', () => {
   });
 
   it('drops a duplicate fix-agent request while the same script request is active', async () => {
-    store.init();
     transport.get.mockResolvedValue(definition);
     const run = start();
     run.channel.put(createScriptFixAgentRequested(WS, definition.id, 'first failure'));
