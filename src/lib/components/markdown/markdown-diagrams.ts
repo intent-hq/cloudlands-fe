@@ -85,8 +85,23 @@ export function markdownDiagrams(node: HTMLElement, initialOptions: DiagramOptio
     }
   }
 
-  const observer = new MutationObserver(reconcile);
-  observer.observe(node, { childList: true, subtree: true });
+  function isRelevantMutation(record: MutationRecord): boolean {
+    if (record.type === 'childList') return true;
+    const target = record.target instanceof Element ? record.target : record.target.parentElement;
+    if (!target || target.closest('[data-markdown-diagram]')) return false;
+    return Boolean(target.closest('pre > code'));
+  }
+
+  const observer = new MutationObserver((records) => {
+    if (records.some(isRelevantMutation)) reconcile();
+  });
+  observer.observe(node, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ['class'],
+  });
   queueMicrotask(reconcile);
 
   return {
