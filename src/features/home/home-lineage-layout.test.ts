@@ -95,8 +95,40 @@ describe('layoutHomeLineage', () => {
     ]);
   });
 
-  it('shows a matching parent without its children that do not match', () => {
-    expect(cells(tree, new Set(['other']))).toEqual([['other', 0, 0, false]]);
+  it('keeps the descendants of a match as context and drops unrelated trees', () => {
+    expect(cells(tree, new Set(['other']))).toEqual([
+      ['other', 0, 0, false],
+      ['c', 1, 0, true],
+    ]);
+    expect(cells(tree, new Set(['root']))).toEqual([
+      ['root', 0, 0, false],
+      ['a', 1, 0, true],
+      ['a1', 2, 0, true],
+      ['b', 1, 1, true],
+    ]);
+  });
+
+  it('keeps both ancestors and descendants of a middle match while dropping siblings', () => {
+    expect(cells(tree, new Set(['a']))).toEqual([
+      ['root', 0, 0, true],
+      ['a', 1, 0, false],
+      ['a1', 2, 0, true],
+    ]);
+  });
+
+  it('keeps every descendant of a matching ancestor even when a deeper match precedes it', () => {
+    const branch = [
+      ws('a1', 'a', 3),
+      ws('a2', 'a', 4),
+      ws('a', 'root', 2),
+      ws('root', undefined, 1),
+    ];
+    expect(cells(branch, new Set(['a1', 'root']))).toEqual([
+      ['root', 0, 0, false],
+      ['a', 1, 0, true],
+      ['a1', 2, 0, false],
+      ['a2', 2, 1, true],
+    ]);
   });
 
   it('draws nothing when no lineage workspace matches', () => {
@@ -159,10 +191,23 @@ describe('homeLineageContext', () => {
   const leaf = ws('leaf', 'child', 3);
   const scope = [root, child, leaf, ws('alone')];
 
-  it('returns the faded ancestors of a match, so a click on one resolves its preview', () => {
-    const selectable = [leaf, ...homeLineageContext('lineage', scope, [leaf])];
-    expect(selectable.map((workspace) => workspace.id)).toEqual(['leaf', 'root', 'child']);
-    expect(selectable.find((workspace) => workspace.id === 'root')).toBe(root);
+  it('returns faded ancestors and descendants of a match, so a click resolves their preview', () => {
+    const ancestorSelectable = [leaf, ...homeLineageContext('lineage', scope, [leaf])];
+    expect(ancestorSelectable.map((workspace) => workspace.id)).toEqual(['leaf', 'root', 'child']);
+    expect(ancestorSelectable.find((workspace) => workspace.id === 'root')).toBe(root);
+
+    const descendantSelectable = [root, ...homeLineageContext('lineage', scope, [root])];
+    expect(descendantSelectable.map((workspace) => workspace.id)).toEqual([
+      'root',
+      'child',
+      'leaf',
+    ]);
+    expect(descendantSelectable.find((workspace) => workspace.id === 'leaf')).toBe(leaf);
+
+    expect(homeLineageContext('lineage', scope, [child]).map((workspace) => workspace.id)).toEqual([
+      'root',
+      'leaf',
+    ]);
   });
 
   it('adds nothing outside the Lineage view or when every drawn card matches', () => {

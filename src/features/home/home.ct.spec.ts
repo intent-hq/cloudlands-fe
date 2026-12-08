@@ -878,7 +878,7 @@ test('Home lineage cards keep repo, PR pill and activity on one line without tru
   const component = await mount(Preview, { props: { scenario: 'lineage' } });
   const lineage = component.locator('[data-home-lineage]');
   const cards = lineage.locator('[data-home-lineage-card] [data-home-workspace]');
-  await expect(cards).toHaveCount(6);
+  await expect(cards).toHaveCount(7);
 
   for (const card of await cards.all()) {
     const metrics = await card.evaluate((element) => {
