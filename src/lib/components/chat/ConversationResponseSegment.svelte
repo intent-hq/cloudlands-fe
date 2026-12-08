@@ -167,13 +167,13 @@
   });
   const activityStartedAt = $derived.by(() => {
     // The renderer's session clock starts when it first sees the stream, which is
-    // view load for a turn already running, so it is only a fallback. It also
-    // covers a daemon clock ahead of the renderer's, which puts the request in the future.
-    if (
-      requestStart !== undefined &&
-      !(isStreaming && streamingStartedAt !== undefined && requestStart > Date.now())
-    )
-      return requestStart;
+    // view load for a turn already running, so it is only a fallback. A daemon clock
+    // ahead of the renderer's stamps the request after that stream start: the earlier
+    // of the two keeps the clock running and stable across remounts.
+    if (requestStart !== undefined)
+      return isStreaming && streamingStartedAt !== undefined
+        ? Math.min(requestStart, streamingStartedAt)
+        : requestStart;
     const liveStart =
       streamingStartedAt === undefined ? NaN : streamingStartedAt - (completedDuration ?? 0);
     if (isStreaming && Number.isFinite(liveStart)) return liveStart;
