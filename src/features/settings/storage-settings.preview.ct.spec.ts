@@ -75,3 +75,64 @@ test('fits narrow layouts without horizontal overflow', async ({ mount, page }, 
   );
   expect(hasHorizontalOverflow).toBe(false);
 });
+
+test('select-all selects only the shown rows and Delete selected acts on exactly those', async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 1000, height: 1200 });
+  await mount(StorageSettingsPreview, {
+    hooksConfig: { previewScene: { scene: 'storage-settings', state: 'default' } },
+  });
+
+  const root = page.getByTestId('storage-settings-preview');
+  const selectAll = root.getByRole('checkbox', { name: 'Select all shown items' });
+  const rowCheckboxes = root.getByRole('checkbox', { name: /^Select (?!all shown)/ });
+  const deleteSelected = root.getByRole('button', { name: /^Delete \d+ \(/ });
+  const search = root.getByPlaceholder('Filter workspaces, repos, or paths');
+
+  await expect(selectAll).toHaveAttribute('aria-checked', 'false');
+  await expect(deleteSelected).toHaveCount(0);
+
+  // Search narrows to two rows; select-all ticks exactly those.
+  await search.fill('Fix OAuth');
+  await expect(rowCheckboxes).toHaveCount(2);
+  await selectAll.click();
+  await expect(selectAll).toHaveAttribute('aria-checked', 'true');
+  for (const box of await rowCheckboxes.all()) {
+    await expect(box).toHaveAttribute('aria-checked', 'true');
+  }
+  await expect(deleteSelected).toHaveAccessibleName(/^Delete 2 \(/);
+
+  // Clearing the search keeps the two picks; the rest stay unselected.
+  await search.fill('');
+  await expect(rowCheckboxes).toHaveCount(9);
+  await expect(selectAll).toHaveAttribute('aria-checked', 'mixed');
+  await expect(rowCheckboxes.and(page.locator('[aria-checked="true"]'))).toHaveCount(2);
+  await expect(deleteSelected).toHaveAccessibleName(/^Delete 2 \(/);
+
+  // A category that hides every picked row shows nothing selected and no delete action.
+  await root.getByRole('button', { name: /^Archived workspace/ }).click();
+  await expect(rowCheckboxes).toHaveCount(2);
+  await expect(selectAll).toHaveAttribute('aria-checked', 'false');
+  await expect(deleteSelected).toHaveCount(0);
+
+  // Mixed selection: one more row, then select-all fills the rest of the shown rows.
+  await rowCheckboxes.first().click();
+  await expect(selectAll).toHaveAttribute('aria-checked', 'mixed');
+  await selectAll.click();
+  await expect(selectAll).toHaveAttribute('aria-checked', 'true');
+  await expect(deleteSelected).toHaveAccessibleName(/^Delete 2 \(/);
+
+  // The confirm dialog deletes the shown selection only, not the hidden search picks.
+  await deleteSelected.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: /^Delete 2 / })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // Clicking a fully checked select-all clears the shown rows.
+  await selectAll.click();
+  await expect(selectAll).toHaveAttribute('aria-checked', 'false');
+  await expect(deleteSelected).toHaveCount(0);
+});

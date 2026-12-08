@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import ArrowClockwiseIcon from 'phosphor-svelte/lib/ArrowClockwiseIcon';
   import BroomIcon from 'phosphor-svelte/lib/BroomIcon';
   import FoldersIcon from 'phosphor-svelte/lib/FoldersIcon';
@@ -64,7 +64,16 @@
     matchesStorageSearch,
   } from './storage-item-display';
 
-  let { previewStatus }: { previewStatus?: StorageStatusResponse } = $props();
+  interface PreviewSelection {
+    ids?: string[];
+    category?: string;
+    search?: string;
+  }
+
+  let {
+    previewStatus,
+    previewSelection,
+  }: { previewStatus?: StorageStatusResponse; previewSelection?: PreviewSelection } = $props();
 
   const GIB = 1024 * 1024 * 1024;
 
@@ -81,9 +90,10 @@
   const deletingIds$ = selectStorageDeletingIds();
   const error$ = selectStorageError();
 
-  let selectedCategory = $state<string>('all');
-  let searchQuery = $state('');
-  let selectedIds = $state<Set<string>>(new Set());
+  const initialSelection = untrack(() => previewSelection);
+  let selectedCategory = $state<string>(initialSelection?.category ?? 'all');
+  let searchQuery = $state(initialSelection?.search ?? '');
+  let selectedIds = $state<Set<string>>(new Set(initialSelection?.ids));
   let historyOpen = $state(false);
 
   onMount(() => {
@@ -251,14 +261,13 @@
     });
   });
 
-  const selectedBytes = $derived.by(() => {
-    const items = inventory?.items ?? [];
-    let total = 0;
-    for (const item of items) {
-      if (selectedIds.has(item.id)) total += item.bytes;
-    }
-    return total;
-  });
+  // Only rows the filter and search show count as selected, so the button matches what is deleted.
+  const selectableItems = $derived(filteredItems.filter((item) => !deletingSet.has(item.id)));
+  const shownSelectedItems = $derived(selectableItems.filter((item) => selectedIds.has(item.id)));
+  const selectedBytes = $derived(shownSelectedItems.reduce((total, item) => total + item.bytes, 0));
+  const allShownSelected = $derived(
+    selectableItems.length > 0 && shownSelectedItems.length === selectableItems.length,
+  );
 
   function categoryLabel(category: string): string {
     switch (category) {
@@ -327,6 +336,18 @@
     selectedIds = next;
   }
 
+  function toggleAllShown() {
+    const next = new Set(selectedIds);
+    for (const item of selectableItems) {
+      if (allShownSelected) {
+        next.delete(item.id);
+      } else {
+        next.add(item.id);
+      }
+    }
+    selectedIds = next;
+  }
+
   function handleRangeChange(hours: StorageRangeHours) {
     appStore.dispatch(storageRangeChanged(hours));
   }
@@ -351,7 +372,7 @@
   }
 
   async function handleDeleteSelected() {
-    const ids = [...selectedIds];
+    const ids = shownSelectedItems.map((item) => item.id);
     if (ids.length === 0) return;
     const ok = await confirm({
       title: m.settings_storage_confirmDelete_title(),
@@ -365,7 +386,8 @@
       destructive: true,
     });
     if (!ok) return;
-    selectedIds = new Set();
+    const deleted = new Set(ids);
+    selectedIds = new Set([...selectedIds].filter((existing) => !deleted.has(existing)));
     appStore.dispatch(storageDeleteRequested(ids));
   }
 
@@ -508,74 +530,80 @@
 
   <!-- Prioritized deletable directories -->
   <div class="flex flex-col gap-3 rounded-xl bg-card p-5">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex flex-col gap-0.5">
-        <h3 class="type-body font-medium! text-foreground">
-          {m.settings_storage_list_title()}
-        </h3>
-        <p class="type-caption text-muted-foreground">
-          {m.settings_storage_list_description()}
-        </p>
-      </div>
-
-      {#if selectedIds.size > 0}
-        <Button variant="destructive" size="compact" onclick={handleDeleteSelected}>
-          <TrashIcon class="size-3.5" />
-          {m.settings_storage_deleteSelected_withSize({
-            count: formatInteger(selectedIds.size),
-            size: formatBytesBinary(selectedBytes),
-          })}
-        </Button>
-      {/if}
+    <div class="flex flex-col gap-0.5">
+      <h3 class="type-body font-medium! text-foreground">
+        {m.settings_storage_list_title()}
+      </h3>
+      <p class="type-caption text-muted-foreground">
+        {m.settings_storage_list_description()}
+      </p>
     </div>
 
-    <!-- Category filter pills & search -->
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex flex-wrap items-center gap-1.5">
+    <!-- Category filter pills -->
+    <div class="flex flex-wrap items-center gap-1.5">
+      <Button
+        variant={selectedCategory === 'all' ? 'secondary' : 'ghost'}
+        size="compact"
+        onclick={() => (selectedCategory = 'all')}
+      >
+        {m.settings_storage_filter_all()}
+      </Button>
+      {#each inventory?.byCategory ?? [] as cat (cat.category)}
         <Button
-          variant={selectedCategory === 'all' ? 'secondary' : 'ghost'}
+          variant={selectedCategory === cat.category ? 'secondary' : 'ghost'}
           size="compact"
-          onclick={() => (selectedCategory = 'all')}
+          onclick={() => (selectedCategory = cat.category)}
         >
-          {m.settings_storage_filter_all()}
+          {m.settings_storage_filter_category({
+            label: categoryLabel(cat.category),
+            size: formatBytesBinary(cat.bytes),
+          })}
         </Button>
-        {#each inventory?.byCategory ?? [] as cat (cat.category)}
-          <Button
-            variant={selectedCategory === cat.category ? 'secondary' : 'ghost'}
-            size="compact"
-            onclick={() => (selectedCategory = cat.category)}
-          >
-            {m.settings_storage_filter_category({
-              label: categoryLabel(cat.category),
-              size: formatBytesBinary(cat.bytes),
-            })}
-          </Button>
-        {/each}
-      </div>
+      {/each}
+    </div>
 
-      <div class="w-full sm:w-64">
+    <!-- Prioritized rows -->
+    <div class="flex flex-col divide-y divide-border rounded-lg border border-border">
+      <div class="flex h-10 items-center gap-1 pr-1.5 pl-3.5">
+        <Checkbox
+          checked={allShownSelected}
+          indeterminate={shownSelectedItems.length > 0 && !allShownSelected}
+          disabled={selectableItems.length === 0}
+          aria-label={m.settings_storage_selectShown_ariaLabel()}
+          onCheckedChange={toggleAllShown}
+        />
         <Input
+          variant="search"
+          class="flex-1"
           bind:value={searchQuery}
           placeholder={m.settings_storage_search_placeholder()}
           aria-label={m.settings_storage_search_placeholder()}
         />
+        {#if shownSelectedItems.length > 0}
+          <Button
+            class="shrink-0"
+            variant="destructive"
+            size="compact"
+            onclick={handleDeleteSelected}
+          >
+            <TrashIcon class="size-3.5" />
+            {m.settings_storage_deleteSelected_withSize({
+              count: formatInteger(shownSelectedItems.length),
+              size: formatBytesBinary(selectedBytes),
+            })}
+          </Button>
+        {/if}
       </div>
-    </div>
-
-    <!-- Prioritized rows -->
-    {#if $scanning$ && (inventory?.items.length ?? 0) === 0}
-      <div class="flex items-center justify-center gap-2 py-8 type-caption text-muted-foreground">
-        <IntentMarkLoader class="size-4" />
-        {m.settings_storage_scanning_label()}
-      </div>
-    {:else if filteredItems.length === 0}
-      <div
-        class="rounded-lg border border-dashed border-border py-8 text-center type-caption text-muted-foreground"
-      >
-        {m.settings_storage_list_empty()}
-      </div>
-    {:else}
-      <div class="flex flex-col divide-y divide-border rounded-lg border border-border">
+      {#if $scanning$ && (inventory?.items.length ?? 0) === 0}
+        <div class="flex items-center justify-center gap-2 py-8 type-caption text-muted-foreground">
+          <IntentMarkLoader class="size-4" />
+          {m.settings_storage_scanning_label()}
+        </div>
+      {:else if filteredItems.length === 0}
+        <div class="py-8 text-center type-caption text-muted-foreground">
+          {m.settings_storage_list_empty()}
+        </div>
+      {:else}
         {#each filteredItems as item (item.id)}
           {@const isDeleting = deletingSet.has(item.id)}
           {@const display = describeStorageItem(item)}
@@ -673,8 +701,8 @@
             </Button>
           </div>
         {/each}
-      </div>
-    {/if}
+      {/if}
+    </div>
 
     {#if inventory}
       <p class="type-caption text-muted-foreground">
