@@ -156,10 +156,10 @@
 
 <!-- Portal dropdown -->
 {#if isExpanded}
-  <Portal zIndex={10000}>
+  <Portal layer="popover">
     <div
       bind:this={contentRef}
-      class="fixed z-[10000] rounded-md bg-popover border border-border shadow-lg overflow-hidden p-1"
+      class="fixed z-(--layer-popover) rounded-md bg-popover border border-border shadow-lg overflow-hidden p-1"
       style={portalStyle}
       transition:scale={{ distance: 0.05, tier: 'moderate' }}
     >
@@ -222,10 +222,10 @@
   {@const pickerWidth = 480}
   {@const spaceOnRight = viewportWidth - rect.right - 16}
   {@const positionRight = spaceOnRight >= pickerWidth}
-  <Portal zIndex={10001}>
+  <Portal layer="popover-submenu">
     <div
       bind:this={integrationsRef}
-      class="fixed z-[10001] bg-popover border border-border shadow-lg overflow-hidden"
+      class="fixed z-[calc(var(--layer-popover)+1)] bg-popover border border-border shadow-lg overflow-hidden"
       style="top: {rect.top}px; {positionRight
         ? `left: ${rect.right + 8}px`
         : `right: ${viewportWidth - rect.left + 8}px`}; width: {Math.min(

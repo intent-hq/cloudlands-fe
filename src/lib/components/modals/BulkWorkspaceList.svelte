@@ -98,7 +98,8 @@
     anchor="--bulk-dialog-workspace-{hoverCardWorkspace.id}"
     position="right"
     anchorElement={hoverCardAnchorElement}
-    class="z-[var(--layer-tooltip)]! w-auto overflow-visible! rounded-lg border-0! bg-background! shadow-none!"
+    layer="tooltip"
+    class="w-auto overflow-visible! rounded-lg border-0! bg-background! shadow-none!"
   >
     <WorkspaceHoverCard workspace={hoverCardWorkspace} />
   </HoverCard>

@@ -28,7 +28,7 @@
   const top = $derived(keepsNavigation ? getCounterScaledTitlebarHeight($zoomFactor$) : 0);
 </script>
 
-<Portal target="body" zIndex="var(--layer-connection-overlay)">
+<Portal target="body" layer="connection-overlay">
   <div
     class="fixed right-0 bottom-0 flex items-center justify-center overflow-hidden bg-background/90 p-6 backdrop-blur-xl"
     style:top="{top}px"

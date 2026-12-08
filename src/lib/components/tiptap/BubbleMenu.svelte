@@ -367,7 +367,7 @@
 
 <!-- Floating Bubble Menu - rendered via Portal to avoid clipping -->
 {#if bubbleMenuVisible && editor}
-  <Portal zIndex={100}>
+  <Portal layer="popover">
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       bind:this={menuRef}
@@ -597,7 +597,7 @@
 <style>
   .bubble-menu-floating {
     position: fixed;
-    z-index: 100;
+    z-index: var(--layer-popover);
     background-color: hsl(var(--popover));
     border: 1px solid hsl(var(--border));
     border-radius: 6px;

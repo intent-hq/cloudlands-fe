@@ -846,7 +846,7 @@
 
 <!-- Portal content (renders outside overflow:hidden containers) -->
 {#if open && portal && !staticPosition}
-  <Portal target={portalTarget ?? popupOwner?.target() ?? 'body'} zIndex="var(--layer-popover)">
+  <Portal target={portalTarget ?? popupOwner?.target() ?? 'body'} layer="popover">
     <!-- svelte-ignore a11y_no_static_element_interactions (keyboard boundary for nested popup controls) -->
     <div
       bind:this={portalContentRef}
@@ -1107,10 +1107,7 @@
 
       <!-- Submenu (rendered in portal for proper positioning; owned via the trigger's aria-controls) -->
       {#if option.type === 'submenu' && option.children?.length && openSubmenu === option.value}
-        <Portal
-          zIndex="calc(var(--layer-popover) + 1)"
-          target={portalTarget ?? popupOwner?.target() ?? 'body'}
-        >
+        <Portal layer="popover-submenu" target={portalTarget ?? popupOwner?.target() ?? 'body'}>
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             bind:this={submenuRef}
