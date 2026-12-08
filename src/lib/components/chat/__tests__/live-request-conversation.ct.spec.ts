@@ -859,6 +859,32 @@ test('the live work clock counts from the request submission across view loads a
   await expect(work).toBeFocused();
 });
 
+test('the live work clock runs when the daemon clock is ahead of the renderer', async ({
+  mount,
+}) => {
+  // The daemon stamps the request two minutes in the renderer's future.
+  const stampedAt = new Date(Date.now() + 120_000).toISOString();
+  const messages: AgentMessage[] = [
+    { ...sourceMessages()[0], timestamp: stampedAt },
+    {
+      ...message('skewed-live-reply', 'assistant', 'The live reply remains readable.'),
+      timestamp: stampedAt,
+      isStreaming: true,
+    },
+  ];
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      liveMessages: messages,
+      streamingStartedAt: Date.now() - 65_000,
+      condensed: true,
+      height: 820,
+    },
+  });
+  await expect(component.getByTestId('response-group-disclosure').first()).toHaveAccessibleName(
+    /Working 1m/,
+  );
+});
+
 test('live append retains the same quiet group and full-transcript mode restores every source', async ({
   mount,
 }, info) => {
