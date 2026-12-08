@@ -4,6 +4,28 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.440.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.439.1...v2.440.0) (2026-12-08)
+
+
+### 🚀 Features
+
+* **chat:** condense agent turns and automatic updates ([#5494](https://github.com/intent-hq/cloudlands-fe/issues/5494)) ([4299cdb](https://github.com/intent-hq/cloudlands-fe/commit/4299cdba66d20e6324cab9a6a6281c41683ce0b6))
+* **chat:** send queued messages on blank Cmd+Enter ([#5513](https://github.com/intent-hq/cloudlands-fe/issues/5513)) ([962b7b0](https://github.com/intent-hq/cloudlands-fe/commit/962b7b0cb36589091f5822f0f6d8f1dc1cec53ab))
+* **composer:** add a Browser option to the chat screenshot menu ([#5469](https://github.com/intent-hq/cloudlands-fe/issues/5469)) ([0ed9996](https://github.com/intent-hq/cloudlands-fe/commit/0ed9996041e51b2be4804e0e4b532641f113159d))
+* **machines:** add copy-only machine transfer UI, relay, and savedHosts sync ([#5473](https://github.com/intent-hq/cloudlands-fe/issues/5473)) ([c208f23](https://github.com/intent-hq/cloudlands-fe/commit/c208f23552a6d29737b10c97e071bccffb584904))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.373 ([#5528](https://github.com/intent-hq/cloudlands-fe/issues/5528)) ([329d796](https://github.com/intent-hq/cloudlands-fe/commit/329d79620ddee40caf60edc2d5374249b2a6d69c))
+* **chat:** omit empty queued-message-actions container when no actions are permitted ([#5516](https://github.com/intent-hq/cloudlands-fe/issues/5516)) ([58634ce](https://github.com/intent-hq/cloudlands-fe/commit/58634ce4c73eb78011008ce5a8a08a419b505a9e))
+* **home:** show non-matching descendants as context in Lineage view ([#5512](https://github.com/intent-hq/cloudlands-fe/issues/5512)) ([03e643e](https://github.com/intent-hq/cloudlands-fe/commit/03e643e4374e9a60318b019f70d09021dbfdbaf6))
+* **markdown:** guard browserWorkspaceImageReadsEnabled before store init ([#5515](https://github.com/intent-hq/cloudlands-fe/issues/5515)) ([54773b6](https://github.com/intent-hq/cloudlands-fe/commit/54773b6e7e2e17eda2cdd7d18687df6de6ac8629))
+* **model-picker:** close picker before switch confirmation modal ([#5519](https://github.com/intent-hq/cloudlands-fe/issues/5519)) ([39e916c](https://github.com/intent-hq/cloudlands-fe/commit/39e916c33c70f65ff984662ac6f7b697f182b604))
+* **sidebar:** align collapsed sidebar rail to the machine rail grid ([#5496](https://github.com/intent-hq/cloudlands-fe/issues/5496)) ([34ce565](https://github.com/intent-hq/cloudlands-fe/commit/34ce565fb4e3566622a39a421bcd64ddc2ba2907))
+* **slider:** ignore blur after the slider is destroyed ([#5517](https://github.com/intent-hq/cloudlands-fe/issues/5517)) ([0a99434](https://github.com/intent-hq/cloudlands-fe/commit/0a99434f1dc6b7cafa1de3bc7d1eaadf29593281))
+* **storage:** render chart tooltip as floating hover overlay and fix SVG color tokens ([#5407](https://github.com/intent-hq/cloudlands-fe/issues/5407)) ([908275f](https://github.com/intent-hq/cloudlands-fe/commit/908275fc03f614bdf48c2131f687d52655201390))
+
 ## [2.439.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.439.0...v2.439.1) (2026-12-07)
 
 
