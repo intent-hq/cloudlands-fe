@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { invalidControlContrastCases } from '../../../../../tests/helpers/invalid-control-contrast';
 import { parseUiComponentMetadata } from '../component-metadata';
 import Slider from './slider.svelte';
+import SliderPortalTestHost from './SliderPortalTestHost.svelte';
 import { sliderFixtures } from './slider.fixtures';
 import { sliderMetadata } from './slider.meta';
 
@@ -178,6 +179,60 @@ describe('Slider', () => {
     await fireEvent.keyDown(cancelledEditor, { key: 'Escape' });
     expect(container.querySelector('[data-slot="slider-value"]')?.textContent).toBe('90');
     expect(onValueChange).toHaveBeenCalledOnce();
+  });
+
+  describe('when a Portal removes a focused slider after it is destroyed', () => {
+    function blurFocusedNodeOnRemove() {
+      const removeChild = Node.prototype.removeChild;
+      vi.spyOn(Node.prototype, 'removeChild').mockImplementation(function <T extends Node>(
+        this: Node,
+        child: T,
+      ): T {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && child.contains(active)) {
+          active.dispatchEvent(new FocusEvent('blur'));
+        }
+        return removeChild.call(this, child) as T;
+      });
+    }
+
+    function collectListenerErrors(): unknown[] {
+      const errors: unknown[] = [];
+      const onError = (event: ErrorEvent) => {
+        errors.push(event.error);
+        event.preventDefault();
+      };
+      window.addEventListener('error', onError);
+      onTestFinished(() => window.removeEventListener('error', onError));
+      return errors;
+    }
+
+    it('does not throw from the range input blur', async () => {
+      const props = { 'aria-label': 'Volume', value: 40 };
+      const { getByRole, rerender } = render(SliderPortalTestHost, { props });
+      getByRole('slider', { name: 'Volume' }).focus();
+      blurFocusedNodeOnRemove();
+      const errors = collectListenerErrors();
+
+      await rerender({ ...props, open: false });
+
+      expect(document.querySelector('[data-slot="slider"]')).toBeNull();
+      expect(errors).toEqual([]);
+    });
+
+    it('does not throw from the inline value editor blur', async () => {
+      const props = { 'aria-label': 'Volume', value: 40, showValue: true };
+      const { getByRole, rerender } = render(SliderPortalTestHost, { props });
+      await fireEvent.click(document.querySelector('[data-slot="slider-value"] button')!);
+      getByRole('spinbutton', { name: 'Volume' }).focus();
+      blurFocusedNodeOnRemove();
+      const errors = collectListenerErrors();
+
+      await rerender({ ...props, open: false });
+
+      expect(document.querySelector('[data-slot="slider-value"]')).toBeNull();
+      expect(errors).toEqual([]);
+    });
   });
 
   it('is inert when disabled and uses danger visuals when invalid', async () => {
