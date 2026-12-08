@@ -37,6 +37,7 @@
     ChatScreenshotPixels,
     DockNativeResult,
   } from '$shared/dock-evidence';
+  import { dockCaptureModesFor } from '$shared/dock-evidence';
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
   import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
   import {
@@ -478,8 +479,8 @@
   const creation$ = selectWorkspaceCreationVisible();
   const admitted = $derived(workspace?.id ? !!$participation$ : $creation$);
   const screenshotAvailable = $derived(enableScreenshotCapture && admitted && isElectronPlatform());
-  const screenshotModesAvailable = $derived(
-    screenshotAvailable && electronAPI().platform === 'darwin',
+  const screenshotModes = $derived(
+    screenshotAvailable ? dockCaptureModesFor(electronAPI().platform) : undefined,
   );
   const imageMaxBytes = $derived(
     workspace?.id === CHIEF_WORKSPACE_ID ? INLINE_IMAGE_MAX_BYTES : REFERENCE_IMAGE_MAX_BYTES,
@@ -2426,7 +2427,7 @@
             surface="chat"
             state={{
               captureMode: screenshotMode,
-              captureModesAvailable: screenshotModesAvailable,
+              captureModes: screenshotModes,
               capturePending: !!screenshotRequest && !screenshotReview,
               captureRevision: screenshotRevision,
               captureTooltip:

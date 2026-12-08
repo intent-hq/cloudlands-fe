@@ -28,7 +28,7 @@
       'capture-window': { props: { mode: 'idle', state: { captureMode: 'window' } } },
       'capture-region': { props: { mode: 'idle', state: { captureMode: 'region' } } },
       'capture-fullscreen-only': {
-        props: { mode: 'idle', state: { captureModesAvailable: false } },
+        props: { mode: 'idle', state: { captureModes: undefined } },
       },
       annotating: { props: { mode: 'annotating' } },
       dictating: { props: { mode: 'dictating' } },
@@ -96,6 +96,7 @@
   import DockComposerAttachments from './DockComposerAttachments.svelte';
   import DockConversationSurface from './DockConversationSurface.svelte';
   import type { DockPointerRect } from '$shared/dock-layout';
+  import { DOCK_CAPTURE_MODES } from '$shared/dock-evidence';
 
   let {
     mode = 'idle',
@@ -126,7 +127,7 @@
     mediaState = {
       captureRevision: 0,
       captureMode: 'fullscreen',
-      captureModesAvailable: true,
+      captureModes: DOCK_CAPTURE_MODES,
       annotationActive: mode === 'annotating',
       tool: marked ? 'box' : 'pick',
       toolUsed: marked,

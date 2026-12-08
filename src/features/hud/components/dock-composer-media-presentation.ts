@@ -54,8 +54,8 @@ export interface DockComposerMediaState {
   captureTooltip?: string;
   /** Absent means full screen. */
   captureMode?: DockComposerCaptureMode;
-  /** Window and region are available: the capture button opens its mode menu on hover. */
-  captureModesAvailable?: boolean;
+  /** Screen modes offered; more than full screen opens the capture button's mode menu. */
+  captureModes?: readonly DockComposerCaptureMode[];
   annotationActive: boolean;
   tool: DockComposerTool;
   toolUsed: boolean;
