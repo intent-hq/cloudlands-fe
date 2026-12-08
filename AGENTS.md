@@ -30,6 +30,10 @@ affected guide section or explain why there is no user-help impact. Full rule:
 
 ## UI rules
 
+- Before you add, move, rename or remove UI, follow the [UX principles](docs/UX_PRINCIPLES.md).
+  UI PRs need screenshots in the description: a Markdown table with Before and After columns and one
+  captioned row per affected surface, using realistic data (many rows, long names, empty states).
+  Upload them with `gh pr create --attach` or `gh pr edit --attach`; never commit screenshot files.
 - Start with the [“I need to…” decision tree](docs/DESIGN_SYSTEM.md#i-need-to), not raw markup.
 - Use the generated [pattern cheatsheet](docs/DESIGN_SYSTEM_CHEATSHEET.md) for imports and API summaries.
 - Inspect live fixtures and copyable compositions at `/sandbox` and `/sandbox/recipes` via `pnpm run dev:ui`.
