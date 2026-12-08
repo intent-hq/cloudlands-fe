@@ -70,19 +70,19 @@
       <Button variant="ghost" class="mr-auto" onclick={() => choose('cancel')}>
         {m.resumeCost_prompt_cancel_label()}
       </Button>
-      <Button variant="outline" onclick={() => choose('send')}>
-        {m.resumeCost_prompt_sendAnyway_label()}
-      </Button>
       {#if info.canCompact}
-        <Button variant={info.canHandOff ? 'outline' : 'primary'} onclick={() => choose('compact')}>
+        <Button variant="outline" onclick={() => choose('compact')}>
           {m.resumeCost_prompt_compactFirst_label()}
         </Button>
       {/if}
       {#if info.canHandOff}
-        <Button variant="primary" onclick={() => choose('handOff')}>
+        <Button variant="outline" onclick={() => choose('handOff')}>
           {m.resumeCost_prompt_handOff_label()}
         </Button>
       {/if}
+      <Button variant="primary" onclick={() => choose('send')}>
+        {m.resumeCost_prompt_sendAnyway_label()}
+      </Button>
     </div>
   {/snippet}
 </ContentDialog>

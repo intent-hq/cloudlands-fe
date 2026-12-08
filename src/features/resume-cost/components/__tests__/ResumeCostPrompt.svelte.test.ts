@@ -84,4 +84,21 @@ describe('ResumeCostPrompt', () => {
     expect(button(m.resumeCost_prompt_handOff_label())).toBeNull();
     expect(button(m.resumeCost_prompt_compactFirst_label())).toBeTruthy();
   });
+
+  it.each([
+    { canCompact: true, canHandOff: true },
+    { canCompact: true, canHandOff: false },
+    { canCompact: false, canHandOff: true },
+    { canCompact: false, canHandOff: false },
+  ])(
+    'places Send anyway as the default footer action when canCompact=$canCompact canHandOff=$canHandOff',
+    async (overrides) => {
+      await renderPrompt(overrides);
+      const dialog = screen.getByRole('dialog');
+      const footerButtons = Array.from(
+        dialog.querySelectorAll<HTMLButtonElement>('[data-slot="dialog-footer"] button'),
+      );
+      expect(footerButtons.at(-1)).toBe(button(m.resumeCost_prompt_sendAnyway_label()));
+    },
+  );
 });

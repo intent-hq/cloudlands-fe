@@ -129,7 +129,10 @@ import { selectAgentMessages } from '../../agent-session/agent-session-selectors
 import { selectComposerContextItems } from '../../transient-ui/transient-ui-selectors';
 import { selectPendingSubmissionEntry } from '../../pending-submissions/pending-submissions-selectors';
 import { selectDockResumePrompt } from '$features/resume-cost/resume-cost-selectors';
-import { dockResumePromptClosed } from '$features/resume-cost/resume-cost-slice';
+import {
+  dockResumePromptClosed,
+  resumePromptEnabledHydrated,
+} from '$features/resume-cost/resume-cost-slice';
 import { dockEvidenceFingerprint } from '$shared/dock-evidence';
 import type { ContextItem } from '$lib/components/chat/input/context-api';
 import { goalErrorMessage } from '$features/conversation-goal/utils/goal-error-message';
@@ -1888,7 +1891,9 @@ describe('dock screen evidence through the canonical send', () => {
     const frozenEvidenceFp = dockEvidenceFingerprint(evidenceOf(workspaceA, mainA));
     appStore.dispatch(dockConversationDraftChanged(workspaceA, mainA, 'review this screenshot'));
 
-    // Make the agent look large and cache-expired so sendReply holds a dock resume prompt.
+    // Make the agent look large and cache-expired and enable the opt-in prompt
+    // so sendReply holds a dock resume prompt.
+    appStore.dispatch(resumePromptEnabledHydrated(true));
     const expiredSession: AgentSession = {
       ...sessionFor(mainA),
       contextUsage: {
