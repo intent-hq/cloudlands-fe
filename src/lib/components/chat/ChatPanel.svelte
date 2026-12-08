@@ -23,6 +23,7 @@
     selectQueueMutationBlocked,
     selectAgentSubmissionDisplay,
   } from '$store/renderer/slices/pending-submissions/pending-submissions-selectors';
+  import { evidenceSubmissionIds } from '$store/renderer/slices/pending-submissions/pending-submissions-model';
   import {
     pendingSubmissionMessage,
     processingSubmissionMessage,
@@ -690,6 +691,10 @@
   const resumeThreshold$ = selectResumePromptThresholdTokens();
   const hidesAgentCreation$ = selectHidesAgentCreationActions(workspaceIdStore);
   const agentMessages$ = selectAgentMessages(agentIdStore);
+  // Scrollback history segment (older rows hydrated on demand) + paging state.
+  const agentHistoryMessages$ = selectAgentHistoryMessages(agentIdStore);
+  const admittedPrincipal$ = selectPrincipalSnapshot();
+  const queuePrincipalId = $derived($admittedPrincipal$?.principal.id ?? null);
   const autocompleteActive$ = selectAutocompleteActive();
   const submissionDisplay$ = selectAgentSubmissionDisplay(agentIdStore, workspaceIdStore);
   const queuedMessages$ = selectAgentQueueMessages(agentIdStore);
@@ -718,6 +723,30 @@
             ),
         ),
   );
+  const confirmedPendingIdentities = $derived.by(() => {
+    const ids = new Set<string>();
+    const principalId = queuePrincipalId;
+    for (const confirmed of [...$agentHistoryMessages$, ...$agentMessages$]) {
+      ids.add(confirmed.id);
+      if (confirmed.appMessageId) ids.add(confirmed.appMessageId);
+      const queuedId = getQueuedMessageId(confirmed.metadata);
+      if (queuedId) ids.add(queuedId);
+      if (principalId && confirmed.role === 'user') {
+        for (const id of evidenceSubmissionIds(
+          {
+            id: confirmed.id,
+            author: confirmed.author,
+            submissionIds: confirmed.metadata?.submissionIds,
+            recoverySources: confirmed.metadata?.recoverySources,
+          },
+          principalId,
+        )) {
+          ids.add(id);
+        }
+      }
+    }
+    return ids;
+  });
   const pendingConversationMessages = $derived(
     [
       ...$submissionDisplay$.conversation.map(pendingSubmissionMessage),
@@ -725,15 +754,10 @@
       ...predictedDrainRows.map(processingSubmissionMessage),
     ].filter(
       (pending) =>
-        !$agentMessages$.some(
-          (confirmed) =>
-            confirmed.id === pending.id ||
-            (pending.appMessageId && confirmed.appMessageId === pending.appMessageId),
-        ),
+        !confirmedPendingIdentities.has(pending.id) &&
+        !(pending.appMessageId && confirmedPendingIdentities.has(pending.appMessageId)),
     ),
   );
-  // Scrollback history segment (older rows hydrated on demand) + paging state.
-  const agentHistoryMessages$ = selectAgentHistoryMessages(agentIdStore);
   const historySegmentMeta$ = selectHistorySegmentMeta(agentIdStore);
   // FE-owned latch: the client cap dropped live tail rows, so older rows
   // exist even when the (stale) chat-init snapshot meta says otherwise.
@@ -1328,7 +1352,8 @@
     // the prompts block) is still the last *assistant* message even though a
     // user message now trails it, or an optimistic pending user bubble is shown.
     const hasUserMessage = $agentMessages$.some((m) => m.role === 'user');
-    const showingPendingUserMessage = !!pendingMessage && !hasUserMessage;
+    const showingPendingUserMessage =
+      (!!pendingMessage && !hasUserMessage) || pendingConversationMessages.length > 0;
     const lastMessage = $agentMessages$[$agentMessages$.length - 1];
     if (lastMessage?.role === 'user' || showingPendingUserMessage) {
       return [];
@@ -1396,7 +1421,8 @@
 
   const pendingQuestions = $derived.by(() => {
     const hasUserMessage = $agentMessages$.some((m) => m.role === 'user');
-    const showingPendingUserMessage = !!pendingMessage && !hasUserMessage;
+    const showingPendingUserMessage =
+      (!!pendingMessage && !hasUserMessage) || pendingConversationMessages.length > 0;
     // Reading $agentIsResponding$ keeps this $derived reactive to gate flips
     // that do not change the transcript; the dismissal marker read keeps it
     // reactive to metadata-only session updates (optimistic dismiss /
@@ -1518,8 +1544,6 @@
   // view (display-only; the daemon queue and drain order are untouched).
   // Queue membership is daemon-authoritative. Persisted history can also belong
   // to a restored batch that has never reached the provider.
-  const admittedPrincipal$ = selectPrincipalSnapshot();
-
   // Agent secret requests (PROTOCOL §5.56), shown as composer-slot cards
   // only when the daemon advertises `secretRequests: 1`.
   const secretRequestsSupported = $derived($admittedPrincipal$?.capabilities.secretRequests === 1);
@@ -1564,7 +1588,6 @@
   // The viewer's own rows carry no author identity (transcript and queue).
   const presenceOwnPrincipalId$ = selectPresenceOwnPrincipalId();
   const isHostOwner$ = selectCanAdministerHost();
-  const queuePrincipalId = $derived($admittedPrincipal$?.principal.id ?? null);
   // The sender row the daemon will give the viewer's own sends here, shown on
   // pending conversation rows so it does not pop in when the row is confirmed.
   const hostRole$ = selectHostRole();
