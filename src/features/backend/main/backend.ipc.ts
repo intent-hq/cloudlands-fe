@@ -3627,22 +3627,14 @@ async function refreshRemoteHostsOriginal(
  * FAILED/unusable probe caches nothing and is retried on a later call.
  * Fail-soft: resolves `null` when the local daemon is unreachable or the app
  * is pinned to a remote with no local pool member — callers fall back to the
- * persisted fingerprint alone. `timeoutMs` bounds a NEWLY started probe's
- * request (an already-cached value or in-flight probe is returned as-is);
- * callers on a latency-sensitive path (boot) pass a short bound so a hung
- * local daemon cannot stall them for the client's 30s default.
+ * persisted fingerprint alone. `timeoutMs` bounds each caller's wait
+ * independently (whether starting or sharing a probe) while letting the
+ * single-flight probe finish, persist, and coalesce in the background; callers
+ * on latency-sensitive paths (boot, rail candidate listing) pass a short bound
+ * so a hung local daemon cannot stall them for the client's 30s default.
  */
 let cachedLiveSelfFingerprint: string | null = null;
 let liveSelfFingerprintProbe: Promise<string | null> | null = null;
-
-function getLiveSelfFingerprintOwned(
-  timeoutMs?: number,
-  parent?: PoolOwner,
-): Promise<string | null> {
-  return poolWork('getLiveSelfFingerprint', parent, (owner) =>
-    getLiveSelfFingerprintOriginal(timeoutMs, owner),
-  );
-}
 
 function awaitProbeWithDeadline(
   probe: Promise<string | null>,
@@ -3664,16 +3656,27 @@ function awaitProbeWithDeadline(
   });
 }
 
-function getLiveSelfFingerprintOriginal(
+function getLiveSelfFingerprintOwned(
   timeoutMs?: number,
-  owner?: PoolOwner,
+  parent?: PoolOwner,
 ): Promise<string | null> {
   if (cachedLiveSelfFingerprint !== null) return Promise.resolve(cachedLiveSelfFingerprint);
   if (liveSelfFingerprintProbe) {
     return awaitProbeWithDeadline(liveSelfFingerprintProbe, timeoutMs);
   }
+  const probe = poolWork('getLiveSelfFingerprint', parent, (owner) =>
+    getLiveSelfFingerprintOriginal(owner),
+  );
+  liveSelfFingerprintProbe = probe;
+  void probe.finally(() => {
+    if (liveSelfFingerprintProbe === probe) liveSelfFingerprintProbe = null;
+  });
+  return awaitProbeWithDeadline(probe, timeoutMs);
+}
+
+function getLiveSelfFingerprintOriginal(owner?: PoolOwner): Promise<string | null> {
   const localClient = getLocalBackendClientOwned(owner);
-  const probe: Promise<string | null> = poolRequest(owner, localClient, 'server.pairingInfo')
+  return poolRequest(owner, localClient, 'server.pairingInfo')
     .then(
       (result) => normalizeFingerprint(extractSelfPairingInfo(result)?.certFingerprint ?? null),
       () => null,
@@ -3681,7 +3684,6 @@ function getLiveSelfFingerprintOriginal(
     .then(async (fingerprint) => {
       // Fail-soft: never cache an unusable probe (unreachable daemon,
       // malformed result) — a later call retries it.
-      if (liveSelfFingerprintProbe === probe) liveSelfFingerprintProbe = null;
       if (fingerprint !== null && cachedLiveSelfFingerprint === null) {
         cachedLiveSelfFingerprint = fingerprint;
         // Persist the discovered fingerprint when none is stored yet so the
@@ -3705,7 +3707,7 @@ function getLiveSelfFingerprintOriginal(
             for (const match of selfMatches) {
               await windowHooks.coalesceSelfBackend?.(match.id);
             }
-            void broadcastConnectionsChangedOwned(owner).catch((error: unknown) => {
+            await broadcastConnectionsChangedOwned(owner).catch((error: unknown) => {
               recordPoolError(owner, error);
             });
           }
@@ -3716,8 +3718,6 @@ function getLiveSelfFingerprintOriginal(
       }
       return fingerprint;
     });
-  liveSelfFingerprintProbe = probe;
-  return awaitProbeWithDeadline(probe, timeoutMs);
 }
 
 /** Collapse persisted/live self fingerprints into a non-null normalized key set. */

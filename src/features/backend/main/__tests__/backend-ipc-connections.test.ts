@@ -5128,6 +5128,8 @@ describe('connections:list hides the self entry on the owning machine', () => {
     localPrefs.values.set('selfBackendFingerprint', '11:22:33:44');
     store.list.mockResolvedValue([LOCAL, REMOTE, SELF_ENTRY]);
     guestStore.list.mockResolvedValue([GUEST]);
+    guestStore.findById.mockImplementation(async (id: string) => (id === GUEST.id ? GUEST : null));
+    guestStore.getDecryptedToken.mockResolvedValue('guest-token');
     const { mod, openOrFocus } = await loadModule();
 
     await expect(mod.isLocalSelfFingerprint(':::')).resolves.toBe(false);
@@ -5135,6 +5137,8 @@ describe('connections:list hides the self entry on the owning machine', () => {
 
     await expect(mod.openBackendWindow(REMOTE.id)).resolves.toEqual({ id: REMOTE.id });
     expect(openOrFocus).toHaveBeenCalledWith(REMOTE.id);
+    await expect(mod.openBackendWindow(GUEST.id)).resolves.toEqual({ id: GUEST.id });
+    expect(openOrFocus).toHaveBeenCalledWith(GUEST.id);
   });
 });
 
