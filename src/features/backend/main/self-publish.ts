@@ -100,6 +100,7 @@ export function normalizeFingerprint(fingerprint: string | undefined | null): st
   if (trimmed === '') return null;
   if (/^[0-9a-fA-F:\-\s]+$/.test(trimmed)) {
     const hex = trimmed.replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+    if (hex.length === 0) return null;
     if (hex.length >= 2 && hex.length % 2 === 0) {
       return hex.match(/.{2}/g)?.join(':') ?? null;
     }

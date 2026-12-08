@@ -61,11 +61,15 @@ import {
 } from './machine-rail-state';
 import { getAppWindows } from './offscreen-window';
 import { isChatWindow } from './chat-window-identity';
+import { routeFromRendererUrl } from './frame-sessions';
 import { framesHolding, frameToShow, isMachineInUse, isMachineRendered } from './frames';
 import { attachRendererHangMonitor } from './renderer-hang-monitor';
+import { isTabWindow } from './tab-window-identity';
 import { decorateWindowTitle } from './utils/resolve-app-title';
 import { queueDeepLinkForRenderer } from '../features/deeplink/main/pending-deep-links';
 import type { DeepLinkAction } from '../features/deeplink/deep-link-handler';
+import { isDesktopOverlayRoute } from '../shared/desktop-overlay';
+import { isDevConsoleRoute } from '../shared/dev-console-route';
 import { FRAME_ROUTE } from '../shared/frame-route';
 import {
   buildLoadUrl,
@@ -784,17 +788,36 @@ export function removeMachineFromAllRails(id: string): void {
   }
 }
 
+function liveRestorableRouteOf(window: BrowserWindowType, id: string): string | undefined {
+  const view = viewsOf(window).get(id);
+  if (!view || view.webContents.isDestroyed()) return undefined;
+  const route = routeFromRendererUrl(view.webContents.getURL(), '/workspace/new');
+  if (!route || !route.startsWith('/') || route === FRAME_ROUTE) return undefined;
+  if (
+    isDevConsoleRoute(route) ||
+    isDesktopOverlayRoute(route) ||
+    route === '/dock' ||
+    route.startsWith('/dock/') ||
+    route === '/dock-annotation' ||
+    route === '/dock-capture-editor'
+  ) {
+    return undefined;
+  }
+  return route;
+}
+
 /**
  * Collapse a saved self-connection id into `LOCAL_CONNECTION_ID` across every
  * live frame and aside list: when the frame already holds `local`, remove the
  * duplicate (selecting `local` first if the duplicate was selected); otherwise
- * replace `selfId` in place with `local`, preserving order, selection, and any
- * restored route.
+ * replace `selfId` in place with `local`, preserving order, selection, and the
+ * live (or pending restored) route. Live tab windows are skipped — they have no
+ * rail and are remapped on next boot.
  */
 export function coalesceMachineToLocal(selfId: string): void {
   if (selfId === LOCAL_CONNECTION_ID) return;
   for (const window of framesHolding(selfId)) {
-    if (window.isDestroyed()) continue;
+    if (window.isDestroyed() || isTabWindow(window)) continue;
     const rail = readWindowRail(window);
     if (!rail.machineIds.includes(selfId)) continue;
     if (transitionOf(window).pendingId === selfId) clearPending(window);
@@ -808,9 +831,13 @@ export function coalesceMachineToLocal(selfId: string): void {
     const machineIds = rail.machineIds.map((id) => (id === selfId ? LOCAL_CONNECTION_ID : id));
     const selectedId = rail.selectedId === selfId ? LOCAL_CONNECTION_ID : rail.selectedId;
     const routes = restoredRoutes.get(window);
-    const savedRoute = routes?.get(selfId);
-    if (savedRoute && !routes?.has(LOCAL_CONNECTION_ID)) {
-      routes?.set(LOCAL_CONNECTION_ID, savedRoute);
+    const preservedRoute = liveRestorableRouteOf(window, selfId) ?? routes?.get(selfId);
+    if (preservedRoute) {
+      const targetRoutes = routes ?? new Map<string, string>();
+      if (!routes) restoredRoutes.set(window, targetRoutes);
+      if (!targetRoutes.has(LOCAL_CONNECTION_ID)) {
+        targetRoutes.set(LOCAL_CONNECTION_ID, preservedRoute);
+      }
     }
     routes?.delete(selfId);
     writeWindowRail(window, { machineIds, selectedId });

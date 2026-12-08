@@ -5098,6 +5098,44 @@ describe('connections:list hides the self entry on the owning machine', () => {
     expect(openOrFocus).toHaveBeenCalledWith('local');
     expect(mod.getBackendClientForConnection(SELF_ENTRY.id)).toBeUndefined();
   });
+
+  it('bounds listSelfMachineIds even when an unbounded live probe is already in flight (#10715)', async () => {
+    let finishProbe!: (value: unknown) => void;
+    const pairingInfo = new Promise<unknown>((resolve) => {
+      finishProbe = resolve;
+    });
+    rpc.handler = async (method) => (method === 'server.pairingInfo' ? pairingInfo : {});
+    store.list.mockResolvedValue([LOCAL, REMOTE, SELF_ENTRY]);
+    const { mod, coalesceSelfBackend } = await loadModule();
+    mod.registerBackendHandlers();
+
+    // Kick off an unbounded live probe via connections:list (like client.hello does at boot).
+    await findHandler('connections:list')!({}, undefined);
+
+    // A bounded caller must return on its own deadline without blocking on the shared probe.
+    await expect(mod.listSelfMachineIds(25)).resolves.toEqual([]);
+    expect(coalesceSelfBackend).not.toHaveBeenCalled();
+
+    // The shared probe stays in flight and coalesces + persists once the daemon answers.
+    finishProbe(LIVE_PAIRING_INFO);
+    await vi.waitFor(() => {
+      expect(localPrefs.setLocalPref).toHaveBeenCalledWith('selfBackendFingerprint', '11:22:33:44');
+      expect(coalesceSelfBackend).toHaveBeenCalledWith(SELF_ENTRY.id);
+    });
+  });
+
+  it('rejects punctuation-only fingerprints and does not redirect non-self or guest opens (#10715)', async () => {
+    localPrefs.values.set('selfBackendFingerprint', '11:22:33:44');
+    store.list.mockResolvedValue([LOCAL, REMOTE, SELF_ENTRY]);
+    guestStore.list.mockResolvedValue([GUEST]);
+    const { mod, openOrFocus } = await loadModule();
+
+    await expect(mod.isLocalSelfFingerprint(':::')).resolves.toBe(false);
+    await expect(mod.isLocalSelfFingerprint('---')).resolves.toBe(false);
+
+    await expect(mod.openBackendWindow(REMOTE.id)).resolves.toEqual({ id: REMOTE.id });
+    expect(openOrFocus).toHaveBeenCalledWith(REMOTE.id);
+  });
 });
 
 // ---------------------------------------------------------------------------

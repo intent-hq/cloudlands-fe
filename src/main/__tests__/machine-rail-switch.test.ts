@@ -177,6 +177,7 @@ vi.mock('../window-backend', () => ({
 import { IPC_CHANNELS } from '../../shared/ipc-registry';
 import type { MachineRailState } from '../../shared/types/machine-rail';
 import { registerChatWindow } from '../chat-window-identity';
+import { markTabWindow } from '../tab-window-identity';
 import {
   coalesceMachineToLocal,
   loadMachineRailEnabled,
@@ -187,10 +188,12 @@ import {
 } from '../machine-rail';
 import {
   addMachineToFrame,
+  getFrameMachinesAside,
   getMachineRailSession,
   openFrameMachines,
   readWindowRail,
   selectFrameMachine,
+  setFrameMachinesAside,
   writeWindowRail,
   isMachineRailEnabled,
   setMachineRailEnabledFlag,
@@ -1220,11 +1223,15 @@ describe('opening a frame', () => {
     expect(viewOf('b').webContents.close).toHaveBeenCalled();
   });
 
-  it('replaces a self machine with local in place when local is not yet in the frame (#10715)', async () => {
-    openFrame([{ id: 'c' }, { id: 'b' }], 'b');
-    await invoke(RAIL.READY, viewOf('b').webContents);
+  it('replaces a self machine with local in place and preserves its live loaded route (#10715)', async () => {
+    openFrame([{ id: 'c' }, { id: 'b', route: '/workspace/initial' }], 'b');
+    const bView = viewOf('b').webContents;
+    // Simulate renderer navigation after restoredRoutes was already consumed on view creation.
+    bView.getURL = () => 'app://workspaces/workspace/live-after-nav';
+    await invoke(RAIL.READY, bView);
 
     coalesceMachineToLocal('b');
+    expect(local().loadURL).toHaveBeenCalledWith('app://workspaces/workspace/live-after-nav');
     await invoke(RAIL.READY, local());
 
     expect(await state()).toMatchObject({
@@ -1232,6 +1239,22 @@ describe('opening a frame', () => {
       selectedId: 'local',
       shownId: 'local',
     });
-    expect(viewOf('b').webContents.close).toHaveBeenCalled();
+    expect(bView.close).toHaveBeenCalled();
+  });
+
+  it('skips live tab windows and remaps parked aside lists when coalescing to local (#10715)', async () => {
+    openFrame([{ id: 'b', route: '/tab-window/tw-1' }], 'b');
+    markTabWindow(fakes.window as never);
+    await invoke(RAIL.READY, viewOf('b').webContents);
+
+    setFrameMachinesAside(fakes.window as never, ['c', 'b', 'local']);
+    coalesceMachineToLocal('b');
+
+    expect(await state()).toMatchObject({
+      machineIds: ['b'],
+      selectedId: 'b',
+    });
+    expect(viewOf('b').webContents.close).not.toHaveBeenCalled();
+    expect(getFrameMachinesAside(fakes.window as never)).toEqual(['c', 'local']);
   });
 });

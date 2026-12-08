@@ -3644,20 +3644,36 @@ function getLiveSelfFingerprintOwned(
   );
 }
 
+function awaitProbeWithDeadline(
+  probe: Promise<string | null>,
+  timeoutMs: number | undefined,
+): Promise<string | null> {
+  if (timeoutMs === undefined) return probe;
+  return new Promise<string | null>((resolve) => {
+    const timer = setTimeout(() => resolve(null), timeoutMs);
+    probe.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
+
 function getLiveSelfFingerprintOriginal(
   timeoutMs?: number,
   owner?: PoolOwner,
 ): Promise<string | null> {
   if (cachedLiveSelfFingerprint !== null) return Promise.resolve(cachedLiveSelfFingerprint);
-  if (liveSelfFingerprintProbe) return liveSelfFingerprintProbe;
+  if (liveSelfFingerprintProbe) {
+    return awaitProbeWithDeadline(liveSelfFingerprintProbe, timeoutMs);
+  }
   const localClient = getLocalBackendClientOwned(owner);
-  const probe: Promise<string | null> = poolRequest(
-    owner,
-    localClient,
-    'server.pairingInfo',
-    undefined,
-    { timeoutMs },
-  )
+  const probe: Promise<string | null> = poolRequest(owner, localClient, 'server.pairingInfo')
     .then(
       (result) => normalizeFingerprint(extractSelfPairingInfo(result)?.certFingerprint ?? null),
       () => null,
@@ -3670,11 +3686,13 @@ function getLiveSelfFingerprintOriginal(
         cachedLiveSelfFingerprint = fingerprint;
         // Persist the discovered fingerprint when none is stored yet so the
         // next cold start recognizes saved self-connections before probing.
-        void getStoredSelfFingerprint()
-          .then((stored) => (stored === null ? setStoredSelfFingerprint(fingerprint) : undefined))
-          .catch((error: unknown) => {
-            recordPoolError(owner, error);
-          });
+        try {
+          if ((await getStoredSelfFingerprint()) === null) {
+            await setStoredSelfFingerprint(fingerprint);
+          }
+        } catch (error: unknown) {
+          recordPoolError(owner, error);
+        }
         // A list served before the probe resolved could not hide a
         // live-matching entry — coalesce any live rails holding it and refresh
         // every renderer now that it can, but only when the new key actually
@@ -3699,7 +3717,7 @@ function getLiveSelfFingerprintOriginal(
       return fingerprint;
     });
   liveSelfFingerprintProbe = probe;
-  return probe;
+  return awaitProbeWithDeadline(probe, timeoutMs);
 }
 
 /** Collapse persisted/live self fingerprints into a non-null normalized key set. */

@@ -273,8 +273,12 @@ export function remapFrameMachines(
   for (const machine of frame.machines) {
     const id = mapId(machine.id);
     if (id !== machine.id) changed = true;
-    if (machines.some((existing) => existing.id === id)) {
+    const existingIndex = machines.findIndex((existing) => existing.id === id);
+    if (existingIndex !== -1) {
       changed = true;
+      if (machines[existingIndex].route === undefined && machine.route !== undefined) {
+        machines[existingIndex] = { ...machines[existingIndex], route: machine.route };
+      }
       continue;
     }
     machines.push(id === machine.id ? machine : { ...machine, id });

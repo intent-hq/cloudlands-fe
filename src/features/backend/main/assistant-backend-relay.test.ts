@@ -50,10 +50,26 @@ describe('assistant backend relay', () => {
     ];
     const report = buildBackendsReport(records, (id) => id === 'studio', local);
     expect(report).toEqual([
-      { name: 'MacBook', host: 'macbook', port: 7777, fingerprint: 'ff:ee', connected: true },
-      { name: 'Studio', host: 'studio.local', port: 8843, fingerprint: 'aa:bb', connected: true },
+      { name: 'MacBook', host: 'macbook', port: 7777, fingerprint: 'FF:EE', connected: true },
+      { name: 'Studio', host: 'studio.local', port: 8843, fingerprint: 'AA:BB', connected: true },
     ]);
     expect(JSON.stringify(report)).not.toContain('secret-token');
+  });
+
+  it('normalizes bare-hex fingerprints in reports and resolves non-colon relayed backendIds', async () => {
+    const bareRecord = record({ id: 'bare', fingerprint: 'aabb' });
+    const report = buildBackendsReport([bareRecord], () => true, {
+      ...local,
+      fingerprint: 'ffee',
+    });
+    expect(report).toEqual([
+      { name: 'MacBook', host: 'macbook', port: 7777, fingerprint: 'FF:EE', connected: true },
+      { name: 'Studio', host: 'studio.local', port: 8843, fingerprint: 'AA:BB', connected: true },
+    ]);
+    const d = deps({}, [bareRecord]);
+    expect(await connectionForBackend('fp:AABB', d)).toBe('bare');
+    expect(await connectionForBackend('fp:AA:BB', d)).toBe('bare');
+    expect(await connectionForBackend('fp:FFEE', d)).toBe('local');
   });
 
   it('maps a relayed backend id to its saved connection, local included', async () => {

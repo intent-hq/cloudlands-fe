@@ -71,7 +71,7 @@ export function buildBackendsReport(
       name: local.name,
       host: local.host,
       port: local.port,
-      fingerprint: local.fingerprint,
+      fingerprint: normalizeFingerprint(local.fingerprint) ?? local.fingerprint,
       connected: true,
       ...(local.daemonVersion ? { daemonVersion: local.daemonVersion } : {}),
     });
@@ -81,12 +81,13 @@ export function buildBackendsReport(
     const host = record.host ?? '';
     const tcAddress = record.tcAddress ?? undefined;
     if (!host && !tcAddress) continue;
+    const fingerprint = normalizeFingerprint(record.fingerprint);
     report.push({
       name: record.label,
       host,
       ...(record.hosts && record.hosts.length > 0 ? { hosts: [...record.hosts] } : {}),
       port: record.port ?? 0,
-      ...(record.fingerprint ? { fingerprint: record.fingerprint } : {}),
+      ...(fingerprint ? { fingerprint } : {}),
       ...(tcAddress ? { tcAddress } : {}),
       connected: isConnected(record.id),
       ...(record.daemonVersion ? { daemonVersion: record.daemonVersion } : {}),
@@ -121,13 +122,20 @@ export interface RelayDeps {
   clientFor(connectionId: string): Promise<JsonRpcClient>;
 }
 
+function normalizeBackendId(backendId: string): string {
+  if (!backendId.startsWith('fp:')) return backendId;
+  const fingerprint = normalizeFingerprint(backendId.slice(3));
+  return fingerprint ? `fp:${fingerprint}` : backendId;
+}
+
 /** Resolve the saved connection a relayed `backendId` names. @internal */
 export async function connectionForBackend(
   backendId: string,
   deps: RelayDeps,
 ): Promise<string | null> {
+  const targetId = normalizeBackendId(backendId);
   const local = deps.localFacts();
-  if (local && backendIdentity(local) === backendId) return LOCAL_CONNECTION_ID;
+  if (local && backendIdentity(local) === targetId) return LOCAL_CONNECTION_ID;
   for (const record of await deps.list()) {
     if (record.id === LOCAL_CONNECTION_ID || record.displayOnly) continue;
     const identity = backendIdentity({
@@ -136,7 +144,7 @@ export async function connectionForBackend(
       fingerprint: record.fingerprint,
       tcAddress: record.tcAddress,
     });
-    if (identity === backendId) return record.id;
+    if (identity === targetId) return record.id;
   }
   return null;
 }

@@ -336,6 +336,21 @@ describe('restore ordering and saving', () => {
       machines: [{ id: 'local', route: '/workspace/keep' }],
       selectedId: 'local',
     });
+
+    expect(
+      remapFrameMachines(
+        {
+          bounds: BOUNDS,
+          machines: [{ id: 'local' }, { id: 'self-1', route: '/workspace/from-dup' }],
+          selectedId: 'self-1',
+        },
+        mapSelf,
+      ),
+    ).toEqual({
+      bounds: BOUNDS,
+      machines: [{ id: 'local', route: '/workspace/from-dup' }],
+      selectedId: 'local',
+    });
   });
 });
 
@@ -406,6 +421,33 @@ describe('saved tab windows', () => {
       app,
       remote,
       tabFrame,
+    ]);
+  });
+
+  it('remaps a saved self-connection tab window onto local (#10715)', () => {
+    const filter: FrameSessionFilter = {
+      ...acceptAll,
+      mapMachineId: (id) => (id === 'self-1' ? 'local' : id),
+    };
+    expect(
+      read(
+        [
+          {
+            bounds: BOUNDS,
+            machines: [{ id: 'self-1', route: '/tab-window/tw-1' }],
+            selectedId: 'self-1',
+            tabWindow,
+          },
+        ],
+        filter,
+      ),
+    ).toEqual([
+      {
+        bounds: BOUNDS,
+        machines: [{ id: 'local', route: '/tab-window/tw-1' }],
+        selectedId: 'local',
+        tabWindow,
+      },
     ]);
   });
 });
