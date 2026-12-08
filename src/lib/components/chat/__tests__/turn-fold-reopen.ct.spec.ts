@@ -28,7 +28,8 @@ const messages: AgentMessage[] = [
   {
     id: 'user-prompt',
     role: 'user',
-    timestamp: '2026-12-02T10:00:00.000Z',
+    // Sent while an earlier turn ran: the turn starts two minutes later.
+    timestamp: '2026-12-02T09:58:00.000Z',
     contentBlocks: [{ type: 'text', text: 'Fix the fold.' }],
   } as AgentMessage,
   {
@@ -66,8 +67,8 @@ test('tool rows come back each time the Worked row reopens', async ({ mount, pag
   // A drawn tool row has its disclosure header; an unadmitted one is only a spacer.
   const toolRows = message.locator('[data-tool-entry] [data-operational-disclosure-row]');
   await expect(fold).toBeVisible();
-  // The daemon's turn window, not the gap between message timestamps, sets the duration.
-  await expect(fold).toHaveAccessibleName(/^Worked for 3\s?m/);
+  // Work runs from the request to the daemon's turn end, not from the row's timestamp.
+  await expect(fold).toHaveAccessibleName(/^Worked for 5\s?m/);
   await expect(toolRows).toHaveCount(0);
 
   for (const round of [1, 2, 3]) {

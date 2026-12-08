@@ -815,21 +815,23 @@ test('current prose and tool details stay inside the collapsed work trace', asyn
   await expect(work).toBeFocused();
 });
 
-test('the live work clock retains its canonical start time across renderer remounts', async ({
+test('the live work clock counts from the request submission across view loads and remounts', async ({
   mount,
 }) => {
-  const startedAt = Date.now() - 125_000;
+  const submittedAt = new Date(Date.now() - 125_000).toISOString();
   const messages: AgentMessage[] = [
-    sourceMessages()[0],
+    { ...sourceMessages()[0], timestamp: submittedAt },
     {
       ...message('timed-live-reply', 'assistant', 'The live reply remains readable.'),
+      timestamp: submittedAt,
       isStreaming: true,
     },
   ];
   const component = await mount(ChatViewportFillHost, {
     props: {
       liveMessages: messages,
-      streamingStartedAt: startedAt,
+      // A renderer that opens a running turn first sees its stream now.
+      streamingStartedAt: Date.now(),
       condensed: true,
       height: 820,
     },
@@ -855,6 +857,34 @@ test('the live work clock retains its canonical start time across renderer remou
   await work.press('Space');
   await expect(clip).toHaveAttribute('data-clipped', '');
   await expect(work).toBeFocused();
+});
+
+test('the live work clock runs when the daemon clock is ahead of the renderer', async ({
+  mount,
+}) => {
+  // The daemon stamps the request two minutes in the renderer's future.
+  const stampedAt = new Date(Date.now() + 120_000).toISOString();
+  const messages: AgentMessage[] = [
+    { ...sourceMessages()[0], timestamp: stampedAt },
+    {
+      ...message('skewed-live-reply', 'assistant', 'The live reply remains readable.'),
+      timestamp: stampedAt,
+      isStreaming: true,
+    },
+  ];
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      liveMessages: messages,
+      // A stream that started before this request must not lend it earlier time.
+      streamingStartedAt: Date.now() - 65_000,
+      condensed: true,
+      height: 820,
+    },
+  });
+  // It counts from when the renderer first saw the request, not from zero or the stream.
+  await expect(component.getByTestId('response-group-disclosure').first()).toHaveAccessibleName(
+    /Working [1-9]s/,
+  );
 });
 
 test('live append retains the same quiet group and full-transcript mode restores every source', async ({
