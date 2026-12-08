@@ -793,16 +793,19 @@ jobs:
         uses: ./.github/actions/pnpm-store-cache
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      # Persist .eslintcache across runs (keyed on eslint config, custom rules,
-      # package manifest/lockfile, and tsconfigs so any rule or dependency edit
-      # invalidates the cache cleanly).
+      # Persist .eslintcache on PR runs only (keyed on eslint config, .gitignore,
+      # custom rules, package manifest/lockfile, and tsconfigs so rule, ignore,
+      # or dependency edits invalidate cleanly). Skipped on merge_group so
+      # cross-file custom rules (no-dead-vi-mock-path, no-component-async-data-fetch)
+      # always run a cold, authoritative ESLint pass before landing on main.
       - name: Cache ESLint
+        if: github.event_name != 'merge_group'
         uses: actions/cache@v6
         with:
           path: .eslintcache
-          key: eslint-cache-${{ runner.os }}-${{ hashFiles('eslint.config.js', 'eslint-rules/**', 'package.json', 'pnpm-lock.yaml', 'tsconfig*.json') }}-${{ github.sha }}
+          key: eslint-cache-${{ runner.os }}-${{ hashFiles('eslint.config.js', '.gitignore', 'eslint-rules/**', 'package.json', 'pnpm-lock.yaml', 'tsconfig*.json') }}-${{ github.sha }}
           restore-keys: |
-            eslint-cache-${{ runner.os }}-${{ hashFiles('eslint.config.js', 'eslint-rules/**', 'package.json', 'pnpm-lock.yaml', 'tsconfig*.json') }}-
+            eslint-cache-${{ runner.os }}-${{ hashFiles('eslint.config.js', '.gitignore', 'eslint-rules/**', 'package.json', 'pnpm-lock.yaml', 'tsconfig*.json') }}-
       # Cold-checkout gate: runs the agent-facing `lint` gate BEFORE any
       # generate:* step, on exactly the tree a fresh clone (or an interrupted
       # compile) has — no src/shared/paraglide, no src/preload/index.ts, no
