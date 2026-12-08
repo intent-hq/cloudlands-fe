@@ -54,6 +54,7 @@ import {
   voiceTranscriptionFinished,
   voiceTranscriptionStarted,
 } from '$store/renderer/slices/hardware-console/hardware-console-slice';
+import { setVoiceOsEngineAvailable } from '$store/renderer/slices/voice-settings/voice-settings-slice';
 import type { VoiceRecordingResult } from './voice-recorder';
 import { voiceSettingsToastAction } from './voice-setup-toast';
 import { focusAgentComposer } from '../actions/action-key-service';
@@ -116,6 +117,7 @@ export const TRANSCRIBE_RETRY_MAX_ATTEMPT_MS = 30_000;
 /** OS engine failures that repeat on every attempt with the same audio. */
 const NON_RETRYABLE_OS_CODES = new Set([
   'authorization-denied',
+  'helper-crashed',
   'authorization-failed',
   'helper-missing',
   'unsupported-platform',
@@ -123,6 +125,9 @@ const NON_RETRYABLE_OS_CODES = new Set([
   'audio-unreadable',
   'bad-arguments',
 ]);
+
+/** OS engine failures that mean it cannot run on this Mac at all. */
+const OS_ENGINE_GONE_CODES = new Set(['helper-missing', 'helper-crashed', 'unsupported-platform']);
 
 /** Provider rejections of the credentials (string `error.data` from the daemon). */
 const AUTH_REJECTED_PATTERN = /\b(401|403)\b|unauthori[sz]ed|forbidden/i;
@@ -361,6 +366,11 @@ export async function transcribeWithSelectedEngine(
       elapsedMs: Date.now() - startedAt,
       ...describeDictationError(error),
     });
+    // Stop offering an engine that cannot run here; the next dictation uses
+    // the daemon provider instead of failing the same way.
+    if (error instanceof OsTranscriptionError && OS_ENGINE_GONE_CODES.has(error.code)) {
+      appStore.dispatch(setVoiceOsEngineAvailable(false));
+    }
     throw error;
   }
 }
@@ -524,9 +534,7 @@ export type TranscriptionErrorKind =
 export function classifyTranscriptionError(error: unknown): TranscriptionErrorKind {
   if (error instanceof OsTranscriptionError) {
     if (error.code === 'authorization-denied') return 'os-auth-denied';
-    if (error.code === 'helper-missing' || error.code === 'unsupported-platform') {
-      return 'os-unavailable';
-    }
+    if (OS_ENGINE_GONE_CODES.has(error.code)) return 'os-unavailable';
     return 'failed';
   }
   if (error instanceof WhisperAudioConversionError) return 'whisper-audio-unreadable';
@@ -932,10 +940,7 @@ export async function handleFinishedRecording(
         description: errorDetail(error),
         action: voiceSettingsToastAction(),
       });
-    } else if (
-      error instanceof OsTranscriptionError &&
-      (error.code === 'helper-missing' || error.code === 'unsupported-platform')
-    ) {
+    } else if (error instanceof OsTranscriptionError && OS_ENGINE_GONE_CODES.has(error.code)) {
       // The user's explicit OS-engine choice is honored — never a silent
       // fallback to the cloud path — so an unavailable engine fails clearly.
       notify.error(m.hardwareConsole_voice_osUnavailable_error(), {

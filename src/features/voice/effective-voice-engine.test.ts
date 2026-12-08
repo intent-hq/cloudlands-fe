@@ -20,11 +20,17 @@ function inputs(overrides: Partial<EffectiveVoiceEngineInputs> = {}): EffectiveV
 }
 
 describe('resolveEffectiveVoiceEngine', () => {
-  it('honors an explicit os selection unconditionally (no silent cloud fallback)', () => {
-    expect(resolveEffectiveVoiceEngine(inputs({ engine: 'os' }))).toBe('os');
+  it('honors an os selection only while the OS engine can run', () => {
     expect(resolveEffectiveVoiceEngine(inputs({ engine: 'os', osEngineAvailable: true }))).toBe(
       'os',
     );
+    // Unusable OS engine: the daemon provider applies, else nothing does.
+    expect(resolveEffectiveVoiceEngine(inputs({ engine: 'os' }))).toBe('unavailable');
+    expect(
+      resolveEffectiveVoiceEngine(
+        inputs({ engine: 'os', keyConfigured: { elevenlabs: true, openai: false } }),
+      ),
+    ).toBe('daemon');
   });
 
   it("resolves daemon when the selected provider's key is configured", () => {

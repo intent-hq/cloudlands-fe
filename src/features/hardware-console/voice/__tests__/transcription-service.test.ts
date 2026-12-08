@@ -104,6 +104,7 @@ import {
   voiceTranscriptionFinished,
   voiceTranscriptionStarted,
 } from '$store/renderer/slices/hardware-console/hardware-console-slice';
+import { setVoiceOsEngineAvailable } from '$store/renderer/slices/voice-settings/voice-settings-slice';
 import {
   gatherTranscriptionContext,
   handleFinishedRecording,
@@ -453,7 +454,7 @@ describe('handleFinishedRecording', () => {
   });
 
   it('routes to the OS engine (context keyterms as contextual strings) when engine="os"', async () => {
-    mockState.voiceSettings = { engine: 'os' };
+    mockState.voiceSettings = { engine: 'os', osEngineAvailable: true };
     transcribeWithOsMock.mockResolvedValue({ text: 'local transcript', durationMs: 900 });
     const mockInvoke = vi.fn();
     vi.stubGlobal('window', { electronAPI: { invoke: mockInvoke, on: vi.fn(), offById: vi.fn() } });
@@ -477,7 +478,7 @@ describe('handleFinishedRecording', () => {
   });
 
   it('forwards the hydrated voice.language to the OS engine as the recognizer locale', async () => {
-    mockState.voiceSettings = { engine: 'os', language: 'de' };
+    mockState.voiceSettings = { engine: 'os', osEngineAvailable: true, language: 'de' };
     transcribeWithOsMock.mockResolvedValue({ text: 'hallo welt', durationMs: 900 });
     vi.stubGlobal('window', { electronAPI: { invoke: vi.fn(), on: vi.fn(), offById: vi.fn() } });
 
@@ -493,7 +494,7 @@ describe('handleFinishedRecording', () => {
   });
 
   it('omits the OS engine locale when voice.language is blank or unset (system locale)', async () => {
-    mockState.voiceSettings = { engine: 'os', language: '  ' };
+    mockState.voiceSettings = { engine: 'os', osEngineAvailable: true, language: '  ' };
     transcribeWithOsMock.mockResolvedValue({ text: 'ok', durationMs: 900 });
     vi.stubGlobal('window', { electronAPI: { invoke: vi.fn(), on: vi.fn(), offById: vi.fn() } });
 
@@ -511,6 +512,7 @@ describe('handleFinishedRecording', () => {
   it('biases the hydrated voice.vocabulary into the OS engine contextual strings (vocabulary first, deduped)', async () => {
     mockState.voiceSettings = {
       engine: 'os',
+      osEngineAvailable: true,
       vocabulary: ['intentd', 'Cloudlands', 'feature-add'],
     };
     transcribeWithOsMock.mockResolvedValue({ text: 'local transcript', durationMs: 900 });
@@ -532,7 +534,7 @@ describe('handleFinishedRecording', () => {
   });
 
   it('merges the workspace vocabulary between user vocabulary and keyterms on the OS path (§5.41 parity)', async () => {
-    mockState.voiceSettings = { engine: 'os', vocabulary: ['intentd'] };
+    mockState.voiceSettings = { engine: 'os', osEngineAvailable: true, vocabulary: ['intentd'] };
     getWorkspaceVocabularyTermsMock.mockResolvedValue(['TOON', 'clippy', 'intentd']);
     transcribeWithOsMock.mockResolvedValue({ text: 'local transcript', durationMs: 900 });
     vi.stubGlobal('window', { electronAPI: { invoke: vi.fn(), on: vi.fn(), offById: vi.fn() } });
@@ -555,7 +557,7 @@ describe('handleFinishedRecording', () => {
   });
 
   it('proceeds without workspace terms when the vocabulary fetch degrades to [] (resilient fallback)', async () => {
-    mockState.voiceSettings = { engine: 'os', vocabulary: ['intentd'] };
+    mockState.voiceSettings = { engine: 'os', osEngineAvailable: true, vocabulary: ['intentd'] };
     // The service seam folds fetch failures to [] — the flow never rejects.
     getWorkspaceVocabularyTermsMock.mockResolvedValue([]);
     transcribeWithOsMock.mockResolvedValue({ text: 'local transcript', durationMs: 900 });
@@ -578,7 +580,7 @@ describe('handleFinishedRecording', () => {
 
   it('skips the workspace vocabulary fetch without an active workspace', async () => {
     mockState.tabState.currentTabId = null;
-    mockState.voiceSettings = { engine: 'os', vocabulary: ['intentd'] };
+    mockState.voiceSettings = { engine: 'os', osEngineAvailable: true, vocabulary: ['intentd'] };
     transcribeWithOsMock.mockResolvedValue({ text: 'local transcript', durationMs: 900 });
     vi.stubGlobal('window', { electronAPI: { invoke: vi.fn(), on: vi.fn(), offById: vi.fn() } });
 
@@ -643,7 +645,7 @@ describe('handleFinishedRecording', () => {
   });
 
   it('surfaces helper-missing from the OS engine as the unavailable toast — never a silent cloud fallback', async () => {
-    mockState.voiceSettings = { engine: 'os' };
+    mockState.voiceSettings = { engine: 'os', osEngineAvailable: true };
     const { OsTranscriptionError } = await import('$features/voice/os-transcription-service');
     transcribeWithOsMock.mockRejectedValue(
       new OsTranscriptionError('helper-missing', 'speech helper not found'),
@@ -671,15 +673,15 @@ describe('handleFinishedRecording', () => {
     );
   });
 
-  it('clears the transcribing state and surfaces a toast when the OS helper crashes (TCC SIGABRT regression)', async () => {
-    // A TCC-killed helper reaches the renderer as a recognition-failed
-    // OsTranscriptionError (voice-local.ipc.ts folds the signal exit into
-    // the failure envelope). The flow must settle: HUD hidden, transcribing
-    // flag reset, failure toast shown — never a stuck "Transcribing…".
-    mockState.voiceSettings = { engine: 'os' };
+  it('stops offering the OS engine when its helper crashes (TCC SIGABRT regression)', async () => {
+    // voice-local.ipc.ts reports a signal-killed helper as helper-crashed. It
+    // fails the same way every time, so the flow settles at once (no retries,
+    // never a stuck "Transcribing…"), points at another provider, and marks
+    // the OS engine unavailable so the next dictation uses the daemon.
+    mockState.voiceSettings = { engine: 'os', osEngineAvailable: true };
     const { OsTranscriptionError } = await import('$features/voice/os-transcription-service');
     transcribeWithOsMock.mockRejectedValue(
-      new OsTranscriptionError('recognition-failed', 'speech helper invocation failed'),
+      new OsTranscriptionError('helper-crashed', 'speech helper was terminated (SIGABRT)'),
     );
     vi.stubGlobal('window', { electronAPI: { invoke: vi.fn(), on: vi.fn(), offById: vi.fn() } });
 
@@ -691,12 +693,19 @@ describe('handleFinishedRecording', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     await flow;
 
-    expect(transcribeWithOsMock).toHaveBeenCalledTimes(1 + TRANSCRIBE_RETRY_DELAYS_MS.length);
+    expect(transcribeWithOsMock).toHaveBeenCalledTimes(1);
     expect(dispatched.some((action) => action.type === voiceTranscriptionFinished.type)).toBe(true);
     expect(dispatched.some((action) => action.type === actionHudHidden.type)).toBe(true);
+    expect(
+      dispatched.some(
+        (action) =>
+          action.type === setVoiceOsEngineAvailable.type &&
+          JSON.stringify(action.payload) === JSON.stringify([false]),
+      ),
+    ).toBe(true);
     expect(toastError).toHaveBeenCalledWith(
-      m.hardwareConsole_voice_transcribeFailed_error(),
-      expect.objectContaining({ description: 'speech helper invocation failed' }),
+      m.hardwareConsole_voice_osUnavailable_error(),
+      expect.objectContaining({ description: 'speech helper was terminated (SIGABRT)' }),
     );
   });
 
@@ -725,7 +734,7 @@ describe('handleFinishedRecording', () => {
   });
 
   it('surfaces authorization-denied from the OS engine as the System Settings toast', async () => {
-    mockState.voiceSettings = { engine: 'os' };
+    mockState.voiceSettings = { engine: 'os', osEngineAvailable: true };
     const { OsTranscriptionError } = await import('$features/voice/os-transcription-service');
     transcribeWithOsMock.mockRejectedValue(
       new OsTranscriptionError(

@@ -227,8 +227,10 @@
     return PROVIDER_LABELS[id];
   }
 
+  // An OS selection that cannot run falls back to the daemon provider.
+  const osSelected = $derived($engine$ === 'os' && $osEngineAvailable$);
   const isProviderDefault = (id: VoiceProviderId) =>
-    id === 'os' ? $engine$ === 'os' : $engine$ === 'daemon' && $provider$ === id;
+    id === 'os' ? osSelected : !osSelected && $provider$ === id;
 
   const selectedWhisper = $derived(
     $whisperModels$?.find((model) => model.id === $whisperModel$) ?? null,
@@ -281,15 +283,12 @@
         canRemove: true,
       });
     }
-    if (showOsRow && ($osEngineAvailable$ || $engine$ === 'os')) {
+    if (showOsRow && $osEngineAvailable$) {
       rows.push({
         id: 'os',
         name: m.settings_voice_osEngine_label(),
-        warning: $osEngineAvailable$
-          ? undefined
-          : m.settings_voice_osEngine_helperMissing_description(),
         isDefault: isProviderDefault('os'),
-        canSetDefault: $osEngineAvailable$,
+        canSetDefault: true,
         canEdit: false,
         canRemove: false,
       });
