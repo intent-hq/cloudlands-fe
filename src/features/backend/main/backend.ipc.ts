@@ -3668,9 +3668,10 @@ function getLiveSelfFingerprintOwned(
     getLiveSelfFingerprintOriginal(owner),
   );
   liveSelfFingerprintProbe = probe;
-  void probe.finally(() => {
+  const clearProbe = () => {
     if (liveSelfFingerprintProbe === probe) liveSelfFingerprintProbe = null;
-  });
+  };
+  void probe.then(clearProbe, clearProbe);
   return awaitProbeWithDeadline(probe, timeoutMs);
 }
 
