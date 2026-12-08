@@ -3,9 +3,7 @@ import { cleanup, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import OperationalPanelHost from './OperationalPanelHost.svelte';
-import OperationalWindowReactivityHost, {
-  type ReactivityRowItem,
-} from './OperationalWindowReactivityHost.svelte';
+import OperationalWindowReactivityHost from './OperationalWindowReactivityHost.svelte';
 import type { AgentMessage } from '$shared/types';
 import { groupContentBlocks } from '$lib/utils/messageParser';
 import { normalizeResponseGroups } from '../response-group-blocks';
@@ -1020,6 +1018,9 @@ it('does not let a retired entrance watcher clear a transferred row measurement'
 });
 
 describe('OperationalWindow reactivity after row eviction', () => {
+  type ReactivityRowItem = { key: string; kind: 'tool'; estimatedHeight: number };
+  type PanelOwner = ReturnType<typeof provideOperationalPanel>;
+
   function mockWindowRect(container: HTMLElement, top: number) {
     const windowEl = container.querySelector<HTMLElement>('[data-operational-window="main"]');
     if (!windowEl) throw new Error('Expected main operational window');
@@ -1046,11 +1047,12 @@ describe('OperationalWindow reactivity after row eviction', () => {
       kind: 'tool',
       estimatedHeight: index >= 50 ? 1 : 28,
     }));
-    let owner!: ReturnType<typeof provideOperationalPanel>;
+    let owner!: PanelOwner;
+    const onReady = (p: PanelOwner) => (owner = p);
     const view = render(OperationalWindowReactivityHost, {
       items: initialItems,
       teardownTick: 0,
-      ready: (p) => (owner = p),
+      ready: onReady,
     });
     expect(owner).toBeDefined();
     // Place the top rows in the viewport and admit them.
@@ -1070,7 +1072,7 @@ describe('OperationalWindow reactivity after row eviction', () => {
       ...item,
       estimatedHeight: 28,
     }));
-    await view.rerender({ items: settledItems, teardownTick: 1, ready: (p) => (owner = p) });
+    await view.rerender({ items: settledItems, teardownTick: 1, ready: onReady });
 
     // Admit the tail rows at the bottom of the window.
     await runFrames(view.container, -1400, 12);
@@ -1084,11 +1086,12 @@ describe('OperationalWindow reactivity after row eviction', () => {
       kind: 'tool',
       estimatedHeight: 28,
     }));
-    let owner!: ReturnType<typeof provideOperationalPanel>;
+    let owner!: PanelOwner;
+    const onReady = (p: PanelOwner) => (owner = p);
     const view = render(OperationalWindowReactivityHost, {
       items: initialItems,
       teardownTick: 0,
-      ready: (p) => (owner = p),
+      ready: onReady,
     });
     expect(owner).toBeDefined();
     await runFrames(view.container, 0, 6);
@@ -1107,8 +1110,10 @@ describe('OperationalWindow reactivity after row eviction', () => {
       teardownTick: 1,
       showSecond: true,
       secondItems: [{ key: 'row-45', kind: 'tool', estimatedHeight: 28 }],
-      ready: (p) => (owner = p),
+      ready: onReady,
     });
+    await tick();
+    expect(view.container.querySelector('[data-test-row="row-45"]')).toBeNull();
 
     // Subsequent frame admission on the main window must still render new rows.
     await runFrames(view.container, -1400, 12);

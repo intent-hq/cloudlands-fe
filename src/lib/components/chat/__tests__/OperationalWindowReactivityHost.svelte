@@ -2,7 +2,7 @@
   import OperationalWindow from '../OperationalWindow.svelte';
   import { provideOperationalPanel } from '../operational-panel.svelte';
 
-  export interface ReactivityRowItem {
+  interface ReactivityRowItem {
     key: string;
     kind: 'tool';
     estimatedHeight: number;
