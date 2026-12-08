@@ -815,21 +815,23 @@ test('current prose and tool details stay inside the collapsed work trace', asyn
   await expect(work).toBeFocused();
 });
 
-test('the live work clock retains its canonical start time across renderer remounts', async ({
+test('the live work clock counts from the request submission across view loads and remounts', async ({
   mount,
 }) => {
-  const startedAt = Date.now() - 125_000;
+  const submittedAt = new Date(Date.now() - 125_000).toISOString();
   const messages: AgentMessage[] = [
-    sourceMessages()[0],
+    { ...sourceMessages()[0], timestamp: submittedAt },
     {
       ...message('timed-live-reply', 'assistant', 'The live reply remains readable.'),
+      timestamp: submittedAt,
       isStreaming: true,
     },
   ];
   const component = await mount(ChatViewportFillHost, {
     props: {
       liveMessages: messages,
-      streamingStartedAt: startedAt,
+      // A renderer that opens a running turn first sees its stream now.
+      streamingStartedAt: Date.now(),
       condensed: true,
       height: 820,
     },
