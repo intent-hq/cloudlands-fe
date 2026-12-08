@@ -70,7 +70,9 @@ export function describeDictationError(error: unknown): { code: string; detail?:
           ? name
           : 'unknown';
   const rawDetail =
-    typeof data === 'object' && data !== null && typeof (data as { detail?: unknown }).detail === 'string'
+    typeof data === 'object' &&
+    data !== null &&
+    typeof (data as { detail?: unknown }).detail === 'string'
       ? (data as { detail: string }).detail
       : typeof data === 'string'
         ? data

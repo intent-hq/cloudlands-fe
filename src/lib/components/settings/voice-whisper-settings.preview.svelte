@@ -10,7 +10,6 @@
     supported?: boolean;
     models?: VoiceWhisperModel[];
     selected?: VoiceWhisperModelId;
-    isDefault?: boolean;
   }
 
   const MB = 1_000_000;
@@ -53,7 +52,6 @@
       ready: {
         props: {
           models: models({ tiny: { state: 'ready' }, base: { state: 'ready' } }),
-          isDefault: true,
         },
       },
       failed: {
@@ -75,13 +73,11 @@
     supported = true,
     models: initialModels = models(),
     selected: initialSelected = 'base',
-    isDefault: initialDefault = false,
   }: Props = $props();
 
   // Local stand-in for the voice-settings slice so the preview stays interactive.
   let rows = $state(initialModels.map((model) => ({ ...model })));
   let selected = $state(initialSelected);
-  let isDefault = $state(initialDefault);
 
   function update(id: VoiceWhisperModelId, patch: Partial<VoiceWhisperModel>) {
     rows = rows.map((model) => (model.id === id ? { ...model, ...patch } : model));
@@ -96,9 +92,7 @@
         <VoiceWhisperProvider
           models={rows}
           {selected}
-          {isDefault}
           busyModel={null}
-          onSetDefault={() => (isDefault = true)}
           onSelectModel={(id) => (selected = id)}
           onDownload={(id) => update(id, { state: 'downloading', downloadedBytes: 0, error: null })}
           onDelete={(id) => update(id, { state: 'absent', downloadedBytes: 0, error: null })}

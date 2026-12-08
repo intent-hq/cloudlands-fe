@@ -5,8 +5,7 @@
   dictation-test controller, and the sandbox preview drives it with fixed states.
 -->
 <script lang="ts">
-  import { Button } from '$lib/components/patterns/settings/custom-controls';
-  import { IntentMarkLoader } from '$lib/components/ui/indicators';
+  import { Button, IntentMarkLoader } from '$lib/components/patterns/settings/custom-controls';
   import { m } from '$shared/paraglide/messages.js';
   import { formatNumber } from '$lib/i18n/format';
   import { sharedTimeManager } from '$lib/utils/shared-time-manager.svelte';
@@ -48,8 +47,12 @@
 
   const bars = $derived.by(() => {
     const samples = test.phase === 'recording' ? test.waveform : [];
-    const padding = DICTATION_TEST_WAVEFORM_SAMPLES - Math.min(samples.length, DICTATION_TEST_WAVEFORM_SAMPLES);
-    return [...new Array<number>(padding).fill(0), ...samples.slice(-DICTATION_TEST_WAVEFORM_SAMPLES)];
+    const padding =
+      DICTATION_TEST_WAVEFORM_SAMPLES - Math.min(samples.length, DICTATION_TEST_WAVEFORM_SAMPLES);
+    return [
+      ...new Array<number>(padding).fill(0),
+      ...samples.slice(-DICTATION_TEST_WAVEFORM_SAMPLES),
+    ];
   });
 
   function seconds(ms: number): string {
@@ -152,7 +155,7 @@
     <div class="space-y-1.5" aria-live="polite">
       <div class="flex min-h-10 items-center gap-3 rounded-lg bg-muted/50 px-3 py-2">
         {#if test.phase === 'starting'}
-          <IntentMarkLoader class="size-3.5 text-subtle" />
+          <IntentMarkLoader size={14} class="text-subtle" />
           <span class="type-body text-subtle">{m.settings_voice_test_starting()}</span>
         {:else if test.phase === 'recording'}
           <span class="sr-only">{m.settings_voice_test_recording()}</span>
@@ -165,12 +168,15 @@
             {/each}
           </span>
         {:else if test.phase === 'transcribing'}
-          <IntentMarkLoader class="size-3.5 text-subtle" />
+          <IntentMarkLoader size={14} class="text-subtle" />
           <span class="type-body text-subtle">
             {m.settings_voice_test_transcribing({ provider: engineLabel })}
           </span>
         {:else if test.phase === 'result'}
-          <p class="type-body text-foreground select-text break-words" data-dictation-test-transcript>
+          <p
+            class="type-body text-foreground select-text break-words"
+            data-dictation-test-transcript
+          >
             {test.text}
           </p>
         {:else if test.phase === 'empty'}

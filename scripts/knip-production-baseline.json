@@ -368,7 +368,6 @@
       "resetPromptMic"
     ],
     "src/features/hardware-console/voice/ptt-controller.ts": [
-      "PTT_MIN_RECORDING_MS",
       "resetPttRecording"
     ],
     "src/features/hardware-console/voice/transcript-insertion.ts": [

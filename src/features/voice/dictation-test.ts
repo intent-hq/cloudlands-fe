@@ -25,7 +25,7 @@ import { logDictationEvent, sanitizeDictationErrorDetail } from './dictation-dia
 /** Waveform history length (one sample per level-meter tick). */
 export const DICTATION_TEST_WAVEFORM_SAMPLES = 128;
 /** Shorter than the PTT cap: a test clip only needs a sentence or two. */
-export const DICTATION_TEST_MAX_RECORDING_MS = 30_000;
+const DICTATION_TEST_MAX_RECORDING_MS = 30_000;
 /** No input above {@link SILENT_INPUT_LEVEL} for this long flags a silent microphone. */
 const SILENT_INPUT_AFTER_MS = 1_500;
 const SILENT_INPUT_LEVEL = 0.04;
@@ -65,10 +65,9 @@ export interface DictationTestDeps {
   deviceId: () => string | null;
   onState: (state: DictationTestState) => void;
   transcribe?: typeof transcribeWithSelectedEngine;
-  createRecorder?: (options: VoiceRecorderOptions) => Pick<
-    VoiceRecorder,
-    'start' | 'stop' | 'cancel' | 'requestId'
-  >;
+  createRecorder?: (
+    options: VoiceRecorderOptions,
+  ) => Pick<VoiceRecorder, 'start' | 'stop' | 'cancel' | 'requestId'>;
   isSupported?: () => boolean;
   now?: () => number;
 }
