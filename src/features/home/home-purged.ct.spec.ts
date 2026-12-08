@@ -129,6 +129,7 @@ test('Home Lineage shows tucked archived footer without clipping card content', 
     'Archived',
   );
   await expect(contextAncestor.locator('[data-home-card-lifecycle-footer]')).toHaveCount(0);
+  await expect(lineage.locator('[data-home-workspace="home-complete"]')).toHaveCount(0);
 
   const overflow = await archivedCard.evaluate((element) => ({
     horizontal: element.scrollWidth - element.clientWidth,
@@ -141,4 +142,25 @@ test('Home Lineage shows tucked archived footer without clipping card content', 
     body: await page.screenshot({ path: testInfo.outputPath('lineage-archived-footer.png') }),
     contentType: 'image/png',
   });
+});
+
+test('Home Lineage shows archived children as faded selectable context under All', async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const component = await mount(Preview, { props: { scenario: 'lineage', height: 780 } });
+
+  const lineage = component.locator('[data-home-lineage]');
+  const archivedNode = lineage.locator('[data-home-lineage-card="home-archived"]');
+  const archivedCard = archivedNode.locator('[data-home-workspace="home-archived"]');
+
+  await expect(archivedNode).toHaveAttribute('data-home-lineage-context', 'true');
+  await expect(archivedCard.locator('[data-home-card-lifecycle-footer="archived"]')).toHaveText(
+    'Archived',
+  );
+  await archivedCard.click();
+  await expect(component.getByRole('region', { name: 'Workspace preview' })).toContainText(
+    'Explore alternative layouts',
+  );
 });

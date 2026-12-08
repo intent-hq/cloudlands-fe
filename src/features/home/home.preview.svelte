@@ -103,7 +103,7 @@
       'repository-labels': { props: { scenario: 'repository-labels' } },
       'board-repository-labels': { props: { scenario: 'board-repository-labels' } },
       // Workspace lineage: the third view, its filter and search, and no lineage (option hidden).
-      lineage: { props: { scenario: 'lineage' } },
+      lineage: { props: { scenario: 'lineage', height: 940 } },
       'lineage-filtered': { props: { scenario: 'lineage-filtered' } },
       'lineage-search': { props: { scenario: 'lineage-search' } },
       'lineage-none': { props: { scenario: 'lineage-none' } },
@@ -571,7 +571,12 @@
     return () => cancelAnimationFrame(frame);
   });
   onMount(() => {
-    if (scenario !== 'pr-status-list' && scenario !== 'board-pr-status') return;
+    if (
+      scenario !== 'pr-status-list' &&
+      scenario !== 'board-pr-status' &&
+      !scenario.startsWith('lineage')
+    )
+      return;
     const root = previewRoot;
     if (!root) return;
     // Offscreen board avatars must load for the sandbox capture's stable marker.

@@ -86,12 +86,12 @@ describe('HomeWorkspaceLineage', () => {
     expect(world.style.transform).toBe('translate(-76px, -6px)');
   });
 
-  it('keeps the ancestors of a match as context', () => {
-    const { view } = setup([workspaces[2]]);
+  it('keeps the ancestors and descendants of a match as context', () => {
+    const { view } = setup([workspaces[1]]);
     const context = [...view.container.querySelectorAll('[data-home-lineage-context]')].map(
       (node) => node.getAttribute('data-home-lineage-card'),
     );
-    expect(context).toEqual(['root', 'child']);
+    expect(context).toEqual(['root', 'leaf']);
   });
 
   it('shows an empty state when no lineage workspace matches', () => {
@@ -166,5 +166,58 @@ describe('HomeWorkspaceLineage', () => {
 
     await fireEvent.click(purgedFooter!);
     expect(onselect).toHaveBeenCalledWith('purged-leaf');
+  });
+
+  it('shows non-matching archived and purged descendants as faded selectable context', async () => {
+    const mixed = [
+      ws('root'),
+      createMockWorkspace({
+        id: WorkspaceId('archived-child'),
+        title: 'Archived child',
+        parentWorkspaceId: 'root',
+        status: WorkspaceStatusEnum.Archived,
+        archived: true,
+        createdAt: '2026-11-02T00:00:00Z',
+      }),
+      createMockWorkspace({
+        id: WorkspaceId('purged-leaf'),
+        title: 'Purged leaf',
+        parentWorkspaceId: 'archived-child',
+        status: WorkspaceStatusEnum.Retired,
+        archived: true,
+        retiredAt: '2026-11-04T00:00:00Z',
+        createdAt: '2026-11-03T00:00:00Z',
+      }),
+    ];
+    const onselect = vi.fn();
+    const view = render(HomeWorkspaceLineage, {
+      workspaces: mixed,
+      matches: [mixed[0]],
+      selectedIds: [],
+      doubleClick: { arm: vi.fn() } as unknown as HomeDoubleClickOpener,
+      onselect,
+      ontoggleselect: vi.fn(),
+      onrangeselect: vi.fn(),
+      onopen: vi.fn(),
+      oncontextmenu: vi.fn(),
+    });
+
+    const contextIds = [...view.container.querySelectorAll('[data-home-lineage-context]')].map(
+      (node) => node.getAttribute('data-home-lineage-card'),
+    );
+    expect(contextIds).toEqual(['archived-child', 'purged-leaf']);
+    expect(
+      view.container
+        .querySelector('[data-home-workspace="archived-child"]')
+        ?.querySelector('[data-home-card-lifecycle-footer="archived"]')?.textContent,
+    ).toBe('Archived');
+    expect(
+      view.container
+        .querySelector('[data-home-workspace="purged-leaf"]')
+        ?.querySelector('[data-home-card-lifecycle-footer="purged"]')?.textContent,
+    ).toBe('Archived · Purged');
+
+    await fireEvent.click(view.getByRole('button', { name: 'Archived child' }));
+    expect(onselect).toHaveBeenCalledWith('archived-child');
   });
 });
