@@ -119,10 +119,11 @@ on:
     branches: [main]
   workflow_run:
     # Fire seconds after Release PR fast-path CI passes instead of waiting
-    # up to 10 min for the next cron tick; job `if` filters to successful
-    # same-repo `release-please--*` runs.
+    # up to 10 min for the next cron tick; `branches` avoids creating skipped
+    # runs on normal PRs, and job `if` enforces same-repo + success.
     workflows: ['Intent PR Checks']
     types: [completed]
+    branches: ['release-please--*']
   workflow_dispatch:
     inputs:
       dry_run:

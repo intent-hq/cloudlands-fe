@@ -745,6 +745,7 @@ describe('single-pass alpha cut', () => {
     expect(workflow.on.workflow_run).toEqual({
       workflows: ['Intent PR Checks'],
       types: ['completed'],
+      branches: ['release-please--*'],
     });
     expect(job.if).toContain("github.event.workflow_run.conclusion == 'success'");
     expect(job.if).toContain(
