@@ -4,9 +4,13 @@
     interface Window {
       __queueLifecycle?: {
         setResponse: (queue: QueuedMessage[], hold?: boolean) => void;
+        setConversation: (messages: AgentMessage[]) => void;
+        replaceTranscript: (messages: AgentMessage[]) => void;
+        activateScope: () => { principalId: string };
         release: () => void;
         emit: (type: string, data?: Record<string, unknown>) => void;
         reads: () => number;
+        conversationReads: () => number;
       };
     }
   }
@@ -36,6 +40,7 @@
   import PanelLayout from '$lib/components/layout/panel-system/PanelLayout.svelte';
   import ChiefCard from '$lib/components/layout/sidebar-nav/cards/ChiefCard.svelte';
   import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
+  import { chatReadSaga } from '$store/renderer/slices/chat-state/sagas/chat-read-saga';
   import { startChatFixtureSagas } from '../../../../test/chat-fixture-sagas';
   import { store } from '$store/renderer/store';
   import { clearDraftCacheForTests } from '../chat-draft-cache';
@@ -736,6 +741,7 @@
     });
   } else if (queueLifecycle) {
     const original = appClient.agents.getQueue;
+    const originalConversation = appClient.agents.getConversation;
     let response: QueuedMessage[] = [
       {
         id: 'attention-queue-fixture',
@@ -744,9 +750,12 @@
         position: 0,
       },
     ];
+    let conversationResponse: AgentMessage[] | null = null;
     let held = false;
     let reads = 0;
+    let conversationReads = 0;
     let release = () => {};
+    let stopReadSaga: (() => void) | null = null;
     appClient.agents.getQueue = async () => {
       reads++;
       const captured = structuredClone(response);
@@ -756,16 +765,48 @@
         });
       return captured;
     };
+    appClient.agents.getConversation = async (...args) => {
+      if (!conversationResponse) return originalConversation.apply(appClient.agents, args);
+      conversationReads++;
+      const messages = structuredClone(conversationResponse);
+      return {
+        messages,
+        truncated: true,
+        totalMessages: messages.length + 10,
+        nextToken: 'older-page',
+        prevToken: null,
+      };
+    };
     window.__queueLifecycle = {
       setResponse: (queue, hold = false) => {
         response = queue;
         held = hold;
+      },
+      setConversation: (nextMessages) => {
+        conversationResponse = nextMessages;
+      },
+      replaceTranscript: (nextMessages) => {
+        store.dispatch(updateSession(agentId, { messages: nextMessages }));
+      },
+      activateScope: () => {
+        if (!store.state.pendingSubmissions.byAgentId[agentId]) {
+          const setup = admitAgentSubmission(store, agentId, workspaceId, 1, {
+            content: 'setup',
+            destination: 'queue',
+          })!;
+          store.dispatch(
+            pendingSubmissionSettled(setup.scope, setup.submission.id, 'rejected', Date.now()),
+          );
+        }
+        if (!stopReadSaga) stopReadSaga = store.runSaga(chatReadSaga);
+        return { principalId: store.state.principal.snapshot!.principal.id };
       },
       release: () => {
         held = false;
         release();
       },
       reads: () => reads,
+      conversationReads: () => conversationReads,
       emit: (type, data = {}) =>
         // eslint-disable-next-line intent/no-component-async-data-fetch -- Test-only protocol event injection into the production bridge.
         routeDaemonEventsNotification('events.event', {
@@ -778,8 +819,10 @@
         }),
     };
     onDestroy(() => {
+      stopReadSaga?.();
       release();
       appClient.agents.getQueue = original;
+      appClient.agents.getConversation = originalConversation;
       delete window.__queueLifecycle;
     });
   }
