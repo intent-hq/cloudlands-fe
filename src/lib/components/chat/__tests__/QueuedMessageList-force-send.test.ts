@@ -11,6 +11,7 @@ import {
   queuedMessageMutationFinished,
   queuedMessageMutationRequested,
 } from '$store/renderer/slices/agent-queue/agent-queue-slice';
+import { selectQueuedMessageMutations } from '$store/renderer/slices/agent-queue/agent-queue-selectors';
 import { sendQueuedMessagesNowRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
 
 vi.mock('../../ui/button/button.svelte', async () => ({
@@ -226,5 +227,81 @@ describe('store-backed QueuedMessageList forceSendQueued', () => {
       ['q-1', { kind: 'sendNow', mode: 'steer' }],
       ['q-2', { kind: 'sendNow', mode: 'steer' }],
     ]);
+  });
+
+  it('does not dispatch further steers when unmounted mid-batch', async () => {
+    initStore({ capability: true, setting: true, steerable: true, status: AgentStatus.Processing });
+    const requests: Array<ReturnType<typeof queuedMessageMutationRequested>['payload'][0]> = [];
+    const originalDispatch = store.dispatch.bind(store);
+    vi.spyOn(store, 'dispatch').mockImplementation(((action: unknown) => {
+      const result = originalDispatch(action as never);
+      if (
+        typeof action === 'object' &&
+        action !== null &&
+        'type' in action &&
+        action.type === queuedMessageMutationRequested.type
+      ) {
+        requests.push((action as ReturnType<typeof queuedMessageMutationRequested>).payload[0]);
+      }
+      return result;
+    }) as typeof store.dispatch);
+
+    const view = render(QueuedMessageList, {
+      props: {
+        agentId: AGENT,
+        workspaceId: WS,
+        ownPrincipalId: SELF,
+        messages: [queued('q-1', 0), queued('q-2', 1)],
+      },
+    });
+
+    expect(view.component.forceSendQueued()).toBe(true);
+    await waitFor(() => expect(requests).toHaveLength(1));
+
+    view.unmount();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(requests).toHaveLength(1);
+    expect(selectQueuedMessageMutations.select(store.state, AGENT, WS)).toEqual([]);
+  });
+
+  it('stops steering remaining messages when the active steer mutation is cancelled', async () => {
+    initStore({ capability: true, setting: true, steerable: true, status: AgentStatus.Processing });
+    const requests: Array<ReturnType<typeof queuedMessageMutationRequested>['payload'][0]> = [];
+    const originalDispatch = store.dispatch.bind(store);
+    vi.spyOn(store, 'dispatch').mockImplementation(((action: unknown) => {
+      const result = originalDispatch(action as never);
+      if (
+        typeof action === 'object' &&
+        action !== null &&
+        'type' in action &&
+        action.type === queuedMessageMutationRequested.type
+      ) {
+        const req = (action as ReturnType<typeof queuedMessageMutationRequested>).payload[0];
+        requests.push(req);
+        queueMicrotask(() => {
+          originalDispatch(queuedMessageMutationFinished(req.requestId, { status: 'cancelled' }));
+        });
+      }
+      return result;
+    }) as typeof store.dispatch);
+
+    const { component } = render(QueuedMessageList, {
+      props: {
+        agentId: AGENT,
+        workspaceId: WS,
+        ownPrincipalId: SELF,
+        messages: [queued('q-1', 0), queued('q-2', 1)],
+      },
+    });
+
+    expect(component.forceSendQueued()).toBe(true);
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].messageId).toBe('q-1');
   });
 });

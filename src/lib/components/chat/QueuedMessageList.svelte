@@ -24,7 +24,7 @@
   import ArrowUUpLeftIcon from 'phosphor-svelte/lib/ArrowUUpLeftIcon';
   import QueuedMessageActions from './QueuedMessageActions.svelte';
   import XIcon from 'phosphor-svelte/lib/XIcon';
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { readable, writable } from 'svelte/store';
   import { Spring } from '$lib/motion';
   import { safeDisclosureTransition } from './disclosure-motion';
@@ -170,6 +170,12 @@
     ? selectQueuedMessageMutations(agentIdStore, queueWorkspaceIdStore)
     : readable<QueuedMessageMutation[]>([]);
   const continuations = new Map<string, (result: QueuedMessageMutationResult) => void>();
+  let disposed = false;
+  let lifecycleGeneration = 0;
+  onDestroy(() => {
+    disposed = true;
+    lifecycleGeneration += 1;
+  });
   $effect(() => {
     agentIdStore.set(agentId ?? '');
   });
@@ -181,6 +187,7 @@
     void queueWorkspaceId;
     if (!storeBacked) return;
     return () => {
+      lifecycleGeneration += 1;
       appStore.dispatch(queuedMessageMutationsReleased(consumerId));
       for (const resolve of continuations.values()) resolve({ status: 'cancelled' });
       continuations.clear();
@@ -267,18 +274,22 @@
     };
   }
 
-  async function runSendNow(
-    messageId: string,
-    mode?: 'steer',
-  ): Promise<QueuedMessageSendOutcome | void> {
-    if (!storeBacked) return mode ? onsendnow?.(messageId, mode) : onsendnow?.(messageId);
+  type SendNowStepResult =
+    { cancelled: true } | { cancelled: false; outcome: QueuedMessageSendOutcome | void };
+
+  async function runSendNowStep(messageId: string, mode?: 'steer'): Promise<SendNowStepResult> {
+    if (!storeBacked) {
+      const outcome = await (mode ? onsendnow?.(messageId, mode) : onsendnow?.(messageId));
+      return { cancelled: false, outcome };
+    }
     const result = await dispatchMutation(messageId, {
       kind: 'sendNow',
       ...(mode ? { mode } : {}),
     });
+    if (result.status === 'cancelled') return { cancelled: true };
     if (result.status === 'failed')
       throw new Error(result.error || m.agent_chatSend_sendNowRejected_error());
-    return result.sendOutcome;
+    return { cancelled: false, outcome: result.sendOutcome };
   }
   function permissions(message: QueuedMessage | undefined) {
     const confirmed = message && messages.find((entry) => entry.id === message.id);
@@ -481,6 +492,7 @@
 
   async function handleSteerBatch(ids: string[]) {
     if (!canSendNow || disabled || busy || batchBlocked || ids.length === 0) return;
+    const generation = lifecycleGeneration;
     bulkAction = 'send';
     bulkError = null;
     for (const id of ids) {
@@ -496,30 +508,51 @@
         sendingIds.delete(id);
       }
     };
+    const isStale = () => disposed || lifecycleGeneration !== generation;
     try {
       for (let index = 0; index < ids.length; index++) {
+        if (isStale()) {
+          clearRemaining(ids.slice(index));
+          break;
+        }
+        if (index > 0 && (disabled || batchBlocked || !shouldSteerForceSend())) {
+          clearRemaining(ids.slice(index));
+          break;
+        }
         const id = ids[index];
-        if (!messages.some((entry) => entry.id === id)) {
+        const entry = messages.find((message) => message.id === id);
+        if (
+          !entry ||
+          !permissions(entry).sendNow ||
+          !isQueuedMessageReadyForBatch(entry) ||
+          entry.id === editingId ||
+          mutationBlocked(id)
+        ) {
           delete sendStates[id];
           delete steeringIds[id];
           sendingIds.delete(id);
           continue;
         }
-        if (index > 0 && !shouldSteerForceSend()) {
-          clearRemaining(ids.slice(index));
-          break;
-        }
         try {
-          const outcome = await runSendNow(id, 'steer');
+          const step = await runSendNowStep(id, 'steer');
+          if (isStale() || step.cancelled) {
+            clearRemaining(ids.slice(index));
+            break;
+          }
+          const { outcome } = step;
           if (outcome === 'delivered') onsenddelivered?.(id);
-          if (messages.some((entry) => entry.id === id)) sendStates[id] = outcome ?? undefined;
+          if (messages.some((message) => message.id === id)) sendStates[id] = outcome ?? undefined;
           if (outcome === 'queued' || outcome === 'quarantined') {
             expanded = true;
             clearRemaining(ids.slice(index + 1));
             break;
           }
         } catch (error) {
-          if (messages.some((entry) => entry.id === id)) {
+          if (isStale()) {
+            clearRemaining(ids.slice(index));
+            break;
+          }
+          if (messages.some((message) => message.id === id)) {
             delete sendStates[id];
             sendErrors[id] = m.chat_queuedMessages_sendFailed_error({
               error: error instanceof Error ? error.message : String(error),
@@ -571,16 +604,26 @@
       isSending(id)
     )
       return;
+    const generation = lifecycleGeneration;
     sendingIds.add(id);
     sendStates[id] = 'sending';
     if (mode) steeringIds[id] = true;
     delete sendErrors[id];
     try {
-      const outcome = await runSendNow(id, mode);
+      const step = await runSendNowStep(id, mode);
+      if (disposed || lifecycleGeneration !== generation || step.cancelled) {
+        delete sendStates[id];
+        return;
+      }
+      const { outcome } = step;
       if (outcome === 'delivered') onsenddelivered?.(id);
       if (messages.some((entry) => entry.id === id)) sendStates[id] = outcome ?? undefined;
       if (outcome === 'queued' || outcome === 'quarantined') expanded = true;
     } catch (error) {
+      if (disposed || lifecycleGeneration !== generation) {
+        delete sendStates[id];
+        return;
+      }
       if (messages.some((entry) => entry.id === id)) {
         delete sendStates[id];
         sendErrors[id] = m.chat_queuedMessages_sendFailed_error({

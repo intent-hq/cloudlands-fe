@@ -2016,6 +2016,66 @@ describe('QueuedMessageList forceSendQueued (blank Cmd+Enter)', () => {
     expect(onsendnow).toHaveBeenCalledTimes(1);
   });
 
+  it('stops steering remaining messages if disabled becomes true mid-batch', async () => {
+    const first = deferred<'delivered'>();
+    const onsendnow = vi.fn().mockReturnValueOnce(first.promise);
+    const view = renderQueue({
+      props: {
+        messages: [queued({ id: 'q-1', position: 0 }), queued({ id: 'q-2', position: 1 })],
+        onsendnow,
+        canSteer: true,
+        forceSendSteers: true,
+      },
+    });
+
+    expect(view.component.forceSendQueued()).toBe(true);
+    await view.rerender({
+      messages: [queued({ id: 'q-1', position: 0 }), queued({ id: 'q-2', position: 1 })],
+      disabled: true,
+      onsendnow,
+      canSteer: true,
+      forceSendSteers: true,
+    });
+    first.resolve('delivered');
+    await tick();
+    await tick();
+    expect(onsendnow).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips a subsequent message that becomes editing mid-batch and steers the next ready row', async () => {
+    const first = deferred<'delivered'>();
+    const third = deferred<'delivered'>();
+    const onsendnow = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(third.promise);
+    const view = renderQueue({
+      props: {
+        messages: [
+          queued({ id: 'q-1', position: 0 }),
+          queued({ id: 'q-2', position: 1 }),
+          queued({ id: 'q-3', position: 2 }),
+        ],
+        onsendnow,
+        canSteer: true,
+        forceSendSteers: true,
+      },
+    });
+
+    expect(view.component.forceSendQueued()).toBe(true);
+    await view.rerender({
+      messages: [
+        queued({ id: 'q-1', position: 0 }),
+        queued({ id: 'q-2', position: 1, editing: true }),
+        queued({ id: 'q-3', position: 2 }),
+      ],
+      onsendnow,
+      canSteer: true,
+      forceSendSteers: true,
+    });
+    first.resolve('delivered');
+    await waitFor(() => expect(onsendnow).toHaveBeenCalledTimes(2));
+    expect(onsendnow).toHaveBeenNthCalledWith(2, 'q-3', 'steer');
+    third.resolve('delivered');
+  });
+
   it('respects steer vs interrupt on Mod+Enter when a queued row is focused', async () => {
     const onsendnow = vi.fn().mockResolvedValue('delivered');
     const view = renderQueue({
