@@ -875,13 +875,15 @@ test('the live work clock runs when the daemon clock is ahead of the renderer', 
   const component = await mount(ChatViewportFillHost, {
     props: {
       liveMessages: messages,
+      // A stream that started before this request must not lend it earlier time.
       streamingStartedAt: Date.now() - 65_000,
       condensed: true,
       height: 820,
     },
   });
+  // It counts from when the renderer first saw the request, not from zero or the stream.
   await expect(component.getByTestId('response-group-disclosure').first()).toHaveAccessibleName(
-    /Working 1m/,
+    /Working [1-9]s/,
   );
 });
 

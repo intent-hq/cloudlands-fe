@@ -123,11 +123,16 @@
   // Work counts from the latest submitted request: the last user message in this
   // stretch, else its input.
   const requestIndex = $derived(messages.findLastIndex((message) => message.role === 'user'));
+  const request = $derived(requestIndex >= 0 ? messages[requestIndex] : input);
   const requestStart = $derived.by(() => {
-    const request = requestIndex >= 0 ? messages[requestIndex] : input;
     const start = request ? new Date(request.timestamp).getTime() : NaN;
     return Number.isFinite(start) ? start : undefined;
   });
+  // When this panel first saw the request, on the renderer's clock. Retained across
+  // row remounts so the live clock does not change its start.
+  const requestSeenAt = $derived(
+    request ? panel.state(`request-seen:${request.id}`, () => ({ at: Date.now() })).at : undefined,
+  );
   // Finished work runs from the request to the daemon's latest turn end. Rows from
   // older daemons have no turn end: they sum the request's turn windows, then the
   // gaps between its message timestamps.
@@ -166,13 +171,13 @@
     return known ? duration : undefined;
   });
   const activityStartedAt = $derived.by(() => {
-    // The renderer's session clock starts when it first sees the stream, which is
-    // view load for a turn already running, so it is only a fallback. A daemon clock
-    // ahead of the renderer's stamps the request after that stream start: the earlier
-    // of the two keeps the clock running and stable across remounts.
+    // A daemon clock ahead of the renderer's stamps the request in the renderer's
+    // future: the live clock then counts from when the renderer first saw it.
+    // The session clock starts when the renderer first sees the stream (view load
+    // for a turn already running), so it is only a fallback.
     if (requestStart !== undefined)
-      return isStreaming && streamingStartedAt !== undefined
-        ? Math.min(requestStart, streamingStartedAt)
+      return isStreaming && requestSeenAt !== undefined
+        ? Math.min(requestStart, requestSeenAt)
         : requestStart;
     const liveStart =
       streamingStartedAt === undefined ? NaN : streamingStartedAt - (completedDuration ?? 0);
