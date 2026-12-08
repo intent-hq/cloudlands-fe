@@ -1279,17 +1279,23 @@
     const [edited] = admitImageItems(others, items, imageMaxBytes);
     if (!edited) return false;
     // Keep the chip's id so it stays in place in the row.
-    const replacement = { ...edited, id: replaceId };
-    if (contextItems.some((item) => item.id === replaceId)) {
-      contextItems = contextItems.map((item) => (item.id === replaceId ? replacement : item));
-      oncontextRemove?.(replaceId);
-    } else {
-      contextItems = [...contextItems, replacement];
+    // Removed elsewhere (another window shares the draft): never bring it back.
+    if (!contextItems.some((item) => item.id === replaceId)) {
+      screenshotReview = null;
+      return false;
     }
+    const replacement = { ...edited, id: replaceId };
+    contextItems = contextItems.map((item) => (item.id === replaceId ? replacement : item));
+    oncontextRemove?.(replaceId);
     oncontextAdd?.(replacement);
     screenshotReview = null;
     return true;
   }
+
+  $effect(() => {
+    const replaceId = screenshotReview?.replaceId;
+    if (replaceId && !contextItems.some((item) => item.id === replaceId)) screenshotReview = null;
+  });
 
   function deleteEditedImage(): void {
     const replaceId = screenshotReview?.replaceId;
