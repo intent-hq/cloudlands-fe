@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.444.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.443.0...v2.444.0) (2026-12-08)
+
+
+### 🚀 Features
+
+* **screenshot:** drag-to-select region capture on Windows and Linux ([#5548](https://github.com/intent-hq/cloudlands-fe/issues/5548)) ([9e895cf](https://github.com/intent-hq/cloudlands-fe/commit/9e895cffddf947230c4a565375b9a3d2c1fb3d01))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.381 ([#5550](https://github.com/intent-hq/cloudlands-fe/issues/5550)) ([411cc79](https://github.com/intent-hq/cloudlands-fe/commit/411cc7953f7d5088fd303166ec0aeccc198bd101))
+
 ## [2.443.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.442.2...v2.443.0) (2026-12-08)
 
 
