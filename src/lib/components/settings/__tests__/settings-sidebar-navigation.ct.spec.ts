@@ -32,6 +32,7 @@ test('keeps Back, grouped settings and specialists in one keyboard sequence', as
     'input',
     'passkeys',
     'setup',
+    'storage',
     'advanced',
   ];
   for (const id of expectedOrder) {
