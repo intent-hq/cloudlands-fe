@@ -156,10 +156,15 @@ def slot_violations(text, workflows=None):
     for entry in listed:
         if entry.get('label') not in POOLED:
             errors.append(f"{entry['key']}: {entry.get('label')} is not an intent-cache pool label")
-        # `burst` only upsizes a heavy job's burst runner (paid 8x to paid 16x); it
-        # must never turn a free label paid or shrink a job.
-        if 'burst' in entry and (entry.get('label'), entry['burst']) != ('gh-linux-8x', 'gh-linux-16x'):
-            errors.append(f"{entry['key']}: burst {entry['burst']} must upsize gh-linux-8x to gh-linux-16x")
+        # `burst` either upsizes a heavy job's burst runner (paid 8x to paid 16x),
+        # or lets a bigmem-only 8-core/30+ GB slot (`label: gh-linux-16x`,
+        # `pools: ['bigmem']`) burst to the matching 8-core/32 GB WarpBuild runner;
+        # it must never turn a free label paid or shrink an xl-capable 16x job.
+        if 'burst' in entry:
+            pair = (entry.get('label'), entry['burst'])
+            bigmem_8x = pair == ('gh-linux-16x', 'gh-linux-8x') and entry.get('pools') == ['bigmem']
+            if pair != ('gh-linux-8x', 'gh-linux-16x') and not bigmem_8x:
+                errors.append(f"{entry['key']}: burst {entry['burst']} must upsize gh-linux-8x to gh-linux-16x")
     for job, runner, body in slot_readers(text, workflows):
         read = SLOT_READ.search(runner)
         key = read and (read[1] or read[2])
@@ -168,8 +173,9 @@ def slot_violations(text, workflows=None):
             errors.append(f'{job}: reads an unlisted slot')
             continue
         used.add(key)
-        if read[3] and burst_label(entry['label']) != read[3]:
-            errors.append(f"{job}: fallback {read[3]} differs from {burst_label(entry['label'])} for listed {entry['label']}")
+        expected_fallback = burst_label(entry['burst']) if entry.get('pools') == ['bigmem'] and 'burst' in entry else burst_label(entry['label'])
+        if read[3] and expected_fallback != read[3]:
+            errors.append(f"{job}: fallback {read[3]} differs from {expected_fallback} for listed {entry['label']}")
         if read[4] and entry['label'] not in body:
             errors.append(f"{job}: no matrix leg asks for the listed {entry['label']}")
         if bool(read[2]) != bool(entry.get('shards') or entry.get('legs')):
@@ -264,6 +270,9 @@ class RunnerPolicy(unittest.TestCase):
                          ['a: burst gh-linux-16x must upsize gh-linux-8x to gh-linux-16x'])
         self.assertEqual(slot_violations(bursts.format('gh-linux-16x', 'gh-linux-8x') + job.replace("'ubuntu-24.04'", "'gh-linux-16x'").replace('ubuntu-24.04', 'warp-ubuntu-2404-x64-16x')),
                          ['a: burst gh-linux-8x must upsize gh-linux-8x to gh-linux-16x'])
+        bigmem_listing = '    with:\n      slot_jobs: >-\n        [{"key":"a","label":"gh-linux-16x","pools":["bigmem"],"burst":"gh-linux-8x","events":["merge_group"]}]\njobs:\n'
+        self.assertEqual(slot_violations(bigmem_listing + heavy), [])
+        self.assertEqual(len(slot_violations(bigmem_listing + job.replace('ubuntu-24.04', 'warp-ubuntu-2404-x64-16x'))), 1)
     def test_slot_reads_through_a_reusable_workflow(self):
         # The caller lists ct; a reusable workflow it passes `slots` to reads ct-N.
         import tempfile
