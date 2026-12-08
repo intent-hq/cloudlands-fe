@@ -11,8 +11,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 LIGHT = {'route', 'release-fast-path', 'pr-static', 'pr-title', 'docs-pr-scope', 'conflict-markers', 'monorepo-consumer-checks'}
-HEAVY = {'checks', 'build-web', 'test', 'test-integration', 'test-portable-fixtures', 'test-playwright', 'test-electron', 'test-previews'}
-PR_SUITES = {'checks', 'test'}
+HEAVY = {'checks-lint', 'checks-architecture', 'checks-types', 'build-web', 'test', 'test-integration', 'test-portable-fixtures', 'test-playwright', 'test-electron', 'test-previews'}
+PR_SUITES = {'checks-lint', 'checks-architecture', 'checks-types', 'test'}
 QUEUE_ONLY = HEAVY - PR_SUITES
 # Path-scoped jobs that run on PRs and queue entries alike when relevant.
 BOTH_EVENTS = {'intent-web-package'}

@@ -3969,11 +3969,13 @@ describe('static lane parity with CI Type Check & Lint', () => {
   }
 
   const root = process.cwd();
-  const job = (
+  const workflowJobs = (
     load(readFileSync(join(root, STATIC_CI_PARITY.workflow), 'utf8')) as {
       jobs: Record<string, { name: string; steps: Step[] }>;
     }
-  ).jobs[STATIC_CI_PARITY.job];
+  ).jobs;
+  const staticJobs = STATIC_CI_PARITY.jobs.map((id) => workflowJobs[id]);
+  const allSteps = staticJobs.flatMap((job) => job.steps);
   const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts;
   // A changed script and workflow plan every conditional static check.
   const checks: Check[] = createVerificationPlan(
@@ -3981,20 +3983,24 @@ describe('static lane parity with CI Type Check & Lint', () => {
     { root, ctTests: [], static: true },
   ).checks;
 
-  it('covers or names a reason for skipping every step of the job', () => {
-    expect(job.name).toBe('Type Check & Lint');
-    expect(parityGaps(job.steps, STATIC_CI_PARITY.steps, scripts, checks)).toEqual([]);
+  it('covers or names a reason for skipping every step of the static check jobs', () => {
+    expect(staticJobs.map((job) => job.name)).toEqual([
+      'Lint',
+      'Architecture Validation',
+      'Type Check & Main Build',
+    ]);
+    expect(parityGaps(allSteps, STATIC_CI_PARITY.steps, scripts, checks)).toEqual([]);
   });
 
   it('reports a step that the static lane neither covers nor skips', () => {
     const withoutArchitecture = checks.filter(
       (check) => !['architecture', 'vitest-ui-invariants'].includes(check.id),
     );
-    expect(parityGaps(job.steps, STATIC_CI_PARITY.steps, scripts, withoutArchitecture)).toEqual([
+    expect(parityGaps(allSteps, STATIC_CI_PARITY.steps, scripts, withoutArchitecture)).toEqual([
       'Architecture validation > lint:architecture: verify:static plans no architecture check',
       'Architecture validation > test:ui-invariants: verify:static plans no vitest-ui-invariants check',
     ]);
-    const added = [...job.steps, { name: 'New gate', run: 'pnpm run lint:new' }];
+    const added = [...allSteps, { name: 'New gate', run: 'pnpm run lint:new' }];
     expect(parityGaps(added, STATIC_CI_PARITY.steps, scripts, checks)).toEqual([
       'New gate: neither covered nor skipped',
     ]);
@@ -4002,7 +4008,7 @@ describe('static lane parity with CI Type Check & Lint', () => {
       ...scripts,
       'validate:architecture': `${scripts['validate:architecture']} && node scripts/pnpm-run.mjs lint:new`,
     };
-    expect(parityGaps(job.steps, STATIC_CI_PARITY.steps, chained, checks)).toEqual([
+    expect(parityGaps(allSteps, STATIC_CI_PARITY.steps, chained, checks)).toEqual([
       'Architecture validation > lint:new: neither covered nor skipped',
     ]);
   });

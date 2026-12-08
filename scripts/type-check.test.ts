@@ -190,13 +190,16 @@ function rendererTypeChecks(scripts: Record<string, string>, run: string, env: E
   });
 }
 
-describe('PR workflow "Type Check & Lint" job', () => {
+describe('PR workflow static check jobs', () => {
   const scripts: Record<string, string> = JSON.parse(readFileSync('package.json', 'utf8')).scripts;
   const workflow = load(readFileSync('.github/workflows/intent-pr.yml', 'utf8')) as {
     env?: Env;
     jobs: Record<string, Job>;
   };
-  const job = Object.values(workflow.jobs).find(({ name }) => name === 'Type Check & Lint')!;
+  const checkJobs = ['checks-lint', 'checks-architecture', 'checks-types'].map(
+    (id) => workflow.jobs[id],
+  );
+  const typesJob = workflow.jobs['checks-types'];
 
   it.each([
     ['pnpm run validate:architecture', {}, 1],
@@ -211,19 +214,21 @@ describe('PR workflow "Type Check & Lint" job', () => {
     expect(rendererTypeChecks(scripts, run, env)).toHaveLength(count);
   });
 
-  it('type-checks the renderer exactly once, in its own step', () => {
-    const runs = job.steps.flatMap((step) =>
-      rendererTypeChecks(scripts, step.run ?? '', {
-        ...workflow.env,
-        ...job.env,
-        ...step.env,
-      }).map(() => step.name),
+  it('type-checks the renderer exactly once across all check jobs, in its own step', () => {
+    const runs = checkJobs.flatMap((job) =>
+      job.steps.flatMap((step) =>
+        rendererTypeChecks(scripts, step.run ?? '', {
+          ...workflow.env,
+          ...job.env,
+          ...step.env,
+        }).map(() => step.name),
+      ),
     );
     expect(runs).toEqual(['Type check (renderer)']);
   });
 
-  it('lets a renderer type error fail the job before the step that skips it', () => {
-    const step = job.steps.find(({ name }) => name === 'Type check (renderer)')!;
+  it('lets a renderer type error fail checks-types unconditionally', () => {
+    const step = typesJob.steps.find(({ name }) => name === 'Type check (renderer)')!;
     expect(step.if).toBeUndefined();
     expect(step['continue-on-error']).toBeUndefined();
   });

@@ -996,15 +996,16 @@ const RENDERER_TSC = Object.freeze({
   note: 'runs tsc on the same tsconfig.json program, without the type-check.ts wrapper',
 });
 
-// CI's Type Check & Lint job, step by step: the static check that covers each
-// step, or why verify:static does not run it. A bare check id must run the
-// step's own command or package script; `note` says how a check differs. A
-// step that runs a chained package script maps each link under `parts`. verify:static
-// passed twice on cloudlands-fe#5283 and then this job failed on a UI invariant
-// suite; verify-changed.test.ts fails when this table and the job drift.
+// CI's split static check jobs (Lint, Architecture Validation, Type Check &
+// Main Build), step by step: the static check that covers each step, or why
+// verify:static does not run it. A bare check id must run the step's own
+// command or package script; `note` says how a check differs. A step that runs
+// a chained package script maps each link under `parts`. verify:static passed
+// twice on cloudlands-fe#5283 and then CI failed on a UI invariant suite;
+// verify-changed.test.ts fails when this table and the jobs drift.
 export const STATIC_CI_PARITY = Object.freeze({
   workflow: '.github/workflows/intent-pr.yml',
-  job: 'checks',
+  jobs: Object.freeze(['checks-lint', 'checks-architecture', 'checks-types']),
   steps: Object.freeze({
     Checkout: CI_SETUP,
     'Setup pnpm': CI_SETUP,
@@ -1013,6 +1014,7 @@ export const STATIC_CI_PARITY = Object.freeze({
     'Setup Node.js': CI_SETUP,
     'Cache pnpm store': CI_SETUP,
     'Install dependencies': CI_SETUP,
+    'Cache ESLint': CI_SETUP,
     'actions/setup-python': CI_SETUP,
     "python3 -m pip install 'PyYAML==6.0.3'": CI_SETUP,
     'python3 -I -B scripts/test-ci-event-policy.py': {
