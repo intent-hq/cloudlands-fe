@@ -93,7 +93,7 @@
   });
 </script>
 
-<Portal zIndex={60}>
+<Portal layer="popover">
   <div
     bind:this={popoverRef}
     bind:clientHeight={popoverHeight}
@@ -101,7 +101,7 @@
     aria-label={m.chat_selectionQuote_dialog_ariaLabel()}
     data-testid="chat-selection-quote-popover"
     data-placement={position.placement}
-    class="overlay-surface fixed z-60 flex flex-col gap-1.5 bg-popover p-2 text-foreground"
+    class="overlay-surface fixed flex flex-col gap-1.5 bg-popover p-2 text-foreground"
     style="left: {position.left}px; top: {position.top}px; width: {position.width}px;"
   >
     <div
