@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.441.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.440.0...v2.441.0) (2026-12-08)
+
+
+### 🚀 Features
+
+* **resume-cost:** default prompt to off and Send anyway ([#5521](https://github.com/intent-hq/cloudlands-fe/issues/5521)) ([c3caf54](https://github.com/intent-hq/cloudlands-fe/commit/c3caf540879ca2154c5324f6efdb7da1be94086e))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.374 ([#5530](https://github.com/intent-hq/cloudlands-fe/issues/5530)) ([16f7191](https://github.com/intent-hq/cloudlands-fe/commit/16f71911065347ced83082220be70f6096e9d48d))
+
 ## [2.440.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.439.1...v2.440.0) (2026-12-08)
 
 
