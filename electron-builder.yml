@@ -218,6 +218,11 @@ nsis:
 
 portable:
   artifactName: '${productName}.${version}.${ext}'
+  # Portable builds are not differential-aware, so the default 7z payload packs
+  # a slow solid LZMA archive (~5m on Windows CI vs ~1m for nsis). Zip avoids
+  # solid LZMA recompression while preserving the exact artifact name and
+  # leaving the nsis installer, blockmap, and updater feed untouched.
+  useZip: true
 
 linux:
   icon: src/assets/icons/icon.png
