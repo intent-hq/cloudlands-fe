@@ -27,7 +27,7 @@ type Outcome = 'success' | 'failure' | 'cancelled';
  * outcomes, representing registry recovery or persistent signature refusal.
  * This tests workflow recovery, not pnpm's own cryptographic validator.
  */
-function runSetup(steps: Step[], outcomes: Outcome[]) {
+function runSetup(steps: Step[], outcomes: Outcome[], eventName = 'pull_request') {
   const context: Record<string, { outcome: Outcome; conclusion: Outcome }> = {};
   const calls: Step[] = [];
   const reached: string[] = [];
@@ -38,6 +38,7 @@ function runSetup(steps: Step[], outcomes: Outcome[]) {
     const hasStatusFunction = /\b(success|failure|cancelled|always)\(/.test(expression);
     const enabled = runInNewContext(expression, {
       steps: context,
+      github: { event_name: eventName },
       success: () => status === 'success',
       failure: () => status === 'failure',
       cancelled: () => status === 'cancelled',

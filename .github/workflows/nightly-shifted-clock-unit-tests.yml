@@ -36,10 +36,10 @@ jobs:
       CI_QUEUE_READ_TOKEN: ${{ secrets.CI_QUEUE_READ_TOKEN }}
     with:
       slot_jobs: >-
-        [{"key":"test-unit","label":"gh-linux-8x","minutes":15,"shards":4}]
+        [{"key":"test-unit","label":"gh-linux-8x","minutes":15,"shards":6}]
 
   test-unit:
-    name: Unit Tests at ${{ inputs.shifted_now || '23:30' }} UTC (shard ${{ matrix.shard }}/4)
+    name: Unit Tests at ${{ inputs.shifted_now || '23:30' }} UTC (shard ${{ matrix.shard }}/6)
     needs: runner-route
     # A failed route job must not block this job: it runs on its fallback label.
     if: ${{ !cancelled() }}
@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     timeout-minutes: 30
     env:
       GIT_TERMINAL_PROMPT: '0'
@@ -169,4 +169,4 @@ jobs:
         run: |
           echo "Unit suite clock shifted to $VITEST_SHIFTED_NOW UTC (VITEST_SHIFTED_NOW)" >> "$GITHUB_STEP_SUMMARY"
           node scripts/transfer-selection-fixtures.mjs
-          pnpm run test:unit --shard=${{ matrix.shard }}/4
+          pnpm run test:unit --shard=${{ matrix.shard }}/6
