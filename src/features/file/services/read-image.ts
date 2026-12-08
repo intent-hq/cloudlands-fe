@@ -7,7 +7,12 @@ import { selectLabsCondensedConversationEnabled } from '$store/renderer/slices/u
 
 /** Web renderers read workspace images over the daemon only under the Labs condensed conversation. */
 export function browserWorkspaceImageReadsEnabled(): boolean {
-  return !isElectronPlatform() && selectLabsCondensedConversationEnabled.select(appStore.state);
+  if (isElectronPlatform()) return false;
+  try {
+    return selectLabsCondensedConversationEnabled.select(appStore.state);
+  } catch {
+    return false;
+  }
 }
 
 const IMAGE_CHUNK_BYTES = 1024 * 1024;
