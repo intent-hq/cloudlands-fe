@@ -506,15 +506,14 @@ jobs:
           dest: ~/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Setup Node.js
-        # No cache: 'pnpm' — this job previously ran on a non-ephemeral
-        # self-hosted runner with a persistent pnpm store, making the GH
-        # Actions cache tarball round-trip redundant. On the hosted
-        # WarpBuild Windows runner each job is a fresh VM with no persistent
-        # store, so this is a candidate for cache: 'pnpm' — left as-is here
-        # since only the runner target was migrated by this change.
         uses: actions/setup-node@v7
         with:
           node-version: '22'
+
+      - name: Cache pnpm store
+        # Restores the pnpm store via GitHub Actions cache on Windows runners
+        # (pnpm-store-cache selects the GitHub backend on Windows).
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Setup native desktop helper SDK
         uses: actions/setup-dotnet@v6

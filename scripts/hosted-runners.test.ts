@@ -194,20 +194,19 @@ describe('GitHub-hosted CI runners', () => {
     expect(r.messages.some((m) => m.includes('queue depth=0 threshold=2 online=2'))).toBe(true);
   });
 
-  it('splits Unit Tests into four routed shards', () => {
+  it('splits Unit Tests into six routed shards', () => {
     const test = read('.github/workflows/intent-pr.yml').jobs.test;
-    // Two legs took ~26 min on a heavy slot and ~23 min hosted (30-min timeout).
-    expect(test.strategy.matrix.shard).toEqual([1, 2, 3, 4]);
-    expect(test.name).toBe('Unit Tests (shard ${{ matrix.shard }}/4)');
+    expect(test.strategy.matrix.shard).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(test.name).toBe('Unit Tests (shard ${{ matrix.shard }}/6)');
     expect(test['runs-on']).toBe(
       "${{ fromJSON(needs.route.outputs.slots || '{}')[format('test-{0}', matrix.shard)] || fromJSON('[\"warp-ubuntu-2404-x64-8x\"]') }}",
     );
     const run = test.steps.find((step: { name?: string }) => step.name === 'Unit tests').run;
-    expect(run).toContain('pnpm run test:unit --shard=${{ matrix.shard }}/4');
+    expect(run).toContain('pnpm run test:unit --shard=${{ matrix.shard }}/6');
   });
 
-  it('2 free slots and 4 heavy jobs: exactly 2 self-hosted, 2 hosted', async () => {
-    // A PR runs four Unit Tests shards on the pool; the queue-only jobs hold no slot.
+  it('2 free slots and 6 heavy jobs: exactly 2 self-hosted, 4 hosted', async () => {
+    // A PR runs six Unit Tests shards on the pool; the queue-only jobs hold no slot.
     const r = await route({ event: 'pull_request' });
     expect(Object.keys(r.slots).sort()).toEqual([
       'build-web',
@@ -215,29 +214,39 @@ describe('GitHub-hosted CI runners', () => {
       'test-2',
       'test-3',
       'test-4',
+      'test-5',
+      'test-6',
     ]);
     // The shards go in shard order; each shard has its own key.
     expect(onSlots(r.slots)).toEqual(['test-1', 'test-2']);
-    for (const key of ['test-3', 'test-4', 'build-web']) expect(r.slots[key]).toEqual(WARP_8X);
+    for (const key of ['test-3', 'test-4', 'test-5', 'test-6', 'build-web'])
+      expect(r.slots[key]).toEqual(WARP_8X);
     expect(r.burst).toBe('true');
     expect(r.messages.some((m) => m.includes('free=2 granted=2'))).toBe(true);
-    // The four shards alone on two free slots: exactly two self-hosted, two hosted.
+    // The six shards alone on two free slots: exactly two self-hosted, four hosted.
     const shards = await route({
-      env: { SLOT_JOBS: JSON.stringify([{ key: 'test', label: 'gh-linux-8x', shards: 4 }]) },
+      env: { SLOT_JOBS: JSON.stringify([{ key: 'test', label: 'gh-linux-8x', shards: 6 }]) },
     });
     expect(onSlots(shards.slots)).toEqual(['test-1', 'test-2']);
-    expect(Object.values(shards.slots).filter((l) => l[0] === WARP_8X[0])).toHaveLength(2);
+    expect(Object.values(shards.slots).filter((l) => l[0] === WARP_8X[0])).toHaveLength(4);
     // One busy slot elsewhere leaves one for this run.
     // In the merge queue the longest jobs (Unit Tests shards) take free slots first.
     const one = await route({ jobs: [running()] });
     expect(onSlots(one.slots)).toEqual(['test-1']);
-    // Four free slots: every Unit Tests shard, including shard 4, takes one.
-    const four = await route({
+    // Six free slots: every Unit Tests shard, including shard 6, takes one.
+    const six = await route({
       event: 'pull_request',
-      env: { THRESHOLD: '4' },
-      runners: [slot, slot, slot, slot],
+      env: { THRESHOLD: '6' },
+      runners: [slot, slot, slot, slot, slot, slot],
     });
-    expect(onSlots(four.slots)).toEqual(['test-1', 'test-2', 'test-3', 'test-4']);
+    expect(onSlots(six.slots)).toEqual([
+      'test-1',
+      'test-2',
+      'test-3',
+      'test-4',
+      'test-5',
+      'test-6',
+    ]);
   });
 
   it('routes no component-test job: CT runs nightly, not on PRs or in the queue', () => {
@@ -266,11 +275,13 @@ describe('GitHub-hosted CI runners', () => {
     expect(browser.jobs['test-electron']['runs-on']).toBe('ubuntu-24.04');
   });
 
-  // Type Check & Lint measured medium-sized (3.2 busy cores, 11.7 GiB peak); WarpBuild measured
-  // Integration Tests at p90 19% of 8 CPUs and 3.7 GB. Both fit a free 4-vCPU / 16 GB
-  // ubuntu-24.04 runner and never read the router, so they cannot take a slot or a paid runner.
+  // Static check jobs (Lint, Architecture Validation, Type Check & Main Build) and
+  // Integration Tests fit a free 4-vCPU / 16 GB ubuntu-24.04 runner and never read
+  // the router, so they cannot take a slot or a paid runner.
   it.each([
-    ['checks', 'Type Check & Lint'],
+    ['checks-lint', 'Lint'],
+    ['checks-architecture', 'Architecture Validation'],
+    ['checks-types', 'Type Check & Main Build'],
     ['test-integration', 'Integration Tests'],
   ])('runs %s on the free standard runner, outside the slot list', (id, name) => {
     const workflow = read('.github/workflows/intent-pr.yml');
@@ -290,7 +301,7 @@ describe('GitHub-hosted CI runners', () => {
     ['an unreadable intent queue', { unreadable: 'intent' }],
   ])('sends every listed heavy job hosted with %s', async (_name, fixture: Fixture) => {
     const r = await route(fixture);
-    expect(Object.keys(r.slots)).toHaveLength(5);
+    expect(Object.keys(r.slots)).toHaveLength(7);
     for (const labels of Object.values(r.slots)) expect(labels).toEqual(WARP_8X);
   });
 
@@ -317,7 +328,7 @@ describe('GitHub-hosted CI runners', () => {
     // Raising the org or repo variable alone grows the pool: 14 slots take every listed job.
     const slots14 = Array.from({ length: 14 }, () => slot);
     const grown = await route({ runners: slots14, env: { THRESHOLD: '14' } });
-    expect(onSlots(grown.slots)).toHaveLength(5);
+    expect(onSlots(grown.slots)).toHaveLength(7);
     expect(grown.burst).toBe('false');
     expect(grown.messages.some((m) => m.includes('threshold=14 online=14 free=14'))).toBe(true);
     // The online count still caps it, and so does the variable.

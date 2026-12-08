@@ -1328,7 +1328,9 @@ describe('CI Gate accepts browser skips only by event or explicit relevance outp
     RESULT_pr_title: event === 'merge_group' ? 'skipped' : 'success',
     RESULT_docs_pr_scope: event === 'merge_group' ? 'skipped' : 'success',
     RESULT_conflict_markers: event === 'merge_group' ? 'skipped' : 'success',
-    RESULT_checks: 'success',
+    RESULT_checks_lint: 'success',
+    RESULT_checks_architecture: 'success',
+    RESULT_checks_types: 'success',
     RESULT_build_web: 'success',
     RESULT_test: 'success',
     RESULT_test_portable_fixtures: 'skipped',
@@ -1347,7 +1349,9 @@ describe('CI Gate accepts browser skips only by event or explicit relevance outp
   // What a route failure (or fork-PR skip) leaves behind: every job that
   // runs on route's runners is skipped, so its result is 'skipped'.
   const heavySkipped = {
-    RESULT_checks: 'skipped',
+    RESULT_checks_lint: 'skipped',
+    RESULT_checks_architecture: 'skipped',
+    RESULT_checks_types: 'skipped',
     RESULT_build_web: 'skipped',
     RESULT_test: 'skipped',
     RESULT_test_integration: 'skipped',
@@ -1536,7 +1540,9 @@ describe('CI Gate accepts browser skips only by event or explicit relevance outp
       'merge_group, release fast path, browser and heavy jobs skipped',
       {
         ...results('skipped', 'merge_group'),
-        RESULT_checks: 'skipped',
+        RESULT_checks_lint: 'skipped',
+        RESULT_checks_architecture: 'skipped',
+        RESULT_checks_types: 'skipped',
         RESULT_build_web: 'skipped',
         RESULT_test: 'skipped',
         RESULT_test_integration: 'skipped',
@@ -1748,7 +1754,9 @@ describe('CI Gate accepts browser skips only by event or explicit relevance outp
   );
 
   it.each([
-    'checks',
+    'checks_lint',
+    'checks_architecture',
+    'checks_types',
     'build_web',
     'test',
     'test_integration',
