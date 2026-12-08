@@ -29,11 +29,16 @@ permissions:
   contents: read
 
 jobs:
-  # The web UI build needs an 8-core / 30+ GB runner (it OOMs 16 GB ones,
-  # monorepo#1340). Uses a self-hosted intent-cache slot when free, bursting
-  # to WarpBuild 8x otherwise; see runner-route.yml.
+  # The web UI build OOMs on 16 GB runners (monorepo#1340), so restrict
+  # self-hosted placement to 30+ GB bigmem slots (`pools: ["bigmem"]`) and
+  # burst to 8-core / 32 GB WarpBuild when none is free; see runner-route.yml.
   runner-route:
     uses: ./.github/workflows/runner-route.yml
+    with:
+      slot_jobs: >-
+        [
+        {"key":"package","label":"gh-linux-16x","pools":["bigmem"],"burst":"gh-linux-8x","minutes":4}
+        ]
     permissions:
       contents: read
       actions: read
@@ -45,7 +50,7 @@ jobs:
     needs: runner-route
     # A failed route job must not block this job: it runs on its fallback label.
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(needs.runner-route.outputs.runners || '{}')['gh-linux-8x'] || fromJSON('["warp-ubuntu-2404-x64-8x"]') }}
+    runs-on: ${{ fromJSON(needs.runner-route.outputs.slots || '{}')['package'] || fromJSON('["warp-ubuntu-2404-x64-8x"]') }}
     timeout-minutes: 30
     env:
       CI: 'true'

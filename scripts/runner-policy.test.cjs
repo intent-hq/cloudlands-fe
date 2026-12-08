@@ -1106,3 +1106,25 @@ test('cloud maps every paid label to WarpBuild and never to a self-hosted runner
   // The reusable workflow exposes it.
   assert.match(workflow, /^ {6}cloud:\n {8}value: \$\{\{ jobs\.probe\.outputs\.cloud \}\}$/m);
 });
+test('a bigmem-only job with an 8x burst skips small heavy and xl slots and bursts to WarpBuild 8x', async () => {
+  const pkg = { key: 'package', label: 'gh-linux-16x', pools: ['bigmem'], burst: 'gh-linux-8x', minutes: 4 };
+  const xl = () => runner('Linux', 'X64', false, ['intent-cache-xl']);
+  // Free bigmem slot (30+ GB) wins even when xl slots are also free; xl stays untouched.
+  const onBigmem = await route({
+    runners: [xl(), bigSlot()],
+    env: slotEnv([pkg], { THRESHOLD: '2', XL_THRESHOLD: '1', BIGMEM_THRESHOLD: '1' }),
+  });
+  assert.deepEqual(onBigmem.slots.package, BIG);
+  // Only a small (12 GB) heavy slot online (no intent-cache-bigmem): must burst to WarpBuild 8x (32 GB).
+  const smallOnly = await route({
+    runners: [cacheSlot(), xl()],
+    env: slotEnv([pkg], { THRESHOLD: '2', XL_THRESHOLD: '1', BIGMEM_THRESHOLD: '1' }),
+  });
+  assert.deepEqual(smallOnly.slots.package, WARP['gh-linux-8x']);
+  // With BIGMEM_THRESHOLD unset (0), also bursts to WarpBuild 8x.
+  const noLimit = await route({
+    runners: [bigSlot()],
+    env: slotEnv([pkg], { THRESHOLD: '2', BIGMEM_THRESHOLD: '0' }),
+  });
+  assert.deepEqual(noLimit.slots.package, WARP['gh-linux-8x']);
+});
