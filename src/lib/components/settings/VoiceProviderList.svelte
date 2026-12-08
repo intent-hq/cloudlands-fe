@@ -30,6 +30,7 @@
   import { m } from '$shared/paraglide/messages.js';
   import { Button, Menu } from '$lib/components/patterns/settings/custom-controls';
   import KebabIcon from '$lib/components/icons/KebabIcon.svelte';
+  import { ListRow, ListView } from '$lib/components/patterns/collection';
   import ElevenLabsIcon from '$lib/components/icons/ElevenLabsIcon.svelte';
   import OpenAIIcon from '$lib/components/icons/OpenAIIcon.svelte';
   import FalIcon from '$lib/components/icons/FalIcon.svelte';
@@ -48,104 +49,55 @@
 
 <div class="space-y-3" data-testid="voice-provider-list">
   {#if rows.length > 0}
-    <ul class="divide-y divide-border rounded-lg border border-border">
-      {#each rows as row (row.id)}
-        {@const hasMenu = (row.canSetDefault && !row.isDefault) || row.canEdit || row.canRemove}
-        <li class="px-3 py-2" data-testid="voice-provider-row" data-provider={row.id}>
-          <div class="flex items-center justify-between gap-3">
-            <div class="flex min-w-0 items-center gap-2.5">
-              {@render icon(row.id)}
-              <div class="min-w-0">
-                <div class="flex min-w-0 items-center gap-2">
-                  <span class="truncate type-body text-foreground">{row.name}</span>
-                  {#if row.isDefault}
-                    <span
-                      class="shrink-0 rounded-full bg-muted px-2 py-0.5 type-caption text-subtle"
-                      data-testid="voice-provider-default-badge"
-                    >
-                      {m.settings_voice_default_label()}
-                    </span>
-                  {/if}
-                </div>
-                {#if row.warning}
-                  <p class="truncate type-caption text-warning-ink">{row.warning}</p>
-                {:else if row.detail}
-                  <p class="truncate type-caption text-subtle">{row.detail}</p>
-                {/if}
-              </div>
-            </div>
-            <div class="flex min-h-7 shrink-0 items-center gap-2 type-caption">
-              {#if row.status}
-                <span role="status" class="text-subtle tabular-nums">{row.status}</span>
-              {/if}
-              {#if hasMenu}
-                <Menu.Root>
-                  <Menu.Trigger>
-                    {#snippet child({ props })}
-                      <Button
-                        {...props}
-                        variant="ghost-light"
-                        size="icon-xs"
-                        aria-label={m.settings_voice_providers_actions_ariaLabel({
-                          name: row.name,
-                        })}
-                      >
-                        <KebabIcon class="size-3.5" />
-                      </Button>
-                    {/snippet}
-                  </Menu.Trigger>
-                  <Menu.Content
-                    align="end"
-                    aria-label={m.settings_voice_providers_actions_ariaLabel({ name: row.name })}
+    <ListView
+      items={rows}
+      interaction="passive"
+      getKey={(row) => row.id}
+      getText={(row) => row.name}
+      ariaLabel={m.settings_section_voice()}
+      class="divide-y divide-border overflow-visible rounded-lg border border-border"
+    >
+      {#snippet row({ item })}
+        {@const hasMenu = (item.canSetDefault && !item.isDefault) || item.canEdit || item.canRemove}
+        <div data-testid="voice-provider-row" data-provider={item.id}>
+          <ListRow class="items-center px-3 py-2 [&>[data-slot]]:self-center">
+            {#snippet leading()}
+              {@render icon(item.id)}
+            {/snippet}
+            {#snippet title()}
+              <span class="flex min-w-0 items-center gap-2">
+                <span class="truncate type-body text-foreground">{item.name}</span>
+                {#if item.isDefault}
+                  <span
+                    class="shrink-0 rounded-full bg-muted px-2 py-0.5 type-caption text-subtle"
+                    data-testid="voice-provider-default-badge"
                   >
-                    <div class="w-48">
-                      {#if row.canSetDefault && !row.isDefault}
-                        <Menu.Item
-                          class="cursor-pointer text-foreground"
-                          onSelect={() => onSetDefault(row.id)}
-                        >
-                          <span class="flex size-4 shrink-0 items-center justify-center">
-                            <Fa icon={faStar} class="size-3.5 text-muted-foreground" />
-                          </span>
-                          {m.settings_voice_setDefault()}
-                        </Menu.Item>
-                      {/if}
-                      {#if row.canEdit}
-                        <Menu.Item
-                          class="cursor-pointer text-foreground"
-                          onSelect={() => onEdit(row.id)}
-                        >
-                          <span class="flex size-4 shrink-0 items-center justify-center">
-                            <Fa icon={faPen} class="size-3.5 text-muted-foreground" />
-                          </span>
-                          {m.settings_voice_providers_edit()}
-                        </Menu.Item>
-                      {/if}
-                      {#if row.canRemove}
-                        {#if (row.canSetDefault && !row.isDefault) || row.canEdit}
-                          <Menu.Separator />
-                        {/if}
-                        <Menu.Item
-                          class="cursor-pointer text-foreground"
-                          onSelect={() => onRemove(row.id)}
-                        >
-                          <span class="flex size-4 shrink-0 items-center justify-center">
-                            <Fa icon={faTrash} class="size-3.5 text-muted-foreground" />
-                          </span>
-                          {m.settings_voice_providers_remove()}
-                        </Menu.Item>
-                      {/if}
-                    </div>
-                  </Menu.Content>
-                </Menu.Root>
-              {:else}
-                <span class="size-6" aria-hidden="true"></span>
+                    {m.settings_voice_default_label()}
+                  </span>
+                {/if}
+              </span>
+            {/snippet}
+            {#snippet description()}
+              {#if item.warning}
+                <span class="truncate type-caption text-warning-ink">{item.warning}</span>
+              {:else if item.detail}
+                <span class="truncate type-caption text-subtle">{item.detail}</span>
               {/if}
-            </div>
-          </div>
-        </li>
-      {/each}
-    </ul>
+            {/snippet}
+            {#snippet trailing()}
+              <span class="flex min-h-7 shrink-0 items-center gap-2 type-caption">
+                {#if item.status}
+                  <span role="status" class="text-subtle tabular-nums">{item.status}</span>
+                {/if}
+                {#if hasMenu}
+                  {@render actions(item)}
+                {/if}
+              </span>
+            {/snippet}
+          </ListRow>
+        </div>
+      {/snippet}
+    </ListView>
   {:else}
     <p class="type-body text-subtle">{m.settings_voice_providers_empty()}</p>
   {/if}
@@ -188,4 +140,55 @@
       <FalIcon size={14} />
     {/if}
   </span>
+{/snippet}
+
+{#snippet actions(row: VoiceProviderRow)}
+  <Menu.Root>
+    <Menu.Trigger>
+      {#snippet child({ props })}
+        <Button
+          {...props}
+          variant="ghost-light"
+          size="icon-xs"
+          aria-label={m.settings_voice_providers_actions_ariaLabel({ name: row.name })}
+        >
+          <KebabIcon class="size-3.5" />
+        </Button>
+      {/snippet}
+    </Menu.Trigger>
+    <Menu.Content
+      align="end"
+      aria-label={m.settings_voice_providers_actions_ariaLabel({ name: row.name })}
+    >
+      <div class="w-48">
+        {#if row.canSetDefault && !row.isDefault}
+          <Menu.Item class="cursor-pointer text-foreground" onSelect={() => onSetDefault(row.id)}>
+            <span class="flex size-4 shrink-0 items-center justify-center">
+              <Fa icon={faStar} class="size-3.5 text-muted-foreground" />
+            </span>
+            {m.settings_voice_setDefault()}
+          </Menu.Item>
+        {/if}
+        {#if row.canEdit}
+          <Menu.Item class="cursor-pointer text-foreground" onSelect={() => onEdit(row.id)}>
+            <span class="flex size-4 shrink-0 items-center justify-center">
+              <Fa icon={faPen} class="size-3.5 text-muted-foreground" />
+            </span>
+            {m.settings_voice_providers_edit()}
+          </Menu.Item>
+        {/if}
+        {#if row.canRemove}
+          {#if (row.canSetDefault && !row.isDefault) || row.canEdit}
+            <Menu.Separator />
+          {/if}
+          <Menu.Item class="cursor-pointer text-foreground" onSelect={() => onRemove(row.id)}>
+            <span class="flex size-4 shrink-0 items-center justify-center">
+              <Fa icon={faTrash} class="size-3.5 text-muted-foreground" />
+            </span>
+            {m.settings_voice_providers_remove()}
+          </Menu.Item>
+        {/if}
+      </div>
+    </Menu.Content>
+  </Menu.Root>
 {/snippet}

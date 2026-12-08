@@ -120,7 +120,7 @@ async function appDeclaresSpeechUsage(): Promise<boolean> {
 let helperCrashedThisSession = false;
 
 /** Whether OS dictation can run here: macOS, helper present, usage description declared. */
-export async function isOsTranscriptionUsable(): Promise<boolean> {
+async function isOsTranscriptionUsable(): Promise<boolean> {
   if (process.platform !== 'darwin') return false;
   if (helperCrashedThisSession) return false;
   if ((await resolveHelperPath()) === null) return false;
