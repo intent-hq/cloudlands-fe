@@ -23,8 +23,10 @@
     agentId,
     pixels,
     maxBytes,
+    name,
     onAttach,
     onDelete,
+    onClose,
     onFocusReturn,
   }: {
     id: string;
@@ -32,13 +34,18 @@
     agentId: string;
     pixels: ChatScreenshotPixels;
     maxBytes: number;
+    /** File name of an attached image being edited again; a new capture omits it. */
+    name?: string;
     onAttach: (file: File) => Promise<boolean>;
     onDelete: () => void;
+    /** Re-editing only: finish without saved edits and keep the original image. */
+    onClose?: () => void;
     onFocusReturn: () => void;
   } = $props();
 
   const original = untrack(() => pixels);
-  const originalName = imageAttachmentName(original.mimeType, 'screenshot');
+  const originalName = untrack(() => name) ?? imageAttachmentName(original.mimeType, 'screenshot');
+  const baseName = originalName.replace(/\.[^.]+$/, '') || 'screenshot';
   const blob = base64ToBlob(original.base64, original.mimeType);
   const mediaUrl = URL.createObjectURL(blob);
   let file = new File([blob], originalName, { type: original.mimeType });
@@ -72,6 +79,7 @@
   }));
   let dialog = $state<HTMLElement | null>(null);
   let attaching = false;
+  let edited = false;
   let active = true;
   onDestroy(() => {
     active = false;
@@ -83,14 +91,21 @@
     const rendered = await renderDockMediaImage(source, edit, original);
     if (!active) return { requestId, result: 'stale-source' };
     if (base64ByteSize(rendered.data) > maxBytes) return { requestId, result: 'failed' };
-    file = new File([base64ToBlob(rendered.data, rendered.mimeType)], 'screenshot.png', {
-      type: rendered.mimeType,
-    });
+    file = new File(
+      [base64ToBlob(rendered.data, rendered.mimeType)],
+      imageAttachmentName(rendered.mimeType, baseName),
+      { type: rendered.mimeType },
+    );
+    edited = true;
     return { requestId, result: 'saved', saved: { ...edit, revision: edit.revision + 1 } };
   }
 
   async function attach(): Promise<boolean> {
     if (attaching || !active) return false;
+    if (onClose && !edited) {
+      onClose();
+      return true;
+    }
     attaching = true;
     try {
       return await onAttach(file);
