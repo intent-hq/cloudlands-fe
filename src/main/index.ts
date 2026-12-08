@@ -145,6 +145,7 @@ import {
 import * as fs from 'fs';
 
 import { Logger } from '../shared/logger';
+import { LOCAL_CONNECTION_ID } from '../shared/types/connections';
 import { compareWorkspaceActivityDisplayTimeDesc } from '../shared/utils/workspace-activity-time';
 import { exportHandlerDebugInfo, setupIPCInterceptor } from './ipc-handler-wrapper';
 import { initializeWarningSuppression } from './utils/suppress-warnings';
