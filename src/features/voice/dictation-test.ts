@@ -194,11 +194,18 @@ export function createDictationTest(deps: DictationTestDeps) {
     });
     recorder = next;
     set({ phase: 'starting' });
-    void next.start().then((outcome) => {
-      if (attempt !== generation || outcome !== 'recording') return;
-      startedAt = now();
-      set({ phase: 'recording', startedAt, waveform, silent: false });
-    });
+    next.start().then(
+      (outcome) => {
+        if (attempt !== generation || outcome !== 'recording') return;
+        startedAt = now();
+        set({ phase: 'recording', startedAt, waveform, silent: false });
+      },
+      () => {
+        if (attempt !== generation) return;
+        recorder = null;
+        set({ phase: 'error', kind: 'mic-failed', requestId: next.requestId });
+      },
+    );
   }
 
   /** Finish recording and transcribe what was captured. */

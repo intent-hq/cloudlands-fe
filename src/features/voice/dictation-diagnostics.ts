@@ -47,8 +47,14 @@ const MAX_DETAIL_CHARS = 200;
 export function sanitizeDictationErrorDetail(detail: string): string {
   const cleaned = detail
     .replace(/\b(?:https?|wss?|data|blob):\S+/gi, '<url>')
-    .replace(/\b(Bearer|Key|Token)\s+(?=[^\s]*\d)[A-Za-z0-9._:-]{16,}/gi, '$1 <redacted>')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer <redacted>')
+    .replace(/\b(Key|Token)\s+(?=[^\s]*\d)[A-Za-z0-9._:-]{16,}/gi, '$1 <redacted>')
     .replace(/\b(sk|pk|fal|xi)[-_][A-Za-z0-9_-]{8,}/g, '<redacted>')
+    // Any other long key-like token (letters and digits, no spaces or
+    // slashes), such as an unprefixed provider key.
+    .replace(/[A-Za-z0-9_:.+=-]{24,}/g, (token) =>
+      /[A-Za-z]/.test(token) && /\d/.test(token) ? '<redacted>' : token,
+    )
     .replace(/\s+/g, ' ')
     .trim();
   return cleaned.length > MAX_DETAIL_CHARS ? `${cleaned.slice(0, MAX_DETAIL_CHARS)}…` : cleaned;

@@ -155,14 +155,28 @@ export class VoiceRecorder {
     }
     this.stream = stream;
     const mimeType = pickRecorderMimeType();
-    const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-    this.recorder = recorder;
-    recorder.ondataavailable = (event: BlobEvent) => {
-      if (event.data && event.data.size > 0) this.chunks.push(event.data);
-    };
-    recorder.onstop = () => this.handleRecorderStop();
-    recorder.onerror = (event) => this.handleRecorderError(event);
-    recorder.start();
+    let recorder: MediaRecorder;
+    try {
+      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      this.recorder = recorder;
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (event.data && event.data.size > 0) this.chunks.push(event.data);
+      };
+      recorder.onstop = () => this.handleRecorderStop();
+      recorder.onerror = (event) => this.handleRecorderError(event);
+      recorder.start();
+    } catch (error) {
+      // The microphone is already open: release it before reporting.
+      this.teardown();
+      logDictationEvent('capture.failed', {
+        requestId: this.requestId,
+        source: this.source,
+        stage: 'recorder-start',
+        ...describeDictationError(error),
+      });
+      this.callbacks.onError(error);
+      return 'error';
+    }
     this.startedAt = this.now();
     this.currentState = 'recording';
     this.maxTimer = setTimeout(() => this.stop(), this.maxDurationMs);

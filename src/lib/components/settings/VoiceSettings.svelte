@@ -324,6 +324,20 @@
     else handleSetProviderDefault(id);
   }
 
+  // The first provider added becomes the default once its key is stored; a
+  // failed key save leaves the default alone.
+  let pendingDefault = $state<VoiceKeyProvider | null>(null);
+  $effect(() => {
+    const id = pendingDefault;
+    if (id === null) return;
+    if ($keyConfigured$[id]) {
+      pendingDefault = null;
+      handleSetProviderDefault(id);
+    } else if ($error$) {
+      pendingDefault = null;
+    }
+  });
+
   function handleSaveProvider(id: VoiceKeyProvider, change: { key?: string; model?: string }) {
     const firstProvider = providerRows.length === 0;
     if (change.key) appStore.dispatch(saveVoiceKey(id, change.key));
@@ -333,8 +347,7 @@
     if (change.model && id === 'fal') {
       appStore.dispatch(changeVoiceFalModel(change.model as VoiceFalModel));
     }
-    // The first provider added becomes the one dictation uses.
-    if (firstProvider && change.key) handleSetProviderDefault(id);
+    if (firstProvider && change.key) pendingDefault = id;
   }
 
   async function handleRemoveProvider(id: VoiceProviderId) {

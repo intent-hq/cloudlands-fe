@@ -112,9 +112,17 @@ async function appDeclaresSpeechUsage(): Promise<boolean> {
   }
 }
 
+/**
+ * Set once the helper is killed by a signal: it fails the same way until the
+ * app restarts, so later availability probes (a reopened Settings page, a
+ * reloaded window) keep the engine hidden.
+ */
+let helperCrashedThisSession = false;
+
 /** Whether OS dictation can run here: macOS, helper present, usage description declared. */
 export async function isOsTranscriptionUsable(): Promise<boolean> {
   if (process.platform !== 'darwin') return false;
+  if (helperCrashedThisSession) return false;
   if ((await resolveHelperPath()) === null) return false;
   if (!(await appDeclaresSpeechUsage())) {
     logger.warn(`OS dictation hidden: the app Info.plist lacks ${SPEECH_USAGE_KEY}`);
@@ -248,6 +256,7 @@ export async function transcribeWithOsHelper(
   } catch (error) {
     logger.error('speech helper invocation failed', { error });
     if (isHelperCrash(error)) {
+      helperCrashedThisSession = true;
       return {
         success: false,
         error: {
