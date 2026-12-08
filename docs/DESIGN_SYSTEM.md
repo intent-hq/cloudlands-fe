@@ -6,12 +6,14 @@ token vocabulary in a component, feature stylesheet, or theme adapter.
 
 ## I need to…
 
+Decide whether and where with the [UX principles](UX_PRINCIPLES.md) first; this tree covers how.
 Start with a pattern, not a primitive. The generated
 [cheatsheet](DESIGN_SYSTEM_CHEATSHEET.md) has the complete public API summary, and
 [`/sandbox/recipes`](../src/routes/sandbox/recipes/+page.svelte) renders copyable full compositions.
 
 ### …notify the user
 
+Notify only for a change or a problem, and never push other content.
 Import `notify` from `$lib/components/patterns/notify`; inspect [the notify source](../src/lib/components/patterns/notify) and preview at `/sandbox/notify`.
 
 <!-- prettier-ignore -->
@@ -39,6 +41,7 @@ Import `prompt` and `ConfirmHost` from `$lib/components/patterns/confirm`; inspe
 
 ### …add a setting
 
+Defaults serve the common case; a new feature's setting starts off.
 Import `defineSettings` and `SettingsForm` from `$lib/components/patterns/settings`; inspect
 [the settings source](../src/lib/components/patterns/settings) and preview at `/sandbox/settings`.
 
@@ -97,6 +100,7 @@ Import `TakeoverScreen` from `$lib/components/patterns/screen`; inspect
 
 ### …add row or overflow actions
 
+Put repeated actions in the overflow menu, not on every row. Give each function one entry point.
 Import `ActionBar` and `defineActions` from `$lib/components/patterns/action-menu`; inspect
 [the action-menu source](../src/lib/components/patterns/action-menu) and preview at `/sandbox/action-menu`.
 
@@ -160,6 +164,7 @@ icon, title block, or custom padding. Put a compact control such as refresh or c
 
 ### …show empty, loading, or error state
 
+Keep the surface and show its empty state; never hide a tab, section or control because it is empty.
 Import `EmptyState`, `LoadingState`, and `ErrorState` from `$lib/components/patterns/screen`; inspect
 [the screen source](../src/lib/components/patterns/screen) and preview at `/sandbox/screen`.
 
