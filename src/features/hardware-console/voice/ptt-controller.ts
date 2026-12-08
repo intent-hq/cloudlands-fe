@@ -26,6 +26,7 @@
 
 import { m } from '$shared/paraglide/messages.js';
 import { loadVoiceInputDevicePreference } from '$features/voice/voice-input-device-preference';
+import { logDictationEvent } from '$features/voice/dictation-diagnostics';
 import {
   pttInputLevelsChanged,
   pttRecordingFinished,
@@ -151,6 +152,7 @@ export function startPttRecording(context: PttContext, source: PttRecordingSourc
     // constraint semantics mean an unplugged device degrades to the system
     // default.
     deviceId: loadVoiceInputDevicePreference(),
+    source,
     onLevels: (levels) => {
       if (activeRecorder === recorder) context.dispatch(pttInputLevelsChanged(levels));
     },
@@ -165,6 +167,13 @@ export function startPttRecording(context: PttContext, source: PttRecordingSourc
       // fresh. The pressed-key count still drains via real keyups.
       if (!gestureInitiated) decoder.reset();
       if (result.durationMs < PTT_MIN_RECORDING_MS) {
+        logDictationEvent('capture.discarded', {
+          requestId: result.requestId,
+          source,
+          reason: 'too-short',
+          durationMs: result.durationMs,
+          minDurationMs: PTT_MIN_RECORDING_MS,
+        });
         if (outcome.autoSend) context.dispatch(pttSendRequested());
         return;
       }

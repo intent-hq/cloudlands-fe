@@ -63,10 +63,11 @@ vi.mock('$store/renderer/store', async () =>
 );
 
 const toastError = vi.fn();
+const toastInfo = vi.fn();
 const toastWarning = vi.fn();
 const toastDismiss = vi.fn();
 vi.mock('$lib/components/patterns/notify', () => ({
-  notify: { error: toastError, warning: toastWarning, dismiss: toastDismiss, info: vi.fn() },
+  notify: { error: toastError, warning: toastWarning, dismiss: toastDismiss, info: toastInfo },
 }));
 
 const transcribeWithOsMock = vi.fn();
@@ -133,7 +134,11 @@ const RECORDING = {
   blob: new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/webm' }),
   mimeType: 'audio/webm',
   durationMs: 1800,
+  requestId: 'dict-0123456789ab',
 };
+
+/** Diagnostics the flow passes to the transcribe seam on the first attempt. */
+const FIRST_CALL = { requestId: RECORDING.requestId, attempt: 1 };
 
 /** Daemon-canonical `voice.transcribe` result (PROTOCOL §5.41). */
 const TRANSCRIBE_RESULT = {
@@ -265,6 +270,7 @@ describe('handleFinishedRecording', () => {
         prompt: 'Dictation in the "Route workspace" workspace on branch route-b.',
       },
       'ws-b',
+      FIRST_CALL,
     );
     expect(focusComposer).toHaveBeenCalledWith('agent-b');
   });
@@ -291,6 +297,7 @@ describe('handleFinishedRecording', () => {
           prompt: 'Dictation in the "Feature add" workspace on branch feature-add.',
         },
         workspaceId: 'ws-1',
+        requestId: 'dict-0123456789ab',
       },
       timeoutMs: 120_000,
     });
@@ -921,14 +928,16 @@ describe('handleFinishedRecording', () => {
     );
   });
 
-  it('skips insertion for an empty transcript', async () => {
+  it('skips insertion for an empty transcript and tells the user no speech was heard', async () => {
     const transcribe = vi.fn().mockResolvedValue({ ...TRANSCRIBE_RESULT, text: '  ' });
     const insertText = vi.fn();
+    toastInfo.mockClear();
     await handleFinishedRecording(RECORDING, {
       transcribe,
       insertText,
       focusComposer: vi.fn(),
     });
+    await vi.waitFor(() => expect(toastInfo).toHaveBeenCalledTimes(1));
     expect(insertText).not.toHaveBeenCalled();
     expect(toastError).not.toHaveBeenCalled();
   });
@@ -1682,6 +1691,7 @@ describe('explicit discussion draft targets', () => {
       RECORDING.mimeType,
       undefined,
       'discussion-workspace',
+      FIRST_CALL,
     );
     expect(insertText).toHaveBeenCalledExactlyOnceWith('Discussion draft');
     expect(focusComposer).not.toHaveBeenCalled();
@@ -1855,6 +1865,7 @@ describe('transcription from Home or Settings', () => {
         RECORDING.mimeType,
         undefined,
         undefined,
+        FIRST_CALL,
       );
       expect(focusComposer).not.toHaveBeenCalled();
       expect(insertText).toHaveBeenCalledWith(TRANSCRIBE_RESULT.text);

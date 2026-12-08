@@ -246,10 +246,16 @@ const RENDERER_CONSOLE_MAX_MESSAGE_CHARS = 4096;
  * the file. Entries here must be low-rate and periodic — `[RetentionFingerprint]`
  * emits one line per five minutes; `[BrowserHosting]` (intent-hq/intent#7855)
  * logs agent browser background-hosting steps only when a tab's mount
- * decision changes or a registration times out. Anything chatty belongs at
- * debug instead.
+ * decision changes or a registration times out. `[Dictation]` writes a few
+ * lines per dictation (capture, upload, result, insertion) keyed by request
+ * ID, with no audio or transcript text. Anything chatty belongs at debug
+ * instead.
  */
-const FORWARDED_RENDERER_INFO_MARKERS = ['[RetentionFingerprint]', '[BrowserHosting]'] as const;
+const FORWARDED_RENDERER_INFO_MARKERS = [
+  '[RetentionFingerprint]',
+  '[BrowserHosting]',
+  '[Dictation]',
+] as const;
 
 function isForwardedInfoMessage(level: string, message: string): boolean {
   return level === 'info' && FORWARDED_RENDERER_INFO_MARKERS.some((m) => message.includes(m));

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { SettingsDisclosure, SettingsFieldRow } from '$lib/components/patterns/settings';
   import { Button, Input, Select } from '$lib/components/patterns/settings/custom-controls';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { faCheck, faXmark } from '@fortawesome/free-solid-svg-icons';
   import { faApple } from '@fortawesome/free-brands-svg-icons';
   import Fa from 'svelte-fa';
@@ -9,6 +9,8 @@
   import ElevenLabsIcon from '$lib/components/icons/ElevenLabsIcon.svelte';
   import OpenAIIcon from '$lib/components/icons/OpenAIIcon.svelte';
   import VoiceWhisperProvider from './VoiceWhisperProvider.svelte';
+  import VoiceDictationTest from './VoiceDictationTest.svelte';
+  import { createDictationTest, type DictationTestState } from '$features/voice/dictation-test';
   import { selectLocalWhisperSupported } from '$store/renderer/slices/principal/principal-selectors';
   import { store as appStore } from '$store/renderer/store';
   import {
@@ -30,6 +32,7 @@
     setVoiceSettingsError,
   } from '$store/renderer/slices/voice-settings/voice-settings-slice';
   import {
+    selectConfiguredVoiceEngine,
     selectVoiceBusyProvider,
     selectVoiceEngine,
     selectVoiceInputDeviceId,
@@ -108,6 +111,7 @@
   const whisperModels$ = selectVoiceWhisperModelList();
   const whisperModel$ = selectVoiceWhisperModel();
   const whisperBusyModel$ = selectVoiceWhisperBusyModel();
+  const effectiveEngine$ = selectConfiguredVoiceEngine();
 
   // Language names localized to the active UI locale via Intl.DisplayNames —
   // no name table; unknown codes fall back to the raw tag. One instance per
@@ -179,6 +183,35 @@
   onMount(() => {
     appStore.dispatch(initializeVoiceSettings());
   });
+
+  // Test dictation: ephemeral component-local state; the controller owns the
+  // microphone and is disposed with the page so no stream outlives it.
+  let dictationTestState = $state<DictationTestState>({ phase: 'idle' });
+  const dictationTest = createDictationTest({
+    deviceId: () => selectVoiceInputDeviceId.select(appStore.state) ?? null,
+    onState: (next) => (dictationTestState = next),
+  });
+  onDestroy(() => dictationTest.dispose());
+
+  function knownProviderName(provider: string | null | undefined): string | null {
+    if (provider === 'whisper') return m.settings_voice_whisper_label();
+    if (provider && provider in PROVIDER_LABELS) {
+      return PROVIDER_LABELS[provider as VoiceKeyProvider];
+    }
+    return null;
+  }
+
+  /** The engine the next test uses, as named in the rows above. */
+  const testEngineLabel = $derived(
+    $effectiveEngine$ === 'os'
+      ? m.settings_voice_osEngine_label()
+      : (knownProviderName($provider$) ?? m.settings_voice_test_defaultProvider()),
+  );
+
+  /** Name of the provider that served a test (OS results report none). */
+  function servedByLabel(provider: string | undefined): string {
+    return knownProviderName(provider) ?? testEngineLabel;
+  }
 
   function handleSetProviderDefault(target: VoiceProvider) {
     // Provider first (daemon write, rolls back on failure), engine flip after —
@@ -562,6 +595,15 @@
           </Select.Content>
         </Select.Root>
       </SettingsFieldRow>
+
+      <VoiceDictationTest
+        test={dictationTestState}
+        engineLabel={testEngineLabel}
+        providerLabel={servedByLabel}
+        onStart={() => dictationTest.start()}
+        onStop={() => dictationTest.stop()}
+        onCancel={() => dictationTest.cancel()}
+      />
 
       {#if $vocabulary$ !== null || $workspaceVocabularyMaxTerms$ !== null}
         <SettingsDisclosure label={m.settings_voice_vocabularySection_label()} flush>

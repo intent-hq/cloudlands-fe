@@ -31,10 +31,11 @@
  * this module retains the trigger-agnostic flow helpers.
  */
 import { appClient } from '$lib/client';
-import type { VoiceTranscribeContext } from '$lib/client';
+import type { VoiceTranscribeContext, VoiceTranscribeProvider } from '$lib/client';
 import { OsTranscriptionError, transcribeWithOs } from '$features/voice/os-transcription-service';
 import { getWorkspaceVocabularyTerms } from '$features/voice/workspace-vocabulary-service';
 import { blobToWav } from '$features/voice/utils/wav-encoder';
+import { describeDictationError, logDictationEvent } from '$features/voice/dictation-diagnostics';
 import {
   resolveEffectiveVoiceEngine,
   type EffectiveVoiceEngineInputs,
@@ -213,6 +214,21 @@ export function gatherTranscriptionContext(
   return context;
 }
 
+/** Per-call diagnostics for one transcribe attempt. */
+export interface TranscribeCallOptions {
+  /** Log correlation ID, also sent to the daemon as `requestId`. */
+  requestId?: string;
+  /** 1-based attempt number (retries share the request ID). */
+  attempt?: number;
+}
+
+/** A transcript plus the serving provider when the daemon reports it. */
+export interface SelectedEngineTranscript {
+  text: string;
+  provider?: string;
+  durationMs?: number | null;
+}
+
 export interface TranscriptionDeps {
   /** Transcribe a finished recording. Defaults to the engine-routing seam
    * (`transcribeWithSelectedEngine`: daemon `voice.transcribe` or the local
@@ -222,6 +238,7 @@ export interface TranscriptionDeps {
     mimeType: string,
     context?: VoiceTranscribeContext,
     workspaceId?: string,
+    call?: TranscribeCallOptions,
   ) => Promise<{ text: string }>;
   /** Focus an agent tab's chat composer. Defaults to `focusAgentComposer`. */
   focusComposer?: (agentId: string) => void;
@@ -299,34 +316,73 @@ export function mergeOsContextualStrings(
  * saga. Local Whisper (`provider: "whisper"`) accepts only WAV, so the
  * recording is converted with `blobToWav` and sent as `audio/wav` (§5.41).
  */
-async function transcribeWithSelectedEngine(
+export async function transcribeWithSelectedEngine(
   audio: Blob,
   mimeType: string,
   context?: VoiceTranscribeContext,
   workspaceId?: string,
-): Promise<{ text: string }> {
-  const voiceSettings = (
-    appStore.state as {
-      voiceSettings?: EffectiveVoiceEngineInputs & {
-        vocabulary?: string[] | null;
-        language?: string | null;
-        available?: boolean;
-      };
-    }
-  ).voiceSettings;
+  call: TranscribeCallOptions = {},
+): Promise<SelectedEngineTranscript> {
+  const startedAt = Date.now();
+  const engine = resolveSelectedEngine();
+  const base = {
+    requestId: call.requestId,
+    attempt: call.attempt,
+    engine: engine.kind,
+    provider: engine.provider,
+    workspaceScoped: workspaceId !== undefined,
+    keyterms: context?.keyterms?.length,
+  };
+  try {
+    const result = await transcribeWithEngine(engine, audio, mimeType, context, workspaceId, {
+      ...call,
+      onUpload: (upload) =>
+        logDictationEvent('transcribe.started', {
+          ...base,
+          mimeType: upload.mimeType,
+          bytes: upload.bytes,
+          recordedBytes: audio.size,
+          prepareMs: Date.now() - startedAt,
+        }),
+    });
+    const text = typeof result.text === 'string' ? result.text : '';
+    logDictationEvent('transcribe.succeeded', {
+      ...base,
+      servedBy: (result as SelectedEngineTranscript).provider,
+      elapsedMs: Date.now() - startedAt,
+      audioDurationMs: (result as SelectedEngineTranscript).durationMs ?? null,
+      textChars: text.trim().length,
+      empty: text.trim().length === 0,
+    });
+    return result;
+  } catch (error) {
+    logDictationEvent('transcribe.failed', {
+      ...base,
+      elapsedMs: Date.now() - startedAt,
+      ...describeDictationError(error),
+    });
+    throw error;
+  }
+}
+
+type VoiceSettingsView = EffectiveVoiceEngineInputs & {
+  vocabulary?: string[] | null;
+  language?: string | null;
+  available?: boolean;
+};
+
+interface SelectedEngine {
+  kind: 'os' | 'daemon';
+  /** The provider pinned on the daemon request, `undefined` when the daemon setting decides. */
+  provider?: VoiceTranscribeProvider;
+  settings: VoiceSettingsView | undefined;
+}
+
+/** The engine and provider the next transcription uses, read from current settings. */
+function resolveSelectedEngine(): SelectedEngine {
+  const voiceSettings = (appStore.state as { voiceSettings?: VoiceSettingsView }).voiceSettings;
   if (voiceSettings && resolveEffectiveVoiceEngine(voiceSettings) === 'os') {
-    // The hydrated `voice.language` setting is the OS-engine counterpart of
-    // the daemon's server-side language resolution (§5.41): non-blank ⇒ the
-    // recognizer locale; blank/null ⇒ system locale.
-    const language = voiceSettings.language;
-    // OS-engine parity with the daemon's workspace-vocabulary injection:
-    // resilient by construction (the service resolves [] on failure).
-    const workspaceTerms = workspaceId ? await getWorkspaceVocabularyTerms(workspaceId) : [];
-    return transcribeWithOs(
-      audio,
-      mergeOsContextualStrings(voiceSettings.vocabulary, workspaceTerms, context?.keyterms),
-      typeof language === 'string' && language.trim().length > 0 ? language.trim() : undefined,
-    );
+    return { kind: 'os', settings: voiceSettings };
   }
   // The provider the audio format is chosen for travels with the request, so
   // the daemon cannot pick a different one from its global setting. Before
@@ -334,8 +390,38 @@ async function transcribeWithSelectedEngine(
   // value is only the default: leave it out.
   const provider =
     voiceSettings && !voiceSettings.isLoading && voiceSettings.available === true
-      ? voiceSettings.provider
+      ? (voiceSettings.provider as VoiceTranscribeProvider)
       : undefined;
+  return { kind: 'daemon', provider, settings: voiceSettings };
+}
+
+async function transcribeWithEngine(
+  engine: SelectedEngine,
+  audio: Blob,
+  mimeType: string,
+  context: VoiceTranscribeContext | undefined,
+  workspaceId: string | undefined,
+  call: TranscribeCallOptions & {
+    onUpload: (upload: { mimeType: string; bytes: number }) => void;
+  },
+): Promise<SelectedEngineTranscript> {
+  const voiceSettings = engine.settings;
+  if (engine.kind === 'os' && voiceSettings) {
+    // The hydrated `voice.language` setting is the OS-engine counterpart of
+    // the daemon's server-side language resolution (§5.41): non-blank ⇒ the
+    // recognizer locale; blank/null ⇒ system locale.
+    const language = voiceSettings.language;
+    // OS-engine parity with the daemon's workspace-vocabulary injection:
+    // resilient by construction (the service resolves [] on failure).
+    const workspaceTerms = workspaceId ? await getWorkspaceVocabularyTerms(workspaceId) : [];
+    call.onUpload({ mimeType, bytes: audio.size });
+    return transcribeWithOs(
+      audio,
+      mergeOsContextualStrings(voiceSettings.vocabulary, workspaceTerms, context?.keyterms),
+      typeof language === 'string' && language.trim().length > 0 ? language.trim() : undefined,
+    );
+  }
+  const provider = engine.provider;
   if (provider === 'whisper') {
     let wav: ArrayBuffer;
     try {
@@ -343,15 +429,25 @@ async function transcribeWithSelectedEngine(
     } catch (error) {
       throw new WhisperAudioConversionError(error);
     }
+    call.onUpload({ mimeType: WHISPER_MIME_TYPE, bytes: wav.byteLength });
     return appClient.voice.transcribe(
       new Blob([wav], { type: WHISPER_MIME_TYPE }),
       WHISPER_MIME_TYPE,
       context,
       workspaceId,
       provider,
+      call.requestId,
     );
   }
-  return appClient.voice.transcribe(audio, mimeType, context, workspaceId, provider);
+  call.onUpload({ mimeType, bytes: audio.size });
+  return appClient.voice.transcribe(
+    audio,
+    mimeType,
+    context,
+    workspaceId,
+    provider,
+    call.requestId,
+  );
 }
 
 /** Local Whisper decodes only WAV (PROTOCOL §5.41). */
@@ -415,7 +511,33 @@ function isRetryableTranscriptionError(error: unknown): boolean {
   return !AUTH_REJECTED_PATTERN.test(errorDetail(error) ?? '');
 }
 
-function errorDetail(error: unknown): string | undefined {
+/** What a failed transcription needs from the user, for toasts and the Settings test. */
+export type TranscriptionErrorKind =
+  | 'os-auth-denied'
+  | 'os-unavailable'
+  | 'whisper-model-missing'
+  | 'whisper-audio-unreadable'
+  | 'no-key'
+  | 'key-rejected'
+  | 'failed';
+
+export function classifyTranscriptionError(error: unknown): TranscriptionErrorKind {
+  if (error instanceof OsTranscriptionError) {
+    if (error.code === 'authorization-denied') return 'os-auth-denied';
+    if (error.code === 'helper-missing' || error.code === 'unsupported-platform') {
+      return 'os-unavailable';
+    }
+    return 'failed';
+  }
+  if (error instanceof WhisperAudioConversionError) return 'whisper-audio-unreadable';
+  if (isWhisperModelMissingError(error)) return 'whisper-model-missing';
+  if (isNoApiKeyError(error)) return 'no-key';
+  if (AUTH_REJECTED_PATTERN.test(errorDetail(error) ?? '')) return 'key-rejected';
+  return 'failed';
+}
+
+/** The provider's or engine's own failure text, when it has one. */
+export function errorDetail(error: unknown): string | undefined {
   const data = (error as { data?: unknown })?.data;
   if (typeof data === 'object' && data !== null) {
     const detail = (data as { detail?: unknown }).detail;
@@ -626,6 +748,10 @@ export async function handleFinishedRecording(
   };
   let wakeBackoff: (() => void) | null = null;
   const sessionToken = beginTranscriptionSession(() => {
+    logDictationEvent('transcribe.cancelled', {
+      requestId: recording.requestId,
+      outcome: 'user-cancelled',
+    });
     settle();
     clearRetryToast();
     wakeBackoff?.();
@@ -641,7 +767,10 @@ export async function handleFinishedRecording(
     for (let attempt = 0; ; attempt += 1) {
       const attemptStartedAt = Date.now();
       try {
-        return await transcribe(recording.blob, recording.mimeType, context, workspaceId);
+        return await transcribe(recording.blob, recording.mimeType, context, workspaceId, {
+          requestId: recording.requestId,
+          attempt: attempt + 1,
+        });
       } catch (error) {
         const retryDelay = TRANSCRIBE_RETRY_DELAYS_MS[attempt];
         if (
@@ -652,7 +781,11 @@ export async function handleFinishedRecording(
         ) {
           throw error;
         }
-        logger.warn('voice.transcribe failed; retrying', { error, retry: attempt + 1 });
+        logger.warn('voice.transcribe failed; retrying', {
+          requestId: recording.requestId,
+          retry: attempt + 1,
+          ...describeDictationError(error),
+        });
         const notify = await getToast();
         if (isAbandoned()) throw error;
         notify.warning(
@@ -680,25 +813,66 @@ export async function handleFinishedRecording(
     const result = await transcribeWithRetries();
     clearRetryToast();
     if (isAbandoned()) {
-      logger.info('Transcription session was cancelled; discarding the late result');
+      logDictationEvent('transcribe.cancelled', {
+        requestId: recording.requestId,
+        outcome: 'result-discarded',
+      });
       return;
     }
     settle();
     const text = result.text;
+    const insertTarget = explicitTarget
+      ? 'explicit'
+      : promptTarget
+        ? 'prompt'
+        : dialogFocused
+          ? 'dialog'
+          : targetAgentId !== null
+            ? 'agent-composer'
+            : 'focused-editable';
     if (typeof text !== 'string' || text.trim().length === 0) {
-      logger.info('voice.transcribe returned an empty transcript; nothing to insert');
+      logDictationEvent('insert.skipped', {
+        requestId: recording.requestId,
+        reason: 'empty-transcript',
+        target: insertTarget,
+        recordedMs: recording.durationMs,
+        bytes: recording.blob.size,
+        autoSend: options.autoSend === true,
+      });
+      void getToast().then((notify) =>
+        notify.info(m.hardwareConsole_voice_noSpeech_message(), {
+          id: TRANSCRIPTION_TOAST_ID,
+          action: voiceSettingsToastAction(),
+        }),
+      );
       if (options.autoSend && !explicitTarget && !promptTarget && !dialogFocused) {
         await triggerComposerSend(targetAgentId, deps);
       }
       return;
     }
     if (explicitTarget) {
-      if (explicitTarget.isActive()) explicitTarget.insertText(text);
+      const active = explicitTarget.isActive();
+      if (active) explicitTarget.insertText(text);
+      logDictationEvent(active ? 'insert.succeeded' : 'insert.failed', {
+        requestId: recording.requestId,
+        target: insertTarget,
+        textChars: text.trim().length,
+        reason: active ? undefined : 'target-inactive',
+      });
       return;
     }
+    const insertStartedAt = Date.now();
     const inserted = promptTarget
       ? await insertTranscriptIntoPrompt(text, promptTarget, deps)
       : await insertTranscript(text, targetAgentId, deps);
+    logDictationEvent(inserted ? 'insert.succeeded' : 'insert.failed', {
+      requestId: recording.requestId,
+      target: insertTarget,
+      textChars: text.trim().length,
+      waitedMs: Date.now() - insertStartedAt,
+      reason: inserted ? undefined : 'no-focused-editable',
+      autoSend: options.autoSend === true,
+    });
     if (!inserted) {
       logger.warn('Transcript insertion failed: no focused composer after retries');
       // Fail-soft clipboard fallback so the transcript is never stranded in
@@ -737,11 +911,18 @@ export async function handleFinishedRecording(
   } catch (error) {
     clearRetryToast();
     if (isAbandoned()) {
-      logger.info('Transcription session was cancelled; discarding the late failure', { error });
+      logDictationEvent('transcribe.cancelled', {
+        requestId: recording.requestId,
+        outcome: 'failure-discarded',
+        ...describeDictationError(error),
+      });
       return;
     }
     settle();
-    logger.error('voice.transcribe failed', { error });
+    logger.error('voice.transcribe failed', {
+      requestId: recording.requestId,
+      ...describeDictationError(error),
+    });
     const notify = await getToast();
     if (error instanceof OsTranscriptionError && error.code === 'authorization-denied') {
       // Actionable: the Settings Voice section explains the System Settings

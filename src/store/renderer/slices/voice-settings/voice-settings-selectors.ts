@@ -87,3 +87,11 @@ export const selectEffectiveVoiceEngine = store.createSelector((state) =>
     ? 'unavailable'
     : resolveEffectiveVoiceEngine(state.voiceSettings),
 );
+
+/**
+ * The engine the configured settings resolve to, without the collaborator
+ * gate: Settings names it for the dictation test, which an administrator runs.
+ */
+export const selectConfiguredVoiceEngine = store.createSelector((state) =>
+  resolveEffectiveVoiceEngine(state.voiceSettings),
+);

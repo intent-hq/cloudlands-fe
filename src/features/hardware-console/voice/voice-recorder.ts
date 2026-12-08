@@ -8,6 +8,12 @@
  * Pure web code — no Electron imports, no store imports.
  */
 
+import {
+  createDictationRequestId,
+  describeDictationError,
+  logDictationEvent,
+  type DictationSource,
+} from '$features/voice/dictation-diagnostics';
 import { startInputLevelMeter } from './input-level-meter';
 
 /** Hard recording cap: the recorder auto-stops after this long. */
@@ -20,6 +26,8 @@ export interface VoiceRecordingResult {
   blob: Blob;
   durationMs: number;
   mimeType: string;
+  /** Correlates this recording's capture, upload, daemon and insertion log lines. */
+  requestId?: string;
 }
 
 export interface VoiceRecorderCallbacks {
@@ -42,6 +50,8 @@ export interface VoiceRecorderOptions extends VoiceRecorderCallbacks {
   deviceId?: string | null;
   /** Live microphone bar levels (0–1, low → high frequency) while recording. */
   onLevels?: (levels: number[]) => void;
+  /** Surface that started the recording, for diagnostics. */
+  source?: DictationSource;
 }
 
 export type VoiceRecorderState = 'idle' | 'starting' | 'recording' | 'stopped';
@@ -86,6 +96,9 @@ export class VoiceRecorder {
   private readonly deviceId: string | null;
   private readonly onLevels: ((levels: number[]) => void) | undefined;
   private stopMeter: (() => void) | null = null;
+  private readonly source: DictationSource | undefined;
+  /** Log correlation ID, fixed for the recorder's single session. */
+  readonly requestId = createDictationRequestId();
 
   private currentState: VoiceRecorderState = 'idle';
   private recorder: MediaRecorder | null = null;
@@ -104,6 +117,7 @@ export class VoiceRecorder {
     this.callbacks = { onFinished: options.onFinished, onError: options.onError };
     this.deviceId = options.deviceId ?? null;
     this.onLevels = options.onLevels;
+    this.source = options.source;
   }
 
   get state(): VoiceRecorderState {
@@ -119,12 +133,24 @@ export class VoiceRecorder {
     } catch (error) {
       const discarded = this.discardRequested;
       this.currentState = 'stopped';
-      if (!discarded) this.callbacks.onError(error);
+      if (discarded) {
+        this.logDiscarded('stopped-before-capture');
+      } else {
+        logDictationEvent('capture.failed', {
+          requestId: this.requestId,
+          source: this.source,
+          stage: 'microphone',
+          deviceSelected: this.deviceId !== null,
+          ...describeDictationError(error),
+        });
+        this.callbacks.onError(error);
+      }
       return discarded ? 'discarded' : 'error';
     }
     if (this.discardRequested) {
       for (const track of stream.getTracks()) track.stop();
       this.currentState = 'stopped';
+      this.logDiscarded('stopped-before-capture');
       return 'discarded';
     }
     this.stream = stream;
@@ -141,6 +167,13 @@ export class VoiceRecorder {
     this.currentState = 'recording';
     this.maxTimer = setTimeout(() => this.stop(), this.maxDurationMs);
     if (this.onLevels) this.stopMeter = startInputLevelMeter(stream, this.onLevels);
+    logDictationEvent('capture.started', {
+      requestId: this.requestId,
+      source: this.source,
+      mimeType: recorder.mimeType || mimeType || 'default',
+      deviceSelected: this.deviceId !== null,
+      deviceMatched: this.deviceMatches(stream),
+    });
     return 'recording';
   }
 
@@ -171,14 +204,48 @@ export class VoiceRecorder {
     const chunks = this.chunks;
     const cancelled = this.cancelRequested;
     this.teardown();
-    if (cancelled) return;
-    this.callbacks.onFinished({ blob: new Blob(chunks, { type: mimeType }), durationMs, mimeType });
+    if (cancelled) {
+      this.logDiscarded('cancelled', durationMs);
+      return;
+    }
+    const blob = new Blob(chunks, { type: mimeType });
+    logDictationEvent('capture.finished', {
+      requestId: this.requestId,
+      source: this.source,
+      durationMs,
+      mimeType,
+      bytes: blob.size,
+      chunks: chunks.length,
+    });
+    this.callbacks.onFinished({ blob, durationMs, mimeType, requestId: this.requestId });
   }
 
   private handleRecorderError(event: unknown): void {
     const error = (event as { error?: unknown })?.error ?? event;
     this.teardown();
+    logDictationEvent('capture.failed', {
+      requestId: this.requestId,
+      source: this.source,
+      stage: 'recorder',
+      ...describeDictationError(error),
+    });
     this.callbacks.onError(error);
+  }
+
+  private logDiscarded(reason: string, durationMs?: number): void {
+    logDictationEvent('capture.discarded', {
+      requestId: this.requestId,
+      source: this.source,
+      reason,
+      durationMs,
+    });
+  }
+
+  /** Whether the live track is the selected device (null when none was selected or unknown). */
+  private deviceMatches(stream: MediaStream): boolean | null {
+    if (this.deviceId === null) return null;
+    const settings = stream.getAudioTracks?.()[0]?.getSettings?.();
+    return typeof settings?.deviceId === 'string' ? settings.deviceId === this.deviceId : null;
   }
 
   private teardown(): void {

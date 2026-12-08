@@ -2755,7 +2755,8 @@ export interface VoiceClient {
    * THROWS on transport/daemon errors — including the descriptive
    * no-API-key `-32603` — so callers surface them explicitly.
    * `provider` pins the provider the audio format was chosen for; without
-   * it the daemon uses its `voice.provider` setting.
+   * it the daemon uses its `voice.provider` setting. `requestId` is a
+   * log-correlation ID the daemon writes on its own `voice.transcribe` lines.
    */
   transcribe(
     audio: Blob,
@@ -2763,6 +2764,7 @@ export interface VoiceClient {
     context?: VoiceTranscribeContext,
     workspaceId?: string,
     provider?: VoiceTranscribeProvider,
+    requestId?: string,
   ): Promise<VoiceTranscribeResult>;
   /**
    * A workspace's auto-derived vocabulary (`voice.getWorkspaceVocabulary`,
