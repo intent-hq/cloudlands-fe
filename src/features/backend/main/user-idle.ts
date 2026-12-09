@@ -34,10 +34,22 @@ export function watchUserIdle(
     apply();
     update();
   };
-  monitor.on('lock-screen', set(() => (locked = true)));
-  monitor.on('unlock-screen', set(() => (locked = false)));
-  monitor.on('suspend', set(() => (suspended = true)));
-  monitor.on('resume', set(() => (suspended = false)));
+  monitor.on(
+    'lock-screen',
+    set(() => (locked = true)),
+  );
+  monitor.on(
+    'unlock-screen',
+    set(() => (locked = false)),
+  );
+  monitor.on(
+    'suspend',
+    set(() => (suspended = true)),
+  );
+  monitor.on(
+    'resume',
+    set(() => (suspended = false)),
+  );
   const timer = setInterval(update, POLL_MS);
   timer.unref?.();
   return () => clearInterval(timer);
