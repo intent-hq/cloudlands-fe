@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.447.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.446.8...v2.447.0) (2026-12-09)
+
+
+### 🚀 Features
+
+* **presence:** tell the daemon when nobody is using the computer ([#5560](https://github.com/intent-hq/cloudlands-fe/issues/5560)) ([18c232f](https://github.com/intent-hq/cloudlands-fe/commit/18c232f6184406c62e9e9b4facec8f68eb8fb5ee))
+* **sidebar:** group skills and open global skills read-only ([#5597](https://github.com/intent-hq/cloudlands-fe/issues/5597)) ([13505b3](https://github.com/intent-hq/cloudlands-fe/commit/13505b31ad4cbb6bfe254a72aa0fcc65e6be16de))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.400 ([#5602](https://github.com/intent-hq/cloudlands-fe/issues/5602)) ([d804f57](https://github.com/intent-hq/cloudlands-fe/commit/d804f5790924919b814dcd119d7046c9cb3cfc92))
+
 ## [2.446.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.446.7...v2.446.8) (2026-12-09)
 
 
