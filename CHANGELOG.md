@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.447.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.447.0...v2.447.1) (2026-12-09)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** keep floating scroll-to-end button clickable over closed watch tray ([#5603](https://github.com/intent-hq/cloudlands-fe/issues/5603)) ([da67a66](https://github.com/intent-hq/cloudlands-fe/commit/da67a66fee2d2f6ea00cd73b232b64287ff772fc))
+
 ## [2.447.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.446.8...v2.447.0) (2026-12-09)
 
 
