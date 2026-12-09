@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.446.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.445.6...v2.446.0) (2026-12-09)
+
+
+### 🚀 Features
+
+* **chat:** focus quote popover input immediately on text selection ([#5580](https://github.com/intent-hq/cloudlands-fe/issues/5580)) ([cd0a175](https://github.com/intent-hq/cloudlands-fe/commit/cd0a1753a9fcf2a20fff2c891c20fde8607c4036))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.392 ([#5583](https://github.com/intent-hq/cloudlands-fe/issues/5583)) ([84f8620](https://github.com/intent-hq/cloudlands-fe/commit/84f862056b20b5d5f08f8d6f97a1d131ebd2c1e7))
+* bump intentd sidecar to v0.11.393 ([#5584](https://github.com/intent-hq/cloudlands-fe/issues/5584)) ([39b7c65](https://github.com/intent-hq/cloudlands-fe/commit/39b7c6516aef79eb81ad38f96359076be53f9bd7))
+
 ## [2.445.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.445.5...v2.445.6) (2026-12-09)
 
 
