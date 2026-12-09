@@ -182,6 +182,11 @@
     disconnected: () => m.settings_devices_statusStandby_label(),
   };
 
+  // Menus open via IPC after a click in `/frame`, so Chromium treats the
+  // programmatic container focus as `:focus-visible` even for pointer clicks.
+  const railMenuContentClass =
+    'focus-visible:border-border focus-visible:outline-none focus-visible:outline-0';
+
   function machineName(record: ConnectionRecord | null): string {
     if (!record) return m.machineRail_item_unknown_label();
     return record.isLocal ? formatLocalMachineLabel(record) : formatConnectionLabel(record);
@@ -272,6 +277,7 @@
       side="right"
       align="start"
       customAnchor={addAnchorEl}
+      class={railMenuContentClass}
       aria-label={m.machineRail_add_label()}
       data-testid="machine-rail-add-menu"
     >
@@ -346,6 +352,7 @@
       side="right"
       align="start"
       customAnchor={itemAnchorEl}
+      class={railMenuContentClass}
       aria-label={itemMenuItem ? itemName(itemMenuItem) : undefined}
       data-testid="machine-rail-item-menu"
     >

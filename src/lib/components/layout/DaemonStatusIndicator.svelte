@@ -561,7 +561,13 @@
   side={railAnchor ? 'right' : 'bottom'}
   alignIconColumn={false}
   bind:open={dropdownOpen}
-  contentClass="px-0"
+  contentClass={cn(
+    'px-0',
+    railAnchor && 'focus-visible:border-border focus-visible:outline-none focus-visible:outline-0',
+  )}
+  subContentClass={railAnchor
+    ? 'focus-visible:border-border focus-visible:outline-none focus-visible:outline-0'
+    : undefined}
   contentMaxHeight="var(--bits-dropdown-menu-content-available-height)"
   portal={true}
 >
