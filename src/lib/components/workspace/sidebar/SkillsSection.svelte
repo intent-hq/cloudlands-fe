@@ -13,7 +13,8 @@
   import { writable } from 'svelte/store';
 
   import { slide } from '$lib/motion';
-  import { faGlobe, faPuzzlePiece } from '@fortawesome/free-solid-svg-icons';
+  import { faGlobe, faLayerGroup, faPuzzlePiece } from '@fortawesome/free-solid-svg-icons';
+  import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
   import Fa from 'svelte-fa';
   import { navigateToFile } from '$lib/utils/workspace-navigation';
   import { store as appStore } from '$store/renderer/store';
@@ -82,7 +83,7 @@
   }
 </script>
 
-{#snippet skillRow(skill: SkillInfo)}
+{#snippet skillRow(skill: SkillInfo, nested = false)}
   {@const isGlobal = skill.scope !== 'project'}
   <div class="flex min-w-0 items-center rounded-md group">
     <!-- Skill Icon + Name (clickable) -->
@@ -93,13 +94,15 @@
       class="h-8 w-full flex items-center gap-2 px-2 flex-1 min-w-0 cursor-pointer text-left"
       onclick={() => handleSkillClick(skill)}
     >
-      <div class="size-3.5 rounded flex items-center justify-center shrink-0">
-        <Fa
-          icon={isGlobal ? faGlobe : faPuzzlePiece}
-          size={14}
-          class="text-muted-foreground opacity-70"
-        />
-      </div>
+      {#if !nested}
+        <div class="size-3.5 rounded flex items-center justify-center shrink-0">
+          <Fa
+            icon={isGlobal ? faGlobe : faPuzzlePiece}
+            size={14}
+            class="text-muted-foreground opacity-70"
+          />
+        </div>
+      {/if}
       <div class="flex-1 min-w-0">
         <span class="type-caption font-normal truncate block text-foreground">
           {skill.name}
@@ -112,16 +115,33 @@
 {#snippet subgroup(key: 'global' | 'provider', title: string)}
   {#if groups[key].length > 0}
     <div data-skill-group={key}>
-      <SidebarGroupHeader
-        {title}
-        meta={formatInteger(groups[key].length)}
-        expanded={expandedSubgroups[key]}
+      <Button
+        variant="ghost"
+        type="button"
+        size="compact"
+        class="h-8 w-full flex items-center gap-2 px-2 min-w-0 text-left"
+        aria-expanded={expandedSubgroups[key]}
         onclick={() => (expandedSubgroups[key] = !expandedSubgroups[key])}
-      />
+      >
+        <div class="size-3.5 flex items-center justify-center shrink-0">
+          <Fa
+            icon={key === 'global' ? faGlobe : faLayerGroup}
+            size={14}
+            class="text-muted-foreground opacity-70"
+          />
+        </div>
+        <span class="type-caption font-normal truncate flex-1 min-w-0 text-foreground">
+          {title}
+        </span>
+        <span class="shrink-0 type-caption leading-none tabular-nums text-muted-foreground">
+          {formatInteger(groups[key].length)}
+        </span>
+        <DisclosureIcon expanded={expandedSubgroups[key]} />
+      </Button>
       {#if expandedSubgroups[key]}
-        <div class="pl-3" transition:slide={{ axis: 'y', tier: 'moderate' }}>
+        <div class="pl-5.5" transition:slide={{ axis: 'y', tier: 'moderate' }}>
           {#each groups[key] as skill (skill.name)}
-            {@render skillRow(skill)}
+            {@render skillRow(skill, true)}
           {/each}
         </div>
       {/if}

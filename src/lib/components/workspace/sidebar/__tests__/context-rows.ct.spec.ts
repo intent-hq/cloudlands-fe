@@ -80,10 +80,11 @@ test('expanding skills groups global and provider skills into submenus', async (
       skills.locator('[data-skill-group="provider"]').getByRole('button', { name, exact: true }),
     ).toBeVisible();
   }
-  for (const name of ['Interface craft', 'Project conventions']) {
-    const button = skills.getByRole('button', { name, exact: true });
+  await expect(skills.getByRole('button', { name: 'Interface craft', exact: true })).toBeVisible();
+  for (const name of [/^Project conventions$/, /^Global/, /^Provider/]) {
+    const button = skills.getByRole('button', { name });
     await expect(button).toBeVisible();
-    const glyph = await button.locator('svg').boundingBox();
+    const glyph = await button.locator('svg').first().boundingBox();
     expect(glyph).not.toBeNull();
     const buttonBox = (await button.boundingBox())!;
     expect(glyph!.x).toBeGreaterThanOrEqual(buttonBox.x);
