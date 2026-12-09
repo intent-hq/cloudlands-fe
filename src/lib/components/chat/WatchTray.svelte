@@ -211,9 +211,9 @@
   <!-- Always the full composer width; only the list height animates. -->
   <div
     bind:this={trayElement}
-    class="absolute inset-x-0 bottom-0 z-30 flex min-w-0 flex-col overflow-hidden rounded-t-(--radius-large) border-x border-t transition-[background-color,border-color] duration-spring-slow ease-spring-slow motion-reduce:transition-none {expanded
-      ? 'border-border bg-surface-2'
-      : 'border-transparent bg-transparent'}"
+    class="absolute inset-x-0 bottom-0 flex min-w-0 flex-col overflow-hidden rounded-t-(--radius-large) border-x border-t transition-[background-color,border-color] duration-spring-slow ease-spring-slow motion-reduce:transition-none {expanded
+      ? 'pointer-events-auto z-30 border-border bg-surface-2'
+      : 'pointer-events-none z-10 border-transparent bg-transparent'}"
     data-testid="watch-tray"
     data-open={expanded}
     data-widened={expanded}
@@ -281,7 +281,7 @@
     >
       <ScrollArea
         orientation="horizontal"
-        class="min-w-0 {reserveEnd ? 'me-9' : ''}"
+        class="pointer-events-auto min-w-0 {reserveEnd ? 'me-9' : ''}"
         scrollbarXClasses="hidden"
         fadeSize="{EDGE_FADE_PX}px"
       >

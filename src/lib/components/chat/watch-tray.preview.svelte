@@ -364,7 +364,7 @@
   {/key}
   <div class="relative">
     <!-- Like ChatPanel, the jump button steps aside while the tray is joined. -->
-    <div class="jump-slot absolute bottom-full right-0 mb-3">
+    <div class="jump-slot pointer-events-auto absolute bottom-full right-0 z-20 mb-3">
       <ScrollToBottomButton floating compact onclick={() => {}} />
     </div>
     <div
@@ -380,6 +380,7 @@
 
   .watch-tray-dock:has(:global([data-testid='watch-tray'][data-widened='true'])) .jump-slot {
     opacity: 0;
+    pointer-events: none;
     transition-delay: 0s;
   }
 </style>

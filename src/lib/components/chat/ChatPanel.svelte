@@ -3474,6 +3474,7 @@
     pendingSeek = null;
     virtualSpacerHeight = 0;
     virtualSpacerBelowHeight = 0;
+    scrollNavigationId++;
     shouldFollowBottom = true;
     appStore.dispatch(clearHistorySegment(agentId));
     const container = scrollContainer;
@@ -8099,6 +8100,8 @@
   export function scrollToBottom() {
     if (!isActive) return;
     cancelReturnLanding();
+    if (unreadEntryHold) releaseUnreadEntryHold();
+    cancelPendingCachedScrollRestore();
     const container = scrollContainer;
     if (!container) return;
     // The end of a detached transcript is not loaded: show the live tail.
