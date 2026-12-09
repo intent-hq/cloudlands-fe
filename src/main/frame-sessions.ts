@@ -27,6 +27,8 @@ export interface FrameSessionFilter {
   isSavedMachine: (id: string) => boolean;
   /** Whether a window page may reopen at startup (dock, console and overlay pages may not). */
   isRestorableRoute: (route: string) => boolean;
+  /** Optional canonical id mapping (e.g. saved self-connection id -> `local`). */
+  mapMachineId?: (id: string) => string;
 }
 
 type Bounds = FrameSession['bounds'];
@@ -82,8 +84,9 @@ function normalizeTabWindowFrame(
   const tabWindow = readTabWindow(record.tabWindow);
   if (!tabWindow || !Array.isArray(record.machines)) return null;
   const first = record.machines[0] as Record<string, unknown> | undefined;
-  const id = first && typeof first === 'object' ? readId(first.id) : null;
-  if (!id || !filter.isSavedMachine(id)) return null;
+  const rawId = first && typeof first === 'object' ? readId(first.id) : null;
+  if (!rawId || !filter.isSavedMachine(rawId)) return null;
+  const id = filter.mapMachineId ? filter.mapMachineId(rawId) : rawId;
   const frame: FrameSession = {
     bounds,
     machines: [{ id, route: tabWindowRoute(tabWindow.tabWindowId) }],
@@ -110,19 +113,32 @@ function normalizeFrameSession(raw: unknown, filter: FrameSessionFilter): FrameS
   const machines: FrameMachineSession[] = [];
   for (const entry of record.machines) {
     if (typeof entry !== 'object' || entry === null) continue;
-    const { id, route } = entry as Record<string, unknown>;
-    if (typeof id !== 'string' || id === '' || !filter.isSavedMachine(id)) continue;
-    if (machines.some((machine) => machine.id === id)) continue;
+    const { id: rawId, route } = entry as Record<string, unknown>;
+    if (typeof rawId !== 'string' || rawId === '' || !filter.isSavedMachine(rawId)) continue;
+    const id = filter.mapMachineId ? filter.mapMachineId(rawId) : rawId;
     const path = readRoute(route);
+    const existing = machines.find((machine) => machine.id === id);
+    if (existing) {
+      if (existing.route === undefined && path !== undefined && filter.isRestorableRoute(path)) {
+        existing.route = path;
+      }
+      continue;
+    }
     if (machines.length === 0 && path !== undefined && !filter.isRestorableRoute(path)) return null;
     machines.push(
       path !== undefined && filter.isRestorableRoute(path) ? { id, route: path } : { id },
     );
   }
   if (machines.length === 0) return null;
+  const mappedSelectedId =
+    typeof record.selectedId === 'string'
+      ? filter.mapMachineId
+        ? filter.mapMachineId(record.selectedId)
+        : record.selectedId
+      : null;
   const selectedId =
-    typeof record.selectedId === 'string' && machines.some((m) => m.id === record.selectedId)
-      ? record.selectedId
+    mappedSelectedId !== null && machines.some((m) => m.id === mappedSelectedId)
+      ? mappedSelectedId
       : machines[0].id;
   const frame: FrameSession = { bounds, machines, selectedId };
   if (record.isFullScreen === true) frame.isFullScreen = true;
@@ -240,6 +256,38 @@ export function keepFrameMachines(
   const selectedId = machines.some((m) => m.id === frame.selectedId)
     ? frame.selectedId
     : machines[0].id;
+  return { ...frame, machines, selectedId };
+}
+
+/**
+ * Remap machine ids in `frame` through `mapId` (e.g. collapsing a saved
+ * self-connection id into `local`), deduplicating machines in order while
+ * preserving routes and selection.
+ */
+export function remapFrameMachines(
+  frame: FrameSession,
+  mapId: (id: string) => string,
+): FrameSession {
+  const machines: FrameMachineSession[] = [];
+  let changed = false;
+  for (const machine of frame.machines) {
+    const id = mapId(machine.id);
+    if (id !== machine.id) changed = true;
+    const existingIndex = machines.findIndex((existing) => existing.id === id);
+    if (existingIndex !== -1) {
+      changed = true;
+      if (machines[existingIndex].route === undefined && machine.route !== undefined) {
+        machines[existingIndex] = { ...machines[existingIndex], route: machine.route };
+      }
+      continue;
+    }
+    machines.push(id === machine.id ? machine : { ...machine, id });
+  }
+  const mappedSelected = mapId(frame.selectedId);
+  const selectedId = machines.some((m) => m.id === mappedSelected)
+    ? mappedSelected
+    : (machines[0]?.id ?? frame.selectedId);
+  if (!changed && selectedId === frame.selectedId) return frame;
   return { ...frame, machines, selectedId };
 }
 

@@ -70,6 +70,7 @@ vi.mock('../../../backend/main/desktop-connections-store', () => ({
 
 const openBackendWindow = vi.fn();
 const refreshStoredDaemonMode = vi.fn();
+const isLocalSelfFingerprint = vi.fn(async () => false);
 const NodeWindowRefusedError = vi.hoisted(
   () =>
     class NodeWindowRefusedError extends Error {
@@ -79,6 +80,9 @@ const NodeWindowRefusedError = vi.hoisted(
     },
 );
 vi.mock('../../../backend/main/backend.ipc', () => ({
+  get isLocalSelfFingerprint() {
+    return isLocalSelfFingerprint;
+  },
   get openBackendWindow() {
     return openBackendWindow;
   },
@@ -145,6 +149,7 @@ beforeEach(() => {
   invitedAdd.mockResolvedValue({ id: 'invited-person' });
   logLines.length = 0;
   appIsReady.mockReturnValue(true);
+  isLocalSelfFingerprint.mockResolvedValue(false);
   openBackendWindow.mockResolvedValue({ id: 'x' });
   add.mockResolvedValue({ id: 'new-id' });
   findMatching.mockResolvedValue(null);
@@ -657,5 +662,16 @@ describe('personal invited pairing (controlled authenticated principal fixture)'
     expect(invitedAdd).not.toHaveBeenCalled();
     expect(add).not.toHaveBeenCalled();
     expect(openBackendWindow).not.toHaveBeenCalled();
+  });
+});
+
+describe('self-targeting owner pairing link (#10715)', () => {
+  it('opens local directly without adding or opening a duplicate remote connection', async () => {
+    isLocalSelfFingerprint.mockResolvedValue(true);
+    findMatching.mockResolvedValue({ id: 'self-record', fingerprint: PIN });
+    await handlePairDeepLink(LINK);
+    expect(openBackendWindow).toHaveBeenCalledWith('local', { parentWindow: linkWindow });
+    expect(add).not.toHaveBeenCalled();
+    expect(showMessageBox).not.toHaveBeenCalled();
   });
 });

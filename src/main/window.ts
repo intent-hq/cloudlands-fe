@@ -77,6 +77,7 @@ import {
   migrateWindowSessions,
   orderFramesForRestore,
   parseWindowFramesFile,
+  remapFrameMachines,
   routeFromRendererUrl,
   WINDOW_FRAMES_VERSION,
   type FrameSessionFilter,
@@ -360,14 +361,20 @@ function isRestorableRoute(route: string): boolean {
 // dropped when the saved frames are read; a frame left with none is dropped.
 // Every machine counts as saved until boot reports the saved ones.
 let savedMachineIds: ReadonlySet<string> | null = null;
+let selfMachineIds: ReadonlySet<string> = new Set();
 
 function isSavedMachine(id: string): boolean {
   return id === LOCAL_CONNECTION_ID || !savedMachineIds || savedMachineIds.has(id);
 }
 
+function mapMachineId(id: string): string {
+  return selfMachineIds.has(id) ? LOCAL_CONNECTION_ID : id;
+}
+
 const SAVED_FRAME_FILTER: FrameSessionFilter = {
   isSavedMachine,
   isRestorableRoute,
+  mapMachineId,
 };
 
 /**
@@ -378,6 +385,29 @@ const SAVED_FRAME_FILTER: FrameSessionFilter = {
 export function setSavedMachineIds(ids: Iterable<string>): void {
   savedMachineIds = new Set(ids);
   if (parkedFrames) parkedFrames = keepSavedMachines(parkedFrames, isSavedMachine);
+}
+
+/**
+ * Saved connection ids that resolve to this computer's own daemon. Restored
+ * and parked frames collapse them into `local` so a self-connection never
+ * reopens as a duplicate tile alongside "This computer".
+ */
+export function setSelfMachineIds(ids: Iterable<string>): void {
+  selfMachineIds = new Set(ids);
+  if (parkedFrames && selfMachineIds.size > 0) {
+    parkedFrames = parkedFrames.map((frame) => remapFrameMachines(frame, mapMachineId));
+  }
+}
+
+/** Record an additional saved self-connection id discovered after boot. */
+export function addSelfMachineId(id: string): void {
+  if (id === LOCAL_CONNECTION_ID || selfMachineIds.has(id)) return;
+  const next = new Set(selfMachineIds);
+  next.add(id);
+  selfMachineIds = next;
+  if (parkedFrames) {
+    parkedFrames = parkedFrames.map((frame) => remapFrameMachines(frame, mapMachineId));
+  }
 }
 
 /** `frames` with only the machines `keep` accepts; frames left empty are dropped. */
@@ -697,6 +727,7 @@ export function _resetWindowSessionsCacheForTests(): void {
   clearWindowSessionsSnapshot();
   parkedFrames = null;
   savedMachineIds = null;
+  selfMachineIds = new Set();
   syncWriteCount = 0;
   lastSyncWrite = '';
   onLastWindowClosedForBackend = null;

@@ -145,6 +145,7 @@ import {
 import * as fs from 'fs';
 
 import { Logger } from '../shared/logger';
+import { LOCAL_CONNECTION_ID } from '../shared/types/connections';
 import { compareWorkspaceActivityDisplayTimeDesc } from '../shared/utils/workspace-activity-time';
 import { exportHandlerDebugInfo, setupIPCInterceptor } from './ipc-handler-wrapper';
 import { initializeWarningSuppression } from './utils/suppress-warnings';
@@ -412,6 +413,7 @@ import {
   isBackendClientConnected,
   listMachineRailCandidateIds,
   listSavedMachineIds,
+  listSelfMachineIds,
   onAnyBackendStatus,
   retryBackendConnection,
   disposeAllBackendClients,
@@ -518,6 +520,7 @@ import {
   restoreAllBackendWindowSessions,
   saveAllWindowSessions,
   setSavedMachineIds,
+  setSelfMachineIds,
   setOnLastWindowClosedForBackend,
   stampWindowWithBackend,
 } from './window.js';
@@ -1963,11 +1966,19 @@ const bootFlow = app.whenReady().then(async () => {
     // (fail-soft — an unreachable machine still gets its view behind the
     // stopped overlay). Frames showing the last-used machine (persisted
     // activeId, legacy field) restore first and provide the main window.
-    const bootBackendId = await getActiveId();
+    let bootBackendId = await getActiveId();
     // Saved frames drop machines that are no longer saved (fail-soft: a
     // failed listing keeps every machine).
     try {
-      setSavedMachineIds(await listSavedMachineIds());
+      const [savedIds, selfIds] = await Promise.all([
+        listSavedMachineIds(),
+        listSelfMachineIds().catch(() => [] as string[]),
+      ]);
+      setSelfMachineIds(selfIds);
+      setSavedMachineIds(savedIds);
+      if (selfIds.includes(bootBackendId)) {
+        bootBackendId = LOCAL_CONNECTION_ID;
+      }
     } catch (error) {
       logger.warn('Could not list saved machines; keeping every machine of the saved frames', {
         error: error instanceof Error ? error.message : String(error),
