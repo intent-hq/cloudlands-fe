@@ -2322,8 +2322,11 @@ describe('FileTabType Redux integration', () => {
       data: { skillName: 'docx' },
     });
 
+    await waitFor(() => expect(screen.getByTestId('markdown-viewer').textContent).toBe(text));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
+    await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Markdown preview' }));
     const editor = await screen.findByTestId<HTMLTextAreaElement>('code-editor');
-    await waitFor(() => expect(editor.value).toBe(text));
+    expect(editor.value).toBe(text);
     expect(editor.readOnly).toBe(true);
     expect(backendRequest).toHaveBeenCalledWith('skill.read', {
       workspaceId: 'ws-1',
