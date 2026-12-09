@@ -11,6 +11,7 @@ export interface SelectionAnchorRect {
 
 export interface QuoteSelectionCapture {
   text: string;
+  rawText: string;
   ranges: Range[];
   anchorRect: SelectionAnchorRect;
 }
@@ -245,13 +246,14 @@ export function captureTranscriptSelection(
     ranges.push(range.cloneRange());
   }
 
-  const text = normalizeQuotedSnippet(selection.toString());
+  const rawText = selection.toString();
+  const text = normalizeQuotedSnippet(rawText);
   if (!text) return null;
 
   const anchorRect = getRangesBoundingRect(liveRanges);
   if (!anchorRect) return null;
 
-  return { text, ranges, anchorRect };
+  return { text, rawText, ranges, anchorRect };
 }
 
 export function computeQuotePopoverPosition(
@@ -272,20 +274,22 @@ export function computeQuotePopoverPosition(
   const maxLeft = Math.max(minLeft, bounds.right - margin - width);
   const left = Math.min(Math.max(anchor.left, minLeft), maxLeft);
 
+  const minTop = bounds.top + margin;
+  const maxTop = Math.max(minTop, bounds.bottom - margin - popoverHeight);
+
   const belowTop = anchor.bottom + gap;
-  const maxTop = Math.max(bounds.top + margin, bounds.bottom - margin - popoverHeight);
-  if (belowTop + popoverHeight <= bounds.bottom - margin) {
+  if (belowTop >= minTop && belowTop <= maxTop) {
     return { left, top: belowTop, width, placement: 'below' };
   }
 
   const aboveTop = anchor.top - gap - popoverHeight;
-  if (aboveTop >= bounds.top + margin) {
+  if (aboveTop >= minTop && aboveTop <= maxTop) {
     return { left, top: aboveTop, width, placement: 'above' };
   }
 
   return {
     left,
-    top: Math.min(Math.max(belowTop, bounds.top + margin), maxTop),
+    top: Math.min(Math.max(belowTop, minTop), maxTop),
     width,
     placement: 'below',
   };
