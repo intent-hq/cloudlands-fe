@@ -1,7 +1,11 @@
 <script lang="ts">
   import { appClient } from '$lib/client';
   import { Toast } from '$lib/components/ui/toast';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
+  import {
+    selectTranscriptHydration,
+    selectTranscriptSnapshotMeta,
+  } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { faComment } from '@fortawesome/free-solid-svg-icons';
   import type { AgentMessage, AgentSession } from '$shared/types';
   import AgentTabType from '$features/layout/tab-types/AgentTabType.svelte';
@@ -36,7 +40,12 @@
     chatTranscriptSnapshotApplied,
     scrollbackFetchStarted,
     scrollbackGapPageSettled,
+    transcriptHydrationSettled,
   } from '$store/renderer/slices/chat-state/chat-state-slice';
+  import { backgroundHooksUpdated } from '$store/renderer/slices/background-hooks/background-hooks-slice';
+  import { prMonitorsUpdated } from '$store/renderer/slices/pr-monitor/pr-monitor-slice';
+  import { scriptMonitorsUpdated } from '$store/renderer/slices/script-monitor/script-monitor-slice';
+  import { setSubscriptionSnapshot } from '$store/renderer/slices/agent-subscription-ui/agent-subscription-ui-slice';
 
   const workspaceId = 'message-navigator-integration';
   const agentId = 'message-navigator-agent';
@@ -54,6 +63,7 @@
     retired = false,
     fullScrollbackSaga = false,
     condensed = false,
+    withWatchTray = false,
   }: {
     theme?: 'light' | 'dark';
     messages?: AgentMessage[];
@@ -69,6 +79,7 @@
     retired?: boolean;
     fullScrollbackSaga?: boolean;
     condensed?: boolean;
+    withWatchTray?: boolean;
   } = $props();
   const disposeStore = startRootStoreLifecycle(store, {
     startSagas: (target) => [
@@ -186,6 +197,85 @@
     store.dispatch(setCollapseIntermediateOutput(true));
   }
   store.dispatch(bulkUpsertSessions([session], { preserveExplicitRuntimeFlags: false }));
+  const transcriptHydration$ = selectTranscriptHydration(agentId);
+  const transcriptSnapshot$ = selectTranscriptSnapshotMeta(agentId);
+  if (withWatchTray) {
+    $effect(() => {
+      if ($transcriptHydration$ === 'settled' && $transcriptSnapshot$) return;
+      untrack(() => {
+        store.dispatch(
+          chatTranscriptSnapshotApplied(agentId, {
+            truncated: false,
+            totalMessages: (fixtureMessages ?? messages).length,
+            nextToken: null,
+            resumed: false,
+          }),
+        );
+        store.dispatch(transcriptHydrationSettled(agentId));
+      });
+    });
+    store.dispatch(
+      prMonitorsUpdated(workspaceId, [
+        {
+          monitorId: 'nav-pr-1',
+          workspaceId,
+          agentId,
+          repo: 'intent-hq/cloudlands-fe',
+          prNumber: 5494,
+          state: 'active',
+          pendingChanges: [],
+          hasPendingChanges: false,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          title: 'Condense agent turns and automatic updates',
+          url: 'https://github.com/intent-hq/cloudlands-fe/pull/5494',
+        },
+      ]),
+    );
+    store.dispatch(
+      backgroundHooksUpdated(workspaceId, [
+        {
+          hookId: 'nav-hook-1',
+          workspaceId,
+          agentId,
+          name: 'Wait for release build',
+          state: 'scheduled',
+          createdAt: timestamp,
+          delayMs: 300_000,
+          runCount: 1,
+        },
+      ]),
+    );
+    store.dispatch(
+      scriptMonitorsUpdated(workspaceId, {
+        status: 'ready',
+        monitors: [
+          {
+            monitorId: 'nav-script-1',
+            workspaceId,
+            agentId,
+            scriptId: 'verify',
+            runId: 'verify-run',
+            scriptName: 'pnpm run verify:changed',
+            mode: 'command',
+            state: 'active',
+            createdAt: timestamp,
+            expiresAt: '2027-01-01T00:00:00.000Z',
+          },
+        ],
+        scripts: [],
+      }),
+    );
+    store.dispatch(
+      setSubscriptionSnapshot(workspaceId, agentId, {
+        subscriptions: [],
+        eventSubscriptions: [],
+        delegationGroups: [],
+        agentStatuses: {},
+        waitingState: 'idle',
+      }),
+    );
+  }
   if (discardSnapshot) {
     store.dispatch(
       chatTranscriptSnapshotApplied(agentId, { truncated: true, totalMessages, resumed: false }),
