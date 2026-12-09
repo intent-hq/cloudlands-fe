@@ -17,6 +17,7 @@
   import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
   import Fa from 'svelte-fa';
   import { navigateToFile } from '$lib/utils/workspace-navigation';
+  import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { store as appStore } from '$store/renderer/store';
   import { formatInteger } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
@@ -77,9 +78,19 @@
   });
 
   function handleSkillClick(skill: SkillInfo) {
-    if (skill.location) {
+    if (!skill.location) return;
+    if (skill.scope === 'project') {
       navigateToFile(skill.location);
+      return;
     }
+    // User-tier skills live outside the workspace, so `file.*` cannot read
+    // them; the tab reads the listed skill by name, read-only.
+    appStore.dispatch(
+      openWorkspaceFile(workspaceId, skill.location, {
+        skillName: skill.name,
+        filePathIsLiteral: true,
+      }),
+    );
   }
 </script>
 

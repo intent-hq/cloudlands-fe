@@ -59,6 +59,7 @@ function openWorkspaceTarget(data: NotificationNavigatePayload): void {
         ...(target.gitRootPath ? { gitRootPath: target.gitRootPath } : {}),
         ...(target.assetId ? { assetId: target.assetId } : {}),
         ...(target.assetName ? { assetName: target.assetName } : {}),
+        ...(target.skillName ? { skillName: target.skillName } : {}),
         filePathIsLiteral: true,
       }),
     );
