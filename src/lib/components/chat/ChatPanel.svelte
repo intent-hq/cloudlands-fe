@@ -7822,10 +7822,14 @@
     ranges: Range[];
     anchorRect: SelectionAnchorRect;
     bounds: QuotePopoverBounds;
+    engaged: boolean;
+    autoFocus: boolean;
   }
 
   let activeSelectionQuote = $state<ActiveSelectionQuote | null>(null);
   let selectionQuotePopoverRef = $state<ChatSelectionQuotePopover | null>(null);
+  let selectionQuoteDismissedByEscape = false;
+  let isPointerSelectingTranscript = false;
 
   function clearSelectionQuoteHighlight() {
     if (typeof CSS !== 'undefined') {
@@ -7867,6 +7871,48 @@
     }
   }
 
+  function syncSelectionQuoteFromSelection() {
+    const current = untrack(() => activeSelectionQuote);
+    if (current?.engaged) return;
+
+    if (
+      !canStartSelectionQuote() ||
+      untrack(() => showSearch) ||
+      isIndependentTextControl(document.activeElement) ||
+      isFocusInTerminal(document.activeElement as HTMLElement | null)
+    ) {
+      if (current) cancelSelectionQuote();
+      return;
+    }
+
+    const captured = captureTranscriptSelection(scrollContainer);
+    if (!captured) {
+      if (current) cancelSelectionQuote();
+      return;
+    }
+
+    activeSelectionQuote = {
+      text: captured.text,
+      comment: '',
+      ranges: captured.ranges,
+      anchorRect: captured.anchorRect,
+      bounds: measureQuotePopoverBounds(),
+      engaged: false,
+      autoFocus: false,
+    };
+  }
+
+  function engageSelectionQuoteFromPointer(focusInput: boolean) {
+    const current = untrack(() => activeSelectionQuote);
+    if (!current || current.engaged) return;
+    setSelectionQuoteHighlight(current.ranges);
+    activeSelectionQuote = {
+      ...current,
+      engaged: true,
+      autoFocus: focusInput,
+    };
+  }
+
   function commitSelectionQuote(comment: string) {
     const quote = untrack(() => activeSelectionQuote);
     if (!quote) return;
@@ -7880,10 +7926,68 @@
     }
   }
 
+  function isInteractiveActivationTarget(target: EventTarget | null | undefined): boolean {
+    return (
+      target instanceof Element &&
+      !!target.closest('button, a[href], [role="button"], [role="link"]')
+    );
+  }
+
   function handleSelectionQuoteKeyDown(event: KeyboardEvent): boolean {
     if (!isActive) return false;
 
     if (activeSelectionQuote) {
+      if (!activeSelectionQuote.engaged) {
+        if (event.isComposing) return false;
+        if (
+          isIndependentTextControl(event.target) ||
+          isIndependentTextControl(document.activeElement) ||
+          isFocusInTerminal(document.activeElement as HTMLElement | null)
+        ) {
+          return false;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          selectionQuoteDismissedByEscape = true;
+          cancelSelectionQuote();
+          return true;
+        }
+        if (
+          event.key === 'Enter' &&
+          !event.shiftKey &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !isInteractiveActivationTarget(event.target) &&
+          !isInteractiveActivationTarget(document.activeElement)
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          commitSelectionQuote('');
+          return true;
+        }
+        if (isSelectionQuoteTriggerKey(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+          const latest = captureTranscriptSelection(scrollContainer);
+          const ranges = latest?.ranges ?? activeSelectionQuote.ranges;
+          setSelectionQuoteHighlight(ranges);
+          window.getSelection()?.removeAllRanges();
+          activeSelectionQuote = {
+            text: latest?.text ?? activeSelectionQuote.text,
+            comment: event.key,
+            ranges,
+            anchorRect: latest?.anchorRect ?? activeSelectionQuote.anchorRect,
+            bounds: measureQuotePopoverBounds(),
+            engaged: true,
+            autoFocus: true,
+          };
+          return true;
+        }
+        return false;
+      }
+
       if (!(selectionQuotePopoverRef?.isAwaitingInitialFocus() ?? true)) return false;
       if (event.isComposing) return false;
       if (event.key === 'Escape') {
@@ -7932,6 +8036,7 @@
       return false;
     }
 
+    if (selectionQuoteDismissedByEscape) return false;
     if (!canStartSelectionQuote() || !isSelectionQuoteTriggerKey(event)) return false;
     if (
       isIndependentTextControl(event.target) ||
@@ -7954,9 +8059,50 @@
       ranges: captured.ranges,
       anchorRect: captured.anchorRect,
       bounds: measureQuotePopoverBounds(),
+      engaged: true,
+      autoFocus: true,
     };
     return true;
   }
+
+  $effect(() => {
+    const container = scrollContainer;
+    if (!isActive || !container) return;
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      isPointerSelectingTranscript = true;
+      selectionQuoteDismissedByEscape = false;
+    };
+
+    const onPointerUp = () => {
+      if (!isPointerSelectingTranscript) return;
+      isPointerSelectingTranscript = false;
+      syncSelectionQuoteFromSelection();
+    };
+
+    const onSelectionChange = () => {
+      selectionQuoteDismissedByEscape = false;
+      if (isPointerSelectingTranscript) return;
+      syncSelectionQuoteFromSelection();
+    };
+
+    container.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      isPointerSelectingTranscript = false;
+      container.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      document.removeEventListener('selectionchange', onSelectionChange);
+    };
+  });
+
+  $effect(() => {
+    if (showSearch) cancelSelectionQuote();
+  });
 
   $effect(() => {
     if (!isActive) return;
@@ -10093,8 +10239,11 @@
       bind:this={selectionQuotePopoverRef}
       quotedText={activeSelectionQuote.text}
       value={activeSelectionQuote.comment}
+      engaged={activeSelectionQuote.engaged}
+      autoFocus={activeSelectionQuote.autoFocus}
       anchorRect={activeSelectionQuote.anchorRect}
       bounds={activeSelectionQuote.bounds}
+      onEngagePointer={engageSelectionQuoteFromPointer}
       onValueChange={(nextValue) => {
         if (activeSelectionQuote) activeSelectionQuote.comment = nextValue;
       }}
