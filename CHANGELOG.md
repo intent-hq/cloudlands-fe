@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.445.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.445.2...v2.445.3) (2026-12-09)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.388 ([#5572](https://github.com/intent-hq/cloudlands-fe/issues/5572)) ([b11ea9b](https://github.com/intent-hq/cloudlands-fe/commit/b11ea9bc0881f5cd9f9b0f4cc9cd0d43d5e3c59c))
+* **ui:** apply auto-resize classes to inline Textarea variant ([#5569](https://github.com/intent-hq/cloudlands-fe/issues/5569)) ([ca80c72](https://github.com/intent-hq/cloudlands-fe/commit/ca80c720b8136fc392d31b4c54c6ef9ee1427d92))
+
 ## [2.445.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.445.1...v2.445.2) (2026-12-09)
 
 
