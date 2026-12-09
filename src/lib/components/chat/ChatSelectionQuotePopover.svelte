@@ -15,32 +15,72 @@
   interface Props {
     quotedText: string;
     value: string;
+    engaged: boolean;
+    autoFocus: boolean;
     anchorRect: SelectionAnchorRect;
     bounds: QuotePopoverBounds;
+    onEngagePointer: (focusInput: boolean) => void;
     onValueChange: (value: string) => void;
     onCommit: (comment: string) => void;
     onCancel: () => void;
   }
 
-  let { quotedText, value, anchorRect, bounds, onValueChange, onCommit, onCancel }: Props =
-    $props();
+  let {
+    quotedText,
+    value,
+    engaged,
+    autoFocus,
+    anchorRect,
+    bounds,
+    onEngagePointer,
+    onValueChange,
+    onCommit,
+    onCancel,
+  }: Props = $props();
 
   let popoverRef: HTMLDivElement | null = $state(null);
   let textareaRef: HTMLTextAreaElement | null = $state(null);
   let popoverHeight = $state(92);
   let hasAutoFocused = false;
+  let hasTakenFocus = false;
 
   const position = $derived(computeQuotePopoverPosition(anchorRect, bounds, popoverHeight));
 
   export function isAwaitingInitialFocus(): boolean {
-    return !hasAutoFocused;
+    return autoFocus && !hasAutoFocused;
+  }
+
+  function handleFocusIn() {
+    hasTakenFocus = true;
+    if (!engaged) {
+      onEngagePointer(false);
+    }
   }
 
   function handleFocusOut(event: FocusEvent) {
-    if (!hasAutoFocused || !popoverRef) return;
+    if (!hasTakenFocus || !popoverRef) return;
     const next = event.relatedTarget;
     if (next instanceof Node && popoverRef.contains(next)) return;
     onCancel();
+  }
+
+  function handlePopoverPointerDown(event: PointerEvent) {
+    const target = event.target;
+    const clickedButton = target instanceof Element && !!target.closest('button');
+    const clickedTextarea = target instanceof Node && !!textareaRef?.contains(target);
+    if (!clickedButton && !clickedTextarea) {
+      // Prevent mousedown from shifting focus onto the tabindex="-1" dialog container.
+      event.preventDefault();
+      if (engaged) {
+        focusAtEnd();
+        return;
+      }
+      onEngagePointer(true);
+      return;
+    }
+    if (!engaged) {
+      onEngagePointer(false);
+    }
   }
 
   function focusAtEnd() {
@@ -48,10 +88,11 @@
     textareaRef.focus({ preventScroll: true });
     const end = textareaRef.value.length;
     textareaRef.setSelectionRange(end, end);
+    hasTakenFocus = true;
   }
 
   $effect(() => {
-    if (!textareaRef || hasAutoFocused) return;
+    if (!autoFocus || !textareaRef || hasAutoFocused) return;
     hasAutoFocused = true;
     focusAtEnd();
   });
@@ -116,7 +157,9 @@
     role="dialog"
     tabindex="-1"
     aria-label={m.chat_selectionQuote_dialog_ariaLabel()}
+    onpointerdown={handlePopoverPointerDown}
     onkeydown={handleContainerKeyDown}
+    onfocusin={handleFocusIn}
     onfocusout={handleFocusOut}
     data-testid="chat-selection-quote-popover"
     data-placement={position.placement}
@@ -145,7 +188,7 @@
         placeholder={m.chat_selectionQuote_input_placeholder()}
         aria-label={m.chat_selectionQuote_input_ariaLabel()}
         data-testid="chat-selection-quote-input"
-        class="min-w-0 flex-1 resize-none py-1 type-caption leading-5 placeholder:text-muted-foreground"
+        class="min-w-0 flex-1 resize-none py-1 type-caption leading-5 placeholder:text-muted-foreground!"
       />
       <Button
         type="button"

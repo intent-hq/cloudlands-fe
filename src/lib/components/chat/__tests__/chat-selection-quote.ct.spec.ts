@@ -41,7 +41,7 @@ async function selectSubstring(locator: Locator, substring: string) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`highlights a chat snippet, types a comment, inserts quote on Enter, and sends on second Enter (${theme})`, async ({
+  test(`shows quote popover on text selection, engages on typing, inserts on Enter, and sends on second Enter (${theme})`, async ({
     mount,
     page,
   }, info) => {
@@ -57,15 +57,21 @@ for (const theme of ['light', 'dark'] as const) {
     const snippet = 'preserves the current behavior';
     await selectSubstring(assistantMessage, snippet);
 
-    await page.keyboard.type('Can we tighten this check?');
-
+    // Popover appears immediately upon selection without stealing focus or clearing native selection.
     const popover = page.getByTestId('chat-selection-quote-popover');
+    const quoteInput = page.getByTestId('chat-selection-quote-input');
     await expect(popover).toBeVisible();
     await expect(page.getByTestId('chat-selection-quote-preview')).toContainText(snippet);
-    await expect(page.getByTestId('chat-selection-quote-input')).toHaveValue(
-      'Can we tighten this check?',
-    );
-    await expect(page.getByTestId('chat-selection-quote-input')).toBeFocused();
+    await expect(quoteInput).toHaveValue('');
+    await expect(quoteInput).not.toBeFocused();
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(snippet);
+
+    await page.screenshot({ path: info.outputPath(`quote-popover-selected-${theme}.png`) });
+
+    // Typing engages the popover and captures the comment immediately.
+    await page.keyboard.type('Can we tighten this check?');
+    await expect(quoteInput).toHaveValue('Can we tighten this check?');
+    await expect(quoteInput).toBeFocused();
 
     await page.screenshot({ path: info.outputPath(`quote-popover-${theme}.png`) });
 
@@ -94,7 +100,7 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
-test('cancels on Escape, ignores modifier shortcuts, and stacks multiple quoted comments', async ({
+test('preserves native copy on selection, hides when selection clears, supports click-to-type/submit, Escape, Tab, and stacking', async ({
   mount,
   page,
 }) => {
@@ -108,37 +114,79 @@ test('cancels on Escape, ignores modifier shortcuts, and stacks multiple quoted 
   const assistantMessage = component.locator('[data-message-id="attention-assistant-11"]');
   await expect(assistantMessage).toBeVisible();
   const editor = component.getByTestId('message-input').locator('.tiptap-editor');
+  const popover = page.getByTestId('chat-selection-quote-popover');
+  const quoteInput = page.getByTestId('chat-selection-quote-input');
+  const quoteSubmit = page.getByTestId('chat-selection-quote-submit');
 
-  // Modifier chords and bare Space do not open the quote popover.
+  // Selection opens the popover passively; modifier chords and bare Space do not engage it.
   await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await expect(popover).toBeVisible();
   await page.keyboard.press('Control+c');
   await page.keyboard.press('Space');
-  await expect(page.getByTestId('chat-selection-quote-popover')).toHaveCount(0);
+  await expect(quoteInput).toHaveValue('');
+  await expect(quoteInput).not.toBeFocused();
 
-  // Escape cancels without modifying the composer.
-  await page.keyboard.type('Discard me');
-  await expect(page.getByTestId('chat-selection-quote-popover')).toBeVisible();
+  // Clearing the selection hides the passive popover automatically.
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  await expect(popover).toHaveCount(0);
+
+  // Clicking the submit button directly while passive inserts the bare quote into the composer.
+  await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await expect(popover).toBeVisible();
+  await quoteSubmit.click();
+  await expect(popover).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  await expect(editor).toContainText('> preserves the current behavior');
+  await editor.fill('');
+  await editor.evaluate((el) => (el as HTMLElement).blur());
+
+  // Clicking the quote preview while passive focuses the textarea rather than the dialog container.
+  await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await expect(popover).toBeVisible();
+  await page.getByTestId('chat-selection-quote-preview').click();
+  await expect(quoteInput).toBeFocused();
+  await page.keyboard.type('Clicked preview');
+  await expect(quoteInput).toHaveValue('Clicked preview');
   await page.keyboard.press('Escape');
-  await expect(page.getByTestId('chat-selection-quote-popover')).toHaveCount(0);
+  await expect(popover).toHaveCount(0);
   await expect(editor).toHaveText('');
 
-  // Tabbing inside the popover moves to its submit button; tabbing out cancels cleanly and yields keys.
+  // Clicking the textarea while passive engages it for typing.
   await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await expect(popover).toBeVisible();
+  await quoteInput.click();
+  await expect(quoteInput).toBeFocused();
+  await page.keyboard.type('Clicked to comment');
+  await expect(quoteInput).toHaveValue('Clicked to comment');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(editor).toHaveText('');
+
+  // Pressing Escape on a passive popover hides it cleanly.
+  await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await expect(popover).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(editor).toHaveText('');
+
+  // Tabbing inside the engaged popover moves to its submit button; tabbing out cancels cleanly.
+  await selectSubstring(assistantMessage, 'verify the transcript layout');
+  await expect(popover).toBeVisible();
   await page.keyboard.type('Tab test');
-  await expect(page.getByTestId('chat-selection-quote-popover')).toBeVisible();
+  await expect(quoteInput).toHaveValue('Tab test');
   await page.keyboard.press('Tab');
-  await expect(page.getByTestId('chat-selection-quote-submit')).toBeFocused();
+  await expect(quoteSubmit).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(page.getByTestId('chat-selection-quote-popover')).toHaveCount(0);
+  await expect(popover).toHaveCount(0);
   await expect(editor).toHaveText('');
 
   // Tabbing to the submit button and activating with Space inserts the quote into the composer.
   await selectSubstring(assistantMessage, 'preserves the current behavior');
   await page.keyboard.type('Submit via Space');
   await page.keyboard.press('Tab');
-  await expect(page.getByTestId('chat-selection-quote-submit')).toBeFocused();
+  await expect(quoteSubmit).toBeFocused();
   await page.keyboard.press('Space');
-  await expect(page.getByTestId('chat-selection-quote-popover')).toHaveCount(0);
+  await expect(popover).toHaveCount(0);
   await expect(editor).toBeFocused();
   await expect(editor).toContainText('> preserves the current behavior');
   await expect(editor).toContainText('Submit via Space');
@@ -147,8 +195,9 @@ test('cancels on Escape, ignores modifier shortcuts, and stacks multiple quoted 
 
   // Slash starts quoting when text is selected instead of merely focusing the empty composer.
   await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await expect(popover).toBeVisible();
   await page.keyboard.type('/explain this');
-  await expect(page.getByTestId('chat-selection-quote-input')).toHaveValue('/explain this');
+  await expect(quoteInput).toHaveValue('/explain this');
   await page.keyboard.press('Enter');
   await expect(editor).toBeFocused();
 
@@ -156,6 +205,7 @@ test('cancels on Escape, ignores modifier shortcuts, and stacks multiple quoted 
   await editor.evaluate((el) => (el as HTMLElement).blur());
   const secondSnippet = 'verify the transcript layout';
   await selectSubstring(assistantMessage, secondSnippet);
+  await expect(popover).toBeVisible();
   await page.keyboard.type('Also check this');
   await page.keyboard.press('Enter');
 
