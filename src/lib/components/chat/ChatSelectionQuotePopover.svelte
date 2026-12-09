@@ -65,11 +65,22 @@
   }
 
   function handlePopoverPointerDown(event: PointerEvent) {
-    if (engaged) return;
     const target = event.target;
     const clickedButton = target instanceof Element && !!target.closest('button');
     const clickedTextarea = target instanceof Node && !!textareaRef?.contains(target);
-    onEngagePointer(!clickedButton && !clickedTextarea);
+    if (!clickedButton && !clickedTextarea) {
+      // Prevent mousedown from shifting focus onto the tabindex="-1" dialog container.
+      event.preventDefault();
+      if (engaged) {
+        focusAtEnd();
+        return;
+      }
+      onEngagePointer(true);
+      return;
+    }
+    if (!engaged) {
+      onEngagePointer(false);
+    }
   }
 
   function focusAtEnd() {

@@ -140,6 +140,17 @@ test('preserves native copy on selection, hides when selection clears, supports 
   await editor.fill('');
   await editor.evaluate((el) => (el as HTMLElement).blur());
 
+  // Clicking the quote preview while passive focuses the textarea rather than the dialog container.
+  await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await expect(popover).toBeVisible();
+  await page.getByTestId('chat-selection-quote-preview').click();
+  await expect(quoteInput).toBeFocused();
+  await page.keyboard.type('Clicked preview');
+  await expect(quoteInput).toHaveValue('Clicked preview');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(editor).toHaveText('');
+
   // Clicking the textarea while passive engages it for typing.
   await selectSubstring(assistantMessage, 'preserves the current behavior');
   await expect(popover).toBeVisible();
