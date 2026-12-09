@@ -12,6 +12,7 @@ import {
 import { IMAGE_SIZED_ATTR } from '$lib/utils/markdown-image-dimensions';
 import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { browserWorkspaceImage } from '$lib/actions/browser-workspace-image';
+import { preservePatchedNodeIdentity } from '$lib/utils/patch-html-dom';
 import { isActionableImage, sizedImageLabel } from './markdown-image-dom';
 
 interface MediaFallbackOptions {
@@ -116,6 +117,7 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
       const component = mountedPlaceholders.get(host);
       if (component) void unmount(component);
       mountedPlaceholders.delete(host);
+      preservePatchedNodeIdentity(host, image);
       host.replaceWith(image);
       reconcile();
       if (restoreFocus && node.contains(image)) image.focus();
@@ -153,6 +155,7 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
     frame.style.setProperty('--image-aspect-ratio', `${width} / ${height}`);
     frame.style.setProperty('--image-width', `${width}px`);
     frame.dataset.loaded = 'false';
+    preservePatchedNodeIdentity(image, frame);
     image.replaceWith(frame);
     frame.appendChild(image);
     const placeholderHost = frame.appendChild(document.createElement('span'));
@@ -199,7 +202,9 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
     const host = document.createElement(media instanceof HTMLVideoElement ? 'div' : 'span');
     if (media instanceof HTMLImageElement) clearBrowserImage(media);
     host.className = 'media-unavailable-host';
-    (imageFrame(media) ?? media).replaceWith(host);
+    const target = imageFrame(media) ?? media;
+    preservePatchedNodeIdentity(target, host);
+    target.replaceWith(host);
     options.onMediaRemoved(media);
     let onRetry: (() => void) | undefined;
     if (media instanceof HTMLImageElement && reason === 'load-failed') {
