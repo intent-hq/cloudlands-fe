@@ -12,6 +12,10 @@ export async function assertSidebarListRows(component: Locator, page: Page) {
     .getByRole('button', { name: /Skills/ })
     .click();
   await component
+    .locator('[data-context-skills]')
+    .getByRole('button', { name: /Global/ })
+    .click();
+  await component
     .locator('[data-context-mcp]')
     .getByRole('button', { name: /MCP servers/i })
     .click();

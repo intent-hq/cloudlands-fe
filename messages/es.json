@@ -8065,6 +8065,8 @@
   "workspace_sidebarReviewDropdown_trigger_ariaLabel": "Pull/merge requests ({count})",
   "workspace_sidebarSearch_clear_ariaLabel": "Borrar búsqueda",
   "workspace_sidebar_openInBrowser_tooltip": "Abrir en el navegador",
+  "workspace_skills_global_title": "Globales",
+  "workspace_skills_provider_title": "Proveedor",
   "workspace_skills_title": "Habilidades",
   "workspace_specOnboarding_acceptChanges_description": "Revise los cambios en la pestaña Cambios, ejecute desde la terminal o pruebe en un panel de navegador.",
   "workspace_specOnboarding_acceptChanges_label": "Aceptar cambios",

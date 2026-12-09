@@ -169,6 +169,18 @@
                 location: '',
                 scope: 'project',
               },
+              ...['docx', 'pdf', 'pptx', 'xlsx'].map((name) => ({
+                name,
+                description: 'Provider skill',
+                location: `/home/me/.claude/skills/synced/account/${name}/SKILL.md`,
+                scope: 'user' as const,
+              })),
+              {
+                name: 'intent-app',
+                description: 'Bundled skill',
+                location: '/home/me/.intent/bundled-skills/intent-app/SKILL.md',
+                scope: 'user',
+              },
             ],
       ),
     );

@@ -59,14 +59,27 @@ test('unread indicators remain inside clipped rows and disappear when notes are 
   }
 });
 
-test('expanding skills renders full-sized, unclipped glyphs for both scopes', async ({
+test('expanding skills groups global and provider skills into submenus', async ({
   mount,
   page,
-}) => {
+}, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const component = await mount(ContextRowsPreview);
   const skills = component.getByTestId('context-skills');
   await skills.getByRole('button', { name: /Skills/ }).click();
+  await expect(skills.getByRole('button', { name: 'docx', exact: true })).toHaveCount(0);
+  await testInfo.attach('skills-collapsed-subgroups', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
+  await skills.getByRole('button', { name: /Global/ }).click();
+  await skills.getByRole('button', { name: /Provider/ }).click();
+  await expect(skills.locator('[data-skill-group="global"]')).not.toContainText('intent-app');
+  for (const name of ['docx', 'intent-app']) {
+    await expect(
+      skills.locator('[data-skill-group="provider"]').getByRole('button', { name, exact: true }),
+    ).toBeVisible();
+  }
   for (const name of ['Interface craft', 'Project conventions']) {
     const button = skills.getByRole('button', { name, exact: true });
     await expect(button).toBeVisible();
@@ -76,6 +89,10 @@ test('expanding skills renders full-sized, unclipped glyphs for both scopes', as
     expect(glyph!.x).toBeGreaterThanOrEqual(buttonBox.x);
     expect(glyph!.x + glyph!.width).toBeLessThanOrEqual(buttonBox.x + buttonBox.width);
   }
+  await testInfo.attach('skills-expanded-subgroups', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
   await skills.getByRole('button', { name: /Skills/ }).focus();
   await page.keyboard.press('Enter');
   await expect(skills.getByRole('button', { name: 'Interface craft', exact: true })).toHaveCount(0);

@@ -50,16 +50,31 @@
     }
   });
 
-  // Derived values — sorted with global skills first
-  const sortedSkills = $derived(
-    [...$skills$].sort((a, b) => {
-      const aIsGlobal = a.scope === 'user' || !a.scope;
-      const bIsGlobal = b.scope === 'user' || !b.scope;
-      if (aIsGlobal && !bIsGlobal) return -1;
-      if (!aIsGlobal && bIsGlobal) return 1;
-      return a.name.localeCompare(b.name);
-    }),
+  type SkillGroup = 'project' | 'global' | 'provider';
+
+  // Skills a provider syncs into its own folder (Claude's `skills/synced/`)
+  // or that intentd ships (`bundled-skills/`) are not ones the user installed.
+  const PROVIDER_SKILL_PATH = /[\\/](?:skills[\\/]synced|bundled-skills)[\\/]/;
+
+  function skillGroup(skill: SkillInfo): SkillGroup {
+    if (skill.scope === 'project') return 'project';
+    return PROVIDER_SKILL_PATH.test(skill.location) ? 'provider' : 'global';
+  }
+
+  const groups = $derived.by(() => {
+    const byGroup: Record<SkillGroup, SkillInfo[]> = { project: [], global: [], provider: [] };
+    for (const skill of $skills$) byGroup[skillGroup(skill)].push(skill);
+    for (const list of Object.values(byGroup)) list.sort((a, b) => a.name.localeCompare(b.name));
+    return byGroup;
+  });
+  const showSubgroups = $derived(
+    Object.values(groups).filter((list) => list.length > 0).length > 1,
   );
+  let expandedSubgroups = $state<Record<'global' | 'provider', boolean>>({
+    global: false,
+    provider: false,
+  });
+
   function handleSkillClick(skill: SkillInfo) {
     if (skill.location) {
       navigateToFile(skill.location);
@@ -68,7 +83,7 @@
 </script>
 
 {#snippet skillRow(skill: SkillInfo)}
-  {@const isGlobal = skill.scope === 'user' || !skill.scope}
+  {@const isGlobal = skill.scope !== 'project'}
   <div class="flex min-w-0 items-center rounded-md group">
     <!-- Skill Icon + Name (clickable) -->
     <Button
@@ -94,6 +109,26 @@
   </div>
 {/snippet}
 
+{#snippet subgroup(key: 'global' | 'provider', title: string)}
+  {#if groups[key].length > 0}
+    <div data-skill-group={key}>
+      <SidebarGroupHeader
+        {title}
+        meta={formatInteger(groups[key].length)}
+        expanded={expandedSubgroups[key]}
+        onclick={() => (expandedSubgroups[key] = !expandedSubgroups[key])}
+      />
+      {#if expandedSubgroups[key]}
+        <div class="pl-3" transition:slide={{ axis: 'y', tier: 'moderate' }}>
+          {#each groups[key] as skill (skill.name)}
+            {@render skillRow(skill)}
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
 {#if $skills$.length > 0}
   <div class="mt-2 {className ?? ''}">
     <SidebarGroupHeader
@@ -105,9 +140,17 @@
 
     {#if isExpanded}
       <div class="mt-0.5" transition:slide={{ axis: 'y', tier: 'moderate' }}>
-        {#each sortedSkills as skill (skill.name)}
-          {@render skillRow(skill)}
-        {/each}
+        {#if showSubgroups}
+          {#each groups.project as skill (skill.name)}
+            {@render skillRow(skill)}
+          {/each}
+          {@render subgroup('global', m.workspace_skills_global_title())}
+          {@render subgroup('provider', m.workspace_skills_provider_title())}
+        {:else}
+          {#each [...groups.project, ...groups.global, ...groups.provider] as skill (skill.name)}
+            {@render skillRow(skill)}
+          {/each}
+        {/if}
       </div>
     {/if}
   </div>

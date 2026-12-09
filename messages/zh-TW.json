@@ -8065,6 +8065,8 @@
   "workspace_sidebarReviewDropdown_trigger_ariaLabel": "拉取/合併請求（{count}）",
   "workspace_sidebarSearch_clear_ariaLabel": "清除搜尋",
   "workspace_sidebar_openInBrowser_tooltip": "在瀏覽器中開啟",
+  "workspace_skills_global_title": "全域",
+  "workspace_skills_provider_title": "供應商",
   "workspace_skills_title": "技能",
   "workspace_specOnboarding_acceptChanges_description": "在「更改」分頁中審查更改，從終端執行，或在瀏覽器面板中測試。",
   "workspace_specOnboarding_acceptChanges_label": "接受更改",
