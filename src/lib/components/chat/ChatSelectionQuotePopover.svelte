@@ -14,12 +14,10 @@
 
   interface Props {
     quotedText: string;
+    copyText: string;
     value: string;
-    engaged: boolean;
-    autoFocus: boolean;
     anchorRect: SelectionAnchorRect;
     bounds: QuotePopoverBounds;
-    onEngagePointer: (focusInput: boolean) => void;
     onValueChange: (value: string) => void;
     onCommit: (comment: string) => void;
     onCancel: () => void;
@@ -27,12 +25,10 @@
 
   let {
     quotedText,
+    copyText,
     value,
-    engaged,
-    autoFocus,
     anchorRect,
     bounds,
-    onEngagePointer,
     onValueChange,
     onCommit,
     onCancel,
@@ -47,14 +43,11 @@
   const position = $derived(computeQuotePopoverPosition(anchorRect, bounds, popoverHeight));
 
   export function isAwaitingInitialFocus(): boolean {
-    return autoFocus && !hasAutoFocused;
+    return !hasAutoFocused;
   }
 
   function handleFocusIn() {
     hasTakenFocus = true;
-    if (!engaged) {
-      onEngagePointer(false);
-    }
   }
 
   function handleFocusOut(event: FocusEvent) {
@@ -71,15 +64,7 @@
     if (!clickedButton && !clickedTextarea) {
       // Prevent mousedown from shifting focus onto the tabindex="-1" dialog container.
       event.preventDefault();
-      if (engaged) {
-        focusAtEnd();
-        return;
-      }
-      onEngagePointer(true);
-      return;
-    }
-    if (!engaged) {
-      onEngagePointer(false);
+      focusAtEnd();
     }
   }
 
@@ -92,7 +77,7 @@
   }
 
   $effect(() => {
-    if (!autoFocus || !textareaRef || hasAutoFocused) return;
+    if (!textareaRef || hasAutoFocused) return;
     hasAutoFocused = true;
     focusAtEnd();
   });
@@ -143,9 +128,26 @@
       onCancel();
     };
 
+    const handleCopy = (event: ClipboardEvent) => {
+      const textarea = textareaRef;
+      if (
+        textarea &&
+        document.activeElement === textarea &&
+        textarea.selectionStart !== textarea.selectionEnd
+      ) {
+        return;
+      }
+      const nativeSelection = window.getSelection();
+      if (nativeSelection && !nativeSelection.isCollapsed) return;
+      event.preventDefault();
+      event.clipboardData?.setData('text/plain', copyText);
+    };
+
     document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('copy', handleCopy);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('copy', handleCopy);
     };
   });
 </script>

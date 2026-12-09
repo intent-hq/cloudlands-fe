@@ -41,7 +41,7 @@ async function selectSubstring(locator: Locator, substring: string) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`shows quote popover on text selection, engages on typing, inserts on Enter, and sends on second Enter (${theme})`, async ({
+  test(`shows and focuses quote popover on text selection, inserts on Enter, and sends on second Enter (${theme})`, async ({
     mount,
     page,
   }, info) => {
@@ -57,18 +57,20 @@ for (const theme of ['light', 'dark'] as const) {
     const snippet = 'preserves the current behavior';
     await selectSubstring(assistantMessage, snippet);
 
-    // Popover appears immediately upon selection without stealing focus or clearing native selection.
+    // Popover appears immediately upon selection with the comment input focused and highlight preserved.
     const popover = page.getByTestId('chat-selection-quote-popover');
     const quoteInput = page.getByTestId('chat-selection-quote-input');
     await expect(popover).toBeVisible();
     await expect(page.getByTestId('chat-selection-quote-preview')).toContainText(snippet);
     await expect(quoteInput).toHaveValue('');
-    await expect(quoteInput).not.toBeFocused();
-    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(snippet);
+    await expect(quoteInput).toBeFocused();
+    expect(await page.evaluate(() => CSS.highlights?.has('chat-quote-selection') ?? false)).toBe(
+      true,
+    );
 
     await page.screenshot({ path: info.outputPath(`quote-popover-selected-${theme}.png`) });
 
-    // Typing engages the popover and captures the comment immediately.
+    // Typing goes straight into the already-focused comment input.
     await page.keyboard.type('Can we tighten this check?');
     await expect(quoteInput).toHaveValue('Can we tighten this check?');
     await expect(quoteInput).toBeFocused();
@@ -78,6 +80,9 @@ for (const theme of ['light', 'dark'] as const) {
     // First Enter places quote + comment into the composer and focuses it without sending.
     await page.keyboard.press('Enter');
     await expect(popover).toHaveCount(0);
+    expect(await page.evaluate(() => CSS.highlights?.has('chat-quote-selection') ?? false)).toBe(
+      false,
+    );
 
     const editor = component.getByTestId('message-input').locator('.tiptap-editor');
     await expect(editor).toBeFocused();
@@ -100,7 +105,7 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
-test('preserves native copy on selection, hides when selection clears, supports click-to-type/submit, Escape, Tab, and stacking', async ({
+test('supports copy, search from selection, bare Enter/click submit, preview click, Escape, Tab, and stacking', async ({
   mount,
   page,
 }) => {
@@ -118,19 +123,55 @@ test('preserves native copy on selection, hides when selection clears, supports 
   const quoteInput = page.getByTestId('chat-selection-quote-input');
   const quoteSubmit = page.getByTestId('chat-selection-quote-submit');
 
-  // Selection opens the popover passively; modifier chords and bare Space do not engage it.
+  // Copy with no selection inside the focused comment input copies the highlighted chat snippet.
   await selectSubstring(assistantMessage, 'preserves the current behavior');
   await expect(popover).toBeVisible();
+  await expect(quoteInput).toBeFocused();
   await page.keyboard.press('Control+c');
-  await page.keyboard.press('Space');
-  await expect(quoteInput).toHaveValue('');
-  await expect(quoteInput).not.toBeFocused();
-
-  // Clearing the selection hides the passive popover automatically.
-  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
+  await editor.click();
+  await page.keyboard.press('Control+v');
+  await expect(editor).toContainText('preserves the current behavior');
+  await editor.fill('');
+  await editor.evaluate((el) => (el as HTMLElement).blur());
 
-  // Clicking the submit button directly while passive inserts the bare quote into the composer.
+  // Copy with text selected inside the comment input copies that comment text instead.
+  await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await expect(quoteInput).toBeFocused();
+  await page.keyboard.type('comment copy check');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Control+c');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await editor.click();
+  await page.keyboard.press('Control+v');
+  await expect(editor).toContainText('comment copy check');
+  await editor.fill('');
+  await editor.evaluate((el) => (el as HTMLElement).blur());
+
+  // Pressing Find while the quote popover is focused closes it and opens search seeded with the snippet.
+  await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await expect(quoteInput).toBeFocused();
+  await page.keyboard.press('Control+f');
+  await expect(popover).toHaveCount(0);
+  const searchInput = component.locator('[role="search"] input');
+  await expect(searchInput).toBeFocused();
+  await expect(searchInput).toHaveValue('preserves the current behavior');
+  await page.keyboard.press('Escape');
+  await assistantMessage.scrollIntoViewIfNeeded();
+
+  // Pressing Enter immediately without typing inserts the bare quote into the composer.
+  await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await expect(quoteInput).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(popover).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  await expect(editor).toContainText('> preserves the current behavior');
+  await editor.fill('');
+  await editor.evaluate((el) => (el as HTMLElement).blur());
+
+  // Clicking the submit button inserts the bare quote into the composer.
   await selectSubstring(assistantMessage, 'preserves the current behavior');
   await expect(popover).toBeVisible();
   await quoteSubmit.click();
@@ -140,9 +181,9 @@ test('preserves native copy on selection, hides when selection clears, supports 
   await editor.fill('');
   await editor.evaluate((el) => (el as HTMLElement).blur());
 
-  // Clicking the quote preview while passive focuses the textarea rather than the dialog container.
+  // Clicking the quote preview keeps the textarea focused rather than focusing the dialog container.
   await selectSubstring(assistantMessage, 'preserves the current behavior');
-  await expect(popover).toBeVisible();
+  await expect(quoteInput).toBeFocused();
   await page.getByTestId('chat-selection-quote-preview').click();
   await expect(quoteInput).toBeFocused();
   await page.keyboard.type('Clicked preview');
@@ -151,27 +192,9 @@ test('preserves native copy on selection, hides when selection clears, supports 
   await expect(popover).toHaveCount(0);
   await expect(editor).toHaveText('');
 
-  // Clicking the textarea while passive engages it for typing.
-  await selectSubstring(assistantMessage, 'preserves the current behavior');
-  await expect(popover).toBeVisible();
-  await quoteInput.click();
-  await expect(quoteInput).toBeFocused();
-  await page.keyboard.type('Clicked to comment');
-  await expect(quoteInput).toHaveValue('Clicked to comment');
-  await page.keyboard.press('Escape');
-  await expect(popover).toHaveCount(0);
-  await expect(editor).toHaveText('');
-
-  // Pressing Escape on a passive popover hides it cleanly.
-  await selectSubstring(assistantMessage, 'preserves the current behavior');
-  await expect(popover).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(popover).toHaveCount(0);
-  await expect(editor).toHaveText('');
-
-  // Tabbing inside the engaged popover moves to its submit button; tabbing out cancels cleanly.
+  // Tabbing inside the popover moves to its submit button; tabbing out cancels cleanly.
   await selectSubstring(assistantMessage, 'verify the transcript layout');
-  await expect(popover).toBeVisible();
+  await expect(quoteInput).toBeFocused();
   await page.keyboard.type('Tab test');
   await expect(quoteInput).toHaveValue('Tab test');
   await page.keyboard.press('Tab');
@@ -182,6 +205,7 @@ test('preserves native copy on selection, hides when selection clears, supports 
 
   // Tabbing to the submit button and activating with Space inserts the quote into the composer.
   await selectSubstring(assistantMessage, 'preserves the current behavior');
+  await expect(quoteInput).toBeFocused();
   await page.keyboard.type('Submit via Space');
   await page.keyboard.press('Tab');
   await expect(quoteSubmit).toBeFocused();
@@ -195,7 +219,7 @@ test('preserves native copy on selection, hides when selection clears, supports 
 
   // Slash starts quoting when text is selected instead of merely focusing the empty composer.
   await selectSubstring(assistantMessage, 'preserves the current behavior');
-  await expect(popover).toBeVisible();
+  await expect(quoteInput).toBeFocused();
   await page.keyboard.type('/explain this');
   await expect(quoteInput).toHaveValue('/explain this');
   await page.keyboard.press('Enter');
@@ -205,7 +229,7 @@ test('preserves native copy on selection, hides when selection clears, supports 
   await editor.evaluate((el) => (el as HTMLElement).blur());
   const secondSnippet = 'verify the transcript layout';
   await selectSubstring(assistantMessage, secondSnippet);
-  await expect(popover).toBeVisible();
+  await expect(quoteInput).toBeFocused();
   await page.keyboard.type('Also check this');
   await page.keyboard.press('Enter');
 

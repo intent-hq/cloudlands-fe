@@ -139,6 +139,7 @@ describe('captureTranscriptSelection', () => {
 
     const captured = captureTranscriptSelection(transcript, document);
     expect(captured?.text).toBe('this exact snippet');
+    expect(captured?.rawText).toBe('this exact snippet');
     expect(captured?.ranges).toHaveLength(1);
     expect(captured?.anchorRect).toEqual({
       left: 40,
@@ -227,5 +228,21 @@ describe('computeQuotePopoverPosition', () => {
     );
     expect(pos.width).toBe(256);
     expect(pos.left).toBe(32);
+  });
+
+  it('clamps vertically inside bounds when the anchor is scrolled above or below the viewport', () => {
+    const aboveViewport = computeQuotePopoverPosition(
+      { left: 160, top: -200, right: 320, bottom: -180, width: 160, height: 20 },
+      bounds,
+      96,
+    );
+    expect(aboveViewport.top).toBe(72);
+
+    const belowViewport = computeQuotePopoverPosition(
+      { left: 160, top: 900, right: 320, bottom: 920, width: 160, height: 20 },
+      bounds,
+      96,
+    );
+    expect(belowViewport.top).toBe(452);
   });
 });

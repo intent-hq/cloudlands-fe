@@ -7,7 +7,10 @@ interface SelectedTextOptions {
   maxLength?: number;
 }
 
-function normalizeSelectedText(text: string, maxLength: number): string | null {
+export function normalizeSelectedText(
+  text: string,
+  maxLength = DEFAULT_MAX_SELECTED_TEXT_LENGTH,
+): string | null {
   const normalized = text
     .replace(/\u00a0/g, ' ')
     .replace(/[\t\r\n]+/g, ' ')

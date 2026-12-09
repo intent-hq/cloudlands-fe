@@ -398,7 +398,7 @@
   import { Button } from '$lib/components/ui/button';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { PanelFindBar } from '$lib/components/ui/panel-find-bar';
-  import { getSelectedTextWithinSurface } from '$lib/utils/selected-text';
+  import { getSelectedTextWithinSurface, normalizeSelectedText } from '$lib/utils/selected-text';
   import { Skeleton } from '$lib/components/ui/skeleton';
   import AttentionRequestBanner from './AttentionRequestBanner.svelte';
   import AgentPlacementNotice from '$features/remote-machines/AgentPlacementNotice.svelte';
@@ -2381,7 +2381,10 @@
 
   function openSearchFromSelection() {
     if (!isActive) return;
-    const selectedText = getSelectedTextWithinSurface(panelElement);
+    const quoteFallback = untrack(() => activeSelectionQuote)?.rawText;
+    const selectedText =
+      getSelectedTextWithinSurface(panelElement) ??
+      (quoteFallback ? normalizeSelectedText(quoteFallback) : null);
 
     if (selectedText) {
       if (searchDebounceTimer !== null) {
@@ -7818,17 +7821,15 @@
 
   interface ActiveSelectionQuote {
     text: string;
+    rawText: string;
     comment: string;
     ranges: Range[];
     anchorRect: SelectionAnchorRect;
     bounds: QuotePopoverBounds;
-    engaged: boolean;
-    autoFocus: boolean;
   }
 
   let activeSelectionQuote = $state<ActiveSelectionQuote | null>(null);
   let selectionQuotePopoverRef = $state<ChatSelectionQuotePopover | null>(null);
-  let selectionQuoteDismissedByEscape = false;
   let isPointerSelectingTranscript = false;
 
   function clearSelectionQuoteHighlight() {
@@ -7871,9 +7872,8 @@
     }
   }
 
-  function syncSelectionQuoteFromSelection() {
-    const current = untrack(() => activeSelectionQuote);
-    if (current?.engaged) return;
+  function openSelectionQuoteFromSelection() {
+    if (untrack(() => activeSelectionQuote) !== null) return;
 
     if (
       !canStartSelectionQuote() ||
@@ -7881,35 +7881,21 @@
       isIndependentTextControl(document.activeElement) ||
       isFocusInTerminal(document.activeElement as HTMLElement | null)
     ) {
-      if (current) cancelSelectionQuote();
       return;
     }
 
     const captured = captureTranscriptSelection(scrollContainer);
-    if (!captured) {
-      if (current) cancelSelectionQuote();
-      return;
-    }
+    if (!captured) return;
 
+    setSelectionQuoteHighlight(captured.ranges);
+    window.getSelection()?.removeAllRanges();
     activeSelectionQuote = {
       text: captured.text,
+      rawText: captured.rawText,
       comment: '',
       ranges: captured.ranges,
       anchorRect: captured.anchorRect,
       bounds: measureQuotePopoverBounds(),
-      engaged: false,
-      autoFocus: false,
-    };
-  }
-
-  function engageSelectionQuoteFromPointer(focusInput: boolean) {
-    const current = untrack(() => activeSelectionQuote);
-    if (!current || current.engaged) return;
-    setSelectionQuoteHighlight(current.ranges);
-    activeSelectionQuote = {
-      ...current,
-      engaged: true,
-      autoFocus: focusInput,
     };
   }
 
@@ -7926,68 +7912,10 @@
     }
   }
 
-  function isInteractiveActivationTarget(target: EventTarget | null | undefined): boolean {
-    return (
-      target instanceof Element &&
-      !!target.closest('button, a[href], [role="button"], [role="link"]')
-    );
-  }
-
   function handleSelectionQuoteKeyDown(event: KeyboardEvent): boolean {
     if (!isActive) return false;
 
     if (activeSelectionQuote) {
-      if (!activeSelectionQuote.engaged) {
-        if (event.isComposing) return false;
-        if (
-          isIndependentTextControl(event.target) ||
-          isIndependentTextControl(document.activeElement) ||
-          isFocusInTerminal(document.activeElement as HTMLElement | null)
-        ) {
-          return false;
-        }
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          selectionQuoteDismissedByEscape = true;
-          cancelSelectionQuote();
-          return true;
-        }
-        if (
-          event.key === 'Enter' &&
-          !event.shiftKey &&
-          !event.metaKey &&
-          !event.ctrlKey &&
-          !event.altKey &&
-          !isInteractiveActivationTarget(event.target) &&
-          !isInteractiveActivationTarget(document.activeElement)
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
-          commitSelectionQuote('');
-          return true;
-        }
-        if (isSelectionQuoteTriggerKey(event)) {
-          event.preventDefault();
-          event.stopPropagation();
-          const latest = captureTranscriptSelection(scrollContainer);
-          const ranges = latest?.ranges ?? activeSelectionQuote.ranges;
-          setSelectionQuoteHighlight(ranges);
-          window.getSelection()?.removeAllRanges();
-          activeSelectionQuote = {
-            text: latest?.text ?? activeSelectionQuote.text,
-            comment: event.key,
-            ranges,
-            anchorRect: latest?.anchorRect ?? activeSelectionQuote.anchorRect,
-            bounds: measureQuotePopoverBounds(),
-            engaged: true,
-            autoFocus: true,
-          };
-          return true;
-        }
-        return false;
-      }
-
       if (!(selectionQuotePopoverRef?.isAwaitingInitialFocus() ?? true)) return false;
       if (event.isComposing) return false;
       if (event.key === 'Escape') {
@@ -8036,7 +7964,6 @@
       return false;
     }
 
-    if (selectionQuoteDismissedByEscape) return false;
     if (!canStartSelectionQuote() || !isSelectionQuoteTriggerKey(event)) return false;
     if (
       isIndependentTextControl(event.target) ||
@@ -8055,12 +7982,11 @@
     window.getSelection()?.removeAllRanges();
     activeSelectionQuote = {
       text: captured.text,
+      rawText: captured.rawText,
       comment: event.key,
       ranges: captured.ranges,
       anchorRect: captured.anchorRect,
       bounds: measureQuotePopoverBounds(),
-      engaged: true,
-      autoFocus: true,
     };
     return true;
   }
@@ -8072,19 +7998,17 @@
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
       isPointerSelectingTranscript = true;
-      selectionQuoteDismissedByEscape = false;
     };
 
     const onPointerUp = () => {
       if (!isPointerSelectingTranscript) return;
       isPointerSelectingTranscript = false;
-      syncSelectionQuoteFromSelection();
+      openSelectionQuoteFromSelection();
     };
 
     const onSelectionChange = () => {
-      selectionQuoteDismissedByEscape = false;
       if (isPointerSelectingTranscript) return;
-      syncSelectionQuoteFromSelection();
+      openSelectionQuoteFromSelection();
     };
 
     container.addEventListener('pointerdown', onPointerDown);
@@ -8372,7 +8296,7 @@
     if (!e.defaultPrevented && matchesShortcut(e, 'mod+f', isMac)) {
       // Only open search if this panel is focused and active, and focus is not in terminal
       if (
-        isPanelFocused &&
+        (isPanelFocused || activeSelectionQuote !== null) &&
         isActive &&
         !isFocusInTerminal(document.activeElement as HTMLElement | null)
       ) {
@@ -10238,12 +10162,10 @@
     <ChatSelectionQuotePopover
       bind:this={selectionQuotePopoverRef}
       quotedText={activeSelectionQuote.text}
+      copyText={activeSelectionQuote.rawText}
       value={activeSelectionQuote.comment}
-      engaged={activeSelectionQuote.engaged}
-      autoFocus={activeSelectionQuote.autoFocus}
       anchorRect={activeSelectionQuote.anchorRect}
       bounds={activeSelectionQuote.bounds}
-      onEngagePointer={engageSelectionQuoteFromPointer}
       onValueChange={(nextValue) => {
         if (activeSelectionQuote) activeSelectionQuote.comment = nextValue;
       }}
