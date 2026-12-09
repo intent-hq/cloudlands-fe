@@ -8065,6 +8065,8 @@
   "workspace_sidebarReviewDropdown_trigger_ariaLabel": "プル／マージリクエスト（{count}）",
   "workspace_sidebarSearch_clear_ariaLabel": "検索をクリア",
   "workspace_sidebar_openInBrowser_tooltip": "ブラウザーで開く",
+  "workspace_skills_global_title": "グローバル",
+  "workspace_skills_provider_title": "プロバイダー",
   "workspace_skills_title": "スキル",
   "workspace_specOnboarding_acceptChanges_description": "変更タブで変更をレビューし、ターミナルから実行するか、ブラウザーパネルでテストしてください。",
   "workspace_specOnboarding_acceptChanges_label": "変更を承認",

@@ -76,6 +76,7 @@ function* openWorkspaceTab(
       ...(typeof data?.gitRootPath === 'string' ? { gitRootPath: data.gitRootPath } : {}),
       ...(typeof data?.assetId === 'string' ? { assetId: data.assetId } : {}),
       ...(typeof data?.assetName === 'string' ? { assetName: data.assetName } : {}),
+      ...(typeof data?.skillName === 'string' ? { skillName: data.skillName } : {}),
     };
     yield* call(openDockMessageTarget, workspaceId, undefined, target);
     return;
@@ -376,6 +377,7 @@ function* openFile(action: ReturnType<typeof openWorkspaceFile>): SagaGenerator<
     options?.preferDiffIfChanged &&
     !options.gitRootId &&
     !options.assetId &&
+    !options.skillName &&
     line === undefined &&
     !isDockRenderer()
   ) {
@@ -412,11 +414,15 @@ function* openFile(action: ReturnType<typeof openWorkspaceFile>): SagaGenerator<
     workspaceId,
     {
       type: 'file',
-      title: options?.assetName || parsed.path.split('/').pop() || m.layout_tabTypes_file_title(),
+      title:
+        options?.assetName ||
+        options?.skillName ||
+        parsed.path.split('/').pop() ||
+        m.layout_tabTypes_file_title(),
       filePath: parsed.path,
       workspaceId,
       closable: true,
-      ...(line !== undefined || options?.gitRootId || options?.assetId
+      ...(line !== undefined || options?.gitRootId || options?.assetId || options?.skillName
         ? {
             data: {
               ...(line !== undefined ? { line, jumpTimestamp: Date.now() } : {}),
@@ -429,6 +435,7 @@ function* openFile(action: ReturnType<typeof openWorkspaceFile>): SagaGenerator<
                     ...(options.assetName ? { assetName: options.assetName } : {}),
                   }
                 : {}),
+              ...(options?.skillName ? { skillName: options.skillName } : {}),
             },
           }
         : {}),

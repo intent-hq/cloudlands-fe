@@ -8,5 +8,6 @@ export type WorkspaceWindowTarget =
       gitRootPath?: string;
       assetId?: string;
       assetName?: string;
+      skillName?: string;
     }
   | { type: 'note'; noteId: string };

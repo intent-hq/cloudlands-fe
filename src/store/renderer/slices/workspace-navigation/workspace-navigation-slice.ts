@@ -354,6 +354,8 @@ export const openWorkspaceFile = createAction<
       assetId?: string;
       /** Human-readable display/download name for an asset tab. */
       assetName?: string;
+      /** A listed skill (`skill.read`), opened read-only; used for skills outside the workspace. */
+      skillName?: string;
       /** Preserve a parsed path verbatim; omitted/false retains legacy line-suffix parsing. */
       filePathIsLiteral?: boolean;
       openInAdjacentPanel?: boolean;

@@ -94,7 +94,7 @@
 
   $effect(() => {
     const wsId = workspaceId;
-    if (!isActive || !wsId || gitRootId || assetId) return;
+    if (!isActive || !wsId || gitRootId || externalText) return;
     appStore.dispatch(changesConsumerMounted(wsId, 'files'));
     return () => appStore.dispatch(changesConsumerUnmounted(wsId, 'files'));
   });
@@ -109,7 +109,12 @@
   const tabAssetName = $derived(
     typeof tab.data?.assetName === 'string' ? tab.data.assetName : undefined,
   );
-  const isReadOnly = $derived(!!gitRootId || !!assetId);
+  const skillName = $derived(
+    typeof tab.data?.skillName === 'string' ? tab.data.skillName : undefined,
+  );
+  // Text the daemon serves outside `file.*`: a saved asset or a listed skill.
+  const externalText = $derived(!!assetId || !!skillName);
+  const isReadOnly = $derived(!!gitRootId || externalText);
   const contentKey = $derived(
     tab.filePath ? fileContentKey(tab.filePath, gitRootId) : tab.filePath,
   );
@@ -199,22 +204,22 @@
     );
   }
 
-  const fileContent = $derived(assetId ? assetTextContent : $fileContentStore);
+  const fileContent = $derived(externalText ? assetTextContent : $fileContentStore);
   // Workspace homes: once the file loaded, the home gate never remounts this
   // editor to retry, so its undo history and selection survive a disconnect.
   const homePanel = getHomePanelContext();
   $effect(() => {
     if (fileContent !== null && fileContent !== undefined) homePanel?.markContentLoaded();
   });
-  const fileLoading = $derived(assetId ? assetLoading : $fileLoadingStore);
+  const fileLoading = $derived(externalText ? assetLoading : $fileLoadingStore);
   const fileSaving = $derived($fileSavingStore);
-  const fileError = $derived(assetId ? assetError : $fileErrorStore);
+  const fileError = $derived(externalText ? assetError : $fileErrorStore);
   const fileErrorKind = $derived(fileError ? classifyFileReadError(fileError) : 'generic');
   // A read that failed because the home is away shows that reason. While the
   // home is attached, such a read runs again once per attached period: it may
   // have failed before a reattach, or arrived late from a dropped link.
   const fileHomeError = $derived(
-    !assetId && fileError ? homeUnavailableError($fileErrorInfoStore) : null,
+    !externalText && fileError ? homeUnavailableError($fileErrorInfoStore) : null,
   );
   let homeReadRetry = $state(0);
   let retriedWhileAttached = false;
@@ -235,7 +240,7 @@
   const fileNotFoundCandidates = $derived(
     ($fileNotFoundCandidatesStore ?? []).slice(0, MAX_NOT_FOUND_CANDIDATES),
   );
-  const isFileBinary = $derived(assetId ? assetIsBinary : $isFileBinaryStore);
+  const isFileBinary = $derived(externalText ? assetIsBinary : $isFileBinaryStore);
   const isFileDirty = $derived($isFileDirtyStore);
   const fileLastUpdated = $derived($fileLastUpdatedStore);
   const saveStatusLabel = $derived(
@@ -285,7 +290,7 @@
     gitRootId ? workspaceRelativeFilePath(tab.filePath, gitRootPath) : null,
   );
   const isOutsideWorkspace = $derived(
-    assetId
+    externalText
       ? false
       : gitRootId
         ? !rootRelativePath
@@ -409,7 +414,7 @@
   // rendering until this completes so an incorrect workspace-file URL is not
   // committed before a unique candidate can retarget the owning tab.
   $effect(() => {
-    if (!isActive || isPdfPath || gitRootId || assetId) return;
+    if (!isActive || isPdfPath || gitRootId || externalText) return;
     const requestedPath = workspaceMediaPath;
     const sourceFilePath = tab.filePath;
     const wsId = workspaceId;
@@ -500,11 +505,39 @@
     };
   });
 
+  // A listed skill outside the workspace: `skill.read` returns its text by name.
+  $effect(() => {
+    const name = skillName;
+    const wsId = workspaceId;
+    if (!name || !wsId || !isActive) return;
+    assetTextContent = null;
+    assetError = null;
+    assetLoading = true;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await backendRequest<{ content: string }>('skill.read', {
+          workspaceId: wsId,
+          name,
+        });
+        if (!cancelled) assetTextContent = result.content;
+      } catch (err) {
+        if (!cancelled) assetError = err instanceof Error ? err.message : String(err);
+      } finally {
+        if (!cancelled) assetLoading = false;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  });
+
   // Load saved workspace asset metadata (all asset types) and text/binary
   // content (non-PDF, non-media assets) via note.readAssetChunk.
   $effect(() => {
     const id = assetId;
     const wsId = workspaceId;
+    if (skillName) return;
     assetTextContent = null;
     assetIsBinary = false;
     assetError = null;
@@ -622,7 +655,7 @@
     const absolutePath = fileAbsolutePath;
     const wsId = workspaceId;
     void homeReadRetry;
-    if (!isActive || assetId) return;
+    if (!isActive || externalText) return;
 
     // `file.read` is scoped by workspaceId and accepts a repository-relative
     // path. Do not block the read while the workspace entity/root hydrates —
