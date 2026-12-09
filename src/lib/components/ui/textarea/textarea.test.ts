@@ -102,8 +102,11 @@ describe('Textarea', () => {
     const inlineAutoResize = getByRole('textbox', { name: 'Inline auto-resize' });
     const inlineAutoResizeClasses = inlineAutoResize.className.split(/\s+/);
     expect(inlineAutoResize.dataset.variant).toBe('inline');
-    expect(inlineAutoResizeClasses).toContain('resize-none');
-    expect(inlineAutoResizeClasses).toContain('overflow-hidden');
+    // eslint-disable-next-line intent/no-class-name-assertions-in-tests -- inline auto-resize primitive class contract
+    expect(inlineAutoResizeClasses).toEqual(
+      expect.arrayContaining(['resize-none', 'overflow-hidden']),
+    );
+    // eslint-disable-next-line intent/no-class-name-assertions-in-tests -- inline auto-resize omits default min-height class
     expect(inlineAutoResizeClasses).not.toContain('min-h-20');
 
     const { getByRole: getExpand } = render(Textarea, {
@@ -116,8 +119,8 @@ describe('Textarea', () => {
     const inlineExpandClasses = getExpand('textbox', {
       name: 'Inline expand-to-fit',
     }).className.split(/\s+/);
-    expect(inlineExpandClasses).toContain('resize-none');
-    expect(inlineExpandClasses).toContain('overflow-hidden');
+    // eslint-disable-next-line intent/no-class-name-assertions-in-tests -- doesExpandToFit alias shares the auto-resize class contract
+    expect(inlineExpandClasses).toEqual(expect.arrayContaining(['resize-none', 'overflow-hidden']));
 
     const { getByRole: getStaticInline } = render(Textarea, {
       props: {
@@ -128,8 +131,10 @@ describe('Textarea', () => {
     const staticInlineClasses = getStaticInline('textbox', {
       name: 'Inline static',
     }).className.split(/\s+/);
-    expect(staticInlineClasses).not.toContain('resize-none');
-    expect(staticInlineClasses).not.toContain('overflow-hidden');
+    // eslint-disable-next-line intent/no-class-name-assertions-in-tests -- static inline textarea leaves resize and overflow unset
+    expect(
+      staticInlineClasses.some((cls) => cls === 'resize-none' || cls === 'overflow-hidden'),
+    ).toBe(false);
 
     const { getByRole: getOverriddenInline } = render(Textarea, {
       props: {
@@ -142,7 +147,9 @@ describe('Textarea', () => {
     const overriddenClasses = getOverriddenInline('textbox', {
       name: 'Inline custom resize',
     }).className.split(/\s+/);
+    // eslint-disable-next-line intent/no-class-name-assertions-in-tests -- merge contract lets caller class override resize-none
     expect(overriddenClasses).toContain('resize-y');
+    // eslint-disable-next-line intent/no-class-name-assertions-in-tests -- merge contract drops resize-none when caller passes resize-y
     expect(overriddenClasses).not.toContain('resize-none');
   });
 });
