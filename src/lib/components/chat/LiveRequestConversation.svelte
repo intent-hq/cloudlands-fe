@@ -103,6 +103,14 @@
       },
     ];
   });
+  // Only the newest request's reply can be live. Until a new turn's first chunk, the
+  // last assistant message and its stream flag still belong to the previous answer.
+  const liveReplyId = $derived.by(() => {
+    const last = displayEntries.findLast(
+      (entry) => entry.kind !== 'notice' && (entry.kind !== 'reply' || !entry.surfacedFrom),
+    );
+    return last?.kind === 'reply' ? last.id : undefined;
+  });
   const mountedReplyKeys = new Map<string, string>();
   function entryMountKey(entry: LiveRequestTimelineEntry): string {
     if (entry.kind !== 'reply') return entry.id;
@@ -376,8 +384,9 @@
       replyId={entry.id}
       messages={entry.messages}
       input={entry.input}
-      isStreaming={entry.isStreaming ||
-        (isStreaming && entry.messages.some((message) => message.id === liveMessageId))}
+      isStreaming={entry.id === liveReplyId &&
+        (entry.isStreaming ||
+          (isStreaming && entry.messages.some((message) => message.id === liveMessageId)))}
       {streamingStartedAt}
       {agentId}
       {workspaceId}

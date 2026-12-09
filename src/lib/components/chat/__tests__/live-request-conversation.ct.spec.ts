@@ -887,6 +887,84 @@ test('the live work clock runs when the daemon clock is ahead of the renderer', 
   );
 });
 
+for (const steer of [false, true])
+  test(`a finished request keeps its answer and Worked row while a new request starts${steer ? ' over a stale stream flag' : ''}`, async ({
+    mount,
+    page,
+  }) => {
+    const askedAt = Date.now() - 200_000;
+    const at = (ms: number) => new Date(ms).toISOString();
+    const turn = { turnStartedAt: at(askedAt), turnEndedAt: at(askedAt + 180_000) };
+    const finished: AgentMessage[] = [
+      { ...message('done-ask', 'user', 'Check the build.'), timestamp: at(askedAt) },
+      {
+        ...message('done-work', 'assistant', ''),
+        timestamp: at(askedAt + 60_000),
+        contentBlocks: [{ type: 'thinking', text: 'Run each build step.' }],
+        metadata: turn,
+      },
+      {
+        ...message('done-answer', 'assistant', 'All three build steps pass.'),
+        timestamp: at(askedAt + 180_000),
+        metadata: turn,
+      },
+    ];
+    const component = await mount(ChatViewportFillHost, {
+      props: { liveMessages: finished, condensed: true, height: 820 },
+    });
+    const previous = component.locator('[data-live-request-section]').first();
+    const answer = previous.getByText('All three build steps pass.', { exact: true });
+    await expect(previous.getByTestId('response-group-disclosure')).toHaveAccessibleName(
+      /Worked for 3m/,
+    );
+    await expect(answer).toBeVisible();
+
+    // Every frame from the send until the new turn's first chunk.
+    const frames = page.evaluate(
+      () =>
+        new Promise<{ working: boolean; clipped: boolean; answer: boolean }[]>((resolve) => {
+          const samples: { working: boolean; clipped: boolean; answer: boolean }[] = [];
+          const end = performance.now() + 1500;
+          const sample = () => {
+            const section = document.querySelector('[data-live-request-section]');
+            const disclosure = section?.querySelector('[data-testid="response-group-disclosure"]');
+            const answer = section?.querySelector('[data-message-id="done-answer"]');
+            samples.push({
+              working: /Working/.test(
+                disclosure?.getAttribute('aria-label') ?? disclosure?.textContent ?? '',
+              ),
+              clipped: !!answer?.closest('[data-live-work-clip][data-clipped]'),
+              answer: !!answer && answer.getClientRects().length > 0,
+            });
+            if (performance.now() < end) requestAnimationFrame(sample);
+            else resolve(samples);
+          };
+          requestAnimationFrame(sample);
+        }),
+    );
+    await component.update({
+      props: {
+        liveMessages: [
+          // A steer can land before the previous answer's stream flag clears.
+          ...finished.map((source) =>
+            steer && source.id === 'done-answer' ? { ...source, isStreaming: true } : source,
+          ),
+          { ...message('next-ask', 'user', 'Now ship it.'), timestamp: at(Date.now()) },
+        ],
+        streamingStartedAt: Date.now(),
+      },
+    });
+    const next = component.locator('[data-live-request-section]').nth(1);
+    await expect(next.getByTestId('response-group-disclosure')).toHaveAccessibleName(/Working/);
+    const samples = await frames;
+    expect(samples.length).toBeGreaterThan(10);
+    expect(samples.filter((frame) => frame.working || frame.clipped || !frame.answer)).toEqual([]);
+    await expect(previous.getByTestId('response-group-disclosure')).toHaveAccessibleName(
+      /Worked for 3m/,
+    );
+    await expect(answer).toBeVisible();
+  });
+
 test('live append retains the same quiet group and full-transcript mode restores every source', async ({
   mount,
 }, info) => {
