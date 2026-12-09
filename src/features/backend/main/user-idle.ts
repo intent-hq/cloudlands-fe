@@ -6,7 +6,7 @@
  */
 
 /** No input for this long counts as away. */
-export const USER_IDLE_SECONDS = 120;
+const USER_IDLE_SECONDS = 120;
 const POLL_MS = 15_000;
 
 /** Structural subset of Electron's powerMonitor. */

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { USER_IDLE_SECONDS, watchUserIdle, type IdleMonitorLike } from './user-idle';
+import { watchUserIdle, type IdleMonitorLike } from './user-idle';
+
+const USER_IDLE_SECONDS = 120;
 
 type PowerEvent = 'lock-screen' | 'unlock-screen' | 'suspend' | 'resume';
 

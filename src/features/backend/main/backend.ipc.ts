@@ -38,7 +38,7 @@ import { registerNativeReviewHandlers } from './native-review-lifecycle';
  * `onBackendReconnected(handler)`.
  */
 import { EventEmitter } from 'node:events';
-import { app, BrowserWindow, ipcMain, powerMonitor } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
 import { Logger } from '$shared/logger';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { isLoopbackHost } from '$shared/loopback-host';
@@ -244,7 +244,6 @@ import { getBackendIdForWebContents, getFocusedWindowBackendId } from '../../../
 import { getRendererWebContents } from '../../../main/window-backend';
 import { isMachineInUse, windowMachines } from '../../../main/frames';
 import { PresenceAggregator } from './presence-aggregator';
-import { watchUserIdle } from './user-idle';
 import type { PresenceReportResult, PresenceUpdateResult } from '$shared/types/presence';
 
 const logger = new Logger('Backend-IPC');
@@ -4196,7 +4195,11 @@ const presenceAggregator = new PresenceAggregator((backendId, params) =>
   getBackendClientForId(backendId).request<PresenceUpdateResult>('presence.update', params),
 );
 const presenceTrackedWebContents = new Set<number>();
-let userIdleWatch: (() => void) | null = null;
+
+/** Nobody is using the computer (see `watchUserIdle`); presence carries it. */
+export function setPresenceUserIdle(idle: boolean): void {
+  presenceAggregator.setIdle(idle);
+}
 
 function registerPresenceHandlers(): void {
   ipcMain.handle(
@@ -4205,9 +4208,6 @@ function registerPresenceHandlers(): void {
       PresenceReportSchema,
       async (event, params): Promise<PresenceReportResult> => {
         poolAuxiliary('presence');
-        userIdleWatch ??= watchUserIdle(powerMonitor, (idle) =>
-          presenceAggregator.setIdle(idle),
-        );
         const { sender } = event;
         if (!presenceTrackedWebContents.has(sender.id)) {
           presenceTrackedWebContents.add(sender.id);
