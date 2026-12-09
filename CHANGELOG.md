@@ -4,6 +4,15 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.446.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.446.3...v2.446.4) (2026-12-09)
+
+
+### 🐛 Bug Fixes
+
+* **backend:** collapse self-connections onto local in machine rail and frames ([#5526](https://github.com/intent-hq/cloudlands-fe/issues/5526)) ([e98d9fc](https://github.com/intent-hq/cloudlands-fe/commit/e98d9fc321c5b8093fff2cd150333b845d5d4480))
+* **chat:** keep OperationalWindow updates out of user-effect flushes ([#5525](https://github.com/intent-hq/cloudlands-fe/issues/5525)) ([2cba796](https://github.com/intent-hq/cloudlands-fe/commit/2cba796c19c7fc53ac4545fc95f8bf5a034543ca))
+* **chat:** preserve text selection during streaming updates ([#5531](https://github.com/intent-hq/cloudlands-fe/issues/5531)) ([4386936](https://github.com/intent-hq/cloudlands-fe/commit/438693691dc80c9fb8fecf64a223f0be4a625737))
+
 ## [2.446.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.446.2...v2.446.3) (2026-12-09)
 
 
