@@ -63,7 +63,15 @@ const BROWSER_PANEL_ALLOWED_PERMISSIONS = new Set([
   'top-level-storage-access',
 ]);
 
-const APP_CLIPBOARD_PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write']);
+/**
+ * Permissions the app shell (trusted renderer URLs) may use in the default session.
+ * - fullscreen: element full screen, e.g. the Full screen button of a chat or note video
+ */
+const APP_SHELL_PERMISSIONS = new Set([
+  'clipboard-read',
+  'clipboard-sanitized-write',
+  'fullscreen',
+]);
 
 /** @internal Exported for focused permission-boundary tests. */
 export function isDefaultSessionPermissionAllowed(
@@ -71,7 +79,21 @@ export function isDefaultSessionPermissionAllowed(
   requestingUrl: string,
 ): boolean {
   if (permission === 'hid') return isTrustedHidOrigin(requestingUrl);
-  return APP_CLIPBOARD_PERMISSIONS.has(permission) && isTrustedRendererUrl(requestingUrl);
+  return APP_SHELL_PERMISSIONS.has(permission) && isTrustedRendererUrl(requestingUrl);
+}
+
+/**
+ * Default-session gate shared by the request and check handlers. Full screen
+ * is for the app shell only: a webview or main-owned browser page never gets it
+ * here, even on a trusted URL.
+ */
+function isDefaultSessionContentsPermissionAllowed(
+  webContents: Electron.WebContents | null | undefined,
+  permission: string,
+  requestingUrl: string,
+): boolean {
+  if (permission === 'fullscreen' && isBrowserGuest(webContents)) return false;
+  return isDefaultSessionPermissionAllowed(permission, requestingUrl);
 }
 
 /** @internal Exported for focused permission-boundary tests. */
@@ -691,14 +713,15 @@ export function setupWebviewSecurity(): void {
 
 /**
  * Setup permission request handlers for a session.
- * Used for the default session (app windows) — only allows clipboard access.
+ * Used for the default session (app windows): allows clipboard access and element
+ * full screen for the app shell, HID for trusted origins, and microphone capture.
  */
 function setupPermissionHandlers(ses: Electron.Session): void {
   ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const url = details.requestingUrl || webContents?.getURL() || 'unknown';
     logger.info('Permission requested', { permission, url: url.substring(0, 100) });
 
-    if (isDefaultSessionPermissionAllowed(permission, url)) {
+    if (isDefaultSessionContentsPermissionAllowed(webContents, permission, url)) {
       callback(true);
       return;
     }
@@ -717,7 +740,7 @@ function setupPermissionHandlers(ses: Electron.Session): void {
   });
   ses.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
     const url = requestingOrigin || webContents?.getURL() || 'unknown';
-    if (isDefaultSessionPermissionAllowed(permission, url)) {
+    if (isDefaultSessionContentsPermissionAllowed(webContents, permission, url)) {
       return true;
     }
     // Audio capture for voice dictation (navigator.permissions / device
