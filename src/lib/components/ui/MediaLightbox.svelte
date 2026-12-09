@@ -123,7 +123,12 @@
 
   $effect(() => {
     if (!open) return;
-    return pushEscapeLayer(() => close());
+    return pushEscapeLayer(() => {
+      // Escape that ends element full screen (e.g. a video's Full screen
+      // button) only leaves full screen; the lightbox stays open.
+      if (document.fullscreenElement) return;
+      close();
+    });
   });
 
   $effect(() => {
