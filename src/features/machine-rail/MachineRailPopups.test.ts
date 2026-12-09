@@ -141,3 +141,68 @@ it('opens another machine context menu with update and remove actions, and close
   pushPopup({ kind: 'close' });
   await waitFor(() => expect(screen.queryByTestId('machine-rail-item-menu')).toBeNull());
 });
+
+it('toggles the add menu closed on a second add-menu command', async () => {
+  render(MachineRailPopups);
+
+  pushPopup({ kind: 'add-menu', y: 140 });
+  await screen.findByTestId('machine-rail-add-menu');
+
+  pushPopup({ kind: 'add-menu', y: 140 });
+  await waitFor(() => expect(screen.queryByTestId('machine-rail-add-menu')).toBeNull());
+});
+
+it('replaces the anchor element at the new Y position when switching item-menu between two machines', async () => {
+  setState({ machineIds: ['local', 'b', 'c'] });
+  render(MachineRailPopups);
+
+  pushPopup({ kind: 'item-menu', id: 'b', y: 90 });
+  await screen.findByTestId('machine-rail-item-menu');
+  const firstAnchor = screen.getByTestId('machine-rail-item-anchor');
+  expect(firstAnchor.style.top).toBe('90px');
+
+  pushPopup({ kind: 'item-menu', id: 'c', y: 170 });
+  await waitFor(() => {
+    const nextAnchor = screen.getByTestId('machine-rail-item-anchor');
+    expect(nextAnchor).not.toBe(firstAnchor);
+    expect(nextAnchor.style.top).toBe('170px');
+  });
+});
+
+it('clears stale tooltip and menu state when the rail hides or the targeted machine is removed', async () => {
+  render(MachineRailPopups);
+
+  pushPopup({ kind: 'tooltip', label: 'Build box', y: 100 });
+  await screen.findByTestId('machine-rail-tooltip');
+
+  // Hide rail (1 machine left), then show it again: stale tooltip must not reappear.
+  mocks.state = {
+    ...mocks.state,
+    machineRail: { ...(mocks.state.machineRail as Record<string, unknown>), machineIds: ['local'] },
+  };
+  mocks.notify?.();
+  await waitFor(() => expect(screen.queryByTestId('machine-rail-tooltip')).toBeNull());
+
+  mocks.state = {
+    ...mocks.state,
+    machineRail: {
+      ...(mocks.state.machineRail as Record<string, unknown>),
+      machineIds: ['local', 'b'],
+    },
+  };
+  mocks.notify?.();
+  await waitFor(() => expect(screen.queryByTestId('machine-rail-tooltip')).toBeNull());
+
+  // Removing machine b while its item menu is open closes the menu.
+  pushPopup({ kind: 'item-menu', id: 'b', y: 90 });
+  await screen.findByTestId('machine-rail-item-menu');
+  mocks.state = {
+    ...mocks.state,
+    machineRail: {
+      ...(mocks.state.machineRail as Record<string, unknown>),
+      machineIds: ['local', 'c'],
+    },
+  };
+  mocks.notify?.();
+  await waitFor(() => expect(screen.queryByTestId('machine-rail-item-menu')).toBeNull());
+});

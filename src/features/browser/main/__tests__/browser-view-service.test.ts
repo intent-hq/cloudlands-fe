@@ -817,4 +817,30 @@ describe('BrowserViewService page owners (passkeys)', () => {
     service.moveToWindow('tab-1', windowLike(tab));
     expect(onPageMoved).toHaveBeenCalledOnce();
   });
+
+  it('offsets shown bounds and parked holder by the window machine-rail inset and re-places on layout change', async () => {
+    expect(toWindowRect(RECT, 1.5, 56)).toEqual({ x: 71, y: 30, width: 450, height: 300 });
+
+    let inset = 56;
+    const { service, views, holders } = setup({ machineInsetPx: () => inset });
+    const window = new FakeWindow();
+    window.machine.zoomFactor = 1.5;
+    const { webContentsId } = service.create(KEY, windowLike(window), 'https://a.test/');
+    service.setPlacement('tab-1', RECT, true);
+
+    expect(views[0].bounds).toEqual({ x: 71, y: 30, width: 450, height: 300 });
+
+    // Parking while inset puts the 1x1 holder under the inset machine view, not over the rail.
+    const release = service.holdDrawing(webContentsId);
+    service.setPlacement('tab-1', RECT, false);
+    expect(holders[0].bounds).toEqual({ x: 56, y: 0, width: 1, height: 1 });
+    release?.();
+
+    // Re-showing and dropping the inset to 0 re-places the view flush to the left edge.
+    service.setPlacement('tab-1', RECT, true);
+    inset = 0;
+    service.handleShownMachineChanged(windowLike(window));
+    await Promise.resolve();
+    expect(views[0].bounds).toEqual({ x: 15, y: 30, width: 450, height: 300 });
+  });
 });

@@ -1062,6 +1062,49 @@ describe('the frame page', () => {
     }
   });
 
+  it('upgrades a deferred single-machine frame load to immediate when a second machine joins before did-finish-load', async () => {
+    fakes.webContents = ((original) => (id: string) => {
+      const contents = original(id);
+      return id.startsWith('view-') ? { ...contents, isLoading: () => true } : contents;
+    })(fakes.webContents);
+    try {
+      openFrame([{ id: 'local' }], 'local');
+      expect(framePageLoads()).toEqual([]);
+
+      await invoke(RAIL.ADD, local(), { id: 'b' });
+      expect(framePageLoads()).toEqual(['app://workspaces/frame']);
+      // A late did-finish-load from the first view must not reload the frame page.
+      const [, listener] = local().once.mock.calls.find(([name]) => name === 'did-finish-load') as [
+        string,
+        () => void,
+      ];
+      listener();
+      expect(framePageLoads()).toEqual(['app://workspaces/frame']);
+    } finally {
+      fakes.webContents = fakes.originalWebContents;
+    }
+  });
+
+  it('skips a deferred frame page load if the rail was turned off before did-finish-load', async () => {
+    fakes.webContents = ((original) => (id: string) => {
+      const contents = original(id);
+      return id.startsWith('view-') ? { ...contents, isLoading: () => true } : contents;
+    })(fakes.webContents);
+    try {
+      openFrame([{ id: 'local' }], 'local');
+      expect(framePageLoads()).toEqual([]);
+      await invoke(RAIL.SET_ENABLED, local(), { enabled: false });
+      const [, listener] = local().once.mock.calls.find(([name]) => name === 'did-finish-load') as [
+        string,
+        () => void,
+      ];
+      listener();
+      expect(framePageLoads()).toEqual([]);
+    } finally {
+      fakes.webContents = fakes.originalWebContents;
+    }
+  });
+
   it('loads when the rail is turned on', async () => {
     setMachineRailEnabledFlag(false);
     openFrame([{ id: 'local' }], 'local');
@@ -1152,17 +1195,23 @@ describe('the frame page', () => {
     expect(fakes.menuPopups).toHaveLength(1);
     expect(fakes.menuPopups[0].options).toMatchObject({ x: 56, y: 120 });
 
-    // Once ready, popup and tooltip commands route to the shown machine view.
+    // Once ready, popup and tooltip commands route to the shown machine view
+    // and focus the shown view when the frame is focused so keyboard menu navigation works.
+    fakes.window.isFocused = () => true;
     await invoke(RAIL.READY, local());
+    local().focus.mockClear();
     await invoke(RAIL.OPEN_ADD_MENU, framePage(), { y: 120 });
     expect(local().send).toHaveBeenCalledWith(RAIL.POPUP_COMMAND, { kind: 'add-menu', y: 120 });
+    expect(local().focus).toHaveBeenCalledTimes(1);
 
+    local().focus.mockClear();
     await invoke(RAIL.OPEN_ITEM_MENU, framePage(), { id: 'b', y: 80 });
     expect(local().send).toHaveBeenCalledWith(RAIL.POPUP_COMMAND, {
       kind: 'item-menu',
       id: 'b',
       y: 80,
     });
+    expect(local().focus).toHaveBeenCalledTimes(1);
 
     await invoke(RAIL.SET_TOOLTIP, framePage(), { tooltip: { label: 'Build box', y: 92 } });
     expect(local().send).toHaveBeenCalledWith(RAIL.POPUP_COMMAND, {

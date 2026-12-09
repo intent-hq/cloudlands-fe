@@ -187,7 +187,7 @@ export const selectRailBackdropInputs = store.createSelector((state): RailBackdr
     enabled: state.machineRail?.enabled ?? false,
     tint: connectionShellTintColor(record?.accent, record?.isLocal ?? true),
     opaque: !(state.userPreferences?.shellTransparencyEnabled ?? true),
-    theme: `${state.theme?.name}:${state.theme?.activePresetId}:${state.theme?.hasCustomTheme}:${state.userPreferences?.languagePreference ?? ''}`,
+    theme: `${state.theme?.name}:${state.theme?.activePresetId}:${state.theme?.hasCustomTheme}:${state.theme?.customThemeName ?? ''}:${state.userPreferences?.languagePreference ?? ''}`,
   };
   const last = lastBackdropInputs;
   if (

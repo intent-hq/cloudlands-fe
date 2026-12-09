@@ -40,6 +40,7 @@
     onOpenAddMenu?: (anchor: HTMLElement) => void;
     onOpenItemMenu?: (event: MouseEvent, item: FrameRailItem, anchor: HTMLElement) => void;
     onHoverTooltip?: (tooltip: FrameRailTooltipPayload | null) => void;
+    onDragStart?: () => void;
     onEscape?: () => void;
     /** Render Bits UI tooltips inside this document (previews/tests) instead of relaying via `onHoverTooltip`. */
     inlineTooltips?: boolean;
@@ -72,6 +73,7 @@
     onOpenAddMenu,
     onOpenItemMenu,
     onHoverTooltip,
+    onDragStart,
     onEscape,
     inlineTooltips = false,
     quietAllTooltips = false,
@@ -220,7 +222,7 @@
   function startDrag(event: PointerEvent, item: FrameRailItem, group: RailGroup, index: number) {
     suppressClick = false;
     drag = null;
-    if (event.button !== 0) return;
+    if (event.button !== 0 || event.ctrlKey) return;
     const entry = event.currentTarget as HTMLElement;
     const slots = railList?.querySelectorAll<HTMLElement>(`[data-rail-group="${group}"]`);
     const centers = [...(slots ?? [])].map((slot) => slot.offsetTop + slot.offsetHeight / 2);
@@ -257,6 +259,7 @@
       if (Math.abs(dy) < DRAG_THRESHOLD_PX) return;
       drag.active = true;
       clearRelayedTooltip();
+      onDragStart?.();
       drag.entry.setPointerCapture(event.pointerId);
     }
     drag.dy = dy;

@@ -147,14 +147,28 @@ function* shownWorker({ payload: shown }: SelectorChannelPayload<boolean>) {
 /** The probe the backdrop colours are resolved from (styled in app.css). */
 const BACKDROP_PROBE_CLASS = 'machine-rail-backdrop-probe';
 
+const VALID_THEME_VAR_NAME = /^--[a-zA-Z0-9-]+$/;
+const VALID_THEME_VAR_VALUE = /^[\w\s().,%#/'"-]*$/;
+const MAX_THEME_VARS = 128;
+
 function readInlineThemeCssVars(): Record<string, string> {
   const vars: Record<string, string> = {};
   const style = document.documentElement.style;
-  for (let i = 0; i < style.length; i++) {
+  let count = 0;
+  for (let i = 0; i < style.length && count < MAX_THEME_VARS; i++) {
     const name = style.item(i);
-    if (!name.startsWith('--')) continue;
+    if (name.length < 3 || name.length > 64 || !VALID_THEME_VAR_NAME.test(name)) continue;
     const value = style.getPropertyValue(name).trim();
-    if (value) vars[name] = value;
+    if (
+      !value ||
+      value.length > 256 ||
+      !VALID_THEME_VAR_VALUE.test(value) ||
+      /\burl\s*\(/i.test(value)
+    ) {
+      continue;
+    }
+    vars[name] = value;
+    count += 1;
   }
   return vars;
 }

@@ -13,9 +13,9 @@
   import { onMount } from 'svelte';
   import MachineRailStrip from '$features/machine-rail/MachineRailStrip.svelte';
   import { WINDOW_TITLEBAR_HEIGHT_PX } from '$lib/components/layout/titlebar-geometry';
+  import { applyLanguagePreference, getActiveLocale } from '$lib/i18n/locale';
   import { Screen } from '$lib/components/patterns/screen';
   import type { FrameBridge } from '$shared/frame-route';
-  import { locales, setLocale } from '$shared/paraglide/runtime.js';
   import {
     MACHINE_RAIL_WIDTH_PX,
     type FrameRailItem,
@@ -26,6 +26,7 @@
 
   let backdrop = $state<MachineRailBackdrop | null>(null);
   let rail = $state<FrameRailSnapshot | null>(null);
+  let activeLocale = $state(getActiveLocale());
   let backdropPushed = false;
   let railPushed = false;
   let appliedThemeVarKeys: string[] = [];
@@ -46,12 +47,9 @@
         appliedThemeVarKeys.push(key);
       }
     }
-    if (next?.locale && (locales as readonly string[]).includes(next.locale)) {
-      try {
-        setLocale(next.locale as (typeof locales)[number], { reload: false });
-      } catch {
-        // Keep current locale if the tag cannot be applied.
-      }
+    if (next?.locale) {
+      applyLanguagePreference(next.locale);
+      activeLocale = getActiveLocale();
     }
   }
 
@@ -98,11 +96,38 @@
         if (!railPushed && initial) rail = initial;
       })
       .catch(() => {});
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') handleEscape();
+    };
+    window.addEventListener('keydown', onKeyDown);
     return () => {
+      window.removeEventListener('keydown', onKeyDown);
       offBackdrop();
       offRail();
     };
   });
+
+  function handleFramePointerDown(event: PointerEvent) {
+    const target = event.target instanceof Element ? event.target : null;
+    // Let the + button toggle its own menu and let right-click / macOS Ctrl+click
+    // retarget an item menu without pre-dismissing it.
+    if (target?.closest('[data-testid="machine-rail-add"]')) return;
+    if (
+      (event.button === 2 || (event.button === 0 && event.ctrlKey)) &&
+      target?.closest('[data-testid="machine-rail-item"], [data-rail-group]')
+    ) {
+      return;
+    }
+    void getBridge()
+      ?.closePopups()
+      .catch(() => {});
+  }
+
+  function handleDragStart() {
+    void getBridge()
+      ?.closePopups()
+      .catch(() => {});
+  }
 
   function handleSelect(id: string) {
     const bridge = getBridge();
@@ -156,10 +181,12 @@
     <span style:background-color={backdrop?.tint ?? 'transparent'}></span>
   </div>
   {#if rail?.shown}
+    <!-- svelte-ignore a11y_no_static_element_interactions (outside-click dismissal across WebContents boundary) -->
     <div
       class="relative z-10 flex h-full flex-col bg-transparent"
       style:width="{MACHINE_RAIL_WIDTH_PX}px"
       data-testid="frame-rail-host"
+      onpointerdown={handleFramePointerDown}
     >
       <div
         class="app-drag-region shrink-0"
@@ -167,16 +194,19 @@
         aria-hidden="true"
       ></div>
       <div class="flex min-h-0 flex-1 bg-transparent pb-2 pl-2">
-        <MachineRailStrip
-          shown={rail.shown}
-          items={rail.items}
-          onSelect={handleSelect}
-          onReorder={handleReorder}
-          onOpenAddMenu={handleOpenAddMenu}
-          onOpenItemMenu={handleOpenItemMenu}
-          onHoverTooltip={handleHoverTooltip}
-          onEscape={handleEscape}
-        />
+        {#key activeLocale}
+          <MachineRailStrip
+            shown={rail.shown}
+            items={rail.items}
+            onSelect={handleSelect}
+            onReorder={handleReorder}
+            onOpenAddMenu={handleOpenAddMenu}
+            onOpenItemMenu={handleOpenItemMenu}
+            onHoverTooltip={handleHoverTooltip}
+            onDragStart={handleDragStart}
+            onEscape={handleEscape}
+          />
+        {/key}
       </div>
     </div>
   {/if}

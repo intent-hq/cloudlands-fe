@@ -77,7 +77,6 @@ export interface FrameRailSnapshot {
   shown: boolean;
   /** Own machines first, then guest hosts, each in rail order. */
   items: FrameRailItem[];
-  platform: 'darwin' | 'win32' | 'linux';
 }
 
 export interface FrameRailTooltipPayload {

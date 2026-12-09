@@ -11,7 +11,7 @@
    * health/modals intact.
    */
   import { faPlus, faUsers } from '@fortawesome/free-solid-svg-icons';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import Fa from 'svelte-fa';
   import DeviceIcon from '$lib/components/DeviceIcon.svelte';
   import DaemonStatusIndicator from '$lib/components/layout/DaemonStatusIndicator.svelte';
@@ -116,8 +116,16 @@
       if (!target) return;
       if (target.own) {
         itemMenuOpen = false;
+        const reopen = statusMenuOpen && statusMenuY !== command.y;
         statusMenuY = command.y;
-        statusMenuOpen = true;
+        if (reopen) {
+          statusMenuOpen = false;
+          void tick().then(() => {
+            statusMenuOpen = true;
+          });
+        } else {
+          statusMenuOpen = true;
+        }
         return;
       }
       statusMenuOpen = false;
@@ -133,6 +141,22 @@
     if (!event || event.seq === lastPopupSeq) return;
     lastPopupSeq = event.seq;
     untrack(() => handleCommand(event.command));
+  });
+
+  // Reset transient popup/tooltip state whenever the rail hides or the targeted
+  // machine leaves the rail externally, so stale overlays never resurface later.
+  $effect(() => {
+    if (!$railShown$) {
+      closeAllMenus();
+      tooltip = null;
+    }
+  });
+
+  $effect(() => {
+    if (itemMenuOpen && !itemMenuItem) {
+      itemMenuOpen = false;
+      itemMenuId = null;
+    }
   });
 
   function removeFromRail(id: string) {
@@ -206,20 +230,28 @@
 {/snippet}
 
 {#if $railShown$}
-  <!-- Zero-size fixed anchors along the left edge (x = 0 = right edge of the standalone rail). -->
-  <span
-    bind:this={addAnchorEl}
-    class="pointer-events-none fixed left-0 size-0"
-    style:top="{scaledY(addMenuY)}px"
-    aria-hidden="true"
-  ></span>
+  <!-- Zero-size fixed anchors along the left edge (x = 0 = right edge of the standalone rail).
+       Keyed by coordinate/id so Floating UI gets a fresh anchor element and immediately re-measures
+       when switching directly between machines or moving anchor positions. -->
+  {#key addMenuY}
+    <span
+      bind:this={addAnchorEl}
+      class="pointer-events-none fixed left-0 size-0"
+      style:top="{scaledY(addMenuY)}px"
+      data-testid="machine-rail-add-anchor"
+      aria-hidden="true"
+    ></span>
+  {/key}
 
-  <span
-    bind:this={itemAnchorEl}
-    class="pointer-events-none fixed left-0 size-0"
-    style:top="{scaledY(itemMenuY)}px"
-    aria-hidden="true"
-  ></span>
+  {#key `${itemMenuId ?? ''}:${itemMenuY}`}
+    <span
+      bind:this={itemAnchorEl}
+      class="pointer-events-none fixed left-0 size-0"
+      style:top="{scaledY(itemMenuY)}px"
+      data-testid="machine-rail-item-anchor"
+      aria-hidden="true"
+    ></span>
+  {/key}
 
   {#if ownItem}
     <span

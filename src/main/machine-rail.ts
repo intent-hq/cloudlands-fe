@@ -213,12 +213,6 @@ function isRailShown(window: BrowserWindowType): boolean {
   return isMachineRailEnabled() && rail.machineIds.length > 1;
 }
 
-function railPlatform(): FrameRailSnapshot['platform'] {
-  if (process.platform === 'darwin') return 'darwin';
-  if (process.platform === 'win32') return 'win32';
-  return 'linux';
-}
-
 function isRecordUpdatable(
   record: ConnectionRecord,
   connectedIds: readonly string[],
@@ -280,7 +274,6 @@ function buildFrameRailSnapshot(
     enabled: state.enabled,
     shown: state.enabled && state.machineIds.length > 1,
     items: [...items.filter((item) => !item.guest), ...items.filter((item) => item.guest)],
-    platform: railPlatform(),
   };
 }
 
@@ -384,27 +377,35 @@ function pushBackdrop(window: BrowserWindowType): void {
 function ensureFramePage(window: BrowserWindowType): void {
   if (!isMachineRailEnabled() || window.isDestroyed() || !isFrameWindow(window)) return;
   const page = window.webContents;
-  if (page.isDestroyed() || page.getURL() !== '' || framePageRequested.has(window)) return;
-  framePageRequested.add(window);
+  if (page.isDestroyed() || page.getURL() !== '' || framePageState.get(window) === 'loaded') return;
   const load = (): void => {
-    if (window.isDestroyed() || page.isDestroyed()) return;
+    if (
+      !isMachineRailEnabled() ||
+      window.isDestroyed() ||
+      page.isDestroyed() ||
+      framePageState.get(window) === 'loaded'
+    ) {
+      return;
+    }
+    framePageState.set(window, 'loaded');
     page
       .loadURL(buildLoadUrl(FRAME_ROUTE))
       .catch((error: unknown) => logger.error('Failed to load the frame page', error as Error));
   };
   // Multi-machine frames show the standalone rail immediately on the left edge,
-  // so boot the lightweight frame page right away instead of waiting for the
-  // machine view to finish loading.
+  // so boot the lightweight frame page right away (upgrading any deferred load).
   if (isRailShown(window)) {
     load();
     return;
   }
+  if (framePageState.get(window) === 'deferred') return;
+  framePageState.set(window, 'deferred');
   const shown = getShownRendererWebContents(window);
   if (shown === page || shown.isDestroyed() || !shown.isLoading()) load();
   else shown.once('did-finish-load', load);
 }
 
-const framePageRequested = new WeakSet<BrowserWindowType>();
+const framePageState = new WeakMap<BrowserWindowType, 'deferred' | 'loaded'>();
 
 function layoutViews(window: BrowserWindowType): void {
   if (window.isDestroyed()) return;
@@ -1137,7 +1138,16 @@ function railCallerWindowOf(sender: Electron.WebContents): BrowserWindowType {
   return window;
 }
 
-function formatFallbackMachineLabel(record: ConnectionRecord): string {
+function formatFallbackMachineLabel(record: {
+  id: string;
+  isLocal: boolean;
+  guest?: boolean;
+  label: string;
+  hostname?: string | null;
+  host?: string | null;
+  port?: number | null;
+}): string {
+  if (record.guest) return record.hostname?.trim() || record.label || record.id;
   if (record.isLocal) return 'This computer';
   const label = record.label.trim();
   const address = record.host && record.port != null ? `${record.host}:${record.port}` : '';
@@ -1181,7 +1191,7 @@ async function popupNativeAddMenu(window: BrowserWindowType, y: number): Promise
     const snapshot = buildFrameRailSnapshot(window, directory);
     for (const item of snapshot.items) {
       template.push({
-        label: item.isLocal ? 'This computer' : item.hostname?.trim() || item.label || item.id,
+        label: formatFallbackMachineLabel(item),
         click: () => removeMachine(window, item.id),
       });
     }
@@ -1336,6 +1346,10 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
           isMachineReady(window, selectedId) &&
           sendPopupCommand(window, { kind: 'add-menu', y })
         ) {
+          const shown = getShownRendererWebContents(window);
+          if (window.isFocused() && shown !== window.webContents && !shown.isDestroyed()) {
+            shown.focus();
+          }
           return { ok: true };
         }
         await popupNativeAddMenu(window, y);
@@ -1357,6 +1371,10 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
           isMachineReady(window, selectedId) &&
           sendPopupCommand(window, { kind: 'item-menu', id, y })
         ) {
+          const shown = getShownRendererWebContents(window);
+          if (window.isFocused() && shown !== window.webContents && !shown.isDestroyed()) {
+            shown.focus();
+          }
           return { ok: true };
         }
         await popupNativeItemMenu(window, id, y);

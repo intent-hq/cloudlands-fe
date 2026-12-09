@@ -72,7 +72,7 @@ describe('frame page preload', () => {
   });
 
   it('reads, follows, and forwards standalone frame rail actions on the allowlisted channels', async () => {
-    const snapshot = { enabled: true, shown: true, items: [], platform: 'darwin' as const };
+    const snapshot = { enabled: true, shown: true, items: [] };
     electron.invoke.mockResolvedValueOnce(snapshot);
     await expect(bridge().getRail()).resolves.toEqual(snapshot);
     expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.GET_FRAME_RAIL, {});
