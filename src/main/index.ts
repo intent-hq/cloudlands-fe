@@ -135,7 +135,7 @@ setTimeout(() => {
 
 // Now import everything else
 import type { BrowserWindow as BrowserWindowType } from 'electron';
-import { dialog, protocol, session } from 'electron';
+import { dialog, powerMonitor, protocol, session } from 'electron';
 import {
   inAppFileDialogsEnabled,
   pickFilesInApp,
@@ -419,7 +419,9 @@ import {
   disposeAllBackendClients,
   isSameHostBackendActive,
   getBackendClientForId,
+  setPresenceUserIdle,
 } from '../features/backend/main/backend.ipc';
+import { watchUserIdle } from '../features/backend/main/user-idle';
 import { createDaemonLinks } from '../features/dev-console/main/daemon-links';
 import { registerWorkspaceTransferHandlers } from '../features/backend/main/workspace-transfer.ipc';
 import { registerWorkspaceImportHandlers } from '../features/backend/main/workspace-import.ipc';
@@ -1713,6 +1715,7 @@ const bootFlow = app.whenReady().then(async () => {
     }),
   );
   setupPowerStateIPC();
+  watchUserIdle(powerMonitor, setPresenceUserIdle);
   await setupConfigIPC();
   registerFileDialogHandlers(); // In-app file chooser (INTENT_IN_APP_PICKER)
   if (inAppFileDialogsEnabled()) {

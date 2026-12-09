@@ -294,3 +294,28 @@ it('merges conversation targets across windows independently of agent typing and
     conversationId: 'c1',
   });
 });
+
+describe('stepping away from the computer', () => {
+  it('resends unchanged focus with idle to every backend that has a window, and once back', async () => {
+    const request = vi.fn().mockResolvedValue({ ok: true, typingSource: 'source' });
+    const aggregator = new PresenceAggregator(request);
+    const focus = [{ workspaceId: 'ws-1' }];
+    await aggregator.report('one', 1, { focus });
+    await aggregator.report('two', 2, { focus });
+    aggregator.dropWindow(2);
+    await Promise.resolve();
+    request.mockClear();
+
+    aggregator.setIdle(true);
+    aggregator.setIdle(true);
+    await Promise.resolve();
+    expect(request.mock.calls).toEqual([['one', { focus, typing: null, idle: true }]]);
+
+    await aggregator.report('one', 1, { focus });
+    expect(request).toHaveBeenCalledTimes(1);
+
+    aggregator.setIdle(false);
+    await Promise.resolve();
+    expect(request).toHaveBeenLastCalledWith('one', { focus, typing: null });
+  });
+});

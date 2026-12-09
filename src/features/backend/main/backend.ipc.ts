@@ -4241,6 +4241,11 @@ const presenceAggregator = new PresenceAggregator((backendId, params) =>
 );
 const presenceTrackedWebContents = new Set<number>();
 
+/** Nobody is using the computer (see `watchUserIdle`); presence carries it. */
+export function setPresenceUserIdle(idle: boolean): void {
+  presenceAggregator.setIdle(idle);
+}
+
 function registerPresenceHandlers(): void {
   ipcMain.handle(
     PRESENCE.REPORT,

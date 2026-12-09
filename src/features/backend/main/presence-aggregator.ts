@@ -57,6 +57,7 @@ function focusKey(item: PresenceFocusItem): string {
 export class PresenceAggregator {
   private readonly backends = new Map<string, BackendState>();
   private typingSeq = 0;
+  private idle = false;
 
   constructor(private readonly request: PresenceRequest) {}
 
@@ -86,6 +87,18 @@ export class PresenceAggregator {
     });
     await this.flush(backendId);
     return backend.unsupported ? null : backend.typingSource;
+  }
+
+  /**
+   * The person at this computer stepped away or came back: every backend
+   * with a window hears it, so phones linked to it can buzz again.
+   */
+  setIdle(idle: boolean): void {
+    if (this.idle === idle) return;
+    this.idle = idle;
+    for (const [backendId, backend] of this.backends) {
+      if (backend.windows.size > 0) void this.flush(backendId);
+    }
   }
 
   /**
@@ -137,6 +150,7 @@ export class PresenceAggregator {
       focus: [...focus.values()],
       typing,
       ...(discussionTyping ? { discussionTyping } : {}),
+      ...(this.idle ? { idle: true } : {}),
     };
   }
 
@@ -184,7 +198,7 @@ export class PresenceAggregator {
     const params = this.merged(backendId);
     // A non-null typing target is an intentional pulse, even when unchanged.
     // Focus is a set: window arrival order and duplicate items do not matter.
-    const focus = JSON.stringify(params.focus.map(focusKey).sort());
+    const focus = JSON.stringify([params.focus.map(focusKey).sort(), params.idle === true]);
     if (!params.typing && !params.discussionTyping && backend.lastSuccessfulFocus === focus) return;
     const generation = backend.generation;
     // A failed write may have landed daemon-side; never reuse the old success.
