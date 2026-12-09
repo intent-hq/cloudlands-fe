@@ -21,25 +21,23 @@ export function watchUserIdle(
   onChange: (idle: boolean) => void,
 ): () => void {
   let idle = false;
+  // Waking a sleeping computer does not unlock it: each clears only its own.
   let locked = false;
+  let suspended = false;
   const update = () => {
-    const next = locked || monitor.getSystemIdleTime() >= USER_IDLE_SECONDS;
+    const next = locked || suspended || monitor.getSystemIdleTime() >= USER_IDLE_SECONDS;
     if (next === idle) return;
     idle = next;
     onChange(idle);
   };
-  const away = () => {
-    locked = true;
+  const set = (apply: () => void) => () => {
+    apply();
     update();
   };
-  const back = () => {
-    locked = false;
-    update();
-  };
-  monitor.on('lock-screen', away);
-  monitor.on('suspend', away);
-  monitor.on('unlock-screen', back);
-  monitor.on('resume', back);
+  monitor.on('lock-screen', set(() => (locked = true)));
+  monitor.on('unlock-screen', set(() => (locked = false)));
+  monitor.on('suspend', set(() => (suspended = true)));
+  monitor.on('resume', set(() => (suspended = false)));
   const timer = setInterval(update, POLL_MS);
   timer.unref?.();
   return () => clearInterval(timer);
