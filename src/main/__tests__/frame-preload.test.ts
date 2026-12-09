@@ -30,13 +30,30 @@ describe('frame page preload', () => {
 
   const bridge = () => electron.exposed.get('frameBridge') as FrameBridge;
 
-  it('exposes only the backdrop bridge, no general app IPC', () => {
+  it('exposes only the frame backdrop and rail bridge, no general app IPC', () => {
     expect([...electron.exposed.keys()]).toEqual(['frameBridge']);
-    expect(Object.keys(bridge()).sort()).toEqual(['getBackdrop', 'onBackdrop']);
+    expect(Object.keys(bridge()).sort()).toEqual([
+      'closePopups',
+      'focusShown',
+      'getBackdrop',
+      'getRail',
+      'onBackdrop',
+      'onRail',
+      'openAddMenu',
+      'openItemMenu',
+      'reorderMachines',
+      'selectMachine',
+      'setTooltip',
+    ]);
   });
 
   it('reads and follows the backdrop on the machine rail channels', async () => {
-    const backdrop = { background: 'black', tint: 'teal', reducedMotion: false };
+    const backdrop = {
+      background: 'black',
+      tint: 'teal',
+      reducedMotion: false,
+      themeMode: 'dark' as const,
+    };
     electron.invoke.mockResolvedValueOnce(backdrop);
     await expect(bridge().getBackdrop()).resolves.toEqual(backdrop);
     expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.GET_BACKDROP, {});
@@ -52,5 +69,52 @@ describe('frame page preload', () => {
     expect(seen).toEqual([backdrop]);
     off();
     expect(electron.removeListener).toHaveBeenCalledWith(channel, listener);
+  });
+
+  it('reads, follows, and forwards standalone frame rail actions on the allowlisted channels', async () => {
+    const snapshot = { enabled: true, shown: true, items: [], platform: 'darwin' as const };
+    electron.invoke.mockResolvedValueOnce(snapshot);
+    await expect(bridge().getRail()).resolves.toEqual(snapshot);
+    expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.GET_FRAME_RAIL, {});
+
+    const seen: unknown[] = [];
+    const off = bridge().onRail((next) => seen.push(next));
+    const [channel, listener] = electron.on.mock.calls.at(-1) as [
+      string,
+      (event: unknown, next: unknown) => void,
+    ];
+    expect(channel).toBe(IPC_CHANNELS.MACHINE_RAIL.FRAME_RAIL_CHANGED);
+    listener({}, snapshot);
+    expect(seen).toEqual([snapshot]);
+    off();
+    expect(electron.removeListener).toHaveBeenCalledWith(channel, listener);
+
+    await bridge().selectMachine('b');
+    expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.SELECT, { id: 'b' });
+    await bridge().reorderMachines(['b', 'local']);
+    expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.REORDER, {
+      machineIds: ['b', 'local'],
+    });
+    await bridge().openAddMenu(120);
+    expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.OPEN_ADD_MENU, {
+      y: 120,
+    });
+    await bridge().openItemMenu('b', 84);
+    expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.OPEN_ITEM_MENU, {
+      id: 'b',
+      y: 84,
+    });
+    await bridge().setTooltip({ label: 'Build box', y: 64 });
+    expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.SET_TOOLTIP, {
+      tooltip: { label: 'Build box', y: 64 },
+    });
+    await bridge().setTooltip(null);
+    expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.SET_TOOLTIP, {
+      tooltip: null,
+    });
+    await bridge().closePopups();
+    expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.CLOSE_POPUPS, {});
+    await bridge().focusShown();
+    expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.FOCUS_SHOWN, {});
   });
 });

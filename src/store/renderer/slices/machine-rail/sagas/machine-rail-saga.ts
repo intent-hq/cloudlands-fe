@@ -16,10 +16,13 @@ import { notify } from '$lib/components/patterns/notify';
 import { createLogger } from '$lib/utils/client-logger';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { m } from '$shared/paraglide/messages.js';
+import { getLocale } from '$shared/paraglide/runtime.js';
 import {
   MACHINE_HIDDEN_ATTRIBUTE,
   MACHINE_RAIL_CHANGED_EVENT,
+  MACHINE_RAIL_POPUP_COMMAND_EVENT,
   MACHINE_RAIL_TOAST_EVENT,
+  type FrameRailPopupCommand,
   type MachineRailBackdrop,
   type MachineRailHealthParams,
   type MachineRailState,
@@ -39,6 +42,7 @@ import {
 } from '../machine-rail-selectors';
 import {
   addRailMachineRequested,
+  machineRailPopupCommandReceived,
   machineRailStateReceived,
   removeRailMachineRequested,
   reorderRailMachinesRequested,
@@ -143,8 +147,20 @@ function* shownWorker({ payload: shown }: SelectorChannelPayload<boolean>) {
 /** The probe the backdrop colours are resolved from (styled in app.css). */
 const BACKDROP_PROBE_CLASS = 'machine-rail-backdrop-probe';
 
+function readInlineThemeCssVars(): Record<string, string> {
+  const vars: Record<string, string> = {};
+  const style = document.documentElement.style;
+  for (let i = 0; i < style.length; i++) {
+    const name = style.item(i);
+    if (!name.startsWith('--')) continue;
+    const value = style.getPropertyValue(name).trim();
+    if (value) vars[name] = value;
+  }
+  return vars;
+}
+
 /**
- * This renderer's backdrop as resolved colours, read once the theme for this
+ * This renderer's backdrop and theme tokens, read once the theme for this
  * frame has been applied to the page.
  */
 async function resolveBackdrop(inputs: RailBackdropInputs): Promise<MachineRailBackdrop | null> {
@@ -156,7 +172,22 @@ async function resolveBackdrop(inputs: RailBackdropInputs): Promise<MachineRailB
   document.body.append(probe);
   const background = getComputedStyle(probe).backgroundColor;
   probe.remove();
-  return { background, tint: inputs.tint, reducedMotion: prefersReducedMotion() };
+  const themeMode = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+  const themeCssVars = readInlineThemeCssVars();
+  let locale: string | undefined;
+  try {
+    locale = getLocale();
+  } catch {
+    locale = undefined;
+  }
+  return {
+    background,
+    tint: inputs.tint,
+    reducedMotion: prefersReducedMotion(),
+    themeMode,
+    ...(Object.keys(themeCssVars).length > 0 ? { themeCssVars } : {}),
+    ...(locale ? { locale } : {}),
+  };
 }
 
 /**
@@ -302,6 +333,24 @@ function* showForwardedToasts(channel: EventChannel<MachineRailToastEvent>) {
   }
 }
 
+function createPopupCommandChannel(): EventChannel<FrameRailPopupCommand> {
+  return eventChannel<FrameRailPopupCommand>((emit) => {
+    const api = getApi();
+    if (!api?.on) return () => {};
+    const listenerId = api.on(MACHINE_RAIL_POPUP_COMMAND_EVENT, (payload: FrameRailPopupCommand) =>
+      emit(payload),
+    );
+    return () => api.offById(MACHINE_RAIL_POPUP_COMMAND_EVENT, listenerId);
+  }, buffers.expanding<FrameRailPopupCommand>());
+}
+
+function* mirrorPopupCommands(channel: EventChannel<FrameRailPopupCommand>) {
+  while (true) {
+    const command = yield* take(channel);
+    yield* put(machineRailPopupCommandReceived(command));
+  }
+}
+
 function* mirrorPushes(channel: EventChannel<MachineRailState>) {
   while (true) {
     const state = yield* take(channel);
@@ -337,6 +386,7 @@ export function* machineRailSaga() {
   // Subscribe before the first read so a push in between is not lost.
   const channel = createChangedChannel();
   yield* fork(mirrorPushes, channel);
+  yield* fork(mirrorPopupCommands, createPopupCommandChannel());
   yield* fork(showForwardedToasts, createToastChannel());
   yield* fork(reportReady);
   try {

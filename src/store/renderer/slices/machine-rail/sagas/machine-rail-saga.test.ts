@@ -234,6 +234,8 @@ describe('machineRailSaga', () => {
         // A remote machine with no accent picked gets the default accent's tint.
         tint: expect.not.stringMatching(/^transparent$/),
         reducedMotion: expect.any(Boolean),
+        themeMode: expect.stringMatching(/^(dark|light)$/),
+        locale: expect.any(String),
       });
       task.cancel();
     });

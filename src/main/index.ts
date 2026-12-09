@@ -413,7 +413,9 @@ import {
   listMachineRailCandidateIds,
   listSavedMachineIds,
   onAnyBackendStatus,
+  readMachineRailDirectory,
   retryBackendConnection,
+  triggerMachineRailBackendUpdate,
   disposeAllBackendClients,
   isSameHostBackendActive,
   getBackendClientForId,
@@ -1801,6 +1803,8 @@ const bootFlow = app.whenReady().then(async () => {
     disconnect: (backendId) => {
       if (!isShuttingDown) disconnectBackendClient(backendId);
     },
+    readDirectory: readMachineRailDirectory,
+    updateBackend: triggerMachineRailBackendUpdate,
   });
   markRendererWindowsAllowed();
   await startDockLab();

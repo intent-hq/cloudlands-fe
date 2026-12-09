@@ -55,6 +55,11 @@ export const selectMachineRailShown = store.createSelector(
   (state): boolean => !!state.machineRail?.enabled && state.machineRail.machineIds.length > 1,
 );
 
+/** Latest popup/tooltip command relayed from the standalone frame rail. */
+export const selectMachineRailPopupEvent = store.createSelector(
+  (state) => state.machineRail?.popupEvent ?? null,
+);
+
 /**
  * The window's machines in rail order, joined with their saved records: the
  * user's own machines first, then the hosts joined as a guest.
@@ -104,6 +109,26 @@ export const selectMachineRailItems = store.createSelector((state): MachineRailI
   return [...items.filter((item) => !item.guest), ...items.filter((item) => item.guest)];
 });
 
+/**
+ * Ordered machine IDs matching the rail's visual order (own machines first,
+ * then guest hosts). Used by keyboard shortcuts without binding to a DOM rail.
+ */
+export const selectOrderedRailMachineIds = store.createSelector((state): string[] => {
+  const rail = state.machineRail;
+  if (!rail?.enabled) return [];
+  const own: string[] = [];
+  const guests: string[] = [];
+  for (const id of rail.machineIds) {
+    const isGuest =
+      !getItem(state.connections.connections, id) &&
+      !!state.guestSessions &&
+      getItem(state.guestSessions.sessions, id) !== undefined;
+    if (isGuest) guests.push(id);
+    else own.push(id);
+  }
+  return [...own, ...guests];
+});
+
 /** Saved machines that can still be added to this window's rail. */
 export const selectMachineRailCandidates = store.createSelector((state): ConnectionRecord[] => {
   const inRail = new Set(state.machineRail.machineIds);
@@ -149,7 +174,7 @@ export interface RailBackdropInputs {
   tint: string;
   /** Shell transparency is off: the backdrop is the opaque shell colour. */
   opaque: boolean;
-  /** Changes whenever the theme does, so the colours are resolved again. */
+  /** Changes whenever the theme or language does, so frame chrome resolves again. */
   theme: string;
 }
 
@@ -162,7 +187,7 @@ export const selectRailBackdropInputs = store.createSelector((state): RailBackdr
     enabled: state.machineRail?.enabled ?? false,
     tint: connectionShellTintColor(record?.accent, record?.isLocal ?? true),
     opaque: !(state.userPreferences?.shellTransparencyEnabled ?? true),
-    theme: `${state.theme?.name}:${state.theme?.activePresetId}:${state.theme?.hasCustomTheme}`,
+    theme: `${state.theme?.name}:${state.theme?.activePresetId}:${state.theme?.hasCustomTheme}:${state.userPreferences?.languagePreference ?? ''}`,
   };
   const last = lastBackdropInputs;
   if (
