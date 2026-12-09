@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.446.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.446.7...v2.446.8) (2026-12-09)
+
+
+### 🐛 Bug Fixes
+
+* **media:** allow video full screen in app windows ([#5596](https://github.com/intent-hq/cloudlands-fe/issues/5596)) ([b4aecff](https://github.com/intent-hq/cloudlands-fe/commit/b4aecff0f600fc4a5330e7911c0f9a8dbbc4c6f9))
+
 ## [2.446.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.446.6...v2.446.7) (2026-12-09)
 
 
