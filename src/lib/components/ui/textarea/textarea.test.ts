@@ -90,4 +90,59 @@ describe('Textarea', () => {
     expect(textarea.style.height).toBe('72px');
     expect(textarea.getAttribute('aria-describedby')).toBe(getByRole('alert').id);
   });
+
+  it('disables manual resizing and hides overflow for auto-resizing inline textareas', () => {
+    const { getByRole } = render(Textarea, {
+      props: {
+        'aria-label': 'Inline auto-resize',
+        variant: 'inline',
+        autoResize: true,
+      },
+    });
+    const inlineAutoResize = getByRole('textbox', { name: 'Inline auto-resize' });
+    const inlineAutoResizeClasses = inlineAutoResize.className.split(/\s+/);
+    expect(inlineAutoResize.dataset.variant).toBe('inline');
+    expect(inlineAutoResizeClasses).toContain('resize-none');
+    expect(inlineAutoResizeClasses).toContain('overflow-hidden');
+    expect(inlineAutoResizeClasses).not.toContain('min-h-20');
+
+    const { getByRole: getExpand } = render(Textarea, {
+      props: {
+        'aria-label': 'Inline expand-to-fit',
+        variant: 'inline',
+        doesExpandToFit: true,
+      },
+    });
+    const inlineExpandClasses = getExpand('textbox', {
+      name: 'Inline expand-to-fit',
+    }).className.split(/\s+/);
+    expect(inlineExpandClasses).toContain('resize-none');
+    expect(inlineExpandClasses).toContain('overflow-hidden');
+
+    const { getByRole: getStaticInline } = render(Textarea, {
+      props: {
+        'aria-label': 'Inline static',
+        variant: 'inline',
+      },
+    });
+    const staticInlineClasses = getStaticInline('textbox', {
+      name: 'Inline static',
+    }).className.split(/\s+/);
+    expect(staticInlineClasses).not.toContain('resize-none');
+    expect(staticInlineClasses).not.toContain('overflow-hidden');
+
+    const { getByRole: getOverriddenInline } = render(Textarea, {
+      props: {
+        'aria-label': 'Inline custom resize',
+        variant: 'inline',
+        autoResize: true,
+        class: 'resize-y',
+      },
+    });
+    const overriddenClasses = getOverriddenInline('textbox', {
+      name: 'Inline custom resize',
+    }).className.split(/\s+/);
+    expect(overriddenClasses).toContain('resize-y');
+    expect(overriddenClasses).not.toContain('resize-none');
+  });
 });

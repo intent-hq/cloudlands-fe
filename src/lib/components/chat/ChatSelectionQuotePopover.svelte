@@ -188,7 +188,7 @@
         placeholder={m.chat_selectionQuote_input_placeholder()}
         aria-label={m.chat_selectionQuote_input_ariaLabel()}
         data-testid="chat-selection-quote-input"
-        class="min-w-0 flex-1 resize-none py-1 type-caption leading-5 placeholder:text-muted-foreground!"
+        class="min-w-0 flex-1 py-1 type-caption leading-5 placeholder:text-muted-foreground!"
       />
       <Button
         type="button"
