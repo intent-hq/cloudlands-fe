@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.445.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.444.6...v2.445.0) (2026-12-09)
+
+
+### 🚀 Features
+
+* **chat:** show quote popover immediately on text selection ([#5563](https://github.com/intent-hq/cloudlands-fe/issues/5563)) ([314bc02](https://github.com/intent-hq/cloudlands-fe/commit/314bc02601d01f8de7765d51a0c0946c59f10565))
+
 ## [2.444.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.444.5...v2.444.6) (2026-12-09)
 
 
