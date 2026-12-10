@@ -40,12 +40,13 @@ import {
   getBackendIdForIpcSender,
   getConnectedDaemonProtocolVersion,
   getLiveBackendIds,
+  isConnectedWorkspaceGuest,
 } from '../../backend/main/backend.ipc';
 import { mainEvents } from '../../../main/main-events';
 import { getFocusedWindowBackendId } from '../../../main/window';
 import { startRailMachineRenderer } from '../../../main/machine-rail-state';
 import { DirectRelay } from '../../backend/main/direct-relay';
-import { TunnelManager } from '../../backend/main/tunnel-manager';
+import { supportsGuestServicePreview, TunnelManager } from '../../backend/main/tunnel-manager';
 import {
   adoptWorkspaceForBackgroundHosting,
   hasWorkspaceShellFor,
@@ -280,6 +281,8 @@ const ResolveUrlSchema = z.object({
   url: z.string(),
   /** `rewrite-only` applies the loopback rewrite with no probe and no tunnel (display-only). */
   mode: z.enum(['full', 'rewrite-only']).optional(),
+  /** Workspace the link was opened from; selects a guest's service preview tunnel. */
+  workspaceId: z.string().min(1).optional(),
 });
 
 /**
@@ -318,7 +321,48 @@ function getDaemonLoopbackContext(
  * forwards never outlive the connection they were opened against.
  */
 const tunnelManagers = new Map<BrowserExecutionBackendContext['client'], TunnelManager>();
+/**
+ * Guest service preview tunnels: a workspace guest on a daemon advertising
+ * exact `guestServicePreview: 1` binds each `/tunnel` to one workspace
+ * (`?workspaceId=`), so it keeps one manager per (connection, workspace).
+ */
+const guestTunnelManagers = new Map<
+  BrowserExecutionBackendContext['client'],
+  Map<string, TunnelManager>
+>();
 let directRelay: DirectRelay | null = null;
+
+/** Every remote tunnel manager of one client: host-level plus guest per-workspace. */
+function tunnelManagersForClient(
+  client: BrowserExecutionBackendContext['client'],
+): TunnelManager[] {
+  const host = tunnelManagers.get(client);
+  return [...(host ? [host] : []), ...(guestTunnelManagers.get(client)?.values() ?? [])];
+}
+
+/** Every remote tunnel manager across clients. */
+function allTunnelManagers(): TunnelManager[] {
+  return [
+    ...tunnelManagers.values(),
+    ...[...guestTunnelManagers.values()].flatMap((byWorkspace) => [...byWorkspace.values()]),
+  ];
+}
+
+/**
+ * The workspace a guest tunnel binds to, or undefined for the host-level
+ * tunnel. Only a workspace guest on a daemon advertising exact
+ * `server.capabilities.guestServicePreview: 1` sends `workspaceId`
+ * (docs/protocol/methods/client-hello.md → "Guest service preview"); without
+ * it the guest keeps the host-level tunnel and its 403.
+ */
+export function guestTunnelWorkspaceId(
+  isWorkspaceGuest: boolean,
+  hello: unknown,
+  workspaceId: string | undefined,
+): string | undefined {
+  if (!isWorkspaceGuest || !workspaceId) return undefined;
+  return supportsGuestServicePreview(hello) ? workspaceId : undefined;
+}
 
 /** Read only: translate a current listener on this backend, never create a forward. */
 export function dockServiceAddress(url: string, backendId: string): string | undefined {
@@ -334,9 +378,9 @@ export function dockServiceAddress(url: string, backendId: string): string | und
       config,
       backendId !== LOCAL_CONNECTION_ID,
     ).daemonIsRemote;
-    const provider = tunnelManagers.get(client) ?? (!remote ? directRelay : null);
-    const forward = provider
-      ?.activeForwards()
+    const providers = remote ? tunnelManagersForClient(client) : directRelay ? [directRelay] : [];
+    const forward = providers
+      .flatMap((provider) => provider.activeForwards())
       .find(
         (row) => row.localPort === Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80)),
       );
@@ -375,6 +419,7 @@ export function connectedRemoteDaemonHosts(): string[] {
 
 function getBrowserTunnelProvider(
   backendContext: BrowserExecutionBackendContext,
+  workspaceId?: string,
 ): TunnelManager | DirectRelay {
   // Unlike `getDaemonLoopbackContext()`'s assume-local fallback (benign for
   // URL rewriting), the backend choice decides WHICH MACHINE a forward lands
@@ -397,9 +442,19 @@ function getBrowserTunnelProvider(
     );
   }
   if (daemonIsRemote) {
-    const existing = tunnelManagers.get(backendContext.client);
+    const guestWorkspaceId =
+      workspaceId && isConnectedWorkspaceGuest(backendContext.backendId)
+        ? guestTunnelWorkspaceId(true, backendContext.client.getAcknowledgedHello(), workspaceId)
+        : undefined;
+    const byWorkspace = guestWorkspaceId
+      ? (guestTunnelManagers.get(backendContext.client) ?? new Map<string, TunnelManager>())
+      : undefined;
+    const existing = byWorkspace
+      ? byWorkspace.get(guestWorkspaceId!)
+      : tunnelManagers.get(backendContext.client);
     if (existing) return existing;
     const tunnelManager = new TunnelManager({
+      ...(guestWorkspaceId ? { workspaceId: guestWorkspaceId } : {}),
       getConfig: () => {
         try {
           return backendContext.client.getConfig();
@@ -414,7 +469,12 @@ function getBrowserTunnelProvider(
       // once its protocolVersion confirms support (intent-hq/intent#5972).
       getProtocolVersion: () => getConnectedDaemonProtocolVersion(backendContext.backendId),
     });
-    tunnelManagers.set(backendContext.client, tunnelManager);
+    if (byWorkspace) {
+      byWorkspace.set(guestWorkspaceId!, tunnelManager);
+      guestTunnelManagers.set(backendContext.client, byWorkspace);
+    } else {
+      tunnelManagers.set(backendContext.client, tunnelManager);
+    }
     return tunnelManager;
   }
   if (!directRelay) {
@@ -441,14 +501,16 @@ function disposeTunnelManagerForClient(
   backendClient: BrowserExecutionBackendContext['client'],
 ): void {
   disposeWorkspaceForwardCleanupForClient(backendClient);
-  const tunnelManager = tunnelManagers.get(backendClient);
-  if (!tunnelManager) return;
+  const managers = tunnelManagersForClient(backendClient);
   tunnelManagers.delete(backendClient);
-  tunnelManager.dispose();
-  // dispose() drops every active forward, whose onForwardDropped hook clears
-  // its ownership entry. Remove wrappers that would otherwise retain/reuse the
-  // disposed manager after this saved remote is re-paired.
-  ownershipWrappers.delete(tunnelManager);
+  guestTunnelManagers.delete(backendClient);
+  for (const tunnelManager of managers) {
+    tunnelManager.dispose();
+    // dispose() drops every active forward, whose onForwardDropped hook clears
+    // its ownership entry. Remove wrappers that would otherwise retain/reuse
+    // the disposed manager after this saved remote is re-paired.
+    ownershipWrappers.delete(tunnelManager);
+  }
 }
 
 /** Close a forward on its owning provider; never constructs one. */
@@ -458,7 +520,7 @@ function closeOwnedForward(remotePort: number, provider?: TunnelProvider): void 
     return;
   }
   // Compatibility for registry entries recorded without a provider.
-  for (const tunnelManager of tunnelManagers.values()) tunnelManager.closeForward(remotePort);
+  for (const tunnelManager of allTunnelManagers()) tunnelManager.closeForward(remotePort);
   directRelay?.closeForward(remotePort);
 }
 
@@ -472,8 +534,9 @@ function closeOwnedForward(remotePort: number, provider?: TunnelProvider): void 
 function getOwnedBrowserTunnelProvider(
   backendContext: BrowserExecutionBackendContext,
   workspaceId?: string,
+  tunnelWorkspaceId: string | undefined = workspaceId,
 ): TunnelProvider {
-  const inner = getBrowserTunnelProvider(backendContext);
+  const inner = getBrowserTunnelProvider(backendContext, tunnelWorkspaceId);
   ensureWorkspaceForwardCleanup({
     registry: forwardOwnership,
     closeForward: closeOwnedForward,
@@ -693,10 +756,11 @@ export function registerBrowserHandlers(): void {
   // daemon's loopback); dispose both backends so the next use rebuilds them
   // against the new connection.
   mainEvents.on('backend-connection-changed', () => {
-    for (const tunnelManager of tunnelManagers.values()) {
+    for (const tunnelManager of allTunnelManagers()) {
       tunnelManager.dispose();
     }
     tunnelManagers.clear();
+    guestTunnelManagers.clear();
     if (directRelay) {
       directRelay.dispose();
       directRelay = null;
@@ -843,9 +907,10 @@ export function registerBrowserHandlers(): void {
           return await resolveBrowserUrl(
             validated.url,
             getDaemonLoopbackContext(backendContext),
-            // No workspaceId on this renderer-facing path: any forward it
-            // mints is app-lifetime (never workspace-cleaned).
-            () => getOwnedBrowserTunnelProvider(backendContext),
+            // Forwards minted on this renderer-facing path stay app-lifetime
+            // (never workspace-cleaned); the optional workspaceId only picks
+            // a workspace guest's service preview tunnel.
+            () => getOwnedBrowserTunnelProvider(backendContext, undefined, validated.workspaceId),
             { rewriteOnly: validated.mode === 'rewrite-only' },
           );
         } catch (err) {

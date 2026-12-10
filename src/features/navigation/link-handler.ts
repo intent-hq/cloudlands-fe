@@ -724,7 +724,7 @@ export async function openInBrowserPanel(
   let requestedUrl: string | undefined;
   try {
     const { resolveBrowserLinkForOpen } = await import('$lib/utils/browser-link-open');
-    const resolved = await resolveBrowserLinkForOpen(url);
+    const resolved = await resolveBrowserLinkForOpen(url, workspaceId);
     targetUrl = resolved.url;
     requestedUrl = resolved.requestedUrl;
   } catch (error) {

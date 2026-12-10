@@ -1253,7 +1253,7 @@
    */
   async function loadResolvedAliasUrl(requestedUrl: string) {
     const generation = beginNavigation();
-    const resolved = await resolveBrowserLinkUrl(requestedUrl, invoke);
+    const resolved = await resolveBrowserLinkUrl(requestedUrl, invoke, _workspaceId || undefined);
     if (generation !== navigationGeneration) {
       logger.info('Dropping superseded address-bar alias resolution', {
         requestedUrl,
@@ -1275,9 +1275,11 @@
       navigationResolvedUrl = resolved.url;
     }
     if (resolved.error && resolved.rewritten) {
-      navigationResolverError = resolved.forbidden
-        ? m.browser_linkOpen_ownerOnlyForward_error()
-        : m.browser_embedded_resolveFailed_error();
+      navigationResolverError = resolved.notShared
+        ? m.browser_linkOpen_notShared_error()
+        : resolved.forbidden
+          ? m.browser_linkOpen_ownerOnlyForward_error()
+          : m.browser_embedded_resolveFailed_error();
       errorMessage = navigationResolverError;
     }
   }

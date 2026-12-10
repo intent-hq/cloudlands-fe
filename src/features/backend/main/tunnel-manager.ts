@@ -238,6 +238,32 @@ export function isConnectionRefusedOpenErr(message: string): boolean {
   );
 }
 
+/**
+ * The guest service preview refused a port: no running service script of the
+ * tunnel's workspace serves it (`OPEN_ERR` message `not-shared`,
+ * docs/protocol/01-transport.md → "Guest service preview tunnel").
+ */
+export function isNotSharedOpenErr(message: string): boolean {
+  return message === 'not-shared';
+}
+
+/**
+ * Exact integer `server.capabilities.guestServicePreview: 1` in a
+ * `client.hello` (or `system.capabilities`) result. Anything else — absent,
+ * malformed or a different version — means a guest must not send
+ * `workspaceId` on `/tunnel`.
+ */
+export function supportsGuestServicePreview(hello: unknown): boolean {
+  if (!hello || typeof hello !== 'object') return false;
+  const server = (hello as { server?: unknown }).server;
+  const capabilities =
+    server && typeof server === 'object'
+      ? (server as { capabilities?: unknown }).capabilities
+      : (hello as { capabilities?: unknown }).capabilities;
+  if (!capabilities || typeof capabilities !== 'object') return false;
+  return (capabilities as { guestServicePreview?: unknown }).guestServicePreview === 1;
+}
+
 /** `ws.WebSocket.OPEN` without importing the class into the type surface. */
 const WS_OPEN = 1;
 
@@ -272,8 +298,20 @@ export interface TunnelManagerOptions {
    * permanently disable CREDIT by opening before the backend handshake.
    */
   getProtocolVersion: () => ProtocolVersion | null;
+  /**
+   * Guest service preview: the workspace this tunnel is bound to. Set only for
+   * a workspace guest on a daemon advertising exact
+   * `server.capabilities.guestServicePreview: 1`; the upgrade then carries
+   * `?workspaceId=<id>` and every new forward is checked with one `OPEN`
+   * first, so a port no running service serves fails with
+   * {@link TunnelNotSharedError} instead of a dead local listener.
+   */
+  workspaceId?: string;
   /** Socket factory seam for tests; defaults to [[createTunnelSocket]]. */
-  socketFactory?: (config: BackendConnectionConfig) => TunnelSocketLike | Promise<TunnelSocketLike>;
+  socketFactory?: (
+    config: BackendConnectionConfig,
+    options: TunnelSocketOptions,
+  ) => TunnelSocketLike | Promise<TunnelSocketLike>;
   /** Tailcat process seam for network tests; production uses the bundled client. */
   tailcatSpawn?: TailcatSpawn;
   /** Deadline for the `/tunnel` WebSocket to reach `open`. Default 10s. */
@@ -303,6 +341,10 @@ const DEFAULT_MAX_PENDING_STREAMS = 256;
 const DEFAULT_MAX_PENDING_PER_PORT = 64;
 const LOCAL_READ_BUFFER_BYTES = 64 * 1024;
 const MAX_LOCAL_WRITE_BUFFER_BYTES = 1024 * 1024;
+
+/** Result of one guest preflight `OPEN`. */
+type ProbeOutcome =
+  { type: 'ok' } | { type: 'err'; message: string } | { type: 'timeout' } | { type: 'dropped' };
 
 /** Only a capacity rejection can safely wait and retry; never retry an opened stream. */
 function isCapacityOpenErr(message: string): boolean {
@@ -363,6 +405,27 @@ export class TunnelForbiddenError extends Error {
   }
 }
 
+/**
+ * The guest service preview refused the port (`OPEN_ERR` `not-shared`): no
+ * running service script of this workspace serves it. Not latched — starting
+ * the server as a service script makes the next attempt succeed.
+ */
+export class TunnelNotSharedError extends Error {
+  readonly remotePort: number;
+  constructor(remotePort: number) {
+    // i18n-ignore (main-process error surfaced verbatim to agents/logs, not renderer copy)
+    super(`Port ${remotePort} is not served by a running service script in this workspace`);
+    this.name = 'TunnelNotSharedError';
+    this.remotePort = remotePort;
+  }
+}
+
+/** Per-socket options the manager passes to its socket factory. */
+export interface TunnelSocketOptions {
+  /** Guest service preview binding, sent as `?workspaceId=` on the upgrade. */
+  workspaceId?: string;
+}
+
 /** Read-only lifecycle state for support diagnostics and focused health checks. */
 export interface TunnelDiagnostics {
   state: 'connecting' | 'connected' | 'disconnected' | 'disposed';
@@ -405,11 +468,12 @@ export interface TunnelDiagnostics {
  */
 function createTunnelSocket(
   config: BackendConnectionConfig,
+  options: TunnelSocketOptions,
   tailcatSpawn?: TailcatSpawn,
 ): TunnelSocketLike | Promise<TunnelSocketLike> {
   const host = config.host;
   if (config.transport !== 'wss' || !host || !isTcAddress(host)) {
-    return createDirectTunnelSocket(config);
+    return createDirectTunnelSocket(config, options);
   }
   const binaryPath = resolveTailcatBinaryPath();
   if (!binaryPath)
@@ -422,7 +486,10 @@ function createTunnelSocket(
     spawn: tailcatSpawn,
   }).then((tunnel) => {
     try {
-      const ws = createDirectTunnelSocket({ ...config, host: '127.0.0.1', port: tunnel.localPort });
+      const ws = createDirectTunnelSocket(
+        { ...config, host: '127.0.0.1', port: tunnel.localPort },
+        options,
+      );
       ws.on('close', () => tunnel.close());
       return ws;
     } catch (error) {
@@ -432,11 +499,21 @@ function createTunnelSocket(
   });
 }
 
-function createDirectTunnelSocket(config: BackendConnectionConfig): TunnelSocketLike {
+/** `/tunnel` upgrade URL: the configured base plus the guest workspace binding. */
+export function tunnelUpgradeUrl(base: URL, options: TunnelSocketOptions): URL {
+  const url = new URL(base);
+  url.pathname = '/tunnel';
+  if (options.workspaceId) url.searchParams.set('workspaceId', options.workspaceId);
+  return url;
+}
+
+function createDirectTunnelSocket(
+  config: BackendConnectionConfig,
+  options: TunnelSocketOptions,
+): TunnelSocketLike {
   if (config.transport === 'ws') {
     if (!config.wsUrl) throw new Error('WS transport requires a wsUrl');
-    const url = new URL(config.wsUrl);
-    url.pathname = '/tunnel';
+    const url = tunnelUpgradeUrl(new URL(config.wsUrl), options);
     return new NodeWebSocket(url.toString());
   }
   if (config.transport !== 'wss') {
@@ -448,7 +525,7 @@ function createDirectTunnelSocket(config: BackendConnectionConfig): TunnelSocket
   if (!fingerprint) throw new Error('WSS transport requires a pinned fingerprint');
   const expected = normalizeFingerprint(fingerprint);
   const authority = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-  const url = new URL(`wss://${authority}:${port}/tunnel`);
+  const url = tunnelUpgradeUrl(new URL(`wss://${authority}:${port}`), options);
   url.searchParams.set('token', token);
   const ws = new NodeWebSocket(url.toString(), {
     rejectUnauthorized: false,
@@ -507,6 +584,8 @@ export class TunnelManager {
 
   private readonly getConfig: () => BackendConnectionConfig | null;
   private readonly getProtocolVersion: () => ProtocolVersion | null;
+  /** Guest service preview binding; see {@link TunnelManagerOptions.workspaceId}. */
+  readonly workspaceId: string | undefined;
   private readonly socketFactory: NonNullable<TunnelManagerOptions['socketFactory']>;
   private readonly connectTimeoutMs: number;
   private readonly openTimeoutMs: number;
@@ -545,6 +624,8 @@ export class TunnelManager {
   private disposed = false;
   /** Latched by a 403 upgrade rejection; see {@link TunnelForbiddenError}. */
   private forwardingForbidden = false;
+  /** Guest preflight `OPEN`s awaiting `OPEN_OK`/`OPEN_ERR`, keyed by stream id. */
+  private readonly probes = new Map<number, (outcome: ProbeOutcome) => void>();
 
   constructor(options: TunnelManagerOptions) {
     const positive = (value: number, name: string): number => {
@@ -569,8 +650,10 @@ export class TunnelManager {
     this.admissionRetryMs = positive(options.admissionRetryMs ?? 100, 'admissionRetryMs');
     this.getConfig = options.getConfig;
     this.getProtocolVersion = options.getProtocolVersion;
+    this.workspaceId = options.workspaceId || undefined;
     this.socketFactory =
-      options.socketFactory ?? ((config) => createTunnelSocket(config, options.tailcatSpawn));
+      options.socketFactory ??
+      ((config, socketOptions) => createTunnelSocket(config, socketOptions, options.tailcatSpawn));
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
     this.openTimeoutMs = options.openTimeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS;
     this.backpressureHighWaterMark =
@@ -699,6 +782,7 @@ export class TunnelManager {
           this.startHeartbeat(ws);
           logger.info('tunnel connected', {
             generation: this.tunnelGeneration,
+            guestServicePreview: this.workspaceId !== undefined,
             candidates: candidates.length,
             reconnect: this.tunnelGeneration > 1,
             protocolVersion,
@@ -741,7 +825,10 @@ export class TunnelManager {
       };
       for (const candidate of candidates) {
         try {
-          const socket = this.socketFactory(candidate);
+          const socket = this.socketFactory(
+            candidate,
+            this.workspaceId ? { workspaceId: this.workspaceId } : {},
+          );
           if (socket instanceof Promise) {
             void socket.then(attach, (error: unknown) => {
               failCandidate(error instanceof Error ? error : new Error(String(error)));
@@ -878,6 +965,7 @@ export class TunnelManager {
 
   private async createForward(remotePort: number): Promise<number> {
     await this.ensureTunnel();
+    if (this.workspaceId !== undefined) await this.checkGuestPort(remotePort);
     // allowHalfOpen: a client FIN (mapped to mux EOF) must not kill the write
     // side — the remote's response still flows back until its own EOF/CLOSE.
     const server = net.createServer({
@@ -911,6 +999,60 @@ export class TunnelManager {
     this.forwards.set(remotePort, forward);
     logger.info('forward opened', { remotePort, localPort });
     return localPort;
+  }
+
+  /**
+   * Guest service preview: the daemon decides per `OPEN` whether a running
+   * service of this workspace serves `remotePort`. Ask once before handing out
+   * a local listener so a refused port surfaces as {@link TunnelNotSharedError}
+   * to the caller (and its localized message) rather than as a dead page. Only
+   * `not-shared` is a verdict; any other outcome lets the forward through and
+   * the real streams report their own failures.
+   */
+  private async checkGuestPort(remotePort: number): Promise<void> {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WS_OPEN) throw new Error('tunnel dropped before the port check');
+    const streamId = this.allocStreamId();
+    const outcome = await new Promise<ProbeOutcome>((resolve) => {
+      const timer = setTimeout(() => {
+        this.probes.delete(streamId);
+        this.sendFrame({ type: 'close', streamId });
+        resolve({ type: 'timeout' });
+      }, this.openTimeoutMs);
+      timer.unref?.();
+      this.probes.set(streamId, (result) => {
+        clearTimeout(timer);
+        this.probes.delete(streamId);
+        resolve(result);
+      });
+      this.sendFrame({ type: 'open', streamId, port: remotePort });
+    });
+    switch (outcome.type) {
+      case 'ok':
+        this.sendFrame({ type: 'close', streamId });
+        return;
+      case 'err':
+        if (isNotSharedOpenErr(outcome.message)) {
+          logger.info('guest port is not served by a running service', { remotePort });
+          throw new TunnelNotSharedError(remotePort);
+        }
+        logger.warn('guest port check failed; forwarding anyway', {
+          remotePort,
+          message: outcome.message,
+        });
+        return;
+      case 'timeout':
+        logger.warn('guest port check timed out; forwarding anyway', { remotePort });
+        return;
+      case 'dropped':
+        throw new Error('tunnel dropped during the port check');
+    }
+  }
+
+  /** Settle every pending guest port check (tunnel drop or dispose). */
+  private settleProbes(): void {
+    for (const settle of [...this.probes.values()]) settle({ type: 'dropped' });
+    this.probes.clear();
   }
 
   private handleLocalConnection(forward: ForwardState, socket: net.Socket): void {
@@ -1130,6 +1272,13 @@ export class TunnelManager {
       });
       return;
     }
+    const probe = this.probes.get(frame.streamId);
+    if (probe) {
+      if (frame.type === 'openOk') probe({ type: 'ok' });
+      else if (frame.type === 'openErr') probe({ type: 'err', message: frame.message });
+      else if (frame.type === 'close') probe({ type: 'err', message: 'closed' });
+      return;
+    }
     // Frames for unknown stream ids are ordinary races with a local teardown
     // already in flight — ignore them (mirrors the daemon's tolerance).
     const stream = this.streams.get(frame.streamId);
@@ -1195,8 +1344,10 @@ export class TunnelManager {
         // A definitively refused connect means the daemon-side server is
         // gone: drop the whole forward so it leaves activeForwards() now and
         // the next forwardPort() recreates it fresh. Timeouts and other
-        // transient errors stay per-stream.
-        if (isConnectionRefusedOpenErr(frame.message)) {
+        // transient errors stay per-stream. A guest's `not-shared` likewise
+        // means no service serves the port any more; dropping the forward
+        // makes the next forwardPort() check it again and report why.
+        if (isConnectionRefusedOpenErr(frame.message) || isNotSharedOpenErr(frame.message)) {
           this.dropForward(forward, 'daemon-side port refused the connect');
         }
         break;
@@ -1463,6 +1614,7 @@ export class TunnelManager {
       streams: this.streams.size,
     });
     this.stopHeartbeat();
+    this.settleProbes();
     if (this.creditRetryTimer) clearTimeout(this.creditRetryTimer);
     this.creditRetryTimer = null;
     if (this.admissionPoll) clearInterval(this.admissionPoll);
@@ -1478,6 +1630,7 @@ export class TunnelManager {
 
   private teardownForwards(): void {
     this.stopHeartbeat();
+    this.settleProbes();
     if (this.creditRetryTimer) clearTimeout(this.creditRetryTimer);
     this.creditRetryTimer = null;
     if (this.admissionPoll) clearInterval(this.admissionPoll);
@@ -1504,7 +1657,7 @@ export class TunnelManager {
     // u32 wrap; skip ids still in use (paranoia at 4B streams).
     do {
       this.nextStreamId = (this.nextStreamId + 1) >>> 0 || 1;
-    } while (this.streams.has(this.nextStreamId));
+    } while (this.streams.has(this.nextStreamId) || this.probes.has(this.nextStreamId));
     return this.nextStreamId;
   }
 }

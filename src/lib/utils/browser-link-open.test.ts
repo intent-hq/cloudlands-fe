@@ -9,6 +9,7 @@ vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: mocks.toastError, warning: mocks.toastWarning },
 }));
 
+import { m } from '$shared/paraglide/messages.js';
 import { resolveBrowserLinkForOpen } from './browser-link-open';
 
 describe('resolveBrowserLinkForOpen', () => {
@@ -93,6 +94,43 @@ describe('resolveBrowserLinkForOpen', () => {
     expect(typeof title).toBe('string');
     expect(options?.description).toBeUndefined();
     expect(JSON.stringify(mocks.toastError.mock.calls[0])).not.toContain('lives on the daemon');
+  });
+
+  it('tells a guest without the daemon capability that the host must update Intent', async () => {
+    invoke.mockResolvedValue({
+      url: 'http://10.0.0.5:3000/',
+      rewritten: true,
+      forbidden: true,
+      error: 'Port forwarding requires access as the host owner or a host member: ...',
+    });
+
+    await resolveBrowserLinkForOpen('http://localhost:3000/', 'ws-guest');
+
+    expect(mocks.toastError).toHaveBeenCalledWith(m.browser_linkOpen_ownerOnlyForward_error());
+    expect(m.browser_linkOpen_ownerOnlyForward_error()).toContain('host must update Intent');
+  });
+
+  it('sends the workspace id and shows the not-shared message for an unserved guest port', async () => {
+    invoke.mockResolvedValue({
+      url: 'http://10.0.0.5:5173/',
+      rewritten: true,
+      notShared: true,
+      forbidden: undefined,
+      error: 'Port 5173 is not served by a running service script in this workspace: ...',
+    });
+
+    const resolved = await resolveBrowserLinkForOpen('http://localhost:5173/', 'ws-guest');
+
+    expect(invoke).toHaveBeenCalledWith('browser:resolve-url', {
+      url: 'http://localhost:5173/',
+      workspaceId: 'ws-guest',
+    });
+    expect(resolved.url).toBe('http://10.0.0.5:5173/');
+    expect(mocks.toastError).toHaveBeenCalledTimes(1);
+    expect(mocks.toastError).toHaveBeenCalledWith(m.browser_linkOpen_notShared_error());
+    expect(m.browser_linkOpen_notShared_error()).toBe(
+      "This port isn't served by a running service in this workspace. Start it as a service script to share it.",
+    );
   });
 
   it('toasts the ambiguity warning for bare-loopback rewrites', async () => {

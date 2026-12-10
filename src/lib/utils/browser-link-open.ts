@@ -35,13 +35,17 @@ export interface ResolvedBrowserLinkTarget {
  */
 export async function resolveBrowserLinkForOpen(
   rawUrl: string,
+  workspaceId?: string,
 ): Promise<ResolvedBrowserLinkTarget> {
   const resolved = await resolveBrowserLinkUrl(
     rawUrl,
     typeof window !== 'undefined' ? window.electronAPI?.invoke : undefined,
+    workspaceId,
   );
   if (resolved.error && resolved.rewritten) {
-    if (resolved.forbidden) {
+    if (resolved.notShared) {
+      notify.error(m.browser_linkOpen_notShared_error());
+    } else if (resolved.forbidden) {
       notify.error(m.browser_linkOpen_ownerOnlyForward_error());
     } else {
       notify.error(m.browser_embedded_resolveFailed_error(), { description: resolved.error });

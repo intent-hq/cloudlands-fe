@@ -37,6 +37,10 @@ import {
   OP_CREDIT,
   OP_DATA,
   TunnelForbiddenError,
+  TunnelNotSharedError,
+  isNotSharedOpenErr,
+  supportsGuestServicePreview,
+  tunnelUpgradeUrl,
   TunnelManager,
   type TunnelFrame,
   type TunnelManagerOptions,
@@ -2115,6 +2119,24 @@ describe('tunnel wss wire-level pinning (handshake-enforced, monorepo#4072)', ()
     expect((error as AuthRejectedError).statusCode).toBe(401);
   });
 
+  it('binds a guest service preview tunnel to its workspace on the upgrade', async () => {
+    const manager = new TunnelManager({
+      getProtocolVersion: () => parseProtocolVersion(CURRENT_PROTOCOL_VERSION),
+      getConfig: () => ({
+        transport: 'wss',
+        host: daemon.host,
+        port: daemon.port,
+        token: TOKEN,
+        fingerprint: daemon.fingerprint,
+      }),
+      workspaceId: 'ws-guest',
+      connectTimeoutMs: 2000,
+    });
+    onCleanup(() => manager.dispose());
+    await manager.ensureTunnel();
+    expect(daemon.lastUpgradeUrl).toBe(`/tunnel?workspaceId=ws-guest&token=${TOKEN}`);
+  });
+
   it('latches a 403 upgrade rejection and stops re-dialing', async () => {
     const rejecting = new RejectingTunnelDaemon();
     rejecting.statusCode = 403;
@@ -2260,5 +2282,145 @@ describe('tunnel wss wire-level pinning (handshake-enforced, monorepo#4072)', ()
       expect(manager.activeForwards()).toEqual([]);
       await waitFor(() => children.length === 1 && children[0].killed);
     });
+  });
+});
+
+describe('guest service preview (guestServicePreview: 1)', () => {
+  const cleanups: Array<() => unknown> = [];
+  afterEach(async () => {
+    while (cleanups.length > 0) await cleanups.pop()?.();
+  });
+
+  /** Daemon stand-in that answers OPEN for `notShared` ports with `not-shared`. */
+  function makeGuestManager(notShared: ReadonlySet<number>, workspaceId?: string) {
+    const created: FakeTunnelSocket[] = [];
+    const socketOptions: unknown[] = [];
+    const { manager } = makeManager({
+      ...(workspaceId ? { workspaceId } : {}),
+      socketFactory: (_config, options) => {
+        socketOptions.push(options);
+        const ws = new FakeTunnelSocket();
+        attachFakeDaemon(ws);
+        const passthrough = ws.onFrame;
+        ws.onFrame = (frame) => {
+          if (frame.type === 'open' && notShared.has(frame.port)) {
+            queueMicrotask(() =>
+              ws.deliver({ type: 'openErr', streamId: frame.streamId, message: 'not-shared' }),
+            );
+            return;
+          }
+          passthrough?.(frame);
+        };
+        created.push(ws);
+        queueMicrotask(() => ws.open());
+        return ws;
+      },
+    });
+    cleanups.push(() => manager.dispose());
+    return { manager, created, socketOptions };
+  }
+
+  it('reads only exact integer 1 as support', () => {
+    expect(
+      supportsGuestServicePreview({ server: { capabilities: { guestServicePreview: 1 } } }),
+    ).toBe(true);
+    expect(supportsGuestServicePreview({ capabilities: { guestServicePreview: 1 } })).toBe(true);
+    for (const value of [undefined, 0, 2, '1', true, 1.5, null]) {
+      expect(
+        supportsGuestServicePreview({ server: { capabilities: { guestServicePreview: value } } }),
+      ).toBe(false);
+    }
+    expect(supportsGuestServicePreview(null)).toBe(false);
+    expect(supportsGuestServicePreview({ server: {} })).toBe(false);
+  });
+
+  it('adds workspaceId to the upgrade URL only when bound', () => {
+    expect(tunnelUpgradeUrl(new URL('ws://127.0.0.1:1234/rpc?x=1'), {}).toString()).toBe(
+      'ws://127.0.0.1:1234/tunnel?x=1',
+    );
+    expect(
+      tunnelUpgradeUrl(new URL('ws://127.0.0.1:1234/'), { workspaceId: 'ws 1' }).toString(),
+    ).toBe('ws://127.0.0.1:1234/tunnel?workspaceId=ws+1');
+  });
+
+  it('recognizes only the exact not-shared refusal', () => {
+    expect(isNotSharedOpenErr('not-shared')).toBe(true);
+    expect(isNotSharedOpenErr('not-shared ')).toBe(false);
+    expect(isNotSharedOpenErr('connect 127.0.0.1:1: Connection refused (os error 111)')).toBe(
+      false,
+    );
+  });
+
+  it('a guest tunnel sends workspaceId; a host tunnel does not', async () => {
+    const guest = makeGuestManager(new Set(), 'ws-guest');
+    await guest.manager.ensureTunnel();
+    expect(guest.socketOptions).toEqual([{ workspaceId: 'ws-guest' }]);
+    expect(guest.manager.workspaceId).toBe('ws-guest');
+
+    const host = makeGuestManager(new Set());
+    await host.manager.ensureTunnel();
+    expect(host.socketOptions).toEqual([{}]);
+    expect(host.manager.workspaceId).toBeUndefined();
+  });
+
+  it('rejects a forward with TunnelNotSharedError and opens no listener', async () => {
+    const { manager, created } = makeGuestManager(new Set([5173]), 'ws-guest');
+    const error = await manager.forwardPort(5173).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TunnelNotSharedError);
+    expect((error as TunnelNotSharedError).remotePort).toBe(5173);
+    expect(manager.activeForwards()).toEqual([]);
+    // The connection stays open after a refused OPEN.
+    expect(created).toHaveLength(1);
+    expect(created[0].readyState).toBe(1);
+  });
+
+  it('checks a served port once, closes the check stream, then forwards traffic', async () => {
+    const { port: remotePort, server } = await startEchoServer();
+    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const { manager, created } = makeGuestManager(new Set(), 'ws-guest');
+    const localPort = await manager.forwardPort(remotePort);
+    const ws = created[0];
+    const check = ws.sent.find((f) => f.type === 'open');
+    expect(check).toMatchObject({ type: 'open', port: remotePort });
+    await waitFor(() => ws.sent.some((f) => f.type === 'close' && f.streamId === check!.streamId));
+    const client = await connectClient(localPort);
+    cleanups.push(() => client.destroy());
+    const received = collectUntil(client, 4);
+    client.write('ping');
+    expect((await received).toString()).toBe('ping');
+  });
+
+  it('a host tunnel never sends a check OPEN before forwarding', async () => {
+    const { manager, created } = makeGuestManager(new Set([5173]));
+    await manager.forwardPort(5173);
+    expect(created[0].sent.filter((f) => f.type === 'open')).toEqual([]);
+  });
+
+  it('drops the forward when a served port later answers not-shared', async () => {
+    const notShared = new Set<number>();
+    const { port: remotePort, server } = await startEchoServer();
+    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const { manager } = makeGuestManager(notShared, 'ws-guest');
+    const dropped: number[] = [];
+    manager.onForwardDropped = (port) => dropped.push(port);
+    const localPort = await manager.forwardPort(remotePort);
+    notShared.add(remotePort);
+    const client = await connectClient(localPort);
+    cleanups.push(() => client.destroy());
+    await waitFor(() => dropped.includes(remotePort));
+    expect(manager.activeForwards()).toEqual([]);
+    await expect(manager.forwardPort(remotePort)).rejects.toBeInstanceOf(TunnelNotSharedError);
+  });
+
+  it('settles a pending check when the tunnel drops', async () => {
+    const { manager, created } = makeManager({ daemon: false, workspaceId: 'ws-guest' });
+    cleanups.push(() => manager.dispose());
+    const pending = manager.forwardPort(5173).catch((e: unknown) => e);
+    await waitFor(() => created[0]?.sent.some((f) => f.type === 'open') ?? false);
+    created[0].drop();
+    const error = await pending;
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(TunnelNotSharedError);
+    expect(manager.activeForwards()).toEqual([]);
   });
 });

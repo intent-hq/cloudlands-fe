@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Logger } from '../../../shared/logger';
 import { TC_ADDRESS_WITH_PSK } from '../../../test/fixtures/tc-address.fixture';
-import { TunnelForbiddenError } from '../../backend/main/tunnel-manager';
+import { TunnelForbiddenError, TunnelNotSharedError } from '../../backend/main/tunnel-manager';
 import { loopbackContextFromTransport } from '../main/loopback-rewrite';
 import { resolveBrowserUrl } from '../main/loopback-url-resolver';
 
@@ -333,6 +333,21 @@ describe('resolveBrowserUrl', () => {
     expect(result.tunneled).toBeUndefined();
     expect(result.forbidden).toBe(true);
     expect(result.error).toContain('cannot be forwarded');
+  });
+
+  it('classifies a guest service preview refusal as not shared', async () => {
+    fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+    forwardPort.mockRejectedValue(new TunnelNotSharedError(5173));
+    const result = await resolveBrowserUrl(
+      'http://daemon.localhost:5173/page',
+      remoteContext,
+      tunnelProvider,
+    );
+    expect(result.url).toBe('http://10.0.0.5:5173/page');
+    expect(result.tunneled).toBeUndefined();
+    expect(result.notShared).toBe(true);
+    expect(result.forbidden).toBeUndefined();
+    expect(result.error).toContain('service script');
   });
 
   it('degrades to the error result when the tunnel provider getter throws', async () => {

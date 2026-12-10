@@ -30,6 +30,8 @@ export interface ResolvedBrowserLink {
   error?: string;
   /** The forward was refused as owner-only (multiplayer w3); `error` is agent-facing, show localized copy instead. */
   forbidden?: boolean;
+  /** Guest service preview: no running service of the workspace serves the port; show localized copy. */
+  notShared?: boolean;
 }
 
 /** Renderer→main invoke boundary (`window.electronAPI.invoke` in Electron). */
@@ -58,11 +60,17 @@ function isResolvedBrowserLink(value: unknown): value is ResolvedBrowserLink {
 export async function resolveBrowserLinkUrl(
   url: string,
   invoke: BrowserResolveInvoke | undefined,
+  workspaceId?: string,
 ): Promise<ResolvedBrowserLink> {
   const passthrough: ResolvedBrowserLink = { url, rewritten: false };
   if (!invoke) return passthrough;
   try {
-    const result = await invoke(BROWSER_RESOLVE_URL_CHANNEL, { url });
+    // `workspaceId` lets a workspace guest forward that workspace's service
+    // ports (guest service preview); the main process ignores it otherwise.
+    const result = await invoke(
+      BROWSER_RESOLVE_URL_CHANNEL,
+      workspaceId ? { url, workspaceId } : { url },
+    );
     return isResolvedBrowserLink(result) ? result : passthrough;
   } catch {
     return passthrough;

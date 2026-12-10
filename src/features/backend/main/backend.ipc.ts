@@ -2097,6 +2097,21 @@ guestSessionsStore.onGuestSessionRemovedBySync(onGuestSessionRemovedBySync);
 
 /** Build a pool member and route its renderer events by connection id. */
 const invitedConnectionGuards = new Map<string, guestSessionsStore.InvitedCommitGuard>();
+// The admitted host role per invited guard: dropping a guard drops its role.
+const invitedConnectionRoles = new WeakMap<
+  guestSessionsStore.InvitedCommitGuard,
+  'guest' | 'member'
+>();
+
+/**
+ * True when `connectionId` is a live invited connection whose principal is a
+ * workspace guest (not a host member). Such a caller reaches the daemon's
+ * `/tunnel` only through the guest service preview (`?workspaceId=`).
+ */
+export function isConnectedWorkspaceGuest(connectionId: string): boolean {
+  const guard = invitedConnectionGuards.get(connectionId);
+  return !!guard && guard() && invitedConnectionRoles.get(guard) === 'guest';
+}
 const invitedClientCredentials = new WeakMap<
   JsonRpcClient,
   guestSessionsStore.InvitedCredentialLease
@@ -2177,6 +2192,7 @@ function createAdditionalBackendClient(
           )
             continue;
           invitedConnectionGuards.set(id, current);
+          invitedConnectionRoles.set(current, role);
           hostMembership = snapshot.capabilities.hostMembership;
           void captureRemoteHostnameOwned(id, owner);
           void captureRemoteUpdateSupportedOwned(id, owner);

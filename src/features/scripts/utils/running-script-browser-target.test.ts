@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScriptWithState } from '../types';
-import { getRunningScriptBrowserTarget } from './running-script-browser-target';
+import { getRunningScriptBrowserTarget, scriptBrowserUrl } from './running-script-browser-target';
 
 function script(
   id: string,
@@ -42,5 +42,36 @@ describe('running script browser target', () => {
         script('no-url', 'running'),
       ]),
     ).toBeNull();
+  });
+
+  it('prefers daemon-verified served ports over the detected URL', () => {
+    const runtime = (detectedUrl: string | undefined, servedPorts?: number[]) => ({
+      status: 'running' as const,
+      restartCount: 0,
+      detectedUrl,
+      servedPorts,
+    });
+    expect(scriptBrowserUrl(runtime('http://localhost:5173/app'))).toBe(
+      'http://localhost:5173/app',
+    );
+    expect(scriptBrowserUrl(runtime('http://localhost:5173/app', [3000, 5173]))).toBe(
+      'http://localhost:5173/app',
+    );
+    expect(scriptBrowserUrl(runtime('http://localhost:8080/app', [3000]))).toBe(
+      'http://localhost:3000/app',
+    );
+    expect(scriptBrowserUrl(runtime(undefined, [4000]))).toBe('http://localhost:4000/');
+    expect(scriptBrowserUrl(runtime('not a url', [4000]))).toBe('http://localhost:4000/');
+    expect(scriptBrowserUrl(runtime(undefined))).toBeNull();
+  });
+
+  it('targets a running service that only reports served ports', () => {
+    const entry = script('served', 'running', undefined, '2026-07-28T01:00:00.000Z');
+    entry.runtime.servedPorts = [4321];
+    expect(getRunningScriptBrowserTarget([entry])).toEqual({
+      scriptId: 'served',
+      name: 'Script served',
+      url: 'http://localhost:4321/',
+    });
   });
 });
