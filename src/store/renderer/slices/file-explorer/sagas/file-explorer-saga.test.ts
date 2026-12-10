@@ -1,6 +1,10 @@
 import { runSaga, stdChannel } from 'redux-saga';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getItem } from '@themislib/themis/utils/collections/collection-utils';
+import {
+  createCollection,
+  getItem,
+  upsertItem,
+} from '@themislib/themis/utils/collections/collection-utils';
 
 import { appClient } from '$lib/client';
 import { backendRequest } from '$lib/client/live/backend-transport';
@@ -354,6 +358,145 @@ describe('fileExplorerSaga', () => {
     resolveStale(staleRoot);
     await settle();
     expect(fileExplorer.byWorkspaceId['ws-1'].rootPath).toBe('/fresh');
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('anchors relative explorerTree hydration onto the workspace path', async () => {
+    vi.spyOn(appClient.files, 'explorerTree').mockResolvedValue({
+      name: '',
+      path: '',
+      type: 'directory',
+      children: [
+        { name: 'Icon-512.png', path: 'Icon-512.png', type: 'file' },
+        { name: 'src', path: 'src', type: 'directory', children: [] },
+      ],
+    });
+    vi.spyOn(appClient.files, 'gitStatusMap').mockResolvedValue({});
+    const channel = stdChannel();
+    let fileExplorer = initialState;
+    const workspace = {
+      workspaces: upsertItem(createCollection<{ id: string; worktreePath: string }, 'id'>('id'), {
+        id: 'ws-1',
+        worktreePath: '/repo/worktree',
+      }),
+    };
+    const task = runSaga(
+      {
+        channel,
+        dispatch: (action: Parameters<typeof fileExplorerReducer>[1]) => {
+          fileExplorer = fileExplorerReducer(fileExplorer, action);
+        },
+        getState: () => ({ fileExplorer, workspace }),
+      },
+      fileExplorerSaga,
+    );
+
+    channel.put(hydrateFileExplorerRequested('ws-1'));
+    await settle();
+
+    const ws = fileExplorer.byWorkspaceId['ws-1'];
+    expect(ws.workspacePath).toBe('/repo/worktree');
+    expect(ws.rootPath).toBe('/repo/worktree');
+    expect(ws.isInitialized).toBe(true);
+    expect(ws.isLoading).toBe(false);
+    expect(ws.expandedPaths).toEqual(['/repo/worktree']);
+    expect(getItem(ws.nodes, '/repo/worktree/Icon-512.png')).toMatchObject({
+      name: 'Icon-512.png',
+      path: '/repo/worktree/Icon-512.png',
+      type: 'file',
+    });
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('leaves explorer uninitialized when relative hydration finishes before workspace path exists', async () => {
+    vi.spyOn(appClient.files, 'explorerTree').mockResolvedValue({
+      name: '',
+      path: '',
+      type: 'directory',
+      children: [{ name: 'Icon-512.png', path: 'Icon-512.png', type: 'file' }],
+    });
+    vi.spyOn(appClient.files, 'gitStatusMap').mockResolvedValue({});
+    vi.spyOn(appClient.events, 'query').mockResolvedValue([]);
+    const channel = stdChannel();
+    let fileExplorer = initialState;
+    const workspace = {
+      workspaces: createCollection<{ id: string }, 'id'>('id'),
+    };
+    const task = runSaga(
+      {
+        channel,
+        dispatch: (action: Parameters<typeof fileExplorerReducer>[1]) => {
+          fileExplorer = fileExplorerReducer(fileExplorer, action);
+        },
+        getState: () => ({ fileExplorer, workspace }),
+      },
+      fileExplorerSaga,
+    );
+
+    channel.put(hydrateFileExplorerRequested('ws-1'));
+    await settle();
+
+    expect(fileExplorer.byWorkspaceId['ws-1'].rootPath).toBeNull();
+    expect(fileExplorer.byWorkspaceId['ws-1'].isInitialized).toBe(false);
+    expect(fileExplorer.byWorkspaceId['ws-1'].isLoading).toBe(false);
+
+    channel.put(initializeFileExplorer('ws-1', { workspacePath: '/repo/worktree' }));
+    await settle();
+
+    const ws = fileExplorer.byWorkspaceId['ws-1'];
+    expect(ws.rootPath).toBe('/repo/worktree');
+    expect(ws.isInitialized).toBe(true);
+    expect(getItem(ws.nodes, '/repo/worktree/Icon-512.png')).toMatchObject({
+      name: 'Icon-512.png',
+      path: '/repo/worktree/Icon-512.png',
+    });
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('re-anchors forced relative hydration onto the updated effective workspace path', async () => {
+    vi.spyOn(appClient.files, 'explorerTree').mockResolvedValue({
+      name: '',
+      path: '',
+      type: 'directory',
+      children: [{ name: 'Icon-512.png', path: 'Icon-512.png', type: 'file' }],
+    });
+    vi.spyOn(appClient.files, 'gitStatusMap').mockResolvedValue({});
+    const channel = stdChannel();
+    let fileExplorer = fileExplorerReducer(
+      initialState,
+      setFileExplorerWorkspacePath('ws-1', '/repo/old'),
+    );
+    fileExplorer = fileExplorerReducer(fileExplorer, setFileExplorerInitialized('ws-1', true));
+    const workspace = {
+      workspaces: upsertItem(createCollection<{ id: string; worktreePath: string }, 'id'>('id'), {
+        id: 'ws-1',
+        worktreePath: '/repo/new-worktree',
+      }),
+    };
+    const task = runSaga(
+      {
+        channel,
+        dispatch: (action: Parameters<typeof fileExplorerReducer>[1]) => {
+          fileExplorer = fileExplorerReducer(fileExplorer, action);
+        },
+        getState: () => ({ fileExplorer, workspace }),
+      },
+      fileExplorerSaga,
+    );
+
+    channel.put(hydrateFileExplorerRequested('ws-1', true));
+    await settle();
+
+    const ws = fileExplorer.byWorkspaceId['ws-1'];
+    expect(ws.workspacePath).toBe('/repo/new-worktree');
+    expect(ws.rootPath).toBe('/repo/new-worktree');
+    expect(getItem(ws.nodes, '/repo/new-worktree/Icon-512.png')).toMatchObject({
+      name: 'Icon-512.png',
+      path: '/repo/new-worktree/Icon-512.png',
+    });
     task.cancel();
     await task.toPromise();
   });

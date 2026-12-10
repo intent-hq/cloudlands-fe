@@ -153,9 +153,9 @@ export const selectShouldInitializeFileExplorerForWorkspace = store.createSelect
   const currentState = selectFileExplorerState.select(state, wsId);
   const workspaceEnvironmentConfig = selectWorkspaceEnvironmentConfig.select(state, wsId);
 
-  if (currentState.workspacePath !== workspacePath) return true;
-
   if (currentState.isLoading) return false;
+
+  if (currentState.workspacePath !== workspacePath) return true;
 
   if (!currentState.isInitialized) return true;
 

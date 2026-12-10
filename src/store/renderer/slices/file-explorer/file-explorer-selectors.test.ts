@@ -327,6 +327,15 @@ describe('selectShouldInitializeFileExplorerForWorkspace', () => {
     ).toBe(false);
   });
 
+  it('waits while hydration is in flight before workspacePath is populated', () => {
+    expect(
+      selectShouldInitializeFileExplorerForWorkspace.select(
+        mockInitializationState({ workspacePath: '', isLoading: true, isInitialized: false }),
+        WS_ID,
+      ),
+    ).toBe(false);
+  });
+
   it('initializes a workspace that now has remote config when remote setup is still required', () => {
     expect(
       selectShouldInitializeFileExplorerForWorkspace.select(
