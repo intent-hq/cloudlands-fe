@@ -19,11 +19,10 @@ import {
   reopenClosedTab,
 } from '$store/renderer/slices/panel-layout/panel-layout-slice';
 import {
-  selectAllTabs,
-  selectPanelColumnCount,
   selectFocusedPanel,
   selectFocusedPanelId,
   selectLastPanelClose,
+  selectPanels,
 } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
 import { toggleSidebar } from '$store/renderer/slices/ui-layout/ui-layout-slice';
 import { resolveWindowEmptyDestination } from './window-empty-destination';
@@ -202,11 +201,11 @@ export function closeActivePanelTab(
 
   const activeTab = panel.tabs.find((tab) => tab.id === panel.activeTabId);
   const isEmpty = panel.tabs.length === 0 && panel.activeTabId === null;
-  const canRemoveColumn =
-    selectPanelColumnCount.select(store.state, workspaceId) > 1 &&
+  const canRemovePanel =
+    Object.keys(selectPanels.select(store.state, workspaceId)).length > 1 &&
     (isEmpty ||
       (panel.tabs.length === 1 && activeTab !== undefined && activeTab.closable !== false));
-  if ((!activeTab || activeTab.closable === false) && !canRemoveColumn) return null;
+  if ((!activeTab || activeTab.closable === false) && !canRemovePanel) return null;
 
   const measuredWidth =
     availableCanvasWidth ??
@@ -224,11 +223,24 @@ interface CloseTabCascadeOptions {
   availableCanvasWidth?: number;
 }
 
-/** True once every column of a restored layout is empty, so nothing is left to close. */
-function isWorkspaceLayoutEmpty(store: WorkspaceTabNavigationStore, workspaceId: string): boolean {
-  const layout = store.state.panelLayout.byWorkspaceId[workspaceId];
-  if (!layout || layout.restoreStatus === 'pending') return false;
-  return selectAllTabs.select(store.state, workspaceId).length === 0;
+/**
+ * True when a restored layout has nothing left to close without emptying its
+ * final panel — either already empty, or down to one panel with a single
+ * closable tab (kept intact when the workspace tab closes).
+ */
+function shouldCloseWorkspaceTabInsteadOfPanel(
+  layout: StoreState['panelLayout']['byWorkspaceId'][string],
+): boolean {
+  const panels = Object.values(layout.panels);
+  if (panels.length === 0) return true;
+  if (panels.length > 1) return false;
+
+  const [solePanel] = panels;
+  if (solePanel.tabs.length === 0) return true;
+  if (solePanel.tabs.length > 1) return false;
+
+  const [soleTab] = solePanel.tabs;
+  return soleTab.closable !== false && solePanel.activeTabId === soleTab.id;
 }
 
 /**
@@ -263,9 +275,11 @@ function closeEmptyWindow(
 }
 
 /**
- * Cmd+W: close focused panel content; once the workspace's last column is
- * empty close the workspace tab; once no workspace tab remains close the
- * window. Non-closable tabs stop the cascade at the panel level.
+ * Cmd+W: close focused panel content while another panel or stacked tab
+ * remains; on the last open panel (single panel with at most one closable
+ * tab), keep that panel intact and close the workspace tab instead; once no
+ * workspace tab remains close the window. Non-closable tabs stop the cascade
+ * at the panel level.
  */
 export function closeActiveTabCascade(
   store: WorkspaceTabNavigationStore,
@@ -278,10 +292,14 @@ export function closeActiveTabCascade(
     return closeEmptyWindow(store, currentPath, options);
   }
 
-  if (closeActivePanelTab(store, currentPath, options.availableCanvasWidth) !== null) {
-    return 'panel';
+  const layout = store.state.panelLayout.byWorkspaceId[workspaceId];
+  if (!layout || layout.restoreStatus === 'pending') return null;
+
+  if (!shouldCloseWorkspaceTabInsteadOfPanel(layout)) {
+    return closeActivePanelTab(store, currentPath, options.availableCanvasWidth) !== null
+      ? 'panel'
+      : null;
   }
-  if (!isWorkspaceLayoutEmpty(store, workspaceId)) return null;
 
   store.dispatch(closeWorkspaceTab(workspaceId));
   if (selectWorkspaceTabOrder.select(store.state).length > 0) {

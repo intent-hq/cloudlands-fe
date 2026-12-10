@@ -81,11 +81,18 @@ for (const { platform, isMac } of [
       const finalState = state(finalComponent);
       await finalComponent.locator('[data-panel-id="p1"]').click({ position: { x: 20, y: 80 } });
       await page.keyboard.press(closePane);
-      await expect(finalState).toHaveAttribute('data-empty-panel-ids', 'p1');
-      await page.keyboard.press(closePane);
+      await expect(finalState).toHaveAttribute('data-empty-panel-ids', '');
       await expect(finalState).toHaveAttribute('data-column-count', '1');
       await expect(finalState).toHaveAttribute('data-panel-ids', 'p1');
       await expect(finalState).toHaveAttribute('data-root-sizes', '100');
+      await expect(finalState).toHaveAttribute('data-tab-order', 'other-workspace');
+      await expect(finalState).toHaveAttribute('data-current-tab', 'other-workspace');
+      await expect(finalState).toHaveAttribute('data-navigation-count', '1');
+      await expect(finalState).toHaveAttribute(
+        'data-navigation-path',
+        '/workspace/other-workspace',
+      );
+      expect(page.isClosed()).toBe(false);
     });
   }
 }
