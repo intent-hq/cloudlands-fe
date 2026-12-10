@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.453.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.452.1...v2.453.0) (2026-12-10)
+
+
+### 🚀 Features
+
+* **assistant:** render diff preview on rpc-call proposals and live-sync global instructions ([#5511](https://github.com/intent-hq/cloudlands-fe/issues/5511)) ([005b980](https://github.com/intent-hq/cloudlands-fe/commit/005b980b18cdbed5de8879db8cf453aeae8648de))
+
 ## [2.452.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.452.0...v2.452.1) (2026-12-10)
 
 
