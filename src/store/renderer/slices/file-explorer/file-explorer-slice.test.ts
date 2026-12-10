@@ -61,6 +61,14 @@ describe('fileExplorerReducer — search request identity', () => {
       ),
     ).toBe(state);
   });
+
+  it('clears in-flight loading state when a workspace unmounts', () => {
+    let state = fileExplorerReducer(initialState, setFileExplorerLoading('ws-2', true));
+    expect(state.byWorkspaceId['ws-2'].isLoading).toBe(true);
+
+    state = fileExplorerReducer(state, workspaceUnmounted('ws-2'));
+    expect(state.byWorkspaceId['ws-2'].isLoading).toBe(false);
+  });
 });
 
 describe('fileExplorerReducer — initialization error', () => {

@@ -24,7 +24,10 @@ import {
   takeLeadingInContext,
   takeSingleFlightInContext,
 } from '../../../utils/context-saga-effects';
-import { selectFileExplorerState } from '../file-explorer-selectors';
+import {
+  selectEffectiveFileExplorerWorkspacePath,
+  selectFileExplorerState,
+} from '../file-explorer-selectors';
 import {
   addExpandedPath,
   addLoadingPath,
@@ -212,32 +215,54 @@ function* hydrateExplorer(wsId: string, force = false) {
   if (!force && (existing.isInitialized || existing.isLoading)) return;
   yield* put(setFileExplorerLoading(wsId, true));
   let completed = false;
+  let hydrated = false;
   try {
     const response: Awaited<ReturnType<typeof appClient.files.explorerTree>> = yield* call(
       [appClient.files, appClient.files.explorerTree],
       wsId,
     );
     if (response) {
-      const tree = mapFileNode(response, response.path, false);
-      yield* put(setFileExplorerWorkspacePath(wsId, tree.path));
-      yield* put(setRootNode(wsId, tree));
-      const gitStatus: Awaited<ReturnType<typeof appClient.files.gitStatusMap>> = yield* call(
-        [appClient.files, appClient.files.gitStatusMap],
-        wsId,
-      );
-      yield* put(setGitStatusMap(wsId, mapGitStatus(gitStatus)));
-      for (const path of collectDirectoryPaths(tree)) yield* put(addExpandedPath(wsId, path));
-      yield* put(setFileExplorerFileCount(wsId, countFiles(tree)));
+      const anchorPath =
+        response.path ||
+        existing.workspacePath ||
+        (yield* selectEffectiveFileExplorerWorkspacePath.effect(wsId));
+      if (anchorPath) {
+        const tree: FileNode = response.path
+          ? mapFileNode(response, response.path, false)
+          : {
+              name: anchorPath.split('/').pop() || anchorPath,
+              path: anchorPath,
+              type: 'directory',
+              children: (response.children ?? []).map((child) =>
+                mapFileNode(child, `${anchorPath}/${child.name}`, true),
+              ),
+            };
+        yield* put(setFileExplorerWorkspacePath(wsId, tree.path));
+        yield* put(setRootNode(wsId, tree));
+        const gitStatus: Awaited<ReturnType<typeof appClient.files.gitStatusMap>> = yield* call(
+          [appClient.files, appClient.files.gitStatusMap],
+          wsId,
+        );
+        yield* put(setGitStatusMap(wsId, mapGitStatus(gitStatus)));
+        if (response.path) {
+          for (const path of collectDirectoryPaths(tree)) yield* put(addExpandedPath(wsId, path));
+        } else {
+          yield* put(addExpandedPath(wsId, anchorPath));
+        }
+        yield* put(setFileExplorerFileCount(wsId, countFiles(tree)));
+        hydrated = true;
+      }
     }
     completed = true;
   } catch (error) {
     logger.error('Failed to hydrate file explorer for workspace', error);
     yield* put(setFileExplorerError(wsId, error instanceof Error ? error.message : String(error)));
     completed = true;
+    hydrated = true;
   } finally {
     if (completed && !(yield* cancelled())) {
       yield* put(setFileExplorerLoading(wsId, false));
-      yield* put(setFileExplorerInitialized(wsId, true));
+      if (hydrated) yield* put(setFileExplorerInitialized(wsId, true));
     }
   }
 }
