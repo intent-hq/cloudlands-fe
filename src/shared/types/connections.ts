@@ -385,7 +385,7 @@ export interface AddConnectionParams {
    * Set when the current backend can't use nodes: if the daemon turns out to
    * be a node, main refuses it before saving anything.
    */
-  refuseNode?: 'labs-off' | 'backend-unsupported';
+  refuseNode?: 'backend-unsupported';
   /**
    * Per-backend keychain-sync opt-out (spec Phase 2): `true` when the user
    * unchecked "Save to iCloud" at add time, storing the record local-only
@@ -788,12 +788,21 @@ export interface RefreshSelfResult {
 }
 
 /**
+ * `connections:unpublish-self` params. Optional: implicit toggle-off omits it
+ * (or passes `suppress: false`) so re-enabling Remote Access still auto-publishes;
+ * explicit user removal passes `suppress: true` to latch the "do not auto-publish"
+ * marker until an explicit re-publish.
+ */
+export interface UnpublishSelfParams {
+  suppress?: boolean;
+}
+
+/**
  * `connections:unpublish-self` result. Removes this machine's published self
- * entry — the stored record whose fingerprint matches the persisted self
- * fingerprint — through the standard forget/teardown path (tombstone
- * included, so keychain sync propagates the deletion) WITHOUT setting the
- * "do not auto-publish" marker: unlike forgetting the self entry via
- * `connections:forget`, auto-publish offers stay allowed afterwards.
+ * entry — the stored record whose fingerprint matches the persisted or live
+ * self fingerprint — through the standard forget/teardown path (tombstone
+ * included, so keychain sync propagates the deletion). Latches the "do not
+ * auto-publish" marker only when `suppress: true` is passed.
  */
 export interface UnpublishSelfResult {
   /** Whether a stored self entry existed and was removed (`false` = no-op). */

@@ -16,11 +16,13 @@ import AgentBackendSettings from './AgentBackendSettings.svelte';
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), update: vi.fn() }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.request,
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveSettingsClient } = await import('$lib/client/live/live-settings-client');
   return { appClient: { settings: new LiveSettingsClient() } };

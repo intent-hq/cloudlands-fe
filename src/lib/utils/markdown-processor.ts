@@ -21,6 +21,9 @@ import { MAX_MATH_SOURCE_LENGTH, protectMathSource, renderKatexToString } from '
 
 const logger = new Logger('MarkdownProcessor');
 const primitivesSerializer = new NotesPrimitivesSerializer();
+// Opening fences at column 0 are top level; indented ones may sit in a list item.
+const FENCED_CODE_REGEX =
+  /(^((`|~)\3{2,})([^\r\n]*)\r?\n)([\s\S]*?)(^ {0,3}\2\3*[ \t]*\r?$|(?![\s\S]))/gm;
 
 /**
  * Regex to match YAML front matter at the very beginning of a markdown document.
@@ -352,15 +355,21 @@ function getMarkedInstance(renderMath = false) {
 
 function renderRichFencePlaceholdersAsCode(html: string): string {
   return html.replace(
-    /<div data-type="(mermaid|diff)-block" data-(?:mermaid|diff)-code="([^"]*)"><\/div>/g,
-    (_placeholder, language: string, encodedCode: string) => {
-      const code = decodeURIComponent(escape(atob(encodedCode))).replace(
+    /<div data-type="(?:(mermaid|diff)-block" data-(?:mermaid|diff)-code|(?:ws-block:html)" data-inline-html-source)="([^"]*)"><\/div>/g,
+    (placeholder, language: string | undefined, encodedCode: string) => {
+      let source: string;
+      try {
+        source = decodeURIComponent(language ? escape(atob(encodedCode)) : encodedCode);
+      } catch {
+        return placeholder;
+      }
+      const code = source.replace(
         /[&<>"']/g,
         (character) =>
           ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ??
           character,
       );
-      return `<pre><code class="language-${language}">${code}</code></pre>`;
+      return `<pre><code class="language-${language ?? 'ws-block:html'}">${code}</code></pre>`;
     },
   );
 }
@@ -603,6 +612,7 @@ export async function processMarkdownToHTML(
     skipIfHTML?: boolean;
     /** Parse embedded HTML through marked, then apply the canonical sanitizer. */
     allowSanitizedHtml?: boolean;
+    autoDetectMentions?: boolean;
     /** Whether to preserve comment anchors */
     preserveAnchors?: boolean;
     /** Whether to process ws-block primitives */
@@ -642,6 +652,7 @@ export async function processMarkdownToHTML(
     allowEmpty = true,
     skipIfHTML = true,
     allowSanitizedHtml = false,
+    autoDetectMentions = true,
     preserveAnchors = true,
     processPrimitives = true,
     taskBlockRenderMode = 'placeholder',
@@ -682,7 +693,7 @@ export async function processMarkdownToHTML(
   // Check cache first — use a fast hash + length instead of the full content string as key.
   // Including content.length virtually eliminates hash collision risk (different-length
   // strings that produce the same 53-bit hash would be needed).
-  const cacheKey = `${fastHash(content)}:${content.length}|${allowEmpty}|${skipIfHTML}|${preserveAnchors}|${processPrimitives}|${taskBlockRenderMode}|${workspaceId ?? ''}|${relativeMediaBase === undefined ? '-' : `base:${relativeMediaBase}`}|${renderRichFencesAsCode}|${renderMath}|${allowSanitizedHtml}|${readOnly}`;
+  const cacheKey = `${fastHash(content)}:${content.length}|${allowEmpty}|${skipIfHTML}|${preserveAnchors}|${processPrimitives}|${taskBlockRenderMode}|${workspaceId ?? ''}|${relativeMediaBase === undefined ? '-' : `base:${relativeMediaBase}`}|${renderRichFencesAsCode}|${renderMath}|${allowSanitizedHtml}|${readOnly}|${autoDetectMentions}`;
   const cached = getCachedMarkdown(cacheKey);
   if (cached !== null) {
     return stampVersions(cached);
@@ -704,11 +715,24 @@ export async function processMarkdownToHTML(
     // and will corrupt the --- delimiters (treating them as <hr> / headings).
     // The front matter is not renderable content so we simply discard it from the HTML output.
     const { body: contentWithoutFrontMatter } = extractFrontMatter(content);
+    const inlineHtmlSources = new Map<string, string>();
+    // Keep the source out of Markdown normalization, including Marked's CRLF conversion.
+    const contentWithProtectedSources = contentWithoutFrontMatter.includes('ws-block:html')
+      ? contentWithoutFrontMatter.replace(
+          FENCED_CODE_REGEX,
+          (match, opening, _delimiter, _char, language, body, closing) => {
+            if (language.trim() !== 'ws-block:html' || !closing) return match;
+            const key = `INLINE-HTML-${crypto.randomUUID()}`;
+            inlineHtmlSources.set(key, encodeURIComponent(body.replace(/\r?\n$/, '')));
+            return `${opening}${key}\n${closing}`;
+          },
+        )
+      : contentWithoutFrontMatter;
 
     const contentWithTaskBlocksRendered =
       taskBlockRenderMode === 'content'
-        ? renderTaskBlocksAsReadableMarkdown(contentWithoutFrontMatter)
-        : contentWithoutFrontMatter;
+        ? renderTaskBlocksAsReadableMarkdown(contentWithProtectedSources)
+        : contentWithProtectedSources;
 
     // Escape HTML-like tags FIRST, before any processing that generates HTML
     // This prevents user content like <COMPANY>Adobe</COMPANY> from being interpreted as HTML
@@ -758,6 +782,15 @@ export async function processMarkdownToHTML(
       const result = await markedInst.parse(normalizedContent);
       htmlOut = preserveAnchors ? convertHTMLCommentsToSpanAnchors(result) : result;
     }
+    if (inlineHtmlSources.size) {
+      htmlOut = htmlOut.replace(
+        /data-inline-html-source="(INLINE-HTML-[a-f0-9-]{36})"/g,
+        (attribute, key) => {
+          const source = inlineHtmlSources.get(key);
+          return source === undefined ? attribute : `data-inline-html-source="${source}"`;
+        },
+      );
+    }
     if (renderRichFencesAsCode) {
       htmlOut = renderRichFencePlaceholdersAsCode(htmlOut);
     }
@@ -766,7 +799,7 @@ export async function processMarkdownToHTML(
     // --- Main-thread postprocessing (needs DOM) ---
 
     // Convert canonical @-tokens to mention chips so TipTap re-parses them as mentions
-    htmlOut = injectMentionSpans(htmlOut);
+    if (autoDetectMentions) htmlOut = injectMentionSpans(htmlOut);
 
     // Rewrite intent://.../file/... image sources to workspace-file:// URLs so
     // inline markdown images referencing workspace files render in the transcript
@@ -981,6 +1014,7 @@ export function processHTMLToMarkdown(
   options: { preserveAnchors?: boolean; workspaceId?: string } = {},
 ): string {
   const { preserveAnchors = true, workspaceId } = options;
+  const inlineHtmlFences = new Map<string, string>();
 
   // Check for primitive blocks in the HTML
   const hasPrimitiveType = html.includes('data-primitive-type');
@@ -1617,6 +1651,21 @@ export function processHTMLToMarkdown(
 
       // Add trailing \n\n to separate from next block (prevents fence merging)
       return `\`\`\`choice\n${question}\n${optionLines}\n\`\`\`\n\n`;
+    } else if (el.tagName === 'DIV' && el.getAttribute('data-type') === 'ws-block:html') {
+      let source: string;
+      try {
+        source = decodeURIComponent(el.getAttribute('data-inline-html-source') ?? '');
+      } catch {
+        return '';
+      }
+      let fenceLength = 3;
+      for (const match of source.matchAll(/`+/g)) {
+        fenceLength = Math.max(fenceLength, match[0].length + 1);
+      }
+      const fence = '`'.repeat(fenceLength);
+      const marker = `INLINE-HTML-${crypto.randomUUID()}`;
+      inlineHtmlFences.set(marker, `${fence}ws-block:html\n${source}\n${fence}`);
+      return `${marker}\n\n`;
     } else if (el.tagName === 'DIV' && el.getAttribute('data-type') === 'mermaid-block') {
       // Handle mermaid diagram blocks - convert back to markdown mermaid code block
       const mermaidCode = el.getAttribute('data-mermaid-code') || '';
@@ -1846,6 +1895,12 @@ export function processHTMLToMarkdown(
     .replace(/\n{3,}/g, '\n\n')
     .trim()
     .replace(EMPTY_PARAGRAPH_MARKER_REGEX, '\n');
+
+  if (inlineHtmlFences.size) {
+    markdown = markdown.replace(/INLINE-HTML-[a-f0-9-]{36}/g, (marker) => {
+      return inlineHtmlFences.get(marker) ?? marker;
+    });
+  }
 
   logger.debug('[markdown-processor] processHTMLToMarkdown OUTPUT:', {
     markdownLength: markdown.length,

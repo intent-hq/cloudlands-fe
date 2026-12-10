@@ -151,7 +151,6 @@
     "src/features/backend/main/transfer-connections.ts": [
       "MAX_TRANSFER_CONNECTIONS",
       "SESSION_LEASE_IDLE_TTL_MS",
-      "TRANSFER_REQUEST_TIMEOUT_MS",
       "acquireTransferConnection",
       "disposeAllTransferConnections",
       "isTransferMethod"
@@ -263,8 +262,7 @@
       "summarizeDefaultFileTrackingExcludes"
     ],
     "src/features/git-roots/git-roots-service.ts": [
-      "foldGitRootEvent",
-      "listGitRoots"
+      "foldGitRootEvent"
     ],
     "src/features/git-tracking/types.ts": [
       "GitCommitSchema",
@@ -396,7 +394,6 @@
     ],
     "src/features/home/home-model.ts": [
       "hasRetiredWorkspaces",
-      "isArchivedOrPurged",
       "shouldReloadRetiredWorkspaces"
     ],
     "src/features/home/home-workspaces-persistence.ts": [
@@ -732,9 +729,7 @@
     ],
     "src/lib/client/live/bounded-object-read.ts": [
       "OBJECT_CHUNK_BYTES",
-      "OBJECT_READ_MAX_BYTES",
-      "OBJECT_WHOLE_MAX_BYTES",
-      "readAllChunks"
+      "OBJECT_READ_MAX_BYTES"
     ],
     "src/lib/client/live/delta-subscription.ts": [
       "DeltaReconciler",
@@ -939,10 +934,6 @@
     ],
     "src/lib/components/chat/tool-display-model.ts": [
       "isOkOnlyResult"
-    ],
-    "src/lib/components/chat/tool-result-pairing.ts": [
-      "buildToolResultsMap",
-      "getToolResultText"
     ],
     "src/lib/components/chat/unified-diff-merger.ts": [
       "buildSyntheticChunks"
@@ -1219,10 +1210,6 @@
     "src/lib/components/workspace/workspace-agents-list-utils.ts": [
       "getDirectChildCounts",
       "getVisibleWorkspaceAgentRows"
-    ],
-    "src/lib/components/workspace/workspace-phase.ts": [
-      "deriveWorkspacePhase",
-      "deriveWorkspaceStats"
     ],
     "src/lib/notes/character-references.ts": [
       "namedCharacterReferences"
@@ -1718,23 +1705,8 @@
     "src/store/renderer/sagas.ts": [
       "sagas"
     ],
-    "src/store/renderer/seeders/auto-update-bridge-seeder.ts": [
-      "registerAutoUpdateBridge"
-    ],
-    "src/store/renderer/seeders/browser-ipc-bridge-seeder.ts": [
-      "registerBrowserIpcBridge"
-    ],
-    "src/store/renderer/seeders/deep-link-bridge-seeder.ts": [
-      "registerDeepLinkBridge"
-    ],
-    "src/store/renderer/seeders/invite-consent-bridge-seeder.ts": [
-      "registerInviteConsentBridge"
-    ],
-    "src/store/renderer/seeders/invite-notice-bridge-seeder.ts": [
-      "registerInviteNoticeBridge"
-    ],
-    "src/store/renderer/seeders/invite-progress-bridge-seeder.ts": [
-      "registerInviteProgressBridge"
+    "src/store/renderer/seeders/forwarded-channels-seeder.ts": [
+      "registerForwardedChannels"
     ],
     "src/store/renderer/seeders/native-dialog-bridge-seeder.ts": [
       "registerNativeDialogBridge"
@@ -1746,29 +1718,12 @@
       "registerBatteryChangedEventRelay",
       "registerPowerBridge"
     ],
-    "src/store/renderer/seeders/quit-confirmation-bridge-seeder.ts": [
-      "registerQuitConfirmationBridge"
-    ],
-    "src/store/renderer/seeders/release-notes-bridge-seeder.ts": [
-      "registerReleaseNotesBridge"
-    ],
-    "src/store/renderer/seeders/renderer-log-bridge-seeder.ts": [
-      "registerRendererLogBridge"
-    ],
-    "src/store/renderer/seeders/user-activity-bridge-seeder.ts": [
-      "registerUserActivityBridge"
-    ],
     "src/store/renderer/seeders/user-mcp-bridge-seeder.ts": [
       "registerUserMcpBridge"
     ],
     "src/store/renderer/seeders/window-state-bridge-seeder.ts": [
-      "registerAppVersionBridge",
-      "registerWindowCloseBridge",
-      "registerWindowCycleFocusBridge",
       "registerWindowFullScreenBridge",
-      "registerWindowFullScreenEventRelay",
-      "registerWindowStateBridge",
-      "registerWindowThemeBridge"
+      "registerWindowFullScreenEventRelay"
     ],
     "src/store/renderer/slices/accept-workflow/accept-workflow-selectors.ts": [
       "selectAcceptOperation"
@@ -1798,7 +1753,6 @@
     ],
     "src/store/renderer/slices/agent-session/agent-session-slice.ts": [
       "FE_OWNED_FIELD_POLICY",
-      "HISTORY_SEGMENT_MAX",
       "computeMessageContentHash",
       "hasCanonicalId",
       "initialState",
@@ -2011,9 +1965,6 @@
     "src/store/renderer/slices/global-modals/global-modals-slice.ts": [
       "initialState"
     ],
-    "src/store/renderer/slices/guest-sessions/guest-sessions-selectors.ts": [
-      "selectIsGuestWindow"
-    ],
     "src/store/renderer/slices/guest-sessions/guest-sessions-slice.ts": [
       "initialState"
     ],
@@ -2038,7 +1989,6 @@
       "selectHudUsageError"
     ],
     "src/store/renderer/slices/hud/hud-slice.ts": [
-      "HUD_FEED_LIMIT",
       "computeBurnRatePerMin",
       "initialState"
     ],
@@ -2238,8 +2188,7 @@
       "validateProposalLifecycleEntries"
     ],
     "src/store/renderer/slices/provider-catalog/provider-catalog-selectors.ts": [
-      "selectProviderCatalogEntryOrDefault",
-      "selectProviderEnabledFromCatalog"
+      "selectProviderCatalogEntryOrDefault"
     ],
     "src/store/renderer/slices/provider-catalog/provider-catalog-slice.ts": [
       "initialState"
@@ -2568,7 +2517,6 @@
       "selectWorkspaceIsCreating",
       "selectWorkspaceIsWaiting",
       "selectWorkspacePendingDeletions",
-      "selectWorkspaceProgressHeadline",
       "selectWorkspacesSortedByRecency"
     ],
     "src/store/renderer/slices/workspace/workspace-slice.ts": [
@@ -2633,9 +2581,6 @@
     ],
     "src/features/backend/main/orphan-recovery.ts": [
       "KillOutcome"
-    ],
-    "src/features/backend/main/remote-machine-relay.ts": [
-      "RemoteMachineRpcClient"
     ],
     "src/features/browser/main/browser-exec-reverse.ts": [
       "ExecuteBrowserActionsFn"
@@ -2812,9 +2757,6 @@
     ],
     "src/lib/components/workspace/sidebar/utils.ts": [
       "ActivityChatTarget"
-    ],
-    "src/lib/components/workspace/workspace-phase.ts": [
-      "WorkspaceTaskProgressLike"
     ],
     "src/lib/services/mentions/registry.ts": [
       "MentionChipAttrs",

@@ -4,6 +4,8 @@
     selectPrincipalActionContext,
     selectPrincipalDraftProvenance,
     selectHostRole,
+    selectRepoCreateSupported,
+    selectWorkspaceLineageSupported,
   } from '$store/renderer/slices/principal/principal-selectors';
   const canCreateWorkspace$ = selectWorkspaceCreationVisible();
   const currentHostRole$ = selectHostRole();
@@ -150,6 +152,8 @@
     type IssueSelectionData,
   } from './initializer/IssueSuggestions.svelte';
   import RepoAndBranchPicker from './initializer/RepoAndBranchPicker.svelte';
+  import type { BranchListInfo } from './initializer/BranchSelector.svelte';
+  import { createParentDefaultBranch } from './initializer/parent-default-branch';
   import { createInitializeGitChoice } from './initializer/initialize-git-choice.svelte';
   import { confirmPlainFolderInPlace } from './initializer/plain-folder-confirm';
   import { skipIsolationForPick } from './initializer/plain-folder-create';
@@ -158,6 +162,8 @@
     GitLabProjectPickerProps,
     GitLabBranchPickerProps,
   } from './initializer/gitlab-picker-types';
+  import type { RepoCreateSource } from './initializer/forge-repo-create';
+  import type { CheckoutUnavailable } from '$shared/types/repository-checkout';
   import {
     checkoutPickerCopy,
     checkoutPickerPage,
@@ -168,6 +174,9 @@
   import {
     opened as checkoutOpened,
     checkoutRepoConfigRequested,
+    checkoutNamespacesRequested,
+    checkoutProjectNameChecked,
+    checkoutProjectCreateRequested,
     closed as checkoutClosed,
     invalidDraftOpened,
     projectQueryChanged,
@@ -206,9 +215,15 @@
   import { splitDroppedItems } from '$lib/utils/drop-split';
   import {
     imageFilesToContextItems,
+    admitImageItems,
     REFERENCE_IMAGE_MAX_BYTES,
   } from '$lib/components/chat/input/image-context-items';
   import AttachmentPreview from '$lib/components/chat/AttachmentPreview.svelte';
+  import ParentWorkspaceChip from '$features/workspace-lineage/ParentWorkspaceChip.svelte';
+  import {
+    readParentPrefill,
+    type ParentWorkspaceChip as ParentWorkspaceChipValue,
+  } from '$features/workspace-lineage/workspace-lineage';
   import {
     buildNewWorkspaceDraftPayload,
     LEGACY_PROMPT_SESSION_KEY,
@@ -345,7 +360,6 @@
     /** Use the sidebar repository once when mounting the New Workspace dialog. */
     defaultToSidebarRepository?: boolean;
     oncreate?: () => void;
-    onNavigateAway?: () => void;
     /** Let a containing dialog own initial focus instead of focusing the prompt. */
     autoFocus?: boolean;
     /** Show contextual hints for first-time users */
@@ -356,7 +370,6 @@
     initialRepo,
     defaultToSidebarRepository = false,
     oncreate,
-    onNavigateAway,
     autoFocus = true,
     showFirstTimeHints = false,
   }: Props = $props();
@@ -406,6 +419,12 @@
       pullContinuation = null;
       try {
         const data = JSON.parse(prefillData);
+        // A parent prefill without a branch arms the default; any other prefill cancels it.
+        parentDefault.prefill({
+          repoPath: data.repoPath,
+          branch: data.branch,
+          parent: readParentPrefill(data) !== null,
+        });
         logger.debug('Applying prefill data from sessionStorage', { data });
 
         // Apply repo and branch settings. An explicit prefill wins over form
@@ -434,7 +453,10 @@
           // checkout or a branch that doesn't exist in the local repo. An
           // explicit data.branch (applied below) still wins.
           remoteSetup = null;
-          if (repositoryChanged) branch = '';
+          // A parent prefill ("New workspace from this") starts from the default branch.
+          const fromParent = readParentPrefill(data) !== null;
+          if (repositoryChanged || fromParent) branch = '';
+          if (fromParent) applyKnownParentDefaultBranch(data.repoPath);
         } else if (data.githubUrl) {
           // A GitHub repo from a deep link (clone, "Fix in Intent"): select it
           // the same way the Home GitHub prefill does — a local checkout of
@@ -518,6 +540,9 @@
             title: data.previousWorkspaceTitle,
           };
         }
+
+        // "New workspace from this": every prefill replaces the parent chip.
+        parentWorkspace = readParentPrefill(data);
 
         // Clear the prefill data so it doesn't get reapplied on next mount
         sessionStorage.removeItem(PREFILL_KEY);
@@ -625,6 +650,77 @@
   const checkoutBranches$ = selectCheckoutBranches(checkoutFormId);
   const checkoutCanCreate$ = selectCheckoutCanCreate(checkoutFormId);
   const checkoutScope = $derived($checkoutForm$?.scopeKey ?? '');
+  const repoCreateSupported$ = selectRepoCreateSupported();
+  const workspaceLineageSupported$ = selectWorkspaceLineageSupported();
+  /** "Add GitLab repo → Create": every call uses the current capture; a new one rejects. */
+  function gitlabCreateSource(): RepoCreateSource {
+    const scopeKey = () => {
+      const form = selectCheckoutForm.select(appStore.state, checkoutFormId);
+      if (form?.status !== 'ready' || !form.scopeKey)
+        throw new Error(m.gitlabCheckout_retired_description());
+      return form.scopeKey;
+    };
+    return {
+      forge: 'gitlab',
+      get prefix() {
+        return `${($gitlabInstance$ ?? '').replace(/^https:\/\//, '').replace(/\/$/, '')}/`;
+      },
+      async loadOwners() {
+        ensureCheckout();
+        // The capture may still be pending when Create opens first.
+        for (let waited = 0; waited < 15_000; waited += 100) {
+          const form = selectCheckoutForm.select(appStore.state, checkoutFormId);
+          if (form?.status === 'ready' && form.scopeKey) break;
+          if (form?.status === 'unavailable') break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const action = checkoutNamespacesRequested(checkoutFormId, scopeKey());
+        appStore.dispatch(action);
+        const result = await action.promise;
+        if (result.status !== 'ready') throw new Error(checkoutCreateFailure(result));
+        return result.value.items.map((namespace) => ({
+          id: namespace.fullPath,
+          label: namespace.fullPath,
+          kind: namespace.kind,
+          ...(namespace.avatarUrl ? { avatarUrl: namespace.avatarUrl } : {}),
+        }));
+      },
+      async checkName(owner, name) {
+        const form = selectCheckoutForm.select(appStore.state, checkoutFormId);
+        if (form?.status !== 'ready' || !form.scopeKey) return 'unknown';
+        const action = checkoutProjectNameChecked(
+          checkoutFormId,
+          form.scopeKey,
+          `${owner}/${name}`,
+        );
+        appStore.dispatch(action);
+        return action.promise;
+      },
+      async create(request) {
+        const scope = scopeKey();
+        const action = checkoutProjectCreateRequested(checkoutFormId, scope, {
+          namespacePath: request.owner,
+          name: request.name,
+          visibility: request.private ? 'private' : 'public',
+        });
+        appStore.dispatch(action);
+        const result = await action.promise;
+        if (result.status === 'ready') {
+          pickCheckoutProject(result.value.project.projectPath, scope);
+          return;
+        }
+        throw Object.assign(new Error(checkoutCreateFailure(result)), {
+          reason: result.status === 'unavailable' ? result.reason : undefined,
+        });
+      },
+    };
+  }
+  const gitlabCreate = gitlabCreateSource();
+  function checkoutCreateFailure(result: CheckoutUnavailable | { status: 'unsupported' }): string {
+    return result.status === 'unavailable'
+      ? checkoutFailureMessage(result)
+      : m.workspace_repoCreate_failed_label();
+  }
   function restoreCheckout(draft: RepositoryCheckoutDraft | undefined, invalid = false) {
     repoType = 'gitlab';
     repoPath = '';
@@ -722,6 +818,10 @@
     onSelect: pickCheckoutProject,
     onSelectRecent: pickRecentCheckoutProject,
     onRecover: recoverCheckout,
+    // The capture's own daemon must create; the hello alone could name another socket.
+    ...($repoCreateSupported$ && $checkoutForm$?.repoCreateSupported
+      ? { create: gitlabCreate }
+      : {}),
   });
   const gitlabBranchPicker = $derived<GitLabBranchPickerProps>({
     isLoading: $checkoutForm$?.resolvingBranch,
@@ -817,6 +917,8 @@
   // The effect below adopts a default after Settings hydration when unselected.
   let selectedProvider = $state<string>(currentProviderAtInit);
   let prefillTitle = $state('');
+  /** "New workspace from this": the parent chip; removing it keeps the repo and branch. */
+  let parentWorkspace = $state<ParentWorkspaceChipValue | null>(null);
 
   // Funnel tracking — fires at most once per form session, reset in clearForm()
   let hasFiredClick = $state(false);
@@ -1363,6 +1465,12 @@
     if (prefillData) {
       try {
         const data = JSON.parse(prefillData);
+        // A parent prefill without a branch arms the default; any other prefill cancels it.
+        parentDefault.prefill({
+          repoPath: data.repoPath,
+          branch: data.branch,
+          parent: readParentPrefill(data) !== null,
+        });
         logger.debug('Applying prefill data from sessionStorage', { data });
 
         // Apply repo and branch settings — a repoPath prefill is always a
@@ -1391,7 +1499,10 @@
           // checkout or a branch that doesn't exist in the local repo. An
           // explicit data.branch (applied below) still wins.
           remoteSetup = null;
-          if (repositoryChanged) branch = '';
+          // A parent prefill ("New workspace from this") starts from the default branch.
+          const fromParent = readParentPrefill(data) !== null;
+          if (repositoryChanged || fromParent) branch = '';
+          if (fromParent) applyKnownParentDefaultBranch(data.repoPath);
         }
         if (!hasCheckoutDraft && data.branch) branch = data.branch;
         // A link for a folder with no workspace (the `intent` CLI) asks for
@@ -1441,6 +1552,8 @@
             title: data.previousWorkspaceTitle,
           };
         }
+
+        parentWorkspace = readParentPrefill(data);
 
         // Do NOT remove PREFILL_KEY here — applyPrefill() (called by +page.svelte
         // after tick()) still needs to read it for autoCreate and other fields.
@@ -2372,7 +2485,25 @@
     onSelect: (pick: SessionImportSelection) => void selectImportSession(pick),
   };
 
-  function handleBranchChange(event: CustomEvent<{ branch: string }>) {
+  // "New workspace from this" starts from the repository's default branch, ahead of the
+  // picker's saved or checked-out branch (`parent-default-branch.ts`).
+  const parentDefault = createParentDefaultBranch();
+  let lastBranchList: { repoPath: string; info: BranchListInfo } | null = null;
+  /** The parent's repository list is already here: select its default now. */
+  function applyKnownParentDefaultBranch(path: string) {
+    if (lastBranchList?.repoPath !== path) return;
+    const selected = parentDefault.take(path, lastBranchList.info.defaultBranch);
+    if (selected) branch = selected;
+  }
+  function handleBranchesLoaded(info: BranchListInfo) {
+    lastBranchList = { repoPath, info };
+    const selected = parentDefault.take(repoPath, info.defaultBranch);
+    if (selected) branch = selected;
+  }
+
+  function handleBranchChange(event: CustomEvent<{ branch: string; explicit?: boolean }>) {
+    // A branch the user picks wins over a pending parent default.
+    if (event.detail.explicit) parentDefault.cancel();
     logger.debug('handleBranchChange called', { branch: event.detail.branch });
     if (!applyingImportSessionMatch) cancelImportSessionMatch();
     branch = event.detail.branch;
@@ -2733,6 +2864,7 @@
               title: importSessionPick.title,
             }
           : null,
+        parentWorkspaceId: $workspaceLineageSupported$ ? (parentWorkspace?.id ?? null) : null,
         ...(continueFromLastFetched ? { continueFromLastFetched } : {}),
       };
       if (!preparationCurrent()) return;
@@ -2909,6 +3041,7 @@
     remoteSetup = null;
     cancelImportSessionMatch();
     importSessionPick = null;
+    parentWorkspace = null;
     // A late drafts.get or its delayed editor update must not refill the form.
     draftRestoreCancelled = true;
     initialPrompt = '';
@@ -3212,8 +3345,9 @@
     const added = await imageFilesToContextItems(imageFiles, {
       maxBytes: REFERENCE_IMAGE_MAX_BYTES,
     });
-    if (added.length > 0) {
-      contextItems = [...contextItems, ...added];
+    const admitted = admitImageItems(contextItems, added, REFERENCE_IMAGE_MAX_BYTES);
+    if (admitted.length > 0) {
+      contextItems = [...contextItems, ...admitted];
     }
 
     if (insertedFileCount.value > 0) {
@@ -3647,11 +3781,17 @@
 
         <!-- Attachment previews: image thumbnails plus staged non-image file
          chips (placed at workspace.create; failed pills show retry) -->
-        {#if contextItems.some(isPreviewableAttachment)}
+        {#if contextItems.some(isPreviewableAttachment) || (parentWorkspace && $workspaceLineageSupported$)}
           <div
             class="px-2.5 pt-2 pb-1 flex flex-wrap gap-2 items-center"
             data-testid="new-workspace-attachments"
           >
+            {#if parentWorkspace && $workspaceLineageSupported$}
+              <ParentWorkspaceChip
+                title={parentWorkspace.title}
+                onRemove={() => (parentWorkspace = null)}
+              />
+            {/if}
             {#each contextItems.filter(isPreviewableAttachment) as item (item.id)}
               <AttachmentPreview
                 id={item.id}
@@ -3880,6 +4020,7 @@
             suggestedBranch={selectedPRBranch}
             onRepoChange={handleRepoChange}
             onBranchChange={handleBranchChange}
+            onBranchesLoaded={handleBranchesLoaded}
             onSkipIsolationChange={(value) => (skipIsolation = value)}
             onGitHubAuthNeededChange={(value) => (githubAuthNeeded = value)}
             onBranchStatusChange={handleBranchStatusChange}
@@ -3942,7 +4083,6 @@
           {#if !importSessionPick}
             <InitialAgentPicker
               presentation="form"
-              {onNavigateAway}
               bind:selectedSpecialist
               {selectedModel}
               onModelChange={(model, automatic) => {

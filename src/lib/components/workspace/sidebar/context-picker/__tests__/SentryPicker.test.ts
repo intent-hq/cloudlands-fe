@@ -7,11 +7,13 @@ import type { SentryIssueResult } from '$features/sentry-auth/types';
 
 vi.unmock('$lib/electron-bridge');
 const wire = vi.hoisted(() => ({ request: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: wire.request,
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+  }),
+);
 
 const sentryState = vi.hoisted(() => ({
   isAuthenticated: false,
@@ -32,7 +34,7 @@ vi.mock('$features/sentry-auth/renderer/sentry-auth.client', async (importOrigin
   sentryAuthClient: clientMocks,
 }));
 
-vi.mock('$store/renderer/slices/sentry-auth/sentry-auth-selectors', () => {
+vi.mock('$store/renderer/slices/sentry-auth/sentry-auth-selectors', async (importOriginal) => {
   const readable = <T>(getter: () => T) => ({
     subscribe(run: (value: T) => void) {
       run(getter());
@@ -40,6 +42,9 @@ vi.mock('$store/renderer/slices/sentry-auth/sentry-auth-selectors', () => {
     },
   });
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/sentry-auth/sentry-auth-selectors')
+    >()),
     selectSentryIsAuthenticated: vi.fn(() => readable(() => sentryState.isAuthenticated)),
     selectSentryIsConnecting: vi.fn(() => readable(() => sentryState.isConnecting)),
     selectSentryAuthConsumerOperation: Object.assign(

@@ -19,6 +19,7 @@
     workspaceTitle = 'Make workspace navigation feel effortless',
     messages: initialMessages = conversationMessages,
     queuedMessages = [],
+    queuePrincipalId = null,
     initialDraft = '',
     width = 420,
     height = 520,
@@ -109,6 +110,7 @@
     {workspaceTitle}
     {messages}
     {queuedMessages}
+    {queuePrincipalId}
     draft={drafts[selectedAgent.id] ?? ''}
     {loading}
     {running}

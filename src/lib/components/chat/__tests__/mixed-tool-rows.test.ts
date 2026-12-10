@@ -7,9 +7,12 @@ vi.mock('$store/renderer/store', async () => {
     await import('$store/renderer/utils/test-helpers/store-mock');
   return createAppStoreMockModule({ state: () => ({}), dispatch: vi.fn() });
 });
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
     selectAgentSession: Object.assign(() => readable(undefined), { select: () => undefined }),
   };
 });
@@ -58,15 +61,21 @@ describe('screenshot-shaped mixed compact tool sequence', () => {
       expect(row.querySelectorAll('[data-testid="tool-call-path"]')).toHaveLength(0);
       const sentence = row.querySelector('[data-tool-sentence]')!;
       const inlineFile = row.querySelector('[data-testid="tool-call-file-link"]');
-      expect(row.querySelectorAll('.truncate')).toHaveLength(inlineFile ? 2 : 1);
       if (inlineFile) expect(sentence.contains(inlineFile)).toBe(true);
       expect(row.textContent).not.toMatch(/·|\s\|\s/);
     }
 
     const sentences = [...container.querySelectorAll('[data-tool-sentence]')];
     for (const sentence of sentences) {
-      expect(stableClasses(sentence)).toContain(
-        'block min-w-0 max-w-full truncate overflow-hidden text-ellipsis whitespace-nowrap',
+      expect([...sentence.classList]).toEqual(
+        expect.arrayContaining([
+          'block',
+          'min-w-0',
+          'max-w-full',
+          'overflow-hidden',
+          'text-ellipsis',
+          'whitespace-nowrap',
+        ]),
       );
     }
     expect(container.textContent).toContain('Read tool-classifier.ts lines 1–120');

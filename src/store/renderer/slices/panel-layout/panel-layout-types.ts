@@ -60,6 +60,11 @@ export interface PanelTab {
   agentId?: string;
   terminalId?: string;
   scriptId?: string;
+  /**
+   * A script tab showing a remote agent's run of the script on its machine
+   * (`remoteScripts: 1`) instead of the backend's own run.
+   */
+  remoteAgentId?: string;
   hookId?: string;
   diffPath?: string;
   browserUrl?: string;
@@ -95,6 +100,13 @@ export interface PanelTab {
    * size live in the registry.
    */
   hostClientId?: string;
+  /**
+   * The user hid this agent-owned browser tab here (monorepo#2857). A
+   * registry row that says `visible` does not reveal it: a mirror's row
+   * visibility belongs to its host (intent-hq/intent#10555). Cleared when
+   * the tab is shown again.
+   */
+  hiddenByUser?: true;
   /** Persisted browser viewport mode. Absent legacy values default to fit. */
   viewport?: BrowserTabViewport;
   /**
@@ -184,8 +196,15 @@ export interface WorkspacePanelLayout {
 }
 
 interface NewWorkspacePanelLifecycle {
-  /** Coordinator creation fills the seeded reusable panel when Spec is first written. */
-  coordinator?: boolean;
+  /**
+   * Open Spec beside the initial agent when it is first written: set for new
+   * workspaces, and for existing ones whose first open here found no written
+   * Spec. Layouts saved before this key (Coordinator-only reveal) lack it and
+   * never auto-reveal.
+   */
+  revealSpecOnFirstWrite?: boolean;
+  /** An existing workspace's reveal: any user layout edit cancels it. */
+  cancelOnLayoutEdit?: boolean;
   initialAgentId: string | null;
   initialAgentPending: boolean;
   spec: {

@@ -60,6 +60,21 @@ describe('API key and Token screens (mock-up)', () => {
     expect(screen.getByText(m.settings_providerProfileKinds_customEndpoint_label())).toBeTruthy();
   });
 
+  it('offers the Gemini Custom endpoint on the Antigravity API key screen', () => {
+    render(ProviderProfileKindDialog, {
+      props: {
+        ...claudeApiKeyAdd,
+        provider: 'antigravity',
+        providerName: 'Google Antigravity',
+      },
+    });
+    const details = screen.getByTestId('provider-profile-custom-endpoint') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(
+      screen.getByText(m.settings_providerProfileKinds_customEndpointAntigravity_description()),
+    ).toBeTruthy();
+  });
+
   it('shows a copyable claude setup-token command on the Claude Token screen', () => {
     render(ProviderProfileKindDialog, { props: { ...claudeTokenAdd } });
     expect(screen.getByTestId('provider-profile-setup-token').textContent).toContain(

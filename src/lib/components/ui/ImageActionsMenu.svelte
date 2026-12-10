@@ -1,6 +1,7 @@
 <!-- @catalog-exempt: composition over the catalogued Menu covered by ImageActionsMenu.test.ts; no catalog fixtures yet -->
 
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   /**
    * ImageActionsMenu — ellipsis menu for a chat image (thumbnail or lightbox).
    *
@@ -40,6 +41,7 @@
     triggerClass?: string;
     /** Extra classes for the popover (e.g. z-index override in the lightbox). */
     contentClass?: string;
+    readImage?: (source: string, signal?: AbortSignal) => Promise<Blob>;
   }
 
   let {
@@ -48,6 +50,7 @@
     open = $bindable(false),
     triggerClass,
     contentClass,
+    readImage,
   }: Props = $props();
 
   const dataUrl = $derived(parseBase64DataUrl(imageUrl));
@@ -58,9 +61,12 @@
   let dimensions = $state<{ width: number; height: number } | null>(null);
   let byteSize = $state<number | null>(null);
   let infoLoadedFor: string | null = null;
+  let disposeInfoProbe: (() => void) | undefined;
+  onDestroy(() => disposeInfoProbe?.());
 
   function loadInfo() {
     if (infoLoadedFor === imageUrl) return;
+    disposeInfoProbe?.();
     // Captured against the URL this load started with: callbacks resolving
     // after the URL changed (e.g. hydration swapped in the full image and a
     // fresh load started) must not overwrite the newer image's info.
@@ -69,18 +75,37 @@
     byteSize = dataUrl ? base64ByteSize(dataUrl.base64) : null;
 
     const probe = new Image();
+    const controller = new AbortController();
+    let probeUrl: string | undefined;
+    const needsReader = readImage && /^workspace-(?:file|asset):/.test(imageUrl);
     probe.onload = () => {
-      if (infoLoadedFor !== loadedFor) return;
+      if (controller.signal.aborted || infoLoadedFor !== loadedFor) return;
       dimensions = { width: probe.naturalWidth, height: probe.naturalHeight };
+      if (probeUrl) URL.revokeObjectURL(probeUrl);
+      probeUrl = undefined;
     };
-    probe.src = imageUrl;
+    probe.onerror = () => {
+      if (probeUrl) URL.revokeObjectURL(probeUrl);
+      probeUrl = undefined;
+    };
+    if (!needsReader) probe.src = imageUrl;
+    disposeInfoProbe = () => {
+      controller.abort();
+      probe.onload = null;
+      probe.onerror = null;
+      if (probeUrl) URL.revokeObjectURL(probeUrl);
+      probeUrl = undefined;
+    };
 
     if (!dataUrl) {
-      // eslint-disable-next-line intent/no-component-async-data-fetch -- reads the already-rendered image's bytes for the info row, not domain data
-      void fetch(imageUrl)
-        .then((response) => (response.ok ? response.blob() : null))
+      void getImageBlob(imageUrl, controller.signal)
         .then((blob) => {
-          if (blob && infoLoadedFor === loadedFor) byteSize = blob.size;
+          if (controller.signal.aborted || infoLoadedFor !== loadedFor) return;
+          byteSize = blob.size;
+          if (needsReader) {
+            probeUrl = URL.createObjectURL(blob);
+            probe.src = probeUrl;
+          }
         })
         .catch(() => {
           // Size row simply stays hidden when the bytes cannot be fetched.
@@ -101,13 +126,15 @@
     });
   });
 
-  async function getImageBlob(source = imageUrl): Promise<Blob> {
+  async function getImageBlob(source = imageUrl, signal?: AbortSignal): Promise<Blob> {
+    signal?.throwIfAborted();
     const data = parseBase64DataUrl(source);
     if (data) return base64ToBlob(data.base64, data.mimeType);
-    // eslint-disable-next-line intent/no-component-async-data-fetch -- reads the already-rendered image's bytes for a local download/copy action, not domain data
-    const response = await fetch(source);
+    if (readImage) return readImage(source, signal);
+    // eslint-disable-next-line intent/no-component-async-data-fetch -- reads rendered bytes for a local image action
+    const response = await (signal ? fetch(source, { signal }) : fetch(source));
     if (!response.ok) throw new Error(`Image fetch failed: ${response.status}`);
-    return await response.blob();
+    return response.blob();
   }
 
   async function download() {

@@ -26,6 +26,8 @@
       secondary: { props: { children: label('Continue'), variant: 'secondary' } },
       ghost: { props: { children: label('Continue'), variant: 'ghost' } },
       outline: { props: { children: label('Continue'), variant: 'outline' } },
+      solid: { props: { children: label('Continue'), variant: 'solid' } },
+      floating: { props: { children: label('Continue'), variant: 'floating' } },
       active: { props: { active: true, children: label('Open menu'), variant: 'outline' } },
       'surface-geometry': { props: { surfaceGeometry: true } },
       'icon-weight': {

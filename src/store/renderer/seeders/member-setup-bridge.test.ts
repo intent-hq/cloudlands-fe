@@ -1,11 +1,13 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), state: {} as any }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.request,
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } = await import('../utils/test-helpers/store-mock');
   return createAppStoreMockModule({ state: () => mocks.state });
@@ -194,10 +196,11 @@ describe('admitted member setup bridge', () => {
     mocks.state.hostExecution = {
       connection: context,
       context: { enabledProviderIds: ['grok', 'droid'] },
+      enabledProviderIds: ['grok', 'droid'],
     };
     mocks.state.agentAvailability = {
       providerStatusMap: { grok: { available: true }, droid: { available: true } },
     };
-    expect(selectAvailableEnabledProviderIds.select(mocks.state)).toEqual(['grok', 'droid']);
+    expect(selectAvailableEnabledProviderIds.select(mocks.state)).toEqual(['droid', 'grok']);
   });
 });

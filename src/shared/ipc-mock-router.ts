@@ -59,9 +59,9 @@ export const UNBRIDGED_INVOKE_ALLOWLIST: ReadonlyMap<string, unknown> = new Map<
   // logged-out/BYOK user.
   ['auggie:get-user-info', undefined],
   // (auto-update:* invoke channels are bridged to window.electronAPI.invoke
-  // in auto-update-bridge-seeder.ts — the Electron main process owns the
-  // auto-updater; bridge-less builds get the shaped not-available failure
-  // from the seeder handler itself.)
+  // as forwarded() channels in ipc-registry.ts — the Electron main process
+  // owns the auto-updater; bridge-less builds get the shaped not-available
+  // failure from their browser fallback.)
   // Legacy main-process ConfigManager store (reference config.ipc.ts). The
   // only production caller (acp-official permission-manager) takes its
   // localStorage branch first (`isBrowser` is true in this build), so these
@@ -79,7 +79,7 @@ export const UNBRIDGED_INVOKE_ALLOWLIST: ReadonlyMap<string, unknown> = new Map<
   ],
 
   // (app:get-version, window:set-title, and window:set-browser-focused are
-  // forwarded to the real preload bridge in window-state-bridge-seeder.ts —
+  // forwarded() channels in ipc-registry.ts —
   // the packaged app HAS live main-process handlers for all three in
   // features/system/main/system.ipc.ts, and allowlisted absences here
   // silently suppressed them: the native window title never updated and main
@@ -87,7 +87,7 @@ export const UNBRIDGED_INVOKE_ALLOWLIST: ReadonlyMap<string, unknown> = new Map<
   // intent-hq/monorepo#2927. window:open-new is bridged to window.open in
   // misc-ui-events-seeder; window:set-in-workspace and
   // window:set-open-workspace-tabs are likewise forwarded in
-  // window-state-bridge-seeder so main-process window-workspace tracking
+  // ipc-registry.ts so main-process window-workspace tracking
   // works in the packaged app.)
   // Per-agent auto-commit status badges (ChatPanel refreshAutoCommitStatuses).
   // The daemon auto-commits via git.agentCommit (PROTOCOL §5.6) but exposes no
@@ -134,8 +134,8 @@ export const UNBRIDGED_INVOKE_ALLOWLIST: ReadonlyMap<string, unknown> = new Map<
   ],
   // (browser:list-tabs-response / browser:register-tab /
   // browser:report-tab-bounds / browser:set-tab-viewport /
-  // browser:clear-agent-tabs are forwarded to the
-  // real preload bridge in browser-ipc-bridge-seeder.ts — the packaged app's
+  // browser:clear-agent-tabs are forwarded() channels in
+  // ipc-registry.ts — the packaged app's
   // main process DOES fire browser:list-tabs-request, and an allowlisted
   // absence here swallowed the saga's reply so agent listTabs/closeTab/dedupe
   // failed persistently; intent-hq/monorepo#2926. clear-agent-tabs (owned-tab

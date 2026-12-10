@@ -13,6 +13,8 @@ const {
   workflowOutcomes,
   notify,
   remoteScripts,
+  machineRun,
+  openUserTab,
 } = vi.hoisted(() => ({
   mockDispatch: vi.fn(),
   mockGet: vi.fn(),
@@ -35,6 +37,12 @@ const {
   workflowOutcomes: new Map<string, any>(),
   notify: { error: vi.fn(), info: vi.fn(), success: vi.fn() },
   remoteScripts: { supported: false },
+  machineRun: { selection: null as { scriptId: string; remoteAgentId: string } | null },
+  openUserTab: vi.fn(),
+}));
+
+vi.mock('$features/layout/panel-layout-adapter', () => ({
+  getPanelLayoutManager: () => ({ openUserTab }),
 }));
 
 const homeView = vi.hoisted(() => {
@@ -61,38 +69,40 @@ vi.mock('$features/workspace-home/workspace-home-selectors', () => ({
 vi.mock('$lib/client', () => ({ appClient: { scripts: { get: mockGet } } }));
 
 vi.mock('$store/renderer/store', async () => {
-  const { get } = await import('svelte/store');
+  const { createAppStoreMockModule } =
+    await import('$store/renderer/utils/test-helpers/store-mock');
   const { scriptsReducer, emptyWorkspaceState } =
     await import('$store/renderer/slices/scripts/scripts-slice');
   let scripts = scriptsReducer(undefined, { type: '@@init' });
-  const store: any = {
-    get state() {
-      return {
-        principal: {
-          snapshot: remoteScripts.supported ? { capabilities: { remoteScripts: 1 } } : null,
-        },
-        remoteMachines: {
-          machines: { 'node-mac': { id: 'node-mac', name: 'Mac Studio', state: 'connected' } },
-        },
-        scripts: {
-          byWorkspaceId: Object.fromEntries(
-            ['ws-1', 'ws-a', 'ws-b'].map((id) => [
-              id,
-              {
-                ...emptyWorkspaceState,
-                ...scripts.byWorkspaceId[id],
-                scripts: Object.fromEntries(
-                  scriptEntries.value.map((script) => [script.id, script]),
-                ),
-              },
-            ]),
-          ),
-        },
-      };
-    },
+  return createAppStoreMockModule({
+    state: () => ({
+      principal: {
+        snapshot: remoteScripts.supported ? { capabilities: { remoteScripts: 1 } } : null,
+      },
+      remoteMachines: {
+        machines: { 'node-mac': { id: 'node-mac', name: 'Mac Studio', state: 'connected' } },
+      },
+      scripts: {
+        byWorkspaceId: Object.fromEntries(
+          ['ws-1', 'ws-a', 'ws-b'].map((id) => [
+            id,
+            {
+              ...emptyWorkspaceState,
+              ...scripts.byWorkspaceId[id],
+              scripts: Object.fromEntries(scriptEntries.value.map((script) => [script.id, script])),
+            },
+          ]),
+        ),
+      },
+    }),
     dispatch: (action: any) => {
       mockDispatch(action);
       scripts = scriptsReducer(scripts, action);
+      if (action.type === 'terminals/selectScript') {
+        const [, scriptId, remoteAgentId] = action.payload;
+        machineRun.selection = remoteAgentId ? { scriptId, remoteAgentId } : null;
+        for (const notifySelector of selectorSubscribers) notifySelector();
+      }
       const finishWorkflow = (
         consumer: any,
         workspaceId: string,
@@ -144,21 +154,10 @@ vi.mock('$store/renderer/store', async () => {
         );
       }
     },
-    createSelector: (fn: (state: any, ...args: any[]) => any) =>
-      Object.assign(
-        (...args: any[]) => ({
-          subscribe: (listener: (value: any) => void) => {
-            listener(fn(store.state, ...args.map((arg) => (arg?.subscribe ? get(arg) : arg))));
-            return () => {};
-          },
-        }),
-        { select: fn },
-      ),
-  };
-  return { store };
+  });
 });
 
-vi.mock('$store/renderer/slices/terminals/terminals-selectors', () => {
+vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOriginal) => {
   const readable = <T>(read: () => T) => ({
     subscribe: (listener: (value: T) => void) => {
       const emit = () => listener(read());
@@ -188,6 +187,9 @@ vi.mock('$store/renderer/slices/terminals/terminals-selectors', () => {
   const workspaceState = (workspaceId: string) =>
     terminalState.byWorkspace[workspaceId] ?? terminalState;
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/terminals/terminals-selectors')
+    >()),
     selectIsTerminalOverlayOpenForWorkspace: (workspaceId: any) =>
       typeof workspaceId === 'string'
         ? readable(() => workspaceState(workspaceId).isOpen)
@@ -203,18 +205,28 @@ vi.mock('$store/renderer/slices/terminals/terminals-selectors', () => {
         : scopedReadable(workspaceId, (id) => workspaceState(id).terminals),
     selectWorkspaceTerminalState: Object.assign(
       (workspaceIdStore: any) =>
-        scopedReadable(workspaceIdStore, () => ({ selectedScriptId: selectedScript.id })),
-      { select: () => ({ selectedScriptId: selectedScript.id }) },
+        scopedReadable(workspaceIdStore, () => ({
+          selectedScriptId: selectedScript.id,
+          machineRunSelection: machineRun.selection,
+        })),
+      {
+        select: () => ({
+          selectedScriptId: selectedScript.id,
+          machineRunSelection: machineRun.selection,
+        }),
+      },
     ),
     selectTerminalCreationOutcome: () => readable(() => undefined),
   };
 });
 
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   openTerminalOverlay: (...payload: any[]) => ({ type: 'terminals/open', payload }),
   closeTerminalOverlay: (...payload: any[]) => ({ type: 'terminals/close', payload }),
   selectTerminal: (...payload: any[]) => ({ type: 'terminals/select', payload }),
   selectScript: (...payload: any[]) => ({ type: 'terminals/selectScript', payload }),
+  setTerminalPlacement: (...payload: any[]) => ({ type: 'terminals/setPlacement', payload }),
   addTerminal: (...payload: any[]) => ({ type: 'terminals/add', payload }),
   createOverlayTerminalRequested: (...payload: any[]) => ({
     type: 'terminals/createOverlayTerminalRequested',
@@ -826,6 +838,7 @@ describe('QuakeTerminalOverlay machine runs', () => {
     terminalState.byWorkspace = {};
     remoteScripts.supported = true;
     selectedScript.id = 'remote-dev';
+    machineRun.selection = null;
   });
 
   afterEach(() => {
@@ -932,6 +945,24 @@ describe('QuakeTerminalOverlay machine runs', () => {
     );
     expect(screen.queryByLabelText('Stop script')).toBeNull();
     expect(screen.getByLabelText('Restart script')).toBeTruthy();
+  });
+
+  it('moves the selected remote run into a script tab', async () => {
+    scriptEntries.value = [script(machineRunning)];
+    const { container } = render(QuakeTerminalOverlay, { props: { workspaceId: 'ws-1' as any } });
+    await fireEvent.click(screen.getByText('Select machine run'));
+    await fireEvent.click(container.querySelector<HTMLElement>('[data-move-to-panel]')!);
+
+    expect(openUserTab).toHaveBeenCalledWith(
+      expect.objectContaining({ scriptId: 'remote-dev', remoteAgentId: 'agent-remote' }),
+    );
+    // A tab already open on the script is focused instead of opened: it shows the run too.
+    expect(mockDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'panelLayout/setScriptTabRun',
+        payload: ['ws-1', 'remote-dev', 'agent-remote'],
+      }),
+    );
   });
 
   it('ignores machine runs on older backends', async () => {

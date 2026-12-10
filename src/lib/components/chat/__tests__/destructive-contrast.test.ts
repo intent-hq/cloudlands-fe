@@ -1,13 +1,9 @@
 import '../../../../app.css';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import AttachmentPreview from '../AttachmentPreview.svelte';
 import StreamingStatus from '../StreamingStatus.svelte';
 import TurnFailureNotice from '../TurnFailureNotice.svelte';
-
-vi.mock('$shared/ipc/renderer', () => ({
-  ipc: { on: vi.fn(), invoke: vi.fn() },
-}));
 
 type SemanticForeground = 'danger' | 'danger-background' | 'foreground';
 

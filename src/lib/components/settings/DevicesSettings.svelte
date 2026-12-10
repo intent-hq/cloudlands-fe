@@ -3,7 +3,7 @@
   import { Button } from '$lib/components/patterns/settings/custom-controls';
   import { ListView } from '$lib/components/patterns/collection';
   import { Fa } from 'svelte-fa';
-  import { faPlus } from '@fortawesome/free-solid-svg-icons';
+  import { faArrowRightArrowLeft, faPlus } from '@fortawesome/free-solid-svg-icons';
   import BulkActionConfirmDialog from '$lib/components/modals/BulkActionConfirmDialog.svelte';
   import DeviceRow, { type DevicePanelMode } from './DeviceRow.svelte';
   import { m } from '$shared/paraglide/messages.js';
@@ -26,12 +26,16 @@
   import { store as appStore } from '$store/renderer/store';
   import RemoteMachinesSection from '$features/remote-machines/RemoteMachinesSection.svelte';
   import RemoteMachineRow from '$features/remote-machines/RemoteMachineRow.svelte';
+  import TransferMachinesModal from '$features/remote-machines/TransferMachinesModal.svelte';
   import {
     selectCurrentBackendLabel,
     selectLocalMachineFingerprint,
     selectMachineOrder,
     selectMachineOrderSaving,
     selectMachineOrderVisible,
+    selectMachineStrategy,
+    selectMachineStrategySaving,
+    selectMachineTransferSupported,
     selectRemoteMachines,
     selectRemoteMachinesVisible,
   } from '$features/remote-machines/remote-machines-selectors';
@@ -186,8 +190,28 @@
   const orderVisible$ = selectMachineOrderVisible();
   const order$ = selectMachineOrder();
   const orderSaving$ = selectMachineOrderSaving();
+  // `machineStrategy: 1`: the "Start new agents on" picker above the list.
+  const strategy$ = selectMachineStrategy();
+  const strategySaving$ = selectMachineStrategySaving();
+  const machineTransferSupported$ = selectMachineTransferSupported();
   const canAdminister$ = selectCanAdministerHost();
   const backendLabel$ = selectCurrentBackendLabel();
+  const transferTargets = $derived(
+    rows.filter(
+      (device) =>
+        device.daemonMode !== 'node' && !device.displayOnly && device.id !== $currentConnectionId$,
+    ),
+  );
+  const canTransferMachines = $derived(
+    $machineTransferSupported$ && $canAdminister$ && transferTargets.length > 0,
+  );
+  let transferModalOpen = $state(false);
+  let transferTargetId = $state<string | null>(null);
+
+  function openTransferModal(target?: ConnectionRecord) {
+    transferTargetId = target?.id ?? transferTargets[0]?.id ?? null;
+    transferModalOpen = true;
+  }
   /**
    * Saved connection id of each exposed machine (this computer's own daemon,
    * exposed to another host, is one of them). A saved host stays under Hosts
@@ -313,6 +337,7 @@
             onOpenPanel={(panel) => openPanel(device.id, panel)}
             onClosePanel={closePanel}
             onRequestRemove={requestRemove}
+            onRequestTransferTo={canTransferMachines ? openTransferModal : undefined}
           />
         {:else if item.kind === 'cloud'}
           {@render cloudRow(item, false, undefined, true)}
@@ -338,7 +363,18 @@
     {#if !$hostManagesConnections$ && $keychainSync$?.supported}
       <div id="backend-sync" class="scroll-mt-20 pt-2"><BackendSyncSettings /></div>
     {/if}
-    <div class="flex justify-end">
+    <div class="flex justify-end gap-2">
+      {#if canTransferMachines}
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="transfer-machines"
+          onclick={() => openTransferModal()}
+        >
+          <Fa icon={faArrowRightArrowLeft} class="mr-1.5" size="xs" />
+          {m.machineTransfer_action_label()}
+        </Button>
+      {/if}
       <Button
         variant="ghost"
         size="sm"
@@ -357,6 +393,8 @@
       backendLabel={$backendLabel$}
       owner={$canAdminister$}
       saving={$orderSaving$}
+      strategy={$strategy$}
+      strategySaving={$strategySaving$}
     >
       {#snippet machineRow(entry, order)}
         {@render orderedRow(entry, order)}
@@ -544,4 +582,14 @@
   confirmText={removing ? m.settings_devices_removing_label() : m.settings_devices_remove_label()}
   variant="destructive"
   onConfirm={() => removeDevice()}
+/>
+
+<TransferMachinesModal
+  open={transferModalOpen}
+  targets={transferTargets}
+  initialTargetId={transferTargetId}
+  sourceLabel={$backendLabel$}
+  onClose={() => {
+    transferModalOpen = false;
+  }}
 />

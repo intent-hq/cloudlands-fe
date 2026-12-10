@@ -9,6 +9,7 @@ import {
   START_ON_BACKEND,
   START_ON_HOST,
   startOnSubmitted,
+  withStartOnAuto,
 } from './start-on';
 
 const machine = (id: string, extra: Partial<RemoteMachine> = {}): RemoteMachine => ({
@@ -29,7 +30,7 @@ describe('startOnOptions', () => {
       backendLabel: 'intent1',
       machines: [
         machine('mac', { name: 'Mac mini', platform: { os: 'macos', arch: 'aarch64' } }),
-        machine('idle', { name: 'Idle box', state: 'disconnected' }),
+        machine('idle', { name: 'Idle box', state: 'standby' }),
         machine('gone', { name: 'Gone', state: 'unreachable' }),
         machine('rev', { name: 'Revoked', state: 'revoked' }),
         machine('old', { name: 'Old', state: 'update-required' }),
@@ -76,7 +77,7 @@ describe('startOnVisible', () => {
       true,
     );
   });
-  it('hides with the Labs flag off or an older backend', () => {
+  it('hides without remote machines or on an older backend', () => {
     expect(
       startOnVisible({ remoteMachinesVisible: false, supported: true, machines: usable }),
     ).toBe(false);
@@ -172,5 +173,20 @@ describe('machineModelFallback', () => {
   });
   it('leaves the choice alone when the machine offers nothing', () => {
     expect(machineModelFallback({ groups: [], providerRef: 'gemini', model: 'x' })).toBe(null);
+  });
+});
+
+describe('withStartOnAuto', () => {
+  const rows = startOnOptions({ backendLabel: 'intent1', machines: [machine('mac')] });
+
+  it('prepends a usable Auto row with the backend id under Least busy', () => {
+    const options = withStartOnAuto(rows, true);
+    expect(options.map((option) => option.id)).toEqual([START_ON_BACKEND, START_ON_HOST, 'mac']);
+    expect(options[0]).toMatchObject({ label: 'Auto', disabled: false });
+  });
+
+  it('leaves the rows alone otherwise, or when there is nothing to rank', () => {
+    expect(withStartOnAuto(rows, false)).toEqual(rows);
+    expect(withStartOnAuto([], true)).toEqual([]);
   });
 });

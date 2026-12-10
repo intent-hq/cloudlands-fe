@@ -25,10 +25,16 @@
     "src/preload/index.template.ts!",
     // Narrow desktop indicator bridge loaded by BrowserWindow's preload path.
     "src/preload/desktop-overlay.ts!",
+    // Region screenshot selection overlay bridge (BrowserWindow preload in capture-region-window.ts).
+    "src/preload/capture-region.ts!",
     // Backdrop-only bridge for a frame window's own page (main/window.ts).
     "src/preload/frame.ts!",
     // Browser-panel passkey frame preload (session.registerPreloadScript in passkeys.ipc.ts).
     "src/preload/passkey-page.ts!",
+    // Intent app window preload (window.intent only; BrowserWindow preload in app-host.ts).
+    "src/preload/intent-app.ts!",
+    // Host-owned chrome of a level 3 app window (pill, Revoke & Close, prompts; app-host.ts).
+    "src/preload/intent-app-chrome.ts!",
     // MCP server bundled separately by scripts/build-cdp-mcp.js
     "cdp-mcp-server/server.ts!",
     // @intent-hq/web CLI entry, bundled by scripts/build-intent-web-package.mjs
@@ -58,9 +64,13 @@
     "test/fixtures/passkeys/Harness.svelte",
     // Bundled for the Electron main process by test/electron-passkeys.spec.ts
     "test/fixtures/passkeys/main-entry.ts",
+    // Bundled for the Electron main process by test/electron-intent-apps.spec.ts
+    "test/fixtures/intent-apps/main-entry.ts",
     // Loaded by the module script in test/fixtures/dock-shortcut-settings/index.html;
     // the isolated Electron shortcut-settings fixture serves this HTML entry.
     "test/fixtures/dock-shortcut-settings/Harness.svelte",
+    // Registered as a preview by a Vite transform plugin in test/sandbox-shot-render-error.spec.ts
+    "test/fixtures/sandbox-render-error/sandbox-render-error.preview.svelte",
     // Bundled by Vite's computed SSR entry in repository-route/routing.electron.ts.
     "test/fixtures/repository-route/main.ts",
     "test/fixtures/repository-checkout/main.ts",

@@ -31,7 +31,7 @@ export interface ProximityHover {
   measure(): void;
   /** Overrides the pointer-derived index for keyboard navigation. */
   setActiveIndex(index: number | null): void;
-  /** Registers an item at its ordered list index. */
+  /** Registers an item at its ordered list index; measurement is batched to a microtask. */
   registerItem(index: number, element: HTMLElement | null): void;
   /** Removes listeners and observers owned by this helper. */
   destroy(): void;
@@ -88,6 +88,8 @@ export function createProximityHover(
   let pointerPosition = $state<PointerPosition | null>(null);
   let sessionId = $state(0);
   let frame: number | undefined;
+  let measurePending = false;
+  let destroyed = false;
 
   const updateActiveFromPointer = () => {
     if (pointerPosition) activeIndex = nearestItemIndex(pointerPosition, itemRects, axis);
@@ -126,6 +128,7 @@ export function createProximityHover(
   };
 
   const measure = () => {
+    measurePending = false;
     const containerRect = container.getBoundingClientRect();
     // Rects are viewport pixels (including an ancestor's entrance scale); the
     // overlay and scroll offsets use local CSS pixels. Keep both in one space.
@@ -143,6 +146,16 @@ export function createProximityHover(
     }
     itemRects = next;
     updateActiveFromPointer();
+  };
+
+  // Mounting a list registers every row in one render flush. Measuring per
+  // registration forced a layout per row and was quadratic in row count.
+  const scheduleMeasure = () => {
+    if (measurePending) return;
+    measurePending = true;
+    queueMicrotask(() => {
+      if (measurePending && !destroyed) measure();
+    });
   };
 
   const observer =
@@ -207,9 +220,10 @@ export function createProximityHover(
       } else {
         items.delete(index);
       }
-      measure();
+      scheduleMeasure();
     },
     destroy() {
+      destroyed = true;
       if (frame !== undefined) cancelAnimationFrame(frame);
       observer?.disconnect();
       container.removeEventListener('pointerenter', handlePointerEnter);

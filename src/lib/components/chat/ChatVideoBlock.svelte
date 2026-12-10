@@ -8,11 +8,16 @@
   import MediaUnavailable from '$lib/components/ui/MediaUnavailable.svelte';
   import { Button } from '$lib/components/ui/button';
   import { parseWorkspaceFileImageUrl } from '$lib/utils/image-actions';
+  import { isInCondensedTranscript } from '$lib/utils/condensed-transcript';
+  import { isElectronPlatform } from '$lib/utils/platform-capabilities';
+  import { getResponseActivityContext } from './response-activity-context';
+  import { workspaceAssetImageSource } from '$lib/utils/workspace-file-image';
 
   interface Props {
     source: VideoSource;
     name?: string;
     poster?: string;
+    workspaceId?: string;
     allowFileMedia?: boolean;
     canOpenFile?: () => boolean;
     fluid?: boolean;
@@ -24,6 +29,7 @@
     source,
     name = m.chat_videoBlock_fromAgent_label(),
     poster,
+    workspaceId,
     allowFileMedia = true,
     canOpenFile,
     fluid = false,
@@ -34,6 +40,8 @@
   let frameReady = $state(false);
   let frameUnavailable = $state(false);
   let triggerRef: HTMLButtonElement | null = $state(null);
+  let root = $state<HTMLDivElement>();
+  const condensed = $derived(root ? isInCondensedTranscript(root) : false);
 
   const videoUrl = $derived(
     source.kind === 'inline' ? `data:${source.mimeType};base64,${source.data}` : source.url,
@@ -42,17 +50,31 @@
     return canLoadMediaUrl(url, allowFileMedia && canOpenFile?.() !== false);
   }
   const blocked = $derived(!canUseMedia(videoUrl));
+  // Condensed view: a web renderer has no handler for workspace video schemes, so it
+  // shows the unavailable row at once instead of a load that can only fail.
+  const responseActivity = getResponseActivityContext();
+  const webUnloadable = $derived(
+    !!responseActivity?.enabled &&
+      !isElectronPlatform() &&
+      /^workspace-(?:file|asset):/i.test(videoUrl),
+  );
+  const unavailable = $derived(frameUnavailable || webUnloadable);
   const workspaceFile = $derived(parseWorkspaceFileImageUrl(videoUrl));
   const safePoster = $derived.by(() => {
     if (!poster || !canUseMedia(poster)) return undefined;
     if (/^data:image\/(?:gif|jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(poster)) return poster;
+    if (poster.startsWith('workspace-asset://')) {
+      return workspaceAssetImageSource(poster, workspaceId) ?? undefined;
+    }
+    if (poster.startsWith('workspace-file://')) {
+      const target = parseWorkspaceFileImageUrl(poster);
+      if (!target) return undefined;
+      if (workspaceId && target.workspaceId !== workspaceId) return undefined;
+      return poster;
+    }
     try {
       const url = new URL(poster);
-      return (url.protocol === 'https:' || url.protocol === 'workspace-file:') &&
-        !url.username &&
-        !url.password
-        ? poster
-        : undefined;
+      return url.protocol === 'https:' && !url.username && !url.password ? poster : undefined;
     } catch {
       return undefined;
     }
@@ -64,14 +86,37 @@
   }
 </script>
 
+{#snippet videoMenu(inlineTrigger = false)}
+  <VideoActionsMenu
+    {videoUrl}
+    videoName={name}
+    sourceKind={source.kind}
+    mimeType={source.mimeType}
+    {inlineTrigger}
+  />
+{/snippet}
+
 <div
+  bind:this={root}
   class="my-2 min-w-0 max-w-2xl"
   style:height={compactPreview ? '100%' : undefined}
   data-chat-video
 >
   {#if blocked}
     <MediaUnavailable {name} reason="load-failed" />
-  {:else if frameUnavailable}
+  {:else if unavailable && condensed}
+    <!-- The menu joins the row's own actions, styled like them. -->
+    <MediaUnavailable
+      {name}
+      reason="load-failed"
+      path={workspaceFile?.path}
+      workspaceId={workspaceFile?.workspaceId}
+    >
+      {#snippet trailing()}
+        {@render videoMenu(true)}
+      {/snippet}
+    </MediaUnavailable>
+  {:else if unavailable}
     <div class="flex items-center gap-2">
       <MediaUnavailable
         {name}
@@ -163,7 +208,7 @@
   {/if}
 </div>
 
-{#if !frameUnavailable && !blocked}
+{#if !unavailable && !blocked}
   <VideoLightbox
     bind:open={lightboxOpen}
     {videoUrl}

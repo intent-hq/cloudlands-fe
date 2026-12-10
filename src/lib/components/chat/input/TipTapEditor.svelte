@@ -654,6 +654,45 @@
     return true;
   }
 
+  /** Append plain text at the end of the composer (separated by a blank line when non-empty) and focus at the end. */
+  export function appendPlainText(text: string): boolean {
+    if (inputLocked || !editor?.view) return false;
+    const { state, dispatch } = editor.view;
+    const existingText = serializeEditorText(editor);
+    let hasRichAtom = false;
+    state.doc.descendants((node) => {
+      if (node.isAtom && !node.isText && node.type.name !== 'hardBreak') {
+        hasRichAtom = true;
+        return false;
+      }
+      return true;
+    });
+
+    if (existingText.trim().length === 0 && !hasRichAtom) {
+      const paragraphs = pastedTextToParagraphNodes(state.schema, text);
+      if (paragraphs.length === 0) return false;
+      const tr = state.tr.replaceWith(0, state.doc.content.size, paragraphs);
+      tr.setSelection(TextSelection.atEnd(tr.doc));
+      dispatch(tr.scrollIntoView());
+      editor.view.focus();
+      return true;
+    }
+
+    const separator = existingText.endsWith('\n\n')
+      ? ''
+      : existingText.endsWith('\n')
+        ? '\n'
+        : '\n\n';
+    const paragraphs = pastedTextToParagraphNodes(state.schema, `${separator}${text}`);
+    if (paragraphs.length === 0) return false;
+    const tr = state.tr.setSelection(TextSelection.atEnd(state.doc));
+    tr.replaceSelection(new Slice(Fragment.from(paragraphs), 1, 1));
+    tr.setSelection(TextSelection.atEnd(tr.doc));
+    dispatch(tr.scrollIntoView());
+    editor.view.focus();
+    return true;
+  }
+
   // Export focus method for parent components
   export function focus(): boolean {
     if (inputLocked) return false;
@@ -1334,12 +1373,13 @@
             }
             const text = event.clipboardData?.getData('text/plain');
             if (text) {
-              const lines = text.split('\n');
+              const normalizedText = text.replace(/\r\n?/g, '\n');
+              const lines = normalizedText.split('\n');
               if (lines.length >= 5) {
                 // Insert a paste chip node instead of raw text
                 const { state, dispatch } = view;
                 const node = state.schema.nodes.pasteChip.create({
-                  content: text,
+                  content: normalizedText,
                   lineCount: lines.length,
                 });
                 // Mirror ProseMirror's own paste meta so slash detection can
@@ -2024,7 +2064,7 @@
         trapFocus={false}
         onOpenAutoFocus={preserveEditorFocus}
         onCloseAutoFocus={preserveEditorFocus}
-        class="z-(--layer-popover) w-72 max-w-full"
+        class="z-(--layer-popover) w-96 max-w-full"
         data-testid="slash-skill-menu"
       >
         <SlashSkillSuggestionList

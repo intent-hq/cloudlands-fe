@@ -25,7 +25,6 @@ const requestMock = vi.hoisted(() =>
 );
 
 vi.mock('../../backend/main/backend.ipc', () => ({
-  BACKEND_CLIENT_DISCONNECTED_EVENT: 'backend-client-disconnected',
   getBackendClient: () => ({ request: requestMock, on: vi.fn(), off: vi.fn() }),
   getBackendClientForConnection: (id: string) =>
     id === 'local' ? { request: requestMock } : undefined,

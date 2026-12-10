@@ -1,4 +1,4 @@
-import { isProviderDisabledInSettings } from '$lib/components/chat/input/model-picker-utils';
+import { isProviderTurnedOff } from '$lib/components/chat/input/model-picker-utils';
 import { resolveSubmitModelAndProvider } from '$lib/utils/effective-model-resolution';
 import { agentSettingsRepoKey } from '$store/renderer/slices/workspace-initializer/utils/agent-settings-repo-key';
 import type { WorkspaceInitializerAgentSettings } from '$store/renderer/slices/workspace-initializer/workspace-initializer-types';
@@ -110,7 +110,7 @@ export function adoptableProposalAgentSetup(
 ): ProposalAgentSetup | null {
   const setup = proposalAgentSetup(settings);
   if (!hasAgentSetupFields(setup)) return null;
-  if (setup.provider && isProviderDisabledInSettings(enabledProviders, setup.provider)) {
+  if (setup.provider && isProviderTurnedOff(enabledProviders, setup.provider)) {
     return null;
   }
   return setup;

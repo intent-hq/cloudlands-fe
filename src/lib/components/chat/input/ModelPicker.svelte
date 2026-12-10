@@ -134,8 +134,9 @@
   import {
     filterDefaultPseudoOptions,
     findModelFallbackOption,
-    isProviderDisabledInSettings as isProviderDisabledInSettingsForContext,
+    isProviderTurnedOff as isProviderTurnedOffForContext,
     isProviderEnabled as isProviderEnabledForContext,
+    isProviderTurnedOn,
     isUserProviderSettled,
     normalizeModelIdForMatch as normalizeModelIdForMatchForContext,
     toDropdownOptions,
@@ -198,8 +199,8 @@
   function isProviderEnabled(ids: string[], id: string) {
     return isProviderEnabledForContext(ids, id, workspaceId);
   }
-  function isProviderDisabledInSettings(enabled: Record<string, boolean>, id: string) {
-    return isProviderDisabledInSettingsForContext(enabled, id, workspaceId);
+  function isProviderTurnedOff(enabled: Record<string, boolean>, id: string) {
+    return isProviderTurnedOffForContext(enabled, id, workspaceId);
   }
   function normalizeModelIdForMatch(id: string, provider?: string) {
     return normalizeModelIdForMatchForContext(id, provider, workspaceId);
@@ -541,6 +542,7 @@
     workspaceId: string;
     revision: number;
     connection: string | null;
+    autoFallback?: ModelFallbackInfo;
   };
   let pendingModelUpdate = $state<ModelChange | null>(null);
   const mutationConsumerId = crypto.randomUUID();
@@ -602,8 +604,8 @@
   // machine (PROTOCOL nodes.md "Switching a remote agent's model"): the picker
   // then lists only the machine's reported providers and models. Older
   // backends refuse every change (`remote-model-change-unsupported`), so the
-  // picker stays locked and names the machine, as it does with the Labs flag
-  // off (no machine report to list) and for a revoked machine.
+  // picker stays locked and names the machine, as it does without remote
+  // machines (no machine report to list) and for a revoked machine.
   const remoteNodeId$ = writable('');
   const remoteMachine$ = selectRemoteMachine(remoteNodeId$);
   const remoteMachinesVisible$ = selectRemoteMachinesVisible();
@@ -824,7 +826,7 @@
   // Explicit disablement also gates cached rows in settings and specialist
   // pickers. Failed probes alone do not; guests retain the host-owned receipt.
   const isEffectiveProviderDisabled = $derived(
-    !isGuestLocked && isProviderDisabledInSettings($enabledProviders$, effectiveProviderId),
+    !isGuestLocked && isProviderTurnedOff($enabledProviders$, effectiveProviderId),
   );
 
   // Disabled providers cannot supply selectable rows, including the default
@@ -833,7 +835,7 @@
     $availableEnabledProviderIds$.filter(
       (pid) =>
         (allowProviderSwitch || normalizeProviderId(pid) === effectiveProviderId) &&
-        (isGuestLocked || !isProviderDisabledInSettings($enabledProviders$, pid)),
+        (isGuestLocked || !isProviderTurnedOff($enabledProviders$, pid)),
     ),
   );
 
@@ -1124,13 +1126,28 @@
         (outcome.status === 'failure' && !outcome.modelAccepted)
       ) {
         restoreLocalSelection(submitted.change);
-        if (outcome.status === 'failure' && outcome.error && !effectiveLocked)
+        if (submitted.change.autoFallback) {
+          logger.warn('Auto-fallback model switch did not land:', {
+            agentId: submitted.change.agentId,
+            fromModel: submitted.change.autoFallback.fromModel,
+            toModel: submitted.change.autoFallback.toModel,
+            status: outcome.status,
+            error: outcome.status === 'failure' ? outcome.error : undefined,
+          });
+        } else if (outcome.status === 'failure' && outcome.error && !effectiveLocked) {
           notify.error(outcome.error, { duration: 6000 });
+        }
+      } else if (submitted.change.autoFallback) {
+        announceModelSwitch(submitted.change.autoFallback);
       }
     });
   });
 
-  async function handleModelSelect(model: string | undefined, picked?: ModelPick) {
+  async function handleModelSelect(
+    model: string | undefined,
+    picked?: ModelPick,
+    autoFallback?: ModelFallbackInfo,
+  ) {
     if (effectiveLocked || destroyed || isApplyingModelUpdate) {
       dropdownValue = currentDropdownValue();
       return;
@@ -1140,7 +1157,7 @@
       pick &&
       (!hasResolvedProvider(pick.providerId) ||
         !canUseProviderModels(pick.providerId) ||
-        (!isGuestLocked && isProviderDisabledInSettings($enabledProviders$, pick.providerId)))
+        (!isGuestLocked && isProviderTurnedOff($enabledProviders$, pick.providerId)))
     ) {
       dropdownValue = currentDropdownValue();
       return;
@@ -1186,7 +1203,10 @@
     }
     onModelChange?.(model, pick);
     if (effectiveLocked || destroyed) return;
-    if (!updateGlobalStore || !agentId || !workspaceId) return;
+    if (!updateGlobalStore || !agentId || !workspaceId) {
+      if (autoFallback) announceModelSwitch(autoFallback);
+      return;
+    }
     const change: ModelChange = {
       pick,
       previous,
@@ -1194,6 +1214,7 @@
       workspaceId,
       revision,
       connection: selectPrincipalConnectionContext.select(appStore.state),
+      autoFallback,
     };
     if (deferUpdate) pendingModelUpdate = change;
     else await applyBackendModelUpdate(change);
@@ -1630,7 +1651,8 @@
     void $providerDefaultNames$;
     if (remoteScoped) {
       // Only the machine's providers and models; the backend's own
-      // availability does not matter there, its settings still do.
+      // availability does not matter there, but only providers the backend
+      // turns on show.
       const machine = $remoteMachine$;
       if (!machine || remoteFreshness === 'missing') return [];
       return buildMachineModelGroups({
@@ -1641,7 +1663,7 @@
         ).filter(
           (ref) =>
             (allowProviderSwitch || ref === normalizeProviderId(effectiveProviderId)) &&
-            !isProviderDisabledInSettings($enabledProviders$, ref),
+            isProviderTurnedOn($enabledProviders$, ref, workspaceId),
         ),
         groupLabel: providerDisplayName,
         catalogModels: { ...remoteCatalogModels, ...allProviderModels },
@@ -1768,7 +1790,7 @@
   const isSelectedModelProviderDisabled = $derived(
     !!agentId &&
       !isGuestLocked &&
-      isProviderDisabledInSettings($enabledProviders$, selectedModelGateProviderId),
+      isProviderTurnedOff($enabledProviders$, selectedModelGateProviderId),
   );
 
   const providerTabIds = $derived.by(() => [
@@ -2058,7 +2080,8 @@
   );
   const triggerLabel = $derived(currentModelLabel);
   // The selection's configuration (§5.54): its profile name next to the model
-  // once its base provider has profiles (`Default` for the original one).
+  // once its base provider has profiles. The original configuration stays bare
+  // unless the user renamed it.
   const triggerProfileParts = $derived.by(() => {
     const ref = triggerProviderId;
     if (!ref || $hidesProfileNames$) return undefined;
@@ -2077,7 +2100,9 @@
     triggerProfileParts?.kind === 'missing' && !$providerProfilesLoaded$,
   );
   const triggerProfileName = $derived(
-    triggerProfileParts && !triggerProfileLoading
+    triggerProfileParts &&
+      !(triggerProfileParts.kind === 'default' && !triggerProfileParts.name) &&
+      !triggerProfileLoading
       ? providerRefProfileName(triggerProfileParts)
       : undefined,
   );
@@ -2332,6 +2357,20 @@
           : undefined,
   );
 
+  function announceModelSwitch(info: ModelFallbackInfo) {
+    setFallbackInfo(info);
+    notify.info(
+      m.chat_modelPicker_unavailableSwitched_toast({
+        from: info.fromModel,
+        to: info.toModel,
+      }),
+      {
+        id: `model-unavailable-switched:${info.fromModel}->${info.toModel}`,
+        duration: 5000,
+      },
+    );
+  }
+
   // Re-home announcement (see `disabledProviderSnapshot`).
   $effect(() => {
     if (!agentId) {
@@ -2363,30 +2402,84 @@
       fromProvider: snapshot.providerId,
       toProvider: currentProviderId,
     });
-    setFallbackInfo({ fromModel: snapshot.fromModel, toModel });
-    notify.info(
-      m.chat_modelPicker_unavailableSwitched_toast({ from: snapshot.fromModel, to: toModel }),
-      { duration: 5000 },
-    );
+    announceModelSwitch({ fromModel: snapshot.fromModel, toModel });
   });
 
+  function providerModelOptions(targetProviderId: string): DropdownOption[] {
+    const normalizedId = normalizeProviderId(targetProviderId);
+    if (!normalizedId) return [];
+    if (selectableProviderIds.some((pid) => normalizeProviderId(pid) === normalizedId)) {
+      return allProviderModels[normalizedId] ?? [];
+    }
+    if (
+      !isEffectiveProviderAvailable &&
+      !isEffectiveProviderDisabled &&
+      fallbackModelsMatchEffectiveProvider &&
+      normalizeProviderId(availableModelsProviderId) === normalizedId
+    ) {
+      return toDropdownOptions(availableModels);
+    }
+    return [];
+  }
+
   function findFallbackOption(restrictToProvider?: string): DropdownOption | undefined {
+    const normalizedRestrict = restrictToProvider
+      ? normalizeProviderId(restrictToProvider)
+      : undefined;
+    const options = normalizedRestrict
+      ? providerModelOptions(normalizedRestrict)
+      : flatModelOptions;
+    const globalModel = $selectedModel$;
+    let scopedGlobalModel: string | null | undefined = globalModel;
+    if (normalizedRestrict && globalModel) {
+      const { providerId: globalPrefix, modelId: globalBaseId } =
+        splitLegacyCompoundId(globalModel);
+      const globalProvider = normalizeProviderId(globalPrefix || $defaultProviderId$);
+      if (globalProvider === normalizedRestrict) {
+        scopedGlobalModel =
+          options.find(
+            (opt) =>
+              opt.value === globalModel ||
+              splitLegacyCompoundId(opt.value).modelId === globalBaseId,
+          )?.value ?? globalModel;
+      } else {
+        scopedGlobalModel = null;
+      }
+    }
     return findModelFallbackOption({
       workspaceId,
-      options: flatModelOptions,
+      options,
       excludeValue: USE_DEFAULT_VALUE,
-      restrictToProvider,
-      globallySelectedModel: $selectedModel$,
+      globallySelectedModel: scopedGlobalModel,
     });
   }
+
+  // Per-episode guard: never re-attempt auto-fallback in a loop if setModel fails or is cancelled.
+  // Only a selection found in the catalog ends the episode; loading or stale
+  // catalogs also clear `isSelectedModelUnavailable` and must not reset it.
+  let attemptedAutoFallbackKey: string | null = null;
+
+  $effect(() => {
+    if (!agentId) {
+      attemptedAutoFallbackKey = null;
+      return;
+    }
+    if (
+      !isSelectedModelMissingFromCatalog &&
+      !isApplyingModelUpdate &&
+      !pendingModelUpdate &&
+      !submittedModelChange
+    ) {
+      attemptedAutoFallbackKey = null;
+    }
+  });
 
   // Auto-fallback: When the selected model becomes unavailable, automatically switch to an available model.
   // Only applies to pickers tied to an existing agent — onboarding doesn't need this.
   $effect(() => {
     if (!agentId) return;
-    // A remote agent's model is fixed on its machine (and the backend catalog
-    // says nothing about it): no fallback toast, fallback info or setModel.
-    if (isGuestLocked || remoteLocation) return;
+    // Locked or remote agents cannot switch models through the local catalog.
+    if (effectiveLocked || remoteLocation) return;
     // A disabled provider is re-homed by the daemon on the next send; the FE
     // must not `agent.setModel` its way around the gate (intent#5737).
     if (isSelectedModelProviderDisabled) return;
@@ -2397,14 +2490,14 @@
     if (!isSelectedModelUnavailable) return;
     if (flatModelOptions.length === 0) return;
 
+    const unavailableProvider = selectedModelGateProviderId;
+
     // Guard against transient unavailability. This effect writes the session
     // model (via handleModelSelect), which PERMANENTLY overwrites the
     // persisted model on the agent session — including across restarts.
     // Only proceed once we're confident the user's provider has truly settled;
     // otherwise a slow/empty per-provider fetch during boot or refresh would
     // silently replace the user's picked model (e.g. Sonnet 4.6 → GPT 5.4).
-    const { providerId: rawModelProvider } = parseCompoundModelId(localModel ?? '');
-    const modelProvider = normalizeProviderId(rawModelProvider);
     if (
       !isUserProviderSettled({
         workspaceId,
@@ -2412,11 +2505,11 @@
         agentProviderError,
         enabledProviderIds: $availableEnabledProviderIds$,
         allProviderModels,
-        modelProvider,
+        modelProvider: unavailableProvider,
       })
     ) {
       logger.debug('Skipping auto-fallback: user provider has not settled yet', {
-        modelProvider,
+        modelProvider: unavailableProvider,
         localModel,
       });
       return;
@@ -2424,8 +2517,8 @@
 
     // Get the name of the unavailable model for the notification
     const unavailableModelName = localModel || m.chat_modelPicker_selectedModel_fallback();
-
-    const unavailableProvider = selectedModelGateProviderId;
+    const episodeKey = JSON.stringify([agentId, unavailableProvider, unavailableModelName]);
+    if (attemptedAutoFallbackKey === episodeKey) return;
 
     // Find a same-provider fallback using the preference list, then the globally selected model,
     // then first available as a last resort.
@@ -2456,29 +2549,18 @@
       });
 
     if (!isProviderSwitch) {
-      // Store fallback info per-agent (persisted through Redux sagas for page refresh)
-      setFallbackInfo({
-        fromModel: unavailableModelName,
-        toModel: fallbackModelName,
-      });
-
-      // Show toast notification explaining the switch
-      notify.info(
-        m.chat_modelPicker_unavailableSwitched_toast({
-          from: unavailableModelName,
-          to: fallbackModelName,
-        }),
-        {
-          duration: 5000,
-        },
-      );
+      attemptedAutoFallbackKey = episodeKey;
 
       // Switch to the fallback model — only when the model genuinely disappeared.
       // During a provider switch the model isn't really missing, so skip the silent
       // switch to avoid clobbering a valid compound/bare model ID round-trip.
-      handleModelSelect(
+      void handleModelSelect(
         fallbackOption.value,
         resolvePickedTriple(fallbackOption.value, unavailableProvider),
+        {
+          fromModel: unavailableModelName,
+          toModel: fallbackModelName,
+        },
       );
     } else {
       logger.debug('Skipping auto-fallback (provider switch detected)', {
@@ -2504,7 +2586,7 @@
 
   $effect(() => {
     if (!silentFallback) return;
-    if (isGuestLocked || remoteLocation) return;
+    if (effectiveLocked || remoteLocation) return;
     if (isApplyingModelUpdate || pendingModelUpdate) return;
     if (!canUseProviderModels(selectedModelProviderId || effectiveProviderId)) return;
     if (!isSelectedModelMissingAfterLoad) return;
@@ -2542,6 +2624,7 @@
 
   let dropdownOpen = $state(false);
   let dropdownRef = $state<{
+    close: () => void;
     focusTrigger: () => void;
     dismissAndFocusTrigger: () => void;
     openAndFocusSearch: () => Promise<void>;
@@ -2600,7 +2683,7 @@
           normalizeModelIdForMatch(modelValue, pick?.providerId ?? effectiveProviderId) !==
             normalizeModelIdForMatch(localModel, fromProviderId);
     if (isActualChange && confirmModelChange) {
-      const confirmed = await confirmModelChange(
+      const confirmationResult = confirmModelChange(
         localModel,
         modelValue === USE_DEFAULT_VALUE ? null : modelValue,
         {
@@ -2614,6 +2697,16 @@
                 parseCompoundModelId(modelValue).modelId),
         },
       );
+      if (
+        dropdownOpen &&
+        typeof confirmationResult === 'object' &&
+        confirmationResult !== null &&
+        'then' in confirmationResult
+      ) {
+        dropdownRef?.close();
+        dropdownRef?.focusTrigger();
+      }
+      const confirmed = await confirmationResult;
       if (
         !confirmed ||
         connection !== selectPrincipalConnectionContext.select(appStore.state) ||
@@ -3097,11 +3190,16 @@
                 <span class="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true"></span>
               {/if}
             </Select.Trigger>
-            <!-- Dropdown's portal is at z-index 100; its nested popup must sit above it. -->
+            <!-- Keep profile Select above Dropdown's portal (and above an enclosing modal when modalAware). -->
             <Select.Content
               wrapperId={profileSelectContentId}
               portal
-              class="w-max min-w-(--bits-select-anchor-width) z-[101]!"
+              class={cn(
+                'w-max min-w-(--bits-select-anchor-width)',
+                modalAware
+                  ? 'z-[calc(var(--layer-tooltip)+1)]!'
+                  : 'z-[calc(var(--layer-popover)+1)]!',
+              )}
             >
               {#each profileSelectItems as option (option.value)}
                 <Select.Item value={option.value} label={option.label}>

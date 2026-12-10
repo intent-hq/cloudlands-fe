@@ -10,6 +10,7 @@ import {
 } from 'typed-redux-saga';
 import { acceptChangesTransport } from '$features/accept-changes/accept-changes.transport';
 import type { AcceptChangesResult, UndoCommitMetadata } from '$features/accept-changes/types';
+import { closeWorkspaceTabAndNavigateAway } from '$features/workspace/navigate-away-if-viewing';
 import { appClient } from '$lib/client';
 import { notify } from '$lib/components/patterns/notify';
 import { isDaemonManagedRepoPath } from '$lib/components/workspace/initializer/recent-repo-display';
@@ -444,6 +445,9 @@ function* archiveWorkflow(
   const result = yield* call(() => lease.run(() => workspaceClient.archive(workspace.id)));
   if (!result.ok) throw new Error(m.workspace_postMerge_archiveFailed_error());
   yield* put(loadWorkspacesRequested());
+  // Leave the archived workspace now: the archive event would otherwise move
+  // the page after New Workspace opens, and a page change closes it.
+  yield* call(closeWorkspaceTabAndNavigateAway, workspace.id);
   const repo = workspace.repositoryPath;
   if (repo && repo !== workspace.worktreePath && !isDaemonManagedRepoPath(repo)) {
     yield* call(

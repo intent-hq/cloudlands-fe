@@ -9,7 +9,10 @@ import { createBooleanPreference } from '@themislib/themis/utils/store/boolean-p
 import { isIntentOsRenderer } from '$lib/utils/intent-os-renderer';
 import { SYSTEM_LANGUAGE_PREFERENCE } from '$shared/i18n/locale-matcher';
 import { isChatContentWidth, type ChatContentWidth } from '$shared/chat-content-width';
-import type { GithubLinkDefaultAction } from '$shared/utils/link-helpers';
+import type {
+  GithubLinkDefaultAction,
+  TerminalLinkDefaultAction,
+} from '$shared/utils/link-helpers';
 import type { UpdateChannel } from '$features/auto-update/types';
 import type { AgentRulesEditorState, UserPreferencesStoreState } from './user-preferences-types';
 import {
@@ -69,6 +72,11 @@ export type UserPreferencesState = {
   chatContentWidth: ChatContentWidth;
   /** Whether runs of consecutive tool calls and thinking steps collapse into one chat row. */
   collapseToolRuns: boolean;
+  /** Whether a finished turn's work folds behind one "Worked for" row above its final reply. */
+  collapseIntermediateOutput: boolean;
+  showContextUsageInPromptBox: boolean;
+  /** ⌘Enter (`chat.force-send`) steers a busy steerable agent instead of interrupting it. */
+  forceSendSteers: boolean;
   shellTransparencyEnabled: boolean;
   /** Linux/Windows: hide the native menu bar until Alt is pressed. */
   menuBarAutoHide: boolean;
@@ -83,13 +91,15 @@ export type UserPreferencesState = {
    * actions remain only as an internal seam until the disabled-mode branches are removed.
    */
   labsMultiplayerEnabled: boolean;
-  /** Offers new remote setup/placement only; never restricts existing sessions or local execution. */
-  labsRemoteAgentsEnabled: boolean;
   /** Offers plain-folder (git-optional) creation only; existing plain-folder workspaces keep working when off. */
   labsPlainFolderWorkspacesEnabled: boolean;
   labsTabGroupsEnabled: boolean;
+  /** Labs: the Related sidebar section, Home Lineage view and "New workspace from this". */
+  labsRelatedWorkspacesEnabled: boolean;
   /** Labs: Set up a new machine over SSH (desktop app only). */
   labsSshMachineSetupEnabled: boolean;
+  /** Labs: the condensed conversation view, shown while Collapse intermediate output is on. */
+  labsCondensedConversationEnabled: boolean;
   /**
    * Internal gate for the native review pull-request flow. Off for everyone, so PR creation
    * keeps the classic flow; not persisted and has no UI. Tests and previews turn it on.
@@ -115,6 +125,7 @@ export type UserPreferencesState = {
   /** BCP-47 locale tag of an available catalog, or "system" to follow the OS. */
   languagePreference: string;
   githubLinkDefaultAction: GithubLinkDefaultAction;
+  terminalLinkDefaultAction: TerminalLinkDefaultAction;
   shortcutOverrides: ShortcutOverrides;
 };
 
@@ -166,6 +177,9 @@ export const initialState: UserPreferencesStoreState = {
   chatAuroraEnabled: true,
   chatContentWidth: 'full',
   collapseToolRuns: true,
+  collapseIntermediateOutput: false,
+  showContextUsageInPromptBox: false,
+  forceSendSteers: false,
   shellTransparencyEnabled: true,
   // Unsaved, on for Intent OS (main mirrors the same default).
   menuBarAutoHide: isIntentOsRenderer(),
@@ -173,10 +187,11 @@ export const initialState: UserPreferencesStoreState = {
   pauseAnimationsWhenUnfocused: false,
   labsSettingsVisible: false,
   labsMultiplayerEnabled: true,
-  labsRemoteAgentsEnabled: false,
   labsPlainFolderWorkspacesEnabled: false,
   labsTabGroupsEnabled: false,
+  labsRelatedWorkspacesEnabled: false,
   labsSshMachineSetupEnabled: false,
+  labsCondensedConversationEnabled: false,
   nativeReviewEnabled: false,
   preferencesHydrated: false,
   ...fontSettingsInitialState,
@@ -189,6 +204,7 @@ export const initialState: UserPreferencesStoreState = {
   activityLogPresets: [],
   languagePreference: SYSTEM_LANGUAGE_PREFERENCE,
   githubLinkDefaultAction: 'show-choices',
+  terminalLinkDefaultAction: 'open-in-browser',
   shortcutOverrides: {},
 };
 
@@ -302,6 +318,10 @@ export const setGithubLinkDefaultAction = createAction<[action: GithubLinkDefaul
   'userPreferences/setGithubLinkDefaultAction',
 );
 
+export const setTerminalLinkDefaultAction = createAction<[action: TerminalLinkDefaultAction]>(
+  'userPreferences/setTerminalLinkDefaultAction',
+);
+
 export const dockShortcutSettingsReceived = createAction<[snapshot: DockShortcutSettingsSnapshot]>(
   'userPreferences/dockShortcutSettingsReceived',
 );
@@ -396,6 +416,10 @@ export const setChatContentWidth = createAction<[width: ChatContentWidth]>(
   'userPreferences/setChatContentWidth',
 );
 
+export const setShowContextUsageInPromptBox = createAction<[enabled: boolean]>(
+  'userPreferences/setShowContextUsageInPromptBox',
+);
+
 const collapseToolRunsPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'collapseToolRuns',
@@ -406,6 +430,28 @@ const collapseToolRunsPreference = createBooleanPreference<UserPreferencesStoreS
 export const setCollapseToolRuns = collapseToolRunsPreference.setAction;
 
 export const toggleCollapseToolRuns = collapseToolRunsPreference.toggleAction;
+
+const collapseIntermediateOutputPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'collapseIntermediateOutput',
+  setActionName: 'setCollapseIntermediateOutput',
+  toggleActionName: 'toggleCollapseIntermediateOutput',
+});
+
+export const setCollapseIntermediateOutput = collapseIntermediateOutputPreference.setAction;
+
+export const toggleCollapseIntermediateOutput = collapseIntermediateOutputPreference.toggleAction;
+
+const forceSendSteersPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'forceSendSteers',
+  setActionName: 'setForceSendSteers',
+  toggleActionName: 'toggleForceSendSteers',
+});
+
+export const setForceSendSteers = forceSendSteersPreference.setAction;
+
+export const toggleForceSendSteers = forceSendSteersPreference.toggleAction;
 
 const shellTransparencyPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
@@ -474,17 +520,6 @@ export const setLabsMultiplayerEnabled = labsMultiplayerPreference.setAction;
 
 export const toggleLabsMultiplayer = labsMultiplayerPreference.toggleAction;
 
-const labsRemoteAgentsPreference = createBooleanPreference<UserPreferencesStoreState>({
-  sliceName: 'userPreferences',
-  field: 'labsRemoteAgentsEnabled',
-  setActionName: 'setLabsRemoteAgentsEnabled',
-  toggleActionName: 'toggleLabsRemoteAgents',
-});
-
-export const setLabsRemoteAgentsEnabled = labsRemoteAgentsPreference.setAction;
-
-export const toggleLabsRemoteAgents = labsRemoteAgentsPreference.toggleAction;
-
 const labsPlainFolderWorkspacesPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'labsPlainFolderWorkspacesEnabled',
@@ -507,6 +542,17 @@ export const setLabsTabGroupsEnabled = labsTabGroupsPreference.setAction;
 
 export const toggleLabsTabGroups = labsTabGroupsPreference.toggleAction;
 
+const labsRelatedWorkspacesPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'labsRelatedWorkspacesEnabled',
+  setActionName: 'setLabsRelatedWorkspacesEnabled',
+  toggleActionName: 'toggleLabsRelatedWorkspaces',
+});
+
+export const setLabsRelatedWorkspacesEnabled = labsRelatedWorkspacesPreference.setAction;
+
+export const toggleLabsRelatedWorkspaces = labsRelatedWorkspacesPreference.toggleAction;
+
 const labsSshMachineSetupPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'labsSshMachineSetupEnabled',
@@ -517,6 +563,17 @@ const labsSshMachineSetupPreference = createBooleanPreference<UserPreferencesSto
 export const setLabsSshMachineSetupEnabled = labsSshMachineSetupPreference.setAction;
 
 export const toggleLabsSshMachineSetup = labsSshMachineSetupPreference.toggleAction;
+
+const labsCondensedConversationPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'labsCondensedConversationEnabled',
+  setActionName: 'setLabsCondensedConversationEnabled',
+  toggleActionName: 'toggleLabsCondensedConversation',
+});
+
+export const setLabsCondensedConversationEnabled = labsCondensedConversationPreference.setAction;
+
+export const toggleLabsCondensedConversation = labsCondensedConversationPreference.toggleAction;
 
 const nativeReviewPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
@@ -644,16 +701,24 @@ userPreferencesReducer.with(setChatContentWidth, (state, { payload: [width] }) =
     : { ...state, chatContentWidth: width },
 );
 collapseToolRunsPreference.register(userPreferencesReducer);
+collapseIntermediateOutputPreference.register(userPreferencesReducer);
+userPreferencesReducer.with(setShowContextUsageInPromptBox, (state, { payload: [enabled] }) =>
+  state.showContextUsageInPromptBox === enabled
+    ? state
+    : { ...state, showContextUsageInPromptBox: enabled },
+);
+forceSendSteersPreference.register(userPreferencesReducer);
 shellTransparencyPreference.register(userPreferencesReducer);
 menuBarAutoHidePreference.register(userPreferencesReducer);
 reduceMotionOnBatteryPreference.register(userPreferencesReducer);
 pauseAnimationsWhenUnfocusedPreference.register(userPreferencesReducer);
 labsSettingsVisibilityPreference.register(userPreferencesReducer);
 labsMultiplayerPreference.register(userPreferencesReducer);
-labsRemoteAgentsPreference.register(userPreferencesReducer);
 labsPlainFolderWorkspacesPreference.register(userPreferencesReducer);
 labsTabGroupsPreference.register(userPreferencesReducer);
+labsRelatedWorkspacesPreference.register(userPreferencesReducer);
 labsSshMachineSetupPreference.register(userPreferencesReducer);
+labsCondensedConversationPreference.register(userPreferencesReducer);
 nativeReviewPreference.register(userPreferencesReducer);
 userPreferencesReducer.with(setUpdateChannel, (state, { payload: [channel] }) => ({
   ...state,
@@ -772,6 +837,10 @@ userPreferencesReducer.with(setLanguagePreference, (state, { payload: [preferenc
 userPreferencesReducer.with(setGithubLinkDefaultAction, (state, { payload: [action] }) => ({
   ...state,
   githubLinkDefaultAction: action,
+}));
+userPreferencesReducer.with(setTerminalLinkDefaultAction, (state, { payload: [action] }) => ({
+  ...state,
+  terminalLinkDefaultAction: action,
 }));
 userPreferencesReducer.with(hydrateShortcutOverrides, (state, { payload: [overrides] }) => ({
   ...state,

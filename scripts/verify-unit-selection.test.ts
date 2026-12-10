@@ -10,6 +10,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -643,6 +644,105 @@ it('body', () => appendFileSync(${JSON.stringify(join(root, 'bodies.jsonl'))}, $
       .map((line: string) => line.slice(4));
     expect(paths).toEqual(expected);
     expect(bodies()).toEqual(expected);
+  });
+
+  it('caches vitest related dependencies across runs and invalidates when sources or imports change', async () => {
+    const { root, write } = fixture();
+    const past = new Date(Date.now() - 10_000);
+    const backdate = (...rels: string[]) => {
+      for (const rel of rels) utimesSync(join(root, rel), past, past);
+    };
+    backdate('related.test.ts', 'src/middle.ts', 'src/source.ts', 'src', '.');
+    const relatedPlan = () => plan(check('vitest-related', 'related', '--run', 'src/source.ts'));
+    const resolveFiles = async () => {
+      const lines: string[] = [];
+      await runVerificationPlan(relatedPlan(), root, {
+        resolvedPlan: true,
+        log: (line: string) => lines.push(line),
+      });
+      return lines;
+    };
+    const cachePath = join(root, '.dev/verify-changed/vitest-related-deps.json');
+
+    const beforeScan = Date.now();
+    expect(await resolveFiles()).toContain('    - related.test.ts');
+    const afterScan = Date.now();
+    expect(existsSync(cachePath)).toBe(true);
+    const cached = JSON.parse(readFileSync(cachePath, 'utf8'));
+    expect(cached.writtenAt).toBeGreaterThanOrEqual(beforeScan);
+    expect(cached.writtenAt).toBeLessThanOrEqual(afterScan);
+    expect(cached.files[join(root, 'related.test.ts')]).toBeDefined();
+
+    // Second run hydrates seeded EnvironmentModuleNode entries from cache.
+    expect(await resolveFiles()).toContain('    - related.test.ts');
+
+    // Editing an importer so it re-transforms while importing a still-cached
+    // module (./src/middle) must work cleanly with Vite's updateModuleInfo().
+    write(
+      'related.test.ts',
+      "import { it, expect } from 'vitest';\nimport { value } from './src/middle';\nit('edited', () => expect(value).toBe(1));",
+    );
+    expect(await resolveFiles()).toContain('    - related.test.ts');
+
+    // Removing the import invalidates the cached dependency entry for related.test.ts.
+    write(
+      'related.test.ts',
+      "import { it, expect } from 'vitest';\nit('alone', () => expect(1).toBe(1));",
+    );
+    expect(await resolveFiles()).toContain('  vitest-related: 0 file(s)');
+
+    // Restoring it re-selects the suite.
+    write(
+      'related.test.ts',
+      "import { it, expect } from 'vitest';\nimport { value } from './src/middle';\nit('back', () => expect(value).toBe(1));",
+    );
+    expect(await resolveFiles()).toContain('    - related.test.ts');
+  });
+
+  it('invalidates a cached directory-index import when a higher-priority sibling module is added', async () => {
+    const { root, write } = fixture();
+    write('src/widget/index.ts', 'export const widget = "index";\n');
+    write(
+      'tests/example.test.ts',
+      "import { it, expect } from 'vitest';\nimport { widget } from '../src/widget';\nit('uses widget', () => expect(widget).toBeTruthy());\n",
+    );
+    const past = new Date(Date.now() - 10_000);
+    for (const rel of [
+      'src/widget/index.ts',
+      'src/widget',
+      'src',
+      'tests/example.test.ts',
+      'tests',
+    ]) {
+      utimesSync(join(root, rel), past, past);
+    }
+
+    const resolveSelected = async (target: string, noCache = false) => {
+      const lines: string[] = [];
+      if (noCache) vi.stubEnv('VERIFY_UNIT_SELECTION_NO_CACHE', '1');
+      else vi.unstubAllEnvs();
+      await runVerificationPlan(plan(check('vitest-related', 'related', '--run', target)), root, {
+        resolvedPlan: true,
+        log: (line: string) => lines.push(line),
+      });
+      return lines.filter((line) => line.startsWith('    - ')).map((line) => line.slice(6));
+    };
+
+    // Warm the cache on the initial barrel resolution (`src/widget/index.ts`).
+    expect(await resolveSelected('src/widget/index.ts')).toEqual(['tests/example.test.ts']);
+    const cachePath = join(root, '.dev/verify-changed/vitest-related-deps.json');
+    const cached = JSON.parse(readFileSync(cachePath, 'utf8'));
+    expect(cached.files[join(root, 'tests/example.test.ts')]).toBeDefined();
+    expect(cached.dirs[join(root, 'src')]).toBeDefined();
+
+    // Add `src/widget.ts` without touching `tests/example.test.ts` or `src/widget/index.ts`.
+    write('src/widget.ts', 'export const widget = "sibling";\n');
+
+    // Warm selection must match cold selection and pick up `tests/example.test.ts`.
+    const warm = await resolveSelected('src/widget.ts', false);
+    const cold = await resolveSelected('src/widget.ts', true);
+    expect(warm).toEqual(['tests/example.test.ts']);
+    expect(warm).toEqual(cold);
   });
 
   it('accepts explicit planning and nonnegative integer budgets; rejects ambiguous or malformed limits', () => {

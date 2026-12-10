@@ -369,6 +369,41 @@ describe('mcp-oauth ↔ daemon mcp.oauth.* (PROTOCOL.md §5.22)', () => {
     expect(requestMock).not.toHaveBeenCalled();
   });
 
+  it('accepts a public client when DCR grants token_endpoint_auth_method none', async () => {
+    stubDiscovery({
+      tokenEndpointAuthMethods: ['client_secret_post', 'none'],
+      registrationClient: {
+        client_id: 'intent-public-client',
+        token_endpoint_auth_method: 'none',
+      },
+    });
+    openExternalMock.mockImplementationOnce(async (value: string) => {
+      const authorizationUrl = new URL(value);
+      const callback = new URL(authorizationUrl.searchParams.get('redirect_uri')!);
+      callback.search = new URLSearchParams({
+        code: 'authorization-code',
+        state: authorizationUrl.searchParams.get('state')!,
+        iss: 'https://auth.example.com',
+      }).toString();
+      expect((await realFetch(callback)).status).toBe(200);
+    });
+    const { initiateMcpOAuth } = await import('../main/mcp-oauth');
+
+    await expect(initiateMcpOAuth('srv-vercel', 'https://mcp.example.com/mcp')).resolves.toEqual({
+      success: true,
+    });
+    expect(requestMock).toHaveBeenCalledWith(
+      'mcp.oauth.set',
+      expect.objectContaining({
+        serverId: 'srv-vercel',
+        tokenBag: expect.objectContaining({
+          client_id: 'intent-public-client',
+          client_secret: undefined,
+        }),
+      }),
+    );
+  });
+
   it.each([
     { label: 'missing', secret: undefined },
     { label: 'empty', secret: '' },

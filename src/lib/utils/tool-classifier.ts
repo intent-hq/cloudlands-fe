@@ -23,6 +23,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import { faNote } from '$lib/icons/faNote';
 import { m } from '$shared/paraglide/messages.js';
+import { specDisplayTitle } from '$lib/notes/spec-title';
 
 export type ToolCategory =
   | 'file-read'
@@ -122,14 +123,24 @@ const CLEAN_SUFFIXES_TO_STRIP = [
 
 // Helper functions
 
+const RUN_RAW_MCP_TITLE_RE = /^(?:run(?:ning)?\s+)?(mcp(?:__|\.|_(?!_)[^_\s]+_)\S+?)\??$/i;
+
+function unwrapRunMcpTitle(name: string): string {
+  const match = name.trim().match(RUN_RAW_MCP_TITLE_RE);
+  return match ? match[1] : name;
+}
+
 /**
- * True when a name still looks like a raw MCP identifier (mcp__<server>__<tool>
- * or mcp.<server>.<tool>). Raw identifiers must never render as labels; use this
- * after cleanToolName to catch unstrippable forms (e.g. server segments with
- * underscores that defeat the strip regex).
+ * True when a name still looks like a raw MCP identifier (mcp__<server>__<tool>,
+ * mcp.<server>.<tool>, or Antigravity's mcp_<server>_<tool>, optionally wrapped
+ * in "Run <id>" / "Running <id>" / "Run <id>?"). Raw identifiers must never
+ * render as labels; use this after cleanToolName to catch unstrippable forms
+ * (e.g. server segments with underscores that defeat the strip regex).
  */
 export function isRawMcpName(name: string | undefined | null): boolean {
-  return !!name && /^(mcp__|mcp\.)/i.test(name);
+  if (!name) return false;
+  const unwrapped = unwrapRunMcpTitle(name);
+  return /^(?:mcp__|mcp\.|mcp_(?!_)[^_\s]+_\S+$)/i.test(unwrapped);
 }
 
 // A deferred-tool-loading selector, possibly embedded in an ACP title
@@ -166,11 +177,19 @@ export function cleanToolName(name: string | undefined | null): string {
   const mcpMatch = name.match(/\/\/local\/mcp\/(.+)$/);
   if (mcpMatch) name = mcpMatch[1];
 
+  // Unwrap Antigravity's "Run <mcp-id>" / "Running <mcp-id>" / "Run <mcp-id>?" title wrapper
+  name = unwrapRunMcpTitle(name);
+
   // Strip MCP prefixes like "mcp__workspace-mcp__" or "mcp__some-server__"
   name = name.replace(/^mcp__[^_]+__/, '');
 
   // Strip dot-separated MCP prefixes like "mcp.workspace-mcp." (server segment has no dots)
   name = name.replace(/^mcp\.[^.]+\./, '');
+
+  // Strip Antigravity single-underscore MCP prefix ("mcp_<server>_<tool>" → "<server>_<tool>")
+  if (/^mcp_(?!_)[^_\s]+_\S+$/i.test(name)) {
+    name = name.slice(4);
+  }
 
   // Strip common MCP server name prefixes (e.g., "workspace-mcp_read_note" → "read_note")
   const lowerForPrefix = name.toLowerCase();
@@ -367,6 +386,9 @@ export function extractMcpSource(rawName: string | undefined | null): string | u
   const mcpUrlMatch = rawName.match(/\/\/local\/mcp\/(.+)$/);
   if (mcpUrlMatch) rawName = mcpUrlMatch[1];
 
+  // Unwrap Antigravity's "Run <mcp-id>" / "Running <mcp-id>" title wrapper
+  rawName = unwrapRunMcpTitle(rawName);
+
   // Check for mcp__<server>__ prefix (dynamic extraction)
   const mcpPrefixMatch = rawName.match(/^mcp__([^_]+)__/);
   if (mcpPrefixMatch) {
@@ -377,6 +399,12 @@ export function extractMcpSource(rawName: string | undefined | null): string | u
   const mcpDotMatch = rawName.match(/^mcp\.([^.]+)\./);
   if (mcpDotMatch) {
     return mcpDotMatch[1].toLowerCase();
+  }
+
+  // Check for Antigravity single-underscore mcp_<server>_<tool> form
+  const mcpSingleMatch = rawName.match(/^mcp_(?!_)([^_\s]+)_\S+$/i);
+  if (mcpSingleMatch) {
+    return mcpSingleMatch[1].toLowerCase();
   }
 
   // Check known prefixes (case-insensitive via lowercase comparison)
@@ -795,10 +823,16 @@ function extractResultMetadata(result: any): ResultMetadata | null {
 /**
  * Classify a tool and extract display information
  */
+export interface ClassifyToolOptions {
+  /** Show the command inside a complete `sh -c` wrapper (condensed transcript). */
+  peelShell?: boolean;
+}
+
 export function classifyTool(
   toolName: string | undefined | null,
   input: Record<string, any>,
   result?: any,
+  options: ClassifyToolOptions = {},
 ): ToolDisplay {
   // Guard against null/undefined tool names (can happen with malformed content blocks)
   toolName = toolName || '';
@@ -810,7 +844,7 @@ export function classifyTool(
   const resultMetadata = extractResultMetadata(result);
 
   // Classify the tool, then attach mcpSource if detected
-  const display = classifyToolInner(toolName, input, result, resultMetadata);
+  const display = classifyToolInner(toolName, input, result, resultMetadata, options);
   if (mcpSource) display.mcpSource = mcpSource;
   return display;
 }
@@ -823,6 +857,7 @@ function classifyToolInner(
   input: Record<string, any>,
   result: any,
   resultMetadata: ResultMetadata | null,
+  options: ClassifyToolOptions,
 ): ToolDisplay {
   // Deferred tool-loading calls: the harness loads deferred MCP tool schemas via a
   // ToolSearch call whose query is a raw `select:mcp__...` selector, not a
@@ -847,7 +882,9 @@ function classifyToolInner(
     (typeof input.code === 'string' && typeof input.summary === 'string')
   ) {
     const acpTitle = typeof input._acpTitle === 'string' ? input._acpTitle.trim() : '';
-    const summary = typeof input.summary === 'string' ? input.summary.trim() : '';
+    const summary =
+      (typeof input.summary === 'string' ? input.summary.trim() : '') ||
+      (typeof input.toolSummary === 'string' ? input.toolSummary.trim() : '');
     // Skip _acpTitle if it is a raw tool identifier: an mcp__/mcp./URL-prefixed
     // name, or anything that resolves to a raw tool name after cleaning
     // (catches all variants: mcp__*__workspace_api, //local/mcp/workspace_api, etc.)
@@ -893,6 +930,16 @@ function classifyToolInner(
   }
 
   const cleanedName = cleanToolName(toolName);
+  if (isRawMcpName(cleanedName)) {
+    return {
+      category: 'generic',
+      icon: CATEGORY_ICONS.generic,
+      verb: '',
+      subject: null,
+      path: null,
+      hidden: true,
+    };
+  }
   const name = cleanedName.toLowerCase();
   const hasPath = !!input.path || !!input.file_path;
   const hasFilePaths = Array.isArray(input.file_paths) && input.file_paths.length > 0;
@@ -1079,7 +1126,11 @@ function classifyToolInner(
     name === 'read_terminal' ||
     hasCommand
   ) {
-    return terminalDisplay(name, input);
+    return terminalDisplay(
+      name,
+      input,
+      options.peelShell ? shellCommandSummary : (command) => command,
+    );
   }
 
   // Prose ACP titles used as tool names (spaces / "sub-agent-x:" colon prefix).
@@ -1347,7 +1398,27 @@ function fileDeleteDisplay(name: string, input: Record<string, any>): ToolDispla
   };
 }
 
-function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay {
+/** Peel only a complete shell invocation; never interpret or change the original input. */
+function shellCommandSummary(command: string): string {
+  const wrapper = command
+    .trim()
+    .match(/^(?:\/[^\s]+\/)?(?:ba|z|da|k)?sh\s+-(?:lc|cl|c)\s+([\s\S]+)$/);
+  if (!wrapper) return command;
+  const payload = wrapper[1];
+  if (payload.startsWith("'") && payload.endsWith("'") && !payload.slice(1, -1).includes("'")) {
+    return payload.slice(1, -1);
+  }
+  if (payload.startsWith('"') && payload.endsWith('"') && !/(?<!\\)"/.test(payload.slice(1, -1))) {
+    return payload.slice(1, -1).replace(/\\(["\\$`])/g, '$1');
+  }
+  return command;
+}
+
+function terminalDisplay(
+  name: string,
+  input: Record<string, any>,
+  summarizeCommand: (command: string) => string,
+): ToolDisplay {
   let verb: string = m.chat_toolClassifier_run_label();
   let subject: string | null = null;
 
@@ -1390,7 +1461,7 @@ function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay 
     subject = 'processes';
   } else if (input.command) {
     // Prefer description as subject if available, otherwise use command (first line only)
-    const cmd = safeStr(input.command);
+    const cmd = summarizeCommand(safeStr(input.command));
     if (input.description) {
       // Claude-style: the description already begins with its own verb
       // (e.g. "List open issues on intent-hq/monorepo"), so drop the duplicative "Run".
@@ -1413,7 +1484,7 @@ function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay 
     // its own verb (Claude-style), so drop the duplicative "Run".
     verb = '';
     subject = truncate(input.description, 50);
-  } else if (typeof input._acpTitle === 'string') {
+  } else if (typeof input._acpTitle === 'string' && !isRawMcpName(input._acpTitle)) {
     // Fallback: extract info from the ACP human-readable title
     // e.g., "Run `cd experimental/amelia/workspaces && npx vitest run ...`"
     // Also handles: "Read terminal 123", "List processes", "Kill terminal 5"
@@ -1436,9 +1507,9 @@ function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay 
           subject = rest;
         } else if (titleVerb === 'launch') {
           verb = m.chat_toolClassifier_launch_label();
-          subject = truncate(rest.split('\n')[0], 80);
+          subject = truncate(summarizeCommand(rest).split('\n')[0], 80);
         } else {
-          subject = truncate(rest.split('\n')[0], 80);
+          subject = truncate(summarizeCommand(rest).split('\n')[0], 80);
         }
       }
     }
@@ -1447,7 +1518,7 @@ function terminalDisplay(name: string, input: Record<string, any>): ToolDisplay 
     // e.g., name = "run `cd experimental/amelia && npx vitest ...`"
     const backtickMatch = name.match(/^(?:run|launch)\s+`(.+)`\s*$/);
     if (backtickMatch) {
-      subject = truncate(backtickMatch[1].split('\n')[0], 80);
+      subject = truncate(summarizeCommand(backtickMatch[1]).split('\n')[0], 80);
     }
   }
 
@@ -1807,8 +1878,7 @@ function workspaceDisplay(
     if (resultMetadata?.title) return formatNoteTitle(resultMetadata.title, maxLen);
     if (input.title) return formatNoteTitle(input.title, maxLen);
     if (input.noteId) {
-      // Special case: 'spec' is a friendly ID
-      if (input.noteId === 'spec') return 'Spec';
+      if (input.noteId === 'spec') return specDisplayTitle(undefined);
       // Check if noteId looks like a UUID and we should hide it
       const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
         input.noteId,
@@ -2214,7 +2284,7 @@ function browserDisplay(name: string, input: Record<string, any>): ToolDisplay {
 function genericDisplay(toolName: string, input: Record<string, any>): ToolDisplay {
   // Unrecognized tool name with a prose ACP title: show the title verbatim
   const acpTitle = typeof input._acpTitle === 'string' ? input._acpTitle.trim() : '';
-  if (acpTitle && isProseToolName(acpTitle)) {
+  if (acpTitle && !isRawMcpName(acpTitle) && isProseToolName(acpTitle)) {
     // Directory-listing titles ("List directory `.`") localize to List Contents
     const dirListing = directoryListingDisplay(acpTitle);
     if (dirListing) return dirListing;

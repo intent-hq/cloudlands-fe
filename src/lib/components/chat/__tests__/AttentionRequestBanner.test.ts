@@ -19,7 +19,10 @@ const { loadFullAttentionReason } = vi.hoisted(() => ({
 }));
 vi.mock('../attention-reason', () => ({ loadFullAttentionReason }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentAttentionRequest: () => attentionRequest,
   selectAgentMessages: () => messages,
   selectAgentHistoryMessages: () => historyMessages,

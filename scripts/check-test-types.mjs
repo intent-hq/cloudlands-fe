@@ -13,7 +13,8 @@
 // one file per source file under `scripts/test-type-baselines/<project>/<source>.json`
 // (`{ "count": N }`), so parallel fix PRs touch different files. The run fails when a
 // file has more errors than its entry allows, and also when it has fewer, so every fix
-// is locked in. CI also rejects baseline growth against the PR base
+// is locked in; an entry for a deleted file only prints a removal hint here, and the unit
+// test rejects it. CI also rejects baseline growth against the PR base
 // (scripts/check-test-types.test.ts, `LINT_BASELINE_BASE_REF`).
 //
 // Usage: node scripts/check-test-types.mjs [--update-baseline] [--project <name>]...
@@ -231,7 +232,7 @@ export function findBaselineGrowth(committed, checkedOut, renames = new Map()) {
   return compareCounts(moved, checkedOut).grown;
 }
 
-function runTsc(root, { tsconfig, heapMb = DEFAULT_HEAP_MB }) {
+function runTsc(root, { tsconfig, heapMb = DEFAULT_HEAP_MB }, name) {
   const tsc = createRequire(import.meta.url).resolve('typescript/bin/tsc');
   const args = [
     `--max-old-space-size=${heapMb}`,
@@ -242,6 +243,13 @@ function runTsc(root, { tsconfig, heapMb = DEFAULT_HEAP_MB }) {
     '--pretty',
     'false',
   ];
+  if (name) {
+    args.push(
+      '--incremental',
+      '--tsBuildInfoFile',
+      `.cache/type-check/test-types-${name}.tsbuildinfo`,
+    );
+  }
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
@@ -273,7 +281,7 @@ export async function checkTestTypes({
   let ok = true;
   for (const name of names) {
     // Sequential: two programs at once would hold both heaps (see PROJECTS).
-    const { code, output } = await run(root, projects[name]);
+    const { code, output } = await run(root, projects[name], name);
     const { tsconfig, label } = projects[name];
     const { byFile, global } = parseDiagnostics(output, root);
     // Config or environment errors have no file to baseline. tsc exits 0 or, with
@@ -309,7 +317,14 @@ export async function checkTestTypes({
       }
       continue;
     }
-    const { grown, shrunk } = compareCounts(loadBaseline(root, name), counts);
+    const compared = compareCounts(loadBaseline(root, name), counts);
+    const { grown } = compared;
+    // A deleted test has no errors to hide, so its leftover entry never blocks
+    // (cloudlands-fe#5229 stopped verify-changed on one).
+    const stale = compared.shrunk.filter(
+      ({ file, current }) => current === 0 && !fs.existsSync(path.join(root, file)),
+    );
+    const shrunk = compared.shrunk.filter((entry) => !stale.includes(entry));
     for (const { file, allowed, current } of grown) {
       ok = false;
       lines.push(`❌ ${file}: ${current} type error(s), baseline allows ${allowed}:`);
@@ -333,6 +348,10 @@ export async function checkTestTypes({
     }
     if (!grown.length && !shrunk.length) {
       lines.push(`✅ ${label}: ${total} known type error(s) in ${counts.size} file(s), none new.`);
+    }
+    if (stale.length) {
+      lines.push(`ℹ️  ${label}: baseline entries for deleted files (not blocking); remove them:`);
+      lines.push(...stale.map(({ file }) => `  ${BASELINES_DIR}/${name}/${file}.json`));
     }
   }
   return { ok, lines };

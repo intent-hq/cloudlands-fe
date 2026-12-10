@@ -184,21 +184,6 @@ export const selectProviderCatalogEntryOrDefault = store.createSelector(
 );
 
 /**
- * `resolveProviderEnabled`-equivalent against the catalog: providers that
- * cannot be disabled are always enabled; every other provider defaults to
- * disabled when unset. Reads the persisted map from the providerSettings
- * slice. The `canBeDisabled` check uses the EXACT row (no default fallback)
- * so an unknown id cannot inherit another row's canBeDisabled:false.
- */
-export const selectProviderEnabledFromCatalog = store.createSelector(
-  (state, providerId: string): boolean => {
-    const entry = selectProviderCatalogEntry.select(state, providerId);
-    if (entry?.canBeDisabled === false) return true;
-    return state.providerSettings.enabledProviders[providerId] ?? false;
-  },
-);
-
-/**
  * Preserve unresolved identity on older daemons and before catalog hydration.
  * Settings defaults, row order and availability never determine alias identity.
  */

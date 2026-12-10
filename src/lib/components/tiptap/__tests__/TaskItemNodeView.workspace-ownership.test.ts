@@ -81,7 +81,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectActiveWorkspaceId: () => mocks.activeReadable,
   selectWorkspaceById: { select: () => undefined },
   selectHidesAgentLifecycleActions: () => ({
@@ -91,7 +94,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
     },
   }),
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentPreview: () => ({
     subscribe: (run: (value: undefined) => void) => (run(undefined), () => {}),
   }),
@@ -104,7 +110,10 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
     { select: () => false },
   ),
 }));
-vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', () => ({
+vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/chat-state/chat-state-selectors')
+  >()),
   selectChatReceivedFirstChunk: () => ({
     subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
   }),
@@ -112,16 +121,22 @@ vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', () => ({
 vi.mock('$lib/components/tiptap/task-agent-polling-manager', () => ({
   taskAgentPollingManager: { register: vi.fn(), unregister: vi.fn() },
 }));
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectNoteById: Object.assign(mocks.noteReadable, {
-    select: (_: any, ws: string, id: string) => mocks.selectNote(ws, id),
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectNoteById: Object.assign(mocks.noteReadable, {
+      select: (_: any, ws: string, id: string) => mocks.selectNote(ws, id),
+    }),
+    selectWorkspaceNotesState: mocks.stateReadable,
+    selectSelectedNoteId: Object.assign(
+      () => ({ subscribe: (run: any) => (run('spec'), () => {}) }),
+      { select: () => 'spec' },
+    ),
   }),
-  selectWorkspaceNotesState: mocks.stateReadable,
-  selectSelectedNoteId: Object.assign(
-    () => ({ subscribe: (run: any) => (run('spec'), () => {}) }),
-    { select: () => 'spec' },
-  ),
-}));
+);
 vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } =
     await import('$store/renderer/utils/test-helpers/store-mock');
@@ -131,9 +146,15 @@ vi.mock('$features/tasks/tasks-write-service', () => ({
   updateTaskNoteStatus: mocks.updateStatus,
   createPrerequisiteTask: vi.fn(),
 }));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-slice', () => ({
-  delegateExistingTaskRequested: (...payload: unknown[]) => ({ type: 'delegate', payload }),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-slice')
+    >()),
+    delegateExistingTaskRequested: (...payload: unknown[]) => ({ type: 'delegate', payload }),
+  }),
+);
 vi.mock('$lib/utils/workspace-navigation', () => ({
   navigateToNote: mocks.navigate,
   findSourcePanelId: () => undefined,

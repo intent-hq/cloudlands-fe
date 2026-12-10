@@ -206,6 +206,8 @@
         return m.onboarding_connect_cursorApiKeyProfile_name();
       case 'dsh':
         return m.onboarding_connect_dshApiKeyProfile_name();
+      case 'antigravity':
+        return m.onboarding_connect_antigravityApiKeyProfile_name();
       case 'auggie':
         return m.onboarding_connect_auggieTokenProfile_name();
     }
@@ -300,7 +302,7 @@
       {#each cards as card (card.kind)}
         {@const selected = card.kind === kind}
         <Button
-          variant="outline"
+          variant="solid"
           role="radio"
           aria-checked={selected}
           disabled={saving}
@@ -308,7 +310,7 @@
           labelClass="flex items-start gap-3"
           class="h-auto justify-start gap-3 whitespace-normal p-4 text-left {selected
             ? 'border-foreground bg-muted'
-            : ''}"
+            : 'bg-transparent'}"
           data-testid={`onboarding-connect-kind-${card.kind}`}
           onclick={() => choose(card.kind)}
         >

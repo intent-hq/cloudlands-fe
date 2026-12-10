@@ -66,12 +66,12 @@
   } from './browser-keyboard-interceptor';
   import { effectiveShortcutReadable } from '$lib/utils/effective-shortcuts';
   import { invoke } from '$lib/electron-bridge';
-  import {
-    isExplicitLoopbackAliasUrl,
-    resolveBrowserLinkUrl,
-  } from '$lib/utils/browser-url-resolution';
+  import { resolveBrowserLinkUrl } from '$lib/utils/browser-url-resolution';
+  import { isExplicitLoopbackAliasUrl } from '$shared/utils/link-helpers';
   import BrowserOverflowMenu from './BrowserOverflowMenu.svelte';
   import { isIntentOsRenderer } from '$lib/utils/intent-os-renderer';
+  import { registerPageFullScreen } from './page-full-screen';
+  import { browserPageFocused, registerBrowserPageCapture } from './browser-page-capture';
   import BrowserViewportMenu from './BrowserViewportMenu.svelte';
   import BrowserDeviceFrame from './BrowserDeviceFrame.svelte';
   import BrowserViewSlot from './BrowserViewSlot.svelte';
@@ -189,6 +189,21 @@
   const pagesMode$ = browserPagesMode;
   const mainOwned = $derived($pagesMode$ === 'main' && !!tabId);
 
+  // Without tab windows (the Labs setting is off), the page fills the screen
+  // itself; Escape gives it back.
+  function enterPageFullScreen() {
+    void webviewRef
+      ?.executeJavaScript('document.documentElement.requestFullscreen()', true)
+      .catch((error: unknown) => logger.warn('Page full screen failed', { error }));
+  }
+  const fullScreenAction = $derived(
+    !intentOs ? undefined : (onFullScreen ?? (mainOwned ? undefined : enterPageFullScreen)),
+  );
+  $effect(() => {
+    if (!tabId || !intentOs || onFullScreen || mainOwned) return;
+    return registerPageFullScreen(tabId, enterPageFullScreen);
+  });
+
   // Reference to the URL input for focusing while the identity is in edit mode.
   // The Input component exports focus, blur, select methods
   let urlInputRef: { focus: () => void; blur: () => void; select: () => void } | null =
@@ -288,6 +303,28 @@
     } catch {
       // WebView may have been detached between the reactive update and call.
     }
+  });
+
+  // Offer the shown page to the chat composer's screenshot menu. Only a page
+  // on screen paints, so hidden tabs and error states are not offered.
+  function composerCapturablePage(): EmbeddedBrowserWebview | null {
+    const page = webviewRef;
+    return tabId && page?.capturePage && webviewReady && isActive && !errorMessage ? page : null;
+  }
+  $effect(() => {
+    const page = composerCapturablePage();
+    if (!page || !tabId) return;
+    return registerBrowserPageCapture({
+      tabId,
+      workspaceId: _workspaceId,
+      capture: async () => {
+        if (!page.capturePage) throw new Error('The page cannot be captured');
+        return (await page.capturePage()).toDataURL();
+      },
+    });
+  });
+  $effect(() => {
+    if (composerCapturablePage() && isFocused && tabId) browserPageFocused(tabId);
   });
 
   // Track the previous URL prop value to detect when it changes externally.
@@ -1405,13 +1442,13 @@
             {#if isSecure}
               <Fa icon={faLock} class="shrink-0 text-muted-foreground" size="sm" />
             {/if}
-            <span class="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
-              >{identityTitle}</span
-            >
+            <span class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+              {identityTitle}
+            </span>
             {#if pageTitle && pageHostname && pageHostname !== pageTitle}
-              <span class="browser-toolbar-hostname truncate text-xs text-muted-foreground"
-                >{pageHostname}</span
-              >
+              <span class="browser-toolbar-hostname truncate text-xs text-muted-foreground">
+                {pageHostname}
+              </span>
             {/if}
           </Button>
         {/if}
@@ -1456,7 +1493,7 @@
         onToggleElementPicker={() => void toggleElementPicker()}
         onViewportChange={(nextViewport) => onViewportChange?.(nextViewport)}
         onOpenExternal={intentOs ? undefined : openInExternalBrowser}
-        onFullScreen={intentOs ? onFullScreen : undefined}
+        onFullScreen={fullScreenAction}
         onCopyUrl={copyCurrentUrl}
         onScreenshot={captureScreenshot}
         onOpenConsole={() => openDevToolsPanel('console')}

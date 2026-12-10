@@ -183,3 +183,85 @@ describe('pending Markdown media provenance', () => {
     });
   }
 });
+
+describe('streaming text selection stability', () => {
+  function selectTextIn(node: Text, needle: string): Selection {
+    const start = node.data.indexOf(needle);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + needle.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return selection;
+  }
+
+  afterEach(() => {
+    window.getSelection()?.removeAllRanges();
+  });
+
+  it('keeps text selected across streaming updates in both earlier and active paragraphs', async () => {
+    processMarkdown.mockImplementation(async (content: string) =>
+      content
+        .split('\n\n')
+        .map((paragraph) => `<p>${paragraph}</p>`)
+        .join(''),
+    );
+
+    const view = render(MarkdownViewer, {
+      content: 'First paragraph stays here.\n\nSecond paragraph starts',
+      isStreaming: true,
+    });
+    await settle();
+
+    const [firstP, secondP] = view.container.querySelectorAll('p');
+    const secondText = secondP!.firstChild as Text;
+    const activeSelection = selectTextIn(secondText, 'Second paragraph');
+
+    await vi.advanceTimersByTimeAsync(150);
+    await view.rerender({
+      content: 'First paragraph stays here.\n\nSecond paragraph starts streaming more words',
+      isStreaming: true,
+    });
+    await settle();
+
+    expect(view.container.querySelectorAll('p')[0]).toBe(firstP);
+    expect(view.container.querySelectorAll('p')[1]).toBe(secondP);
+    expect(activeSelection.isCollapsed).toBe(false);
+    expect(activeSelection.toString()).toBe('Second paragraph');
+
+    const firstSelection = selectTextIn(firstP!.firstChild as Text, 'paragraph stays');
+    await vi.advanceTimersByTimeAsync(150);
+    await view.rerender({
+      content:
+        'First paragraph stays here.\n\nSecond paragraph starts streaming more words.\n\nThird paragraph.',
+      isStreaming: true,
+    });
+    await settle();
+
+    expect(firstSelection.isCollapsed).toBe(false);
+    expect(firstSelection.toString()).toBe('paragraph stays');
+  });
+
+  it('keeps text selected when streaming finishes for both markdown and plain text', async () => {
+    for (const content of ['Plain streamed reply without syntax', '**Formatted** streamed reply']) {
+      processMarkdown.mockImplementation(async (value: string) => `<p>${value}</p>`);
+      const view = render(MarkdownViewer, { content, isStreaming: true });
+      await settle();
+
+      const viewerRoot = view.container.querySelector('.markdown-viewer')!;
+      const paragraph = view.container.querySelector('p')!;
+      const selection = selectTextIn(paragraph.firstChild as Text, 'streamed reply');
+
+      await view.rerender({ content, isStreaming: false });
+      await settle();
+
+      expect(view.container.querySelector('.markdown-viewer')).toBe(viewerRoot);
+      expect(view.container.querySelector('p')).toBe(paragraph);
+      expect(selection.isCollapsed).toBe(false);
+      expect(selection.toString()).toBe('streamed reply');
+      view.unmount();
+    }
+  });
+});

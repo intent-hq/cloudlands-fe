@@ -6,7 +6,10 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   messageBlockPages: false,
 }));
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectMessageBlockPagesSupported: {
     *effect() {
       return mocks.messageBlockPages;

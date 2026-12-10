@@ -18,9 +18,11 @@ vi.mock('$store/renderer/store', async () => {
 // FAKE transport only: the daemon bridge is mocked so no IPC ever fires.
 // Each test asserts the JSON-RPC method + params the handler emits and how
 // it maps the daemon result back to the renderer envelope.
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 import { backendRequest } from '$lib/client/live/backend-transport';
 import { mockInvoke } from '$shared/ipc-mock-router';
@@ -706,32 +708,22 @@ describe('host-bridge-seeder', () => {
       });
     });
 
-    it('rejects a cwd-only payload with the schema-validation envelope before any daemon dispatch (monorepo#578)', async () => {
-      const response = await mockInvoke(IPC_CHANNELS.SYSTEM.EXECUTE_COMMAND, {
-        command: 'git status',
-        cwd: '/Users/alex/code/project',
-      });
+    it('rejects a cwd-only payload with the schema-validation error before any daemon dispatch (monorepo#578)', async () => {
+      // Same message as the Electron bridge's IpcValidationError for
+      // SystemExecuteCommandSchema's cwd⇒workspaceId refinement.
+      await expect(
+        mockInvoke(IPC_CHANNELS.SYSTEM.EXECUTE_COMMAND, {
+          command: 'git status',
+          cwd: '/Users/alex/code/project',
+        }),
+      ).rejects.toThrow(
+        "Invalid request for IPC channel 'system:execute-command': workspaceId: cwd requires workspaceId (PROTOCOL §5.14 containment guard)",
+      );
 
       // No system.status OS probe and no host.exec call — the rejection
       // precedes OS detection, so no `cd` wrapper can be emitted for any
       // daemon host OS (POSIX or Windows).
       expect(mockedRequest).not.toHaveBeenCalled();
-      // Identical to the Electron bridge's createSafeValidatedHandler zod
-      // rejection (SystemExecuteCommandSchema cwd⇒workspaceId refinement).
-      expect(response).toEqual({
-        success: false,
-        error: {
-          code: 'VALIDATION_ERROR',
-          message: 'Invalid request parameters',
-          details: [
-            {
-              code: 'custom',
-              message: 'cwd requires workspaceId (PROTOCOL §5.14 containment guard)',
-              path: ['workspaceId'],
-            },
-          ],
-        },
-      });
     });
 
     it('treats an empty-string cwd as absent (never armed the guard; blank cwd stays off the wire, hostExec parity)', async () => {

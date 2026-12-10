@@ -26,12 +26,14 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   capabilities: vi.fn(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.request,
-  observeBackendNodeCapabilities: mocks.capabilities,
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+    observeBackendNodeCapabilities: mocks.capabilities,
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/electron-bridge', () => ({ invoke: mocks.invoke }));
 
 import type { Workspace } from '$shared/types';
@@ -39,7 +41,7 @@ import { WorkspaceId } from '$shared/types/branded-ids';
 import { store } from '$store/renderer/store';
 import { connectionsListReceived } from '../../connections/connections-slice';
 import type { WorkspaceMember } from '../../guest-sessions/guest-sessions-types';
-import { openWorkspaceTab } from '../../tab-state/tab-state-slice';
+import { closeWorkspaceTab, openWorkspaceTab } from '../../tab-state/tab-state-slice';
 import { replaceWorkspaceList } from '../../workspace/workspace-slice';
 import { daemonEventsSubscribed } from '../../workspace-events/workspace-events-slice';
 import {
@@ -150,14 +152,17 @@ describe('presenceSaga lifecycle', () => {
     vi.useRealTimers();
   });
 
-  /** Boots the saga with `ws-1` open; `subscribed` false leaves the firehose not yet live. */
-  function start(subscribed = true) {
+  /**
+   * Boots the saga with `ws-1` open; `subscribed` false leaves the firehose not yet live.
+   * Rosters are read only for a shared tab, so roster tests pass `memberCount` 2.
+   */
+  function start(subscribed = true, memberCount = 1) {
     if (!dispose) dispose = store.init();
     store.dispatch(setLabsMultiplayerEnabled(true));
     if (!getItems(store.state.workspace.workspaces).length)
       store.dispatch(
         replaceWorkspaceList(
-          ['ws-1', 'ws-2'].map((id) => ({ id: WorkspaceId(id), memberCount: 1 }) as Workspace),
+          ['ws-1', 'ws-2'].map((id) => ({ id: WorkspaceId(id), memberCount }) as Workspace),
         ),
       );
     store.dispatch(openWorkspaceTab('ws-1'));
@@ -343,7 +348,7 @@ describe('presenceSaga lifecycle', () => {
   });
 
   it('waits for the daemon-events firehose before reading identity or any roster', async () => {
-    start(false);
+    start(false, 2);
     await vi.advanceTimersByTimeAsync(500);
     expect(calls('principal.me')).toEqual([]);
     expect(calls('presence.snapshot')).toEqual([]);
@@ -571,16 +576,58 @@ describe('presenceSaga lifecycle', () => {
     });
   });
 
-  it('hydrates the open workspace tabs from presence.snapshot on start and on tab open', async () => {
+  it('reads a roster only when a shared tab is focused, once while it stays open', async () => {
+    dispose = store.init();
+    store.dispatch(
+      replaceWorkspaceList(
+        [
+          ['ws-1', 2],
+          ['ws-2', 2],
+          ['ws-solo', 1],
+        ].map(([id, memberCount]) => ({ id: WorkspaceId(id as string), memberCount }) as Workspace),
+      ),
+    );
+    store.dispatch(openWorkspaceTab('ws-2'));
+    store.dispatch(openWorkspaceTab('ws-solo'));
     start();
     await vi.advanceTimersByTimeAsync(0);
     expect(calls('presence.snapshot')).toEqual([{ workspaceId: 'ws-1' }]);
     expect(principals('ws-1')).toEqual(['me', 'other']);
+    expect(principals('ws-2')).toEqual([]);
+
+    store.dispatch(openWorkspaceTab('ws-solo'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls('presence.snapshot')).toEqual([{ workspaceId: 'ws-1' }]);
 
     store.dispatch(openWorkspaceTab('ws-2'));
     await vi.advanceTimersByTimeAsync(0);
     expect(calls('presence.snapshot')).toEqual([{ workspaceId: 'ws-1' }, { workspaceId: 'ws-2' }]);
     expect(principals('ws-2')).toEqual(['me', 'other']);
+
+    store.dispatch(openWorkspaceTab('ws-1'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls('presence.snapshot')).toHaveLength(2);
+
+    store.dispatch(closeWorkspaceTab('ws-1', 0));
+    store.dispatch(openWorkspaceTab('ws-1'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls('presence.snapshot')).toEqual([
+      { workspaceId: 'ws-1' },
+      { workspaceId: 'ws-2' },
+      { workspaceId: 'ws-1' },
+    ]);
+  });
+
+  it('reads the focused roster once its workspace becomes shared', async () => {
+    start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls('presence.snapshot')).toEqual([]);
+
+    store.dispatch(
+      replaceWorkspaceList([{ id: WorkspaceId('ws-1'), memberCount: 2 } as Workspace]),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls('presence.snapshot')).toEqual([{ workspaceId: 'ws-1' }]);
   });
 
   it('drops a snapshot overtaken by a presence:changed roster for the same workspace', async () => {
@@ -591,7 +638,7 @@ describe('presenceSaga lifecycle', () => {
         resolveSnapshot = resolve;
       });
     });
-    start();
+    start(true, 2);
     await vi.advanceTimersByTimeAsync(0);
     expect(resolveSnapshot).toBeDefined();
 
@@ -605,13 +652,13 @@ describe('presenceSaga lifecycle', () => {
     'fences snapshots across removed/rejoined workspaces (old first: %s)',
     async (oldFirst) => {
       const wire = deferRequests();
-      start();
+      start(true, 2);
       await vi.advanceTimersByTimeAsync(0);
       expect(wire.count('presence.snapshot:ws-1')).toBe(1);
       store.dispatch(replaceWorkspaceList([]));
       await vi.advanceTimersByTimeAsync(0);
       store.dispatch(
-        replaceWorkspaceList([{ id: WorkspaceId('ws-1'), memberCount: 1 } as Workspace]),
+        replaceWorkspaceList([{ id: WorkspaceId('ws-1'), memberCount: 2 } as Workspace]),
       );
       await vi.advanceTimersByTimeAsync(0);
       expect(wire.count('presence.snapshot:ws-1')).toBe(2);
@@ -642,7 +689,7 @@ describe('presenceSaga lifecycle', () => {
 
   it('drops old admission snapshots when a new backend uses the same workspace ID', async () => {
     const wire = deferRequests();
-    start();
+    start(true, 2);
     await vi.advanceTimersByTimeAsync(0);
     store.dispatch(daemonEventsSubscribed());
     admit();
@@ -767,8 +814,8 @@ describe('presenceSaga lifecycle', () => {
     expect(mocks.invoke).toHaveBeenCalledTimes(5);
   });
 
-  it('refreshes displayed rosters after fresh admission on resubscribe and clears the old report', async () => {
-    start();
+  it('refreshes the focused roster after fresh admission on resubscribe and clears the old report', async () => {
+    start(true, 2);
     await vi.advanceTimersByTimeAsync(500);
     mocks.request.mockClear();
     mocks.invoke.mockClear();

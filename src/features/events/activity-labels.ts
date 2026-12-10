@@ -290,18 +290,35 @@ const labelGenerators: Record<string, LabelGenerator> = {
     // payloads only carry changed fields, so `title` is often empty there —
     // fall back to the `_acpTitle` echoed on the input, then the tool name,
     // then a toolKind-based phrase.
-    const title = truncate(data?.title || data?.input?._acpTitle || '', 40);
-    if (title) {
-      return title;
+    const rawTitle = String(data?.title || data?.input?._acpTitle || '').trim();
+    const rawTitleIsMcp =
+      !!rawTitle &&
+      (isRawMcpName(rawTitle) ||
+        rawTitle.includes('//local/mcp/') ||
+        cleanToolName(rawTitle).toLowerCase() === 'workspace_api');
+    const summary =
+      (typeof data?.input?.summary === 'string' ? data.input.summary.trim() : '') ||
+      (typeof data?.input?.toolSummary === 'string' ? data.input.toolSummary.trim() : '');
+    if (rawTitleIsMcp) {
+      if (summary) {
+        return truncate(summary, 40);
+      }
+    } else if (rawTitle) {
+      return truncate(rawTitle, 40);
     }
-    // Clean the tool name so raw MCP identifiers (mcp__<server>__<tool>, from
-    // older daemons) never display in the activity feed. Unstrippable raw
-    // names (e.g. server segments with underscores) and deferred tool-loading
-    // selectors ("Search select:mcp__...") are dropped entirely.
+    // Clean the tool name so raw MCP identifiers (mcp__<server>__<tool>,
+    // mcp.<server>.<tool>, mcp_<server>_<tool>) never display in the activity
+    // feed. Unstrippable raw names and deferred tool-loading selectors
+    // ("Search select:mcp__...") are dropped entirely.
     const rawName = data?.toolName || data?.name || '';
     const cleaned = cleanToolName(rawName);
+    if (cleaned.toLowerCase() === 'workspace_api' && summary) {
+      return truncate(summary, 40);
+    }
     const toolName =
-      isRawMcpName(cleaned) || isDeferredToolLoad(rawName, data?.input ?? {})
+      isRawMcpName(cleaned) ||
+      cleaned.toLowerCase() === 'workspace_api' ||
+      isDeferredToolLoad(rawName, data?.input ?? {})
         ? ''
         : truncate(cleaned, 25);
     const actor = truncate(getActorName(event, ''), 25);

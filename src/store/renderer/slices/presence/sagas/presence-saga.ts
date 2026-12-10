@@ -13,13 +13,15 @@ import { DEFAULT_DISCUSSION_ID, discussionKey } from '$shared/types/workspace-di
  * pulse)` pair; a timer whose pulse has since advanced is ignored by the
  * reducer, so nothing needs cancelling.
  *
- * Hydration: the daemon publishes `presence:changed` only on change, so the
- * rosters of the open workspace tabs are seeded from `presence.snapshot`. The
- * attach read waits for the daemon-events firehose subscription (boot and
- * every reconnect — the connection's presence and every event of the outage
- * are gone): a snapshot read before the subscription is live can miss a
- * change that lands between the read and the subscribe, with nothing to
- * correct it until the next change. Opening a tab reads its roster at once.
+ * Hydration: the daemon publishes `presence:changed` only on change, so a
+ * roster is seeded from `presence.snapshot` on demand: when a SHARED workspace
+ * tab is focused (every roster consumer is gated on a shared workspace), once
+ * per open tab and admission. Background tabs rely on pushes until focused.
+ * The reads wait for the daemon-events firehose subscription (boot and every
+ * reconnect — the connection's presence and every event of the outage are
+ * gone): a snapshot read before the subscription is live can miss a change
+ * that lands between the read and the subscribe, with nothing to correct it
+ * until the next change.
  * Reads are fenced per workspace: a pushed `presence:changed` or a backend
  * switch supersedes every read in flight, and a read superseded by a NEWER
  * read for the same workspace is dropped, whichever settles first.
@@ -107,6 +109,7 @@ import {
   selectDiscussionTypingTarget,
   selectPresenceMembershipKeys,
   selectPresenceProfileRevision,
+  selectPresenceRosterTarget,
 } from '../presence-selectors';
 import {
   PRESENCE_TYPING_EXPIRY_MS,
@@ -385,25 +388,30 @@ function* hydrateRoster(reads: RosterReads, workspaceId: string): SagaGenerator<
   if (roster && reads.get(workspaceId) === ordinal) yield* put(presenceSnapshotReceived(roster));
 }
 
-function* hydrateRosters(reads: RosterReads, workspaceIds: string[]): SagaGenerator<void> {
-  yield* all(workspaceIds.map((workspaceId) => call(hydrateRoster, reads, workspaceId)));
+/** Focusing a shared tab publishes nothing daemon-side, so its roster is read once while open. */
+function onRosterTargetChanged(reads: RosterReads, hydrated: Set<string>) {
+  return function* ({ payload: workspaceId }: SelectorChannelPayload<string | null>) {
+    if (!workspaceId || hydrated.has(workspaceId)) return;
+    hydrated.add(workspaceId);
+    yield* call(hydrateRoster, reads, workspaceId);
+  };
 }
 
-/** Opening a workspace tab publishes nothing daemon-side, so its roster is read. */
-function onDisplayedWorkspacesChanged(reads: RosterReads, memberReads: RosterReads) {
+/** A closed tab drops its roster; reopening and focusing it reads it again. */
+function onDisplayedWorkspacesChanged(
+  reads: RosterReads,
+  memberReads: RosterReads,
+  hydrated: Set<string>,
+) {
   return function* ({ payload, prevPayload }: SelectorChannelPayload<string[]>) {
     if (prevPayload == null) return;
     yield* put(presenceWorkspacesReceived(payload));
-    const known = new Set(prevPayload);
     for (const workspaceId of prevPayload.filter((id) => !payload.includes(id))) {
       reads.set(workspaceId, (reads.get(workspaceId) ?? 0) + 1);
       memberReads.set(workspaceId, (memberReads.get(workspaceId) ?? 0) + 1);
+      hydrated.delete(workspaceId);
       yield* put(presenceWorkspaceRemoved(workspaceId));
     }
-    yield* hydrateRosters(
-      reads,
-      payload.filter((workspaceId) => !known.has(workspaceId)),
-    );
   };
 }
 
@@ -552,6 +560,7 @@ function* runPresence({
   yield* put(presenceContextReceived(context, snapshot.principal.id));
   const reads: RosterReads = new Map();
   const memberReads: RosterReads = new Map();
+  const hydrated = new Set<string>();
   const tasks: Task[] = [];
   const sendReport = createReportSender();
   yield* put(presenceWorkspacesReceived(yield* select(selectPresenceWorkspaceIds.select)));
@@ -574,7 +583,13 @@ function* runPresence({
     tasks.push(
       yield* takeEveryFromSelector(
         selectPresenceWorkspaceIds,
-        onDisplayedWorkspacesChanged(reads, memberReads),
+        onDisplayedWorkspacesChanged(reads, memberReads, hydrated),
+      ),
+    );
+    tasks.push(
+      yield* takeEveryFromSelector(
+        selectPresenceRosterTarget,
+        onRosterTargetChanged(reads, hydrated),
       ),
     );
     tasks.push(
@@ -583,9 +598,7 @@ function* runPresence({
         onMembershipKeysChanged(memberReads),
       ),
     );
-    const workspaceIds = yield* select(selectPresenceWorkspaceIds.select);
     const membershipKeys = yield* select(selectPresenceMembershipKeys.select);
-    yield* fork(hydrateRosters, reads, workspaceIds);
     yield* fork(hydrateMemberships, memberReads, membershipKeys);
     yield* sendReport();
     yield* all(tasks.map((task) => join(task)));

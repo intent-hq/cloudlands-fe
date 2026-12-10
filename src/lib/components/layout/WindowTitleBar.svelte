@@ -311,10 +311,15 @@
     padding-left: 8px; /* Minimal padding for Windows */
   }
 
-  /* Machine rail: without traffic lights the tabs would start above the
-     rail; start them where the content frame beside the rail starts. */
+  /* Machine rail: the standalone frame page owns the left 56px strip and
+     insets the machine view by 56px, so macOS traffic-light clearance drops
+     from 80px to 24px (56 + 24 = 80px) and Windows/Linux needs no leading pad. */
+  :global(:root[data-machine-rail-shown]) .window-title-bar:global(.window-title-bar-mac) {
+    padding-left: 24px;
+  }
+
   :global(:root[data-machine-rail-shown]) .window-title-bar:global(.window-title-bar-windows) {
-    padding-left: calc(8px + 3rem);
+    padding-left: 0;
   }
 
   .titlebar-drag-handle {

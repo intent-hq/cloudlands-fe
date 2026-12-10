@@ -18,6 +18,7 @@ import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-lay
 import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-session-slice';
 import type { AgentSession, Workspace } from '$shared/types';
 import { agentAvatarGeometry } from '$features/agent/components/agent-avatar/avatar-size';
+import * as intentLinkHandler from '$lib/utils/workspaces-link-handler';
 import {
   SUBSCRIPTION_CARD_CONTAINMENT_CLASS,
   SUBSCRIPTION_CARD_SURFACE_CLASS,
@@ -33,6 +34,7 @@ type Metadata = {
     type: string;
     data: Record<string, unknown>;
     timestamp: string;
+    actor?: { type: 'user' | 'agent' | 'system'; name?: string; id?: string };
   }>;
 };
 
@@ -44,6 +46,7 @@ function renderBanner(
   metadata: Metadata,
   props: Partial<{
     embedded: boolean;
+    integrated: boolean;
     compact: boolean;
     suppressTopGap: boolean;
     messageText: string;
@@ -186,39 +189,101 @@ describe('EventWakeupBanner details disclosure', () => {
 
   it('renders structured events in daemon order with friendly labels and safe summaries', async () => {
     const longSummary = `Completed ${'a-very-long-unbroken-result'.repeat(20)} 你好世界`;
-    renderBanner({
-      type: 'event_notification',
-      eventCount: 4,
-      eventTypes: ['agent:idle', 'note:updated', 'custom:signal', 'custom:signal'],
-      events: [
-        {
-          type: 'agent:idle',
-          timestamp: '2026-08-12T12:00:00.000Z',
-          data: {
-            agentId: 'agent-private-id',
-            agentName: 'Builder',
-            completionReport: 'Implementation complete',
-            report: 'lower priority report',
-            unrelatedPayload: 'must stay hidden',
+    const navigate = vi.spyOn(intentLinkHandler, 'handleIntentLink').mockResolvedValue(true);
+    const snapshot = {
+      type: 'task:updated',
+      timestamp: '2026-08-12T12:03:00.000Z',
+      actor: { type: 'agent' as const, name: 'Snapshot observer' },
+      data: {
+        workspaceId: 'ws-task-source',
+        tasks: [
+          {
+            id: 'task-email',
+            title: 'Simplify the issue alert email',
+            status: 'complete',
+            previousStatus: 'blocked',
+            newStatus: 'in_progress',
+            privatePayload: 'task-private-content',
           },
-        },
-        {
-          type: 'note:updated',
-          timestamp: '2026-08-12T12:01:00.000Z',
-          data: { report: 'Specification refreshed' },
-        },
-        {
-          type: 'custom:signal',
-          timestamp: '2026-08-12T12:02:00.000Z',
-          data: { lastResponseSummary: longSummary },
-        },
-        {
-          type: 'custom:signal',
-          timestamp: '2026-08-12T12:02:00.000Z',
-          data: { lastResponseSummary: 'Duplicate trigger remains visible' },
-        },
-      ],
-    });
+          { id: 'task-unknown', title: 'Investigate delivery', status: 'unrecognized_status' },
+          { title: 'Unlinked task', status: 'blocked' },
+          { id: 'title-missing', status: 'complete' },
+          null,
+        ],
+        removedIds: [],
+        unrelatedPayload: 'snapshot-private-content',
+      },
+    };
+    const transition = {
+      type: 'task:status-changed',
+      timestamp: '2026-08-12T12:04:00.000Z',
+      data: {
+        noteId: 'task-review',
+        noteTitle: 'Review delivery',
+        previousStatus: 'review_required',
+        newStatus: 'complete',
+      },
+    };
+    const { rerender } = renderBanner(
+      {
+        type: 'event_notification',
+        eventCount: 9,
+        eventTypes: [
+          'agent:idle',
+          'note:updated',
+          'custom:signal',
+          'custom:signal',
+          'task:updated',
+          'task:status-changed',
+        ],
+        events: [
+          {
+            type: 'agent:idle',
+            timestamp: '2026-08-12T12:00:00.000Z',
+            data: {
+              agentId: 'agent-private-id',
+              agentName: 'Builder',
+              completionReport: 'Implementation complete',
+              report: 'lower priority report',
+              unrelatedPayload: 'must stay hidden',
+            },
+          },
+          {
+            type: 'note:updated',
+            timestamp: '2026-08-12T12:01:00.000Z',
+            data: { report: 'Specification refreshed' },
+          },
+          {
+            type: 'custom:signal',
+            timestamp: '2026-08-12T12:02:00.000Z',
+            data: { lastResponseSummary: longSummary },
+          },
+          {
+            type: 'custom:signal',
+            timestamp: '2026-08-12T12:02:00.000Z',
+            data: { lastResponseSummary: 'Duplicate trigger remains visible' },
+          },
+          snapshot,
+          { ...transition, actor: { type: 'user', name: 'Mina' } },
+          { ...transition, actor: { type: 'agent', name: 'Reviewer' } },
+          {
+            type: 'task:updated',
+            timestamp: '2026-08-12T12:05:00.000Z',
+            data: {
+              tasks: 'malformed-private-tasks',
+              unrelatedPayload: 'fallback-private-content',
+            },
+          },
+          {
+            type: 'task:updated',
+            timestamp: '2026-08-12T12:06:00.000Z',
+            actor: { type: 'system', name: 'System' },
+            data: { tasks: [], removedIds: ['removed-task', 'removed-task', '', null] },
+          },
+        ],
+      },
+      { workspace: WORKSPACE, integrated: true },
+    );
 
     const summary = screen.getByTestId('event-wakeup-summary');
     expect(summary.tagName).toBe('BUTTON');
@@ -229,12 +294,17 @@ describe('EventWakeupBanner details disclosure', () => {
 
     const details = screen.getByTestId('event-wakeup-details');
     const items = within(details).getAllByTestId('event-wakeup-detail');
-    expect(items).toHaveLength(4);
+    expect(items).toHaveLength(9);
     expect(items.map((item) => item.textContent)).toEqual([
       expect.stringContaining('Builder finished'),
       expect.stringContaining('note changes'),
       expect.stringContaining('custom:signal'),
       expect.stringContaining('custom:signal'),
+      expect.stringContaining('Simplify the issue alert email'),
+      expect.stringContaining('Review delivery'),
+      expect.stringContaining('Review delivery'),
+      expect.stringContaining('task updates'),
+      expect.stringContaining('1 task removed'),
     ]);
     expect(items[0].textContent).toContain('Builder');
     expect(items[0].textContent).toContain('Implementation complete');
@@ -244,7 +314,83 @@ describe('EventWakeupBanner details disclosure', () => {
     expect(details.textContent).toContain('Duplicate trigger remains visible');
     expect(details.textContent).not.toContain('agent-private-id');
     expect(details.textContent).not.toContain('must stay hidden');
-    expect(within(details).getAllByRole('time')).toHaveLength(4);
+    expect(within(details).getAllByRole('time')).toHaveLength(9);
+
+    const snapshotDetail = within(items[4]);
+    expect(
+      snapshotDetail
+        .getAllByTestId('task-event-status')
+        .map((status) => status.textContent?.trim()),
+    ).toEqual(['Complete', 'Blocked']);
+    expect(items[4].textContent).not.toContain('→');
+    expect(items[4].textContent).not.toContain('Snapshot observer');
+    expect(items[4].textContent).not.toContain('unrecognized_status');
+    expect(snapshotDetail.queryByRole('link', { name: 'Unlinked task' })).toBeNull();
+    for (const [index, actor] of [
+      [5, 'Mina'],
+      [6, 'Reviewer'],
+    ] as const) {
+      expect(within(items[index]).getByTestId('task-event-status').textContent?.trim()).toBe(
+        'Review Required → Complete',
+      );
+      expect(items[index].textContent).toContain(actor);
+    }
+    expect(within(items[7]).queryByTestId('task-event-detail')).toBeNull();
+    expect(within(items[8]).queryByTestId('task-event-status')).toBeNull();
+    for (const hidden of [
+      'task-private-content',
+      'snapshot-private-content',
+      'title-missing',
+      'malformed-private-tasks',
+      'fallback-private-content',
+      'removed-task',
+      'System',
+    ]) {
+      expect(details.textContent).not.toContain(hidden);
+    }
+
+    const sourceLink = snapshotDetail.getByRole('link', { name: 'Simplify the issue alert email' });
+    expect(sourceLink.getAttribute('href')).toBe('intent://local/ws-task-source/note/task-email');
+    await fireEvent.click(sourceLink);
+    expect(navigate).toHaveBeenLastCalledWith('intent://local/ws-task-source/note/task-email', {
+      sourcePanelId: undefined,
+      openInAdjacentPanel: false,
+    });
+    for (const modifier of [{ metaKey: true }, { ctrlKey: true }]) {
+      await fireEvent.click(sourceLink, modifier);
+      expect(navigate).toHaveBeenLastCalledWith('intent://local/ws-task-source/note/task-email', {
+        sourcePanelId: undefined,
+        openInAdjacentPanel: true,
+      });
+    }
+    const fallbackLink = within(items[5]).getByRole('link', { name: 'Review delivery' });
+    expect(fallbackLink.getAttribute('href')).toBe(
+      `intent://local/${WORKSPACE.id}/note/task-review`,
+    );
+    await fireEvent.click(fallbackLink);
+    expect(navigate).toHaveBeenLastCalledWith(`intent://local/${WORKSPACE.id}/note/task-review`, {
+      sourcePanelId: undefined,
+      openInAdjacentPanel: false,
+    });
+    expect(navigate).toHaveBeenCalledTimes(4);
+    expect(summary.getAttribute('aria-expanded')).toBe('true');
+
+    await rerender({
+      metadata: {
+        type: 'event_notification',
+        eventCount: 1,
+        eventTypes: ['task:updated'],
+        events: [snapshot],
+      },
+      integrated: true,
+      workspace: WORKSPACE,
+      asDivider: true,
+      showAgentCards: false,
+    });
+    expect(screen.queryByTestId('event-wakeup-summary')).toBeNull();
+    expect(
+      screen.getByRole('link', { name: 'Simplify the issue alert email' }).getAttribute('href'),
+    ).toBe('intent://local/ws-task-source/note/task-email');
   });
 
   it('contains long untrusted text at narrow widths without truncating the detail', async () => {
@@ -371,6 +517,16 @@ describe('EventWakeupBanner details disclosure', () => {
     await fireEvent.click(summary);
     expect(screen.getByTestId('event-wakeup-details').textContent).toContain('file changes');
     expect(screen.getByTestId('event-wakeup-details').textContent).toContain('daemon:unknown');
+
+    await rerender({
+      metadata: { type: 'event_notification', eventCount: 1, eventTypes: ['task:updated'] },
+      integrated: true,
+      asDivider: true,
+      showAgentCards: false,
+    });
+    expect(screen.getByTestId('event-wakeup-summary').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('event-wakeup-details').textContent).toContain('task updates');
+    expect(screen.queryByTestId('task-event-detail')).toBeNull();
 
     await rerender({
       metadata: { type: 'event_notification', eventCount: 3, eventTypes: [] },

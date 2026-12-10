@@ -10,6 +10,9 @@ import {
   workspaceAssetVideoSource,
 } from '$lib/utils/workspace-file-image';
 import { IMAGE_SIZED_ATTR } from '$lib/utils/markdown-image-dimensions';
+import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
+import { browserWorkspaceImage } from '$lib/actions/browser-workspace-image';
+import { preservePatchedNodeIdentity } from '$lib/utils/patch-html-dom';
 import { isActionableImage, sizedImageLabel } from './markdown-image-dom';
 
 interface MediaFallbackOptions {
@@ -34,6 +37,7 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
     }
   >();
   const frameLoadListeners = new Map<HTMLImageElement, () => void>();
+  const browserImages = new Map<HTMLImageElement, ReturnType<typeof browserWorkspaceImage>>();
   const retryDelays = [300, 1_000];
   let destroyed = false;
 
@@ -64,6 +68,37 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
     );
   }
 
+  function clearBrowserImage(image: HTMLImageElement) {
+    browserImages.get(image)?.destroy();
+    browserImages.delete(image);
+  }
+
+  function startBrowserImage(image: HTMLImageElement): boolean {
+    if (browserImages.has(image)) return true;
+    const source = image.getAttribute('src') || '';
+    const state = loadState(image);
+    const owner =
+      parseWorkspaceFileImageUrl(source)?.workspaceId ??
+      /^workspace-asset:\/\/([^/?#]+)\//.exec(source)?.[1];
+    if (!owner || (owner !== state.workspaceId && state.workspaceId !== CHIEF_WORKSPACE_ID))
+      return false;
+    const load = browserWorkspaceImage(image, {
+      source,
+      canLoad: () =>
+        !destroyed &&
+        node.contains(image) &&
+        state.workspaceId === options.getWorkspaceId() &&
+        options.canUseMedia(source),
+      onError: () => imageFailed(image),
+    });
+    if (!load.handlesSource) {
+      load.destroy();
+      return false;
+    }
+    browserImages.set(image, load);
+    return true;
+  }
+
   function retryImage(image: HTMLImageElement, manual = false) {
     if (!canRetryImage(image)) return;
     const state = loadState(image);
@@ -74,6 +109,7 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
     state.failureHandled = false;
     state.fallbackHost = undefined;
     if (manual) state.retries = 0;
+    clearBrowserImage(image);
     // Removing src first makes even an unchanged signed HTTP URL a fresh load.
     image.removeAttribute('src');
     image.setAttribute('src', source);
@@ -81,10 +117,12 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
       const component = mountedPlaceholders.get(host);
       if (component) void unmount(component);
       mountedPlaceholders.delete(host);
+      preservePatchedNodeIdentity(host, image);
       host.replaceWith(image);
       reconcile();
       if (restoreFocus && node.contains(image)) image.focus();
     }
+    startBrowserImage(image);
   }
 
   function imageFailed(image: HTMLImageElement) {
@@ -117,6 +155,7 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
     frame.style.setProperty('--image-aspect-ratio', `${width} / ${height}`);
     frame.style.setProperty('--image-width', `${width}px`);
     frame.dataset.loaded = 'false';
+    preservePatchedNodeIdentity(image, frame);
     image.replaceWith(frame);
     frame.appendChild(image);
     const placeholderHost = frame.appendChild(document.createElement('span'));
@@ -161,8 +200,11 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
       path?.split('/').pop() ||
       undefined;
     const host = document.createElement(media instanceof HTMLVideoElement ? 'div' : 'span');
+    if (media instanceof HTMLImageElement) clearBrowserImage(media);
     host.className = 'media-unavailable-host';
-    (imageFrame(media) ?? media).replaceWith(host);
+    const target = imageFrame(media) ?? media;
+    preservePatchedNodeIdentity(target, host);
+    target.replaceWith(host);
     options.onMediaRemoved(media);
     let onRetry: (() => void) | undefined;
     if (media instanceof HTMLImageElement && reason === 'load-failed') {
@@ -208,7 +250,12 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
       loadState(image);
       if (image.hasAttribute(IMAGE_SIZED_ATTR) && !imageFrame(image)) frameSizedImage(image);
       // Cached failures can finish before the capturing error listener is installed.
-      if (image.getAttribute('src') && image.complete && image.naturalWidth === 0)
+      if (
+        !startBrowserImage(image) &&
+        image.getAttribute('src') &&
+        image.complete &&
+        image.naturalWidth === 0
+      )
         imageFailed(image);
     }
     for (const media of node.querySelectorAll<HTMLImageElement>('[data-media-unsupported]')) {
@@ -229,6 +276,9 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
         frameLoadListeners.delete(image);
       }
     }
+    for (const image of browserImages.keys()) {
+      if (!node.contains(image)) clearBrowserImage(image);
+    }
     for (const [host, component] of mountedPlaceholders) {
       if (!node.contains(host)) {
         void unmount(component);
@@ -240,6 +290,7 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
   function handleMediaError(event: Event) {
     const media = event.target;
     if (!(media instanceof HTMLImageElement || media instanceof HTMLVideoElement)) return;
+    if (media instanceof HTMLImageElement && startBrowserImage(media)) return;
     // Decode and transport errors do not establish that the underlying asset is absent.
     if (media instanceof HTMLImageElement) imageFailed(media);
     else replaceMedia(media, 'load-failed');
@@ -258,6 +309,7 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
         if (state.timer !== undefined) clearTimeout(state.timer);
       }
       imageLoads.clear();
+      for (const image of browserImages.keys()) clearBrowserImage(image);
       for (const [image, listener] of frameLoadListeners)
         image.removeEventListener('load', listener);
       frameLoadListeners.clear();

@@ -48,9 +48,11 @@ const mocks = vi.hoisted(() => ({
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backendRequest,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
 
 vi.mock('$lib/client', () => ({
   appClient: {

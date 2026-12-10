@@ -1,7 +1,11 @@
 <script lang="ts">
   import { appClient } from '$lib/client';
   import { Toast } from '$lib/components/ui/toast';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
+  import {
+    selectTranscriptHydration,
+    selectTranscriptSnapshotMeta,
+  } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { faComment } from '@fortawesome/free-solid-svg-icons';
   import type { AgentMessage, AgentSession } from '$shared/types';
   import AgentTabType from '$features/layout/tab-types/AgentTabType.svelte';
@@ -9,8 +13,15 @@
   import PanelLayout from '$lib/components/layout/panel-system/PanelLayout.svelte';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
-  import { previousUserMessageLoadSaga } from '$store/renderer/slices/chat-state/sagas/chat-scrollback-saga';
+  import {
+    setCollapseIntermediateOutput,
+    setLabsCondensedConversationEnabled,
+  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { startChatFixtureSagas } from '../../../../test/chat-fixture-sagas';
+  import {
+    chatScrollbackSaga,
+    previousUserMessageLoadSaga,
+  } from '$store/renderer/slices/chat-state/sagas/chat-scrollback-saga';
   import {
     addMessage,
     bulkUpsertSessions,
@@ -29,20 +40,16 @@
     chatTranscriptSnapshotApplied,
     scrollbackFetchStarted,
     scrollbackGapPageSettled,
+    transcriptHydrationSettled,
   } from '$store/renderer/slices/chat-state/chat-state-slice';
+  import { backgroundHooksUpdated } from '$store/renderer/slices/background-hooks/background-hooks-slice';
+  import { prMonitorsUpdated } from '$store/renderer/slices/pr-monitor/pr-monitor-slice';
+  import { scriptMonitorsUpdated } from '$store/renderer/slices/script-monitor/script-monitor-slice';
+  import { setSubscriptionSnapshot } from '$store/renderer/slices/agent-subscription-ui/agent-subscription-ui-slice';
 
   const workspaceId = 'message-navigator-integration';
   const agentId = 'message-navigator-agent';
   const timestamp = '2026-08-16T04:00:00.000Z';
-  // The draft saga answers the composer's draft restore. Without it the draft gate
-  // stays up until its 5 s fallback, then the composer shrinks and every row pinned to
-  // the bottom drops by the gate's height, under whatever the test is pointing at.
-  const disposeStore = startRootStoreLifecycle(store, {
-    startSagas: (target) => [
-      target.runSaga(previousUserMessageLoadSaga),
-      ...startChatFixtureSagas(target),
-    ],
-  });
   let {
     theme = 'light',
     messages: fixtureMessages,
@@ -54,6 +61,9 @@
     deferPages = false,
     discardSnapshot = false,
     retired = false,
+    fullScrollbackSaga = false,
+    condensed = false,
+    withWatchTray = false,
   }: {
     theme?: 'light' | 'dark';
     messages?: AgentMessage[];
@@ -67,7 +77,16 @@
     deferPages?: boolean;
     discardSnapshot?: boolean;
     retired?: boolean;
+    fullScrollbackSaga?: boolean;
+    condensed?: boolean;
+    withWatchTray?: boolean;
   } = $props();
+  const disposeStore = startRootStoreLifecycle(store, {
+    startSagas: (target) => [
+      target.runSaga(fullScrollbackSaga ? chatScrollbackSaga : previousUserMessageLoadSaga),
+      ...startChatFixtureSagas(target),
+    ],
+  });
 
   $effect(() => {
     const root = document.documentElement;
@@ -172,7 +191,91 @@
       updatedAt: timestamp,
     } as never),
   );
+  // Condensed history is gated by Collapse intermediate output; the default view stays main's.
+  if (condensed) {
+    store.dispatch(setLabsCondensedConversationEnabled(true));
+    store.dispatch(setCollapseIntermediateOutput(true));
+  }
   store.dispatch(bulkUpsertSessions([session], { preserveExplicitRuntimeFlags: false }));
+  const transcriptHydration$ = selectTranscriptHydration(agentId);
+  const transcriptSnapshot$ = selectTranscriptSnapshotMeta(agentId);
+  if (withWatchTray) {
+    $effect(() => {
+      if ($transcriptHydration$ === 'settled' && $transcriptSnapshot$) return;
+      untrack(() => {
+        store.dispatch(
+          chatTranscriptSnapshotApplied(agentId, {
+            truncated: false,
+            totalMessages: (fixtureMessages ?? messages).length,
+            nextToken: null,
+            resumed: false,
+          }),
+        );
+        store.dispatch(transcriptHydrationSettled(agentId));
+      });
+    });
+    store.dispatch(
+      prMonitorsUpdated(workspaceId, [
+        {
+          monitorId: 'nav-pr-1',
+          workspaceId,
+          agentId,
+          repo: 'intent-hq/cloudlands-fe',
+          prNumber: 5494,
+          state: 'active',
+          pendingChanges: [],
+          hasPendingChanges: false,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          title: 'Condense agent turns and automatic updates',
+          url: 'https://github.com/intent-hq/cloudlands-fe/pull/5494',
+        },
+      ]),
+    );
+    store.dispatch(
+      backgroundHooksUpdated(workspaceId, [
+        {
+          hookId: 'nav-hook-1',
+          workspaceId,
+          agentId,
+          name: 'Wait for release build',
+          state: 'scheduled',
+          createdAt: timestamp,
+          delayMs: 300_000,
+          runCount: 1,
+        },
+      ]),
+    );
+    store.dispatch(
+      scriptMonitorsUpdated(workspaceId, {
+        status: 'ready',
+        monitors: [
+          {
+            monitorId: 'nav-script-1',
+            workspaceId,
+            agentId,
+            scriptId: 'verify',
+            runId: 'verify-run',
+            scriptName: 'pnpm run verify:changed',
+            mode: 'command',
+            state: 'active',
+            createdAt: timestamp,
+            expiresAt: '2027-01-01T00:00:00.000Z',
+          },
+        ],
+        scripts: [],
+      }),
+    );
+    store.dispatch(
+      setSubscriptionSnapshot(workspaceId, agentId, {
+        subscriptions: [],
+        eventSubscriptions: [],
+        delegationGroups: [],
+        agentStatuses: {},
+        waitingState: 'idle',
+      }),
+    );
+  }
   if (discardSnapshot) {
     store.dispatch(
       chatTranscriptSnapshotApplied(agentId, { truncated: true, totalMessages, resumed: false }),
@@ -240,6 +343,7 @@
   let pageResponses = $state(0);
   let panelMounted = $state(true);
   let pageRequests = $state<string[]>([]);
+  let pageBudgets = $state<number[]>([]);
   const pendingPages: (() => void)[] = [];
   const originalGetConversation = appClient.agents.getConversation;
   if (conversationPages.length > 0) {
@@ -254,12 +358,13 @@
       if (
         requestedAgentId !== agentId ||
         requestedWorkspaceId !== workspaceId ||
-        limit !== 5 ||
+        (limit !== 5 && !(fullScrollbackSaga && limit === 50)) ||
         ordinal !== undefined
       )
         throw new Error('Unexpected conversation request');
       const pageIndex = pageRequests.length;
       pageRequests = [...pageRequests, token ?? anchor ?? 'unanchored'];
+      pageBudgets = [...pageBudgets, limit];
       if (deferPages) await new Promise<void>((resolve) => pendingPages.push(resolve));
       pageResponses++;
       const page = conversationPages[pageIndex];
@@ -293,6 +398,7 @@
   <span class="sr-only" data-testid="navigation-state">{JSON.stringify($navigationState$)}</span>
   <span class="sr-only" data-testid="page-responses">{pageResponses}</span>
   <span class="sr-only" data-testid="page-requests">{JSON.stringify(pageRequests)}</span>
+  <span class="sr-only" data-testid="page-budgets">{JSON.stringify(pageBudgets)}</span>
   <button class="sr-only" data-testid="release-page" onclick={() => pendingPages.shift()?.()}
     >Release page</button
   >

@@ -17,7 +17,10 @@ vi.mock('$lib/components/markdown/MarkdownViewer.svelte', async () => ({
 vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } =
     await import('$store/renderer/utils/test-helpers/store-mock');
-  return createAppStoreMockModule({ state: () => ({}), dispatch: vi.fn() });
+  return createAppStoreMockModule({
+    state: () => ({ userPreferences: { collapseToolRuns: false } }),
+    dispatch: vi.fn(),
+  });
 });
 
 afterEach(cleanup);

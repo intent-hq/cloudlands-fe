@@ -65,6 +65,7 @@ describe('SettingsSidebarNav', () => {
     'mobile',
     'collaboration',
     'setup',
+    'storage',
     'advanced',
   ] as const)('preserves selection through the %s tab identifier', async (id) => {
     const onSelect = vi.fn();

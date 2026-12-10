@@ -3,7 +3,7 @@
   import { cn } from '$lib/utils.js';
   import './tooltip-motion.css';
   import { clampSurface, setSurface, useSurface } from '$lib/components/ui/surface-context';
-  import { useStaticOverlay } from '../static-overlay-context.svelte';
+  import { useStaticOverlay } from '$lib/contexts/static-overlay-context.svelte';
 
   let {
     ref = $bindable(null),

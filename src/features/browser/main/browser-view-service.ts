@@ -85,6 +85,8 @@ export interface BrowserViewServiceDeps {
   machineViewFor(window: BrowserWindow, backendId: string): WebContents | null;
   /** The machine `window` shows. */
   shownMachine(window: BrowserWindow): string;
+  /** Horizontal inset (px) of the machine view inside `window` (e.g. 56px when the frame rail is shown). */
+  machineInsetPx?(window: BrowserWindow): number;
   /** The CDP registry. */
   cdp: {
     registerTab(tabId: string, webContentsId: number, workspaceId?: string): void;
@@ -153,15 +155,20 @@ interface Entry {
 }
 
 /**
- * Convert a renderer CSS-pixel box to window pixels (machine views sit at 0,0).
+ * Convert a renderer CSS-pixel box to window pixels, adding any horizontal
+ * inset applied to the hosting machine view (e.g. standalone frame rail).
  * @internal Exported for unit tests.
  */
-export function toWindowRect(rect: BrowserViewRect, zoomFactor: number): Electron.Rectangle {
+export function toWindowRect(
+  rect: BrowserViewRect,
+  zoomFactor: number,
+  offsetX = 0,
+): Electron.Rectangle {
   const zoom = Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1;
   const x = Math.round(rect.x * zoom);
   const y = Math.round(rect.y * zoom);
   return {
-    x,
+    x: x + offsetX,
     y,
     width: Math.max(0, Math.round((rect.x + rect.width) * zoom) - x),
     height: Math.max(0, Math.round((rect.y + rect.height) * zoom) - y),
@@ -509,10 +516,11 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
         : 'detached';
     const previous = entry.placement;
     const children = window.contentView;
+    const insetX = this.deps.machineInsetPx?.(window) ?? 0;
     try {
       if (previous === 'parked' && next !== 'parked') this.unpark(entry);
       if (next === 'shown' && entry.rect && machine) {
-        const bounds = toWindowRect(entry.rect, machine.getZoomFactor());
+        const bounds = toWindowRect(entry.rect, machine.getZoomFactor(), insetX);
         view.setBounds(bounds);
         if (bounds.width > 0 && bounds.height > 0) {
           entry.size = { width: bounds.width, height: bounds.height };
@@ -523,7 +531,8 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
       } else if (next === 'parked') {
         if (previous === 'shown') children.removeChildView(view);
         const holder = (entry.holder ??= this.deps.createParkingHolder());
-        holder.setBounds({ x: 0, y: 0, width: 1, height: 1 });
+        // Sit under the inset machine view, never over the standalone frame rail.
+        holder.setBounds({ x: insetX, y: 0, width: 1, height: 1 });
         // Index 0: under the machine view.
         if (previous !== 'parked') children.addChildView(holder, 0);
         view.setBounds({ x: 0, y: 0, ...entry.size });

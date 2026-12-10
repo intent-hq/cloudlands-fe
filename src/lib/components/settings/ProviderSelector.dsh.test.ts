@@ -42,7 +42,7 @@ vi.mock('$store/renderer/store', async () => {
 
 const dshSignedOut = { available: true, authenticated: false, version: '0.2.2-rc.5' };
 
-async function buildState() {
+async function buildState(extra?: { entry: object; status: object; id: string }) {
   const { initialState: specialistsInitialState } =
     await import('$store/renderer/slices/specialists/specialists-slice');
   const { initialState: modelInitialState } =
@@ -56,18 +56,23 @@ async function buildState() {
     providerCatalogLoaded,
     providerCatalogReducer,
   } = await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
-  const { MOCK_DSH_PROVIDER, MOCK_PROVIDER_CATALOG } =
+  const { MOCK_CURSOR_PROVIDER, MOCK_DSH_PROVIDER, MOCK_PROVIDER_CATALOG } =
     await import('../../../test/fixtures/provider-catalog.fixture');
   const { initialState: daemonHealthInitialState } =
     await import('$store/renderer/slices/daemon-health/daemon-health-slice');
+  const baseProviders = MOCK_PROVIDER_CATALOG.providers.map((provider) =>
+    extra && provider.id === extra.id ? { ...provider, ...extra.entry } : provider,
+  );
+  const extraInCatalog = extra && baseProviders.some((provider) => provider.id === extra.id);
   return {
     daemonHealth: { ...daemonHealthInitialState },
     providerCatalog: providerCatalogReducer(
       providerCatalogInitialState,
       providerCatalogLoaded({
         providers: [
-          ...MOCK_PROVIDER_CATALOG.providers,
+          ...baseProviders,
           { ...MOCK_DSH_PROVIDER, supportsProfiles: true },
+          ...(extra && !extraInCatalog ? [{ ...MOCK_CURSOR_PROVIDER, ...extra.entry }] : []),
         ],
       }),
     ),
@@ -85,8 +90,9 @@ async function buildState() {
       providerStatusMap: {
         codex: { available: true, authenticated: true },
         dsh: dshSignedOut,
+        ...(extra ? { [extra.id]: extra.status } : {}),
       },
-      providerLoadingMap: { codex: false, dsh: false },
+      providerLoadingMap: { codex: false, dsh: false, ...(extra ? { [extra.id]: false } : {}) },
       providerUserInfoLoadingMap: {},
       hasCheckedOnce: true,
       watchedTerminalIds: [],
@@ -113,7 +119,7 @@ describe('ProviderSelector DeepSeek Harness row', () => {
     cleanup();
   });
 
-  it('offers one Add API key item instead of Log in and Add profile', async () => {
+  it('offers Set API key, Add profile and Environment variables instead of Log in', async () => {
     mocks.state.current = await buildState();
     const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
     const result = render(ProviderSelector);
@@ -122,12 +128,57 @@ describe('ProviderSelector DeepSeek Harness row', () => {
     );
     await fireEvent.click(trigger);
     const menu = await waitFor(() => result.getByRole('menu'));
-    expect(
-      within(menu).getByRole('menuitem', { name: m.settings_providers_addApiKey_label() }),
-    ).toBeTruthy();
+    for (const label of [
+      m.settings_providers_setApiKey_label(),
+      m.settings_providerProfiles_add_label(),
+      m.settings_providerDefault_menu_label(),
+    ]) {
+      expect(within(menu).getByRole('menuitem', { name: label })).toBeTruthy();
+    }
     expect(within(menu).queryByRole('menuitem', { name: m.settings_providers_logIn() })).toBeNull();
-    expect(
-      within(menu).queryByRole('menuitem', { name: m.settings_providerProfiles_add_label() }),
-    ).toBeNull();
+  });
+
+  it('offers Set API key next to Log in for a signed-out Cursor', async () => {
+    mocks.state.current = await buildState({
+      id: 'cursor',
+      entry: { supportsProfiles: true },
+      status: { available: true, authenticated: false },
+    });
+    const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
+    const result = render(ProviderSelector);
+    const trigger = await waitFor(() =>
+      result.getByRole('button', { name: 'Provider actions for Cursor' }),
+    );
+    await fireEvent.click(trigger);
+    const menu = await waitFor(() => result.getByRole('menu'));
+    for (const label of [
+      m.settings_providers_setApiKey_label(),
+      m.settings_providerProfiles_add_label(),
+      m.settings_providers_logIn(),
+    ]) {
+      expect(within(menu).getByRole('menuitem', { name: label })).toBeTruthy();
+    }
+  });
+
+  it('offers Set API key next to Log in for a signed-out Antigravity', async () => {
+    mocks.state.current = await buildState({
+      id: 'antigravity',
+      entry: { supportsProfiles: true },
+      status: { available: true, authenticated: false },
+    });
+    const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
+    const result = render(ProviderSelector);
+    const trigger = await waitFor(() =>
+      result.getByRole('button', { name: 'Provider actions for Google Antigravity' }),
+    );
+    await fireEvent.click(trigger);
+    const menu = await waitFor(() => result.getByRole('menu'));
+    for (const label of [
+      m.settings_providers_setApiKey_label(),
+      m.settings_providerProfiles_add_label(),
+      m.settings_providers_logIn(),
+    ]) {
+      expect(within(menu).getByRole('menuitem', { name: label })).toBeTruthy();
+    }
   });
 });

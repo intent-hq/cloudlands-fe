@@ -28,6 +28,7 @@ import {
   WEBVIEW_BLINK_FEATURES,
 } from '../shared/constants';
 import { arePasskeysEnabled } from '../features/passkeys/main/passkeys.ipc';
+import { attachPopupImagePreview } from '../features/browser/main/popup-image-preview';
 import {
   HUD_ROUTE_PREFIX,
   findExistingHudWindow,
@@ -35,6 +36,7 @@ import {
   registerHudWindow,
 } from './hud-window';
 import { getBackendIdForWebContents, stampWindowWithBackend } from './window-backend';
+import { isIntentAppChromeContents, isIntentAppContents } from './intent-app-windows';
 import { isTrustedHidOrigin } from '../features/hardware-console/main/hardware-console.ipc';
 import { Logger } from '../shared/logger';
 import { describeUrlForLog } from '../shared/utils/sanitize-credentials';
@@ -52,14 +54,24 @@ const __dirname = path.dirname(__filename);
  * - storage-access: third-party cookie access (OAuth providers set cookies across domains)
  * - top-level-storage-access: allows top-level sites to request third-party cookie access
  *   on behalf of embedded content (used by federated login flows)
+ * - fullscreen: video players and Full screen on Intent OS
  */
 const BROWSER_PANEL_ALLOWED_PERMISSIONS = new Set([
   'clipboard-sanitized-write',
+  'fullscreen',
   'storage-access',
   'top-level-storage-access',
 ]);
 
-const APP_CLIPBOARD_PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write']);
+/**
+ * Permissions the app shell (trusted renderer URLs) may use in the default session.
+ * - fullscreen: element full screen, e.g. the Full screen button of a chat or note video
+ */
+const APP_SHELL_PERMISSIONS = new Set([
+  'clipboard-read',
+  'clipboard-sanitized-write',
+  'fullscreen',
+]);
 
 /** @internal Exported for focused permission-boundary tests. */
 export function isDefaultSessionPermissionAllowed(
@@ -67,7 +79,21 @@ export function isDefaultSessionPermissionAllowed(
   requestingUrl: string,
 ): boolean {
   if (permission === 'hid') return isTrustedHidOrigin(requestingUrl);
-  return APP_CLIPBOARD_PERMISSIONS.has(permission) && isTrustedRendererUrl(requestingUrl);
+  return APP_SHELL_PERMISSIONS.has(permission) && isTrustedRendererUrl(requestingUrl);
+}
+
+/**
+ * Default-session gate shared by the request and check handlers. Full screen
+ * is for the app shell only: a webview or main-owned browser page never gets it
+ * here, even on a trusted URL.
+ */
+function isDefaultSessionContentsPermissionAllowed(
+  webContents: Electron.WebContents | null | undefined,
+  permission: string,
+  requestingUrl: string,
+): boolean {
+  if (permission === 'fullscreen' && isBrowserGuest(webContents)) return false;
+  return isDefaultSessionPermissionAllowed(permission, requestingUrl);
 }
 
 /** @internal Exported for focused permission-boundary tests. */
@@ -236,6 +262,7 @@ function trackWebviewPopup(popupWindow: Electron.BrowserWindow): void {
   const popupId = popupContents.id;
   webviewPopupContentsIds.add(popupId);
   logger.info('Registered webview popup window', { popupId });
+  attachPopupImagePreview(popupContents);
 
   // Track nested popups (e.g., an OAuth popup opens an MFA prompt)
   popupContents.on('did-create-window', (nestedPopupWindow) => {
@@ -400,6 +427,9 @@ export function setupWebviewSecurity(): void {
       if (!isMainFrame) {
         return;
       }
+      // An Intent app window: the app host owns its navigation rules
+      // (src/features/intent-apps/main/app-host.ts).
+      if (isIntentAppContents(contents) || isIntentAppChromeContents(contents)) return;
 
       if (isBlockedProtocol(url)) {
         logger.warn('Blocked dangerous protocol navigation', { url: url.substring(0, 100) });
@@ -683,14 +713,15 @@ export function setupWebviewSecurity(): void {
 
 /**
  * Setup permission request handlers for a session.
- * Used for the default session (app windows) — only allows clipboard access.
+ * Used for the default session (app windows): allows clipboard access and element
+ * full screen for the app shell, HID for trusted origins, and microphone capture.
  */
 function setupPermissionHandlers(ses: Electron.Session): void {
   ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const url = details.requestingUrl || webContents?.getURL() || 'unknown';
     logger.info('Permission requested', { permission, url: url.substring(0, 100) });
 
-    if (isDefaultSessionPermissionAllowed(permission, url)) {
+    if (isDefaultSessionContentsPermissionAllowed(webContents, permission, url)) {
       callback(true);
       return;
     }
@@ -709,7 +740,7 @@ function setupPermissionHandlers(ses: Electron.Session): void {
   });
   ses.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
     const url = requestingOrigin || webContents?.getURL() || 'unknown';
-    if (isDefaultSessionPermissionAllowed(permission, url)) {
+    if (isDefaultSessionContentsPermissionAllowed(webContents, permission, url)) {
       return true;
     }
     // Audio capture for voice dictation (navigator.permissions / device
@@ -757,7 +788,7 @@ function isAllowedMicrophoneRequest(
 
 /**
  * True when a URL belongs to the app's own renderer: the internal app
- * protocols (app://, workspace-asset://) or the dev server in development.
+ * protocol (app://) or the dev server in development.
  */
 function isAppShellUrl(url: string): boolean {
   try {

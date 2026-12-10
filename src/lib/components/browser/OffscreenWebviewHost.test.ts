@@ -64,15 +64,27 @@ vi.mock('./main-owned-offscreen-action', () => ({
   closeClosedTabPages: () => ({}),
 }));
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectPanelLayoutWorkspaces: () => layoutsStore,
 }));
 
-vi.mock('$store/renderer/slices/browser-clients/browser-clients-selectors', () => ({
-  selectOwnClientId: () => ownClientIdStore,
-}));
+vi.mock(
+  '$store/renderer/slices/browser-clients/browser-clients-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/browser-clients/browser-clients-selectors')
+    >()),
+    selectOwnClientId: () => ownClientIdStore,
+  }),
+);
 
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectMountedBrowserTabLeases: () => mountedLeasesStore,
   selectBrowserTabRecoveryRequests: () => recoveryStore,
   selectBrowserTabNavigations: () => navigationStore,
@@ -85,19 +97,30 @@ vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
   }),
 }));
 
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectZoomFactor: () => zoomFactorStore,
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectZoomFactor: () => zoomFactorStore,
+  }),
+);
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-slice')
+  >()),
   updateTabBrowserUrl: (...args: unknown[]) => ({
     type: 'panelLayout/updateTabBrowserUrl',
     payload: args,
   }),
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: { dispatch: dispatchMock },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: dispatchMock,
+  }),
 }));
 
 import OffscreenWebviewHost from './OffscreenWebviewHost.svelte';

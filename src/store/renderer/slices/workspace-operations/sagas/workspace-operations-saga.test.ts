@@ -1346,6 +1346,12 @@ describe('workspaceOperationsSaga', () => {
     expect(entry).toMatchObject({ status: 'applied', result: { workspaceId: 'ws-kept' } });
     expect(entry?.result?.launchError).toContain('Mac mini went offline');
     expect(mocks.notify.error).not.toHaveBeenCalled();
+    // The kept workspace still defers its Spec; the agent resolves when one starts.
+    expect(run.state().panelLayout.byWorkspaceId['ws-kept']?.newWorkspaceLifecycle).toMatchObject({
+      revealSpecOnFirstWrite: true,
+      initialAgentPending: true,
+      spec: { state: 'deferred' },
+    });
     run.task.cancel();
     await run.task.toPromise();
   });
@@ -1510,6 +1516,25 @@ describe('workspaceOperationsSaga', () => {
     await settle();
     expect(tabOrder()).toEqual(['ws-current', 'ws-from-proposal']);
     expect(tabs().currentTabId).toBe('ws-current');
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
+  it('defers an applied proposal workspace Spec until its first write', async () => {
+    mocks.create.mockResolvedValueOnce({
+      ok: true,
+      data: { workspace: workspace('ws-deferred-spec'), initialAgent: { id: 'agent-created' } },
+    });
+    const run = harness([]);
+    run.send(applyWorkspaceProposal({ proposal: createProposal('create-deferred-spec') }));
+    await settle();
+    const layout = run.state().panelLayout.byWorkspaceId['ws-deferred-spec'];
+    expect(layout?.newWorkspaceLifecycle).toMatchObject({
+      revealSpecOnFirstWrite: true,
+      spec: { state: 'deferred' },
+    });
+    const tabs = Object.values(layout?.panels ?? {}).flatMap((panel) => panel.tabs);
+    expect(tabs).toEqual([expect.objectContaining({ type: 'agent', agentId: 'agent-created' })]);
     run.task.cancel();
     await run.task.toPromise();
   });

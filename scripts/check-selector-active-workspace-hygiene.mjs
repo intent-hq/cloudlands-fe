@@ -102,7 +102,13 @@ function moduleCandidates(fromPath, specifier) {
   ];
 }
 
+const importsCache = new WeakMap();
+const namespaceImportsCache = new WeakMap();
+const declarationsCache = new WeakMap();
+
 function importsFor(source) {
+  const cached = importsCache.get(source);
+  if (cached) return cached;
   const imports = new Map();
   for (const statement of source.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) {
@@ -127,10 +133,13 @@ function importsFor(source) {
       });
     }
   }
+  importsCache.set(source, imports);
   return imports;
 }
 
 function namespaceImportsFor(source) {
+  const cached = namespaceImportsCache.get(source);
+  if (cached) return cached;
   const imports = new Map();
   for (const statement of source.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) {
@@ -141,10 +150,13 @@ function namespaceImportsFor(source) {
       imports.set(bindings.name.text, statement.moduleSpecifier.text);
     }
   }
+  namespaceImportsCache.set(source, imports);
   return imports;
 }
 
 function declarationsFor(source) {
+  const cached = declarationsCache.get(source);
+  if (cached) return cached;
   const declarations = new Map();
   const addBindings = (name) => {
     if (ts.isIdentifier(name)) {
@@ -168,6 +180,7 @@ function declarationsFor(source) {
       }
     }
   }
+  declarationsCache.set(source, declarations);
   return declarations;
 }
 
@@ -233,8 +246,21 @@ function lexicalDeclarationFor(source, identifier) {
   return candidates[0]?.declaration;
 }
 
+const moduleResolutionCache = new WeakMap();
+
 function resolveModule(sources, fromPath, specifier) {
-  return moduleCandidates(fromPath, specifier).find((candidate) => sources.has(candidate));
+  let byFile = moduleResolutionCache.get(sources);
+  if (!byFile) {
+    byFile = new Map();
+    moduleResolutionCache.set(sources, byFile);
+  }
+  const key = `${fromPath}\0${specifier}`;
+  if (byFile.has(key)) return byFile.get(key);
+  const resolved = moduleCandidates(fromPath, specifier).find((candidate) =>
+    sources.has(candidate),
+  );
+  byFile.set(key, resolved);
+  return resolved;
 }
 
 function staticPropertyName(node) {

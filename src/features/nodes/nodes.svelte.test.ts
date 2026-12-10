@@ -123,7 +123,6 @@ describe('link field', () => {
   it.each([
     ['not-a-link', "This isn't an intent:// pair or node link.", false],
     ['wrong-token', 'Run intentd pair --rotate there', false],
-    ['labs-off', 'To add GPU rig, turn on Remote agents in Settings → Labs.', false],
     [
       'backend-unsupported',
       "Build box can't run agents on runners, so GPU rig wasn't added.",

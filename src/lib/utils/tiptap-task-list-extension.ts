@@ -3,6 +3,8 @@ import { addTasksBlockSupport } from './tiptap-task-block-extension';
 import { strikethroughDoubleTilde } from './marked-strikethrough';
 import { addMathSupport } from './marked-math';
 
+const INLINE_HTML_KEY_REGEX = /^INLINE-HTML-[a-f0-9-]{36}$/;
+
 /**
  * Regular expression to match agent anchors in task items
  * Matches patterns like: <!--agent:abc123-->
@@ -102,6 +104,12 @@ export const createTiptapTaskListMarked = (options: { renderMath?: boolean } = {
     breaks: true,
     renderer: {
       code(token: any): string {
+        // processMarkdownToHTML swaps each complete top-level visual body for a key.
+        // Visuals nested in lists or quotes keep no key and stay code, since those
+        // containers cannot serialize them back to Markdown.
+        if (token.lang === 'ws-block:html' && INLINE_HTML_KEY_REGEX.test(token.text)) {
+          return `<div data-type="ws-block:html" data-inline-html-source="${token.text}"></div>\n`;
+        }
         // Handle mermaid diagram blocks - convert to custom mermaid-block node
         // Use base64 encoding to preserve newlines and special characters through sanitization
         if (token.lang === 'mermaid') {

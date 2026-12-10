@@ -44,6 +44,7 @@ import {
 import type { WorkspaceInitializerDirectoryStatus } from '../workspace-initializer-types';
 import {
   aggregateRecentRepositories,
+  knownRepositoryOrigins,
   recentRepositoryOriginPaths,
 } from '../utils/recent-repository-refresh';
 import { decideKnownReposLoad, KNOWN_REPOS_REFRESH_ID } from '../utils/known-repos';
@@ -186,7 +187,7 @@ function* refreshRecentRepositoriesWorker(
       );
     }
     if (!(yield* call(refreshCurrent, id, requestId, admission, dispatch))) return;
-    const repoOrigins = yield* call(
+    const readOriginsByPath = yield* call(
       readOrigins,
       client,
       origins,
@@ -194,6 +195,7 @@ function* refreshRecentRepositoriesWorker(
       recentRepositoryOriginPaths(workspaces, registryRepos),
       gitlabInstance,
     );
+    const repoOrigins = new Map([...knownRepositoryOrigins(workspaces), ...readOriginsByPath]);
     if (!(yield* call(refreshCurrent, id, requestId, admission, dispatch))) return;
     const repos = aggregateRecentRepositories(
       yield* selectWorkspaceInitializerRecentRepos.effect(),

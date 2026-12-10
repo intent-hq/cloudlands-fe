@@ -31,19 +31,30 @@ vi.mock('../BackgroundHooksRow.svelte', async () => ({
 vi.mock('../MonitoredPrsRow.svelte', async () => ({
   default: (await import('./mocks/MockPrEventSection.svelte')).default,
 }));
-vi.mock('$store/renderer/slices/background-hooks/background-hooks-selectors', async () => {
-  const { writable } = await import('svelte/store');
+vi.mock(
+  '$store/renderer/slices/background-hooks/background-hooks-selectors',
+  async (importOriginal) => {
+    const { readable, writable } = await import('svelte/store');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/background-hooks/background-hooks-selectors')
+      >()),
+      selectBackgroundHooks: () => {
+        const hooks = writable(liveSubscriptions.hooks);
+        liveSubscriptions.setHooks = hooks.set;
+        return hooks;
+      },
+      selectBackgroundHooksSnapshotStatus: () => readable('ready'),
+    };
+  },
+);
+vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async (importOriginal) => {
+  const { derived, readable } = await import('svelte/store');
   return {
-    selectBackgroundHooks: () => {
-      const hooks = writable(liveSubscriptions.hooks);
-      liveSubscriptions.setHooks = hooks.set;
-      return hooks;
-    },
-  };
-});
-vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async () => {
-  const { derived } = await import('svelte/store');
-  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/pr-monitor/pr-monitor-selectors')
+    >()),
+    selectPrMonitorsSnapshotStatus: () => readable('ready'),
     selectAgentReviewMonitors: (
       _workspaceId: unknown,
       agentId: import('svelte/store').Readable<string>,
@@ -55,9 +66,12 @@ vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async () => {
 });
 vi.mock(
   '$store/renderer/slices/agent-subscription-ui/agent-subscription-ui-selectors',
-  async () => {
+  async (importOriginal) => {
     const { derived } = await import('svelte/store');
     return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/agent-subscription-ui/agent-subscription-ui-selectors')
+      >()),
       selectAgentSubscriptionLane: (
         _workspaceId: unknown,
         agentId: import('svelte/store').Readable<string>,
@@ -74,9 +88,14 @@ vi.mock(
     };
   },
 );
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
-  return { selectAgentSessionsById: () => readable({}) };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
+    selectAgentSessionsById: () => readable({}),
+  };
 });
 
 import EventSubscriptionsCard from '../EventSubscriptionsCard.svelte';

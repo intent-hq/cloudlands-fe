@@ -32,7 +32,11 @@ vi.mock('$store/renderer/store', async () => {
   };
   return module;
 });
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+  }),
+);
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { warning: mocks.warning, error: mocks.error },
 }));

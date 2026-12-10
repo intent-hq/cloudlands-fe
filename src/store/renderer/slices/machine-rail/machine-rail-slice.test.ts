@@ -8,6 +8,7 @@ import {
   selectMachineRailCandidates,
   selectMachineRailGuestCandidates,
   selectMachineRailItems,
+  selectOrderedRailMachineIds,
 } from './machine-rail-selectors';
 import { machineRailReducer, machineRailStateReceived } from './machine-rail-slice';
 
@@ -61,6 +62,7 @@ describe('machineRailReducer', () => {
       shownId: '',
       pendingId: '',
       degradedIds: [],
+      popupEvent: null,
     });
   });
 
@@ -140,11 +142,56 @@ describe('machine rail selectors', () => {
     ]);
   });
 
+  it('orders own machines before guest hosts in selectOrderedRailMachineIds', () => {
+    const state = stateWith(
+      { enabled: true, machineIds: ['local', 'g1', 'b', 'g2'], selectedId: 'local' },
+      [record('local'), record('b')],
+      'local',
+      { sessions: [guest('g1'), guest('g2')], connectedIds: ['g1'] },
+    );
+    expect(selectOrderedRailMachineIds.select(state)).toEqual(['local', 'b', 'g1', 'g2']);
+    expect(
+      selectOrderedRailMachineIds.select(
+        stateWith({ enabled: false, machineIds: ['local', 'b'] }, [record('local'), record('b')]),
+      ),
+    ).toEqual([]);
+  });
+
   it('treats a machine whose connection was never opened as offline', () => {
     const [, b] = selectMachineRailItems.select(
       stateWith(rail, [record('local'), record('b', { status: 'not-open' })]),
     );
     expect(b.offline).toBe(true);
+  });
+
+  it('undims the same rail entry, in place, once its host connects', () => {
+    const railWithGuest = { ...rail, machineIds: ['local', 'b', 'g1'] };
+    const guests = (connectedIds: string[]) => ({ sessions: [guest('g1')], connectedIds });
+    const view = (items: ReturnType<typeof selectMachineRailItems.select>) =>
+      items.map(({ id, offline }) => ({ id, offline }));
+
+    const unavailable = selectMachineRailItems.select(
+      stateWith(
+        railWithGuest,
+        [record('local'), record('b', { status: 'not-open' })],
+        'local',
+        guests([]),
+      ),
+    );
+    expect(view(unavailable)).toEqual([
+      { id: 'local', offline: false },
+      { id: 'b', offline: true },
+      { id: 'g1', offline: true },
+    ]);
+
+    const connected = selectMachineRailItems.select(
+      stateWith(railWithGuest, [record('local'), record('b')], 'local', guests(['g1'])),
+    );
+    expect(view(connected)).toEqual([
+      { id: 'local', offline: false },
+      { id: 'b', offline: false },
+      { id: 'g1', offline: false },
+    ]);
   });
 
   it('offers saved machines that are not in the rail and never nodes', () => {

@@ -84,6 +84,12 @@ const SETTINGS_PAGES = {
     },
     searchText: 'workspace setup git shell terminal',
   },
+  storage: {
+    get label() {
+      return m.settings_sidebar_storage_label();
+    },
+    searchText: 'storage disk space cleanup cache build artifacts temporary workspaces',
+  },
   advanced: {
     get label() {
       return m.settings_sidebar_advanced_label();

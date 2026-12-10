@@ -18,6 +18,9 @@ const live = await vi.hoisted(async () => {
     plainFolder: writable(false),
     hidden: writable<string[]>([]),
     hasBrowserTabs: writable(false),
+    browserLayoutId: {
+      current: null as null | { subscribe: (run: (id: string) => void) => () => void },
+    },
     terminals: writable<{ id: string }[]>([]),
     scripts: writable<{ id: string; runtime: { status: string } }[]>([]),
     dispatch: vi.fn(),
@@ -38,36 +41,61 @@ vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', as
   selectWorkspaceHasUnreadForegroundAgents: () => live.unread,
 }));
 
-vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', () => ({
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors')
+  >()),
   selectMultiSelectSidebarSelectedTabIds: () => live.selected,
   selectHiddenSidebarTabIds: () => live.hidden,
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectIsWorkspaceCollaborator: () => live.collaborator,
   selectWorkspaceSavedScriptContext: () => live.scriptContext,
   selectIsPlainFolderWorkspace: () => live.plainFolder,
 }));
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
-  selectWorkspaceHasBrowserTabs: () => live.hasBrowserTabs,
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
+  selectWorkspaceHasBrowserTabs: (layoutId: typeof live.browserLayoutId.current) => {
+    live.browserLayoutId.current = layoutId;
+    return live.hasBrowserTabs;
+  },
 }));
 
-vi.mock('$store/renderer/slices/terminals/terminals-selectors', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/terminals/terminals-selectors')
+  >()),
   selectTerminalsForWorkspace: () => live.terminals,
 }));
 
-vi.mock('$store/renderer/slices/scripts/scripts-selectors', () => ({
-  selectWorkspaceScriptEntries: () => live.scripts,
-}));
+vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
+    selectWorkspaceScriptEntries: () => live.scripts,
+  };
+});
 
-vi.mock('$store/renderer/slices/presence/presence-selectors', () => ({
+vi.mock('$store/renderer/slices/presence/presence-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/presence/presence-selectors')>()),
   selectWorkspacePeopleTilePeople: () => live.people,
 }));
 
-vi.mock('$store/renderer/slices/workspace-share/workspace-share-selectors', () => ({
-  selectWorkspacePeopleInvites: () => live.invites,
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-share/workspace-share-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-share/workspace-share-selectors')
+    >()),
+    selectWorkspacePeopleInvites: () => live.invites,
+  }),
+);
 
 function agent(id: string, overrides: Partial<AgentSession> = {}): AgentSession {
   return {
@@ -282,43 +310,90 @@ describe('build-smoke Agents tab selector contract', () => {
   });
 });
 
+describe('Browsers and Shells sections', () => {
+  const tab = (view: { container: HTMLElement }, tabId: string) =>
+    view.container.querySelector(`[data-sidebar-section-tab="${tabId}"]`);
+
+  it.each(['horizontal', 'vertical'] as const)(
+    'always shows Browsers and marks it in use while the workspace has a browser tab (%s)',
+    async (orientation) => {
+      live.selected.set(['browser']);
+      const view = render(SidebarSectionTabs, {
+        props: { workspaceId: 'workspace', orientation },
+      });
+      expect(view.getByRole('tab', { name: 'Browsers' }).getAttribute('aria-selected')).toBe(
+        'true',
+      );
+
+      live.hasBrowserTabs.set(true);
+      await waitFor(() =>
+        expect(view.getByRole('tab', { name: 'Browsers (in use)' })).toBeTruthy(),
+      );
+
+      live.hasBrowserTabs.set(false);
+      await waitFor(() => expect(view.getByRole('tab', { name: 'Browsers' })).toBeTruthy());
+      expect(live.dispatch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps a saved Browsers selection while scripts load', async () => {
+    live.selected.set(['browser']);
+    render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    live.dispatch.mockClear();
+    live.scripts.set([{ id: 'build', runtime: { status: 'exited' } }]);
+    await Promise.resolve();
+    expect(live.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('reads browser tabs from the panel layout the sidebar serves', async () => {
+    const { get } = await import('svelte/store');
+    render(SidebarSectionTabs, {
+      props: { workspaceId: 'workspace', panelLayoutId: 'compact-layout' },
+    });
+    expect(get(live.browserLayoutId.current!)).toBe('compact-layout');
+  });
+
+  it.each(['horizontal', 'vertical'] as const)(
+    'always shows Shells and marks it in use for an open terminal (%s)',
+    async (orientation) => {
+      live.selected.set(['shell']);
+      const view = render(SidebarSectionTabs, {
+        props: { workspaceId: 'workspace', orientation },
+      });
+      expect(view.getByRole('tab', { name: 'Shells' }).getAttribute('aria-selected')).toBe('true');
+
+      live.terminals.set([{ id: 'terminal-1' }]);
+      await waitFor(() => expect(view.getByRole('tab', { name: 'Shells (in use)' })).toBeTruthy());
+      live.terminals.set([]);
+      await waitFor(() => expect(view.getByRole('tab', { name: 'Shells' })).toBeTruthy());
+      expect(live.dispatch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('shows Shells to a collaborator who can run saved scripts, without their raw terminals', () => {
+    live.collaborator.set(true);
+    live.terminals.set([{ id: 'terminal-1' }]);
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    expect(tab(view, 'shell')).not.toBeNull();
+    expect(view.container.querySelector('[data-sidebar-tab-in-use-dot]')).toBeNull();
+  });
+});
+
 describe('sidebar in-use dots', () => {
   const dot = (view: { container: HTMLElement }, tabId: string) =>
     view.container.querySelector(
       `[data-sidebar-section-tab="${tabId}"] [data-sidebar-tab-in-use-dot]`,
     );
 
-  it('marks Browser while the workspace has browser tabs', async () => {
-    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
-    expect(dot(view, 'browser')).toBeNull();
-    expect(view.getByRole('tab', { name: 'Browsers' })).toBeTruthy();
-    live.hasBrowserTabs.set(true);
-    await waitFor(() => expect(dot(view, 'browser')).not.toBeNull());
-    expect(view.getByRole('tab', { name: 'Browsers (in use)' })).toBeTruthy();
-    expect(dot(view, 'shell')).toBeNull();
-    expect(view.getByRole('tab', { name: 'Shells' })).toBeTruthy();
-  });
-
   it('marks Shell for an open terminal or a live script, not an idle one', async () => {
     const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
     live.scripts.set([{ id: 'build', runtime: { status: 'exited' } }]);
-    await waitFor(() => expect(dot(view, 'shell')).toBeNull());
+    await waitFor(() => expect(view.getByRole('tab', { name: 'Shells' })).toBeTruthy());
+    expect(dot(view, 'shell')).toBeNull();
     live.scripts.set([{ id: 'dev', runtime: { status: 'running' } }]);
     await waitFor(() => expect(dot(view, 'shell')).not.toBeNull());
     live.scripts.set([]);
-    await waitFor(() => expect(dot(view, 'shell')).toBeNull());
     live.terminals.set([{ id: 'terminal-1' }]);
-    await waitFor(() => expect(dot(view, 'shell')).not.toBeNull());
-    expect(view.getByRole('tab', { name: 'Shells (in use)' })).toBeTruthy();
-  });
-
-  it('ignores raw terminals a collaborator cannot open', async () => {
-    live.collaborator.set(true);
-    live.terminals.set([{ id: 'terminal-1' }]);
-    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
-    await waitFor(() =>
-      expect(view.container.querySelector('[data-sidebar-section-tab="shell"]')).not.toBeNull(),
-    );
-    expect(dot(view, 'shell')).toBeNull();
+    await waitFor(() => expect(view.getByRole('tab', { name: 'Shells (in use)' })).toBeTruthy());
   });
 });

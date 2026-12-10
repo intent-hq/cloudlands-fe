@@ -2,6 +2,8 @@
   import ImageLightbox from '$lib/components/ui/ImageLightbox.svelte';
   import VideoLightbox from '$lib/components/ui/VideoLightbox.svelte';
   import { getWorkspaceVideoSource } from '$shared/types/content-block';
+  import { browserWorkspaceImage } from '$lib/actions/browser-workspace-image';
+  import { readImageBlob } from '$features/file/services/read-image';
   import {
     workspaceAssetImageSource,
     workspaceAssetVideoSource,
@@ -18,6 +20,7 @@
     mimeType?: string;
     assetLink?: boolean;
     href?: string;
+    workspaceId?: string;
   }
   let { workspaceId, canUseMedia }: Props = $props();
   let image = $state<Selection | null>(null);
@@ -36,6 +39,7 @@
       url: element.getAttribute('src') || '',
       name: element.getAttribute('alt') || undefined,
       opener: element,
+      workspaceId,
     };
     imageOpen = true;
   }
@@ -48,6 +52,7 @@
         name: anchor.textContent?.trim() || undefined,
         opener: anchor,
         assetLink: true,
+        workspaceId,
       };
       imageOpen = true;
       return true;
@@ -77,7 +82,11 @@
       videoOpen = false;
       video = null;
     }
-    if (image?.assetLink && !workspaceAssetImageSource(image.url, workspaceId)) {
+    if (
+      image &&
+      (image.workspaceId !== workspaceId ||
+        (image.assetLink && !workspaceAssetImageSource(image.url, workspaceId)))
+    ) {
       imageOpen = false;
       image = null;
     }
@@ -91,6 +100,8 @@
     imageName={image.name}
     openerElement={image.opener}
     showActionsMenu
+    imageLoader={browserWorkspaceImage}
+    readImage={readImageBlob}
   />
 {/if}
 

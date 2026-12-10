@@ -72,4 +72,35 @@ describe('CodeBlock async highlighting', () => {
       expect(container.querySelector('code')?.innerHTML).toContain('hljs-');
     });
   });
+
+  it('preserves text selection on earlier highlighted lines across streaming appends', async () => {
+    const { container, rerender } = render(CodeBlock, {
+      props: { code: CODE, language: LANG },
+    });
+    await waitFor(() => {
+      expect(container.querySelector('code [class*="hljs-"]')).not.toBeNull();
+    });
+
+    const firstLine = container.querySelector('.code-line')!;
+    const selection = window.getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(firstLine);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(selection.toString()).toBe(CODE);
+
+    await rerender({ code: `${CODE}\nconst next = 1;`, language: LANG });
+
+    // Earlier line stays highlighted and selected immediately before async highlight resolves.
+    expect(firstLine.querySelector('[class*="hljs-"]')).not.toBeNull();
+    expect(selection.isCollapsed).toBe(false);
+    expect(selection.toString()).toBe(CODE);
+
+    await waitFor(() => {
+      const lines = container.querySelectorAll('.code-line');
+      expect(lines[1]?.querySelector('[class*="hljs-"]')).not.toBeNull();
+    });
+    expect(selection.isCollapsed).toBe(false);
+    expect(selection.toString()).toBe(CODE);
+  });
 });

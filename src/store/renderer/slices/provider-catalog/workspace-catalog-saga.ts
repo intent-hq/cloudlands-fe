@@ -40,6 +40,7 @@ import { selectProviderStatusMap } from '../agent-availability/agent-availabilit
 import { removeWorkspaceEntity } from '../workspace/workspace-slice';
 import { agentSkillsChanged } from '../skills/skills-slice';
 import { hostExecutionConnectionChanged } from '../host-execution/host-execution-slice';
+import { hostExecutionContextSchema } from '$shared/types/host-execution';
 import { copyServerForState, mapDaemonMcpState } from '../mcp-settings/mcp-settings-normalization';
 import {
   setWorkspaceDisabledMcpServers,
@@ -48,6 +49,11 @@ import {
 import { getMcpServerKey } from '$lib/components/settings/mcp/types';
 
 const logger = createLogger('WorkspaceCatalog');
+
+function parseEnabledProviderIds(context: unknown): string[] | null {
+  const parsed = hostExecutionContextSchema.pick({ enabledProviderIds: true }).safeParse(context);
+  return parsed.success ? (parsed.data.enabledProviderIds ?? null) : null;
+}
 const ALL_RESOURCES: WorkspaceCatalogResource[] = [
   'catalog',
   'settings',
@@ -105,6 +111,15 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
             appClient.settings.list(workspaceId).then((settings) => {
               result.settings = settings;
             }),
+          resources.has('settings') &&
+            backendRequest<unknown>('host.executionContext', { workspaceId }).then(
+              (context) => {
+                result.enabledProviderIds = parseEnabledProviderIds(context);
+              },
+              () => {
+                result.enabledProviderIds = null;
+              },
+            ),
           resources.has('specialists') &&
             (appClient.specialists.listCatalog
               ? appClient.specialists.listCatalog(undefined, workspaceId, { includeProject: true })
@@ -299,6 +314,14 @@ function* onEvent(
         if (changes.some((change) => change.path === 'specialists.dir'))
           resources.add('specialists');
         if (resources.size) yield* put(workspaceCatalogRequested(workspaceId, [...resources]));
+        break;
+      }
+      case 'host:execution-context-changed': {
+        // The complete context (§5.49): apply its enabled providers at once.
+        const enabledProviderIds = parseEnabledProviderIds(data);
+        if (enabledProviderIds)
+          yield* applyPush(reads, workspaceId, { kind: 'enablement', enabledProviderIds });
+        else yield* put(workspaceCatalogRequested(workspaceId, ['settings']));
         break;
       }
       case 'providers:profiles-changed':

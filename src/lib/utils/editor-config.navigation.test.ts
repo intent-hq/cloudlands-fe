@@ -7,14 +7,11 @@ const handleLinkMock = vi.hoisted(() => vi.fn());
 const dispatchMock = vi.hoisted(() => vi.fn());
 vi.mock('$store/renderer/store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('$store/renderer/store')>();
-  const store = new Proxy(actual.store, {
-    get(target, key) {
-      if (key === 'dispatch') return dispatchMock;
-      const value = Reflect.get(target, key, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-  return { ...actual, store };
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
+  return {
+    ...actual,
+    store: createAppStoreMock({ state: () => actual.store.state, dispatch: dispatchMock }),
+  };
 });
 vi.mock('$features/navigation/link-handler', () => ({ handleLink: handleLinkMock }));
 vi.mock('$lib/utils/store-note-title-lookup', () => ({
@@ -105,6 +102,40 @@ describe('note editor navigation', () => {
       expect.objectContaining({
         type: 'appLayout/locateItemInSidebarRequested',
         payload: ['workspace-1', { sidebarTabId: 'files', type: 'file', filePath: 'src/lib/' }],
+      }),
+    );
+  });
+
+  it('requests diff-when-changed routing when clicking a file mention chip in a note', async () => {
+    dispatchMock.mockClear();
+    const element = document.createElement('div');
+    element.dataset.panelId = 'panel-note';
+    element.innerHTML = await processMarkdownToHTML('See @src/app.ts:12 now');
+    const chip = element.querySelector('[data-mention][data-type="file"]') as HTMLElement;
+    const config = createEditorConfig({
+      element,
+      content: '',
+      editable: true,
+      onUpdate: () => {},
+      workspace: { id: 'workspace-1' },
+    });
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'target', { value: chip });
+
+    expect(config.editorProps?.handleClick?.({} as never, 0, event)).toBe(true);
+
+    expect(dispatchMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'workspaceNavigation/openWorkspaceFile',
+        payload: [
+          'workspace-1',
+          'src/app.ts',
+          expect.objectContaining({
+            line: 12,
+            sourcePanelId: 'panel-note',
+            preferDiffIfChanged: true,
+          }),
+        ],
       }),
     );
   });

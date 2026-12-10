@@ -1,11 +1,7 @@
 import { runSaga, stdChannel } from 'redux-saga';
 import { withLegacyPrincipal } from '../../../../../test/fixtures/principal-state';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  resetOnboarding,
-  setOnboardingFullFlowRequested,
-  goToStep,
-} from '../../onboarding/onboarding-slice';
+import { resetOnboarding } from '../../onboarding/onboarding-slice';
 import { SYSTEM_CHANNELS } from '$shared/ipc/channels';
 
 const mocks = vi.hoisted(() => ({
@@ -49,18 +45,21 @@ import {
   setChatAuroraEnabled,
   setChatContentWidth,
   setCollapseToolRuns,
+  setCollapseIntermediateOutput,
+  setForceSendSteers,
   setCodeFontFamily,
   setGroupByRepo,
   setGithubLinkDefaultAction,
+  setTerminalLinkDefaultAction,
   setHasCompletedProviderSetup,
   providerSetupHydrated,
   setLabsMultiplayerEnabled,
   userPreferencesHydrated,
-  setLabsRemoteAgentsEnabled,
   setLabsPlainFolderWorkspacesEnabled,
   setLabsTabGroupsEnabled,
+  setLabsRelatedWorkspacesEnabled,
   setLabsSshMachineSetupEnabled,
-  toggleLabsRemoteAgents,
+  setLabsCondensedConversationEnabled,
   toggleLabsPlainFolderWorkspaces,
   setLabsSettingsVisible,
   setLanguagePreference,
@@ -68,6 +67,7 @@ import {
   setPauseAnimationsWhenUnfocused,
   setReduceMotionOnBattery,
   setShowArchived,
+  setShowContextUsageInPromptBox,
   setShowReasoningBlocks,
   setShellTransparencyEnabled,
   setMenuBarAutoHide,
@@ -224,21 +224,26 @@ describe('userPreferencesPersistenceSaga', () => {
       'chat:auroraEnabled': false,
       'chat:contentWidth': '800',
       'chat:collapseToolRuns': false,
+      'chat:collapseIntermediateOutput': true,
+      'appearance:showContextUsageInPromptBox': true,
+      'chat:forceSendSteers': true,
       'appearance:shellTransparencyEnabled': false,
       'appearance:menuBarAutoHide': true,
       'appearance:reduceMotionOnBattery': false,
       'appearance:pauseAnimationsWhenUnfocused': true,
       'labs:settingsVisible': true,
-      'labs:remoteAgentsEnabled': true,
       'labs:plainFolderWorkspacesEnabled': true,
       'labs:tabGroupsEnabled': true,
+      'labs:relatedWorkspacesEnabled': true,
       'labs:sshMachineSetupEnabled': true,
+      'labs:condensedConversationEnabled': true,
       'agent-font-settings': { fontStyle: 'monospace' },
       'note-font-settings': { fontStyle: 'sans' },
       'code-font-settings': { fontFamily: 'Monaco' },
       activityLogPresets: [preset],
       'language-preference': 'de',
       'github-links:defaultAction': 'copy-link',
+      'terminal-links:defaultAction': 'open-in-browser',
     };
     mocks.getJSON.mockImplementation((key: string) => stored[key]);
     const dispatch = vi.fn();
@@ -258,21 +263,26 @@ describe('userPreferencesPersistenceSaga', () => {
       [setChatAuroraEnabled(false)],
       [setChatContentWidth('800')],
       [setCollapseToolRuns(false)],
+      [setCollapseIntermediateOutput(true)],
+      [setShowContextUsageInPromptBox(true)],
+      [setForceSendSteers(true)],
       [setShellTransparencyEnabled(false)],
       [setMenuBarAutoHide(true)],
       [setReduceMotionOnBattery(false)],
       [setPauseAnimationsWhenUnfocused(true)],
       [setLabsSettingsVisible(true)],
-      [setLabsRemoteAgentsEnabled(true)],
       [setLabsPlainFolderWorkspacesEnabled(true)],
       [setLabsTabGroupsEnabled(true)],
+      [setLabsRelatedWorkspacesEnabled(true)],
       [setLabsSshMachineSetupEnabled(true)],
+      [setLabsCondensedConversationEnabled(true)],
       [setAgentFontStyle('monospace')],
       [setNoteFontStyle('sans')],
       [setCodeFontFamily('Monaco')],
       [hydrateActivityLogPresets([preset])],
       [setLanguagePreference('de')],
       [setGithubLinkDefaultAction('copy-link')],
+      [setTerminalLinkDefaultAction('open-in-browser')],
       [userPreferencesHydrated()],
     ]);
     expect(mocks.applyLanguagePreference.mock.calls).toEqual([]);
@@ -357,51 +367,6 @@ describe('userPreferencesPersistenceSaga', () => {
     },
   );
 
-  it.each([undefined, null, 'true', 'false', 1, 0, {}, []])(
-    'keeps the RemoteAgents lab off for missing or invalid storage: %j',
-    async (stored) => {
-      mocks.getJSON.mockImplementation((key: string) =>
-        key === 'labs:remoteAgentsEnabled' ? stored : undefined,
-      );
-      const run = startPreferenceStore();
-      await settle();
-      expect(run.getUserPreferences().labsRemoteAgentsEnabled).toBe(false);
-      expect(
-        mocks.setJSON.mock.calls.filter(([key]) => key === 'labs:remoteAgentsEnabled'),
-      ).toEqual([]);
-      await run.stop();
-    },
-  );
-
-  it.each([true, false])(
-    'persists RemoteAgents %s across onboarding reruns and restart',
-    async (enabled) => {
-      const storage: Record<string, unknown> = {};
-      mocks.getJSON.mockImplementation((key: string) => storage[key]);
-      mocks.setJSON.mockImplementation((key: string, value: unknown) => {
-        storage[key] = value;
-      });
-      const first = startPreferenceStore();
-      await settle();
-      first.dispatch(setLabsRemoteAgentsEnabled(!enabled));
-      first.dispatch(toggleLabsRemoteAgents());
-      first.dispatch(setOnboardingFullFlowRequested(true));
-      first.dispatch(resetOnboarding());
-      first.dispatch(goToStep('forge'));
-      await settle();
-      expect(first.getUserPreferences().labsRemoteAgentsEnabled).toBe(enabled);
-      expect(storage['labs:remoteAgentsEnabled']).toBe(enabled);
-      expect(first.getUserPreferences().labsMultiplayerEnabled).toBe(true);
-      await first.stop();
-      const restarted = startPreferenceStore();
-      await settle();
-      expect(restarted.getUserPreferences().labsRemoteAgentsEnabled).toBe(enabled);
-      restarted.dispatch(resetOnboarding());
-      expect(restarted.getUserPreferences().labsRemoteAgentsEnabled).toBe(enabled);
-      await restarted.stop();
-    },
-  );
-
   it.each([undefined, null, 'true', 1, {}])(
     'keeps the plain-folder lab off for missing or invalid storage: %j',
     async (stored) => {
@@ -452,27 +417,6 @@ describe('userPreferencesPersistenceSaga', () => {
     await run.stop();
   });
 
-  it('keeps RemoteAgents off until delayed preference hydration finishes without resetting it on rerun', async () => {
-    let finish!: (enabled: boolean) => void;
-    mocks.getJSON.mockImplementation((key: string) =>
-      key === 'labs:remoteAgentsEnabled'
-        ? new Promise<boolean>((resolve) => {
-            finish = resolve;
-          })
-        : undefined,
-    );
-    const run = startPreferenceStore();
-    expect(run.getUserPreferences().labsRemoteAgentsEnabled).toBe(false);
-    run.dispatch(resetOnboarding());
-    finish(true);
-    await settle();
-    expect(run.getUserPreferences().labsRemoteAgentsEnabled).toBe(true);
-    run.dispatch(setOnboardingFullFlowRequested(true));
-    run.dispatch(resetOnboarding());
-    expect(run.getUserPreferences().labsRemoteAgentsEnabled).toBe(true);
-    await run.stop();
-  });
-
   it.each([true, false])('hydrates Labs visibility saved as %s', async (visible) => {
     mocks.getJSON.mockImplementation((key: string) =>
       key === 'labs:settingsVisible' ? visible : undefined,
@@ -498,7 +442,7 @@ describe('userPreferencesPersistenceSaga', () => {
 
   it('restores both visibility choices across launches without changing experiments', async () => {
     const stored: Record<string, unknown> = {
-      'labs:remoteAgentsEnabled': true,
+      'labs:tabGroupsEnabled': true,
     };
     mocks.getJSON.mockImplementation((key: string) => stored[key]);
     mocks.setJSON.mockImplementation((key: string, value: unknown) => {
@@ -516,7 +460,7 @@ describe('userPreferencesPersistenceSaga', () => {
     await settle();
     expect(second.getUserPreferences().labsSettingsVisible).toBe(true);
     expect(second.getUserPreferences().labsMultiplayerEnabled).toBe(true);
-    expect(second.getUserPreferences().labsRemoteAgentsEnabled).toBe(true);
+    expect(second.getUserPreferences().labsTabGroupsEnabled).toBe(true);
     second.dispatch(toggleLabsSettingsVisibility());
     await settle();
     expect(stored['labs:settingsVisible']).toBe(false);
@@ -526,8 +470,8 @@ describe('userPreferencesPersistenceSaga', () => {
     await settle();
     expect(third.getUserPreferences().labsSettingsVisible).toBe(false);
     expect(third.getUserPreferences().labsMultiplayerEnabled).toBe(true);
-    expect(third.getUserPreferences().labsRemoteAgentsEnabled).toBe(true);
-    expect(stored['labs:remoteAgentsEnabled']).toBe(true);
+    expect(third.getUserPreferences().labsTabGroupsEnabled).toBe(true);
+    expect(stored['labs:tabGroupsEnabled']).toBe(true);
     await third.stop();
   });
 
@@ -1063,5 +1007,42 @@ describe('userPreferencesPersistenceSaga', () => {
       task.cancel();
       await task.toPromise();
     });
+  });
+
+  it("follows another host view's change without saving it back", async () => {
+    const run = startPreferenceStore();
+    await settle();
+    mocks.setJSON.mockClear();
+    mocks.getJSON.mockImplementation((key: string) =>
+      key === 'chat:collapseToolRuns' ? false : undefined,
+    );
+    window.dispatchEvent(new StorageEvent('storage', { key: 'workspace-list:showArchived' }));
+    expect(run.getUserPreferences().collapseToolRuns).toBe(true);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'chat:collapseToolRuns' }));
+    await settle();
+
+    expect(run.getUserPreferences().collapseToolRuns).toBe(false);
+    expect(mocks.setJSON.mock.calls).toEqual([]);
+    await run.stop();
+  });
+
+  it('follows provider setup saved by another view of the same host only', async () => {
+    const run = startPreferenceStore();
+    await settle();
+    mocks.getJSON.mockReturnValue(true);
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: 'backend:remote-1:workspace-list:completedProviderSetup',
+      }),
+    );
+    await settle();
+    expect(run.getUserPreferences().hasCompletedProviderSetup).toBe(false);
+
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: 'workspace-list:completedProviderSetup' }),
+    );
+    await settle();
+    expect(run.getUserPreferences().hasCompletedProviderSetup).toBe(true);
+    await run.stop();
   });
 });

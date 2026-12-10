@@ -14,14 +14,16 @@
     labels,
     disabled = false,
     surface = 'notch',
+    browserLabel,
     onCapture,
     onSelect,
+    onBrowser,
     onAlert,
   }: {
     state: Pick<
       DockComposerMediaState,
       | 'captureMode'
-      | 'captureModesAvailable'
+      | 'captureModes'
       | 'captureRevision'
       | 'capturePending'
       | 'captureDisabled'
@@ -37,8 +39,11 @@
     };
     disabled?: boolean;
     surface?: 'notch' | 'chat';
+    /** Set while a browser page is on screen: the menu also offers a capture of that page. */
+    browserLabel?: string;
     onCapture: () => void;
     onSelect?: (mode: DockComposerCaptureMode) => void;
+    onBrowser?: () => void;
     onAlert?: () => void;
   } = $props();
 
@@ -48,11 +53,18 @@
   const mode = $derived(media.captureMode ?? 'fullscreen');
   const blocked = $derived(disabled || !!media.captureDisabled || !!media.capturePending);
   const menuLabels = $derived(labels.captureModes);
-  const pickable = $derived(
-    !!media.captureModesAvailable && !!menuLabels && !blocked && !media.alerts?.capture,
+  const browserOffered = $derived(!!browserLabel && !!onBrowser);
+  const screenModes = $derived(
+    (media.captureModes?.length ?? 0) > 1 ? media.captureModes! : (['fullscreen'] as const),
   );
+  const menuAvailable = $derived(screenModes.length > 1 || browserOffered);
+  const pickable = $derived(menuAvailable && !!menuLabels && !blocked && !media.alerts?.capture);
+  // In the chat composer a click opens the mode menu: one stray click must not capture the screen.
+  const pressToPick = $derived(surface === 'chat');
   const modeLabel = $derived(
-    mode === 'fullscreen' ? labels.capture : (labels.captureMode?.[mode] ?? labels.capture),
+    mode === 'fullscreen' || pressToPick
+      ? labels.capture
+      : (labels.captureMode?.[mode] ?? labels.capture),
   );
   const tooltip = $derived(
     media.alerts?.capture ??
@@ -105,7 +117,7 @@
     if (target?.isConnected) void tick().then(() => target.focus({ preventScroll: true }));
   });
 
-  function show(input: 'hover' | 'keyboard' | 'touch'): void {
+  function show(input: 'hover' | 'keyboard' | 'press'): void {
     cancelTimers();
     if (!pickable) return;
     if (open) {
@@ -124,7 +136,7 @@
   }
   function enter(event: PointerEvent): void {
     clearTimeout(closeTimer);
-    if (!pickable || event.pointerType !== 'mouse' || open) return;
+    if (!pickable || pressToPick || event.pointerType !== 'mouse' || open) return;
     hoverTimer = setTimeout(() => show('hover'), 150);
   }
   function leave(): void {
@@ -140,6 +152,11 @@
     cancelTimers();
     open = false;
     onSelect?.(next);
+  }
+  function chooseBrowser(): void {
+    cancelTimers();
+    open = false;
+    onBrowser?.();
   }
 </script>
 
@@ -168,7 +185,7 @@
     if (event.pointerType === 'touch' && pickable) {
       holdTimer = setTimeout(() => {
         suppressClick = true;
-        show('touch');
+        show('press');
       }, 450);
     }
   }}
@@ -178,7 +195,7 @@
     if (!pickable) return;
     event.preventDefault();
     if ('pointerType' in event && event.pointerType === 'touch') suppressClick = true;
-    show('touch');
+    show('press');
   }}
   onkeydown={(event) => {
     if (
@@ -193,10 +210,15 @@
     event.stopPropagation();
     show('keyboard');
   }}
-  onclick={() => {
+  onclick={(event) => {
     cancelTimers();
     if (suppressClick) {
       suppressClick = false;
+      return;
+    }
+    if (pressToPick && pickable) {
+      if (open) open = false;
+      else show(event.detail === 0 ? 'keyboard' : 'press');
       return;
     }
     open = false;
@@ -213,7 +235,7 @@
   {/key}
   <DockComposerIcon glyph={DOCK_CAPTURE_GLYPHS[mode]} />
 </Button>
-{#if menuLabels && media.captureModesAvailable}
+{#if menuLabels && menuAvailable}
   <DockCaptureModeMenu
     bind:open
     anchor={trigger}
@@ -224,7 +246,10 @@
     shortcut={labels.actionHints?.capture.shortcut}
     focusChecked={keyboardOpen}
     {surface}
+    modes={screenModes}
+    browserLabel={browserOffered ? browserLabel : undefined}
     onSelect={choose}
+    onBrowser={chooseBrowser}
     onpointerenter={() => clearTimeout(closeTimer)}
     onpointerleave={leave}
     onInteractOutside={() => {

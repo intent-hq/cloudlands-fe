@@ -72,6 +72,9 @@ export default defineConfig(async () => {
       globals: true,
       environment: 'jsdom',
       setupFiles: ['./src/test-setup.ts'],
+      // As on CI, a missing snapshot fails instead of being written mid-run;
+      // create or update snapshots deliberately with `-u`.
+      update: 'none',
       // Node 24's V8 Sparkplug/GC regression (nodejs/node#62393) SIGSEGVs long
       // test runs: forks surface it as dropped files, while threads crash the
       // controller directly. Keep process isolation and disable only Sparkplug
@@ -82,8 +85,12 @@ export default defineConfig(async () => {
       pool: 'forks',
       execArgv: [...FORK_EXEC_ARGV],
       // Redirects every worker's os.tmpdir() into a private root and fails the
-      // run if a test leaves a temp entry behind (see src/test-global-setup.ts).
-      globalSetup: ['./src/test-global-setup.ts'],
+      // run if a test leaves a temp entry behind (see src/test-global-setup.ts). The
+      // ratchet-lint setup runs first, so its shared-lint directory sits outside that root.
+      globalSetup: [
+        './eslint-rules/lib/ratchet-lint-global-setup.js',
+        './src/test-global-setup.ts',
+      ],
       // Cap workers at 50% of logical cores. Vitest defaults to one worker per
       // core; ~20 jsdom workers oversubscribe the CPU and, when the machine is
       // under external load (builds, other agents), heavy component suites blow

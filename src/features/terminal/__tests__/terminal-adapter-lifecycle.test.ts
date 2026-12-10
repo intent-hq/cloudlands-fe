@@ -19,6 +19,10 @@ function fakeTerminalsClient(): TerminalsClient {
 
 const xtermMock = vi.hoisted(() => ({ instances: [] as any[] }));
 const fitMock = vi.hoisted(() => ({ instances: [] as any[] }));
+const webLinksMock = vi.hoisted(() => ({
+  handlers: [] as Array<(event: MouseEvent, uri: string) => void>,
+}));
+const handleTerminalLinkClickMock = vi.hoisted(() => vi.fn());
 
 const fontMock = vi.hoisted(() => ({
   current: "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, monospace",
@@ -28,6 +32,7 @@ vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
 vi.mock('@xterm/xterm', () => {
   class MockTerminal {
     element = document.createElement('div');
+    textarea = document.createElement('textarea');
     cols = 80;
     rows = 24;
     options: any = {};
@@ -45,6 +50,7 @@ vi.mock('@xterm/xterm', () => {
     writeln = vi.fn();
     refresh = vi.fn();
     dispose = vi.fn();
+    hasSelection = vi.fn(() => false);
     getSelection = vi.fn(() => '');
     dataHandler?: (data: string) => void;
 
@@ -73,6 +79,10 @@ vi.mock('@xterm/addon-fit', () => ({
 vi.mock('@xterm/addon-web-links', () => ({
   WebLinksAddon: class {
     dispose = vi.fn();
+
+    constructor(handler?: (event: MouseEvent, uri: string) => void) {
+      if (handler) webLinksMock.handlers.push(handler);
+    }
   },
 }));
 vi.mock('@xterm/addon-webgl', () => ({
@@ -95,27 +105,44 @@ vi.mock('../../../shared/logger', () => ({
   },
 }));
 // These terminal tests never read Git status or admit a principal.
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectPrincipalActionContext: { select: () => null },
 }));
-vi.mock('$store/renderer/store', () => ({ store: { dispatch: vi.fn(), state: {} } }));
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectCodeFontFamilyCSS: Object.assign(
-    () => ({
-      subscribe: (fn: (v: string) => void) => {
-        fn(fontMock.current);
-        return () => undefined;
-      },
-    }),
-    { select: () => fontMock.current },
-  ),
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: vi.fn(),
+    state: {},
+  }),
 }));
-vi.mock('$store/renderer/slices/terminals/terminals-slice', () => ({
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectCodeFontFamilyCSS: Object.assign(
+      () => ({
+        subscribe: (fn: (v: string) => void) => {
+          fn(fontMock.current);
+          return () => undefined;
+        },
+      }),
+      { select: () => fontMock.current },
+    ),
+  }),
+);
+vi.mock('$store/renderer/slices/terminals/terminals-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/terminals/terminals-slice')>()),
   closeActiveTerminalRequested: vi.fn((workspaceId: string) => ({ payload: [workspaceId] })),
   toggleTerminalOverlay: vi.fn((workspaceId: string) => ({ payload: [workspaceId] })),
 }));
 vi.mock('$lib/utils/window-events', () => ({ dispatchWindowEvent: vi.fn() }));
-vi.mock('$shared/utils/link-helpers', () => ({ isGitHubUrl: vi.fn(() => false) }));
+vi.mock('../utils/terminal-link', () => ({
+  handleTerminalLinkClick: handleTerminalLinkClickMock,
+}));
 vi.mock('$shared/utils/sanitize-credentials', () => ({
   sanitizeCommandForDisplay: (value: string) => value,
 }));
@@ -993,5 +1020,107 @@ describe('TerminalAdapter app chord passthrough', () => {
     expect(handle(new KeyboardEvent('keydown', { key: '}', metaKey: true, shiftKey: true }))).toBe(
       false,
     );
+  });
+});
+
+describe('TerminalAdapter link clicks', () => {
+  beforeEach(() => {
+    xtermMock.instances.length = 0;
+    webLinksMock.handlers.length = 0;
+    handleTerminalLinkClickMock.mockClear();
+    vi.clearAllMocks();
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn(() => ({ addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
+    Object.defineProperty(window, 'requestAnimationFrame', {
+      configurable: true,
+      value: (callback: FrameRequestCallback) => setTimeout(callback, 0),
+    });
+    (globalThis as any).ResizeObserver = class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+    };
+    (globalThis as any).IntersectionObserver = class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+    };
+  });
+
+  it('routes WebLinksAddon clicks through handleTerminalLinkClick with event and terminal context', () => {
+    const container = document.createElement('div');
+    const adapter = new TerminalAdapter({
+      workspaceId: 'ws-1',
+      terminalId: 'term-1',
+      container,
+      appClient: { terminals: fakeTerminalsClient() },
+    });
+    const xterm = xtermMock.instances[0];
+    const event = new MouseEvent('mouseup', { button: 0, clientX: 88, clientY: 144 });
+    const uri = 'https://github.com/intent-hq/cloudlands-fe/pull/5328';
+
+    webLinksMock.handlers[0](event, uri);
+
+    expect(handleTerminalLinkClickMock).toHaveBeenCalledExactlyOnceWith(event, uri, {
+      workspaceId: 'ws-1',
+      container,
+      returnFocusElement: xterm.textarea,
+      hasSelection: expect.any(Function),
+    });
+    const { hasSelection } = handleTerminalLinkClickMock.mock.calls[0][2];
+    xterm.hasSelection.mockReturnValueOnce(true);
+    expect(hasSelection()).toBe(true);
+
+    adapter.detach();
+  });
+
+  it('routes OSC 8 linkHandler activations through handleTerminalLinkClick', () => {
+    const container = document.createElement('div');
+    const adapter = new TerminalAdapter({
+      workspaceId: 'ws-1',
+      terminalId: 'term-1',
+      container,
+      appClient: { terminals: fakeTerminalsClient() },
+    });
+    const xterm = xtermMock.instances[0];
+    const event = new MouseEvent('mouseup', { button: 0, clientX: 30, clientY: 50 });
+    const uri = 'intent://local/note/spec';
+
+    xterm.options.linkHandler.activate(event, uri);
+
+    expect(handleTerminalLinkClickMock).toHaveBeenCalledExactlyOnceWith(event, uri, {
+      workspaceId: 'ws-1',
+      container,
+      returnFocusElement: xterm.textarea,
+      hasSelection: expect.any(Function),
+    });
+
+    adapter.detach();
+  });
+
+  it('uses the current container after reattaching the terminal to another surface', async () => {
+    const drawerContainer = document.createElement('div');
+    const panelContainer = document.createElement('div');
+    const adapter = new TerminalAdapter({
+      workspaceId: 'ws-1',
+      terminalId: 'term-1',
+      container: drawerContainer,
+      appClient: { terminals: fakeTerminalsClient() },
+    });
+    const xterm = xtermMock.instances[0];
+    await adapter.reattach(panelContainer);
+
+    const event = new MouseEvent('mouseup', { button: 0, clientX: 12, clientY: 24 });
+    const uri = 'https://github.com/intent-hq/intent/issues/99';
+    webLinksMock.handlers[0](event, uri);
+
+    expect(handleTerminalLinkClickMock).toHaveBeenCalledExactlyOnceWith(event, uri, {
+      workspaceId: 'ws-1',
+      container: panelContainer,
+      returnFocusElement: xterm.textarea,
+      hasSelection: expect.any(Function),
+    });
+
+    adapter.detach();
   });
 });

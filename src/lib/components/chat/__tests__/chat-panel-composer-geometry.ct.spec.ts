@@ -150,6 +150,8 @@ test('supports attachment keyboard navigation and removal', async ({ mount, page
     contentType: 'image/png',
   });
   await page.keyboard.press('Tab');
+  await expect(component.getByRole('button', { name: 'Edit composer.png' })).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(component.getByRole('button', { name: 'Remove composer.png' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(component.getByRole('button', { name: 'Default model' })).toBeFocused();

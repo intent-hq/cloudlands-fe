@@ -867,13 +867,13 @@ body.panel-resizing webview {
 }
 
 /* Machine rail. Every machine has its own renderer (a view) in the
-   window; the rail takes a strip at the left edge of each while the window
-   holds more than one machine. `--machine-rail-inset` keeps the per-machine
-   reconnect overlay off that strip so another machine stays one click away.
-   The frame page under the views paints the shell background for all of them
-   (see routes/frame), so the accent tint cross-fades on a switch. */
-:root[data-machine-rail-shown] {
-  --machine-rail-inset: 3.5rem;
+   window; the standalone frame page owns the left 56px strip while the window
+   holds more than one machine and insets the machine views by 56px, so
+   `.workspace-frame-row` drops its leading padding when the rail is shown.
+   The frame page under the views also paints the shell background for all of
+   them (see routes/frame), so the accent tint cross-fades on a switch. */
+:root[data-machine-rail-shown] .workspace-frame-row {
+  padding-left: 0;
 }
 
 :root[data-machine-rail] .panel-layout-container {

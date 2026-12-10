@@ -24,6 +24,7 @@
  */
 import { registerMockIpcHandler } from '$shared/ipc-mock-router';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
+import { ipcValidationMessage } from '$shared/ipc-validation-error';
 import { MINIMUM_NODE_VERSION } from '$shared/constants/auggie';
 import { meetsMinimumVersion } from '$shared/utils/version-compare';
 import { backendRequest } from '$lib/client/live/backend-transport';
@@ -430,26 +431,16 @@ const EXECUTE_COMMAND_TIMEOUT_MS = 30_000;
  * `JSON-RPC request timed out` rejection (shell-reveal-bridge-seeder idiom). */
 const EXECUTE_COMMAND_TRANSPORT_HEADROOM_MS = 5_000;
 
-/** Mirrors the Electron bridge's schema rejection (createSafeValidatedHandler
- * + SystemExecuteCommandSchema's cwd⇒workspaceId refinement): a cwd-only
- * payload fails validation before any daemon call, so the daemon's
- * within-workspace containment guard (§5.14) is enforced uniformly on both
- * bridges instead of only when the caller supplies `workspaceId`
- * (monorepo#578; retires the legacy `cd`-wrapper fallback). */
-const EXECUTE_COMMAND_CWD_VALIDATION_FAILURE = {
-  success: false,
-  error: {
-    code: 'VALIDATION_ERROR',
-    message: 'Invalid request parameters',
-    details: [
-      {
-        code: 'custom',
-        message: 'cwd requires workspaceId (PROTOCOL §5.14 containment guard)',
-        path: ['workspaceId'],
-      },
-    ],
-  },
-} as const;
+/** Mirrors the Electron bridge's schema rejection (IpcValidationError from
+ * SystemExecuteCommandSchema's cwd⇒workspaceId refinement): a cwd-only
+ * payload rejects before any daemon call, so the daemon's within-workspace
+ * containment guard (§5.14) is enforced uniformly on both bridges instead of
+ * only when the caller supplies `workspaceId` (monorepo#578; retires the
+ * legacy `cd`-wrapper fallback). */
+const EXECUTE_COMMAND_CWD_VALIDATION_MESSAGE = ipcValidationMessage(
+  IPC_CHANNELS.SYSTEM.EXECUTE_COMMAND,
+  [{ path: 'workspaceId', message: 'cwd requires workspaceId (PROTOCOL §5.14 containment guard)' }],
+);
 
 /** The Electron handler's catch envelope (system.ipc.ts EXECUTE_COMMAND) —
  * a generic message, never the underlying error or the command string. */
@@ -467,8 +458,8 @@ const EXECUTE_COMMAND_FAILURE = {
  * -c` on POSIX, `cmd.exe /c` on Windows; the OS comes from `system.status`
  * `host.os`, shell-reveal-bridge-seeder idiom). `cwd` always goes wire-native
  * together with `workspaceId` so the daemon's within-workspace containment
- * guard runs; cwd-only payloads are rejected up front with the same
- * schema-validation envelope the Electron bridge produces (monorepo#578 — the
+ * guard runs; cwd-only payloads reject up front with the same
+ * validation error the Electron bridge throws (monorepo#578 — the
  * legacy `cd`-wrapper fallback is retired). Envelope parity
  * with that handler: exit 0 → `{success:true, data:{stdout,stderr,code:0}}`;
  * non-zero → `{success:false, error, data:{stdout,stderr,code}}`
@@ -485,7 +476,7 @@ registerMockIpcHandler(IPC_CHANNELS.SYSTEM.EXECUTE_COMMAND, async (arg) => {
     return EXECUTE_COMMAND_FAILURE;
   }
   if (cwd && !workspaceId) {
-    return EXECUTE_COMMAND_CWD_VALIDATION_FAILURE;
+    throw new Error(EXECUTE_COMMAND_CWD_VALIDATION_MESSAGE);
   }
   try {
     const status = await backendRequest<SystemStatusResult>('system.status');

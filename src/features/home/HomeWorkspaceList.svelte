@@ -21,6 +21,7 @@
   import { tick, untrack } from 'svelte';
   import HomeActivityTime from './HomeActivityTime.svelte';
   import HomeWorkspaceStatus from './HomeWorkspaceStatus.svelte';
+  import HomeWorkspaceTitle from './HomeWorkspaceTitle.svelte';
   import HomeWorkspacePullBadge from './HomeWorkspacePullBadge.svelte';
   import HomeWorkspacePurgedBadge from './HomeWorkspacePurgedBadge.svelte';
   import WorkspaceHomeMarker from '$features/workspace-home/components/WorkspaceHomeMarker.svelte';
@@ -28,6 +29,9 @@
   import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
   import { HOME_SET_ASIDE_GROUP } from './home-set-aside';
   import { isHomeRangeClick } from './home-multi-select';
+  import { openHomeWorkspaceInBackgroundFromEvent } from './home-workspace-opening';
+  import { store } from '$store/renderer/store';
+  import { restoreWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
 
   interface HomeListSection {
     id: string;
@@ -76,6 +80,7 @@
   } = $props();
 
   const asideIds = $derived(new Set(aside.map((workspace) => workspace.id)));
+  const openInBackground = (id: string) => store.dispatch(restoreWorkspaceTab(id));
   function isLive(workspace: Workspace): boolean {
     return (
       workspace.status !== WorkspaceStatusEnum.Archived &&
@@ -144,9 +149,13 @@
   <ListRow
     class="home-list-row h-12 items-center border-b border-border px-3 py-1"
     data-home-workspace={item.id}
-    onclick={(event) => onopen(event, item.id)}
+    onclick={(event) => {
+      if (!openHomeWorkspaceInBackgroundFromEvent(event, item.id, openInBackground))
+        onopen(event, item.id);
+    }}
+    onauxclick={(event) => openHomeWorkspaceInBackgroundFromEvent(event, item.id, openInBackground)}
     onmousedown={(event) => {
-      if (isHomeRangeClick(event)) event.preventDefault();
+      if (isHomeRangeClick(event) || event.button === 1) event.preventDefault();
     }}
     oncontextmenu={(event) => onmenu(event, item)}
   >
@@ -189,16 +198,7 @@
     {/snippet}
     {#snippet title()}
       <span class="home-row-line">
-        <Tooltip.Provider
-          ><Tooltip.Root
-            ><Tooltip.Trigger
-              >{#snippet child({ props: homeTooltipProps })}<span
-                  {...homeTooltipProps}
-                  class="home-row-title truncate font-medium">{displayTitle}</span
-                >{/snippet}</Tooltip.Trigger
-            ><Tooltip.Content>{displayTitle}</Tooltip.Content></Tooltip.Root
-          ></Tooltip.Provider
-        >
+        <HomeWorkspaceTitle title={displayTitle} />
         <span class="home-row-description flex min-w-0 items-center gap-2">
           <HomeWorkspacePullBadge workspace={item} />
           {#if pullRequestCount > 1}

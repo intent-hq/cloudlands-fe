@@ -78,7 +78,10 @@ async function seed({
   transportMode?: string;
   fastMode?: Record<string, boolean>;
   defaults?: ProviderDefaultConfig[];
-  providerStatus?: Record<string, { available: boolean; authenticated?: boolean }>;
+  providerStatus?: Record<
+    string,
+    { available: boolean; authenticated?: boolean; authDetails?: string }
+  >;
   providerLoading?: Record<string, boolean>;
 } = {}) {
   const { reducers } = await import('$store/renderer/reducer');
@@ -136,8 +139,6 @@ async function seed({
   mocks.state.current = state;
 }
 
-const onEditDefault = vi.fn();
-
 const lastOf = (type: string) =>
   [...mocks.dispatched].reverse().find((action) => action.type === type);
 
@@ -154,7 +155,7 @@ describe('ProviderProfiles', () => {
   it('lists profiles with an honest status and offers Add profile', async () => {
     await seed();
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
     const row = screen.getByTestId('provider-profile-row');
     expect(within(row).getByText('Work')).toBeTruthy();
     // A saved profile is configured, never ready, until its own probe says so.
@@ -170,7 +171,7 @@ describe('ProviderProfiles', () => {
   it('renders nothing for a provider without profiles', async () => {
     await seed({ profiles: [] });
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
     expect(screen.queryByTestId('provider-profiles-codex')).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -256,7 +257,7 @@ describe('ProviderProfiles', () => {
   it('keeps masked saved values on edit and warns with the app-owned restart copy', async () => {
     await seed({ transportMode: 'sidecar-uds' });
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
     await openEdit();
     const dialog = await screen.findByRole('dialog');
     const value = within(dialog).getByLabelText(
@@ -318,7 +319,7 @@ describe('ProviderProfiles', () => {
   it('shows Using earlier settings while processes remain and clears it at zero', async () => {
     await seed();
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
     const { providerProfilesLoaded } =
       await import('$store/renderer/slices/provider-settings/provider-settings-slice');
     const { store } = await import('$store/renderer/store');
@@ -339,7 +340,7 @@ describe('ProviderProfiles', () => {
   it('keeps an earlier-settings notice when a read carries no activation count', async () => {
     await seed();
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
     const { providerProfilesLoaded } =
       await import('$store/renderer/slices/provider-settings/provider-settings-slice');
     const { store } = await import('$store/renderer/store');
@@ -360,7 +361,7 @@ describe('ProviderProfiles', () => {
   it('names intentd on the provider host when the daemon is not app-owned', async () => {
     await seed({ transportMode: 'external-uds' });
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
     await openEdit();
     const dialog = await screen.findByRole('dialog');
     await fireEvent.input(
@@ -379,7 +380,7 @@ describe('ProviderProfiles', () => {
   it('blocks removal with named reasons while the profile is the default provider', async () => {
     await seed({ defaultProviderId: 'codex@pwork' });
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
     await chooseMenuItem(m.settings_providerProfiles_remove_label());
     await waitFor(() => expect(mocks.notify.error).toHaveBeenCalledTimes(1));
     expect(mocks.notify.error.mock.calls[0][1]?.description).toContain(
@@ -393,7 +394,7 @@ describe('ProviderProfiles', () => {
     await seed();
     mocks.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
     await chooseMenuItem(m.settings_providerProfiles_remove_label());
     await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1));
     expect(mocks.confirm.mock.calls[0][0]).toMatchObject({ destructive: true });
@@ -429,7 +430,6 @@ describe('ProviderProfiles Fast mode', () => {
     render(ProviderProfiles, {
       providerId: 'claude-code',
       providerName: 'Claude Code',
-      onEditDefault,
     });
     const menu = await openActions('Personal');
     const item = within(menu).getByRole('menuitemcheckbox', {
@@ -453,7 +453,6 @@ describe('ProviderProfiles Fast mode', () => {
     render(ProviderProfiles, {
       providerId: 'claude-code',
       providerName: 'Claude Code',
-      onEditDefault,
     });
     const menu = await openActions('Personal');
     expect(
@@ -466,7 +465,7 @@ describe('ProviderProfiles Fast mode', () => {
   it('offers a Codex profile its own Service Tier', async () => {
     await seed({ fastMode: { codex: true } });
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
     const menu = await openActions('Work');
     expect(
       within(menu).getByRole('menuitem', { name: m.settings_providers_serviceTier_label() }),
@@ -492,7 +491,6 @@ describe('ProviderProfiles Fast mode', () => {
     render(ProviderProfiles, {
       providerId: 'claude-code',
       providerName: 'Claude Code',
-      onEditDefault,
     });
     const menu = await openActions('Personal');
     expect(within(menu).queryByRole('menuitemcheckbox')).toBeNull();
@@ -528,7 +526,7 @@ describe('ProviderProfiles dialog outcomes', () => {
   async function startEnvSaveThenCancel() {
     await seed();
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
     await openEdit();
     const dialog = await screen.findByRole('dialog');
     await fireEvent.input(
@@ -597,10 +595,10 @@ describe('ProviderProfiles backup and order (§5.54)', () => {
   async function renderProfiles(profiles: ProviderProfile[]) {
     await seed({ profiles });
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
   }
 
-  it('offers the backup switch when creating the first profile', async () => {
+  async function createNamed(turnBackupOff: boolean) {
     await seed({ profiles: [] });
     await openCreateDialog();
     const dialog = await screen.findByRole('dialog');
@@ -610,17 +608,29 @@ describe('ProviderProfiles backup and order (§5.54)', () => {
       }),
       { target: { value: 'Main' } },
     );
-    await fireEvent.click(
-      within(dialog).getByRole('switch', { name: m.settings_providerProfiles_backup_label() }),
-    );
+    const backupSwitch = within(dialog).getByRole('switch', {
+      name: m.settings_providerProfiles_backup_label(),
+    });
+    expect(backupSwitch.getAttribute('aria-checked')).toBe('true');
+    if (turnBackupOff) await fireEvent.click(backupSwitch);
     await fireEvent.click(
       within(dialog).getByRole('button', { name: m.settings_providerProfiles_create_label() }),
     );
-    expect(lastOf('providerProfiles/createRequested')?.payload).toMatchObject({
+    return lastOf('providerProfiles/createRequested')?.payload as Record<string, unknown>;
+  }
+
+  it('creates a new profile as a backup by default', async () => {
+    expect(await createNamed(false)).toMatchObject({
       baseProviderId: 'codex',
       name: 'Main',
       backup: true,
     });
+  });
+
+  it('creates a profile that is not a backup when the switch is turned off', async () => {
+    const payload = await createNamed(true);
+    expect(payload).toMatchObject({ baseProviderId: 'codex', name: 'Main' });
+    expect(payload.backup).toBeUndefined();
   });
 
   it('treats a profile without backup as not a backup and still offers reorder', async () => {
@@ -744,9 +754,6 @@ describe('ProviderProfiles backup and order (§5.54)', () => {
       { target: { value: 'Spare' } },
     );
     await fireEvent.click(
-      within(dialog).getByRole('switch', { name: m.settings_providerProfiles_backup_label() }),
-    );
-    await fireEvent.click(
       within(dialog).getByRole('button', { name: m.settings_providerProfiles_create_label() }),
     );
     expect(lastOf('providerProfiles/createRequested')?.payload).toMatchObject({
@@ -815,7 +822,7 @@ describe('ProviderProfiles pinned Default row', () => {
   async function renderProfiles(options: Parameters<typeof seed>[0] = {}) {
     await seed(options);
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
     return screen.getByTestId('provider-profiles-codex');
   }
   const defaultRow = () => screen.getByTestId('provider-default-row');
@@ -830,35 +837,48 @@ describe('ProviderProfiles pinned Default row', () => {
     ]);
   });
 
-  it('shows only the name Default, with no pill, when the Default is named Default', async () => {
-    await renderProfiles({ defaults: [defaultNamed('Default')] });
-    expect(defaultRow().textContent).toContain('Default');
-    expect(within(defaultRow()).getAllByText('Default')).toHaveLength(1);
-    expect(within(defaultRow()).queryByTestId('provider-profile-default-badge')).toBeNull();
+  const badge = () => within(defaultRow()).getByTestId('provider-profile-default-badge');
+
+  it('names an unrenamed Default by its signed-in account, with a Default pill', async () => {
+    await renderProfiles({
+      defaults: [defaultNamed('Default')],
+      providerStatus: {
+        codex: { available: true, authenticated: true, authDetails: 'me@example.com' },
+      },
+    });
+    expect(within(defaultRow()).getByText('me@example.com')).toBeTruthy();
+    expect(badge()).toBeTruthy();
   });
 
+  it.each([['Default'], ['default']])(
+    'names an unrenamed Default (%s) with no known account Your own setup, with a Default pill',
+    async (name) => {
+      await renderProfiles({ defaults: [defaultNamed(name)] });
+      expect(
+        within(defaultRow()).getByText(m.settings_providerProfiles_defaultOwnSetup_name()),
+      ).toBeTruthy();
+      expect(badge()).toBeTruthy();
+    },
+  );
+
   it('shows the renamed Default with a Default pill where Backup would be', async () => {
-    await renderProfiles({ defaults: [defaultNamed('Personal')] });
+    await renderProfiles({
+      defaults: [defaultNamed('Personal')],
+      providerStatus: {
+        codex: { available: true, authenticated: true, authDetails: 'me@example.com' },
+      },
+    });
     expect(within(defaultRow()).getByText('Personal')).toBeTruthy();
-    expect(within(defaultRow()).getByTestId('provider-profile-default-badge').textContent).toBe(
-      'Default',
-    );
+    expect(within(defaultRow()).queryByText('me@example.com')).toBeNull();
+    expect(badge()).toBeTruthy();
     expect(
       within(defaultRow()).queryByText(m.settings_providerProfiles_backupBadge_label()),
     ).toBeNull();
   });
 
-  it('treats a saved "default" in any case as unrenamed: localized name, no pill', async () => {
-    await renderProfiles({ defaults: [defaultNamed('default')] });
-    expect(within(defaultRow()).getByText(m.chat_modelPicker_defaultProfile_name())).toBeTruthy();
-    expect(within(defaultRow()).queryByText('default')).toBeNull();
-    expect(within(defaultRow()).queryByTestId('provider-profile-default-badge')).toBeNull();
-  });
-
-  it('falls back to the name Default on a daemon that reports no Default configuration', async () => {
+  it('keeps a Default pill on a daemon that reports no Default configuration', async () => {
     await renderProfiles();
-    expect(within(defaultRow()).getByText('Default')).toBeTruthy();
-    expect(within(defaultRow()).queryByTestId('provider-profile-default-badge')).toBeNull();
+    expect(badge()).toBeTruthy();
   });
 
   it('does not mark a named profile that is the app default provider', async () => {
@@ -915,62 +935,16 @@ describe('ProviderProfiles pinned Default row', () => {
     },
   );
 
-  async function openDefaultMenu(name = 'Default') {
-    await fireEvent.click(
-      within(defaultRow()).getByRole('button', {
-        name: m.settings_providerProfiles_actions_ariaLabel({ name }),
+  it('has no actions menu: the provider menu holds the Default configuration actions', async () => {
+    await renderProfiles({
+      defaults: [defaultNamed('Personal')],
+      providerStatus: { codex: { available: true, authenticated: true } },
+    });
+    expect(
+      within(defaultRow()).queryByRole('button', {
+        name: m.settings_providerProfiles_actions_ariaLabel({ name: 'Personal' }),
       }),
-    );
-    return screen.findByRole('menu');
-  }
-
-  it('offers Edit and Recheck but no Remove', async () => {
-    await renderProfiles({ providerStatus: { codex: { available: true, authenticated: true } } });
-    const menu = await openDefaultMenu();
-    expect(
-      within(menu).getByRole('menuitem', { name: m.settings_providerProfiles_edit_label() }),
-    ).toBeTruthy();
-    expect(
-      within(menu).queryByRole('menuitem', { name: m.settings_providerProfiles_remove_label() }),
     ).toBeNull();
-    await fireEvent.click(
-      within(menu).getByRole('menuitem', { name: m.settings_providers_recheck_label() }),
-    );
-    expect(lastOf('agentAvailability/checkSingleProviderRequested')?.payload).toEqual(['codex']);
-  });
-
-  it('asks the page to open the Default configuration dialog from Edit', async () => {
-    await renderProfiles({ defaults: [defaultNamed('Personal')] });
-    const menu = await openDefaultMenu('Personal');
-    await fireEvent.click(
-      within(menu).getByRole('menuitem', { name: m.settings_providerProfiles_edit_label() }),
-    );
-    expect(onEditDefault).toHaveBeenCalledTimes(1);
-    // The dialog is page-level (ProviderSelector), not mounted per provider row.
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  it('shows Checking… after its own Recheck until the check settles', async () => {
-    await renderProfiles({ providerStatus: { codex: { available: true, authenticated: true } } });
-    const status = () =>
-      defaultRow().querySelector('[data-profile-status]')?.getAttribute('data-profile-status');
-    const setLoading = (loading: boolean) => {
-      const availability = mocks.state.current.agentAvailability as Record<string, unknown>;
-      mocks.state.current = {
-        ...mocks.state.current,
-        agentAvailability: { ...availability, providerLoadingMap: { codex: loading } },
-      };
-      mocks.emit.current();
-    };
-    const menu = await openDefaultMenu();
-    await fireEvent.click(
-      within(menu).getByRole('menuitem', { name: m.settings_providers_recheck_label() }),
-    );
-    expect(lastOf('agentAvailability/checkSingleProviderRequested')?.payload).toEqual(['codex']);
-    setLoading(true);
-    await waitFor(() => expect(status()).toBe('checking'));
-    setLoading(false);
-    await waitFor(() => expect(status()).toBe('ready'));
   });
 });
 
@@ -1205,7 +1179,7 @@ describe('ProviderProfiles row Log In, identity and delete confirmation', () => 
   async function renderRows(profiles: ProviderProfile[], providerId: string) {
     await seed({ profiles });
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    return render(ProviderProfiles, { providerId, providerName: 'P', onEditDefault });
+    return render(ProviderProfiles, { providerId, providerName: 'P' });
   }
 
   async function openActions() {
@@ -1497,7 +1471,7 @@ describe('ProviderProfiles on an orchestrator', () => {
       providerStatus: { codex: { available: true, authenticated: true } },
     });
     const { default: ProviderProfiles } = await import('./ProviderProfiles.svelte');
-    return render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex', onEditDefault });
+    return render(ProviderProfiles, { providerId: 'codex', providerName: 'Codex' });
   }
 
   async function openMenu(name: string) {
@@ -1515,7 +1489,7 @@ describe('ProviderProfiles on an orchestrator', () => {
 
   it('keeps Edit and drops Recheck and Log In from the row menus', async () => {
     await renderOn('orchestrator');
-    let menu = await openMenu('Work');
+    const menu = await openMenu('Work');
     expect(
       within(menu).getByRole('menuitem', { name: m.settings_providerProfiles_edit_label() }),
     ).toBeTruthy();
@@ -1524,14 +1498,6 @@ describe('ProviderProfiles on an orchestrator', () => {
       m.settings_providerProfileKinds_logIn_label(),
     ])
       expect(within(menu).queryByRole('menuitem', { name })).toBeNull();
-    await fireEvent.keyDown(menu, { key: 'Escape' });
-    cleanup();
-
-    await renderOn('orchestrator');
-    menu = await openMenu('Default');
-    expect(
-      within(menu).queryByRole('menuitem', { name: m.settings_providers_recheck_label() }),
-    ).toBeNull();
   });
 
   it('keeps status, Recheck and Log In on a Full daemon', async () => {

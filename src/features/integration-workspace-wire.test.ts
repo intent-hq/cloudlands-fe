@@ -6,11 +6,11 @@ vi.mock('$lib/client/live/backend-transport', async () => {
   const { createElectronIpcBackendTransport } =
     await import('$lib/client/live/electron-ipc-transport');
   const transport = createElectronIpcBackendTransport();
-  return {
+  return (await import('../test/mocks/backend-transport-fake')).createBackendTransportFake({
     backendRequest: transport.request,
     onBackendNotification: () => () => {},
     onBackendReconnected: () => () => {},
-  };
+  });
 });
 
 import { githubAuthClient } from './github-auth/renderer/github-auth.client';

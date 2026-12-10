@@ -1170,7 +1170,10 @@ type SessionComparisonSnapshot = Pick<
   | 'permissionPolicy'
   | 'effectivePermissionPolicy'
   | 'goal'
+  | 'steerable'
+  | 'compactable'
 > & {
+  contextUsageKey: string | undefined;
   messageCount: number;
   wireMessageCount: number | undefined;
   goalSetByPrincipalId: string | undefined;
@@ -1241,6 +1244,11 @@ function toSessionComparisonSnapshot(session: StoredAgentSession): SessionCompar
     effectivePermissionPolicy: session.effectivePermissionPolicy,
     // A goal write never advances `updatedAt`; a read carrying it must land.
     goal: session.goal,
+    // A handshake flips `steerable` without advancing `updatedAt`.
+    steerable: session.steerable,
+    // Context usage and the compact command change without advancing `updatedAt`.
+    compactable: session.compactable,
+    contextUsageKey: session.contextUsage ? JSON.stringify(session.contextUsage) : undefined,
     goalSetByPrincipalId: session.goalSetBy?.principalId,
     goalSetByDisplayName: session.goalSetBy?.displayName,
     goalSetByLogin: session.goalSetBy?.login,
@@ -1436,8 +1444,16 @@ function applySessionUpsert(
 
   // Placement survives wakes. A legacy-shaped or in-flight pre-placement
   // snapshot must not erase known path provenance and re-enable head actions.
+  // When a snapshot carries placed-agent fields, however, an omitted
+  // `placementError` is authoritative (cleared on the daemon).
   if (existing) {
     const previousNodeFields = agentNodeUpdates(existing);
+    const carriesPlacementProjection =
+      session.placement !== undefined ||
+      session.effectiveIsolation !== undefined ||
+      session.nodeId !== undefined ||
+      session.nodeName !== undefined ||
+      session.cloudStart !== undefined;
     for (const key of [
       'nodeId',
       'leaseId',
@@ -1449,6 +1465,7 @@ function applySessionUpsert(
       'placementError',
       'setup',
     ] as const) {
+      if (key === 'placementError' && carriesPlacementProjection) continue;
       if (
         !Object.prototype.hasOwnProperty.call(session, key) &&
         previousNodeFields[key] !== undefined
@@ -1970,6 +1987,13 @@ agentSessionReducer.with(eventReceived, (state, { payload: [, event] }) => {
     const existing = typeof agentId === 'string' ? getSession(state, agentId) : undefined;
     if (existing && existing.workspaceId === event.workspaceId) {
       const fields = agentNodeUpdates(event.data, existing);
+      if (
+        existing.placementError &&
+        !fields.placementError &&
+        (fields.effectiveIsolation === 'isolated' || fields.cloudStart !== undefined)
+      ) {
+        fields.placementError = undefined;
+      }
       if (Object.keys(fields).length) state = updateSessionFields(state, agentId, fields);
     }
   }
@@ -2314,10 +2338,14 @@ agentSessionReducer.with(prependHistoryMessages, (state, { payload: [agentId, me
   // count (floor 0). An estimate only — oldestReached pins it to exactly 0.
   const startOrdinalEstimate = shiftStartOrdinalForPrepend(existing, merged);
   if (merged.length <= HISTORY_SEGMENT_MAX) {
+    const { trailingBoundaryMessage: _droppedBoundary, ...rest } = existing;
     return setHistorySegment(state, agentId, {
-      ...existing,
+      ...rest,
       messages: merged,
       startOrdinalEstimate,
+      ...(existing.detachedFromTail && existing.trailingBoundaryMessage
+        ? { trailingBoundaryMessage: existing.trailingBoundaryMessage }
+        : {}),
     });
   }
   // Past the cap: prune from the NEWEST side (viewport is walking up). The
@@ -2331,6 +2359,7 @@ agentSessionReducer.with(prependHistoryMessages, (state, { payload: [agentId, me
     messages: merged.slice(0, HISTORY_SEGMENT_MAX),
     detachedFromTail: true,
     startOrdinalEstimate,
+    trailingBoundaryMessage: merged[HISTORY_SEGMENT_MAX],
     ...(startOrdinalEstimate === undefined
       ? { holeRowsEstimate: (existing.holeRowsEstimate ?? 0) + prunedNewer }
       : {}),
@@ -2361,7 +2390,11 @@ agentSessionReducer.with(
         ? undefined
         : Math.max(0, existing.holeRowsEstimate - (merged.length - existing.messages.length));
     if (merged.length <= HISTORY_SEGMENT_MAX) {
-      const { holeRowsEstimate: _dropped, ...rest } = existing;
+      const {
+        holeRowsEstimate: _dropped,
+        trailingBoundaryMessage: _droppedBoundary,
+        ...rest
+      } = existing;
       return setHistorySegment(state, agentId, {
         ...rest,
         messages: merged,

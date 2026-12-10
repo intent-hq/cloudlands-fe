@@ -31,12 +31,14 @@ const mocks = vi.hoisted(() => ({
   qr: vi.fn(),
   notify: vi.fn(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backend,
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-  BackendError: class extends Error {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backend,
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+    BackendError: class extends Error {},
+  }),
+);
 vi.mock('$features/settings/settings-hydration-service', () => ({ applySettingsChanges: vi.fn() }));
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { success: mocks.notify, error: mocks.notify },

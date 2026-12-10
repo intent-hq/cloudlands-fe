@@ -1,3 +1,12 @@
+import { isSteerUnsupportedError } from '$features/agent-steer/steer-unsupported';
+import { parseContextUsage } from '$features/resume-cost/utils/context-usage';
+import type {
+  HandOffOutcome,
+  HandOffRequest,
+  HandOffResult,
+} from '$features/resume-cost/utils/hand-off';
+import type { AgentCompactOutcome } from '$features/resume-cost/resume-cost-types';
+import { isAgentBusyError } from '$features/resume-cost/utils/agent-busy';
 import { CHAT_PAGE_SIZE } from '$shared/constants';
 import { m } from '$shared/paraglide/messages.js';
 /**
@@ -44,7 +53,7 @@ import type {
   UserMessageIndexResult,
 } from '../app-client';
 import { collectListPages } from '$shared/paged-list';
-import { backendRequest } from './backend-transport';
+import { backendRequest, readBackendHello } from './backend-transport';
 import {
   classifyGoalRequestError,
   parseGoalCommandResult,
@@ -133,6 +142,13 @@ export function normalizeAgent(raw: Record<string, unknown>): AgentSession {
   // without `goal` replaces the previous one as unset (full-row deltas).
   session.goal = typeof raw.goal === 'string' && raw.goal.length > 0 ? raw.goal : undefined;
   session.goalSetBy = session.goal ? parseGoalSetBy(raw.goalSetBy) : undefined;
+  // Agent steer (`steerable`) is presence-detected: write it explicitly so a
+  // row from a daemon that dropped the field clears a stale value.
+  session.steerable = typeof raw.steerable === 'boolean' ? raw.steerable : undefined;
+  // Resume cost (`contextUsage`, `compactable`) is presence-detected: write
+  // both explicitly so a row that omits them clears stale values.
+  session.contextUsage = parseContextUsage(raw.contextUsage);
+  session.compactable = raw.compactable === true ? true : undefined;
   session.providerReplacementRequired = readProviderReplacementRequired(
     raw.providerReplacementRequired,
   );
@@ -252,9 +268,9 @@ export class LiveAgentsClient implements AgentsClient {
 
   supportsRetirement(connectionGeneration = 0): Promise<boolean> {
     if (this.retirementCapabilityRequest?.generation !== connectionGeneration) {
-      const promise = backendRequest<{
+      const promise = readBackendHello<{
         server?: { capabilities?: { agentRetire?: number } };
-      }>('client.hello', {})
+      }>()
         .then((result) => result?.server?.capabilities?.agentRetire === 1)
         .catch(() => false)
         .finally(() => {
@@ -732,6 +748,8 @@ export class LiveAgentsClient implements AgentsClient {
     agentId: string;
     workspaceId: string;
     messageId: string;
+    /** `"steer"` delivers under the steer rules (`agentSteer: 1`); omitted interrupts. */
+    mode?: 'steer';
   }): Promise<MutationResult> {
     // `agent.sendQueuedMessageNow` (§5.5) atomically dequeues the persisted
     // entry and delivers its content as an interrupt send. NOT idempotent:
@@ -753,6 +771,7 @@ export class LiveAgentsClient implements AgentsClient {
         agentId: params.agentId,
         workspaceId: params.workspaceId,
         messageId: params.messageId,
+        ...(params.mode ? { mode: params.mode } : {}),
       });
       return {
         success: result.success,
@@ -765,7 +784,13 @@ export class LiveAgentsClient implements AgentsClient {
       // Same error shaping as `runMutation` (which this method bypassed to
       // extract `turnId`): fold JSON-RPC "Internal error" + `data.detail`
       // into an actionable message.
-      return { success: false, error: mutationErrorMessage(error) };
+      return {
+        success: false,
+        error: mutationErrorMessage(error),
+        ...(params.mode === 'steer' && isSteerUnsupportedError(error)
+          ? { steerUnsupported: true as const }
+          : {}),
+      };
     }
   }
   async sendQueuedMessagesNow(params: {
@@ -774,10 +799,7 @@ export class LiveAgentsClient implements AgentsClient {
     messageIds: string[];
   }): Promise<MutationResult> {
     try {
-      const hello = await backendRequest<{ server?: { protocolVersion?: unknown } }>(
-        'client.hello',
-        {},
-      );
+      const hello = await readBackendHello<{ server?: { protocolVersion?: unknown } }>();
       const version = hello?.server?.protocolVersion;
       const match = typeof version === 'string' ? /^(\d+)\.(\d+)(?:\.\d+)?$/.exec(version) : null;
       // protocol-version-ok: 13.1 adds atomic selected-queue batch delivery.
@@ -1231,6 +1253,49 @@ export class LiveAgentsClient implements AgentsClient {
       );
     } catch (error) {
       return { success: false, error: mutationErrorMessage(error) };
+    }
+  }
+  async handOff(request: HandOffRequest): Promise<HandOffOutcome> {
+    const params: Record<string, unknown> = {
+      fromAgentId: request.fromAgentId,
+      workspaceId: request.workspaceId,
+      message: request.message,
+      ...(request.provider ? { provider: request.provider } : {}),
+      ...(request.model ? { model: request.model } : {}),
+      ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
+      ...(request.placement ? { placement: request.placement } : {}),
+      ...(request.idempotencyKey ? { idempotencyKey: request.idempotencyKey } : {}),
+      ...(request.imageBlocks?.length ? { imageBlocks: request.imageBlocks } : {}),
+      ...(request.fileBlocks?.length ? { fileBlocks: request.fileBlocks } : {}),
+      ...(request.noteIds?.length ? { noteIds: request.noteIds } : {}),
+    };
+    try {
+      const result = await backendRequest<HandOffResult>('agent.handOff', params);
+      if (!result || typeof result.agentId !== 'string' || !result.agentId)
+        return { ok: false, error: m.resumeCost_handOff_failed_error() };
+      return { ok: true, result };
+    } catch (error) {
+      return { ok: false, error: mutationErrorMessage(error) };
+    }
+  }
+  async compact(agentId: string, workspaceId: string): Promise<AgentCompactOutcome> {
+    try {
+      const result = await backendRequest<{ success?: unknown; compactionId?: unknown }>(
+        'agent.compact',
+        { agentId, workspaceId },
+      );
+      if (result?.success !== true) {
+        return { ok: false, error: m.resumeCost_compact_failed_error() };
+      }
+      return {
+        ok: true,
+        ...(typeof result.compactionId === 'string' ? { compactionId: result.compactionId } : {}),
+      };
+    } catch (error) {
+      if (isAgentBusyError(error)) {
+        return { ok: false, busy: true, error: m.resumeCost_compact_busy_warning() };
+      }
+      return { ok: false, error: mutationErrorMessage(error) };
     }
   }
   async restore(agentId: string, workspaceId?: string): Promise<MutationResult> {

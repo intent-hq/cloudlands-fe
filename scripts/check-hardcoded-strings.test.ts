@@ -541,6 +541,102 @@ describe('hardcoded user-facing string gate', () => {
     );
   });
 
+  // cloudlands-fe#5291: a `<=` in a prettier-wrapped `{#if}` condition was read as a tag
+  // start, so the rest of the condition was reported as template text.
+  it('reads `<` and `>` inside Svelte block tags and expressions as code', () => {
+    withFixture(
+      {
+        'Example.svelte': [
+          '<script lang="ts">',
+          "  import { m } from '$lib/paraglide/messages';",
+          '</script>',
+          '',
+          '{#if isSpecNote(noteId) &&',
+          '  !isTooLargeForRichEditor &&',
+          '  !shouldShowRawNoteView &&',
+          '  currentNoteContent.length >= SPEC_TIDY_UP_WARNING_CHARS &&',
+          '  currentNoteContent.length <= MAX_NOTE_CONTENT_SIZE}',
+          '  <span>{m.spec_large()}</span>',
+          '{:else if count < limit && /[{}<]/.test(name)}',
+          '  <span>{count < 2 ? m.one_item() : m.many_items()}</span>',
+          '{/if}',
+          '{#each items.filter((item) => item.size < `${max}`.length) as item (item.id)}',
+          '  {@const narrow = item.width < 640}',
+          '  <span class:narrow>{m.item_label()}</span>',
+          '{/each}',
+          '{#await load(a < b) then value}',
+          '  <span>{value}</span>',
+          '{/await}',
+        ].join('\n'),
+      },
+      (dir) => {
+        const result = runGate([dir]);
+        expect(result.output).not.toContain('[template text]');
+        expect(result.exitCode).toBe(0);
+      },
+    );
+  });
+
+  it('still flags text and fallbacks inside blocks whose conditions contain `<`', () => {
+    withFixture(
+      {
+        'Example.svelte': [
+          '<script lang="ts">',
+          '  let title = $state("");',
+          '</script>',
+          '',
+          '{#if a &&',
+          '  b.length <= max}',
+          '  Large spec warning',
+          '{:else if count < limit}',
+          "  <span>{title || 'Untitled'}</span>",
+          '  Too many items',
+          '{/if}',
+        ].join('\n'),
+      },
+      (dir) => {
+        const result = runGate([dir]);
+        expect(result.exitCode).toBe(1);
+        expect(result.output).toContain('Example.svelte:7  [template text] "Large spec warning"');
+        expect(result.output).toContain('Example.svelte:9  [fallback literal] "Untitled"');
+        expect(result.output).toContain('Example.svelte:10  [template text] "Too many items"');
+        expect(result.output).toMatch(/Found 3 new/);
+      },
+    );
+  });
+
+  it('reads `{/…}` block closes before a closing element as tags, not regexes', () => {
+    withFixture(
+      {
+        'Example.svelte': [
+          '<script lang="ts">',
+          '  let title = $state("");',
+          '</script>',
+          '',
+          // Reduced from RowsCatalogPreview.svelte, review of cloudlands-fe#5329.
+          '<ListView>',
+          '  {#snippet row({ item })}',
+          '    <ListRow>{#snippet title()}{item.title}{/snippet}</ListRow>',
+          '  {/snippet}',
+          '</ListView>',
+          '<ListRow>',
+          '  {#snippet title()}Disabled row{/snippet}',
+          '  {#snippet trailing()}<Badge>Loading</Badge>{/snippet}',
+          '</ListRow>',
+          "<div>{#if title}{title}{/if}</div><span>{title || 'Untitled'}</span>",
+        ].join('\n'),
+      },
+      (dir) => {
+        const result = runGate([dir]);
+        expect(result.exitCode).toBe(1);
+        expect(result.output).toContain('Example.svelte:11  [template text] "Disabled row"');
+        expect(result.output).toContain('Example.svelte:12  [template text] "Loading"');
+        expect(result.output).toContain('Example.svelte:14  [fallback literal] "Untitled"');
+        expect(result.output).toMatch(/Found 3 new/);
+      },
+    );
+  });
+
   it('flags || fallback literals in template expressions but not m.* usage', () => {
     withFixture(
       {

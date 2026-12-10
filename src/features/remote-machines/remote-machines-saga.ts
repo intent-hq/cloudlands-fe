@@ -12,9 +12,13 @@ import {
   machineOrderId,
   parseExecutorBackend,
   parseMachineOrder,
+  parseMachineStrategy,
   parseRemoteMachine,
   type ExecutorBackend,
   type MachineOrderRow,
+  type MachineStrategy,
+  type MachineTransferPreviewResult,
+  type MachineTransferRunResult,
   type RemoteMachine,
   type RemoteMachineExposeResult,
   type RemoteMachineFailure,
@@ -26,16 +30,21 @@ import { confirm } from '$lib/components/patterns/confirm';
 import { notify } from '$lib/components/patterns/notify';
 import { store } from '$store/renderer/store';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
-import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
 import { principalReceived } from '$store/renderer/slices/principal/principal-slice';
-import { selectRemoteMachinesOn } from './remote-machines-selectors';
 import {
   executorBackendRevoked,
   executorRevokeRequested,
   machineOrderSaveSettled,
   machineOrderSaveStarted,
+  machineOrderLoaded,
   machineOrderSetRequested,
+  machineStrategySaveSettled,
+  machineStrategySaveStarted,
+  machineStrategySetRequested,
+  machineTransferPreviewRequested,
+  machineTransferPreviewSettled,
+  machineTransferRunRequested,
+  machineTransferRunSettled,
   remoteMachineChanged,
   remoteMachineExposeRequested,
   remoteMachineOperationSettled,
@@ -116,21 +125,18 @@ function unexposeReply(reply: unknown): RemoteMachineUnexposeResult {
 }
 
 /**
- * The Labs "Remote agents" flag is the only switch: off, nothing is read or
- * changed. An orchestrator needs no switch: agents run only on its machines.
+ * The connection generation whose snapshot is being read, or was read with a
+ * known capability snapshot (supported or not); null otherwise.
  */
-function labsEnabled(): boolean {
-  return selectRemoteMachinesOn.select(store.state);
-}
+let snapshotGeneration: number | null = null;
 
 /**
- * Read the list when the backend first reports it is an orchestrator: the
- * reconnect refresh may run before the hello says so, and with the Labs flag
- * off that refresh read nothing.
+ * Read the list once a principal is read, unless this connection's snapshot is
+ * already read or being read: the first connect dispatches no
+ * `backendReconnected`, and a read that never saw the hello is read again.
  */
-function* refreshOnOrchestrator(): SagaGenerator<void> {
-  if (!selectIsOrchestratorBackend.select(store.state)) return;
-  if (store.state.remoteMachines.supported) return;
+function* refreshOnPrincipal(): SagaGenerator<void> {
+  if (snapshotGeneration === generation()) return;
   yield* call(refresh);
 }
 
@@ -149,6 +155,8 @@ async function readSupported(): Promise<{
   initialAgentPlacement: boolean;
   claimInvites: boolean;
   machineOrder: boolean;
+  machineStrategy: boolean;
+  machineTransfer: boolean;
 } | null> {
   try {
     const hello = (await observeBackendNodeCapabilities()) as {
@@ -158,17 +166,23 @@ async function readSupported(): Promise<{
           remoteInitialAgent?: unknown;
           remoteMachineClaim?: unknown;
           machineOrder?: unknown;
+          machineStrategy?: unknown;
+          machineTransfer?: unknown;
         } | null;
       };
     } | null;
     const capabilities = hello?.server?.capabilities;
     if (!capabilities) return null;
     const supported = capabilities.remoteMachines === 1;
+    const machineOrder = supported && capabilities.machineOrder === 1;
     return {
       supported,
       initialAgentPlacement: supported && capabilities.remoteInitialAgent === 1,
       claimInvites: supported && capabilities.remoteMachineClaim === 1,
-      machineOrder: supported && capabilities.machineOrder === 1,
+      machineOrder,
+      // Advertised only together with `machineOrder: 1`.
+      machineStrategy: machineOrder && capabilities.machineStrategy === 1,
+      machineTransfer: supported && capabilities.machineTransfer === 1,
     };
   } catch {
     return null;
@@ -189,13 +203,24 @@ async function readMachines(): Promise<RemoteMachine[]> {
     : [];
 }
 
-/** `remoteMachines.order` (owner and members); null when it can't be read. */
-async function readMachineOrder(): Promise<MachineOrderRow[] | null> {
+/**
+ * `remoteMachines.order` (owner and members): the list, null when it can't be
+ * read, and its `strategy` (`machineStrategy: 1`), null when unreadable.
+ */
+async function readMachineOrder(): Promise<{
+  order: MachineOrderRow[] | null;
+  strategy: MachineStrategy | null;
+}> {
   try {
-    const result = await backendRequest<{ order?: unknown }>('remoteMachines.order');
-    return parseMachineOrder(result?.order);
+    const result = await backendRequest<{ order?: unknown; strategy?: unknown }>(
+      'remoteMachines.order',
+    );
+    return {
+      order: parseMachineOrder(result?.order),
+      strategy: parseMachineStrategy(result?.strategy),
+    };
   } catch {
-    return null;
+    return { order: null, strategy: null };
   }
 }
 
@@ -223,7 +248,10 @@ async function readLocalFingerprint(): Promise<string | null> {
 }
 
 /** A snapshot read against one connection generation. */
-function* readSnapshot(): SagaGenerator<Parameters<typeof remoteMachinesLoaded>[0]> {
+function* readSnapshot(): SagaGenerator<{
+  snapshot: Parameters<typeof remoteMachinesLoaded>[0];
+  known: boolean;
+}> {
   let known = yield* call(readSupported);
   for (let attempt = 0; known === null && attempt < CAPABILITY_RETRIES; attempt += 1) {
     yield* delay(CAPABILITY_RETRY_MS);
@@ -233,9 +261,12 @@ function* readSnapshot(): SagaGenerator<Parameters<typeof remoteMachinesLoaded>[
   const initialAgentPlacement = known?.initialAgentPlacement === true;
   const claimInvites = known?.claimInvites === true;
   const machineOrder = known?.machineOrder === true;
+  const machineStrategy = machineOrder && known?.machineStrategy === true;
+  const machineTransfer = supported && known?.machineTransfer === true;
   let machines: RemoteMachine[] = [];
   let localFingerprint: string | null = null;
   let order: MachineOrderRow[] | null = null;
+  let strategy: MachineStrategy | null = null;
   if (supported) {
     try {
       machines = yield* call(readMachines);
@@ -243,18 +274,24 @@ function* readSnapshot(): SagaGenerator<Parameters<typeof remoteMachinesLoaded>[
       machines = [];
     }
     localFingerprint = yield* call(readLocalFingerprint);
-    if (machineOrder) order = yield* call(readMachineOrder);
+    if (machineOrder) ({ order, strategy } = yield* call(readMachineOrder));
   }
   const executorBackends = yield* call(readExecutorBackends);
   return {
-    supported,
-    initialAgentPlacement,
-    claimInvites,
-    machineOrder,
-    order,
-    machines,
-    localFingerprint,
-    executorBackends,
+    snapshot: {
+      supported,
+      initialAgentPlacement,
+      claimInvites,
+      machineOrder,
+      order,
+      machineStrategy,
+      machineTransfer,
+      strategy: machineStrategy ? strategy : null,
+      machines,
+      localFingerprint,
+      executorBackends,
+    },
+    known: known !== null,
   };
 }
 
@@ -266,19 +303,24 @@ function* readSnapshot(): SagaGenerator<Parameters<typeof remoteMachinesLoaded>[
 const SNAPSHOT_ATTEMPTS = 3;
 
 function* refresh(): SagaGenerator<void> {
-  if (!labsEnabled()) return;
-  for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS; attempt += 1) {
-    const started = generation();
-    const snapshot = yield* call(readSnapshot);
-    if (started === generation()) {
-      yield* put(remoteMachinesLoaded(snapshot));
-      return;
+  let read = false;
+  try {
+    for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS; attempt += 1) {
+      const started = generation();
+      snapshotGeneration = started;
+      const { snapshot, known } = yield* call(readSnapshot);
+      if (started === generation()) {
+        yield* put(remoteMachinesLoaded(snapshot));
+        read = known;
+        return;
+      }
     }
+  } finally {
+    if (!read) snapshotGeneration = null;
   }
 }
 
 function* expose(action: ReturnType<typeof remoteMachineExposeRequested>): SagaGenerator<void> {
-  if (!labsEnabled()) return;
   const [connectionId, enableListener, confirmed] = action.payload;
   if (store.state.remoteMachines.pending[connectionId]) return;
   const machine = selectConnectionLabel.select(store.state, connectionId);
@@ -315,7 +357,6 @@ function* expose(action: ReturnType<typeof remoteMachineExposeRequested>): SagaG
 }
 
 function* unexpose(action: ReturnType<typeof remoteMachineUnexposeRequested>): SagaGenerator<void> {
-  if (!labsEnabled()) return;
   const [machineId, connectionId, stopAgents] = action.payload;
   if (store.state.remoteMachines.pending[machineId]) return;
   const name = store.state.remoteMachines.machines[machineId]?.name ?? machineId;
@@ -356,7 +397,6 @@ function* unexpose(action: ReturnType<typeof remoteMachineUnexposeRequested>): S
 }
 
 function* revokeExecutor(action: ReturnType<typeof executorRevokeRequested>): SagaGenerator<void> {
-  if (!labsEnabled()) return;
   const [credentialId] = action.payload;
   if (store.state.remoteMachines.pending[credentialId]) return;
   const backend = store.state.remoteMachines.executorBackends?.find(
@@ -390,7 +430,6 @@ function* revokeExecutor(action: ReturnType<typeof executorRevokeRequested>): Sa
 function* refreshMachine(
   action: ReturnType<typeof remoteMachineRefreshRequested>,
 ): SagaGenerator<void> {
-  if (!labsEnabled()) return;
   const [machineId] = action.payload;
   const key = machineRefreshKey(machineId);
   if (store.state.remoteMachines.pending[key]) return;
@@ -426,7 +465,6 @@ function staleOrder(error: unknown): MachineOrderRow[] | null {
  * puts the previous order back.
  */
 function* setOrder(action: ReturnType<typeof machineOrderSetRequested>): SagaGenerator<void> {
-  if (!labsEnabled()) return;
   const state = store.state.remoteMachines;
   if (!state.machineOrder || !state.order || state.orderSaving) return;
   const [keys] = action.payload;
@@ -467,6 +505,56 @@ function* setOrder(action: ReturnType<typeof machineOrderSetRequested>): SagaGen
   yield* call(notify.error, m.remoteMachines_order_saveFailed_error());
 }
 
+/**
+ * Owner change of where new agents start: show the choice at once, send it
+ * (`remoteMachines.setStrategy`) and keep the backend's answer, list
+ * included. After a failure it shows the strategy the backend reports, or
+ * the previous one when that can't be read.
+ */
+function* setStrategy(action: ReturnType<typeof machineStrategySetRequested>): SagaGenerator<void> {
+  const state = store.state.remoteMachines;
+  const [strategy] = action.payload;
+  if (!state.machineStrategy || !state.strategy || state.strategySaving) return;
+  if (state.strategy === strategy) return;
+  const previous = state.strategy;
+  const saveId = crypto.randomUUID();
+  const started = generation();
+  yield* put(machineStrategySaveStarted(saveId, strategy));
+  let saved: MachineStrategy | null = null;
+  let order: MachineOrderRow[] | null = null;
+  try {
+    const result = yield* call(
+      backendRequest<{ order?: unknown; strategy?: unknown }>,
+      'remoteMachines.setStrategy',
+      { strategy },
+    );
+    saved = parseMachineStrategy(result?.strategy);
+    order = parseMachineOrder(result?.order);
+  } catch {
+    saved = null;
+  }
+  // A new connection reset the state (`backendReconnected`) and reads it again.
+  if (started !== generation() || store.state.remoteMachines.strategySaving !== saveId) {
+    yield* put(machineStrategySaveSettled(saveId));
+    return;
+  }
+  if (saved) {
+    yield* put(machineStrategySaveSettled(saveId, saved));
+    if (order) yield* put(machineOrderLoaded(order, saved));
+    return;
+  }
+  // Show what the backend saved: a live event may have confirmed the same value
+  // meanwhile, which the shown string alone can't tell. Unreadable: the previous one.
+  const current = yield* call(readMachineOrder);
+  if (started !== generation() || store.state.remoteMachines.strategySaving !== saveId) {
+    yield* put(machineStrategySaveSettled(saveId));
+    return;
+  }
+  yield* put(machineStrategySaveSettled(saveId, current.strategy ?? previous));
+  if (current.order) yield* put(machineOrderLoaded(current.order, current.strategy));
+  yield* call(notify.error, m.remoteMachines_strategy_saveFailed_error());
+}
+
 /** A runner the backend removed because it is now an orchestrator: say so once. */
 function* announceRemoval(action: ReturnType<typeof remoteMachineRemoved>): SagaGenerator<void> {
   const [, removal] = action.payload;
@@ -474,16 +562,49 @@ function* announceRemoval(action: ReturnType<typeof remoteMachineRemoved>): Saga
   yield* call(notify.info, m.remoteMachines_removed_orchestrator_info({ machine: removal.name }));
 }
 
+function* previewTransfer(
+  action: ReturnType<typeof machineTransferPreviewRequested>,
+): SagaGenerator<void> {
+  const [request] = action.payload;
+  let result: MachineTransferPreviewResult;
+  try {
+    result = (yield* call(
+      [bridge(), 'invoke'],
+      IPC_CHANNELS.REMOTE_MACHINES.TRANSFER_PREVIEW,
+      request,
+    )) as MachineTransferPreviewResult;
+  } catch {
+    result = { success: false, code: 'failed' };
+  }
+  yield* put(machineTransferPreviewSettled(result));
+}
+
+function* runTransfer(action: ReturnType<typeof machineTransferRunRequested>): SagaGenerator<void> {
+  const [request] = action.payload;
+  let result: MachineTransferRunResult;
+  try {
+    result = (yield* call(
+      [bridge(), 'invoke'],
+      IPC_CHANNELS.REMOTE_MACHINES.TRANSFER_RUN,
+      request,
+    )) as MachineTransferRunResult;
+  } catch {
+    result = { success: false, code: 'failed' };
+  }
+  yield* put(machineTransferRunSettled(result));
+}
+
 export function* remoteMachinesSaga(): SagaGenerator<void> {
-  yield* takeLatest(
-    [remoteMachinesRefreshRequested, backendReconnected, setLabsRemoteAgentsEnabled],
-    refresh,
-  );
-  yield* takeLatest(principalReceived, refreshOnOrchestrator);
+  snapshotGeneration = null;
+  yield* takeLatest([remoteMachinesRefreshRequested, backendReconnected], refresh);
+  yield* takeLatest(principalReceived, refreshOnPrincipal);
   yield* takeEvery(remoteMachineExposeRequested, expose);
   yield* takeEvery(remoteMachineUnexposeRequested, unexpose);
   yield* takeEvery(executorRevokeRequested, revokeExecutor);
   yield* takeEvery(remoteMachineRefreshRequested, refreshMachine);
   yield* takeEvery(remoteMachineRemoved, announceRemoval);
   yield* takeEvery(machineOrderSetRequested, setOrder);
+  yield* takeEvery(machineStrategySetRequested, setStrategy);
+  yield* takeLatest(machineTransferPreviewRequested, previewTransfer);
+  yield* takeLatest(machineTransferRunRequested, runTransfer);
 }

@@ -16,13 +16,11 @@
     workspace,
     noteId,
     currentContent,
-    visible = true,
     onRestore,
   }: {
     workspace: { id: string };
     noteId?: string;
     currentContent: string;
-    visible?: boolean;
     onRestore?: (versionId: string) => void;
   } = $props();
 
@@ -46,9 +44,8 @@
 
   let selectedVersionIndex = $state<number | null>(null);
 
-  // Fetch versions on mount and when visibility changes
   $effect(() => {
-    if (visible && workspace?.id && noteId) {
+    if (workspace?.id && noteId) {
       appStore.dispatch(fetchNoteVersions(workspace.id, noteId));
     }
   });

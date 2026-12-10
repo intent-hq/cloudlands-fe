@@ -45,7 +45,7 @@ test('Remote agents are tagged with their backend and links are counted', async 
   await mount(DaemonStatusIndicator, scene('remote-agents'));
   const panel = await openStatusPanel(page);
   await expect(rowFor(panel, 'Running agents for')).toContainText('2 backends');
-  await expect(rowFor(panel, 'Running agents on')).toContainText('1 machine');
+  await expect(rowFor(panel, 'Running agents on')).toContainText('1 runner');
   await attach(testInfo, 'status-panel-remote-agents.png', await panel.screenshot());
 
   const dialog = await openBreakdown(page);
@@ -107,8 +107,8 @@ test('Links without remote agents show singular counts', async ({ mount, page },
   await mount(DaemonStatusIndicator, scene('connected-daemons'));
   const panel = await openStatusPanel(page);
   await expect(panel.getByText('Running agents for', { exact: true })).toHaveCount(0);
-  await expect(rowFor(panel, 'Running agents on')).toContainText('1 machine');
-  await expect(rowFor(panel, 'Running agents on')).not.toContainText('machines');
+  await expect(rowFor(panel, 'Running agents on')).toContainText('1 runner');
+  await expect(rowFor(panel, 'Running agents on')).not.toContainText('runners');
   await attach(testInfo, 'status-panel-links-only.png', await panel.screenshot());
   const dialog = await openBreakdown(page);
   await expect(dialog.getByText(/^for /)).toHaveCount(0);
@@ -148,7 +148,7 @@ test('Both rows show plural counts', async ({ mount, page }, testInfo) => {
   await mount(DaemonStatusIndicator, scene('links-both'));
   const panel = await openStatusPanel(page);
   await expect(rowFor(panel, 'Running agents for')).toContainText('2 backends');
-  await expect(rowFor(panel, 'Running agents on')).toContainText('3 machines');
+  await expect(rowFor(panel, 'Running agents on')).toContainText('3 runners');
   await attach(testInfo, 'status-panel-links-both.png', await panel.screenshot());
 });
 
@@ -159,7 +159,7 @@ test('Paused sandboxes keep the machines row and trail the live count', async ({
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await mount(DaemonStatusIndicator, scene('links-live-and-paused'));
   const panel = await openStatusPanel(page);
-  await expect(rowFor(panel, 'Running agents on')).toContainText('2 machines (1 paused)');
+  await expect(rowFor(panel, 'Running agents on')).toContainText('2 runners (1 paused)');
   await attach(testInfo, 'status-panel-live-and-paused.png', await panel.screenshot());
 });
 
@@ -167,6 +167,6 @@ test('Only paused sandboxes still show the machines row', async ({ mount, page }
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await mount(DaemonStatusIndicator, scene('links-paused-only'));
   const panel = await openStatusPanel(page);
-  await expect(rowFor(panel, 'Running agents on')).toContainText('0 machines (1 paused)');
+  await expect(rowFor(panel, 'Running agents on')).toContainText('0 runners (1 paused)');
   await expect(panel.getByText('Running agents for', { exact: true })).toHaveCount(0);
 });

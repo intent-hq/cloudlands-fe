@@ -51,19 +51,13 @@ describe('SlashSkillSuggestionList', () => {
     );
   });
 
-  it('renders a compact slash-free list', () => {
-    const view = render(SlashSkillSuggestionList, { props: { items, onSelect: vi.fn() } });
-    const surface = view.container.querySelector('.slash-skill-suggestion-list');
-    expect(surface?.classList.contains('max-w-72')).toBe(true);
-    expect(surface?.classList.contains('rounded-(--radius-medium)')).toBe(true);
-    expect(surface?.classList.contains('shadow-(--elevation-overlay)')).toBe(true);
-
+  it('shows each description inline under a slash-free name', () => {
+    render(SlashSkillSuggestionList, { props: { items, onSelect: vi.fn() } });
     const reviewOption = screen.getByRole('option', { name: 'review' });
-    expect(reviewOption.textContent?.trim()).toBe('review');
-    const reviewLabel = reviewOption.querySelector('[data-slot="button-content"] > span');
-    expect(reviewLabel?.className).toContain('type-body');
-    expect(reviewLabel?.className).not.toContain('type-code');
-    expect(screen.queryByText('Review a change')).toBeNull();
+    expect(reviewOption.querySelector('.slash-skill-name')?.textContent).toBe('review');
+    expect(reviewOption.querySelector('.slash-skill-description')?.textContent).toBe(
+      'Review a change',
+    );
   });
 
   it('exposes listbox selection and supports wrapping keyboard navigation', async () => {
@@ -80,6 +74,27 @@ describe('SlashSkillSuggestionList', () => {
 
     await fireEvent.keyDown(listbox, { key: 'Enter' });
     expect(onSelect).toHaveBeenCalledWith(items[1]);
+  });
+
+  it('scrolls the newly selected option into view on arrow keys', async () => {
+    const scrolled: Element[] = [];
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(function (this: HTMLElement) {
+        scrolled.push(this);
+      });
+    try {
+      render(SlashSkillSuggestionList, { props: { items, onSelect: vi.fn() } });
+      const listbox = screen.getByRole('listbox');
+      const options = screen.getAllByRole('option');
+
+      await fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+      await vi.waitFor(() => expect(scrolled.at(-1)).toBe(options[1]));
+      await fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+      await vi.waitFor(() => expect(scrolled.at(-1)).toBe(options[0]));
+    } finally {
+      scrollIntoView.mockRestore();
+    }
   });
 
   it('supports pointer highlighting and selection without moving focus', async () => {

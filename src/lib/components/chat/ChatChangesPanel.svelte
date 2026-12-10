@@ -1744,7 +1744,7 @@
                 <!-- Commit group with sticky collapsible header -->
                 <div class="mb-2">
                   <div class="sticky top-[31.5px] z-[11] bg-background rounded-md">
-                    <div class="flex items-center gap-2 w-full px-3 py-2 rounded-md bg-muted/30">
+                    <div class="flex items-center gap-2 w-full px-4 py-2 rounded-md bg-muted/30">
                       <Button
                         type="button"
                         variant="plain"
@@ -1981,7 +1981,7 @@
   >
     <!-- File Header (sticky within scroll container) -->
     <div
-      class="flex items-center gap-2 px-0 py-1.5 group relative sticky z-10 bg-sidebar {allChangesSearchHeaderMatchKeys.has(
+      class="flex items-center gap-2 px-4 py-1.5 group relative sticky z-10 bg-sidebar {allChangesSearchHeaderMatchKeys.has(
         expandKey,
       )
         ? 'ring-1 ring-warning/30 bg-warning/10'
@@ -2001,7 +2001,7 @@
         onclick={() => toggleFile(expandKey)}
         class="flex min-w-0 flex-1 shrink cursor-pointer items-center justify-start gap-2 text-left"
       >
-        <span class="text-sm truncate shrink-0 max-w-full" title={displayPath}>
+        <span class="text-sm truncate min-w-0" title={displayPath}>
           {#each getAllChangesHighlightedTextSegments(getFileName(displayPath)) as segment, i (i)}
             {#if segment.isMatch}
               <mark class="rounded-sm bg-warning/10 px-0.5 text-foreground">{segment.text}</mark>
@@ -2016,7 +2016,9 @@
         />
 
         {#if getDirectoryPath(displayPath)}
-          <span class="text-xs text-subtle truncate hidden sm:inline shrink-6">
+          <span
+            class="text-xs text-subtle truncate hidden sm:inline min-w-0 basis-0 grow max-w-max -ml-2 indent-2"
+          >
             {#each getAllChangesHighlightedTextSegments(getDirectoryPath(displayPath)) as segment, i (i)}
               {#if segment.isMatch}
                 <mark class="rounded-sm bg-warning/10 px-0.5 text-foreground">{segment.text}</mark>
@@ -2026,7 +2028,12 @@
             {/each}
           </span>
         {/if}
-        <LineChangesBadge additions={change.additions} deletions={change.deletions} size="xs" />
+        <LineChangesBadge
+          additions={change.additions}
+          deletions={change.deletions}
+          size="xs"
+          class="shrink-0"
+        />
         <!-- Lock indicator: an agent's auto-commit is pending for this file -->
         {#if locked}
           <span role="img" aria-label={getLockedTooltip()} title={getLockedTooltip()}>
@@ -2040,9 +2047,9 @@
       </Button>
 
       <!-- Action buttons -->
-      <div class="absolute right-2 flex items-center gap-px">
+      <div class="flex shrink-0 items-center gap-px">
         <div
-          class="flex items-center gap-px bg-background opacity-0 group-hover:opacity-100 transition-opacity"
+          class="sr-only flex items-center gap-px group-hover:not-sr-only group-focus-within:not-sr-only"
         >
           {#if showStagingControls}
             <!-- Staging controls for merged changes (both staged and unstaged) -->

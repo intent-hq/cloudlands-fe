@@ -174,6 +174,25 @@ describe('buildCreateWorkspaceRequestFromProposal', () => {
     expect(request.contextLinks).toEqual(contextLinks);
   });
 
+  it('passes the proposer as parentWorkspaceId through unchanged (workspace lineage)', () => {
+    const proposal = makeProposal({
+      repositoryPath: '/repo/local',
+      baseRef: 'main',
+      parentWorkspaceId: 'proposer-ws',
+    });
+    proposal.preview.workspaceCreate = { mode: 'sibling' };
+    const request = buildCreateWorkspaceRequestFromProposal(proposal, {
+      title: 'Edited',
+      branch: 'feature',
+      repoPath: '/elsewhere',
+    });
+
+    expect(request).toMatchObject({ title: 'Edited', parentWorkspaceId: 'proposer-ws' });
+    expect(
+      buildCreateWorkspaceRequestFromProposal(makeProposal({ repositoryPath: '/r' }), undefined),
+    ).not.toHaveProperty('parentWorkspaceId');
+  });
+
   it("replaces the proposal's provider, model and effort with the Model row's", () => {
     const request = buildCreateWorkspaceRequestFromProposal(
       makeProposal({

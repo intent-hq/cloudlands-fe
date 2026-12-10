@@ -19,17 +19,19 @@ const providerLifecycle = vi.hoisted(() => ({
 }));
 
 // FAKE transport only: the daemon bridge is mocked so no IPC ever fires.
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  onBackendNotification: vi.fn((handler) => {
-    providerLifecycle.notification = handler;
-    return () => {};
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    onBackendNotification: vi.fn((handler) => {
+      providerLifecycle.notification = handler;
+      return () => {};
+    }),
+    onBackendReconnected: vi.fn((handler) => {
+      providerLifecycle.reconnected = handler;
+      return () => {};
+    }),
   }),
-  onBackendReconnected: vi.fn((handler) => {
-    providerLifecycle.reconnected = handler;
-    return () => {};
-  }),
-}));
+);
 
 // The seeder reads known provider ids / gating metadata from the
 // providerCatalog slice — provide a hydrated §5.38-shaped mock state without

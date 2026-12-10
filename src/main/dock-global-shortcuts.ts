@@ -20,6 +20,7 @@ import { createDockShortcutRegistration } from './dock-shortcut-registration';
 import { app, globalShortcut } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { getDockWindow, focusDockWindow } from './dock-window';
+import { mainEvents } from './main-events';
 import { getStrictBackendBindingForWebContents } from './window-backend';
 import { Logger } from '../shared/logger';
 import type { DockShortcutContext } from '../shared/dock-shortcuts';
@@ -77,7 +78,7 @@ const preferences = createDockShortcutPreferences({
     for (const window of BrowserWindow.getAllWindows())
       if (!window.isDestroyed() && !window.webContents.isDestroyed())
         window.webContents.send(IPC_CHANNELS.DOCK_SHORTCUTS.CHANGED, snapshot);
-    app.emit('dock-window-state-changed');
+    mainEvents.emit('dock-window-state-changed');
   },
 });
 export async function initializeDockShortcutSettings(): Promise<void> {

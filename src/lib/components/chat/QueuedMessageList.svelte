@@ -24,7 +24,7 @@
   import ArrowUUpLeftIcon from 'phosphor-svelte/lib/ArrowUUpLeftIcon';
   import QueuedMessageActions from './QueuedMessageActions.svelte';
   import XIcon from 'phosphor-svelte/lib/XIcon';
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { readable, writable } from 'svelte/store';
   import { Spring } from '$lib/motion';
   import { safeDisclosureTransition } from './disclosure-motion';
@@ -58,6 +58,11 @@
     isSupportedImageMimeType,
   } from './input/image-attachment-format';
   import { store as appStore } from '$store/renderer/store';
+  import {
+    selectAgentCanSteer,
+    selectForceSendSteersAgent,
+  } from '$features/agent-steer/agent-steer-selectors';
+  import { sendQueuedMessagesNowRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { getWorkspaceRouteContext } from '$lib/utils/workspace-route-context';
   import { m } from '$shared/paraglide/messages.js';
   import { formatInteger } from '$lib/i18n/format';
@@ -86,7 +91,18 @@
     onremove?: (messageId: string) => void;
     onsendnow?: (
       messageId: string,
+      mode?: 'steer',
     ) => QueuedMessageSendOutcome | void | Promise<QueuedMessageSendOutcome | void>;
+    /**
+     * Show the Steer row action. Store-backed lists derive it from the agent
+     * (`agentSteer: 1`, busy and `steerable`); this overrides it.
+     */
+    canSteer?: boolean;
+    /**
+     * Override whether `chat.force-send` steers queued messages (used by
+     * non-store-backed previews/tests; store-backed lists read Redux state).
+     */
+    forceSendSteers?: boolean;
     onsendall?: (messageIds: string[]) => Promise<QueuedMessageSendOutcome | void>;
     onclearall?: (messageIds: string[]) => Promise<void>;
     ondone?: () => void;
@@ -121,6 +137,8 @@
     onedit,
     onremove,
     onsendnow,
+    canSteer: canSteerOverride,
+    forceSendSteers: forceSendSteersOverride,
     onsendall,
     onclearall,
     ondone,
@@ -152,6 +170,12 @@
     ? selectQueuedMessageMutations(agentIdStore, queueWorkspaceIdStore)
     : readable<QueuedMessageMutation[]>([]);
   const continuations = new Map<string, (result: QueuedMessageMutationResult) => void>();
+  let disposed = false;
+  let lifecycleGeneration = 0;
+  onDestroy(() => {
+    disposed = true;
+    lifecycleGeneration += 1;
+  });
   $effect(() => {
     agentIdStore.set(agentId ?? '');
   });
@@ -163,6 +187,7 @@
     void queueWorkspaceId;
     if (!storeBacked) return;
     return () => {
+      lifecycleGeneration += 1;
       appStore.dispatch(queuedMessageMutationsReleased(consumerId));
       for (const resolve of continuations.values()) resolve({ status: 'cancelled' });
       continuations.clear();
@@ -214,6 +239,27 @@
 
   const canMutateEdit = $derived(storeBacked || onedit !== undefined);
   const canSendNow = $derived(storeBacked || onsendnow !== undefined);
+  const canSendAll = $derived(
+    onsendall !== undefined || (storeBacked && !!agentId && !!queueWorkspaceId),
+  );
+  const agentCanSteer$ = storeBacked ? selectAgentCanSteer(agentIdStore) : readable(false);
+  const canSteer = $derived(canSendNow && (canSteerOverride ?? $agentCanSteer$));
+
+  function shouldSteerForceSend(): boolean {
+    if (forceSendSteersOverride !== undefined) return canSteer && forceSendSteersOverride;
+    if (!storeBacked || !agentId) return false;
+    return selectForceSendSteersAgent.select(appStore.state, agentId);
+  }
+
+  async function runSendAll(ids: string[]): Promise<QueuedMessageSendOutcome | void> {
+    if (onsendall) return onsendall(ids);
+    if (!storeBacked || !agentId || !queueWorkspaceId) return undefined;
+    const outcome = await appStore.dispatch(
+      sendQueuedMessagesNowRequested(agentId, queueWorkspaceId, [...ids]),
+    );
+    if (outcome === 'delivered') onsenddelivered?.(ids[0]);
+    return outcome;
+  }
 
   async function runEdit(
     messageId: string,
@@ -228,16 +274,35 @@
     };
   }
 
-  async function runSendNow(messageId: string): Promise<QueuedMessageSendOutcome | void> {
-    if (!storeBacked) return onsendnow?.(messageId);
-    const result = await dispatchMutation(messageId, { kind: 'sendNow' });
+  type SendNowStepResult =
+    { cancelled: true } | { cancelled: false; outcome: QueuedMessageSendOutcome | void };
+
+  async function runSendNowStep(messageId: string, mode?: 'steer'): Promise<SendNowStepResult> {
+    if (!storeBacked) {
+      const outcome = await (mode ? onsendnow?.(messageId, mode) : onsendnow?.(messageId));
+      return { cancelled: false, outcome };
+    }
+    const result = await dispatchMutation(messageId, {
+      kind: 'sendNow',
+      ...(mode ? { mode } : {}),
+    });
+    if (result.status === 'cancelled') return { cancelled: true };
     if (result.status === 'failed')
       throw new Error(result.error || m.agent_chatSend_sendNowRejected_error());
-    return result.sendOutcome;
+    return { cancelled: false, outcome: result.sendOutcome };
   }
   function permissions(message: QueuedMessage | undefined) {
     const confirmed = message && messages.find((entry) => entry.id === message.id);
     return queuedMessagePermissions(confirmed, ownPrincipalId, ownerPrincipalId, isHostOwner);
+  }
+
+  function hasMessageActions(message: QueuedMessage): boolean {
+    const perms = permissions(message);
+    return (
+      perms.edit ||
+      perms.remove ||
+      (perms.sendNow && (canSendNow || canSteer || (singleMessage !== undefined && !!onsendall)))
+    );
   }
 
   function canStartEdit(message: QueuedMessage) {
@@ -290,6 +355,8 @@
   let heightInitialized = false;
   const clipped = $derived(!showAll && bodyHeight > Math.min(viewportHeight, 144) + 1);
   let sendStates = $state<Record<string, 'sending' | QueuedMessageSendOutcome | undefined>>({});
+  /** Rows whose in-flight send-now is a steer, so the Steer button shows the spinner. */
+  let steeringIds = $state<Record<string, true | undefined>>({});
   let bulkAction = $state<'send' | 'clear' | null>(null);
   let bulkError = $state<string | null>(null);
   const queueSending = $derived(
@@ -387,22 +454,30 @@
     });
   }
 
+  function readySendIds(): string[] {
+    const now = Date.now();
+    return messages
+      .filter(
+        (message) =>
+          permissions(message).sendNow &&
+          isQueuedMessageReadyForBatch(message, now) &&
+          message.id !== editingId &&
+          !mutationBlocked(message.id) &&
+          !isSending(message.id),
+      )
+      .map((message) => message.id);
+  }
+
   async function handleBulkAction(action: 'send' | 'clear') {
-    if (disabled || busy || batchBlocked || (action === 'send' ? !onsendall : !onclearall)) return;
-    const ids =
-      action === 'send'
-        ? readyIds.filter((id) => {
-            const message = messages.find((entry) => entry.id === id);
-            return message && isQueuedMessageReadyForBatch(message);
-          })
-        : [...removableIds];
+    if (disabled || busy || batchBlocked || (action === 'send' ? !canSendAll : !onclearall)) return;
+    const ids = action === 'send' ? readySendIds() : [...removableIds];
     if (!ids.length) return;
     bulkAction = action;
     bulkError = null;
     if (action === 'send') for (const id of ids) sendStates[id] = 'sending';
     try {
       if (action === 'send') {
-        const outcome = await onsendall!(ids);
+        const outcome = await runSendAll(ids);
         for (const id of ids)
           if (messages.some((entry) => entry.id === id)) sendStates[id] = outcome ?? undefined;
         if (outcome === 'queued' || outcome === 'quarantined') expanded = true;
@@ -424,6 +499,91 @@
     }
   }
 
+  async function handleSteerBatch(ids: string[]) {
+    if (!canSendNow || disabled || busy || batchBlocked || ids.length === 0) return;
+    const generation = lifecycleGeneration;
+    bulkAction = 'send';
+    bulkError = null;
+    for (const id of ids) {
+      sendingIds.add(id);
+      sendStates[id] = 'sending';
+      steeringIds[id] = true;
+      delete sendErrors[id];
+    }
+    const clearRemaining = (remaining: string[]) => {
+      for (const id of remaining) {
+        delete sendStates[id];
+        delete steeringIds[id];
+        sendingIds.delete(id);
+      }
+    };
+    const isStale = () => disposed || lifecycleGeneration !== generation;
+    try {
+      for (let index = 0; index < ids.length; index++) {
+        if (isStale()) {
+          clearRemaining(ids.slice(index));
+          break;
+        }
+        if (index > 0 && (disabled || batchBlocked || !shouldSteerForceSend())) {
+          clearRemaining(ids.slice(index));
+          break;
+        }
+        const id = ids[index];
+        const entry = messages.find((message) => message.id === id);
+        if (
+          !entry ||
+          !permissions(entry).sendNow ||
+          !isQueuedMessageReadyForBatch(entry) ||
+          entry.id === editingId ||
+          mutationBlocked(id)
+        ) {
+          delete sendStates[id];
+          delete steeringIds[id];
+          sendingIds.delete(id);
+          continue;
+        }
+        try {
+          const step = await runSendNowStep(id, 'steer');
+          if (isStale() || step.cancelled) {
+            clearRemaining(ids.slice(index));
+            break;
+          }
+          const { outcome } = step;
+          if (outcome === 'delivered') onsenddelivered?.(id);
+          if (messages.some((message) => message.id === id)) sendStates[id] = outcome ?? undefined;
+          if (outcome === 'queued' || outcome === 'quarantined') {
+            expanded = true;
+            clearRemaining(ids.slice(index + 1));
+            break;
+          }
+        } catch (error) {
+          if (isStale()) {
+            clearRemaining(ids.slice(index));
+            break;
+          }
+          if (messages.some((message) => message.id === id)) {
+            delete sendStates[id];
+            sendErrors[id] = m.chat_queuedMessages_sendFailed_error({
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+          expanded = true;
+          clearRemaining(ids.slice(index + 1));
+          break;
+        } finally {
+          sendingIds.delete(id);
+          delete steeringIds[id];
+        }
+      }
+    } finally {
+      bulkAction = null;
+      for (const id of ids) {
+        sendingIds.delete(id);
+        delete steeringIds[id];
+      }
+    }
+  }
+
   function isSending(id: string) {
     return sendStates[id] === 'sending' || sendStates[id] === 'delivered' || pendingSendIds.has(id);
   }
@@ -438,7 +598,7 @@
     }
   });
 
-  async function handleSendNow(id: string) {
+  async function handleSendNow(id: string, mode?: 'steer') {
     const message = messages.find((entry) => entry.id === id);
     if (
       !canSendNow ||
@@ -453,22 +613,36 @@
       isSending(id)
     )
       return;
+    const generation = lifecycleGeneration;
     sendingIds.add(id);
     sendStates[id] = 'sending';
+    if (mode) steeringIds[id] = true;
     delete sendErrors[id];
     try {
-      const outcome = await runSendNow(id);
+      const step = await runSendNowStep(id, mode);
+      if (disposed || lifecycleGeneration !== generation || step.cancelled) {
+        delete sendStates[id];
+        return;
+      }
+      const { outcome } = step;
       if (outcome === 'delivered') onsenddelivered?.(id);
       if (messages.some((entry) => entry.id === id)) sendStates[id] = outcome ?? undefined;
+      if (outcome === 'queued' || outcome === 'quarantined') expanded = true;
     } catch (error) {
+      if (disposed || lifecycleGeneration !== generation) {
+        delete sendStates[id];
+        return;
+      }
       if (messages.some((entry) => entry.id === id)) {
         delete sendStates[id];
         sendErrors[id] = m.chat_queuedMessages_sendFailed_error({
           error: error instanceof Error ? error.message : String(error),
         });
+        expanded = true;
       }
     } finally {
       sendingIds.delete(id);
+      delete steeringIds[id];
     }
   }
 
@@ -924,7 +1098,7 @@
   function handleDisplayKeydown(event: KeyboardEvent, message: QueuedMessage) {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      void handleSendNow(message.id);
+      void handleSendNow(message.id, shouldSteerForceSend() ? 'steer' : undefined);
     } else if (event.key === 'Enter' || event.key === 'F2') {
       event.preventDefault();
       void startEdit(message);
@@ -956,6 +1130,46 @@
     void startEdit(last, true);
     return true;
   }
+
+  /**
+   * Exposed function for parent composers when the user triggers `chat.force-send`
+   * on a blank input. Sends ready queued messages immediately, respecting steer
+   * vs. interrupt based on whether steer is supported and enabled.
+   */
+  export function forceSendQueued(): boolean {
+    if (disabled || busy || batchBlocked) return false;
+    const ids = readySendIds();
+    if (ids.length === 0) return false;
+    if (shouldSteerForceSend()) {
+      if (!canSendNow) return false;
+      if (ids.length === 1) {
+        void handleSendNow(ids[0], 'steer');
+        return true;
+      }
+      void handleSteerBatch(ids);
+      return true;
+    }
+    if (ids.length === 1) {
+      if (canSendNow) {
+        void handleSendNow(ids[0]);
+        return true;
+      }
+      if (onsendall) {
+        void handleBulkAction('send');
+        return true;
+      }
+      return false;
+    }
+    if (canSendAll) {
+      void handleBulkAction('send');
+      return true;
+    }
+    if (canSendNow) {
+      void handleSendNow(ids[0]);
+      return true;
+    }
+    return false;
+  }
 </script>
 
 {#snippet messageActions(message: QueuedMessage)}
@@ -971,7 +1185,8 @@
       isSending(message.id) ||
       mutationBlocked(message.id) ||
       (!storeBacked && !onremove && batchBlocked)}
-    sending={sendStates[message.id] === 'sending'}
+    sending={sendStates[message.id] === 'sending' && !steeringIds[message.id]}
+    steering={sendStates[message.id] === 'sending' && !!steeringIds[message.id]}
     sendLabel={!canSendNow ? m.chat_queuedMessages_sendAll_ariaLabel() : undefined}
     sendTooltip={!canSendNow ? m.chat_queuedMessages_sendAll_label() : undefined}
     onedit={() => {
@@ -986,6 +1201,11 @@
             void handleBulkAction('send');
           }
         : undefined}
+    onsteer={canSteer
+      ? () => {
+          void handleSendNow(message.id, 'steer');
+        }
+      : undefined}
     onremove={() => {
       if (storeBacked || onremove) handleRemove(message.id);
       else if (singleMessage && onclearall) void handleBulkAction('clear');
@@ -1080,7 +1300,7 @@
       </Button>
       {#if !disabled}
         {#if singleMessage}
-          {#if !editingId || !findQueuedMessageForEdit([singleMessage], editingId)}
+          {#if (!editingId || !findQueuedMessageForEdit([singleMessage], editingId)) && hasMessageActions(singleMessage)}
             <div class="flex shrink-0 items-center" data-testid="queued-message-actions">
               {@render messageActions(singleMessage)}
             </div>
@@ -1295,7 +1515,7 @@
                           </div>
                         {/each}
                       </div>
-                      {#if !disabled && !singleMessage}
+                      {#if !disabled && !singleMessage && hasMessageActions(message)}
                         <div
                           class="queued-message-actions {QUEUE_ACTION_CLUSTER_CLASS}"
                           data-testid="queued-message-actions"

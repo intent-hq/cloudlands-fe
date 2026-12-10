@@ -50,9 +50,14 @@
     selectProviderProfileMutations,
     selectProviderProfileSetups,
   } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
-  import type { ProviderProfileSetup } from '$store/renderer/slices/provider-settings/provider-settings-types';
+  import type {
+    ProviderProfileSetup,
+    ProviderProfileStatus,
+  } from '$store/renderer/slices/provider-settings/provider-settings-types';
   import { selectIsDaemonAppOwned } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
   import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
+  import { selectProviderAuthFlowSupported } from '$features/providers/provider-auth-flow-selectors';
+  import { claudeAuthFlowRequested } from '$features/providers/provider-auth-flow-slice';
   import { selectRemoteReadyProfilesVisible } from '$features/remote-machines/remote-machines-selectors';
   import { advancedEditRemoteChange } from '$lib/provider-remote-ready';
   import ProviderProfileKindDialog from './profile-kinds/ProviderProfileKindDialog.svelte';
@@ -68,6 +73,9 @@
     static?: boolean;
     /** Different login: the row's ⋯ → Log In (terminal sign-in tracked on the row). */
     onLogIn?: () => void;
+    /** Different login: the row's last sign-in check and account. */
+    signInStatus?: ProviderProfileStatus;
+    signInEmail?: string;
   }
 
   let {
@@ -77,6 +85,8 @@
     profile,
     static: staticPosition = false,
     onLogIn,
+    signInStatus,
+    signInEmail,
   }: Props = $props();
 
   const setups$ = selectProviderProfileSetups();
@@ -85,6 +95,7 @@
   // An orchestrator runs no provider: a replaced key gets a format check, not a test prompt.
   const orchestrator$ = selectIsOrchestratorBackend();
   const remoteReady$ = selectRemoteReadyProfilesVisible();
+  const authFlowSupported$ = selectProviderAuthFlowSupported();
   const newId = () => crypto.randomUUID();
 
   let kind = $state<ProfileKind>('advanced');
@@ -324,6 +335,30 @@
     );
   }
 
+  function guidedTokenSignIn() {
+    const trimmed = name.trim();
+    dismissSetup();
+    open = false;
+    appStore.dispatch(
+      claudeAuthFlowRequested(
+        {
+          providerId: 'claude-code',
+          mode: 'setupToken',
+          profileId: profile.id,
+          ...(trimmed ? { profileName: trimmed } : {}),
+          backup,
+        },
+        {
+          kind: 'setupToken',
+          providerId: 'claude-code',
+          profileId: profile.id,
+          profileName: trimmed || profile.name,
+          backup,
+        },
+      ),
+    );
+  }
+
   /** Close first so the bottom terminal is usable; the row tracks the sign-in. */
   function signInToSavedFolder() {
     open = false;
@@ -366,6 +401,8 @@
   bind:backup
   savedName={profile.name}
   savedFolderPath={facts.folder}
+  {signInStatus}
+  {signInEmail}
   remoteDaemon={!$appOwned$}
   {signIn}
   nameError={errors.name}
@@ -386,4 +423,7 @@
   onSave={save}
   onSignIn={signInToSavedFolder}
   onSwitchToAdvanced={switchToAdvanced}
+  onGuidedTokenSignIn={provider === 'claude' && $authFlowSupported$ && !$orchestrator$
+    ? guidedTokenSignIn
+    : undefined}
 />

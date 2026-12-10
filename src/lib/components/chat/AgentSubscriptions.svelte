@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { truncatedTitle } from '$lib/actions/observe-overflow';
   import { openAssistantAgentFromEvent } from '$lib/utils/assistant-agent-link';
   import { isTextEntryTarget } from '$lib/utils/text-entry';
   import { CHAT_OPERATIONAL_ICON_CLASS } from './operational-disclosure-row';
@@ -30,6 +31,8 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { writable } from 'svelte/store';
   import AgentCard from './AgentCard.svelte';
+  import AgentAvatarWithState from '$features/agent/components/agent-avatar/AgentAvatarWithState.svelte';
+  import { getAgentAvatarStateLabel } from '$features/agent/components/agent-avatar/avatar-state-label';
   import { uniqueAgentIds } from './delegation-ordering';
   import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
   import { m } from '$shared/paraglide/messages.js';
@@ -102,6 +105,8 @@
   import { findSourcePanelId } from '$lib/utils/workspace-navigation';
   import { isCmdClickModifier } from '$shared/utils/link-helpers';
   import { dispatchWindowEvent } from '$lib/utils/window-events';
+  import { useWatchTray } from './watch-tray-context';
+  import WatchPill from './WatchPill.svelte';
   import {
     getEventSubscriptionsExpanded,
     getFinishedAgentsExpanded,
@@ -129,6 +134,7 @@
     agentId: string;
     compact?: boolean;
     embedded?: boolean;
+    plainList?: boolean;
     visible?: boolean;
     /** Whether the owning chat and surrounding disclosure are displayed. */
     isActive?: boolean;
@@ -160,6 +166,7 @@
     compact = false,
     isActive = true,
     embedded = false,
+    plainList = false,
     visible = $bindable(false),
     count = $bindable(0),
     participantAgentIds = $bindable([]),
@@ -168,6 +175,7 @@
     forceWaitingHeader = false,
     sharesCardDisclosure = false,
   }: Props = $props();
+  const tray = useWatchTray();
   const componentId = $props.id();
   const waitingAgentListId = `waiting-agent-list-${componentId}`;
   const finishedAgentListId = `finished-agent-list-${componentId}`;
@@ -543,7 +551,8 @@
   let retainedTranscriptKey = '';
   $effect(() => {
     const nextWorkspaceId = isolatedPreview || !workspaceId ? null : workspaceId;
-    const agentIds = nextWorkspaceId ? retainedTranscriptRows.map((row) => row.agentId) : [];
+    const agentIds =
+      nextWorkspaceId && isActive ? retainedTranscriptRows.map((row) => row.agentId) : [];
     const nextKey = nextWorkspaceId ? `${nextWorkspaceId}\u001e${agentIds.join('\u001f')}` : '';
     if (nextKey === retainedTranscriptKey) return;
     const previousWorkspaceId = retainedTranscriptWorkspaceId;
@@ -733,6 +742,50 @@
   }
 </script>
 
+{#snippet oneShotActions(row: WaitingAgentRow, finished: boolean)}
+  {@const watchedAgentId = row.agentId}
+  {#if !isCompleted && !isolatedPreview}
+    {#if !finished}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={m.chat_agentSubscriptions_stopAgent_tooltip()}
+        title={m.chat_agentSubscriptions_stopAgent_tooltip()}
+        class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-ghost opacity-0 transition-opacity hover:text-muted-foreground/70 focus-visible:opacity-100 group-hover/watch:opacity-100 group-focus-within/watch:opacity-100"
+        data-testid="one-shot-stop"
+        disabled={$mutation$?.status === 'pending' &&
+          $mutation$.operation.kind === 'stop' &&
+          $mutation$.agentId === watchedAgentId}
+        onclick={(e) => {
+          e.stopPropagation();
+          void stopWatchedAgent(watchedAgentId);
+        }}
+      >
+        <Fa icon={faStop} class="h-3.5! w-3.5!" />
+      </Button>
+    {/if}
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      aria-label={m.chat_agentSubscriptions_cancelWatch_tooltip()}
+      title={m.chat_agentSubscriptions_cancelWatch_tooltip()}
+      class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-ghost opacity-0 transition-opacity hover:text-muted-foreground/70 focus-visible:opacity-100 group-hover/watch:opacity-100 group-focus-within/watch:opacity-100"
+      data-testid="one-shot-cancel"
+      disabled={$mutation$?.status === 'pending' &&
+        $mutation$.operation.kind === 'cancelSubscriptions' &&
+        $mutation$.agentId === agentId}
+      onclick={(e) => {
+        e.stopPropagation();
+        void cancelWatch(row);
+      }}
+    >
+      <Fa icon={faXmark} class="h-3.5! w-3.5!" />
+    </Button>
+  {/if}
+{/snippet}
+
 {#snippet watchedAgentRow(row: WaitingAgentRow, finished: boolean)}
   {@const watchedAgentId = row.agentId}
   <div
@@ -742,48 +795,7 @@
     data-subscription-motion-row={finished ? 'finished' : 'waiting'}
     transition:safeSubscriptionRowTransition
   >
-    {#snippet oneShotActions()}
-      {#if !isCompleted && !isolatedPreview}
-        {#if !finished}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={m.chat_agentSubscriptions_stopAgent_tooltip()}
-            title={m.chat_agentSubscriptions_stopAgent_tooltip()}
-            class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-ghost opacity-0 transition-opacity hover:text-muted-foreground/70 focus-visible:opacity-100 group-hover/watch:opacity-100 group-focus-within/watch:opacity-100"
-            data-testid="one-shot-stop"
-            disabled={$mutation$?.status === 'pending' &&
-              $mutation$.operation.kind === 'stop' &&
-              $mutation$.agentId === watchedAgentId}
-            onclick={(e) => {
-              e.stopPropagation();
-              void stopWatchedAgent(watchedAgentId);
-            }}
-          >
-            <Fa icon={faStop} class="h-3.5! w-3.5!" />
-          </Button>
-        {/if}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={m.chat_agentSubscriptions_cancelWatch_tooltip()}
-          title={m.chat_agentSubscriptions_cancelWatch_tooltip()}
-          class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-ghost opacity-0 transition-opacity hover:text-muted-foreground/70 focus-visible:opacity-100 group-hover/watch:opacity-100 group-focus-within/watch:opacity-100"
-          data-testid="one-shot-cancel"
-          disabled={$mutation$?.status === 'pending' &&
-            $mutation$.operation.kind === 'cancelSubscriptions' &&
-            $mutation$.agentId === agentId}
-          onclick={(e) => {
-            e.stopPropagation();
-            void cancelWatch(row);
-          }}
-        >
-          <Fa icon={faXmark} class="h-3.5! w-3.5!" />
-        </Button>
-      {/if}
-    {/snippet}
+    {#snippet rowActions()}{@render oneShotActions(row, finished)}{/snippet}
     <AgentCard
       agentId={watchedAgentId}
       agentName={row.agentName}
@@ -791,7 +803,7 @@
       isCompleted={finished}
       taskProgress={taskProgressByAgentId[watchedAgentId] ?? []}
       taskProgressPresentation="checklist"
-      headerActions={oneShotActions}
+      headerActions={rowActions}
       inline
       inlineRowClass={SUBSCRIPTION_ROW_GEOMETRY_CLASS}
       typographyClass={SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS}
@@ -860,7 +872,64 @@
   </div>
 {/if}
 
-{#if showSubscriptionRow}
+{#if showSubscriptionRow && plainList}
+  <div class="flex min-w-0 flex-col {tray ? '' : 'gap-1'}" data-testid="one-shot-agent-list">
+    {#each waitingAgentRows as row (row.agentId)}
+      {@const avatar = getHeaderStackItems([row])[0]}
+      {@const agentName =
+        row.agentName ||
+        selectAgentSessionsById.select(rendererState)[row.agentId]?.name ||
+        m.chat_shared_agentName_fallback()}
+      <div class="group/watch relative flex min-w-0 items-center">
+        {#if tray}
+          <WatchPill
+            label={agentName}
+            status={getAgentAvatarStateLabel(avatar.state ?? 'idle')}
+            watchId={`agent-${row.agentId}`}
+            onclick={(event) => openWatchedAgent(event, row.agentId)}
+          >
+            {#snippet leading()}<AgentAvatarWithState
+                agentId={row.agentId}
+                specialist={avatar.specialist}
+                state={avatar.state}
+                variant="standard"
+              />{/snippet}
+          </WatchPill>
+        {:else}
+          <Button
+            variant="plain"
+            wrapContent={false}
+            class="type-body h-8 min-w-0 flex-1 shrink justify-start gap-2 rounded-sm text-left"
+            data-agent-id={row.agentId}
+            onclick={(event) => openWatchedAgent(event, row.agentId)}
+          >
+            <AgentAvatarWithState
+              agentId={row.agentId}
+              specialist={avatar.specialist}
+              state={avatar.state}
+              variant="standard"
+            />
+            <span class="min-w-0 flex-1 truncate text-foreground" use:truncatedTitle={agentName}
+              >{agentName}</span
+            >
+            <span class="shrink-0 text-muted-foreground"
+              >{getAgentAvatarStateLabel(avatar.state ?? 'idle')}</span
+            >
+          </Button>
+        {/if}
+        {#if !isCompleted && !isolatedPreview}
+          <div
+            class="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-1 pl-2 opacity-0 {tray
+              ? 'rounded-e-md bg-muted pe-2'
+              : 'bg-popover'} transition-opacity group-focus-within/watch:pointer-events-auto group-focus-within/watch:opacity-100 group-hover/watch:pointer-events-auto group-hover/watch:opacity-100"
+          >
+            {@render oneShotActions(row, finishedAgentIdSet.has(row.agentId))}
+          </div>
+        {/if}
+      </div>
+    {/each}
+  </div>
+{:else if showSubscriptionRow}
   <div
     bind:this={subscriptionCardElement}
     class="{SUBSCRIPTION_CARD_CONTAINMENT_CLASS} {embedded ? '' : SUBSCRIPTION_CARD_SURFACE_CLASS}"

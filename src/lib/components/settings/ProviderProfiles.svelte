@@ -10,8 +10,11 @@
    * With any named profile, the provider's Default configuration (the bare
    * base provider, where backup failover starts) is pinned as the first row:
    * it cannot be moved and nothing can be dropped above it. It shows its saved
-   * name, plus a Default pill unless that name is already "Default". The app's
-   * default model/provider is not labelled here (Default model owns it).
+   * custom name (else its signed-in account, else "Your own setup") with a
+   * Default pill. It has no ⋯ menu: the provider's ⋯ holds the Default
+   * configuration's actions next to the provider-wide ones, so they never move
+   * when the first profile is added. The app's default model/provider is not
+   * labelled here (Default model owns it).
    *
    * A Different-login profile (its folder variable readable, so not an older
    * daemon's masked read) has ⋯ → Log In: the terminal sign-in on the folder
@@ -24,8 +27,8 @@
    * Different-login profile names the folder that stays on disk.
    *
    * With remote-ready profiles, every configuration marked for remote
-   * machines carries a Remote Ready pill, and the Default row's ⋯ menu holds
-   * "Use on remote machines".
+   * machines carries a Remote Ready pill, and the provider's ⋯ menu holds the
+   * Default's "Use on remote machines".
    */
   import {
     faArrowsRotate,
@@ -84,14 +87,13 @@
     selectProviderLoadingMap,
     selectProviderStatusMap,
   } from '$store/renderer/slices/agent-availability/agent-availability-selectors';
-  import { checkSingleProviderRequested } from '$store/renderer/slices/agent-availability/agent-availability-slice';
   import { selectIsDaemonAppOwned } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
   import ProviderProfileDialog from './ProviderProfileDialog.svelte';
   import ProviderProfileEditDialog from './ProviderProfileEditDialog.svelte';
   import { profileProviderFromBaseId } from '$lib/provider-profile-kinds';
   import ProviderFastModeMenuItems from './ProviderFastModeMenuItems.svelte';
-  import ProviderRemoteMenuItems from './ProviderRemoteMenuItems.svelte';
   import RemoteReadyPill from './RemoteReadyPill.svelte';
+  import { defaultConfigLabel } from '$lib/provider-default-label';
   import { selectRemoteReadyProfilesVisible } from '$features/remote-machines/remote-machines-selectors';
   import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
   import ProfileDeleteConfirm from './profile-kinds/ProfileDeleteConfirm.svelte';
@@ -99,11 +101,9 @@
   interface Props {
     providerId: string;
     providerName: string;
-    /** Opens the page-level Default configuration dialog for this provider. */
-    onEditDefault: () => void;
   }
 
-  let { providerId, providerName, onEditDefault }: Props = $props();
+  let { providerId, providerName }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   const profiles$ = selectProviderProfilesForBase(providerId);
@@ -133,27 +133,22 @@
   let editing = $state<ProviderProfile | undefined>(undefined);
   const DEFAULT_NAME = m.chat_modelPicker_defaultProfile_name();
   // The daemon stores the unrenamed Default as the English literal "Default"
-  // (any case); like the Default dialog, that reads as the localized name with
-  // no pill. A blank or absent saved name (older daemons) reads the same.
+  // (any case); a blank or absent saved name (older daemons) reads the same.
   const savedDefaultName = $derived($defaultConfig$?.name.trim() ?? '');
-  const isRenamedDefault = $derived(
-    savedDefaultName !== '' && savedDefaultName.toLowerCase() !== 'default',
+  // An unrenamed Default is named by the account it signs in with, when the
+  // last check reported one, else "Your own setup"; the Default pill says
+  // which row it is.
+  const defaultName = $derived(
+    defaultConfigLabel(savedDefaultName, $providerStatusMap$[providerId]?.authDetails),
   );
-  const defaultName = $derived(isRenamedDefault ? savedDefaultName : DEFAULT_NAME);
-  // Background availability sweeps keep the last status (like the provider
-  // rows); only a Recheck from this row shows Checking… until it settles.
-  // 'requested' until the check starts, then 'running' until it settles.
-  let recheck = $state<'requested' | 'running' | null>(null);
+  // Sweeps and a Recheck keep the last status (like the provider rows); the
+  // row shows Checking… only before the first status arrives.
   const providerLoading = $derived($providerLoadingMap$[providerId] === true);
-  $effect(() => {
-    if (recheck === 'requested' && providerLoading) recheck = 'running';
-    else if (recheck === 'running' && !providerLoading) recheck = null;
-  });
   // The Default configuration is the bare base provider: its status is the
   // provider's own availability check.
   const defaultStatus = $derived.by((): ProviderProfileStatus => {
     const status = $providerStatusMap$[providerId];
-    if (recheck !== null || (providerLoading && !status)) return 'checking';
+    if (providerLoading && !status) return 'checking';
     if (!status?.available) return 'configured';
     if (status.authenticated === false) return 'error';
     return isProviderAuthenticationReady(providerId, status.authenticated) ? 'ready' : 'configured';
@@ -219,6 +214,10 @@
   $effect(() => {
     for (const { setup, profileId } of rowSetups) {
       const profile = $profiles$.find((item) => item.id === profileId);
+      if (setup.phase === 'guidedSignIn') {
+        stopTracking(setup.id);
+        continue;
+      }
       if (setup.phase === 'waiting') {
         if (waitToasted.has(setup.id)) continue;
         waitToasted.add(setup.id);
@@ -529,76 +528,18 @@
               <span class="truncate type-body text-foreground" title={defaultName}
                 >{defaultName}</span
               >
-              {#if isRenamedDefault}
-                <span
-                  class="shrink-0 rounded-full bg-muted px-2 py-0.5 type-caption text-subtle"
-                  data-testid="provider-profile-default-badge"
-                >
-                  {DEFAULT_NAME}
-                </span>
-              {/if}
+              <span
+                class="shrink-0 rounded-full bg-muted px-2 py-0.5 type-caption text-subtle"
+                data-testid="provider-profile-default-badge"
+              >
+                {DEFAULT_NAME}
+              </span>
               {#if $remoteReady$ && $defaultConfig$?.remoteCompatible === true}
                 <RemoteReadyPill />
               {/if}
             </div>
             <div class="flex shrink-0 items-center gap-2 type-caption">
               {#if !$orchestrator$}{@render statusLabel(defaultStatus)}{/if}
-              <Menu.Root>
-                <Menu.Trigger>
-                  {#snippet child({ props })}
-                    <Button
-                      {...props}
-                      variant="ghost-light"
-                      size="icon-xs"
-                      aria-label={m.settings_providerProfiles_actions_ariaLabel({
-                        name: defaultName,
-                      })}
-                    >
-                      <KebabIcon class="size-3.5" />
-                    </Button>
-                  {/snippet}
-                </Menu.Trigger>
-                <Menu.Content
-                  align="end"
-                  aria-label={m.settings_providerProfiles_actions_ariaLabel({ name: defaultName })}
-                >
-                  <div
-                    class={$remoteReady$ || (offersFastMode && providerId !== 'codex')
-                      ? 'w-64'
-                      : 'w-56'}
-                  >
-                    {#if offersFastMode}
-                      <ProviderFastModeMenuItems providerRef={providerId} />
-                      <Menu.Separator />
-                    {/if}
-                    {#if $remoteReady$}
-                      <ProviderRemoteMenuItems {providerId} />
-                      <Menu.Separator />
-                    {/if}
-                    <Menu.Item class="cursor-pointer text-foreground" onSelect={onEditDefault}>
-                      <span class="flex size-4 shrink-0 items-center justify-center">
-                        <Fa icon={faPen} class="size-3.5 text-muted-foreground" />
-                      </span>
-                      {m.settings_providerProfiles_edit_label()}
-                    </Menu.Item>
-                    {#if !$orchestrator$}
-                      <Menu.Item
-                        class="cursor-pointer text-foreground"
-                        disabled={defaultStatus === 'checking'}
-                        onSelect={() => {
-                          recheck = 'requested';
-                          appStore.dispatch(checkSingleProviderRequested(providerId));
-                        }}
-                      >
-                        <span class="flex size-4 shrink-0 items-center justify-center">
-                          <Fa icon={faArrowsRotate} class="size-3.5 text-muted-foreground" />
-                        </span>
-                        {m.settings_providers_recheck_label()}
-                      </Menu.Item>
-                    {/if}
-                  </div>
-                </Menu.Content>
-              </Menu.Root>
             </div>
           </div>
         </li>
@@ -815,6 +756,10 @@
       provider={kindProvider}
       profile={editedProfile}
       onLogIn={() => logIn(editedProfile)}
+      signInStatus={$orchestrator$ ? undefined : ($status$[editedProfile.id] ?? 'configured')}
+      signInEmail={kindProvider === 'claude' && $status$[editedProfile.id] === 'ready'
+        ? $identity$[editedProfile.id]
+        : undefined}
     />
   {/key}
 {:else}

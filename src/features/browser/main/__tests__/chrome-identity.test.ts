@@ -212,18 +212,25 @@ describe('startBrowserChromeIdentity', () => {
   });
 
   it('retries a failed send at most three times, and not for a closed page', async () => {
-    const h = harness({ send: () => Promise.reject(new Error('no target')) });
-    h.page().navigate();
-    await settle();
-    expect(h.send).toHaveBeenCalledTimes(4);
-    expect(h.warn).toHaveBeenCalledTimes(4);
+    vi.useFakeTimers();
+    try {
+      const h = harness({ send: () => Promise.reject(new Error('no target')) });
+      h.page().navigate();
+      // Drains every retry timer, so a fifth send would show up here too.
+      await vi.runAllTimersAsync();
+      expect(h.send).toHaveBeenCalledTimes(4);
+      expect(h.warn).toHaveBeenCalledTimes(4);
+      expect(vi.getTimerCount()).toBe(0);
 
-    const closed = harness({ send: () => Promise.reject(new Error('closed')) });
-    const page = closed.page();
-    page.navigate();
-    page.destroy();
-    await settle();
-    expect(closed.send).toHaveBeenCalledTimes(1);
-    expect(closed.warn).not.toHaveBeenCalled();
+      const closed = harness({ send: () => Promise.reject(new Error('closed')) });
+      const page = closed.page();
+      page.navigate();
+      page.destroy();
+      await vi.runAllTimersAsync();
+      expect(closed.send).toHaveBeenCalledTimes(1);
+      expect(closed.warn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

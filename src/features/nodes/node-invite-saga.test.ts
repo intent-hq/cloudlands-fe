@@ -22,7 +22,6 @@ vi.mock('$lib/utils/workspace-navigation', () => ({ navigateToSettings: ui.navig
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { store } from '$store/renderer/store';
 import { connectionsListReceived } from '$store/renderer/slices/connections/connections-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import {
   remoteMachinesLoaded,
   remoteMachinesRefreshRequested,
@@ -90,16 +89,7 @@ function submit(text: string) {
 const calls = (name: string) => invoke.mock.calls.filter(([channelName]) => channelName === name);
 const types = () => seen.map((action) => action.type);
 
-function setSupport({
-  labs,
-  supported,
-  claimInvites,
-}: {
-  labs: boolean;
-  supported: boolean;
-  claimInvites: boolean;
-}) {
-  store.dispatch(setLabsRemoteAgentsEnabled(labs));
+function setSupport({ supported, claimInvites }: { supported: boolean; claimInvites: boolean }) {
   store.dispatch(
     remoteMachinesLoaded({
       supported,
@@ -129,7 +119,7 @@ beforeEach(() => {
       windowBackendId: 'build-box',
     }),
   );
-  setSupport({ labs: true, supported: true, claimInvites: true });
+  setSupport({ supported: true, claimInvites: true });
   store.dispatch(rowHighlighted(null));
   store.dispatch(pasteClosed());
   inspectReply = { ok: true, pendingId: 'inv-p1', label: 'GPU rig' };
@@ -304,17 +294,8 @@ describe('paste an intent://node link', () => {
 });
 
 describe('refusals', () => {
-  it('refuses while Labs Remote agents is off: no dialog, nothing claimed', async () => {
-    setSupport({ labs: false, supported: true, claimInvites: true });
-    submit(LINK);
-    await vi.waitFor(() => expect(store.state.nodes.paste.error?.code).toBe('labs-off'));
-    expect(ui.confirm).not.toHaveBeenCalled();
-    expect(calls(CHANNELS.INVITE_CLAIM)).toHaveLength(0);
-    expect(calls(CHANNELS.INVITE_DISCARD)).toHaveLength(1);
-  });
-
   it('refuses when the backend cannot run agents on other machines, after reading it again', async () => {
-    setSupport({ labs: true, supported: false, claimInvites: false });
+    setSupport({ supported: false, claimInvites: false });
     submit(LINK);
     await vi.waitFor(() => expect(types()).toContain(remoteMachinesRefreshRequested.toString()));
     dispatch(
@@ -331,7 +312,7 @@ describe('refusals', () => {
   });
 
   it('refuses when the backend runs remote agents but cannot claim node links', async () => {
-    setSupport({ labs: true, supported: true, claimInvites: false });
+    setSupport({ supported: true, claimInvites: false });
     submit(LINK);
     await vi.waitFor(() => expect(types()).toContain(remoteMachinesRefreshRequested.toString()));
     dispatch(
@@ -348,7 +329,7 @@ describe('refusals', () => {
   });
 
   it('proceeds when a fresh read shows the backend can claim', async () => {
-    setSupport({ labs: true, supported: true, claimInvites: false });
+    setSupport({ supported: true, claimInvites: false });
     submit(LINK);
     await vi.waitFor(() => expect(types()).toContain(remoteMachinesRefreshRequested.toString()));
     dispatch(
@@ -364,7 +345,7 @@ describe('refusals', () => {
   });
 
   it('Cancel while support is checked stops before the dialog', async () => {
-    setSupport({ labs: true, supported: false, claimInvites: false });
+    setSupport({ supported: false, claimInvites: false });
     submit(LINK);
     await vi.waitFor(() => expect(types()).toContain(remoteMachinesRefreshRequested.toString()));
     dispatch(pasteClosed());
@@ -392,16 +373,5 @@ describe('a node link opened from outside the app', () => {
     dispatch(nodeInviteReceived({ pendingId: 'inv-os', label: 'GPU rig' }));
     await vi.waitFor(() => expect(ui.error).toHaveBeenCalled());
     expect(ui.error.mock.calls[0][0]).toContain('already used');
-  });
-
-  it('refuses while Labs Remote agents is off and drops the held link', async () => {
-    setSupport({ labs: false, supported: true, claimInvites: true });
-    dispatch(nodeInviteReceived({ pendingId: 'inv-os', label: 'GPU rig' }));
-    await vi.waitFor(() => expect(ui.error).toHaveBeenCalled());
-    expect(ui.error.mock.calls[0][0]).toContain('Settings → Labs');
-    expect(calls(CHANNELS.INVITE_DISCARD)).toEqual([
-      [CHANNELS.INVITE_DISCARD, { pendingId: 'inv-os' }],
-    ]);
-    expect(ui.confirm).not.toHaveBeenCalled();
   });
 });

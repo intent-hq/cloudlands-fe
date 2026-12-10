@@ -12,10 +12,18 @@ function main() {
   const method = args.includes('--method') ? args[args.indexOf('--method') + 1] : 'GET';
   const body = args.includes('--input') ? JSON.parse(readFileSync(0, 'utf8')) : undefined;
   state.calls.push({ args, method, body });
+  let link = '';
   const finish = (result) => {
     writeFileSync(path, JSON.stringify(state));
+    // Like `gh api --include`: status line and headers, a blank line, then the body.
+    if (args.includes('--include')) process.stdout.write(`HTTP/2.0 200 OK\r\n${link}\r\n`);
     process.stdout.write(Buffer.isBuffer(result) ? result : JSON.stringify(result));
     process.exit(0);
+  };
+  const reject = (message) => {
+    writeFileSync(path, JSON.stringify(state));
+    process.stderr.write(`gh: ${message}`);
+    process.exit(1);
   };
   if (args[0] !== 'api' || state.fail?.some((s) => endpoint.includes(s))) {
     writeFileSync(path, JSON.stringify(state));
@@ -23,10 +31,35 @@ function main() {
     process.exit(1);
   }
   const url = new URL(endpoint, 'https://api.github.com/');
-  const page = Number(url.searchParams.get('page') ?? 1);
-  const paged = (items) => items.slice((page - 1) * 100, page * 100);
   const source = '/repos/intent-hq/cloudlands-fe';
   const tracker = '/repos/intent-hq/intent';
+  // Link headers name repositories by numeric ID, as GitHub does.
+  const ids = { 1: tracker, 2: source };
+  const route = /^\/repositories\/(\d+)(\/.*)$/.exec(url.pathname);
+  if (route) url.pathname = ids[route[1]] + route[2];
+  const page = Number(url.searchParams.get('page') ?? 1);
+  const size = Number(url.searchParams.get('per_page') ?? 30);
+  const after = url.searchParams.get('after');
+  // GitHub rejects deep page numbers on large issue lists; only its cursor links go further.
+  const cursored = url.pathname === `${tracker}/issues` && method === 'GET';
+  if (cursored && !after && page > (state.pageLimit ?? Infinity))
+    reject(
+      'Pagination with the page parameter is not supported for large datasets, please use cursor based pagination (after/before) (HTTP 422)',
+    );
+  const paged = (items) => {
+    const start =
+      cursored && after ? Number(Buffer.from(after, 'base64').toString()) : (page - 1) * size;
+    if (start + size < items.length) {
+      const next = new URL(url);
+      const id = Object.keys(ids).find((k) => url.pathname.startsWith(ids[k]));
+      next.pathname = `/repositories/${id}${url.pathname.slice(ids[id].length)}`;
+      next.searchParams.set('page', String(page + 1));
+      if (cursored)
+        next.searchParams.set('after', Buffer.from(String(start + size)).toString('base64'));
+      link = `Link: <${next}>; rel="next"\r\n`;
+    }
+    return items.slice(start, start + size);
+  };
   if (url.pathname === `${source}/actions/runs/${state.run.id}`) finish(state.run);
   if (url.pathname.endsWith(`/actions/runs/${state.run.id}/jobs`))
     finish({ total_count: state.jobs.length, jobs: paged(state.jobs) });

@@ -2,7 +2,7 @@ import type { AgentMessage, AgentSession } from '$shared/types';
 import type { Readable } from 'svelte/store';
 import { readable, writable } from 'svelte/store';
 import { Store } from '@themislib/themis/svelte-store';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const sagasModule = vi.hoisted(() => ({ loaded: vi.fn() }));
 vi.mock('./sagas', async (importOriginal) => {
@@ -213,6 +213,111 @@ describe('configured app Store', () => {
     for (const [name, reducer] of Object.entries(reducers)) {
       expect(registeredReducers[name]).toBe(reducer);
     }
+  });
+
+  describe('test environment re-initialization', () => {
+    afterEach(() => {
+      delete (window as { __PLAYWRIGHT_CT_STORE_BOOTSTRAP__?: boolean })
+        .__PLAYWRIGHT_CT_STORE_BOOTSTRAP__;
+      appStore.dispose();
+    });
+
+    it('isolates slice state across consecutive init calls without calling the returned cleanup', () => {
+      appStore.init();
+      appStore.dispatch(
+        bulkUpsertSessions([
+          createAgentSession('agent-leaked', [createMessage('msg-1', 'Leaked message')]),
+        ]),
+      );
+      expect(selectAgentMessages.select(appStore.state, 'agent-leaked')).toHaveLength(1);
+
+      appStore.init({ resumeCost: { promptEnabled: true } });
+
+      expect(selectAgentMessages.select(appStore.state, 'agent-leaked')).toEqual([]);
+      expect(appStore.state.resumeCost.promptEnabled).toBe(true);
+
+      appStore.init();
+      expect(appStore.state.resumeCost.promptEnabled).toBeNull();
+    });
+
+    it('ignores a stale cleanup function after a newer init replaces the store context', () => {
+      const staleDispose = appStore.init();
+      appStore.dispatch(
+        bulkUpsertSessions([
+          createAgentSession('agent-old', [createMessage('msg-old', 'Old message')]),
+        ]),
+      );
+
+      const currentDispose = appStore.init();
+      appStore.dispatch(
+        bulkUpsertSessions([
+          createAgentSession('agent-new', [createMessage('msg-new', 'New message')]),
+        ]),
+      );
+
+      staleDispose();
+
+      expect(selectAgentMessages.select(appStore.state, 'agent-old')).toEqual([]);
+      expect(selectAgentMessages.select(appStore.state, 'agent-new')).toHaveLength(1);
+      expect(appStore.dispatch({ type: 'test/afterStaleDispose' })).toEqual({
+        type: 'test/afterStaleDispose',
+      });
+
+      currentDispose();
+      expect(() => appStore.state).toThrow();
+    });
+
+    it('preserves the existing store context in Playwright CT bootstrap mode', () => {
+      (
+        window as { __PLAYWRIGHT_CT_STORE_BOOTSTRAP__?: boolean }
+      ).__PLAYWRIGHT_CT_STORE_BOOTSTRAP__ = true;
+
+      const firstDispose = appStore.init();
+      appStore.dispatch(
+        bulkUpsertSessions([
+          createAgentSession('agent-ct', [createMessage('msg-ct', 'CT bootstrap')]),
+        ]),
+      );
+
+      const secondDispose = appStore.init({ resumeCost: { promptEnabled: true } });
+      expect(selectAgentMessages.select(appStore.state, 'agent-ct')).toHaveLength(1);
+      expect(appStore.state.resumeCost.promptEnabled).toBeNull();
+
+      secondDispose();
+      expect(selectAgentMessages.select(appStore.state, 'agent-ct')).toHaveLength(1);
+      expect(appStore.dispatch({ type: 'test/afterCtSecondDispose' })).toEqual({
+        type: 'test/afterCtSecondDispose',
+      });
+
+      firstDispose();
+    });
+
+    it('preserves the existing store context outside NODE_ENV=test', () => {
+      const firstDispose = appStore.init();
+      appStore.dispatch(
+        bulkUpsertSessions([
+          createAgentSession('agent-prod', [createMessage('msg-prod', 'Prod state')]),
+        ]),
+      );
+
+      const previousNodeEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'production';
+      try {
+        const secondDispose = appStore.init({ resumeCost: { promptEnabled: true } });
+        expect(selectAgentMessages.select(appStore.state, 'agent-prod')).toHaveLength(1);
+        expect(appStore.state.resumeCost.promptEnabled).toBeNull();
+
+        secondDispose();
+        expect(selectAgentMessages.select(appStore.state, 'agent-prod')).toHaveLength(1);
+        expect(appStore.dispatch({ type: 'test/afterProdSecondDispose' })).toEqual({
+          type: 'test/afterProdSecondDispose',
+        });
+
+        firstDispose();
+      } finally {
+        process.env.NODE_ENV = previousNodeEnv;
+      }
+    });
   });
 });
 

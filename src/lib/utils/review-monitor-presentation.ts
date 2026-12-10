@@ -83,3 +83,62 @@ export function monitorAccessibleLabel(label: string, row: ReviewMonitorExtensio
   const instance = new URL(row.resource.repository.instanceBaseUrl);
   return `${label} (${instance.host}${instance.pathname.replace(/\/$/, '')})`;
 }
+
+export interface ReviewMonitorTrayStatus {
+  label: string;
+  /** A state the user must act on: failing checks, conflicts, requested changes or approvals. */
+  attention: boolean;
+}
+
+/** One short status for a watched review in the composer watch tray. */
+export function reviewMonitorTrayStatus(
+  row: ReviewMonitorRow,
+  now: number = Date.now(),
+): ReviewMonitorTrayStatus {
+  const status = (label: string, attention = false) => ({ label, attention });
+  const pausedUntil =
+    row.pausedUntil ??
+    (row.monitorAvailability?.state === 'backoff' ? row.monitorAvailability.retryAt : undefined);
+  if (pausedUntil && new Date(pausedUntil).getTime() > now)
+    return status(m.chat_watchTray_statusPaused_label());
+  const availability = row.monitorAvailability?.state;
+  if (availability && availability !== 'available' && availability !== 'backoff')
+    return availability === 'pending'
+      ? status(m.chat_watchTray_statusChecking_label())
+      : status(m.chat_eventSubscriptions_needsAttention_label(), true);
+  const snapshot = row.lastSnapshot;
+  if (!snapshot) return status(m.chat_watchTray_statusChecking_label());
+  if (snapshot.isDraft) return status(m.chat_watchTray_statusDraft_label());
+  if (snapshot.state === 'open' && snapshot.isInMergeQueue)
+    return status(m.chat_watchTray_statusMerging_label());
+  if (snapshot.hasConflicts) return status(m.chat_watchTray_statusConflicts_label(), true);
+  if ((snapshot.checks.failingRequired ?? 0) > 0 || (snapshot.checks.failed ?? 0) > 0)
+    return status(m.chat_watchTray_statusChecksFailing_label(), true);
+  if ((snapshot.approvals.changesRequested ?? 0) > 0)
+    return status(m.chat_watchTray_statusChangesRequested_label(), true);
+  if (
+    snapshot.approvals.needed != null &&
+    snapshot.approvals.have !== null &&
+    snapshot.approvals.have < snapshot.approvals.needed
+  )
+    return status(m.chat_watchTray_statusNeedsApproval_label(), true);
+  if ((snapshot.checks.pendingRequired ?? 0) > 0)
+    return status(m.chat_watchTray_statusChecksRunning_label());
+  if (snapshot.isBehind) return status(m.chat_watchTray_statusBehind_label());
+  if (
+    (snapshot.threads.resolutionRequired && snapshot.threads.unresolved !== 0) ||
+    snapshot.mergeable === false ||
+    snapshot.mergeBlockedReason
+  )
+    return status(m.chat_watchTray_statusBlocked_label());
+  if (
+    snapshot.state === 'open' &&
+    !hasUnknownMonitorFacts(snapshot) &&
+    snapshot.mergeable === true &&
+    snapshot.rulesKnown &&
+    snapshot.checks.requiredKnown &&
+    snapshot.approvals.needed != null
+  )
+    return status(m.chat_watchTray_statusReady_label());
+  return status(m.chat_watchTray_statusChecking_label());
+}

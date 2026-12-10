@@ -1,3 +1,5 @@
+import { parseIntentLink } from './utils/intent-link-parser';
+
 type AppUiTargetCategory = 'navigation' | 'settings' | 'workspace' | 'specialist';
 
 export interface AppUiTarget {
@@ -105,6 +107,16 @@ const APP_UI_TARGETS: AppUiTarget[] = [
     description: 'Remote access and Intent Mobile pairing.',
   }),
   settingsTarget({
+    id: 'storage',
+    tab: 'storage',
+    hashAliases: ['storage', 'disk-cleanup'],
+    scrollSelector: '#storage',
+    highlightSelector: '[data-highlight-id="storage"]',
+    label: 'Settings: Storage',
+    route: '/settings?tab=storage#storage',
+    description: 'Disk usage monitoring, consumption rate, and prioritized cleanup.',
+  }),
+  settingsTarget({
     id: 'guest-sessions',
     tab: 'collaboration',
     hashAliases: ['collaboration', 'guest-sessions', 'sharing'],
@@ -146,12 +158,7 @@ const APP_UI_TARGETS: AppUiTarget[] = [
     ['notifications', 'Notifications', 'Notification preferences.', 'app-behavior'],
     ['updates', 'Updates', 'Application update preferences.', 'app-behavior'],
     ['open-in', 'Open In', 'External editor/app launch preferences.', 'app-behavior'],
-    [
-      'github-link-action',
-      'GitHub Links',
-      'GitHub issue and pull request link behavior.',
-      'app-behavior',
-    ],
+    ['github-link-action', 'Links', 'Terminal and GitHub link click behavior.', 'app-behavior'],
     ['agent-features', 'Agent Features', 'Agent feature settings.', 'token-savings'],
     ['font-style', 'Font style', 'Font style settings.', 'display'],
     ['language', 'Language', 'Application language settings.', 'display'],
@@ -334,7 +341,7 @@ export function isResolvableNavTarget(target: unknown): boolean {
   const trimmed = target.trim();
   if (!trimmed) return false;
 
-  if (trimmed.startsWith('intent://')) return true;
+  if (trimmed.startsWith('intent://')) return parseIntentLink(trimmed).valid;
 
   let pathname: string;
   let hash: string;

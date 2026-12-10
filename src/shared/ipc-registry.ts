@@ -12,6 +12,7 @@
  * answers `browserFallback(payload)` where no desktop bridge exists (browser build,
  * tests). Write a custom seeder only when the browser build needs more than that.
  */
+import type { ProviderAuthCallbackRelayResult } from './provider-auth-flow';
 import type { SshSetupDefaults, SshSetupStartResult } from './types/machine-setup';
 import type { MachineRailState } from './types/machine-rail';
 import type { PairLinkCommitResult } from './types/pair-link';
@@ -51,6 +52,22 @@ const machineRailOff = (): MachineRailState => ({
   pendingId: '',
   degradedIds: [],
 });
+// No desktop app holds an app library or app windows.
+const intentAppsOff = () => ({
+  labEnabled: false,
+  supported: false,
+  packages: false,
+  privileged: false,
+  homeDir: null,
+  apps: [],
+  openAppIds: [],
+  error: null,
+  revokeFailure: null,
+});
+const intentAppsUnavailable = () => ({
+  ok: false,
+  error: { code: 'not-supported', message: 'Intent apps need the desktop app' },
+});
 const ok = () => ({ ok: true });
 const notOk = () => ({ ok: false });
 const emptyList = () => [];
@@ -59,6 +76,36 @@ const unknownBackend = () => ({ status: 'unknown-backend' }) satisfies Workspace
 const connectFailed = () => ({ status: 'failed', reason: 'connect-failed' });
 // No main process to test a pair link or hold its credential: nothing is kept.
 const pairLinkFailed = () => ({ ok: false, code: 'failed' }) satisfies PairLinkCommitResult;
+// Fire-and-forget or guarded callers: no main process, nothing to do.
+const none = () => undefined;
+// No main process queues intent:// links for a browser window.
+const noDeepLinks = () => ({ actions: [] });
+const dockPointerUnsupported = () => ({ success: false, supported: false });
+const dockNotShown = () => ({ shown: false });
+// The browser build reports the DOM Fullscreen API state instead.
+const fullScreenFromDocument = () => ({
+  success: true,
+  fullScreen: typeof document !== 'undefined' && !!document.fullscreenElement,
+});
+const autoUpdateUnavailable = () => ({
+  success: false,
+  error: { message: 'Auto-update is not available in this build' },
+});
+// The client reads this as "no notes" and the modal renders its fallback.
+const releaseNotesUnavailable = () => ({
+  success: false,
+  error: { message: 'Release notes are not available in this build' },
+});
+// The note-read saga treats it as "nothing unread computed": no badges, never a throw.
+const userActivityUnavailable = () => ({
+  success: false,
+  error: 'User-activity read tracking is not available in this build',
+});
+// Browser builds fall back to a Blob download when there is no native save dialog.
+const saveMarkdownUnavailable = () => ({
+  success: false,
+  unsupported: true,
+});
 
 export const IPC_CHANNELS = {
   DEV_CONSOLE: {
@@ -260,6 +307,15 @@ export const IPC_CHANNELS = {
     GET_PATHS: 'providers:get-paths',
     CHECK_SINGLE: 'providers:check-single',
   },
+  PROVIDER_AUTH_FLOW: {
+    /** Renderer → main: bind local loopback OAuth callback relay for a remote daemon. */
+    START_CALLBACK_RELAY: forwarded(
+      'provider-auth-flow:start-callback-relay',
+      () => ({ ok: false, unsupported: true }) satisfies ProviderAuthCallbackRelayResult,
+    ),
+    /** Renderer → main: close any active loopback OAuth callback relay. */
+    STOP_CALLBACK_RELAY: forwarded('provider-auth-flow:stop-callback-relay', ok),
+  },
 
   // File Management
   FILE: {
@@ -282,6 +338,7 @@ export const IPC_CHANNELS = {
     GET_DIRECTORY_STATUS: 'file:getDirectoryStatus',
     DOWNLOAD: 'file:download',
     DOWNLOAD_ATTACHMENT: 'file:download-attachment',
+    SAVE_MARKDOWN: forwarded('file:save-markdown', saveMarkdownUnavailable),
   },
 
   // Notes Primitives (ws-block rendering)
@@ -314,9 +371,13 @@ export const IPC_CHANNELS = {
   // App
   APP: {
     SET_BADGE: 'app:set-badge',
-    SET_LANGUAGE_PREFERENCE: 'app:set-language-preference',
+    // Main localizes its menu, native dialogs and notifications; the browser has none.
+    SET_LANGUAGE_PREFERENCE: forwarded('app:set-language-preference', none),
     VERSION: 'app:version',
-    GET_VERSION: 'app:get-version',
+    GET_VERSION: forwarded('app:get-version', none),
+    // { version, commit } of this build, for copied error reports; the browser
+    // build has no main process, so reports fall back to the bundled version.
+    GET_BUILD_INFO: forwarded('app:get-build-info', () => undefined),
     NAME: 'app:name',
     PATH: 'app:path',
     ROOT: 'app:root',
@@ -333,9 +394,9 @@ export const IPC_CHANNELS = {
     /** Main → renderer: show the quit-confirmation modal for a request. */
     SHOW: 'quit-confirmation:show',
     /** Renderer → main (invoke): modal mounted — acknowledges receipt of SHOW. */
-    ACK: 'quit-confirmation:ack',
+    ACK: forwarded('quit-confirmation:ack', none),
     /** Renderer → main (invoke): the user's proceed/cancel decision. */
-    RESPONSE: 'quit-confirmation:response',
+    RESPONSE: forwarded('quit-confirmation:response', none),
     /** Main → renderer: close the modal for a settled/superseded request. */
     DISMISS: 'quit-confirmation:dismiss',
   },
@@ -354,9 +415,9 @@ export const IPC_CHANNELS = {
     /** Main → renderer: show the invite-consent modal for a request. */
     SHOW: 'invite-consent:show',
     /** Renderer → main (invoke): modal mounted — acknowledges receipt of SHOW. */
-    ACK: 'invite-consent:ack',
+    ACK: forwarded('invite-consent:ack', none),
     /** Renderer → main (invoke): the user's `open` / `cancel` decision. */
-    RESPONSE: 'invite-consent:response',
+    RESPONSE: forwarded('invite-consent:response', none),
     /** Main → renderer: close the modal with the request's outcome. */
     DISMISS: 'invite-consent:dismiss',
   },
@@ -369,9 +430,9 @@ export const IPC_CHANNELS = {
     /** Main → renderer: update the phase / labels of the request's modal. */
     UPDATE: 'invite-progress:update',
     /** Renderer → main (invoke): modal mounted — acknowledges receipt of SHOW. */
-    ACK: 'invite-progress:ack',
+    ACK: forwarded('invite-progress:ack', none),
     /** Renderer → main (invoke): the user pressed Cancel. */
-    RESPONSE: 'invite-progress:response',
+    RESPONSE: forwarded('invite-progress:response', none),
     /** Main → renderer: close the modal for a finished/superseded request. */
     DISMISS: 'invite-progress:dismiss',
   },
@@ -382,9 +443,9 @@ export const IPC_CHANNELS = {
     /** Main → renderer: show the invite-notice modal for a request. */
     SHOW: 'invite-notice:show',
     /** Renderer → main (invoke): modal mounted — acknowledges receipt of SHOW. */
-    ACK: 'invite-notice:ack',
+    ACK: forwarded('invite-notice:ack', none),
     /** Renderer → main (invoke): the user acknowledged the notice (OK / Escape / backdrop). */
-    RESPONSE: 'invite-notice:response',
+    RESPONSE: forwarded('invite-notice:response', none),
     /** Main → renderer: close the modal for a superseded request. */
     DISMISS: 'invite-notice:dismiss',
   },
@@ -417,24 +478,24 @@ export const IPC_CHANNELS = {
     TOGGLE_DEVTOOLS: 'window:toggle-devtools',
     MINIMIZE: 'window:minimize',
     MAXIMIZE: 'window:maximize',
-    CLOSE: 'window:close',
+    CLOSE: forwarded('window:close', none),
     CREATE: 'window:create',
     OPEN_NEW: 'window:open-new',
-    SET_THEME: 'window:set-theme',
+    SET_THEME: forwarded('window:set-theme', none),
     // Renderer → main invoke: mirror the "Translucent window" preference onto
     // the native macOS window blur ({ enabled: boolean })
-    SET_TRANSLUCENCY: 'window:set-translucency',
+    SET_TRANSLUCENCY: forwarded('window:set-translucency', none),
     // Renderer → main invoke: mirror the "Auto-hide menu bar" preference onto
     // Linux and Windows windows ({ enabled: boolean })
-    SET_MENU_BAR_AUTO_HIDE: 'window:set-menu-bar-auto-hide',
+    SET_MENU_BAR_AUTO_HIDE: forwarded('window:set-menu-bar-auto-hide', none),
     GET_ZOOM_FACTOR: 'window:get-zoom-factor',
-    SET_TITLE: 'window:set-title',
-    SET_IN_WORKSPACE: 'window:set-in-workspace',
-    SET_OPEN_WORKSPACE_TABS: 'window:set-open-workspace-tabs',
-    SET_BROWSER_FOCUSED: 'window:set-browser-focused',
+    SET_TITLE: forwarded('window:set-title', none),
+    SET_IN_WORKSPACE: forwarded('window:set-in-workspace', none),
+    SET_OPEN_WORKSPACE_TABS: forwarded('window:set-open-workspace-tabs', none),
+    SET_BROWSER_FOCUSED: forwarded('window:set-browser-focused', none),
     SET_FULL_SCREEN: 'window:set-full-screen',
-    GET_FULL_SCREEN: 'window:get-full-screen',
-    SET_DOCK_POINTER_REGION: 'window:set-dock-pointer-region',
+    GET_FULL_SCREEN: forwarded('window:get-full-screen', fullScreenFromDocument),
+    SET_DOCK_POINTER_REGION: forwarded('window:set-dock-pointer-region', dockPointerUnsupported),
     FOCUS_DOCK: 'window:focus-dock',
     GET_DOCK_PLACEMENT: 'window:get-dock-placement',
     UPDATE_DOCK_PLACEMENT: 'window:update-dock-placement',
@@ -443,7 +504,7 @@ export const IPC_CHANNELS = {
     // Dock header double-click: main brings Intent forward as it was, like a click
     // on the app icon (focus the last window, or restore the saved session) → { activated }.
     ACTIVATE_APP: 'window:activate-app',
-    SWITCH_DOCK_BACKEND: 'window:switch-dock-backend',
+    SWITCH_DOCK_BACKEND: forwarded('window:switch-dock-backend', none),
     DOCK_BACKEND_SWITCH_FAILED: 'window:dock-backend-switch-failed',
     DOCK_PLACEMENT_CHANGED: 'window:dock-placement-changed',
     // Main's cursor poll: { inside, x, y, revision } when the pointer enters or leaves
@@ -454,7 +515,7 @@ export const IPC_CHANNELS = {
     DOCK_SHOWN: 'window:dock-shown',
     // One-shot from the dock document: hydrated, presence subscribed and first regions
     // published. Main shows the hidden dock (never focused) only after this.
-    DOCK_RENDERER_READY: 'window:dock-renderer-ready',
+    DOCK_RENDERER_READY: forwarded('window:dock-renderer-ready', dockNotShown),
     // Experimental dock Labs setting, owned by main: get → { enabled },
     // set({ enabled }) → { enabled }, and a { enabled } push to every window.
     GET_DOCK_LAB: 'window:get-dock-lab',
@@ -463,7 +524,7 @@ export const IPC_CHANNELS = {
     // Renderer → main invoke: focus the next open app window (wraps; skips
     // destroyed, hidden, and HUD pop-out windows; minimized windows are
     // restored) → { cycled: boolean, windowCount: number }
-    CYCLE_FOCUS: 'window:cycle-focus',
+    CYCLE_FOCUS: forwarded('window:cycle-focus', none),
   },
 
   DOCK_CONTEXT: {
@@ -730,19 +791,19 @@ export const IPC_CHANNELS = {
   // Browser Debugger (CDP access to embedded browser tabs)
   BROWSER: {
     /** Register a browser tab's webContentsId for CDP access */
-    REGISTER_TAB: 'browser:register-tab',
+    REGISTER_TAB: forwarded('browser:register-tab', none),
     /** Unregister a browser tab when it's closed */
     UNREGISTER_TAB: 'browser:unregister-tab',
     /** Report a visible webview element's bounds for viewport scale-to-fit */
-    REPORT_TAB_BOUNDS: 'browser:report-tab-bounds',
+    REPORT_TAB_BOUNDS: forwarded('browser:report-tab-bounds', none),
     /** Set a browser tab's persisted viewport mode */
-    SET_TAB_VIEWPORT: 'browser:set-tab-viewport',
+    SET_TAB_VIEWPORT: forwarded('browser:set-tab-viewport', none),
     /** Open DevTools for a browser tab and select a panel */
-    OPEN_DEVTOOLS_PANEL: 'browser:open-devtools-panel',
+    OPEN_DEVTOOLS_PANEL: forwarded('browser:open-devtools-panel', none),
     /** Execute code with access to browser CDP API */
     EXEC: 'browser:exec',
     /** Resolve a URL through the loopback rewrite → probe → tunnel pipeline */
-    RESOLVE_URL: 'browser:resolve-url',
+    RESOLVE_URL: forwarded('browser:resolve-url', none),
     /** Focus a browser tab (bring to front) - main->renderer event */
     FOCUS_TAB: 'browser:focus-tab',
     /** Reveal a hidden agent-owned tab into a panel (monorepo#3045) - main->renderer event */
@@ -768,9 +829,9 @@ export const IPC_CHANNELS = {
      */
     AGENT_DRAWING: 'browser:agent-drawing',
     /** Report the workspaces this window hosts in the background (renderer->main) */
-    BACKGROUND_HOSTED_WORKSPACES: 'browser:background-hosted-workspaces',
+    BACKGROUND_HOSTED_WORKSPACES: forwarded('browser:background-hosted-workspaces', none),
     /** Response with browser tab list (renderer->main) */
-    LIST_TABS_RESPONSE: 'browser:list-tabs-response',
+    LIST_TABS_RESPONSE: forwarded('browser:list-tabs-response', none),
     /** Open a browser tab in a panel - main->renderer event */
     OPEN_TAB: 'browser:open-tab',
     /**
@@ -787,29 +848,29 @@ export const IPC_CHANNELS = {
     /** A tab's owner agent changed (claim/agent open) - main->renderer event */
     TAB_OWNER_CHANGED: 'browser:tab-owner-changed',
     /** Clear main's registrations for a deleted agent's owned tabs (renderer->main) */
-    CLEAR_AGENT_TABS: 'browser:clear-agent-tabs',
+    CLEAR_AGENT_TABS: forwarded('browser:clear-agent-tabs', none),
   },
 
   // Main-owned browser views (BrowserViewService, Labs: off by default)
   BROWSER_VIEW: {
     /** Read the Labs setting (renderer->main) */
-    GET_LAB: 'browser-view:get-lab',
+    GET_LAB: forwarded('browser-view:get-lab', none),
     /** Change the Labs setting (renderer->main) */
-    SET_LAB: 'browser-view:set-lab',
+    SET_LAB: forwarded('browser-view:set-lab', none),
     /** Create (or reuse) a tab's main-owned page in the sender's window (renderer->main) */
-    CREATE: 'browser-view:create',
+    CREATE: forwarded('browser-view:create', none),
     /** Close a tab's page: the tab closed (renderer->main) */
-    DESTROY: 'browser-view:destroy',
+    DESTROY: forwarded('browser-view:destroy', none),
     /** A tab's live page state, or null when main has no page for it (renderer->main) */
-    STATE: 'browser-view:state',
+    STATE: forwarded('browser-view:state', none),
     /** Close every page of a workspace: archived or deleted (renderer->main) */
-    DESTROY_WORKSPACE: 'browser-view:destroy-workspace',
+    DESTROY_WORKSPACE: forwarded('browser-view:destroy-workspace', none),
     /** The tab's box in CSS pixels and whether it is on screen (renderer->main) */
-    SET_PLACEMENT: 'browser-view:set-placement',
+    SET_PLACEMENT: forwarded('browser-view:set-placement', none),
     /** Take a tab's page off screen; the page stays alive (renderer->main) */
-    DETACH: 'browser-view:detach',
+    DETACH: forwarded('browser-view:detach', none),
     /** A command from the tab's controls (renderer->main) */
-    COMMAND: 'browser-view:command',
+    COMMAND: forwarded('browser-view:command', none),
     /** A page event for the renderer that shows the tab (main->renderer event) */
     EVENT: 'browser-view:event',
   },
@@ -817,19 +878,19 @@ export const IPC_CHANNELS = {
   // Tab windows: a panel tab in a window of its own
   TAB_WINDOW: {
     /** Move a tab of the sender's window to a new tab window (renderer->main) */
-    OPEN: 'tab-window:open',
+    OPEN: forwarded('tab-window:open', none),
     /** The sender's tab window record, or null (renderer->main) */
-    GET: 'tab-window:get',
+    GET: forwarded('tab-window:get', none),
     /** The tab window's tab changed: title, URL, favicon (renderer->main) */
-    UPDATE: 'tab-window:update',
+    UPDATE: forwarded('tab-window:update', none),
     /** Move the sender's tab back to the window it came from (renderer->main) */
-    MOVE_BACK: 'tab-window:move-back',
+    MOVE_BACK: forwarded('tab-window:move-back', none),
     /** Close the sender's tab for real, then its window (renderer->main) */
-    CLOSE_TAB: 'tab-window:close-tab',
+    CLOSE_TAB: forwarded('tab-window:close-tab', none),
     /** Whether a tab window is open or restoring (renderer->main) */
-    IS_OPEN: 'tab-window:is-open',
+    IS_OPEN: forwarded('tab-window:is-open', none),
     /** Bring a tab window to the front (renderer->main) */
-    FOCUS: 'tab-window:focus',
+    FOCUS: forwarded('tab-window:focus', none),
     /** Show a tab that came back from its window (main->renderer event) */
     RETURN_TAB: 'tab-window:return-tab',
     /** A tab in a tab window changed (main->renderer event) */
@@ -870,7 +931,7 @@ export const IPC_CHANNELS = {
     CLEAR: 'log:clear',
     SUMMARY: 'log:summary',
     EXPORT_DEBUG_BUNDLE: 'log:export-debug-bundle',
-    PERSIST_RENDERER_LOGS: 'log:persist-renderer-logs',
+    PERSIST_RENDERER_LOGS: forwarded('log:persist-renderer-logs', none),
   },
 
   // User Rules
@@ -916,7 +977,7 @@ export const IPC_CHANNELS = {
   DEEP_LINK: {
     HANDLE: 'deep-link:handle',
     /** Take and clear the deep-link actions main queued for the caller's window. */
-    CONSUME_PENDING: 'deep-link:consume-pending',
+    CONSUME_PENDING: forwarded('deep-link:consume-pending', noDeepLinks),
   },
 
   // Legacy/Compatibility
@@ -938,9 +999,9 @@ export const IPC_CHANNELS = {
 
   // User Activity (note read tracking)
   USER_ACTIVITY: {
-    MARK_NOTE_READ: 'user-activity:mark-note-read',
+    MARK_NOTE_READ: forwarded('user-activity:mark-note-read', userActivityUnavailable),
     GET_NOTE_READ_STATUS: 'user-activity:get-note-read-status',
-    GET_UNREAD_NOTE_IDS: 'user-activity:get-unread-note-ids',
+    GET_UNREAD_NOTE_IDS: forwarded('user-activity:get-unread-note-ids', userActivityUnavailable),
   },
 
   // Git Tracking
@@ -1101,13 +1162,16 @@ export const IPC_CHANNELS = {
 
   // Auto-Update
   AUTO_UPDATE: {
-    CHECK_MANUAL: 'auto-update:check-manual',
-    DOWNLOAD: 'auto-update:download',
-    INSTALL: 'auto-update:install',
-    DISMISS_DOWNLOADED_TOAST: 'auto-update:dismiss-downloaded-toast',
-    GET_STATE: 'auto-update:get-state',
-    SET_CHANNEL: 'auto-update:set-channel',
-    SET_SHARE_STATISTICS: 'auto-update:set-share-statistics',
+    CHECK_MANUAL: forwarded('auto-update:check-manual', autoUpdateUnavailable),
+    DOWNLOAD: forwarded('auto-update:download', autoUpdateUnavailable),
+    INSTALL: forwarded('auto-update:install', autoUpdateUnavailable),
+    DISMISS_DOWNLOADED_TOAST: forwarded(
+      'auto-update:dismiss-downloaded-toast',
+      autoUpdateUnavailable,
+    ),
+    GET_STATE: forwarded('auto-update:get-state', autoUpdateUnavailable),
+    SET_CHANNEL: forwarded('auto-update:set-channel', autoUpdateUnavailable),
+    SET_SHARE_STATISTICS: forwarded('auto-update:set-share-statistics', autoUpdateUnavailable),
     // Event channels (main → renderer)
     STATUS_CHANGED: 'auto-update:status-changed',
     PROGRESS: 'auto-update:progress',
@@ -1118,9 +1182,9 @@ export const IPC_CHANNELS = {
 
   // Release Notes
   RELEASE_NOTES: {
-    GET: 'release-notes:get',
-    GET_PENDING: 'release-notes:get-pending',
-    DISMISS: 'release-notes:dismiss',
+    GET: forwarded('release-notes:get', releaseNotesUnavailable),
+    GET_PENDING: forwarded('release-notes:get-pending', releaseNotesUnavailable),
+    DISMISS: forwarded('release-notes:dismiss', releaseNotesUnavailable),
     // Event channels (main → renderer)
     SHOW: 'release-notes:show',
     CLOSE: 'release-notes:close',
@@ -1320,6 +1384,47 @@ export const IPC_CHANNELS = {
     // chord (not only the default) from browser-panel pages.
     SET_PAGE_CHORD: forwarded('recent-agents:set-page-chord', emptyList),
   },
+  // Intent apps (Labs, `docs/protocol/methods/apps.md`): main owns the app library
+  // of this computer's daemon, the Labs switch and the app windows. CHANGED is a
+  // main→renderer push of the whole state (also in EVENT_CHANNELS). Types:
+  // `shared/intent-apps/intent-apps-types.ts`. Without a desktop app the library is off.
+  INTENT_APPS: {
+    GET_STATE: forwarded('intent-apps:get-state', intentAppsOff),
+    SET_LAB: forwarded('intent-apps:set-lab', intentAppsOff),
+    REFRESH: forwarded('intent-apps:refresh', intentAppsOff),
+    PICK_PACKAGE: forwarded('intent-apps:pick-package', () => null),
+    INSTALL: forwarded('intent-apps:install', intentAppsUnavailable),
+    DISCARD_PACKAGE: forwarded('intent-apps:discard-package', ok),
+    APPROVE: forwarded('intent-apps:approve', intentAppsUnavailable),
+    REVOKE: forwarded('intent-apps:revoke', intentAppsUnavailable),
+    UNINSTALL: forwarded('intent-apps:uninstall', intentAppsUnavailable),
+    OPEN: forwarded('intent-apps:open', intentAppsUnavailable),
+    // The Apps launcher's Stop: close the app's window on the sender's machine.
+    CLOSE: forwarded('intent-apps:close', intentAppsUnavailable),
+    ICON: forwarded('intent-apps:icon', () => null),
+    // M3: the native folder picker for a `$USER_PICK` entry of the install review.
+    PICK_FOLDER: forwarded('intent-apps:pick-folder', intentAppsUnavailable),
+    // M3: `app.audit.list` of one app.
+    AUDIT_LIST: forwarded('intent-apps:audit-list', intentAppsUnavailable),
+    // The Apps launcher asked for from outside (`--open-app-launcher`): the shown
+    // renderer of the target window takes the request (true once) on OPEN_LAUNCHER
+    // (main→renderer) and on mount.
+    TAKE_LAUNCHER_REQUEST: forwarded('intent-apps:take-launcher-request', () => false),
+    CHANGED: 'intent-apps:changed',
+    OPEN_LAUNCHER: 'intent-apps:open-launcher',
+  },
+  // An app window's own channels (`src/preload/intent-app.ts` names them literally).
+  // Main answers them only for the app window's webContents and its
+  // `intent-app://<appId>/` main frame; EVENT is main→app window.
+  INTENT_APP: {
+    INVOKE: 'intent-app:invoke',
+    EVENT: 'intent-app:event',
+    // The host-owned chrome of a level 3 app window (`src/preload/intent-app-chrome.ts`):
+    // permission pill, Revoke & Close, exec prompts and secret inputs. Main answers
+    // CHROME_INVOKE only for that window's chrome contents; CHROME_STATE is main→chrome.
+    CHROME_INVOKE: 'intent-app-chrome:invoke',
+    CHROME_STATE: 'intent-app-chrome:state',
+  },
   MACHINE_RAIL: {
     GET_STATE: forwarded('machine-rail:get-state', machineRailOff),
     SELECT: forwarded('machine-rail:select', machineRailOff),
@@ -1347,6 +1452,16 @@ export const IPC_CHANNELS = {
     BACKDROP: forwarded('machine-rail:backdrop', ok),
     GET_BACKDROP: forwarded('machine-rail:get-backdrop', () => null),
     BACKDROP_CHANGED: 'machine-rail:backdrop-changed',
+    // Frame page standalone rail: main projects the token-free snapshot to the
+    // frame page and routes popups/tooltips to the shown machine view.
+    GET_FRAME_RAIL: forwarded('machine-rail:get-frame-rail', () => null),
+    FRAME_RAIL_CHANGED: 'machine-rail:frame-rail-changed',
+    OPEN_ADD_MENU: forwarded('machine-rail:open-add-menu', ok),
+    OPEN_ITEM_MENU: forwarded('machine-rail:open-item-menu', ok),
+    SET_TOOLTIP: forwarded('machine-rail:set-tooltip', ok),
+    CLOSE_POPUPS: forwarded('machine-rail:close-popups', ok),
+    FOCUS_SHOWN: forwarded('machine-rail:focus-shown', ok),
+    POPUP_COMMAND: 'machine-rail:popup-command',
   },
 
   // Workspace presence (multiplayer w5). The daemon connection is pooled per
@@ -1387,6 +1502,10 @@ export const IPC_CHANNELS = {
     /** Claim a held node invite on the window's backend. */
     INVITE_CLAIM: 'remote-machines:invite-claim',
     INVITE_DISCARD: 'remote-machines:invite-discard',
+    /** Preview copy-only transfer of runners, cloud entries, order, and saved hosts to a target host. */
+    TRANSFER_PREVIEW: 'remote-machines:transfer-preview',
+    /** Execute copy-only transfer of runners, cloud entries, order, and saved hosts to a target host. */
+    TRANSFER_RUN: 'remote-machines:transfer-run',
   },
 
   // Set up a new machine over SSH (Labs). The start payload carries the SSH
@@ -1465,9 +1584,13 @@ export const EVENT_CHANNELS = [
   'window:dock-lab-changed',
   'machine-rail:changed',
   'recent-agents:changed',
+  'intent-apps:changed',
+  'intent-apps:open-launcher',
   'recent-agents:page-key',
   'machine-rail:toast',
   'machine-rail:backdrop-changed',
+  'machine-rail:frame-rail-changed',
+  'machine-rail:popup-command',
   'window:dock-backend-switch-failed',
   'workspace:created',
   'workspace:updated',

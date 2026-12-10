@@ -5,14 +5,15 @@
  * picker. Local agents have no location.
  *
  * The agent's own fields (`nodeName`, `placement.os/arch`, `nodeState`) are
- * enough to show where existing work runs, so badges show with the Labs flag
- * off. `remoteMachines.list` (loaded only while the flag is on) adds the
+ * enough to show where existing work runs, so badges show without the machine
+ * list. `remoteMachines.list` (when the backend has it) adds the
  * platform when the placement omits it and is the only source of "access
  * revoked": the agent's `nodeState` only says `offline`.
  */
 import { m } from '$shared/paraglide/messages.js';
 import { isCloudTarget } from '$shared/types/agent-node';
 import { AgentStatus, type AgentSession } from '$shared/types';
+import { isAgentRunningState, toAgentRuntimeStateInput } from '$shared/utils/agent-runtime-state';
 import type { RemoteMachine } from '$shared/types/remote-machines';
 import {
   cloudProviderName,
@@ -73,10 +74,10 @@ function agentCloudState(
 ): AgentCloudState | null {
   if (agent.placementError) return null;
   if (agent.cloudStart) return 'starting';
-  if (!agent.nodeId) return agent.effectiveIsolation === 'pending' ? 'starting' : null;
+  if (!agent.nodeId) return remoteAgentLaunching(agent) ? 'starting' : null;
   const state = machine?.cloud?.state;
   if (state && CLOUD_STATES.has(state)) return state as AgentCloudState;
-  return agent.effectiveIsolation === 'pending' ? 'starting' : null;
+  return remoteAgentLaunching(agent) ? 'starting' : null;
 }
 
 /**
@@ -197,10 +198,28 @@ export function agentMachineTooltip(location: AgentMachineLocation): string {
 }
 
 /**
- * The conversation notice for a remote agent: it could not start, its machine
- * revoked access or can't be reached, it is still starting, or its setup
- * failed or runs again after it started. Null when it
- * runs normally (and for local agents).
+ * A remote agent whose start is under way. `effectiveIsolation: "pending"`
+ * alone is not enough: a machine records an agent (a transferred one, or one
+ * created without a message) and prepares its checkout only at its next turn.
+ */
+export function remoteAgentLaunching(agent: AgentSession): boolean {
+  if (agent.cloudStart) return true;
+  if (agent.effectiveIsolation !== 'pending') return false;
+  const setupState = agent.setup?.state;
+  if (setupState === 'pending' || setupState === 'running') return true;
+  return isAgentRunningState(toAgentRuntimeStateInput(agent));
+}
+
+/** True once the remote checkout's setup phase has finished (`completed`, `skipped`, or `failed`). */
+export function isRemoteSetupEnded(setup: AgentSession['setup'] | undefined): boolean {
+  return setup?.state === 'completed' || setup?.state === 'skipped' || setup?.state === 'failed';
+}
+
+/**
+ * What a remote agent's chat says about its machine: it could not start, its
+ * machine revoked access or can't be reached (the conversation notice), it is
+ * still starting, or its setup failed or runs again after it started (the
+ * status bar). Null when it runs normally (and for local agents).
  */
 export function agentPlacementNoticeKind(
   agent: AgentSession | null | undefined,
@@ -210,7 +229,7 @@ export function agentPlacementNoticeKind(
   if (agent.placementError) return 'failed';
   if (location.state === 'revoked') return 'revoked';
   if (location.state === 'unreachable') return 'unreachable';
-  if (agent.effectiveIsolation === 'pending' || agent.cloudStart) return 'starting';
+  if (remoteAgentLaunching(agent)) return 'starting';
   if (agent.setup?.state === 'failed') return 'setup-failed';
   // A retried setup runs in the started agent's kept checkout.
   if (agent.setup?.state === 'running') return 'setup-running';
@@ -257,6 +276,7 @@ function splitErrorData(text: string): { message: string; data: Record<string, u
 export function placementFailure(
   error: { code?: string; detail?: string },
   machine: string,
+  providerName?: string | null,
 ): PlacementFailure {
   const detail = error.detail ?? '';
   const split = splitErrorData(detail);
@@ -268,7 +288,26 @@ export function placementFailure(
   const cloud = typed ?? (error.code ? parseCloudMachineError({ code: error.code }) : null);
   if (cloud)
     return { updateRequired, message: split?.message || detail, cloud, cloudDetailKnown: !!typed };
-  return { updateRequired, message: split?.message || detail };
+  const message = split?.message || detail;
+  if (error.code === 'node-agent-start-failed') {
+    const trimmed = message.trim();
+    const provider = providerName?.trim();
+    const alreadyNamesStart =
+      /^the provider did not start\b/i.test(trimmed) ||
+      (!!provider && trimmed.toLowerCase().startsWith(`${provider.toLowerCase()} did not start`));
+    if (alreadyNamesStart) return { updateRequired, message: trimmed };
+    return {
+      updateRequired,
+      message: provider
+        ? trimmed
+          ? m.remoteAgent_notice_providerStartFailed({ provider, detail: trimmed })
+          : m.remoteAgent_notice_providerStartFailedNoDetail({ provider })
+        : trimmed
+          ? m.remoteAgent_notice_providerStartFailedGeneric({ detail: trimmed })
+          : m.remoteAgent_notice_providerStartFailedGenericNoDetail(),
+    };
+  }
+  return { updateRequired, message };
 }
 
 /**
@@ -330,17 +369,6 @@ export function remoteAttachmentFailure(text: string): string | null {
   if (at >= 0 && /attachment/i.test(message.slice(at)))
     return m.remoteAgent_attachmentsUnsupported_error();
   return null;
-}
-
-/**
- * The agent's cloud machine (E2B) is still starting. The chat then shows the
- * start line in the working row, in place of the turn's phase line.
- */
-export function agentCloudStarting(agent: AgentSession | null | undefined): boolean {
-  return (
-    isCloudTarget(agent?.placement?.target) &&
-    agentPlacementNoticeKind(agent, agentMachineLocation(agent)) === 'starting'
-  );
 }
 
 /**

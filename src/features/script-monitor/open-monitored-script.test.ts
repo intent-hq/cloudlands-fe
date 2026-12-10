@@ -20,7 +20,10 @@ vi.mock('$lib/utils/show-workspace', async (importOriginal) => ({
 vi.mock('$features/layout/panel-layout-adapter', () => ({
   getPanelLayoutManager: () => ({ openUserTab: mocks.openUserTab }),
 }));
-vi.mock('$store/renderer/slices/terminals/terminals-selectors', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/terminals/terminals-selectors')
+  >()),
   selectWorkspaceTerminalState: { select: () => mocks.terminalState },
 }));
 vi.mock('$store/renderer/store', async () => {

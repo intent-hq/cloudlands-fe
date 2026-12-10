@@ -1,10 +1,13 @@
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
 import { m } from '$shared/paraglide/messages.js';
 import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
-import type { MachineOrderRow, RemoteMachine } from '$shared/types/remote-machines';
+import type {
+  MachineOrderRow,
+  MachineStrategy,
+  RemoteMachine,
+} from '$shared/types/remote-machines';
 import { formatConnectionLabel } from '$lib/utils/connection-label';
 import { store } from '$store/renderer/store';
-import { selectLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
 import {
   selectProviderCatalogDefaultRemoteIncompatibility,
@@ -22,30 +25,26 @@ import {
   resolveStartOn,
   START_ON_BACKEND,
   startOnOptions,
+  withStartOnAuto,
   startOnRowsWithCloud,
   startOnVisible,
   type StartOnCloud,
   type StartOnOption,
 } from './start-on';
 
-/**
- * Remote machines are switched on: the Labs "Remote agents" flag, or an
- * orchestrator backend, which runs agents only on its machines (PROTOCOL
- * `methods/nodes.md` → "Orchestrator mode") and so needs no switch.
- */
-export const selectRemoteMachinesOn = store.createSelector(
-  (state) =>
-    selectLabsRemoteAgentsEnabled.select(state) || selectIsOrchestratorBackend.select(state),
+/** Every remote-machine surface shows while the backend advertises `remoteMachines: 1`. */
+export const selectRemoteMachinesVisible = store.createSelector(
+  (state) => state.remoteMachines?.supported === true,
 );
 
-/**
- * Every remote-machine surface shows only while remote machines are on (see
- * `selectRemoteMachinesOn`) AND the current backend advertises
- * `remoteMachines: 1`. Turning the flag off hides them; it revokes nothing.
- */
-export const selectRemoteMachinesVisible = store.createSelector(
-  (state) => selectRemoteMachinesOn.select(state) && state.remoteMachines?.supported === true,
+/** Copy-only machine transfer shows while the backend advertises `machineTransfer: 1`. */
+export const selectMachineTransferSupported = store.createSelector(
+  (state) =>
+    state.remoteMachines?.supported === true && state.remoteMachines?.machineTransfer === true,
 );
+
+/** Active machine transfer preview/run state. */
+export const selectMachineTransfer = store.createSelector((state) => state.remoteMachines.transfer);
 
 /**
  * Remote-ready marks and the Default's "Use on remote machines" option: only
@@ -76,6 +75,27 @@ export const selectMachineOrder = store.createSelector((state): MachineOrderRow[
   selectMachineOrderVisible.select(state) ? (state.remoteMachines.order ?? []) : [],
 );
 
+/**
+ * The "Start new agents on" picker shows: the ordered list shows, the backend
+ * advertises exactly `machineStrategy: 1`, and its strategy was read.
+ */
+const selectMachineStrategyVisible = store.createSelector(
+  (state) =>
+    selectMachineOrderVisible.select(state) &&
+    state.remoteMachines.machineStrategy === true &&
+    state.remoteMachines.strategy !== null,
+);
+
+/** The saved strategy; null while the picker is hidden. */
+export const selectMachineStrategy = store.createSelector((state): MachineStrategy | null =>
+  selectMachineStrategyVisible.select(state) ? state.remoteMachines.strategy : null,
+);
+
+/** A strategy change is in flight. */
+export const selectMachineStrategySaving = store.createSelector(
+  (state) => state.remoteMachines.strategySaving !== null,
+);
+
 /** A reorder is in flight. */
 export const selectMachineOrderSaving = store.createSelector(
   (state) => state.remoteMachines.orderSaving !== null,
@@ -93,6 +113,11 @@ export const selectLocalMachineFingerprint = store.createSelector(
 
 export const selectRemoteMachineOperations = store.createSelector(
   (state) => state.remoteMachines.pending,
+);
+
+/** Agent setup failures dismissed this session, by `agentSetupFailureKey`. */
+export const selectDismissedSetupFailures = store.createSelector(
+  (state) => state.remoteMachines.dismissedSetupFailures,
 );
 
 export const selectRemoteMachineFailures = store.createSelector(
@@ -119,8 +144,8 @@ export const selectCurrentBackendLabel = store.createSelector((state) =>
 /**
  * The current backend's `remoteMachines.list` row for `machineId` (or its
  * `cloudMachines.list` sandbox row), or null.
- * Not gated on the Labs flag: rows are only loaded while it is on, and agent
- * location badges fall back to the agent's own fields without one.
+ * Not gated on visibility: agent location badges fall back to the agent's own
+ * fields without a row.
  */
 export const selectRemoteMachine = store.createSelector(
   (state, machineId?: string): RemoteMachine | null =>
@@ -186,7 +211,8 @@ function backendHostPlatform(state: Parameters<typeof selectCurrentBackendLabel.
 /**
  * The backend first (by its label), then each runner available to it, usable
  * or not; in the stored order with `machineOrder: 1`. An orchestrator has no
- * row of its own.
+ * row of its own. Under the `leastBusy` strategy an "Auto" row
+ * (no placement) comes first.
  */
 export const selectStartOnRows = store.createSelector((state): StartOnOption[] => {
   const orchestrator = selectIsOrchestratorBackend.select(state);
@@ -199,7 +225,10 @@ export const selectStartOnRows = store.createSelector((state): StartOnOption[] =
   });
   if (!selectMachineOrderVisible.select(state)) return options;
   // With `machineOrder: 1` the rows follow the user's ordered runner list.
-  return sortByMachineOrder(options, selectMachineOrder.select(state));
+  return withStartOnAuto(
+    sortByMachineOrder(options, selectMachineOrder.select(state)),
+    selectMachineStrategy.select(state) === 'leastBusy',
+  );
 });
 
 /** `selectStartOnRows`; empty while hidden. */

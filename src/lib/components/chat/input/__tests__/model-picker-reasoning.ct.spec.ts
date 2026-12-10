@@ -65,3 +65,69 @@ for (const placement of ['settings', 'composer', 'modal'] as const) {
     if (placement === 'modal') await expect(page.getByRole('dialog')).toBeVisible();
   });
 }
+
+test('mid-conversation model switch closes the composer picker and stacks the confirm modal above dropdown portals', async ({
+  mount,
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 900, height: 700 });
+  await mount(ModelPickerGeometryHost, {
+    props: { placement: 'composer', confirmSwitch: true },
+  });
+
+  const trigger = page.getByTestId('model-picker-host').getByRole('button').first();
+  const panel = page.locator('.model-picker-panel');
+  await trigger.click();
+  await expect(panel).toBeVisible();
+
+  const portalZ = await page
+    .locator('.portal-container')
+    .evaluate((el) => Number.parseInt(getComputedStyle(el).zIndex, 10));
+
+  await page.getByRole('option', { name: 'Model 2', exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+  const dialog = page.getByRole('dialog', { name: 'Switch model?' });
+  await expect(dialog).toBeVisible();
+
+  const dialogZ = await dialog.evaluate((el) => Number.parseInt(getComputedStyle(el).zIndex, 10));
+  expect(portalZ).toBeLessThan(dialogZ);
+
+  const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+  const confirm = dialog.getByRole('button', { name: 'Switch model', exact: true });
+  await expect(confirm).toBeFocused();
+  for (const button of [cancel, confirm]) {
+    const hittable = await button.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return hit !== null && el.contains(hit);
+    });
+    expect(hittable).toBe(true);
+  }
+
+  await testInfo.attach('switch-confirm-unobstructed', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  });
+
+  await cancel.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page.getByTestId('selection')).toContainText('"model":"reasoning-model"');
+
+  await trigger.click();
+  const search = page.getByRole('searchbox');
+  await search.fill('Model 2');
+  await search.press('Enter');
+  await expect(panel).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page.getByTestId('selection')).toContainText('"model":"model-2"');
+});

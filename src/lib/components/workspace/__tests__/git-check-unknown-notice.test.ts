@@ -28,7 +28,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: mocks.goto,
+}));
 
 vi.mock(
   '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
@@ -46,17 +49,27 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectAvailableModels: () => mocks.readable(() => []),
   selectSelectedModel: () => mocks.readable(() => undefined),
 }));
 
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectActiveProviderId: () => mocks.readable(() => 'auggie'),
-  selectEnabledProviders: () => mocks.readable(() => ({})),
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectActiveProviderId: () => mocks.readable(() => 'auggie'),
+    selectEnabledProviders: () => mocks.readable(() => ({})),
+  }),
+);
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: Object.assign(() => mocks.readable(() => []), {
     select: vi.fn(() => []),
   }),
@@ -134,7 +147,11 @@ vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
 
 // Route the git probe to a per-test mock; everything else on the bridge is a
 // benign success-with-null.
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.request }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+  }),
+);
 
 vi.mock('$lib/electron-bridge', () => ({
   isElectron: vi.fn(() => true),

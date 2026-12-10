@@ -1,7 +1,7 @@
 import type { AppSettingApplyPlan, AppSettingDefinition } from '$shared/app-settings-schema';
 import { m } from '$shared/paraglide/messages.js';
 import type { ProposalActionDetail, SettingsChangeProposal } from '$shared/types/proposal';
-import { isGithubLinkDefaultAction } from '$shared/utils/link-helpers';
+import { isGithubLinkDefaultAction, isTerminalLinkDefaultAction } from '$shared/utils/link-helpers';
 import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
 import { isUpdateChannel } from '$features/auto-update/types';
 import { appClient } from '$lib/client';
@@ -28,7 +28,7 @@ import {
 import { selectSelectedModel } from '$store/renderer/slices/model/model-selectors';
 import {
   selectActiveProviderId,
-  selectEnabledProviders,
+  selectSavedEnabledProviders,
 } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
 import { selectProviderInUseReasons } from '$store/renderer/slices/provider-settings/provider-in-use-selectors';
 import {
@@ -41,11 +41,13 @@ import {
   selectCodeFontFamily,
   selectGroupByRepo,
   selectGithubLinkDefaultAction,
+  selectTerminalLinkDefaultAction,
   selectHasCompletedProviderSetup,
-  selectLabsRemoteAgentsEnabled,
   selectLabsPlainFolderWorkspacesEnabled,
   selectLabsTabGroupsEnabled,
+  selectLabsRelatedWorkspacesEnabled,
   selectLabsSshMachineSetupEnabled,
+  selectLabsCondensedConversationEnabled,
   selectLanguagePreference,
   selectNotificationEnabled,
   selectNotificationVolume,
@@ -100,11 +102,13 @@ import {
   setCodeFontFamily,
   setGroupByRepo,
   setGithubLinkDefaultAction,
+  setTerminalLinkDefaultAction,
   setHasCompletedProviderSetup,
-  setLabsRemoteAgentsEnabled,
   setLabsPlainFolderWorkspacesEnabled,
   setLabsTabGroupsEnabled,
+  setLabsRelatedWorkspacesEnabled,
   setLabsSshMachineSetupEnabled,
+  setLabsCondensedConversationEnabled,
   setLanguagePreference,
   setNotificationEnabled,
   setNoteFontStyle,
@@ -325,14 +329,16 @@ async function readCurrentSettingValue(
       return selectShellTransparencyEnabled.select(state);
     case 'appearance.pauseAnimationsWhenUnfocused':
       return selectPauseAnimationsWhenUnfocused.select(state);
-    case 'labs.remoteAgents':
-      return selectLabsRemoteAgentsEnabled.select(state);
     case 'labs.plainFolderWorkspaces':
       return selectLabsPlainFolderWorkspacesEnabled.select(state);
     case 'labs.tabGroups':
       return selectLabsTabGroupsEnabled.select(state);
+    case 'labs.relatedWorkspaces':
+      return selectLabsRelatedWorkspacesEnabled.select(state);
     case 'labs.sshMachineSetup':
       return selectLabsSshMachineSetupEnabled.select(state);
+    case 'labs.condensedConversation':
+      return selectLabsCondensedConversationEnabled.select(state);
     case 'workspaceList.showArchived':
       return selectShowArchived.select(state);
     case 'workspaceList.groupByRepo':
@@ -350,7 +356,7 @@ async function readCurrentSettingValue(
     case 'model.defaultProvider':
       return selectActiveProviderId.select(state);
     case 'providers.enabled':
-      return selectEnabledProviders.select(state);
+      return selectSavedEnabledProviders.select(state);
     case 'notifications.enabled':
       return selectNotificationEnabled.select(state);
     case 'notifications.soundEnabled':
@@ -395,6 +401,8 @@ async function readCurrentSettingValue(
       return selectEditorOrder.select(state);
     case 'githubLinks.defaultAction':
       return selectGithubLinkDefaultAction.select(state);
+    case 'terminalLinks.defaultAction':
+      return selectTerminalLinkDefaultAction.select(state);
     case 'openIn.hiddenEditors':
       return selectHiddenEditorIds.select(state);
     case 'mcp.enableUserServers':
@@ -446,10 +454,6 @@ function dispatchReduxAction(path: string, value: unknown): boolean {
       if (typeof value !== 'boolean') return false;
       appStore.dispatch(setPauseAnimationsWhenUnfocused(value));
       return true;
-    case 'labs.remoteAgents':
-      if (typeof value !== 'boolean') return false;
-      appStore.dispatch(setLabsRemoteAgentsEnabled(value));
-      return true;
     case 'labs.plainFolderWorkspaces':
       if (typeof value !== 'boolean') return false;
       appStore.dispatch(setLabsPlainFolderWorkspacesEnabled(value));
@@ -458,9 +462,17 @@ function dispatchReduxAction(path: string, value: unknown): boolean {
       if (typeof value !== 'boolean') return false;
       appStore.dispatch(setLabsTabGroupsEnabled(value));
       return true;
+    case 'labs.relatedWorkspaces':
+      if (typeof value !== 'boolean') return false;
+      appStore.dispatch(setLabsRelatedWorkspacesEnabled(value));
+      return true;
     case 'labs.sshMachineSetup':
       if (typeof value !== 'boolean') return false;
       appStore.dispatch(setLabsSshMachineSetupEnabled(value));
+      return true;
+    case 'labs.condensedConversation':
+      if (typeof value !== 'boolean') return false;
+      appStore.dispatch(setLabsCondensedConversationEnabled(value));
       return true;
     case 'workspaceList.showArchived':
       appStore.dispatch(setShowArchived(Boolean(value)));
@@ -594,6 +606,10 @@ function dispatchReduxAction(path: string, value: unknown): boolean {
     case 'githubLinks.defaultAction':
       if (!isGithubLinkDefaultAction(value)) return false;
       appStore.dispatch(setGithubLinkDefaultAction(value));
+      return true;
+    case 'terminalLinks.defaultAction':
+      if (!isTerminalLinkDefaultAction(value)) return false;
+      appStore.dispatch(setTerminalLinkDefaultAction(value));
       return true;
     default:
       return false;

@@ -4,6 +4,7 @@
   import { m } from '$shared/paraglide/messages.js';
   import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
   import { getUserMessagePreviewText } from '$lib/utils/user-message-presentation';
+  import { mentionTokensToText } from '$lib/services/mentions/registry';
   import { getPrMonitorWakeChipLabel } from '$lib/utils/pr-monitor-wake-attribution';
   import { getAutomatedWakePresentation } from './automated-wake-presentation';
   import { isEventWakeMessage } from './event-wake-summary';
@@ -16,20 +17,33 @@
   } from './subscription-disclosure';
   import PinnedUserPrompt from './PinnedUserPrompt.svelte';
   import type { ComponentProps } from 'svelte';
+  import { selectCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import { canonicalImageMimeType } from './input/image-attachment-format';
+  import { resolveAttachmentImageUrl } from './attachment-image-url';
 
   interface Props {
     message: AgentMessage;
     surface?: 'user' | 'subscription';
     workspace?: Workspace | null;
     onActivate: () => void;
+    /** The agent sender's name opens that agent instead of returning to the source. */
+    senderNavigates?: boolean;
   }
 
-  let { message, surface = 'user', workspace = null, onActivate }: Props = $props();
+  let {
+    message,
+    surface = 'user',
+    workspace = null,
+    onActivate,
+    senderNavigates = false,
+  }: Props = $props();
   const eventWake = $derived(isEventWakeMessage(message));
   const attribution = $derived(getAgentMessageAttribution(message.metadata));
   const wake = $derived(getAutomatedWakePresentation(message));
   const text = $derived.by(() => {
-    const body = getUserMessagePreviewText(message, workspace?.ownerPrincipalId);
+    const body = mentionTokensToText(
+      getUserMessagePreviewText(message, workspace?.ownerPrincipalId),
+    );
     if (attribution) {
       const name =
         attribution.kind === 'chief' ? m.layout_chiefCard_title() : attribution.displayName;
@@ -61,6 +75,41 @@
     }
     return m.chat_shared_context_fallback();
   });
+
+  const condensed$ = selectCondensedConversation();
+  // Condensed view: an image-only request pins as its thumbnails.
+  const pinnedImages = $derived(
+    $condensed$ &&
+      !attribution &&
+      !wake &&
+      !eventWake &&
+      !mentionTokensToText(getUserMessagePreviewText(message, workspace?.ownerPrincipalId)).trim()
+      ? (message.contentBlocks ?? []).filter((block) => block.type === 'image').slice(0, 4)
+      : [],
+  );
+  let resolvedImages = $state<Record<string, string>>({});
+  $effect(() => {
+    const workspaceId = workspace?.id ? String(workspace.id) : undefined;
+    if (!workspaceId) return;
+    for (const block of pinnedImages) {
+      const attachmentId = block.attachmentId;
+      if (!attachmentId || resolvedImages[attachmentId]) continue;
+      void resolveAttachmentImageUrl(workspaceId, attachmentId).then((url) => {
+        if (url) resolvedImages = { ...resolvedImages, [attachmentId]: url };
+      });
+    }
+  });
+  const imageSources = $derived(
+    pinnedImages.flatMap((block) => {
+      if (block.attachmentId) {
+        const url = resolvedImages[block.attachmentId];
+        return url ? [url] : [];
+      }
+      return block.data
+        ? [`data:${canonicalImageMimeType(block.mimeType)};base64,${block.data}`]
+        : [];
+    }),
+  );
 </script>
 
 {#if eventWake}
@@ -82,8 +131,10 @@
           {attribution}
           expanded={false}
           controlsId=""
+          conversationWorkspaceId={workspace?.id ? String(workspace.id) : null}
           ontoggle={onActivate}
           onPinnedActivate={onActivate}
+          {senderNavigates}
         />
       {/key}
     {:else if wake}
@@ -98,5 +149,5 @@
     {/if}
   </div>
 {:else}
-  <PinnedUserPrompt {text} {surface} {onActivate} />
+  <PinnedUserPrompt {text} {surface} {onActivate} images={imageSources} />
 {/if}

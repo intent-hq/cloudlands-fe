@@ -4,12 +4,13 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import { faChevronDown, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { m } from '$shared/paraglide/messages.js';
   import ChatPanel from '$lib/components/chat/ChatPanel.svelte';
+  import ContextUsageMenuButton from '$features/resume-cost/components/ContextUsageMenuButton.svelte';
   import AssistantThreadTitle from '$lib/components/chat/AssistantThreadTitle.svelte';
   import { createAssistantThreadRename } from '$lib/components/chat/assistant-thread-rename.svelte';
   import { Select } from '$lib/components/ui/select';
@@ -129,6 +130,7 @@
   // ChatPanel prop/key expressions re-evaluate lazily, so they must never
   // dereference a possibly-null activeThread (it can empty while mounted).
   const activeAgentId = $derived(activeThread?.agentId ?? null);
+  let contextUsageMenu = $state<Snippet>();
   const canRename = $derived(
     !!activeThread && !activeThread.retired && !$hidesAgentLifecycleActions$,
   );
@@ -298,6 +300,9 @@
         </h2>
       {/if}
     </div>
+    {#if contextUsageMenu}
+      <ContextUsageMenuButton content={contextUsageMenu} />
+    {/if}
     {#if activeThread && !$hidesAgentLifecycleActions$}
       <Button
         variant="ghost"
@@ -347,6 +352,7 @@
               agentName={m.layout_chiefCard_title()}
               {isActive}
               autoFocus={false}
+              onContextUsageMenuChange={(menu) => (contextUsageMenu = menu)}
             />
           </div>
         {/key}

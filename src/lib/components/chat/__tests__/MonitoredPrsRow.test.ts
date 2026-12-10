@@ -76,13 +76,18 @@ vi.mock('$store/renderer/store', async () => {
   return module;
 });
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  capturePrMonitorSession: captureSession,
-  onMonitorReconnected: () => () => {},
-  prMonitorBackendId: () => undefined,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    capturePrMonitorSession: captureSession,
+    onMonitorReconnected: () => () => {},
+    prMonitorBackendId: () => undefined,
+  }),
+);
 
 vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/pr-monitor/pr-monitor-selectors')
+  >()),
   selectReviewMonitors: (
     await importOriginal<typeof import('$store/renderer/slices/pr-monitor/pr-monitor-selectors')>()
   ).selectReviewMonitors,
@@ -102,7 +107,10 @@ vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async (importO
   }),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: () => ({
     subscribe: (run: (value: unknown) => void) => {
       run(workspaceState.workspace);
@@ -784,6 +792,67 @@ describe('MonitoredPrsRow', () => {
     expect(card.textContent).not.toContain('queued to merge');
   });
 
+  describe('status icon', () => {
+    const base = () => makeMonitor().lastSnapshot!;
+
+    it.each([
+      ['open', {}, 'Open'],
+      ['queued', { isInMergeQueue: true, hasConflicts: true }, 'Queued'],
+      ['conflict', { hasConflicts: true }, 'Conflict'],
+      ['ciFailed', { checks: { ...base().checks, failed: 1 } }, 'CI failed'],
+      ['draft', { isDraft: true, isInMergeQueue: true }, 'Draft'],
+      ['open', { state: 'OPEN' }, 'Open'],
+    ] as const)('shows the %s status in the leading icon', (kind, overrides, label) => {
+      monitorsState.monitors = [makeMonitor({ lastSnapshot: { ...base(), ...overrides } })];
+      render(MonitoredPrsRow, { props: { workspaceId: 'ws-1', agentId: 'agent-1' } });
+
+      const icon = screen.getByTestId('monitored-pr-icon');
+      expect(icon.getAttribute('data-pr-status')).toBe(kind);
+      const summary = screen.getByTestId('monitored-pr-summary');
+      const description = document.getElementById(summary.getAttribute('aria-describedby')!);
+      expect(description?.textContent).toBe(label);
+    });
+
+    it('keeps the plain icon when paused, unpolled, unavailable or a GitLab MR', () => {
+      monitorsState.monitors = [
+        makeMonitor({
+          monitorId: 'paused',
+          pausedUntil: '2999-01-01T00:00:00Z',
+          lastSnapshot: { ...base(), hasConflicts: true },
+        }),
+        makeMonitor({ monitorId: 'unpolled', lastSnapshot: undefined }),
+        makeMonitor({
+          monitorId: 'reconnect',
+          monitorAvailability: { state: 'reconnect-required' },
+          lastSnapshot: { ...base(), hasConflicts: true },
+        }),
+        makeMonitor({
+          monitorId: 'gitlab',
+          resource: {
+            repository: {
+              provider: 'gitlab',
+              instanceBaseUrl: 'https://forge.example/gitlab',
+              projectPath: 'acme/widgets',
+            },
+            kind: 'merge-request',
+            number: 42,
+          },
+          lastSnapshot: { ...base(), hasConflicts: true },
+        }),
+      ];
+      render(MonitoredPrsRow, { props: { workspaceId: 'ws-1', agentId: 'agent-1' } });
+
+      const icons = screen.getAllByTestId('monitored-pr-icon');
+      expect(icons).toHaveLength(4);
+      for (const icon of icons) {
+        expect(icon.hasAttribute('data-pr-status')).toBe(false);
+      }
+      for (const summary of screen.getAllByTestId('monitored-pr-summary')) {
+        expect(summary.hasAttribute('aria-describedby')).toBe(false);
+      }
+    });
+  });
+
   describe('rate-limit pause (pausedUntil)', () => {
     const NOW = new Date('2026-08-07T10:10:00Z');
 
@@ -1198,5 +1267,168 @@ describe('MonitoredPrsRow', () => {
       'ws-1',
       expect.anything(),
     );
+  });
+  describe('pill popup direct actions', () => {
+    async function openPill() {
+      await fireEvent.click(screen.getByTestId('watch-pill'));
+      return waitFor(() => screen.getByTestId('watch-pill-details'));
+    }
+
+    it.each(['check-flush', 'cancel'] as const)(
+      'captures the origin on pill open for direct %s',
+      async (kind) => {
+        const original = makeMonitor({ hasPendingChanges: true, pendingChanges: ['new review'] });
+        monitorsState.monitors = [original];
+        render(MonitoredPrsRow, {
+          props: { workspaceId: 'ws-1', agentId: 'agent-1', pills: true },
+        });
+        await openPill();
+        expect(screen.getByTestId('monitored-pr-details')).toBeTruthy();
+        expect(screen.getByTestId('monitored-pr-pending')).toBeTruthy();
+        const replacement = makeMonitor({
+          origin: { backendId: 'B', sessionId: 'replacement', workspaceId: 'ws-1' },
+        });
+        monitorsState.monitors = [replacement];
+        for (const listener of monitorsState.listeners) listener([replacement]);
+        await tick();
+        await fireEvent.click(screen.getByTestId(`monitored-pr-${kind}-action`));
+        expect(dispatchMock).toHaveBeenCalledExactlyOnceWith(
+          kind === 'cancel'
+            ? cancelPrMonitorRequested('ws-1', 'mon-1', original.origin)
+            : flushPrMonitorRequested('ws-1', 'mon-1', true, original.origin),
+        );
+      },
+    );
+
+    it.each(['app', 'external'] as const)(
+      'routes the direct open-in-%s action without another disclosure',
+      async (target) => {
+        const monitor = makeMonitor();
+        monitorsState.monitors = [monitor];
+        render(MonitoredPrsRow, {
+          props: { workspaceId: 'ws-1', agentId: 'agent-1', pills: true },
+        });
+        await openPill();
+        await fireEvent.click(
+          screen.getByTestId(
+            target === 'app'
+              ? 'monitored-pr-open-in-app-action'
+              : 'monitored-pr-open-external-action',
+          ),
+        );
+        if (target === 'app') {
+          expect(openLinkInAppMock).toHaveBeenCalledExactlyOnceWith(
+            'https://github.com/acme/widgets/pull/42',
+            'ws-1',
+            { openInWorkspace: false, assistantLayoutId: undefined },
+          );
+          expect(handleLinkMock).not.toHaveBeenCalled();
+        } else {
+          expect(handleLinkMock).toHaveBeenCalledExactlyOnceWith(
+            'https://github.com/acme/widgets/pull/42',
+            expect.objectContaining({ forceExternal: true }),
+          );
+          expect(openLinkInAppMock).not.toHaveBeenCalled();
+        }
+        expect(dispatchMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['stale', 'missing-origin'] as const)(
+      'does not upgrade a captured %s target when a fresh row arrives',
+      async (state) => {
+        snapshotState.status = state === 'stale' ? 'stale' : 'ready';
+        monitorsState.monitors = [
+          makeMonitor(state === 'missing-origin' ? { origin: undefined } : {}),
+        ];
+        render(MonitoredPrsRow, {
+          props: { workspaceId: 'ws-1', agentId: 'agent-1', pills: true },
+        });
+        await openPill();
+        if (state === 'stale') {
+          expect(
+            screen.getByTestId('monitored-pr-check-flush-action').hasAttribute('disabled'),
+          ).toBe(true);
+          expect(screen.getByTestId('monitored-pr-cancel-action').hasAttribute('disabled')).toBe(
+            true,
+          );
+        }
+        snapshotState.status = 'ready';
+        for (const listener of snapshotState.listeners) listener('ready');
+        const fresh = makeMonitor({
+          origin: { backendId: 'B', sessionId: 'reacquired', workspaceId: 'ws-1' },
+        });
+        monitorsState.monitors = [fresh];
+        for (const listener of monitorsState.listeners) listener([fresh]);
+        await tick();
+        await fireEvent.click(screen.getByTestId('monitored-pr-check-flush-action'));
+        await fireEvent.click(screen.getByTestId('monitored-pr-cancel-action'));
+        expect(dispatchMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it('keeps direct navigation available to a guest without manager controls', async () => {
+      workspaceState.managementDenied = true;
+      try {
+        monitorsState.monitors = [makeMonitor()];
+        render(MonitoredPrsRow, {
+          props: { workspaceId: 'ws-1', agentId: 'agent-1', pills: true },
+        });
+        await openPill();
+        expect(screen.queryByTestId('monitored-pr-check-flush-action')).toBeNull();
+        expect(screen.queryByTestId('monitored-pr-cancel-action')).toBeNull();
+        await fireEvent.click(screen.getByTestId('monitored-pr-open-in-app-action'));
+        expect(openLinkInAppMock).toHaveBeenCalledOnce();
+        expect(dispatchMock).not.toHaveBeenCalled();
+      } finally {
+        workspaceState.managementDenied = false;
+      }
+    });
+
+    it('disables direct navigation when a qualified monitor has no canonical URL', async () => {
+      monitorsState.monitors = [
+        makeMonitor({
+          url: undefined,
+          resource: {
+            repository: {
+              provider: 'gitlab',
+              instanceBaseUrl: 'https://forge.example/gitlab',
+              projectPath: 'acme/widgets',
+            },
+            kind: 'merge-request',
+            number: 42,
+          },
+        }),
+      ];
+      render(MonitoredPrsRow, { props: { workspaceId: 'ws-1', agentId: 'agent-1', pills: true } });
+      await openPill();
+      for (const id of ['monitored-pr-open-in-app-action', 'monitored-pr-open-external-action']) {
+        const action = screen.getByTestId(id);
+        expect(action.hasAttribute('disabled')).toBe(true);
+        await fireEvent.click(action);
+      }
+      expect(openLinkInAppMock).not.toHaveBeenCalled();
+      expect(handleLinkMock).not.toHaveBeenCalled();
+    });
+
+    it('keeps restricted producer facts unknown while allowing the captured stop action', async () => {
+      const row: ReviewMonitorRow = {
+        ...(structuredClone(producer) as ReviewMonitorRow),
+        monitorAvailability: { state: 'restricted' },
+        origin: { backendId: 'A', sessionId: 'current', workspaceId: producer.workspaceId },
+      };
+      monitorsState.monitors = [row];
+      render(MonitoredPrsRow, {
+        props: { workspaceId: row.workspaceId, agentId: row.agentId, pills: true },
+      });
+      await openPill();
+      expect(screen.getByTestId('monitored-pr-readiness').textContent).not.toContain(
+        'Ready to merge',
+      );
+      await fireEvent.click(screen.getByTestId('monitored-pr-cancel-action'));
+      expect(dispatchMock).toHaveBeenCalledExactlyOnceWith(
+        cancelPrMonitorRequested(row.workspaceId, row.monitorId, row.origin),
+      );
+    });
   });
 });

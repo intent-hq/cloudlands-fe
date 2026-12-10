@@ -15,8 +15,9 @@
  * HOW THIS TEST WORKS:
  * 1. Reads `src/main/index.ts` and identifies which setup functions are in
  *    the critical section vs the secondary (setImmediate) section.
- * 2. For each secondary setup function, finds the corresponding `.ipc.ts`
- *    file and extracts the IPC channel names it registers.
+ * 2. For each secondary setup function, finds the source file that exports
+ *    it and takes the channels it registers from the shared scanner
+ *    (`scanMainInvokeHandlers` in `src/test/ipc-channel-source-scan.ts`).
  * 3. Compares those channels against a known list of channels the renderer
  *    calls on startup.
  * 4. Asserts that NONE of the renderer-startup channels are in the secondary
@@ -35,12 +36,14 @@
  * activate-specific sequencing gate is covered by `src/main/app-activate.ts`
  * and `./app-activate.test.ts`.
  */
-// @verify-changed-triggers: src/main/index.ts, src/main/**/*.ipc.ts, src/features/**/*.ipc.ts,
-//   src/shared/ipc-registry.ts, src/shared/ipc/channels.ts
+// @verify-changed-triggers: src/main/**, src/features/**/main/**, src/**/*.ipc.ts,
+//   src/features/**/types.ts, src/shared/ipc-registry.ts, src/shared/ipc/**,
+//   src/test/ipc-channel-source-scan.ts
 
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
+import { scanMainInvokeHandlers } from '../../test/ipc-channel-source-scan';
 
 const SRC_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -216,31 +219,23 @@ describe('IPC Startup Race Condition', () => {
     expect(criticalFunctions.has('setupAutoUpdateIPC')).toBe(true);
   });
 
-  it('should find IPC channels registered by secondary setup functions', () => {
-    // Map of secondary setup function -> file that contains it -> channels registered
-    const secondaryChannelMap: Record<string, string[]> = {};
+  it('should find IPC channels registered by secondary setup functions', async () => {
+    const { byFile, unresolved } = await scanMainInvokeHandlers(SRC_ROOT);
 
-    // Find .ipc.ts files and extract channels for known secondary functions
-    const ipcFiles = findIPCFiles(SRC_ROOT);
+    // An unreadable reference would silently drop its channel from the race check.
+    expect(
+      unresolved,
+      'ipcMain.handle channel arguments that do not resolve to a string. Declare the ' +
+        'constant locally, import it from a relative or `$`-aliased module, or teach ' +
+        'resolveChannelReference() in src/test/ipc-channel-source-scan.ts the new form.',
+    ).toEqual([]);
 
-    for (const filePath of ipcFiles) {
-      const content = fs.readFileSync(filePath, 'utf-8');
-      const channels = extractRegisteredChannels(content);
-      if (channels.length > 0) {
-        const relativePath = path.relative(SRC_ROOT, filePath);
-        secondaryChannelMap[relativePath] = channels;
-      }
-    }
-
-    // We should find channels in the auto-update IPC file
-    const autoUpdateFile = Object.keys(secondaryChannelMap).find((f) =>
-      f.includes('auto-update.ipc.ts'),
-    );
+    const autoUpdateFile = [...byFile.keys()].find((f) => f.endsWith('auto-update.ipc.ts'));
     expect(autoUpdateFile).toBeDefined();
-    expect(secondaryChannelMap[autoUpdateFile!]).toContain('auto-update:get-state');
+    expect(byFile.get(autoUpdateFile!)).toContain('auto-update:get-state');
   });
 
-  it('no renderer-startup channels should be in the secondary IPC group', () => {
+  it('no renderer-startup channels should be in the secondary IPC group', async () => {
     const indexPath = path.join(SRC_ROOT, 'main', 'index.ts');
     const source = fs.readFileSync(indexPath, 'utf-8');
 
@@ -266,14 +261,13 @@ describe('IPC Startup Race Condition', () => {
       secondaryFunctions.add(match[1]);
     }
 
-    // For each secondary function, find its IPC file and extract channels
+    // For each file that exports a secondary function, collect its channels.
     const secondaryChannels = new Set<string>();
-    const ipcFiles = findIPCFiles(SRC_ROOT);
+    const { byFile } = await scanMainInvokeHandlers(SRC_ROOT);
 
-    for (const filePath of ipcFiles) {
-      const content = fs.readFileSync(filePath, 'utf-8');
+    for (const [relativePath, channels] of byFile) {
+      const content = fs.readFileSync(path.join(SRC_ROOT, relativePath), 'utf-8');
 
-      // Check if this file exports any of the secondary functions
       // Use regex with word boundary to avoid matching prefixes of longer identifiers
       const exportsSecondaryFn = [...secondaryFunctions].some((fn) => {
         const pattern = new RegExp(
@@ -283,10 +277,7 @@ describe('IPC Startup Race Condition', () => {
       });
 
       if (exportsSecondaryFn) {
-        const channels = extractRegisteredChannels(content);
-        for (const ch of channels) {
-          secondaryChannels.add(ch);
-        }
+        for (const ch of channels) secondaryChannels.add(ch);
       }
     }
 
@@ -306,135 +297,3 @@ describe('IPC Startup Race Condition', () => {
     ).toHaveLength(0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Recursively find all `.ipc.ts` files under the given root.
- */
-function findIPCFiles(root: string): string[] {
-  const results: string[] = [];
-  const dirsToSearch = ['main', 'features'];
-
-  for (const dir of dirsToSearch) {
-    const dirPath = path.join(root, dir);
-    if (fs.existsSync(dirPath)) {
-      walkDir(dirPath, results);
-    }
-  }
-  return results;
-}
-
-function walkDir(dir: string, results: string[]): void {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      // Skip node_modules and __tests__
-      if (entry.name === 'node_modules' || entry.name === '__tests__') continue;
-      walkDir(fullPath, results);
-    } else if (entry.name.endsWith('.ipc.ts')) {
-      results.push(fullPath);
-    }
-  }
-}
-
-/**
- * Extract IPC channel names registered via `ipcMain.handle(...)` in a file.
- *
- * Looks for patterns like:
- * - ipcMain.handle('channel-name', ...)
- * - ipcMain.handle(SOME_CHANNELS.CONSTANT, ...)
- * - ipcMain.handle(IPC_CHANNELS.SECTION.KEY, ...)
- *
- * For constant references, resolves them by reading the ipc-registry.
- */
-function extractRegisteredChannels(fileContent: string): string[] {
-  const channels: string[] = [];
-
-  // Pattern 1: Direct string literals
-  const directPattern = /ipcMain\.handle\(\s*['"]([^'"]+)['"]/g;
-  let match: RegExpExecArray | null;
-  while ((match = directPattern.exec(fileContent)) !== null) {
-    channels.push(match[1]);
-  }
-
-  // Pattern 2: Channel constant references like SPECIALISTS_CHANNELS.LIST_FILES
-  // or IPC_CHANNELS.SPECIALISTS.LIST_FILES
-  const constPattern = /ipcMain\.handle\(\s*(\w+(?:\.\w+)+)/g;
-  while ((match = constPattern.exec(fileContent)) !== null) {
-    const resolved = resolveChannelConstant(match[1]);
-    if (resolved) {
-      channels.push(resolved);
-    }
-  }
-
-  return channels;
-}
-
-/**
- * Resolve a channel constant reference (e.g., SPECIALISTS_CHANNELS.LIST_FILES)
- * to its string value by reading the IPC registry.
- */
-function resolveChannelConstant(ref: string): string | null {
-  const registryPath = path.join(SRC_ROOT, 'shared', 'ipc-registry.ts');
-  const registryContent = fs.readFileSync(registryPath, 'utf-8');
-
-  // Handle IPC_CHANNELS.SECTION.KEY
-  if (ref.startsWith('IPC_CHANNELS.')) {
-    const parts = ref.replace('IPC_CHANNELS.', '').split('.');
-    return resolveFromRegistry(registryContent, parts);
-  }
-
-  // Handle aliased constants like SPECIALISTS_CHANNELS.LIST_FILES
-  // These are defined in channels.ts as: export const SPECIALISTS_CHANNELS = IPC_CHANNELS.SPECIALISTS;
-  const channelsPath = path.join(SRC_ROOT, 'shared', 'ipc', 'channels.ts');
-  if (fs.existsSync(channelsPath)) {
-    const channelsContent = fs.readFileSync(channelsPath, 'utf-8');
-    const parts = ref.split('.');
-    const aliasName = parts[0]; // e.g., SPECIALISTS_CHANNELS
-    const key = parts.slice(1); // e.g., ['LIST_FILES']
-
-    // Find: export const SPECIALISTS_CHANNELS = IPC_CHANNELS.SPECIALISTS;
-    const aliasPattern = new RegExp(
-      `export\\s+const\\s+${aliasName}\\s*=\\s*IPC_CHANNELS\\.(\\w+)`,
-    );
-    const aliasMatch = aliasPattern.exec(channelsContent);
-    if (aliasMatch) {
-      const section = aliasMatch[1]; // e.g., SPECIALISTS
-      return resolveFromRegistry(registryContent, [section, ...key]);
-    }
-  }
-
-  // Handle AUTO_UPDATE_CHANNELS.CHECK etc (imported from channels.ts)
-  // Try direct lookup: strip _CHANNELS suffix, use as section
-  const parts = ref.split('.');
-  if (parts[0].endsWith('_CHANNELS')) {
-    const section = parts[0].replace('_CHANNELS', '');
-    return resolveFromRegistry(registryContent, [section, ...parts.slice(1)]);
-  }
-
-  return null;
-}
-
-/**
- * Look up a channel value in the IPC registry source by section path.
- * e.g., ['SPECIALISTS', 'LIST_FILES'] -> 'specialists:list-files'
- */
-function resolveFromRegistry(registryContent: string, parts: string[]): string | null {
-  if (parts.length < 2) return null;
-
-  const section = parts[0]; // e.g., SPECIALISTS
-  const key = parts[1]; // e.g., LIST_FILES
-
-  // Find the section in the registry, then find the key's string value
-  // Pattern: KEY: 'value',
-  const sectionPattern = new RegExp(`${section}:\\s*\\{([^}]+)\\}`, 's');
-  const sectionMatch = sectionPattern.exec(registryContent);
-  if (!sectionMatch) return null;
-
-  const keyPattern = new RegExp(`${key}:\\s*['"]([^'"]+)['"]`);
-  const keyMatch = keyPattern.exec(sectionMatch[1]);
-  return keyMatch ? keyMatch[1] : null;
-}

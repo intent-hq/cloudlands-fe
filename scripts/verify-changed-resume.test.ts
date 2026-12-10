@@ -373,6 +373,81 @@ describe('verify:changed continuation with real fixture graphs', { timeout: 180_
     });
   });
 
+  // An edit made while a run is in progress (an agent keeps working) must not
+  // let later checks pass on a tree the attempt never recorded (cloudlands-fe#5290).
+  it('stops when the source changes mid-run and credits nothing that ran on the edited tree', async () => {
+    const { root, write, bodies } = fixture();
+    const edited = 'export const b = 2; // edited mid-run\n';
+    // A live knip scan's canary is not an edit.
+    const canary = 'src/lib/components/__knip-canary__/unused.ts';
+    mkdirSync(dirname(join(root, canary)), { recursive: true });
+    write(
+      'src/edit.test.ts',
+      `import { appendFileSync, writeFileSync } from 'node:fs';
+import { it } from 'vitest';
+it('edits a source', () => {
+  appendFileSync(${JSON.stringify(join(root, 'bodies.jsonl'))}, 'src/edit.test.ts\\n');
+  writeFileSync(${JSON.stringify(join(root, 'src/b.ts'))}, ${JSON.stringify(edited)});
+  writeFileSync(${JSON.stringify(join(root, canary))}, '');
+});\n`,
+    );
+    const changed = ['src/a.ts', 'src/b.ts', 'src/edit.test.ts'];
+    const stopped = await verify(root, changed);
+    expect(stopped.error).toMatch(/changed while verify:changed was running/);
+    expect(stopped.error).toContain('  - src/b.ts');
+    expect(stopped.error).not.toContain('__knip-canary__');
+    // The direct lane ran first; nothing ran after the edit was seen.
+    expect(bodies()).toEqual(['src/edit.test.ts']);
+    expect(stopped.coverage?.complete).toBe(false);
+    expect(statuses(stopped.coverage)['vitest-direct src/edit.test.ts']).toBe('unfinished');
+    const checkStatus = (id: string) =>
+      stopped.coverage?.checks.find((check) => check.id === id)?.status;
+    expect(checkStatus('vitest-direct')).toBe('unfinished');
+    expect(checkStatus('fixture-check')).toBe('unfinished');
+
+    // The edited test does not import src/b.ts, so only the voided credit reruns it.
+    const resumed = await verify(root, changed, { resume: true });
+    expect(resumed.error).toBeUndefined();
+    expect(resumed.coverage?.complete).toBe(true);
+    expect(bodies()).toContain('src/edit.test.ts');
+    expect(statuses(resumed.coverage)['vitest-direct src/edit.test.ts']).toBe('executed-passed');
+  });
+
+  it('voids the passing files of a failed lane that ran on an edited tree', async () => {
+    const { root, write, bodies, outside } = fixture();
+    const flag = join(outside, 'fail-flagged');
+    writeFileSync(flag, '');
+    write(
+      'src/edit.test.ts',
+      `import { writeFileSync } from 'node:fs';
+import { it } from 'vitest';
+it('edits a source', () => {
+  writeFileSync(${JSON.stringify(join(root, 'src/b.ts'))}, 'export const b = 2; // edited\\n');
+});\n`,
+    );
+    write(
+      'src/flagged.test.ts',
+      `import { existsSync } from 'node:fs';
+import { it } from 'vitest';
+it('fails while flagged', () => {
+  if (existsSync(${JSON.stringify(flag)})) throw new Error('flagged');
+});\n`,
+    );
+    const changed = ['src/a.ts', 'src/b.ts', 'src/edit.test.ts', 'src/flagged.test.ts'];
+    const stopped = await verify(root, changed, { keepGoing: true });
+    expect(stopped.error).toMatch(/changed while verify:changed was running/);
+    expect(statuses(stopped.coverage)['vitest-direct src/edit.test.ts']).toBe('unfinished');
+    expect(stopped.coverage?.checks.find((check) => check.id === 'fixture-check')?.status).toBe(
+      'unfinished',
+    );
+    bodies();
+    rmSync(flag);
+
+    const resumed = await verify(root, changed, { resume: true });
+    expect(resumed.error).toBeUndefined();
+    expect(statuses(resumed.coverage)['vitest-direct src/edit.test.ts']).toBe('executed-passed');
+  });
+
   // Outside Vitest a check streams to the terminal; the log must not take that away.
   it('streams a real run to the terminal and saves the same output as plain text in its log', () => {
     const { root, failFlag } = fixture();
@@ -411,7 +486,7 @@ writeFileSync('real-result.json', JSON.stringify(error));`,
       join(root, '.dev/verify-changed/attempts', attempt, 'logs/vitest-related.log'),
       'utf8',
     );
-    expect(log).toMatch(/^\$ pnpm exec vitest related/);
+    expect(log).toMatch(/^\$ .*verify-changed-run-files\.mjs .*selected-vitest-related\.json/);
     expect(log).toMatch(/FAIL[\s\S]*src\/b\.test\.ts[\s\S]*AssertionError/);
     expect(log).not.toContain('\u001b[');
   });

@@ -30,11 +30,12 @@
   const { context, suspended = false }: { context: string; suspended?: boolean } = $props();
   const session = $props.id();
   const target = $derived({ session, context });
-  let openedContext = untrack(() => context);
+  // Teardown must not read props: the parent may already have cleared them.
+  let bound = untrack(() => target);
   $effect(() => {
-    if (context !== openedContext) {
-      openedContext = context;
-      appStore.dispatch(hostMembershipRebound(target));
+    if (context !== bound.context) {
+      bound = target;
+      appStore.dispatch(hostMembershipRebound(bound));
     }
   });
   const state$ = selectHostMembershipState();
@@ -152,8 +153,8 @@
     }),
   );
   onMount(() => {
-    appStore.dispatch(hostMembershipOpened(target));
-    return () => appStore.dispatch(hostMembershipClosed(target));
+    appStore.dispatch(hostMembershipOpened(bound));
+    return () => appStore.dispatch(hostMembershipClosed(bound));
   });
 </script>
 

@@ -13,6 +13,10 @@ import {
   CheckoutRepoConfigQuerySchema,
   CheckoutRepoConfigSchema,
   type CheckoutRepoConfigQuery,
+  CheckoutNamespacesSchema,
+  CheckoutCreateProjectQuerySchema,
+  CheckoutCreatedProjectSchema,
+  type CheckoutCreateProjectQuery,
   CheckoutBindingSchema,
   checkoutResultSchema,
   parseCheckoutResult,
@@ -217,6 +221,7 @@ export function createRepositoryCheckoutFeed(client: JsonRpcClient) {
         const lifetime = {
           capture: captured,
           repoConfigSupported: original.gitlabCheckoutRepoConfig === true,
+          repoCreateSupported: original.repoCreate === true,
           isCurrent: current,
           onRetired(listener: () => void) {
             if (!current()) {
@@ -239,6 +244,27 @@ export function createRepositoryCheckoutFeed(client: JsonRpcClient) {
             ),
           branches: (params: CheckoutBranchesQuery) =>
             perform('branches', CheckoutBranchesQuerySchema.parse(params), CheckoutBranchesSchema),
+          async namespaces(params: CheckoutPageQuery) {
+            if (original.repoCreate !== true) return retired();
+            return perform(
+              'namespaces',
+              CheckoutPageQuerySchema.parse(params),
+              CheckoutNamespacesSchema,
+            );
+          },
+          async createProject(params: CheckoutCreateProjectQuery) {
+            if (original.repoCreate !== true) return retired();
+            const query = CheckoutCreateProjectQuerySchema.parse(params);
+            const result = await perform('createProject', query, CheckoutCreatedProjectSchema);
+            if (
+              result.status === 'ready' &&
+              result.value.project.projectPath !== `${query.namespacePath}/${query.name}`
+            ) {
+              owner.retire();
+              throw new Error('REPOSITORY_CHECKOUT_RESULT_MISMATCH');
+            }
+            return result;
+          },
           async repoConfig(value: CheckoutRepoConfigQuery) {
             const selected = CheckoutRepoConfigQuerySchema.parse(value);
             if (!current() || original.gitlabCheckoutRepoConfig !== true) return retired();

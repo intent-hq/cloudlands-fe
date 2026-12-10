@@ -45,8 +45,22 @@ interface HostCapabilities {
   sessionImport?: 1;
   /** Conversation goal: `/goal`, `agent.setGoal`, `goal` on sessions (PROTOCOL `methods/agents.md`). */
   conversationGoal?: 1;
+  /** Agent steer: `priority: "steer"`, `AgentLite.steerable` (PROTOCOL `methods/agents.md` "Steering a running turn"). */
+  agentSteer?: 1;
   /** `agent.retrySetup`: retry a remote agent's failed setup (PROTOCOL `methods/nodes.md`). */
   remoteSetupRetry?: 1;
+  /** Resume cost: persisted `contextUsage.cacheExpiresAt`, `compactable`, `agent.compact` (PROTOCOL `methods/agents.md`). */
+  agentCompact?: 1;
+  /** Resume cost: `agent.handOff` and retired transcript reads (PROTOCOL `methods/agents.md`). */
+  agentHandOff?: 1;
+  /** `github.repos.owners/create` and, with `gitlabCheckout`, `sourceControl.checkout.namespaces/createProject`. */
+  repoCreate?: 1;
+  /** `Workspace.parentWorkspaceId` + `workspace.create { parentWorkspaceId }` (workspace lineage). */
+  workspaceLineage?: 1;
+  /** Only the daemon stamps `lineage_message` sender metadata (PROTOCOL `methods/client-hello.md`). */
+  lineageSenderVerified?: 1;
+  /** Local Whisper transcription: `voice.provider: "whisper"` and `voice.whisperModels.*` (PROTOCOL §5.41). */
+  localWhisper?: 1;
   invitationAccountSearch?: boolean;
   workspaceGuestRoles?: boolean;
   hostMembership: boolean;
@@ -106,7 +120,14 @@ export function parsePrincipalSnapshot(hello: unknown, value: unknown): Principa
     ...(bag.remoteAgentSkills === 1 ? { remoteAgentSkills: 1 as const } : {}),
     ...(bag.sessionImport === 1 ? { sessionImport: 1 as const } : {}),
     ...(bag.conversationGoal === 1 ? { conversationGoal: 1 as const } : {}),
+    ...(bag.agentSteer === 1 ? { agentSteer: 1 as const } : {}),
     ...(bag.remoteSetupRetry === 1 ? { remoteSetupRetry: 1 as const } : {}),
+    ...(bag.agentCompact === 1 ? { agentCompact: 1 as const } : {}),
+    ...(bag.agentHandOff === 1 ? { agentHandOff: 1 as const } : {}),
+    ...(bag.repoCreate === 1 ? { repoCreate: 1 as const } : {}),
+    ...(bag.workspaceLineage === 1 ? { workspaceLineage: 1 as const } : {}),
+    ...(bag.lineageSenderVerified === 1 ? { lineageSenderVerified: 1 as const } : {}),
+    ...(bag.localWhisper === 1 ? { localWhisper: 1 as const } : {}),
     invitationAccountSearch: bag.invitationAccountSearch === 1,
     workspaceGuestRoles: bag.workspaceGuestRoles === 1,
     hostMembership: bag.hostMembership === 1,

@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const backendRequest = vi.hoisted(() => vi.fn());
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest,
+  }),
+);
 const debug = vi.hoisted(() => vi.fn());
 vi.mock('$lib/utils/client-logger', () => ({ createLogger: () => ({ debug }) }));
 

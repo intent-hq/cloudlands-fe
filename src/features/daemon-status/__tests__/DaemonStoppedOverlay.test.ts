@@ -14,6 +14,7 @@ import { render, cleanup, fireEvent, screen } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 
 vi.mock('$store/renderer/store', async () => {
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const { runSaga, stdChannel } = await import('redux-saga');
   const { daemonHealthReducer, initialState } =
     await import('$store/renderer/slices/daemon-health/daemon-health-slice');
@@ -30,21 +31,10 @@ vi.mock('$store/renderer/store', async () => {
     userPreferences: userPreferencesInitialState,
   });
   let state = freshState();
-  const listeners = new Set<() => void>();
   const channel = stdChannel();
-  const store = {
-    get state() {
-      return state;
-    },
-    init() {
-      state = freshState();
-      listeners.forEach((listener) => listener());
-      return () => {};
-    },
-    dispose() {
-      listeners.clear();
-    },
-    dispatch(action: { type: string }) {
+  const store = createAppStoreMock({
+    state: () => state,
+    dispatch: (action: { type: string }) => {
       state = {
         daemonHealth: daemonHealthReducer(state.daemonHealth, action as never),
         connections: connectionsReducer(state.connections, action as never),
@@ -52,33 +42,24 @@ vi.mock('$store/renderer/store', async () => {
         userPreferences: userPreferencesReducer(state.userPreferences, action as never),
       };
       channel.put(action);
-      listeners.forEach((listener) => listener());
+      store.emitState();
       return action;
     },
-    createSelector<T, A extends unknown[]>(select: (value: typeof state, ...args: A) => T) {
-      return Object.assign(
-        (...args: A) => ({
-          subscribe(run: (value: T) => void) {
-            const update = () => run(select(state, ...args));
-            update();
-            listeners.add(update);
-            return () => listeners.delete(update);
-          },
-        }),
-        {
-          select,
-          effect: function* (...args: A) {
-            return select(state, ...args);
-          },
-        },
-      );
-    },
-    runSaga(saga: () => Generator) {
-      const task = runSaga({ channel, dispatch: store.dispatch, getState: () => state }, saga);
-      return () => task.cancel();
-    },
+  });
+  return {
+    store: Object.assign(store, {
+      init() {
+        state = freshState();
+        store.emitState();
+        return () => {};
+      },
+      dispose() {},
+      runSaga(saga: () => Generator) {
+        const task = runSaga({ channel, dispatch: store.dispatch, getState: () => state }, saga);
+        return () => task.cancel();
+      },
+    }),
   };
-  return { store };
 });
 
 import { store as appStore } from '$store/renderer/store';
@@ -176,7 +157,12 @@ async function showOverlay(
  */
 async function showOverlayNeverConnected(
   transport?: BackendTransportInfo,
-  extras?: { sidecarGaveUp?: boolean; sidecarStartupFailed?: boolean; reason?: string },
+  extras?: {
+    sidecarGaveUp?: boolean;
+    sidecarStartupFailed?: boolean;
+    reason?: string;
+    sidecarStarting?: boolean;
+  },
 ) {
   stopDaemonHealthSaga?.();
   invokeMock.mockImplementation(async (channel: string, ...args: unknown[]) => {
@@ -710,6 +696,27 @@ describe('DaemonStoppedOverlay', () => {
     expect(overlay()!.textContent).not.toContain('restarting');
   });
 
+  // intent-hq/intent#10525: the app launched its own intentd, which has not
+  // bound its socket yet — that is not a connection failure.
+  it('says intentd is starting, not "could not connect", while the local sidecar launches', async () => {
+    render(DaemonStoppedOverlay);
+    await showOverlayNeverConnected(sidecarTransport, { sidecarStarting: true });
+    const launching = screen.getByTestId('daemon-sidecar-launching');
+    expect(launching.textContent).toContain('Starting intentd');
+    expect(overlay()!.getAttribute('aria-labelledby')).toBe(
+      launching.querySelector('h2')!.getAttribute('id'),
+    );
+    expect(overlay()!.textContent).not.toContain('Could not connect');
+    expect(screen.queryByTestId('daemon-stopped-retrying')).toBeNull();
+    expect(screen.queryByTestId('daemon-stopped-spawn-sidecar')).toBeNull();
+
+    dispatchAndFlush(
+      connectionStatusChanged('disconnected', sidecarTransport, { sidecarStarting: false }),
+    );
+    expect(screen.queryByTestId('daemon-sidecar-launching')).toBeNull();
+    expect(overlay()!.textContent).toContain('Could not connect to the intentd daemon');
+  });
+
   it('says "could not connect" with the sidecar fallback when never connected in external posture', async () => {
     render(DaemonStoppedOverlay);
     await showOverlayNeverConnected(externalTransport);
@@ -858,7 +865,7 @@ describe('DaemonStoppedOverlay', () => {
       expect(screen.queryByText('Switch to Local')).toBeNull();
       const openButtons = screen.getAllByTestId('daemon-stopped-open-backend');
       expect(openButtons.map((button) => button.textContent?.trim())).toEqual([
-        expect.stringContaining('This machine (local)'),
+        expect.stringContaining('This computer'),
         expect.stringContaining('Other Mac'),
       ]);
       await fireEvent.click(openButtons[0]);

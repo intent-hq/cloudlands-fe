@@ -100,7 +100,7 @@ afterEach(() => {
 });
 
 describe('isTransferMethod', () => {
-  it('matches exactly the attachment placement, chunked upload/download and export calls', () => {
+  it('matches exactly the attachment placement, chunked upload/download, export/import and app bundle calls', () => {
     for (const method of [
       'file.placeAttachment',
       'file.attachmentUpload.begin',
@@ -111,6 +111,9 @@ describe('isTransferMethod', () => {
       'git.showFileChunk',
       'note.readAssetChunk',
       'workspace.export.read',
+      'workspace.import.chunk',
+      'app.readBundle',
+      'app.fs.read',
     ]) {
       expect(isTransferMethod(method)).toBe(true);
     }
@@ -124,6 +127,8 @@ describe('isTransferMethod', () => {
       'events.subscribe',
       'file.getAttachmentInfo',
       'workspace.export.start',
+      'workspace.import.begin',
+      'workspace.import.commit',
     ]) {
       expect(isTransferMethod(method)).toBe(false);
     }
@@ -138,6 +143,10 @@ describe('shouldUseTransferConnection', () => {
     expect(shouldUseTransferConnection('file.placeAttachment', udsConfig)).toBe(false);
     expect(shouldUseTransferConnection('file.attachmentUpload.chunk', udsConfig)).toBe(false);
     expect(shouldUseTransferConnection('host.status', wssConfig)).toBe(false);
+    // Intent app bulk reads: over WSS they never share the main channel.
+    expect(shouldUseTransferConnection('app.readBundle', wssConfig)).toBe(true);
+    expect(shouldUseTransferConnection('app.fs.read', wssConfig)).toBe(true);
+    expect(shouldUseTransferConnection('app.fs.read', udsConfig)).toBe(false);
   });
 });
 

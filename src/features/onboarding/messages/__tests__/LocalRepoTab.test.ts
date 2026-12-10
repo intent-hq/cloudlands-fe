@@ -29,10 +29,16 @@ const mocks = vi.hoisted(() => {
   return { readable, selector, state };
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceItems: mocks.selector(() => mocks.state.workspaces),
 }));
-vi.mock('$store/renderer/slices/known-repos/known-repos-selectors', () => ({
+vi.mock('$store/renderer/slices/known-repos/known-repos-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/known-repos/known-repos-selectors')
+  >()),
   selectKnownRepos: mocks.selector(() => mocks.state.knownRepos),
 }));
 

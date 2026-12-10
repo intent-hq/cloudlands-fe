@@ -73,7 +73,7 @@
     selectActiveProviderId,
     selectEnabledProviders,
   } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
-  import { isProviderDisabledInSettings } from '$lib/components/chat/input/model-picker-utils';
+  import { isProviderTurnedOff } from '$lib/components/chat/input/model-picker-utils';
   import ModelPicker from '$lib/components/chat/input/ModelPicker.svelte';
   import { startOnModelMachineId } from '$features/remote-machines/start-on';
   import {
@@ -114,6 +114,7 @@
   import { proposalStartOnDefault } from './proposal-start-on';
   import type { StartOnPlacement } from '$features/remote-machines/start-on';
   import { m } from '$shared/paraglide/messages.js';
+  import { selectLabsCondensedConversationEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 
   interface Props {
     proposal: Proposal;
@@ -170,6 +171,8 @@
     resolvedCreatedWorkspaceId,
     proposer = null,
   }: Props = $props();
+  // Labs: a narrow card stacks the branch under the repo so neither truncates.
+  const stackProjectLine$ = selectLabsCondensedConversationEnabled();
 
   // Captured once at init (tray remounts per proposal via {#key}), so a
   // teardown-frame prop change can never re-overlay stale edits.
@@ -332,10 +335,7 @@
   // The Model row's pick, while its provider (if any) is still turned on.
   const agentPick = $derived(
     pickedSetup &&
-      !(
-        pickedSetup.provider &&
-        isProviderDisabledInSettings($enabledProviders, pickedSetup.provider)
-      )
+      !(pickedSetup.provider && isProviderTurnedOff($enabledProviders, pickedSetup.provider))
       ? pickedSetup
       : null,
   );
@@ -355,8 +355,7 @@
     if (!provider && named && !owned) return null;
     const setupProvider = provider ?? owned?.provider;
     const setupModel = owned?.model ?? named;
-    if (setupProvider && isProviderDisabledInSettings($enabledProviders, setupProvider))
-      return null;
+    if (setupProvider && isProviderTurnedOff($enabledProviders, setupProvider)) return null;
     return {
       ...(setupProvider ? { provider: setupProvider } : {}),
       ...(setupModel ? { model: setupModel } : {}),
@@ -1358,7 +1357,7 @@
               >
                 <Fa icon={faCodeBranch} class="size-3.5" />
               </span>
-              <div class="min-w-0 flex-1">
+              <div class="min-w-0 flex-1 {$stackProjectLine$ ? '@container/project' : ''}">
                 <span
                   id={`${metadataIdPrefix}-project-label`}
                   class={workspacePickerStyles.metadataLabel}
@@ -1366,7 +1365,13 @@
                 >
                   {m.chat_proposalCard_project_label()}
                 </span>
-                <div class="flex min-w-0 items-center gap-1">
+                <!-- A narrow card stacks the branch under the repo so neither truncates. -->
+                <div
+                  class="flex min-w-0 items-center gap-1 {$stackProjectLine$
+                    ? '@max-[16rem]/project:flex-col @max-[16rem]/project:items-start @max-[16rem]/project:gap-0.5 @max-[16rem]/project:*:max-w-full'
+                    : ''}"
+                  data-testid="proposal-project-line"
+                >
                   {#if isSiblingWorkspaceCreate}
                     <span
                       class="type-body min-w-0 truncate font-normal text-foreground"
@@ -1388,12 +1393,17 @@
                       />
                     </div>
                   {/if}
-                  <span class="type-body shrink-0 text-muted-foreground" aria-hidden="true">/</span>
+                  <span
+                    class="type-body shrink-0 text-muted-foreground {$stackProjectLine$
+                      ? '@max-[16rem]/project:hidden'
+                      : ''}"
+                    aria-hidden="true">/</span
+                  >
                   <div
                     bind:this={branchRowElement}
-                    class={branchNeedsAttention
-                      ? 'min-w-0 max-w-[50%] rounded-md ring-1 ring-warning/30 focus:outline-none'
-                      : 'min-w-0 max-w-[50%] focus:outline-none'}
+                    class="min-w-0 max-w-[50%] focus:outline-none {$stackProjectLine$
+                      ? '@max-[16rem]/project:max-w-full'
+                      : ''} {branchNeedsAttention ? 'rounded-md ring-1 ring-warning/30' : ''}"
                     data-testid="proposal-branch-picker"
                     data-branch-warning={branchNeedsAttention ? 'true' : undefined}
                     tabindex="-1"

@@ -45,6 +45,15 @@ function loadRecentUrls(workspaceId: string): RecentUrl[] {
   return stored.filter((item): item is RecentUrl => isRecentUrl(item)).slice(0, MAX_RECENT_URLS);
 }
 
+const INVALID_PARAMS_RPC_CODE = -32602;
+
+function parseTabListing(result: { tabs?: unknown } | null | undefined): BrowserTabListing[] {
+  if (!Array.isArray(result?.tabs) || !result.tabs.every(isBrowserTabListing)) {
+    throw new Error('Invalid browser.listTabs response shape');
+  }
+  return result.tabs;
+}
+
 export class LiveBrowserClient implements BrowserClient {
   async recentUrls(workspaceId: string): Promise<RecentUrl[]> {
     return loadRecentUrls(workspaceId);
@@ -60,11 +69,21 @@ export class LiveBrowserClient implements BrowserClient {
   }
 
   async listTabs(workspaceId: string): Promise<BrowserTabListing[]> {
-    const result = await backendRequest<{ tabs?: unknown }>('browser.listTabs', { workspaceId });
-    if (!Array.isArray(result?.tabs) || !result.tabs.every(isBrowserTabListing)) {
-      throw new Error('Invalid browser.listTabs response shape');
+    return parseTabListing(
+      await backendRequest<{ tabs?: unknown }>('browser.listTabs', { workspaceId }),
+    );
+  }
+
+  async listHostedTabs(): Promise<BrowserTabListing[] | null> {
+    let result: { tabs?: unknown };
+    try {
+      result = await backendRequest<{ tabs?: unknown }>('browser.listTabs', { hosted: true });
+    } catch (error) {
+      // An older daemon requires `workspaceId` and ignores `hosted`.
+      if ((error as { rpcCode?: unknown } | null)?.rpcCode === INVALID_PARAMS_RPC_CODE) return null;
+      throw error;
     }
-    return result.tabs;
+    return parseTabListing(result);
   }
 
   async upsertTab(

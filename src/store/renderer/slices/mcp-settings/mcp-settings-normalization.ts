@@ -1,5 +1,6 @@
 import { getMcpServerKey } from '$lib/components/settings/mcp/types';
 import type { McpServerConfig, McpServerStatus } from './mcp-settings-types';
+import { isIpcValidationError } from '$shared/ipc-validation-error';
 
 const MCP_SERVER_STATUSES: readonly McpServerStatus[] = [
   'connected',
@@ -46,7 +47,7 @@ function stableSerialize(value: unknown): string | undefined {
 function toMcpErrorMessageValue(value: unknown, fallback: string, seen: WeakSet<object>): string {
   if (value === null || value === undefined) return fallback;
   if (typeof value === 'string') return value || fallback;
-  if (value instanceof Error) return value.message || fallback;
+  if (value instanceof Error) return (!isIpcValidationError(value) && value.message) || fallback;
   if (isRecord(value)) {
     if (seen.has(value)) return stableSerialize(value) ?? fallback;
     seen.add(value);

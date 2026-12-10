@@ -5,11 +5,12 @@
  */
 
 import { ipcMain } from 'electron';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { z } from 'zod';
 import { Logger } from '$lib/utils/logger';
 import { m } from '$shared/paraglide/messages.js';
 import { DEEP_LINK_CHANNELS } from '$shared/ipc/channels';
+import { DEEP_LINK_ACTION_TYPES } from '$shared/deep-link-action-types';
 import { consumePendingDeepLinks } from './pending-deep-links';
 
 const logger = new Logger({ category: 'DeepLink-IPC' });
@@ -17,7 +18,7 @@ const logger = new Logger({ category: 'DeepLink-IPC' });
 // Validation schemas
 const ConsumePendingSchema = z
   .object({
-    types: z.array(z.enum(['open', 'create', 'clone', 'settings', 'node-link'])).optional(),
+    types: z.array(z.enum(DEEP_LINK_ACTION_TYPES)).optional(),
   })
   .strict();
 const WriteFileSchema = z.object({
@@ -47,7 +48,7 @@ export function registerDeepLinkHandlers(): void {
   // its own queue.
   ipcMain.handle(
     DEEP_LINK_CHANNELS.CONSUME_PENDING,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ConsumePendingSchema,
       async (event, { types }) => consumePendingDeepLinks(event.sender.id, types),
       DEEP_LINK_CHANNELS.CONSUME_PENDING,
@@ -57,7 +58,7 @@ export function registerDeepLinkHandlers(): void {
   // Write file
   ipcMain.handle(
     'write_file',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       WriteFileSchema,
       async (_event, { filePath, content, encoding }) => {
         try {

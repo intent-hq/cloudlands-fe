@@ -16,7 +16,10 @@ const selectorState = vi.hoisted(() => ({
 
 vi.mock(
   '$store/renderer/slices/specialist-proposal-history/specialist-proposal-history-selectors',
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/specialist-proposal-history/specialist-proposal-history-selectors')
+    >()),
     selectSpecialistProposalAppliedState: vi.fn(() => ({
       subscribe: (run: (value: typeof selectorState.applied) => void) => {
         run(selectorState.applied);
@@ -26,20 +29,26 @@ vi.mock(
   }),
 );
 
-vi.mock('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors', () => ({
-  selectProposalStatus: vi.fn(() => ({
-    subscribe: (run: (value: typeof selectorState.status) => void) => {
-      run(selectorState.status);
-      return () => {};
-    },
-  })),
-  selectProposalError: vi.fn(() => ({
-    subscribe: (run: (value: typeof selectorState.error) => void) => {
-      run(selectorState.error);
-      return () => {};
-    },
-  })),
-}));
+vi.mock(
+  '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors')
+    >()),
+    selectProposalStatus: vi.fn(() => ({
+      subscribe: (run: (value: typeof selectorState.status) => void) => {
+        run(selectorState.status);
+        return () => {};
+      },
+    })),
+    selectProposalError: vi.fn(() => ({
+      subscribe: (run: (value: typeof selectorState.error) => void) => {
+        run(selectorState.error);
+        return () => {};
+      },
+    })),
+  }),
+);
 
 import SpecialistChangeCard from './SpecialistChangeCard.svelte';
 

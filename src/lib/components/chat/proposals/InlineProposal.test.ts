@@ -67,7 +67,10 @@ vi.mock('./ProposalStartOn.svelte', async () => ({
 vi.mock('$lib/components/chat/input/ModelPicker.svelte', async () => ({
   default: (await import('./__tests__/MockModelPicker.svelte')).default,
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: vi.fn(() =>
     readable(() => ({
       metadata: {
@@ -79,22 +82,39 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
   ),
   selectAgentMessageById: vi.fn(() => readable(() => undefined)),
 }));
-vi.mock('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors', () => ({
-  selectProposalLifecycleMap: vi.fn(() => readable(() => state.lifecycle)),
-  selectProposalLifecycleEntry: vi.fn((id: string) => readable(() => state.lifecycle[id] ?? null)),
-  selectProposalStatus: vi.fn(() => readable(() => state.cardStatus)),
-  selectProposalError: vi.fn(() => readable(() => state.cardError)),
-  selectProposalErrorCode: vi.fn(() => readable(() => null)),
-  selectProposalResult: vi.fn(() => readable(() => null)),
-}));
-vi.mock('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice', () => ({
-  agentScopedProposalKey: (agentId: string, proposalId: string) => `${agentId}::${proposalId}`,
-  applyProposalRequested: (request: unknown) => ({
-    type: 'proposalLifecycle/applyProposalRequested',
-    payload: [request],
+vi.mock(
+  '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors')
+    >()),
+    selectProposalLifecycleMap: vi.fn(() => readable(() => state.lifecycle)),
+    selectProposalLifecycleEntry: vi.fn((id: string) =>
+      readable(() => state.lifecycle[id] ?? null),
+    ),
+    selectProposalStatus: vi.fn(() => readable(() => state.cardStatus)),
+    selectProposalError: vi.fn(() => readable(() => state.cardError)),
+    selectProposalErrorCode: vi.fn(() => readable(() => null)),
+    selectProposalResult: vi.fn(() => readable(() => null)),
   }),
-}));
-vi.mock('$store/renderer/slices/connections/connections-selectors', () => ({
+);
+vi.mock(
+  '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice')
+    >()),
+    agentScopedProposalKey: (agentId: string, proposalId: string) => `${agentId}::${proposalId}`,
+    applyProposalRequested: (request: unknown) => ({
+      type: 'proposalLifecycle/applyProposalRequested',
+      payload: [request],
+    }),
+  }),
+);
+vi.mock('$store/renderer/slices/connections/connections-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/connections/connections-selectors')
+  >()),
   selectConnections: vi.fn(() =>
     readable(() => [
       { id: 'source', label: 'Server' },
@@ -108,15 +128,24 @@ vi.mock('$lib/utils/platform-capabilities', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/platform-capabilities')>()),
   isElectronPlatform: () => true,
 }));
-vi.mock('$store/renderer/slices/agent-session/agent-session-slice', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-slice')
+  >()),
   agentProposalResolveRequested: (...args: unknown[]) => {
     actionMocks.resolve(...args);
     return { type: 'agent/resolve', payload: args, promise: Promise.resolve() };
   },
 }));
-vi.mock('$store/renderer/slices/workspace-operations/workspace-operations-slice', () => ({
-  applyWorkspaceProposal: actionMocks.applyWorkspace,
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-operations/workspace-operations-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-operations/workspace-operations-slice')
+    >()),
+    applyWorkspaceProposal: actionMocks.applyWorkspace,
+  }),
+);
 vi.mock('./proposal-draft-storage', () => ({
   loadProposalDraft: actionMocks.loadDraft,
   saveProposalDraft: actionMocks.saveDraft,
@@ -130,17 +159,15 @@ vi.mock('./specialist-proposal-actions', () => ({
   applySpecialistProposal: actionMocks.applySpecialist,
   undoSpecialistProposal: actionMocks.undoSpecialist,
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
     dispatch: actionMocks.dispatch,
-    state: {},
-    createSelector: vi.fn((fn) => ({
-      select: fn,
-      withStore: () => () => ({ subscribe: () => () => {} }),
-    })),
-  },
+  }),
+);
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: actionMocks.goto,
 }));
-vi.mock('$app/navigation', () => ({ goto: actionMocks.goto }));
 vi.mock('$lib/utils/show-workspace', () => ({
   openAndShowWorkspace: actionMocks.showWorkspace,
 }));
@@ -155,18 +182,30 @@ vi.mock('$lib/components/chat/SpecialistDropdown.svelte', async () => ({
   default: (await import('../../workspace/sidebar/__tests__/mocks/MockSpecialistDropdown.svelte'))
     .default,
 }));
-vi.mock('$store/renderer/slices/pr-branch-lookup/pr-branch-lookup-selectors', () => ({
-  selectPrBranchLookupEntries: vi.fn(() => readable(() => ({}))),
-}));
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectEnabledProviders: () => ({
-    subscribe: (run: (value: Record<string, boolean>) => void) => {
-      run({});
-      return () => {};
-    },
+vi.mock(
+  '$store/renderer/slices/pr-branch-lookup/pr-branch-lookup-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/pr-branch-lookup/pr-branch-lookup-selectors')
+    >()),
+    selectPrBranchLookupEntries: vi.fn(() => readable(() => ({}))),
   }),
-  selectActiveProviderId: () => readable(() => ''),
-}));
+);
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectEnabledProviders: () => ({
+      subscribe: (run: (value: Record<string, boolean>) => void) => {
+        run({});
+        return () => {};
+      },
+    }),
+    selectActiveProviderId: () => readable(() => ''),
+  }),
+);
 vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectProviderModels: () => readable(() => ({})),
@@ -175,14 +214,20 @@ vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) =
 vi.mock('$features/providers/provider-availability.client', () => ({
   getProviderAvailability: vi.fn(() => new Promise(() => {})),
 }));
-vi.mock('$store/renderer/slices/provider-models/provider-models-selectors', () => ({
-  selectProviderModelsCacheMap: () => ({
-    subscribe: (run: (value: Record<string, unknown>) => void) => {
-      run({});
-      return () => {};
-    },
+vi.mock(
+  '$store/renderer/slices/provider-models/provider-models-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-models/provider-models-selectors')
+    >()),
+    selectProviderModelsCacheMap: () => ({
+      subscribe: (run: (value: Record<string, unknown>) => void) => {
+        run({});
+        return () => {};
+      },
+    }),
   }),
-}));
+);
 vi.mock(
   '$store/renderer/slices/provider-catalog/provider-catalog-selectors',
   async (importOriginal) => ({
@@ -204,17 +249,23 @@ vi.mock(
     selectEffectiveDefaultProviderId: () => readable(() => ''),
   }),
 );
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors', () => ({
-  selectWorkspaceInitializerAgentByRepo: { select: vi.fn(() => ({})) },
-  selectNewWorkspaceDefaultSpecialist: Object.assign(
-    vi.fn(() => readable(() => null)),
-    { select: vi.fn(() => null) },
-  ),
-  selectWorkspaceInitializerHydrated: Object.assign(
-    vi.fn(() => readable(() => true)),
-    { select: vi.fn(() => true) },
-  ),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors')
+    >()),
+    selectWorkspaceInitializerAgentByRepo: { select: vi.fn(() => ({})) },
+    selectNewWorkspaceDefaultSpecialist: Object.assign(
+      vi.fn(() => readable(() => null)),
+      { select: vi.fn(() => null) },
+    ),
+    selectWorkspaceInitializerHydrated: Object.assign(
+      vi.fn(() => readable(() => true)),
+      { select: vi.fn(() => true) },
+    ),
+  }),
+);
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
   ...(await importOriginal<
     typeof import('$store/renderer/slices/specialists/specialists-selectors')
@@ -224,29 +275,36 @@ vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (impor
     { select: vi.fn(() => []) },
   ),
 }));
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectWorkspaceAgentIds: vi.fn(() => readable(() => [])),
-  selectWorkspaceAgentsLoading: vi.fn(() => readable(() => false)),
-  selectIsWorkspaceAgentCreating: vi.fn(() => readable(() => false)),
-  selectActiveAgentIdForWorkspace: vi.fn(() => readable(() => undefined)),
-  selectAgentIdByInitialMessage: vi.fn(() => readable(() => undefined)),
-}));
-vi.mock('$store/renderer/slices/workspaces/workspaces-selectors', () => ({
-  selectWorkspaceById: vi.fn(() => readable(() => undefined)),
-}));
-vi.mock('$store/renderer/slices/active-context/active-context-selectors', () => ({
-  selectActiveWorkspaceId: vi.fn(() => readable(() => 'workspace-inline')),
-}));
-vi.mock('$store/renderer/slices/active-context/active-context-slice', () => ({
-  setActiveWorkspace: vi.fn(),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectWorkspaceAgentIds: vi.fn(() => readable(() => [])),
+    selectWorkspaceAgentsLoading: vi.fn(() => readable(() => false)),
+    selectIsWorkspaceAgentCreating: vi.fn(() => readable(() => false)),
+    selectActiveAgentIdForWorkspace: vi.fn(() => readable(() => undefined)),
+    selectAgentIdByInitialMessage: vi.fn(() => readable(() => undefined)),
+  }),
+);
 vi.mock(
   '$store/renderer/slices/settings-proposal-history/settings-proposal-history-selectors',
-  () => ({ selectProposalAppliedState: vi.fn(() => readable(() => null)) }),
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/settings-proposal-history/settings-proposal-history-selectors')
+    >()),
+    selectProposalAppliedState: vi.fn(() => readable(() => null)),
+  }),
 );
 vi.mock(
   '$store/renderer/slices/specialist-proposal-history/specialist-proposal-history-selectors',
-  () => ({ selectSpecialistProposalAppliedState: vi.fn(() => readable(() => null)) }),
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/specialist-proposal-history/specialist-proposal-history-selectors')
+    >()),
+    selectSpecialistProposalAppliedState: vi.fn(() => readable(() => null)),
+  }),
 );
 
 import InlineProposal from './InlineProposal.svelte';

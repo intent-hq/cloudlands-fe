@@ -10,7 +10,6 @@ import type { ConnectionRecord, DaemonMode } from '$shared/types/connections';
 import type { MachineOrderRow, RemoteMachine } from '$shared/types/remote-machines';
 import { store } from '$store/renderer/store';
 import { connectionsListReceived } from '$store/renderer/slices/connections/connections-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
 import { remoteMachinesLoaded } from './remote-machines-slice';
 import {
@@ -62,7 +61,6 @@ function seed(daemonMode: DaemonMode | undefined, order: MachineOrderRow[]) {
     }),
   );
   admitLegacyPrincipal('owner', {}, daemonMode);
-  store.dispatch(setLabsRemoteAgentsEnabled(true));
   store.dispatch(
     remoteMachinesLoaded({
       supported: true,

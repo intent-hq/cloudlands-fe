@@ -20,26 +20,15 @@ const APPROVED_MIDDLEWARE = new Map([
 const APPROVED_BRIDGE_REGISTRATIONS = new Map([
   ['src/lib/electron-bridge.ts', { addMockIpcListener: 2 }],
   ['src/store/renderer/seeders/agent-ipc-bridge-seeder.ts', { registerMockIpcHandler: 2 }],
-  ['src/store/renderer/seeders/auto-update-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/backend-status-bridge-seeder.ts', { registerMockIpcHandler: 9 }],
-  ['src/store/renderer/seeders/browser-ipc-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/connections-bridge-seeder.ts', { registerMockIpcHandler: 11 }],
   // One loop over every channel marked `forwarded(...)` in src/shared/ipc-registry.ts.
   ['src/store/renderer/seeders/forwarded-channels-seeder.ts', { registerMockIpcHandler: 1 }],
-  // intent:// link delivery: drains the actions main queued for this window.
-  ['src/store/renderer/seeders/deep-link-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/file-bridge-seeder.ts', { registerMockIpcHandler: 12 }],
   ['src/store/renderer/seeders/git-bridge-seeder.ts', { registerMockIpcHandler: 9 }],
   ['src/store/renderer/seeders/guest-sessions-bridge-seeder.ts', { registerMockIpcHandler: 3 }],
   ['src/store/renderer/seeders/host-bridge-seeder.ts', { registerMockIpcHandler: 16 }],
   ['src/store/renderer/seeders/integrations-bridge-seeder.ts', { registerMockIpcHandler: 33 }],
-  ['src/store/renderer/seeders/invite-consent-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
-  ['src/store/renderer/seeders/invite-notice-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
-  ['src/store/renderer/seeders/invite-progress-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
-  [
-    'src/store/renderer/seeders/language-preference-bridge-seeder.ts',
-    { registerMockIpcHandler: 1 },
-  ],
   ['src/store/renderer/seeders/misc-ui-events-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/model-catalog-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/native-dialog-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
@@ -49,24 +38,28 @@ const APPROVED_BRIDGE_REGISTRATIONS = new Map([
   ['src/store/renderer/seeders/power-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/presence-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/provider-status-bridge-seeder.ts', { registerMockIpcHandler: 5 }],
-  ['src/store/renderer/seeders/quit-confirmation-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
-  ['src/store/renderer/seeders/release-notes-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/remote-machines-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
-  ['src/store/renderer/seeders/renderer-log-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/repo-config-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/settings-legacy-bridge-seeder.ts', { registerMockIpcHandler: 7 }],
   ['src/store/renderer/seeders/shell-reveal-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/terminals-scripts-seeder.ts', { registerMockIpcHandler: 2 }],
-  ['src/store/renderer/seeders/user-activity-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/user-mcp-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   ['src/store/renderer/seeders/voice-local-bridge-seeder.ts', { registerMockIpcHandler: 3 }],
-  ['src/store/renderer/seeders/window-state-bridge-seeder.ts', { registerMockIpcHandler: 7 }],
+  ['src/store/renderer/seeders/window-state-bridge-seeder.ts', { registerMockIpcHandler: 1 }],
   [
     'src/store/renderer/seeders/workspace-summaries-bridge-seeder.ts',
     { registerMockIpcHandler: 2 },
   ],
   ['src/store/renderer/seeders/workspaces-seeder.ts', { registerMockIpcHandler: 7 }],
 ]);
+
+const FORWARDED_GUIDANCE =
+  'declare a request channel that main owns with forwarded(channel, browserFallback) in src/shared/ipc-registry.ts';
+
+// Handlers that only return invoke(sameChannel, sameArg) all moved to forwarded(); keep this
+// empty and never add an entry.
+/** @type {Map<string, number>} */
+const PASS_THROUGH_BRIDGE_BASELINE = new Map();
 
 const IPC_ROUTER_PATH = 'src/shared/ipc-mock-router.ts';
 const IPC_REGISTRARS = new Set(['registerMockIpcHandler', 'addMockIpcListener']);
@@ -77,6 +70,61 @@ const REGISTRY_BUILDER = 'buildMiddleware';
 
 function normalize(filePath) {
   return filePath.split(path.sep).join('/').replace(/^\.\//, '');
+}
+
+function unwrapExpression(node) {
+  let current = node;
+  while (
+    current &&
+    (ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isAwaitExpression(current) ||
+      ts.isNonNullExpression(current))
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+/** A handler whose only call returns invoke(sameChannel, sameArg): what forwarded() does. */
+function isPassThroughHandler(registration) {
+  const [channel, handler] = registration.arguments;
+  if (!channel || !handler || !(ts.isArrowFunction(handler) || ts.isFunctionExpression(handler)))
+    return false;
+  const param = handler.parameters[0];
+  if (handler.parameters.length > 1 || (param && !ts.isIdentifier(param.name))) return false;
+  const calls = [];
+  const collect = (node) => {
+    if (ts.isCallExpression(node)) calls.push(node);
+    ts.forEachChild(node, collect);
+  };
+  collect(handler.body);
+  if (calls.length !== 1) return false;
+  const [call] = calls;
+  const callee = unwrapExpression(call.expression);
+  const calleeName = ts.isIdentifier(callee)
+    ? callee.text
+    : ts.isPropertyAccessExpression(callee)
+      ? callee.name.text
+      : undefined;
+  const [forwardedChannel, payload, ...extra] = call.arguments;
+  if (calleeName !== 'invoke' || extra.length > 0 || !forwardedChannel) return false;
+  if (forwardedChannel.getText() !== channel.getText()) return false;
+  if (payload) {
+    const arg = unwrapExpression(payload);
+    if (!param || !ts.isIdentifier(arg) || arg.text !== param.name.text) return false;
+  }
+  let result = call;
+  while (
+    ts.isParenthesizedExpression(result.parent) ||
+    ts.isAsExpression(result.parent) ||
+    ts.isAwaitExpression(result.parent) ||
+    ts.isNonNullExpression(result.parent) ||
+    (ts.isConditionalExpression(result.parent) && result.parent.condition !== result)
+  ) {
+    result = result.parent;
+  }
+  return result.parent === handler || ts.isReturnStatement(result.parent);
 }
 
 function isRendererSource(filePath) {
@@ -404,6 +452,7 @@ export function findRendererSideEffectBoundaryViolations(files) {
 
     const registryCalls = [];
     const bridgeCalls = { registerMockIpcHandler: 0, addMockIpcListener: 0 };
+    const passThroughBridges = [];
     let configuredRegistryConsumptions = 0;
     visit(file.source, (node) => {
       let factoryName;
@@ -440,9 +489,14 @@ export function findRendererSideEffectBoundaryViolations(files) {
         const registrar = expressionOrigin(filePath, node.expression);
         if (registrar && IPC_REGISTRARS.has(registrar)) {
           bridgeCalls[registrar] += 1;
+          if (registrar === 'registerMockIpcHandler' && isPassThroughHandler(node)) {
+            const line = file.source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+            passThroughBridges.push(`line ${line}: ${node.arguments[0].getText()}`);
+          }
           if (!APPROVED_BRIDGE_REGISTRATIONS.has(filePath)) {
             violations.push(
-              `${filePath}: new renderer IPC bridge registration requires architecture review`,
+              `${filePath}: new renderer IPC bridge registration requires architecture review; ` +
+                `${FORWARDED_GUIDANCE} instead, and add a seeder here only for richer browser behavior`,
             );
           }
         }
@@ -500,13 +554,32 @@ export function findRendererSideEffectBoundaryViolations(files) {
     }
 
     const approvedBridgeCalls = APPROVED_BRIDGE_REGISTRATIONS.get(filePath);
-    if (
-      approvedBridgeCalls &&
-      [...IPC_REGISTRARS].some(
-        (registrar) => bridgeCalls[registrar] !== (approvedBridgeCalls[registrar] ?? 0),
-      )
-    ) {
-      violations.push(`${filePath}: reviewed renderer IPC bridge registrations changed`);
+    const changedRegistrars = approvedBridgeCalls
+      ? [...IPC_REGISTRARS].filter(
+          (registrar) => bridgeCalls[registrar] !== (approvedBridgeCalls[registrar] ?? 0),
+        )
+      : [];
+    if (changedRegistrars.length > 0) {
+      const counts = changedRegistrars
+        .map((r) => `${r} ${bridgeCalls[r]}, reviewed ${approvedBridgeCalls[r] ?? 0}`)
+        .join('; ');
+      violations.push(
+        `${filePath}: reviewed renderer IPC bridge registrations changed (${counts}); ` +
+          `${FORWARDED_GUIDANCE} instead of a seeder handler, and change the reviewed count only for richer browser behavior`,
+      );
+    }
+
+    const passThroughBaseline = PASS_THROUGH_BRIDGE_BASELINE.get(filePath) ?? 0;
+    if (passThroughBridges.length > passThroughBaseline) {
+      violations.push(
+        `${filePath}: pass-through IPC bridge handlers rose from ${passThroughBaseline} to ${passThroughBridges.length} (${passThroughBridges.join(', ')}); ` +
+          `a handler that only forwards the call to main must not be hand-written: ${FORWARDED_GUIDANCE}, ` +
+          'which forwards it with no seeder edit, and do not raise PASS_THROUGH_BRIDGE_BASELINE',
+      );
+    } else if (passThroughBridges.length < passThroughBaseline) {
+      violations.push(
+        `${filePath}: pass-through IPC bridge handlers fell from ${passThroughBaseline} to ${passThroughBridges.length}; lower its PASS_THROUGH_BRIDGE_BASELINE entry`,
+      );
     }
 
     if (filePath === REGISTRY_PATH) {

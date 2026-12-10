@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CURRENT_PROTOCOL_VERSION } from '../../../test/current-protocol-version';
 
-vi.mock('./backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 import { backendRequest } from './backend-transport';
 import { LiveScriptsClient } from './live-scripts-client';
 import { makeScriptsFixture } from '../../../test/fixtures/scripts';

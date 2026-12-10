@@ -28,12 +28,8 @@ import {
   type QuitConfirmationDeps,
 } from '../quit-confirmation';
 import type { RespondingAgent, RunningAgentsRpc } from '../running-agents';
-import { app } from 'electron';
 import { getShownRendererWebContents } from '../window-backend';
-import { MACHINE_RAIL_SHOWN_CHANGED_EVENT } from '../machine-rail-state';
-
-/** The shown-changed signal is a custom app event, typed like the source's listener. */
-const appEvents: NodeJS.EventEmitter = app;
+import { mainEvents } from '../main-events';
 
 vi.mock('../window-backend', () => ({
   getShownRendererWebContents: vi.fn((window: BrowserWindow) => window.webContents),
@@ -164,6 +160,7 @@ function makeDeps(options: {
 
 beforeEach(() => {
   resetQuitConfirmationStateForTests();
+  mainEvents.removeAllListeners();
   embeddedBrowserCdp.listAgentOwnedTabs.mockReset().mockReturnValue(BROWSER_TABS);
 });
 
@@ -536,11 +533,8 @@ describe('confirmQuitWithRunningAgents — default renderer round-trip', () => {
     };
   }
 
-  beforeEach(() => {
-    Object.assign(app, { removeListener: vi.fn() });
-  });
-
   afterEach(() => {
+    mainEvents.removeAllListeners();
     vi.useRealTimers();
   });
 
@@ -740,19 +734,15 @@ describe('confirmQuitWithRunningAgents — default renderer round-trip', () => {
         await handlers.ack({ sender: webContents }, { requestId: payload.requestId });
       }
       vi.mocked(getShownRendererWebContents).mockReturnValue(window.webContents);
-      const onChanged = vi
-        .mocked(appEvents.on)
-        .mock.calls.filter(([name]) => name === MACHINE_RAIL_SHOWN_CHANGED_EVENT)
-        .at(-1)?.[1];
-      expect(onChanged).toBeTypeOf('function');
-      onChanged?.(window);
+      expect(mainEvents.listenerCount('machine-rail-shown-changed')).toBe(1);
+      mainEvents.emit('machine-rail-shown-changed', window);
       await expect(pending).resolves.toBe(false);
       expect(send).toHaveBeenCalledWith('quit-confirmation:dismiss', {
         requestId: payload.requestId,
       });
       expect(homeSend).not.toHaveBeenCalled();
       expect(deps.showMessageBox).toHaveBeenCalledTimes(1);
-      expect(app.removeListener).toHaveBeenCalledWith(MACHINE_RAIL_SHOWN_CHANGED_EVENT, onChanged);
+      expect(mainEvents.listenerCount('machine-rail-shown-changed')).toBe(0);
     },
   );
 
@@ -761,12 +751,8 @@ describe('confirmQuitWithRunningAgents — default renderer round-trip', () => {
     const pending = confirmQuitWithRunningAgents(deps);
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     const payload = send.mock.calls[0][1] as QuitConfirmationShowPayload;
-    const onChanged = vi
-      .mocked(appEvents.on)
-      .mock.calls.filter(([name]) => name === MACHINE_RAIL_SHOWN_CHANGED_EVENT)
-      .at(-1)?.[1];
-    onChanged?.({});
-    onChanged?.(window);
+    mainEvents.emit('machine-rail-shown-changed', {} as BrowserWindow);
+    mainEvents.emit('machine-rail-shown-changed', window);
     const handlers = await getHandlers();
     await handlers.response(
       { sender: webContents },

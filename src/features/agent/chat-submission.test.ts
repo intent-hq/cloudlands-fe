@@ -50,7 +50,11 @@ beforeEach(() => {
   store.dispatch(setWorkspaceEntity({ id: 'workspace', myRole: 'owner' } as Workspace));
 });
 afterEach(() => dispose());
-vi.mock('$lib/client/live/backend-transport', () => ({ onBackendReconnected: () => () => {} }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    onBackendReconnected: () => () => {},
+  }),
+);
 
 function display(agentId = 'agent') {
   const scope = store.state.pendingSubmissions.byAgentId[agentId].scope;

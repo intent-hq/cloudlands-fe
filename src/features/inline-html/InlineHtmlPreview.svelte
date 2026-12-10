@@ -4,6 +4,7 @@
   import { Button } from '$lib/components/ui/button';
   import { Skeleton } from '$lib/components/ui/skeleton';
   import { Input } from '$lib/components/ui/input';
+  import { Textarea } from '$lib/components/ui/textarea';
   import { ActionMenu, defineActions } from '$lib/components/patterns/action-menu';
   import Fa from '$lib/components/shared/icons/FaWrapper.svelte';
   import { faArrowRight, faEllipsis } from '$lib/icons/phosphor-icons';
@@ -16,6 +17,7 @@
   import CodeBlock from '$lib/components/editor/CodeBlock.svelte';
   import { formatNumber } from '$lib/i18n/format';
   import * as m from '$shared/paraglide/messages.js';
+  import { selectLabsCondensedConversationEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     emptyInlineVisualRecord,
     INLINE_VISUAL_MAX_SCENARIOS,
@@ -49,6 +51,7 @@
     exportStatus,
     exportPath,
     exportError,
+    onSourceChange,
   }: {
     source: string;
     isStreaming?: boolean;
@@ -63,6 +66,7 @@
     exportStatus?: 'saving' | 'saved' | 'error';
     exportPath?: string;
     exportError?: string;
+    onSourceChange?: (source: string) => void;
   } = $props();
 
   let root: HTMLDivElement;
@@ -73,6 +77,10 @@
   let documentHtml = $state('');
   let channel = $state('');
   let ready = $state(false);
+  // Labs: the frame stays behind the skeleton until it reports its height.
+  const waitForSize$ = selectLabsCondensedConversationEnabled();
+  let sized = $state(false);
+  const revealed = $derived(ready && (sized || !$waitForSize$));
   let runtimeError = $state('');
   let contentHeight = $state(INLINE_HTML_MIN_HEIGHT);
   let sourceHeightLimit = $state(SOURCE_MAX_HEIGHT);
@@ -92,6 +100,7 @@
   const storageAvailable = $derived(
     storageStatus !== 'loading' && (storageStatus !== 'error' || Boolean(saved.current)),
   );
+  const editingSource = $derived(showSource && Boolean(onSourceChange));
   const runnable = $derived(
     !isStreaming && isComplete && Boolean(source.trim()) && storageAvailable,
   );
@@ -107,12 +116,14 @@
           ? 'empty'
           : runtimeError
             ? 'error'
-            : ready
+            : revealed
               ? 'ready'
               : 'loading',
   );
   const loading = $derived(
-    isStreaming || storageStatus === 'loading' || (runnable && !ready && !runtimeError),
+    isStreaming ||
+      storageStatus === 'loading' ||
+      (runnable && !editingSource && !revealed && !runtimeError),
   );
   const actions = $derived(
     defineActions([
@@ -238,7 +249,7 @@
   $effect(() => {
     if (!mounted) return;
     const currentSource = source;
-    const canRun = runnable;
+    const canRun = runnable && !editingSource;
     void reload;
     untrack(() => {
       if (previousSource !== currentSource) {
@@ -250,6 +261,7 @@
         previousSource = currentSource;
       }
       ready = false;
+      sized = false;
       runtimeError = '';
       layoutWarning = '';
       contentHeight = INLINE_HTML_MIN_HEIGHT;
@@ -292,6 +304,7 @@
         data.height >= 0
       ) {
         contentHeight = Math.min(INLINE_HTML_MAX_HEIGHT, Math.ceil(data.height));
+        sized = true;
       } else if (data.type === 'ready') {
         ready = true;
         sendTheme();
@@ -368,7 +381,7 @@
     <p class="sr-only" role="status">
       {isStreaming ? m.inlineHtml_preview_building_label() : m.inlineHtml_preview_loading_label()}
     </p>
-  {:else if !runnable}
+  {:else if !runnable && !editingSource}
     <p class="type-body m-0 px-4 py-3 text-muted-foreground" role="status">
       {!isComplete
         ? m.inlineHtml_preview_incomplete_description()
@@ -390,14 +403,28 @@
           referrerpolicy="no-referrer"
           src={`/inline-html-sandbox.html#${channel}`}
           class="block w-full border-0"
-          class:preview-hidden={showSource || !ready}
-          aria-hidden={showSource || !ready}
+          class:preview-hidden={showSource || !revealed}
+          aria-hidden={showSource || !revealed}
           style:height={`${height}px`}
         ></iframe>
       {/key}
     {/if}
     {#if showSource}
-      <CodeBlock code={source} language="html" noBorder noMargin maxHeight={sourceHeightLimit} />
+      {#if onSourceChange}
+        <Textarea
+          class="font-mono"
+          aria-label={m.inlineHtml_preview_source_label()}
+          spellcheck={false}
+          wrap="off"
+          autoResize
+          minHeight={160}
+          maxHeight={sourceHeightLimit}
+          value={source}
+          oninput={(event) => onSourceChange?.(event.currentTarget.value)}
+        />
+      {:else}
+        <CodeBlock code={source} language="html" noBorder noMargin maxHeight={sourceHeightLimit} />
+      {/if}
     {:else if loading}
       <div class="space-y-4 p-4" aria-hidden="true">
         <div class="space-y-2">

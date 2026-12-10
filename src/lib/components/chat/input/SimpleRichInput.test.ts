@@ -15,7 +15,8 @@ vi.mock('$lib/components/shared/icons/FaWrapper.svelte', async () => {
   return { default: MockFa };
 });
 
-vi.mock('$lib/icons/phosphor-icons', () => ({
+vi.mock('$lib/icons/phosphor-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/icons/phosphor-icons')>()),
   faFile: { iconName: 'file' },
   faFileAlt: { iconName: 'file-alt' },
   faFileCode: { iconName: 'file-code' },
@@ -85,23 +86,16 @@ vi.mock('$lib/components/ui/tooltip', async () => {
   return { TooltipShortcut: SlotOnly };
 });
 
-vi.mock('$store/renderer/slices/multi-panel-context/multi-panel-context-selectors', () => ({
-  selectPanels: () => readable([]),
-  selectSelections: () => readable([]),
-}));
-
-vi.mock('$store/renderers/additional-agents.store.svelte', () => ({
-  additionalAgentsStore: {
-    getEnabledProviderIds: () => ['auggie', 'codex'],
-  },
-}));
-
-vi.mock('$store/renderers/specialists.store.svelte', () => ({
-  specialistsStore: {
-    getSpecialistName: (specialistId: string) =>
-      specialistId === 'implementor' ? 'Implementor' : null,
-  },
-}));
+vi.mock(
+  '$store/renderer/slices/multi-panel-context/multi-panel-context-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/multi-panel-context/multi-panel-context-selectors')
+    >()),
+    selectPanels: () => readable([]),
+    selectSelections: () => readable([]),
+  }),
+);
 
 const setModelMock = vi.hoisted(() => vi.fn());
 const reconcileAgentReasoningEffortMock = vi.hoisted(() => vi.fn(async () => true));
@@ -118,7 +112,8 @@ vi.mock('$features/agent/reasoning-effort', () => ({
   reconcileAgentReasoningEffort: reconcileAgentReasoningEffortMock,
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectAgentModelEffortLevels: () => readable(agentModelEffortLevels.value),
   selectModelEffortLevels: {
     select: (_state: unknown, modelId: string) => modelEffortLevels[modelId],
@@ -255,19 +250,28 @@ vi.mock('$store/renderer/store', async () => {
     dispatch: mockReduxDispatch,
   });
 });
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectAgentSession: {
-    select: (_state: any, agentId: string) => {
-      // Search across all workspaces since wsId was removed
-      for (const ws of Object.values(mockReduxState.workspaceAgents.byWorkspaceId) as any[]) {
-        const agent = ws?.agents?.map?.[agentId];
-        if (agent) return agent;
-      }
-      return null;
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectAgentSession: {
+      select: (_state: any, agentId: string) => {
+        // Search across all workspaces since wsId was removed
+        for (const ws of Object.values(mockReduxState.workspaceAgents.byWorkspaceId) as any[]) {
+          const agent = ws?.agents?.map?.[agentId];
+          if (agent) return agent;
+        }
+        return null;
+      },
     },
-  },
-}));
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+  }),
+);
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentProvider: (agentId$: import('svelte/store').Readable<string>) =>
     derived(agentId$, (id) => {
       for (const ws of Object.values(mockReduxState.workspaceAgents.byWorkspaceId) as any[]) {
@@ -2741,5 +2745,132 @@ describe('SimpleRichInput folder drop (path references, local daemon only)', () 
     const ids = insertMentionCalls().map((c) => c.id);
     expect(ids).toEqual(['folder-/home/user/a/src', 'folder-/home/user/b/src']);
     expect(new Set(ids).size).toBe(2);
+  });
+});
+
+describe('SimpleRichInput blank Cmd+Enter sends queued messages', () => {
+  const baseProps = () => ({
+    value: '',
+    contextItems: [] as any[],
+    workspace: {
+      id: 'ws-1',
+      name: 'Workspace',
+      path: '/tmp/workspace',
+      createdAt: new Date().toISOString(),
+    } as any,
+    agentId: 'agent-1',
+    selectedModel: 'gpt5.4',
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    isComposerMicRecordingMock.mockReturnValue(false);
+    addMockSession('ws-1', createSession());
+  });
+
+  afterEach(() => {
+    cleanup();
+    removeMockSession('ws-1', 'agent-1');
+    document.body.innerHTML = '';
+  });
+
+  it.each(['', '   \n\t '])(
+    'triggers onforcesubmitqueued on Cmd+Enter when input is blank (%j)',
+    async (blank) => {
+      const onforcesubmit = vi.fn();
+      const onforcesubmitqueued = vi.fn();
+      render(SimpleRichInput, {
+        props: { ...baseProps(), value: blank, onforcesubmit, onforcesubmitqueued },
+      });
+
+      await fireEvent.keyDown(screen.getByTestId('tiptap-editor'), {
+        key: 'Enter',
+        metaKey: true,
+      });
+
+      expect(onforcesubmitqueued).toHaveBeenCalledTimes(1);
+      expect(onforcesubmit).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps normal force-submit when input has text', async () => {
+    const onforcesubmit = vi.fn();
+    const onforcesubmitqueued = vi.fn();
+    render(SimpleRichInput, {
+      props: { ...baseProps(), value: 'follow up', onforcesubmit, onforcesubmitqueued },
+    });
+
+    await fireEvent.keyDown(screen.getByTestId('tiptap-editor'), {
+      key: 'Enter',
+      metaKey: true,
+    });
+
+    expect(onforcesubmit).toHaveBeenCalledWith('follow up');
+    expect(onforcesubmitqueued).not.toHaveBeenCalled();
+  });
+
+  it('does not trigger onforcesubmitqueued when attachments exist (ready or blocking)', async () => {
+    const onforcesubmit = vi.fn();
+    const onforcesubmitqueued = vi.fn();
+    const readyAttachment = {
+      id: 'att-1',
+      type: 'file' as const,
+      label: 'notes.txt',
+      attachmentId: 'remote-1',
+    };
+    const view = render(SimpleRichInput, {
+      props: {
+        ...baseProps(),
+        value: '',
+        contextItems: [readyAttachment],
+        onforcesubmit,
+        onforcesubmitqueued,
+      },
+    });
+
+    await fireEvent.keyDown(screen.getByTestId('tiptap-editor'), {
+      key: 'Enter',
+      metaKey: true,
+    });
+    expect(onforcesubmit).toHaveBeenCalledTimes(1);
+    expect(onforcesubmitqueued).not.toHaveBeenCalled();
+
+    onforcesubmit.mockClear();
+    await view.rerender({
+      ...baseProps(),
+      value: '',
+      contextItems: [{ ...readyAttachment, placementStatus: 'placing' as const }],
+      onforcesubmit,
+      onforcesubmitqueued,
+    });
+
+    await fireEvent.keyDown(screen.getByTestId('tiptap-editor'), {
+      key: 'Enter',
+      metaKey: true,
+    });
+    expect(onforcesubmit).not.toHaveBeenCalled();
+    expect(onforcesubmitqueued).not.toHaveBeenCalled();
+  });
+
+  it('does not trigger onforcesubmitqueued when disabled, inputLocked, editMode, or pendingContent', async () => {
+    for (const extra of [
+      { disabled: true },
+      { inputLocked: true },
+      { editMode: true },
+      { pendingContent: true },
+    ]) {
+      const onforcesubmitqueued = vi.fn();
+      const view = render(SimpleRichInput, {
+        props: { ...baseProps(), value: '', onforcesubmitqueued, ...extra },
+      });
+
+      await fireEvent.keyDown(screen.getByTestId('tiptap-editor'), {
+        key: 'Enter',
+        metaKey: true,
+      });
+
+      expect(onforcesubmitqueued).not.toHaveBeenCalled();
+      view.unmount();
+    }
   });
 });

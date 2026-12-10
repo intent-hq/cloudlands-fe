@@ -26,13 +26,11 @@ const mockState: {
   unreadTracking: { currentlyViewedAgentId: null },
   agentSessions: { byAgentId: {} },
 };
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    get state() {
-      return mockState;
-    },
-  },
-}));
+// Loaded up front: the store seam's dynamic import must settle within the fake-timer flush.
+const { createAppStoreMockModule } = await vi.hoisted(
+  () => import('$store/renderer/utils/test-helpers/store-mock'),
+);
+vi.mock('$store/renderer/store', () => createAppStoreMockModule({ state: () => mockState }));
 
 import {
   MARK_AGENT_SEEN_DEBOUNCE_MS,

@@ -21,9 +21,12 @@ interface MockVoiceState {
     engine?: string;
     vocabulary?: string[] | null;
     isLoading?: boolean;
+    available?: boolean;
     osEngineAvailable?: boolean;
     provider?: string;
     keyConfigured?: Record<string, boolean>;
+    whisperModels?: ReturnType<typeof createCollection> | null;
+    whisperModel?: string | null;
   };
 }
 
@@ -49,20 +52,15 @@ function baseState(): MockVoiceState {
 let mockState: MockVoiceState = baseState();
 const dispatched: { type: string; payload?: unknown }[] = [];
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    get state() {
-      return mockState;
-    },
-    dispatch: vi.fn((action: { type: string }) => {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mockState,
+    dispatch: (action: { type: string }) => {
       dispatched.push(action);
       return action;
-    }),
-    createSelector: (selector: (state: MockVoiceState) => unknown) => ({
-      select: (state: MockVoiceState) => selector(state),
-    }),
-  },
-}));
+    },
+  }),
+);
 
 const toastError = vi.fn();
 const toastWarning = vi.fn();
@@ -81,6 +79,15 @@ vi.mock('$features/voice/os-transcription-service', async (importOriginal) => {
       (transcribeWithOsMock as (...a: unknown[]) => Promise<unknown>)(...args),
   };
 });
+
+/** [4,5] stands in for the WAV the encoder produces ("BAU" in base64). */
+const blobToWavMock = vi.fn<(blob: Blob) => Promise<ArrayBuffer>>(() =>
+  Promise.resolve(new Uint8Array([4, 5]).buffer),
+);
+vi.mock('$features/voice/utils/wav-encoder', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$features/voice/utils/wav-encoder')>()),
+  blobToWav: (blob: Blob) => blobToWavMock(blob),
+}));
 
 const getWorkspaceVocabularyTermsMock = vi.fn<(workspaceId: string) => Promise<string[]>>(() =>
   Promise.resolve([]),
@@ -290,6 +297,152 @@ describe('handleFinishedRecording', () => {
     expect(focusComposer).toHaveBeenCalledWith('agent-a');
     expect(insertText).toHaveBeenCalledWith(TRANSCRIBE_RESULT.text);
     expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it('converts the recording to WAV and sends audio/wav when local Whisper is selected', async () => {
+    mockState.voiceSettings = {
+      engine: 'daemon',
+      isLoading: false,
+      available: true,
+      osEngineAvailable: true,
+      provider: 'whisper',
+      keyConfigured: { elevenlabs: false, openai: false },
+      whisperModels: createCollection('id', [{ id: 'base', state: 'ready' }]),
+      whisperModel: 'base',
+    };
+    const mockInvoke = vi
+      .fn()
+      .mockResolvedValue({ ok: true, result: { ...TRANSCRIBE_RESULT, provider: 'whisper' } });
+    vi.stubGlobal('window', { electronAPI: { invoke: mockInvoke, on: vi.fn(), offById: vi.fn() } });
+
+    const insertText = vi.fn().mockReturnValue(true);
+    vi.useFakeTimers();
+    const flow = handleFinishedRecording(RECORDING, { focusComposer: vi.fn(), insertText });
+    await vi.advanceTimersByTimeAsync(1000);
+    await flow;
+
+    expect(blobToWavMock).toHaveBeenCalledWith(RECORDING.blob);
+    expect(mockInvoke).toHaveBeenCalledWith(
+      IPC_CHANNELS.BACKEND.REQUEST,
+      expect.objectContaining({
+        method: 'voice.transcribe',
+        params: expect.objectContaining({
+          audio: 'BAU=',
+          mimeType: 'audio/wav',
+          provider: 'whisper',
+        }),
+      }),
+    );
+    expect(transcribeWithOsMock).not.toHaveBeenCalled();
+    expect(insertText).toHaveBeenCalledWith(TRANSCRIBE_RESULT.text);
+  });
+
+  it('keeps the original recording format for cloud providers', async () => {
+    mockState.voiceSettings = {
+      engine: 'daemon',
+      isLoading: false,
+      available: true,
+      osEngineAvailable: false,
+      provider: 'openai',
+      keyConfigured: { elevenlabs: false, openai: true },
+    };
+    const mockInvoke = vi.fn().mockResolvedValue({ ok: true, result: TRANSCRIBE_RESULT });
+    vi.stubGlobal('window', { electronAPI: { invoke: mockInvoke, on: vi.fn(), offById: vi.fn() } });
+
+    vi.useFakeTimers();
+    const flow = handleFinishedRecording(RECORDING, {
+      focusComposer: vi.fn(),
+      insertText: vi.fn().mockReturnValue(true),
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    await flow;
+
+    expect(blobToWavMock).not.toHaveBeenCalled();
+    expect(mockInvoke).toHaveBeenCalledWith(
+      IPC_CHANNELS.BACKEND.REQUEST,
+      expect.objectContaining({
+        params: expect.objectContaining({ mimeType: 'audio/webm', provider: 'openai' }),
+      }),
+    );
+  });
+
+  it('leaves the provider out when the daemon has no voice catalog', async () => {
+    mockState.voiceSettings = {
+      engine: 'daemon',
+      isLoading: false,
+      available: false,
+      osEngineAvailable: false,
+      provider: 'elevenlabs',
+      keyConfigured: { elevenlabs: true, openai: false },
+    };
+    const mockInvoke = vi.fn().mockResolvedValue({ ok: true, result: TRANSCRIBE_RESULT });
+    vi.stubGlobal('window', { electronAPI: { invoke: mockInvoke, on: vi.fn(), offById: vi.fn() } });
+
+    vi.useFakeTimers();
+    const flow = handleFinishedRecording(RECORDING, {
+      focusComposer: vi.fn(),
+      insertText: vi.fn().mockReturnValue(true),
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    await flow;
+
+    const request = mockInvoke.mock.calls.find(
+      ([, payload]) => (payload as { method?: string })?.method === 'voice.transcribe',
+    )?.[1] as { params: Record<string, unknown> } | undefined;
+    expect(request?.params).toBeDefined();
+    expect('provider' in (request?.params ?? {})).toBe(false);
+  });
+
+  it('falls back to the OS engine when the Whisper model is not downloaded', async () => {
+    mockState.voiceSettings = {
+      engine: 'daemon',
+      isLoading: false,
+      osEngineAvailable: true,
+      provider: 'whisper',
+      keyConfigured: { elevenlabs: true, openai: true },
+      whisperModels: createCollection('id', [{ id: 'base', state: 'absent' }]),
+      whisperModel: 'base',
+    };
+    transcribeWithOsMock.mockResolvedValue({ text: 'os transcript', durationMs: 900 });
+    const mockInvoke = vi.fn();
+    vi.stubGlobal('window', { electronAPI: { invoke: mockInvoke, on: vi.fn(), offById: vi.fn() } });
+
+    vi.useFakeTimers();
+    const flow = handleFinishedRecording(RECORDING, {
+      focusComposer: vi.fn(),
+      insertText: vi.fn().mockReturnValue(true),
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    await flow;
+
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(transcribeWithOsMock).toHaveBeenCalled();
+  });
+
+  it('does not retry an unreadable recording for local Whisper', async () => {
+    mockState.voiceSettings = {
+      engine: 'daemon',
+      isLoading: false,
+      available: true,
+      osEngineAvailable: false,
+      provider: 'whisper',
+      whisperModels: createCollection('id', [{ id: 'base', state: 'ready' }]),
+      whisperModel: 'base',
+      keyConfigured: { elevenlabs: false, openai: false },
+    };
+    blobToWavMock.mockRejectedValueOnce(new Error('EncodingError: unable to decode'));
+    const mockInvoke = vi.fn();
+    vi.stubGlobal('window', { electronAPI: { invoke: mockInvoke, on: vi.fn(), offById: vi.fn() } });
+
+    await handleFinishedRecording(RECORDING, { focusComposer: vi.fn(), insertText: vi.fn() });
+
+    expect(blobToWavMock).toHaveBeenCalledTimes(1);
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(toastWarning).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith(
+      m.hardwareConsole_voice_transcribeFailed_error(),
+      expect.anything(),
+    );
   });
 
   it('routes to the OS engine (context keyterms as contextual strings) when engine="os"', async () => {
@@ -662,6 +815,31 @@ describe('handleFinishedRecording', () => {
     );
     expect(dispatched.some((action) => action.type === actionHudHidden.type)).toBe(true);
     expect(dispatched.some((action) => action.type === voiceTranscriptionFinished.type)).toBe(true);
+  });
+
+  it('surfaces voice-whisper-model-missing as a download-in-Settings toast without retrying', async () => {
+    const transcribe = vi.fn().mockRejectedValue(
+      Object.assign(new Error('Internal error'), {
+        data: {
+          code: 'voice-whisper-model-missing',
+          detail: 'local Whisper model base is not downloaded',
+        },
+      }),
+    );
+    await handleFinishedRecording(RECORDING, {
+      transcribe,
+      insertText: vi.fn(),
+      focusComposer: vi.fn(),
+    });
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(toastWarning).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith(
+      m.hardwareConsole_voice_whisperModelMissing_error(),
+      expect.objectContaining({
+        description: 'local Whisper model base is not downloaded',
+        action: expect.objectContaining({ onClick: expect.any(Function) }),
+      }),
+    );
   });
 
   it('does not show the no-key toast for a structured error with a different data.code', async () => {

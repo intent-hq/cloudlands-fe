@@ -7,7 +7,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MachineOrderRow } from '$shared/types/remote-machines';
 import { store } from '$store/renderer/store';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
 import { admitLegacyPrincipal } from '../../../test/fixtures/principal-state';
 import {
@@ -56,9 +55,8 @@ describe('selectOnboardingAgentMachines', () => {
     );
   }
 
-  it('reads an orchestrator\'s list with the Labs "Remote agents" flag off', () => {
+  it("reads an orchestrator's list", () => {
     store.init();
-    store.dispatch(setLabsRemoteAgentsEnabled(false));
     admitLegacyPrincipal('owner', {}, 'orchestrator');
     expect(selectOnboardingAgentMachines.select(store.state)).toBe('unknown');
     load([]);

@@ -7,9 +7,11 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 import * as contextApi from './context-api';
 import { backendRequest } from '$lib/client/live/backend-transport';

@@ -13,11 +13,16 @@ vi.mock('$lib/electron-bridge', () => ({
 vi.mock('$lib/utils/platform-capabilities', () => ({
   hasCapability: mocks.hasCapability,
 }));
-vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', () => ({
+vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/daemon-health/daemon-health-selectors')
+  >()),
   selectIsDaemonLocal: { select: mocks.isDaemonLocal },
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: { state: {} },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    state: {},
+  }),
 }));
 
 import { pickDirectory, pickFile } from './directory-picker-service';

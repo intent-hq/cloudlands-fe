@@ -1,4 +1,6 @@
+import { selectPrincipalSnapshot } from '../principal/principal-selectors';
 import {
+  selectHostEnabledProviderIds,
   selectHostExecutionContext,
   selectIsHostMember,
 } from '../host-execution/host-execution-selectors';
@@ -16,7 +18,7 @@ import type {
   ProviderProfilesState,
 } from './provider-settings-types';
 import { initialProfilesState } from './provider-profiles-state';
-import { resolveProviderEnabled } from '$shared/provider-catalog';
+import { projectEnabledProviders } from '$shared/provider-catalog';
 import { isProviderAuthenticationReady } from '$shared/types/provider-availability';
 import { store } from '../../store';
 import {
@@ -58,50 +60,68 @@ export const selectIsProviderActive = store.createSelector((state, providerId: s
   return selectActiveProviderId.select(state) === providerId;
 });
 
-export const selectEnabledProviders = store.createSelector((state): Record<string, boolean> => {
-  if (selectIsHostMember.select(state)) {
-    return Object.fromEntries(
-      (selectHostExecutionContext.select(state)?.enabledProviderIds ?? []).map((id) => [id, true]),
-    );
-  }
-  return state.providerSettings.enabledProviders;
+/**
+ * Whether this client is an owner on a host too old to report
+ * `enabledProviderIds` (no `hostMembership` capability). Such a daemon runs
+ * every provider not explicitly turned off, so that is what it shows.
+ */
+export const selectIsLegacyOwnerHost = store.createSelector((state): boolean => {
+  const snapshot = selectPrincipalSnapshot.select(state);
+  return !!snapshot && !snapshot.capabilities.hostMembership && snapshot.principal.isAdministrator;
 });
 
-export const selectIsProviderEnabled = store.createSelector(
-  (state, providerId: string): boolean => {
-    if (selectIsHostMember.select(state)) {
-      return (
-        selectHostExecutionContext.select(state)?.enabledProviderIds?.includes(providerId) === true
-      );
-    }
-    const nonDisableable = state.providerSettings.nonDisableableProviderIds ?? [];
-    return resolveProviderEnabled(state.providerSettings.enabledProviders, providerId, {
-      canBeDisabled: !nonDisableable.includes(providerId),
-    });
-  },
+/**
+ * Every known provider's on/off state, projected from the connected host's
+ * `enabledProviderIds` (PROTOCOL §5.12): the daemon decides, for owners and
+ * members alike. The owner's unconfirmed toggles show until a host snapshot
+ * confirms them. `{}` while the host's list is unknown.
+ */
+export const selectEnabledProviders = store.createSelector((state): Record<string, boolean> => {
+  const entries = state.providerCatalog ? getItems(state.providerCatalog.providers) : [];
+  const hostIds = selectHostEnabledProviderIds.select(state);
+  const saved = state.providerSettings?.enabledProviders ?? {};
+  const projected =
+    hostIds === null && selectIsLegacyOwnerHost.select(state)
+      ? Object.fromEntries(
+          entries.map((p) => [p.id, p.canBeDisabled === false || saved[p.id] !== false]),
+        )
+      : projectEnabledProviders(
+          hostIds,
+          entries.map((p) => p.id),
+        );
+  if (selectIsHostMember.select(state)) return projected;
+  const pending = state.providerSettings?.pendingEnablementOverrides ?? {};
+  return Object.keys(pending).length ? { ...projected, ...pending } : projected;
+});
+
+/** Whether the connected host's on/off state is known (a host list, or an older owner host). */
+export const selectProviderEnablementKnown = store.createSelector(
+  (state): boolean =>
+    selectHostEnabledProviderIds.select(state) !== null || selectIsLegacyOwnerHost.select(state),
 );
 
-export const selectEnabledProviderIds = store.createSelector((state): string[] => {
-  if (selectIsHostMember.select(state))
-    return selectHostExecutionContext.select(state)?.enabledProviderIds ?? [];
-  const enabledProviders = state.providerSettings.enabledProviders;
-  const catalogEntries = state.providerCatalog ? getItems(state.providerCatalog.providers) : [];
-  const enabled = new Set(
-    catalogEntries.filter((p) => selectIsProviderEnabled.select(state, p.id)).map((p) => p.id),
-  );
-  // Preserve the startup default fallback, but honor an explicit disable.
-  const activeProviderId = selectActiveProviderId.select(state);
-  const activeBaseId = providerRefBaseId(activeProviderId);
-  if (activeBaseId && enabledProviders[activeBaseId] !== false) enabled.add(activeBaseId);
+/**
+ * The saved `providers.enabled` map, for writing it back only. Never read it
+ * to decide whether a provider is on: use {@link selectEnabledProviders}.
+ */
+export const selectSavedEnabledProviders = store.createSelector(
+  (state): Record<string, boolean> => state.providerSettings.enabledProviders,
+);
 
-  for (const [providerId, isEnabled] of Object.entries(enabledProviders)) {
-    if (isEnabled) {
-      enabled.add(providerId);
-    }
-  }
+/** False once the daemon reported no saved `providers.enabled` map. */
+export const selectHasSavedEnabledProviders = store.createSelector(
+  (state): boolean => state.providerSettings.enabledProvidersSaved !== false,
+);
 
-  return [...enabled];
-});
+export const selectIsProviderEnabled = store.createSelector(
+  (state, providerId: string): boolean => selectEnabledProviders.select(state)[providerId] === true,
+);
+
+export const selectEnabledProviderIds = store.createSelector((state): string[] =>
+  Object.entries(selectEnabledProviders.select(state))
+    .filter(([, enabled]) => enabled)
+    .map(([id]) => id),
+);
 
 /**
  * A provider is hidden when it's gated behind an env var / feature code the

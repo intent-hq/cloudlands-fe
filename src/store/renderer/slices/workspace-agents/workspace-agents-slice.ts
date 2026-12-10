@@ -477,6 +477,17 @@ export const delegateExistingTaskRequested = createAction<
 export const runAgentForNoteRequested = createAction<
   [wsId: string, noteId: string, noteTitle?: string]
 >('workspaceAgents/runAgentForNoteRequested');
+/** Start a general agent that tidies up the workspace notes and the top-level note. */
+export interface TidyUpNotesOverrides {
+  /** Fixed name the reviewed prompt already contains. */
+  agentName?: string;
+  prompt?: string;
+  /** Bare model id with its provider; absent uses the workspace default. */
+  model?: { providerId: string; modelId?: string };
+}
+export const tidyUpNotesRequested = createAction<[wsId: string, overrides?: TidyUpNotesOverrides]>(
+  'workspaceAgents/tidyUpNotesRequested',
+);
 export const agentsLoaded = createAction<[wsId: string]>('workspaceAgents/agentsLoaded');
 export const setWaitingForFirstMessage = createAction<
   [wsId: string, agentId: string, waiting: boolean]

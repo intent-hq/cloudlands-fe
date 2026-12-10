@@ -23,7 +23,7 @@ vi.mock('$features/feature-codes/renderer/feature-codes.client', () => ({
   featureCodesClient: clientMocks,
 }));
 
-vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', () => {
+vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', async (importOriginal) => {
   const readable = <T>(getter: () => T) => ({
     subscribe(run: (value: T) => void) {
       run(getter());
@@ -31,6 +31,9 @@ vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', () => {
     },
   });
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/feature-codes/feature-codes-selectors')
+    >()),
     selectActiveFeatures: vi.fn(() => readable(() => featureState.activeFeatures)),
     selectHasActiveFeatures: vi.fn(() => readable(() => featureState.activeFeatures.length > 0)),
   };

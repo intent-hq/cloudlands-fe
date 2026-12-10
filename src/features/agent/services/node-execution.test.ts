@@ -4,25 +4,14 @@ import { AgentPlacementSchema } from '$shared/types/agent-node';
 
 const caps = { agentNodes: 1, localNodeIsolation: 1 };
 function fixture(capabilities: unknown = caps) {
-  let enabled = false;
   const request = vi.fn(async (method: string, _params?: unknown): Promise<unknown> => {
     if (method === 'client.hello') return { server: { capabilities } };
     if (method === 'hub.merge')
       return { ok: true, status: 'merged', canonicalHead: 'a'.repeat(40) };
     return { ok: true };
   });
-  const client = new NodeExecutionClient(
-    request,
-    () => enabled,
-    () => request('client.hello', {}),
-  );
-  return {
-    client,
-    request,
-    enable: (value: boolean) => {
-      enabled = value;
-    },
-  };
+  const client = new NodeExecutionClient(request, () => request('client.hello', {}));
+  return { client, request };
 }
 
 describe('canonical node execution contract', () => {
@@ -35,7 +24,7 @@ describe('canonical node execution contract', () => {
     expect(AgentPlacementSchema.safeParse(placement).success).toBe(false);
   });
 
-  it('keeps local isolated placement available with Labs off', async () => {
+  it('keeps local isolated placement available', async () => {
     const { client, request } = fixture();
     await client.preparePlacement({ target: 'local', checkout: 'isolated' });
     expect(request).toHaveBeenCalledExactlyOnceWith('client.hello', {});
@@ -60,25 +49,12 @@ describe('canonical node execution contract', () => {
     },
   );
 
-  it('checks Labs again after the capability request completes', async () => {
-    const { client, request, enable } = fixture();
-    enable(true);
-    request.mockImplementation(async () => {
-      enable(false);
-      return { server: { capabilities: caps } };
-    });
-    await expect(
-      client.preparePlacement({ target: 'remote', checkout: 'isolated' }),
-    ).rejects.toThrow();
-    expect(request.mock.calls.map(([method]) => method)).toEqual(['client.hello']);
-  });
-
-  it('never substitutes shared mode for a stale remote selection', async () => {
+  it('accepts a remote placement once the backend supports agent nodes', async () => {
     const { client, request } = fixture();
     await expect(
       client.preparePlacement({ target: 'remote', checkout: 'isolated' }),
-    ).rejects.toThrow();
-    expect(request).not.toHaveBeenCalled();
+    ).resolves.toEqual({ target: 'remote', checkout: 'isolated' });
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['client.hello']);
   });
 
   it.each([
@@ -104,7 +80,7 @@ describe('canonical node execution contract', () => {
     ]);
   });
 
-  it('discards existing remote work with Labs off using only the hub contract', async () => {
+  it('discards existing remote work using only the hub contract', async () => {
     const { client, request } = fixture();
     const input = {
       workspaceId: 'ws-owned',

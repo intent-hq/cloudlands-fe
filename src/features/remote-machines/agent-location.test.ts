@@ -1,6 +1,6 @@
 import { m } from '$shared/paraglide/messages.js';
 import { describe, expect, it } from 'vitest';
-import type { AgentSession } from '$shared/types';
+import { AgentStatus, type AgentSession } from '$shared/types';
 import type { RemoteMachine } from '$shared/types/remote-machines';
 import { agentNodeUpdates } from '$shared/utils/agent-node';
 import { getAgentNodeStatusLabel } from '$lib/components/chat/agent-node-status-label';
@@ -60,7 +60,7 @@ describe('agentMachineLocation', () => {
     ).toBe(null);
   });
 
-  it('names the machine and platform from the agent alone (Labs flag off)', () => {
+  it('names the machine and platform from the agent alone', () => {
     expect(agentMachineLocation(remoteAgent())).toEqual({
       nodeId: 'node-mac',
       name: 'Mac mini',
@@ -137,8 +137,33 @@ describe('agentPlacementNoticeKind', () => {
     ).toBe('revoked');
     const offline = remoteAgent({ nodeState: 'offline', effectiveIsolation: 'pending' });
     expect(agentPlacementNoticeKind(offline, agentMachineLocation(offline))).toBe('unreachable');
-    const starting = remoteAgent({ effectiveIsolation: 'pending' });
+    const starting = remoteAgent({ effectiveIsolation: 'pending', status: AgentStatus.Active });
     expect(agentPlacementNoticeKind(starting, agentMachineLocation(starting))).toBe('starting');
+  });
+
+  it('is null for a recorded agent that has not launched (a transferred agent before its next turn)', () => {
+    const recorded = remoteAgent({ effectiveIsolation: 'pending', status: AgentStatus.Completed });
+    expect(agentPlacementNoticeKind(recorded, agentMachineLocation(recorded))).toBe(null);
+    const idle = remoteAgent({ effectiveIsolation: 'pending' });
+    expect(agentPlacementNoticeKind(idle, agentMachineLocation(idle))).toBe(null);
+    const preparing = remoteAgent({ effectiveIsolation: 'pending', setup: { state: 'pending' } });
+    expect(agentPlacementNoticeKind(preparing, agentMachineLocation(preparing))).toBe('starting');
+    const staleSetup = remoteAgent({
+      effectiveIsolation: 'pending',
+      setup: { state: 'completed', exitCode: 0 },
+    });
+    expect(agentPlacementNoticeKind(staleSetup, agentMachineLocation(staleSetup))).toBe(null);
+    // `pending` with no queued turn: an agent created without a message is never launched.
+    const neverMessaged = remoteAgent({
+      effectiveIsolation: 'pending',
+      status: AgentStatus.Pending,
+    });
+    expect(agentPlacementNoticeKind(neverMessaged, agentMachineLocation(neverMessaged))).toBe(null);
+    const cloud = remoteAgent({
+      effectiveIsolation: 'pending',
+      cloudStart: { step: 'connecting' },
+    });
+    expect(agentPlacementNoticeKind(cloud, agentMachineLocation(cloud))).toBe('starting');
   });
 
   it('reports a failed setup once the agent has started, after the machine states', () => {
@@ -148,6 +173,7 @@ describe('agentPlacementNoticeKind', () => {
     );
     const stillStarting = remoteAgent({
       effectiveIsolation: 'pending',
+      status: AgentStatus.Active,
       setup: { state: 'failed', exitCode: 1 },
     });
     expect(agentPlacementNoticeKind(stillStarting, agentMachineLocation(stillStarting))).toBe(
@@ -214,13 +240,58 @@ describe('placementFailure', () => {
       ),
     ).toEqual({ updateRequired: false, message: "Model gpt-6 isn't available on Mac mini." });
   });
+
+  it('names the provider start for node-agent-start-failed errors', () => {
+    expect(
+      placementFailure(
+        { code: 'node-agent-start-failed', detail: 'request `initialize` timed out' },
+        'Mac mini',
+        'Claude Code',
+      ),
+    ).toEqual({
+      updateRequired: false,
+      message: 'Claude Code did not start (request `initialize` timed out)',
+    });
+    expect(
+      placementFailure(
+        { code: 'node-agent-start-failed', detail: 'request `initialize` timed out' },
+        'Mac mini',
+      ),
+    ).toEqual({
+      updateRequired: false,
+      message: 'The provider did not start (request `initialize` timed out)',
+    });
+    expect(
+      placementFailure({ code: 'node-agent-start-failed', detail: '' }, 'Mac mini', 'Claude Code'),
+    ).toEqual({
+      updateRequired: false,
+      message: 'Claude Code did not start.',
+    });
+    expect(
+      placementFailure(
+        {
+          code: 'node-agent-start-failed',
+          detail:
+            'the provider did not start (node-agent-start-failed: request `initialize` timed out)',
+        },
+        'Mac mini',
+        'Claude Code',
+      ),
+    ).toEqual({
+      updateRequired: false,
+      message:
+        'the provider did not start (node-agent-start-failed: request `initialize` timed out)',
+    });
+  });
 });
 
 describe('agent row status label', () => {
   it('uses plain words for a remote agent that is starting or could not start', () => {
-    expect(getAgentNodeStatusLabel(remoteAgent({ effectiveIsolation: 'pending' }))).toBe(
-      'Starting…',
-    );
+    expect(
+      getAgentNodeStatusLabel(
+        remoteAgent({ effectiveIsolation: 'pending', status: AgentStatus.Active }),
+      ),
+    ).toBe('Starting…');
     expect(
       getAgentNodeStatusLabel(
         remoteAgent({ placementError: { code: 'remote-launch-failed', detail: 'x' } }),
@@ -230,12 +301,23 @@ describe('agent row status label', () => {
 
   it('says what a starting remote agent is doing when the machine reports its setup', () => {
     const starting = (setup: AgentSession['setup']) =>
-      getAgentNodeStatusLabel(remoteAgent({ effectiveIsolation: 'pending', setup }));
+      getAgentNodeStatusLabel(
+        remoteAgent({ effectiveIsolation: 'pending', status: AgentStatus.Active, setup }),
+      );
     expect(starting({ state: 'pending' })).toBe('Preparing checkout');
     expect(starting({ state: 'running', startedAt: '2026-11-05T10:00:00Z' })).toBe('Running setup');
     expect(starting({ state: 'completed', exitCode: 0 })).toBe('Starting…');
     expect(starting({ state: 'skipped' })).toBe('Starting…');
     expect(getAgentNodeStatusLabel(remoteAgent({ setup: { state: 'failed' } }))).toBe(undefined);
+  });
+
+  it('shows no start label for a recorded agent that has not launched', () => {
+    expect(
+      getAgentNodeStatusLabel(
+        remoteAgent({ effectiveIsolation: 'pending', status: AgentStatus.Completed }),
+      ),
+    ).toBe(undefined);
+    expect(getAgentNodeStatusLabel(remoteAgent({ effectiveIsolation: 'pending' }))).toBe(undefined);
   });
 
   it('keeps Provisioning for a local placement that is pending', () => {

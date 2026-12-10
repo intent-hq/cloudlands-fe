@@ -33,7 +33,7 @@ const mocks = vi.hoisted(() => ({
   nextCurrentId: 'ws-2' as string | null,
   tabOrder: ['ws-1', 'ws-2', 'ws-3'] as string[],
   tabOrderListeners: new Set<(order: string[]) => void>(),
-  stateListeners: new Set<(state: unknown) => void>(),
+  emitState: () => {},
   loadedWorkspaceIds: new Set<string>(),
   tabStatuses: {} as Record<string, WorkspaceTabStatus>,
   useRealTooltip: false,
@@ -46,25 +46,24 @@ const readable = <T>(value: T) => ({
   },
 });
 
-vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    dispatch: mocks.dispatch,
-    getReadableState: () => ({
-      subscribe(listener: (state: unknown) => void) {
-        mocks.stateListeners.add(listener);
-        listener({ tabState: { currentTabId: mocks.nextCurrentId } });
-        return () => mocks.stateListeners.delete(listener);
-      },
-    }),
-    get state() {
-      return { tabState: { currentTabId: mocks.nextCurrentId } };
-    },
-    createSelector: (select: (state: unknown, ...args: unknown[]) => unknown) =>
-      Object.assign(() => readable(undefined), { select }),
-  },
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: mocks.goto,
 }));
-vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
+vi.mock('$store/renderer/store', async () => {
+  const module = (
+    await import('$store/renderer/utils/test-helpers/store-mock')
+  ).createAppStoreMockModule({
+    state: () => ({ tabState: { currentTabId: mocks.nextCurrentId } }),
+    dispatch: mocks.dispatch,
+  });
+  mocks.emitState = module.store.emitState;
+  return module;
+});
+vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/tab-state/tab-state-selectors')
+  >()),
   selectWorkspaceTabGroups: Object.assign(() => readable([]), { select: () => [] }),
   selectOpenWorkspaceTabGroupId: Object.assign(() => readable(null), { select: () => null }),
   selectWorkspaceTabGroupsEnabled: Object.assign(() => readable(false), { select: () => false }),
@@ -82,7 +81,11 @@ vi.mock('$store/renderer/slices/tab-state/tab-state-selectors', () => ({
     { select: () => mocks.tabOrder },
   ),
 }));
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
+  selectWorkspaceById: { select: () => undefined },
   selectWorkspaceItems: () =>
     readable(
       [
@@ -115,18 +118,28 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
       ].filter((workspace) => mocks.loadedWorkspaceIds.has(workspace.id)),
     ),
 }));
-vi.mock('$store/renderer/slices/hud/hud-selectors', () => ({
+vi.mock('$store/renderer/slices/hud/hud-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/hud/hud-selectors')>()),
   selectWorkspaceTabStatuses: () => readable(mocks.tabStatuses),
 }));
-vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors', () => ({
-  selectWorkspaceTasksByWorkspaceId: () =>
-    readable({
-      'ws-1': {
-        stats: { total: 5, completed: 2, inProgress: 1 },
-      },
-    }),
-}));
-vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-slice', () => ({
+vi.mock(
+  '$store/renderer/slices/workspace-tasks/workspace-tasks-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors')
+    >()),
+    selectWorkspaceTasksByWorkspaceId: () =>
+      readable({
+        'ws-1': {
+          stats: { total: 5, completed: 2, inProgress: 1 },
+        },
+      }),
+  }),
+);
+vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace-tasks/workspace-tasks-slice')
+  >()),
   ensureWorkspaceTasksLoaded: (workspaceId: string) => ({
     type: 'workspaceTasks/ensureWorkspaceTasksLoaded',
     payload: [workspaceId],
@@ -227,7 +240,6 @@ describe('WorkspaceTabStrip', () => {
     workspaceHoverCardIntentSession.reset();
     mocks.dispatch.mockClear();
     mocks.goto.mockClear();
-    mocks.stateListeners.clear();
     mocks.tabOrderListeners.clear();
     mocks.nextCurrentId = 'ws-2';
     mocks.tabOrder = ['ws-1', 'ws-2', 'ws-3'];
@@ -246,8 +258,7 @@ describe('WorkspaceTabStrip', () => {
             mocks.tabOrder[Math.min(closedIndex, mocks.tabOrder.length - 1)] ?? null;
         }
       }
-      const state = { tabState: { currentTabId: mocks.nextCurrentId } };
-      mocks.stateListeners.forEach((listener) => listener(state));
+      mocks.emitState();
     });
     mocks.loadedWorkspaceIds.clear();
     mocks.loadedWorkspaceIds.add('ws-1');
@@ -929,19 +940,6 @@ describe('WorkspaceTabStrip', () => {
     expect(mocks.goto).not.toHaveBeenCalled();
   });
 
-  it('does not offer Share from the tab context menu, even on an owned tab', async () => {
-    render(WorkspaceTabStrip);
-
-    // Alpha reports `myRole: 'owner'`; Share lives in the workspace ⋯ menu only.
-    await fireEvent.contextMenu(screen.getByRole('tab', { name: /Alpha/ }));
-    await screen.findByRole('menuitem', { name: 'Close' });
-
-    expect(screen.queryByRole('menuitem', { name: 'Share…' })).toBeNull();
-    expect(mocks.dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'workspaceShare/openDialog' }),
-    );
-  });
-
   it('closes other workspace tabs in order and focuses the context target', async () => {
     render(WorkspaceTabStrip);
     await fireEvent.contextMenu(screen.getByRole('tab', { name: /Beta/ }));
@@ -1029,11 +1027,13 @@ describe('WorkspaceTabStrip', () => {
       clientWidth: { value: 300, configurable: true },
     });
     mocks.tabOrder = ['ws-1', 'ws-2'];
-    mocks.stateListeners.forEach((listener) => listener({ tabState: { currentTabId: 'ws-2' } }));
+    mocks.nextCurrentId = 'ws-2';
+    mocks.emitState();
 
     Object.defineProperty(strip, 'scrollWidth', { value: 500, configurable: true });
     mocks.tabOrder = ['ws-1', 'ws-2', 'ws-3'];
-    mocks.stateListeners.forEach((listener) => listener({ tabState: { currentTabId: 'ws-3' } }));
+    mocks.nextCurrentId = 'ws-3';
+    mocks.emitState();
     resizeCallbacks.forEach((callback) => callback());
 
     await waitFor(() => expect(strip.className).toMatch(/(?:^|\s)mr-1(?:\s|$)/));

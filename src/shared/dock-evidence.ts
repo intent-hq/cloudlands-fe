@@ -1459,8 +1459,8 @@ export interface DockEvidenceCapabilities {
   capture: boolean;
   annotate: boolean;
   record: boolean;
-  /** Window and region capture (the OS selection UI); full screen is always available. */
-  captureModes?: boolean;
+  /** Screen modes offered; absent means full screen only. */
+  captureModes?: readonly DockCaptureMode[];
 }
 
 /** What a screenshot covers. Window and region let the person select it first. */
@@ -1470,6 +1470,15 @@ export const DOCK_CAPTURE_MODES = [
   'window',
   'region',
 ] as const satisfies readonly DockCaptureMode[];
+
+/**
+ * Screen modes the desktop app can capture on `platform`. Window needs the macOS picker;
+ * Windows and Linux select a region on Intent's own overlay.
+ */
+export function dockCaptureModesFor(platform: string): readonly DockCaptureMode[] {
+  if (platform === 'darwin') return DOCK_CAPTURE_MODES;
+  return platform === 'win32' || platform === 'linux' ? ['fullscreen', 'region'] : ['fullscreen'];
+}
 
 /** A finished clip written by native to a host path, ready for attachment placement. */
 export interface DockClipFile {

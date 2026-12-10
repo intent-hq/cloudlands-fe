@@ -31,7 +31,10 @@
     shortcut,
     focusChecked = false,
     surface = 'notch',
+    modes = DOCK_CAPTURE_MODES,
+    browserLabel,
     onSelect,
+    onBrowser,
     onInteractOutside,
     onpointerenter,
     onpointerleave,
@@ -46,7 +49,12 @@
     /** Keyboard opening: focus the current mode. Pointer opening never takes focus. */
     focusChecked?: boolean;
     surface?: 'notch' | 'chat';
+    /** Screen modes to offer; platforms without window or region capture pass fullscreen only. */
+    modes?: readonly DockCaptureMode[];
+    /** Set while a browser page is on screen: offers a capture of that page. */
+    browserLabel?: string;
     onSelect: (mode: DockCaptureMode) => void;
+    onBrowser?: () => void;
     onInteractOutside?: (event: PointerEvent) => void;
     onpointerenter?: () => void;
     onpointerleave?: () => void;
@@ -102,7 +110,7 @@
         </Menu.Label>
       {/if}
       <Menu.RadioGroup value={mode}>
-        {#each DOCK_CAPTURE_MODES as option (option)}
+        {#each modes as option (option)}
           <Menu.RadioItem
             value={option}
             closeOnSelect
@@ -115,6 +123,13 @@
         {/each}
       </Menu.RadioGroup>
     </Menu.Group>
+    {#if browserLabel && onBrowser}
+      <Menu.Separator />
+      <Menu.Item data-capture-source="browser" onSelect={() => onBrowser()}>
+        {#snippet leading()}<DockComposerIcon glyph="browser" />{/snippet}
+        {browserLabel}
+      </Menu.Item>
+    {/if}
   </Menu.Content>
 </Menu.Root>
 

@@ -20,7 +20,8 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/comments/comments-selectors', () => ({
+vi.mock('$store/renderer/slices/comments/comments-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/comments/comments-selectors')>()),
   selectCommentById: { select: vi.fn(() => null) },
 }));
 

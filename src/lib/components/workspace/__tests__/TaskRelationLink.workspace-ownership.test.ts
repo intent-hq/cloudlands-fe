@@ -27,23 +27,32 @@ const mocks = vi.hoisted(() => {
   return { navigate, notes, readStore };
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectActiveWorkspaceId: Object.assign(
     () => ({ subscribe: (run: any) => (run('workspace-a'), () => {}) }),
     { select: () => 'workspace-a' },
   ),
 }));
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectNoteById: Object.assign(
-    (workspaceStore: any) => ({
-      subscribe(run: any) {
-        run(mocks.notes.get(mocks.readStore(workspaceStore)));
-        return () => {};
-      },
-    }),
-    { select: (_: any, workspaceId: string) => mocks.notes.get(workspaceId) },
-  ),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectNoteById: Object.assign(
+      (workspaceStore: any) => ({
+        subscribe(run: any) {
+          run(mocks.notes.get(mocks.readStore(workspaceStore)));
+          return () => {};
+        },
+      }),
+      { select: (_: any, workspaceId: string) => mocks.notes.get(workspaceId) },
+    ),
+  }),
+);
 vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } =
     await import('$store/renderer/utils/test-helpers/store-mock');

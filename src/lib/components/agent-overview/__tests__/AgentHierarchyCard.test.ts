@@ -65,7 +65,10 @@ const {
   };
 });
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentIsResponding: selectAgentIsRespondingMock,
   selectAgentIsThinking: selectAgentIsThinkingMock,
   selectAgentIsWaiting: selectAgentIsWaitingMock,

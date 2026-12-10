@@ -44,28 +44,30 @@ const {
   // restart by invoking each captured handler.
   capturedReconnectHandlers: [] as Array<() => void>,
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  onBackendNotification: (handler: (n: { method: string; params?: unknown }) => void) => {
-    onBackendNotificationSpy(handler);
-    capturedHandlers.push(handler);
-    return () => {
-      const idx = capturedHandlers.indexOf(handler);
-      if (idx >= 0) capturedHandlers.splice(idx, 1);
-    };
-  },
-  onBackendReconnected: (handler: () => void) => {
-    capturedReconnectHandlers.push(handler);
-    return () => {
-      const idx = capturedReconnectHandlers.indexOf(handler);
-      if (idx >= 0) capturedReconnectHandlers.splice(idx, 1);
-    };
-  },
-  backendRequest: (method: string, params?: unknown) => {
-    const result = backendRequestSpy(method, params);
-    // Use the spy's return value if configured, otherwise default
-    return result || Promise.resolve({ subscriptionId: 'sub-1' });
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    onBackendNotification: (handler: (n: { method: string; params?: unknown }) => void) => {
+      onBackendNotificationSpy(handler);
+      capturedHandlers.push(handler);
+      return () => {
+        const idx = capturedHandlers.indexOf(handler);
+        if (idx >= 0) capturedHandlers.splice(idx, 1);
+      };
+    },
+    onBackendReconnected: (handler: () => void) => {
+      capturedReconnectHandlers.push(handler);
+      return () => {
+        const idx = capturedReconnectHandlers.indexOf(handler);
+        if (idx >= 0) capturedReconnectHandlers.splice(idx, 1);
+      };
+    },
+    backendRequest: (method: string, params?: unknown) => {
+      const result = backendRequestSpy(method, params);
+      // Use the spy's return value if configured, otherwise default
+      return result || Promise.resolve({ subscriptionId: 'sub-1' });
+    },
+  }),
+);
 vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
   workspaceClient: { list: workspaceServiceListSpy },
 }));
@@ -219,7 +221,11 @@ import {
   selectChatIsInterrupting,
   selectChatLastTurnInterrupted,
 } from '$store/renderer/slices/chat-state/chat-state-selectors';
-import { selectEnabledProviderIds } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+import {
+  selectEnabledProviderIds,
+  selectSavedEnabledProviders,
+} from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+import { setHostEnabledProviders } from '../../test/fixtures/host-enabled-providers';
 import {
   DAEMON_EVENTS_SUBSCRIBE_TYPES,
   __resetDaemonEventsBridgeForTests,
@@ -392,7 +398,10 @@ function captureStreamUpdates(): void {
   });
 }
 function restoreDispatch(): void {
-  Object.defineProperty(appStore, 'dispatch', inheritedPropertyDescriptor(appStore, 'dispatch'));
+  Object.defineProperty(appStore, 'dispatch', {
+    configurable: true,
+    value: inheritedPropertyDescriptor(appStore, 'dispatch').get!.call(appStore),
+  });
 }
 function expectNoContentOnStreamDispatches(): void {
   expect(capturedStreamUpdates.length).toBeGreaterThan(0);
@@ -459,10 +468,6 @@ async function primeBridge(): Promise<void> {
 }
 
 describe('daemonEventsBridge (wire contract — agent:idle clears the spinner)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
     onBackendNotificationSpy.mockClear();
@@ -929,9 +934,10 @@ describe('daemonEventsBridge (wire contract — agent:idle clears the spinner)',
     expect(state.mcpSettings.enabled).toBe(true);
   });
 
-  it('propagates a providers.enabled toggle from settings:changed into the enabled-provider-ids selector', async () => {
+  it('applies a providers.enabled toggle from settings:changed to the saved map, leaving enablement to the host list', async () => {
     await primeBridge();
     const handler = capturedHandlers[0]!;
+    setHostEnabledProviders(['auggie']);
 
     const settingsChanged = (id: string, enabled: Record<string, boolean>) => ({
       method: 'events.event',
@@ -951,14 +957,18 @@ describe('daemonEventsBridge (wire contract — agent:idle clears the spinner)',
     handler(settingsChanged('evt-set-2', { auggie: true, codex: false }));
     expect(selectEnabledProviderIds.select(appStore.state)).not.toContain('codex');
 
-    // Toggling the provider ON in Settings arrives as the same event shape —
-    // the slice and selector must reflect it live, no restart required.
+    // Toggling the provider ON in Settings arrives as the same event shape:
+    // the saved map follows it live, but only the host's list turns it on.
     handler(settingsChanged('evt-set-3', { auggie: true, codex: true }));
 
-    const state = appStore.state as {
-      providerSettings: { enabledProviders: Record<string, boolean> };
-    };
-    expect(state.providerSettings.enabledProviders).toEqual({ auggie: true, codex: true });
+    expect(selectSavedEnabledProviders.select(appStore.state)).toEqual({
+      auggie: true,
+      codex: true,
+    });
+    expect(selectEnabledProviderIds.select(appStore.state)).not.toContain('codex');
+
+    // The host's refreshed execution context carries the new list.
+    setHostEnabledProviders(['auggie', 'codex']);
     expect(selectEnabledProviderIds.select(appStore.state)).toContain('codex');
   });
 
@@ -1056,10 +1066,6 @@ describe('daemonEventsBridge (wire contract — agent:idle clears the spinner)',
 });
 
 describe('daemonEventsBridge (live stream wire contract — agent:stream:* → transcript)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
     appStore.dispatch(chatReset(AGENT));
@@ -2063,10 +2069,6 @@ describe('daemonEventsBridge (live stream wire contract — agent:stream:* → t
 describe('daemonEventsBridge (spontaneous streams — agent:stream:start opens the wake turn)', () => {
   const WAKE_MESSAGE_ID = 'msg_wake_1';
 
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
     appStore.dispatch(chatReset(AGENT));
@@ -2359,10 +2361,6 @@ describe('daemonEventsBridge (spontaneous streams — agent:stream:start opens t
 // bookkeeping — independent of the (unused today) chunk-accumulator paths
 // above.
 describe('daemonEventsBridge (agent:stream:activity — push-applied live preview)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
     appStore.dispatch(chatReset(AGENT));
@@ -2746,10 +2744,6 @@ describe('daemonEventsBridge (agent:stream:activity — push-applied live previe
 // through that terminal choreography and, once the persisted row reconciles in,
 // render the Stopped indicator (`shouldShowStoppedIndicator`).
 describe('daemonEventsBridge (interrupt regression — interrupted deltas stay visible + Stopped indicator)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
     appStore.dispatch(chatReset(AGENT));
@@ -3337,10 +3331,6 @@ describe('daemonEventsBridge (interrupt regression — interrupted deltas stay v
 // live so the notice renders without a reconcile, and rehydrated rows must
 // resolve the same notice.
 describe('daemonEventsBridge (abnormal finishReason on agent:stream:end)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
     appStore.dispatch(chatReset(AGENT));
@@ -3503,10 +3493,6 @@ describe('daemonEventsBridge (Agent Q&A live delivery — trailingBlocks on agen
       },
     };
   }
-
-  beforeAll(() => {
-    appStore.init();
-  });
 
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
@@ -3753,10 +3739,6 @@ describe('daemonEventsBridge (Agent Q&A live delivery — trailingBlocks on agen
 });
 
 describe('daemonEventsBridge (queue wire contract — agent:queue:updated → replaceAgentQueue)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
     appStore.dispatch(clearAgentQueue(AGENT));
@@ -4050,8 +4032,6 @@ describe('daemonEventsBridge (queue wire contract — agent:queue:updated → re
 });
 
 describe('daemonEventsBridge (queue drain-start — agent:queue:processing → chatQueueProcessingReceived)', () => {
-  beforeAll(() => appStore.init());
-
   let dispatchCalls: any[];
 
   beforeEach(async () => {
@@ -4066,8 +4046,8 @@ describe('daemonEventsBridge (queue drain-start — agent:queue:processing → c
 
   afterEach(() => {
     vi.clearAllMocks();
-    // Restore appStore.dispatch getter overridden by wrapDispatch() to avoid leaking into other suites.
-    Object.defineProperty(appStore, 'dispatch', inheritedPropertyDescriptor(appStore, 'dispatch'));
+    // Restore appStore.dispatch overridden by wrapDispatch() to avoid leaking into other suites.
+    restoreDispatch();
   });
 
   /** Track dispatches — the action is a stub with no reducer case yet. */
@@ -4390,10 +4370,6 @@ describe('daemonEventsBridge (queue drain-start — agent:queue:processing → c
 // signal. The bridge must open the Thinking/busy state on it — otherwise the
 // drained user row renders with no indicator until the model's first output.
 describe('daemonEventsBridge (queue drain-start — agent:queue:processing opens the turn UI)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
     appStore.dispatch(chatReset(AGENT));
@@ -4610,10 +4586,6 @@ describe('daemonEventsBridge (queue drain-start — agent:queue:processing opens
 });
 
 describe('daemonEventsBridge (fan-out scope gate — subscriptionId-aware delivery)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
     appStore.dispatch(chatReset(AGENT));
@@ -4697,6 +4669,7 @@ describe('daemonEventsBridge (fan-out scope gate — subscriptionId-aware delive
     'skills:changed',
     'mcp.servers:status-changed',
     'workspace:updated',
+    'host:execution-context-changed',
   ])('forwards only admitted %s events to the catalog owner', async (type) => {
     const { workspaceCatalogEventReceived } =
       await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
@@ -4769,10 +4742,6 @@ describe('daemonEventsBridge (fan-out scope gate — subscriptionId-aware delive
 });
 
 describe('daemonEventsBridge (usage wire contract — workspace:tokenUsage-changed → tokenUsage slice)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -4900,10 +4869,6 @@ describe('daemonEventsBridge (usage wire contract — workspace:tokenUsage-chang
 });
 
 describe('daemonEventsBridge (context wire contract — workspace:context-changed → context slice)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(() => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -4978,10 +4943,6 @@ describe('daemonEventsBridge (context wire contract — workspace:context-change
 });
 
 describe('daemonEventsBridge (agent-locks wire contract — changes:agent-locks → agent-lock slice)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(() => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -5084,10 +5045,6 @@ describe('daemonEventsBridge (agent-locks wire contract — changes:agent-locks 
 });
 
 describe('daemonEventsBridge (linkage wire contract — task:agent-linked / task:agent-unlinked)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(() => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -5171,10 +5128,6 @@ describe('daemonEventsBridge (linkage wire contract — task:agent-linked / task
 });
 
 describe('daemonEventsBridge (legacy mock-IPC relay — daemon events → listenSync channels)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -5341,10 +5294,6 @@ describe('daemonEventsBridge (script wire contract — script:output/state → s
     );
   }
 
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     SCRIPT_ID = `script-bridge-${++scriptSequence}`;
     onBackendNotificationSpy.mockClear();
@@ -5368,6 +5317,45 @@ describe('daemonEventsBridge (script wire contract — script:output/state → s
     const buffer = readScriptsState().outputBuffers[SCRIPT_ID];
     expect(buffer.chunks.map((c) => c.text)).toEqual([raw]);
     expect(buffer.dropped).toBe(0);
+  });
+
+  it('keeps script:output stream positions and leaves daemon notices unpositioned', async () => {
+    await primeBridge();
+    const handler = capturedHandlers[0]!;
+    const b64 = (raw: string) => Buffer.from(raw, 'utf-8').toString('base64');
+    handler(
+      notification('script:output', {
+        scriptId: SCRIPT_ID,
+        chunk: b64('log line\n'),
+        runId: 'run-1',
+        daemonBootId: 'boot-1',
+        startOffset: '40',
+        endOffset: '49',
+      }),
+    );
+    handler(
+      notification('script:output', {
+        scriptId: SCRIPT_ID,
+        chunk: b64('\r\n--- Restarting ---\r\n'),
+      }),
+    );
+    // A range that does not match the chunk is not a usable position.
+    handler(
+      notification('script:output', {
+        scriptId: SCRIPT_ID,
+        chunk: b64('odd\n'),
+        runId: 'run-1',
+        daemonBootId: 'boot-1',
+        startOffset: '49',
+        endOffset: 'x',
+      }),
+    );
+    const chunks = readScriptsState().outputBuffers[SCRIPT_ID].chunks;
+    expect(chunks.map((c) => c.position)).toEqual([
+      { runId: 'run-1', bootId: 'boot-1', start: 40, end: 49 },
+      undefined,
+      undefined,
+    ]);
   });
 
   it('reconstructs a multi-chunk stream (chunk ending mid-line) with no injected newlines', async () => {
@@ -5584,10 +5572,6 @@ describe('daemonEventsBridge (terminal wire contract — terminal:exit → termi
     return selectTerminalsForWorkspace.select(appStore.state, WS).map((t) => t.id);
   }
 
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -5626,10 +5610,6 @@ describe('daemonEventsBridge (terminal wire contract — terminal:exit → termi
 });
 
 describe('daemonEventsBridge (permission flow — PROTOCOL §8 request/resolved events)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -5792,10 +5772,6 @@ describe('daemonEventsBridge (permission flow — PROTOCOL §8 request/resolved 
 });
 
 describe('daemonEventsBridge (agent:attention-requested → showAgentAttentionToast, monorepo#1709)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -6049,10 +6025,6 @@ describe('daemonEventsBridge (agent:attention-requested → showAgentAttentionTo
 });
 
 describe('daemonEventsBridge (wire contract — mcp.servers:status-changed §6.5)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -6218,10 +6190,6 @@ describe('daemonEventsBridge (wire contract — mcp.servers:status-changed §6.5
 describe('daemonEventsBridge (wire contract — mcpServerToggled on workspace:updated §5.22/§6.5)', () => {
   const WS_TOGGLE = 'ws-mcp-toggle-1';
 
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(() => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -6336,10 +6304,6 @@ describe('daemonEventsBridge (wire contract — mcpServerToggled on workspace:up
 });
 
 describe('daemonEventsBridge (wire contract — github:auth-changed §6.5)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(() => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -6402,10 +6366,6 @@ describe('daemonEventsBridge (wire contract — github:auth-changed §6.5)', () 
 
 describe('daemonEventsBridge (session lifecycle — agent:created/renamed/updated §5.5)', () => {
   const CREATED_AGENT = 'agent-created-1';
-
-  beforeAll(() => {
-    appStore.init();
-  });
 
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
@@ -6770,10 +6730,6 @@ describe('daemonEventsBridge (session lifecycle — agent:created/renamed/update
   });
 });
 describe('daemonEventsBridge (agent:retired/restored/deleted → lazy Retired bin count, §5.5 retiredCount)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
     onBackendNotificationSpy.mockClear();
@@ -6856,10 +6812,6 @@ describe('daemonEventsBridge (agent:retired/restored/deleted → lazy Retired bi
 describe('daemonEventsBridge (agent lifecycle → collapsed bin counts, §5.5 scopeCounts)', () => {
   const COUNTS = { topLevel: 2, delegated: 3, background: 1 };
   const PARENT = 'agent-bridge-parent';
-
-  beforeAll(() => {
-    appStore.init();
-  });
 
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
@@ -7443,10 +7395,6 @@ describe('daemonEventsBridge (agent lifecycle → collapsed bin counts, §5.5 sc
   });
 });
 describe('daemonEventsBridge (note:* wire contract → applyNoteFromEvent)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -7543,10 +7491,6 @@ describe('daemonEventsBridge (note:* wire contract → applyNoteFromEvent)', () 
 });
 
 describe('daemonEventsBridge (note:* → debounced workspace-tasks refetch)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -7620,10 +7564,6 @@ describe('daemonEventsBridge (note:* → debounced workspace-tasks refetch)', ()
 describe('daemonEventsBridge (workspace:deleted → purge agent/chat state)', () => {
   const OTHER_WS = 'ws-bridge-other';
   const OTHER_AGENT = 'agent-bridge-other';
-
-  beforeAll(() => {
-    appStore.init();
-  });
 
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
@@ -7908,10 +7848,6 @@ describe('daemonEventsBridge (workspace:deleted → purge agent/chat state)', ()
 describe('daemonEventsBridge (workspace:created → recycled-ID purge + rehydrate)', () => {
   const RECYCLED_WS = 'ws-bridge-recycled';
   const STALE_AGENT = 'agent-bridge-stale';
-
-  beforeAll(() => {
-    appStore.init();
-  });
 
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
@@ -8307,10 +8243,6 @@ describe('daemonEventsBridge (delete grace window schedule/cancel events, monore
   const PENDING_WS = 'ws-bridge-pending-del';
   const PENDING_AGENT = 'agent-bridge-pending-del';
   const DELETE_AT = new Date(Date.now() + 15_000).toISOString();
-
-  beforeAll(() => {
-    appStore.init();
-  });
 
   beforeEach(async () => {
     const { clearPendingAgentDeletions } =
@@ -8915,8 +8847,6 @@ describe('daemonEventsBridge (delete grace window schedule/cancel events, monore
 });
 
 describe('daemonEventsBridge (task:status-changed → applyTaskStatusChanged)', () => {
-  beforeAll(() => appStore.init());
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -9120,8 +9050,6 @@ describe('daemonEventsBridge (task:status-changed → applyTaskStatusChanged)', 
 describe('daemonEventsBridge (comment:added / comment:resolved → commentEventReceived)', () => {
   const COMMENT_WS = 'ws-comment-1';
 
-  beforeAll(() => appStore.init());
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -9210,8 +9138,6 @@ describe('daemonEventsBridge (comment:added / comment:resolved → commentEventR
 
 describe('daemonEventsBridge (pr:linked / pr:updated / pr:unlinked → workspace slice)', () => {
   const PR_WS = 'ws-pr-1';
-
-  beforeAll(() => appStore.init());
 
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
@@ -9749,8 +9675,6 @@ describe('daemonEventsBridge (pr:linked / pr:updated / pr:unlinked → workspace
 
 describe('daemonEventsBridge (workspace:updated → workspace slice)', () => {
   const WS_UPD = 'ws-updated-1';
-
-  beforeAll(() => appStore.init());
 
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
@@ -10545,8 +10469,6 @@ describe('daemonEventsBridge (workspace:updated → tab bar archive sync)', () =
   const WS_TAB = 'ws-updated-tab-1';
   const OTHER_TAB = 'ws-updated-tab-other';
 
-  beforeAll(() => appStore.init());
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -10775,8 +10697,6 @@ describe('daemonEventsBridge (workspace:updated → tab bar archive sync)', () =
 describe('daemonEventsBridge (workspace:activity-changed → workspace slice)', () => {
   const WS_ACT = 'ws-activity-1';
 
-  beforeAll(() => appStore.init());
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -10923,8 +10843,6 @@ describe('daemonEventsBridge (workspace:activity-changed → workspace slice)', 
 
 describe('daemonEventsBridge (workspace:displayStatus-changed → workspace slice)', () => {
   const WS_DS = 'ws-display-status-1';
-
-  beforeAll(() => appStore.init());
 
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
@@ -11091,8 +11009,6 @@ describe('daemonEventsBridge (workspace:displayStatus-changed → workspace slic
 
 describe('daemonEventsBridge (workspace:attention-changed → workspace slice)', () => {
   const WS_ATT = 'ws-attention-1';
-
-  beforeAll(() => appStore.init());
 
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
@@ -11316,8 +11232,6 @@ describe('daemonEventsBridge (workspace:attention-changed → workspace slice)',
 describe('daemonEventsBridge (workspace:waiting-changed → workspace slice)', () => {
   const WS_WAIT = 'ws-waiting-1';
 
-  beforeAll(() => appStore.init());
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -11514,8 +11428,6 @@ describe('daemonEventsBridge (workspace:waiting-changed → workspace slice)', (
 describe('daemonEventsBridge (workspace:scriptsRunning-changed → workspace slice)', () => {
   const WS_SCRIPTS = 'ws-scripts-running-1';
 
-  beforeAll(() => appStore.init());
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -11603,8 +11515,6 @@ describe('daemonEventsBridge (workspace:scriptsRunning-changed → workspace sli
 
 describe('daemonEventsBridge (workspace:backgroundTasksRunning-changed → workspace slice)', () => {
   const WS_BACKGROUND = 'ws-background-tasks-running-1';
-
-  beforeAll(() => appStore.init());
 
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
@@ -11701,8 +11611,6 @@ describe('daemonEventsBridge (workspace:backgroundTasksRunning-changed → works
 // unknown ids). The bridge must recover via a targeted single-flight
 // workspace.get that seeds the entity carrying the fresh flag.
 describe('daemonEventsBridge (dropped deltas for unhydrated workspaces → targeted refetch)', () => {
-  beforeAll(() => appStore.init());
-
   beforeEach(() => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -11987,12 +11895,7 @@ describe('daemonEventsBridge (dropped deltas for unhydrated workspaces → targe
 });
 
 describe('daemonEventsBridge (completion-watch refresh routing)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(() => {
-    appStore.init();
     appStore.dispatch(clearAllSessions());
     __resetDaemonEventsBridgeForTests();
     capturedHandlers.length = 0;
@@ -12031,13 +11934,7 @@ describe('daemonEventsBridge (completion-watch refresh routing)', () => {
 });
 
 describe('daemonEventsBridge (agent lifecycle pushes update known sessions without reads)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(() => {
-    // Ensure store is initialized (idempotent if already initialized)
-    appStore.init();
     appStore.dispatch(clearAllSessions());
     __resetDaemonEventsBridgeForTests();
     capturedHandlers.length = 0;
@@ -12128,12 +12025,7 @@ describe('daemonEventsBridge (agent lifecycle pushes update known sessions witho
 });
 
 describe('daemonEventsBridge (agent:last-message §6.5 — preview projections applied with zero RPCs)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(() => {
-    appStore.init();
     appStore.dispatch(clearAllSessions());
     __resetDaemonEventsBridgeForTests();
     capturedHandlers.length = 0;
@@ -12548,7 +12440,6 @@ describe('daemonEventsBridge (agent:last-message §6.5 — preview projections a
 
 describe('daemonEventsBridge (persisted message pushes)', () => {
   beforeEach(async () => {
-    appStore.init();
     appStore.dispatch(clearAllSessions());
     __resetDaemonEventsBridgeForTests();
     capturedHandlers.length = 0;
@@ -12698,13 +12589,7 @@ describe('daemonEventsBridge (persisted message pushes)', () => {
 });
 
 describe('daemonEventsBridge (task:status-changed does not trigger task refetch)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(() => {
-    // Ensure store is initialized (idempotent if already initialized)
-    appStore.init();
     appStore.dispatch(clearAllSessions());
     __resetDaemonEventsBridgeForTests();
     capturedHandlers.length = 0;
@@ -12751,13 +12636,7 @@ describe('daemonEventsBridge (task:status-changed does not trigger task refetch)
 });
 
 describe('daemonEventsBridge (RESUB-1 — daemon-restart replay + coarse-state refresh)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
-    // Ensure store is initialized (idempotent if already initialized)
-    appStore.init();
     appStore.dispatch(clearAllSessions());
     // Reset workspace/agent focus so a preceding test's openWorkspaceTab
     // does not leak into the "no active workspace" case.
@@ -13464,10 +13343,6 @@ describe('daemonEventsBridge (RESUB-1 — daemon-restart replay + coarse-state r
 });
 
 describe('daemonEventsBridge (daemon-side redrive clears stale error banner — monorepo#1106/#1989)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(async () => {
     appStore.dispatch(clearAllSessions());
     onBackendNotificationSpy.mockClear();
@@ -13733,10 +13608,6 @@ describe('daemonEventsBridge (daemon-side redrive clears stale error banner — 
 });
 
 describe('daemonEventsBridge (changes refresh — git/changes events → refreshRequested)', () => {
-  beforeAll(() => {
-    appStore.init();
-  });
-
   let dispatchCalls: any[];
 
   beforeEach(async () => {
@@ -13752,8 +13623,8 @@ describe('daemonEventsBridge (changes refresh — git/changes events → refresh
     vi.clearAllMocks();
     vi.useRealTimers();
 
-    // Restore appStore.dispatch getter overridden by wrapDispatch() to avoid leaking into other suites.
-    Object.defineProperty(appStore, 'dispatch', inheritedPropertyDescriptor(appStore, 'dispatch'));
+    // Restore appStore.dispatch overridden by wrapDispatch() to avoid leaking into other suites.
+    restoreDispatch();
   });
 
   function wrapDispatch() {
@@ -13841,8 +13712,6 @@ describe('daemonEventsBridge (changes refresh — git/changes events → refresh
 
 describe('daemonEventsBridge (activity reconciliation → missed edges)', () => {
   const WS_RECON = 'ws-reconcile-1';
-
-  beforeAll(() => appStore.init());
 
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
@@ -14331,8 +14200,6 @@ describe('daemonEventsBridge (activity reconciliation → missed edges)', () => 
 describe('daemonEventsBridge (agent:deleted → reconcileWorkspaceAgentSummary)', () => {
   const WS_SUMMARY = 'ws-agent-summary-1';
 
-  beforeAll(() => appStore.init());
-
   beforeEach(async () => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -14583,7 +14450,6 @@ describe('daemonEventsBridge (agent:deleted → reconcileWorkspaceAgentSummary)'
 });
 
 describe('DaemonEventsBridge — app-UI events', () => {
-  beforeAll(() => appStore.init());
   beforeEach(() => {
     appStore.dispatch(clearAllSessions());
     appStore.dispatch(chatReset());
@@ -14944,10 +14810,6 @@ describe('daemonEventsBridge (create-progress wire contract — git:clone:progre
     };
   }
 
-  beforeAll(() => {
-    appStore.init();
-  });
-
   beforeEach(() => {
     onBackendNotificationSpy.mockClear();
     backendRequestSpy.mockClear();
@@ -15133,7 +14995,6 @@ describe('daemonEventsBridge (REV-2 §5.17 — client:* / browser:tab-* / browse
   };
 
   beforeAll(async () => {
-    appStore.init();
     const { browserClientsSaga } =
       await import('$store/renderer/slices/browser-clients/sagas/browser-clients-saga');
     stopSaga = appStore.runSaga(browserClientsSaga);
@@ -15425,7 +15286,6 @@ describe('daemonEventsBridge (REV-2 §5.17 — client:* / browser:tab-* / browse
 it.each(['server-workspace', 'server-direct'])(
   'workspace routing regression: MCP toggle resolves %s in its workspace',
   async (serverId) => {
-    appStore.init();
     __resetDaemonEventsBridgeForTests();
     capturedHandlers.length = 0;
     const workspaceId = 'workspace-independent-mcp';
@@ -15484,7 +15344,6 @@ it.each([
     const { workspaceMounted } =
       await import('$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice');
     const { appClient } = await import('$lib/client');
-    appStore.init();
     __resetDaemonEventsBridgeForTests();
     capturedHandlers.length = 0;
     const workspaceId = 'mcp-burst-A';

@@ -13,10 +13,17 @@ const mocks = vi.hoisted(() => ({
   osAvailable: vi.fn(),
   requestAuthorization: vi.fn(),
   loadEngine: vi.fn(),
+  onEngineChange: vi.fn(() => () => {}),
   saveEngine: vi.fn(),
   loadInputDevice: vi.fn(),
+  onInputDeviceChange: vi.fn(() => () => {}),
   saveInputDevice: vi.fn(),
   resetVocabularyCache: vi.fn(),
+  setWhisperModel: vi.fn(),
+  listWhisperModels: vi.fn(),
+  downloadWhisperModel: vi.fn(),
+  deleteWhisperModel: vi.fn(),
+  localWhisperSupported: vi.fn(() => false),
 }));
 
 vi.mock('$features/voice/voice-settings-service', () => ({
@@ -29,6 +36,19 @@ vi.mock('$features/voice/voice-settings-service', () => ({
   setVoiceOpenAiModel: mocks.setModel,
   setVoiceLanguage: mocks.setLanguage,
   setVoiceWorkspaceVocabularyMaxTerms: mocks.setMaxTerms,
+  setVoiceWhisperModel: mocks.setWhisperModel,
+  listWhisperModels: mocks.listWhisperModels,
+  downloadWhisperModel: mocks.downloadWhisperModel,
+  deleteWhisperModel: mocks.deleteWhisperModel,
+}));
+vi.mock('../../principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../principal/principal-selectors')>()),
+  selectLocalWhisperSupported: {
+    effect: function* () {
+      yield* [];
+      return mocks.localWhisperSupported();
+    },
+  },
 }));
 vi.mock('$features/voice/os-transcription-service', () => ({
   isOsTranscriptionAvailable: mocks.osAvailable,
@@ -36,10 +56,12 @@ vi.mock('$features/voice/os-transcription-service', () => ({
 }));
 vi.mock('$features/voice/voice-engine-preference', () => ({
   loadVoiceEnginePreference: mocks.loadEngine,
+  onVoiceEnginePreferenceChange: mocks.onEngineChange,
   saveVoiceEnginePreference: mocks.saveEngine,
 }));
 vi.mock('$features/voice/voice-input-device-preference', () => ({
   loadVoiceInputDevicePreference: mocks.loadInputDevice,
+  onVoiceInputDevicePreferenceChange: mocks.onInputDeviceChange,
   saveVoiceInputDevicePreference: mocks.saveInputDevice,
 }));
 vi.mock('$features/voice/workspace-vocabulary-service', () => ({
@@ -50,6 +72,7 @@ vi.mock('$lib/utils/client-logger', () => ({
 }));
 
 import type { StoreState } from '../../../types';
+import type { VoiceSettingsSliceState as VoiceSettingsState } from '../voice-settings-types';
 import {
   addVoiceVocabularyTerm,
   changeVoiceEngine,
@@ -57,10 +80,14 @@ import {
   changeVoiceLanguage,
   changeVoiceOpenAiModel,
   changeVoiceProvider,
+  changeVoiceWhisperModel,
   changeVoiceWorkspaceVocabularyMaxTerms,
   clearVoiceKey,
+  deleteVoiceWhisperModel,
+  downloadVoiceWhisperModel,
   initialState,
   initializeVoiceSettings,
+  refreshVoiceWhisperModels,
   saveVoiceKey,
   setVoiceLanguageValue,
   setVoiceOpenAiModelValue,
@@ -70,7 +97,13 @@ import {
   setVoiceWorkspaceVocabularyMaxTermsValue,
   voiceSettingsReducer,
 } from '../voice-settings-slice';
+import { principalReceived } from '../../principal/principal-slice';
 import { voiceSettingsSaga } from './voice-settings-saga';
+import { getItems } from '@themislib/themis/utils/collections/collection-utils';
+
+/** The poll cadence the contract asks for: about once a second while downloading. */
+const POLL_MS = 1_000;
+import type { VoiceWhisperModel, VoiceWhisperModelsListResult } from '$lib/client';
 
 const snapshot = {
   available: true,
@@ -81,6 +114,35 @@ const snapshot = {
   language: '',
   workspaceVocabularyMaxTerms: 50,
 };
+
+/** Protocol-shaped `voice.whisperModels.list` result (§5.41) with one model. */
+function whisperList(
+  state: VoiceWhisperModel['state'],
+  overrides: Partial<VoiceWhisperModel> = {},
+): VoiceWhisperModelsListResult {
+  return {
+    models: [
+      {
+        id: 'base',
+        sizeBytes: 147_951_465,
+        englishOnly: false,
+        state,
+        downloadedBytes: state === 'ready' ? 147_951_465 : 0,
+        error: null,
+        ...overrides,
+      },
+    ],
+    selected: 'base',
+  };
+}
+
+function modelList(state: { whisperModels: VoiceSettingsState['whisperModels'] }) {
+  return state.whisperModels ? getItems(state.whisperModels) : null;
+}
+
+function firstModel(state: { whisperModels: VoiceSettingsState['whisperModels'] }) {
+  return modelList(state)?.[0];
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -143,6 +205,11 @@ describe('voiceSettingsSaga', () => {
     mocks.requestAuthorization.mockResolvedValue('authorized');
     mocks.loadEngine.mockReturnValue('daemon');
     mocks.loadInputDevice.mockReturnValue(null);
+    mocks.localWhisperSupported.mockReturnValue(false);
+    mocks.listWhisperModels.mockResolvedValue(whisperList('absent'));
+    mocks.downloadWhisperModel.mockResolvedValue(undefined);
+    mocks.deleteWhisperModel.mockResolvedValue(undefined);
+    mocks.setWhisperModel.mockResolvedValue(undefined);
     enumerateDevices = vi.fn().mockResolvedValue([
       { kind: 'audioinput', deviceId: 'mic-1', label: 'USB Mic' },
       { kind: 'audioinput', deviceId: '', label: '' },
@@ -370,5 +437,182 @@ describe('voiceSettingsSaga', () => {
     expect(getState().isLoading).toBe(true);
     expect(getState().language).toBeNull();
     expect(removeEventListener).toHaveBeenCalledWith('devicechange', deviceChangeHandler);
+  });
+
+  describe('local Whisper', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('never calls voice.whisperModels.* without the localWhisper capability', async () => {
+      const { dispatch, getState, task } = createHarness();
+      await vi.waitFor(() => expect(getState().isLoading).toBe(false));
+      dispatch(principalReceived({} as never, {} as never));
+      await Promise.resolve();
+
+      expect(mocks.listWhisperModels).not.toHaveBeenCalled();
+      expect(getState().whisperModels).toBeNull();
+
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('loads the models once the capability arrives with the principal', async () => {
+      const { dispatch, getState, task } = createHarness();
+      await vi.waitFor(() => expect(getState().isLoading).toBe(false));
+      expect(mocks.listWhisperModels).not.toHaveBeenCalled();
+
+      mocks.localWhisperSupported.mockReturnValue(true);
+      dispatch(principalReceived({} as never, {} as never));
+      await vi.waitFor(() => expect(modelList(getState())).toEqual(whisperList('absent').models));
+      expect(getState().whisperModel).toBe('base');
+      expect(mocks.listWhisperModels).toHaveBeenCalledTimes(1);
+
+      mocks.localWhisperSupported.mockReturnValue(false);
+      dispatch(principalReceived({} as never, {} as never));
+      await vi.waitFor(() => expect(getState().whisperModels).toBeNull());
+      expect(mocks.listWhisperModels).toHaveBeenCalledTimes(1);
+
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('polls list while a download runs and stops once it settles', async () => {
+      vi.useFakeTimers();
+      mocks.localWhisperSupported.mockReturnValue(true);
+      mocks.listWhisperModels
+        .mockResolvedValueOnce(whisperList('absent'))
+        .mockResolvedValueOnce(whisperList('downloading', { downloadedBytes: 10 }))
+        .mockResolvedValueOnce(whisperList('downloading', { downloadedBytes: 20 }))
+        .mockResolvedValue(whisperList('ready'));
+      const { dispatch, getState, task } = createHarness();
+      await vi.waitFor(() => expect(firstModel(getState())?.state).toBe('absent'));
+
+      dispatch(downloadVoiceWhisperModel('base'));
+      await vi.waitFor(() => expect(firstModel(getState())?.downloadedBytes).toBe(20));
+      expect(mocks.downloadWhisperModel).toHaveBeenCalledWith('base');
+      await vi.waitFor(() => expect(firstModel(getState())?.state).toBe('ready'));
+      const calls = mocks.listWhisperModels.mock.calls.length;
+      expect(calls).toBe(4);
+
+      await vi.advanceTimersByTimeAsync(POLL_MS * 5);
+      expect(mocks.listWhisperModels).toHaveBeenCalledTimes(calls);
+
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('keeps polling through a failed list while a model downloads', async () => {
+      vi.useFakeTimers();
+      mocks.localWhisperSupported.mockReturnValue(true);
+      mocks.listWhisperModels
+        .mockResolvedValueOnce(whisperList('downloading', { downloadedBytes: 10 }))
+        .mockRejectedValueOnce(new Error('transport hiccup'))
+        .mockResolvedValue(whisperList('ready'));
+      const { getState, task } = createHarness();
+
+      await vi.waitFor(() => expect(firstModel(getState())?.state).toBe('ready'));
+      expect(mocks.listWhisperModels).toHaveBeenCalledTimes(3);
+
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('keeps the model the user just picked when an older list lands', async () => {
+      mocks.localWhisperSupported.mockReturnValue(true);
+      const { dispatch, getState, task } = createHarness();
+      await vi.waitFor(() => expect(getState().whisperModel).toBe('base'));
+
+      const staleList = deferred<VoiceWhisperModelsListResult>();
+      const write = deferred<void>();
+      mocks.listWhisperModels.mockReturnValueOnce(staleList.promise);
+      mocks.setWhisperModel.mockReturnValueOnce(write.promise);
+      dispatch(refreshVoiceWhisperModels());
+      await vi.waitFor(() => expect(mocks.listWhisperModels).toHaveBeenCalledTimes(2));
+
+      dispatch(changeVoiceWhisperModel('small.en'));
+      await vi.waitFor(() => expect(mocks.setWhisperModel).toHaveBeenCalledWith('small.en'));
+      staleList.resolve(whisperList('absent'));
+      await vi.waitFor(() => expect(firstModel(getState())).toBeDefined());
+      await Promise.resolve();
+      expect(getState().whisperModel).toBe('small.en');
+
+      mocks.listWhisperModels.mockResolvedValue({ ...whisperList('absent'), selected: 'small.en' });
+      write.resolve();
+      await vi.waitFor(() => expect(mocks.listWhisperModels).toHaveBeenCalledTimes(3));
+      expect(getState().whisperModel).toBe('small.en');
+
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('keeps running after a malformed list reply', async () => {
+      mocks.localWhisperSupported.mockReturnValue(true);
+      mocks.listWhisperModels.mockResolvedValueOnce(null);
+      const { dispatch, getState, task } = createHarness();
+      await vi.waitFor(() => expect(getState().error).not.toBeNull());
+      expect(getState().whisperModels).toBeNull();
+
+      dispatch(setVoiceSettingsError(null));
+      dispatch(downloadVoiceWhisperModel('base'));
+      await vi.waitFor(() => expect(firstModel(getState())?.state).toBe('absent'));
+      expect(mocks.downloadWhisperModel).toHaveBeenCalledWith('base');
+      expect(task.isRunning()).toBe(true);
+
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('surfaces a failed download request and a daemon-reported download error', async () => {
+      mocks.localWhisperSupported.mockReturnValue(true);
+      const { dispatch, getState, task } = createHarness();
+      await vi.waitFor(() => expect(getState().whisperModels).not.toBeNull());
+
+      mocks.downloadWhisperModel.mockRejectedValueOnce(new Error('-32003 owner only'));
+      dispatch(downloadVoiceWhisperModel('base'));
+      await vi.waitFor(() => expect(getState().error).not.toBeNull());
+      expect(getState().whisperBusyModel).toBeNull();
+
+      mocks.listWhisperModels.mockResolvedValue(
+        whisperList('absent', { error: 'checksum mismatch' }),
+      );
+      dispatch(setVoiceSettingsError(null));
+      dispatch(downloadVoiceWhisperModel('base'));
+      await vi.waitFor(() => expect(firstModel(getState())?.error).toBe('checksum mismatch'));
+
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('deletes a model and re-reads the list', async () => {
+      mocks.localWhisperSupported.mockReturnValue(true);
+      mocks.listWhisperModels.mockResolvedValueOnce(whisperList('ready'));
+      const { dispatch, getState, task } = createHarness();
+      await vi.waitFor(() => expect(firstModel(getState())?.state).toBe('ready'));
+
+      mocks.listWhisperModels.mockResolvedValue(whisperList('absent'));
+      dispatch(deleteVoiceWhisperModel('base'));
+      await vi.waitFor(() => expect(firstModel(getState())?.state).toBe('absent'));
+      expect(mocks.deleteWhisperModel).toHaveBeenCalledWith('base');
+
+      task.cancel();
+      await task.toPromise();
+    });
+
+    it('persists the model selection and rolls it back on failure', async () => {
+      mocks.localWhisperSupported.mockReturnValue(true);
+      const { dispatch, getState, task } = createHarness();
+      await vi.waitFor(() => expect(getState().whisperModel).toBe('base'));
+
+      dispatch(changeVoiceWhisperModel('small.en'));
+      await vi.waitFor(() => expect(mocks.setWhisperModel).toHaveBeenCalledWith('small.en'));
+      expect(getState().whisperModel).toBe('small.en');
+
+      mocks.setWhisperModel.mockRejectedValueOnce(new Error('settings.update failed'));
+      dispatch(changeVoiceWhisperModel('tiny'));
+      await vi.waitFor(() => expect(getState().error).not.toBeNull());
+      expect(getState().whisperModel).toBe('small.en');
+
+      task.cancel();
+      await task.toPromise();
+    });
   });
 });

@@ -78,6 +78,8 @@ import {
   sendDockConversationRequested,
   retryDockConversationSendRequested,
   dockEvidenceMediaPasted,
+  prepareDockHandOffCarryRequested,
+  clearDockHandOffDraftRequested,
 } from '../dock-conversation-slice';
 import {
   selectDockConversationView,
@@ -126,6 +128,12 @@ import { replaceAgentQueue } from '../../agent-queue/agent-queue-slice';
 import { selectAgentMessages } from '../../agent-session/agent-session-selectors';
 import { selectComposerContextItems } from '../../transient-ui/transient-ui-selectors';
 import { selectPendingSubmissionEntry } from '../../pending-submissions/pending-submissions-selectors';
+import { selectDockResumePrompt } from '$features/resume-cost/resume-cost-selectors';
+import {
+  dockResumePromptClosed,
+  resumePromptEnabledHydrated,
+} from '$features/resume-cost/resume-cost-slice';
+import { dockEvidenceFingerprint } from '$shared/dock-evidence';
 import type { ContextItem } from '$lib/components/chat/input/context-api';
 import { goalErrorMessage } from '$features/conversation-goal/utils/goal-error-message';
 import { m } from '$shared/paraglide/messages.js';
@@ -200,6 +208,8 @@ beforeEach(() => {
   if (!initial.principal.snapshot) throw new Error('Principal fixture must be admitted');
   initial.principal.snapshot.capabilities.submissionCorrelation = 1;
   initial.principal.snapshot.capabilities.conversationGoal = 1;
+  initial.principal.snapshot.capabilities.agentCompact = 1;
+  initial.principal.snapshot.capabilities.agentHandOff = 1;
   cleanups = [appStore.init(initial)];
   backend.onRequest('workspace.get', (params) => ({
     workspace: {
@@ -1787,6 +1797,155 @@ describe('dock screen evidence through the canonical send', () => {
       { type: 'image', attachmentId: 'placed-1', mimeType: 'image/jpeg' },
     ]);
   });
+
+  it('prepares screen evidence for hand-off and clears the draft, context items, evidence and annotation once done', async () => {
+    const native = scriptedNative();
+    configureDockEvidenceNative(native.service);
+    await captureAndMark(native);
+    const fileItem: ContextItem = {
+      id: 'ordinary-file',
+      type: 'file',
+      label: 'notes.txt',
+      attachmentId: 'file-attach-1',
+      attachmentMimeType: 'text/plain',
+      attachmentSize: 42,
+    };
+    appStore.dispatch(dockConversationContextItemsChanged(workspaceA, mainA, [fileItem]));
+    appStore.dispatch(
+      dockConversationDraftChanged(workspaceA, mainA, 'check [[mark:1]] on this screen'),
+    );
+
+    const prepared = await appStore.dispatch(
+      prepareDockHandOffCarryRequested({
+        workspaceId: workspaceA,
+        agentId: mainA,
+        text: 'check [[mark:1]] on this screen',
+        contextItems: [fileItem],
+        submissionId: 'hand-off-sub-1',
+      }),
+    );
+
+    expect(prepared.ok).toBe(true);
+    if (!prepared.ok) throw new Error('expected prepared dock hand-off carry');
+    expect(prepared.carry.imageBlocks).toEqual([
+      { type: 'image', attachmentId: 'placed-1', mimeType: 'image/jpeg' },
+      { type: 'image', attachmentId: 'placed-2', mimeType: 'image/jpeg' },
+    ]);
+    expect(prepared.carry.fileBlocks).toEqual([
+      {
+        type: 'file',
+        attachmentId: 'file-attach-1',
+        fileName: 'notes.txt',
+        mimeType: 'text/plain',
+        size: 42,
+      },
+    ]);
+    expect(prepared.carry.contextText?.startsWith(DOCK_EVIDENCE_CONTEXT_HEADER)).toBe(true);
+    expect(prepared.carry.contextText).toContain('"attachment_id":"placed-2"');
+    expect(sent).toHaveLength(0);
+
+    // Completing the hand-off clears the draft, all items (including evidence), evidence and annotation.
+    appStore.dispatch(clearDockHandOffDraftRequested(prepared.clear));
+    await vi.waitFor(() =>
+      expect(backend.requests.some((row) => row.method === 'drafts.clear')).toBe(true),
+    );
+    expect(view().draft).toBe('');
+    expect(selectComposerContextItems.select(appStore.state, workspaceA, mainA)).toEqual([]);
+    expect(evidenceView().tiles).toEqual([]);
+    await vi.waitFor(() => expect(evidenceView().annotating).toBe(false));
+    expect(selectDockConversationComposer.select(appStore.state).clearSubmissionId).toBe(
+      'hand-off-sub-1',
+    );
+  });
+
+  it('keeps newer dock edits and evidence when the draft changed before hand-off finishes', async () => {
+    const native = scriptedNative();
+    configureDockEvidenceNative(native.service);
+    await captureAndMark(native);
+    appStore.dispatch(dockConversationDraftChanged(workspaceA, mainA, 'check [[mark:1]]'));
+
+    const prepared = await appStore.dispatch(
+      prepareDockHandOffCarryRequested({
+        workspaceId: workspaceA,
+        agentId: mainA,
+        text: 'check [[mark:1]]',
+        contextItems: [],
+        submissionId: 'hand-off-sub-2',
+      }),
+    );
+    expect(prepared.ok).toBe(true);
+    if (!prepared.ok) throw new Error('expected prepared dock hand-off carry');
+
+    // The user edits the draft before the hand-off finishes; cleanup must not erase it.
+    appStore.dispatch(dockConversationDraftChanged(workspaceA, mainA, 'newer follow-up'));
+    appStore.dispatch(clearDockHandOffDraftRequested(prepared.clear));
+    expect(view().draft).toBe('newer follow-up');
+    expect(evidenceView().tiles).toHaveLength(2);
+    expect(backend.requests.some((row) => row.method === 'drafts.clear')).toBe(false);
+  });
+
+  it('freezes the click snapshot on dockResumePromptOpened and fails closed if draft or evidence drifts before hand-off', async () => {
+    const native = scriptedNative();
+    configureDockEvidenceNative(native.service);
+    await captureAndMark(native);
+    const frozenEvidenceFp = dockEvidenceFingerprint(evidenceOf(workspaceA, mainA));
+    appStore.dispatch(dockConversationDraftChanged(workspaceA, mainA, 'review this screenshot'));
+
+    // Make the agent look large and cache-expired and enable the opt-in prompt
+    // so sendReply holds a dock resume prompt.
+    appStore.dispatch(resumePromptEnabledHydrated(true));
+    const expiredSession: AgentSession = {
+      ...sessionFor(mainA),
+      contextUsage: {
+        used: 350_000,
+        size: 1_000_000,
+        updatedAt: '2026-12-06T00:00:00Z',
+        cacheExpiresAt: '2026-12-06T01:00:00Z',
+      },
+    };
+    backend.onRequest('agent.get', () => ({ agent: expiredSession }));
+
+    appStore.dispatch(sendDockConversationRequested());
+    await vi.waitFor(() => expect(selectDockResumePrompt.select(appStore.state)).not.toBeNull());
+    const held = selectDockResumePrompt.select(appStore.state)!;
+    expect(held.prompt.draftRevision).toBeTypeOf('number');
+    expect(held.prompt.contextFingerprint).toBeTypeOf('string');
+    expect(held.prompt.evidenceFingerprint).toBe(frozenEvidenceFp);
+    appStore.dispatch(dockResumePromptClosed());
+
+    // Case 1: Removing a screenshot after the prompt opened must fail closed (not silently drop it).
+    const firstImageId = evidenceView().tiles[0].image.id;
+    appStore.dispatch(dockEvidenceImageRemoveRequested(workspaceA, mainA, firstImageId));
+    await vi.waitFor(() => expect(evidenceView().tiles).toHaveLength(1));
+
+    const driftedEvidence = await appStore.dispatch(prepareDockHandOffCarryRequested(held.prompt));
+    expect(driftedEvidence).toEqual({ ok: false, error: m.dock_conversation_sendFailed_error() });
+    expect(backend.requests.filter((row) => row.method === 'file.placeAttachment')).toHaveLength(0);
+
+    // Case 2: Editing the draft text after holding a prompt must also fail closed.
+    const currentFp = dockEvidenceFingerprint(evidenceOf(workspaceA, mainA));
+    const currentItemsFp = JSON.stringify(
+      selectComposerContextItems.select(appStore.state, workspaceA, mainA),
+    );
+    const currentRev = getItem(
+      appStore.state.dockConversation.drafts,
+      JSON.stringify([workspaceA, mainA]),
+    )!.revision;
+    appStore.dispatch(dockConversationDraftChanged(workspaceA, mainA, 'edited while modal open'));
+
+    const driftedDraft = await appStore.dispatch(
+      prepareDockHandOffCarryRequested({
+        workspaceId: workspaceA,
+        agentId: mainA,
+        text: 'review this screenshot',
+        contextItems: [],
+        draftRevision: currentRev,
+        contextFingerprint: currentItemsFp,
+        evidenceFingerprint: currentFp,
+      }),
+    );
+    expect(driftedDraft).toEqual({ ok: false, error: m.dock_conversation_sendFailed_error() });
+  });
 });
 
 describe('assistant workspace clips follow the observed chiefAttachments capability', () => {
@@ -2636,7 +2795,9 @@ describe('dock annotate start feedback, refusals and dictation', () => {
 
   it('an annotate session captures the whole screen whatever the composer mode is', async () => {
     const native = scriptedNative();
-    Object.assign(native.service.capabilities!, { captureModes: true });
+    Object.assign(native.service.capabilities!, {
+      captureModes: ['fullscreen', 'window', 'region'],
+    });
     const modes: (string | undefined)[] = [];
     const captureDisplay = native.service.captureDisplay;
     native.service.captureDisplay = async (mode) => {

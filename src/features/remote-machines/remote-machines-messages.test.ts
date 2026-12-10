@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { RemoteMachineFailure } from '$shared/types/remote-machines';
-import { remoteMachineFailureMessage, remoteMachineFailureRetry } from './remote-machines-messages';
+import type { RemoteMachine, RemoteMachineFailure } from '$shared/types/remote-machines';
+import {
+  remoteMachineFailureMessage,
+  remoteMachineFailureRetry,
+  runnerConnectionStatus,
+} from './remote-machines-messages';
 
 const labels = { machine: 'Studio Mac', backend: 'Build box' };
 const failure = (extra: Partial<RemoteMachineFailure>): RemoteMachineFailure => ({
@@ -68,5 +72,23 @@ describe('remote machine failure retry', () => {
     expect(
       remoteMachineFailureRetry(failure({ code: 'machine-unreachable', unconfirmedStops: [] })),
     ).toBeNull();
+  });
+});
+
+describe('runnerConnectionStatus', () => {
+  const machine = (state: RemoteMachine['state']): RemoteMachine => ({
+    id: 'm-1',
+    name: 'Studio Mac',
+    hosts: [],
+    port: 5179,
+    fingerprint: 'AA:BB',
+    state,
+    runningAgents: 0,
+    addedAt: '2026-11-01T00:00:00Z',
+  });
+
+  it('labels connected runners Connected and standby runners Standby', () => {
+    expect(runnerConnectionStatus(machine('connected'), labels)).toEqual({ label: 'Connected' });
+    expect(runnerConnectionStatus(machine('standby'), labels)).toEqual({ label: 'Standby' });
   });
 });

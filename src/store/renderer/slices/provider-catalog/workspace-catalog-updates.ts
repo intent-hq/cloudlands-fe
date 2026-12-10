@@ -32,6 +32,8 @@ export function applyWorkspaceCatalogUpdate(
           update.status,
         ],
       };
+    case 'enablement':
+      return { ...snapshot, enabledProviderIds: update.enabledProviderIds };
     case 'toggle':
       return {
         ...snapshot,

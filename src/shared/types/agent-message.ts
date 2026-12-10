@@ -134,6 +134,10 @@ export interface MessageMetadata extends SubmissionCorrelation {
   // §7.3): "refusal" | "max_tokens" | "max_turn_requests" today (open union);
   // absent on normal end_turn completions.
   finishReason?: string;
+  // Wall-clock turn window (RFC 3339) on a turn's assistant row (PROTOCOL
+  // §7.4); absent on rows from older daemons.
+  turnStartedAt?: string;
+  turnEndedAt?: string;
   sessionId?: string;
   frontendSessionId?: string;
   streamId?: string;

@@ -12,7 +12,11 @@ vi.mock('$features/navigation/link-handler', () => ({ handleLink }));
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
-vi.mock('$store/renderer/store', () => ({ store: { dispatch } }));
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    dispatch,
+  }),
+);
 const liveTitles = vi.hoisted(() => {
   let titles: Record<string, string> = {};
   return {
@@ -45,7 +49,11 @@ describe('MarkdownViewer panel navigation', () => {
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'workspaceNavigation/openWorkspaceFile',
-        payload: ['ws-1', 'docs/chl-spec.md', expect.objectContaining({ line: 2471 })],
+        payload: [
+          'ws-1',
+          'docs/chl-spec.md',
+          expect.objectContaining({ line: 2471, preferDiffIfChanged: true }),
+        ],
       }),
     );
   });

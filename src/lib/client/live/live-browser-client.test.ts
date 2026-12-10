@@ -6,9 +6,11 @@
 import { describe, it, expect, expectTypeOf, beforeEach, afterEach, vi } from 'vitest';
 
 // FAKE transport for the REV-2 tab-registry RPCs — no request reaches a daemon.
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 import { backendRequest } from './backend-transport';
 import { LiveBrowserClient } from './live-browser-client';
@@ -174,6 +176,26 @@ describe('LiveBrowserClient daemon tab registry (REV-2 PROTOCOL §5.17, fake tra
     await expect(client.listTabs('ws-1')).rejects.toThrow(
       'Invalid browser.listTabs response shape',
     );
+  });
+
+  it('listHostedTabs sends { hosted: true } and unwraps the host-decorated listing', async () => {
+    const listing = { ...TAB, hostConnected: true };
+    mockedRequest.mockResolvedValueOnce({ tabs: [listing] });
+
+    expect(await client.listHostedTabs()).toEqual([listing]);
+    expect(mockedRequest).toHaveBeenCalledWith('browser.listTabs', { hosted: true });
+  });
+
+  it('listHostedTabs reads an older daemon -32602 as unsupported and rethrows other errors', async () => {
+    mockedRequest.mockRejectedValueOnce(
+      Object.assign(new Error('Invalid parameter: workspaceId is required'), { rpcCode: -32602 }),
+    );
+    expect(await client.listHostedTabs()).toBeNull();
+
+    mockedRequest.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { rpcCode: -32003 }));
+    await expect(client.listHostedTabs()).rejects.toThrow('Forbidden');
+    mockedRequest.mockRejectedValueOnce(new Error('socket closed'));
+    await expect(client.listHostedTabs()).rejects.toThrow('socket closed');
   });
 
   it('upsertTab sends { workspaceId, tab } with the host-reported fields and returns the row', async () => {

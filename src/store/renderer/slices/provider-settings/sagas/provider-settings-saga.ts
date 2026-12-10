@@ -12,20 +12,23 @@ import { all, call, cancelled, delay, put, take, takeEvery } from 'typed-redux-s
 import { appClient, type AppSettingChange } from '$lib/client';
 import { isDaemonErrorResponse } from '$lib/client/live/backend-transport-types';
 import { createLogger } from '$lib/utils/client-logger';
-import { resolveProviderEnabled } from '$shared/provider-catalog';
 import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
 import { selectActiveBackendId } from '../../../utils/backend-storage-namespace';
 import {
+  selectProviderCatalogEntries,
   selectProviderCatalogEntry,
   selectProviderDisplayName,
 } from '../../provider-catalog/provider-catalog-selectors';
 import {
-  selectEnabledProviders,
+  selectHasSavedEnabledProviders,
+  selectIsLegacyOwnerHost,
+  selectSavedEnabledProviders,
   selectProviderSettingsSessionActive,
   selectProviderWriteRevision,
 } from '../provider-settings-selectors';
 import type { ProviderSettingsRequestContext } from '../provider-settings-types';
 import { checkAllProvidersRequested } from '../../agent-availability/agent-availability-slice';
+import { hostEnablementAccepted } from '../../host-execution/host-execution-slice';
 import { setSelectedModel } from '../../model/model-slice';
 import { selectModelSelectionState } from '../../model/model-selectors';
 import { persistSelectedModelsWorker } from '../../model/sagas/model-selection-saga';
@@ -34,10 +37,10 @@ import { providerSettingsReadSaga } from './provider-settings-read-saga';
 import {
   enablementPersistRejected,
   ensureEnabledIfUnset,
+  loadEnabledProvidersFromStorage,
   setActiveProvider,
   activeProviderAccepted,
   setProviderEnabled,
-  toggleProvider,
   providerEnablementSeedRequested,
   providerPathSaveRequested,
   providerPathSaved,
@@ -122,13 +125,25 @@ function* changesFor(update: ProviderSettingsUpdate) {
   }
   if (update.enabledSeed) {
     if ((yield* selectActiveBackendId()) !== LOCAL_CONNECTION_ID) return changes;
-    const current = yield* selectEnabledProviders.effect();
+    const current = yield* selectSavedEnabledProviders.effect();
     if (Object.keys(update.enabledSeed).every((id) => current[id] !== undefined)) return changes;
     changes.push({ path: 'providers.enabled', value: { ...update.enabledSeed, ...current } });
   }
   if (update.enabledProviderDelta !== undefined) {
     const { providerId, enabled } = update.enabledProviderDelta;
-    const enabledProviders = yield* selectEnabledProviders.effect();
+    const saved = yield* selectSavedEnabledProviders.effect();
+    // No saved map means every provider is on (PROTOCOL §5.12): save that
+    // state with the change, or the first write turns the unset ones off.
+    const enabledProviders = (yield* selectHasSavedEnabledProviders.effect())
+      ? saved
+      : {
+          ...Object.fromEntries(
+            (yield* selectProviderCatalogEntries.effect())
+              .filter((entry) => entry.canBeDisabled !== false)
+              .map((entry) => [entry.id, true]),
+          ),
+          ...saved,
+        };
     changes.push({
       path: 'providers.enabled',
       value: { ...enabledProviders, [providerId]: enabled },
@@ -179,21 +194,6 @@ function* queueEnabledProviders(
   });
 }
 
-function* queueToggleProviderWorker(
-  updates: Channel<ProviderSettingsUpdate>,
-  action: ReturnType<typeof toggleProvider>,
-) {
-  const providerId = action.payload[0];
-  // The toggle's intent is the post-reducer resolved value.
-  const enabledProviders = yield* selectEnabledProviders.effect();
-  yield* call(
-    queueEnabledProviders,
-    updates,
-    providerId,
-    resolveProviderEnabled(enabledProviders, providerId),
-  );
-}
-
 function* queueSetProviderEnabledWorker(
   updates: Channel<ProviderSettingsUpdate>,
   action: ReturnType<typeof setProviderEnabled>,
@@ -214,6 +214,20 @@ function* queuePathWorker(
     resource,
     revision: yield* selectProviderWriteRevision.effect(resource),
   });
+}
+
+/**
+ * An older owner host sends no enabled list, so its saved map is what it
+ * runs (only explicit `false` is off): confirm toggles from that map, or a
+ * persisted toggle would mask later changes from other windows forever.
+ */
+function* confirmLegacyEnablement(action: ReturnType<typeof loadEnabledProvidersFromStorage>) {
+  if (!(yield* selectIsLegacyOwnerHost.effect())) return;
+  const saved = action.payload[0] ?? {};
+  const ids = (yield* selectProviderCatalogEntries.effect())
+    .map((entry) => entry.id)
+    .filter((id) => saved[id] !== false);
+  yield* put(hostEnablementAccepted(ids));
 }
 
 function* queueSeedWorker(
@@ -390,9 +404,9 @@ export function* providerSettingsSaga() {
       call(providerProfileSetupSaga),
       takeEvery([setAtomicDefaultModel, setSelectedModel], queueModelWorker, updates),
       takeEvery(setActiveProvider, queueActiveProviderWorker, updates),
-      takeEvery(toggleProvider, queueToggleProviderWorker, updates),
       takeEvery(setProviderEnabled, queueSetProviderEnabledWorker, updates),
       takeEvery(providerEnablementSeedRequested, queueSeedWorker, updates),
+      takeEvery(loadEnabledProvidersFromStorage, confirmLegacyEnablement),
       takeEvery(providerPathSaveRequested, queuePathWorker, updates),
       call(providerSettingsReadSaga),
     ]);

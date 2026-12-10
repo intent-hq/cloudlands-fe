@@ -25,9 +25,13 @@ vi.mock('$lib/client', () => ({
 }));
 vi.mock('$shared/generated/ipc-client', () => ({ invoke: mocks.probe }));
 vi.mock('$lib/components/patterns/notify', () => ({ notify: { error: vi.fn() } }));
-vi.mock('$store/renderer/store', async () => ({
-  store: (await import('../../../../../test/settings-form-store')).createSettingsFormTestStore(),
-}));
+vi.mock('$store/renderer/store', async () => {
+  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
+  const { createSettingsFormStoreParts } = await import('../../../../../test/settings-form-store');
+  const parts = createSettingsFormStoreParts();
+  const store = createAppStoreMock(parts);
+  return { store: Object.assign(store, parts.members(store)) };
+});
 
 const identity = { formId: 'rtk', sessionId: 'first' };
 const request = (requestId: string, resource = 'save') => ({ ...identity, requestId, resource });

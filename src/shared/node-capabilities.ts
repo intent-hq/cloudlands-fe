@@ -31,6 +31,11 @@ export const NODE_CAPABILITY_KEYS = [
   // One user-ordered machine list (`remoteMachines.order` / `setOrder`): gates the
   // combined Settings → Machines list and the Start On order.
   'machineOrder',
+  // `remoteMachines.setStrategy` (only with `machineOrder`): gates the
+  // Settings → Machines "Start new agents on" picker.
+  'machineStrategy',
+  // Copy-only machine transfer (`remoteMachines.transferExport`/`transferImport` and `savedHosts.*`).
+  'machineTransfer',
   // Owner-only daemon-link traffic capture: gates the Dev Console "Daemon links" view.
   'remoteLinkTraffic',
   // E2B cloud machines: gates Settings → Machines → E2B and the Start On E2B row.

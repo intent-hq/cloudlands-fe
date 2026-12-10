@@ -61,10 +61,13 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('$app/navigation', async () => {
+vi.mock('$app/navigation', async (importOriginal) => {
   const { landingNavigation } =
     await import('$store/renderer/utils/test-helpers/landing-navigation');
-  return { goto: landingNavigation(mocks.goto) };
+  return {
+    ...(await importOriginal<typeof import('$app/navigation')>()),
+    goto: landingNavigation(mocks.goto),
+  };
 });
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/') } }));
 
@@ -78,34 +81,37 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$lib/store/redux-dispatch-bridge', () => ({
-  getReduxStore: () => ({
-    dispatch: mocks.dispatch,
-    getState: () => ({ uiHighlight: { activeById: {}, durationMsById: {} } }),
-    subscribe: () => () => {},
-  }),
-}));
-
 vi.mock('$lib/components/layout/sidebar-nav/utils/openWorkspaceInNewWindow', () => ({
   openWorkspaceInNewWindow: mocks.openWorkspaceInNewWindow,
 }));
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => ({
-  selectActiveAgentId: {
-    select: (_state: unknown, workspaceId: string) => mocks.activeAgentIds[workspaceId] ?? null,
-  },
-  selectWorkspaceForegroundAgentIds: {
-    select: (_state: unknown, workspaceId: string) => mocks.foregroundAgentIds[workspaceId] ?? [],
-  },
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+    >()),
+    selectActiveAgentId: {
+      select: (_state: unknown, workspaceId: string) => mocks.activeAgentIds[workspaceId] ?? null,
+    },
+    selectWorkspaceForegroundAgentIds: {
+      select: (_state: unknown, workspaceId: string) => mocks.foregroundAgentIds[workspaceId] ?? [],
+    },
+  }),
+);
 
 vi.mock(
   '$store/renderer/slices/remote-workspace-cards/remote-workspace-cards-selectors',
-  async () => {
+  async (importOriginal) => {
     const { writable } = await import('svelte/store');
     const entries = writable<Record<string, unknown>>({});
     mocks.remote.store = entries;
-    return { selectRemoteWorkspaceCardEntries: () => entries };
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/remote-workspace-cards/remote-workspace-cards-selectors')
+      >()),
+      selectRemoteWorkspaceCardEntries: () => entries,
+    };
   },
 );
 
@@ -122,22 +128,25 @@ vi.mock('$features/agent/components/agent-avatar/AgentAvatarWithState.svelte', a
   default: (await import('../../workspace/sidebar/__tests__/mocks/MockSimple.svelte')).default,
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: {
     select: (_state: any, wsId: string) => mocks.workspaces[wsId],
     withStore: (_store: any) => (wsId: string) => mocks.readable(() => mocks.workspaces[wsId]),
   },
 }));
-vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', () => ({
+vi.mock('$store/renderer/slices/pr-monitor/pr-monitor-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/pr-monitor/pr-monitor-selectors')
+  >()),
   selectActiveReviewMonitors: Object.assign(() => mocks.readable(() => []), {
     select: () => [],
   }),
   selectReviewMonitors: Object.assign(() => mocks.readable(() => []), {
     select: () => [],
   }),
-}));
-vi.mock('$lib/components/workspace/WorkspacePhaseIndicator.svelte', async () => ({
-  default: (await import('../../workspace/sidebar/__tests__/mocks/MockSimple.svelte')).default,
 }));
 vi.mock('$lib/components/workspace/WorkspaceHoverCard.svelte', async () => ({
   default: (await import('../../workspace/sidebar/__tests__/mocks/MockSimple.svelte')).default,
@@ -149,7 +158,10 @@ vi.mock('$lib/components/ui/highlight/highlight-target', () => ({
   highlightTarget: () => ({ destroy: vi.fn() }),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: {
     select: (_state: unknown, workspaceId: string) => mocks.workspaces[workspaceId],
     withStore: () => (workspaceId: string) => mocks.workspaceReadable(workspaceId),
@@ -158,33 +170,59 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   selectHidesOwnerWorkspaceActions: Object.assign(() => mocks.readable(() => false), {
     select: () => false,
   }),
-}));
-
-vi.mock('$store/renderer/slices/hardware-console/hardware-console-selectors', () => ({
-  selectHardwareConsoleKeyPins: { select: vi.fn(() => [null, null, null, null, null, null]) },
-  selectHardwareConsoleKeySlots: { select: vi.fn(() => [null, null, null, null, null, null]) },
-  selectWorkspacePinnedKeySlot: { select: vi.fn(() => null) },
-  selectWorkspaceResolvedKeySlot: Object.assign(() => mocks.readable(() => null), {
-    select: vi.fn(() => null),
+  selectCanShareWorkspace: Object.assign(() => mocks.readable(() => false), {
+    select: () => false,
   }),
 }));
+
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors')
+  >()),
+  selectCanSetWorkspaceAutoArchive: { select: () => false },
+  selectWorkspaceAutoArchiveDisabled: { select: () => false },
+}));
+
+vi.mock(
+  '$store/renderer/slices/hardware-console/hardware-console-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/hardware-console/hardware-console-selectors')
+    >()),
+    selectHardwareConsoleKeyPins: { select: vi.fn(() => [null, null, null, null, null, null]) },
+    selectHardwareConsoleKeySlots: { select: vi.fn(() => [null, null, null, null, null, null]) },
+    selectWorkspacePinnedKeySlot: { select: vi.fn(() => null) },
+    selectWorkspaceResolvedKeySlot: Object.assign(() => mocks.readable(() => null), {
+      select: vi.fn(() => null),
+    }),
+  }),
+);
 
 vi.mock('$features/hardware-console/device/connection-status', () => ({
   microConnectedReadable: () => mocks.readable(() => false),
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentIsResponding: { select: vi.fn(() => false) },
   selectAgentIsWaiting: { select: vi.fn(() => false) },
   selectAgentSession: { select: vi.fn(() => null) },
 }));
 
-vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors', () => ({
-  selectWorkspaceTaskProgress: Object.assign(
-    () => mocks.readable(() => ({ total: 0, completed: 0, inProgress: 0 })),
-    { select: vi.fn(() => ({ total: 0, completed: 0, inProgress: 0 })) },
-  ),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-tasks/workspace-tasks-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors')
+    >()),
+    selectWorkspaceTaskProgress: Object.assign(
+      () => mocks.readable(() => ({ total: 0, completed: 0, inProgress: 0 })),
+      { select: vi.fn(() => ({ total: 0, completed: 0, inProgress: 0 })) },
+    ),
+  }),
+);
 
 const workspace = (id: string, title: string): Workspace => ({
   id,
@@ -259,9 +297,9 @@ describe('ChatWorkspaceCard overflow menu', () => {
     expect(mocks.goto).not.toHaveBeenCalled();
     expect(screen.getByRole('menuitem', { name: 'Open' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Open in New Window' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Archive Workspace' })).toBeTruthy();
     expect(
-      screen.getByRole('menuitem', { name: m.chat_chatWorkspaceCard_menu_deleteSpace_label() }),
+      screen.getByRole('menuitem', { name: m.workspace_card_deleteSpace_label() }),
     ).toBeTruthy();
 
     await fireEvent.keyDown(document, { key: 'Escape' });
@@ -434,7 +472,7 @@ describe('ChatWorkspaceCard overflow menu', () => {
 
     await openMenu();
     mocks.dispatch.mockClear();
-    await fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }));
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Archive Workspace' }));
     expect(
       mocks.dispatch.mock.calls.filter(
         ([action]) => action.type === 'workspaceOperations/requestArchiveWorkspace',
@@ -449,7 +487,7 @@ describe('ChatWorkspaceCard overflow menu', () => {
     await openMenu();
     mocks.dispatch.mockClear();
     await fireEvent.click(
-      screen.getByRole('menuitem', { name: m.chat_chatWorkspaceCard_menu_deleteSpace_label() }),
+      screen.getByRole('menuitem', { name: m.workspace_card_deleteSpace_label() }),
     );
     expect(
       mocks.dispatch.mock.calls.filter(

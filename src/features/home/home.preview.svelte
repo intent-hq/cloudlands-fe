@@ -3,6 +3,7 @@
   import { definePreview } from '$lib/component-catalog/preview-definition';
   import {
     AgentStatus,
+    PullRequestStatus,
     WorkspaceStatus,
     WORKSPACE_DISPLAY_STATUS_VALUES,
     type WorkspaceDisplayStatus,
@@ -55,6 +56,12 @@
       | 'board-repositories'
       | 'repository-labels'
       | 'board-repository-labels'
+      | 'lineage'
+      | 'lineage-filtered'
+      | 'lineage-search'
+      | 'lineage-none'
+      | 'lineage-narrow'
+      | 'row-menu'
       | 'empty'
       | 'assistant'
       | 'assistant-actions'
@@ -95,6 +102,14 @@
       'board-repositories': { props: { scenario: 'board-repositories' } },
       'repository-labels': { props: { scenario: 'repository-labels' } },
       'board-repository-labels': { props: { scenario: 'board-repository-labels' } },
+      // Workspace lineage: the third view, its filter and search, and no lineage (option hidden).
+      lineage: { props: { scenario: 'lineage', height: 940 } },
+      'lineage-filtered': { props: { scenario: 'lineage-filtered' } },
+      'lineage-search': { props: { scenario: 'lineage-search' } },
+      'lineage-none': { props: { scenario: 'lineage-none' } },
+      'lineage-narrow': { props: { scenario: 'lineage-narrow' } },
+      // The row's right-click menu with lineage on ("New workspace from this…" in its open section).
+      'row-menu': { props: { scenario: 'row-menu' } },
       empty: { props: { scenario: 'empty' } },
       assistant: { props: { scenario: 'assistant' } },
       'assistant-actions': { props: { scenario: 'assistant-actions' } },
@@ -192,6 +207,72 @@
         id: WorkspaceId(item.id),
       }) as Workspace,
   );
+  function lineagePull(
+    number: number,
+    status: PullRequestStatus,
+    title: string,
+    extra: Partial<PullRequestInfo> = {},
+  ): PullRequestInfo {
+    return {
+      id: `pr-${number}`,
+      number,
+      url: `https://github.com/acme/studio/pull/${number}`,
+      title,
+      status,
+      createdAt: '2026-09-20T09:00:00Z',
+      updatedAt: '2026-09-29T00:00:00Z',
+      ...extra,
+    };
+  }
+  /** Lineage scenarios: parent, creation time and PR/content density per workspace (two trees). */
+  const lineageFixtures: Record<string, Partial<Workspace>> = {
+    'home-review': {
+      createdAt: '2026-09-20T09:00:00Z',
+      pullRequests: [lineagePull(12, PullRequestStatus.Merged, 'Ship the onboarding flow')],
+    },
+    'home-running': {
+      parentWorkspaceId: 'home-review',
+      createdAt: '2026-09-21T09:00:00Z',
+      repositoryName: 'studio-workspace-platform',
+      pullRequests: [
+        lineagePull(1234, PullRequestStatus.Open, 'Improve ranked search filters', {
+          reviewDecision: 'CHANGES_REQUESTED',
+        }),
+      ],
+    },
+    'home-unread': {
+      parentWorkspaceId: 'home-review',
+      createdAt: '2026-09-22T09:00:00Z',
+      repositoryOwner: undefined,
+      repositoryName: 'local-tools',
+      repositoryPath: '/repos/local-tools',
+      pullRequests: [lineagePull(7, PullRequestStatus.Open, 'Draft the release checklist')],
+    },
+    'home-ready': {
+      parentWorkspaceId: 'home-running',
+      createdAt: '2026-09-23T09:00:00Z',
+      statusMessage:
+        'Pull request is ready for review after checking narrow cards, long titles and long repository names.',
+      pullRequests: [lineagePull(48, PullRequestStatus.Open, 'Keep selected workspace visible')],
+    },
+    'home-waiting': { createdAt: '2026-09-24T09:00:00Z' },
+    'home-complete': {
+      parentWorkspaceId: 'home-waiting',
+      createdAt: '2026-09-25T09:00:00Z',
+      pullRequests: [lineagePull(99, PullRequestStatus.Merged, 'Polish settings accessibility')],
+      home: {
+        homeId: 'home-lineage-detached',
+        nodeId: 'node-studio',
+        name: 'Studio Mac',
+        state: 'detached',
+        since: '2026-09-25T00:00:00Z',
+        lastBackupAt: '2026-09-24T23:00:00Z',
+      },
+    },
+    'home-archived': { parentWorkspaceId: 'home-waiting', createdAt: '2026-09-26T09:00:00Z' },
+  };
+  const lineageLinked = (scenario: string) =>
+    scenario.startsWith('lineage') && scenario !== 'lineage-none';
   // i18n-ignore (fixture labels: "pinned" is the wire value, "For Later" user data)
   const labelFixtures: Record<string, string> = {
     'home-complete': 'pinned',
@@ -405,6 +486,7 @@
   import HomeNewLabelHost from './HomeNewLabelHost.svelte';
   import { homeIntegrationsFixtures } from './home-integrations-fixtures';
   import { store } from '$store/renderer/store';
+  import { setLabsRelatedWorkspacesEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { startHomePreviewFixtures } from './home-preview-lifecycle';
   import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
   import {
@@ -466,7 +548,35 @@
     },
   };
   onMount(() => {
-    if (scenario !== 'pr-status-list' && scenario !== 'board-pr-status') return;
+    if (scenario !== 'row-menu') return;
+    // Right-click the first row once it renders; the menu opens inside the frame.
+    let frame = 0;
+    const openRowMenu = () => {
+      const row = previewRoot?.querySelector<HTMLElement>('[data-home-workspace]');
+      if (!row) {
+        frame = requestAnimationFrame(openRowMenu);
+        return;
+      }
+      const bounds = row.getBoundingClientRect();
+      row.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: bounds.left + 160,
+          clientY: bounds.top + bounds.height / 2,
+        }),
+      );
+    };
+    frame = requestAnimationFrame(openRowMenu);
+    return () => cancelAnimationFrame(frame);
+  });
+  onMount(() => {
+    if (
+      scenario !== 'pr-status-list' &&
+      scenario !== 'board-pr-status' &&
+      !scenario.startsWith('lineage')
+    )
+      return;
     const root = previewRoot;
     if (!root) return;
     // Offscreen board avatars must load for the sandbox capture's stable marker.
@@ -557,7 +667,12 @@
         ? { workspaceLabels: 1 }
         : scenario === 'auto-archive'
           ? { workspaceAutoArchiveOptOut: 1 }
-          : {},
+          : scenario.startsWith('lineage') || scenario === 'row-menu'
+            ? { workspaceLineage: 1 }
+            : {},
+    );
+    store.dispatch(
+      setLabsRelatedWorkspacesEnabled(scenario.startsWith('lineage') || scenario === 'row-menu'),
     );
     store.dispatch(
       scenario === 'auto-archive'
@@ -627,6 +742,7 @@
             ).map((workspace) => ({
               ...workspace,
               myRole: scenario === 'collaborator' ? 'collaborator' : 'owner',
+              ...(lineageLinked(scenario) ? lineageFixtures[workspace.id] : {}),
               ...(scenario === 'labels' ? { label: labelFixtures[workspace.id] } : {}),
               ...(scenario === 'auto-archive' && workspace.id === 'home-running'
                 ? { autoArchiveDisabled: true }
@@ -641,6 +757,32 @@
                     title: `${workspace.title} ${'workspace'.repeat(12)}`,
                     statusMessage: 'InvestigatingAnUnbrokenStatusMessage'.repeat(4),
                     repositoryName: 'repository'.repeat(10),
+                    ...(workspace.id === 'home-ready'
+                      ? {
+                          pullRequests: [
+                            lineagePull(
+                              1234,
+                              PullRequestStatus.Open,
+                              'Keep selected workspace visible',
+                              { reviewDecision: 'CHANGES_REQUESTED' },
+                            ),
+                          ],
+                        }
+                      : workspace.id === 'home-waiting'
+                        ? {
+                            pullRequests: [
+                              lineagePull(5678, PullRequestStatus.Open, 'Ship sidebar updates'),
+                            ],
+                            home: {
+                              homeId: 'home-board-detached',
+                              nodeId: 'node-studio',
+                              name: 'Studio Mac',
+                              state: 'detached',
+                              since: '2026-09-28T00:00:00Z',
+                              lastBackupAt: '2026-09-27T23:00:00Z',
+                            },
+                          }
+                        : {}),
                   }
                 : scenario === 'board-repositories'
                   ? {
@@ -749,6 +891,15 @@
         updateHomeWorkspaceView({
           view: 'board',
           ...(scenario === 'board-repositories' ? { groupBy: 'repository' } : {}),
+        }),
+      );
+    }
+    if (scenario.startsWith('lineage')) {
+      store.dispatch(
+        updateHomeWorkspaceView({
+          view: 'lineage',
+          ...(scenario === 'lineage-filtered' ? { filter: 'running' } : {}),
+          ...(scenario === 'lineage-search' ? { query: 'settings' } : {}),
         }),
       );
     }

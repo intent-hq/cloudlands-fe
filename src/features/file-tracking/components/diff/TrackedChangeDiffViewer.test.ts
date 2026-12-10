@@ -11,7 +11,11 @@ import { gitReducer, initialState } from '$store/renderer/slices/git/git-slice';
 import { gitConsumerReadSaga } from '$store/renderer/slices/git/sagas/git-consumer-read-saga';
 import { store as appStore } from '$store/renderer/store';
 
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 let gitState = initialState;
 let readTask: Task;
@@ -57,12 +61,16 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectActiveWorkspace: () => testState.activeWorkspaceStore,
   selectWorkspaceById: () => testState.activeWorkspaceStore,
 }));
 
-vi.mock('$store/renderer/slices/files/files-selectors', () => ({
+vi.mock('$store/renderer/slices/files/files-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/files/files-selectors')>()),
   selectOriginalFileContent: Object.assign(
     vi.fn(() => testState.originalContentStore),
     {
@@ -98,7 +106,8 @@ vi.mock('svelte-fa', async () => {
   return { default: MockSimple };
 });
 
-vi.mock('@fortawesome/free-solid-svg-icons', () => ({
+vi.mock('@fortawesome/free-solid-svg-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@fortawesome/free-solid-svg-icons')>()),
   faExclamationTriangle: {},
 }));
 

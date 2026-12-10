@@ -109,6 +109,7 @@ import {
 } from '../../user-preferences/user-preferences-slice';
 import {
   replaceWorkspaceList,
+  setWorkspaceEntities,
   setWorkspaceEntity,
   updateWorkspaceEntity,
   bulkUpdateWorkspaceEntities,
@@ -170,6 +171,7 @@ function* waitForReadInvalidation(context: ScriptReadContext): SagaGenerator<tru
       setLabsMultiplayerEnabled,
       toggleLabsMultiplayer,
       replaceWorkspaceList,
+      setWorkspaceEntities,
       setWorkspaceEntity,
       updateWorkspaceEntity,
       bulkUpdateWorkspaceEntities,

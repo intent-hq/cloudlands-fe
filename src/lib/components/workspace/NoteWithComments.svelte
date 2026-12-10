@@ -70,6 +70,12 @@
 
   import { writable } from 'svelte/store';
   import { isSpecNote } from '$shared/constants/notes';
+  import NoteSizeBanner from '$features/notes/components/NoteSizeBanner.svelte';
+  import {
+    RICH_EDITOR_MAX_NOTE_CHARS,
+    SPEC_TIDY_UP_WARNING_CHARS,
+    toKb,
+  } from '$features/notes/utils/notes-tidy-up';
   import { createLogger } from '$lib/utils/client-logger';
 
   import {
@@ -100,6 +106,10 @@
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 
   import { selectWorkspaceNavigationHistory } from '$store/renderer/slices/workspace-navigation/workspace-navigation-selectors';
+  import {
+    findClickableFileLinkElement,
+    registerClickedFileLink,
+  } from '$features/navigation/pending-file-link';
   import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { selectIsRawNoteViewEnabled } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
   import { createTiptapTaskListMarked } from '$lib/utils/tiptap-task-list-extension';
@@ -510,7 +520,7 @@
 
   // Content size limit — notes above this threshold are shown as plain text
   // to prevent the markdown processing pipeline from freezing the UI.
-  const MAX_NOTE_CONTENT_SIZE = 200 * 1024; // 200KB
+  const MAX_NOTE_CONTENT_SIZE = RICH_EDITOR_MAX_NOTE_CHARS;
   let isTooLargeForRichEditor = $state(false);
   let plainTextFallbackContent = $state('');
 
@@ -693,6 +703,15 @@
     return fallback;
   });
 
+  // Early warning between the tidy-up threshold and the plain-text limit.
+  const showSpecLargeBanner = $derived(
+    isSpecNote(noteId) &&
+      !isTooLargeForRichEditor &&
+      !shouldShowRawNoteView &&
+      currentNoteContent.length >= SPEC_TIDY_UP_WARNING_CHARS &&
+      currentNoteContent.length <= MAX_NOTE_CONTENT_SIZE,
+  );
+
   // Rev of the store content currentNoteContent derives from (undefined
   // while the note is not in the store).
   let currentNoteRev = $derived(
@@ -707,6 +726,7 @@
     if (!element) return;
 
     const markdownPasteHandler = (event: ClipboardEvent) => {
+      if (event.target instanceof HTMLTextAreaElement) return;
       const clipboardData = event.clipboardData;
       if (!clipboardData) return;
 
@@ -1298,8 +1318,16 @@
         const sourcePanelId = panelElement?.getAttribute('data-panel-id') ?? undefined;
         const wsId = workspace?.id;
         if (wsId) {
+          const clickedEl =
+            (event.target instanceof Element ? event.target.closest<HTMLElement>('code') : null) ??
+            findClickableFileLinkElement(event.target);
+          registerClickedFileLink(clickedEl, wsId, filePath);
           appStore.dispatch(
-            openWorkspaceFile(wsId, filePath, { openInAdjacentPanel, sourcePanelId }),
+            openWorkspaceFile(wsId, filePath, {
+              openInAdjacentPanel,
+              sourcePanelId,
+              preferDiffIfChanged: true,
+            }),
           );
         }
       },
@@ -2195,20 +2223,19 @@
 
   <!-- Editor Container -->
   <div class="editor-container flex flex-col min-h-0 relative flex-1 overflow-hidden">
-    <!-- Version History View -->
-    <section
-      class="note-content-container flex-1 pt-6 overflow-y-auto"
-      id="version-history-content"
-      class:hidden={!showVersionHistory}
-    >
-      <NoteVersionHistory
-        {workspace}
-        {noteId}
-        currentContent={currentNoteContent}
-        visible={showVersionHistory}
-        onRestore={handleRestoreVersion}
-      />
-    </section>
+    {#if showVersionHistory}
+      <section
+        class="note-content-container flex-1 pt-6 overflow-y-auto"
+        id="version-history-content"
+      >
+        <NoteVersionHistory
+          {workspace}
+          {noteId}
+          currentContent={currentNoteContent}
+          onRestore={handleRestoreVersion}
+        />
+      </section>
+    {/if}
 
     <!-- Editor Content with relative positioning for comments -->
     <section
@@ -2226,6 +2253,21 @@
 
         <!-- Code Changes Card (shows files changed by assigned agents) -->
         <NoteCodeChangesCard workspaceId={workspace.id} note={currentNote} />
+      {/if}
+
+      {#if showSpecLargeBanner}
+        <div class="flex w-full justify-center">
+          <div class="w-full max-w-(--content-max-width) px-(--content-gutter-left) pb-4">
+            <NoteSizeBanner
+              workspaceId={workspace.id}
+              tidyUp={isSpecNote(noteId)}
+              message={m.workspace_noteWithComments_large_label({
+                sizeKb: formatInteger(toKb(currentNoteContent.length)),
+                limitKb: formatInteger(toKb(RICH_EDITOR_MAX_NOTE_CHARS)),
+              })}
+            />
+          </div>
+        </div>
       {/if}
 
       <!-- Wrapper for editor and comments that scrolls together -->
@@ -2251,12 +2293,14 @@
         <!-- Plain text fallback for notes that exceed the rich editor size limit -->
         {#if isTooLargeForRichEditor}
           <div class="w-full p-4">
-            <div
-              class="mb-3 rounded-md bg-warning/10 border border-warning/30 px-4 py-2 text-sm text-warning-ink"
-            >
-              {m.workspace_noteWithComments_tooLarge_label({
-                sizeKb: formatInteger(Math.round(plainTextFallbackContent.length / 1024)),
-              })}
+            <div class="mb-3">
+              <NoteSizeBanner
+                workspaceId={workspace.id}
+                tidyUp={isSpecNote(noteId)}
+                message={m.workspace_noteWithComments_tooLarge_label({
+                  sizeKb: formatInteger(toKb(plainTextFallbackContent.length)),
+                })}
+              />
             </div>
             <pre
               class="whitespace-pre-wrap break-words font-mono text-sm leading-relaxed text-foreground">{plainTextFallbackContent}</pre>

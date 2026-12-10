@@ -57,14 +57,47 @@ export function noteLink(text: string, noteId: string, workspaceId?: string): st
 }
 
 /**
+ * Generate an intent:// URL for an agent
+ */
+export function agentUrl(agentId: string, workspaceId?: string): string {
+  if (workspaceId) {
+    return `${INTENT_BASE_URL}/${workspaceId}/agent/${agentId}`;
+  }
+  return `${INTENT_BASE_URL}/agent/${agentId}`;
+}
+
+/**
+ * Generate an intent:// URL that opens a workspace
+ */
+export function workspaceUrl(workspaceId: string): string {
+  return `${INTENT_BASE_URL}/workspace/${encodeURIComponent(workspaceId)}`;
+}
+
+/**
+ * Generate a markdown link to an agent
+ */
+export function agentLink(text: string, agentId: string, workspaceId?: string): string {
+  return `[${text}](${agentUrl(agentId, workspaceId)})`;
+}
+
+/**
  * Generate an intent:// URL for one message in an agent conversation.
  */
 export function conversationMessageUrl(
-  workspaceId: string,
+  workspaceId: string | undefined,
   agentId: string,
   messageId: string,
+): string;
+export function conversationMessageUrl(agentId: string, messageId: string): string;
+export function conversationMessageUrl(
+  workspaceIdOrAgentId: string | undefined,
+  agentIdOrMessageId: string,
+  maybeMessageId?: string,
 ): string {
-  return `${INTENT_BASE_URL}/${workspaceId}/agent/${agentId}/message/${messageId}`;
+  if (maybeMessageId === undefined) {
+    return `${INTENT_BASE_URL}/agent/${workspaceIdOrAgentId}/message/${agentIdOrMessageId}`;
+  }
+  return `${agentUrl(agentIdOrMessageId, workspaceIdOrAgentId)}/message/${maybeMessageId}`;
 }
 
 /**

@@ -31,7 +31,6 @@ import {
   setHasCompletedProviderSetup,
   providerSetupHydrated,
   setLabsMultiplayerEnabled,
-  setLabsRemoteAgentsEnabled,
   setLabsPlainFolderWorkspacesEnabled,
   setLabsSettingsVisible,
   setNotificationEnabled,
@@ -54,9 +53,9 @@ import {
   toggleChatAurora,
   toggleCollapseToolRuns,
   toggleLabsMultiplayer,
-  toggleLabsRemoteAgents,
   toggleLabsPlainFolderWorkspaces,
   toggleLabsSettingsVisibility,
+  setLabsTabGroupsEnabled,
   toggleReduceMotionOnBattery,
   toggleShowArchived,
   toggleShowReasoningBlocks,
@@ -82,7 +81,6 @@ import {
   selectIsAgentMonospace,
   selectIsNoteMonospace,
   selectLabsMultiplayerEnabled,
-  selectLabsRemoteAgentsEnabled,
   selectLabsSettingsVisible,
   selectLanguagePreference,
   selectNoteFontStyle,
@@ -618,13 +616,13 @@ describe('userPreferencesReducer', () => {
     });
 
     it('preserves experiment values while showing and hiding Settings', () => {
-      const enabled = userPreferencesReducer(initialState, setLabsRemoteAgentsEnabled(true));
+      const enabled = userPreferencesReducer(initialState, setLabsTabGroupsEnabled(true));
       const shown = userPreferencesReducer(enabled, setLabsSettingsVisible(true));
       const hidden = userPreferencesReducer(shown, toggleLabsSettingsVisibility());
       expect(shown.labsMultiplayerEnabled).toBe(true);
       expect(hidden.labsMultiplayerEnabled).toBe(true);
-      expect(shown.labsRemoteAgentsEnabled).toBe(true);
-      expect(hidden.labsRemoteAgentsEnabled).toBe(true);
+      expect(shown.labsTabGroupsEnabled).toBe(true);
+      expect(hidden.labsTabGroupsEnabled).toBe(true);
       expect(hidden).toEqual(enabled);
     });
   });
@@ -647,15 +645,8 @@ describe('userPreferencesReducer', () => {
       expect(initialState).not.toHaveProperty('labsGitLabEnabled');
     });
 
-    it('defaults the RemoteAgents lab to disabled', () => {
-      expect(initialState.labsRemoteAgentsEnabled).toBe(false);
-    });
-
-    it('sets and toggles labsRemoteAgentsEnabled', () => {
-      const enabled = userPreferencesReducer(initialState, setLabsRemoteAgentsEnabled(true));
-      const disabled = userPreferencesReducer(enabled, toggleLabsRemoteAgents());
-      expect(enabled.labsRemoteAgentsEnabled).toBe(true);
-      expect(disabled.labsRemoteAgentsEnabled).toBe(false);
+    it('has no Remote agents lab: remote agents are always on', () => {
+      expect(initialState).not.toHaveProperty('labsRemoteAgentsEnabled');
     });
 
     it('defaults the plain-folder workspaces lab to disabled and sets/toggles it', () => {
@@ -765,41 +756,6 @@ describe('userPreferencesReducer', () => {
       );
       expect(selectLabsMultiplayerEnabled.select({} as any)).toBe(true);
     });
-    it('selects labsRemoteAgentsEnabled (default false, missing slice safe)', () => {
-      expect(selectLabsRemoteAgentsEnabled.select(state)).toBe(false);
-      expect(
-        selectLabsRemoteAgentsEnabled.select({
-          userPreferences: { ...initialState, labsRemoteAgentsEnabled: true },
-        } as any),
-      ).toBe(true);
-      expect(selectLabsRemoteAgentsEnabled.select({} as any)).toBe(false);
-    });
-
-    it.each([undefined, null, 'true', 'false', 1, 0, {}, []])(
-      'keeps remote entry points off for malformed state: %j',
-      (value) => {
-        expect(
-          selectLabsRemoteAgentsEnabled.select({
-            userPreferences: {
-              ...initialState,
-              labsRemoteAgentsEnabled: value,
-            },
-          } as any),
-        ).toBe(false);
-      },
-    );
-
-    it('reads the current remote opt-in after disabling, independently of Labs visibility', () => {
-      const enabled = userPreferencesReducer(initialState, setLabsRemoteAgentsEnabled(true));
-      const hidden = userPreferencesReducer(enabled, setLabsSettingsVisible(false));
-      expect(selectLabsRemoteAgentsEnabled.select({ userPreferences: hidden } as any)).toBe(true);
-      const disabled = userPreferencesReducer(hidden, setLabsRemoteAgentsEnabled(false));
-      expect(selectLabsRemoteAgentsEnabled.select({ userPreferences: disabled } as any)).toBe(
-        false,
-      );
-      expect(disabled.labsMultiplayerEnabled).toBe(true);
-    });
-
     it('selects font settings from userPreferences', () => {
       expect(selectAgentFontStyle.select(state)).toBe('monospace');
       expect(selectAgentFontStyleLabel.select(state)).toBe('Monospace');

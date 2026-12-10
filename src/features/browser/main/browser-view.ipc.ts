@@ -6,12 +6,13 @@
  * must come from the renderer of the window and machine that own the page.
  */
 
-import { app, ipcMain, View, WebContentsView, type IpcMainInvokeEvent } from 'electron';
+import { ipcMain, View, WebContentsView, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
-import { getLocalPref, setLocalPref } from '../../../main/local-prefs';
-import { intentOsBooleanDefault } from '../../../shared/intent-os';
-import { MACHINE_RAIL_SHOWN_CHANGED_EVENT } from '../../../main/machine-rail-state';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { deleteLocalPref, getLocalPref, setLocalPref } from '../../../main/local-prefs';
+import { intentOsBooleanDefault, isIntentOs } from '../../../shared/intent-os';
+import { getWindowMachineInsetPx } from '../../../main/machine-rail-state';
+import { mainEvents } from '../../../main/main-events';
 import {
   notifyMainOwnedBrowserPageMoved,
   setMainOwnedBrowserPageOwners,
@@ -116,17 +117,28 @@ function requireService(): BrowserViewService {
 }
 
 /**
+ * The saved Labs value. On Intent OS an off saved before it became the
+ * default there is dropped once, so the default applies; a later off sticks.
+ */
+async function loadSavedBrowserViewLab(): Promise<unknown> {
+  const saved = await getLocalPref<unknown>('browserViewsInMainEnabled');
+  if (!isIntentOs() || (await getLocalPref<unknown>('browserViewsInMainIntentOsReset')) === true) {
+    return saved;
+  }
+  await setLocalPref('browserViewsInMainIntentOsReset', true);
+  if (saved !== false) return saved;
+  await deleteLocalPref('browserViewsInMainEnabled');
+  return undefined;
+}
+
+/**
  * Read the saved Labs setting. Unsaved, it is off, except on Intent OS (tab
  * windows need it); a saved value wins, so turning it off in Labs sticks. A
  * read failure keeps it off.
  */
 async function loadBrowserViewLab(): Promise<void> {
   try {
-    labEnabled = intentOsBooleanDefault(
-      await getLocalPref<unknown>('browserViewsInMainEnabled'),
-      false,
-      true,
-    );
+    labEnabled = intentOsBooleanDefault(await loadSavedBrowserViewLab(), false, true);
   } catch {
     labEnabled = false;
   }
@@ -149,6 +161,7 @@ export function registerBrowserViewHandlers(): void {
     isNavigationAllowed: isBrowserGuestNavigationAllowed,
     machineViewFor: rendererFor,
     shownMachine,
+    machineInsetPx: getWindowMachineInsetPx,
     cdp: embeddedBrowserCdp,
     send: (target, message) => target.send(CHANNELS.EVENT, message),
     onPageMoved: notifyMainOwnedBrowserPageMoved,
@@ -157,14 +170,16 @@ export function registerBrowserViewHandlers(): void {
   embeddedBrowserCdp.setMainOwnedBrowserViews(views);
   // Passkeys in main-owned pages: the guest IPC guard reads page owners here.
   setMainOwnedBrowserPageOwners(views);
-  const appEvents: NodeJS.EventEmitter = app;
-  appEvents.on(MACHINE_RAIL_SHOWN_CHANGED_EVENT, (window: Electron.BrowserWindow) => {
+  mainEvents.on('machine-rail-shown-changed', (window) => {
+    views.handleShownMachineChanged(window);
+  });
+  mainEvents.on('frame-layout-changed', (window) => {
     views.handleShownMachineChanged(window);
   });
 
   ipcMain.handle(
     CHANNELS.GET_LAB,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       z.unknown(),
       async () => {
         await labLoaded;
@@ -175,7 +190,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.SET_LAB,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.setLab,
       async (event, request) => {
         senderBinding(event);
@@ -190,7 +205,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.CREATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.create,
       async (event, request) => {
         await labLoaded;
@@ -215,7 +230,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.STATE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.tab,
       async (event, { tabId }) => {
         const views = requireService();
@@ -228,7 +243,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.DESTROY,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.tab,
       async (event, { tabId }) => {
         const views = requireService();
@@ -242,7 +257,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.DESTROY_WORKSPACE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.workspace,
       async (event, { workspaceId }) => {
         const binding = senderBinding(event);
@@ -254,7 +269,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.SET_PLACEMENT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.placement,
       async (event, { tabId, rect, visible }) => {
         const views = requireService();
@@ -267,7 +282,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.DETACH,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.tab,
       async (event, { tabId }) => {
         const views = requireService();
@@ -281,7 +296,7 @@ export function registerBrowserViewHandlers(): void {
   );
   ipcMain.handle(
     CHANNELS.COMMAND,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       BrowserViewSchemas.command,
       async (event, { tabId, command }) => {
         const views = requireService();

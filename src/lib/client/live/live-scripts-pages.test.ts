@@ -3,7 +3,11 @@ import { backendRequest } from './backend-transport';
 import { LiveScriptsClient } from './live-scripts-client';
 import { CURRENT_PROTOCOL_VERSION } from '../../../test/current-protocol-version';
 
-vi.mock('./backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 const hello = {
   server: { protocolVersion: CURRENT_PROTOCOL_VERSION, capabilities: { scriptActiveLists: 1 } },
 };

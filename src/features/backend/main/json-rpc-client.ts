@@ -56,6 +56,7 @@ export interface RepositoryConnection {
   readonly gitlabCheckout?: boolean;
   readonly gitlabCheckoutOwnerAvatar?: boolean;
   readonly gitlabCheckoutRepoConfig?: boolean;
+  readonly repoCreate?: boolean;
   readonly repositorySelection: boolean;
   readonly nativeReview: boolean;
   readonly nativeReviewCompanion: boolean;
@@ -745,6 +746,9 @@ export class JsonRpcClient extends EventEmitter {
       gitlabCheckoutOwnerAvatar:
         (result as { server?: { capabilities?: { gitlabCheckoutOwnerAvatar?: unknown } } }).server
           ?.capabilities?.gitlabCheckoutOwnerAvatar === 1,
+      repoCreate:
+        (result as { server?: { capabilities?: { repoCreate?: unknown } } }).server?.capabilities
+          ?.repoCreate === 1,
       repositoryContext:
         (result as { server?: { capabilities?: { repositoryContext?: unknown } } }).server
           ?.capabilities?.repositoryContext === 1,

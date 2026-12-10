@@ -11,6 +11,7 @@
   import Fa from 'svelte-fa';
   import { faClipboard, faICursor, faXmark } from '@fortawesome/free-solid-svg-icons';
   import Button from '../ui/button/button.svelte';
+  import { pastedTextToInlineNodes } from '$lib/components/chat/input/editor-text-serialization';
   import { m } from '$shared/paraglide/messages.js';
   import { formatInteger } from '$lib/i18n/format';
 
@@ -42,12 +43,11 @@
       .chain()
       .focus()
       .command(({ tr }) => {
-        if (!pastedContent) {
-          // Nothing to expand — just delete the chip
+        const inlineNodes = pastedTextToInlineNodes(editor.schema, pastedContent);
+        if (inlineNodes.length === 0) {
           tr.delete(pos, pos + node.nodeSize);
         } else {
-          // Replace the chip node with the raw text
-          tr.replaceWith(pos, pos + node.nodeSize, editor.schema.text(pastedContent));
+          tr.replaceWith(pos, pos + node.nodeSize, inlineNodes);
         }
         return true;
       })

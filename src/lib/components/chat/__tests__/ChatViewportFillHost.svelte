@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
+  import { put, takeEvery } from 'typed-redux-saga';
   import ChatPanel from '../ChatPanel.svelte';
   import { seekConversationToMessage } from '$lib/utils/open-message';
   import { dispatchWindowEvent } from '$lib/utils/window-events';
@@ -10,6 +11,17 @@
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { startChatFixtureSagas } from '../../../../test/chat-fixture-sagas';
   import { store } from '$store/renderer/store';
+  import {
+    gitReadRequested,
+    gitReadStarted,
+    gitReadCompleted,
+  } from '$store/renderer/slices/git/git-slice';
+  import type { AutoCommitReadStatus } from '$store/renderer/slices/git/git-types';
+  import { gitReadKey } from '$store/renderer/slices/git/utils/git-read-key';
+  import {
+    openWorkspaceChatChanges,
+    openWorkspaceCommitChangeset,
+  } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { setSubscriptionSnapshot } from '$store/renderer/slices/agent-subscription-ui/agent-subscription-ui-slice';
   import { backgroundHooksUpdated } from '$store/renderer/slices/background-hooks/background-hooks-slice';
   import { prMonitorsUpdated } from '$store/renderer/slices/pr-monitor/pr-monitor-slice';
@@ -26,6 +38,8 @@
     chatTranscriptSnapshotApplied,
     transcriptHydrationSettled,
     scrollbackSeekSettled,
+    chatSendStarted,
+    streamCompleted,
   } from '$store/renderer/slices/chat-state/chat-state-slice';
   // eslint-disable-next-line themis/forbidden-component-import -- CT exercises the production subscription owner.
   import { chatSubscribeSaga } from '$store/renderer/slices/chat-state/sagas/chat-subscribe-saga';
@@ -38,13 +52,20 @@
   import { emitMockIpcEvent } from '$shared/ipc-mock-router';
   import { IPC_CHANNELS } from '$shared/ipc-registry';
   import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
+  import {
+    setCollapseIntermediateOutput,
+    setLabsCondensedConversationEnabled,
+  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 
   let {
     progressive,
     received = 1,
     complete = false,
     height = 900,
+    width = 640,
+    theme,
     active = true,
+    focused = false,
     agent = 'primary',
     scenario = 'short',
     compact = false,
@@ -55,12 +76,23 @@
     expanded = false,
     lastSeen,
     advanceSeenTo,
+    condensed = false,
+    liveMessages,
+    openMessageId,
+    pendingQuestionMessageId,
+    streamingStartedAt,
+    streamingComplete,
+    autoCommitStatuses,
+    captureFollowupActions = false,
   }: {
     progressive?: number;
     received?: number;
     complete?: boolean;
     height?: number;
+    width?: number;
+    theme?: 'light' | 'dark';
     active?: boolean;
+    focused?: boolean;
     agent?: string;
     scenario?:
       | 'short'
@@ -72,7 +104,18 @@
       | 'gap-error-once'
       | 'gap-error'
       | 'gap-stalled'
+      | 'automatic'
+      | 'long-response'
+      | 'long-updates'
       | 'seek';
+    condensed?: boolean;
+    liveMessages?: AgentMessage[];
+    openMessageId?: string;
+    pendingQuestionMessageId?: string;
+    streamingStartedAt?: number;
+    streamingComplete?: boolean;
+    autoCommitStatuses?: AutoCommitReadStatus[];
+    captureFollowupActions?: boolean;
     expanded?: boolean;
     controlled?: boolean;
     releasedPages?: number;
@@ -84,6 +127,18 @@
     /** Converges the seen marker mid-transfer (e.g. a markSeen landing). */
     advanceSeenTo?: string;
   } = $props();
+  $effect(() => {
+    if (!theme) return;
+    const root = document.documentElement;
+    const hadLight = root.classList.contains('light');
+    const hadDark = root.classList.contains('dark');
+    root.classList.toggle('light', theme === 'light');
+    root.classList.toggle('dark', theme === 'dark');
+    return () => {
+      root.classList.toggle('light', hadLight);
+      root.classList.toggle('dark', hadDark);
+    };
+  });
   const fixture = untrack(() => scenario);
   const seenMarker = untrack(() => lastSeen);
   const forwardGap = fixture.startsWith('gap-');
@@ -92,7 +147,17 @@
   const progressiveTotal = untrack(() => progressive);
   const total =
     progressiveTotal ??
-    (forwardGap ? 11 : fixture === 'seek' ? 1000 : fixture === 'exhausted' ? 8 : 100);
+    (forwardGap
+      ? 11
+      : fixture === 'seek'
+        ? 1000
+        : fixture === 'exhausted'
+          ? 8
+          : fixture === 'automatic'
+            ? 400
+            : fixture === 'long-response' || fixture === 'long-updates'
+              ? 700
+              : 100);
   const initialCount = progressiveTotal !== undefined ? 0 : untrack(() => retained) ? 40 : 5;
   const timestamp = '2026-09-01T00:00:00.000Z';
   const workspace = {
@@ -121,13 +186,40 @@
   $effect(() => {
     for (let i = 0; i < releasedPages; i++) pendingPages[i]?.();
   });
-  let inFlight = 0;
+  let inFlight = $state(0);
   let maxInFlight = $state(0);
   const message = (index: number, large = false): AgentMessage =>
     ({
       id: `m-${index}`,
-      ...(fixture === 'seek' || progressiveTotal !== undefined ? { seq: index } : {}),
-      role: index % 2 ? 'assistant' : 'user',
+      ...(fixture === 'seek' ||
+      fixture === 'automatic' ||
+      fixture === 'long-updates' ||
+      progressiveTotal !== undefined
+        ? { seq: index }
+        : {}),
+      role:
+        fixture === 'long-response'
+          ? index === 0
+            ? 'user'
+            : 'assistant'
+          : index % 2
+            ? 'assistant'
+            : 'user',
+      ...(fixture === 'automatic' && index % 2 === 0
+        ? {
+            metadata:
+              index % 24 === 0
+                ? { fromPrincipalId: 'local-user' }
+                : { type: 'hook_wake', hookId: `check-${index}` },
+          }
+        : fixture === 'long-updates' && index % 2 === 0
+          ? {
+              metadata:
+                index === 0
+                  ? { fromPrincipalId: 'local-user' }
+                  : { type: 'hook_wake', hookId: `check-${index}` },
+            }
+          : {}),
       timestamp: new Date(Date.parse(timestamp) + index * 1000).toISOString(),
       contentBlocks: [
         {
@@ -139,6 +231,7 @@
       ],
     }) as AgentMessage;
   let subscribed = $state(false);
+  let followupActions = $state<Array<{ type: string; payload: unknown }>>([]);
   installMockElectronBridge({
     'agent.get': (input) =>
       store.state.agentSessions.byAgentId[(input as { agentId: string }).agentId],
@@ -149,6 +242,14 @@
     'chat.unsubscribe': () => ({}),
     'agent.getQueue': () => ({ success: true, queue: [] }),
     'agent.getConversation': async (input) => {
+      if (liveMessages !== undefined)
+        return {
+          messages: [...liveMessages],
+          totalMessages: liveMessages.length,
+          truncated: false,
+          nextToken: null,
+          prevToken: null,
+        };
       const params = input as {
         agentId: string;
         limit: number;
@@ -170,14 +271,21 @@
         });
       } else await new Promise((resolve) => setTimeout(resolve, 100));
       inFlight--;
-      if (fixture === 'seek') {
+      if (
+        fixture === 'seek' ||
+        fixture === 'automatic' ||
+        fixture === 'long-response' ||
+        fixture === 'long-updates'
+      ) {
         const anchor = Number(params.aroundMessageId?.replace('m-', ''));
         const start = params.nextToken?.startsWith('before-')
           ? Math.max(0, Number(params.nextToken.slice(7)) - params.limit)
           : params.nextToken?.startsWith('after-')
             ? Number(params.nextToken.slice(6)) + 1
             : Math.max(0, anchor - 2);
-        const end = Math.min(total, start + params.limit);
+        const end = params.nextToken?.startsWith('before-')
+          ? Number(params.nextToken.slice(7))
+          : Math.min(total, start + params.limit);
         return {
           messages: Array.from({ length: end - start }, (_, i) => message(start + i)),
           totalMessages: total,
@@ -226,12 +334,45 @@
     startSagas: () => [
       ...startChatFixtureSagas(store),
       store.runSaga(chatScrollbackSaga),
+      store.runSaga(function* liveFollowupFixtureSaga() {
+        if (autoCommitStatuses !== undefined) {
+          yield* takeEvery(gitReadRequested, function* seedAutoCommitRead(action) {
+            const [wsId, , requestId, request] = action.payload;
+            if (request.kind !== 'autoCommitStatus') return;
+            const key = gitReadKey(request);
+            yield* put(gitReadStarted(wsId, key, requestId));
+            yield* put(
+              gitReadCompleted(
+                wsId,
+                key,
+                requestId,
+                { kind: 'autoCommitStatus', statuses: autoCommitStatuses ?? [] },
+                null,
+              ),
+            );
+          });
+        }
+        if (captureFollowupActions) {
+          yield* takeEvery(openWorkspaceChatChanges, (action) => {
+            followupActions = [...followupActions, { type: action.type, payload: action.payload }];
+          });
+          yield* takeEvery(openWorkspaceCommitChangeset, (action) => {
+            followupActions = [...followupActions, { type: action.type, payload: action.payload }];
+          });
+        }
+      }),
       ...(progressiveTotal !== undefined
         ? [store.runSaga(chatSubscribeSaga), store.runSaga(chatReadSaga)]
         : []),
     ],
   });
   admitLegacyPrincipal();
+  store.dispatch(setLabsCondensedConversationEnabled(true));
+  store.dispatch(setCollapseIntermediateOutput(untrack(() => condensed)));
+  $effect(() => {
+    const next = condensed;
+    untrack(() => store.dispatch(setCollapseIntermediateOutput(next)));
+  });
   store.dispatch(setWorkspaceEntity(workspace));
   store.dispatch(backgroundHooksUpdated(workspace.id, []));
   store.dispatch(prMonitorsUpdated(workspace.id, []));
@@ -255,15 +396,29 @@
           workspaceId: workspace.id,
           name: id,
           status: 'idle',
-          messages: Array.from({ length: initialCount }, (_, i) =>
-            message(total - initialCount + i, fixture === 'large' || fixture === 'seek'),
-          ),
+          messages:
+            untrack(() => liveMessages) ??
+            Array.from({ length: initialCount }, (_, i) =>
+              message(total - initialCount + i, fixture === 'large' || fixture === 'seek'),
+            ),
           createdAt: timestamp,
           updatedAt: timestamp,
           ...(seenMarker === undefined ? {} : { metadata: { lastSeenMessageId: seenMarker } }),
         } as AgentSession,
       ]),
     );
+    if (untrack(() => liveMessages) !== undefined) {
+      store.dispatch(
+        chatTranscriptSnapshotApplied(id, {
+          truncated: false,
+          totalMessages: untrack(() => liveMessages)?.length ?? 0,
+          nextToken: null,
+        }),
+      );
+      store.dispatch(setHistoryOldestReached(id));
+      store.dispatch(transcriptHydrationSettled(id));
+      continue;
+    }
     if (progressiveTotal !== undefined) continue;
     store.dispatch(
       chatTranscriptSnapshotApplied(id, {
@@ -287,6 +442,57 @@
     store.dispatch(transcriptHydrationSettled(id));
   }
   let sent = -1;
+  $effect(() => {
+    const startedAt = streamingStartedAt;
+    if (startedAt === undefined) return;
+    untrack(() => store.dispatch(chatSendStarted('primary', workspace.id, startedAt)));
+  });
+  $effect(() => {
+    if (!streamingComplete) return;
+    untrack(() =>
+      store.dispatch(
+        streamCompleted('primary', { lastAttemptedMessage: null, modelUnavailable: null }),
+      ),
+    );
+  });
+  $effect(() => {
+    const messageId = pendingQuestionMessageId;
+    if (messageId === undefined) return;
+    untrack(() =>
+      store.dispatch(
+        updateSession('primary', {
+          metadataPatch: { pendingQuestionsMessageId: { op: 'set', value: messageId } },
+        }),
+      ),
+    );
+  });
+  $effect(() => {
+    const messages = liveMessages;
+    if (messages === undefined) return;
+    untrack(() => {
+      store.dispatch(replaceMessages('primary', [...messages]));
+      store.dispatch(
+        chatTranscriptSnapshotApplied('primary', {
+          truncated: false,
+          totalMessages: messages.length,
+          nextToken: null,
+        }),
+      );
+    });
+  });
+  let openMessageSequence = 0;
+  $effect(() => {
+    const messageId = openMessageId;
+    if (!messageId) return;
+    const requestId = `live-open-${++openMessageSequence}`;
+    void tick().then(() =>
+      dispatchWindowEvent('chat:open-message', {
+        agentId: 'primary',
+        messageId,
+        requestId,
+      }),
+    );
+  });
   let sequence = 0;
   let finished = false;
   $effect(() => {
@@ -397,7 +603,7 @@
 {/if}
 <div
   style:height="{height}px"
-  style:width="640px"
+  style:width="{width}px"
   data-testid="fill-host"
   data-following={following}
   onscrollcapture={(event) => {
@@ -409,6 +615,9 @@
       following = isFollowingBottom(target);
   }}
 >
-  <ChatPanel {workspace} agentId={agent} isActive={active} />
+  <ChatPanel {workspace} agentId={agent} isActive={active} isPanelFocused={focused} />
 </div>
-<output data-testid="requests">{JSON.stringify({ requests, maxInFlight })}</output>
+<output data-testid="requests">{JSON.stringify({ requests, maxInFlight, inFlight })}</output>
+{#if captureFollowupActions}
+  <output data-testid="followup-actions" hidden>{JSON.stringify(followupActions)}</output>
+{/if}

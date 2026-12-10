@@ -364,6 +364,16 @@ export const selectPresenceOwnPrincipalId = store.createSelector(
   (state) => state.presence.ownPrincipalId,
 );
 
+/** The focused workspace tab when it is shared: only its roster is read on demand. */
+export const selectPresenceRosterTarget = store.createSelector((state): string | null => {
+  const workspaceId = state.tabState.currentTabId;
+  return workspaceId &&
+    state.tabState.openTabs[workspaceId] === true &&
+    sharedWorkspace(state, workspaceId)
+    ? workspaceId
+    : null;
+});
+
 /**
  * `${workspaceId}:${memberCount}` for every open workspace tab that is
  * shared — the saga's signal to (re)read `workspace.members.list`: a tab

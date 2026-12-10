@@ -52,6 +52,8 @@ const mockCatalogProfiles = vi.hoisted(() => ({
     remoteIncompatibility?: { reason: string; keys: string[] };
   }[],
 }));
+// Catalog `defaultNames`: a renamed original configuration by base provider id.
+const mockCatalogDefaultNames = vi.hoisted(() => ({ current: {} as Record<string, string> }));
 const mockDaemonAppOwned = vi.hoisted(() => ({ current: true }));
 // providerSettings slice state (profile sign-in statuses, §5.54).
 const mockProviderSettingsState = vi.hoisted(() => ({ current: undefined as unknown }));
@@ -139,6 +141,7 @@ vi.mock('$store/renderer/store', async () => {
       providerCatalog: {
         ...providerCatalog,
         profiles: createCollection('id', mockCatalogProfiles.current),
+        defaultNames: mockCatalogDefaultNames.current,
         byWorkspaceId: Object.fromEntries(
           ['ws-1', 'A', 'B']
             .filter((workspaceId) => !mockPendingWorkspaceCatalogs.current.includes(workspaceId))
@@ -186,6 +189,7 @@ vi.mock('$store/renderer/store', async () => {
         executorBackends: null,
         pending: {},
         failures: {},
+        dismissedSetupFailures: {},
       },
       ...mockRoleState.current,
     }),
@@ -277,19 +281,30 @@ const mockSvelteDispatch = vi.hoisted(() =>
   }),
 );
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', async () => {
-  const { readable } = await import('svelte/store');
-  const selectAgentSession = vi.fn(() => readable(undefined));
-  selectAgentSession.select = vi.fn(() => undefined);
-  return { selectAgentSession };
-});
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => {
+    const { readable } = await import('svelte/store');
+    const selectAgentSession = vi.fn(() => readable(undefined));
+    selectAgentSession.select = vi.fn(() => undefined);
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+      >()),
+      selectAgentSession,
+    };
+  },
+);
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => {
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
   const selectAgentSession = vi.fn(() => mockAgentSession$);
   selectAgentSession.select = vi.fn(() => undefined);
   const selectAgentReasoningEffort = vi.fn(() => reasoningEffort$);
   selectAgentReasoningEffort.select = vi.fn(() => get(reasoningEffort$));
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
     selectAgentSession,
     selectAgentReasoningEffort,
     selectAgentProvider: {
@@ -312,7 +327,10 @@ vi.mock('$lib/client', () => ({
   appClient: { agents: { setReasoningEffort: setReasoningEffortMock } },
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-slice', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-slice')
+  >()),
   updateSession: (agentId: string, fields: Record<string, unknown>) => ({
     type: 'agentSession/updateSession',
     payload: { agentId, fields },
@@ -326,7 +344,8 @@ vi.mock('$store/renderer/slices/model/model-utils', () => ({
   getModelsForProviderForLoadingState: vi.fn(),
 }));
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: () => readable(mockModelState.selectedModel),
   selectAvailableModels: () => readable(mockModelState.availableModels),
   selectAvailableModelsProviderId: () => readable(mockModelState.availableModelsProviderId),
@@ -352,14 +371,23 @@ const hasCheckedOnce$ = writable(true);
 const workspaceCatalogEpoch$ = writable(0);
 const providerEntriesOverride$ = writable<ProviderCatalogEntry[] | null>(null);
 const listedProviderIdsOverride$ = writable<string[] | null>(null);
-vi.mock('$store/renderer/slices/agent-availability/agent-availability-selectors', () => ({
-  selectHasCheckedOnce: () => hasCheckedOnce$,
-}));
+vi.mock(
+  '$store/renderer/slices/agent-availability/agent-availability-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-availability/agent-availability-selectors')
+    >()),
+    selectHasCheckedOnce: () => hasCheckedOnce$,
+  }),
+);
 
 // Daemon connection health ('healthy' | 'degraded' | 'down'); the D1(B)
 // no-provider surface is suppressed while the daemon is down.
 const daemonHealth$ = writable<'healthy' | 'degraded' | 'down'>('healthy');
-vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', () => ({
+vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/daemon-health/daemon-health-selectors')
+  >()),
   selectDaemonHealth: () => daemonHealth$,
   selectIsDaemonAppOwned: { select: () => mockDaemonAppOwned.current },
 }));
@@ -387,20 +415,27 @@ const mockAgentSession$ = writable<
     }
   | undefined
 >(undefined);
-// Raw `providers.enabled` map (settings-derived disabled state, intent#5737).
-// Empty by default: an absent entry is "not disabled", so existing tests that
-// only manipulate the enabled/available lists keep working unchanged.
+// The host's projected on/off map (`selectEnabledProviders`, from
+// `host.executionContext.enabledProviderIds`). Empty by default (host list
+// unknown), so existing tests that only manipulate the enabled/available
+// lists keep working unchanged.
 const enabledProvidersMap$ = writable<Record<string, boolean>>({});
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectActiveProviderId: () => activeProviderId$,
-  selectEnabledProviders: () => enabledProvidersMap$,
-  selectModelFetchProviderIds: () =>
-    derived(
-      [hasCheckedOnce$, enabledProviderIds$, availableEnabledProviderIds$],
-      ([checked, enabled, available]) => (checked ? available : enabled),
-    ),
-  selectAvailableEnabledProviderIds: () => availableEnabledProviderIds$,
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectActiveProviderId: () => activeProviderId$,
+    selectEnabledProviders: () => enabledProvidersMap$,
+    selectModelFetchProviderIds: () =>
+      derived(
+        [hasCheckedOnce$, enabledProviderIds$, availableEnabledProviderIds$],
+        ([checked, enabled, available]) => (checked ? available : enabled),
+      ),
+    selectAvailableEnabledProviderIds: () => availableEnabledProviderIds$,
+  }),
+);
 
 vi.mock('$shared/types/agent-session', () => ({
   getAgentProvider: vi.fn((session?: { provider?: string }) => session?.provider),
@@ -506,6 +541,7 @@ afterEach(() => {
   providerEntriesOverride$.set(null);
   listedProviderIdsOverride$.set(null);
   mockCatalogProfiles.current = [];
+  mockCatalogDefaultNames.current = {};
   mockDaemonAppOwned.current = true;
   mockProviderSettingsState.current = undefined;
 });
@@ -857,17 +893,17 @@ describe('ModelPicker guest / collaborator lock', () => {
     });
     const withMachine = (
       machine: Record<string, unknown> | null = machineRow(),
-      { labs = true }: { labs?: boolean } = {},
+      { supported = true }: { supported?: boolean } = {},
     ) => {
       Object.assign(mockRoleState.current, {
-        userPreferences: { labsRemoteAgentsEnabled: labs },
         remoteMachines: {
-          supported: true,
+          supported,
           machines: machine ? { 'node-mac': machine } : {},
           localFingerprint: null,
           executorBackends: null,
           pending: {},
           failures: {},
+          dismissedSetupFailures: {},
         },
       });
     };
@@ -928,6 +964,36 @@ describe('ModelPicker guest / collaborator lock', () => {
           'codex',
         ),
       );
+    });
+
+    it('hides a provider the machine offers but this backend never turned on', async () => {
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [
+              { id: 'codex', status: 'ready', models: ['gpt-5'] },
+              { id: 'unsloth', status: 'unknown', models: ['unsloth/Qwen3-8B-GGUF'] },
+            ],
+          },
+        }),
+      );
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByRole('tab', { name: /Codex/ })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: /Unsloth/ })).toBeNull();
+      expect(screen.queryByRole('option', { name: /Qwen3-8B/ })).toBeNull();
+    });
+
+    it('hides the default provider when the host has turned it off', async () => {
+      // The host's list decides; the default provider is no longer turned on locally.
+      mockModelState.defaultProviderId = 'codex';
+      enabledProvidersMap$.set({ auggie: true, codex: false, 'claude-code': true });
+      withMachine();
+      renderAgentPicker('gpt-5');
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByRole('tab', { name: /Claude Code/ })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: /Codex/ })).toBeNull();
+      expect(screen.queryByRole('option', { name: /gpt-machine-only/ })).toBeNull();
     });
 
     it('hides a profile that cannot be sent to the machine and keeps one that can', async () => {
@@ -1063,6 +1129,44 @@ describe('ModelPicker guest / collaborator lock', () => {
       await fireEvent.click(screen.getByRole('button'));
       expect(await screen.findByRole('option', { name: /opus/ })).toBeTruthy();
       expect(screen.getByRole('option', { name: /sonnet/ })).toBeTruthy();
+    });
+
+    it("lists an orchestrator runner's enabled providers in New Workspace", async () => {
+      // intent-cache → intent1: Claude Code is the only provider turned on;
+      // the runner also reports Unsloth, which the orchestrator never enabled.
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [
+              { id: 'claude-code', status: 'signed-in', models: ['opus', 'sonnet'] },
+              { id: 'unsloth', status: 'unknown', models: ['unsloth/Qwen3-8B-GGUF'] },
+            ],
+          },
+        }),
+      );
+      enabledProvidersMap$.set({ 'claude-code': true });
+      const principal = (mockRoleState.current as unknown as { principal: { snapshot: object } })
+        .principal;
+      principal.snapshot = { ...principal.snapshot, daemonMode: 'orchestrator' };
+      availableProviderOverride$.set(['claude-code']);
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async () => ({
+        models: [],
+      }));
+      render(ModelPicker, {
+        props: {
+          selectedModel: undefined,
+          providerId: 'unsloth',
+          machineId: 'node-mac',
+          showDefaultOption: true,
+          updateGlobalStore: false,
+          updateGlobalDefault: false,
+          portal: false,
+        },
+      });
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByTestId('model-picker-remote-header')).toBeTruthy();
+      expect(await screen.findByRole('tab', { name: /Claude Code/ })).toBeTruthy();
+      expect(screen.queryByRole('tab', { name: /Unsloth/ })).toBeNull();
     });
 
     it("never lists another machine's models in a machine's own picker", async () => {
@@ -1294,8 +1398,8 @@ describe('ModelPicker guest / collaborator lock', () => {
       expect(screen.getByRole('button').getAttribute('aria-disabled')).toBeNull();
     });
 
-    it('stays locked with the Labs flag off (no machine report to list)', async () => {
-      withMachine(machineRow(), { labs: false });
+    it('stays locked without remote machines (no machine report to list)', async () => {
+      withMachine(machineRow(), { supported: false });
       renderAgentPicker('gpt-5');
       expect(screen.getByRole('button').getAttribute('aria-disabled')).toBe('true');
     });
@@ -6513,6 +6617,9 @@ vi.mock(
     const { selectProviderCatalogEntries } =
       await import('$store/renderer/slices/provider-catalog/provider-catalog-selectors');
     return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-catalog/workspace-catalog-selectors')
+      >()),
       selectContextProviderEntries: () =>
         derived(
           [selectProviderCatalogEntries(), providerEntriesOverride$],
@@ -6742,11 +6849,22 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
     expect(screen.queryByTestId('model-picker-profile-loading')).toBeNull();
   });
 
-  it('labels the original configuration Default once its provider has profiles', async () => {
+  it('leaves the original configuration unlabeled once its provider has profiles', async () => {
     mockCatalogProfiles.current = [WORK];
     render(ModelPicker, { props: { selectedModel: 'gpt-5', providerId: 'codex', portal: false } });
+    await waitFor(() => expect(screen.getByRole('button').textContent).toMatch(/GPT-5/));
+    expect(screen.queryByTestId('model-picker-profile')).toBeNull();
+    const accessible =
+      screen.getByRole('button').querySelector('[aria-label]')?.getAttribute('aria-label') ?? '';
+    expect(accessible).not.toMatch(/Default|Codex/);
+  });
+
+  it('shows a renamed original configuration by its name', async () => {
+    mockCatalogProfiles.current = [WORK];
+    mockCatalogDefaultNames.current = { codex: 'Main' };
+    render(ModelPicker, { props: { selectedModel: 'gpt-5', providerId: 'codex', portal: false } });
     await waitFor(() =>
-      expect(screen.getByTestId('model-picker-profile').textContent).toBe('Default'),
+      expect(screen.getByTestId('model-picker-profile').textContent).toBe('Main'),
     );
   });
 

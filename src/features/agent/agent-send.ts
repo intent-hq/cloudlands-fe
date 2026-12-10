@@ -1,3 +1,5 @@
+import { isSteerUnsupportedError } from '$features/agent-steer/steer-unsupported';
+import { isAgentBusyError } from '$features/resume-cost/utils/agent-busy';
 import { loadChatTranscript } from './chat-read-service';
 import {
   selectSubmissionIsCurrent,
@@ -145,17 +147,23 @@ export async function sendMessage(
      */
     userAppMessageId?: string;
     /**
-     * Message priority for interrupt semantics. When "interrupt", preempts an
+     * Message priority for force-send (⌘Enter). "interrupt" preempts an
      * in-flight turn (PROTOCOL.md §5.5: cancels the turn keep-alive and delivers
-     * immediately instead of queueing). Used by force-send (⌘Enter).
+     * immediately instead of queueing). "steer" adds the message to the running
+     * turn without cancelling it (`agentSteer: 1`, "Steering a running turn").
      */
-    priority?: 'interrupt';
+    priority?: 'interrupt' | 'steer';
     /**
      * Opaque per-message payload persisted on the user message row
      * (PROTOCOL.md §5.5 `messageMetadata`). Used by the Q&A wizard to tag its
      * answer message `{ type: "question_answers", answeredQuestionsMessageId }`.
      */
     messageMetadata?: Record<string, unknown>;
+    /**
+     * Resume cost: compact the idle agent first and deliver this message after
+     * the compaction (`agent.compact { thenMessage }`, `agentCompact: 1`).
+     */
+    compactFirst?: boolean;
   } = {},
 ): Promise<void> {
   const admission = selectWorkspaceParticipationContext.select(appStore.state, workspace.id);
@@ -429,9 +437,29 @@ export async function sendMessage(
                 // persistence); legacy-only fields (messages, resetHistory,
                 // behaviorPrompt, specialist, personality) are no longer sent —
                 // edit/regenerate flows go through `agent.editAndRegenerate`.
-                const response = await backendRequest<Record<string, unknown>>(
-                  'agent.sendMessage',
-                  {
+                // Resume cost: Compact first sends the message as `thenMessage`
+                // of `agent.compact`; the daemon delivers it exactly once after
+                // the compaction ends, also when the compaction fails.
+                const compactThenSend = () =>
+                  backendRequest<Record<string, unknown>>('agent.compact', {
+                    agentId,
+                    workspaceId: workspace.id,
+                    thenMessage: {
+                      content,
+                      ...(supported && submission ? { messageId: submission.id } : {}),
+                      ...(options.imageBlocks?.length ? { imageBlocks: options.imageBlocks } : {}),
+                      ...(options.fileBlocks?.length ? { fileBlocks: options.fileBlocks } : {}),
+                      ...(options.messageMetadata
+                        ? { messageMetadata: options.messageMetadata }
+                        : {}),
+                      ...(options.noteIds?.length ? { noteIds: options.noteIds } : {}),
+                      ...(options.contextReferences?.length
+                        ? { contextReferences: options.contextReferences }
+                        : {}),
+                    },
+                  });
+                const sendOrdinary = (priority: typeof options.priority) =>
+                  backendRequest<Record<string, unknown>>('agent.sendMessage', {
                     agentId,
                     ...(supported && submission ? { messageId: submission.id } : {}),
                     workspaceId: workspace.id,
@@ -446,20 +474,48 @@ export async function sendMessage(
                     assistantMessageId,
                     userAppMessageId,
                     assistantAppMessageId,
-                    // Message priority for force-send interrupt (PROTOCOL.md §5.5)
-                    priority: options.priority,
+                    // Message priority for force-send interrupt or steer (PROTOCOL.md §5.5)
+                    priority,
                     // Opaque per-message tag persisted on the user row
                     // (PROTOCOL.md §5.5) — omitted entirely when absent so
                     // ordinary sends keep their exact request shape.
                     ...(options.messageMetadata
                       ? { messageMetadata: options.messageMetadata }
                       : {}),
-                  },
-                ).catch((error: unknown) => {
-                  if (!isCurrent()) return undefined;
-                  if (unslothModelSwitchFromError(error)) switchRefusal = error;
-                  throw error;
-                });
+                  });
+                // A turn started between the prompt and the click (a hook or
+                // monitor wake, a queue drain): the daemon queued nothing, so
+                // send the draft ordinarily, as the contract asks.
+                const sendWithPriority = (priority: typeof options.priority) =>
+                  options.compactFirst
+                    ? compactThenSend().catch((error: unknown) => {
+                        if (!isCurrent() || !isAgentBusyError(error)) throw error;
+                        logger.info('Compact refused (agent_busy); sending ordinarily', {
+                          agentId,
+                        });
+                        return sendOrdinary(priority);
+                      })
+                    : sendOrdinary(priority);
+                const response = await sendWithPriority(options.priority)
+                  .catch((error: unknown) => {
+                    // The agent lost steer support after the keypress: the
+                    // daemon stored nothing, so deliver once as an interrupt.
+                    if (
+                      options.priority !== 'steer' ||
+                      !isCurrent() ||
+                      !isSteerUnsupportedError(error)
+                    )
+                      throw error;
+                    logger.info('Steer refused (steer-unsupported); sending as interrupt', {
+                      agentId,
+                    });
+                    return sendWithPriority('interrupt');
+                  })
+                  .catch((error: unknown) => {
+                    if (!isCurrent()) return undefined;
+                    if (unslothModelSwitchFromError(error)) switchRefusal = error;
+                    throw error;
+                  });
                 if (!isCurrent()) return;
 
                 if (isInFlightPromptDedupResponse(response)) {
@@ -633,7 +689,8 @@ export async function sendMessage(
               },
               'send message',
               {
-                retries: supported ? 0 : 2,
+                // `agent.compact` is not idempotent: a retry would compact twice.
+                retries: supported || options.compactFirst ? 0 : 2,
                 notify: false,
                 context: { agentId, workspace: workspace.id },
               },

@@ -179,7 +179,6 @@ describe('UI component inventory gate', () => {
 
     expect(toggleGroup?.callers).toEqual([
       'src/features/hud/media-editor/recording/DockRecordingSendOptions.svelte',
-      'src/features/session-import/ImportSessionList.svelte',
       'src/features/settings/sections/AppearanceSettingsSection.svelte',
       'src/features/settings/sections/FontSettingsSection.svelte',
       'src/lib/component-catalog/CatalogControls.svelte',
@@ -452,6 +451,77 @@ describe('Button background override guard', () => {
         const audit = buildButtonBackgroundAudit(root);
         expect(audit).toMatchObject({ count: 0, ceiling: 0, findings: [], failures: [] });
         expect(runUiComponentAudit('check', root).stderr).not.toContain('<Button> without variant');
+      },
+    );
+  });
+
+  it('fails a Button whose solid bg-* class is replaced by its variant’s translucent hover or press fill', () => {
+    withFixtures(
+      {
+        'src/features/example/Float.svelte': [
+          '<Button variant="outline" class="bg-background">Fixture</Button>',
+          "<Button variant={floating ? 'outline' : 'ghost-light'} class={floating ? 'rounded-full bg-background shadow-(--elevation-raised)' : undefined}>Incident</Button>",
+          '<Button variant="tertiary" class="bg-muted hover:bg-muted">Press only</Button>',
+          '<Button {...{ variant: "neumorphic", class: "bg-card" }}>Spread</Button>',
+        ].join('\n'),
+      },
+      (root) => {
+        const audit = buildButtonBackgroundAudit(root);
+        expect(audit.findings).toEqual([
+          {
+            file: 'src/features/example/Float.svelte',
+            line: 1,
+            classes: ['bg-background'],
+            variant: 'outline',
+            translucentStates: ['active:bg-active', 'hover:bg-hover'],
+          },
+          {
+            file: 'src/features/example/Float.svelte',
+            line: 2,
+            classes: ['bg-background'],
+            variant: 'outline',
+            translucentStates: ['active:bg-active', 'hover:bg-hover'],
+          },
+          {
+            file: 'src/features/example/Float.svelte',
+            line: 3,
+            classes: ['bg-muted'],
+            variant: 'tertiary',
+            translucentStates: ['active:bg-active'],
+          },
+          {
+            file: 'src/features/example/Float.svelte',
+            line: 4,
+            classes: ['bg-card'],
+            variant: 'neumorphic',
+            translucentStates: ['active:bg-active', 'hover:bg-hover'],
+          },
+        ]);
+
+        const result = runUiComponentAudit('check', root);
+        expect(result.exitCode).toBe(1);
+        expect(result.stderr).toMatch(
+          /Float\.svelte:1: <Button variant="outline"> sets bg-background, but the variant's active:bg-active hover:bg-hover replace it with a translucent fill; use variant="solid"/,
+        );
+      },
+    );
+  });
+
+  it('passes solid Buttons on variants that tint above the fill or whose state fills are overridden', () => {
+    withFixtures(
+      {
+        'src/features/example/Solid.svelte': [
+          '<Button variant="floating" class="rounded-full">Floating</Button>',
+          '<Button variant="solid" class="bg-muted">Solid</Button>',
+          '<Button variant="ghost" class="bg-background">Ghost tints its inner surface</Button>',
+          '<Button variant="outline" class="bg-background hover:bg-background active:bg-background">Overridden</Button>',
+          '<Button variant="outline" class="bg-background/80 hover:bg-muted">Translucent</Button>',
+          '<Button variant={kind} class="bg-background">Runtime variant</Button>',
+          '<Button variant="primary" class="bg-primary">Filled</Button>',
+        ].join('\n'),
+      },
+      (root) => {
+        expect(buildButtonBackgroundAudit(root)).toMatchObject({ count: 0, failures: [] });
       },
     );
   });

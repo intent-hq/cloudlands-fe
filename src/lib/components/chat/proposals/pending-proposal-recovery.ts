@@ -1,11 +1,14 @@
 import type { PendingProposalRef } from '$shared/types';
 import type { Proposal } from '$shared/types/proposal';
+import { getProposalFromBlock } from '$shared/types/proposal-resource';
 import type { StoreState } from '$store/renderer/types';
+import { store } from '$store/renderer/store';
 import { selectAgentMessageById } from '$store/renderer/slices/agent-session/agent-session-selectors';
 import {
   classifyPendingProposalRefs,
   effectivelyPendingProposalRefs,
   missingPendingProposalMessageIds,
+  pendingProposalKeyOf,
   proposalsOf,
 } from './pending-proposals';
 import { rememberedProposalIdentity } from './proposal-action-handlers';
@@ -28,6 +31,30 @@ function refProposalBody(
     ref.messageId
   ]?.proposals?.find((entry) => entry.proposalId === ref.proposalId)?.proposal;
 }
+
+/** A ref's title, read the way the transcript reads its card (inline blocks included). */
+function refProposalTitle(
+  state: StoreState,
+  agentId: string,
+  ref: PendingProposalRef,
+): string | undefined {
+  const message = selectAgentMessageById.select(state, agentId, ref.messageId);
+  for (const block of message?.contentBlocks ?? []) {
+    const proposal = getProposalFromBlock(block);
+    if (proposal && pendingProposalKeyOf(proposal) === ref.proposalId)
+      return proposal.preview.title;
+  }
+  return refProposalBody(state, agentId, ref)?.preview.title;
+}
+
+/**
+ * Each ref's proposal title (undefined while its body is unavailable), following
+ * resident rows, loaded history segments and the recovery cache.
+ */
+export const selectPendingProposalTitles = store.createSelector(
+  (state, agentId: string, refs: readonly PendingProposalRef[]): Array<string | undefined> =>
+    refs.map((ref) => refProposalTitle(state, agentId, ref)),
+);
 
 /**
  * Card-keyed lifecycle id for a metadata ref: derived from the ref's proposal

@@ -40,15 +40,25 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: mocks.selector(() => mocks.workspaceEntity),
 }));
 
-vi.mock('$store/renderer/slices/accept-workflow/accept-workflow-selectors', () => ({
-  selectAcceptOperationPending: mocks.selector(() => mocks.gitOps.isResettingToTrunk),
-}));
+vi.mock(
+  '$store/renderer/slices/accept-workflow/accept-workflow-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/accept-workflow/accept-workflow-selectors')
+    >()),
+    selectAcceptOperationPending: mocks.selector(() => mocks.gitOps.isResettingToTrunk),
+  }),
+);
 
-vi.mock('$store/renderer/slices/git/git-selectors', () => ({
+vi.mock('$store/renderer/slices/git/git-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/git/git-selectors')>()),
   selectGitOperationFlags: mocks.selector(() => mocks.gitOps),
   selectPostMergeState: Object.assign(
     () => ({
@@ -61,7 +71,8 @@ vi.mock('$store/renderer/slices/git/git-selectors', () => ({
   ),
 }));
 
-vi.mock('$store/renderer/slices/changes/changes-slice', () => ({
+vi.mock('$store/renderer/slices/changes/changes-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-slice')>()),
   refreshAcceptChangesStatus: vi.fn((wsId: string) => ({
     type: 'changes/refreshAcceptChangesStatus',
     payload: wsId,
@@ -73,7 +84,8 @@ vi.mock('$store/renderer/slices/changes/changes-slice', () => ({
   refreshRequested: vi.fn((wsId: string) => ({ type: 'changes/refreshRequested', payload: wsId })),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/workspace/workspace-slice')>()),
   setWorkspaceEntity: vi.fn((entity: unknown) => ({
     type: 'workspace/setWorkspaceEntity',
     payload: entity,
@@ -81,7 +93,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
   loadWorkspacesRequested: vi.fn(() => ({ type: 'workspace/loadWorkspacesRequested' })),
 }));
 
-vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-slice', () => ({
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-slice')
+  >()),
   setShowCreateModal: vi.fn((val: boolean) => ({
     type: 'sidebarNav/setShowCreateModal',
     payload: val,

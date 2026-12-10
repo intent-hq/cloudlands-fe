@@ -27,7 +27,7 @@ import { createLogger } from '$lib/utils/client-logger';
 import { WORKSPACE_CHANNELS } from '$shared/ipc/channels';
 import type { Workspace, WorkspaceId } from '$shared/types';
 import { store as appStore } from '../../../store';
-import { bootstrapNewWorkspaceLayout } from '../../panel-layout/panel-layout-slice';
+import { resolveNewWorkspaceInitialAgent } from '../../panel-layout/panel-layout-slice';
 import {
   selectPrincipalActionContext,
   selectWorkspaceCreationVisible,
@@ -46,6 +46,7 @@ import {
 } from '../../workspace-create-progress/workspace-create-progress-slice';
 import { hydrateWorkspaceNavigation } from '../../workspace-navigation/workspace-navigation-slice';
 import { setWorkspaceEntity } from '../../workspace/workspace-slice';
+import { createWorkspaceWithLayout } from '../../workspace/sagas/create-workspace-saga';
 import { workspaceClient } from '../../workspace/utils/workspace.client';
 import { recordLastUsedSetupScript } from '$features/setup-scripts/last-used';
 import { importSession } from '$features/session-import/importable-sessions.client';
@@ -235,17 +236,9 @@ function* installWorkspace(
   workspace: Workspace,
   dispatch: typeof appStore.dispatch,
   agentId?: string,
+  resolveInitialAgent = false,
 ): SagaGenerator<void> {
   const { request } = action;
-  try {
-    const { getPanelLayoutManager } = yield* call(
-      () => import('$features/layout/panel-layout-adapter'),
-    );
-    if (!current(action, dispatch)) return;
-    getPanelLayoutManager(workspace.id).clearLayout();
-  } catch (error) {
-    logger.debug('Could not clear panel layout', { error });
-  }
   try {
     const { workspaceStorageManager } = yield* call(
       () => import('../../workspace/utils/workspace-storage-manager'),
@@ -258,16 +251,9 @@ function* installWorkspace(
   if (!current(action, dispatch)) return;
   yield* put(setWorkspaceEntity(workspace));
   if (agentId) yield* put(setInitialAgentId(workspace.id, agentId));
-  yield* put(
-    bootstrapNewWorkspaceLayout(
-      workspace.id,
-      agentId ?? null,
-      request.agentTitle,
-      request.coordinator,
-      undefined,
-      workspace.contextLinks ?? request.createRequest?.contextLinks ?? [],
-    ),
-  );
+  if (agentId && resolveInitialAgent) {
+    yield* put(resolveNewWorkspaceInitialAgent(workspace.id, agentId, request.agentTitle));
+  }
   yield* put(
     hydrateWorkspaceNavigation(workspace.id, {
       version: 2,
@@ -374,13 +360,18 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
       stage = 'create';
       if (!request.createRequest) throw new Error('missing-create-request');
       if (!current(action, dispatch)) throw new Error('initialization-cancelled');
-      const result = yield* call([workspaceClient, workspaceClient.create], {
-        ...request.createRequest,
-        progressId,
-      });
+      const result = yield* call(
+        createWorkspaceWithLayout,
+        {
+          ...request.createRequest,
+          progressId,
+        },
+        { agentTitle: request.agentTitle },
+      );
       if (!current(action, dispatch)) throw new Error('initialization-cancelled');
       const startOnNodeId = startOnPlacementNodeId(request.createRequest);
       let workspace: Workspace;
+      let resolveInitialAgent = false;
       if (!result.ok) {
         // A remote start failure after the workspace committed (PROTOCOL
         // nodes.md "Placement subset"): the workspace and its agent exist, so
@@ -406,6 +397,7 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
         // resumable and a retry installs this workspace instead of creating.
         workspaceId = launch.workspaceId;
         agentId = launch.agentId;
+        resolveInitialAgent = true;
         installPending = true;
         stage = 'post-create';
         const kept = yield* call(fetchCreatedWorkspace, launch.workspaceId);
@@ -433,9 +425,10 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
         // A failed import is resumable: a retry reads, imports and installs.
         installPending = true;
         agentId = yield* call(importSessionAgent, request, workspace.id);
+        resolveInitialAgent = true;
         if (!current(action, dispatch)) throw new Error('initialization-cancelled');
       }
-      yield* call(installWorkspace, action, workspace, dispatch, agentId);
+      yield* call(installWorkspace, action, workspace, dispatch, agentId, resolveInitialAgent);
       if (!current(action, dispatch)) throw new Error('initialization-cancelled');
       installPending = false;
     } else if (installPending && workspaceId) {
@@ -451,7 +444,7 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
         agentId = yield* call(importSessionAgent, request, workspaceId);
         if (!current(action, dispatch)) throw new Error('initialization-cancelled');
       }
-      yield* call(installWorkspace, action, kept.workspace, dispatch, agentId);
+      yield* call(installWorkspace, action, kept.workspace, dispatch, agentId, true);
       if (!current(action, dispatch)) throw new Error('initialization-cancelled');
       installPending = false;
     }

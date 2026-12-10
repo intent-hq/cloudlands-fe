@@ -26,7 +26,7 @@ import {
   VoiceRequestLocalAuthorizationSchema,
   VoiceTranscribeLocalSchema,
 } from '../../../main/ipc-schemas';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { Logger } from '../../../shared/logger';
 
 const logger = new Logger('VoiceLocalIPC');
@@ -280,7 +280,7 @@ export async function requestOsSpeechAuthorization(): Promise<
 export function registerVoiceLocalHandlers(): void {
   ipcMain.handle(
     VOICE_CHANNELS.LOCAL_AVAILABLE,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       VoiceLocalAvailableSchema,
       async () => ({
         success: true,
@@ -292,7 +292,7 @@ export function registerVoiceLocalHandlers(): void {
 
   ipcMain.handle(
     VOICE_CHANNELS.TRANSCRIBE_LOCAL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       VoiceTranscribeLocalSchema,
       async (_event, request) =>
         transcribeWithOsHelper(
@@ -307,7 +307,7 @@ export function registerVoiceLocalHandlers(): void {
 
   ipcMain.handle(
     VOICE_CHANNELS.REQUEST_LOCAL_AUTHORIZATION,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       VoiceRequestLocalAuthorizationSchema,
       async () => requestOsSpeechAuthorization(),
       VOICE_CHANNELS.REQUEST_LOCAL_AUTHORIZATION,

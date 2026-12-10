@@ -1,6 +1,7 @@
 import { onDestroy, onMount, tick, untrack } from 'svelte';
 import { spring } from '$lib/motion';
 import { onReducedMotionChange, prefersReducedMotion } from '$lib/utils/reduced-motion';
+import { clipBoxOf, clipInset, createClipCache } from './home-motion-clip';
 
 /** Capture before keyed lists update so identity survives moves between separate groups. */
 export function homeWorkspaceMotion(
@@ -37,30 +38,42 @@ export function homeWorkspaceMotion(
       previousScope = nextScope;
       if (!host) return;
       const nodes = () => Array.from(host.querySelectorAll<HTMLElement>('[data-home-workspace]'));
-      // Read all painted positions before cancelling interrupted motion.
+      // Read all painted positions before cancelling interrupted motion. Rows scrolled out
+      // of their list are recorded without a clone: they must never paint outside it.
+      const beforeClips = createClipCache();
       const before = new Map(
-        nodes().map((node) => [
-          node.dataset.homeWorkspace,
-          {
-            rect: node.getBoundingClientRect(),
-            radius: getComputedStyle(node).borderRadius,
-            clone: node.cloneNode(true) as HTMLElement,
-          },
-        ]),
+        nodes().map((node) => {
+          const rect = node.getBoundingClientRect();
+          const inset = clipInset(rect, clipBoxOf(node, host, beforeClips));
+          return [
+            node.dataset.homeWorkspace,
+            {
+              rect,
+              inset,
+              radius: getComputedStyle(node).borderRadius,
+              clone: inset ? (node.cloneNode(true) as HTMLElement) : null,
+            },
+          ];
+        }),
       );
       cancel();
       if (!sameScope || prefersReducedMotion(host.ownerDocument)) return;
       void tick().then(() => {
         if (run !== generation || !host.isConnected || prefersReducedMotion(host.ownerDocument))
           return;
-        const changes = nodes().map((node) => ({
-          node,
-          from: before.get(node.dataset.homeWorkspace),
-          to: node.getBoundingClientRect(),
-        }));
+        const afterClips = createClipCache();
+        const changes = nodes().map((node) => {
+          const to = node.getBoundingClientRect();
+          return {
+            node,
+            from: before.get(node.dataset.homeWorkspace),
+            to,
+            visible: clipInset(to, clipBoxOf(node, host, afterClips)) !== null,
+          };
+        });
         const present = new Set(changes.map(({ node }) => node.dataset.homeWorkspace));
-        for (const [id, { rect, clone }] of before) {
-          if (present.has(id) || !rect.height || !rect.width) continue;
+        for (const [id, { rect, inset, clone }] of before) {
+          if (present.has(id) || !clone || !inset || !rect.height || !rect.width) continue;
           clone.removeAttribute('data-home-workspace');
           clone.removeAttribute('id');
           clone.querySelectorAll('[id]').forEach((child) => child.removeAttribute('id'));
@@ -76,6 +89,7 @@ export function homeWorkspaceMotion(
             pointerEvents: 'none',
             transform: 'none',
             zIndex: '1',
+            clipPath: inset,
           });
           host.ownerDocument.body.append(clone);
           exiting.add(clone);
@@ -91,7 +105,8 @@ export function homeWorkspaceMotion(
           animation.onfinish = finish;
           animation.oncancel = finish;
         }
-        for (const { node, from, to } of changes) {
+        for (const { node, from, to, visible } of changes) {
+          if (!visible && !from?.inset) continue;
           if (!from && to.height && to.width) {
             const animation = node.animate([{ opacity: 0 }, { opacity: 1 }], {
               duration: spring.fast.settleMs,

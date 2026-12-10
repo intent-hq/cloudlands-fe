@@ -1,6 +1,6 @@
 import type { PullRequestInfo, Workspace, WorkspaceDiffSummary } from '$shared/types';
 import { WorkspaceStatusEnum } from '$shared/types';
-import { shallowEqual } from 'fast-equals';
+import { deepEqual, shallowEqual } from 'fast-equals';
 import {
   backendReconnected,
   workspaceDeleted,
@@ -9,6 +9,7 @@ import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
 import {
   addItem,
+  addItems,
   createCollection,
   getItem,
   type Collection,
@@ -163,6 +164,15 @@ export type WorkspaceEntityUpsertOptions = {
 export const setWorkspaceEntity = createAction<
   [workspace: Workspace, options?: WorkspaceEntityUpsertOptions]
 >('workspace/setWorkspaceEntity');
+
+/**
+ * Store many full workspace entities in one store update, each applied exactly
+ * as a plain `setWorkspaceEntity(workspace)` would be, in order. Every consumer
+ * of `setWorkspaceEntity` must handle this action too.
+ */
+export const setWorkspaceEntities = createAction<[workspaces: Workspace[]]>(
+  'workspace/setWorkspaceEntities',
+);
 
 /** Merge partial changes into an existing workspace entity. No-op if workspace not found. */
 export const updateWorkspaceEntity = createAction<[wsId: string, changes: Partial<Workspace>]>(
@@ -382,6 +392,44 @@ function mergeWorkspaceEnrichment(
     diskUsage: normalized.diskUsage ?? existing.diskUsage,
     diffSummary: mergeDiffSummary(existing.diffSummary, normalized.diffSummary),
   };
+}
+
+/**
+ * Plain entity upserts carry per-workspace `workspace.update`-style
+ * projections whose `pullRequests` is the unmerged stored list (§6.9) — union
+ * it with the current pool instead of replacing. An authoritative
+ * `workspace.get` read (`detailRead`) is applied as served.
+ */
+function mergeWorkspaceUpsert(
+  state: WorkspaceState,
+  workspace: Workspace,
+  detailRead: boolean,
+): { existing: Workspace | undefined; merged: Workspace } {
+  const existing = getWorkspaceById(state.workspaces, workspace.id);
+  const merged = applyPendingWorkspaceTitle(
+    state,
+    mergeWorkspaceEnrichment(existing, workspace, detailRead ? 'detail' : 'union'),
+  );
+  return { existing, merged };
+}
+
+/**
+ * True when a plain `setWorkspaceEntity(workspace)` would leave the stored row
+ * as it is, so a caller re-applying a bulk read can skip the dispatch. An
+ * absent key and an `undefined` one count as equal.
+ */
+export function isWorkspaceUpsertNoop(state: WorkspaceState, workspace: Workspace): boolean {
+  if (state.pendingDeletions[workspace.id] || workspace.pendingDeleteAt) return false;
+  const pushed = state.pushedTaskStats[workspace.id];
+  const { existing, merged } = mergeWorkspaceUpsert(
+    state,
+    pushed ? { ...workspace, taskStats: pushed } : workspace,
+    false,
+  );
+  if (!existing) return false;
+  return Object.entries(merged).every(([key, value]) =>
+    deepEqual(value, existing[key as keyof Workspace]),
+  );
 }
 
 function mergeLocalWorkspaceUpdate(existing: Workspace, changes: Partial<Workspace>): Workspace {
@@ -630,7 +678,11 @@ workspaceReducer.with(clearPendingCreation, (state, { payload: [wsId] }) => {
   if (next === state.pendingCreations) return state;
   return { ...state, pendingCreations: next };
 });
-workspaceReducer.with(setWorkspaceEntity, (state, { payload: [workspace, options] }) => {
+function applyWorkspaceEntity(
+  state: WorkspaceState,
+  workspace: Workspace,
+  options?: WorkspaceEntityUpsertOptions,
+): WorkspaceState {
   if (state.pendingDeletions[workspace.id])
     return workspace.canManage === false
       ? {
@@ -651,16 +703,8 @@ workspaceReducer.with(setWorkspaceEntity, (state, { payload: [workspace, options
   workspace = state.pushedTaskStats[workspace.id]
     ? { ...workspace, taskStats: state.pushedTaskStats[workspace.id] }
     : workspace;
-  const existing = getWorkspaceById(state.workspaces, workspace.id);
   const detailRead = options?.detailRead === true;
-  // Plain entity upserts carry per-workspace `workspace.update`-style
-  // projections whose `pullRequests` is the unmerged stored list (§6.9) —
-  // union it with the current pool instead of replacing. An authoritative
-  // `workspace.get` read (`detailRead`) is applied as served.
-  const merged = applyPendingWorkspaceTitle(
-    state,
-    mergeWorkspaceEnrichment(existing, workspace, detailRead ? 'detail' : 'union'),
-  );
+  const { existing, merged } = mergeWorkspaceUpsert(state, workspace, detailRead);
   // `upsertItem` shallow-merges over the stored item, so a field the detail
   // read omits would survive it; a detail read replaces the row outright.
   const workspaces = !existing
@@ -676,6 +720,36 @@ workspaceReducer.with(setWorkspaceEntity, (state, { payload: [workspace, options
         ? { ...state.detailHydrated, [workspace.id]: true }
         : state.detailHydrated,
   };
+}
+workspaceReducer.with(setWorkspaceEntity, (state, { payload: [workspace, options] }) =>
+  applyWorkspaceEntity(state, workspace, options),
+);
+workspaceReducer.with(setWorkspaceEntities, (state, { payload: [workspaces] }) => {
+  const fold = (start: WorkspaceState, rows: Workspace[]) =>
+    rows.reduce<WorkspaceState>((next, workspace) => applyWorkspaceEntity(next, workspace), start);
+  // Rows not yet stored are added in one `addItems` (each `addItem` copies the
+  // whole collection). Merging them against the starting state matches the
+  // per-row fold: only the collection changes between rows, and a new row's
+  // merge reads nothing from it but its own absent entry. Duplicate IDs take
+  // the plain fold so a later row merges over an earlier one.
+  if (new Set(workspaces.map((workspace) => workspace.id)).size !== workspaces.length)
+    return fold(state, workspaces);
+  const added: Workspace[] = [];
+  const rest: Workspace[] = [];
+  for (const workspace of workspaces) {
+    const fresh =
+      !state.pendingDeletions[workspace.id] &&
+      !workspace.pendingDeleteAt &&
+      !getWorkspaceById(state.workspaces, workspace.id);
+    (fresh ? added : rest).push(workspace);
+  }
+  if (added.length === 0) return fold(state, rest);
+  const merged = added.map((workspace) => {
+    const pushed = state.pushedTaskStats[workspace.id];
+    const row = pushed ? { ...workspace, taskStats: pushed } : workspace;
+    return mergeWorkspaceUpsert(state, row, false).merged;
+  });
+  return fold({ ...state, workspaces: addItems(state.workspaces, merged) }, rest);
 });
 workspaceReducer.with(workspacePullRequestsRefreshed, (state, { payload: [wsId, served] }) => {
   if (state.pendingDeletions[wsId]) return state;

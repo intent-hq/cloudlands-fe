@@ -12,15 +12,22 @@ import { parseCloudMachineState, type CloudMachineState } from './cloud-machines
  */
 
 export type RemoteMachineState =
-  'connected' | 'disconnected' | 'unreachable' | 'revoked' | 'update-required';
+  'connected' | 'standby' | 'unreachable' | 'revoked' | 'update-required';
 
 const REMOTE_MACHINE_STATES: readonly RemoteMachineState[] = [
   'connected',
-  'disconnected',
+  'standby',
   'unreachable',
   'revoked',
   'update-required',
 ];
+
+function parseRemoteMachineState(value: unknown): RemoteMachineState | null {
+  if (value === 'disconnected') return 'standby';
+  return REMOTE_MACHINE_STATES.includes(value as RemoteMachineState)
+    ? (value as RemoteMachineState)
+    : null;
+}
 
 interface RemoteMachinePlatform {
   os: string;
@@ -86,7 +93,7 @@ export interface RemoteMachine {
   capabilities?: RemoteMachineCapabilities;
   /**
    * Executor-link version negotiated at the machine's last bind, kept while it
-   * is disconnected; absent before the first bind (`remoteScripts: 1` backends).
+   * is on standby; absent before the first bind (`remoteScripts: 1` backends).
    */
   nodeProtocol?: number;
   observedAt?: string;
@@ -175,6 +182,105 @@ export type RemoteMachineUnexposeResult =
     }
   | RemoteMachineFailure;
 
+export type MachineTransferFailureCode =
+  | 'unsupported-source'
+  | 'unsupported-target'
+  | 'same-machine'
+  | 'not-owner'
+  | 'target-not-connected'
+  | 'failed';
+
+export interface MachineTransferRequest {
+  targetConnectionId: string;
+  includeRunners?: boolean;
+  includeHosts?: boolean;
+}
+
+export interface MachineTransferPreviewRunner {
+  id: string;
+  name: string;
+  status: 'preview' | 'skipped-self' | 'revoked';
+}
+
+export interface MachineTransferPreviewCloud {
+  id: string;
+  name: string;
+  provider: string;
+}
+
+export interface MachineTransferPreviewHost {
+  id: string;
+  label: string;
+  host: string;
+  port: number;
+  tcAddress?: string;
+  daemonMode?: 'regular' | 'node' | 'orchestrator';
+}
+
+export type MachineTransferPreviewResult =
+  | {
+      success: true;
+      sourceName: string;
+      targetName: string;
+      runners: MachineTransferPreviewRunner[];
+      cloudEntries: MachineTransferPreviewCloud[];
+      savedHosts: MachineTransferPreviewHost[];
+      strategy: MachineStrategy;
+      hasOrder: boolean;
+    }
+  | {
+      success: false;
+      code: MachineTransferFailureCode;
+      message?: string;
+    };
+
+export type MachineTransferItemStatus =
+  | 'copied'
+  | 'already-present'
+  | 'skipped-self'
+  | 'update-required'
+  | 'unreachable'
+  | 'revoked'
+  | 'failed';
+
+export interface MachineTransferRunnerOutcome {
+  id: string;
+  name: string;
+  status: MachineTransferItemStatus;
+  error?: string;
+}
+
+export interface MachineTransferCloudOutcome {
+  id: string;
+  name: string;
+  provider: string;
+  status: MachineTransferItemStatus;
+  error?: string;
+}
+
+export interface MachineTransferHostOutcome {
+  identity: string;
+  label: string;
+  status: MachineTransferItemStatus;
+  error?: string;
+}
+
+export type MachineTransferRunResult =
+  | {
+      success: true;
+      targetName: string;
+      runners: MachineTransferRunnerOutcome[];
+      cloudEntries: MachineTransferCloudOutcome[];
+      orderApplied: boolean;
+      strategyApplied: boolean;
+      savedHosts: MachineTransferHostOutcome[];
+    }
+  | {
+      success: false;
+      code: MachineTransferFailureCode;
+      message?: string;
+    };
+
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
@@ -251,7 +357,8 @@ function parseCapacity(value: unknown): RemoteMachineCapacity | undefined {
 export function parseRemoteMachine(value: unknown): RemoteMachine | null {
   if (!record(value) || !text(value.id) || !text(value.name) || !text(value.fingerprint))
     return null;
-  if (!REMOTE_MACHINE_STATES.includes(value.state as RemoteMachineState)) return null;
+  const state = parseRemoteMachineState(value.state);
+  if (!state) return null;
   if (!Number.isInteger(value.port) || !text(value.addedAt)) return null;
   const platform =
     record(value.platform) && text(value.platform.os) && text(value.platform.arch)
@@ -276,7 +383,7 @@ export function parseRemoteMachine(value: unknown): RemoteMachine | null {
     port: value.port as number,
     ...(tcAddress ? { tcAddress } : {}),
     fingerprint: value.fingerprint,
-    state: value.state as RemoteMachineState,
+    state,
     runningAgents: count(value.runningAgents),
     ...(capabilities ? { capabilities } : {}),
     ...(nodeProtocol !== undefined ? { nodeProtocol } : {}),
@@ -358,6 +465,18 @@ export function parseMachineOrder(value: unknown): MachineOrderRow[] | null {
     rows.push(parsed);
   }
   return rows;
+}
+
+/**
+ * The order the backend tries the ordered list in (PROTOCOL `methods/nodes.md`
+ * → "Machine strategy", `machineStrategy: 1`): the user's order, or the same
+ * rows ranked by load at create time.
+ */
+export type MachineStrategy = 'order' | 'leastBusy';
+
+/** Narrow a wire `strategy`; null for a missing or unknown value. */
+export function parseMachineStrategy(value: unknown): MachineStrategy | null {
+  return value === 'order' || value === 'leastBusy' ? value : null;
 }
 
 /** The key that names `row` in `remoteMachines.setOrder`. */

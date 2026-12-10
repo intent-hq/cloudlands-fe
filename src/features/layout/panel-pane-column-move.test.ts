@@ -15,15 +15,18 @@ const mocks = vi.hoisted(() => ({
   state: { panelLayout: { byWorkspaceId: {} } } as { panelLayout: PanelLayoutSliceState },
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
     dispatch: mocks.dispatch,
     get state() {
       return mocks.state;
     },
-  },
+  }),
 }));
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => ({
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+  >()),
   selectFocusedPanelId: { select: vi.fn() },
   selectPanels: { select: vi.fn() },
   selectAllTabs: { select: vi.fn() },

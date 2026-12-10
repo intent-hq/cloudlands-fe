@@ -130,6 +130,25 @@ describe('Home workspace PR status', () => {
     }
   });
 
+  it('marks the badge with the shared status kind', () => {
+    for (const [overrides, kind] of [
+      [{ isInMergeQueue: true }, 'queued'],
+      [{ mergeableState: 'dirty' }, 'conflict'],
+      [{ ciStatus: { total: 2, passed: 1, failed: 1, pending: 0 } }, 'ciFailed'],
+      [{}, 'open'],
+    ] as const) {
+      const view = render(HomeWorkspacePullBadge, {
+        workspace: workspace({ pullRequests: [pull(overrides)] }),
+      });
+      expect(
+        view.container
+          .querySelector('[data-home-workspace-pr-badge]')
+          ?.getAttribute('data-pr-status'),
+      ).toBe(kind);
+      view.unmount();
+    }
+  });
+
   it('shows Queued while a queued PR still has pending CI', () => {
     const view = render(HomeWorkspacePullBadge, {
       workspace: workspace({

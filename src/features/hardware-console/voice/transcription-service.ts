@@ -34,6 +34,7 @@ import { appClient } from '$lib/client';
 import type { VoiceTranscribeContext } from '$lib/client';
 import { OsTranscriptionError, transcribeWithOs } from '$features/voice/os-transcription-service';
 import { getWorkspaceVocabularyTerms } from '$features/voice/workspace-vocabulary-service';
+import { blobToWav } from '$features/voice/utils/wav-encoder';
 import {
   resolveEffectiveVoiceEngine,
   type EffectiveVoiceEngineInputs,
@@ -295,7 +296,8 @@ export function mergeOsContextualStrings(
  * to the daemon — the triggers gate that case up front, and the daemon's
  * no-key error toast covers any race. State is read at call time so a
  * settings change applies to the next dictation without re-wiring the
- * saga.
+ * saga. Local Whisper (`provider: "whisper"`) accepts only WAV, so the
+ * recording is converted with `blobToWav` and sent as `audio/wav` (§5.41).
  */
 async function transcribeWithSelectedEngine(
   audio: Blob,
@@ -308,6 +310,7 @@ async function transcribeWithSelectedEngine(
       voiceSettings?: EffectiveVoiceEngineInputs & {
         vocabulary?: string[] | null;
         language?: string | null;
+        available?: boolean;
       };
     }
   ).voiceSettings;
@@ -325,7 +328,51 @@ async function transcribeWithSelectedEngine(
       typeof language === 'string' && language.trim().length > 0 ? language.trim() : undefined,
     );
   }
-  return appClient.voice.transcribe(audio, mimeType, context, workspaceId);
+  // The provider the audio format is chosen for travels with the request, so
+  // the daemon cannot pick a different one from its global setting. Before
+  // the settings load, or when the daemon has no voice catalog, the local
+  // value is only the default: leave it out.
+  const provider =
+    voiceSettings && !voiceSettings.isLoading && voiceSettings.available === true
+      ? voiceSettings.provider
+      : undefined;
+  if (provider === 'whisper') {
+    let wav: ArrayBuffer;
+    try {
+      wav = await blobToWav(audio);
+    } catch (error) {
+      throw new WhisperAudioConversionError(error);
+    }
+    return appClient.voice.transcribe(
+      new Blob([wav], { type: WHISPER_MIME_TYPE }),
+      WHISPER_MIME_TYPE,
+      context,
+      workspaceId,
+      provider,
+    );
+  }
+  return appClient.voice.transcribe(audio, mimeType, context, workspaceId, provider);
+}
+
+/** Local Whisper decodes only WAV (PROTOCOL §5.41). */
+const WHISPER_MIME_TYPE = 'audio/wav';
+
+/** The recording could not be decoded to WAV for local Whisper; retrying cannot help. */
+class WhisperAudioConversionError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = 'WhisperAudioConversionError';
+  }
+}
+
+/** Local Whisper selected but its model is not downloaded (`voice-whisper-model-missing`, §5.41). */
+function isWhisperModelMissingError(error: unknown): boolean {
+  const data = (error as { data?: unknown })?.data;
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    (data as { code?: unknown }).code === 'voice-whisper-model-missing'
+  );
 }
 
 /**
@@ -355,7 +402,8 @@ function isNoApiKeyError(error: unknown): boolean {
  */
 function isRetryableTranscriptionError(error: unknown): boolean {
   if (error instanceof OsTranscriptionError) return !NON_RETRYABLE_OS_CODES.has(error.code);
-  if (isNoApiKeyError(error)) return false;
+  if (error instanceof WhisperAudioConversionError) return false;
+  if (isNoApiKeyError(error) || isWhisperModelMissingError(error)) return false;
   const data = (error as { data?: unknown })?.data;
   if (
     typeof data === 'object' &&
@@ -710,6 +758,12 @@ export async function handleFinishedRecording(
       // The user's explicit OS-engine choice is honored — never a silent
       // fallback to the cloud path — so an unavailable engine fails clearly.
       notify.error(m.hardwareConsole_voice_osUnavailable_error(), {
+        id: TRANSCRIPTION_TOAST_ID,
+        description: errorDetail(error),
+        action: voiceSettingsToastAction(),
+      });
+    } else if (isWhisperModelMissingError(error)) {
+      notify.error(m.hardwareConsole_voice_whisperModelMissing_error(), {
         id: TRANSCRIPTION_TOAST_ID,
         description: errorDetail(error),
         action: voiceSettingsToastAction(),

@@ -6,6 +6,7 @@
   import { onDestroy, untrack } from 'svelte';
   import { PROVIDERS_CHANNELS } from '$shared/ipc/channels';
   import ModelPicker from '../ModelPicker.svelte';
+  import ModelSwitchConfirmDialog from '../../ModelSwitchConfirmDialog.svelte';
   import * as Dialog from '$lib/components/ui/dialog';
   import { store } from '$store/renderer/store';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
@@ -29,6 +30,7 @@
     settleDelayMs = 0,
     multipleProviders = false,
     defaultProviderDisabled = false,
+    confirmSwitch = false,
     diagnostic,
   }: {
     placement?: 'settings' | 'composer' | 'modal';
@@ -38,6 +40,7 @@
     settleDelayMs?: number;
     multipleProviders?: boolean;
     defaultProviderDisabled?: boolean;
+    confirmSwitch?: boolean;
     diagnostic?: string;
   } = $props();
   let model = $state('reasoning-model');
@@ -46,6 +49,31 @@
   let settled = $state(0);
   let modalOpen = $state(true);
   let refreshRequests = $state<unknown[]>([]);
+  let switchDialog = $state<{
+    fromModelLabel: string;
+    toModelLabel: string;
+    resolve: (confirmed: boolean) => void;
+  } | null>(null);
+
+  function confirmModelChange(
+    _from: string | null | undefined,
+    _to: string | null,
+    labels?: { from: string; to: string; fromProviderId?: string; toProviderId?: string },
+  ): Promise<boolean> {
+    switchDialog?.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      switchDialog = {
+        fromModelLabel: labels?.from ?? model,
+        toModelLabel: labels?.to ?? '',
+        resolve,
+      };
+    });
+  }
+
+  function settleSwitchDialog(confirmed: boolean) {
+    switchDialog?.resolve(confirmed);
+    switchDialog = null;
+  }
 
   function commitReasoning(value: string | null): boolean {
     settled += 1;
@@ -123,6 +151,7 @@
       onModelChange={(value) => {
         model = value;
       }}
+      confirmModelChange={confirmSwitch ? confirmModelChange : undefined}
       portal={placement !== 'modal'}
       modalAware={placement === 'modal'}
       collisionBoundary={placement === 'modal' ? '[data-testid="picker-modal"]' : null}
@@ -156,3 +185,16 @@
     {@render picker()}
   </section>
 {/if}
+
+<ModelSwitchConfirmDialog
+  open={switchDialog !== null}
+  isProviderChange={false}
+  fromModelLabel={switchDialog?.fromModelLabel ?? ''}
+  toModelLabel={switchDialog?.toModelLabel ?? ''}
+  fromProviderName="OpenAI Codex"
+  toProviderName="OpenAI Codex"
+  fromProviderId="codex"
+  toProviderId="codex"
+  onConfirm={() => settleSwitchDialog(true)}
+  onCancel={() => settleSwitchDialog(false)}
+/>

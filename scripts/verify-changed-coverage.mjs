@@ -85,6 +85,8 @@ function credibleFileResults(results) {
       // A failure no failing file explains (teardown, leak check) voids its passes;
       // an interrupted check keeps the files that finished.
       if (invocation.checkEnd?.status === 'failed' && !invocation.failedFile) return false;
+      // Its files may have run on either side of a mid-run edit.
+      if (invocation.checkEnd?.status === 'source-changed') return false;
       return true;
     })
     .map((record) => ({

@@ -222,6 +222,12 @@ export interface AgentHistorySegment {
    * anchors their split) and while the window is attached.
    */
   holeRowsEstimate?: number;
+  /**
+   * First message pruned immediately after the kept window when a prepend
+   * exceeds `HISTORY_SEGMENT_MAX`. Lets condensed summarization tell whether
+   * the detached bottom edge cut mid-run or landed at a real request boundary.
+   */
+  trailingBoundaryMessage?: AgentMessage;
 }
 
 /**

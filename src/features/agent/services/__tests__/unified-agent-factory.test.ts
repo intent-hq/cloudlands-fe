@@ -11,6 +11,7 @@ import type { Workspace } from '$shared/types';
 import { AgentStatus } from '$shared/types';
 import { agentCircuitBreaker } from '$shared/services/agent-circuit-breaker';
 import { withLegacyPrincipal } from '../../../../test/fixtures/principal-state';
+import { withHostEnabledProviders } from '../../../../test/fixtures/host-enabled-providers';
 
 const { mockStoreDispatch, backendRequestMock, mockStoreState } = vi.hoisted(() => ({
   mockStoreDispatch: vi.fn(),
@@ -29,16 +30,18 @@ const { mockStoreDispatch, backendRequestMock, mockStoreState } = vi.hoisted(() 
 // Mock the BackendTransport seam: sendInitialMessage() calls
 // backendRequest("agent.sendMessage") directly (PROTOCOL.md §5.5) — no
 // mock-IPC STREAM_MESSAGE hop.
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: backendRequestMock,
-  backendSubscribe: vi.fn(async () => ({})),
-  backendUnsubscribe: vi.fn(async () => {}),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-  detectLiveStateCapability: vi.fn(async () => false),
-  isBackendAvailable: () => true,
-  BackendError: class BackendError extends Error {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: backendRequestMock,
+    backendSubscribe: vi.fn(async () => ({})),
+    backendUnsubscribe: vi.fn(async () => {}),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+    detectLiveStateCapability: vi.fn(async () => false),
+    isBackendAvailable: () => true,
+    BackendError: class BackendError extends Error {},
+  }),
+);
 
 // Mock configured app Store
 vi.mock('$store/renderer/store', async () => {
@@ -781,15 +784,19 @@ describe('UnifiedAgentFactory', () => {
 
   describe('active-provider availability guard (D1-B)', () => {
     it('refuses to create an agent when the active provider (implicit, no explicit config.provider) is confirmed unavailable', async () => {
-      mockStoreState.current = {
-        ...mockStoreState.current,
-        providerSettings: { enabledProviders: {} },
-        model: { defaultProviderId: 'claude-code' },
-        agentAvailability: {
-          hasCheckedOnce: true,
-          providerStatusMap: { 'claude-code': { available: false } },
+      // The host turns the active provider on; only availability differs.
+      mockStoreState.current = withHostEnabledProviders(
+        {
+          ...mockStoreState.current,
+          providerSettings: { enabledProviders: {} },
+          model: { defaultProviderId: 'claude-code' },
+          agentAvailability: {
+            hasCheckedOnce: true,
+            providerStatusMap: { 'claude-code': { available: false } },
+          },
         },
-      };
+        ['claude-code'],
+      ) as unknown as Record<string, unknown>;
 
       const result = await factory.createAgent(mockWorkspace, {
         name: 'Test Agent',
@@ -802,15 +809,19 @@ describe('UnifiedAgentFactory', () => {
     });
 
     it('creates the agent normally when the active provider is available', async () => {
-      mockStoreState.current = {
-        ...mockStoreState.current,
-        providerSettings: { enabledProviders: {} },
-        model: { defaultProviderId: 'claude-code' },
-        agentAvailability: {
-          hasCheckedOnce: true,
-          providerStatusMap: { 'claude-code': { available: true } },
+      // The host turns the active provider on; only availability differs.
+      mockStoreState.current = withHostEnabledProviders(
+        {
+          ...mockStoreState.current,
+          providerSettings: { enabledProviders: {} },
+          model: { defaultProviderId: 'claude-code' },
+          agentAvailability: {
+            hasCheckedOnce: true,
+            providerStatusMap: { 'claude-code': { available: true } },
+          },
         },
-      };
+        ['claude-code'],
+      ) as unknown as Record<string, unknown>;
 
       const result = await factory.createAgent(mockWorkspace, {
         name: 'Test Agent',

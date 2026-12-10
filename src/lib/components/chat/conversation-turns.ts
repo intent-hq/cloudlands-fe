@@ -1,11 +1,16 @@
 import type { AgentMessage } from '$shared/types';
 import { getAttentionNotice } from './attention-notice';
 import { renderedBlockText } from './prepare-message-blocks';
+import { isAutomaticMessage } from './event-wake-summary';
 import { foldRepeatedAdvisoryTurns } from './advisory-folding';
 
 export interface ConversationTurn {
+  /** Panel-local identity retained while pagination extends a partial response. */
+  responseKey?: string;
+  /** First original source row, retained for stable orphan human-response identity. */
+  firstMessageId?: string;
   userMessage: AgentMessage | null;
-  /** Assistant output and recognized system notices in transcript order. */
+  /** Assistant output, recognized notices, and human-response automatic inputs in order. */
   bodyMessages: AgentMessage[];
   /** Assistant-only projection for streaming, model selection, and completion UI. */
   assistantMessages: AgentMessage[];
@@ -122,15 +127,64 @@ function isInlineSystemNotice(message: AgentMessage): boolean {
   );
 }
 
+export interface ConversationTurnOptions {
+  /** Raw transcript rendering retains every original system row in order. */
+  preserveSystemRows?: boolean;
+  /** Automatic wakes continue the response to the most recent real human input. */
+  humanResponse?: boolean;
+  /** Unloaded history is a hard boundary even in human-response mode. */
+  historyGapBeforeGroupIndex?: number | null;
+  /** Reuse resident response identities when loading older source rows. */
+  previousResponseKeys?: ReadonlyMap<string, string>;
+  /** A repeated advisory wake that anchors the new-messages divider stays unfolded. */
+  keepMessageId?: string | null;
+}
+
+/** Share turn identity between rendering, navigation and the transcript index. */
+export function getConversationTurnKey(
+  turn: ConversationTurn,
+  groupKey: string | undefined,
+  groupIndex: number,
+  turnIndex: number,
+  { humanResponse = false }: ConversationTurnOptions = {},
+): string {
+  if (humanResponse && turn.responseKey) return turn.responseKey;
+  if (turn.userMessage) return turn.userMessage.id;
+  if (humanResponse) {
+    const firstId = turn.firstMessageId ?? turn.bodyMessages[0]?.id ?? turn.noticeMessages[0]?.id;
+    if (firstId) return `response-${firstId}`;
+  }
+  return `group-${groupKey ?? groupIndex}-turn-${turnIndex}`;
+}
+
 export function groupIntoTurns(
   messages: AgentMessage[],
-  { preserveSystemRows = false }: { preserveSystemRows?: boolean } = {},
+  { humanResponse = false, preserveSystemRows = false }: ConversationTurnOptions = {},
 ): ConversationTurn[] {
   const turns: ConversationTurn[] = [];
   let currentTurn: ConversationTurn | null = null;
 
   for (const message of messages) {
-    if (message.role === 'user') {
+    const automatic = humanResponse && isAutomaticMessage(message);
+    if (
+      humanResponse &&
+      !currentTurn &&
+      (automatic ||
+        message.role === 'assistant' ||
+        isTurnNotice(message) ||
+        isInlineSystemNotice(message))
+    ) {
+      currentTurn = {
+        firstMessageId: message.id,
+        userMessage: null,
+        bodyMessages: [],
+        assistantMessages: [],
+        noticeMessages: [],
+      };
+    }
+    if (automatic) {
+      currentTurn!.bodyMessages.push(message);
+    } else if (message.role === 'user') {
       if (currentTurn) turns.push(currentTurn);
       currentTurn = {
         userMessage: message,
@@ -185,30 +239,77 @@ export function groupIntoTurns(
 
 export function indexConversationTurns<
   TGroup extends { messages: AgentMessage[]; groupKey?: string },
->(
-  groups: TGroup[],
-  { keepMessageId }: { keepMessageId?: string | null } = {},
-): ConversationTurnIndex<TGroup> {
+>(groups: TGroup[], options: ConversationTurnOptions = {}): ConversationTurnIndex<TGroup> {
   const indexedGroups: Array<ConversationTurnGroup<TGroup>> = [];
   const globalIndexByTurnKey = new Map<string, number>();
   const turnKeyByMessageId = new Map<string, string>();
   let globalIndex = 0;
 
+  let previousTurn: ConversationTurn | null = null;
   groups.forEach((group, groupIndex) => {
-    const turns = foldRepeatedAdvisoryTurns(groupIntoTurns(group.messages), keepMessageId);
+    if (groupIndex === options.historyGapBeforeGroupIndex) previousTurn = null;
+    const turns = foldRepeatedAdvisoryTurns(
+      groupIntoTurns(group.messages, options),
+      options.keepMessageId,
+    );
+    if (options.humanResponse && previousTurn && turns[0]?.userMessage === null) {
+      const continuation = turns.shift()!;
+      previousTurn.bodyMessages.push(...continuation.bodyMessages);
+      previousTurn.assistantMessages.push(...continuation.assistantMessages);
+      previousTurn.noticeMessages.push(...continuation.noticeMessages);
+    }
     indexedGroups.push({ group, turns });
+    previousTurn = turns.at(-1) ?? previousTurn;
+  });
+
+  if (options.humanResponse && options.previousResponseKeys) {
+    const claimed = new Set<string>();
+    // A joined history gap must retain the latest answer's mounted response.
+    // Work backwards so an older partial response cannot claim its identity.
+    for (const { turns } of [...indexedGroups].reverse()) {
+      for (const turn of [...turns].reverse()) {
+        const sources = [
+          ...(turn.userMessage ? [turn.userMessage] : []),
+          ...turn.noticeMessages,
+          ...turn.bodyMessages,
+        ];
+        for (const source of sources.reverse()) {
+          const key = options.previousResponseKeys.get(source.id);
+          if (key && !claimed.has(key)) {
+            turn.responseKey = key;
+            claimed.add(key);
+            break;
+          }
+        }
+      }
+    }
+    // A newly discovered human boundary can split one former response. Its
+    // latest output keeps the mounted identity; allocate distinct keys for
+    // the other pieces even when their natural key was just reused above.
+    indexedGroups.forEach(({ group, turns }, groupIndex) => {
+      turns.forEach((turn, turnIndex) => {
+        if (turn.responseKey) return;
+        const natural = getConversationTurnKey(
+          turn,
+          group.groupKey,
+          groupIndex,
+          turnIndex,
+          options,
+        );
+        let key = natural;
+        let suffix = 1;
+        while (claimed.has(key)) key = `${natural}:split-${suffix++}`;
+        turn.responseKey = key;
+        claimed.add(key);
+      });
+    });
+  }
+
+  // Index after continuations are attached so later date groups retain their
+  // original message identities under the owning human response exactly once.
+  indexedGroups.forEach(({ group, turns }, groupIndex) => {
     turns.forEach((turn, turnIndex) => {
-      // Orphan turns key off the group's stable `groupKey` when present
-      // (scrollback composition — positional indexes shift on history
-      // prepends and would churn LazyTurn height caches), else the
-      // positional index (tail-only transcript, unchanged keys).
-      // PARTIAL stability: `turnIndex` is still the turn's position WITHIN
-      // the group, so a same-day prepend that inserts turns at the front of
-      // an existing group re-keys the following orphan turns (assistant-only
-      // turns; user-message turns key off the message id). Follow-up option:
-      // key orphan turns off their first message id.
-      const turnKey =
-        turn.userMessage?.id ?? `group-${group.groupKey ?? groupIndex}-turn-${turnIndex}`;
+      const turnKey = getConversationTurnKey(turn, group.groupKey, groupIndex, turnIndex, options);
       globalIndexByTurnKey.set(turnKey, globalIndex++);
       if (turn.userMessage) turnKeyByMessageId.set(turn.userMessage.id, turnKey);
       for (const message of turn.foldedMessages ?? []) {

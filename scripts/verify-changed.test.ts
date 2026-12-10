@@ -1,5 +1,6 @@
 // @verify-changed-triggers: vitest.config.ts, .gitignore, playwright.config.ts, test/actions-status-visual.spec.ts
 // @verify-changed-triggers: scripts/check-i18n-completeness.mjs, scripts/check-i18n-completeness.test.ts
+// @verify-changed-triggers: .github/workflows/intent-pr.yml, package.json, eslint.config.js
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
@@ -16,6 +17,8 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { load } from 'js-yaml';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   acquireVerificationLock,
@@ -23,18 +26,25 @@ import {
   classifyPackageJsonChange,
   collectChangedFiles,
   createVerificationPlan,
+  CT_RELATED_CAP,
+  ctFanOut,
   expandInputPaths,
   findRelatedCtTests,
+  importBase,
   lockTimeout,
   parseArgs,
   printPlan,
   runCli,
   runVerificationPlan as runPlanWithDiscovery,
+  STATIC_CI_PARITY,
   testRunner,
+  TYPE_AWARE_LINT_FILES,
   verificationLockKey,
   vitestExcludePatterns,
 } from './verify-changed.mjs';
+import { IMPORT_ALIASES, IMPORT_EXACT_ALIASES } from '../playwright/ct-import-aliases.mjs';
 import { SKIP_WORKFLOW_LINT_ENV } from './check-workflows.mjs';
+import { TRIGGER_DETECTOR_FILES } from './verify-changed-triggers.mjs';
 import { HELD_LOCK_ENV, lockOwner, worktreeCtPort } from './verification-lock.mjs';
 import { createCtGateFixture } from './test-fixtures/ct-gate.mjs';
 import { loadTransferSelectionFixtures } from './transfer-selection-fixtures.mjs';
@@ -604,6 +614,7 @@ describe('verification planning', () => {
     expect(plan.checks.map((check) => check.id)).toEqual([
       'prettier',
       'eslint',
+      'eslint-type-aware',
       'architecture',
       'knip',
       'tsc-renderer',
@@ -1789,7 +1800,7 @@ describe('verification planning', () => {
       expect(checks[0].args.slice(-2)).toEqual(['scripts/alpha.test.ts', 'src/zeta.test.ts']);
     });
 
-    it('scans the tree for markers and warns about undeclared suites without failing', () => {
+    it('scans the tree for markers and warns about unchanged undeclared suites', () => {
       const root = fixtureRoot({
         'src/preload/index.ts': '',
         'scripts/declared.test.ts': `// @verify-changed-triggers: src/preload/index.ts\nimport { it } from 'vitest';`,
@@ -1934,7 +1945,7 @@ describe('verification planning', () => {
     },
   );
 
-  it('selects a component test through the Svelte components its host imports, one hop only', () => {
+  it('selects a component test through every module its host reaches', () => {
     const root = fixtureRoot({
       'src/lib/__tests__/progress.ct.spec.ts': "import Host from './ProgressHost.svelte';",
       'src/lib/__tests__/ProgressHost.svelte':
@@ -1942,14 +1953,220 @@ describe('verification planning', () => {
       'src/lib/__tests__/fixtures.ts': '',
       'src/lib/Progress.svelte': "import Button from './Button.svelte';",
       'src/lib/Button.svelte': '<button />',
+      'src/lib/Unused.svelte': '<span />',
     });
     const ctTests = ['src/lib/__tests__/progress.ct.spec.ts'];
     const options = { root, ctTests };
 
-    expect(findRelatedCtTests(['src/lib/__tests__/ProgressHost.svelte'], options)).toEqual(ctTests);
-    expect(findRelatedCtTests(['src/lib/Progress.svelte'], options)).toEqual(ctTests);
-    expect(findRelatedCtTests(['src/lib/__tests__/fixtures.ts'], options)).toEqual([]);
-    expect(findRelatedCtTests(['src/lib/Button.svelte'], options)).toEqual([]);
+    for (const file of [
+      'src/lib/__tests__/ProgressHost.svelte',
+      'src/lib/Progress.svelte',
+      'src/lib/__tests__/fixtures.ts',
+      'src/lib/Button.svelte',
+    ]) {
+      expect(findRelatedCtTests([file], options), file).toEqual(ctTests);
+    }
+    expect(findRelatedCtTests(['src/lib/Unused.svelte'], options)).toEqual([]);
+  });
+
+  // cloudlands-fe#5160: floating-scroll-to-bottom.ct.spec.ts mounts
+  // ChatMessageNavigatorIntegrationHost.svelte, which reaches
+  // ScrollToBottomButton.svelte several imports deep; one hop missed it.
+  it('selects a component test that reaches a changed component through nested hosts', () => {
+    const spec = 'src/lib/components/chat/__tests__/floating.ct.spec.ts';
+    const unrelatedSpec = 'src/lib/components/chat/__tests__/other.ct.spec.ts';
+    const root = fixtureRoot({
+      'src/test/ct-test.ts': "import { motion } from './ct-motion';",
+      'src/test/ct-motion.ts': '',
+      [spec]:
+        "import { test } from '../../../../test/ct-test';\nimport Host from './IntegrationHost.svelte';",
+      'src/lib/components/chat/__tests__/IntegrationHost.svelte':
+        "<script>import Navigator from '../Navigator.svelte';</script>",
+      'src/lib/components/chat/Navigator.svelte':
+        "<script>import { panel } from '$lib/components/chat/panel';</script>",
+      'src/lib/components/chat/panel/index.ts':
+        "export { default as panel } from './Panel.svelte';",
+      'src/lib/components/chat/panel/Panel.svelte':
+        "<script>import { scroll } from './scroll.js';\nimport Navigator from '../Navigator.svelte';</script>",
+      'src/lib/components/chat/panel/scroll.ts':
+        "export const scroll = () => import('../ScrollToBottomButton.svelte');",
+      'src/lib/components/chat/ScrollToBottomButton.svelte': '<button />',
+      [unrelatedSpec]: "import { test } from '../../../../test/ct-test';",
+    });
+    const options = { root, ctTests: [spec, unrelatedSpec] };
+    const button = 'src/lib/components/chat/ScrollToBottomButton.svelte';
+
+    expect(findRelatedCtTests([button], options)).toEqual([spec]);
+    expect(createVerificationPlan([button], options).checks).toContainEqual(
+      expect.objectContaining({
+        id: 'ct-related',
+        args: ['run', 'test:ct', '--', '--retries=2', spec],
+      }),
+    );
+    expect(findRelatedCtTests(['src/test/ct-motion.ts'], options)).toEqual([]);
+    // A helper the harness re-exports could matter to any spec: it is a full-suite input.
+    const helper = createVerificationPlan(['src/test/ct-motion.ts'], options);
+    expect(helper.fullCtReasons).toEqual(['src/test/ct-motion.ts']);
+    expect(helper.checks.map((check) => check.id)).toContain('ct-full');
+  });
+
+  it('follows the icon compatibility aliases of the component test config', () => {
+    const spec = 'src/lib/__tests__/avatar.ct.spec.ts';
+    const root = fixtureRoot({
+      [spec]: "import Avatar from '../Avatar.svelte';",
+      'src/lib/Avatar.svelte':
+        "<script>import Fa from 'svelte-fa';\nimport { faUser } from '@fortawesome/free-solid-svg-icons';</script>",
+      'src/lib/components/shared/icons/fa-proxy.ts': '',
+      'src/lib/icons/phosphor-icons.ts': '',
+    });
+    const options = { root, ctTests: [spec] };
+    for (const file of [
+      'src/lib/components/shared/icons/fa-proxy.ts',
+      'src/lib/icons/phosphor-icons.ts',
+    ]) {
+      expect(findRelatedCtTests([file], options), file).toEqual([spec]);
+    }
+  });
+
+  // Every alias playwright-ct.config.ts sets must resolve through the same
+  // definitions the selection walk reads, or an edit to a shared source (such
+  // as fa-proxy.ts) silently selects no component tests (cloudlands-fe#5173).
+  it('resolves every component-test alias in the selection walk', () => {
+    const root = fixtureRoot({});
+    for (const [prefix, dir] of Object.entries(IMPORT_ALIASES)) {
+      expect(importBase(`${prefix}example.svelte`, 'src/lib/example.svelte', root)).toBe(
+        join(root, dir, 'example.svelte'),
+      );
+    }
+    for (const [pattern, target, example] of IMPORT_EXACT_ALIASES) {
+      expect(pattern.test(example)).toBe(true);
+      expect(importBase(example, 'src/lib/example.svelte', root)).toBe(join(root, target));
+    }
+  });
+
+  it('runs the full component suite, not a subset, when related specs pass the cap', () => {
+    const ctTests = Array.from(
+      { length: CT_RELATED_CAP + 1 },
+      (_, index) => `src/lib/__tests__/spec-${index}.ct.spec.ts`,
+    );
+    const root = fixtureRoot({
+      'src/lib/Shared.svelte': '<div />',
+      'src/lib/__tests__/Host.svelte': "<script>import Shared from '../Shared.svelte';</script>",
+      ...Object.fromEntries(ctTests.map((spec) => [spec, "import Host from './Host.svelte';"])),
+    });
+    const options = { root, ctTests };
+    const reason = `${CT_RELATED_CAP + 1} related component test specs (over the ${CT_RELATED_CAP}-spec cap)`;
+
+    const plan = createVerificationPlan(['src/lib/Shared.svelte'], options);
+    const ctChecks = plan.checks.filter((check) => check.id.startsWith('ct-'));
+    expect(ctChecks.map((check) => check.id)).toEqual(['ct-full']);
+    expect(plan.fullCtReasons).toEqual([reason]);
+
+    const skipped = createVerificationPlan(['src/lib/Shared.svelte'], {
+      ...options,
+      skipCtFull: true,
+    });
+    expect(skipped.checks.filter((check) => check.id.startsWith('ct-'))).toEqual([]);
+    expect(skipped.skipped).toMatchObject([{ id: 'ct-full', reasons: [reason] }]);
+
+    // A changed spec still runs when the sweep it is part of is deferred.
+    const withSpec = createVerificationPlan(['src/lib/Shared.svelte', ctTests[3]], {
+      ...options,
+      skipCtFull: true,
+    });
+    expect(withSpec.checks.filter((check) => check.id.startsWith('ct-'))).toMatchObject([
+      { id: 'ct-related', args: ['run', 'test:ct', '--', '--retries=2', ctTests[3]] },
+    ]);
+
+    const underCap = createVerificationPlan(['src/lib/Shared.svelte'], {
+      ...options,
+      ctTests: ctTests.slice(1),
+    });
+    expect(underCap.checks.find((check) => check.id === 'ct-related')?.args).toHaveLength(
+      4 + CT_RELATED_CAP,
+    );
+    expect(underCap.ctFanOut).toEqual([]);
+  });
+
+  it('attributes a wide component test fan-out to the importer that causes it', () => {
+    const hubSpecs = Array.from(
+      { length: CT_RELATED_CAP },
+      (_, index) => `src/lib/__tests__/hub-${index}.ct.spec.ts`,
+    );
+    const iconSpec = 'src/lib/__tests__/icon.ct.spec.ts';
+    const ctTests = [...hubSpecs, iconSpec];
+    const root = fixtureRoot({
+      'src/lib/Icon.svelte': '<svg />',
+      'src/lib/Unrelated.svelte': '<p />',
+      'src/lib/Card.svelte': "<script>import Icon from './Icon.svelte';</script>",
+      'src/lib/ToolLabel.svelte': "<script>import Icon from './Icon.svelte';</script>",
+      'src/lib/Feed.svelte': "<script>import ToolLabel from './ToolLabel.svelte';</script>",
+      [iconSpec]: "import Card from '../Card.svelte';",
+      ...Object.fromEntries(hubSpecs.map((spec) => [spec, "import Feed from '../Feed.svelte';"])),
+    });
+    const options = { root, ctTests };
+    const changed = ['src/lib/Icon.svelte', 'src/lib/Unrelated.svelte', iconSpec];
+
+    const [entry, ...rest] = ctFanOut(changed, options);
+    expect(rest).toEqual([]);
+    expect(entry).toMatchObject({
+      file: 'src/lib/Icon.svelte',
+      specs: CT_RELATED_CAP + 1,
+      via: 'src/lib/ToolLabel.svelte',
+      viaSpecs: CT_RELATED_CAP,
+    });
+    expect(entry.path.slice(0, 3)).toEqual([
+      'src/lib/Icon.svelte',
+      'src/lib/ToolLabel.svelte',
+      'src/lib/Feed.svelte',
+    ]);
+    expect(hubSpecs).toContain(entry.path[3]);
+    expect(entry.path).toHaveLength(4);
+
+    const plan = createVerificationPlan(changed, { ...options, skipCtFull: true });
+    expect(plan.ctFanOut).toEqual([entry]);
+    const lines: string[] = [];
+    printPlan(plan, true, (line: string) => lines.push(line));
+    expect(lines).toContain(
+      `  - src/lib/Icon.svelte: ${CT_RELATED_CAP + 1} spec(s), ${CT_RELATED_CAP} via src/lib/ToolLabel.svelte`,
+    );
+    expect(lines).toContain(`      ${entry.path.join(' -> ')}`);
+    expect(lines).toContainEqual(
+      expect.stringContaining('Playwright component tests (changed specs)'),
+    );
+  });
+
+  it('ignores comments and TypeScript type-only imports/exports in the CT import graph', () => {
+    const spec = 'src/lib/__tests__/widget.ct.spec.ts';
+    const root = fixtureRoot({
+      [spec]: "import Widget from '../Widget.svelte';",
+      'src/lib/Widget.svelte': `<script lang="ts">
+        import type { WidgetState } from './widget-types';
+        import { type HelperConfig, type ExtraType } from './helper-types';
+        import { type MixedType, runtimeFn } from './mixed';
+        // import { commented } from './commented-out';
+        /* import { blockCommented } from './block-commented'; */
+        void runtimeFn;
+      </script>`,
+      'src/lib/widget-types.ts':
+        "export type { DeepType } from './deep-types';\nexport interface WidgetState {}",
+      'src/lib/deep-types.ts': 'export type DeepType = string;',
+      'src/lib/helper-types.ts': 'export type HelperConfig = {}; export type ExtraType = number;',
+      'src/lib/mixed.ts': 'export type MixedType = string; export const runtimeFn = () => 1;',
+      'src/lib/commented-out.ts': 'export const commented = 1;',
+      'src/lib/block-commented.ts': 'export const blockCommented = 1;',
+    });
+    const options = { root, ctTests: [spec] };
+    for (const ignored of [
+      'src/lib/widget-types.ts',
+      'src/lib/deep-types.ts',
+      'src/lib/helper-types.ts',
+      'src/lib/commented-out.ts',
+      'src/lib/block-commented.ts',
+    ]) {
+      expect(findRelatedCtTests([ignored], options), ignored).toEqual([]);
+    }
+    expect(findRelatedCtTests(['src/lib/mixed.ts'], options)).toEqual([spec]);
   });
 
   it('selects preview-based behavior tests through imports without inferring sibling files', () => {
@@ -3080,6 +3297,7 @@ describe('skipped full component suite', () => {
         },
         record: true,
         identities,
+        sourceIdentity: () => identities().source,
         log: (line: string) => lines.push(line),
       },
     );
@@ -3518,14 +3736,21 @@ describe.each(['missing', 'obsolete'])('generated build input plan prerequisite 
 
 describe('static-only lane (--static)', () => {
   const REPO_WIDE = [
+    'i18n-strings',
+    'i18n-completeness',
+    'package-scripts',
     'knip',
+    'ui-components',
+    'design-cheatsheet',
+    'accessibility',
+    'architecture',
     'svelte-check',
     'tsc-renderer',
     'generate-build-config',
     'tsc-main',
     'generate-ipc-channels',
     'tsc-preload',
-    'test-types',
+    'vitest-ui-invariants',
   ];
   const gates = {
     checkNode: () => ({ ok: true, reason: null }),
@@ -3549,7 +3774,7 @@ describe('static-only lane (--static)', () => {
     expect(() => parseArgs(['--static', '--max-unit-files', '3'])).toThrow(/--static/);
   });
 
-  it('scopes Prettier and ESLint to changed files and never plans a test or architecture lane', () => {
+  it('scopes Prettier and ESLint to changed files and selects no test from the change', () => {
     const root = fixtureRoot({
       'src/lib/Widget.svelte': '<button />',
       'src/lib/Widget.test.ts': '',
@@ -3568,7 +3793,12 @@ describe('static-only lane (--static)', () => {
       ctTests: ['src/lib/Widget.ct.spec.ts'],
       static: true,
     });
-    expect(plan.checks.map((check) => check.id)).toEqual(['prettier', 'eslint', ...REPO_WIDE]);
+    expect(plan.checks.map((check) => check.id)).toEqual([
+      'prettier',
+      'eslint',
+      'eslint-type-aware',
+      ...REPO_WIDE,
+    ]);
     expect(plan.checks[0].args).toEqual(['exec', 'prettier', '--check', ...files.slice(0, 4)]);
     expect(plan.checks[1].args).toEqual(['exec', 'eslint', ...files.slice(1, 4)]);
     expect(plan.prerequisites).toEqual([]);
@@ -3586,8 +3816,76 @@ describe('static-only lane (--static)', () => {
     );
     expect(ids).toEqual(expect.arrayContaining(REPO_WIDE));
     expect(ids.filter((id) => !REPO_WIDE.includes(id))).toEqual(
-      ids.filter((id) => id === 'prettier' || id === 'eslint'),
+      ids.filter((id) => ['prettier', 'eslint', 'eslint-type-aware'].includes(id)),
     );
+  });
+
+  // A type-aware rule (no-floating-promises) can fail an unchanged caller when
+  // any module its program imports changes; CI's eslint lints every file. Pure
+  // renderer surfaces (.svelte, src/store/renderer/, src/lib/components/, tests)
+  // are excluded from tsconfig.main.json and tsconfig.preload.lint.json and skip it.
+  it.each(
+    (
+      [
+        ['src/main/index.ts', true],
+        ['src/features/chat/main/handler.ts', true],
+        ['src/shared/types.ts', true],
+        ['src/preload/index.template.ts', true],
+        // In tsconfig.main.json's program, outside the /main/ folders (review of #5296).
+        ['src/features/agent/agent-context.ipc.ts', true],
+        ['src/store/main/state.ts', true],
+        ['src/lib/utils/helper.ts', true],
+        ['src/lib/Widget.svelte', false],
+        ['src/lib/components/chat/ChatPanel.svelte', false],
+        ['src/lib/components/chat/response-activity.ts', false],
+        ['src/store/renderer/slices/agent-session/agent-session-slice.ts', false],
+        ['src/main/__tests__/handler.test.ts', false],
+        ['tsconfig.main.json', true],
+        ['tsconfig.preload.lint.json', true],
+        ['docs/guide.md', false],
+        ['scripts/tool.mjs', false],
+      ] as const
+    ).flatMap(([file, expected]) => [
+      ['static', file, expected] as const,
+      ['full', file, expected] as const,
+    ]),
+  )(
+    'the %s plan lints every type-aware main and preload file when %s changes: %s',
+    (mode, file, expected) => {
+      const root = fixtureRoot({ [file]: 'x' });
+      const check = createVerificationPlan([file], {
+        root,
+        ctTests: [],
+        declaredSuites: [],
+        static: mode === 'static',
+      }).checks.find((entry) => entry.id === 'eslint-type-aware');
+      expect(check?.args.slice(3) ?? null).toEqual(expected ? [...TYPE_AWARE_LINT_FILES] : null);
+    },
+  );
+
+  it('lints exactly the files that eslint.config.js lints with type information', () => {
+    // A child process: Vitest's transform rewrites the config's import.meta.url.
+    const source = `const { default: config } = await import(${JSON.stringify(
+      pathToFileURL(join(process.cwd(), 'eslint.config.js')).href,
+    )});
+console.log(JSON.stringify(config.filter((block) => block.languageOptions?.parserOptions?.project).flatMap((block) => block.files ?? [])));`;
+    const files = JSON.parse(
+      execFileSync(process.execPath, ['--input-type=module', '-e', source], { encoding: 'utf8' }),
+    );
+    expect(files.sort()).toEqual([...TYPE_AWARE_LINT_FILES].sort());
+  });
+
+  it('lints workflows only when a workflow input changes, like the full plan', () => {
+    const workflow = '.github/workflows/ci.yml';
+    const root = fixtureRoot({ [workflow]: 'on: push', 'src/a.ts': '' });
+    const plan = (file: string) =>
+      createVerificationPlan([file], { root, ctTests: [], static: true }).checks;
+    const architecture = plan(workflow).find((check) => check.id === 'architecture');
+    expect(architecture?.env).toEqual({ [SKIP_WORKFLOW_LINT_ENV]: '1' });
+    expect(plan(workflow).find((check) => check.id === 'workflows')?.env).toEqual({
+      [SKIP_WORKFLOW_LINT_ENV]: '0',
+    });
+    expect(plan('src/a.ts').map((check) => check.id)).not.toContain('workflows');
   });
 
   it('runs the repo-wide checks on a clean worktree instead of exiting 2', async () => {
@@ -3616,7 +3914,8 @@ describe('static-only lane (--static)', () => {
     expect(
       await runCli(['--static', 'src/missing.ts'], root, { log: () => {}, ...gates, runPlan }),
     ).toBe(0);
-    expect(planned).toEqual([REPO_WIDE]);
+    // A deleted source file can still change the type-aware programs.
+    expect(planned).toEqual([['eslint-type-aware', ...REPO_WIDE]]);
   });
 
   it('names the static mode on the first line of a run with changes', async () => {
@@ -3632,6 +3931,242 @@ describe('static-only lane (--static)', () => {
     );
     expect(lines).toContain(`  - ${committed}`);
   });
+});
+
+// verify:static passed twice on cloudlands-fe#5283, then CI's Type Check & Lint
+// failed on a UI invariant suite (validate:architecture) that it never ran.
+describe('static lane parity with CI Type Check & Lint', () => {
+  type Mapping = string | { check: string; note: string } | { skip: string };
+  type Entry = Mapping | { parts: Record<string, Mapping> };
+  type Step = { name?: string; run?: string; uses?: string };
+  type Check = { id: string; executable: string; args: string[] };
+
+  const label = (step: Step) => step.name ?? step.run?.trim() ?? step.uses!.replace(/@.*$/, '');
+  const PNPM_RUN = /^pnpm run ([\w:.-]+)$/;
+  const PNPM_RUN_LINK = /^node scripts\/pnpm-run\.mjs ([\w:.-]+)$/;
+
+  function parityGaps(
+    steps: Step[],
+    parity: Record<string, Entry>,
+    scripts: Record<string, string>,
+    checks: Check[],
+  ) {
+    const gaps: string[] = [];
+    const planned = new Map(checks.map((check) => [check.id, check]));
+    const words = (command: string[]) => [...command].sort().join(' ');
+    const verify = (where: string, mapping: Mapping, script?: string, run?: string) => {
+      if (typeof mapping === 'object' && 'skip' in mapping) {
+        if (!mapping.skip.trim()) gaps.push(`${where}: a skip needs a reason`);
+        return;
+      }
+      const id = typeof mapping === 'string' ? mapping : mapping.check;
+      const check = planned.get(id);
+      if (!check) gaps.push(`${where}: verify:static plans no ${id} check`);
+      else if (typeof mapping === 'object') {
+        if (!mapping.note.trim()) gaps.push(`${where}: a note needs a reason`);
+      } else if (script && (check.args[0] !== 'run' || check.args[1] !== script))
+        gaps.push(`${where}: ${id} does not run ${script}; add a note or map its parts`);
+      else if (
+        !script &&
+        run &&
+        words(run.trim().split(/\s+/)) !== words([check.executable, ...check.args])
+      )
+        gaps.push(`${where}: ${id} does not run \`${run.trim()}\`; add a note`);
+    };
+    const labels = steps.map(label);
+    for (const name of labels)
+      if (!(name in parity)) gaps.push(`${name}: neither covered nor skipped`);
+    for (const name of Object.keys(parity))
+      if (!labels.includes(name)) gaps.push(`${name}: no longer a step of the job`);
+    for (const step of steps) {
+      const name = label(step);
+      const entry = parity[name];
+      if (!entry) continue;
+      const script = step.run?.trim().match(PNPM_RUN)?.[1];
+      if (typeof entry !== 'object' || !('parts' in entry)) {
+        verify(name, entry, script, step.run);
+        continue;
+      }
+      const links = (script ? (scripts[script] ?? '').split('&&') : []).map((part) => {
+        const command = part.trim();
+        return {
+          key: command.match(PNPM_RUN_LINK)?.[1] ?? command,
+          script: command.match(PNPM_RUN_LINK)?.[1],
+        };
+      });
+      const keys = links.map((link) => link.key);
+      for (const link of links)
+        if (link.key in entry.parts)
+          verify(`${name} > ${link.key}`, entry.parts[link.key], link.script);
+        else gaps.push(`${name} > ${link.key}: neither covered nor skipped`);
+      for (const key of Object.keys(entry.parts))
+        if (!keys.includes(key)) gaps.push(`${name} > ${key}: no longer part of the step`);
+    }
+    return gaps;
+  }
+
+  const root = process.cwd();
+  const workflowJobs = (
+    load(readFileSync(join(root, STATIC_CI_PARITY.workflow), 'utf8')) as {
+      jobs: Record<string, { name: string; steps: Step[] }>;
+    }
+  ).jobs;
+  const staticJobs = STATIC_CI_PARITY.jobs.map((id) => workflowJobs[id]);
+  const allSteps = staticJobs.flatMap((job) => job.steps);
+  const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts;
+  // A changed script and workflow plan every conditional static check.
+  const checks: Check[] = createVerificationPlan(
+    ['scripts/verify-changed.mjs', STATIC_CI_PARITY.workflow],
+    { root, ctTests: [], static: true },
+  ).checks;
+
+  it('covers or names a reason for skipping every step of the static check jobs', () => {
+    expect(staticJobs.map((job) => job.name)).toEqual([
+      'Lint',
+      'Architecture Validation',
+      'Type Check & Main Build',
+    ]);
+    expect(parityGaps(allSteps, STATIC_CI_PARITY.steps, scripts, checks)).toEqual([]);
+  });
+
+  it('reports a step that the static lane neither covers nor skips', () => {
+    const withoutArchitecture = checks.filter(
+      (check) => !['architecture', 'vitest-ui-invariants'].includes(check.id),
+    );
+    expect(parityGaps(allSteps, STATIC_CI_PARITY.steps, scripts, withoutArchitecture)).toEqual([
+      'Architecture validation > lint:architecture: verify:static plans no architecture check',
+      'Architecture validation > test:ui-invariants: verify:static plans no vitest-ui-invariants check',
+    ]);
+    const added = [...allSteps, { name: 'New gate', run: 'pnpm run lint:new' }];
+    expect(parityGaps(added, STATIC_CI_PARITY.steps, scripts, checks)).toEqual([
+      'New gate: neither covered nor skipped',
+    ]);
+    const chained = {
+      ...scripts,
+      'validate:architecture': `${scripts['validate:architecture']} && node scripts/pnpm-run.mjs lint:new`,
+    };
+    expect(parityGaps(allSteps, STATIC_CI_PARITY.steps, chained, checks)).toEqual([
+      'Architecture validation > lint:new: neither covered nor skipped',
+    ]);
+  });
+
+  it('rejects a bare check id that does not run the step command, and an empty reason', () => {
+    const steps = [
+      { name: 'A', run: 'pnpm run lint:dead-code' },
+      { name: 'B', run: 'pnpm run check' },
+      { name: 'C', run: 'true' },
+      { name: 'D', run: 'bash scripts/other.sh' },
+    ];
+    const parity = { A: 'knip', B: 'knip', C: { skip: ' ' }, D: 'accessibility' };
+    expect(parityGaps(steps, parity, scripts, checks)).toEqual([
+      'B: knip does not run check; add a note or map its parts',
+      'C: a skip needs a reason',
+      'D: accessibility does not run `bash scripts/other.sh`; add a note',
+    ]);
+  });
+});
+
+// CI's lint:verify-changed-triggers fails on these; a local warning alone let
+// cloudlands-fe#5256 reach review and fail CI (Type Check & Lint run 46810401886).
+describe('trigger header gate', () => {
+  const undeclared = 'scripts/undeclared.test.ts';
+  const reads = `import { readFileSync } from 'node:fs';\nreadFileSync(process.cwd() + '/package.json', 'utf8');`;
+  const gates = {
+    checkNode: () => ({ ok: true, reason: null }),
+    checkDeps: () => ({ ok: true, reason: null }),
+    ensureI18n: async () => ({ ok: true, reason: null }),
+  };
+  const blocking = (files: string[], root: string, isStatic: boolean) =>
+    createVerificationPlan(files, {
+      root,
+      ctTests: [],
+      static: isStatic,
+    }).blockingTriggerViolations.map((entry: { path: string }) => entry.path);
+
+  it.each([false, true])('blocks a changed undeclared suite (static: %s)', (isStatic) => {
+    const root = fixtureRoot({ [undeclared]: reads });
+    const plan = createVerificationPlan([undeclared], { root, ctTests: [], static: isStatic });
+    expect(plan.blockingTriggerViolations).toEqual([
+      {
+        path: undeclared,
+        message: expect.stringContaining('declares no @verify-changed-triggers:'),
+        hint: expect.stringContaining('@verify-changed-exempt: <reason>'),
+      },
+    ]);
+  });
+
+  it.each([false, true])('accepts changed suites with a header (static: %s)', (isStatic) => {
+    const declared = 'scripts/declared.test.ts';
+    const exempt = 'scripts/exempt.test.ts';
+    const root = fixtureRoot({
+      [declared]: `// @verify-changed-triggers: package.json\n${reads}`,
+      [exempt]: `// @verify-changed-exempt: reads only its fixture\n${reads}`,
+    });
+    expect(blocking([declared, exempt], root, isStatic)).toEqual([]);
+  });
+
+  it.each([false, true])('only warns about an unchanged suite (static: %s)', (isStatic) => {
+    const root = fixtureRoot({ [undeclared]: reads, 'src/lib/a.ts': '' });
+    expect(blocking(['src/lib/a.ts'], root, isStatic)).toEqual([]);
+    if (isStatic) return;
+    const plan = createVerificationPlan(['src/lib/a.ts'], { root, ctTests: [] });
+    const lines: string[] = [];
+    printPlan(plan, true, (line: string) => lines.push(line));
+    expect(lines.filter((line) => line.includes('warning'))).toHaveLength(1);
+  });
+
+  it.each([...TRIGGER_DETECTOR_FILES].flatMap((file) => [false, true].map((s) => [file, s])))(
+    'blocks every violation when %s changes (static: %s)',
+    (detector, isStatic) => {
+      const root = fixtureRoot({ [undeclared]: reads, [detector]: '' });
+      expect(blocking([detector], root, isStatic)).toEqual([undeclared]);
+    },
+  );
+
+  it.each(['untracked', 'renamed'])('fails on an undeclared suite that is %s', async (kind) => {
+    const root = gitRepository();
+    const target = kind === 'renamed' ? 'scripts/renamed.test.ts' : undeclared;
+    mkdirSync(join(root, 'scripts'), { recursive: true });
+    writeFileSync(join(root, undeclared), reads);
+    if (kind === 'renamed') {
+      git(root, 'add', undeclared);
+      git(root, 'commit', '-q', '-m', 'an undeclared suite on main');
+      trackOriginMain(root);
+      git(root, 'checkout', '-q', '-b', 'feature');
+      git(root, 'mv', undeclared, target);
+      git(root, 'commit', '-q', '-m', 'rename it');
+    } else {
+      trackOriginMain(root);
+    }
+    await expect(runCli(['--dry-run'], root, { log: () => {}, ...gates })).rejects.toThrow(
+      new RegExp(`\\n  ${target.replaceAll('.', '\\.')}\\n`),
+    );
+  });
+
+  it.each([[[]], [['--static']], [['--dry-run']], [['--resolved-plan']]])(
+    'prints the plan, then fails naming the file and the fix before any check runs (%j)',
+    async (argv: string[]) => {
+      const root = gitRepository();
+      trackOriginMain(root);
+      git(root, 'checkout', '-q', '-b', 'feature');
+      mkdirSync(join(root, 'scripts'), { recursive: true });
+      writeFileSync(join(root, undeclared), reads);
+      git(root, 'add', undeclared);
+      git(root, 'commit', '-q', '-m', 'add an undeclared suite');
+      const lines: string[] = [];
+      const planned: unknown[] = [];
+      const runPlan = async (plan: unknown) => {
+        planned.push(plan);
+      };
+      await expect(
+        runCli(argv, root, { log: (line) => lines.push(line), ...gates, runPlan }),
+      ).rejects.toThrow(
+        /1 vitest suite\(s\) in this change[\s\S]*lint:verify-changed-triggers[\s\S]*scripts\/undeclared\.test\.ts\n[\s\S]*fix: add `\/\/ @verify-changed-triggers:/,
+      );
+      expect(lines).toContain(`  - ${undeclared}`);
+      expect(planned).toEqual([]);
+    },
+  );
 });
 
 describe('package.json lane selection', () => {

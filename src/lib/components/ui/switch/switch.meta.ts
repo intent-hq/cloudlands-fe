@@ -10,6 +10,7 @@ export const switchMetadata = {
   category: 'primitive',
   owner: '007-B2',
   callers: [
+    'src/features/remote-machines/MachineStrategyPicker.svelte',
     'src/features/settings/sections/AnimationsSettingsSection.svelte',
     'src/features/settings/sections/UpdatesSettingsSection.svelte',
     'src/lib/component-catalog/ChatPolishGeometryControls.svelte',
@@ -20,6 +21,7 @@ export const switchMetadata = {
     'src/lib/components/patterns/settings/custom-controls.ts',
     'src/lib/components/patterns/settings/types.ts',
     'src/lib/components/workspace/initializer/BranchSelector.svelte',
+    'src/lib/components/workspace/initializer/ForgeRepoCreateForm.svelte',
     'src/lib/components/workspace/initializer/InitializeGitToggle.svelte',
     'src/lib/components/workspace/sidebar/FileChangesSection.svelte',
     'src/lib/components/workspace/sidebar/McpServersSection.svelte',

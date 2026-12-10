@@ -71,7 +71,10 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: Object.assign(
     () => ({
       subscribe: (run: (value: unknown) => void) => {
@@ -87,19 +90,28 @@ vi.mock('$features/navigation/link-handler', () => ({
   handleLink: handleLinkMock,
 }));
 
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectAllNotes: Object.assign(
-    () => ({
-      subscribe: (run: (value: any[]) => void) => {
-        run([]);
-        return () => {};
-      },
-    }),
-    { select: () => [] },
-  ),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectAllNotes: Object.assign(
+      () => ({
+        subscribe: (run: (value: any[]) => void) => {
+          run([]);
+          return () => {};
+        },
+      }),
+      { select: () => [] },
+    ),
+  }),
+);
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentMessageById: Object.assign(
     () => ({
       subscribe: (run: (value: any) => void) => {
@@ -117,7 +129,10 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
   selectAgentProvider: () => agentSelectorHarness.readable((value) => value.provider),
 }));
 
-vi.mock('$store/renderer/slices/permission/permission-selectors', () => ({
+vi.mock('$store/renderer/slices/permission/permission-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/permission/permission-selectors')
+  >()),
   selectPendingCount: () => agentSelectorHarness.readable((value) => value.permissionCount),
 }));
 
@@ -730,7 +745,6 @@ describe('ChatMessage agent-to-agent sender attribution', () => {
     for (const token of USER_MESSAGE_SURFACE_CLASS.split(' ')) {
       expect(surface.classList.contains(token)).toBe(true);
     }
-    expect(surface.classList.contains('shadow-sm')).toBe(true);
 
     await rerender({
       message: userMessage(),

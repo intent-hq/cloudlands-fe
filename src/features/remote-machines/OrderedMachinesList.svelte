@@ -5,6 +5,7 @@
   The owner reorders by dragging a row's handle or with the Move up / Move
   down items of its menu; each move sends the whole list. Members read it.
   The caller renders each row's content and merges the controls it gets.
+  With `machineStrategy: 1` the runner order switch sits below the rows.
 -->
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
@@ -17,11 +18,13 @@
     machineOrderId,
     type MachineOrderKey,
     type MachineOrderRow,
+    type MachineStrategy,
   } from '$shared/types/remote-machines';
   import { store as appStore } from '$store/renderer/store';
   import type { MachineOrderControls } from './machine-order-controls';
   import { moveMachineOrder, stepMachineOrder } from './machine-order';
   import { machineOrderSetRequested } from './remote-machines-slice';
+  import MachineStrategyPicker from './MachineStrategyPicker.svelte';
 
   const MOVE_UP = 'order:move-up';
   const MOVE_DOWN = 'order:move-down';
@@ -31,6 +34,8 @@
     backendLabel,
     owner,
     saving = false,
+    strategy = null,
+    strategySaving = false,
     machineRow,
     footer,
   }: {
@@ -40,12 +45,17 @@
     owner: boolean;
     /** A reorder is in flight: moves wait for it. */
     saving?: boolean;
+    /** Where new agents start (`machineStrategy: 1`); null hides the picker. */
+    strategy?: MachineStrategy | null;
+    /** A strategy change is in flight. */
+    strategySaving?: boolean;
     machineRow: Snippet<[MachineOrderRow, MachineOrderControls]>;
     /** Extra content after the rows (a new cloud entry's setup form). */
     footer?: Snippet;
   } = $props();
 
-  const canReorder = $derived(owner && rows.length > 1);
+  const showHandles = $derived(owner && rows.length > 1 && strategy !== 'leastBusy');
+  const canReorder = $derived(showHandles && !strategySaving);
   let draggedId = $state<string | null>(null);
   let dragOverId = $state<string | null>(null);
   let dragOverPosition = $state<'before' | 'after' | null>(null);
@@ -53,7 +63,7 @@
   let listElement = $state<HTMLElement | null>(null);
 
   function send(order: MachineOrderKey[] | null, id: string) {
-    if (!order || saving) return false;
+    if (!order || saving || !canReorder) return false;
     appStore.dispatch(machineOrderSetRequested(order));
     const position = order.findIndex((key) => machineOrderId(key) === id) + 1;
     const name = rows.find((entry) => machineOrderId(entry) === id)?.name ?? '';
@@ -106,7 +116,7 @@
   }
 
   function handleDragStart(event: DragEvent, id: string) {
-    if (saving) {
+    if (saving || !canReorder) {
       event.preventDefault();
       return;
     }
@@ -188,11 +198,11 @@
           )}
           data-machine-order-row={id}
           data-machine-order-kind={item.kind}
-          data-dragging={draggedId === id || undefined}
+          data-dragging={(canReorder && draggedId === id) || undefined}
           ondragover={canReorder ? (event) => handleDragOver(event, id) : undefined}
           ondrop={canReorder ? (event) => handleDrop(event, id) : undefined}
         >
-          {#if dragOverId === id && dragOverPosition}
+          {#if canReorder && dragOverId === id && dragOverPosition}
             <div
               data-machine-order-insertion
               data-position={dragOverPosition}
@@ -202,14 +212,16 @@
               )}
             ></div>
           {/if}
-          {#if canReorder}
+          {#if showHandles}
             <!-- svelte-ignore a11y_no_static_element_interactions (pointer drag handle; the row menu holds the keyboard equivalent) -->
             <span
               class={cn(
                 'flex w-6 shrink-0 items-start justify-center pt-4 pl-2 text-muted-foreground',
-                saving ? 'cursor-default opacity-50' : 'cursor-grab active:cursor-grabbing',
+                saving || !canReorder
+                  ? 'cursor-default opacity-50'
+                  : 'cursor-grab active:cursor-grabbing',
               )}
-              draggable={saving ? 'false' : 'true'}
+              draggable={canReorder && !saving ? 'true' : 'false'}
               aria-hidden="true"
               data-machine-order-handle
               ondragstart={(event) => handleDragStart(event, id)}
@@ -226,6 +238,9 @@
     </ListView>
     {@render footer?.()}
   </div>
+  {#if strategy}
+    <MachineStrategyPicker {strategy} {owner} saving={strategySaving} />
+  {/if}
   {#if canReorder}
     <span class="sr-only" aria-live="polite">{announcement}</span>
   {/if}

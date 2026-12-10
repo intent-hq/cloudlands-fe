@@ -1,6 +1,52 @@
-import { expect, test } from '../../test/ct-test';
+import { expect, installPausedClock, test } from '../../test/ct-test';
 import Preview from './home.preview.svelte';
 import IntegrationPreview from './home-integrations.preview.svelte';
+
+for (const scenario of ['populated', 'board'] as const) {
+  test(`Home ${scenario === 'board' ? 'board' : 'list'} reveals only clipped workspace titles`, async ({
+    mount,
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 1140, height: 860 });
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    await page.evaluate(() => {
+      document.documentElement.classList.remove('light');
+      document.documentElement.classList.add('dark');
+    });
+    const component = await mount(Preview, { props: { scenario, height: 860 } });
+    const workspace = component.locator('[data-home-workspace="home-review"]');
+    const shortTitle = 'Onboarding';
+    const longTitle =
+      'Review the new onboarding flow and document every accessibility improvement for the next release';
+    const rename = (value: string) =>
+      page.evaluate(
+        (title) => window.__homeWorkspacePreview!.setTitle('home-review', title),
+        value,
+      );
+
+    await rename(longTitle);
+    await workspace.getByText(longTitle, { exact: true }).hover();
+    await expect(page.getByRole('tooltip').filter({ hasText: longTitle }).first()).toBeVisible();
+    await testInfo.attach('clipped-title', {
+      body: await page.screenshot(),
+      contentType: 'image/png',
+    });
+
+    await rename(shortTitle);
+    const shortLabel = workspace.getByText(shortTitle, { exact: true });
+    await expect(shortLabel).toBeVisible();
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await page.mouse.move(0, 0);
+    await installPausedClock(page);
+    await shortLabel.hover({ force: true });
+    await page.clock.runFor(800);
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await testInfo.attach('fitting-title', {
+      body: await page.screenshot(),
+      contentType: 'image/png',
+    });
+  });
+}
 
 for (const theme of ['light', 'dark'] as const) {
   test(`Home destination labels remain readable after keyboard selection in ${theme} mode`, async ({
@@ -264,7 +310,9 @@ test('Home board right-click menu pins the chosen card and restores focus', asyn
   const card = board.locator('[data-home-workspace="home-complete"]');
   await card.click({ button: 'right' });
   await expect(component.locator('[data-home-detail]')).toHaveCount(0);
-  await expect(page.getByRole('menuitem', { name: 'Archive', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('menuitem', { name: 'Archive Workspace', exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole('menuitem', { name: 'Delete Workspace…', exact: true }),
   ).toBeVisible();
@@ -335,7 +383,9 @@ test('Home board archived cards offer restore', async ({ mount, page }, testInfo
   await expect(
     page.getByRole('menuitem', { name: 'Unarchive Workspace', exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'Archive', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Archive Workspace', exact: true })).toHaveCount(
+    0,
+  );
   await testInfo.attach('kanban-archived-menu', {
     body: await page.screenshot({ path: testInfo.outputPath('kanban-archived-menu.png') }),
     contentType: 'image/png',
@@ -348,7 +398,9 @@ test('Home board collaborator cards hide owner actions', async ({ mount, page },
   await component.locator('[data-home-workspace="home-complete"]').click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Open workspace', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Pin', exact: true })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'Archive', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Archive Workspace', exact: true })).toHaveCount(
+    0,
+  );
   await expect(page.getByRole('menuitem', { name: 'Delete Workspace…', exact: true })).toHaveCount(
     0,
   );
@@ -361,6 +413,7 @@ test('Home board collaborator cards hide owner actions', async ({ mount, page },
 for (const { width, scenario, reason } of [
   { width: 900, scenario: 'board-long-content', reason: 'long names in a narrow desktop' },
   { width: 420, scenario: 'board-long-content', reason: 'stacked columns in a small window' },
+  { width: 394, scenario: 'board-long-content', reason: 'minimum 10rem columns' },
   { width: 900, scenario: 'board-repositories', reason: 'many repository columns' },
 ] as const) {
   test(`Home board keeps ${reason} reachable without horizontal scrolling`, async ({
@@ -380,6 +433,26 @@ for (const { width, scenario, reason } of [
       expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
         true,
       );
+      const footerChecks = await card.evaluate((element) => {
+        const cardRect = element.getBoundingClientRect();
+        const footer = element.querySelector<HTMLElement>('[data-home-card-footer]');
+        const pill = element.querySelector<HTMLElement>('[data-home-workspace-pr-badge]');
+        const time = element.querySelector<HTMLElement>('[data-home-card-time]');
+        const hasStateBadge = Boolean(
+          element.querySelector('[data-workspace-home-marker], [data-home-workspace-purged]'),
+        );
+        return {
+          hasStateBadge,
+          footerHeight: footer?.getBoundingClientRect().height ?? 0,
+          pillOverflow: pill ? pill.scrollWidth - pill.clientWidth : 0,
+          timeRightOverflow: time ? time.getBoundingClientRect().right - cardRect.right : 0,
+        };
+      });
+      if (!footerChecks.hasStateBadge) {
+        expect(footerChecks.footerHeight).toBeLessThanOrEqual(28);
+      }
+      expect(footerChecks.pillOverflow).toBeLessThanOrEqual(0);
+      expect(footerChecks.timeRightOverflow).toBeLessThanOrEqual(0.5);
       await card.focus();
       await page.keyboard.press('Shift+F10');
       await expect(
@@ -795,4 +868,109 @@ test('Home sidebar removes a deleted local folder that still has workspaces', as
   await expect(local).toHaveCount(0);
   await expect(sidebar.getByRole('button', { name: /^Hidden/ })).toHaveCount(0);
   await expect(component.getByRole('option', { name: /local-tools/ }).first()).toBeVisible();
+});
+
+test('Home lineage cards keep repo, PR pill and activity on one line without truncating content', async ({
+  mount,
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const component = await mount(Preview, { props: { scenario: 'lineage' } });
+  const lineage = component.locator('[data-home-lineage]');
+  const cards = lineage.locator('[data-home-lineage-card] [data-home-workspace]');
+  await expect(cards).toHaveCount(7);
+
+  for (const card of await cards.all()) {
+    const metrics = await card.evaluate((element) => {
+      const cardRect = element.getBoundingClientRect();
+      const summary = element.querySelector<HTMLElement>('.home-workspace-summary');
+      const footer = element.querySelector<HTMLElement>('[data-home-card-footer]');
+      const repo = element.querySelector<HTMLElement>('[data-home-card-repo]');
+      const pill = element.querySelector<HTMLElement>('[data-home-workspace-pr-badge]');
+      const marker = element.querySelector<HTMLElement>('[data-workspace-home-marker]');
+      const time = element.querySelector<HTMLElement>('[data-home-card-time]');
+
+      const summaryLineHeight = summary ? parseFloat(getComputedStyle(summary).lineHeight) : 0;
+      const summaryRect = summary?.getBoundingClientRect() ?? null;
+      const footerRect = footer?.getBoundingClientRect() ?? null;
+      const repoRect = repo?.getBoundingClientRect() ?? null;
+      const pillRect = pill?.getBoundingClientRect() ?? null;
+      const markerRect = marker?.getBoundingClientRect() ?? null;
+      const timeRect = time?.getBoundingClientRect() ?? null;
+
+      return {
+        id: element.getAttribute('data-home-workspace'),
+        horizontalOverflow: element.scrollWidth - element.clientWidth,
+        verticalOverflow: element.scrollHeight - element.clientHeight,
+        cardRight: cardRect.right,
+        cardBottom: cardRect.bottom,
+        summaryTwoLines: summary ? summary.scrollHeight > summaryLineHeight * 1.5 : false,
+        summaryHeight: summaryRect?.height ?? 0,
+        summaryMinTwoLineHeight: Math.floor(summaryLineHeight * 2) - 1,
+        footerHeight: footerRect?.height ?? 0,
+        footerBottom: footerRect?.bottom ?? 0,
+        hasRepo: repo !== null,
+        repoWidth: repoRect?.width ?? 0,
+        hasPill: pill !== null,
+        pillWidth: pillRect?.width ?? 0,
+        pillOverflow: pill ? pill.scrollWidth - pill.clientWidth : 0,
+        markerOverflow: marker ? marker.scrollWidth - marker.clientWidth : 0,
+        items: [repoRect, pillRect, markerRect, timeRect]
+          .filter((rect): rect is DOMRect => rect !== null)
+          .map((rect) => ({
+            left: rect.left,
+            right: rect.right,
+            centerY: (rect.top + rect.bottom) / 2,
+          })),
+        timeRect: timeRect
+          ? { left: timeRect.left, right: timeRect.right, width: timeRect.width }
+          : null,
+      };
+    });
+
+    expect(metrics.horizontalOverflow, `${metrics.id} horizontal overflow`).toBeLessThanOrEqual(0);
+    expect(metrics.verticalOverflow, `${metrics.id} vertical overflow`).toBeLessThanOrEqual(0);
+    expect(metrics.footerBottom, `${metrics.id} footer inside card`).toBeLessThanOrEqual(
+      metrics.cardBottom + 0.5,
+    );
+    expect(metrics.footerHeight, `${metrics.id} single-line footer height`).toBeLessThanOrEqual(28);
+    if (metrics.hasRepo) {
+      expect(metrics.repoWidth, `${metrics.id} repository remains visible`).toBeGreaterThanOrEqual(
+        16,
+      );
+    }
+    if (metrics.hasPill) {
+      expect(metrics.pillWidth, `${metrics.id} PR pill remains visible`).toBeGreaterThan(0);
+      expect(metrics.pillOverflow, `${metrics.id} PR pill does not clip`).toBeLessThanOrEqual(0);
+    }
+    expect(metrics.markerOverflow, `${metrics.id} home marker does not clip`).toBeLessThanOrEqual(
+      0,
+    );
+    expect(metrics.timeRect?.width ?? 0, `${metrics.id} activity time visible`).toBeGreaterThan(0);
+    expect(
+      metrics.timeRect?.right ?? 0,
+      `${metrics.id} activity time inside card`,
+    ).toBeLessThanOrEqual(metrics.cardRight + 0.5);
+    if (metrics.summaryTwoLines) {
+      expect(
+        metrics.summaryHeight,
+        `${metrics.id} 2-line summary not clipped`,
+      ).toBeGreaterThanOrEqual(metrics.summaryMinTwoLineHeight);
+    }
+    for (let i = 1; i < metrics.items.length; i += 1) {
+      expect(
+        Math.abs(metrics.items[i].centerY - metrics.items[0].centerY),
+        `${metrics.id} footer items share one line`,
+      ).toBeLessThanOrEqual(4);
+      expect(
+        metrics.items[i - 1].right,
+        `${metrics.id} footer items do not overlap`,
+      ).toBeLessThanOrEqual(metrics.items[i].left + 0.5);
+    }
+  }
+
+  await testInfo.attach('home-lineage-cards', {
+    body: await page.screenshot({ path: testInfo.outputPath('home-lineage-cards.png') }),
+    contentType: 'image/png',
+  });
 });

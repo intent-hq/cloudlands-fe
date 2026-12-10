@@ -45,6 +45,7 @@ import {
   removeRepo,
 } from '../../known-repos/known-repos-slice';
 import { restoreWorkspaceTab } from '../../tab-state/tab-state-slice';
+import { createWorkspaceWithLayout } from '../../workspace/sagas/create-workspace-saga';
 import {
   proposalApplyStarted,
   proposalApplySucceeded,
@@ -56,13 +57,20 @@ import { selectSpecialists } from '../../specialists/specialists-selectors';
 import { rememberWorkspaceInitializerRecentSpecialist } from '../../workspace-initializer/workspace-initializer-slice';
 import {
   bulkUpdateWorkspaceEntities,
+  isWorkspaceUpsertNoop,
   markWorkspacePendingDeletion,
   removeWorkspaceEntity,
+  setWorkspaceEntities,
   setWorkspaceEntity,
   updateWorkspaceEntity,
 } from '../../workspace/workspace-slice';
-import { selectWorkspaceById, selectWorkspaceItems } from '../../workspace/workspace-selectors';
+import {
+  selectWorkspaceById,
+  selectWorkspaceItems,
+  selectWorkspaceSliceState,
+} from '../../workspace/workspace-selectors';
 import { workspaceDeleted } from '../../workspace-lifecycle/workspace-lifecycle-slice';
+import { workspaceListRead } from '../../workspace-lifecycle/workspace-list-read';
 import { workspaceClient } from '../../workspace/utils/workspace.client';
 import {
   applyWorkspaceProposal,
@@ -104,6 +112,7 @@ import {
 } from '../workspace-operations-selectors';
 import { buildCreateWorkspaceRequestFromProposal } from '../utils/workspace-create-proposal';
 import { outstandingWork, type WorkspaceRemovalKind } from '../outstanding-work';
+import { purgeRefusalReason } from '../utils/purge-refusal';
 
 const logger = createLogger('WorkspaceOperationsSaga');
 export const WORKSPACE_OPERATION_UNDO_DURATION_MS = 15_000;
@@ -469,11 +478,19 @@ function* confirmRetire(): SagaGenerator<void> {
       workspaceId as WorkspaceId,
     );
     if (!result.ok) {
-      notify.error(
-        result.errorCode === 'retire-unsupported'
-          ? m.workspace_ops_purgeUnsupported_error()
-          : m.workspace_ops_purgeFailed_error(),
-      );
+      const reason = purgeRefusalReason(result.errorCode, result.errorData);
+      if (result.errorCode === 'retire-unsupported') {
+        notify.error(m.workspace_ops_purgeUnsupported_error());
+      } else if (reason) {
+        notify.error(
+          m.workspace_ops_purgeRefused_error({
+            title: workspace?.title || m.workspace_ops_space_fallback(),
+          }),
+          { description: reason },
+        );
+      } else {
+        notify.error(m.workspace_ops_purgeFailed_error());
+      }
       return;
     }
     yield* applyWorkspaceChanges(workspaceId, {
@@ -495,6 +512,7 @@ function* confirmRetire(): SagaGenerator<void> {
 
 type RetiredReadJournalAction = ReturnType<
   | typeof setWorkspaceEntity
+  | typeof setWorkspaceEntities
   | typeof updateWorkspaceEntity
   | typeof bulkUpdateWorkspaceEntities
   | typeof removeWorkspaceEntity
@@ -525,6 +543,7 @@ function* loadRetiredWorkspaces(
   const changes = yield* actionChannel(
     [
       setWorkspaceEntity,
+      setWorkspaceEntities,
       updateWorkspaceEntity,
       bulkUpdateWorkspaceEntities,
       removeWorkspaceEntity,
@@ -547,6 +566,8 @@ function* loadRetiredWorkspaces(
       } else if (journaled.type === setWorkspaceEntity.type) {
         const row = journaled.payload[0] as Workspace;
         rows.set(row.id, row);
+      } else if (journaled.type === setWorkspaceEntities.type) {
+        for (const row of journaled.payload[0] as Workspace[]) rows.set(row.id, row);
       } else if (journaled.type === updateWorkspaceEntity.type) {
         const [id, patch] = journaled.payload as [string, Partial<Workspace>];
         const row = rows.get(id);
@@ -554,9 +575,19 @@ function* loadRetiredWorkspaces(
       } else rows.delete(journaled.payload[0] as string);
     };
     for (const journaled of yield* flush(changes)) record(journaled);
-    for (const row of rows.values()) {
-      if (row.status === WorkspaceStatusEnum.Retired) yield* put(setWorkspaceEntity(row));
-    }
+    // Every surface activation re-reads this list: skip rows already stored as
+    // served, since each dispatch re-runs every selector channel. An in-flight
+    // list read rebuilds rows from what it journals, so it must see them all.
+    // The rest land in one store update: one dispatch per row stalled the first
+    // load after startup or a reconnect.
+    const current = yield* selectWorkspaceSliceState.effect();
+    const skipUnchanged = workspaceListRead.current() === null;
+    const upserts = [...rows.values()].filter(
+      (row) =>
+        row.status === WorkspaceStatusEnum.Retired &&
+        !(skipUnchanged && isWorkspaceUpsertNoop(current, row)),
+    );
+    if (upserts.length > 0) yield* put(setWorkspaceEntities(upserts));
   } catch (error) {
     logger.warn('workspace.list { includeRetired } failed', { error });
     if (options?.quiet || (yield* stale())) return;
@@ -864,6 +895,7 @@ function* bulkRetire(): SagaGenerator<void> {
     }
     let retiredCount = 0;
     let failCount = 0;
+    const refusals: string[] = [];
     for (const workspace of targets) {
       if (!current()) return;
       try {
@@ -871,6 +903,15 @@ function* bulkRetire(): SagaGenerator<void> {
         if (!current()) return;
         if (!result.ok) {
           failCount++;
+          const reason = purgeRefusalReason(result.errorCode, result.errorData);
+          if (reason) {
+            refusals.push(
+              m.workspace_ops_purgeRefusedLine_description({
+                title: workspace.title || m.workspace_ops_space_fallback(),
+                reason,
+              }),
+            );
+          }
           continue;
         }
         retiredCount++;
@@ -894,11 +935,22 @@ function* bulkRetire(): SagaGenerator<void> {
       );
     }
     if (failCount > 0) {
-      notify.error(
+      const count =
         failCount === 1
           ? m.workspace_ops_purgeFailedCount_one({ count: failCount })
-          : m.workspace_ops_purgeFailedCount_many({ count: failCount }),
-      );
+          : m.workspace_ops_purgeFailedCount_many({ count: failCount });
+      if (refusals.length > 0) {
+        // The first reason only: a toast clamps its description to three lines.
+        const more = refusals.length - 1;
+        notify.error(count, {
+          description:
+            more > 0
+              ? m.workspace_ops_purgeRefusedMore_description({ line: refusals[0], count: more })
+              : refusals[0],
+        });
+      } else {
+        notify.error(count);
+      }
     }
   } finally {
     // An obsolete admission may settle its own lock, never a replacement store's.
@@ -974,7 +1026,7 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
         m.workspace_fileChanges_agent_label(),
       origin,
     });
-    const result = yield* call([workspaceClient, workspaceClient.create], request);
+    const result = yield* call(createWorkspaceWithLayout, request);
     if (!result.ok && result.errorCode === 'launch-failed') {
       // The workspace committed and the daemon resolved the card applied; only
       // its first agent failed to start (PROTOCOL nodes.md "Placement subset").

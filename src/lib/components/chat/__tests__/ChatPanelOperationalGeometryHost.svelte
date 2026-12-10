@@ -6,9 +6,23 @@
   // eslint-disable-next-line themis/forbidden-component-import -- CT fixture runs only the two navigation watchers it needs.
   import { watchRightmostColumnRequests } from '$store/renderer/slices/panel-layout/sagas/panel-layout-saga';
   import { setSubscriptionSnapshot } from '$store/renderer/slices/agent-subscription-ui/agent-subscription-ui-slice';
+  import { backgroundHooksUpdated } from '$store/renderer/slices/background-hooks/background-hooks-slice';
+  import { prMonitorsUpdated } from '$store/renderer/slices/pr-monitor/pr-monitor-slice';
+  import { scriptMonitorsUpdated } from '$store/renderer/slices/script-monitor/script-monitor-slice';
+  import { agentWorkersUpdated } from '$store/renderer/slices/agent-workers/agent-workers-slice';
   import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
   import { faComment } from '@fortawesome/free-solid-svg-icons';
-  import type { AgentMessage, AgentSession, ContentBlock, PendingProposalRef } from '$shared/types';
+  import type {
+    AgentMessage,
+    AgentSession,
+    ContentBlock,
+    PendingProposalRef,
+    QueuedMessage,
+  } from '$shared/types';
+  import {
+    selectTranscriptHydration,
+    selectTranscriptSnapshotMeta,
+  } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { AgentStatus } from '$shared/types/agent.types';
   import AgentTabType from '$features/layout/tab-types/AgentTabType.svelte';
   import InitialAgentChatTabType from './InitialAgentChatTabType.svelte';
@@ -30,13 +44,19 @@
   import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
   import { replaceAgentQueue } from '$store/renderer/slices/agent-queue/agent-queue-slice';
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
-  import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import {
+    setCollapseIntermediateOutput,
+    setLabsCondensedConversationEnabled,
+    setCollapseToolRuns,
+  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { setAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
   import {
     chatErrorCleared,
     chatModelUnavailableCleared,
     chatSendFailed,
+    chatTranscriptSnapshotApplied,
     streamCompleted,
+    transcriptHydrationSettled,
   } from '$store/renderer/slices/chat-state/chat-state-slice';
 
   let {
@@ -63,7 +83,14 @@
     chiefWorkspace = false,
     failureRecovery,
     initializeStore = true,
+    fullTranscript = true,
+    queueMessages,
+    transcriptReady = false,
+    emptySubscriptions = false,
     collapseToolRuns = false,
+    collapseIntermediateOutput = false,
+    labsCondensedConversation = true,
+    parentAgentId,
   }: {
     theme?: 'light' | 'dark';
     zoom?: number;
@@ -87,7 +114,19 @@
     proposalResolutions?: Record<string, 'applied' | 'dismissed'>;
     chiefWorkspace?: boolean;
     initializeStore?: boolean;
+    fullTranscript?: boolean;
+    queueMessages?: QueuedMessage[];
+    transcriptReady?: boolean;
+    /** Authoritative empty snapshot, rather than the initial loading state. */
+    emptySubscriptions?: boolean;
+    /** Groups tool runs in the full transcript. */
     collapseToolRuns?: boolean;
+    /** Makes the agent a sub-agent of this parent. */
+    parentAgentId?: string;
+    /** Forces condensed mode regardless of `fullTranscript`. */
+    collapseIntermediateOutput?: boolean;
+    /** The Labs flag; off keeps main's view even with Collapse intermediate output on. */
+    labsCondensedConversation?: boolean;
     failureRecovery?: {
       state: 'failed' | 'queued' | 'attempting' | 'recovered' | 'retired';
       error: string;
@@ -121,7 +160,28 @@
       })
     : () => {};
   const stopFixtureSagas = ownsStore ? [] : startChatFixtureSagas(store);
-  if (untrack(() => collapseToolRuns)) store.dispatch(setCollapseToolRuns(true));
+  const transcriptHydration$ = selectTranscriptHydration(agentId);
+  const transcriptSnapshot$ = selectTranscriptSnapshotMeta(agentId);
+  // The full transcript keeps tool runs ungrouped unless a fixture asks for them;
+  // the condensed view keeps the app's default grouping.
+  const applyTranscriptMode = (condensed: boolean, groupToolRuns: boolean) => {
+    // Like main, only opt in: the full transcript keeps the app's default tool-run grouping.
+    if (groupToolRuns || condensed) store.dispatch(setCollapseToolRuns(true));
+    store.dispatch(setLabsCondensedConversationEnabled(untrack(() => labsCondensedConversation)));
+    store.dispatch(setCollapseIntermediateOutput(condensed));
+  };
+  untrack(() =>
+    applyTranscriptMode(collapseIntermediateOutput || !fullTranscript, collapseToolRuns),
+  );
+  $effect(() => {
+    const condensed = collapseIntermediateOutput || !fullTranscript;
+    const groupToolRuns = collapseToolRuns;
+    untrack(() => applyTranscriptMode(condensed, groupToolRuns));
+  });
+  $effect(() => {
+    const queue = queueMessages;
+    if (queue) untrack(() => store.dispatch(replaceAgentQueue(agentId, queue, workspaceId)));
+  });
 
   const operationalContent = (prefix: string, includeStreamingThinking = false) =>
     [
@@ -655,6 +715,7 @@
               : {}),
           }
         : undefined,
+    ...(untrack(() => parentAgentId) ? { parentAgentId: untrack(() => parentAgentId) } : {}),
     messages,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -684,6 +745,31 @@
     } as never),
   );
   store.dispatch(bulkUpsertSessions([session], { preserveExplicitRuntimeFlags: false }));
+  if (untrack(() => transcriptReady)) {
+    store.dispatch(
+      updateSession(agentId, {
+        isStreaming: false,
+        isProcessing: false,
+        isResponding: false,
+        turnInFlight: false,
+        status: AgentStatus.Idle,
+      }),
+    );
+  }
+  $effect(() => {
+    if (!transcriptReady || ($transcriptHydration$ === 'settled' && $transcriptSnapshot$)) return;
+    untrack(() => {
+      store.dispatch(
+        chatTranscriptSnapshotApplied(agentId, {
+          truncated: false,
+          totalMessages: messages.length,
+          nextToken: null,
+          resumed: false,
+        }),
+      );
+      store.dispatch(transcriptHydrationSettled(agentId));
+    });
+  });
   const alternate = untrack(() => alternateMessages);
   if (alternate)
     store.dispatch(
@@ -735,6 +821,38 @@
     }),
   );
   store.dispatch(setRestoreStatus(workspaceId, 'restored'));
+  if (untrack(() => emptySubscriptions)) {
+    store.dispatch(
+      setSubscriptionSnapshot(workspaceId, agentId, {
+        subscriptions: [],
+        delegationGroups: [],
+        agentStatuses: {},
+        waitingState: 'idle',
+      }),
+    );
+    store.dispatch(backgroundHooksUpdated(workspaceId, []));
+    store.dispatch(prMonitorsUpdated(workspaceId, []));
+    store.dispatch(
+      scriptMonitorsUpdated(workspaceId, { monitors: [], scripts: [], status: 'ready' }),
+    );
+    store.dispatch(
+      agentWorkersUpdated(workspaceId, agentId, {
+        status: 'ready',
+        snapshot: {
+          workspaceId,
+          agentId,
+          provider: 'codex',
+          acpSessionId: null,
+          connectionGeneration: null,
+          support: { status: 'supported' },
+          continuity: 'continuous',
+          asOf: new Date(timestamp).getTime(),
+          truncated: false,
+          workers: [],
+        },
+      }),
+    );
+  }
   if (watchedFixture) {
     store.dispatch(openWorkspaceTab(workspaceId));
     store.dispatch(
@@ -884,7 +1002,13 @@
   });
 </script>
 
-<section class:dark={theme === 'dark'} style:zoom data-testid="chat-panel-operational-host">
+<section
+  class:dark={theme === 'dark'}
+  style:zoom
+  data-testid="chat-panel-operational-host"
+  data-fixture-ready={transcriptReady}
+  data-fixture-hydration={$transcriptHydration$}
+>
   {#if watchedFixture}
     <div data-testid="scale-agent-subscriptions" style:width="{width}px">
       <AgentSubscriptions {workspaceId} {agentId} />

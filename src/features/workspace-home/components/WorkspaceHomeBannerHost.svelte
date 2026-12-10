@@ -12,13 +12,11 @@
     selectCanMoveWorkspaceHome,
     selectHomeSetupFailureKey,
     selectHomeSetupOutput,
-    selectHomeWaiting,
     selectWorkspaceHomeBannerView,
   } from '../workspace-home-selectors';
   import {
     homeSetupFailureDismissed,
     homeSetupOutputRequested,
-    homeWaitRequested,
     moveHomeDialogOpened,
   } from '../workspace-home-slice';
 
@@ -30,7 +28,6 @@
   });
   const view$ = selectWorkspaceHomeBannerView(workspaceId$);
   const canMove$ = selectCanMoveWorkspaceHome(workspaceId$);
-  const waiting$ = selectHomeWaiting(workspaceId$);
   const failureKey$ = selectHomeSetupFailureKey(workspaceId$);
 
   const output$ = selectHomeSetupOutput(workspaceId$);
@@ -59,8 +56,6 @@
 <WorkspaceHomeBanner
   {view}
   canMove={$canMove$}
-  waiting={$waiting$}
-  onWait={() => appStore.dispatch(homeWaitRequested(workspaceId))}
   onMove={() => appStore.dispatch(moveHomeDialogOpened(workspaceId))}
   {outputOpen}
   output={$output$?.text}

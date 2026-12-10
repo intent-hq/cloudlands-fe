@@ -1,4 +1,5 @@
 import { admitLegacyPrincipal } from '../../../test/fixtures/principal-state';
+import { setHostEnabledProviders } from '../../../test/fixtures/host-enabled-providers';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -13,13 +14,15 @@ import { preview } from '../chat/input/model-picker.preview';
 import AIBehaviorEditor from './AIBehaviorEditor.svelte';
 
 const transport = vi.hoisted(() => ({ request: vi.fn(), notifyError: vi.fn() }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: transport.request,
-  backendSubscribe: vi.fn(async () => ({ subscriptionId: 'specialist-test' })),
-  backendUnsubscribe: vi.fn(async () => {}),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: transport.request,
+    backendSubscribe: vi.fn(async () => ({ subscriptionId: 'specialist-test' })),
+    backendUnsubscribe: vi.fn(async () => {}),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveSpecialistsClient } = await import('$lib/client/live/live-specialists-client');
   return { appClient: { specialists: new LiveSpecialistsClient() } };
@@ -48,7 +51,14 @@ function publishWorkspace(def: SpecialistDef) {
   store.dispatch(
     workspaceCatalogReceived(
       'workspace-a',
-      { catalog: MOCK_PROVIDER_CATALOG, readiness: {}, settings: [], specialists: [def] },
+      {
+        catalog: MOCK_PROVIDER_CATALOG,
+        readiness: {},
+        settings: [],
+        // No saved providers.enabled map: the host turns every provider on.
+        enabledProviderIds: MOCK_PROVIDER_CATALOG.providers.map(({ id }) => id),
+        specialists: [def],
+      },
       store.state.providerCatalog.workspaceEpoch ?? 0,
     ),
   );
@@ -57,6 +67,8 @@ function publishWorkspace(def: SpecialistDef) {
 async function setup(def = initial, workspaceDef = def) {
   disposers.push(store.init());
   admitLegacyPrincipal();
+  // The host's list turns providers on; bind it before the preview loads the catalog.
+  setHostEnabledProviders(['codex', 'claude-code']);
   const restore = preview.states.reasoning.setup?.();
   if (restore) disposers.push(restore);
   let saved = def;

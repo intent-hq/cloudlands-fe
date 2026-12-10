@@ -15,7 +15,7 @@
 
 import { app, BrowserWindow, ipcMain, powerMonitor } from 'electron';
 
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { EmptySchema } from '../../../main/ipc-schemas';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
 import { getRendererTargets } from '../../../main/window-backend';
@@ -94,7 +94,7 @@ export function setupPowerStateIPC(): PowerStateBroadcaster {
   app.on('browser-window-created', (_event, window) => broadcaster.registerWindow(window));
   ipcMain.handle(
     GET_BATTERY_STATE_CHANNEL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       EmptySchema,
       async () => broadcaster.getState(),
       GET_BATTERY_STATE_CHANNEL,

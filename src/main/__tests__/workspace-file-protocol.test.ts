@@ -1914,5 +1914,26 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
       }
       expect(mockRequest).not.toHaveBeenCalled();
     });
+
+    it.each(['text/html', 'application/xhtml+xml', 'image/svg+xml', 'application/pdf'])(
+      'rejects active or non-media MIME type %s on workspace-asset:// with 415',
+      async (mimeType) => {
+        mockRequest.mockResolvedValueOnce(
+          asset(Buffer.from('<script>alert(1)</script>'), mimeType),
+        );
+        const res = await getAssetHandler()(appRequest('workspace-asset://ws-1/asset-1'));
+        expect(res.status).toBe(415);
+        expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      },
+    );
+
+    it('sets nosniff and sandbox CSP headers on allowed workspace-asset:// media responses', async () => {
+      const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+      mockRequest.mockResolvedValueOnce(asset(bytes, 'image/png'));
+      const res = await getAssetHandler()(appRequest('workspace-asset://ws-1/image.png'));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(res.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox");
+    });
   });
 });

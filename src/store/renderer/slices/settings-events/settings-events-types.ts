@@ -46,6 +46,7 @@ export type SettingsFormKind =
   | 'agent-features'
   | 'workspace-api'
   | 'git-workspace'
+  | 'storage'
   | 'websocket-api'
   | 'rtk'
   | 'push'

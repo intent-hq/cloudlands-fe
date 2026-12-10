@@ -219,6 +219,8 @@ function installPreviewBridge(
     if (queued) return;
     queued = true;
     requestAnimationFrame(measure);
+    // Offscreen cross-origin frames get no animation frames: size them anyway.
+    setTimeout(() => queued && measure(), 100);
   };
   const applyTheme = (theme: InlineHtmlTheme) => {
     if (!theme || typeof theme.dark !== 'boolean' || !theme.variables) return;

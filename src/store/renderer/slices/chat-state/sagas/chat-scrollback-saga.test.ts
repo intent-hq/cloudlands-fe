@@ -162,7 +162,7 @@ function page(
   };
 }
 
-function harness() {
+function harness(condensed = false) {
   const channel = stdChannel();
   let agentSessions = agentSessionInitialState;
   let chatState = chatStateInitialState;
@@ -172,7 +172,18 @@ function harness() {
     channel.put(action);
   });
   const task = runSaga(
-    { channel, dispatch, getState: () => ({ agentSessions, chatState }) },
+    {
+      channel,
+      dispatch,
+      getState: () => ({
+        agentSessions,
+        chatState,
+        userPreferences: {
+          collapseIntermediateOutput: condensed,
+          labsCondensedConversationEnabled: condensed,
+        },
+      }),
+    },
     chatScrollbackSaga,
   );
   return {
@@ -189,6 +200,74 @@ describe('chatScrollbackSaga (on-demand history paging)', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.clearAllMocks();
+  });
+
+  it.each([
+    [false, 5],
+    [true, 50],
+  ] as const)('uses the bounded history budget for condensed=%s', async (condensed, limit) => {
+    const run = harness(condensed);
+    try {
+      run.dispatch(bulkUpsertSessions([session({ messages: [message('m-10', 10)] })]));
+      mocks.getConversation.mockResolvedValueOnce(
+        page([message('m-9', 9)], { nextToken: 'before-9', prevToken: 'after-9' }),
+      );
+      run.dispatch(olderHistoryPageRequested(WS, AGENT));
+      await settle();
+      expect(mocks.getConversation).toHaveBeenCalledWith(
+        AGENT,
+        limit,
+        undefined,
+        'm-10',
+        undefined,
+        WS,
+      );
+      expect(run.history()?.messages.map((row) => row.id)).toEqual(['m-9']);
+      expect(run.chat()?.scrollbackOlderToken).toBe('before-9');
+      expect(run.chat()?.fetchingOlderHistory).toBe(false);
+    } finally {
+      run.task.cancel();
+    }
+  });
+
+  it('stops passive condensed fill at the resident cap without opening a repair gap', async () => {
+    const run = harness(true);
+    try {
+      run.dispatch(bulkUpsertSessions([session({ messages: [message('m-1000', 1000)] })]));
+      run.dispatch(
+        prependHistoryMessages(
+          AGENT,
+          Array.from({ length: 490 }, (_, index) => message(`m-${510 + index}`, 510 + index)),
+        ),
+      );
+      mocks.getConversation.mockResolvedValueOnce(
+        page(
+          Array.from({ length: 10 }, (_, index) => message(`m-${500 + index}`, 500 + index)),
+          {
+            nextToken: 'before-500',
+            prevToken: 'after-509',
+          },
+        ),
+      );
+      run.dispatch(olderHistoryPageRequested(WS, AGENT, 'viewport'));
+      await settle();
+      expect(mocks.getConversation).toHaveBeenCalledWith(
+        AGENT,
+        10,
+        undefined,
+        'm-510',
+        undefined,
+        WS,
+      );
+      expect(run.history()?.messages).toHaveLength(500);
+      expect(run.history()?.detachedFromTail).toBe(false);
+      run.dispatch(olderHistoryPageRequested(WS, AGENT, 'viewport'));
+      await settle();
+      expect(mocks.getConversation).toHaveBeenCalledTimes(1);
+      expect(run.chat()?.fetchingOlderHistory).toBe(false);
+    } finally {
+      run.task.cancel();
+    }
   });
 
   it.each(['older', 'gap', 'seek', 'previous', 'question', 'proposal'] as const)(
@@ -1203,39 +1282,124 @@ describe('chatScrollbackSaga (on-demand history paging)', () => {
     await run.task.toPromise();
   });
 
-  it('opens the hole past the segment cap, then a gap refill closes it on tail overlap', async () => {
-    const run = harness();
-    run.dispatch(bulkUpsertSessions([session({ messages: [message('m-tail', 2000)] })]));
-    // Fill history to the cap, then prepend one more page: the reducer prunes
-    // from the NEWEST side and flips detachedFromTail.
-    const bulk: AgentMessage[] = [];
-    for (let index = 0; index < HISTORY_SEGMENT_MAX; index++) {
-      bulk.push(message(`m-${String(index + 1000)}`, index + 1000));
-    }
-    run.dispatch(prependHistoryMessages(AGENT, bulk));
-    expect(run.history()?.detachedFromTail).toBe(false);
-    run.dispatch(prependHistoryMessages(AGENT, [message('m-0999', 999)]));
-    expect(run.history()?.detachedFromTail).toBe(true);
-    expect(run.history()?.messages).toHaveLength(HISTORY_SEGMENT_MAX);
+  it.each([
+    [false, 5],
+    [true, 50],
+  ] as const)(
+    'refills a cap-pruned gap with the bounded budget for condensed=%s',
+    async (condensed, limit) => {
+      const run = harness(condensed);
+      run.dispatch(bulkUpsertSessions([session({ messages: [message('m-tail', 2000)] })]));
+      // Fill history to the cap, then prepend one more page: the reducer prunes
+      // from the NEWEST side and flips detachedFromTail.
+      const bulk: AgentMessage[] = [];
+      for (let index = 0; index < HISTORY_SEGMENT_MAX; index++) {
+        bulk.push(message(`m-${String(index + 1000)}`, index + 1000));
+      }
+      run.dispatch(prependHistoryMessages(AGENT, bulk));
+      expect(run.history()?.detachedFromTail).toBe(false);
+      run.dispatch(prependHistoryMessages(AGENT, [message('m-0999', 999)]));
+      expect(run.history()?.detachedFromTail).toBe(true);
+      expect(run.history()?.messages).toHaveLength(HISTORY_SEGMENT_MAX);
 
-    const newest = run.history()!.messages[HISTORY_SEGMENT_MAX - 1].id as string;
-    // Gap refill: seek at history's newest; the page overlaps the tail row,
-    // so appendHistoryMessages closes the hole.
-    mocks.getConversation.mockResolvedValueOnce(
-      page([message(newest, 1000), message('m-mid', 1600), message('m-tail', 2000)], {
-        prevToken: null,
-      }),
-    );
-    run.channel.put(historyGapFillRequested(WS, AGENT));
-    await settle();
+      const newest = run.history()!.messages[HISTORY_SEGMENT_MAX - 1].id as string;
+      // Gap refill: seek at history's newest; the page overlaps the tail row,
+      // so appendHistoryMessages closes the hole.
+      mocks.getConversation.mockResolvedValueOnce(
+        page([message(newest, 1000), message('m-mid', 1600), message('m-tail', 2000)], {
+          prevToken: null,
+        }),
+      );
+      run.channel.put(historyGapFillRequested(WS, AGENT));
+      await settle();
 
-    expect(mocks.getConversation).toHaveBeenCalledWith(AGENT, 5, undefined, newest, undefined, WS);
-    expect(run.history()?.detachedFromTail).toBe(false);
-    expect(run.chat()?.fetchingGapFill).toBe(false);
-    expect(run.chat()?.scrollbackGapToken).toBeNull();
-    run.task.cancel();
-    await run.task.toPromise();
-  });
+      expect(mocks.getConversation).toHaveBeenCalledWith(
+        AGENT,
+        limit,
+        undefined,
+        newest,
+        undefined,
+        WS,
+      );
+      expect(run.history()?.detachedFromTail).toBe(false);
+      expect(run.chat()?.fetchingGapFill).toBe(false);
+      expect(run.chat()?.scrollbackGapToken).toBeNull();
+      expect(run.chat()?.scrollbackGapBlocked).toBe(false);
+
+      // A later upward walk opens a different hole. Its forward boundary
+      // must be eligible for automatic loading after the reader reverses.
+      mocks.getConversation.mockResolvedValueOnce(
+        page([message('m-0998', 998)], { nextToken: 'older-reopened' }),
+      );
+      run.channel.put(olderHistoryPageRequested(WS, AGENT));
+      await settle();
+      expect(run.history()?.detachedFromTail).toBe(true);
+      expect(run.chat()?.scrollbackGapBlocked).toBe(false);
+      const reopenedNewest = run.history()!.messages.at(-1)!.id as string;
+      mocks.getConversation.mockResolvedValueOnce(page([message('m-tail', 2000)]));
+      run.channel.put(historyGapFillRequested(WS, AGENT));
+      await settle();
+      expect(mocks.getConversation.mock.lastCall).toEqual([
+        AGENT,
+        limit,
+        undefined,
+        reopenedNewest,
+        undefined,
+        WS,
+      ]);
+      expect(run.history()?.detachedFromTail).toBe(false);
+      run.task.cancel();
+      await run.task.toPromise();
+    },
+  );
+
+  it.each(['older', 'gap'] as const)(
+    'keeps a failed %s page blocked until the opposite resident boundary moves',
+    async (direction) => {
+      const run = harness(true);
+      run.dispatch(bulkUpsertSessions([session({ messages: [message('m-tail', 2000)] })]));
+      run.dispatch(
+        prependHistoryMessages(
+          AGENT,
+          Array.from({ length: HISTORY_SEGMENT_MAX + 1 }, (_, i) =>
+            message(`m-${1000 + i}`, 1000 + i),
+          ),
+        ),
+      );
+      const request = direction === 'older' ? olderHistoryPageRequested : historyGapFillRequested;
+      const opposite = direction === 'older' ? historyGapFillRequested : olderHistoryPageRequested;
+      const isBlocked = () =>
+        direction === 'older'
+          ? run.chat()?.scrollbackOlderBlocked
+          : run.chat()?.scrollbackGapBlocked;
+      mocks.getConversation.mockRejectedValueOnce(new Error('Unavailable history page'));
+      run.channel.put(request(WS, AGENT));
+      await settle();
+      expect(isBlocked()).toBe(true);
+      // Overlap-only success leaves the failed request's boundary unchanged.
+      mocks.getConversation.mockResolvedValueOnce(
+        page([message('m-1200', 1200)], {
+          nextToken: 'older-overlap',
+          prevToken: 'forward-overlap',
+        }),
+      );
+      run.channel.put(opposite(WS, AGENT));
+      await settle();
+      expect(isBlocked()).toBe(true);
+      // A capped page evicts the failed boundary, so a new anchored walk is valid.
+      mocks.getConversation.mockResolvedValueOnce(
+        page([direction === 'older' ? message('m-newer', 1800) : message('m-earlier', 999)], {
+          nextToken: 'older-moved',
+          prevToken: 'forward-moved',
+        }),
+      );
+      run.channel.put(opposite(WS, AGENT));
+      await settle();
+      expect(isBlocked()).toBe(false);
+      run.task.cancel();
+      await run.task.toPromise();
+    },
+  );
 
   it('keeps walking prevToken across gap-fill requests while the hole stays open', async () => {
     const run = harness();

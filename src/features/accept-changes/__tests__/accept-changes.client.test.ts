@@ -26,9 +26,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('$lib/client', () => ({ appClient: {} }));
 vi.mock('$lib/components/patterns/notify', () => ({ notify: {} }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backendRequest,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
 
 const WS = 'ws-abc' as WorkspaceId;
 

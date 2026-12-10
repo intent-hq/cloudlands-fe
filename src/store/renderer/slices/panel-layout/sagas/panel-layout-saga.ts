@@ -26,7 +26,8 @@ import { deepEqual } from 'fast-equals';
 import { clearPanelLayoutAdapter } from '$features/layout/panel-layout-adapter';
 import { isTabWindowRenderer } from '$lib/tab-window/tab-window-renderer';
 import { isTabWindowLayoutId } from '$shared/types/tab-window';
-import { m } from '$shared/paraglide/messages.js';
+import { specDisplayTitle } from '$lib/notes/spec-title';
+import { isNoteContentStale } from '$shared/utils/note-content';
 import type { AgentSession } from '$shared/types';
 import {
   loadPanelLayoutHistory,
@@ -63,7 +64,11 @@ import {
   selectWorkspaceSavedScriptContext,
   selectWorkspaceManagementDenied,
 } from '../../workspace/workspace-selectors';
-import { setWorkspaceEntity, setWorkspaceHasLoaded } from '../../workspace/workspace-slice';
+import {
+  setWorkspaceEntities,
+  setWorkspaceEntity,
+  setWorkspaceHasLoaded,
+} from '../../workspace/workspace-slice';
 import {
   selectSpec,
   selectWorkspaceNotesState,
@@ -124,6 +129,8 @@ import {
   openTabInNewRootColumn,
   openTabInRightmostColumn,
   openTabInRightmostColumnRequested,
+  cancelDeferredSpecReveal,
+  deferExistingWorkspaceSpec,
   observeDeferredSpecGeneration,
   panelLayoutScopeMounted,
   panelLayoutScopeUnmounted,
@@ -157,6 +164,7 @@ import {
   updateTabBrowserUrl,
   updateTabFavicon,
   updateTabTitle,
+  setScriptTabRun,
   promoteDiscussionTab,
   updateTabViewport,
   tabMovedToWindow,
@@ -222,12 +230,15 @@ const PERSIST_ACTIONS = [
   goBackInFocusHistory,
   goForwardInFocusHistory,
   setDeferSpecTab,
+  cancelDeferredSpecReveal,
+  deferExistingWorkspaceSpec,
   observeDeferredSpecGeneration,
   revealDeferredSpecTab,
   resolveNewWorkspaceInitialAgent,
   reconcileStaleAgentTabs,
   seedContextLinkEmptyLayout,
   updateTabTitle,
+  setScriptTabRun,
   promoteDiscussionTab,
   updateTabBrowserUrl,
   updateTabFavicon,
@@ -448,7 +459,10 @@ export function isStoredLayoutValid(value: unknown): value is WorkspacePanelLayo
     if (layout.newWorkspaceLifecycle !== undefined && layout.newWorkspaceLifecycle !== null) {
       const lifecycle = layout.newWorkspaceLifecycle;
       if (
-        (lifecycle.coordinator !== undefined && typeof lifecycle.coordinator !== 'boolean') ||
+        (lifecycle.revealSpecOnFirstWrite !== undefined &&
+          typeof lifecycle.revealSpecOnFirstWrite !== 'boolean') ||
+        (lifecycle.cancelOnLayoutEdit !== undefined &&
+          typeof lifecycle.cancelOnLayoutEdit !== 'boolean') ||
         typeof lifecycle.initialAgentPending !== 'boolean' ||
         (lifecycle.initialAgentId !== null && typeof lifecycle.initialAgentId !== 'string') ||
         lifecycle.spec?.noteId !== 'spec' ||
@@ -602,6 +616,9 @@ function* cancelExistingWorkspaceDefaults(action: {
   if (layout.restoreStatus === 'empty' && !layout.newWorkspaceLifecycle) {
     pendingExistingWorkspaceDefaults.set(wsId, null);
   }
+  if (layout.newWorkspaceLifecycle?.cancelOnLayoutEdit) {
+    yield* put(cancelDeferredSpecReveal(wsId));
+  }
 }
 
 function* reconcileExistingWorkspaceDefaults(
@@ -637,26 +654,40 @@ function* reconcileExistingWorkspaceDefaults(
   }
   const notes = yield* selectWorkspaceNotesState.effect(wsId);
   const spec = yield* selectSpec.effect(wsId);
-  if (!spec && !notes.initialized) return;
+  // A Spec seen before the load (a metadata push) has no body yet: wait.
+  if (!notes.initialized) return;
   // Mark complete before dispatching: persistence and load notifications may
-  // re-enter reconciliation, and later note creation is not a first open.
+  // re-enter reconciliation.
   pendingExistingWorkspaceDefaults.set(wsId, null);
-  if (spec) {
+  // The daemon seeds an empty spec in every workspace, so an unwritten one
+  // waits and opens beside the agent on first write, as in a new workspace.
+  if (!spec || (spec.content.trim().length === 0 && !isNoteContentStale(spec))) {
+    const current = yield* selectPanelLayoutWorkspace.effect(wsId);
+    const agentPanel = current.panels[previous ?? current.focusedPanelId ?? ''];
+    const agentTab = agentPanel?.tabs.find((tab) => tab.type === 'agent');
     yield* put(
-      openTabInAdjacentOrSplit(
+      deferExistingWorkspaceSpec(
         wsId,
-        {
-          type: 'note',
-          title: m.layout_shared_spec_title(),
-          noteId: String(spec.id),
-          workspaceId: wsId,
-          closable: true,
-        },
-        previous ?? layout.focusedPanelId ?? undefined,
-        { force: true, origin: 'layout-restore' },
+        agentTab?.agentId ?? null,
+        spec ? specGeneration(spec) : null,
       ),
     );
+    return;
   }
+  yield* put(
+    openTabInAdjacentOrSplit(
+      wsId,
+      {
+        type: 'note',
+        title: specDisplayTitle(spec.title),
+        noteId: String(spec.id),
+        workspaceId: wsId,
+        closable: true,
+      },
+      previous ?? layout.focusedPanelId ?? undefined,
+      { force: true, origin: 'layout-restore' },
+    ),
+  );
 }
 
 function* reconcileEmptyRestoredLayout(wsId: string, agents?: AgentSession[]): SagaGenerator<void> {
@@ -1194,7 +1225,7 @@ function specGeneration(note: { id: unknown; createdAt: Date | string }): string
 function* reconcileDeferredSpec(workspaceId: string): SagaGenerator<void> {
   const layout = yield* selectPanelLayoutWorkspace.effect(workspaceId);
   if (
-    !layout.newWorkspaceLifecycle?.coordinator ||
+    !layout.newWorkspaceLifecycle?.revealSpecOnFirstWrite ||
     layout.newWorkspaceLifecycle.spec.state !== 'deferred'
   )
     return;
@@ -1202,7 +1233,7 @@ function* reconcileDeferredSpec(workspaceId: string): SagaGenerator<void> {
   if (!spec) return;
   const generation = specGeneration(spec);
   if (spec.content.trim().length > 0) {
-    yield* put(revealDeferredSpecTab(workspaceId, generation, m.layout_shared_spec_title()));
+    yield* put(revealDeferredSpecTab(workspaceId, generation, specDisplayTitle(spec.title)));
   } else if (layout.newWorkspaceLifecycle.spec.generation !== generation) {
     yield* put(observeDeferredSpecGeneration(workspaceId, generation));
   }
@@ -1253,7 +1284,17 @@ function* reconcileWorkspaceEntityArrived(
   action: ReturnType<typeof setWorkspaceEntity>,
 ): SagaGenerator<void> {
   const [workspace] = action.payload;
-  const wsId = String(workspace.id);
+  yield* call(reconcileArrivedWorkspace, String(workspace.id));
+}
+
+function* reconcileWorkspaceEntitiesArrived(
+  action: ReturnType<typeof setWorkspaceEntities>,
+): SagaGenerator<void> {
+  for (const workspace of action.payload[0])
+    yield* call(reconcileArrivedWorkspace, String(workspace.id));
+}
+
+function* reconcileArrivedWorkspace(wsId: string): SagaGenerator<void> {
   if (restoredWorkspaceIds.has(wsId)) yield* call(stripOwnerOnlyTabsForCollaborator, wsId);
   yield* call(reconcileEmptyRestoredLayout, wsId);
 }
@@ -1442,6 +1483,7 @@ export function* panelLayoutSaga(options?: {
     yield* takeEvery(bootstrapNewWorkspaceLayout, handleNewWorkspaceBootstrap);
     yield* takeEvery(setAgents, reconcileAgentsFromSnapshot);
     yield* takeEvery(setWorkspaceEntity, reconcileWorkspaceEntityArrived);
+    yield* takeEvery(setWorkspaceEntities, reconcileWorkspaceEntitiesArrived);
     yield* takeEveryFromSelector(selectWorkspaceEntities, reconcileWorkspaceListLoaded);
     yield* takeEvery(
       [setWorkspaceHasLoaded, principalReceived, hostMembershipChanged],

@@ -37,6 +37,7 @@ import noWallClockInCatalogPreviewsRule, {
 import noClassNameAssertionsInTestsRule from './eslint-rules/no-class-name-assertions-in-tests.js';
 import noFlushSyncInTeardownRule from './eslint-rules/no-flushsync-in-teardown.js';
 import noRawWorkspaceNavigationRule from './eslint-rules/no-raw-workspace-navigation.js';
+import noDirectWorkspaceCreateRule from './eslint-rules/no-direct-workspace-create.js';
 import noOneShotAnimationCountRule from './eslint-rules/no-one-shot-animation-count.js';
 import noUnarmedOutsideClickInCtRule from './eslint-rules/no-unarmed-outside-click-in-ct.js';
 import noRawMouseWheelInCtRule from './eslint-rules/no-raw-mouse-wheel-in-ct.js';
@@ -51,10 +52,17 @@ import noFixedWaitTimeoutInTestsRule from './eslint-rules/no-fixed-wait-timeout-
 import noUnguardedFocusInWindowFocusHandlerRule from './eslint-rules/no-unguarded-focus-in-window-focus-handler.js';
 import requireDisableReasonRule from './eslint-rules/require-disable-reason.js';
 import noModuleLevelSvelteStoreRule from './eslint-rules/no-module-level-svelte-store.js';
+import noHandRolledBackendTransportMockRule from './eslint-rules/no-hand-rolled-backend-transport-mock.js';
+import noHandRolledNavigationMockRule from './eslint-rules/no-hand-rolled-navigation-mock.js';
+import noHandRolledSelectorsMockRule from './eslint-rules/no-hand-rolled-selectors-mock.js';
+import noHandRolledStoreMockRule from './eslint-rules/no-hand-rolled-store-mock.js';
+import noHandRolledSliceMockRule from './eslint-rules/no-hand-rolled-slice-mock.js';
+import noDeadViMockPathRule from './eslint-rules/no-dead-vi-mock-path.js';
 import noDirectReducedMotionQueryRule, {
   SOURCE_OF_TRUTH_FILES as reducedMotionSourceOfTruthFiles,
   TEST_FILE_GLOBS as reducedMotionTestFileGlobs,
 } from './eslint-rules/no-direct-reduced-motion-query.js';
+import requireHostScopedSettingsWriteRule from './eslint-rules/require-host-scoped-settings-write.js';
 
 const sourceLiteralAssertionsBaseline =
   baselineCounts(lintBaseline['no-source-literal-assertions-in-tests']) ?? {};
@@ -68,6 +76,24 @@ const waitForTimeoutInCtBaseline = baselineCounts(lintBaseline['no-wait-for-time
 const hoverThenClickInCtBaseline = baselineCounts(lintBaseline['no-hover-then-click-in-ct']) ?? {};
 const moduleLevelSvelteStoreBaseline =
   baselineCounts(lintBaseline['no-module-level-svelte-store']) ?? {};
+const handRolledBackendTransportMockBaseline =
+  baselineCounts(lintBaseline['no-hand-rolled-backend-transport-mock']) ?? {};
+const handRolledSelectorsMockBaseline =
+  baselineCounts(lintBaseline['no-hand-rolled-selectors-mock']) ?? {};
+const handRolledStoreMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-store-mock']) ?? {};
+const handRolledSliceMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-slice-mock']) ?? {};
+const hostScopedSettingsWriteBaseline =
+  baselineCounts(lintBaseline['require-host-scoped-settings-write']) ?? {};
+// Saga files mounted exclusively inside a host-admin-scoped parent
+// (`settingsHydrationSaga` or `hostOwnerServicesSaga`). Verified by
+// eslint-rules/require-host-scoped-settings-write.test.js.
+const hostScopedSettingsSagaFiles = [
+  'src/store/renderer/slices/push-settings/sagas/push-settings-saga.ts',
+  'src/store/renderer/slices/rtk-settings/sagas/rtk-settings-saga.ts',
+  'src/store/renderer/slices/settings-events/sagas/settings-form-saga.ts',
+  'src/store/renderer/slices/user-preferences/sagas/notification-settings-saga.ts',
+  'src/store/renderer/slices/websocket-api/sagas/websocket-api-saga.ts',
+];
 // The component-test rules whose sanctioned escape hatch is a reasoned single-line disable.
 const componentTestReasonedDisableRules = [
   'intent/no-one-shot-animation-count',
@@ -101,12 +127,20 @@ const intentPlugin = {
     'no-hand-typed-shortcut-in-ct': noHandTypedShortcutInCtRule,
     'no-direct-reduced-motion-query': noDirectReducedMotionQueryRule,
     'no-raw-workspace-navigation': noRawWorkspaceNavigationRule,
+    'no-direct-workspace-create': noDirectWorkspaceCreateRule,
     'no-hand-written-typing-check': noHandWrittenTypingCheckRule,
     'no-scroll-into-view-prototype-stub': noScrollIntoViewPrototypeStubRule,
     'no-fixed-wait-timeout-in-tests': noFixedWaitTimeoutInTestsRule,
     'no-unguarded-focus-in-window-focus-handler': noUnguardedFocusInWindowFocusHandlerRule,
     'require-disable-reason': requireDisableReasonRule,
     'no-module-level-svelte-store': noModuleLevelSvelteStoreRule,
+    'no-hand-rolled-backend-transport-mock': noHandRolledBackendTransportMockRule,
+    'no-hand-rolled-navigation-mock': noHandRolledNavigationMockRule,
+    'no-hand-rolled-selectors-mock': noHandRolledSelectorsMockRule,
+    'no-hand-rolled-store-mock': noHandRolledStoreMockRule,
+    'no-hand-rolled-slice-mock': noHandRolledSliceMockRule,
+    'no-dead-vi-mock-path': noDeadViMockPathRule,
+    'require-host-scoped-settings-write': requireHostScopedSettingsWriteRule,
   },
 };
 
@@ -855,6 +889,105 @@ export default [
       ],
     },
   },
+  // A hand-written backend-transport vi.mock factory lists only the exports its test
+  // needed; adding readBackendHello broke 19 of them (cloudlands-fe#5090). Tests build
+  // the module with createBackendTransportFake (src/test/mocks/backend-transport-fake.ts;
+  // `eslint --fix` wraps the factory's object in it). No file is baselined; the ratchet
+  // keeps it that way.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{test,spec}.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-hand-rolled-backend-transport-mock': [
+        'error',
+        { baseline: handRolledBackendTransportMockBaseline },
+      ],
+    },
+  },
+  // A $app/navigation vi.mock factory that replaces src/__mocks__/$app/navigation.ts
+  // lists only the helpers its test needed; NewSpaceModal adopting beforeNavigate broke
+  // 27 unrelated tests (cloudlands-fe#5234). Spread `await importOriginal()` first.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{test,spec}.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-hand-rolled-navigation-mock': 'error',
+    },
+  },
+  // A store selector vi.mock factory that replaces the real module lists only the
+  // selectors its test needed; adding selectCollapseIntermediateOutput broke 28 unrelated
+  // tests (cloudlands-fe#5258), and four more modules broke the same way. Spread
+  // `await importOriginal()` first (`eslint --fix` adds it). No file is baselined; the
+  // ratchet keeps it that way.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{test,spec}.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-hand-rolled-selectors-mock': [
+        'error',
+        { baseline: handRolledSelectorsMockBaseline },
+      ],
+    },
+  },
+  // A hand-written $store/renderer/store fake has only the members its test needed: real
+  // selector modules found 7 of them without createSelector (cloudlands-fe#5292). Build
+  // the store with createAppStoreMock(Module) or wrap the fake in withSelectorRuntime.
+  // Slice fakes broke the same way (17 lacked removeWorkspaceEntity); spread
+  // `await importOriginal()` first. The baselines map today's files to their factory
+  // counts and may only shrink.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{test,spec}.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-hand-rolled-store-mock': ['error', { baseline: handRolledStoreMockBaseline }],
+      'intent/no-hand-rolled-slice-mock': ['error', { baseline: handRolledSliceMockBaseline }],
+    },
+  },
+  // Vitest never resolves a vi.mock path nothing imports, so a mock of a renamed or
+  // deleted module fakes nothing while its test keeps passing (cloudlands-fe#5298 mocked
+  // three removed store modules). Delete the mock or repoint it. No baseline.
+  {
+    files: [
+      'src/**/*.{test,spec}.{js,ts}',
+      'src/**/__tests__/**/*.{js,ts}',
+      'src/test/**/*.{js,ts}',
+      'tests/**/*.{js,ts}',
+    ],
+    plugins: {
+      intent: intentPlugin,
+    },
+    rules: {
+      'intent/no-dead-vi-mock-path': 'error',
+    },
+  },
   // jsdom has no Element.prototype.scrollIntoView; src/test-setup.ts installs the shared
   // no-op (cloudlands-fe#3921). About thirty test files had kept their own prototype stub,
   // and new tests copied the pattern. Spy with vi.spyOn instead. No baseline.
@@ -1120,6 +1253,25 @@ export default [
       ],
     },
   },
+  // Background workers writing daemon settings without scoping their lifetime or writes
+  // to selectHostAdministrationContext can leak settings across machines when the user
+  // switches hosts mid-flight (cloudlands-fe#5425). Legacy unscoped callers live in the
+  // shrink-only baseline; parent-scoped sagas are verified against settingsHydrationSaga,
+  // hostOwnerServicesSaga and sagas.ts by require-host-scoped-settings-write.test.js.
+  {
+    files: ['src/store/renderer/slices/**/*.{js,mjs,ts}', 'src/features/**/*saga*.{js,mjs,ts}'],
+    ignores: ['src/**/main/**', '**/mocks/**', ...productionModuleIgnores],
+    plugins: { intent: intentPlugin },
+    rules: {
+      'intent/require-host-scoped-settings-write': [
+        'error',
+        {
+          baseline: hostScopedSettingsWriteBaseline,
+          parentScopedFiles: hostScopedSettingsSagaFiles,
+        },
+      ],
+    },
+  },
   // Baselined pre-existing violators get the same rule at `warn` severity so
   // new browser-unsafe imports remain visible (instead of zero enforcement by
   // omission) while each file is migrated off the baseline list.
@@ -1190,6 +1342,7 @@ export default [
       'intent/no-raw-menu-row': 'error',
       'intent/no-raw-menu-surface': 'error',
       'intent/no-raw-inverse-surface': 'error',
+      'intent/no-raw-portal-zindex': 'error',
       'intent/no-raw-typography': 'error',
       'intent/settings-use-schema': 'error',
     },
@@ -1226,6 +1379,20 @@ export default [
     ignores: [...productionModuleIgnores, 'src/lib/utils/show-workspace.ts'],
     plugins: { intent: intentPlugin },
     rules: { 'intent/no-raw-workspace-navigation': 'error' },
+  },
+  // Creating a workspace directly through `workspaceClient.create` or
+  // `appClient.workspaces.create` skips `bootstrapNewWorkspaceLayout`, so its Spec
+  // opens empty instead of deferring until first write (cloudlands-fe#5180, #5426).
+  // `createWorkspaceWithLayout` in `create-workspace-saga.ts` is the only allowed path.
+  {
+    files: ['src/**/*.{js,mjs,ts,tsx,svelte}'],
+    ignores: [
+      ...productionModuleIgnores,
+      'src/store/renderer/slices/workspace/sagas/create-workspace-saga.ts',
+      'src/store/renderer/slices/workspace/utils/workspace.client.ts',
+    ],
+    plugins: { intent: intentPlugin },
+    rules: { 'intent/no-direct-workspace-create': 'error' },
   },
   // A keyboard handler that decides "is the user typing?" from tag names, contenteditable
   // or an input/textarea selector misses Monaco, which types through an EditContext

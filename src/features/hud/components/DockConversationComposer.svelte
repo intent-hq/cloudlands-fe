@@ -55,6 +55,7 @@
     onValueChange: (value: string) => void;
     onContextItemsChange: (items: ContextItem[]) => void;
     onSubmit: (submission: DockConversationComposerSubmission) => void;
+    onForceSubmitQueued?: () => void;
     onStop: () => void;
     onModelChange?: (modelId: string) => void;
     onHistoryPrev?: () => string | null;
@@ -107,6 +108,7 @@
     onValueChange,
     onContextItemsChange,
     onSubmit,
+    onForceSubmitQueued,
     onStop,
     onModelChange,
     onHistoryPrev,
@@ -323,6 +325,19 @@
     void prepareSubmission(beforeSubmit, forceSubmit, timing);
   }
 
+  function forceSubmitQueued(): void {
+    if (
+      disposed ||
+      disabled ||
+      inputLocked ||
+      pending ||
+      preparingSubmission ||
+      (media && (composing || media.attachments.length > 0 || media.state.dictating))
+    )
+      return;
+    onForceSubmitQueued?.();
+  }
+
   async function prepareSubmission(
     beforeSubmit: () => Promise<boolean>,
     forceSubmit: boolean,
@@ -498,6 +513,7 @@
     tooltipPortalTarget={tooltipPortalTarget ?? popupOwner?.target()}
     onsubmit={(text) => submit(text)}
     onforcesubmit={(text) => submit(text, true)}
+    onforcesubmitqueued={forceSubmitQueued}
     onstop={() => {
       if (!disposed) onStop();
     }}

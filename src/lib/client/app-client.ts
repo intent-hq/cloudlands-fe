@@ -1,4 +1,6 @@
 import type { WorkspaceId } from '$shared/types/branded-ids';
+import type { HandOffOutcome, HandOffRequest } from '$features/resume-cost/utils/hand-off';
+import type { AgentCompactOutcome } from '$features/resume-cost/resume-cost-types';
 import type {
   GoalCommandOutcome,
   SetGoalOutcome,
@@ -155,6 +157,11 @@ export interface MutationResult extends SubmissionCorrelation {
   success: boolean;
   error?: string;
   /**
+   * `agent.sendQueuedMessageNow { mode: "steer" }` was refused with
+   * `steer-unsupported`: the entry is still queued and may be sent as an interrupt.
+   */
+  steerUnsupported?: true;
+  /**
    * Canonical id of the entity the mutation created/affected, surfaced when the
    * daemon returns one (e.g. `task.createPrerequisite` returns a WorkspaceTask
    * per Rev 2 §7.9). Additive and optional: call sites that ignore it are
@@ -186,6 +193,11 @@ export interface MutationResult extends SubmissionCorrelation {
    * `current` into the domain entity (`Note` / `WorkspaceTask`) before returning.
    */
   conflict?: { current: unknown };
+  /**
+   * The daemon accepted the call but wrote nothing (`skipped: true`), e.g. an
+   * older daemon refusing a spec rename in `note.updateMetadata`.
+   */
+  skipped?: { reason?: string };
   /**
    * Whole-content write refused by the truncated-read write guard (§5.2
    * "Truncated note reads"): `-32602` with `data.code === "content-base-mismatch"`.
@@ -480,6 +492,8 @@ export interface WorkspaceRetireResult extends MutationResult {
   workspace?: Workspace;
   /** Daemon error discriminator, e.g. `"retire-unsupported"` or `"not-found"`. */
   errorCode?: string;
+  /** The daemon's whole `error.data`, as sent, when it carries a `code`. */
+  errorData?: Record<string, unknown>;
 }
 
 export type RepositoryContextUpdate =
@@ -945,6 +959,8 @@ export interface AgentsClient {
     agentId: string;
     workspaceId: string;
     messageId: string;
+    /** `"steer"` delivers under the steer rules (`agentSteer: 1`); omitted interrupts. */
+    mode?: 'steer';
   }): Promise<MutationResult>;
   /** Send exactly the selected ready entries together in one interrupt turn. */
   sendQueuedMessagesNow(params: {
@@ -1206,6 +1222,18 @@ export interface AgentsClient {
   retire(agentId: string, workspaceId?: string): Promise<AgentRetireResult>;
   /** Explicit hello capability; independent of model peer-agent features. */
   supportsRetirement(connectionGeneration?: number): Promise<boolean>;
+  /**
+   * Hand off to a fresh top-level agent (`agent.handOff`, resume cost;
+   * `agentHandOff: 1`): creates the successor with `message` as its first
+   * turn, moves PR monitors, watches and the task, and retires the source
+   * with no model turn. A refusal or transport failure resolves `ok: false`.
+   */
+  handOff(request: HandOffRequest): Promise<HandOffOutcome>;
+  /**
+   * Compact an idle agent's context (`agent.compact`, resume cost;
+   * `agentCompact: 1`) without queueing a follow-up message.
+   */
+  compact(agentId: string, workspaceId: string): Promise<AgentCompactOutcome>;
   /**
    * Retry a failed agent spawn (`agent.retry`). Only valid when the agent
    * status is `error` (after spawn exhaustion); returns `{ ok: false, error }`
@@ -2134,6 +2162,19 @@ export interface ScriptRunTarget {
   remoteAgentId: string;
 }
 
+/** A positioned `script.output` reply (PROTOCOL §5.8 output cursors). */
+export type ScriptOutputCursorRead = {
+  /** `null` when the script has no run yet. */
+  runId: string | null;
+  bootId: string;
+  /** Base64 raw log bytes at `[start, end)`. */
+  data: string;
+  start: number;
+  end: number;
+  logStart: number;
+  totalLines: number;
+};
+
 export interface ScriptsClient {
   supportsLifecycle?(): Promise<boolean>;
   /** capabilityVerified is only for a caller that just negotiated and revalidated its connection/authority. */
@@ -2172,6 +2213,17 @@ export interface ScriptsClient {
     maxLines?: number,
     run?: ScriptRunTarget,
   ): Promise<string>;
+  /**
+   * `script.output` with `cursor: true` (`scriptOutputCursor: 1`): the latest
+   * run's newest log bytes with their stream positions. `null` when the daemon
+   * does not offer it (read `output` instead); a string when it answered with
+   * text. Rejects when the read fails.
+   */
+  outputCursor(
+    workspaceId: string,
+    scriptId: string,
+    maxLines?: number,
+  ): Promise<ScriptOutputCursorRead | string | null>;
   /** `script.status` — the script's runtime state, or null when unavailable. */
   status(workspaceId: string, scriptId: string): Promise<ScriptRuntimeState | null>;
   /** `script.run` — run a command-mode script to completion. */
@@ -2491,6 +2543,148 @@ export interface StatsClient {
   ): Promise<UsageStatsResult>;
 }
 
+/** Mounted volume snapshot returned by `storage.status` (PROTOCOL §5.61). */
+export interface StorageVolumeSnapshot {
+  mountPoint?: string;
+  availableBytes: number;
+  totalBytes: number;
+  usedBytes: number;
+  sampledAt: string;
+}
+
+/** Disk consumption rate and exhaustion prediction (`storage.status`, §5.61). */
+export interface StorageRateSummary {
+  consumptionBytesPerSec: number;
+  windowHours: number;
+  sampleCount: number;
+  predictedTimeToFullSecs: number | null;
+}
+
+/** One persisted disk-space time-series point (`storage.status`, §5.61). */
+export interface StorageDiskSample {
+  sampledAt: string;
+  availableBytes: number;
+  totalBytes: number;
+  consumptionBytesPerSec: number | null;
+}
+
+/** Reclaimable bytes aggregated by category (`storage.status`, §5.61). */
+export interface StorageCategoryTotal {
+  category: string;
+  bytes: number;
+  count: number;
+}
+
+export type StorageItemCategory =
+  | 'orphaned_trash'
+  | 'agent_tmp'
+  | 'os_temp'
+  | 'repo_cache'
+  | 'tool_outputs'
+  | 'daemon_script_output'
+  | 'daemon_agent_logs'
+  | 'daemon_old_logs'
+  | 'build_artifact'
+  | 'archived_workspace'
+  | 'orphaned_workspace';
+
+/** One prioritized reclaimable item (`storage.status`, §5.61). */
+export interface StorageReclaimableItem {
+  id: string;
+  tier: number;
+  category: StorageItemCategory | string;
+  label: string;
+  path: string;
+  bytes: number;
+  fileCount: number;
+  idleDays: number;
+  workspaceId: string | null;
+  workspaceTitle: string | null;
+  repository?: string | null;
+  artifactType: string | null;
+  autoEligible: boolean;
+  reason: string;
+}
+
+/** Cached storage scan snapshot (`storage.status`, §5.61). */
+export interface StorageInventorySnapshot {
+  scannedAt: string | null;
+  scanDurationMs: number | null;
+  scanning: boolean;
+  totalReclaimableBytes: number;
+  activeWorkspacesBytes: number;
+  protectedDirtyCount: number;
+  protectedTrackedCount: number;
+  byCategory: StorageCategoryTotal[];
+  items: StorageReclaimableItem[];
+}
+
+/** Audit log entry for a completed deletion (`storage.status`, §5.61). */
+export interface StorageCleanupLogEntry {
+  id: string;
+  deletedAt: string;
+  path: string;
+  category: string;
+  tier: number;
+  bytesFreed: number;
+  trigger: 'manual' | 'auto_low_space' | 'auto_predicted' | string;
+}
+
+/** Full reply of `storage.status` (PROTOCOL §5.61). */
+export interface StorageStatusResponse {
+  volume: StorageVolumeSnapshot | null;
+  rate: StorageRateSummary;
+  history: StorageDiskSample[];
+  inventory: StorageInventorySnapshot;
+  recentCleanups: StorageCleanupLogEntry[];
+}
+
+/** Reply of `storage.scan` (PROTOCOL §5.61). */
+export interface StorageScanResponse {
+  scanning: boolean;
+  started: boolean;
+}
+
+/** One deleted (or dry-run planned) storage item. */
+export interface StorageCleanupItemResult {
+  id: string;
+  path: string;
+  bytesFreed: number;
+}
+
+/** One item that could not be deleted. */
+export interface StorageCleanupFailure {
+  id: string;
+  path: string;
+  error: string;
+}
+
+/** Reply of `storage.delete` (PROTOCOL §5.61). */
+export interface StorageDeleteResponse {
+  deleted: StorageCleanupItemResult[];
+  failed: StorageCleanupFailure[];
+  totalBytesFreed: number;
+}
+
+/** Reply of `storage.runCleanup` (PROTOCOL §5.61). */
+export interface StorageRunCleanupResponse {
+  dryRun: boolean;
+  deleted: StorageCleanupItemResult[];
+  totalBytesFreed: number;
+  remainingAvailableBytes: number | null;
+}
+
+/** Daemon-global storage monitoring and cleanup client (PROTOCOL §5.61). */
+export interface StorageClient {
+  status(rangeHours?: number): Promise<StorageStatusResponse>;
+  scan(force?: boolean): Promise<StorageScanResponse>;
+  delete(itemIds: string[]): Promise<StorageDeleteResponse>;
+  runCleanup(options?: {
+    dryRun?: boolean;
+    includeArchivedWorkspaces?: boolean;
+  }): Promise<StorageRunCleanupResponse>;
+}
+
 /** Optional domain-vocabulary hints for `voice.transcribe` (PROTOCOL §5.41). */
 export interface VoiceTranscribeContext {
   /** Free-form style/context hint (OpenAI prompt; ignored by ElevenLabs). */
@@ -2499,11 +2693,14 @@ export interface VoiceTranscribeContext {
   keyterms?: string[];
 }
 
+/** Transcription providers `voice.transcribe` accepts per call (PROTOCOL §5.41). */
+export type VoiceTranscribeProvider = 'elevenlabs' | 'openai' | 'fal' | 'whisper';
+
 /** `voice.transcribe` result (PROTOCOL §5.41). */
 export interface VoiceTranscribeResult {
   text: string;
   /** The provider that actually served the request. */
-  provider: 'elevenlabs' | 'openai';
+  provider: VoiceTranscribeProvider;
   /** Transcribed audio duration in ms; always present, `null` when unknown. */
   durationMs: number | null;
 }
@@ -2512,6 +2709,40 @@ export interface VoiceTranscribeResult {
 export interface VoiceWorkspaceVocabularyResult {
   /** The auto-derived workspace terms only (user `voice.vocabulary` not merged in). */
   terms: string[];
+}
+
+/** Local Whisper model ids accepted by `voice.whisper.model` (PROTOCOL §5.41). */
+export type VoiceWhisperModelId =
+  'tiny' | 'base' | 'base.en' | 'small' | 'small.en' | 'large-v3-turbo-q5_0';
+
+/** Download state of one local Whisper model (PROTOCOL §5.41). */
+export type VoiceWhisperModelState = 'absent' | 'downloading' | 'ready';
+
+/** One row of `voice.whisperModels.list` (PROTOCOL §5.41). */
+export interface VoiceWhisperModel {
+  id: VoiceWhisperModelId;
+  sizeBytes: number;
+  englishOnly: boolean;
+  state: VoiceWhisperModelState;
+  downloadedBytes: number;
+  /** Last failed download; cleared by the next download or delete. */
+  error: string | null;
+}
+
+/** `voice.whisperModels.list` result (PROTOCOL §5.41). */
+export interface VoiceWhisperModelsListResult {
+  models: VoiceWhisperModel[];
+  /** The `voice.whisper.model` setting. */
+  selected: VoiceWhisperModelId;
+}
+
+export interface VoiceWhisperModelsClient {
+  /** `voice.whisperModels.list`: every curated model with its download state. */
+  list(): Promise<VoiceWhisperModelsListResult>;
+  /** `voice.whisperModels.download`: starts a background download (idempotent); poll `list` for progress. */
+  download(model: VoiceWhisperModelId): Promise<{ state: 'downloading' | 'ready' }>;
+  /** `voice.whisperModels.delete`: deletes the file and cancels a running download. */
+  delete(model: VoiceWhisperModelId): Promise<{ deleted: boolean }>;
 }
 
 export interface VoiceClient {
@@ -2523,12 +2754,15 @@ export interface VoiceClient {
    * (tolerant server-side: a stale/unknown id is never an error).
    * THROWS on transport/daemon errors — including the descriptive
    * no-API-key `-32603` — so callers surface them explicitly.
+   * `provider` pins the provider the audio format was chosen for; without
+   * it the daemon uses its `voice.provider` setting.
    */
   transcribe(
     audio: Blob,
     mimeType: string,
     context?: VoiceTranscribeContext,
     workspaceId?: string,
+    provider?: VoiceTranscribeProvider,
   ): Promise<VoiceTranscribeResult>;
   /**
    * A workspace's auto-derived vocabulary (`voice.getWorkspaceVocabulary`,
@@ -2537,6 +2771,11 @@ export interface VoiceClient {
    * an unknown id is the standard not-found `-32602`.
    */
   getWorkspaceVocabulary(workspaceId: string): Promise<VoiceWorkspaceVocabularyResult>;
+  /**
+   * Local Whisper model management (PROTOCOL §5.41), OwnerOnly. Gate every
+   * call on `server.capabilities.localWhisper`; older daemons lack the methods.
+   */
+  readonly whisperModels: VoiceWhisperModelsClient;
 }
 
 export interface BrowserClient {
@@ -2549,6 +2788,11 @@ export interface BrowserClient {
    */
   /** `browser.listTabs { workspaceId }` → the workspace's rows with host presence. */
   listTabs(workspaceId: string): Promise<BrowserTabListing[]>;
+  /**
+   * `browser.listTabs { hosted: true }` → every open row this connection's
+   * hello'd client hosts, across workspaces; `null` on a daemon without it.
+   */
+  listHostedTabs(): Promise<BrowserTabListing[] | null>;
   /** `browser.upsertTab { workspaceId, tab }` (host only) → the stored row. */
   upsertTab(workspaceId: string, tab: Omit<BrowserTabInput, 'workspaceId'>): Promise<BrowserTab>;
   /** `browser.removeTab { tabId }` (host only): host-reported close. */
@@ -2904,6 +3148,7 @@ export interface AppClient {
   models: ModelsClient;
   providers: ProvidersClient;
   stats: StatsClient;
+  storage: StorageClient;
   voice: VoiceClient;
   browser: BrowserClient;
   integrations: IntegrationsClient;

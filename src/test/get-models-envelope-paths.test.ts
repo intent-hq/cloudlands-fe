@@ -17,11 +17,25 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.unmock('$lib/electron-bridge');
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: mocks.backendRequest }));
-vi.mock('$store/renderer/store', () => ({ store: { state: {} } }));
-vi.mock('$store/renderer/slices/provider-catalog/provider-catalog-selectors', () => ({
-  selectProviderDisplayName: { select: () => 'Codex' },
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('./mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    state: {},
+  }),
 }));
+vi.mock(
+  '$store/renderer/slices/provider-catalog/provider-catalog-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-catalog/provider-catalog-selectors')
+    >()),
+    selectProviderDisplayName: { select: () => 'Codex' },
+  }),
+);
 vi.mock('../features/backend/main/backend.ipc', () => ({
   getBackendClientForIpcEvent: () => ({ client: { request: mocks.clientRequest } }),
 }));

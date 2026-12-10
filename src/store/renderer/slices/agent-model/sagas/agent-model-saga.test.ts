@@ -3,12 +3,14 @@ import { admitLegacyPrincipal } from '../../../../../test/fixtures/principal-sta
 import { createMockWorkspace } from '../../../../../test/factories/workspace.factory';
 import { AgentId, WorkspaceId } from '$shared/types/branded-ids';
 import { AgentStatus } from '$shared/types/agent.types';
-vi.mock('$lib/client/live/backend-transport', () => ({
-  observeBackendNodeCapabilities: vi.fn(async () => ({ server: { capabilities: null } })),
-  backendRequest: vi.fn(),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    observeBackendNodeCapabilities: vi.fn(async () => ({ server: { capabilities: null } })),
+    backendRequest: vi.fn(),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/electron-bridge', async () => {
   const { mockInvoke } = await import('$shared/ipc-mock-router');
   return {

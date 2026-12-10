@@ -139,6 +139,50 @@ export const CheckoutWarmSchema = z
   })
   .strict();
 
+const namespacePath = z
+  .string()
+  .max(1024)
+  .regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/)
+  .refine((value) => value.split('/').every((part) => part !== '.' && part !== '..'));
+
+const CheckoutNamespaceSchema = z
+  .object({
+    fullPath: namespacePath,
+    name: z.string(),
+    kind: z.enum(['user', 'group']),
+    avatarUrl: urlString().pipe(httpsUrl).optional().catch(undefined),
+  })
+  .strict();
+
+export const CheckoutNamespacesSchema = z
+  .object({
+    items: z.array(CheckoutNamespaceSchema),
+    nextCursor: nonempty.optional(),
+  })
+  .strict();
+
+export const CheckoutCreateProjectQuerySchema = z
+  .object({
+    namespacePath,
+    name: z
+      .string()
+      .min(1)
+      .max(255)
+      .regex(/^[A-Za-z0-9_.-]+$/)
+      .refine(
+        (value) =>
+          value !== '.' &&
+          value !== '..' &&
+          !value.startsWith('-') &&
+          !/\.(git|atom)$/i.test(value),
+      ),
+    visibility: z.enum(['private', 'public']).optional(),
+  })
+  .strict()
+  .refine((value) => value.namespacePath.length + 1 + value.name.length <= 1024);
+
+export const CheckoutCreatedProjectSchema = z.object({ project: CheckoutProjectSchema }).strict();
+
 const CheckoutUnavailableSchema = z
   .object({
     status: z.literal('unavailable'),
@@ -153,6 +197,7 @@ const CheckoutUnavailableSchema = z
       'invalid-target',
       'empty-repository',
       'branch-changed',
+      'name-taken',
     ]),
     retryAfterMs: milliseconds.optional(),
   })
@@ -177,6 +222,9 @@ export type CheckoutProjects = z.infer<typeof CheckoutProjectsSchema>;
 export type CheckoutProjectDetail = z.infer<typeof CheckoutProjectDetailSchema>;
 export type CheckoutBranches = z.infer<typeof CheckoutBranchesSchema>;
 type CheckoutWarm = z.infer<typeof CheckoutWarmSchema>;
+export type CheckoutNamespaces = z.infer<typeof CheckoutNamespacesSchema>;
+export type CheckoutCreateProjectQuery = z.infer<typeof CheckoutCreateProjectQuerySchema>;
+export type CheckoutCreatedProject = z.infer<typeof CheckoutCreatedProjectSchema>;
 export type CheckoutUnavailable = z.infer<typeof CheckoutUnavailableSchema>;
 export type CheckoutResult<T> = { status: 'ready'; value: T } | CheckoutUnavailable;
 
@@ -207,5 +255,10 @@ export interface RepositoryCheckoutSession {
   /** Absent when the original daemon does not advertise the config-read capability. */
   repoConfig?(query: CheckoutRepoConfigQuery): Promise<CheckoutResult<CheckoutRepoConfig>>;
   warm(selection: CheckoutSelection): Promise<CheckoutResult<CheckoutWarm>>;
+  /** Absent when the original daemon does not advertise `repoCreate`. */
+  namespaces?(query: CheckoutPageQuery): Promise<CheckoutResult<CheckoutNamespaces>>;
+  createProject?(
+    query: CheckoutCreateProjectQuery,
+  ): Promise<CheckoutResult<CheckoutCreatedProject>>;
   release(): Promise<void>;
 }

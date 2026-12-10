@@ -6,10 +6,12 @@
  *
  * Default behavior:
  * - Path-like targets (schemeless href/target or self-origin URL) → Workspace file viewer
+ * - `daemon.localhost` / `client.localhost` links → Embedded browser panel
  * - HTTP/HTTPS links → Open in external default browser
  * - Cmd+Click (⌘ on Mac, Ctrl on Windows/Linux) → Open in embedded browser panel
  * - Auth/OAuth URLs → Always open in external browser
  * - GitHub issue/PR URLs (plain click) → Configured default action
+ * - Terminal web links (plain click) → Configured terminal default action; right-click → menu
  * - Workspace preview links → Enter the workspace and open its content panel
  * - Intent links (intent://) → Handle internally (navigate to notes/tasks)
  * - File links (file://) → Open in external editor
@@ -18,20 +20,28 @@
  */
 
 import { Logger } from '$shared/logger';
+import { getWorkspaceRootPath } from '$shared/workspace-root-path';
 import { CHIEF_WORKSPACE_ID, WorkspaceId } from '$shared/types/branded-ids';
 import { writeTextToClipboard } from '$lib/utils/clipboard';
 import { notify } from '$lib/components/patterns/notify';
 import {
+  type GithubLinkDefaultAction,
   type GitHubIssueOrPrRef,
+  type TerminalLinkDefaultAction,
   type LinkHandlerOptions,
   isAuthUrl,
   isCmdClickModifier,
+  isExplicitLoopbackAliasUrl,
   parseFilePathLineSuffix,
   parseGitHubIssueOrPrUrl,
 } from '$shared/utils/link-helpers';
 import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
-import { selectGithubLinkDefaultAction } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+import {
+  selectGithubLinkDefaultAction,
+  selectTerminalLinkDefaultAction,
+} from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 import { setWorkspaceInitializerPendingGitHubPrefill } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
+import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
 import {
   focusPanel,
@@ -41,7 +51,10 @@ import {
 import { m } from '$shared/paraglide/messages.js';
 import { store as appStore } from '$store/renderer/store';
 import { invoke as invokeIpc } from '../../shared/generated/ipc-client';
+import { isTabWindowRenderer } from '$lib/tab-window/tab-window-renderer';
+import { findClickableFileLinkElement, registerClickedFileLink } from './pending-file-link';
 import { readLinkSource } from './link-source';
+import { parseWorkspaceAssetLink } from '$lib/utils/workspace-file-image';
 
 const logger = new Logger('LinkHandler');
 
@@ -58,14 +71,16 @@ const logger = new Logger('LinkHandler');
  * 3. `devspace://` → internal resources (terminals)
  * 4. Path-like targets (schemeless href/target, or resolved URL on the app's own
  *    origin) → workspace file viewer
- * 5. Auth/OAuth URLs → external browser (always)
- * 6. `http(s)://` + forceExternal → external browser
- * 7. `http(s)://` + Cmd+Click → embedded browser panel (external fallback without a workspaceId)
- * 8. GitHub issue/PR URLs (plain click) → configured default action, including on Home
- * 9. Other workspace preview links → the owning workspace's browser panel
- * 10. `http(s)://` (plain click) → external browser
- * 11. `file://` → external editor
- * 12. Anything else → external browser (fallback)
+ * 5. `daemon.localhost` / `client.localhost` with a workspaceId (unless
+ *    forceExternal) → embedded browser panel: only the app resolves them
+ * 6. Auth/OAuth URLs → external browser (always)
+ * 7. `http(s)://` + forceExternal → external browser
+ * 8. `http(s)://` + Cmd+Click → embedded browser panel (external fallback without a workspaceId)
+ * 9. GitHub issue/PR URLs (plain click) → configured default action, including on Home
+ * 10. Other workspace preview links → the owning workspace's browser panel
+ * 11. `http(s)://` (plain click) → external browser
+ * 12. `file://` → external editor
+ * 13. Anything else → external browser (fallback)
  *
  * @returns true if handled, false if not
  */
@@ -95,9 +110,25 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
     }
 
     // Media-capable views consume valid saved-media links before reaching here.
-    // Reject unhandled assets before Home routing or external fallback: neither
-    // a browser nor an editor can resolve these internal media URLs safely.
-    if (/^workspace-asset:/i.test(url.trim())) {
+    // Valid non-media workspace assets (PDFs, documents, reports, binaries) open
+    // in a read-only workspace file tab; invalid or cross-workspace asset URLs
+    // fail closed before Home routing or external fallback.
+    if (/^workspace-asset:/i.test((options.rawHref ?? url).trim())) {
+      const asset = parseWorkspaceAssetLink(options.rawHref ?? url, options.workspaceId);
+      if (asset) {
+        const anchor = sourceTarget instanceof Element ? sourceTarget.closest('a') : null;
+        const label = anchor?.textContent?.trim() || undefined;
+        appStore.dispatch(
+          openWorkspaceFile(asset.workspaceId, asset.assetId, {
+            assetId: asset.assetId,
+            assetName: label,
+            filePathIsLiteral: true,
+            openInAdjacentPanel: openInWorkspace ? false : isCmdClickModifier(options),
+            sourcePanelId,
+          }),
+        );
+        return true;
+      }
       notify.error(m.ui_linkHandler_assetUnavailable_error());
       return false;
     }
@@ -139,14 +170,52 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
 
     // Handle HTTP/HTTPS links
     if (url.startsWith('http://') || url.startsWith('https://')) {
-      // Auth URLs always go to external browser
-      if (isAuthUrl(url)) {
-        logger.debug('Auth URL detected, opening in external browser', { url });
+      // Explicit forceExternal → external browser
+      if (options.forceExternal) {
         return await openInExternalBrowser(url);
       }
 
-      // Explicit forceExternal → external browser
-      if (options.forceExternal) {
+      // Terminals and script output: plain click runs the terminal link default action
+      // (a saved GitHub preference wins for issue/PR links), Cmd/Ctrl+Click opens in app,
+      // and right-click (`showLinkChoices`) shows the menu.
+      if (options.showActionMenuForWebLinks && event) {
+        const terminalAction =
+          options.terminalLinkDefaultAction ??
+          selectTerminalLinkDefaultAction.select(appStore.state);
+        if (options.showLinkChoices) {
+          return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
+        }
+        if (isCmdClickModifier(options)) {
+          if (options.workspaceId) {
+            return await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId });
+          }
+          logger.debug('No workspaceId available, opening in external browser', { url });
+          return await openInExternalBrowser(url);
+        }
+        if (gitHubRef && githubAction && githubAction !== 'show-choices') {
+          return await runGithubDefaultAction(
+            url,
+            gitHubRef,
+            githubAction,
+            event,
+            options,
+            assistantLayoutId,
+          );
+        }
+        if (terminalAction !== 'show-choices') {
+          return await runTerminalDefaultAction(url, terminalAction, options, assistantLayoutId);
+        }
+        return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
+      }
+
+      // Only the app resolves Intent's loopback aliases (daemon.localhost → daemon host)
+      if (options.workspaceId && isExplicitLoopbackAliasUrl(url)) {
+        return await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId });
+      }
+
+      // Auth URLs always go to external browser
+      if (isAuthUrl(url)) {
+        logger.debug('Auth URL detected, opening in external browser', { url });
         return await openInExternalBrowser(url);
       }
 
@@ -161,29 +230,14 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
 
       // GitHub issue/PR links (plain click) → configured default action
       if (gitHubRef && event && githubAction) {
-        switch (githubAction) {
-          case 'open-in-browser':
-            return await openInExternalBrowser(url);
-          case 'open-in-app':
-            return options.workspaceId
-              ? await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId })
-              : await openInExternalBrowser(url);
-          case 'copy-link':
-            await writeTextToClipboard(url);
-            return true;
-          case 'start-workspace': {
-            appStore.dispatch(
-              setWorkspaceInitializerPendingGitHubPrefill({
-                ...gitHubRef,
-                url,
-              }),
-            );
-            appStore.dispatch(setShowCreateModal(true));
-            return true;
-          }
-          case 'show-choices':
-            return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
-        }
+        return await runGithubDefaultAction(
+          url,
+          gitHubRef,
+          githubAction,
+          event,
+          options,
+          assistantLayoutId,
+        );
       }
 
       // Default: external default browser
@@ -217,15 +271,18 @@ async function handleIntentLink(url: string, options: LinkHandlerOptions): Promi
     const targetWorkspaceId = info.workspaceId
       ? WorkspaceId(info.workspaceId)
       : options.workspaceId;
-    // A workspace link navigates to its workspace itself.
-    if (info.valid && info.type !== 'workspace')
+    // A workspace link navigates to its workspace itself, and __chief__ is the
+    // Assistant surface rather than an openable /workspace/{id} route.
+    if (info.valid && info.type !== 'workspace' && targetWorkspaceId !== CHIEF_WORKSPACE_ID)
       await activateLinkWorkspace(targetWorkspaceId, options);
     focusSourcePanel(options);
+    const sourceElement = findClickableFileLinkElement(options.event?.target);
     return await handleIntent(url, {
       workspaceId: options.openInWorkspace ? targetWorkspaceId : options.workspaceId,
       sourcePanelId: options.sourcePanelId,
       openInAdjacentPanel: options.openInAdjacentPanel ?? isCmdClickModifier(options),
       openInNewAdjacentPanel: options.openInNewAdjacentPanel ?? false,
+      ...(sourceElement ? { sourceElement } : {}),
     });
   } catch (error) {
     logger.error('Failed to handle intent link', { url, error });
@@ -238,6 +295,7 @@ async function handleIntentLink(url: string, options: LinkHandlerOptions): Promi
  *
  * Currently supports:
  * - devspace://terminal/{id} → open terminal tab
+ * - devspace://agent/{id} → open agent tab
  */
 async function handleDevspaceLink(url: string, options: LinkHandlerOptions): Promise<boolean> {
   try {
@@ -267,6 +325,35 @@ async function handleDevspaceLink(url: string, options: LinkHandlerOptions): Pro
       } else {
         appStore.dispatch(openTab(options.workspaceId, terminalTab));
       }
+      return true;
+    }
+
+    const agentMatch = url.match(/^devspace:\/\/agent\/(.+)$/);
+    if (agentMatch) {
+      if (!options.workspaceId) {
+        logger.warn('Cannot open agent without workspaceId', { url });
+        return false;
+      }
+      const agentId = decodeURIComponent(agentMatch[1]);
+      if (!agentId || agentId === '.' || agentId === '..' || /[\\/]/.test(agentId)) {
+        logger.warn('Rejected invalid devspace agent link', { url });
+        return false;
+      }
+      logger.debug('Opening agent from devspace link', {
+        agentId,
+        workspaceId: options.workspaceId,
+      });
+      if (options.workspaceId !== CHIEF_WORKSPACE_ID) {
+        await activateLinkWorkspace(options.workspaceId, options);
+      }
+      focusSourcePanel(options);
+      appStore.dispatch(
+        openAgentTabRequested(options.workspaceId, {
+          agentId,
+          openInAdjacentPanel: isCmdClickModifier(options),
+          sourcePanelId: options.sourcePanelId,
+        }),
+      );
       return true;
     }
 
@@ -411,7 +498,7 @@ async function openFilePathLink(
       const { selectWorkspaceById } =
         await import('$store/renderer/slices/workspace/workspace-selectors');
       const workspace = selectWorkspaceById.select(appStore.state, workspaceId);
-      const root = workspace?.worktreePath ?? workspace?.path;
+      const root = getWorkspaceRootPath(workspace);
       const slashRoot = root ? normalizeSlashes(root) : undefined;
       const normalizedRoot = slashRoot?.endsWith('/') ? slashRoot.slice(0, -1) : slashRoot;
       if (normalizedRoot && path.startsWith(`${normalizedRoot}/`)) {
@@ -437,11 +524,13 @@ async function openFilePathLink(
     const openInAdjacentPanel = isCmdClickModifier(options);
     await activateLinkWorkspace(workspaceId, options);
     focusSourcePanel(options);
+    registerClickedFileLink(findClickableFileLinkElement(options.event?.target), workspaceId, path);
     appStore.dispatch(
       openWorkspaceFile(workspaceId, path, {
         filePathIsLiteral: true,
         line,
         openInAdjacentPanel,
+        preferDiffIfChanged: true,
         ...(options.sourcePanelId ? { sourcePanelId: options.sourcePanelId } : {}),
       }),
     );
@@ -453,26 +542,80 @@ async function openFilePathLink(
   }
 }
 
+async function runGithubDefaultAction(
+  url: string,
+  gitHubRef: GitHubIssueOrPrRef,
+  action: GithubLinkDefaultAction,
+  event: MouseEvent | KeyboardEvent,
+  options: LinkHandlerOptions,
+  assistantLayoutId?: string,
+): Promise<boolean> {
+  switch (action) {
+    case 'open-in-browser':
+      return await openInExternalBrowser(url);
+    case 'open-in-app':
+      return options.workspaceId
+        ? await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId })
+        : await openInExternalBrowser(url);
+    case 'copy-link':
+      await writeTextToClipboard(url);
+      return true;
+    case 'start-workspace': {
+      appStore.dispatch(
+        setWorkspaceInitializerPendingGitHubPrefill({
+          ...gitHubRef,
+          url,
+        }),
+      );
+      appStore.dispatch(setShowCreateModal(true));
+      return true;
+    }
+    case 'show-choices':
+      return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
+  }
+}
+
+async function runTerminalDefaultAction(
+  url: string,
+  action: Exclude<TerminalLinkDefaultAction, 'show-choices'>,
+  options: LinkHandlerOptions,
+  assistantLayoutId?: string,
+): Promise<boolean> {
+  if (action === 'copy-link') {
+    await writeTextToClipboard(url);
+    return true;
+  }
+  // Only the app resolves loopback aliases, and sign-in pages must stay in the system browser.
+  const inApp = isExplicitLoopbackAliasUrl(url) || (action === 'open-in-app' && !isAuthUrl(url));
+  return inApp && options.workspaceId
+    ? await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId })
+    : await openInExternalBrowser(url);
+}
+
 /**
- * Show the anchored link action menu for a GitHub issue/PR link at the click
- * position. Keyboard activation (Enter on a focused link) fires a click with
- * zero coordinates — anchor to the link element's bounding rect instead.
- * Falls back to the external browser if the menu cannot be shown.
+ * Show the anchored link action menu at the click position. Keyboard
+ * activation (Enter on a focused link) fires a click with zero coordinates —
+ * anchor to the link element's bounding rect instead. Falls back to the
+ * external browser if the menu cannot be shown.
  */
 async function openLinkActionMenu(
   url: string,
-  gitHubRef: GitHubIssueOrPrRef,
+  gitHubRef: GitHubIssueOrPrRef | null,
   event: MouseEvent | KeyboardEvent,
-  { workspaceId, openInWorkspace, sourcePanelId }: LinkHandlerOptions,
+  { workspaceId, openInWorkspace, sourcePanelId, returnFocusElement }: LinkHandlerOptions,
   assistantLayoutId?: string,
 ): Promise<boolean> {
+  if (isTabWindowRenderer()) {
+    logger.debug('Tab window does not host LinkActionMenu, opening in external browser', { url });
+    return await openInExternalBrowser(url);
+  }
   try {
     const { showLinkActionMenu } = await import('./link-action-menu-state.svelte');
-    const anchorElement = event.target instanceof HTMLElement ? event.target : null;
+    const targetElement = event.target instanceof HTMLElement ? event.target : null;
     let x = event instanceof MouseEvent ? event.clientX : 0;
     let y = event instanceof MouseEvent ? event.clientY : 0;
-    if (x === 0 && y === 0 && anchorElement) {
-      const rect = anchorElement.getBoundingClientRect();
+    if (x === 0 && y === 0 && targetElement) {
+      const rect = targetElement.getBoundingClientRect();
       x = rect.left;
       y = rect.bottom;
     }
@@ -482,12 +625,12 @@ async function openLinkActionMenu(
       x,
       y,
       workspaceId,
-      anchorElement,
+      anchorElement: returnFocusElement ?? targetElement,
       openInWorkspace: openInWorkspace ?? false,
       sourcePanelId,
       assistantLayoutId,
     });
-    if (gitHubRef.kind === 'pr') loadLinkedWorkspaces(openingId, url);
+    if (gitHubRef?.kind === 'pr') loadLinkedWorkspaces(openingId, url);
     logger.debug('Opened link action menu', { url, workspaceId });
     return true;
   } catch (error) {

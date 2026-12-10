@@ -3,11 +3,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveSettingsClient } = await import('$lib/client/live/live-settings-client');
   return { appClient: { settings: new LiveSettingsClient() } };
@@ -31,6 +33,7 @@ import { providerSettingsSaga } from '$store/renderer/slices/provider-settings/s
 import { backgroundAgentSettingsSaga } from '$store/renderer/slices/background-agent-settings/sagas/background-agent-settings-saga';
 import { setActiveProvider } from '$store/renderer/slices/provider-settings/provider-settings-slice';
 import { MOCK_PROVIDER_CATALOG } from '../../../test/fixtures/provider-catalog.fixture';
+import { setHostEnabledProviders } from '../../../test/fixtures/host-enabled-providers';
 import BackgroundAgentSettings from './BackgroundAgentSettings.svelte';
 
 const emptyOverrides = { commit: '', pr: '', review: '', fast: '' };
@@ -43,6 +46,8 @@ let revision: number;
 
 beforeEach(() => {
   dispose = store.init();
+  // The host's list (from the saved providers.enabled below) turns providers on.
+  setHostEnabledProviders(['codex', 'claude-code']);
   persisted = {
     'model.defaultProvider': 'codex',
     'providers.enabled': { codex: true, 'claude-code': true },
@@ -111,7 +116,7 @@ beforeEach(() => {
             },
           ],
         },
-        0,
+        store.state.providerModels.clearEpoch,
       ),
     );
   }

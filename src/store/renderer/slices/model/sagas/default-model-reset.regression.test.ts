@@ -1,4 +1,5 @@
 import { admitLegacyPrincipal } from '../../../../../test/fixtures/principal-state';
+import { setHostEnabledProviders } from '../../../../../test/fixtures/host-enabled-providers';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import DefaultAgentModelSettings from '$lib/components/settings/DefaultAgentModelSettings.svelte';
@@ -7,11 +8,13 @@ import { runSaga, stdChannel, type Task } from 'redux-saga';
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { backendReconnected } from '../../workspace-lifecycle/workspace-lifecycle-slice';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveModelsClient } = await import('$lib/client/live/live-models-client');
   const { LiveSettingsClient } = await import('$lib/client/live/live-settings-client');
@@ -272,6 +275,8 @@ for (const legacyEmptyKey of [true, false]) {
 it('keeps a Grok choice made through the real Settings dropdown after the reload returns', async () => {
   dispose = store.init();
   admitLegacyPrincipal();
+  // The host's list, as it derives it from the saved providers.enabled below.
+  setHostEnabledProviders(['codex', 'grok']);
   store.dispatch(
     providerCatalogLoaded({
       providers: ['auggie', 'codex', 'grok'].map((id) => ({
@@ -301,7 +306,7 @@ it('keeps a Grok choice made through the real Settings dropdown after the reload
   };
   for (const [id, models] of Object.entries(catalogs)) {
     store.dispatch(checkSingleProviderSuccess(id, { available: true, authenticated: true }));
-    store.dispatch(providerModelsLoaded(id, { models }, 0));
+    store.dispatch(providerModelsLoaded(id, { models }, store.state.providerModels.clearEpoch));
   }
   const originalInvoke = window.electronAPI!.invoke;
   window.electronAPI!.invoke = vi.fn(async (channel: string) => ({

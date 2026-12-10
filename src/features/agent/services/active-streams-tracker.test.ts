@@ -5,7 +5,11 @@ const bridge = vi.hoisted(() => ({
   invoke: vi.fn(),
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: bridge.invoke }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: bridge.invoke,
+  }),
+);
 
 interface ActiveStreamsResponse {
   streams: Array<{

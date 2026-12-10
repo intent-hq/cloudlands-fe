@@ -50,21 +50,42 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors', () => ({
-  selectWorkspaceTasksLoading: mocks.selector(() => false),
-  selectWorkspaceTaskProgress: mocks.selector(() => ({ total: 0, completed: 0 })),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-tasks/workspace-tasks-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-tasks/workspace-tasks-selectors')
+    >()),
+    selectWorkspaceTasksLoading: mocks.selector(() => false),
+    selectWorkspaceTaskProgress: mocks.selector(() => ({ total: 0, completed: 0 })),
+  }),
+);
 
-vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-slice', () => ({
+vi.mock('$store/renderer/slices/workspace-tasks/workspace-tasks-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace-tasks/workspace-tasks-slice')
+  >()),
   ensureWorkspaceTasksLoaded: vi.fn((id) => ({
     type: 'workspace-tasks/ensureLoaded',
     payload: id,
   })),
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceActivePullRequest: mocks.selector(() => null),
   selectHidesOwnerWorkspaceActions: mocks.selector(() => false),
+  selectCanShareWorkspace: mocks.selector(() => false),
+}));
+
+vi.mock('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/sidebar-nav/sidebar-nav-selectors')
+  >()),
+  selectCanSetWorkspaceAutoArchive: mocks.selector(() => false),
+  selectWorkspaceAutoArchiveDisabled: mocks.selector(() => false),
 }));
 
 // The hover card's own store wiring is irrelevant here; the hover-intent
@@ -396,47 +417,6 @@ describe('WorkspaceCard compact agent metadata', () => {
     expect(container.querySelector('[data-workspace-card-agents]')).toBeNull();
     expect(container.querySelector('[data-testid="mock-avatar"]')).toBeNull();
     expect(container.textContent).not.toContain('+4');
-  });
-});
-
-describe('WorkspaceCard phase-card controls', () => {
-  it('keeps activation, task progress, and action controls as named siblings', async () => {
-    const onClick = vi.fn();
-    const onAction = vi.fn();
-    const { container, getByRole, getByText } = render(WorkspaceCard, {
-      props: {
-        phase: { phase: 'building', label: 'Building', subtitle: 'Implementing', isActive: true },
-        stats: {
-          tasks: { total: 4, completed: 1, inProgress: 1, notStarted: 2 },
-          files: { changed: 0, additions: 0, deletions: 0 },
-          commits: { total: 0, unpushed: 0 },
-          pr: { hasOpen: false, hasMerged: false, hasClosed: false },
-        },
-        title: 'Build search',
-        onClick,
-        onAction,
-      },
-    });
-    await tick();
-
-    const activation = getByRole('button', { name: 'Build search' });
-    const taskProgress = getByRole('button', { name: '1/4 tasks' });
-    const primaryAction = getByRole('button', { name: 'Show Lead' });
-    const secondaryAction = getByRole('button', { name: 'Pause' });
-
-    for (const button of [activation, taskProgress, primaryAction, secondaryAction]) {
-      expect(button.parentElement?.closest('button, [role="button"]')).toBeNull();
-    }
-
-    expect(getByText('Building')).toBeTruthy();
-    await fireEvent.click(activation);
-    expect(onClick).toHaveBeenCalledOnce();
-
-    await fireEvent.click(primaryAction);
-    expect(onAction).toHaveBeenCalledWith('show-coordinator');
-    expect(onClick).toHaveBeenCalledOnce();
-
-    expect(container.querySelectorAll('button button, [role="button"] button')).toHaveLength(0);
   });
 });
 

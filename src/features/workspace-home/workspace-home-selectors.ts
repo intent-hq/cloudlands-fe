@@ -1,7 +1,7 @@
 import { store } from '$store/renderer/store';
 import { homeSetupFailureKey } from './workspace-home-slice';
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
-import type { Workspace } from '$shared/types';
+import { WorkspaceStatusEnum, type Workspace } from '$shared/types';
 import { selectHidesOwnerWorkspaceActions } from '$store/renderer/slices/workspace/workspace-selectors';
 import { selectAllWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
 import { selectStartOnRows } from '$features/remote-machines/remote-machines-selectors';
@@ -44,6 +44,17 @@ export const selectCanMoveWorkspaceHome = store.createSelector((state, workspace
   ),
 );
 
+/**
+ * The machine whose home opening banner shows ("Setting up home on …"), or ''.
+ * A retired workspace's surface shows no banner.
+ */
+export const selectHomeOpeningNodeId = store.createSelector((state, workspaceId: string) => {
+  const workspace = getItem(state.workspace.workspaces, workspaceId as Workspace['id']);
+  const nodeId = workspace?.home?.nodeId;
+  if (!nodeId || workspace.status === WorkspaceStatusEnum.Retired) return '';
+  return selectWorkspaceHomeView.select(state, workspaceId)?.banner === 'opening' ? nodeId : '';
+});
+
 /** The key of the home's current failed opening, or '' when it has none. */
 export const selectHomeSetupFailureKey = store.createSelector((state, workspaceId: string) => {
   const home = getItem(state.workspace.workspaces, workspaceId as Workspace['id'])?.home;
@@ -77,11 +88,6 @@ export const selectHomeSetupOutput = store.createSelector((state, workspaceId: s
   const homeId = getItem(state.workspace.workspaces, workspaceId as Workspace['id'])?.home?.homeId;
   return output && output.homeId === homeId ? output : null;
 });
-
-/** A Wait retry is in flight for the workspace. */
-export const selectHomeWaiting = store.createSelector(
-  (state, workspaceId: string) => state.workspaceHome.waiting[workspaceId] === true,
-);
 
 /** The Move home dialog's workspace, or null while it is closed. */
 export const selectMoveHomeDialogWorkspaceId = store.createSelector(

@@ -5,6 +5,7 @@
 import { store } from '../../store';
 import type {
   BrowserTabClosingState,
+  BrowserTabRemoteClose,
   WorkspaceBrowserTabRegistryState,
 } from './browser-tab-registry-types';
 import { emptyWorkspaceBrowserTabRegistryState } from './browser-tab-registry-types';
@@ -28,4 +29,9 @@ export const selectIsBrowserTabRegistryTornDown = store.createSelector(
 /** Tabs closed here whose removal the daemon has not confirmed, by tab id. */
 export const selectBrowserTabsClosing = store.createSelector(
   (state): Record<string, BrowserTabClosingState> => state?.browserTabRegistry?.closing ?? {},
+);
+
+/** Mirrors closed here whose close the daemon has not confirmed, by tab id. */
+export const selectBrowserTabsRemoteClosing = store.createSelector(
+  (state): Record<string, BrowserTabRemoteClose> => state?.browserTabRegistry?.remoteClosing ?? {},
 );

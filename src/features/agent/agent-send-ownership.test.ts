@@ -5,19 +5,21 @@ const { request, reconnect } = vi.hoisted(() => ({
   request: vi.fn(),
   reconnect: [] as Array<() => void>,
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: request,
-  backendSubscribe: vi.fn(async () => ({})),
-  backendUnsubscribe: vi.fn(async () => {}),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn((cb: () => void) => {
-    reconnect.push(cb);
-    return () => {};
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: request,
+    backendSubscribe: vi.fn(async () => ({})),
+    backendUnsubscribe: vi.fn(async () => {}),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn((cb: () => void) => {
+      reconnect.push(cb);
+      return () => {};
+    }),
+    detectLiveStateCapability: vi.fn(async () => false),
+    isBackendAvailable: () => true,
+    BackendError: class extends Error {},
   }),
-  detectLiveStateCapability: vi.fn(async () => false),
-  isBackendAvailable: () => true,
-  BackendError: class extends Error {},
-}));
+);
 
 import { store } from '$store/renderer/store';
 import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';

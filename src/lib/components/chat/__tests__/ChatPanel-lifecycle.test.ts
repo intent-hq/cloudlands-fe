@@ -91,6 +91,8 @@ const mocks = vi.hoisted(() => {
     agentHistoryMessages: mutableReadable<unknown[]>([]),
     agentSession: mutableReadable<unknown>(null),
     agentSessionIsStreaming: mutableReadable(false),
+    collapseToolRuns: mutableReadable(false),
+    collapseIntermediateOutput: mutableReadable(false),
     pendingProposalRecovery: mutableReadable<
       | Record<
           string,
@@ -211,7 +213,9 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (i
     select: () => false,
   }),
   selectAgentMessages: Object.assign(() => mocks.agentMessages, { select: () => [] }),
-  selectAgentHistoryMessages: Object.assign(() => mocks.agentHistoryMessages, { select: () => [] }),
+  selectAgentHistoryMessages: Object.assign(() => mocks.agentHistoryMessages, {
+    select: () => mocks.agentHistoryMessages.get(),
+  }),
 }));
 vi.mock('$store/renderer/slices/agent-queue/agent-queue-selectors', async (importOriginal) =>
   (await import('./mocks/chat-panel-render-scaffold')).agentQueueSelectors(importOriginal),
@@ -231,6 +235,23 @@ vi.mock(
       selectWorkspaceTasksInitialized: mocks.selector(false),
     }),
 );
+// These lifecycle cases exercise individual transcript rows and ordinal spacers.
+// Keep their full-transcript mode explicit as condensed view is now the default.
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) =>
+    (await import('./mocks/chat-panel-render-scaffold')).withRealSelectors(importOriginal, {
+      selectCollapseToolRuns: Object.assign(() => mocks.collapseToolRuns, {
+        select: () => mocks.collapseToolRuns.get(),
+      }),
+      selectCollapseIntermediateOutput: Object.assign(() => mocks.collapseIntermediateOutput, {
+        select: () => mocks.collapseIntermediateOutput.get(),
+      }),
+      selectCondensedConversation: Object.assign(() => mocks.collapseIntermediateOutput, {
+        select: () => mocks.collapseIntermediateOutput.get(),
+      }),
+    }),
+);
 vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', async (importOriginal) => ({
   ...(await (
     await import('./mocks/chat-panel-render-scaffold')
@@ -239,6 +260,10 @@ vi.mock('$store/renderer/slices/chat-state/chat-state-selectors', async (importO
     scrollbackOlderBlocked: false,
     scrollbackGapBlocked: false,
     scrollbackDiscardEpoch: 0,
+    get fetchingOlderHistory() {
+      return mocks.fetchingOlderHistory.get();
+    },
+    fetchingGapFill: false,
   }),
   selectAwaitingSwitchBackSnapshot: Object.assign(() => mocks.awaitingSwitchBackSnapshot, {
     select: () => false,
@@ -444,9 +469,6 @@ vi.mock('$lib/electron-bridge', () => ({
   invoke: mocks.invoke,
   listenSync: mocks.listenSync,
 }));
-vi.mock('$features/agent/services/consolidated-backend.service', () => ({
-  unifiedOrchestrator: { editQueuedMessage: vi.fn() },
-}));
 vi.mock('$lib/utils/workspace-navigation', () => ({ navigateToTask: vi.fn() }));
 vi.mock('$lib/utils/open-message', () => ({
   seekConversationToMessage: mocks.seekConversationToMessage,
@@ -530,6 +552,10 @@ import {
   providerCatalogReducer,
 } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
 import { MOCK_PROVIDER_CATALOG } from '../../../../test/fixtures/provider-catalog.fixture';
+import {
+  immediateMountStageScheduler,
+  setMountStageScheduler,
+} from '$lib/utils/staged-mount.svelte';
 
 type Frame = { id: number; callback: FrameRequestCallback };
 let frames: Frame[];
@@ -755,7 +781,11 @@ async function settleSearchHighlight() {
   }
 }
 
+let restoreMountStageScheduler: () => void = () => {};
+
 beforeEach(() => {
+  // Ownership counts assume evicted surfaces leave in the switch itself.
+  restoreMountStageScheduler = setMountStageScheduler(immediateMountStageScheduler);
   resetScaffold();
   frames = [];
   nextFrameId = 1;
@@ -848,6 +878,8 @@ beforeEach(() => {
     return action;
   });
   mocks.agentMessages.set([]);
+  mocks.collapseToolRuns.set(false);
+  mocks.collapseIntermediateOutput.set(false);
   mocks.agentHistoryMessages.set([]);
   mocks.agentSession.set(null);
   mocks.agentSessionIsStreaming.set(false);
@@ -897,6 +929,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  restoreMountStageScheduler();
   draftDriver?.stop();
   draftDriver = undefined;
   clearAllChatInterestLeases();
@@ -1091,6 +1124,77 @@ describe('ChatPanel mounted lifecycle', () => {
       } else {
         expect(scrollToBottomUtil).not.toHaveBeenCalled();
       }
+    },
+  );
+
+  // The condensed view owns this follow-over-anchor rule; the default view keeps main's restore.
+  it.each([true])(
+    'keeps newly reacquired bottom follow when a reader prepend frame settles (condensed=%s)',
+    async (condensed) => {
+      mocks.draftGet.mockResolvedValue(null);
+      mocks.collapseToolRuns.set(condensed);
+      mocks.collapseIntermediateOutput.set(condensed);
+      mocks.agentMessages.set([
+        {
+          id: 'latest',
+          role: 'assistant',
+          content: 'latest',
+          timestamp: '2026-01-01T00:01:00.000Z',
+        },
+      ]);
+      render(ChatPanel, {
+        props: {
+          workspace: workspace('workspace-a'),
+          agentId: 'agent-a',
+          isActive: true,
+          isPanelFocused: true,
+        },
+      });
+      await tick();
+      await tick();
+      flushFrame();
+      await tick();
+      const viewport = screen.getByTestId('chat-transcript-scroll-viewport');
+      let prefix = 0;
+      Object.defineProperties(viewport, {
+        clientHeight: { configurable: true, value: 600 },
+        scrollHeight: { configurable: true, get: () => 1200 + prefix },
+      });
+      viewport.getBoundingClientRect = () =>
+        ({ top: 0, bottom: 600, left: 0, right: 100, width: 100, height: 600 }) as DOMRect;
+      const measureReply = () => {
+        const source = viewport.querySelector<HTMLElement>('[data-message-id="latest"]');
+        expect(source).not.toBeNull();
+        source!.getBoundingClientRect = () => {
+          const top = 20 + prefix - viewport.scrollTop;
+          return { top, bottom: top + 40, left: 0, right: 100, width: 100, height: 40 } as DOMRect;
+        };
+      };
+      viewport.scrollTop = 0;
+      measureReply();
+      mocks.followBottomOptions?.onFollowChange?.(false);
+      await tick();
+
+      flushSync(() =>
+        mocks.agentHistoryMessages.set([
+          { id: 'older', role: 'user', content: 'older', timestamp: '2026-01-01T00:00:00.000Z' },
+        ]),
+      );
+      prefix = 72;
+      measureReply();
+      await tick();
+      await tick();
+      // The history pre-effect captured a reader anchor, but user input gives
+      // ownership back to the follower before that deferred frame runs.
+      viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
+      mocks.followBottomOptions?.onFollowChange?.(true);
+      await tick();
+      const bottom = viewport.scrollTop;
+      flushFrame();
+      await tick();
+
+      expect(viewport.scrollTop).toBe(bottom);
+      expect(mocks.followBottomOptions?.follow).toBe(true);
     },
   );
 
@@ -2006,6 +2110,21 @@ describe('ChatPanel mounted lifecycle', () => {
   });
 
   describe('quota-exceeded recovery banner (#4455)', () => {
+    // The workspace host's effective list (PROTOCOL settings.md "Effective
+    // provider enablement") for a saved providers.enabled map.
+    function hostEnabledProviderIds(
+      providers: readonly { id: string; canBeDisabled?: boolean }[],
+      enabledProviders: Record<string, boolean>,
+      defaultProviderId: string,
+    ): string[] {
+      return providers
+        .filter(
+          ({ id, canBeDisabled }) =>
+            canBeDisabled === false || (enabledProviders[id] ?? id === defaultProviderId),
+        )
+        .map(({ id }) => id);
+    }
+
     // Seeds the real provider slices so the banner's alternatives come from
     // the production `selectQuotaRetryProviderIds` policy, not a stubbed list.
     function seedProviderState(
@@ -2025,6 +2144,11 @@ describe('ChatPanel mounted lifecycle', () => {
                 { path: 'model.defaultProvider', value: defaultProviderId },
                 { path: 'providers.enabled', value: enabledProviders },
               ] as never,
+              enabledProviderIds: hostEnabledProviderIds(
+                catalog.providers,
+                enabledProviders,
+                defaultProviderId,
+              ),
               readiness: providerStatusMap,
               specialists: [],
             },
@@ -2060,12 +2184,18 @@ describe('ChatPanel mounted lifecycle', () => {
       };
       const catalogState = (mocks.storeState as StoreState).providerCatalog;
       const snapshot = catalogState.byWorkspaceId!['workspace-a'];
+      const defaultProviderId = (mocks.storeState as StoreState).model.defaultProviderId;
       (mocks.storeState as StoreState).providerCatalog = providerCatalogReducer(
         catalogState,
         workspaceCatalogReceived(
           'workspace-a',
           {
             ...snapshot,
+            enabledProviderIds: hostEnabledProviderIds(
+              snapshot.catalog.providers,
+              { ...state.providerSettings.enabledProviders, [providerId]: enabled },
+              defaultProviderId,
+            ),
             settings: snapshot.settings.map((setting) =>
               setting.path === 'providers.enabled'
                 ? {
@@ -2687,48 +2817,57 @@ describe('ChatPanel mounted lifecycle', () => {
     expect(bubble.isConnected).toBe(false);
   });
 
-  it('hands the immediate staged row to delayed transcript content without repeating animation or losing focus', async () => {
-    mocks.draftGet.mockResolvedValue(null);
-    mocks.draftClear.mockResolvedValue({ ok: true });
-    const finish = deferred<void>();
-    mocks.animateMessageSend.mockImplementation(
-      async ({ launchBubble }: { launchBubble?: HTMLElement | null }) => {
-        await finish.promise;
-        launchBubble?.remove();
-      },
-    );
-    const view = render(ChatPanel, {
-      props: { workspace: workspace('workspace-a'), agentId: 'agent-a' },
-    });
-    await tick();
-    const editor = screen.getByTestId('mock-rich-input-editor');
-    editor.focus();
-    await fireEvent.input(editor, { target: { value: 'delayed optimistic row' } });
-    (screen.getByTestId('mock-input-submit') as HTMLButtonElement).click();
+  it.each([false, true])(
+    'hands the staged row to delayed transcript content without duplicate content or focus loss (condensed=%s)',
+    async (condensed) => {
+      mocks.collapseToolRuns.set(condensed);
+      mocks.draftGet.mockResolvedValue(null);
+      mocks.draftClear.mockResolvedValue({ ok: true });
+      const finish = deferred<void>();
+      mocks.animateMessageSend.mockImplementation(
+        async ({ launchBubble }: { launchBubble?: HTMLElement | null }) => {
+          await finish.promise;
+          launchBubble?.remove();
+        },
+      );
+      const view = render(ChatPanel, {
+        props: { workspace: workspace('workspace-a'), agentId: 'agent-a' },
+      });
+      await tick();
+      const editor = screen.getByTestId('mock-rich-input-editor');
+      editor.focus();
+      await fireEvent.input(editor, { target: { value: 'delayed optimistic row' } });
+      (screen.getByTestId('mock-input-submit') as HTMLButtonElement).click();
 
-    await vi.advanceTimersByTimeAsync(2500);
-    const appMessageId = latestSentAppMessageId();
-    mocks.agentMessages.set([optimisticUserMessage(appMessageId, 'delayed optimistic row')]);
-    await tick();
-    await Promise.resolve();
-    await tick();
+      await vi.advanceTimersByTimeAsync(2500);
+      const appMessageId = latestSentAppMessageId();
+      mocks.agentMessages.set([optimisticUserMessage(appMessageId, 'delayed optimistic row')]);
+      await tick();
+      await Promise.resolve();
+      await tick();
 
-    expect(mocks.animateMessageSend).toHaveBeenCalledOnce();
-    expect(
-      view.container.querySelectorAll(`[data-send-app-message-id="${appMessageId}"]`),
-    ).toHaveLength(1);
-    expect(document.activeElement).toBe(editor);
-    finish.resolve();
-    await Promise.resolve();
-    await tick();
+      expect(mocks.animateMessageSend).toHaveBeenCalledOnce();
+      expect(
+        view.container.querySelectorAll(`[data-send-app-message-id="${appMessageId}"]`),
+      ).toHaveLength(1);
+      expect(
+        view.container
+          .querySelector<HTMLElement>(`[data-send-app-message-id="${appMessageId}"]`)
+          ?.getAttribute('aria-hidden'),
+      ).toBe('true');
+      expect(document.activeElement).toBe(editor);
+      finish.resolve();
+      await Promise.resolve();
+      await tick();
 
-    const row = view.container.querySelector<HTMLElement>(
-      `[data-send-app-message-id="${appMessageId}"]`,
-    );
-    expect(row?.classList.contains('invisible')).toBe(false);
-    expect(document.querySelector('[data-message-send-transition]')).toBeNull();
-    expect(document.activeElement).toBe(editor);
-  });
+      const row = view.container.querySelector<HTMLElement>(
+        `[data-send-app-message-id="${appMessageId}"]`,
+      );
+      expect(row?.getAttribute('aria-hidden')).not.toBe('true');
+      expect(document.querySelector('[data-message-send-transition]')).toBeNull();
+      expect(document.activeElement).toBe(editor);
+    },
+  );
 
   it('aborts an active handoff on destroy and removes its launch bubble', async () => {
     mocks.draftGet.mockResolvedValue(null);
@@ -5252,6 +5391,103 @@ describe('ChatPanel mounted lifecycle', () => {
     expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
   });
 
+  it('keeps a retained transcript painted when the switch-back gate arms on a same-instance return', async () => {
+    // A hidden (retained) panel already painted this transcript; swapping it
+    // for the skeleton on return flashed text → blank → text.
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.agentMessages.set([
+      { id: 'm1', role: 'assistant', content: 'in flight', timestamp: '2026-01-01T00:00:00.000Z' },
+    ]);
+    const currentWorkspace = workspace('workspace-a');
+    const view = render(ChatPanel, {
+      props: { workspace: currentWorkspace, agentId: 'agent-a', isActive: true },
+    });
+    await tick();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: false });
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: true });
+    mocks.awaitingSwitchBackSnapshot.set(true);
+    await tick();
+
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).toBeNull();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+
+    mocks.awaitingSwitchBackSnapshot.set(false);
+    await tick();
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).toBeNull();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+  });
+
+  it('holds follow off on a retained return until progressive history completes', async () => {
+    // A reopened snapshot that streams history progressively latches the
+    // unread divider only at completion: following the bottom before then
+    // snaps to the newest rows and the divider landing scrolls back up.
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.agentMessages.set([
+      { id: 'm1', role: 'assistant', content: 'read', timestamp: '2026-01-01T00:00:00.000Z' },
+    ]);
+    const snapshot = { seq: 1, truncated: true, totalMessages: 400 };
+    mocks.transcriptSnapshotMeta.set(snapshot);
+    const currentWorkspace = workspace('workspace-a');
+    const view = render(ChatPanel, {
+      props: { workspace: currentWorkspace, agentId: 'agent-a', isActive: true },
+    });
+    await tick();
+    flushFrame();
+
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: false });
+    // Workspace boundary: the divider session ends and the hidden panel's
+    // subscription closes.
+    mocks.dividerSessionValue = null;
+    mocks.transcriptSnapshotMeta.set(undefined);
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: true });
+    mocks.awaitingSwitchBackSnapshot.set(true);
+    await tick();
+    vi.mocked(scrollToBottomUtil).mockClear();
+    expect(mocks.followBottomOptions?.follow).toBe(false);
+
+    // Snapshot lands, but history is still streaming in.
+    mocks.initialHistoryPending.set(true);
+    mocks.transcriptSnapshotMeta.set(snapshot);
+    mocks.awaitingSwitchBackSnapshot.set(false);
+    await tick();
+    await Promise.resolve();
+    await tick();
+    flushFrame();
+
+    expect(mocks.followBottomOptions?.follow).toBe(false);
+    expect(scrollToBottomUtil).not.toHaveBeenCalled();
+
+    // Completion without a divider: the landing follows the bottom.
+    mocks.initialHistoryPending.set(false);
+    await tick();
+    await Promise.resolve();
+    await tick();
+    flushFrame();
+
+    expect(mocks.followBottomOptions?.follow).toBe(true);
+  });
+
+  it('holds the skeleton on a same-instance return for a different agent', async () => {
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.agentMessages.set([
+      { id: 'm1', role: 'assistant', content: 'hello', timestamp: '2026-01-01T00:00:00.000Z' },
+    ]);
+    const currentWorkspace = workspace('workspace-a');
+    const view = render(ChatPanel, {
+      props: { workspace: currentWorkspace, agentId: 'agent-a', isActive: true },
+    });
+    await tick();
+
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: false });
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-b', isActive: true });
+    mocks.awaitingSwitchBackSnapshot.set(true);
+    await tick();
+
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).not.toBeNull();
+  });
+
   it('reveals the retained transcript when the bounded fallback clears the gate', async () => {
     // The saga-owned fallback (no snapshot within the wait window) clears the
     // same flag — the retained messages must come back rather than a
@@ -5640,8 +5876,8 @@ describe('ChatPanel mounted lifecycle', () => {
     ).not.toBeNull();
 
     // Switch agents; the new agent's fetching flag is false.
-    await view.rerender({ workspace: workspace('workspace-a'), agentId: 'agent-b' });
     mocks.fetchingOlderHistory.set(false);
+    await view.rerender({ workspace: workspace('workspace-a'), agentId: 'agent-b' });
     await tick();
 
     // Hidden IMMEDIATELY — no quiet-window timer needed.

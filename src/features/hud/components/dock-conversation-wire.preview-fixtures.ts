@@ -29,6 +29,7 @@ import { emitMockIpcEvent } from '$shared/ipc-mock-router';
 import { overrideProviderModelsHandler } from '../../../test/catalog-preview-ipc';
 import { installMockElectronBridge } from '../../../test/ct-mock-electron-bridge';
 import { admitLegacyPrincipal } from '../../../test/fixtures/principal-state';
+import { HOST_EXECUTION_FIXTURE } from '../../../test/fixtures/host-execution-state';
 import { principalReceived } from '$store/renderer/slices/principal/principal-slice';
 import { initRendererStoreBridge } from '$store/renderer/renderer-store-bridge';
 import { dockPlacementSaga } from '$store/renderer/slices/hud/sagas/dock-placement-saga';
@@ -227,7 +228,6 @@ export function setupConversationWire(
             displayName: 'Claude Code',
             shortName: 'Claude',
             command: 'claude',
-            // Always on: no workspace enabled-providers setting is needed.
             canBeDisabled: false,
             visible: true,
           },
@@ -384,6 +384,16 @@ export function setupConversationWire(
         return { providers: providerIds.map((id) => ({ id, authenticated: true })) };
       case 'settings.list':
         return { settings: [{ path: 'model.defaultProvider', value: 'auggie' }], revision: 1 };
+      case 'host.executionContext':
+        if (!options.providerChoice)
+          throw new Error(`Unscripted conversation wire method: ${method}`);
+        // The workspace host's list decides which providers the picker offers (PROTOCOL §5.12).
+        return {
+          ...HOST_EXECUTION_FIXTURE,
+          defaultProviderId: 'auggie',
+          defaultModelId: null,
+          enabledProviderIds: providerIds,
+        };
       case 'specialist.list':
         return { specialists: [] };
       case 'mcp.servers.list':

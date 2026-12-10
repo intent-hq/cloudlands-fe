@@ -19,7 +19,11 @@ import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
 import { scriptsOperationSaga } from '$store/renderer/slices/scripts/sagas/scripts-operation-saga';
 import { CURRENT_PROTOCOL_VERSION } from '../../test/current-protocol-version';
 
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 vi.mock('$lib/client', async () => {
   const { LiveScriptsClient } = await import('$lib/client/live/live-scripts-client');
   return { appClient: { scripts: new LiveScriptsClient() } };

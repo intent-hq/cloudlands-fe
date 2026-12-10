@@ -29,6 +29,8 @@ export interface PanelHeaderState {
 }
 
 export interface PanelHeaderActions {
+  /** Context summary above Rename in the Conversation section. */
+  conversationStatus?: Snippet;
   /** Conversation navigation, following the panel-owned inline Rename command. */
   conversation?: Snippet<[menuOpen: boolean]>;
   /** Agent lifecycle commands, separate from conversation and settings. */

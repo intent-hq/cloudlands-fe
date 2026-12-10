@@ -21,8 +21,6 @@ export function nodeAddErrorMessage(error: NodeAddError, backend: string): strin
       return error.message ?? m.nodes_error_failed();
     case 'expired':
       return m.nodes_error_expired();
-    case 'labs-off':
-      return m.nodes_error_labsOff({ node });
     case 'backend-unsupported':
       return m.nodes_error_backendUnsupported({ node, backend });
     case 'link-version':

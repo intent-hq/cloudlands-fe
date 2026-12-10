@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, untrack, type Snippet } from 'svelte';
   import HomeLoading from './HomeLoading.svelte';
   import ChatPanel from '$lib/components/chat/ChatPanel.svelte';
   import { EmptyState, ErrorState } from '$lib/components/patterns/screen';
@@ -13,6 +13,7 @@
     hydrateAgentsRequested,
     setActiveAgentId,
   } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
+  import { loadSkillsRequested } from '$store/renderer/slices/skills/skills-slice';
   import { setHomePreviewAgent } from './home-workspaces-slice';
   import { chatViewEnded } from '$store/renderer/slices/unread-tracking/unread-tracking-slice';
   import { MARK_AGENT_SEEN_DEBOUNCE_MS } from '$features/agent/mark-agent-seen';
@@ -24,11 +25,13 @@
     workspace,
     preview = false,
     agent,
+    onContextUsageMenuChange,
   }: {
     workspace: Workspace;
     preview?: boolean;
     /** The agent the preview shows; the parent decides which one. */
     agent: AgentSession | null;
+    onContextUsageMenuChange?: (content: Snippet | undefined) => void;
   } = $props();
   // The parent keys this component by workspace ID, keeping subscriptions and drafts scoped.
   const workspaceId = untrack(() => workspace.id);
@@ -72,6 +75,8 @@
     clearTimeout(timeout);
     // Reuse the production read lifecycle without mounting/restoring the workspace layout.
     store.dispatch(hydrateAgentsRequested(workspaceId));
+    // The composer's `/` menu reads workspace skills, which only workspace hydration loads.
+    store.dispatch(loadSkillsRequested(workspaceId));
     // Agent hydration currently logs failures without exposing an error selector.
     // Keep a failed read recoverable instead of leaving a permanent loading skeleton.
     timeout = setTimeout(() => {
@@ -103,6 +108,7 @@
         isFallbackPromptTarget
         attentionFocusRequest={attentionFocus?.agentId === agent.id ? attentionFocus : undefined}
         isInitialWorkspaceAgent={false}
+        {onContextUsageMenuChange}
       />
     {/key}
   {:else if !$loaded$ && !timedOut}

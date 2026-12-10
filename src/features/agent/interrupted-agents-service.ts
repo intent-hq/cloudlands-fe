@@ -14,18 +14,12 @@
  * recovery failure hint also discovers newly retryable rows after reservation release.
  */
 import { Logger } from '$shared/logger';
+import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { onBackendReconnected, electronAPI } from '$lib/client/live/backend-transport';
 import type { InterruptedAgent, ResolveInterruptedResult } from '$lib/client/app-client';
 import { m } from '$shared/paraglide/messages.js';
 
-const BACKEND = {
-  STATUS: 'backend:status',
-  NOTIFICATION: 'backend:notification',
-  REQUEST: 'backend:request',
-  SUBSCRIBE: 'backend:subscribe',
-  UNSUBSCRIBE: 'backend:unsubscribe',
-  GET_STATUS: 'backend:get-status',
-} as const;
+const BACKEND = IPC_CHANNELS.BACKEND;
 
 /** Resolves arrive in bursts (one agent:updated per resolved agent). */
 export const INTERRUPTED_RECONCILE_DEBOUNCE_MS = 400;

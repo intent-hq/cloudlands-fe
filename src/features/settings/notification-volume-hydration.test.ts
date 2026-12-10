@@ -7,18 +7,20 @@ const mocks = vi.hoisted(() => ({
   playSound: vi.fn(),
   listeners: new Set<(notification: { method: string; params?: unknown }) => void>(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.request,
-  backendSubscribe: async () => ({ subscriptionId: 'notification-test' }),
-  backendUnsubscribe: async () => {},
-  onBackendNotification: (
-    listener: (notification: { method: string; params?: unknown }) => void,
-  ) => {
-    mocks.listeners.add(listener);
-    return () => mocks.listeners.delete(listener);
-  },
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.request,
+    backendSubscribe: async () => ({ subscriptionId: 'notification-test' }),
+    backendUnsubscribe: async () => {},
+    onBackendNotification: (
+      listener: (notification: { method: string; params?: unknown }) => void,
+    ) => {
+      mocks.listeners.add(listener);
+      return () => mocks.listeners.delete(listener);
+    },
+    onBackendReconnected: () => () => {},
+  }),
+);
 vi.mock('$lib/utils/notification-sound', () => ({ playNotificationSound: mocks.playSound }));
 
 import { store as appStore } from '$store/renderer/store';

@@ -111,7 +111,7 @@ export function retireSubmissions(
       ...getItems(entry.tombstones),
     ].map((s) => s.id),
   );
-  const matched = new Set(ids.filter((id) => known.has(id)));
+  const matched = new Set(reason === 'history' ? ids : ids.filter((id) => known.has(id)));
   const tombstones = getItems(entry.tombstones).filter((item) => !matched.has(item.id));
   for (const id of matched) {
     const prior = getItem(entry.tombstones, id);
@@ -119,7 +119,7 @@ export function retireSubmissions(
     // terminal clock merely because another observation touches that snapshot.
     const operation = getItem(entry.operations, id);
     const submission = getItem(entry.submissions, id);
-    if (prior || submission || (operation && !operation.observed)) {
+    if (reason === 'history' || prior || submission || (operation && !operation.observed)) {
       const messageMetadata = prior?.messageMetadata ?? submission?.messageMetadata;
       tombstones.push({
         id,

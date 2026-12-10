@@ -31,7 +31,6 @@ import type {
   WorkspaceActivePrStatus,
   WorkspaceActivePrSummary,
   WorkspaceProgressAction,
-  WorkspaceProgressHeadline,
   WorkspaceProgressInput,
 } from './workspace-types';
 import {
@@ -43,7 +42,7 @@ import {
   type WorkspaceAuthority,
 } from './workspace-authority';
 import { m } from '$shared/paraglide/messages.js';
-import { formatInteger, formatNumber } from '$lib/i18n/format';
+import { formatInteger } from '$lib/i18n/format';
 import { getPrChipLabel } from '$lib/utils/pr-chip-label';
 import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
 
@@ -315,6 +314,9 @@ export const selectIsCollaboratorOnlyClient = store.createSelector(
   (state) => !selectCanAdministerHost.select(state),
 );
 
+/** The raw workspace slice, for sagas that apply reducer-side checks. */
+export const selectWorkspaceSliceState = store.createSelector((state) => state.workspace);
+
 export const selectWorkspaceItems = store.createSelector<[], Workspace[]>((state) => {
   return getItems(state.workspace.workspaces).filter(
     (workspace) => workspace.id !== CHIEF_WORKSPACE_ID,
@@ -380,27 +382,20 @@ export const selectIsNewWorkspaceSession = store.createSelector<
 // ---------------------------------------------------------------------------
 // Workspace progress card selectors
 //
-// Single source of truth for the sidebar progress card's workflow stage,
-// headline/subtext copy, and action descriptors. PR identity is read
-// AUTHORITATIVELY from the slice (activePullRequest) and resolved ONCE via
-// `resolvePrIdentity` so the stage, headline, and actions never disagree
-// (fixes the inconsistent "PR #undefined" rendering).
+// Single source of truth for the sidebar progress card's workflow stage and
+// action descriptors. PR identity is read AUTHORITATIVELY from the slice
+// (activePullRequest), with `resolvePrUrl` as the one fallback to git status.
 // ---------------------------------------------------------------------------
 
 /**
- * Resolve PR number/url from the authoritative active PR (slice) with a fallback
- * to the lagging `gitStatus.existingPR` snapshot. Single implementation shared by
- * the headline and action selectors so PR identity is consistent everywhere.
+ * Resolve the PR url from the authoritative active PR (slice) with a fallback
+ * to the lagging `gitStatus.existingPR` snapshot.
  */
-function resolvePrIdentity(
+function resolvePrUrl(
   activePR: PullRequestInfo | undefined,
   input: WorkspaceProgressInput,
-): { prNumber: number | undefined; prUrl: string | undefined } {
-  const existingPR = input.gitStatus?.existingPR;
-  return {
-    prNumber: activePR?.number ?? existingPR?.number,
-    prUrl: activePR?.url ?? existingPR?.htmlUrl,
-  };
+): string | undefined {
+  return activePR?.url ?? input.gitStatus?.existingPR?.htmlUrl;
 }
 
 /** Normalize a branch-linked PR's status, honoring the draft flag. */
@@ -502,34 +497,12 @@ export const selectWorkflowStage = store.createSelector<
   [wsId: string, input: WorkspaceProgressInput],
   WorkflowStage
 >((state, wsId, input) => {
-  const {
-    gitStatus,
-    gitStatusLoading,
-    taskStats,
-    completionRatio,
-    isAgentWorking,
-    specHasContent,
-  } = input;
+  const { gitStatus, taskStats, isAgentWorking } = input;
   const activePR = selectWorkspaceActivePullRequest.select(state, wsId) ?? undefined;
 
-  // Still loading git status - only show loading if we have no cached data to display
-  if (gitStatusLoading && !gitStatus) {
-    const hasCachedPRData =
-      activePR &&
-      (activePR.status === 'Open' ||
-        activePR.status === 'Draft' ||
-        activePR.status === 'Merged' ||
-        activePR.status === 'Closed');
-    const hasTasks = taskStats.total > 0;
-    if (!hasCachedPRData && !hasTasks) {
-      return 'loading';
-    }
-    // Otherwise fall through - use cached data while git status loads
-  }
-
-  // If agent is working and no tasks yet, it's creating the spec
+  // An agent working in a workspace without tasks holds every action back.
   if (isAgentWorking && taskStats.total === 0) {
-    return 'spec-creating';
+    return 'none';
   }
 
   const hasUncommittedChanges = (gitStatus?.uncommittedCount ?? 0) > 0;
@@ -545,244 +518,29 @@ export const selectWorkflowStage = store.createSelector<
       // commits never read as unpushed here: per-commit `isPushed` is computed
       // against origin/<branch>, and those commits were pushed to open the PR.
       if (!hasUncommittedChanges && !hasStagedChanges && !hasUnpushedCommits && !hasOpenTasks) {
-        return 'all-done';
+        return 'none';
       }
-      // Otherwise fall through to the task-based and git-change states.
     } else if (existingPR.state === 'open') {
-      if (activePR?.reviewDecision === 'APPROVED') {
-        return 'pr-approved';
-      }
-      return 'pr-open';
+      return activePR?.reviewDecision === 'APPROVED' ? 'pr-approved' : 'none';
     }
   } else if (activePR && (activePR.status === 'Open' || activePR.status === 'Draft')) {
     // gitStatus not loaded yet, but we have cached activePullRequest - use it.
-    if (activePR.reviewDecision === 'APPROVED') {
-      return 'pr-approved';
-    }
-    return 'pr-open';
+    return activePR.reviewDecision === 'APPROVED' ? 'pr-approved' : 'none';
   }
 
-  // Tasks exist but none started
-  if (taskStats.total > 0 && completionRatio === 0 && taskStats.inProgress === 0) {
-    return 'tasks-ready';
+  if (hasOpenTasks) {
+    return 'none';
   }
-
-  // Tasks in progress
-  if (taskStats.inProgress > 0 || (taskStats.total > 0 && completionRatio < 1)) {
-    return 'tasks-in-progress';
-  }
-
-  // Unpushed commits (ready to push or create PR)
   if (hasUnpushedCommits && !hasUncommittedChanges) {
     return 'commits-unpushed';
   }
-
-  // Staged changes (ready to commit)
   if (hasStagedChanges) {
     return 'changes-staged';
   }
-
-  // Unstaged changes
   if (hasUncommittedChanges) {
     return 'changes-unstaged';
   }
-
-  // No git changes - check task status
-  if (taskStats.total === 0) {
-    if (specHasContent) {
-      return 'spec-ready';
-    }
-    return 'spec-empty';
-  }
-
-  // All tasks complete, no changes
-  return 'all-done';
-});
-
-export const selectWorkspaceProgressHeadline = store.createSelector<
-  [wsId: string, input: WorkspaceProgressInput],
-  WorkspaceProgressHeadline
->((state, wsId, input) => {
-  const stage = selectWorkflowStage.select(state, wsId, input);
-  const { gitStatus, taskStats, completionRatio } = input;
-  const uncommittedCount = gitStatus?.uncommittedCount ?? 0;
-  const stagedCount = gitStatus?.stagedCount ?? 0;
-  const unpushedCommits = gitStatus?.localCommits?.filter((c) => !c.isPushed) ?? [];
-  const existingPR = gitStatus?.existingPR;
-  const activePR = selectWorkspaceActivePullRequest.select(state, wsId) ?? undefined;
-
-  switch (stage) {
-    case 'loading':
-      return { headline: m.workspace_progress_loading_headline(), subtext: '' };
-
-    case 'spec-empty':
-      return { headline: m.workspace_progress_specEmpty_headline(), subtext: '' };
-
-    case 'spec-creating':
-      return { headline: m.workspace_progress_specCreating_headline(), subtext: '' };
-
-    case 'spec-ready':
-      return { headline: m.workspace_progress_ready_headline(), subtext: '' };
-
-    case 'tasks-ready':
-      return { headline: m.workspace_progress_tasksReady_headline(), subtext: '' };
-
-    case 'tasks-in-progress': {
-      if (completionRatio >= 0.75) {
-        const remaining = taskStats.total - taskStats.completed;
-        return {
-          headline:
-            remaining === 1
-              ? m.workspace_progress_almostThere_one({ count: formatInteger(remaining) })
-              : m.workspace_progress_almostThere_many({ count: formatInteger(remaining) }),
-          subtext: '',
-        };
-      }
-      if (completionRatio > 0.1) {
-        return {
-          headline: m.workspace_progress_percent_headline({
-            percent: `${formatNumber(Math.round(completionRatio * 100))}%`,
-          }),
-          subtext: '',
-        };
-      }
-      return {
-        headline: m.workspace_progress_making_headline(),
-        subtext:
-          taskStats.completed > 0
-            ? m.workspace_progress_tasksDone_subtext({
-                completed: formatInteger(taskStats.completed),
-                total: formatInteger(taskStats.total),
-              })
-            : '',
-      };
-    }
-
-    case 'changes-unstaged':
-      // Only show file changes summary if tasks have been worked on
-      if (taskStats.completed > 0 || taskStats.inProgress > 0) {
-        return {
-          headline:
-            uncommittedCount === 1
-              ? m.workspace_progress_reviewChanges_one({ count: formatInteger(uncommittedCount) })
-              : m.workspace_progress_reviewChanges_many({ count: formatInteger(uncommittedCount) }),
-          subtext: m.workspace_progress_reviewChanges_subtext(),
-        };
-      }
-      if (taskStats.total === 0) {
-        return { headline: m.workspace_progress_ready_headline(), subtext: '' };
-      }
-      return { headline: m.workspace_progress_tasksReady_headline(), subtext: '' };
-
-    case 'changes-staged':
-      return {
-        headline:
-          stagedCount === 1
-            ? m.workspace_progress_staged_one({ count: formatInteger(stagedCount) })
-            : m.workspace_progress_staged_many({ count: formatInteger(stagedCount) }),
-        subtext: '',
-      };
-
-    case 'commits-unpushed': {
-      // Only an open/draft PR can be updated by a push; after a merge/close the
-      // remaining commits need a new PR.
-      const prIsUpdatable = existingPR?.state === 'open' || existingPR?.state === 'draft';
-      return {
-        headline:
-          unpushedCommits.length === 1
-            ? m.workspace_progress_commitsToPush_one({
-                count: formatInteger(unpushedCommits.length),
-              })
-            : m.workspace_progress_commitsToPush_many({
-                count: formatInteger(unpushedCommits.length),
-              }),
-        subtext: prIsUpdatable
-          ? m.workspace_progress_pushUpdate_subtext()
-          : m.workspace_progress_pushCreate_subtext(),
-      };
-    }
-
-    case 'pr-open': {
-      const parts: string[] = [];
-      if (activePR?.reviewDecision === 'CHANGES_REQUESTED') {
-        parts.push(m.workspace_progress_changesRequested_part());
-      } else {
-        parts.push(m.workspace_progress_awaitingReview_part());
-      }
-      if (activePR?.ciStatus && activePR.ciStatus.total > 0) {
-        const total = formatInteger(activePR.ciStatus.total);
-        if (activePR.ciStatus.failed > 0) {
-          const failed = formatInteger(activePR.ciStatus.failed);
-          parts.push(
-            activePR.ciStatus.pending > 0
-              ? m.workspace_progress_checksFailingRunning_part({
-                  failed,
-                  total,
-                  pending: formatInteger(activePR.ciStatus.pending),
-                })
-              : m.workspace_progress_checksFailing_part({ failed, total }),
-          );
-        } else if (activePR.ciStatus.pending > 0) {
-          parts.push(
-            m.workspace_progress_checksRunning_part({
-              pending: formatInteger(activePR.ciStatus.pending),
-              total,
-            }),
-          );
-        } else {
-          parts.push(
-            m.workspace_progress_checksPassing_part({
-              passed: formatInteger(activePR.ciStatus.passed),
-              total,
-            }),
-          );
-        }
-      }
-      const statusDetails = parts.join(', ');
-      const { prNumber } = resolvePrIdentity(activePR, input);
-      return {
-        headline: m.workspace_progress_prOpen_headline({
-          number: String(prNumber),
-          details: statusDetails,
-        }),
-        subtext: '',
-      };
-    }
-
-    case 'pr-approved': {
-      let approvedBy = '';
-      if (activePR?.approvedBy && activePR.approvedBy.length > 0) {
-        approvedBy = ` ${m.workspace_progress_prApprovedBy_part({ names: activePR.approvedBy.join(', ') })}`;
-      }
-      let ciInfo = '';
-      if (activePR?.ciStatus && activePR.ciStatus.total > 0) {
-        const total = formatInteger(activePR.ciStatus.total);
-        if (activePR.ciStatus.failed > 0) {
-          ciInfo = `, ${m.workspace_progress_checksFailing_part({ failed: formatInteger(activePR.ciStatus.failed), total })}`;
-        } else if (activePR.ciStatus.pending > 0) {
-          ciInfo = `, ${m.workspace_progress_checksPending_part({ pending: formatInteger(activePR.ciStatus.pending), total })}`;
-        } else {
-          ciInfo = `, ${m.workspace_progress_checksPassing_part({ passed: formatInteger(activePR.ciStatus.passed), total })}`;
-        }
-      }
-      const { prNumber } = resolvePrIdentity(activePR, input);
-      return {
-        headline: m.workspace_progress_prApproved_headline({
-          number: String(prNumber),
-          approvedBy,
-          ciInfo,
-        }),
-        subtext: '',
-      };
-    }
-
-    case 'pr-merged':
-    case 'all-done':
-      return { headline: m.workspace_progress_allDone_headline(), subtext: '' };
-
-    default:
-      return { headline: m.workspace_progress_ready_headline(), subtext: '' };
-  }
+  return 'none';
 });
 
 export const selectWorkspaceProgressActions = store.createSelector<
@@ -790,12 +548,10 @@ export const selectWorkspaceProgressActions = store.createSelector<
   WorkspaceProgressAction[]
 >((state, wsId, input) => {
   const stage = selectWorkflowStage.select(state, wsId, input);
-  const { taskStats } = input;
   const existingPR = input.gitStatus?.existingPR;
   const activePR = selectWorkspaceActivePullRequest.select(state, wsId) ?? undefined;
   const activePrSummary = selectWorkspaceActivePrSummary.select(state, wsId);
-  const { prUrl: fallbackPrUrl } = resolvePrIdentity(activePR, input);
-  const prUrl = activePrSummary?.url ?? fallbackPrUrl;
+  const prUrl = activePrSummary?.url ?? resolvePrUrl(activePR, input);
 
   // The approved stage retains its dedicated Merge PR action.
   if (stage === 'pr-approved') {
@@ -839,18 +595,16 @@ export const selectWorkspaceProgressActions = store.createSelector<
 
   switch (stage) {
     case 'changes-unstaged':
-      // Only offer the review action when tasks have actually been worked on.
-      if (taskStats.completed > 0 || taskStats.inProgress > 0) {
-        return [
-          {
-            id: 'review-changes',
-            label: m.workspace_progress_reviewAction_label(),
-            iconKey: 'file-lines',
-            tooltip: m.workspace_progress_reviewAction_tooltip(),
-          },
-        ];
-      }
-      return [];
+      // Open or unstarted tasks stop at an earlier stage, so this stage means
+      // every task is done or the workspace has none.
+      return [
+        {
+          id: 'review-changes',
+          label: m.workspace_progress_reviewAction_label(),
+          iconKey: 'file-lines',
+          tooltip: m.workspace_progress_reviewAction_tooltip(),
+        },
+      ];
 
     case 'changes-staged':
       return [

@@ -95,7 +95,7 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
   {
     id: 'github-link-action',
     tab: 'app-behavior',
-    title: () => m.settings_githubLinks_section_title(),
+    title: () => m.settings_links_section_title(),
   },
   {
     id: 'notifications',
@@ -193,9 +193,19 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_sidebar_setup_label(),
   },
   {
+    id: 'storage',
+    tab: 'storage',
+    title: () => m.settings_sidebar_storage_label(),
+  },
+  {
     id: 'labs',
     tab: 'advanced',
     title: () => m.settings_section_labs(),
+  },
+  {
+    id: 'intent-apps',
+    tab: 'advanced',
+    title: () => m.settings_section_intentApps(),
   },
   {
     id: 'tunnel-relay',

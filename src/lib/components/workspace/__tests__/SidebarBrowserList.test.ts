@@ -34,7 +34,7 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => {
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => {
   const readable = (getter: () => unknown) => ({
     subscribe: (run: (value: unknown) => void) => {
       run(getter());
@@ -47,19 +47,37 @@ vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', () => {
   selectHiddenTabs.select = () => layoutState.hiddenTabs;
   const selectFocusedPanelId = () => readable(() => layoutState.focusedPanelId);
   selectFocusedPanelId.select = () => layoutState.focusedPanelId;
-  return { selectPanels, selectHiddenTabs, selectFocusedPanelId };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+    >()),
+    selectPanels,
+    selectHiddenTabs,
+    selectFocusedPanelId,
+  };
 });
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', () => {
-  const readable = { subscribe: (run: (value: unknown) => void) => (run([]), () => {}) };
-  const selectAllWorkspaceAgents = () => readable;
-  return { selectAllWorkspaceAgents };
-});
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => {
+    const readable = { subscribe: (run: (value: unknown) => void) => (run([]), () => {}) };
+    const selectAllWorkspaceAgents = () => readable;
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+      >()),
+      selectAllWorkspaceAgents,
+    };
+  },
+);
 
-vi.mock('$store/renderer/slices/scripts/scripts-selectors', () => {
+vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => {
   const readable = { subscribe: (run: (value: unknown) => void) => (run(scripts), () => {}) };
   const selectWorkspaceScriptEntries = () => readable;
-  return { selectWorkspaceScriptEntries };
+  return {
+    ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
+    selectWorkspaceScriptEntries,
+  };
 });
 
 vi.mock('$features/layout/panel-layout-adapter', () => ({

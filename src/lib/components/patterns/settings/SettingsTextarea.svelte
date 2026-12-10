@@ -7,6 +7,7 @@
     ref = $bindable(null),
     value = $bindable(),
     class: className,
+    variant,
     ...restProps
   }: ComponentProps<typeof Textarea> = $props();
 
@@ -21,10 +22,12 @@
 
 <Textarea
   {...restProps}
+  {variant}
   bind:ref
   bind:value
   class={cn(
     className,
-    'bg-card hover:bg-card data-[state=hover]:bg-card focus-visible:!bg-card disabled:bg-card disabled:hover:bg-card',
+    variant !== 'inline' &&
+      'bg-card hover:bg-card data-[state=hover]:bg-card focus-visible:!bg-card disabled:bg-card disabled:hover:bg-card',
   )}
 />

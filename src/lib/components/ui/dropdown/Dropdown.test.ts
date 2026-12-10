@@ -664,6 +664,45 @@ describe('Dropdown compatibility modes', () => {
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
   });
 
+  it('positions a dialog-portalled submenu in local absolute coordinates relative to portalTarget', async () => {
+    const portalTarget = document.createElement('div');
+    document.body.appendChild(portalTarget);
+    portalTarget.getBoundingClientRect = () => rect(100, 80, 400, 300);
+
+    try {
+      const { container } = render(Dropdown, {
+        props: {
+          searchable: false,
+          portal: true,
+          portalTarget,
+          options: [
+            {
+              value: 'submenu',
+              label: 'More',
+              type: 'submenu',
+              children: [{ value: 'child', label: 'Child action' }],
+            },
+          ],
+        },
+      });
+
+      await fireEvent.click(container.querySelector('button')!);
+      const more = screen.getByRole('option', { name: 'More' });
+      const row = more.parentElement!.closest('div.relative') as HTMLElement;
+      row.getBoundingClientRect = () => rect(150, 200, 120, 30);
+
+      await fireEvent.mouseOver(more);
+      const submenu = await screen.findByRole('menu');
+      expect(portalTarget.contains(submenu)).toBe(true);
+      expect(submenu.style.position).toBe('absolute');
+      expect(submenu.style.left).toBe('174px');
+      expect(Number.parseFloat(submenu.style.top)).toBeLessThan(125);
+      expect(Number.parseFloat(submenu.style.top)).toBeGreaterThan(100);
+    } finally {
+      portalTarget.remove();
+    }
+  });
+
   it('preserves disabled and empty states', async () => {
     const { container, unmount } = render(Dropdown, {
       props: { disabled: true, options: [{ value: 'a', label: 'Alpha' }] },

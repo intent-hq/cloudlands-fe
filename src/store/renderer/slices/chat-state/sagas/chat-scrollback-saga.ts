@@ -1,11 +1,11 @@
-import { CHAT_PAGE_SIZE } from '$shared/constants';
+import { CHAT_PAGE_SIZE, CONDENSED_CHAT_HISTORY_PAGE_SIZE } from '$shared/constants';
 import { selectAgentSessionWorkspaceId } from '../../agent-session/agent-session-selectors';
 /**
  * Chat scrollback saga — on-demand history page fetches driven by UI request
  * actions, feeding the bounded scrollback HISTORY SEGMENT (agent-session
  * slice). Tail hydration paths (chat-read-saga) are untouched.
  *
- * Two directions, ONE five-row page per request, deduped per agent per
+ * Two directions, ONE bounded page per request, deduped per agent per
  * direction by the chat-state fetching flags (takeLeading semantics — the
  * flag is set synchronously before the wire call, so a second request
  * arriving mid-flight is dropped):
@@ -74,7 +74,9 @@ import {
 } from '$lib/components/chat/proposals/pending-proposals';
 import type { Proposal } from '$shared/types/proposal';
 import { isAgentDeletionPending } from '$features/agent/utils/pending-agent-deletions';
+import { selectCondensedConversation } from '../../user-preferences/user-preferences-selectors';
 import {
+  HISTORY_SEGMENT_MAX,
   appendHistoryMessages,
   clearAllSessions,
   clearHistorySegment,
@@ -246,12 +248,16 @@ function* fetchPage(
   token: string | null,
   anchor: string | undefined,
   workspaceId: string,
+  limit?: number,
 ): SagaGenerator<ConversationPage> {
+  const pageLimit =
+    limit ??
+    ((yield* selectCondensedConversation.effect()) ? CONDENSED_CHAT_HISTORY_PAGE_SIZE : PAGE_LIMIT);
   if (token) {
     return yield* call(
       [appClient.agents, appClient.agents.getConversation],
       agentId,
-      PAGE_LIMIT,
+      pageLimit,
       token,
       undefined,
       undefined,
@@ -261,7 +267,7 @@ function* fetchPage(
   return yield* call(
     [appClient.agents, appClient.agents.getConversation],
     agentId,
-    PAGE_LIMIT,
+    pageLimit,
     undefined,
     anchor,
     undefined,
@@ -272,7 +278,7 @@ function* fetchPage(
 function* fetchOlderPageWorker(
   action: ReturnType<typeof olderHistoryPageRequested>,
 ): SagaGenerator<void> {
-  const [workspaceId, agentId] = action.payload;
+  const [workspaceId, agentId, purpose] = action.payload;
   if (yield* call(isAgentDeletionPending, agentId)) return;
   const chat = yield* selectChatAgentState.effect(agentId);
   if (chat.initialHistoryPending || chat.fetchingOlderHistory || chat.fetchingGapFill) return;
@@ -282,6 +288,14 @@ function* fetchOlderPageWorker(
   if (chat.fetchingHistorySeek) return;
   const meta = yield* selectHistorySegmentMeta.effect(agentId);
   if (meta.oldestReached) return;
+  const history: AgentMessage[] = yield* selectAgentHistoryMessages.effect(agentId);
+  // Passive fill must not prune the opposite edge and then refill it forever.
+  // User edge paging can continue beyond this resident-window boundary.
+  const limit =
+    purpose === 'viewport' && (yield* selectCondensedConversation.effect())
+      ? Math.min(CONDENSED_CHAT_HISTORY_PAGE_SIZE, HISTORY_SEGMENT_MAX - history.length)
+      : undefined;
+  if (limit !== undefined && limit <= 0) return;
   // A held cursor continues directly below the row it was minted against.
   // Honor it only while that row is still loaded: a tail write or cap prune
   // that dropped it would make the page land below unloaded rows — a gap.
@@ -303,8 +317,9 @@ function* fetchOlderPageWorker(
   let continuation: string | null = null;
   let continuationAnchor: string | null = null;
   let blocked = true;
+  let gapBoundaryChanged = false;
   try {
-    const page = yield* fetchPage(agentId, token, anchor, workspaceId);
+    const page = yield* fetchPage(agentId, token, anchor, workspaceId, limit);
     if (yield* call(isAgentDeletionPending, agentId)) return;
     // A §7.1 discard landed while the wire call was in flight: the page was
     // fetched against the discarded transcript — drop it entirely (the
@@ -320,6 +335,10 @@ function* fetchOlderPageWorker(
     // Keep a segment record even for filtered/empty pages so its advancing
     // continuation survives the post-settle hygiene check.
     yield* put(prependHistoryMessages(agentId, page.messages));
+    // Cap rotation changes the next forward request's anchor. A stopped
+    // request for the previous edge must not block this different window.
+    const current = yield* selectAgentHistoryMessages.effect(agentId);
+    gapBoundaryChanged = newestRowId(history) !== newestRowId(current);
     continuation = page.nextToken;
     // The cursor continues below the page's oldest row (an empty page keeps
     // the row the request continued below).
@@ -332,7 +351,15 @@ function* fetchOlderPageWorker(
     logger.error('Failed to fetch older scrollback page', error);
   } finally {
     if (!(yield* discardedSince(agentId, epoch))) {
-      yield* put(scrollbackOlderPageSettled(agentId, continuation, blocked, continuationAnchor));
+      yield* put(
+        scrollbackOlderPageSettled(
+          agentId,
+          continuation,
+          blocked,
+          continuationAnchor,
+          gapBoundaryChanged,
+        ),
+      );
       yield* dropContinuationIfSegmentGone(agentId, blocked);
     }
   }
@@ -357,6 +384,7 @@ function* fetchGapFillWorker(
   yield* put(scrollbackFetchStarted(agentId, 'gap'));
   let continuation: string | null = null;
   let blocked = true;
+  let olderBoundaryChanged = false;
   try {
     const page = yield* fetchPage(agentId, token, anchor, workspaceId);
     if (yield* call(isAgentDeletionPending, agentId)) return;
@@ -377,13 +405,15 @@ function* fetchGapFillWorker(
     if (page.messages.length > 0 || reachedEnd) {
       yield* put(appendHistoryMessages(agentId, page.messages, reachedEnd));
     }
+    const updated = yield* selectAgentHistoryMessages.effect(agentId);
+    olderBoundaryChanged = oldestRowId(history) !== oldestRowId(updated);
     continuation = page.prevToken;
     blocked = !reachedEnd && token !== null && page.prevToken === token;
   } catch (error) {
     logger.error('Failed to fetch scrollback gap-refill page', error);
   } finally {
     if (!(yield* discardedSince(agentId, epoch))) {
-      yield* put(scrollbackGapPageSettled(agentId, continuation, blocked));
+      yield* put(scrollbackGapPageSettled(agentId, continuation, blocked, olderBoundaryChanged));
       yield* dropContinuationIfSegmentGone(agentId, blocked);
     }
   }

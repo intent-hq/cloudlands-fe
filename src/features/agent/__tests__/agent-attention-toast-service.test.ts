@@ -45,7 +45,10 @@ vi.mock('$lib/components/patterns/notify', () => ({
 
 // Fake the lazily imported workspace selector so the auto-unarchive toast's
 // title resolution is observable without the real workspace slice.
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: { select: workspaceByIdSelectMock },
 }));
 
@@ -80,9 +83,15 @@ vi.mock('$features/hardware-console/instance', () => ({
   getHardwareConsoleManager: () => ({ status: microStatusMock.value }),
 }));
 
-vi.mock('$store/renderer/slices/hardware-console/hardware-console-selectors', () => ({
-  selectWorkspaceResolvedKeySlot: { select: resolvedKeySlotSelectMock },
-}));
+vi.mock(
+  '$store/renderer/slices/hardware-console/hardware-console-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/hardware-console/hardware-console-selectors')
+    >()),
+    selectWorkspaceResolvedKeySlot: { select: resolvedKeySlotSelectMock },
+  }),
+);
 
 import { MACHINE_HIDDEN_ATTRIBUTE } from '$shared/types/machine-rail';
 import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';

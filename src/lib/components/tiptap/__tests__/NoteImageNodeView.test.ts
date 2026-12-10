@@ -37,16 +37,26 @@ describe('NoteImageNodeView', () => {
     expect(screen.getByRole('dialog', { name: /image preview/i })).toBeTruthy();
   });
 
-  it('keeps editable clicks for selection and opens on double-click', async () => {
+  it('opens the lightbox from a single click in an editable note', async () => {
     render(NoteImageNodeView, { props: makeProps(true) });
-    const image = screen.getByRole('button', { name: 'Note image' });
 
-    await fireEvent.click(image);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    await fireEvent.dblClick(image);
+    await fireEvent.click(screen.getByRole('button', { name: 'Note image' }));
 
     await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy());
   });
+
+  it.each(['shiftKey', 'metaKey', 'ctrlKey', 'altKey'])(
+    'leaves an editable %s click to the editor selection',
+    async (modifier) => {
+      render(NoteImageNodeView, { props: makeProps(true) });
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Note image' }), {
+        [modifier]: true,
+      });
+
+      expect(screen.queryByRole('dialog')).toBeNull();
+    },
+  );
 
   it.each(['Enter', ' '])('opens the lightbox with %s', async (key) => {
     render(NoteImageNodeView, { props: makeProps(false) });

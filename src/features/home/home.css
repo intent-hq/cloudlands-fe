@@ -391,13 +391,78 @@
     opacity: 0;
   }
 }
+/* Archived and purged cards sit over a recessed grey footer tray of the same
+   width and corner radius; the card face keeps full rounded corners and casts
+   a downward shadow onto the tray while owning hover and selection states. */
+.home-card-with-footer,
+.home-card-with-footer:hover,
+.home-card-with-footer:active,
+.home-card-with-footer[data-state='active'],
+[data-home-board] .home-card-with-footer[data-state='active'] {
+  background-color: color-mix(in srgb, hsl(var(--muted)) 62%, hsl(var(--background)) 38%);
+  background-image: none;
+}
+
+.dark .home-card-with-footer,
+.dark .home-card-with-footer:hover,
+.dark .home-card-with-footer:active,
+.dark .home-card-with-footer[data-state='active'],
+.dark [data-home-board] .home-card-with-footer[data-state='active'] {
+  background-color: color-mix(in srgb, hsl(var(--muted)) 85%, hsl(var(--border)) 15%);
+}
+
+.home-card-with-footer > .home-card-face {
+  position: relative;
+  z-index: 1;
+  border-radius: calc(0.75rem - 1px);
+  background-color: hsl(var(--background));
+  box-shadow:
+    0 1px 0 hsl(var(--border)),
+    var(--elevation-overlay);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.home-card-with-footer:hover > .home-card-face {
+  background-image: linear-gradient(to bottom, var(--hover), var(--hover));
+}
+
+.home-card-with-footer:active > .home-card-face,
+.home-card-with-footer[data-state='active'] > .home-card-face {
+  background-image: linear-gradient(to bottom, var(--active), var(--active));
+}
+
+[data-home-board] .home-card-with-footer[data-state='active'] > .home-card-face {
+  background-color: hsl(var(--selected));
+  background-image: none;
+}
+
+.home-card-lifecycle-footer {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 0.375rem 0.75rem;
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  color: hsl(var(--muted-foreground) / 0.88);
+  user-select: none;
+}
+
+.dark .home-card-lifecycle-footer {
+  color: hsl(var(--muted-foreground) / 0.78);
+}
+
 @container style(--motion-reduced: 1) {
   .home-board-item,
   .home-board-aside-column,
   .home-board-aside-column > h3,
   .home-aside-slot > *,
   .home-board-item > .home-aside-control,
-  .home-board-item [data-home-card-time] {
+  .home-board-item [data-home-card-time],
+  .home-card-with-footer > .home-card-face {
     transition: none;
   }
 }

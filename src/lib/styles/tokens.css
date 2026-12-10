@@ -27,6 +27,7 @@
   --color-ring: hsl(var(--ring));
   --color-info: hsl(var(--info));
   --color-info-foreground: hsl(var(--info-foreground));
+  --color-queued: hsl(var(--queued));
   --color-success: hsl(var(--success));
   --color-success-foreground: hsl(var(--success-foreground));
   --color-warning: hsl(var(--warning));
@@ -105,6 +106,7 @@
   --theme-light-info: 260 58% 46%;
   --theme-light-token-usage-input: 217 72% 53%;
   --theme-light-info-foreground: 0 0% 100%;
+  --theme-light-queued: 217 72% 45%;
   --theme-light-success: 145 67% 28%;
   --theme-light-success-foreground: 0 0% 100%;
   --theme-light-warning: 42 91% 54%;
@@ -163,6 +165,7 @@
   --theme-dark-info: 260 80% 72%;
   --theme-dark-token-usage-input: 213 88% 68%;
   --theme-dark-info-foreground: 154 25% 9%;
+  --theme-dark-queued: 213 88% 68%;
   --theme-dark-success: 145 58% 55%;
   --theme-dark-success-foreground: 154 25% 9%;
   --theme-dark-warning: 42 91% 63%;
@@ -331,6 +334,7 @@
   --theme-info: var(--theme-light-info);
   --theme-token-usage-input: var(--theme-light-token-usage-input);
   --theme-info-foreground: var(--theme-light-info-foreground);
+  --theme-queued: var(--theme-light-queued);
   --theme-success: var(--theme-light-success);
   --theme-success-foreground: var(--theme-light-success-foreground);
   --theme-warning: var(--theme-light-warning);
@@ -417,6 +421,7 @@
   --info: var(--theme-info);
   --token-usage-input: var(--theme-token-usage-input);
   --info-foreground: var(--theme-info-foreground);
+  --queued: var(--theme-queued);
   --success: var(--theme-success);
   --success-foreground: var(--theme-success-foreground);
   --warning: var(--theme-warning);
@@ -720,6 +725,7 @@
   --theme-info: var(--theme-dark-info);
   --theme-token-usage-input: var(--theme-dark-token-usage-input);
   --theme-info-foreground: var(--theme-dark-info-foreground);
+  --theme-queued: var(--theme-dark-queued);
   --theme-success: var(--theme-dark-success);
   --theme-success-foreground: var(--theme-dark-success-foreground);
   --theme-warning: var(--theme-dark-warning);

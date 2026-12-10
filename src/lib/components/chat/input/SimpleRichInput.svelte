@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { selectForceSendSteersAgent } from '$features/agent-steer/agent-steer-selectors';
+  import { forceSendHintLabel } from '$features/agent-steer/force-send-hint';
   import { GOAL_COMMAND_NAME } from '$features/conversation-goal/utils/goal-command';
   import type { SlashBuiltinCommand } from './slash-skill-command';
   import { selectWorkspaceParticipationContext } from '$store/renderer/slices/workspace/workspace-selectors';
@@ -17,10 +19,14 @@
   import { createLogger } from '$lib/utils/client-logger';
   import { electronAPI } from '$lib/electron-bridge';
   import { isElectronPlatform } from '$lib/utils/platform-capabilities';
-  import { base64ByteSize } from '$lib/utils/image-actions';
+  import { base64ByteSize, base64ToBlob } from '$lib/utils/image-actions';
   import { IPC_CHANNELS } from '$shared/ipc-registry';
   import DockComposerCapturePicker from '$features/hud/components/DockComposerCapturePicker.svelte';
   import ChatScreenshotEditor from './ChatScreenshotEditor.svelte';
+  import {
+    browserPageCaptureFor,
+    captureBrowserPage,
+  } from '$lib/components/browser/browser-page-capture';
   import type { Workspace } from '$shared/types';
   import type {
     EditorScreenReference,
@@ -31,6 +37,7 @@
     ChatScreenshotPixels,
     DockNativeResult,
   } from '$shared/dock-evidence';
+  import { dockCaptureModesFor } from '$shared/dock-evidence';
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
   import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
   import {
@@ -91,7 +98,7 @@
   import { registerEnhancingComposer } from './enhance-escape';
   import type { StackedMenuGroup } from '$lib/components/ui/menu';
   import { parseImageDataUrl } from './image-data-url';
-  import { isSupportedImageMimeType } from './image-attachment-format';
+  import { canonicalImageMimeType, isSupportedImageMimeType } from './image-attachment-format';
   import {
     selectAgentSkillsMachine,
     selectAgentSkillsNodeState,
@@ -217,6 +224,10 @@
     tooltipPortalTarget?: Element | string;
     /** Host tools replace the default attach/enhance/mic group; Send stays canonical. */
     composerActions?: Snippet;
+    /** Quiet status beside the model picker, such as who else is typing. */
+    footerStatus?: Snippet;
+    /** Optional trailing control rendered immediately before the Send/Stop button. */
+    beforeSendAction?: Snippet;
     /** Hosts may render the existing attachment collection as a single compact row. */
     renderAttachments?: Snippet<[ContextItem[]]>;
     /** A host can replace selected attachment tiles without hiding ordinary context items. */
@@ -244,6 +255,8 @@
     externalDropTarget?: boolean;
     onsubmit?: (value: string) => void;
     onforcesubmit?: (value: string) => void; // Interrupt streaming and send immediately
+    /** Called on `chat.force-send` when the composer is blank, to send queued messages immediately. */
+    onforcesubmitqueued?: () => void;
     onenhance?: () => void | Promise<void>;
     onstop?: () => void;
     /** Cancel callback for edit mode */
@@ -279,6 +292,8 @@
   import {
     formatFileSize,
     imageFilesToContextItems,
+    admitImageItems,
+    maxMegabytes,
     INLINE_IMAGE_MAX_BYTES,
     REFERENCE_IMAGE_MAX_BYTES,
   } from './image-context-items';
@@ -321,6 +336,8 @@
     actionBarEndClassName = 'pr-1.5!',
     tooltipPortalTarget,
     composerActions,
+    footerStatus,
+    beforeSendAction,
     renderAttachments,
     renderCustomAttachments,
     customContextAttachmentIds = [],
@@ -337,6 +354,7 @@
     externalDropTarget = false,
     onsubmit,
     onforcesubmit,
+    onforcesubmitqueued,
     onenhance,
     onstop,
     oncancel,
@@ -404,6 +422,12 @@
   const skills$ = selectSkills(workspaceIdStore);
   const skillsLoading$ = selectSkillsLoading(workspaceIdStore);
   const skillsError$ = selectSkillsError(workspaceIdStore);
+  // Workspace hydration loads skills only for workspaces with a folder; the
+  // Assistant has none, so its composer loads the user's global skills itself.
+  const assistantComposer = $derived(workspace?.id === CHIEF_WORKSPACE_ID);
+  $effect(() => {
+    if (assistantComposer) appStore.dispatch(loadSkillsRequested(CHIEF_WORKSPACE_ID));
+  });
 
   // A remote agent's `/` menu lists its machine's skills (PROTOCOL §5.34).
   const skillsAgentIdStore = writable(agentId ?? '');
@@ -455,15 +479,25 @@
   const creation$ = selectWorkspaceCreationVisible();
   const admitted = $derived(workspace?.id ? !!$participation$ : $creation$);
   const screenshotAvailable = $derived(enableScreenshotCapture && admitted && isElectronPlatform());
-  const screenshotModesAvailable = $derived(
-    screenshotAvailable && electronAPI().platform === 'darwin',
+  const screenshotModes = $derived(
+    screenshotAvailable ? dockCaptureModesFor(electronAPI().platform) : undefined,
   );
   const imageMaxBytes = $derived(
     workspace?.id === CHIEF_WORKSPACE_ID ? INLINE_IMAGE_MAX_BYTES : REFERENCE_IMAGE_MAX_BYTES,
   );
+  // A browser page on screen in this workspace adds Browser to the screenshot menu.
+  const browserCapturePage = $derived(
+    screenshotAvailable ? browserPageCaptureFor(workspace?.id) : undefined,
+  );
   let screenshotMode = $state<DockCaptureMode>('fullscreen');
   let screenshotRevision = $state(0);
-  let screenshotReview = $state.raw<{ id: string; pixels: ChatScreenshotPixels } | null>(null);
+  /** The open screenshot editor: a new capture, or an attached image (`replaceId`) edited again. */
+  let screenshotReview = $state.raw<{
+    id: string;
+    pixels: ChatScreenshotPixels;
+    replaceId?: string;
+    name?: string;
+  } | null>(null);
   let screenshotRequest = $state.raw<{
     workspaceId: string | undefined;
     agentId: string | undefined;
@@ -625,6 +659,12 @@
     return tiptap?.insertPlainText(text) ?? false;
   }
 
+  /** Append text at the end of the composer (preserving existing draft content) and focus at the end. */
+  export function appendText(text: string): boolean {
+    if (disposed || inputLocked || (disabled && !editableWhileDisabled)) return false;
+    return tiptap?.appendPlainText(text) ?? false;
+  }
+
   // Export clear method for parent components
   /** The text the editor holds now, including just-committed screen evidence. */
   export function getValue(): string {
@@ -654,6 +694,7 @@
     }
     updateValue('');
     contextItems = [];
+    hasInlineImages = false;
   }
 
   // Export setContent method for parent components (e.g., suggested prompts)
@@ -878,6 +919,9 @@
   $effect(() => {
     providerAgentIdStore.set(agentId ?? '');
   });
+  // ⌘Enter steers instead of interrupting when the user opted in and this
+  // busy agent can take a steer (`agentSteer: 1`, `steerable`); the hint follows.
+  const forceSendSteers$ = selectForceSendSteersAgent(providerAgentIdStore);
 
   const hydratedPropProviderId = $derived.by(() => {
     if (propProviderId) {
@@ -1025,12 +1069,26 @@
 
   function handleForceSubmit() {
     if (screenReferences && !deferScreenEvidenceFlush && !flushScreenEvidence()) return;
-    if (!canSend || disabled || inputLocked || isEnhancing) {
+    if (disabled || inputLocked || isEnhancing) {
       return;
     }
-    handleCancelEnhance();
-    // Force submit interrupts streaming and sends immediately
-    onforcesubmit?.(value);
+    if (canSend) {
+      handleCancelEnhance();
+      // Force submit interrupts streaming and sends immediately
+      onforcesubmit?.(value);
+      return;
+    }
+    if (
+      !editMode &&
+      admitted &&
+      !hasComposerContent &&
+      !pendingContent &&
+      !screenshotRequest &&
+      !micRecording &&
+      !micTranscribing
+    ) {
+      onforcesubmitqueued?.();
+    }
   }
 
   async function handleEnhancePrompt() {
@@ -1156,25 +1214,131 @@
     return true;
   }
 
-  async function takeScreenshot(mode: DockCaptureMode): Promise<void> {
-    if (screenshotRequest || !screenshotAvailable || disabled || inputLocked || disposed) return;
-    const request = { workspaceId: workspace?.id, agentId, aborter: new AbortController() };
-    const requestId = crypto.randomUUID();
+  type ScreenshotCapture = (
+    requestId: string,
+    signal: AbortSignal,
+  ) => Promise<DockNativeResult<ChatScreenshotPixels>>;
+
+  function canStartScreenshot(): boolean {
+    return (
+      !screenshotRequest &&
+      !screenshotReview &&
+      screenshotAvailable &&
+      !disabled &&
+      !inputLocked &&
+      !disposed
+    );
+  }
+
+  // Static formats the editor can redraw; a GIF would lose its animation.
+  const EDITABLE_IMAGE_TYPES: readonly ChatScreenshotPixels['mimeType'][] = [
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+  ];
+
+  function editableImageType(item: ContextItem): ChatScreenshotPixels['mimeType'] | undefined {
+    const mimeType = canonicalImageMimeType(item.imageMimeType);
+    return item.imageData ? EDITABLE_IMAGE_TYPES.find((type) => type === mimeType) : undefined;
+  }
+
+  /** Reopen an attached image in the screenshot editor; saving replaces it in place. */
+  async function editImageAttachment(id: string): Promise<void> {
+    const item = contextItems.find((candidate) => candidate.id === id);
+    const mimeType = item && editableImageType(item);
+    if (!item?.imageData || !mimeType) return;
+    if (screenshotRequest || screenshotReview || disabled || inputLocked || disposed) return;
+    let size: { width: number; height: number };
+    try {
+      const bitmap = await createImageBitmap(base64ToBlob(item.imageData, mimeType));
+      size = { width: bitmap.width, height: bitmap.height };
+      bitmap.close();
+    } catch (error) {
+      logger.warn('Could not open image attachment for editing', { error });
+      return;
+    }
+    if (screenshotRequest || screenshotReview || disposed) return;
+    if (!contextItems.some((candidate) => candidate.id === id)) return;
+    screenshotReview = {
+      id: crypto.randomUUID(),
+      pixels: { base64: item.imageData, mimeType, ...size },
+      replaceId: id,
+      name: item.label,
+    };
+  }
+
+  async function replaceImageAttachment(file: File): Promise<boolean> {
+    const review = screenshotReview;
+    const replaceId = review?.replaceId;
+    if (!review || !replaceId || disposed) return false;
+    const items = await imageFilesToContextItems([file], {
+      maxBytes: imageMaxBytes,
+      signal: lifetimeAborter.signal,
+    });
+    if (disposed || screenshotReview !== review) return false;
+    const others = contextItems.filter((item) => item.id !== replaceId);
+    const [edited] = admitImageItems(others, items, imageMaxBytes);
+    if (!edited) return false;
+    // Keep the chip's id so it stays in place in the row.
+    // Removed elsewhere (another window shares the draft): never bring it back.
+    if (!contextItems.some((item) => item.id === replaceId)) {
+      screenshotReview = null;
+      return false;
+    }
+    const replacement = { ...edited, id: replaceId };
+    contextItems = contextItems.map((item) => (item.id === replaceId ? replacement : item));
+    oncontextRemove?.(replaceId);
+    oncontextAdd?.(replacement);
+    screenshotReview = null;
+    return true;
+  }
+
+  $effect(() => {
+    const replaceId = screenshotReview?.replaceId;
+    if (replaceId && !contextItems.some((item) => item.id === replaceId)) screenshotReview = null;
+  });
+
+  function deleteEditedImage(): void {
+    const replaceId = screenshotReview?.replaceId;
+    screenshotReview = null;
+    if (replaceId && contextItems.some((item) => item.id === replaceId))
+      removeContextItem(replaceId);
+  }
+
+  function takeScreenshot(mode: DockCaptureMode): Promise<void> | undefined {
+    if (!canStartScreenshot()) return;
     const channel = IPC_CHANNELS.CHAT_SCREENSHOT.CONTROL;
     const api = electronAPI();
-    const name = 'screenshot.png';
-    const cancelNative = () =>
-      void api.invoke(channel, { action: 'cancel', requestId }).catch(() => {});
-    const { signal } = request.aborter;
     screenshotMode = mode;
+    return runScreenshot(async (requestId, signal) => {
+      const cancelNative = () =>
+        void api.invoke(channel, { action: 'cancel', requestId }).catch(() => {});
+      signal.addEventListener('abort', cancelNative, { once: true });
+      try {
+        return await api.invoke(channel, { action: 'capture', requestId, mode });
+      } finally {
+        signal.removeEventListener('abort', cancelNative);
+      }
+    });
+  }
+
+  /** Capture the shown browser page and open it in the screenshot editor. */
+  function takeBrowserScreenshot(): Promise<void> | undefined {
+    const page = browserCapturePage;
+    if (!page || !canStartScreenshot()) return;
+    return runScreenshot(async (_requestId, signal) => ({
+      ok: true,
+      value: await captureBrowserPage(page, signal),
+    }));
+  }
+
+  async function runScreenshot(capture: ScreenshotCapture): Promise<void> {
+    const request = { workspaceId: workspace?.id, agentId, aborter: new AbortController() };
+    const requestId = crypto.randomUUID();
+    const name = 'screenshot.png';
     screenshotRequest = request;
-    signal.addEventListener('abort', cancelNative, { once: true });
     try {
-      const result: DockNativeResult<ChatScreenshotPixels> = await api.invoke(channel, {
-        action: 'capture',
-        requestId,
-        mode,
-      });
+      const result = await capture(requestId, request.aborter.signal);
       if (!isCurrentScreenshot(request)) return;
       if (!result.ok) {
         if (result.detail === 'cancelled') return;
@@ -1182,13 +1346,18 @@
           result.error === 'permission'
             ? m.dock_composer_screenPermission_tooltip()
             : result.error === 'limit'
-              ? m.chat_richInput_filesTooLarge_error({ names: name })
+              ? m.chat_richInput_filesTooLarge_error({
+                  max: maxMegabytes(imageMaxBytes),
+                  names: name,
+                })
               : m.browser_embedded_screenshotFailed_error(),
         );
         return;
       }
       if (base64ByteSize(result.value.base64) > imageMaxBytes) {
-        notify.error(m.chat_richInput_filesTooLarge_error({ names: name }));
+        notify.error(
+          m.chat_richInput_filesTooLarge_error({ max: maxMegabytes(imageMaxBytes), names: name }),
+        );
         return;
       }
       screenshotRevision += 1;
@@ -1198,7 +1367,6 @@
       logger.warn('Could not attach screenshot', { error });
       notify.error(m.browser_embedded_screenshotFailed_error());
     } finally {
-      signal.removeEventListener('abort', cancelNative);
       if (screenshotRequest === request && !screenshotReview) {
         screenshotRequest = null;
         void restoreComposerFocus();
@@ -1394,12 +1562,13 @@
       announceSuccess: announceAddedImages,
     });
     if (disposed || signal.aborted) return;
-    for (const item of items) {
+    const admitted = admitImageItems(contextItems, items, imageMaxBytes);
+    for (const item of admitted) {
       if (disposed) return;
       contextItems = [...contextItems, item];
       oncontextAdd?.(item);
     }
-    return items.length > 0;
+    return admitted.length > 0;
   }
 
   /**
@@ -2050,6 +2219,9 @@
             imageData={item.imageData}
             imageMimeType={item.imageMimeType}
             onRemove={removeContextItem}
+            onEdit={editableImageType(item) && !disabled && !inputLocked
+              ? (id) => void editImageAttachment(id)
+              : undefined}
             variant="thumbnail"
           />
         {/each}
@@ -2104,6 +2276,7 @@
         onInsertMention={(mention) => tiptap?.insertMention(mention)}
         renderTrigger={false}
       />
+      {#if footerStatus}{@render footerStatus()}{/if}
     </div>
 
     <div class="flex min-w-0 shrink-0 items-center gap-1.5" data-chat-input-submit-actions>
@@ -2254,7 +2427,7 @@
             surface="chat"
             state={{
               captureMode: screenshotMode,
-              captureModesAvailable: screenshotModesAvailable,
+              captureModes: screenshotModes,
               capturePending: !!screenshotRequest && !screenshotReview,
               captureRevision: screenshotRevision,
               captureTooltip:
@@ -2266,6 +2439,8 @@
             disabled={disabled || inputLocked || !!screenshotReview}
             onCapture={() => void takeScreenshot(screenshotMode)}
             onSelect={(mode) => void takeScreenshot(mode)}
+            browserLabel={browserCapturePage ? m.dock_composer_captureBrowser_label() : undefined}
+            onBrowser={() => void takeBrowserScreenshot()}
           />
         {/if}
         {#if micTranscribing}
@@ -2339,12 +2514,15 @@
           </TooltipShortcut>
         </div>
       {/if}
+      {#if beforeSendAction && !editMode}
+        {@render beforeSendAction()}
+      {/if}
       <TooltipShortcut
         label={buttonTooltipLabel}
         shortcut={buttonMode === 'stop' || showSendDisabledReason ? undefined : $sendShortcut$}
         secondary={buttonMode === 'queue' && onforcesubmit && $forceSendShortcut$
           ? {
-              label: m.chat_queuedMessages_sendImmediately_label(),
+              label: forceSendHintLabel($forceSendSteers$),
               shortcut: $forceSendShortcut$,
             }
           : undefined}
@@ -2405,8 +2583,10 @@
       agentId={agentId ?? ''}
       pixels={screenshotReview.pixels}
       maxBytes={imageMaxBytes}
-      onAttach={attachScreenshot}
-      onDelete={cancelScreenshot}
+      name={screenshotReview.name}
+      onAttach={screenshotReview.replaceId ? replaceImageAttachment : attachScreenshot}
+      onDelete={screenshotReview.replaceId ? deleteEditedImage : cancelScreenshot}
+      onClose={screenshotReview.replaceId ? () => (screenshotReview = null) : undefined}
       onFocusReturn={() => void restoreComposerFocus()}
     />
   {/key}

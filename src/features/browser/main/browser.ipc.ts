@@ -7,9 +7,9 @@ import { isDockLoopbackHostname } from '../../../shared/dock-shortcuts';
  * of known browser actions.
  */
 
-import { app, ipcMain, webContents } from 'electron';
+import { ipcMain, webContents } from 'electron';
 import { z } from 'zod';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { BROWSER_PROTOCOLS } from '../../../shared/constants';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
 import { workspaceCommandPayload } from '../../../shared/ipc/workspace-command-payloads';
@@ -35,13 +35,13 @@ import {
   resetWorkspaceForwardCleanup,
 } from './workspace-forward-cleanup.service';
 import {
-  BACKEND_CLIENT_DISCONNECTED_EVENT,
   getBackendClientForId,
   getBackendClientForConnection,
   getBackendIdForIpcSender,
   getConnectedDaemonProtocolVersion,
   getLiveBackendIds,
 } from '../../backend/main/backend.ipc';
+import { mainEvents } from '../../../main/main-events';
 import { getFocusedWindowBackendId } from '../../../main/window';
 import { startRailMachineRenderer } from '../../../main/machine-rail-state';
 import { DirectRelay } from '../../backend/main/direct-relay';
@@ -574,18 +574,17 @@ async function startRailMachineShell(backendId: string, deadline?: number): Prom
   const startBy = Date.now() + budget;
   if (!(await startRailMachineRenderer(backendId, startBy))) return;
   if (hasWorkspaceShellFor(backendId)) return;
-  const events = app as NodeJS.EventEmitter;
   await new Promise<void>((resolve) => {
     const finish = (): void => {
       clearTimeout(timer);
-      events.removeListener('window-workspace-state-changed', check);
+      off();
       resolve();
     };
     const check = (): void => {
       if (hasWorkspaceShellFor(backendId)) finish();
     };
     const timer = setTimeout(finish, Math.max(0, startBy - Date.now()));
-    events.on('window-workspace-state-changed', check);
+    const off = mainEvents.on('window-workspace-state-changed', check);
   });
 }
 
@@ -688,13 +687,12 @@ export function registerBrowserHandlers(): void {
   registerBrowserViewHandlers();
   logger.info('Registering browser IPC handlers');
 
-  (app as NodeJS.EventEmitter).on(BACKEND_CLIENT_DISCONNECTED_EVENT, disposeTunnelManagerForClient);
+  mainEvents.on('backend-client-disconnected', disposeTunnelManagerForClient);
 
   // A backend switch invalidates every tunnel forward (they target the old
   // daemon's loopback); dispose both backends so the next use rebuilds them
-  // against the new connection. Cast: 'backend-connection-changed' is a
-  // custom app event (emitted by backend.ipc.ts), not in Electron's App type.
-  (app as NodeJS.EventEmitter).on('backend-connection-changed', () => {
+  // against the new connection.
+  mainEvents.on('backend-connection-changed', () => {
     for (const tunnelManager of tunnelManagers.values()) {
       tunnelManager.dispose();
     }
@@ -711,7 +709,7 @@ export function registerBrowserHandlers(): void {
   // Register a browser tab for CDP access
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.REGISTER_TAB,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       RegisterTabSchema,
       async (event, validated) => {
         const guest = webContents.fromId(validated.webContentsId);
@@ -737,7 +735,7 @@ export function registerBrowserHandlers(): void {
   // Unregister a browser tab
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.UNREGISTER_TAB,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UnregisterTabSchema,
       async (_event, validated) => {
         embeddedBrowserCdp.unregisterTab(validated.tabId);
@@ -751,7 +749,7 @@ export function registerBrowserHandlers(): void {
   // (agent-owned) tabs scale-to-fit their panel (docs/protocol §5.9).
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.REPORT_TAB_BOUNDS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ReportTabBoundsSchema,
       async (event, validated) => {
         if (validated.width !== undefined && validated.height !== undefined) {
@@ -772,7 +770,7 @@ export function registerBrowserHandlers(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.SET_TAB_VIEWPORT,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       SetTabViewportSchema,
       async (_event, validated) => {
         embeddedBrowserCdp.setTabViewport(validated.tabId, validated.viewport);
@@ -784,7 +782,7 @@ export function registerBrowserHandlers(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.OPEN_DEVTOOLS_PANEL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       OpenDevToolsPanelSchema,
       async (_event, validated) => {
         await embeddedBrowserCdp.openDevToolsPanel(validated.tabId, validated.panel);
@@ -799,7 +797,7 @@ export function registerBrowserHandlers(): void {
   // layout on the agent:deleted commit (monorepo#2857).
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.CLEAR_AGENT_TABS,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ClearAgentTabsSchema,
       async (_event, validated) => {
         const tabIds = embeddedBrowserCdp.clearAgentTabs(validated.agentId);
@@ -812,7 +810,7 @@ export function registerBrowserHandlers(): void {
   // Execute browser actions
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.EXEC,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ExecSchema,
       async (event, validated) =>
         // executeBrowserActions returns { success, results, error? } directly
@@ -837,7 +835,7 @@ export function registerBrowserHandlers(): void {
   // passthrough.
   ipcMain.handle(
     IPC_CHANNELS.BROWSER.RESOLVE_URL,
-    createSafeValidatedHandler(
+    createValidatedHandler(
       ResolveUrlSchema,
       async (event, validated): Promise<ResolvedBrowserUrl> => {
         try {

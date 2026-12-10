@@ -3,7 +3,11 @@ import { backendRequest } from '$lib/client/live/backend-transport';
 import { BackendError } from '$lib/client/live/backend-transport-types';
 import { readPdf } from './read-pdf';
 
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: vi.fn() }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 const request = vi.mocked(backendRequest);
 beforeEach(() => vi.resetAllMocks());
 const signal = () => new AbortController().signal;

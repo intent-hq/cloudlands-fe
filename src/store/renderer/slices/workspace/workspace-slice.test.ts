@@ -21,6 +21,7 @@ import {
   clearPendingCreation,
   clearWorkspacePendingDeletion,
   initialState,
+  isWorkspaceUpsertNoop,
   markWorkspacePendingDeletion,
   loadRecencyData,
   replaceWorkspaceList,
@@ -1251,5 +1252,68 @@ describe('workspace selectors', () => {
       next = workspaceReducer(next, replaceWorkspaceList([ws]));
       expect(getItem(next.workspaces, 'ws-1')).toBeUndefined();
     });
+  });
+});
+
+describe('isWorkspaceUpsertNoop', () => {
+  const stored = makeWorkspace({ id: 'ws-1' as WorkspaceId, worktreePath: '/w/ws-1' });
+  const seeded = workspaceReducer(initialState, setWorkspaceEntity(stored));
+  /** The contract: a no-op verdict means the reducer leaves the row as it is. */
+  const verdict = (state: typeof initialState, row: Workspace) => {
+    const noop = isWorkspaceUpsertNoop(state, row);
+    if (noop) {
+      const after = workspaceReducer(state, setWorkspaceEntity(row));
+      expect(getItem(after.workspaces, row.id)).toEqual(getItem(state.workspaces, row.id));
+    }
+    return noop;
+  };
+
+  it('is true for a row stored as served', () => {
+    expect(verdict(seeded, stored)).toBe(true);
+  });
+
+  it('is false for an unknown row', () => {
+    expect(verdict(initialState, stored)).toBe(false);
+  });
+
+  it('is false when a field changes or is cleared', () => {
+    expect(verdict(seeded, { ...stored, title: 'Renamed' })).toBe(false);
+    expect(verdict(seeded, { ...stored, worktreePath: undefined })).toBe(false);
+  });
+
+  it('is false while a deletion is pending or announced', () => {
+    const pending = workspaceReducer(seeded, markWorkspacePendingDeletion('ws-1'));
+    expect(verdict(pending, stored)).toBe(false);
+    expect(verdict(seeded, { ...stored, pendingDeleteAt: '2026-01-02T00:00:00Z' })).toBe(false);
+  });
+
+  it('applies the pending title and pushed task stats like the reducer', () => {
+    let state = workspaceReducer(
+      seeded,
+      beginWorkspaceTitleMutation('ws-1', 1, 'Optimistic', stored.title),
+    );
+    state = workspaceReducer(
+      state,
+      workspaceTaskStatsPushed('ws-1', { total: 1, completed: 1, inProgress: 0 }),
+    );
+    state = workspaceReducer(state, setWorkspaceEntity(stored));
+    expect(verdict(state, stored)).toBe(true);
+  });
+
+  it('follows the pull-request union: a leading subset is unchanged, a reorder is not', () => {
+    const a = makePullRequest();
+    const b = makePullRequest({
+      id: 'pr-2',
+      number: 43,
+      url: 'https://github.com/example/repo/pull/43',
+    });
+    const state = workspaceReducer(
+      initialState,
+      setWorkspaceEntity({ ...stored, pullRequests: [a, b] }),
+    );
+    expect(verdict(state, { ...stored, pullRequests: [a, b] })).toBe(true);
+    expect(verdict(state, { ...stored, pullRequests: [a] })).toBe(true);
+    // The union puts incoming entries first, so this reorders the pool.
+    expect(verdict(state, { ...stored, pullRequests: [b] })).toBe(false);
   });
 });

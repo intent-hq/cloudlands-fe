@@ -157,14 +157,6 @@ const {
   });
 
   const mockSelectorStore = {
-    createSelector: (selectorFunc: (...args: any[]) => any) => {
-      const readableSelector = Object.assign(() => constantReadable(undefined), {
-        select: (state: any, ...args: any[]) => selectorFunc(state, ...args),
-        effect: (...args: any[]) => selectorFunc({}, ...args),
-        withStore: () => constantReadable(undefined),
-      });
-      return readableSelector;
-    },
     dispatch: dispatchAction,
     // Shaped like the real workspace-notes slice so the REAL write service
     // (when a test un-mocks it) reads the same notes the component renders.
@@ -229,7 +221,8 @@ vi.mock('svelte-fa', async () => {
   return { default: MockFa, Fa: MockFa };
 });
 
-vi.mock('@fortawesome/free-solid-svg-icons', () => ({
+vi.mock('@fortawesome/free-solid-svg-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@fortawesome/free-solid-svg-icons')>()),
   faSearch: { iconName: 'search' },
   faTimes: { iconName: 'times' },
   faChevronUp: { iconName: 'chevron-up' },
@@ -343,41 +336,55 @@ vi.mock('$lib/electron-bridge', () => ({
   invoke: mockInvoke,
 }));
 
-vi.mock('$store/renderer/store', async () => {
-  const { createStoreMockModule } = await import('$store/renderer/utils/test-helpers/store-mock');
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mockSelectorStore.state,
+    dispatch: mockSelectorStore.dispatch,
+  }),
+);
 
-  return createStoreMockModule(mockSelectorStore);
-});
+vi.mock('$store/renderer/configured-store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => mockSelectorStore.state,
+    dispatch: mockSelectorStore.dispatch,
+  }),
+);
 
-vi.mock('$store/renderer/configured-store', () => ({
-  store: mockSelectorStore,
-}));
-
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectNoteById: Object.assign(() => currentNoteReadable, {
-    select: (_state: any, _workspaceId: string, noteId: string) => getNoteById(noteId),
-    effect: function* (_workspaceId: string, noteId: string) {
-      return getNoteById(noteId);
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectNoteById: Object.assign(() => currentNoteReadable, {
+      select: (_state: any, _workspaceId: string, noteId: string) => getNoteById(noteId),
+      effect: function* (_workspaceId: string, noteId: string) {
+        return getNoteById(noteId);
+      },
+    }),
+    selectNewlyCreatedNoteId: {
+      select: () => null,
+    },
+    selectSelectedNoteId: Object.assign(() => constantReadable('spec'), {
+      select: () => 'spec',
+    }),
+    selectWorkspaceNotesState: () => constantReadable({ initialized: true }),
+    selectHasPendingNoteContent: {
+      select: (_state: unknown, workspaceId: string, noteId: string) =>
+        mockHasPendingNoteContent(workspaceId, noteId),
     },
   }),
-  selectNewlyCreatedNoteId: {
-    select: () => null,
-  },
-  selectSelectedNoteId: Object.assign(() => constantReadable('spec'), {
-    select: () => 'spec',
-  }),
-  selectWorkspaceNotesState: () => constantReadable({ initialized: true }),
-  selectHasPendingNoteContent: {
-    select: (_state: unknown, workspaceId: string, noteId: string) =>
-      mockHasPendingNoteContent(workspaceId, noteId),
-  },
-}));
+);
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectHidesAgentLifecycleActions: () => constantReadable(false),
 }));
 
-vi.mock('$store/renderer/slices/comments/comments-selectors', () => ({
+vi.mock('$store/renderer/slices/comments/comments-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/comments/comments-selectors')>()),
   selectCommentsForNote: Object.assign(() => constantReadable([]), {
     select: () => [],
   }),
@@ -406,16 +413,28 @@ vi.mock('$store/renderer/slices/comments/comments-slice', async () => {
   };
 });
 
-vi.mock('$store/renderer/slices/user-preferences/user-preferences-selectors', () => ({
-  selectNoteFontStyle: () => constantReadable('sans'),
-  selectSpellcheckEnabled: () => constantReadable(true),
-}));
+vi.mock(
+  '$store/renderer/slices/user-preferences/user-preferences-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
+    >()),
+    selectNoteFontStyle: () => constantReadable('sans'),
+    selectSpellcheckEnabled: () => constantReadable(true),
+  }),
+);
 
-vi.mock('$store/renderer/slices/workspace-navigation/workspace-navigation-selectors', () => ({
-  selectWorkspaceNavigationHistory: {
-    select: () => ({ history: [], currentIndex: -1 }),
-  },
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-navigation/workspace-navigation-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-navigation/workspace-navigation-selectors')
+    >()),
+    selectWorkspaceNavigationHistory: {
+      select: () => ({ history: [], currentIndex: -1 }),
+    },
+  }),
+);
 
 // Real action creators (incl. `restoreNoteVersion`) so a test can run the
 // REAL version-restore saga, whose action channel matches on them.
@@ -436,7 +455,10 @@ vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-slice', async ()
   };
 });
 
-vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', () => ({
+vi.mock('$store/renderer/slices/transient-ui/transient-ui-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/transient-ui/transient-ui-selectors')
+  >()),
   selectIsRawNoteViewEnabled: () => constantReadable(false),
 }));
 
@@ -643,6 +665,7 @@ async function startPersistenceOwner(options: { versions?: boolean } = {}) {
 describe('NoteWithComments task conversion regression', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    versionHistory.props = null;
     mockUpdateNoteContent.mockReset();
     mockHasPendingNoteContent.mockReset().mockReturnValue(false);
     mockFlushNoteContent.mockReset().mockResolvedValue(undefined);
@@ -681,7 +704,11 @@ describe('NoteWithComments task conversion regression', () => {
     document.body.innerHTML = '';
   });
 
-  async function renderInitializedNote(noteId = 'baseline', content = 'Baseline content') {
+  async function renderInitializedNote(
+    noteId = 'baseline',
+    content = 'Baseline content',
+    { showVersionHistory = false } = {},
+  ) {
     const view = render(NoteWithComments, {
       props: {
         workspace: {
@@ -695,6 +722,7 @@ describe('NoteWithComments task conversion regression', () => {
         editable: true,
         showSuggestions: false,
         showComments: true,
+        showVersionHistory,
       },
     });
 
@@ -1218,13 +1246,22 @@ describe('NoteWithComments task conversion regression', () => {
     }
   });
 
+  it('does not mount version history while it is closed', async () => {
+    replaceNotes([createNote('spec', 'A', 'note A', { rev: 4 })]);
+    const view = await renderInitializedNote('spec', 'note A');
+    const editor = (view.container.querySelector('.ProseMirror') as any).editor;
+    await waitFor(() => expect(editor.getText()).toBe('note A'));
+    expect(versionHistory.props).toBeNull();
+    expect(view.container.querySelector('#version-history-content')).toBeNull();
+  });
+
   // Regression (PR #2404 review): a save the user's typing produced was still
   // pending when they clicked restore. Sent after the restore RPC, the daemon
   // merged that pre-restore draft onto the restored text, and the merged
   // echo — not the restored version — is what the editor then showed.
   it('saves pending typing before dispatching a version restore', async () => {
     replaceNotes([createNote('spec', 'A', 'note A', { rev: 4 })]);
-    const view = await renderInitializedNote('spec', 'note A');
+    const view = await renderInitializedNote('spec', 'note A', { showVersionHistory: true });
     const editor = (view.container.querySelector('.ProseMirror') as any).editor;
     await waitFor(() => expect(editor.getText()).toBe('note A'));
     expect(versionHistory.props?.onRestore).toBeTypeOf('function');
@@ -1295,7 +1332,7 @@ describe('NoteWithComments task conversion regression', () => {
     );
     replaceNotes([createNote('spec', 'A', 'note A', { rev: 4 })]);
     const owner = await startPersistenceOwner();
-    const view = await renderInitializedNote('spec', 'note A');
+    const view = await renderInitializedNote('spec', 'note A', { showVersionHistory: true });
     const editor = (view.container.querySelector('.ProseMirror') as any).editor;
     await waitFor(() => expect(editor.getText()).toBe('note A'));
     vi.useFakeTimers();
@@ -1378,7 +1415,7 @@ describe('NoteWithComments task conversion regression', () => {
       const listVersions = vi.spyOn(appClient.notes, 'listVersions').mockResolvedValue([]);
       replaceNotes([createNote('spec', 'A', 'note A', { rev: 4 })]);
       const owner = await startPersistenceOwner({ versions: true });
-      const view = await renderInitializedNote('spec', 'note A');
+      const view = await renderInitializedNote('spec', 'note A', { showVersionHistory: true });
       const editor = (view.container.querySelector('.ProseMirror') as any).editor;
       await waitFor(() => expect(editor.getText()).toBe('note A'));
       vi.useFakeTimers();

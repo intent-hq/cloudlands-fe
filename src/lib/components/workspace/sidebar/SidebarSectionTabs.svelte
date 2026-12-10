@@ -39,9 +39,8 @@
   } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
   import {
     TAB_DEFINITIONS,
-    GIT_ONLY_TAB_IDS,
     HIDEABLE_TAB_IDS,
-    OWNER_ONLY_TAB_IDS,
+    isSidebarTabAvailable,
     normalizeSelectedTabs,
     orderSelectedTabs,
     toggleSelectedTab,
@@ -53,6 +52,7 @@
   import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
   import { m } from '$shared/paraglide/messages.js';
   import { getSidebarFlyout } from './sidebar-flyout-context';
+  import { selectWorkspaceHasLineage } from '$features/workspace-lineage/workspace-lineage-selectors';
 
   let {
     workspaceId,
@@ -75,6 +75,8 @@
 
   const workspaceId$ = writable('');
   $effect.pre(() => workspaceId$.set(workspaceId));
+  const panelLayoutId$ = writable('');
+  $effect.pre(() => panelLayoutId$.set(panelLayoutId));
   const selected$ = selectMultiSelectSidebarSelectedTabIds(workspaceId$);
   const collaborator$ = selectIsWorkspaceCollaborator(workspaceId$);
   const scriptContext$ = selectWorkspaceSavedScriptContext(workspaceId$);
@@ -82,36 +84,31 @@
   const people$ = selectWorkspacePeopleTilePeople(workspaceId$);
   const invites$ = selectWorkspacePeopleInvites(workspaceId$);
   const showPeople = $derived($people$.length > 0 || $invites$.length > 0);
+  const showRelated$ = selectWorkspaceHasLineage(workspaceId$);
   const unread$ = selectWorkspaceHasUnreadForegroundAgents(workspaceId$);
   const agents$ = selectAllWorkspaceAgents(workspaceId$);
   const mainAgent = $derived(resolveExistingWorkspaceDefaultAgent($agents$, workspaceId));
-  const hasBrowserTabs$ = selectWorkspaceHasBrowserTabs(workspaceId$);
+  const hasBrowserTabs$ = selectWorkspaceHasBrowserTabs(panelLayoutId$);
   const terminals$ = selectTerminalsForWorkspace(workspaceId$);
   const scripts$ = selectWorkspaceScriptEntries(workspaceId$);
+  const hasTerminals = $derived(!$collaborator$ && $terminals$.length > 0);
   const shellInUse = $derived(
-    (!$collaborator$ && $terminals$.length > 0) ||
-      $scripts$.some((script) => isLiveScriptStatus(script.runtime.status)),
+    hasTerminals || $scripts$.some((script) => isLiveScriptStatus(script.runtime.status)),
   );
   const hidden$ = selectHiddenSidebarTabIds();
   let menu = $state<(SidebarContextPosition & { tabId: TabId }) | null>(null);
+  const availability = $derived({
+    collaborator: $collaborator$,
+    canOperateScripts: !!$scriptContext$,
+    plainFolder: $plainFolder$,
+    people: showPeople,
+    related: $showRelated$,
+  });
   const availableTabs = $derived(
-    TAB_DEFINITIONS.filter(
-      ({ id }) =>
-        (id !== 'people' || showPeople) &&
-        !($plainFolder$ && GIT_ONLY_TAB_IDS.has(id)) &&
-        !($collaborator$ && OWNER_ONLY_TAB_IDS.has(id) && !(id === 'shell' && $scriptContext$)),
-    ),
+    TAB_DEFINITIONS.filter(({ id }) => isSidebarTabAvailable(id, availability)),
   );
   const savedSelection = $derived(
-    orderSelectedTabs(
-      normalizeSelectedTabs(
-        $selected$,
-        $collaborator$,
-        showPeople,
-        !!$scriptContext$,
-        $plainFolder$,
-      ),
-    ),
+    orderSelectedTabs(normalizeSelectedTabs($selected$, availability)),
   );
   // Hidden icons leave only the collapsed rail; the expanded sidebar keeps every section tab.
   const tabs = $derived(
@@ -243,7 +240,7 @@
                 selectedIds.includes(tab.id) ? 'text-foreground' : 'text-muted-foreground',
               )
             : cn(
-                'size-9 rounded-(--radius-medium) border-0',
+                'size-8 rounded-(--radius-medium) border-0',
                 selectedIds.includes(tab.id) && 'bg-selected dark:bg-surface-4',
               ),
         )}
@@ -329,7 +326,7 @@
       <Tabs.List
         aria-label={m.workspace_layout_ariaLabel()}
         aria-multiselectable={selectedIds.length > 1 || undefined}
-        class="flex! w-full flex-col gap-1 bg-transparent p-0"
+        class="flex! w-full flex-col gap-2 bg-transparent p-0"
       >
         {#each tabs as tab (tab.id)}
           <Tooltip
@@ -337,7 +334,7 @@
             side="right"
             disabled={!!flyout}
             delayDuration={400}
-            class="flex size-9"
+            class="flex size-8"
           >
             {@render trigger(tab)}
           </Tooltip>

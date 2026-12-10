@@ -7,9 +7,11 @@ const mocks = vi.hoisted(() => ({
   expectsElectronPreloadBridge: vi.fn(() => false),
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backendRequest,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('./test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
 vi.mock('$lib/components/ui/toast', () => ({
   toast: { warning: vi.fn(), error: vi.fn() },
 }));

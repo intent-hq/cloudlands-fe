@@ -24,34 +24,31 @@ function agentTabs(state: PanelLayoutSliceState) {
 }
 
 describe('new workspace initial-agent contract', () => {
-  it.each([true, false])(
-    'opens one focused initial agent column when coordinator=%s',
-    (coordinator) => {
-      const state = panelLayoutReducer(
-        initialState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-initial', 'Initial agent', coordinator),
-      );
-      const workspace = state.byWorkspaceId[WS];
-      const panel = Object.values(workspace.panels).find((candidate) =>
-        candidate.tabs.some((tab) => tab.agentId === 'agent-initial'),
-      );
+  it('opens one focused initial agent column', () => {
+    const state = panelLayoutReducer(
+      initialState(),
+      bootstrapNewWorkspaceLayout(WS, 'agent-initial', 'Initial agent'),
+    );
+    const workspace = state.byWorkspaceId[WS];
+    const panel = Object.values(workspace.panels).find((candidate) =>
+      candidate.tabs.some((tab) => tab.agentId === 'agent-initial'),
+    );
 
-      expect(agentTabs(state)).toHaveLength(1);
-      expect(panel).not.toHaveProperty('pinned');
-      expect(Object.values(workspace.panels)).toHaveLength(1);
-      expect(workspace.focusedPanelId).toBe(panel?.id);
-      expect(workspace.pendingFocusTabId).toBeNull();
-      expect(workspace.pendingPanelReveal).toMatchObject({
-        panelId: panel?.id,
-        tabId: panel?.activeTabId,
-      });
-    },
-  );
+    expect(agentTabs(state)).toHaveLength(1);
+    expect(panel).not.toHaveProperty('pinned');
+    expect(Object.values(workspace.panels)).toHaveLength(1);
+    expect(workspace.focusedPanelId).toBe(panel?.id);
+    expect(workspace.pendingFocusTabId).toBeNull();
+    expect(workspace.pendingPanelReveal).toMatchObject({
+      panelId: panel?.id,
+      tabId: panel?.activeTabId,
+    });
+  });
 
   it('adopts a delayed daemon snapshot once without duplicate tabs', () => {
     const pending = panelLayoutReducer(
       initialState(),
-      bootstrapNewWorkspaceLayout(WS, null, 'Initial agent', false),
+      bootstrapNewWorkspaceLayout(WS, null, 'Initial agent'),
     );
     const resolved = panelLayoutReducer(
       pending,
@@ -74,7 +71,7 @@ describe('new workspace initial-agent contract', () => {
   it('reuses an equivalent initial-agent tab opened before the daemon snapshot', () => {
     const pending = panelLayoutReducer(
       initialState(),
-      bootstrapNewWorkspaceLayout(WS, null, 'Initial agent', false, 1),
+      bootstrapNewWorkspaceLayout(WS, null, 'Initial agent', 1),
     );
     const alreadyOpen = panelLayoutReducer(
       pending,
@@ -109,7 +106,7 @@ describe('new workspace initial-agent contract', () => {
   it('restores the initial agent without replaying bootstrap work', () => {
     const created = panelLayoutReducer(
       initialState(),
-      bootstrapNewWorkspaceLayout(WS, 'agent-initial', 'Initial agent', true),
+      bootstrapNewWorkspaceLayout(WS, 'agent-initial', 'Initial agent'),
     ).byWorkspaceId[WS];
     const restored = panelLayoutReducer(
       initialState(),
@@ -130,18 +127,15 @@ describe('new workspace initial-agent contract', () => {
     expect(repeated.byWorkspaceId[WS].panels[created.focusedPanelId!]).not.toHaveProperty('pinned');
   });
 
-  it.each([true, false])(
-    'starts with only the initial agent column when coordinator=%s',
-    (coordinator) => {
-      const workspace = panelLayoutReducer(
-        initialState(),
-        bootstrapNewWorkspaceLayout(WS, 'agent-initial', 'Initial agent', coordinator),
-      ).byWorkspaceId[WS];
-      expect(workspace.root.type).toBe('panel');
-      expect(Object.values(workspace.panels)).toHaveLength(1);
-      expect(Object.values(workspace.panels)[0].tabs).toEqual([
-        expect.objectContaining({ agentId: 'agent-initial' }),
-      ]);
-    },
-  );
+  it('starts with only the initial agent column', () => {
+    const workspace = panelLayoutReducer(
+      initialState(),
+      bootstrapNewWorkspaceLayout(WS, 'agent-initial', 'Initial agent'),
+    ).byWorkspaceId[WS];
+    expect(workspace.root.type).toBe('panel');
+    expect(Object.values(workspace.panels)).toHaveLength(1);
+    expect(Object.values(workspace.panels)[0].tabs).toEqual([
+      expect.objectContaining({ agentId: 'agent-initial' }),
+    ]);
+  });
 });

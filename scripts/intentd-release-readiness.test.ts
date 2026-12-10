@@ -34,6 +34,7 @@ const FE = 'intent-hq/cloudlands-fe';
 const BE = 'intent-hq/intentd';
 const directories: string[] = [];
 const MERGE_STEP = 'Merge the Release PR when green';
+const THROTTLE_STEP = 'Throttle automated cuts';
 // Decision contract read by the monorepo `make release-status`: one line per
 // run, `auto-cut-decision: <outcome> <reason> <detail>`.
 const DECISION =
@@ -71,6 +72,8 @@ function fixture() {
     pins: {} as Record<string, string>,
     feTag: 'v3.0.0',
     feTagDate: '2026-09-26T05:50:00Z',
+    throttleMinutes: '15',
+    pushSubject: 'fix: frontend change',
     prDate: '2026-09-26T06:00:00Z',
     before: BASE,
     after: HEAD,
@@ -319,8 +322,10 @@ process.stdout.write(String(Math.floor(epoch / 1000)) + '\\n');
     'inputs.dry_run == true': String(dryRun),
     'github.event_name': event,
     'github.event.before': data.before,
+    'github.event.head_commit.message': data.pushSubject,
     'github.sha': data.after,
     'steps.throttle.outputs.tag': throttleTag,
+    "vars.AUTO_CUT_THROTTLE_MINUTES || '15'": data.throttleMinutes,
   };
   const stepEnv = Object.fromEntries(
     Object.entries(step.env ?? {}).map(([key, value]) => [
@@ -427,7 +432,7 @@ describe('auto-cut intentd dependency guard', () => {
   });
 
   it('retains the throttle and its pre-merge race check', () => {
-    const result = runCut(fixture(), 'schedule', 'Throttle to one cut per hour');
+    const result = runCut(fixture(), 'schedule', THROTTLE_STEP);
     expect(result.outputs.trim().split('\n').at(-1)).toBe('defer=true');
     expect(runCut(fixture(), 'schedule', 'Merge the Release PR when green', 'v2.9.0').cut).toBe(
       false,
@@ -654,8 +659,7 @@ function outputValue(outputs: string, key: string) {
 
 // Execute each guarded workflow step with the preceding step's real outputs.
 function runPinChain(data = pinFixture(), event = 'push', mergeData = data, dryRun = true) {
-  const throttle =
-    event === 'workflow_dispatch' ? null : runCut(data, event, 'Throttle to one cut per hour');
+  const throttle = event === 'workflow_dispatch' ? null : runCut(data, event, THROTTLE_STEP);
   if (throttle && outputValue(throttle.outputs, 'defer') === 'true')
     return { ...throttle, cut: false };
   const inflight = runCut(data, event, 'Check for an in-flight intentd release build');
@@ -720,9 +724,10 @@ describe('single-pass alpha cut', () => {
     expect(result.output).toContain('retaining the ordinary merge queue');
   });
 
-  it('runs on every tenth minute and preserves serialization and step guards', () => {
+  it('runs on every tenth minute, workflow_run, and preserves serialization and step guards', () => {
+    const job = workflow.jobs['auto-merge-release-pr'];
     const checkout = steps.find((s) => s.name === 'Checkout trusted release helpers')!;
-    const throttle = steps.find((s) => s.name === 'Throttle to one cut per hour')!;
+    const throttle = steps.find((s) => s.name === THROTTLE_STEP)!;
     const inflight = steps.find((s) => s.name === 'Check for an in-flight intentd release build')!;
     const merge = steps.find((s) => s.name === 'Merge the Release PR when green')!;
     expect(steps.indexOf(checkout)).toBeLessThan(steps.indexOf(throttle));
@@ -737,6 +742,18 @@ describe('single-pass alpha cut', () => {
     expect(merge.if).toContain("steps.inflight.outputs.defer != 'true'");
     expect(workflow.on.push.branches).toEqual(['main']);
     expect(workflow.on.schedule).toEqual([{ cron: '*/10 * * * *' }]);
+    expect(workflow.on.workflow_run).toEqual({
+      workflows: ['Intent PR Checks'],
+      types: ['completed'],
+      branches: ['release-please--*'],
+    });
+    expect(job.if).toContain("github.event.workflow_run.conclusion == 'success'");
+    expect(job.if).toContain(
+      'github.event.workflow_run.head_repository.full_name == github.repository',
+    );
+    expect(job.if).toContain(
+      "startsWith(github.event.workflow_run.head_branch, 'release-please--')",
+    );
     expect(workflow.concurrency).toEqual({
       group: 'auto-cut-alpha',
       'cancel-in-progress': false,
@@ -750,23 +767,108 @@ describe('single-pass alpha cut', () => {
     expect(runPinChain(data).cut).toBe(true);
   });
 
-  describe.each(['push', 'schedule'])('%s hourly floor', (event) => {
-    it.each(['ordinary', 'pin advance'])('defers a %s at 59 minutes 59 seconds', (kind) => {
+  describe.each(['push', 'schedule', 'workflow_run'])('%s throttle floor', (event) => {
+    it('defers an ordinary cut at 14 minutes 59 seconds', () => {
       const data = pinFixture();
-      data.feTagDate = '2026-09-26T05:00:01Z';
-      if (kind === 'ordinary') data.pins[BASE] = PIN;
+      data.feTagDate = '2026-09-26T05:45:01Z';
+      data.pins[BASE] = PIN;
+      data.pins['tags/v3.0.0'] = PIN;
       const result = runPinChain(data, event);
       expect(result.cut, result.output).toBe(false);
       expect(result.output).toContain('throttling this cut');
       expect(result.slept).toBe(false);
     });
 
-    it.each(['ordinary', 'pin advance'])('cuts a ready %s at exactly 60 minutes', (kind) => {
+    it('cuts a ready ordinary cut at exactly 15 minutes', () => {
       const data = pinFixture();
-      if (kind === 'ordinary') data.pins[BASE] = PIN;
+      data.feTagDate = '2026-09-26T05:45:00Z';
+      data.pins[BASE] = PIN;
+      data.pins['tags/v3.0.0'] = PIN;
       const result = runPinChain(data, event);
       expect(result.cut, result.output).toBe(true);
       expect(result.slept).toBe(false);
+    });
+  });
+
+  describe('throttle override and sidecar pin exemption', () => {
+    it('honors AUTO_CUT_THROTTLE_MINUTES override', () => {
+      const data = pinFixture();
+      data.pins[BASE] = PIN;
+      data.pins['tags/v3.0.0'] = PIN;
+      data.throttleMinutes = '30';
+      data.feTagDate = '2026-09-26T05:40:00Z';
+      expect(runPinChain(data, 'schedule').cut).toBe(false);
+      data.feTagDate = '2026-09-26T05:30:00Z';
+      expect(runPinChain(data, 'schedule').cut).toBe(true);
+    });
+
+    it('allows 0 to disable the time throttle and parses leading-zero values as base 10', () => {
+      const zero = pinFixture();
+      zero.pins[BASE] = PIN;
+      zero.pins['tags/v3.0.0'] = PIN;
+      zero.throttleMinutes = '0';
+      zero.feTagDate = '2026-09-26T05:59:00Z';
+      expect(runPinChain(zero, 'schedule').cut).toBe(true);
+
+      const padded = pinFixture();
+      padded.pins[BASE] = PIN;
+      padded.pins['tags/v3.0.0'] = PIN;
+      padded.throttleMinutes = '08';
+      padded.feTagDate = '2026-09-26T05:55:00Z';
+      expect(runPinChain(padded, 'schedule').cut).toBe(false);
+      padded.feTagDate = '2026-09-26T05:52:00Z';
+      expect(runPinChain(padded, 'schedule').cut).toBe(true);
+    });
+
+    it.each(['', 'abc', '-5'])('falls back to 15 minutes when override is %j', (override) => {
+      const data = pinFixture();
+      data.pins[BASE] = PIN;
+      data.pins['tags/v3.0.0'] = PIN;
+      data.throttleMinutes = override;
+      data.feTagDate = '2026-09-26T05:50:00Z';
+      expect(runPinChain(data, 'schedule').cut).toBe(false);
+      data.feTagDate = '2026-09-26T05:45:00Z';
+      expect(runPinChain(data, 'schedule').cut).toBe(true);
+    });
+
+    it('exempts sidecar pin-bump pushes from the time throttle', () => {
+      const data = pinFixture();
+      data.feTagDate = '2026-09-26T05:55:00Z';
+      data.pushSubject = `fix: bump intentd sidecar to v${PIN}\n\nintentd.version: 0.9.109 -> ${PIN}`;
+      const result = runPinChain(data, 'push');
+      expect(result.cut, result.output).toBe(true);
+      expect(result.slept).toBe(false);
+    });
+
+    it.each(['schedule', 'workflow_run'])(
+      'exempts %s runs when main pins a different intentd version than the latest FE tag',
+      (event) => {
+        const data = pinFixture();
+        data.feTagDate = '2026-09-26T05:55:00Z';
+        const result = runPinChain(data, event);
+        expect(result.cut, result.output).toBe(true);
+        expect(result.slept).toBe(false);
+      },
+    );
+
+    it.each(['schedule', 'workflow_run'])(
+      'fails open on %s when intentd.version lookup errors during throttle exemption check',
+      (event) => {
+        const data = pinFixture();
+        data.feTagDate = '2026-09-26T05:55:00Z';
+        data.fail = '/contents/intentd.version';
+        const result = runCut(data, event, THROTTLE_STEP);
+        expect(outputValue(result.outputs, 'defer')).toBe('false');
+        expect(result.output).toContain('failing open');
+      },
+    );
+
+    it('enforces the refresh gate on workflow_run just like schedule', () => {
+      const data = pinFixture();
+      data.prDate = '2026-09-26T05:00:00Z';
+      expect(runPinChain(data, 'workflow_run').cut).toBe(false);
+      data.prDate = '2026-09-26T06:00:00Z';
+      expect(runPinChain(data, 'workflow_run').cut).toBe(true);
     });
   });
 
@@ -1423,8 +1525,9 @@ describe('auto-cut decision line', () => {
 
   it('reports throttle and in-flight deferrals from their own steps', () => {
     const throttled = pinFixture();
-    throttled.feTagDate = '2026-09-26T05:30:00Z';
-    expect(runCut(throttled, 'schedule', 'Throttle to one cut per hour').decision).toEqual([
+    throttled.feTagDate = '2026-09-26T05:50:00Z';
+    throttled.pins['tags/v3.0.0'] = PIN;
+    expect(runCut(throttled, 'schedule', THROTTLE_STEP).decision).toEqual([
       'throttle',
       'recent-cut',
     ]);

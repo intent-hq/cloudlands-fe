@@ -10,6 +10,7 @@
     scrollbarXClasses = '',
     scrollbarYClasses = '',
     fadeEdges = true,
+    fadeSize = '12px',
     children,
     ...restProps
   }: ScrollAreaPrimitive.RootProps & {
@@ -17,6 +18,8 @@
     scrollbarXClasses?: string | undefined;
     scrollbarYClasses?: string | undefined;
     fadeEdges?: boolean;
+    /** Length of each edge fade; any CSS length. */
+    fadeSize?: string;
     children?: any;
   } = $props();
 
@@ -39,12 +42,12 @@
     const masks: string[] = [];
     if (orientation !== 'horizontal' && (!atTop || !atBottom)) {
       masks.push(
-        `linear-gradient(to bottom, ${atTop ? 'black 0' : 'transparent 0, black 12px'}, ${atBottom ? 'black 100%' : 'black calc(100% - 12px), transparent 100%'})`,
+        `linear-gradient(to bottom, ${atTop ? 'black 0' : `transparent 0, black ${fadeSize}`}, ${atBottom ? 'black 100%' : `black calc(100% - ${fadeSize}), transparent 100%`})`,
       );
     }
     if (orientation !== 'vertical' && (!atLeft || !atRight)) {
       masks.push(
-        `linear-gradient(to right, ${atLeft ? 'black 0' : 'transparent 0, black 12px'}, ${atRight ? 'black 100%' : 'black calc(100% - 12px), transparent 100%'})`,
+        `linear-gradient(to right, ${atLeft ? 'black 0' : `transparent 0, black ${fadeSize}`}, ${atRight ? 'black 100%' : `black calc(100% - ${fadeSize}), transparent 100%`})`,
       );
     }
     return masks.length ? masks.join(', ') : undefined;

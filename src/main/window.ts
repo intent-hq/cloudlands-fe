@@ -1,6 +1,7 @@
 import { registerChatWindow } from './chat-window-identity';
 import { isDevConsoleRoute } from '../shared/dev-console-route';
 import { isDesktopOverlayRoute } from '../shared/desktop-overlay';
+import { isCaptureRegionRoute } from '../shared/capture-region';
 import path from 'path';
 import { app, screen, nativeTheme, nativeImage, BrowserWindow } from 'electron';
 import type { BrowserWindow as BrowserWindowType } from 'electron';
@@ -36,11 +37,15 @@ import { loadMenuBarAutoHidePref } from './menu-bar-auto-hide-pref';
 import { isDockRoute, isDockWindow } from './dock-window';
 import { isDockAnnotationWindow } from './dock-annotation-identity';
 import { isDockCaptureEditorWindow } from './dock-capture-editor-identity';
+import { fixWebContentsZoom } from './fixed-zoom';
 
 const isTransientCaptureWindow = (window: BrowserWindowType): boolean =>
   isDockWindow(window) || isDockAnnotationWindow(window) || isDockCaptureEditorWindow(window);
 const isTransientCaptureRoute = (route: string): boolean =>
-  isDockRoute(route) || route === '/dock-annotation' || route === '/dock-capture-editor';
+  isDockRoute(route) ||
+  route === '/dock-annotation' ||
+  route === '/dock-capture-editor' ||
+  isCaptureRegionRoute(route);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -73,6 +78,7 @@ import {
   migrateWindowSessions,
   orderFramesForRestore,
   parseWindowFramesFile,
+  remapFrameMachines,
   routeFromRendererUrl,
   WINDOW_FRAMES_VERSION,
   type FrameSessionFilter,
@@ -356,14 +362,20 @@ function isRestorableRoute(route: string): boolean {
 // dropped when the saved frames are read; a frame left with none is dropped.
 // Every machine counts as saved until boot reports the saved ones.
 let savedMachineIds: ReadonlySet<string> | null = null;
+let selfMachineIds: ReadonlySet<string> = new Set();
 
 function isSavedMachine(id: string): boolean {
   return id === LOCAL_CONNECTION_ID || !savedMachineIds || savedMachineIds.has(id);
 }
 
+function mapMachineId(id: string): string {
+  return selfMachineIds.has(id) ? LOCAL_CONNECTION_ID : id;
+}
+
 const SAVED_FRAME_FILTER: FrameSessionFilter = {
   isSavedMachine,
   isRestorableRoute,
+  mapMachineId,
 };
 
 /**
@@ -374,6 +386,29 @@ const SAVED_FRAME_FILTER: FrameSessionFilter = {
 export function setSavedMachineIds(ids: Iterable<string>): void {
   savedMachineIds = new Set(ids);
   if (parkedFrames) parkedFrames = keepSavedMachines(parkedFrames, isSavedMachine);
+}
+
+/**
+ * Saved connection ids that resolve to this computer's own daemon. Restored
+ * and parked frames collapse them into `local` so a self-connection never
+ * reopens as a duplicate tile alongside "This computer".
+ */
+export function setSelfMachineIds(ids: Iterable<string>): void {
+  selfMachineIds = new Set(ids);
+  if (parkedFrames && selfMachineIds.size > 0) {
+    parkedFrames = parkedFrames.map((frame) => remapFrameMachines(frame, mapMachineId));
+  }
+}
+
+/** Record an additional saved self-connection id discovered after boot. */
+export function addSelfMachineId(id: string): void {
+  if (id === LOCAL_CONNECTION_ID || selfMachineIds.has(id)) return;
+  const next = new Set(selfMachineIds);
+  next.add(id);
+  selfMachineIds = next;
+  if (parkedFrames) {
+    parkedFrames = parkedFrames.map((frame) => remapFrameMachines(frame, mapMachineId));
+  }
 }
 
 /** `frames` with only the machines `keep` accepts; frames left empty are dropped. */
@@ -693,6 +728,7 @@ export function _resetWindowSessionsCacheForTests(): void {
   clearWindowSessionsSnapshot();
   parkedFrames = null;
   savedMachineIds = null;
+  selfMachineIds = new Set();
   syncWriteCount = 0;
   lastSyncWrite = '';
   onLastWindowClosedForBackend = null;
@@ -764,6 +800,9 @@ async function createFrameWindow(opts: {
     webPreferences: buildFramePageWebPreferences(),
   });
   markFrameWindow(window);
+  if (typeof window.webContents.setZoomMode === 'function') {
+    fixWebContentsZoom(window.webContents);
+  }
   if (opts.tabWindow) markTabWindow(window);
   registerChatWindow(window);
   forwardRendererConsoleToMainLog(window);
@@ -982,13 +1021,15 @@ export async function restoreWindowsForBackend(toBackendId: string): Promise<voi
 
 /**
  * Boot/dock-activate restore of every saved frame. Frames showing the active
- * machine restore first, so the first one becomes the main window. A frame
- * keeps the machines whose pooled client can be built via `connectBackend`
- * (injected — window.ts must not import backend.ipc; idempotent for
- * already-connected machines); a frame with none (forgotten remotes, missing
- * tokens) is skipped and kept saved. An unreachable-but-buildable machine
- * still restores behind the stopped overlay. Returns true when at least one
- * window was restored.
+ * machine restore first, so the first one becomes the main window. Each
+ * machine's pooled client is built via `connectBackend` (injected — window.ts
+ * must not import backend.ipc; idempotent for already-connected machines).
+ * A frame restores with every saved machine in saved order, whatever its
+ * client state: only the user removing a machine or forgetting it takes it
+ * out. A machine whose client cannot be built stays in the rail, greyed out,
+ * and the frame shows its saved machine only when that one can be built,
+ * else the first that can. A frame with no buildable machine is skipped and
+ * kept saved unchanged. Returns true when at least one window was restored.
  */
 export async function restoreAllBackendWindowSessions(
   activeBackendId: string,
@@ -1022,17 +1063,18 @@ export async function restoreAllBackendWindowSessions(
   };
   let restoredAny = false;
   for (const frame of frames) {
-    const usable = new Set<string>();
-    for (const machine of frame.machines) if (await canConnect(machine.id)) usable.add(machine.id);
-    const kept = keepFrameMachines(frame, (id) => usable.has(id));
-    if (!kept) {
+    const usable: string[] = [];
+    for (const machine of frame.machines) if (await canConnect(machine.id)) usable.push(machine.id);
+    if (usable.length === 0) {
       parkedFrames.push(frame);
       if (frame.tabWindow) sessions?.restoreFailed(frame.tabWindow.tabWindowId);
       continue;
     }
-    const window = await createWindowForFrame(kept, !restoredAny && !kept.tabWindow);
+    const selectedId = usable.includes(frame.selectedId) ? frame.selectedId : usable[0];
+    const restore = selectedId === frame.selectedId ? frame : { ...frame, selectedId };
+    const window = await createWindowForFrame(restore, !restoredAny && !restore.tabWindow);
     if (window) restoredAny = true;
-    else if (kept.tabWindow) sessions?.restoreFailed(kept.tabWindow.tabWindowId);
+    else if (restore.tabWindow) sessions?.restoreFailed(restore.tabWindow.tabWindowId);
   }
   if (restoredAny) logger.info('Restored saved frames', { count: frames.length });
   return restoredAny;
@@ -1083,7 +1125,10 @@ export async function openLocalFrameBeforeClosingLast(): Promise<void> {
 /** {@link openOrFocusWindowsForBackend}; `mayJoin` false never adds the machine to a live frame. */
 async function openOrFocusMachine(backendId: string, mayJoin: boolean): Promise<void> {
   let shown = showInFrame(backendId)?.window ?? null;
-  if (!shown && mayJoin && isMachineRailEnabled()) {
+  // A saved frame holding the machine reopens with its other machines rather
+  // than the machine joining another frame, which would drop the saved one.
+  const parked = takeParkedFrames().some((frame) => frameHolds(frame, backendId));
+  if (!shown && !parked && mayJoin && isMachineRailEnabled()) {
     const recent = mostRecentFrame();
     if (recent && (await addMachineToFrame(recent, backendId)) && !recent.isDestroyed())
       shown = recent;

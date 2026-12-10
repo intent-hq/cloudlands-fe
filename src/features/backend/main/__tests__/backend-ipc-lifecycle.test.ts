@@ -105,14 +105,9 @@ vi.mock('../guest-sessions-store', () => ({
   onGuestSessionRemovedBySync: () => () => {},
   createInvitedSyncAdapter: () => ({}),
 }));
-vi.mock('../intentd-sidecar', () => ({
-  onSidecarGaveUp: () => () => {},
-  onSidecarStartupFailed: () => () => {},
-  getLocalDaemonProtocolVersion: () => null,
-  getSidecarStartupFailure: () => null,
-  getSidecarRunLog: vi.fn(),
-  spawnSidecarOnDemand: vi.fn(),
-}));
+vi.mock('../intentd-sidecar', async () =>
+  (await import('./intentd-sidecar-fake')).createIntentdSidecarFake(),
+);
 vi.mock('../../../browser/main/browser-exec-reverse', () => ({
   registerBrowserExecReverseHandler: vi.fn(),
 }));
@@ -899,6 +894,8 @@ describe('actual main finalization fence and original pool', () => {
             remoteLinkTraffic: 0,
             remoteMachineClaim: 0,
             machineOrder: 0,
+            machineStrategy: 0,
+            machineTransfer: 0,
             cloudMachines: 0,
             cloudMachineEntries: 0,
             cloudMachineProviders: 0,

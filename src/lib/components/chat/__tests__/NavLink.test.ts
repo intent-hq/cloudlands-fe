@@ -11,17 +11,19 @@ const mocks = vi.hoisted(() => ({
   handleLink: vi.fn(() => Promise.resolve(true)),
 }));
 
-vi.mock('$app/navigation', async () => {
+vi.mock('$app/navigation', async (importOriginal) => {
   const { landingNavigation } =
     await import('$store/renderer/utils/test-helpers/landing-navigation');
-  return { goto: landingNavigation(mocks.goto) };
+  return {
+    ...(await importOriginal<typeof import('$app/navigation')>()),
+    goto: landingNavigation(mocks.goto),
+  };
 });
-vi.mock('$store/renderer/store', () => ({
-  store: {
+vi.mock('$store/renderer/store', async () =>
+  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
     dispatch: mocks.dispatch,
-    state: {},
-  },
-}));
+  }),
+);
 vi.mock('$features/navigation/link-handler', () => ({ handleLink: mocks.handleLink }));
 
 beforeEach(() => {

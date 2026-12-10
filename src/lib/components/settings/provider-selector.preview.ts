@@ -27,7 +27,8 @@ import {
   checkAllProvidersComplete,
   setAllProvidersLoading,
 } from '$store/renderer/slices/agent-availability/agent-availability-slice';
-import { selectEnabledProviders } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+import { selectSavedEnabledProviders } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+import { setHostEnabledProviders } from '../../../test/fixtures/host-enabled-providers';
 import { loadEnabledProvidersFromStorage } from '$store/renderer/slices/provider-settings/provider-settings-slice';
 import ProviderSelector from './ProviderSelector.svelte';
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
@@ -75,11 +76,15 @@ const PREVIEW_CLI_VERSIONS: Record<string, string> = {
 };
 
 export function setupPreviewProviders() {
+  // The host's list decides what is on (PROTOCOL §5.12); binding it first may
+  // reset the slices seeded below.
+  const hostEnabled = appStore.state.hostExecution.enabledProviderIds ?? null;
+  setHostEnabledProviders(['codex', 'claude-code']);
   const defaultProvider = selectEffectiveDefaultProviderId.select(appStore.state);
   const catalog = selectProviderCatalogEntries.select(appStore.state);
   const statuses = selectProviderStatusMap.select(appStore.state);
   const loading = selectProviderLoadingMap.select(appStore.state);
-  const enabled = selectEnabledProviders.select(appStore.state);
+  const saved = selectSavedEnabledProviders.select(appStore.state);
   appStore.dispatch(providerCatalogLoaded({ providers: previewProviders }));
   appStore.dispatch(hydrateDefaultProvider('codex'));
   appStore.dispatch(
@@ -98,7 +103,8 @@ export function setupPreviewProviders() {
   return () => {
     appStore.dispatch(providerCatalogLoaded({ providers: catalog }));
     appStore.dispatch(hydrateDefaultProvider(defaultProvider));
-    appStore.dispatch(loadEnabledProvidersFromStorage(enabled));
+    appStore.dispatch(loadEnabledProvidersFromStorage(saved));
+    setHostEnabledProviders(hostEnabled);
     for (const { id } of previewProviders) {
       appStore.dispatch(checkSingleProviderSuccess(id, statuses[id] ?? { available: false }));
     }
@@ -152,6 +158,7 @@ export function setupProviderDisablePreview(
   appStore.dispatch(
     loadEnabledProvidersFromStorage({ codex: true, 'claude-code': true, auggie: auggieEnabled }),
   );
+  setHostEnabledProviders(['codex', 'claude-code', ...(auggieEnabled ? ['auggie'] : [])]);
   if (status !== 'pending')
     appStore.dispatch(
       checkSingleProviderSuccess('auggie', {
@@ -227,6 +234,7 @@ export function setupCursorProviderPreview(
       cursor: enabled,
     }),
   );
+  setHostEnabledProviders(['codex', 'claude-code', ...(enabled ? ['cursor'] : [])]);
   appStore.dispatch(checkSingleProviderSuccess('cursor', cursorPreviewStatus(status)));
   return () => {
     appStore.dispatch(checkSingleProviderSuccess('cursor', previousStatus ?? { available: false }));
@@ -272,6 +280,7 @@ function setupDshProviderPreview(
       dsh: enabled,
     }),
   );
+  setHostEnabledProviders(['codex', 'claude-code', ...(enabled ? ['dsh'] : [])]);
   appStore.dispatch(checkSingleProviderSuccess('dsh', dshPreviewStatus(status)));
   return () => {
     appStore.dispatch(checkSingleProviderSuccess('dsh', previousStatus ?? { available: false }));
@@ -319,6 +328,7 @@ export const preview = definePreview<ComponentProps<typeof ProviderSelector>>({
         const restoreProviders = setupProviderSelector();
         const restoreProfiles = setupProviderProfilesPreview({ appOwned: false });
         admitLegacyPrincipal('owner', {}, 'orchestrator');
+        setHostEnabledProviders(['codex', 'claude-code']);
         return () => {
           admitLegacyPrincipal('owner');
           restoreProfiles();

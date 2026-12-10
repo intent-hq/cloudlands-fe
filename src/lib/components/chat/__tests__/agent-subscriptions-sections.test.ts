@@ -1,4 +1,5 @@
 /** Rendered contracts for the unified waiting-agent subscription disclosure. */
+import type { MockInstance } from 'vitest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -11,11 +12,13 @@ const { backendRequestSpy, navigateToRouteSpy, sessionState } = vi.hoisted(() =>
     historyById: new Map<string, Record<string, unknown>[]>(),
   },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: (method: string, params?: unknown) => backendRequestSpy(method, params),
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: (method: string, params?: unknown) => backendRequestSpy(method, params),
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+  }),
+);
 
 const makeReadable = <T>(value: T) => ({
   subscribe: (run: (value: T) => void) => {
@@ -38,7 +41,10 @@ const mockStreamingContent = new Map<string, string>();
 const mockIsResponding = new Map<string, boolean>();
 const mockHasStreamOwnedMessage = new Map<string, boolean>();
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: Object.assign(
     (agentId: { subscribe: (run: (value: string) => void) => () => void }) =>
       makeDerivedReadable(agentId, (id) => sessionState.byId.get(id) ?? null),
@@ -96,23 +102,29 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
   }) => makeDerivedReadable(agentId, (id) => mockHasStreamOwnedMessage.get(id) ?? false),
   selectAgentProvider: () => makeReadable(undefined),
 }));
-vi.mock('$store/renderer/slices/permission/permission-selectors', () => ({
+vi.mock('$store/renderer/slices/permission/permission-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/permission/permission-selectors')
+  >()),
   selectPendingCount: () => makeReadable(0),
 }));
-vi.mock('$store/renderer/slices/hud/hud-selectors', () => ({
+vi.mock('$store/renderer/slices/hud/hud-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/hud/hud-selectors')>()),
   selectHudAgentHasPendingQuestion: () => makeReadable(false),
 }));
 vi.mock('$lib/components/chat/questions/wizard-gate', () => ({
   deriveAgentHasPendingQuestion: () => false,
   deriveWizardPendingQuestions: () => null,
 }));
-vi.mock('$store/renderer/slices/changes/changes-selectors', () => ({
+vi.mock('$store/renderer/slices/changes/changes-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/changes/changes-selectors')>()),
   selectAgentLineStats: () => makeReadable(null),
 }));
 vi.mock('$features/agent/components/agent-avatar/AgentAvatarWithState.svelte', async () => ({
   default: (await import('./mocks/MockAvatarWithState.svelte')).default,
 }));
 import { store as appStore } from '$store/renderer/store';
+import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 import { workspaceDeleted } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
 import {
@@ -316,7 +328,7 @@ function agentRow(agentId: string): HTMLElement {
   return row;
 }
 
-function retainedTranscriptActions(dispatchSpy: ReturnType<typeof vi.spyOn>) {
+function retainedTranscriptActions(dispatchSpy: MockInstance<typeof appStore.dispatch>) {
   return dispatchSpy.mock.calls.flatMap(([action]) => {
     const dispatched = action as { type?: string; payload?: unknown };
     return dispatched.type === retainedChatTranscriptsSet.type
@@ -326,7 +338,7 @@ function retainedTranscriptActions(dispatchSpy: ReturnType<typeof vi.spyOn>) {
 }
 
 async function expectLastRetainedTranscripts(
-  dispatchSpy: ReturnType<typeof vi.spyOn>,
+  dispatchSpy: MockInstance<typeof appStore.dispatch>,
   wsId: string,
   agentIds: string[],
 ) {
@@ -416,7 +428,7 @@ describe('AgentSubscriptions unified waiting disclosure', () => {
     expect(visibleAgentIds()).toEqual(['agent-a']);
   });
 
-  it('retains direct rendered rows across workspace changes and releases them on destroy', async () => {
+  it('retains only active rows across visibility and workspace changes, releasing them on destroy', async () => {
     const firstWsId = 'ws-retained-direct-first';
     const nextWsId = 'ws-retained-direct-next';
     const dispatchSpy = vi.spyOn(appStore, 'dispatch');
@@ -424,6 +436,21 @@ describe('AgentSubscriptions unified waiting disclosure', () => {
       firstWsId,
       snapshot([oneShotSubscription('watch-first', firstWsId, ['agent-a', 'agent-b'])]),
     );
+    await expectLastRetainedTranscripts(dispatchSpy, firstWsId, ['agent-a', 'agent-b']);
+
+    await view.rerender({
+      workspaceId: firstWsId,
+      agentId: PARENT,
+      compact: false,
+      isActive: false,
+    });
+    await expectLastRetainedTranscripts(dispatchSpy, firstWsId, []);
+    await view.rerender({
+      workspaceId: firstWsId,
+      agentId: PARENT,
+      compact: false,
+      isActive: true,
+    });
     await expectLastRetainedTranscripts(dispatchSpy, firstWsId, ['agent-a', 'agent-b']);
 
     resetWorkspace(nextWsId);
@@ -435,6 +462,9 @@ describe('AgentSubscriptions unified waiting disclosure', () => {
 
     view.unmount();
     await expectLastRetainedTranscripts(dispatchSpy, nextWsId, []);
+    expect(new Set(retainedTranscriptActions(dispatchSpy).map(([ownerId]) => ownerId)).size).toBe(
+      1,
+    );
     dispatchSpy.mockRestore();
   });
 
@@ -744,7 +774,7 @@ describe('AgentSubscriptions unified waiting disclosure', () => {
       const waitingLeadingColumn = screen.getByTestId('one-shot-leading-column');
       const finishedLeadingColumn = screen.getByTestId('finished-agent-leading-column');
       const waitingIcon = waitingSummary.querySelector('[data-icon="hourglass"]');
-      const finishedIcon = finishedSummary.querySelector('[data-icon="circle-check"]');
+      const finishedIcon = finishedSummary.querySelector<SVGElement>('[data-icon="circle-check"]');
 
       expect(finishedSummary.classList).toContain('flex');
       expect(finishedSummary.classList).toContain('gap-2');
@@ -801,14 +831,12 @@ describe('AgentSubscriptions unified waiting disclosure', () => {
 
     const dispatchSpy = vi.spyOn(appStore, 'dispatch');
     await fireEvent.click(within(agentRow('agent-b')).getAllByRole('button')[0]);
-    expect(
-      dispatchSpy.mock.calls.some(
-        ([action]) =>
-          action.type === 'appLayout/openAgentTabRequested' &&
-          action.payload?.[0] === wsId &&
-          action.payload?.[1]?.agentId === 'agent-b',
-      ),
-    ).toBe(true);
+    expect(dispatchSpy.mock.calls.map(([action]) => action)).toContainEqual(
+      expect.objectContaining({
+        type: openAgentTabRequested.type,
+        payload: [wsId, expect.objectContaining({ agentId: 'agent-b' })],
+      }),
+    );
     dispatchSpy.mockRestore();
 
     backendRequestSpy.mockClear();

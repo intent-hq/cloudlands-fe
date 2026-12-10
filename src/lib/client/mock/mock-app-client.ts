@@ -141,6 +141,7 @@ export class MockAppClient implements Omit<AppClient, MigratedDomain> {
     stop: async () => OK,
     restart: async () => OK,
     output: async () => '',
+    outputCursor: async () => null,
     status: async () => null,
     run: async () => null,
     subscribe: (handler) => emitOnce(handler, fx.mockScripts),
@@ -190,12 +191,46 @@ export class MockAppClient implements Omit<AppClient, MigratedDomain> {
     }),
   };
 
+  readonly storage: AppClient['storage'] = {
+    status: async () => ({
+      volume: null,
+      rate: {
+        consumptionBytesPerSec: 0,
+        windowHours: 1,
+        sampleCount: 0,
+        predictedTimeToFullSecs: null,
+      },
+      history: [],
+      inventory: {
+        scannedAt: null,
+        scanDurationMs: null,
+        scanning: false,
+        totalReclaimableBytes: 0,
+        activeWorkspacesBytes: 0,
+        protectedDirtyCount: 0,
+        protectedTrackedCount: 0,
+        byCategory: [],
+        items: [],
+      },
+      recentCleanups: [],
+    }),
+    scan: async () => ({ scanning: false, started: false }),
+    delete: async () => ({ deleted: [], failed: [], totalBytesFreed: 0 }),
+    runCleanup: async (opts) => ({
+      dryRun: opts?.dryRun ?? false,
+      deleted: [],
+      totalBytesFreed: 0,
+      remainingAvailableBytes: null,
+    }),
+  };
+
   readonly browser: AppClient['browser'] = {
     recentUrls: async (workspaceId) =>
       workspaceId === String(fx.MOCK_WORKSPACE_ID) ? fx.mockRecentUrls : [],
     subscribe: (handler) => emitOnce(handler, fx.mockRecentUrls),
     // REV-2 tab registry: no fixture era — an empty registry and accepted no-ops.
     listTabs: async () => [],
+    listHostedTabs: async () => [],
     upsertTab: async (workspaceId, tab) => ({
       tabId: tab.tabId,
       workspaceId,

@@ -15,11 +15,17 @@ const mockReadable = (value: unknown) => ({
   },
 });
 
-vi.mock('$store/renderer/slices/workspace-notes/workspace-notes-selectors', () => ({
-  selectWorkspaceNotesState: () => mockReadable({ initialized: true }),
-  selectNoteById: Object.assign(() => mockReadable(undefined), { select: () => undefined }),
-  selectSelectedNoteId: Object.assign(() => mockReadable(null), { select: () => null }),
-}));
+vi.mock(
+  '$store/renderer/slices/workspace-notes/workspace-notes-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-notes/workspace-notes-selectors')
+    >()),
+    selectWorkspaceNotesState: () => mockReadable({ initialized: true }),
+    selectNoteById: Object.assign(() => mockReadable(undefined), { select: () => undefined }),
+    selectSelectedNoteId: Object.assign(() => mockReadable(null), { select: () => null }),
+  }),
+);
 
 vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } =

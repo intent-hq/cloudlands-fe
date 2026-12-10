@@ -16,7 +16,7 @@
   }: {
     detail?: boolean;
     count?: number;
-    view?: 'list' | 'board';
+    view?: 'list' | 'board' | 'lineage';
     grouped?: boolean;
     rows?: 'workspace' | 'integration' | 'compact';
   } = $props();
@@ -41,7 +41,7 @@
           <Skeleton class="h-3 w-5/6" />
         </div>
       {/each}
-    {:else if view === 'board'}
+    {:else if view === 'board' || view === 'lineage'}
       <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3 px-1">
         {#each [0, 1, 2] as column (column)}
           <div class="min-w-0 space-y-3">

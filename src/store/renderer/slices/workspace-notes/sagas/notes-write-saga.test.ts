@@ -6,9 +6,11 @@ const mocks = vi.hoisted(() => ({ backendRequest: vi.fn() }));
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { error: vi.fn(), warning: vi.fn() },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: mocks.backendRequest,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: mocks.backendRequest,
+  }),
+);
 
 import { appClient } from '$lib/client';
 import type { MutationResult } from '$lib/client';
@@ -293,6 +295,44 @@ describe('notesWriteSaga', () => {
 
     expect(run.getState().byWorkspaceId[WS]?.notes.map[NOTE]?.title).toBe('Old');
     expect(notify.error).toHaveBeenCalledTimes(1);
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
+  it('rolls back a spec rename that an older daemon skips, and shows an error', async () => {
+    mocks.backendRequest.mockImplementation(async (method: string) =>
+      method === 'note.updateMetadata'
+        ? { ok: true, noteId: 'spec', skipped: true, reason: 'spec title cannot be modified' }
+        : undefined,
+    );
+    const run = harness(note({ id: NoteId('spec'), title: 'Spec' }));
+
+    const request = updateNoteTitlePersistRequested(WS, 'spec', 'Plan');
+    run.channel.put(request);
+    await vi.waitFor(() => expect(run.actions).toContainEqual(request.success(false)));
+
+    expect(mocks.backendRequest).toHaveBeenCalledWith(
+      'note.updateMetadata',
+      expect.objectContaining({ workspaceId: WS, noteId: 'spec', title: 'Plan' }),
+    );
+    expect(run.getState().byWorkspaceId[WS]?.notes.map[NoteId('spec')]?.title).toBe('Spec');
+    expect(notify.error).toHaveBeenCalledTimes(1);
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
+  it('keeps a spec rename the daemon applies', async () => {
+    mocks.backendRequest.mockImplementation(async (method: string) =>
+      method === 'note.updateMetadata' ? { ok: true, noteId: 'spec', title: 'Plan' } : undefined,
+    );
+    const run = harness(note({ id: NoteId('spec'), title: 'Spec' }));
+
+    const request = updateNoteTitlePersistRequested(WS, 'spec', 'Plan');
+    run.channel.put(request);
+    await vi.waitFor(() => expect(run.actions).toContainEqual(request.success(true)));
+
+    expect(run.getState().byWorkspaceId[WS]?.notes.map[NoteId('spec')]?.title).toBe('Plan');
+    expect(notify.error).not.toHaveBeenCalled();
     run.task.cancel();
     await run.task.toPromise();
   });

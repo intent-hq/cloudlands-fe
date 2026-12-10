@@ -4,7 +4,6 @@ import { take } from 'typed-redux-saga';
 const mocks = vi.hoisted(() => ({
   redeem: vi.fn(),
   send: vi.fn(),
-  clearLayout: vi.fn(),
   resolveOnboardingModel: vi.fn(),
   validateRepoPath: vi.fn(),
   importSession: vi.fn(),
@@ -22,10 +21,6 @@ vi.mock('$lib/components/workspace/initializer/staged-attachments', async (impor
   ...(await importOriginal<object>()),
   redeemStagedAttachments: mocks.redeem,
   sendHeldFirstMessage: mocks.send,
-}));
-vi.mock('$features/layout/panel-layout-adapter', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  getPanelLayoutManager: () => ({ clearLayout: mocks.clearLayout }),
 }));
 vi.mock('$features/onboarding/utils/resolve-onboarding-model', () => ({
   resolveOnboardingModel: mocks.resolveOnboardingModel,
@@ -52,7 +47,10 @@ import { connectionsListReceived } from '$store/renderer/slices/connections/conn
 import { guestSessionsListReceived } from '$store/renderer/slices/guest-sessions/guest-sessions-slice';
 import { selectPrincipalActionContext } from '$store/renderer/slices/principal/principal-selectors';
 import { principalContextChanged } from '$store/renderer/slices/principal/principal-slice';
-import { bootstrapNewWorkspaceLayout } from '$store/renderer/slices/panel-layout/panel-layout-slice';
+import {
+  bootstrapNewWorkspaceLayout,
+  resolveNewWorkspaceInitialAgent,
+} from '$store/renderer/slices/panel-layout/panel-layout-slice';
 import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
 import {
   goToStep,
@@ -111,7 +109,6 @@ function request(overrides: Partial<WorkspaceInitializationRequest> = {}) {
     admission: selectPrincipalActionContext.select(appStore.state) as string,
     createRequest: { title: 'Work', repositoryPath: '/repo', branch: 'main' },
     agentTitle: 'Agent',
-    coordinator: false,
     stagedItems: staged,
     heldMessage: { content: 'hello', imageBlocks: [], contextReferences: [] },
     lastSubmittedAgent: agentSettings,
@@ -214,9 +211,9 @@ const outcome = () =>
   selectWorkspaceInitializationOutcomeForConsumer.select(appStore.state, consumer.id);
 const types = () => recorded.map((action) => action.type);
 const installationActionTypes = [
+  bootstrapNewWorkspaceLayout.type,
   setWorkspaceEntity.type,
   setInitialAgentId.type,
-  bootstrapNewWorkspaceLayout.type,
   hydrateWorkspaceNavigation.type,
   openWorkspaceTab.type,
 ];
@@ -258,6 +255,7 @@ beforeEach(() => {
           setWorkspaceEntity,
           setInitialAgentId,
           bootstrapNewWorkspaceLayout,
+          resolveNewWorkspaceInitialAgent,
           hydrateWorkspaceNavigation,
           openWorkspaceTab,
         ])) as RecordedAction,
@@ -419,6 +417,64 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
       name: 'My override',
       content: 'echo user override',
       nameSource: 'named',
+    });
+  });
+
+  describe('workspace lineage', () => {
+    const local = {
+      repoType: 'local' as const,
+      repoPath: '/repo',
+      remoteSetup: null,
+    };
+    beforeEach(() => {
+      mocks.validateRepoPath.mockResolvedValueOnce({ valid: true, isNewRepo: false });
+    });
+
+    it('sends the parent chip as parentWorkspaceId when the daemon supports lineage', async () => {
+      admitLegacyPrincipal('owner', { workspaceLineage: 1 });
+      const action = workspaceInitializationSubmitted(
+        compactSubmission({ ...local, parentWorkspaceId: 'parent-1' }),
+        consumer,
+      );
+      appStore.dispatch(action);
+
+      await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
+      expect(create.mock.calls[0]?.[0]).toMatchObject({
+        repositoryPath: '/repo',
+        baseRef: 'main',
+        parentWorkspaceId: 'parent-1',
+      });
+    });
+
+    it('carries the parent on a plain-folder create too', async () => {
+      admitLegacyPrincipal('owner', { workspaceLineage: 1 });
+      const action = workspaceInitializationSubmitted(
+        compactSubmission({ ...local, plainFolder: 'existing', parentWorkspaceId: 'parent-1' }),
+        consumer,
+      );
+      appStore.dispatch(action);
+
+      await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
+      expect(create.mock.calls[0]?.[0]).toMatchObject({
+        plainFolder: true,
+        parentWorkspaceId: 'parent-1',
+      });
+    });
+
+    it.each([
+      ['no parent chip', { workspaceLineage: 1 as const }, null],
+      ['a blank parent', { workspaceLineage: 1 as const }, '  '],
+      ['a daemon without lineage', {}, 'parent-1'],
+    ])('omits parentWorkspaceId with %s', async (_label, capabilities, parentWorkspaceId) => {
+      admitLegacyPrincipal('owner', capabilities);
+      const action = workspaceInitializationSubmitted(
+        compactSubmission({ ...local, parentWorkspaceId }),
+        consumer,
+      );
+      appStore.dispatch(action);
+
+      await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
+      expect(create.mock.calls[0]?.[0]).not.toHaveProperty('parentWorkspaceId');
     });
   });
 
@@ -996,7 +1052,6 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
         },
       ],
     ]);
-    expect(mocks.clearLayout).toHaveBeenCalledTimes(1);
     expect(clearState.mock.calls).toEqual([['ws-1']]);
     expect(mocks.redeem.mock.calls).toEqual([
       ['ws-1', staged, undefined, undefined, expect.any(Function)],
@@ -1022,7 +1077,6 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
         wsId: 'ws-1',
         initialAgentId: 'agent-1',
         initialAgentTitle: 'Agent',
-        coordinator: false,
       },
     });
     expect(recorded.find((a) => a.type === hydrateWorkspaceNavigation.type)).toMatchObject({
@@ -1337,7 +1391,7 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
 
     await expect(action.promise).rejects.toThrow('initialization-cancelled');
     expect(outcome()).toBeUndefined();
-    expect(mocks.clearLayout).not.toHaveBeenCalled();
+    expect(clearState).not.toHaveBeenCalled();
     expect(mocks.redeem).not.toHaveBeenCalled();
   });
 
@@ -1355,7 +1409,6 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
     await Promise.resolve();
 
     expect(types()).toEqual([]);
-    expect(mocks.clearLayout).not.toHaveBeenCalled();
     expect(clearState).not.toHaveBeenCalled();
     expect(mocks.redeem).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
@@ -1374,7 +1427,7 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
   it('does not install or publish for a consumer replaced during installation', async () => {
     let replacement: ReturnType<typeof workspaceInitializationRequested> | undefined;
     create.mockResolvedValueOnce(created).mockReturnValue(new Promise(() => {}));
-    mocks.clearLayout.mockImplementationOnce(() => {
+    clearState.mockImplementationOnce(() => {
       replacement = workspaceInitializationRequested(request(), consumer);
       appStore.dispatch(replacement);
     });
@@ -1384,9 +1437,9 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
     await expect(action.promise).rejects.toThrow('initialization-cancelled');
     expect(replacement).toBeDefined();
     expect(create).toHaveBeenCalledTimes(2);
-    expect(clearState).not.toHaveBeenCalled();
     expect(types()).not.toContain(setWorkspaceEntity.type);
-    expect(types()).not.toContain('panelLayout/bootstrapNewWorkspaceLayout');
+    expect(types()).not.toContain(setInitialAgentId.type);
+    expect(types()).not.toContain(hydrateWorkspaceNavigation.type);
     expect(types()).not.toContain(openWorkspaceTab.type);
     expect(mocks.redeem).not.toHaveBeenCalled();
     expect(outcome()).toEqual({
@@ -1761,7 +1814,16 @@ describe('import a session as the first agent', () => {
     ]);
     expect(recorded).toContainEqual(setInitialAgentId('ws-1', 'imported-1'));
     expect(recorded.find((a) => a.type === bootstrapNewWorkspaceLayout.type)).toMatchObject({
-      payload: { wsId: 'ws-1', initialAgentId: 'imported-1', initialAgentTitle: session.title },
+      payload: { wsId: 'ws-1', initialAgentId: null, initialAgentTitle: session.title },
+    });
+    expect(recorded.find((a) => a.type === resolveNewWorkspaceInitialAgent.type)).toMatchObject({
+      payload: { wsId: 'ws-1', agentId: 'imported-1', title: session.title },
+    });
+    expect(appStore.state.panelLayout.byWorkspaceId['ws-1']?.newWorkspaceLifecycle).toMatchObject({
+      revealSpecOnFirstWrite: true,
+      initialAgentId: 'imported-1',
+      initialAgentPending: false,
+      spec: { state: 'deferred' },
     });
     expect(mocks.send).not.toHaveBeenCalled();
     expect(notify.info).not.toHaveBeenCalled();
@@ -1807,7 +1869,7 @@ describe('import a session as the first agent', () => {
     await expect(action.promise).rejects.toThrow(
       m.sessionImport_create_importFailed_error({ detail: 'not-found' }),
     );
-    expect(recorded).toEqual([]);
+    expect(types()).toEqual([bootstrapNewWorkspaceLayout.type]);
     expect(outcome()).toMatchObject({
       status: 'failure',
       stage: 'post-create',

@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // FAKE transport only: `client.list` / `client.hello` never reach a daemon.
-vi.mock('./backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('./backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 import { backendRequest } from './backend-transport';
 import { __resetOwnClientIdForTesting, LiveClientsClient } from './live-clients-client';

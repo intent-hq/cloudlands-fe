@@ -16,11 +16,12 @@
   import { animatedHeight } from '$lib/motion';
   import { Button } from '$lib/components/ui/button';
   import { streamingPulse } from './streaming-pulse';
+  import { cn } from '$lib/utils';
 
   interface Props {
     headerAdmitted?: boolean;
     headerHeight?: number;
-    leading: Snippet;
+    leading?: Snippet;
     summary: Snippet;
     trailing?: Snippet;
     showChevron?: boolean;
@@ -30,7 +31,10 @@
     expanded?: boolean;
     controls?: string;
     ariaLabel?: string;
+    ariaDescribedby?: string;
     title?: string;
+    tooltip?: string;
+    triggerClass?: string;
     summaryTitle?: string;
     onclick?: (event: MouseEvent) => void;
     onkeydown?: (event: KeyboardEvent) => void;
@@ -59,10 +63,13 @@
     toolCallId?: string;
     conversationLayer?: string;
     searchDisclosureId?: string;
+    /** Expansion reported to chat search; defaults to `expanded`. */
+    searchExpanded?: boolean;
     summarySearchPath?: string;
     onSearchExpand?: () => void;
     onSearchRestore?: () => void;
     class?: string;
+    multiline?: boolean;
   }
 
   let {
@@ -78,7 +85,10 @@
     expanded = false,
     controls,
     ariaLabel,
+    ariaDescribedby,
     title,
+    tooltip,
+    triggerClass,
     summaryTitle,
     onclick,
     onkeydown,
@@ -103,10 +113,12 @@
     toolCallId,
     conversationLayer,
     searchDisclosureId,
+    searchExpanded,
     summarySearchPath,
     onSearchExpand,
     onSearchRestore,
     class: className = '',
+    multiline = false,
   }: Props = $props();
 
   // Collapsing keeps the details mounted until the height animation reaches zero;
@@ -141,53 +153,73 @@
   data-tool-call-id={toolCallId}
   data-conversation-layer={conversationLayer}
   data-chat-search-disclosure-id={searchDisclosureId}
-  data-chat-search-expanded={searchDisclosureId ? expanded : undefined}
+  data-chat-search-expanded={searchDisclosureId ? (searchExpanded ?? expanded) : undefined}
   use:searchDisclosureEvents={{ onExpand: onSearchExpand, onRestore: onSearchRestore }}
 >
   {#if headerAdmitted}
-    <div class={CHAT_OPERATIONAL_ROW_CLASS} data-operational-disclosure-row data-compact-tool-row>
+    <div
+      class={cn(
+        CHAT_OPERATIONAL_ROW_CLASS,
+        !leading && 'grid-cols-[minmax(0,1fr)_auto] px-3',
+        multiline && 'h-auto min-h-7 items-start py-1.5',
+      )}
+      data-operational-disclosure-row
+      data-compact-tool-row
+    >
       {#if interactive}
         <Button
           variant="plain"
           bind:ref={triggerElement}
           type="button"
           truncateLabel={false}
-          labelClass="type-body"
-          class="type-body col-span-2 flex h-auto min-w-0 w-full cursor-pointer items-center justify-start gap-[var(--operational-leading-gap)] border-0 bg-transparent p-0 text-left focus-visible:underline focus-visible:underline-offset-2"
+          labelClass={multiline ? 'type-body items-start!' : 'type-body'}
+          class={cn(
+            'type-body col-span-2 flex h-auto min-w-0 w-full cursor-pointer items-center justify-start gap-[var(--operational-leading-gap)] border-0 bg-transparent p-0 text-left text-muted-foreground focus-visible:underline focus-visible:underline-offset-2',
+            !leading && 'col-span-1',
+            multiline && 'items-start',
+            triggerClass,
+          )}
           data-testid={disclosureTestId}
           aria-label={ariaLabel}
+          aria-describedby={ariaDescribedby}
           aria-expanded={expanded}
           aria-controls={controls}
-          title={title ?? ariaLabel}
+          {tooltip}
+          tooltipClass={triggerClass}
+          title={tooltip ? undefined : (title ?? ariaLabel)}
           {onclick}
           {onkeydown}
         >
+          {#if leading}
+            <span
+              class={CHAT_OPERATIONAL_LEADING_CLASS}
+              use:streamingPulse={streaming}
+              data-operational-leading
+              data-operational-icon-box
+              data-tool-icon={toolIcon || undefined}>{@render leading()}</span
+            >
+          {/if}
           <span
-            class={CHAT_OPERATIONAL_LEADING_CLASS}
-            use:streamingPulse={streaming}
-            data-operational-leading
-            data-operational-icon-box
-            data-tool-icon={toolIcon || undefined}>{@render leading()}</span
-          >
-          <span
-            class="{CHAT_OPERATIONAL_SUMMARY_CLASS} flex-1"
+            class={cn(CHAT_OPERATIONAL_SUMMARY_CLASS, 'flex-1', multiline && 'whitespace-normal')}
             data-operational-summary
             data-tool-sentence={toolIcon || undefined}
             data-testid={summaryTestId}
             data-chat-search-block-path={summarySearchPath}
-            title={summaryTitle}>{@render summary()}</span
+            title={tooltip ? undefined : summaryTitle}>{@render summary()}</span
           >
         </Button>
       {:else}
-        <div
-          class={CHAT_OPERATIONAL_LEADING_CLASS}
-          use:streamingPulse={streaming}
-          data-operational-leading
-          data-operational-icon-box
-          data-tool-icon={toolIcon || undefined}
-        >
-          {@render leading()}
-        </div>
+        {#if leading}
+          <div
+            class={CHAT_OPERATIONAL_LEADING_CLASS}
+            use:streamingPulse={streaming}
+            data-operational-leading
+            data-operational-icon-box
+            data-tool-icon={toolIcon || undefined}
+          >
+            {@render leading()}
+          </div>
+        {/if}
         <span
           class={CHAT_OPERATIONAL_SUMMARY_CLASS}
           data-operational-summary

@@ -333,10 +333,26 @@ describe('restarted daemon startup (intent-hq/intent#8104)', () => {
     expect(rpc.request).toHaveBeenCalledTimes(3);
   });
 
-  it('still times out when the new daemon never becomes ready', async () => {
+  it('still times out at the hard cap when the new daemon never becomes ready', async () => {
     vi.useFakeTimers();
     const rpc = acceptedUpdate();
     rpc.request.mockRejectedValue(startupError('daemon-not-ready', 1000));
+    let settled = false;
+    const result = updateDaemonToPin(rpc, '1.2.0', vi.fn()).finally(() => (settled = true));
+    const rejected = expect(result).rejects.toThrow(/Timed out/);
+    // Live startup status keeps the update waiting past the 12-minute base deadline.
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(30 * 60_000 + 5000);
+    await rejected;
+  });
+
+  it('times out at the base deadline when not-ready replies carry no startup status', async () => {
+    vi.useFakeTimers();
+    const rpc = acceptedUpdate();
+    const bare = startupError('daemon-not-ready', 1000);
+    (bare.data as { startup?: unknown }).startup = undefined;
+    rpc.request.mockRejectedValue(bare);
     const result = expect(updateDaemonToPin(rpc, '1.2.0', vi.fn())).rejects.toThrow(/Timed out/);
     await vi.advanceTimersByTimeAsync(12 * 60_000 + 5000);
     await result;
@@ -399,6 +415,72 @@ describe('restarted daemon startup reported by the connection', () => {
     await vi.advanceTimersByTimeAsync(1000);
     await expect(result).resolves.toEqual({ ok: true });
     expect(rpc.request.mock.calls.at(-1)).toEqual(['system.status']);
+  });
+
+  it('waits past the base deadline while a long migration reports live status', async () => {
+    vi.useFakeTimers();
+    const rpc = acceptedUpdate();
+    rpc.getStatus
+      .mockReturnValueOnce('connected')
+      .mockReturnValueOnce('connected')
+      .mockReturnValue('connecting');
+    const migrating: DaemonStartupState = {
+      state: 'starting',
+      available: true,
+      snapshot: {
+        startupStatus: 1,
+        attemptId: 'boot-b',
+        phase: 'preparing',
+        preparingStep: 'migratingDatabase',
+        elapsedMs: 1000,
+        phaseElapsedMs: 1000,
+        progressAgeMs: 1000,
+        retryAfterMs: 1000,
+      },
+    };
+    rpc.getStartupState.mockReturnValue(migrating);
+    rpc.request.mockResolvedValueOnce({ version: '1.2.0', exactUpdateSupported: true });
+    const result = updateDaemonToPin(rpc, '1.2.0', vi.fn());
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(rpc.request).toHaveBeenCalledTimes(2);
+
+    rpc.getStatus.mockReturnValue('connected');
+    rpc.getStartupState.mockReturnValue(null);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(result).resolves.toEqual({ ok: true });
+  });
+
+  it('times out shortly after live startup status stops past the base deadline', async () => {
+    vi.useFakeTimers();
+    const rpc = acceptedUpdate();
+    rpc.getStatus
+      .mockReturnValueOnce('connected')
+      .mockReturnValueOnce('connected')
+      .mockReturnValue('connecting');
+    const live: DaemonStartupState = {
+      state: 'starting',
+      available: true,
+      snapshot: {
+        startupStatus: 1,
+        attemptId: 'boot-b',
+        phase: 'preparing',
+        elapsedMs: 1000,
+        phaseElapsedMs: 1000,
+        progressAgeMs: 1000,
+        retryAfterMs: 1000,
+      },
+    };
+    rpc.getStartupState.mockReturnValue(live);
+    let settled = false;
+    const result = updateDaemonToPin(rpc, '1.2.0', vi.fn()).finally(() => (settled = true));
+    const rejected = expect(result).rejects.toThrow(/Timed out/);
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    // Status becomes unavailable: the cached snapshot no longer extends the wait.
+    rpc.getStartupState.mockReturnValue({ ...live, available: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(65_000);
+    await rejected;
   });
 
   it('prefers the rollback daemon outcome after the connection reports a failed start', async () => {

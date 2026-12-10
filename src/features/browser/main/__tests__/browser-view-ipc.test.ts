@@ -54,6 +54,7 @@ vi.mock('electron', () => {
 vi.mock('../../../../main/local-prefs', () => ({
   getLocalPref: vi.fn(async (key: string) => mocks.prefs.get(key)),
   setLocalPref: vi.fn(async (key: string, value: unknown) => mocks.prefs.set(key, value)),
+  deleteLocalPref: vi.fn(async (key: string) => mocks.prefs.delete(key)),
 }));
 vi.mock('../../../../main/frames', () => ({
   rendererFor: (window: { machine: unknown }) => window.machine,
@@ -190,6 +191,21 @@ describe('browser view IPC', () => {
     }
   });
 
+  it('on Intent OS drops an off saved before the default once', async () => {
+    vi.stubEnv('INTENT_OS', '1');
+    try {
+      mocks.prefs.set('browserViewsInMainEnabled', false);
+      await register();
+      await expect(invoke(CH.GET_LAB, renderer(fakeWindow()), undefined)).resolves.toEqual({
+        enabled: true,
+        active: true,
+      });
+      expect(mocks.prefs.has('browserViewsInMainEnabled')).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('reads a live page state only for its owner', async () => {
     mocks.prefs.set('browserViewsInMainEnabled', true);
     await register();
@@ -262,7 +278,7 @@ describe('browser view IPC', () => {
 
     await expect(
       invoke(CH.COMMAND, owner, { tabId: 'tab-1', command: { type: 'exec', code: '1' } }),
-    ).resolves.toMatchObject({ success: false });
+    ).rejects.toThrow('command.type:');
     await expect(
       invoke(CH.COMMAND, owner, {
         tabId: 'tab-1',

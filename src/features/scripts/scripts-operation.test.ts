@@ -66,9 +66,11 @@ vi.mock('$lib/client', () => ({
     files: { read: filesRead },
   },
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: backendRequestMock,
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: backendRequestMock,
+  }),
+);
 
 import { scriptsClient } from './scripts.test-helpers';
 import { store } from '$store/renderer/store';

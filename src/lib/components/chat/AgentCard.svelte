@@ -1079,7 +1079,7 @@
   <ReplaceAgentModal
     bind:open={replaceAgentModalOpen}
     agentName={displayName}
-    specialist={specialist as string | null}
+    agent={$agent$}
     onSend={handleReplaceAgentSend}
   />
 {/if}

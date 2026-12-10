@@ -54,7 +54,8 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ state: () => ({}), dispatch: mocks.dispatch });
 });
 
-vi.mock('$store/renderer/slices/scripts/scripts-selectors', () => ({
+vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
   selectAllWorkspaceScriptEntries: () => ({
     subscribe: (run: (value: never[]) => void) => {
       run([]);
@@ -78,7 +79,10 @@ vi.mock('$store/renderer/slices/scripts/scripts-selectors', () => ({
   }),
 }));
 
-vi.mock('$store/renderer/slices/terminals/terminals-selectors', () => ({
+vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/terminals/terminals-selectors')
+  >()),
   selectActiveTerminalIdForWorkspace: workspaceReadable(
     (workspaceId) => mocks.terminalStates[workspaceId]?.activeTerminalId ?? null,
   ),
@@ -99,7 +103,10 @@ vi.mock('$store/renderer/slices/terminals/terminals-selectors', () => ({
   },
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectIsWorkspaceCollaborator: workspaceReadable(() => mocks.isCollaborator),
   selectWorkspaceActionContext: workspaceReadable(() => mocks.actionContext),
 }));

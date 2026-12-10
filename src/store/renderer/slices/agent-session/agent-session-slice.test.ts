@@ -7270,6 +7270,19 @@ describe('history segment (scrollback)', () => {
       );
       const storeState = { agentSessions: state } as unknown as StoreState;
       expect(selectHistorySegmentMeta.select(storeState, 'a1').holeRowsEstimate).toBe(50);
+      expect(selectHistorySegmentMeta.select(storeState, 'a1').trailingBoundaryMessage?.id).toBe(
+        `hist-${HISTORY_SEGMENT_MAX + 50}`,
+      );
+
+      // Moving forward clears the old boundary because the bottom edge advanced.
+      state = agentSessionReducer(
+        state,
+        appendHistoryMessages('a1', [histMsg(HISTORY_SEGMENT_MAX + 50)], false),
+      );
+      expect(
+        selectHistorySegmentMeta.select({ agentSessions: state } as unknown as StoreState, 'a1')
+          .trailingBoundaryMessage,
+      ).toBeUndefined();
     });
   });
 });

@@ -75,6 +75,7 @@ describe('production route graph', () => {
       '+error.svelte',
       '+layout.svelte',
       '+layout.ts',
+      'capture-region/+page.svelte',
       'desktop-overlay/+page.svelte',
       'dev-console/+page.svelte',
       'dock-annotation/+page.svelte',

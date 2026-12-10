@@ -4,9 +4,13 @@
     interface Window {
       __queueLifecycle?: {
         setResponse: (queue: QueuedMessage[], hold?: boolean) => void;
+        setConversation: (messages: AgentMessage[]) => void;
+        replaceTranscript: (messages: AgentMessage[]) => void;
+        activateScope: () => { principalId: string };
         release: () => void;
         emit: (type: string, data?: Record<string, unknown>) => void;
         reads: () => number;
+        conversationReads: () => number;
       };
     }
   }
@@ -21,13 +25,22 @@
     type ComposerDraftRequest,
   } from './mocks/composer-draft-transport';
   import { faComment } from '@fortawesome/free-solid-svg-icons';
-  import { AgentStatus, type AgentMessage, type AgentSession } from '$shared/types';
+  import {
+    AgentStatus,
+    WorkspaceStatus,
+    type AgentMessage,
+    type AgentSession,
+    type Workspace,
+  } from '$shared/types';
   import { QUESTION_RESOURCE_MIME_TYPE } from '$shared/types/question-resource';
-  import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
+  import { CHIEF_WORKSPACE_ID, WorkspaceId } from '$shared/types/branded-ids';
   import AgentTabType from '$features/layout/tab-types/AgentTabType.svelte';
+  import HomeWorkspaceDetail from '$features/home/HomeWorkspaceDetail.svelte';
   import { tabTypeRegistry } from '$features/layout/tab-types/registry';
   import PanelLayout from '$lib/components/layout/panel-system/PanelLayout.svelte';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import ChiefCard from '$lib/components/layout/sidebar-nav/cards/ChiefCard.svelte';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
+  import { chatReadSaga } from '$store/renderer/slices/chat-state/sagas/chat-read-saga';
   import { startChatFixtureSagas } from '../../../../test/chat-fixture-sagas';
   import { store } from '$store/renderer/store';
   import { clearDraftCacheForTests } from '../chat-draft-cache';
@@ -73,12 +86,17 @@
   } from '$store/renderer/slices/desktop-control/desktop-control-slice';
   import { request as desktopRequest } from '$features/desktop/renderer/desktop-test-fixtures';
   import { m } from '$shared/paraglide/messages.js';
+  import {
+    setCollapseIntermediateOutput,
+    setLabsCondensedConversationEnabled,
+  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 
   let {
     theme = 'light',
     zoom = 1,
     width = 720,
     height = 640,
+    fullTranscript = true,
     chief = false,
     streaming = false,
     interruptedTurnEnd = false,
@@ -107,11 +125,14 @@
     messages,
     ownerPrincipalId,
     desktopNotice,
+    contextUsage,
+    surface = 'tab',
   }: {
     theme?: 'light' | 'dark';
     zoom?: number;
     width?: number;
     height?: number;
+    fullTranscript?: boolean;
     chief?: boolean;
     streaming?: boolean;
     /** When `streaming` turns off, end the turn with a §7.2 interrupt terminal that names no row. */
@@ -143,7 +164,18 @@
     ownerPrincipalId?: string;
     /** `guidance`: macOS setup notice left after a request expired; `request`: consent card. */
     desktopNotice?: 'guidance' | 'request';
+    contextUsage?: AgentSession['contextUsage'];
+    surface?: 'tab' | 'home' | 'assistant';
   } = $props();
+
+  // This fixture exercises the composer recovery surface in full transcript.
+  // The live request fixture covers condensed questions at their source row.
+  store.dispatch(setLabsCondensedConversationEnabled(true));
+  store.dispatch(setCollapseIntermediateOutput(!untrack(() => fullTranscript)));
+  $effect(() => {
+    const raw = fullTranscript;
+    untrack(() => store.dispatch(setCollapseIntermediateOutput(!raw)));
+  });
 
   $effect(() => {
     const root = document.documentElement;
@@ -169,9 +201,12 @@
     historyNotice,
     messages,
     ownerPrincipalId,
+    contextUsage,
   }));
   let appliedStreaming = fixture.streaming;
-  const workspaceId = fixture.chief ? CHIEF_WORKSPACE_ID : 'chat-panel-composer-geometry';
+  const workspaceId = fixture.chief
+    ? CHIEF_WORKSPACE_ID
+    : WorkspaceId('chat-panel-composer-geometry');
   const agentId = fixture.chief ? 'chief-composer-agent' : 'regular-composer-agent';
   const timestamp = '2026-08-23T12:00:00.000Z';
   let draftRequests = $state<DraftFixtureRequest[]>([]);
@@ -203,15 +238,13 @@
   const startFixtureSagas = (appStore: Parameters<typeof startChatFixtureSagas>[0]) =>
     startChatFixtureSagas(appStore, draftTransport);
   const previousPrincipal = store.state.principal;
-  const disposeStore = ownsStore
-    ? startRootStoreLifecycle(store, { startSagas: startFixtureSagas })
-    : () => {};
+  const disposeStore = ownsStore ? startPreviewStore(store, startFixtureSagas) : () => {};
   const stopChatSagas = ownsStore ? [] : startFixtureSagas(store);
   $effect(() => {
     if (!holdDraftRestore) drafts.releaseRestore();
   });
   if (ownsStore) admitLegacyPrincipal();
-  if (submissionSupport) {
+  if (submissionSupport || fixture.contextUsage) {
     const current = store.state.principal;
     store.dispatch(
       principalReceived(
@@ -222,7 +255,11 @@
         },
         {
           ...current.snapshot!,
-          capabilities: { ...current.snapshot!.capabilities, submissionCorrelation: 1 },
+          capabilities: {
+            ...current.snapshot!.capabilities,
+            ...(submissionSupport ? { submissionCorrelation: 1 } : {}),
+            ...(fixture.contextUsage ? { agentCompact: 1, agentHandOff: 1 } : {}),
+          },
         },
       ),
     );
@@ -232,6 +269,8 @@
     workspaceId,
     name: fixture.chief ? 'Chief' : 'Composer geometry agent',
     status: fixture.streaming ? AgentStatus.Active : AgentStatus.RuntimeIdle,
+    contextUsage: fixture.contextUsage,
+    compactable: !!fixture.contextUsage,
     isActive: true,
     isStreaming: fixture.streaming,
     isProcessing: fixture.streaming,
@@ -388,19 +427,22 @@
     sidebarTabId: 'agents',
     renameable: true,
   });
-  store.dispatch(
-    setWorkspaceEntity({
-      ownerPrincipalId: fixture.ownerPrincipalId,
-      id: workspaceId,
-      title: fixture.chief ? 'Chief' : 'Composer geometry',
-      myRole: 'owner',
-      branch: 'test',
-      status: 'active',
-      path: '/tmp/chat-panel-composer-geometry',
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    } as never),
-  );
+  const workspace: Workspace = {
+    ownerPrincipalId: fixture.ownerPrincipalId,
+    id: workspaceId,
+    title: fixture.chief ? 'Chief' : 'Composer geometry',
+    myRole: 'owner',
+    branch: 'test',
+    status: WorkspaceStatus.Active,
+    path: '/tmp/chat-panel-composer-geometry',
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    lastActivity: timestamp,
+    changesets: [],
+    timeline: [],
+    conversationInfo: [],
+  };
+  store.dispatch(setWorkspaceEntity(workspace, { detailRead: surface === 'home' }));
   store.dispatch(bulkUpsertSessions([session], { preserveExplicitRuntimeFlags: false }));
   store.dispatch(setAgents(workspaceId, [session]));
   $effect(() => {
@@ -691,8 +733,15 @@
       ),
     );
   });
-  if (queueLifecycle) {
+  if (fixture.contextUsage) {
     const original = appClient.agents.getQueue;
+    appClient.agents.getQueue = async () => [];
+    onDestroy(() => {
+      appClient.agents.getQueue = original;
+    });
+  } else if (queueLifecycle) {
+    const original = appClient.agents.getQueue;
+    const originalConversation = appClient.agents.getConversation;
     let response: QueuedMessage[] = [
       {
         id: 'attention-queue-fixture',
@@ -701,9 +750,12 @@
         position: 0,
       },
     ];
+    let conversationResponse: AgentMessage[] | null = null;
     let held = false;
     let reads = 0;
+    let conversationReads = 0;
     let release = () => {};
+    let stopReadSaga: (() => void) | null = null;
     appClient.agents.getQueue = async () => {
       reads++;
       const captured = structuredClone(response);
@@ -713,16 +765,48 @@
         });
       return captured;
     };
+    appClient.agents.getConversation = async (...args) => {
+      if (!conversationResponse) return originalConversation.apply(appClient.agents, args);
+      conversationReads++;
+      const messages = structuredClone(conversationResponse);
+      return {
+        messages,
+        truncated: true,
+        totalMessages: messages.length + 10,
+        nextToken: 'older-page',
+        prevToken: null,
+      };
+    };
     window.__queueLifecycle = {
       setResponse: (queue, hold = false) => {
         response = queue;
         held = hold;
+      },
+      setConversation: (nextMessages) => {
+        conversationResponse = nextMessages;
+      },
+      replaceTranscript: (nextMessages) => {
+        store.dispatch(updateSession(agentId, { messages: nextMessages }));
+      },
+      activateScope: () => {
+        if (!store.state.pendingSubmissions.byAgentId[agentId]) {
+          const setup = admitAgentSubmission(store, agentId, workspaceId, 1, {
+            content: 'setup',
+            destination: 'queue',
+          })!;
+          store.dispatch(
+            pendingSubmissionSettled(setup.scope, setup.submission.id, 'rejected', Date.now()),
+          );
+        }
+        if (!stopReadSaga) stopReadSaga = store.runSaga(chatReadSaga);
+        return { principalId: store.state.principal.snapshot!.principal.id };
       },
       release: () => {
         held = false;
         release();
       },
       reads: () => reads,
+      conversationReads: () => conversationReads,
       emit: (type, data = {}) =>
         // eslint-disable-next-line intent/no-component-async-data-fetch -- Test-only protocol event injection into the production bridge.
         routeDaemonEventsNotification('events.event', {
@@ -735,8 +819,10 @@
         }),
     };
     onDestroy(() => {
+      stopReadSaga?.();
       release();
       appClient.agents.getQueue = original;
+      appClient.agents.getConversation = originalConversation;
       delete window.__queueLifecycle;
     });
   }
@@ -807,7 +893,13 @@
   <output hidden data-testid="composer-draft-requests">{JSON.stringify(draftRequests)}</output>
   <div class="relative" style:width="{width}px" style:height="{height}px">
     <div class="absolute inset-0 h-full w-full">
-      <PanelLayout {workspaceId} layoutId={workspaceId} />
+      {#if surface === 'home'}
+        <HomeWorkspaceDetail {workspace} onclose={() => {}} showBackToList={false} />
+      {:else if surface === 'assistant'}
+        <ChiefCard threadPicker={false} />
+      {:else}
+        <PanelLayout {workspaceId} layoutId={workspaceId} />
+      {/if}
     </div>
   </div>
 </section>

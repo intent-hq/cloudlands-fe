@@ -12,10 +12,12 @@ import {
 } from '../../principal/principal-selectors';
 import type { HostRole } from '$shared/types/principal';
 import {
+  selectHostEnabledProviderIds,
   selectHostExecutionReadContext,
   selectHostExecutionGeneration,
 } from '../host-execution-selectors';
 import {
+  hostEnablementAccepted,
   hostExecutionConnectionChanged,
   hostExecutionInvalidated,
   hostExecutionReceived,
@@ -44,6 +46,9 @@ function* hydrate({ payload: connection }: SelectorChannelPayload<string | null>
         const result = yield* call(backendRequest<unknown>, 'host.executionContext', {});
         const parsed = hostExecutionContextSchema.parse(result);
         yield* put(hostExecutionReceived(connection, generation, parsed));
+        const accepted = yield* selectHostEnabledProviderIds.effect();
+        if (accepted && parsed.enabledProviderIds === accepted)
+          yield* put(hostEnablementAccepted(accepted));
       } catch (error) {
         if (!isDaemonErrorResponse(error)) {
           yield* race({ retry: delay(5_000), invalidated: take(triggers) });

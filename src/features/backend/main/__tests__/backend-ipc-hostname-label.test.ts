@@ -13,7 +13,7 @@
  * orchestration runs without a live socket or the Electron window graph.
  */
 
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { BrowserWindow, ipcMain } from 'electron';
 import { buildWindowMenuEntries } from '../../../../main/window-menu-entries';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -118,14 +118,9 @@ vi.mock('../client-identity', () => ({
   persistClientId: vi.fn(async () => {}),
 }));
 
-vi.mock('../intentd-sidecar', () => ({
-  onSidecarGaveUp: vi.fn(),
-  onSidecarStartupFailed: vi.fn(() => () => {}),
-  getSidecarRunLog: vi.fn(() => ({ available: false })),
-  getSidecarStartupFailure: vi.fn(() => null),
-  getLocalDaemonProtocolVersion: vi.fn(() => null),
-  spawnSidecarOnDemand: vi.fn(),
-}));
+vi.mock('../intentd-sidecar', async () =>
+  (await import('./intentd-sidecar-fake')).createIntentdSidecarFake(),
+);
 
 vi.mock('../../../browser/main/browser-exec-reverse', () => ({
   registerBrowserExecReverseHandler: vi.fn(),
@@ -277,6 +272,9 @@ describe('openBackendWindow hostname labeling', () => {
     };
     const send = installWindow();
     const mod = await loadModule();
+    const { mainEvents } = await import('../../../../main/main-events');
+    const onConnectionsChanged = vi.fn();
+    mainEvents.on('connections-changed', onConnectionsChanged);
 
     await mod.openBackendWindow('remote-1');
 
@@ -290,7 +288,7 @@ describe('openBackendWindow hostname labeling', () => {
       expect(send.mock.calls.some(([c]) => c === 'connections:changed')).toBe(true),
     );
     // The main process is notified too (Window menu entries carry backend labels).
-    expect(vi.mocked(app.emit).mock.calls.some(([e]) => e === 'connections-changed')).toBe(true);
+    expect(onConnectionsChanged).toHaveBeenCalled();
   });
 
   it('rejects override-only device kinds reported by host.status', async () => {
@@ -373,6 +371,9 @@ describe('openBackendWindow hostname labeling', () => {
     guestStore.getDecryptedToken.mockResolvedValue('guest-token');
     const send = installWindow();
     const mod = await loadModule();
+    const { mainEvents } = await import('../../../../main/main-events');
+    const onGuestSessionsChanged = vi.fn();
+    mainEvents.on('guest-sessions-changed', onGuestSessionsChanged);
 
     await mod.openBackendWindow(GUEST.id);
     fakeClients.at(-1)?.opts.onHelloResult?.({ server: {} });
@@ -394,9 +395,7 @@ describe('openBackendWindow hostname labeling', () => {
     expect(
       fakeClients.at(-1)?.request.mock.calls.some(([method]) => method === 'host.status'),
     ).toBe(false);
-    expect(
-      vi.mocked(app.emit).mock.calls.some(([event]) => event === 'guest-sessions-changed'),
-    ).toBe(true);
+    expect(onGuestSessionsChanged).toHaveBeenCalled();
     // The guest record — not the paired-connection registry — is the write target.
     expect(store.setHostname).not.toHaveBeenCalled();
     expect(store.setDetectedDeviceKind).not.toHaveBeenCalled();
@@ -527,6 +526,9 @@ describe('guest hostname connection lifetime', () => {
         collaborationName: 'Before',
       };
       const { mod, client } = await openGuest();
+      const { mainEvents } = await import('../../../../main/main-events');
+      const onGuestSessionsChanged = vi.fn();
+      mainEvents.on('guest-sessions-changed', onGuestSessionsChanged);
       const send = installWindow(GUEST.id);
       let record = { ...GUEST, hostname: 'Before' };
       guestStore.list.mockImplementation(async () => [record]);
@@ -551,6 +553,7 @@ describe('guest hostname connection lifetime', () => {
         ['After', 'After'],
         [null, 'Studio'],
       ] as const) {
+        onGuestSessionsChanged.mockClear();
         systemStatus.value = {
           hostname: 'studio.local',
           prettyHostname: 'Studio',
@@ -584,9 +587,7 @@ describe('guest hostname connection lifetime', () => {
           true,
         ),
       );
-      expect(
-        vi.mocked(app.emit).mock.calls.some(([event]) => event === 'guest-sessions-changed'),
-      ).toBe(true);
+      expect(onGuestSessionsChanged).toHaveBeenCalled();
       expect(store.setHostname).not.toHaveBeenCalled();
     });
   }

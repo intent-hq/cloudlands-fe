@@ -92,7 +92,7 @@ test('without window and region capture the screenshot button stays a plain full
   page,
 }) => {
   const component = await mount(ComposerMediaPreview, {
-    props: { state: { captureModesAvailable: false } },
+    props: { state: { captureModes: undefined } },
   });
   const trigger = component.getByRole('button', { name: 'Capture the screen', exact: true });
   await expect(trigger).not.toHaveAttribute('aria-haspopup');

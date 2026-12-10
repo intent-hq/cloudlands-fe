@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 const backendRequest = vi.hoisted(() => vi.fn());
 const localPermissions = vi.hoisted(() => vi.fn());
 const electron = vi.hoisted(() => ({ present: true }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest,
-  electronAPI: () => ({ invoke: localPermissions }),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest,
+    electronAPI: () => ({ invoke: localPermissions }),
+  }),
+);
 vi.mock('$lib/utils/platform-capabilities', () => ({
   isElectronPlatform: () => electron.present,
 }));

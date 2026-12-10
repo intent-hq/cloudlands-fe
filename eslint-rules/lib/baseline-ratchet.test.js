@@ -9,6 +9,7 @@ import { ESLint } from 'eslint';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   assertBaselineOnlyShrinks,
+  assertRulesEnabled,
   baselinesDir,
   findBaselineGrowth,
   lintPatterns,
@@ -16,8 +17,12 @@ import {
   loadBaseline,
   parseBaselineTree,
   parseRegisteredRules,
+  planBaselineUpdate,
   readComparisonBaseline,
   ruleScopeOverrides,
+  untypedParsing,
+  updateBaselineCommand,
+  updateRuleBaselines,
 } from './baseline-ratchet.js';
 import { namedColorAllowlist } from '../design-system/common.js';
 import { designSystemRules } from '../design-system/index.js';
@@ -702,6 +707,29 @@ describe('lintRuleFromRepoConfig', () => {
       'intent/no-native-dialogs': {},
     });
   });
+
+  it('drops the TypeScript program from type-aware files only when asked', async () => {
+    const ruleIds = ['intent/no-raw-controls'];
+    const configs = [];
+    class FakeESLint {
+      constructor(options) {
+        configs.push(options.overrideConfig);
+      }
+      async lintFiles() {
+        return [];
+      }
+    }
+    for (const typeInformation of [true, false]) {
+      await lintRuleFromRepoConfig({
+        cwd: process.cwd(),
+        ruleIds,
+        typeInformation,
+        eslintClass: FakeESLint,
+      });
+    }
+    const overrides = ruleScopeOverrides(repoConfig, ruleIds);
+    expect(configs).toEqual([overrides, [...overrides, untypedParsing]]);
+  });
 });
 
 describe('lintRuleFromRepoConfig with ignored or unmatched config-derived globs', () => {
@@ -759,6 +787,14 @@ describe('lintRuleFromRepoConfig with ignored or unmatched config-derived globs'
     expect(seen.options.errorOnUnmatchedPattern).toBe(false);
   }, 30_000);
 
+  it('fails on a file it cannot parse instead of counting it as clean', async () => {
+    const cwd = makePackage({ ignores: [], entries: ['src/**/*.js'], files: ['src/a.js'] });
+    fs.writeFileSync(path.join(cwd, 'src/broken.js'), `${offender}const = ;\n`);
+    await expect(lintRuleFromRepoConfig({ cwd, ruleIds: ruleId })).rejects.toThrow(
+      /Could not lint src\/broken\.js:\d+: Parsing error/,
+    );
+  }, 30_000);
+
   it('returns empty counts when every config-derived glob is fully ignored', async () => {
     const cwd = makePackage({
       ignores: ['src/**'],
@@ -807,5 +843,220 @@ describe('lintPatterns', () => {
       ]),
     ).toEqual(['.']);
     expect(lintPatterns([])).toEqual(['.']);
+  });
+});
+
+describe('baseline update', () => {
+  const entries = {
+    'src/lowered.test.ts': { owner: 'ui', reason: 'Legacy fakes', count: 3 },
+    'src/fixed.test.ts': { count: 2 },
+    'src/same.test.ts': { count: 1 },
+    'src/exempt.svelte': { owner: 'ui', reason: 'Whole file' },
+    'src/clean.svelte': { owner: 'ui', reason: 'Whole file' },
+  };
+  const current = {
+    'src/lowered.test.ts': 1,
+    'src/same.test.ts': 1,
+    'src/exempt.svelte': 7,
+  };
+
+  it('lowers counts keeping owner and reason, and deletes entries at zero', () => {
+    expect(planBaselineUpdate(entries, current)).toEqual({
+      writes: { 'src/lowered.test.ts': { owner: 'ui', reason: 'Legacy fakes', count: 1 } },
+      deletes: ['src/clean.svelte', 'src/fixed.test.ts'],
+      growth: [],
+    });
+  });
+
+  it('reports a raised count or a new file as growth and writes it only when allowed', () => {
+    const grown = { ...current, 'src/same.test.ts': 2, 'src/new.test.ts': 4 };
+    const growth = [
+      { file: 'src/new.test.ts', baseline: 0, current: 4 },
+      { file: 'src/same.test.ts', baseline: 1, current: 2 },
+    ];
+    const refused = planBaselineUpdate(entries, grown);
+    expect(refused.growth).toEqual(growth);
+    expect(Object.keys(refused.writes)).toEqual(['src/lowered.test.ts']);
+    const allowed = planBaselineUpdate(entries, grown, { allowGrowth: true });
+    expect(allowed.growth).toEqual(growth);
+    expect(allowed.writes).toEqual({
+      'src/lowered.test.ts': { owner: 'ui', reason: 'Legacy fakes', count: 1 },
+      'src/new.test.ts': { count: 4 },
+      'src/same.test.ts': { count: 2 },
+    });
+  });
+
+  it('writes new entries from the template, as file exemptions for an uncounted rule', () => {
+    const newEntry = { owner: 'ui', reason: 'New rule' };
+    expect(
+      planBaselineUpdate({}, { 'src/A.svelte': 2 }, { allowGrowth: true, newEntry }).writes,
+    ).toEqual({ 'src/A.svelte': { owner: 'ui', reason: 'New rule', count: 2 } });
+    expect(
+      planBaselineUpdate({}, { 'src/A.svelte': 2 }, { allowGrowth: true, newEntry, counted: false })
+        .writes,
+    ).toEqual({ 'src/A.svelte': { owner: 'ui', reason: 'New rule' } });
+  });
+
+  it('names the exact command', () => {
+    expect(updateBaselineCommand('no-hand-rolled-store-mock')).toBe(
+      'pnpm run lint:update-baseline no-hand-rolled-store-mock',
+    );
+    expect(updateBaselineCommand(['a', 'b'])).toBe('pnpm run lint:update-baseline a b');
+  });
+
+  it('refuses rules the repo config does not enable, which would wipe their baseline', () => {
+    expect(() => assertRulesEnabled(repoConfig, ['no-hand-rolled-store-mock'])).not.toThrow();
+    expect(() => assertRulesEnabled(repoConfig, ['no-such-rule', 'no-uppercase'])).toThrow(
+      'not enabled in eslint.config.js: no-such-rule',
+    );
+  });
+
+  // A throwaway repo whose base commit enables `old-rule` (in eslint.config.js) and the
+  // design-system `ds-rule` (in the registry only); `new-rule` exists only after it.
+  function makeUpdateRepo(tree) {
+    const cwd = makeTmpDir();
+    const git = (...args) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'ratchet@example.com');
+    git('config', 'user.name', 'ratchet');
+    fs.mkdirSync(path.join(cwd, 'eslint-rules/design-system'), { recursive: true });
+    fs.writeFileSync(
+      path.join(cwd, 'eslint-rules/design-system/index.js'),
+      "export const designSystemRules = {\n  'ds-rule': dsRule,\n};\n",
+    );
+    fs.writeFileSync(path.join(cwd, 'eslint.config.js'), "rules: { 'intent/old-rule': 'error' }\n");
+    writeTree(cwd, tree);
+    git('add', '.');
+    git('commit', '-q', '-m', 'base');
+    return { cwd, git };
+  }
+  // `counted-rule` and `new-rule` take a counted `baseline` option; `ds-rule` and
+  // `new-ds-rule` are design-system rules honored as whole-file exemptions.
+  const config = [
+    {
+      rules: {
+        'intent/old-rule': ['error', { baseline: {} }],
+        'intent/new-rule': ['error', { baseline: {} }],
+        'intent/ds-rule': 'error',
+        'intent/new-ds-rule': 'error',
+      },
+    },
+  ];
+  const read = (cwd, relative) =>
+    JSON.parse(fs.readFileSync(path.join(cwd, baselinesDir, relative), 'utf8'));
+
+  it('rewrites the entry files and prunes emptied directories', () => {
+    const { cwd } = makeUpdateRepo({
+      'old-rule/src/a/A.test.ts.json': { owner: 'ui', reason: 'Legacy', count: 3 },
+      'old-rule/src/b/B.test.ts.json': { count: 1 },
+      'ds-rule/src/C.svelte.json': { owner: 'ui', reason: 'Legacy' },
+    });
+    const result = updateRuleBaselines({
+      cwd,
+      env: {},
+      config,
+      counts: { 'old-rule': { 'src/a/A.test.ts': 2 }, 'ds-rule': {} },
+    });
+    expect(result).toEqual({
+      ref: 'HEAD',
+      changes: {
+        'old-rule': {
+          lowered: [{ file: 'src/a/A.test.ts', from: 3, to: 2 }],
+          removed: ['src/b/B.test.ts'],
+          added: [],
+        },
+        'ds-rule': { lowered: [], removed: ['src/C.svelte'], added: [] },
+      },
+    });
+    expect(
+      fs.readFileSync(path.join(cwd, baselinesDir, 'old-rule/src/a/A.test.ts.json'), 'utf8'),
+    ).toBe('{\n  "owner": "ui",\n  "reason": "Legacy",\n  "count": 2\n}\n');
+    expect(fs.existsSync(path.join(cwd, baselinesDir, 'old-rule/src/b'))).toBe(false);
+    expect(fs.existsSync(path.join(cwd, baselinesDir, 'ds-rule'))).toBe(false);
+    expect(loadBaseline({ cwd })).toEqual({
+      'old-rule': [{ owner: 'ui', reason: 'Legacy', counts: { 'src/a/A.test.ts': 2 } }],
+    });
+  });
+
+  it('refuses growth for a rule enabled at the comparison revision and writes nothing', () => {
+    const tree = {
+      'old-rule/src/A.test.ts.json': { count: 3 },
+      'ds-rule/src/C.svelte.json': { owner: 'ui', reason: 'Legacy' },
+    };
+    const { cwd } = makeUpdateRepo(tree);
+    const update = (counts) => () => updateRuleBaselines({ cwd, env: {}, config, counts });
+    expect(update({ 'old-rule': { 'src/A.test.ts': 1, 'src/B.test.ts': 1 } })).toThrow(
+      /old-rule:\n {2}src\/B\.test\.ts: 0 → 1/,
+    );
+    expect(update({ 'old-rule': { 'src/A.test.ts': 4 } })).toThrow('src/A.test.ts: 3 → 4');
+    expect(update({ 'ds-rule': { 'src/C.svelte': 1, 'src/D.svelte': 1 } })).toThrow(
+      'src/D.svelte: 0 → 1',
+    );
+    expect(read(cwd, 'old-rule/src/A.test.ts.json')).toEqual({ count: 3 });
+    expect(fs.existsSync(path.join(cwd, baselinesDir, 'old-rule/src/B.test.ts.json'))).toBe(false);
+  });
+
+  it('lets a rule new at LINT_BASELINE_BASE_REF establish and raise its baseline', () => {
+    const { cwd, git } = makeUpdateRepo({});
+    git('branch', 'base');
+    fs.writeFileSync(
+      path.join(cwd, 'eslint.config.js'),
+      "rules: { 'intent/old-rule': 'error', 'intent/new-rule': 'error' }\n",
+    );
+    writeTree(cwd, { 'new-rule/src/A.test.ts.json': { count: 1 } });
+    git('add', '-A', '.');
+    git('commit', '-q', '-m', 'add new-rule');
+    const counts = { 'new-rule': { 'src/A.test.ts': 2, 'src/B.test.ts': 1 } };
+    expect(() => updateRuleBaselines({ cwd, env: {}, config, counts })).toThrow(
+      'src/A.test.ts: 1 → 2',
+    );
+    const result = updateRuleBaselines({
+      cwd,
+      env: { LINT_BASELINE_BASE_REF: 'base' },
+      config,
+      counts,
+    });
+    expect(result.changes['new-rule'].added).toEqual([
+      { file: 'src/A.test.ts', from: 1, to: 2 },
+      { file: 'src/B.test.ts', from: 0, to: 1 },
+    ]);
+    expect(read(cwd, 'new-rule/src/A.test.ts.json')).toEqual({ count: 2 });
+    expect(read(cwd, 'new-rule/src/B.test.ts.json')).toEqual({ count: 1 });
+  });
+
+  it('gives a new rule’s added entries the owner and reason its baseline requires', () => {
+    const { cwd, git } = makeUpdateRepo({});
+    git('branch', 'base');
+    fs.writeFileSync(
+      path.join(cwd, 'eslint-rules/design-system/index.js'),
+      "export const designSystemRules = {\n  'ds-rule': dsRule,\n  'new-ds-rule': newDsRule,\n};\n",
+    );
+    writeTree(cwd, {
+      'new-rule/src/A.test.ts.json': { owner: 'presence', reason: 'Real daemon', count: 1 },
+    });
+    git('add', '-A', '.');
+    git('commit', '-q', '-m', 'add rules');
+    const env = { LINT_BASELINE_BASE_REF: 'base' };
+    const dsCounts = { 'new-ds-rule': { 'src/D.svelte': 3 } };
+    expect(() => updateRuleBaselines({ cwd, env, config, counts: dsCounts })).toThrow(
+      /new-ds-rule: new entries need an owner and a reason: pass --owner <team> --reason <why>/,
+    );
+    expect(fs.existsSync(path.join(cwd, baselinesDir, 'new-ds-rule'))).toBe(false);
+    updateRuleBaselines({ cwd, env, config, counts: dsCounts, owner: 'ui', reason: 'Legacy' });
+    expect(read(cwd, 'new-ds-rule/src/D.svelte.json')).toEqual({ owner: 'ui', reason: 'Legacy' });
+
+    // A single owner/reason pair among the existing entries is inherited.
+    updateRuleBaselines({
+      cwd,
+      env,
+      config,
+      counts: { 'new-rule': { 'src/A.test.ts': 1, 'src/B.test.ts': 2 } },
+    });
+    expect(read(cwd, 'new-rule/src/B.test.ts.json')).toEqual({
+      owner: 'presence',
+      reason: 'Real daemon',
+      count: 2,
+    });
   });
 });

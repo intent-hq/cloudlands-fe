@@ -85,9 +85,6 @@ vi.mock('$features/agent/components/agent-avatar/AgentAvatarWithState.svelte', a
   default: (await import('../sidebar/__tests__/mocks/MockSimple.svelte')).default,
 }));
 
-vi.mock('$lib/components/workspace/WorkspacePhaseIndicator.svelte', async () => ({
-  default: (await import('../sidebar/__tests__/mocks/MockSimple.svelte')).default,
-}));
 
 vi.mock('$lib/components/ui/RelativeTime.svelte', async () => ({
   default: (await import('../sidebar/__tests__/mocks/MockSimple.svelte')).default,

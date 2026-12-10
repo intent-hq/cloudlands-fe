@@ -1,7 +1,12 @@
 <script lang="ts">
+  import { responseWorkMark } from './response-work-mark';
   import OperationalWindow from './OperationalWindow.svelte';
   import { useOperationalPanel } from './operational-panel.svelte';
-  import { createWindowItemProjector, type WindowItem } from './operational-window-items';
+  import {
+    createWindowItemProjector,
+    projectGroupHeaders,
+    type WindowItem,
+  } from './operational-window-items';
   import type { ReasoningHistoryItem } from './reasoning-heading';
   import type { ContentBlock, ToolUseBlock, MessageRole } from '$shared/types';
   import type { TextBlockMedia } from '$shared/types/content-block';
@@ -16,13 +21,19 @@
   import { isHydrationPending, mergeHydratedContent } from './block-hydration';
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
-  import { selectCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import {
+    selectCondensedConversation,
+    selectCollapseToolRuns,
+  } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { groupMessageBlocks } from './operational-run-collapse';
   import {
     prepareMessageBlocks,
     renderedBlockText,
     rendersReasoningAsText,
   } from './prepare-message-blocks';
+  import { getResponseActivityContext } from './response-activity-context';
+  import { MESSAGE_PROSE_INSET_CLASS, type AssistantProseInset } from './user-message-surface';
+  import { getResponseVisibleLeaves, isVisibleResponseBlock } from './response-activity';
   import { getProposalFromBlock } from '$shared/types/proposal-resource';
   import { getContentBlockText } from '$shared/utils/content-block-helpers';
   import type { DiagramPrimitive } from '$shared/types/notes-primitives';
@@ -33,6 +44,8 @@
   import CodeBlock from '$lib/components/editor/CodeBlock.svelte';
   import InlineHtmlBlock from '$features/inline-html/InlineHtmlBlock.svelte';
   import MarkdownViewer from '$lib/components/markdown/MarkdownViewer.svelte';
+  import ProviderErrorReply from './ProviderErrorReply.svelte';
+  import { parseProviderErrorText } from './failure-text';
   import AugmentCodeSnippet from '$lib/components/editor/AugmentCodeSnippet.svelte';
   import ChatDiffViewer from './ChatDiffViewer.svelte';
   import { PatchBlockContent } from '$features/file-tracking/components/diff';
@@ -65,6 +78,7 @@
     isOperationalClusterBlock,
     NESTED_REASONING_SECTION_SEAM_CLASS,
     OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS,
+    REQUEST_OPERATIONAL_GUTTER_CLASS,
     OPERATIONAL_GROUP_CHILD_CONTENT_CLASS,
     OPERATIONAL_GROUP_CHILD_ROW_CLASS,
   } from './operational-disclosure-row';
@@ -93,6 +107,8 @@
 
   interface Props {
     content: ContentBlock[];
+    /** Align reply prose with the request column while retaining tool-row columns. */
+    proseInset?: AssistantProseInset;
     isStreaming?: boolean;
     workspaceId?: string;
     role?: MessageRole;
@@ -106,6 +122,7 @@
 
   let {
     content,
+    proseInset = true,
     isStreaming = false,
     workspaceId,
     role = 'assistant',
@@ -113,6 +130,14 @@
     messageId,
     isLastConversationMessage = false,
   }: Props = $props();
+  const responseActivity = getResponseActivityContext();
+  const proseInsetClass = $derived(
+    responseActivity?.flushProse
+      ? 'min-w-0 max-w-full'
+      : proseInset === 'message'
+        ? MESSAGE_PROSE_INSET_CLASS
+        : OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS,
+  );
   const mediaAgent$ = $derived(selectAgentSession(agentId ?? ''));
   const allowFileMedia = $derived(
     !agentId || (!!$mediaAgent$ && !hasNodeOwnedAgentPath($mediaAgent$)),
@@ -121,11 +146,17 @@
   const operationalPanel = useOperationalPanel();
   const rendererId = $props.id();
   const rowScope = $derived(messageId ?? rendererId);
-  const projectWindowItems = $derived(
+  const projectCanonicalItems = $derived(
     operationalPanel.state(`projection:${rowScope}`, () => ({
       project: createWindowItemProjector(),
     })).project,
   );
+  function projectWindowItems(...args: Parameters<ReturnType<typeof createWindowItemProjector>>) {
+    return projectGroupHeaders(
+      projectCanonicalItems(...args),
+      !sharedResponse || !!responseActivity?.expanded,
+    );
+  }
 
   // Lazy full-block hydration (§5.5 slim projection →
   // agent.getMessageBlock): substitute cached full blocks for slim-truncated
@@ -147,6 +178,12 @@
     return blockId ? isHydrationPending($hydratedBlocks$, messageId, [blockId]) : false;
   }
 
+  const reasoningAsText = $derived(
+    responseActivity?.enabled
+      ? (responseActivity.reasoningAsText ?? false)
+      : rendersReasoningAsText($mediaAgent$),
+  );
+
   // One shared preparation step (also used by chat search) so search block
   // paths always address the rendered rows.
   const blocks = $derived(
@@ -154,18 +191,50 @@
       role,
       workspaceId,
       isStreaming,
-      reasoningAsText: rendersReasoningAsText($mediaAgent$),
+      reasoningAsText,
     }),
   );
 
   // Group content blocks by <group:Name> tags at the ContentBlock level.
   const collapseToolRuns$ = selectCollapseToolRuns();
-  const groupedBlocks = $derived(groupMessageBlocks(blocks, isStreaming, $collapseToolRuns$));
+  const condensed$ = selectCondensedConversation();
+  const sharedResponse = $derived(role === 'assistant' && responseActivity?.enabled);
+  const groupedBlocks = $derived(
+    groupMessageBlocks(
+      blocks,
+      isStreaming,
+      (role === 'assistant' || !$condensed$) && $collapseToolRuns$ && !sharedResponse,
+    ),
+  );
+  const answerLeaves = $derived(
+    sharedResponse
+      ? getResponseVisibleLeaves(
+          groupedBlocks,
+          messageId === responseActivity?.answerMessageId,
+          false,
+        )
+      : undefined,
+  );
+  const workMark = (block: RenderContentBlock, textOnly = false) =>
+    responseWorkMark(block, sharedResponse, answerLeaves, textOnly);
+  const responseLeaves = $derived(
+    sharedResponse && !responseActivity?.expanded
+      ? getResponseVisibleLeaves(
+          groupedBlocks,
+          messageId === responseActivity?.answerMessageId,
+          messageId === responseActivity?.latestToolMessageId,
+        )
+      : undefined,
+  );
+
+  const isVisibleInResponse = (block: RenderContentBlock) =>
+    isVisibleResponseBlock(block, responseLeaves);
 
   function isVisibleGroupChild(block: RenderContentBlock): boolean {
     return (
-      block.type !== 'tool_result' ||
-      isStandaloneToolResult(toolResultClassification, block as ContentBlock)
+      isVisibleInResponse(block) &&
+      (block.type !== 'tool_result' ||
+        isStandaloneToolResult(toolResultClassification, block as ContentBlock))
     );
   }
 
@@ -241,6 +310,7 @@
         line: detail.line,
         openInAdjacentPanel: detail.openInAdjacentPanel ?? false,
         sourcePanelId: detail.sourcePanelId,
+        preferDiffIfChanged: true,
       }),
     );
   }
@@ -303,6 +373,7 @@
   }
 
   function isVisibleTopLevelBlock(block: RenderContentBlock): boolean {
+    if (!isVisibleInResponse(block)) return false;
     if (block.type === 'content_group') return true;
     const contentBlock = block as ContentBlock;
     if (isNavLinkBlock(contentBlock)) {
@@ -338,8 +409,8 @@
   media: TextBlockMedia | undefined = undefined,
   contentBlockKey = '',
 )}
-  {#if insetProse}
-    <div class={OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS}>
+  {#if insetProse && proseInset}
+    <div class={proseInsetClass}>
       {@render renderParsedContentBlockBody(parsedBlock, insetProse, media, contentBlockKey)}
     </div>
   {:else}
@@ -416,6 +487,7 @@
   {:else if parsedBlock.type === 'video' && parsedBlock.metadata?.videoData}
     {@const video = parsedBlock.metadata.videoData}
     <ChatVideoBlock
+      {workspaceId}
       {allowFileMedia}
       canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
       source={video.source}
@@ -491,13 +563,21 @@
   {:else if block.type === 'text' && renderedBlockText(block)}
     {@const blockText = renderedBlockText(block)}
     {@const parsedContent = parsedContentMap.get(parsedKey) || []}
+    {@const providerError =
+      $condensed$ && role === 'assistant' && !isStreaming
+        ? parseProviderErrorText(blockText)
+        : null}
     <div class="w-full" in:fly={{ axis: 'y', distance: 10, tier: 'moderate' }}>
-      {#if isStreaming}
+      {#if providerError}
+        <ProviderErrorReply
+          error={providerError}
+          {workspaceId}
+          class={nested || !proseInset ? '' : proseInsetClass}
+        />
+      {:else if isStreaming}
         <!-- During streaming, use simple text display to avoid expensive markdown processing -->
         <div
-          class="streaming-text whitespace-pre-wrap {nested
-            ? ''
-            : OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS}"
+          class="streaming-text whitespace-pre-wrap {nested || !proseInset ? '' : proseInsetClass}"
           data-assistant-prose={nested ? undefined : 'static-streaming'}
         >
           {blockText}
@@ -517,7 +597,7 @@
         {@const cleanedText = parseSuggestedPrompts(blockText).cleanedContent}
         {#if cleanedText.trim()}
           <div
-            class={nested ? undefined : OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS}
+            class={nested || !proseInset ? undefined : proseInsetClass}
             data-assistant-prose={nested ? undefined : 'static-fallback'}
           >
             <MarkdownViewer
@@ -551,6 +631,7 @@
     </div>
   {:else if block.type === 'video' && block.source}
     <ChatVideoBlock
+      {workspaceId}
       {allowFileMedia}
       canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
       source={block.source}
@@ -619,6 +700,7 @@
                 />
               {:else if nestedBlock.type === 'video' && nestedBlock.source}
                 <ChatVideoBlock
+                  {workspaceId}
                   {allowFileMedia}
                   canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
                   source={nestedBlock.source}
@@ -660,6 +742,7 @@
       />
     {:else}
       <ThinkingBlock
+        forceExpanded={($condensed$ && !$collapseToolRuns$) || !!sharedResponse}
         {searchPath}
         saved={operationalPanel.state(rowKey, () => ({}))}
         {allowFileMedia}
@@ -710,16 +793,20 @@
       nested
         ? isOperationalClusterBlock(childBlock)
           ? OPERATIONAL_GROUP_CHILD_ROW_CLASS
-          : OPERATIONAL_GROUP_CHILD_CONTENT_CLASS
+          : proseInset === true
+            ? OPERATIONAL_GROUP_CHILD_CONTENT_CLASS
+            : 'min-w-0 max-w-full'
         : ''
     }`}
-    style:padding-left={nested && !isOperationalClusterBlock(childBlock)
+    style:padding-left={proseInset === true && nested && !isOperationalClusterBlock(childBlock)
       ? 'calc(var(--operational-row-inline-padding) + var(--operational-leading-slot-size) + var(--operational-leading-gap))'
       : undefined}
     data-message-content-block={childBlock.type}
     data-chat-search-block-path={childBlock.type === 'tool_result'
       ? undefined
       : chatSearchBlockPath(groupIndex, childIndex)}
+    data-response-work={workMark(childBlock, true)}
+    data-response-work-row={workMark(childBlock)}
     data-response-group-child
     data-reasoning-section-start={reasoningSectionStart || undefined}
     data-reasoning-section-boundary={reasoningSectionBoundary || undefined}
@@ -742,7 +829,20 @@
 {#snippet renderWindowItem(item: WindowItem, admitted: boolean)}
   {@const block = item.block}
   {@const blockIndex = item.blockIndex}
-  {#if block.type === 'content_group'}
+  {#if block.type === 'content_group' && sharedResponse && !responseActivity?.expanded}
+    <OperationalWindow
+      scope={`${rowScope}:group:${item.key}`}
+      items={projectWindowItems(
+        block.children,
+        rowScope,
+        isVisibleGroupChild,
+        block,
+        blockIndex,
+        false,
+      )}
+      row={renderWindowItem}
+    />
+  {:else if block.type === 'content_group'}
     {@const group = block}
     <div
       class={getOperationalClusterSpacingClass(groupedBlocks, blockIndex, isVisibleTopLevelBlock)}
@@ -761,6 +861,7 @@
         searchPath={chatSearchBlockPath(blockIndex)}
         reasoningPhase={group.isReasoningPhase}
         collapsedRun={group.collapsedRun}
+        forceExpanded={($condensed$ && !$collapseToolRuns$) || !!sharedResponse}
         adjacentOperationalRow={isAdjacentOperationalClusterRow(
           groupedBlocks,
           blockIndex,
@@ -797,6 +898,8 @@
         ? ''
         : getOperationalClusterSpacingClass(groupedBlocks, blockIndex, isVisibleTopLevelBlock)}
       data-operational-cluster-row={isOperationalClusterBlock(block) ? block.type : undefined}
+      data-response-work={workMark(block, true)}
+      data-response-work-row={workMark(block)}
       data-message-content-block={block.type}
       data-chat-search-block-path={block.type === 'text' || block.type === 'thinking'
         ? chatSearchBlockPath(blockIndex)
@@ -818,6 +921,19 @@
   {/if}
 {/snippet}
 
-<div class="flex flex-col gap-0" style="contain: layout style paint;" data-operational-stack>
+<div
+  class="flex flex-col gap-0 {sharedResponse && proseInset === 'message'
+    ? REQUEST_OPERATIONAL_GUTTER_CLASS
+    : ''}"
+  style="contain: layout style paint;"
+  data-operational-stack
+>
   <OperationalWindow items={windowItems} scope={rowScope} row={renderWindowItem} />
 </div>
+
+<style>
+  [data-response-work] :global(.markdown-viewer),
+  [data-response-work] :global(.markdown-content) {
+    color: hsl(var(--muted-foreground));
+  }
+</style>

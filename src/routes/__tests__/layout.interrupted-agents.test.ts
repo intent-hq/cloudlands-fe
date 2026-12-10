@@ -28,7 +28,8 @@ const interruptedService = vi.hoisted(() => ({
   installedClient: null as unknown,
 }));
 
-vi.mock('$app/navigation', () => ({
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: vi.fn(),
   beforeNavigate: vi.fn(),
   afterNavigate: vi.fn(),

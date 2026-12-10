@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { PROVIDERS_CHANNELS } from '$shared/ipc/channels';
 import { m } from '$shared/paraglide/messages.js';
 import { warmImport } from '../../../test/warm-import';
@@ -59,40 +59,46 @@ async function buildState(fileSpecialists: object[]) {
   const { MOCK_PROVIDER_CATALOG } = await import('../../../test/fixtures/provider-catalog.fixture');
   const { initialState: daemonHealthInitialState } =
     await import('$store/renderer/slices/daemon-health/daemon-health-slice');
-  return {
-    // The add-profile dialog reads the daemon transport; the real store always
-    // registers this slice.
-    daemonHealth: { ...daemonHealthInitialState },
-    providerCatalog: providerCatalogReducer(
-      providerCatalogInitialState,
-      providerCatalogLoaded(MOCK_PROVIDER_CATALOG),
-    ),
-    providerSettings: {
-      ...providerSettingsInitialState,
-      enabledProviders: { 'claude-code': true, codex: true },
-      nonDisableableProviderIds: [],
-    },
-    model: { ...modelInitialState, defaultProviderId: 'auggie', providerModels: {} },
-    specialists: {
-      ...specialistsInitialState,
-      fileSpecialists: createCollection('id', fileSpecialists as never[]),
-    },
-    featureCodes: { activeFeatures: [], initialized: true },
-    githubAuth: { isAuthenticated: false },
-    agentAvailability: {
-      ...availabilityInitialState,
-      providerStatusMap: {
-        auggie: { available: true, authenticated: true },
-        'claude-code': { available: true, authenticated: true },
-        codex: { available: true, authenticated: true },
+  const { withHostEnabledProviders } =
+    await import('../../../test/fixtures/host-enabled-providers');
+  // The host's list is what turns a provider on.
+  return withHostEnabledProviders(
+    {
+      // The add-profile dialog reads the daemon transport; the real store always
+      // registers this slice.
+      daemonHealth: { ...daemonHealthInitialState },
+      providerCatalog: providerCatalogReducer(
+        providerCatalogInitialState,
+        providerCatalogLoaded(MOCK_PROVIDER_CATALOG),
+      ),
+      providerSettings: {
+        ...providerSettingsInitialState,
+        enabledProviders: { 'claude-code': true, codex: true },
+        nonDisableableProviderIds: [],
       },
-      providerLoadingMap: { auggie: false, 'claude-code': false, codex: false },
-      providerUserInfoLoadingMap: {},
-      hasCheckedOnce: true,
-      watchedTerminalIds: [],
-      npxStatus: null,
+      model: { ...modelInitialState, defaultProviderId: 'auggie', providerModels: {} },
+      specialists: {
+        ...specialistsInitialState,
+        fileSpecialists: createCollection('id', fileSpecialists as never[]),
+      },
+      featureCodes: { activeFeatures: [], initialized: true },
+      githubAuth: { isAuthenticated: false },
+      agentAvailability: {
+        ...availabilityInitialState,
+        providerStatusMap: {
+          auggie: { available: true, authenticated: true },
+          'claude-code': { available: true, authenticated: true },
+          codex: { available: true, authenticated: true },
+        },
+        providerLoadingMap: { auggie: false, 'claude-code': false, codex: false },
+        providerUserInfoLoadingMap: {},
+        hasCheckedOnce: true,
+        watchedTerminalIds: [],
+        npxStatus: null,
+      },
     },
-  };
+    ['claude-code', 'codex'],
+  );
 }
 
 const providerStatus = { available: true, authenticated: true };
@@ -402,7 +408,10 @@ describe('ProviderSelector profiles entry point', () => {
     return result;
   }
 
-  async function openProviderMenu(result: ReturnType<typeof render>, providerName: string) {
+  async function openProviderMenu(
+    result: { getByRole: typeof screen.getByRole },
+    providerName: string,
+  ) {
     await fireEvent.click(
       result.getByRole('button', { name: `Provider actions for ${providerName}` }),
     );
@@ -459,19 +468,21 @@ describe('ProviderSelector profiles entry point', () => {
     ).toBeNull();
   });
 
-  it("opens the page's Default configuration dialog from the pinned Default row", async () => {
+  it('keeps Default configuration actions in the provider menu while the Default row has none', async () => {
     const result = await renderWithCatalog({ codex: true }, { loadStatus: 'failure' });
     const row = await waitFor(() => result.getByTestId('provider-default-row'));
-    await fireEvent.click(
-      within(row).getByRole('button', {
+    expect(
+      within(row).queryByRole('button', {
         name: m.settings_providerProfiles_actions_ariaLabel({ name: 'Main account' }),
       }),
-    );
+    ).toBeNull();
+    const menu = await openProviderMenu(result, 'OpenAI Codex');
+    expect(
+      within(menu).getByRole('menuitem', { name: m.settings_providers_recheck_label() }),
+    ).toBeTruthy();
     mocks.dispatch.mockClear();
     await fireEvent.click(
-      await waitFor(() =>
-        result.getByRole('menuitem', { name: m.settings_providerProfiles_edit_label() }),
-      ),
+      within(menu).getByRole('menuitem', { name: m.settings_providerDefault_menu_label() }),
     );
     const dialog = await waitFor(() => result.getByRole('dialog'));
     expect(
@@ -483,6 +494,24 @@ describe('ProviderSelector profiles entry point', () => {
     expect(mocks.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'providerProfiles/requested' }),
     );
+  });
+
+  it('groups only Default configuration actions under the Default heading', async () => {
+    const result = await renderWithCatalog({ codex: true });
+    const menu = await openProviderMenu(result, 'OpenAI Codex');
+    const heading = within(menu).getByTestId('provider-default-menu-heading');
+    const group = within(menu).getByRole('group', { name: heading.textContent?.trim() });
+    const inGroup = (name: string) => within(group).queryByRole('menuitem', { name }) !== null;
+    expect(inGroup(m.settings_providerDefault_menu_label())).toBe(true);
+    expect(inGroup(m.settings_providers_recheck_label())).toBe(true);
+    expect(inGroup(m.settings_providerProfiles_add_label())).toBe(false);
+    expect(inGroup(m.settings_providers_disable())).toBe(false);
+    expect(
+      within(menu).getByRole('menuitem', { name: m.settings_providerProfiles_add_label() }),
+    ).toBeTruthy();
+    expect(
+      within(menu).getByRole('menuitem', { name: m.settings_providers_disable() }),
+    ).toBeTruthy();
   });
 
   it('opens the add-profile dialog from the provider actions menu', async () => {

@@ -44,6 +44,8 @@ import type {
   ProviderProfileFailure,
 } from '$shared/provider-profiles';
 import { invalidateProviderAuthStatus } from '$features/providers/provider-auth-status.client';
+import { isProviderAuthFlowSupported } from '$features/providers/provider-auth-flow.client';
+import { claudeAuthFlowRequested } from '$features/providers/provider-auth-flow-slice';
 import { runProviderTestPrompt } from '$features/providers/provider-test-prompt.client';
 import {
   buildCreatePayload,
@@ -104,6 +106,8 @@ export interface ProviderProfileSetupDeps {
   authStatus(providerRef: string): Promise<{ authenticated?: boolean; email?: string }>;
   /** `host.providerTestPrompt` for a profile reference: true when it answered. */
   testPrompt(providerRef: string): Promise<boolean>;
+  /** Whether the daemon advertises `server.capabilities.providerAuthFlow >= 1`. */
+  supportsGuidedAuthFlow?: () => Promise<boolean>;
   now(): number;
   random?: RandomSource;
 }
@@ -153,6 +157,7 @@ const defaultProviderProfileSetupDeps: ProviderProfileSetupDeps = {
   async testPrompt(providerRef) {
     return (await runProviderTestPrompt({ providerId: providerRef })).ok;
   },
+  supportsGuidedAuthFlow: isProviderAuthFlowSupported,
   now: () => Date.now(),
 };
 
@@ -247,13 +252,14 @@ function* waitForSignIn(
   }
 }
 
-/** Create the saved folder, open the terminal sign-in on it, and wait. */
+/** Create the saved folder, open guided sign-in (or terminal fallback), and wait. */
 function* signIn(
   deps: ProviderProfileSetupDeps,
   setupId: string,
   provider: ProfileProvider,
   profile: ProviderProfile,
   folder: string,
+  useTerminal = false,
 ) {
   const deviceAuth = provider === 'codex';
   yield* put(changed(setupId, { phase: 'openingTerminal', deviceAuth, failure: undefined }));
@@ -266,6 +272,24 @@ function* signIn(
       changed(setupId, { phase: 'failed', failure: { kind: 'folderFailed', path: folder } }),
     );
     return;
+  }
+  if (provider === 'claude' && !useTerminal && deps.supportsGuidedAuthFlow) {
+    const guided = yield* call(deps.supportsGuidedAuthFlow);
+    if (guided) {
+      yield* put(
+        claudeAuthFlowRequested(
+          { providerId: 'claude-code', mode: 'authLogin', profileId: profile.id },
+          {
+            kind: 'profileFolderLogin',
+            providerId: 'claude-code',
+            profileId: profile.id,
+            profileName: profile.name,
+          },
+        ),
+      );
+      yield* put(changed(setupId, { phase: 'guidedSignIn' }));
+      return;
+    }
   }
   let terminalId: string;
   try {
@@ -438,7 +462,7 @@ function* runSavedFolderSignIn(
   deps: ProviderProfileSetupDeps,
   action: ReturnType<typeof providerProfileSavedFolderSignInRequested>,
 ) {
-  const [{ setupId, profileId }] = action.payload;
+  const [{ setupId, profileId, useTerminal }] = action.payload;
   const profile = yield* selectProviderProfile.effect(profileId);
   const provider = profile ? profileProviderFromBaseId(profile.baseProviderId) : undefined;
   const folder = profile && provider ? savedFolderPath(provider, profile.env) : undefined;
@@ -453,7 +477,7 @@ function* runSavedFolderSignIn(
     return;
   }
   yield* put(changed(setupId, { phase: 'openingTerminal', profileId, folder }));
-  yield* call(signIn, deps, setupId, provider, profile, folder);
+  yield* call(signIn, deps, setupId, provider, profile, folder, useTerminal === true);
 }
 
 function* runSecretRetry(

@@ -4,6 +4,7 @@ import type { WorkspaceEvent } from '$features/events/types';
 import { shouldShowWorkspaceActivityEvent } from '$features/log/utils/activity-event-visibility';
 import { getActivityLabel } from '$features/events/activity-labels';
 import { isSpecNote } from '$shared/constants/notes';
+import { specDisplayTitle } from '$lib/notes/spec-title';
 import { TASK_LINK_REGEX_FLEXIBLE } from '$shared/constants/intent-links';
 import { EXCLUDED_STATUSES, IN_PROGRESS_STATUSES, type TaskStats } from '$shared/utils/task-stats';
 import {
@@ -24,7 +25,7 @@ export { isSpecNote };
  * Get display title for a note
  */
 export function getNoteTitle(note: Note): string {
-  if (isSpecNote(note.id)) return 'Spec';
+  if (isSpecNote(note.id)) return specDisplayTitle(note.title);
   return note.title || m.workspace_links_untitled_label();
 }
 

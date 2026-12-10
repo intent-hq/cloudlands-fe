@@ -12,11 +12,7 @@ import { BackendError } from './backend-transport-types';
  * `backend-transport-types.ts` for the transport interface.
  */
 import { m } from '$shared/paraglide/messages.js';
-import {
-  assertRemoteRequestEnabled,
-  needsPlacementPolicy,
-  prepareNodeRequest,
-} from './node-placement-policy';
+import { needsPlacementPolicy, prepareNodeRequest } from './node-placement-policy';
 import { resolveBackendTransport } from './backend-transport-factory';
 import type { BackendNotification, BackendRequestOptions } from './backend-transport-types';
 import type { RepositoryRootIdentity } from '$shared/types/repository-context';
@@ -81,9 +77,6 @@ export async function backendRequest<T = unknown>(
     const transport = resolveBackendTransport();
     if (needsPlacementPolicy(method, params)) {
       const { store } = await import('$store/renderer/store');
-      // Read the strict boolean afresh without importing renderer selector declarations
-      // into the main-process compilation graph shared by this client boundary.
-      const remoteEnabled = () => store.state.userPreferences?.labsRemoteAgentsEnabled === true;
       const generation = store.state.daemonHealth?.connectionGeneration;
       const checkConnection = () => {
         if (
@@ -105,15 +98,8 @@ export async function backendRequest<T = unknown>(
         checkConnection();
         return result;
       };
-      params = await prepareNodeRequest(
-        method,
-        params,
-        request,
-        remoteEnabled,
-        observeCapabilities,
-      );
+      params = await prepareNodeRequest(method, params, request, observeCapabilities);
       checkConnection();
-      assertRemoteRequestEnabled(method, params, remoteEnabled());
     }
     return await transport.request<T>(method, params, options);
   } catch (error) {
@@ -142,6 +128,22 @@ export async function readBackendPrincipal() {
   if (transport !== resolveBackendTransport())
     throw new BackendError({ code: 'UNAVAILABLE', message: 'Backend transport changed' });
   return result;
+}
+
+/**
+ * The current connection's acknowledged `client.hello` result. Use it for
+ * capability, protocol-version and own-clientId reads: an outgoing hello starts a
+ * new handshake generation, which retires PR monitor sessions on the browser
+ * transport. Send `client.hello` only to re-present identity or capabilities.
+ */
+export async function readBackendHello<T = unknown>(): Promise<T> {
+  const transport = resolveBackendTransport();
+  if (!transport.readHello)
+    throw new BackendError({ code: 'UNAVAILABLE', message: 'Handshake read unavailable' });
+  const result = await transport.readHello();
+  if (transport !== resolveBackendTransport())
+    throw new BackendError({ code: 'UNAVAILABLE', message: 'Backend transport changed' });
+  return result as T;
 }
 
 /** Observe node capabilities on one current transport without issuing client.hello. */
@@ -195,17 +197,13 @@ let liveStateCapabilityPromise: Promise<boolean> | null = null;
  * callers fall back to runtime first-push detection (the safety net is never
  * regressed when the flag is absent or hello fails).
  *
- * Identity note (§5.17): the empty params here are safe — the main-process
- * JsonRpcClient merges the persisted stable `clientId` into EVERY
- * `client.hello` it forwards, so this probe re-presents the same identity
- * rather than minting a fresh one (which would orphan `drafts.*` state,
- * §5.16).
+ * Reads the acknowledged handshake, so it never renegotiates the connection.
  */
 export function detectLiveStateCapability(): Promise<boolean> {
   if (!liveStateCapabilityPromise) {
-    liveStateCapabilityPromise = backendRequest<{
+    liveStateCapabilityPromise = readBackendHello<{
       server?: { capabilities?: ServerCapabilities };
-    }>('client.hello', {})
+    }>()
       .then((result) => result?.server?.capabilities?.liveState === true)
       .catch(() => false);
   }

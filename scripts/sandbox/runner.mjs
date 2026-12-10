@@ -75,12 +75,19 @@ export function describeReadinessFailure(failure) {
       return `Vite's dependency optimizer failed:\n${failure.message}`;
     case 'esbuild-crashed':
       return `esbuild crashed while optimizing dependencies:\n${failure.message}`;
+    case 'page-error':
+      return 'the preview page threw an uncaught error.';
     default:
       return `Unknown readiness failure ${JSON.stringify(failure)}.`;
   }
 }
 
-export function createReadinessWatch() {
+function withPageErrors(message, pageErrors) {
+  if (pageErrors.length === 0) return message;
+  return `${message}\nPage reported console errors:\n${pageErrors.join('\n')}`;
+}
+
+export function createReadinessWatch({ pageErrors = [] } = {}) {
   const failures = [];
   let reject;
   const failed = new Promise((_, rejectWith) => {
@@ -90,7 +97,12 @@ export function createReadinessWatch() {
   const error = () => {
     const [failure] = failures;
     return failure
-      ? new Error(`Sandbox readiness failed: ${describeReadinessFailure(failure)}`)
+      ? new Error(
+          withPageErrors(
+            `Sandbox readiness failed: ${describeReadinessFailure(failure)}`,
+            pageErrors,
+          ),
+        )
       : undefined;
   };
   return {
@@ -160,7 +172,7 @@ function integerOption(flag, value, { min = 1, max = Number.MAX_SAFE_INTEGER } =
   return parsed;
 }
 
-function normalizeBaseUrl(value) {
+export function normalizeBaseUrl(value) {
   let url;
   try {
     url = new URL(value);
@@ -255,7 +267,7 @@ export function buildSandboxUrl(baseUrl, options) {
   return url.href;
 }
 
-export async function startSandboxServer({ onReadinessFailure } = {}) {
+export async function startSandboxServer({ onReadinessFailure, plugins = [] } = {}) {
   const environment = {
     INTENT_UI_PREVIEW: '1',
     INTENT_BUILD_TARGET: 'web',
@@ -278,6 +290,7 @@ export async function startSandboxServer({ onReadinessFailure } = {}) {
     server = await createServer({
       customLogger: logger,
       cacheDir,
+      plugins,
       server: { host: '127.0.0.1', strictPort: false, watch: { ignored: ['**/*'] } },
     });
     debug('starting Vite server');
@@ -305,7 +318,89 @@ export async function startSandboxServer({ onReadinessFailure } = {}) {
   }
 }
 
-async function waitForSandboxPage(page, options, url, consoleErrors, readiness) {
+// CatalogScene sets this on every failure path. data-preview-status alone is not
+// unique: GitHubLinkCard uses it for its own link-preview state.
+const SCENE_ERROR_SELECTOR = '[data-preview-stability="error"]';
+
+// Returns the scene's role="alert" text, or null while the scene is healthy.
+function readSceneError(page) {
+  return page.evaluate((selector) => {
+    const scene = document.querySelector(selector);
+    if (!scene) return null;
+    const alert = scene.querySelector('[role="alert"]');
+    const text = alert?.textContent?.replace(/\s+/g, ' ').trim();
+    return text || 'The scene reported an error without a message.';
+  }, SCENE_ERROR_SELECTOR);
+}
+
+async function waitForSceneMarker(page, marker, options, pageErrors, readiness) {
+  try {
+    await readiness.race(
+      page
+        .locator(`[data-preview-${marker}="true"], ${SCENE_ERROR_SELECTOR}`)
+        .waitFor({ timeout: options.timeout }),
+    );
+  } catch {
+    throw (
+      readiness.error() ??
+      new Error(
+        withPageErrors(
+          `Timed out after ${options.timeout}ms waiting for scene “${options.scene}” state “${options.state}” to become ${marker}.`,
+          pageErrors,
+        ),
+      )
+    );
+  }
+  const sceneError = await readiness.race(readSceneError(page));
+  if (sceneError) {
+    throw new Error(
+      withPageErrors(
+        `Scene “${options.scene}” state “${options.state}” reported an error: ${sceneError}`,
+        pageErrors,
+      ),
+    );
+  }
+}
+
+// Collects console errors, uncaught page errors and Vite readiness failures for
+// one page. Create it before the dev server starts so server log failures
+// reach it too; attach it once the page exists.
+export function createPageWatch({ allowConsoleErrors = false, ignoreConsoleError } = {}) {
+  const consoleErrors = [];
+  const readiness = createReadinessWatch({ pageErrors: consoleErrors });
+  let pageReady = false;
+  return {
+    consoleErrors,
+    readiness,
+    markReady() {
+      pageReady = true;
+    },
+    attach(page) {
+      page.on('console', (message) => {
+        if (message.type() !== 'error' || ignoreConsoleError?.(message)) return;
+        consoleErrors.push(`console: ${message.text()}`);
+      });
+      page.on('pageerror', (error) => {
+        consoleErrors.push(`page: ${error.message}`);
+        // A render throw can freeze the scene before it shows an error, and the run
+        // fails on this error anyway, so stop waiting now. After readiness the final
+        // console-error check reports it.
+        if (!pageReady && !allowConsoleErrors) readiness.record({ kind: 'page-error' });
+      });
+      page.on('response', (response) => {
+        readiness.record(
+          classifyModuleResponse({
+            url: response.url(),
+            status: response.status(),
+            statusText: response.statusText(),
+          }),
+        );
+      });
+    },
+  };
+}
+
+export async function waitForSandboxPage(page, options, url, pageErrors, readiness) {
   await readiness.race(page.goto(url, { waitUntil: 'domcontentloaded', timeout: options.timeout }));
   await readiness.race(
     page.waitForFunction(() => Boolean(window.__INTENT_PREVIEW__), undefined, {
@@ -325,45 +420,34 @@ async function waitForSandboxPage(page, options, url, consoleErrors, readiness) 
     );
   }
 
-  try {
-    await readiness.race(
-      page.locator('[data-preview-ready="true"]').waitFor({ timeout: options.timeout }),
-    );
-  } catch {
-    throw (
-      readiness.error() ??
-      new Error(
-        `Timed out after ${options.timeout}ms waiting for scene “${options.scene}” state “${options.state}” to become ready.`,
-      )
-    );
-  }
-  await waitForSandboxStability(page, options, readiness);
+  await waitForSceneMarker(page, 'ready', options, pageErrors, readiness);
+  await waitForSceneMarker(page, 'stable', options, pageErrors, readiness);
 
-  if (!options.allowConsoleErrors && consoleErrors.length > 0) {
-    throw new Error(`Page reported console errors:\n${consoleErrors.join('\n')}`);
+  if (!options.allowConsoleErrors && pageErrors.length > 0) {
+    throw new Error(`Page reported console errors:\n${pageErrors.join('\n')}`);
   }
 }
 
-async function waitForSandboxStability(page, options, readiness) {
-  try {
-    await readiness.race(
-      page.locator('[data-preview-stable="true"]').waitFor({ timeout: options.timeout }),
-    );
-  } catch {
-    throw (
-      readiness.error() ??
-      new Error(
-        `Timed out after ${options.timeout}ms waiting for scene “${options.scene}” state “${options.state}” to become stable.`,
-      )
-    );
-  }
-}
-
-async function waitForResponsiveLayout(page, options, readiness) {
-  await waitForSandboxStability(page, options, readiness);
+async function waitForResponsiveLayout(page, options, pageErrors, readiness) {
+  await waitForSceneMarker(page, 'stable', options, pageErrors, readiness);
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
+}
+
+// Use Playwright's default chromium-headless-shell (matching test:ct and test:playwright).
+// Opting into `channel: 'chromium'` runs full Chrome for Testing, whose GPU/renderer child
+// processes crash (SEGV_ACCERR / SIGABRT) on Linux arm64 64k-page dev hosts.
+export function sandboxBrowserLaunchOptions({ args } = {}) {
+  return {
+    headless: true,
+    ...(args?.length ? { args: [...args] } : {}),
+  };
+}
+
+export async function launchSandboxBrowser(options) {
+  const { chromium } = await import('playwright');
+  return chromium.launch(sandboxBrowserLaunchOptions(options));
 }
 
 export async function runSandbox(options, action) {
@@ -380,7 +464,8 @@ export async function runSandbox(options, action) {
   };
   process.once('SIGINT', handleInterrupt);
 
-  const readiness = createReadinessWatch();
+  const watch = createPageWatch({ allowConsoleErrors: options.allowConsoleErrors });
+  const { consoleErrors, readiness } = watch;
   try {
     server = options.baseUrl
       ? undefined
@@ -388,35 +473,22 @@ export async function runSandbox(options, action) {
     const baseUrl = options.baseUrl ?? server.baseUrl;
     const url = buildSandboxUrl(baseUrl, options);
     debug(`opening ${url}`);
-    const { chromium } = await import('playwright');
-    browser = await chromium.launch({ headless: true, channel: 'chromium' });
+    browser = await launchSandboxBrowser();
     debug('Chromium started');
     const context = await browser.newContext({
       viewport: { width: options.width, height: 900 },
       deviceScaleFactor: options.scale,
     });
     const page = await context.newPage();
-    const consoleErrors = [];
-    page.on('console', (message) => {
-      if (message.type() === 'error') consoleErrors.push(`console: ${message.text()}`);
-    });
-    page.on('pageerror', (error) => consoleErrors.push(`page: ${error.message}`));
-    page.on('response', (response) => {
-      readiness.record(
-        classifyModuleResponse({
-          url: response.url(),
-          status: response.status(),
-          statusText: response.statusText(),
-        }),
-      );
-    });
+    watch.attach(page);
     await waitForSandboxPage(page, options, url, consoleErrors, readiness);
+    watch.markReady();
     debug('preview ready');
     const result = await action({
       page,
       url,
       consoleErrors,
-      waitForStability: () => waitForResponsiveLayout(page, options, readiness),
+      waitForStability: () => waitForResponsiveLayout(page, options, consoleErrors, readiness),
     });
     await page.waitForTimeout(0);
     if (!options.allowConsoleErrors && consoleErrors.length > 0) {

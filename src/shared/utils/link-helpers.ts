@@ -14,6 +14,19 @@ export function isGithubLinkDefaultAction(value: unknown): value is GithubLinkDe
   return GITHUB_LINK_DEFAULT_ACTIONS.includes(value as GithubLinkDefaultAction);
 }
 
+export const TERMINAL_LINK_DEFAULT_ACTIONS = [
+  'show-choices',
+  'open-in-browser',
+  'open-in-app',
+  'copy-link',
+] as const;
+
+export type TerminalLinkDefaultAction = (typeof TERMINAL_LINK_DEFAULT_ACTIONS)[number];
+
+export function isTerminalLinkDefaultAction(value: unknown): value is TerminalLinkDefaultAction {
+  return TERMINAL_LINK_DEFAULT_ACTIONS.includes(value as TerminalLinkDefaultAction);
+}
+
 /** Modifier key flags extracted from a mouse or keyboard event. */
 interface ModifierFlags {
   metaKey?: boolean;
@@ -40,10 +53,18 @@ export interface LinkHandlerOptions {
   modifiers?: ModifierFlags;
   /** Force external browser even for HTTP/HTTPS links */
   forceExternal?: boolean;
+  /** Terminal and script output web links: plain click runs the terminal link default action (the menu by default); Cmd/Ctrl+Click opens in app. */
+  showActionMenuForWebLinks?: boolean;
+  /** Always show LinkActionMenu for web links (terminal right-click). */
+  showLinkChoices?: boolean;
+  /** Override the persisted plain-click action for terminal web links. */
+  terminalLinkDefaultAction?: TerminalLinkDefaultAction;
   /** Enter the target workspace and show links in its file, note, or browser panel. */
   openInWorkspace?: boolean;
   /** Override the persisted plain-click action for GitHub issue and PR links. */
   githubLinkDefaultAction?: GithubLinkDefaultAction;
+  /** Element to restore focus to when a link action menu closes (overrides `event.target`). */
+  returnFocusElement?: HTMLElement | null;
   /** Custom handler for specific link types */
   customHandler?: (url: string) => Promise<boolean> | boolean;
 }
@@ -56,7 +77,7 @@ export interface ParsedFilePathLineSuffix {
 
 /** Strip a supported trailing line reference from a file path. */
 export function parseFilePathLineSuffix(path: string): ParsedFilePathLineSuffix {
-  const hashMatch = path.match(/^(.+?)#L(\d+)(?:-\d+|C(\d+))?$/);
+  const hashMatch = path.match(/^(.+?)#L(\d+)(?:-L?\d+|C(\d+))?$/);
   if (hashMatch) {
     return {
       path: hashMatch[1],
@@ -101,11 +122,19 @@ export function isAuthUrl(url: string): boolean {
   }
 }
 
-/** Detect whether a URL points to GitHub. */
-export function isGitHubUrl(url: string): boolean {
+/**
+ * True when `url` targets one of the explicit loopback aliases the main-process
+ * resolver rewrites (`daemon.localhost` → daemon host, `client.localhost` →
+ * this machine); mirrors the alias branch of `classifyLoopbackHost` in
+ * `features/browser/main/loopback-rewrite.ts`, which renderer code cannot
+ * import. Bare `127.0.0.1` / `localhost` / `[::1]` are NOT aliases: resolving
+ * them from the address bar re-tunnels an already-tunneled URL
+ * (intent-hq/monorepo#2404).
+ */
+export function isExplicitLoopbackAliasUrl(url: string): boolean {
   try {
-    const { hostname } = new URL(url);
-    return hostname === 'github.com' || hostname.endsWith('.github.com');
+    const host = new URL(url).hostname.toLowerCase();
+    return host === 'daemon.localhost' || host === 'client.localhost';
   } catch {
     return false;
   }

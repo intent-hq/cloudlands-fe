@@ -7,6 +7,7 @@
  * `image/*` files here.
  */
 import { notify } from '$lib/components/patterns/notify';
+import { base64ByteSize } from '$lib/utils/image-actions';
 import { createLogger } from '$lib/utils/client-logger';
 import { m } from '$shared/paraglide/messages.js';
 import type { ContextItem } from './context-api';
@@ -43,6 +44,59 @@ export function formatFileSize(bytes: number): string {
   return Math.round((bytes / Math.pow(k, i)) * 100) / 100 + ' ' + sizes[i];
 }
 
+/** A byte cap in whole megabytes, for the too-large toasts. */
+export function maxMegabytes(bytes: number): number {
+  return Math.floor(bytes / (1024 * 1024));
+}
+
+function imageItemBytes(item: ContextItem): number {
+  if (!item.imageData) return 0;
+  return item.file?.size ?? base64ByteSize(item.imageData);
+}
+
+/**
+ * Bytes of the images in `items`. Every item with `imageData`, of any format,
+ * is sent as an image reference, which the daemon counts toward its 30 MiB
+ * aggregate cap.
+ */
+function imageItemsBytes(items: readonly ContextItem[]): number {
+  return items.reduce((total, item) => total + imageItemBytes(item), 0);
+}
+
+/**
+ * Keep the `added` images that fit under `maxBytes` together with `existing`,
+ * and report the others in one toast. Call it synchronously right before the
+ * items are appended: with no await between the check and the append, a
+ * second drop that finished reading later sees the first drop's images.
+ */
+export function admitImageItems(
+  existing: readonly ContextItem[],
+  added: readonly ContextItem[],
+  maxBytes: number,
+): ContextItem[] {
+  let total = imageItemsBytes(existing);
+  const admitted: ContextItem[] = [];
+  const rejected: string[] = [];
+  for (const item of added) {
+    const bytes = imageItemBytes(item);
+    if (total + bytes > maxBytes) {
+      rejected.push(item.label);
+      continue;
+    }
+    total += bytes;
+    admitted.push(item);
+  }
+  if (rejected.length > 0) {
+    notify.error(
+      m.chat_richInput_imagesTotalTooLarge_error({
+        max: maxMegabytes(maxBytes),
+        names: rejected.join(', '),
+      }),
+    );
+  }
+  return admitted;
+}
+
 /** Convert a File to a base64 data URL. */
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -56,7 +110,10 @@ function fileToDataUrl(file: File): Promise<string> {
 export interface ImageContextItemsOptions {
   /** Optional composer lifetime; canceled reads must not publish items or notifications. */
   signal?: AbortSignal;
-  /** Per-file size cap in bytes; oversized files are rejected with a toast. */
+  /**
+   * Per-file size cap in bytes; oversized files are rejected with a toast.
+   * The message total is checked by `admitImageItems` when items are added.
+   */
   maxBytes: number;
   /** Test seam: file → data-URL reader (defaults to FileReader). */
   readFile?: (file: File) => Promise<string>;
@@ -122,7 +179,12 @@ export async function imageFilesToContextItems(
   }
 
   if (oversizedFiles.length > 0) {
-    notify.error(m.chat_richInput_filesTooLarge_error({ names: oversizedFiles.join(', ') }));
+    notify.error(
+      m.chat_richInput_filesTooLarge_error({
+        max: maxMegabytes(maxBytes),
+        names: oversizedFiles.join(', '),
+      }),
+    );
   }
 
   return items;

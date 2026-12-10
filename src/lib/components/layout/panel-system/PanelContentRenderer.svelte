@@ -16,6 +16,7 @@
   import { isAlwaysMountedTab } from './panel-tab-cache';
   import WorkspaceHomePanelGate from '$features/workspace-home/components/WorkspaceHomePanelGate.svelte';
   import { isHomeBackedTab } from '$features/workspace-home/workspace-home';
+  import { useMountGate } from '$lib/utils/staged-mount.svelte';
 
   interface Props {
     tab: PanelTab;
@@ -37,6 +38,10 @@
     isPanelFocused = false,
     onFocus,
   }: Props = $props();
+
+  // During a workspace surface's first mount, each tab's content mounts in
+  // its own task after the panel chrome (see staged-mount.svelte.ts).
+  const mountGate = useMountGate();
 
   let renderAttempt = $state(0);
   let renderedType = $state<string | null>(null);
@@ -117,7 +122,9 @@
 </script>
 
 <div class="panel-content-renderer h-full w-full overflow-hidden">
-  {#if tabTypeDef}
+  {#if !mountGate.ready}
+    <!-- Staged first mount: the panel chrome is already painted. -->
+  {:else if tabTypeDef}
     {#if RenderedTabComponent && isHomeBackedTab(tab)}
       <!-- Files, diffs and shell terminals use the workspace's home (orchestrator); script output stays readable. -->
       <WorkspaceHomePanelGate {workspaceId}>

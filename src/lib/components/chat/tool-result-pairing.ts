@@ -91,6 +91,7 @@ export function isStandaloneToolResult(
  * `tool_use.id` or `tool_use.toolCallId` resolves. Results without an id
  * reference stay unpaired; there is no position-based attribution.
  */
+/** @internal */
 export function buildToolResultsMap(blocks: readonly ContentBlock[]): Map<string, ContentBlock> {
   return classifyToolResults(blocks).resultsMap;
 }
@@ -186,6 +187,7 @@ export function getStandaloneToolResultPresentation(
 /**
  * String form of the result payload for error-text sniffing. Returns `''`
  * when no text can be extracted from the payload.
+ * @internal Read by tests/integration/tool-calls-display.test.ts.
  */
 export function getToolResultText(result: ContentBlock | null | undefined): string {
   return extractPayloadText(getToolResultPayload(result)) ?? '';

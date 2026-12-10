@@ -45,17 +45,22 @@ const wire = vi.hoisted(() => ({
   hydrate: vi.fn(),
   listeners: new Set<(n: { method: string; params: unknown }) => void>(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: wire.request,
-  onBackendNotification: (fn: (n: { method: string; params: unknown }) => void) => {
-    wire.listeners.add(fn);
-    return () => wire.listeners.delete(fn);
-  },
-}));
-vi.mock('$app/navigation', async () => {
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+    onBackendNotification: (fn: (n: { method: string; params: unknown }) => void) => {
+      wire.listeners.add(fn);
+      return () => wire.listeners.delete(fn);
+    },
+  }),
+);
+vi.mock('$app/navigation', async (importOriginal) => {
   const { landingNavigation } =
     await import('$store/renderer/utils/test-helpers/landing-navigation');
-  return { goto: landingNavigation(wire.goto) };
+  return {
+    ...(await importOriginal<typeof import('$app/navigation')>()),
+    goto: landingNavigation(wire.goto),
+  };
 });
 vi.mock('../../panel-layout/sagas/panel-layout-saga', () => ({
   hydrateWorkspaceLayout: wire.hydrate,

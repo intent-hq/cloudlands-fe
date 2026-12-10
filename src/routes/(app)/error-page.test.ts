@@ -19,7 +19,10 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: mocks.goto,
+}));
 vi.mock('$app/state', () => ({ page: mocks.page }));
 vi.mock('$lib/utils/workspace-navigation', () => ({
   navigateToFirstWorkspace: vi.fn(() => Promise.resolve()),

@@ -26,8 +26,11 @@ vi.mock('svelte-fa', async () => ({
   default: (await import('$lib/components/ui/__tests__/mocks/Fa.svelte')).default,
 }));
 
-vi.mock('$store/renderer/store', () => ({
-  store: { dispatch: mocks.dispatch, state: {} },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: mocks.dispatch,
+    state: {},
+  }),
 }));
 
 vi.mock('$lib/utils/effective-shortcuts', async () => {
@@ -37,31 +40,54 @@ vi.mock('$lib/utils/effective-shortcuts', async () => {
   };
 });
 
-vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async () => {
+vi.mock('$store/renderer/slices/panel-layout/panel-layout-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/panel-layout/panel-layout-selectors')
+    >()),
     selectRecentlyClosed: () => readable(mocks.recentlyClosed),
     selectFocusedPanelId: { select: () => mocks.focusedPanelId },
   };
 });
 
-vi.mock('$store/renderer/slices/workspace-agents/workspace-agents-selectors', async () => {
+vi.mock(
+  '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
+  async (importOriginal) => {
+    const { readable } = await import('svelte/store');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/workspace-agents/workspace-agents-selectors')
+      >()),
+      selectAllWorkspaceAgents: () => readable([]),
+    };
+  },
+);
+
+vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
-  return { selectAllWorkspaceAgents: () => readable([]) };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/terminals/terminals-selectors')
+    >()),
+    selectTerminalsForWorkspace: () => readable([]),
+  };
 });
 
-vi.mock('$store/renderer/slices/terminals/terminals-selectors', async () => {
-  const { readable } = await import('svelte/store');
-  return { selectTerminalsForWorkspace: () => readable([]) };
-});
-
-vi.mock('$store/renderer/slices/palette/palette-slice', () => ({
+vi.mock('$store/renderer/slices/palette/palette-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/palette/palette-slice')>()),
   openPalette: () => ({ type: 'palette/open' }),
 }));
 
-vi.mock('$store/renderer/slices/shortcuts-cheatsheet/shortcuts-cheatsheet-slice', () => ({
-  openCheatSheet: (category: string) => ({ type: 'shortcuts/open', payload: category }),
-}));
+vi.mock(
+  '$store/renderer/slices/shortcuts-cheatsheet/shortcuts-cheatsheet-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/shortcuts-cheatsheet/shortcuts-cheatsheet-slice')
+    >()),
+    openCheatSheet: (category: string) => ({ type: 'shortcuts/open', payload: category }),
+  }),
+);
 
 function renderEmptyState(props: Record<string, unknown> = {}) {
   const layoutManager = {

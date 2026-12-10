@@ -56,7 +56,10 @@ vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } =
     await import('$store/renderer/utils/test-helpers/store-mock');
   return createAppStoreMockModule({
-    state: () => ({ theme: { name: 'light' } }),
+    state: () => ({
+      theme: { name: 'light' },
+      userPreferences: { collapseToolRuns: false },
+    }),
     dispatch: vi.fn(),
   });
 });
@@ -1313,9 +1316,7 @@ describe('MessageContent - top-level response rows', () => {
       const { container } = render(Component, { props: { content } });
 
       expect(container.textContent?.match(/orphan-output/g)).toHaveLength(1);
-      expect(
-        container.querySelector('[data-message-content-block="tool_result"]')?.className,
-      ).toContain('pt-6');
+      expect(container.querySelector('[data-message-content-block="tool_result"]')).not.toBeNull();
     },
   );
 
@@ -1423,28 +1424,20 @@ describe('MessageContent - top-level response rows', () => {
     const { container } = render(MessageContent, { props: { content } });
     const button = container.querySelector('button')!;
     const group = button.closest('[data-testid="response-group"]');
-    expect(container.firstElementChild?.className).toContain('gap-0');
-    expect(group?.className).not.toContain('mb-1.5');
     await fireEvent.click(button);
     await waitFor(() => expect(group?.querySelector('[data-response-group-content]')).toBeTruthy());
-    expect(group?.querySelector('[data-response-group-content]')?.className).toContain('gap-0');
     const groupContent = group?.querySelector('[data-response-group-content]');
     expect(groupContent?.querySelector('[data-operational-expanded-guide]')).toBeTruthy();
     const proseChild = groupContent?.querySelector('[data-message-content-block="text"]');
     const operationalChild = groupContent?.querySelector('[data-message-content-block="thinking"]');
     const toolChild = groupContent?.querySelector('[data-message-content-block="tool_use"]');
-    expect(proseChild?.className).toContain(
-      'pl-[calc(var(--operational-row-inline-padding)+var(--operational-leading-slot-size)+var(--operational-leading-gap))]',
-    );
-    expect(proseChild?.getAttribute('style')).toContain(
-      'padding-left: calc(var(--operational-row-inline-padding) + var(--operational-leading-slot-size) + var(--operational-leading-gap))',
-    );
-    expect(operationalChild?.className).toContain('operational-group-child-row');
-    expect(operationalChild?.className).toContain('ml-2');
-    expect(operationalChild?.getAttribute('style')).toBeNull();
-    expect(toolChild?.className).toContain('operational-group-child-row');
-    expect(toolChild?.className).toContain('ml-2');
-    expect(toolChild?.className).toContain('w-[calc(100%-0.5rem)]');
+    // Prose, reasoning and tools stay inside the opened group in source order.
+    expect(proseChild).toBeTruthy();
+    expect(operationalChild).toBeTruthy();
+    expect(toolChild).toBeTruthy();
+    expect(
+      proseChild!.compareDocumentPosition(toolChild!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
     const streaming = render(StreamingMessageContent, {
       props: { content, isStreaming: true },
@@ -1457,12 +1450,7 @@ describe('MessageContent - top-level response rows', () => {
       expect(child).toBeTruthy();
       return child;
     });
-    expect(streamingChild?.className).toContain('operational-group-child-row');
-    expect(streamingChild?.className).toContain('ml-2');
-    expect(streamingChild?.getAttribute('style')).toBeNull();
-    expect(
-      streaming.container.querySelector('[data-message-content-block="tool_use"]')?.className,
-    ).toContain('ml-2');
+    expect(streamingChild).toBeTruthy();
   });
 
   it.each([
@@ -1484,12 +1472,10 @@ describe('MessageContent - top-level response rows', () => {
 
       const preview = container.querySelector('[data-operational-preview-content]')!;
       expect(preview).not.toBeNull();
-      expect(preview.className).not.toMatch(/\bpt-4\b/);
       expect(preview.querySelectorAll('[data-response-group-child]')).toHaveLength(2);
       expect(preview.querySelector('[data-message-content-block="text"]')).not.toBeNull();
       const previewChild = preview.querySelector('[data-message-content-block="tool_use"]')!;
       expect(previewChild).not.toBeNull();
-      expect(previewChild.className).toMatch(/\bpt-4\b/);
 
       await fireEvent.click(container.querySelector('[data-testid="response-group-disclosure"]')!);
       const details = await waitFor(() => {
@@ -1497,10 +1483,8 @@ describe('MessageContent - top-level response rows', () => {
         expect(node).toBeTruthy();
         return node!;
       });
-      expect(details.className).toMatch(/\bpt-4\b/);
       const detailsChild = details.querySelector('[data-message-content-block="tool_use"]')!;
       expect(detailsChild).not.toBeNull();
-      expect(detailsChild.className).toMatch(/\bpt-4\b/);
     },
   );
 

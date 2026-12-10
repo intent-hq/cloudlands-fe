@@ -14,7 +14,7 @@
   import { Card } from '$lib/components/ui/card';
   import { selectDesktopEntry } from '$store/renderer/slices/desktop-control/desktop-control-selectors';
   import { desktopReadRequested } from '$store/renderer/slices/desktop-control/desktop-control-slice';
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, untrack, type Snippet } from 'svelte';
   import { writable } from 'svelte/store';
   import type { TabTypeComponentProps } from './registry';
   import { closeTab } from '$store/renderer/slices/panel-layout/panel-layout-slice';
@@ -242,6 +242,7 @@
     isLoadingUserMessageIndex: false,
   });
   let taskProgressItems = $state<TaskProgressItem[]>([]);
+  let contextUsageMenu = $state<Snippet>();
 
   onDestroy(() => {
     if (agentCopyTimeoutId) {
@@ -311,9 +312,11 @@
       ($retirementSupported$ && $agent$ && !$agent$.retiredAt) ||
       !$hidesAgentLifecycleActions$;
     const hasMetadata = !!(agentSpecialistName || harnessVersion);
+    const conversationStatus = contextUsageMenu;
     untrack(() => {
       headerContext.registerActions({
         display: agentDisplayActions,
+        conversationStatus,
         conversation: agentConversationActions,
         lifecycle: hasLifecycleActions ? agentLifecycleActions : undefined,
         footer: hasMetadata ? agentMetadata : undefined,
@@ -410,7 +413,6 @@
   <Menu.Footer>
     {#if harnessVersion}
       <Menu.CommandItem
-        class="min-h-0 px-0 py-0"
         label={[
           agentSpecialistName,
           m.chat_agentCard_menu_harnessVersion_label({ version: harnessVersion }),
@@ -448,6 +450,8 @@
     bind:open={replaceAgentModalOpen}
     agentName={agentSession?.name || tab.title || ''}
     specialist={agentSpecialistId}
+    {workspaceId}
+    agent={$agent$}
     onSend={handleReplaceAgentSend}
   />
 {/if}
@@ -486,6 +490,7 @@
             {isInitialWorkspaceAgent}
             onNavigationStateChange={(state) => (chatNavigationState = state)}
             onTaskProgressChange={(tasks) => (taskProgressItems = tasks)}
+            onContextUsageMenuChange={(menu) => (contextUsageMenu = menu)}
           />
         </div>
       </div>

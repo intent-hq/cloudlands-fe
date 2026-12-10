@@ -38,6 +38,14 @@ vi.mock('electron', () => ({
 
 const TRANSFER = IPC_CHANNELS.TRANSFER;
 
+/** The relay sees the target through a wrapper that routes transfer methods. */
+const routedTarget = () =>
+  expect.objectContaining({
+    request: expect.any(Function),
+    on: expect.any(Function),
+    off: expect.any(Function),
+  });
+
 async function getHandler(channel: string): Promise<Function> {
   const mod = await import('./workspace-import.ipc');
   mod.registerWorkspaceImportHandlers();
@@ -67,7 +75,7 @@ describe('workspace-import IPC — per-window affinity wiring', () => {
     await handler(invoking, { reuseLastFile: true });
 
     expect(getBackendClientForIpcEvent).toHaveBeenCalledWith(invoking);
-    expect(start).toHaveBeenCalledWith({ reuseLastFile: true }, client, 7);
+    expect(start).toHaveBeenCalledWith({ reuseLastFile: true }, routedTarget(), 7);
   });
 
   it('IMPORT_START defaults missing params and still carries the sender id', async () => {
@@ -76,7 +84,7 @@ describe('workspace-import IPC — per-window affinity wiring', () => {
     getBackendClientForIpcEvent.mockReturnValue({ client });
 
     await handler(event(42), undefined);
-    expect(start).toHaveBeenCalledWith({}, client, 42);
+    expect(start).toHaveBeenCalledWith({}, routedTarget(), 42);
   });
 
   it('IMPORT_START surfaces a client-resolution failure without touching the relay', async () => {

@@ -40,9 +40,14 @@ const fakes = vi.hoisted(() => {
     isDestroyed: () => false,
     isLoadingMainFrame: () => false,
   });
-  const views: Array<{ webContents: FakeWebContents; visible: boolean }> = [];
+  const views: Array<{
+    webContents: FakeWebContents;
+    visible: boolean;
+    bounds: { x: number; y: number; width: number; height: number } | null;
+  }> = [];
   const children: unknown[] = [];
   const windowListeners: Record<string, Array<() => void>> = {};
+  const menuPopups: Array<{ template: unknown[]; options: unknown }> = [];
   /** A frame window: its own web contents is the frame page. */
   const makeWindow = () => ({
     id: 1,
@@ -87,6 +92,7 @@ const fakes = vi.hoisted(() => {
     bindings: new Map<unknown, string>(),
     shown: { current: null as unknown },
     windowListeners,
+    menuPopups,
   };
 });
 
@@ -94,11 +100,14 @@ vi.mock('electron', () => {
   class WebContentsView {
     webContents: FakeWebContents;
     visible = true;
+    bounds: { x: number; y: number; width: number; height: number } | null = null;
     constructor() {
       this.webContents = fakes.webContents(`view-${fakes.views.length}`);
       fakes.views.push(this);
     }
-    setBounds() {}
+    setBounds(bounds: { x: number; y: number; width: number; height: number }) {
+      this.bounds = bounds;
+    }
     setBackgroundColor() {}
     setVisible(visible: boolean) {
       this.visible = visible;
@@ -108,7 +117,13 @@ vi.mock('electron', () => {
     }
   }
   return {
-    app: { emit: () => true },
+    Menu: {
+      buildFromTemplate: (template: unknown[]) => ({
+        popup: (options: unknown) => {
+          fakes.menuPopups.push({ template, options });
+        },
+      }),
+    },
     BrowserWindow: {
       fromWebContents: () => fakes.window,
       getFocusedWindow: () =>
@@ -177,7 +192,9 @@ vi.mock('../window-backend', () => ({
 import { IPC_CHANNELS } from '../../shared/ipc-registry';
 import type { MachineRailState } from '../../shared/types/machine-rail';
 import { registerChatWindow } from '../chat-window-identity';
+import { markTabWindow } from '../tab-window-identity';
 import {
+  coalesceMachineToLocal,
   loadMachineRailEnabled,
   openInvitedMachineInWindow,
   registerMachineRailHandlers,
@@ -186,16 +203,19 @@ import {
 } from '../machine-rail';
 import {
   addMachineToFrame,
+  getFrameMachinesAside,
   getMachineRailSession,
   openFrameMachines,
   readWindowRail,
   selectFrameMachine,
+  setFrameMachinesAside,
   writeWindowRail,
   isMachineRailEnabled,
   setMachineRailEnabledFlag,
   showRailMachine,
   startRailMachineRenderer,
 } from '../machine-rail-state';
+import { mainEvents } from '../main-events';
 
 const RAIL = IPC_CHANNELS.MACHINE_RAIL;
 const REVEAL_TIMEOUT_MS = 250;
@@ -265,6 +285,8 @@ afterEach(() => {
   fakes.children.length = 0;
   fakes.bindings.clear();
   fakes.shown.current = null;
+  fakes.menuPopups.length = 0;
+  mainEvents.removeAllListeners();
   vi.useRealTimers();
 });
 
@@ -955,26 +977,35 @@ describe('a frame open on the local machine', () => {
 });
 
 describe('the frame page', () => {
-  it('may only read the backdrop: rail changes and reports must come from a machine view', async () => {
+  it('allows rail select/reorder from the frame page while blocking view-only reports and strangers', async () => {
     openFrame([{ id: 'local' }, { id: 'b' }], 'local');
     const stranger = fakes.webContents('stranger');
     for (const sender of [framePage(), stranger]) {
-      await expect(invoke(RAIL.SELECT, sender, { id: 'b' })).rejects.toThrow();
       await expect(invoke(RAIL.ADD, sender, { id: 'c' })).rejects.toThrow();
       await expect(invoke(RAIL.REMOVE, sender, { id: 'local' })).rejects.toThrow();
-      await expect(invoke(RAIL.REORDER, sender, { machineIds: ['b', 'local'] })).rejects.toThrow();
       await expect(invoke(RAIL.READY, sender)).rejects.toThrow();
       await expect(invoke(RAIL.SHOWN, sender)).rejects.toThrow();
       await expect(
         invoke(RAIL.BACKDROP, sender, { background: 'red', tint: 'red', reducedMotion: false }),
       ).rejects.toThrow();
     }
-    expect(getMachineRailSession(fakes.window as never)).toEqual({
-      machineIds: ['local', 'b'],
-      selectedId: 'local',
-    });
+    await expect(invoke(RAIL.SELECT, stranger, { id: 'b' })).rejects.toThrow();
+    await expect(invoke(RAIL.REORDER, stranger, { machineIds: ['b', 'local'] })).rejects.toThrow();
+    await expect(invoke(RAIL.GET_FRAME_RAIL, stranger)).rejects.toThrow();
+    await expect(invoke(RAIL.OPEN_ADD_MENU, stranger, { y: 40 })).rejects.toThrow();
+    await expect(invoke(RAIL.OPEN_ITEM_MENU, stranger, { id: 'b', y: 40 })).rejects.toThrow();
+    await expect(invoke(RAIL.SET_TOOLTIP, stranger, { tooltip: null })).rejects.toThrow();
+
     expect(fakes.window.close).not.toHaveBeenCalled();
     await expect(invoke(RAIL.GET_BACKDROP, framePage())).resolves.not.toBeUndefined();
+    await expect(
+      invoke(RAIL.REORDER, framePage(), { machineIds: ['b', 'local'] }),
+    ).resolves.toMatchObject({
+      machineIds: ['b', 'local'],
+    });
+    await expect(invoke(RAIL.SELECT, framePage(), { id: 'b' })).resolves.toMatchObject({
+      pendingId: 'b',
+    });
   });
 
   const framePageLoads = () => framePage().loadURL.mock.calls.map(([url]) => url);
@@ -986,7 +1017,7 @@ describe('the frame page', () => {
     expect(framePageLoads()).toEqual([]);
   });
 
-  it('loads once the shown machine has loaded, so the two do not start together', () => {
+  it('defers loading on a single-machine frame until the shown machine finishes loading', () => {
     fakes.webContents = ((original) => (id: string) => {
       const contents = original(id);
       // Every machine view is still loading its first page.
@@ -1006,11 +1037,180 @@ describe('the frame page', () => {
     }
   });
 
+  it('loads immediately on a multi-machine frame so the standalone rail paints without waiting', () => {
+    fakes.webContents = ((original) => (id: string) => {
+      const contents = original(id);
+      return id.startsWith('view-') ? { ...contents, isLoading: () => true } : contents;
+    })(fakes.webContents);
+    try {
+      openFrame([{ id: 'local' }, { id: 'b' }], 'local');
+      expect(framePageLoads()).toEqual(['app://workspaces/frame']);
+    } finally {
+      fakes.webContents = fakes.originalWebContents;
+    }
+  });
+
+  it('upgrades a deferred single-machine frame load to immediate when a second machine joins before did-finish-load', async () => {
+    fakes.webContents = ((original) => (id: string) => {
+      const contents = original(id);
+      return id.startsWith('view-') ? { ...contents, isLoading: () => true } : contents;
+    })(fakes.webContents);
+    try {
+      openFrame([{ id: 'local' }], 'local');
+      expect(framePageLoads()).toEqual([]);
+
+      await invoke(RAIL.ADD, local(), { id: 'b' });
+      expect(framePageLoads()).toEqual(['app://workspaces/frame']);
+      // A late did-finish-load from the first view must not reload the frame page.
+      const [, listener] = local().once.mock.calls.find(([name]) => name === 'did-finish-load') as [
+        string,
+        () => void,
+      ];
+      listener();
+      expect(framePageLoads()).toEqual(['app://workspaces/frame']);
+    } finally {
+      fakes.webContents = fakes.originalWebContents;
+    }
+  });
+
+  it('skips a deferred frame page load if the rail was turned off before did-finish-load', async () => {
+    fakes.webContents = ((original) => (id: string) => {
+      const contents = original(id);
+      return id.startsWith('view-') ? { ...contents, isLoading: () => true } : contents;
+    })(fakes.webContents);
+    try {
+      openFrame([{ id: 'local' }], 'local');
+      expect(framePageLoads()).toEqual([]);
+      await invoke(RAIL.SET_ENABLED, local(), { enabled: false });
+      const [, listener] = local().once.mock.calls.find(([name]) => name === 'did-finish-load') as [
+        string,
+        () => void,
+      ];
+      listener();
+      expect(framePageLoads()).toEqual([]);
+    } finally {
+      fakes.webContents = fakes.originalWebContents;
+    }
+  });
+
   it('loads when the rail is turned on', async () => {
     setMachineRailEnabledFlag(false);
     openFrame([{ id: 'local' }], 'local');
     await invoke(RAIL.SET_ENABLED, local(), { enabled: true });
     expect(framePageLoads()).toEqual(['app://workspaces/frame']);
+  });
+
+  it('insets machine views by 56px only while the rail is shown (2+ machines)', async () => {
+    openFrame([{ id: 'local' }], 'local');
+    expect(viewOf('local').bounds).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+
+    await invoke(RAIL.ADD, local(), { id: 'b' });
+    expect(viewOf('local').bounds).toEqual({ x: 56, y: 0, width: 744, height: 600 });
+
+    await invoke(RAIL.READY, viewOf('b').webContents);
+    expect(viewOf('b').bounds).toEqual({ x: 56, y: 0, width: 744, height: 600 });
+
+    await invoke(RAIL.REMOVE, local(), { id: 'b' });
+    expect(viewOf('local').bounds).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+  });
+
+  it('pushes fresh FrameRailSnapshot updates on connections-changed so update dots clear once for the whole window', async () => {
+    let remoteVersion = '0.9.0';
+    registerMachineRailHandlers({
+      listMachineIds: async () => ['local', 'b'],
+      connect: async () => undefined,
+      isConnected: (id) => connection.connected.has(id),
+      onConnected: (listener) => connection.onConnected(listener),
+      retry: connection.retry,
+      disconnect,
+      readDirectory: async () => ({
+        connections: [
+          {
+            id: 'local',
+            label: 'This computer',
+            host: null,
+            port: null,
+            fingerprint: null,
+            isLocal: true,
+            status: 'connected',
+          },
+          {
+            id: 'b',
+            label: 'Build box',
+            host: '10.0.0.2',
+            port: 5181,
+            fingerprint: null,
+            isLocal: false,
+            status: 'connected',
+            daemonVersion: remoteVersion,
+            updateSupported: true,
+          },
+        ],
+        connectedIds: ['local', 'b'],
+        pinnedVersion: '0.10.0',
+        guestSessions: [],
+        guestConnectedIds: [],
+        updatingIds: [],
+      }),
+    });
+
+    openFrame([{ id: 'local' }, { id: 'b' }], 'local');
+    const initial = (await invoke(RAIL.GET_FRAME_RAIL, framePage())) as unknown as {
+      shown: boolean;
+      items: Array<{ id: string; updatable: boolean }>;
+    };
+    expect(initial.shown).toBe(true);
+    expect(initial.items.map(({ id, updatable }) => [id, updatable])).toEqual([
+      ['local', false],
+      ['b', true],
+    ]);
+
+    remoteVersion = '0.10.0';
+    mainEvents.emit('connections-changed');
+    await vi.waitFor(() => {
+      const pushes = framePage().send.mock.calls.filter(
+        ([channel]) => channel === RAIL.FRAME_RAIL_CHANGED,
+      );
+      const latest = pushes.at(-1)?.[1] as { items: Array<{ id: string; updatable: boolean }> };
+      expect(latest?.items.find((i) => i.id === 'b')?.updatable).toBe(false);
+    });
+  });
+
+  it('routes popups and tooltips to a ready shown view, and falls back to native menus when unready', async () => {
+    openFrame([{ id: 'local' }, { id: 'b' }], 'local');
+    // Shown view not ready yet: OPEN_ADD_MENU falls back to a native Electron menu.
+    await invoke(RAIL.OPEN_ADD_MENU, framePage(), { y: 120 });
+    expect(fakes.menuPopups).toHaveLength(1);
+    expect(fakes.menuPopups[0].options).toMatchObject({ x: 56, y: 120 });
+
+    // Once ready, popup and tooltip commands route to the shown machine view
+    // and focus the shown view when the frame is focused so keyboard menu navigation works.
+    fakes.window.isFocused = () => true;
+    await invoke(RAIL.READY, local());
+    local().focus.mockClear();
+    await invoke(RAIL.OPEN_ADD_MENU, framePage(), { y: 120 });
+    expect(local().send).toHaveBeenCalledWith(RAIL.POPUP_COMMAND, { kind: 'add-menu', y: 120 });
+    expect(local().focus).toHaveBeenCalledTimes(1);
+
+    local().focus.mockClear();
+    await invoke(RAIL.OPEN_ITEM_MENU, framePage(), { id: 'b', y: 80 });
+    expect(local().send).toHaveBeenCalledWith(RAIL.POPUP_COMMAND, {
+      kind: 'item-menu',
+      id: 'b',
+      y: 80,
+    });
+    expect(local().focus).toHaveBeenCalledTimes(1);
+
+    await invoke(RAIL.SET_TOOLTIP, framePage(), { tooltip: { label: 'Build box', y: 92 } });
+    expect(local().send).toHaveBeenCalledWith(RAIL.POPUP_COMMAND, {
+      kind: 'tooltip',
+      label: 'Build box',
+      y: 92,
+    });
+
+    // Window blur dismisses popups/tooltips in the shown view.
+    for (const listener of fakes.windowListeners.blur ?? []) listener();
+    expect(local().send).toHaveBeenCalledWith(RAIL.POPUP_COMMAND, { kind: 'close' });
   });
 });
 
@@ -1202,5 +1402,55 @@ describe('opening a frame', () => {
     // A machine whose renderer runs already settles at once, without a second view.
     await startRailMachineRenderer('b', Date.now() + 30_000);
     expect(fakes.views.length).toBe(2);
+  });
+
+  it('coalesces a self machine onto local, deduplicating when local is present (#10715)', async () => {
+    openFrame([{ id: 'local' }, { id: 'b' }, { id: 'c' }], 'b');
+    await invoke(RAIL.READY, viewOf('b').webContents);
+
+    coalesceMachineToLocal('b');
+    await invoke(RAIL.READY, local());
+
+    expect(await state()).toMatchObject({
+      machineIds: ['local', 'c'],
+      selectedId: 'local',
+      shownId: 'local',
+    });
+    expect(viewOf('b').webContents.close).toHaveBeenCalled();
+  });
+
+  it('replaces a self machine with local in place and preserves its live loaded route (#10715)', async () => {
+    openFrame([{ id: 'c' }, { id: 'b', route: '/workspace/initial' }], 'b');
+    const bView = viewOf('b').webContents;
+    // Simulate renderer navigation after restoredRoutes was already consumed on view creation.
+    bView.getURL = () => 'app://workspaces/workspace/live-after-nav';
+    await invoke(RAIL.READY, bView);
+
+    coalesceMachineToLocal('b');
+    expect(local().loadURL).toHaveBeenCalledWith('app://workspaces/workspace/live-after-nav');
+    await invoke(RAIL.READY, local());
+
+    expect(await state()).toMatchObject({
+      machineIds: ['c', 'local'],
+      selectedId: 'local',
+      shownId: 'local',
+    });
+    expect(bView.close).toHaveBeenCalled();
+  });
+
+  it('skips live tab windows and remaps parked aside lists when coalescing to local (#10715)', async () => {
+    openFrame([{ id: 'b', route: '/tab-window/tw-1' }], 'b');
+    markTabWindow(fakes.window as never);
+    await invoke(RAIL.READY, viewOf('b').webContents);
+
+    setFrameMachinesAside(fakes.window as never, ['c', 'b', 'local']);
+    coalesceMachineToLocal('b');
+
+    expect(await state()).toMatchObject({
+      machineIds: ['b'],
+      selectedId: 'b',
+    });
+    expect(viewOf('b').webContents.close).not.toHaveBeenCalled();
+    expect(getFrameMachinesAside(fakes.window as never)).toEqual(['c', 'local']);
   });
 });

@@ -1,3 +1,4 @@
+// @verify-changed-triggers: tests/fixtures/hello-capabilities.json
 /**
  * Daemon request budgets for everyday flows (intent-hq/cloudlands-fe#5063).
  *
@@ -18,7 +19,8 @@ const nav = vi.hoisted(() => ({
   beforeNavigate: vi.fn<(callback: (navigation: unknown) => void) => void>(),
   afterNavigate: vi.fn<(callback: (navigation: unknown) => void) => void>(),
 }));
-vi.mock('$app/navigation', () => ({
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
   goto: vi.fn(() => Promise.resolve()),
   beforeNavigate: nav.beforeNavigate,
   afterNavigate: nav.afterNavigate,
@@ -37,26 +39,47 @@ vi.mock('$features/backend/splash-gate', async (importOriginal) => ({
 }));
 
 import { writeFileSync } from 'node:fs';
-import { cleanup, render } from '@testing-library/svelte';
-import { createRawSnippet, type Component } from 'svelte';
-import { installBrowserMock } from '$lib/browser-mock';
-import {
-  disableDaemonRequestCounter,
-  enableDaemonRequestCounter,
-  type DaemonRequestBudgets,
-  type DaemonRequestCounter,
+import { render } from '@testing-library/svelte';
+import type { Component } from 'svelte';
+import type {
+  DaemonRequestBudgets,
+  DaemonRequestCounter,
 } from '$lib/client/live/daemon-request-counter';
-import { resolveBackendTransport } from '$lib/client/live/backend-transport-factory';
+import {
+  bootApp,
+  settle as settleDaemon,
+  stubWebBuild,
+  type BootedApp,
+} from '../../test/daemon-request-budget-harness';
 import { createFakeDaemon } from '../../test/fake-daemon-socket';
 import { setPage } from '../../test/fake-sveltekit-page';
 import { warmImport } from '../../test/warm-import';
-import { isCiEnv } from '../../../scripts/vitest-timeouts.mjs';
+import helloCapabilities from '../../../tests/fixtures/hello-capabilities.json';
+import { CURRENT_PROTOCOL_VERSION } from '../../test/current-protocol-version';
+
+function regularCapabilities(): Record<string, unknown> {
+  const profile = helloCapabilities.profiles.find((entry) => entry.id === 'regular');
+  if (!profile) throw new Error('hello-capabilities.json has no regular profile');
+  return { ...profile.capabilities };
+}
 
 /** Pages in one full `workspace.list` read; one admission reads the list once. */
 const LIST_PAGES = 5;
 const ONE_FULL_LIST = { 'workspace.list': LIST_PAGES };
 
 const daemon = createFakeDaemon();
+// Workspace lineage: workspace 2 starts from workspace 1; workspace 3 from a purged workspace
+// that only a `workspace.list { includeRetired }` read returns.
+const PURGED_PARENT = 'purged-parent';
+daemon.handle('client.hello', () => ({
+  clientId: 'request-budget-client',
+  protocolVersion: CURRENT_PROTOCOL_VERSION,
+  server: {
+    protocolVersion: CURRENT_PROTOCOL_VERSION,
+    daemonMode: 'regular',
+    capabilities: { ...regularCapabilities(), workspaceLineage: 1 },
+  },
+}));
 /** Workspaces whose management the caller has been granted since boot. */
 const granted = new Set<string>();
 const workspaceId = (n: number) => `amber-forest-${n}`;
@@ -68,11 +91,22 @@ const workspaceRow = (n: number) => ({
   status: 'active',
   repositoryPath: `/repos/project-${n}`,
   updatedAt: `2026-11-0${n}T00:00:00Z`,
+  ...(n === 2 ? { parentWorkspaceId: workspaceId(1) } : {}),
+  ...(n === 3 ? { parentWorkspaceId: PURGED_PARENT } : {}),
 });
+const purgedParentRow = {
+  id: PURGED_PARENT,
+  title: 'Purged parent',
+  myRole: 'owner',
+  status: 'retired',
+  repositoryPath: '/repos/purged',
+  updatedAt: '2026-10-01T00:00:00Z',
+};
 daemon.handle('workspace.list', (params) => {
   const page = Number(params?.nextToken ?? 0);
+  const retired = params?.includeRetired === true && page === 0 ? [purgedParentRow] : [];
   return {
-    workspaces: [workspaceRow(page + 1)],
+    workspaces: [workspaceRow(page + 1), ...retired],
     nextToken: page + 1 < LIST_PAGES ? String(page + 1) : null,
   };
 });
@@ -85,19 +119,6 @@ daemon.handle('agent.pendingPermissions', async () => {
   await permissionsHeld;
   return { requests: [] };
 });
-// A null reply fails the schema and retries every 5 s, which would leak into every flow.
-daemon.handle('host.executionContext', () => ({
-  defaultProviderId: null,
-  defaultModelId: null,
-  repositoryConnections: [],
-  gitCredentialPolicy: {
-    provider: 'github',
-    protocol: 'https',
-    host: 'github.com',
-    managedHelperEnabled: false,
-    setting: 'sourceControl.github.exposeGitCredentialToChildren',
-  },
-}));
 daemon.handle('scriptMonitor.list', () => ({ view: 'summary', monitors: [] }));
 daemon.handle('git.getRemoteUrl', (params) => ({
   url: `https://github.com/owner/${String(params?.path ?? params?.repoPath ?? 'repo')
@@ -105,36 +126,13 @@ daemon.handle('git.getRemoteUrl', (params) => ({
     .pop()}.git`,
 }));
 
+let app: BootedApp;
 let counter: DaemonRequestCounter;
-let store: typeof import('$store/renderer/store').store;
-let stopRoot: () => void = () => {};
+let store: BootedApp['store'];
 let unmountPage: () => void = () => {};
 const report: Record<string, Record<string, number>> = {};
 
-/**
- * Resolves once every request is answered and none has gone out for a quiet
- * period (longer on CI, where a slow async step can pause before its next
- * request and leak it into the next flow). Periodic polls are ignored. Throws,
- * naming the methods still being sent, when the flow never goes quiet.
- */
-async function settle(timeoutMs = 30_000) {
-  const quietMs = isCiEnv() ? 3_000 : 1_500;
-  const polls = new Set(['system.status']);
-  const busy = () => daemon.frames.filter((f) => !polls.has(f.method)).length;
-  const deadline = performance.now() + timeoutMs;
-  const start = daemon.frames.length;
-  let seen = busy();
-  let quietSince = performance.now();
-  while (performance.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    if (busy() !== seen || daemon.pending() > 0) {
-      seen = busy();
-      quietSince = performance.now();
-    } else if (performance.now() - quietSince >= quietMs) return;
-  }
-  const late = [...new Set(daemon.frames.slice(start).map((f) => f.method))];
-  throw new Error(`requests never settled; still sending: ${late.join(', ')}`);
-}
+const settle = () => settleDaemon(daemon);
 
 function expectWithinBudget(flow: string, budgets: DaemonRequestBudgets) {
   report[flow] = counter.counts();
@@ -158,15 +156,7 @@ async function navigate(pathname: string, load: () => Promise<{ default: Compone
   for (const [callback] of nav.afterNavigate.mock.calls) callback({ from, to, type: 'goto' });
 }
 
-// The app is a dev web build talking to the scripted daemon through the browser
-// WebSocket transport, with the browser mock answering Electron-only IPC.
-vi.stubEnv('DEV', true);
-vi.stubEnv('INTENT_BUILD_TARGET', 'web');
-vi.stubEnv('VITE_INTENTD_WS_URL', 'ws://127.0.0.1:7376/intentd/ws?token=request-budgets');
-delete (window as Partial<Window>).electronAPI;
-vi.stubGlobal('WebSocket', daemon.Socket);
-setPage('/');
-installBrowserMock();
+stubWebBuild(daemon);
 
 const layout = () => import('../(app)/+layout.svelte') as Promise<{ default: Component }>;
 const home = () => import('../(app)/+page.svelte') as Promise<{ default: Component }>;
@@ -174,16 +164,11 @@ const settings = () => import('../(app)/settings/+page.svelte') as Promise<{ def
 warmImport(() => import('../(app)/+layout.svelte'));
 warmImport(() => import('../(app)/+page.svelte'));
 warmImport(() => import('../(app)/settings/+page.svelte'));
+warmImport(() => import('$lib/components/workspace/MultiSelectTabbedSidebar.svelte'));
 
 beforeAll(async () => {
-  counter = enableDaemonRequestCounter()!;
-  ({ store } = await import('$store/renderer/store'));
-  const { startRootStoreLifecycle } = await import('$store/renderer/root-store-lifecycle');
-  stopRoot = startRootStoreLifecycle(store, { startSagas: () => [] });
-  const Layout = (await layout()).default;
-  render(Layout, {
-    props: { children: createRawSnippet(() => ({ render: () => '<div></div>' })) },
-  });
+  app = await bootApp(layout);
+  ({ counter, store } = app);
   await showPage(home);
 }, 120_000);
 
@@ -191,13 +176,7 @@ afterAll(() => {
   if (process.env.REQUEST_BUDGETS_REPORT)
     writeFileSync(process.env.REQUEST_BUDGETS_REPORT, JSON.stringify(report, null, 2));
   unmountPage();
-  cleanup();
-  stopRoot();
-  // Close the cached transport's socket and polls before the WebSocket stub goes.
-  (resolveBackendTransport() as { dispose?: () => void }).dispose?.();
-  disableDaemonRequestCounter();
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
+  app.dispose();
 });
 
 describe('daemon request budgets', () => {
@@ -212,7 +191,12 @@ describe('daemon request budgets', () => {
       expect
         .soft(counter.count(method), `Home leases read ${method} at startup`)
         .toBeGreaterThan(0);
-    expectWithinBudget('startup', { ...ONE_FULL_LIST, 'agent.pendingPermissions': 1 });
+    expectWithinBudget('startup', {
+      ...ONE_FULL_LIST,
+      'agent.pendingPermissions': 1,
+      'client.hello': 1,
+      'prMonitor.list': 2,
+    });
 
     // Home -> Settings -> Home: no list or permission reads on page changes.
     counter.reset();
@@ -273,7 +257,15 @@ describe('daemon request budgets', () => {
     });
     await settle();
     expect.soft(counter.count('principal.me'), 'the reconnect re-admits the caller').toBe(1);
-    expectWithinBudget('reconnect', { ...ONE_FULL_LIST, 'agent.pendingPermissions': 1 });
+    // Only the connect handshake says hello: capability reads use the acknowledged
+    // hello, so they never retire the PR monitor session it re-registers once
+    // (one prMonitor.list each for the monitors and their subscription epoch).
+    expectWithinBudget('reconnect', {
+      ...ONE_FULL_LIST,
+      'agent.pendingPermissions': 1,
+      'client.hello': 1,
+      'prMonitor.list': 2,
+    });
 
     // Management granted on every workspace, one row at a time, while a
     // pending-permission read is in flight (the read is slow on a large host):
@@ -305,5 +297,42 @@ describe('daemon request budgets', () => {
       'agent.pendingPermissions': 2,
       'workspace.list': 0,
     });
+
+    // Workspace lineage: purged (retired) relatives are left out of the live list, so a
+    // workspace surface may read them. Retained, inactive surfaces never do, even with a live
+    // relative or a parent that is not loaded.
+    const { default: Sidebar } =
+      await import('$lib/components/workspace/MultiSelectTabbedSidebar.svelte');
+    const { selectWorkspaceLineageRows } =
+      await import('$features/workspace-lineage/workspace-lineage-selectors');
+    const { setLabsRelatedWorkspacesEnabled } =
+      await import('$store/renderer/slices/user-preferences/user-preferences-slice');
+    store.dispatch(setLabsRelatedWorkspacesEnabled(true));
+    counter.reset();
+    const retained = [2, 3].map(
+      (n) => render(Sidebar, { props: { workspaceId: workspaceId(n), active: false } }).unmount,
+    );
+    await settle();
+    expectWithinBudget('inactive workspace surfaces with relatives', { 'workspace.list': 0 });
+
+    // The active surface of a workspace whose only relative is a purged parent reads the
+    // retired rows once, and Related then shows that parent.
+    counter.reset();
+    const shown = render(Sidebar, { props: { workspaceId: workspaceId(3), active: true } });
+    await settle();
+    expectWithinBudget('active surface with a purged parent', ONE_FULL_LIST);
+    expect
+      .soft(
+        selectWorkspaceLineageRows
+          .select(store.state, workspaceId(3))
+          .map((row) => [row.workspace.id, row.role]),
+        'Related shows the purged parent',
+      )
+      .toEqual([
+        [PURGED_PARENT, 'parent'],
+        [workspaceId(3), 'current'],
+      ]);
+    shown.unmount();
+    retained.forEach((unmount) => unmount());
   }, 180_000);
 });

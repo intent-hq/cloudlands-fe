@@ -18,9 +18,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 // FAKE transport only: the daemon bridge is mocked so no UDS request ever
 // fires. Each test asserts the JSON-RPC method + params the handler emits
 // and how it maps the daemon result back to the renderer envelope.
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 
 // The global `test-setup.ts` stubs `$lib/electron-bridge.invoke` to a switch
 // that returns `{success:true,data:null}` for unknown channels — which would

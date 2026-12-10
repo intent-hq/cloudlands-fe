@@ -11,10 +11,11 @@ import { describe, expect, it } from 'vitest';
 import {
   baselineCounts,
   findBaselineGrowth,
-  lintRuleFromRepoConfig,
   loadBaseline,
   readComparisonBaseline,
+  updateBaselineCommand,
 } from './lib/baseline-ratchet.js';
+import { RATCHET_LINT_TIMEOUT, ratchetLintCounts } from './lib/ratchet-lint.js';
 import rule from './no-hover-then-click-in-ct.js';
 
 const root = process.cwd();
@@ -23,6 +24,7 @@ const ruleName = 'no-hover-then-click-in-ct';
 // `{ "count": N }`; lower it as sites are converted and delete the file at zero.
 const baselineTree = loadBaseline({ cwd: root, rules: [ruleName] });
 const baseline = baselineCounts(baselineTree[ruleName]) ?? {};
+const updateCommand = updateBaselineCommand(ruleName);
 const ruleId = `intent/${ruleName}`;
 
 const specRelative = 'src/lib/components/example/example.ct.spec.ts';
@@ -88,25 +90,32 @@ describe('no-hover-then-click-in-ct baseline ratchet', () => {
 
   // Lints every spec the real `eslint.config.js` lints (same rule entry, same global
   // ignores), so this ratchet and `pnpm lint` cannot disagree on scope.
-  it('matches today’s sites exactly: no stale count, no new site', async () => {
-    const { [ruleId]: current } = await lintRuleFromRepoConfig({ cwd: root, ruleIds: ruleId });
+  it(
+    'matches today’s sites exactly: no stale count, no new site',
+    async () => {
+      const { [ruleId]: current } = await ratchetLintCounts(ruleId);
 
-    const stale = Object.fromEntries(
-      Object.entries(baseline)
-        .filter(([file, count]) => (current[file] ?? 0) < count)
-        .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
-    );
-    expect(stale, 'lower or remove these baseline counts; the sites were converted').toEqual({});
-    const grown = Object.fromEntries(
-      Object.entries(current)
-        .filter(([file, count]) => count > (baseline[file] ?? 0))
-        .map(([file, count]) => [file, { baseline: baseline[file] ?? 0, current: count }]),
-    );
-    expect(
-      grown,
-      'new hover-then-click sites; use activateHoverAction instead of raising the baseline',
-    ).toEqual({});
-  }, 240_000);
+      const stale = Object.fromEntries(
+        Object.entries(baseline)
+          .filter(([file, count]) => (current[file] ?? 0) < count)
+          .map(([file, count]) => [file, { baseline: count, current: current[file] ?? 0 }]),
+      );
+      expect(
+        stale,
+        `lower or remove these baseline counts; the sites were converted (run ${updateCommand})`,
+      ).toEqual({});
+      const grown = Object.fromEntries(
+        Object.entries(current)
+          .filter(([file, count]) => count > (baseline[file] ?? 0))
+          .map(([file, count]) => [file, { baseline: baseline[file] ?? 0, current: count }]),
+      );
+      expect(
+        grown,
+        `new hover-then-click sites; use activateHoverAction instead of raising the baseline; a rule new in this change records them with ${updateCommand}`,
+      ).toEqual({});
+    },
+    RATCHET_LINT_TIMEOUT,
+  );
 });
 
 tester.run('no-hover-then-click-in-ct', rule, {

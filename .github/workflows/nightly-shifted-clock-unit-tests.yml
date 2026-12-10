@@ -36,10 +36,10 @@ jobs:
       CI_QUEUE_READ_TOKEN: ${{ secrets.CI_QUEUE_READ_TOKEN }}
     with:
       slot_jobs: >-
-        [{"key":"test-unit","label":"gh-linux-8x","minutes":15,"shards":4}]
+        [{"key":"test-unit","label":"gh-linux-8x","minutes":15,"shards":6}]
 
   test-unit:
-    name: Unit Tests at ${{ inputs.shifted_now || '23:30' }} UTC (shard ${{ matrix.shard }}/4)
+    name: Unit Tests at ${{ inputs.shifted_now || '23:30' }} UTC (shard ${{ matrix.shard }}/6)
     needs: runner-route
     # A failed route job must not block this job: it runs on its fallback label.
     if: ${{ !cancelled() }}
@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     timeout-minutes: 30
     env:
       GIT_TERMINAL_PROMPT: '0'
@@ -140,6 +140,27 @@ jobs:
           node .cache/turn-start-contract/scripts/turn-start-contract.mjs verify
           --source-root .cache/turn-start-contract --source-commit "$SOURCE_COMMIT"
           --component cloudlands-fe --component-root .
+      - name: Read hello capabilities pin
+        id: hello-capabilities
+        # bash implies pipefail, so a loader error is not hidden by tee.
+        shell: bash
+        run: node scripts/hello-capabilities-fixtures.mjs | tee -a "$GITHUB_OUTPUT"
+      - name: Checkout pinned hello capabilities
+        uses: ./.github/actions/checkout-pinned
+        with:
+          ref: ${{ steps.hello-capabilities.outputs.sourceCommit }}
+          path: .cache/hello-capabilities-contract
+          sparse-checkout: |
+            /docs/protocol/fixtures/hello/capabilities.json
+            /scripts/hello-capabilities-contract.mjs
+            /scripts/lib/fixture-copy.mjs
+      - name: Verify hello capabilities provenance
+        env:
+          SOURCE_COMMIT: ${{ steps.hello-capabilities.outputs.sourceCommit }}
+        run: >-
+          node .cache/hello-capabilities-contract/scripts/hello-capabilities-contract.mjs verify
+          --source-root .cache/hello-capabilities-contract --source-commit "$SOURCE_COMMIT"
+          --component cloudlands-fe --component-root .
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Generate IPC channels
@@ -148,4 +169,4 @@ jobs:
         run: |
           echo "Unit suite clock shifted to $VITEST_SHIFTED_NOW UTC (VITEST_SHIFTED_NOW)" >> "$GITHUB_STEP_SUMMARY"
           node scripts/transfer-selection-fixtures.mjs
-          pnpm run test:unit --shard=${{ matrix.shard }}/4
+          pnpm run test:unit --shard=${{ matrix.shard }}/6

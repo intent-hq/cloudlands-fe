@@ -413,10 +413,16 @@ const NON_FILE_TOOL_NAMES = new Set([
  * "workspace-mcp_workspace_api", and "workspace_api_workspace-mcp".
  */
 function normalizeRawToolName(name: string): string {
-  let normalized = name.toLowerCase();
+  let normalized = name.toLowerCase().trim();
   const mcpUrlMatch = normalized.match(/\/\/local\/mcp\/(.+)$/);
   if (mcpUrlMatch) normalized = mcpUrlMatch[1];
+  const runMcpMatch = normalized.match(
+    /^(?:run(?:ning)?\s+)?(mcp(?:__|\.|_(?!_)[^_\s]+_)\S+?)\??$/,
+  );
+  if (runMcpMatch) normalized = runMcpMatch[1];
   normalized = normalized.replace(/^mcp__[^_]+__/, '');
+  normalized = normalized.replace(/^mcp\.[^.]+\./, '');
+  if (/^mcp_(?!_)[^_\s]+_\S+$/.test(normalized)) normalized = normalized.slice(4);
   normalized = normalized.replace(/^workspace[-_]mcp[-_]/, '');
   // Loop to handle garbled names with a doubled server suffix
   while (/[-_]workspace-mcp$/.test(normalized)) {

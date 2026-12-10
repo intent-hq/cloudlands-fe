@@ -41,7 +41,7 @@ beforeEach(() => {
 describe('Home workspace menu archive and purge actions', () => {
   it('offers only Archive (no purge) on an active workspace', () => {
     const entries = menuFor({ status: WorkspaceStatus.Active });
-    expect(item(entries, 'archive')?.label).toBe(m.workspace_card_archive_label());
+    expect(item(entries, 'archive')?.label).toBe(m.ui_workspaceActions_archiveSpace_label());
     expect(item(entries, 'purge')).toBeUndefined();
     expect(item(entries, 'retire')).toBeUndefined();
   });

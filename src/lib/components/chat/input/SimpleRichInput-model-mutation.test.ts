@@ -133,6 +133,10 @@ function seedWorkspaceCatalog() {
           { path: 'model.providerDefaults', value: fixture.state.model.providerModels },
           { path: 'providers.enabled', value: fixture.state.providerSettings.enabledProviders },
         ] as never,
+        // The workspace host's list, as it derives it from the saved map.
+        enabledProviderIds: Object.entries(fixture.state.providerSettings.enabledProviders)
+          .filter(([, on]) => on)
+          .map(([id]) => id),
         readiness: fixture.state.agentAvailability.providerStatusMap,
         specialists: [],
       },
@@ -215,6 +219,7 @@ beforeEach(() => {
             { path: 'model.defaultProvider', value: 'auggie' },
             { path: 'providers.enabled', value: { auggie: true, codex: true } },
           ] as never,
+          enabledProviderIds: ['auggie', 'codex'],
           readiness: { auggie: { available: true }, codex: { available: true } },
           specialists: [],
         },
@@ -938,5 +943,28 @@ describe('real composer authoritative provider identity', () => {
     expect(session().metadata.provider).toBe('acp');
     expect(fixture.setModel).not.toHaveBeenCalled();
     expect(fixture.setEffort).not.toHaveBeenCalled();
+  });
+
+  it('closes the model picker when mid-conversation switch confirmation opens, and keeps it open without confirmation', async () => {
+    const firstView = mount({ requiresModelSwitchConfirmation: true });
+    await pick('codex', 'codex shared');
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('Switch provider');
+    expect(document.querySelector('.model-picker-panel')).toBeNull();
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
+
+    await fireEvent.click(within(dialog).getByRole('button', { name: /^Cancel$/ }));
+    await tick();
+    expect(document.querySelector('.model-picker-panel')).toBeNull();
+    expect(fixture.setModel).not.toHaveBeenCalled();
+
+    firstView.unmount();
+
+    mount({ requiresModelSwitchConfirmation: false });
+    await pick('codex', 'codex shared');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.querySelector('.model-picker-panel')).not.toBeNull();
+    expect(trigger().getAttribute('aria-expanded')).toBe('true');
   });
 });

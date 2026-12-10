@@ -7,16 +7,18 @@ const wire = vi.hoisted(() => ({
   unsubscribe: vi.fn(),
   reconnect: new Set<() => void>(),
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: wire.request,
-  backendSubscribe: wire.subscribe,
-  backendUnsubscribe: wire.unsubscribe,
-  onBackendNotification: () => () => {},
-  onBackendReconnected: (handler: () => void) => {
-    wire.reconnect.add(handler);
-    return () => wire.reconnect.delete(handler);
-  },
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire.request,
+    backendSubscribe: wire.subscribe,
+    backendUnsubscribe: wire.unsubscribe,
+    onBackendNotification: () => () => {},
+    onBackendReconnected: (handler: () => void) => {
+      wire.reconnect.add(handler);
+      return () => wire.reconnect.delete(handler);
+    },
+  }),
+);
 import { gitRootsSaga } from './git-roots-saga';
 import {
   gitRootsReducer,

@@ -1,8 +1,54 @@
+import type { AgentSession } from '$shared/types/agent-session';
+
 export interface ReplaceAgentHandoffParams {
   /** Exact current name of the agent being replaced. */
   agentName: string;
   /** Specialist id from the session metadata, when known. */
   specialist?: string | null;
+  /** Model the user picked for the replacement; absent keeps the agent's default. */
+  model?: ReplaceAgentModel | null;
+  /** Where the replacement starts; absent lets the backend place it. */
+  placement?: ReplaceAgentPlacement | null;
+}
+
+export type ReplaceAgentPlacement = { target: 'remote'; nodeId: string };
+
+/**
+ * Keeps a machine agent's replacement on the machine whose models were
+ * listed. Null for a local agent, and for a cloud agent: its sandbox models
+ * are not listed, so its replacement keeps the backend's placement.
+ */
+export function replaceAgentPlacement(
+  agent: AgentSession | null | undefined,
+): ReplaceAgentPlacement | null {
+  const placement = agent?.placement;
+  if (placement?.target === 'remote') {
+    const nodeId = agent?.nodeId || placement.nodeId;
+    return nodeId ? { target: 'remote', nodeId } : null;
+  }
+  return null;
+}
+
+export interface ReplaceAgentModel {
+  providerId: string;
+  /** Bare model id; `ws.agent.create` rejects compound `provider:model` ids. */
+  modelId: string;
+}
+
+function createOptionsLiteral({
+  specialist,
+  model,
+  placement,
+}: Pick<ReplaceAgentHandoffParams, 'specialist' | 'model' | 'placement'>): string {
+  const parts = ['topLevel: true'];
+  if (specialist) parts.push(`specialist: ${JSON.stringify(specialist)}`);
+  if (model) {
+    parts.push(`provider: ${JSON.stringify(model.providerId)}`);
+    parts.push(`model: ${JSON.stringify(model.modelId)}`);
+  }
+  if (placement)
+    parts.push(`placement: { target: "remote", nodeId: ${JSON.stringify(placement.nodeId)} }`);
+  return `{ ${parts.join(', ')} }`;
 }
 
 /**
@@ -21,10 +67,10 @@ export interface ReplaceAgentHandoffParams {
 export function buildReplaceAgentHandoffMessage({
   agentName,
   specialist,
+  model,
+  placement,
 }: ReplaceAgentHandoffParams): string {
-  const createOptions = specialist
-    ? `{ topLevel: true, specialist: ${JSON.stringify(specialist)} }`
-    : `{ topLevel: true }`;
+  const createOptions = createOptionsLiteral({ specialist, model, placement });
   const specialistClause = specialist
     ? `and keep the same specialist (${JSON.stringify(specialist)})`
     : `and, if you were created with a specialist, pass that exact same \`specialist\` value in the options`;
@@ -40,4 +86,33 @@ export function buildReplaceAgentHandoffMessage({
 4. Have the replacement re-arm equivalents of your background state — hooks (\`ws.hook.*\`), PR monitors (\`ws.pr.monitor\`), event subscriptions, and agent watches — telling it exactly what each one watches and why. Once the replacement confirms its versions are active, cancel your own (anything left over is auto-cancelled when you retire).
 
 5. Only after you and the replacement MUTUALLY agree the hand-off is complete — and your children and hooks are settled — call \`ws.agent.retire(reason)\` with a short reason to retire yourself.`;
+}
+
+function modelLine(model: ReplaceAgentModel): string {
+  return `Create the replacement on this model: pass \`provider: ${JSON.stringify(model.providerId)}, model: ${JSON.stringify(model.modelId)}\` in the \`ws.agent.create\` options.`;
+}
+
+/**
+ * Re-targets the hand-off text at a new model pick. Unedited text is rebuilt.
+ * Edited text keeps the user's wording: the create options are swapped, or,
+ * when the user rewrote them, a model line is appended, swapped or dropped.
+ */
+export function applyReplaceAgentModel(
+  text: string,
+  params: Omit<ReplaceAgentHandoffParams, 'model'>,
+  from: ReplaceAgentModel | null,
+  to: ReplaceAgentModel | null,
+): string {
+  if (text === buildReplaceAgentHandoffMessage({ ...params, model: from })) {
+    return buildReplaceAgentHandoffMessage({ ...params, model: to });
+  }
+  const { specialist, placement } = params;
+  const fromOptions = createOptionsLiteral({ specialist, placement, model: from });
+  if (text.includes(fromOptions)) {
+    return text.split(fromOptions).join(createOptionsLiteral({ specialist, placement, model: to }));
+  }
+  const fromLine = from ? `\n\n${modelLine(from)}` : null;
+  const toLine = to ? `\n\n${modelLine(to)}` : '';
+  if (fromLine && text.includes(fromLine)) return text.split(fromLine).join(toLine);
+  return `${text}${toLine}`;
 }

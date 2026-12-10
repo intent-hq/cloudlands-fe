@@ -396,11 +396,40 @@ for (const placement of ['settings', 'composer', 'modal'] as const) {
       await expect(inner.getByRole('option')).toHaveCount(constrained ? 22 : 8);
       const viewport = inner.locator('[data-select-viewport]');
       const last = inner.getByRole('option').last();
-      if (constrained) {
-        expect(await viewport.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-        await wheelUntilScrolled(viewport, { deltaY: 2000 });
+      try {
+        if (constrained) {
+          expect(await viewport.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+          await wheelUntilScrolled(viewport, { deltaY: 2000 });
+        }
+        await expectHitTarget(last);
+      } catch (error) {
+        const scrollGeometry = (element: Element) => ({
+          scrollTop: element.scrollTop,
+          scrollHeight: element.scrollHeight,
+          clientHeight: element.clientHeight,
+          rect: element.getBoundingClientRect().toJSON(),
+        });
+        await testInfo.attach('effort-scroll-hit-failure', {
+          contentType: 'application/json',
+          body: JSON.stringify({
+            outer: await outer.evaluate(scrollGeometry),
+            inner: await viewport.evaluate(scrollGeometry),
+            last: await last.evaluate((element) => {
+              const rect = element.getBoundingClientRect();
+              return {
+                rect: rect.toJSON(),
+                hits: [0.1, 0.5, 0.9].map((fraction) => {
+                  const x = rect.x + rect.width * fraction;
+                  const y = rect.y + rect.height / 2;
+                  const hit = document.elementFromPoint(x, y);
+                  return { x, y, owned: element.contains(hit), hit: hit?.outerHTML.slice(0, 300) };
+                }),
+              };
+            }),
+          }),
+        });
+        throw error;
       }
-      await expectHitTarget(last);
       // Nested scrolling must not move the footer by scrolling or resizing
       // the parent (horizontal collision positioning can settle on scroll).
       const currentOuter = (await outer.boundingBox())!;

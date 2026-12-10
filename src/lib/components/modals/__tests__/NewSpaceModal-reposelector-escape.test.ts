@@ -31,10 +31,13 @@ vi.mock('$store/renderer/store', async () => {
 
 vi.mock(
   '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
-  async () => {
+  async (importOriginal) => {
     const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
     const store = createAppStoreMock({ state: {} });
     return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors')
+      >()),
       selectWorkspaceInitializerHydrated: store.createSelector(() => true),
       selectWorkspaceInitializerDefaultParentPath: store.createSelector(() => ''),
       selectWorkspaceInitializerDirectoryStatusCheck: store.createSelector(() => undefined),
@@ -46,46 +49,53 @@ vi.mock(
   },
 );
 
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-slice', () => ({
-  dismissWorkspaceInitializerRecentRepo: (repo: unknown) => ({
-    type: 'workspaceInitializer/dismissRecentRepo',
-    payload: [repo],
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-slice')
+    >()),
+    dismissWorkspaceInitializerRecentRepo: (repo: unknown) => ({
+      type: 'workspaceInitializer/dismissRecentRepo',
+      payload: [repo],
+    }),
+    setWorkspaceInitializerDefaultParentPath: (path: string) => ({
+      type: 'workspaceInitializer/setDefaultParentPath',
+      payload: path,
+    }),
+    setWorkspaceInitializerLastSelectedRepo: (repo: unknown) => ({
+      type: 'workspaceInitializer/setLastSelectedRepo',
+      payload: repo,
+    }),
+    setWorkspaceInitializerRecentRepos: (repos: unknown) => ({
+      type: 'workspaceInitializer/setRecentRepos',
+      payload: repos,
+    }),
+    setWorkspaceInitializerRemoteSetups: (setups: unknown) => ({
+      type: 'workspaceInitializer/setRemoteSetups',
+      payload: setups,
+    }),
+    workspaceInitializerDirectoryStatusRequested: (...payload: unknown[]) => ({
+      type: 'workspaceInitializer/directoryStatusRequested',
+      payload,
+    }),
+    workspaceInitializerDirectoryStatusReleased: (...payload: unknown[]) => ({
+      type: 'workspaceInitializer/directoryStatusReleased',
+      payload,
+    }),
+    workspaceInitializerRecentReposRefreshRequested: (...payload: unknown[]) => ({
+      type: 'workspaceInitializer/recentReposRefreshRequested',
+      payload,
+    }),
+    workspaceInitializerRecentReposRefreshReleased: (...payload: unknown[]) => ({
+      type: 'workspaceInitializer/recentReposRefreshReleased',
+      payload,
+    }),
   }),
-  setWorkspaceInitializerDefaultParentPath: (path: string) => ({
-    type: 'workspaceInitializer/setDefaultParentPath',
-    payload: path,
-  }),
-  setWorkspaceInitializerLastSelectedRepo: (repo: unknown) => ({
-    type: 'workspaceInitializer/setLastSelectedRepo',
-    payload: repo,
-  }),
-  setWorkspaceInitializerRecentRepos: (repos: unknown) => ({
-    type: 'workspaceInitializer/setRecentRepos',
-    payload: repos,
-  }),
-  setWorkspaceInitializerRemoteSetups: (setups: unknown) => ({
-    type: 'workspaceInitializer/setRemoteSetups',
-    payload: setups,
-  }),
-  workspaceInitializerDirectoryStatusRequested: (...payload: unknown[]) => ({
-    type: 'workspaceInitializer/directoryStatusRequested',
-    payload,
-  }),
-  workspaceInitializerDirectoryStatusReleased: (...payload: unknown[]) => ({
-    type: 'workspaceInitializer/directoryStatusReleased',
-    payload,
-  }),
-  workspaceInitializerRecentReposRefreshRequested: (...payload: unknown[]) => ({
-    type: 'workspaceInitializer/recentReposRefreshRequested',
-    payload,
-  }),
-  workspaceInitializerRecentReposRefreshReleased: (...payload: unknown[]) => ({
-    type: 'workspaceInitializer/recentReposRefreshReleased',
-    payload,
-  }),
-}));
+);
 
-vi.mock('$store/renderer/slices/workspace/workspace-slice', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-slice', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/workspace/workspace-slice')>()),
   replaceWorkspaceList: (workspaces: unknown) => ({
     type: 'workspace/replaceWorkspaceList',
     payload: workspaces,
@@ -96,32 +106,46 @@ vi.mock('$store/renderer/slices/workspace/utils/workspace.client', () => ({
   workspaceClient: { list: vi.fn(async () => ({ ok: true, data: [] })) },
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', async () => {
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => {
   const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const store = createAppStoreMock({ state: {} });
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace/workspace-selectors')
+    >()),
     selectWorkspaceItems: store.createSelector(() => []),
   };
 });
 
-vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', async () => {
+vi.mock('$store/renderer/slices/feature-codes/feature-codes-selectors', async (importOriginal) => {
   const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const store = createAppStoreMock({ state: {} });
-  return { selectIsFeatureEnabled: store.createSelector(() => false) };
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/feature-codes/feature-codes-selectors')
+    >()),
+    selectIsFeatureEnabled: store.createSelector(() => false),
+  };
 });
 
 // GitHub autocomplete sources on RepoSelector's "Clone" tab — signed out
 // here, so no suggestions render and the Escape ordering stays isolated.
-vi.mock('$store/renderer/slices/github-auth/github-auth-slice', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-slice')
+  >()),
   initializeGitHubAuth: () => ({ type: 'githubAuth/initialize' }),
   startGitHubAuth: () => ({ type: 'githubAuth/start' }),
   cancelGitHubAuth: () => ({ type: 'githubAuth/cancel' }),
   clearGitHubAuthError: () => ({ type: 'githubAuth/clearError' }),
 }));
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async () => {
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => {
   const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const store = createAppStoreMock({ state: {} });
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+    >()),
     selectGitHubAuthIsAuthenticated: store.createSelector(() => false),
     selectGitHubAuthIsAuthenticating: store.createSelector(() => false),
     selectGitHubAuthDeviceFlow: store.createSelector(() => null),
@@ -129,31 +153,49 @@ vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async () => 
     selectGitHubAuthRequiresDaemonAuth: store.createSelector(() => false),
   };
 });
-vi.mock('$store/renderer/slices/github-repos/github-repos-slice', () => ({
+vi.mock('$store/renderer/slices/github-repos/github-repos-slice', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-repos/github-repos-slice')
+  >()),
   loadGithubRepos: () => ({ type: 'githubRepos/load' }),
 }));
-vi.mock('$store/renderer/slices/github-repos/github-repos-selectors', async () => {
+vi.mock('$store/renderer/slices/github-repos/github-repos-selectors', async (importOriginal) => {
   const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
   const store = createAppStoreMock({ state: {} });
   return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/github-repos/github-repos-selectors')
+    >()),
     selectGithubRepos: store.createSelector(() => []),
     selectGithubReposError: store.createSelector(() => null),
     selectGithubReposLoaded: store.createSelector(() => true),
     selectGithubReposLoading: store.createSelector(() => false),
   };
 });
-vi.mock('$store/renderer/slices/github-repo-search/github-repo-search-slice', () => ({
-  searchGithubRepos: (query: string) => ({ type: 'githubRepoSearch/search', payload: [query] }),
-}));
-vi.mock('$store/renderer/slices/github-repo-search/github-repo-search-selectors', async () => {
-  const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
-  const store = createAppStoreMock({ state: {} });
-  return {
-    selectGithubRepoSearchLastQuery: store.createSelector(() => ''),
-    selectGithubRepoSearchLoading: store.createSelector(() => false),
-    selectGithubRepoSearchResults: store.createSelector(() => []),
-  };
-});
+vi.mock(
+  '$store/renderer/slices/github-repo-search/github-repo-search-slice',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/github-repo-search/github-repo-search-slice')
+    >()),
+    searchGithubRepos: (query: string) => ({ type: 'githubRepoSearch/search', payload: [query] }),
+  }),
+);
+vi.mock(
+  '$store/renderer/slices/github-repo-search/github-repo-search-selectors',
+  async (importOriginal) => {
+    const { createAppStoreMock } = await import('$store/renderer/utils/test-helpers/store-mock');
+    const store = createAppStoreMock({ state: {} });
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/github-repo-search/github-repo-search-selectors')
+      >()),
+      selectGithubRepoSearchLastQuery: store.createSelector(() => ''),
+      selectGithubRepoSearchLoading: store.createSelector(() => false),
+      selectGithubRepoSearchResults: store.createSelector(() => []),
+    };
+  },
+);
 
 vi.mock('$lib/electron-bridge', () => ({
   invoke: vi.fn(async () => ({ success: true, data: [] })),

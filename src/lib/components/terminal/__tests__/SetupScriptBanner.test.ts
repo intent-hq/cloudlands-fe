@@ -8,10 +8,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 
 // Mock the backend transport
-const { backendRequestMock, mockWorkspace, mockDismissed, recordLastUsedMock } = vi.hoisted(() => ({
+const {
+  backendRequestMock,
+  mockWorkspace,
+  mockDismissed,
+  mockBannerStateHydrated,
+  mockHostAdministrationDenied,
+  mockDispatch,
+  recordLastUsedMock,
+} = vi.hoisted(() => ({
   backendRequestMock: vi.fn(),
   mockWorkspace: { value: { id: 'ws-test', repositoryPath: '/test/repo' } as any },
   mockDismissed: { value: false },
+  mockBannerStateHydrated: { value: true },
+  mockHostAdministrationDenied: { value: false },
+  mockDispatch: vi.fn(),
   recordLastUsedMock: vi.fn(),
 }));
 
@@ -20,19 +31,24 @@ vi.mock('$features/setup-scripts', async (importOriginal) => ({
   recordLastUsedSetupScript: recordLastUsedMock,
 }));
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: backendRequestMock,
-  backendSubscribe: vi.fn(async () => ({ subscriptionId: 'sub-1' })),
-  backendUnsubscribe: vi.fn(async () => {}),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-  detectLiveStateCapability: vi.fn(async () => false),
-  isBackendAvailable: () => true,
-  BackendError: class BackendError extends Error {},
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: backendRequestMock,
+    backendSubscribe: vi.fn(async () => ({ subscriptionId: 'sub-1' })),
+    backendUnsubscribe: vi.fn(async () => {}),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+    detectLiveStateCapability: vi.fn(async () => false),
+    isBackendAvailable: () => true,
+    BackendError: class BackendError extends Error {},
+  }),
+);
 
 // Mock selectors
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectWorkspaceById: vi.fn(() => ({
     subscribe: (fn: (value: any) => void) => {
       fn(mockWorkspace.value);
@@ -41,10 +57,19 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
   })),
 }));
 
-vi.mock('$store/renderer/slices/setup-scripts/setup-scripts-selectors', () => ({
+vi.mock('$store/renderer/slices/setup-scripts/setup-scripts-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/setup-scripts/setup-scripts-selectors')
+  >()),
   selectIsSetupScriptBannerDismissed: vi.fn(() => ({
     subscribe: (fn: (value: boolean) => void) => {
       fn(mockDismissed.value);
+      return () => {};
+    },
+  })),
+  selectIsSetupScriptBannerStateHydrated: vi.fn(() => ({
+    subscribe: (fn: (value: boolean) => void) => {
+      fn(mockBannerStateHydrated.value);
       return () => {};
     },
   })),
@@ -52,13 +77,22 @@ vi.mock('$store/renderer/slices/setup-scripts/setup-scripts-selectors', () => ({
 
 // Mock appStore dispatch
 // These terminal tests never read Git status or admit a principal.
-vi.mock('$store/renderer/slices/principal/principal-selectors', () => ({
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/principal/principal-selectors')
+  >()),
   selectPrincipalActionContext: { select: () => null },
+  selectHostAdministrationDenied: vi.fn(() => ({
+    subscribe: (fn: (value: boolean) => void) => {
+      fn(mockHostAdministrationDenied.value);
+      return () => {};
+    },
+  })),
 }));
-vi.mock('$store/renderer/store', () => ({
-  store: {
-    dispatch: vi.fn(),
-  },
+vi.mock('$store/renderer/store', async () => ({
+  store: (await import('$store/renderer/utils/test-helpers/selector-runtime')).withSelectorRuntime({
+    dispatch: mockDispatch,
+  }),
 }));
 
 // Mock logger
@@ -132,7 +166,8 @@ vi.mock('uuid', () => ({
 }));
 
 // Mock FA icons
-vi.mock('@fortawesome/free-solid-svg-icons', () => ({
+vi.mock('@fortawesome/free-solid-svg-icons', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@fortawesome/free-solid-svg-icons')>()),
   faWandMagicSparkles: {},
   faXmark: {},
   faFloppyDisk: {},
@@ -142,11 +177,19 @@ vi.mock('@fortawesome/free-solid-svg-icons', () => ({
 import SetupScriptBanner from '../SetupScriptBanner.svelte';
 import type { WorkspaceSetupScript } from '$lib/client/app-client';
 import { notify } from '$lib/components/patterns/notify';
+import {
+  dismissSetupScriptBannerForRepo,
+  dismissSetupScriptBannerForWorkspace,
+} from '$store/renderer/slices/setup-scripts/setup-scripts-slice';
 
 describe('SetupScriptBanner wire contract', () => {
   beforeEach(() => {
     backendRequestMock.mockReset();
+    mockDispatch.mockReset();
     mockWorkspace.value = { id: 'ws-test', repositoryPath: '/test/repo' } as any;
+    mockDismissed.value = false;
+    mockBannerStateHydrated.value = true;
+    mockHostAdministrationDenied.value = false;
     mockHistories.value = [];
   });
 
@@ -313,5 +356,77 @@ describe('SetupScriptBanner wire contract', () => {
     });
     expect(recordLastUsedMock).not.toHaveBeenCalled();
     expect(notify.success).not.toHaveBeenCalled();
+  });
+
+  it("dispatches per-repo dismissal with normalized repo/folder path on Don't show again", async () => {
+    backendRequestMock.mockResolvedValue({ setupScript: null });
+    mockWorkspace.value = { id: 'ws-test', repositoryPath: '/test/my-folder/', plainFolder: true };
+
+    const result = render(SetupScriptBanner, { props: { workspaceId: 'ws-test' } });
+    await waitFor(() => {
+      expect(result.container.querySelector('.setup-script-banner')).toBeTruthy();
+    });
+
+    (result.getByText("Don't show again").closest('button') as HTMLButtonElement).click();
+
+    expect(mockDispatch).toHaveBeenCalledWith(dismissSetupScriptBannerForRepo('/test/my-folder'));
+  });
+
+  it('falls back to workspace-scoped dismissal when the workspace has no repo or folder path', async () => {
+    backendRequestMock.mockResolvedValue({ setupScript: null });
+    mockWorkspace.value = { id: 'ws-no-path' };
+
+    const result = render(SetupScriptBanner, { props: { workspaceId: 'ws-no-path' } });
+    await waitFor(() => {
+      expect(result.container.querySelector('.setup-script-banner')).toBeTruthy();
+    });
+
+    (result.getByText("Don't show again").closest('button') as HTMLButtonElement).click();
+
+    expect(mockDispatch).toHaveBeenCalledWith(dismissSetupScriptBannerForWorkspace('ws-no-path'));
+  });
+
+  it('stays hidden while daemon banner dismissal state is still hydrating or principal is loading', async () => {
+    backendRequestMock.mockResolvedValue({ setupScript: null });
+    mockBannerStateHydrated.value = false;
+    mockHostAdministrationDenied.value = false;
+
+    const { container } = render(SetupScriptBanner, { props: { workspaceId: 'ws-test' } });
+    await waitFor(() => {
+      expect(backendRequestMock).toHaveBeenCalled();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(container.querySelector('.setup-script-banner')).toBeNull();
+  });
+
+  it('shows without waiting for owner settings hydration when host administration is denied', async () => {
+    backendRequestMock.mockResolvedValue({ setupScript: null });
+    mockBannerStateHydrated.value = false;
+    mockHostAdministrationDenied.value = true;
+
+    const { container } = render(SetupScriptBanner, { props: { workspaceId: 'ws-test' } });
+    await waitFor(() => {
+      expect(container.querySelector('.setup-script-banner')).toBeTruthy();
+    });
+  });
+
+  it('scopes session close to the active workspace so switching workspaces can show the banner again', async () => {
+    backendRequestMock.mockResolvedValue({ setupScript: null });
+
+    const result = render(SetupScriptBanner, { props: { workspaceId: 'ws-a' } });
+    await waitFor(() => {
+      expect(result.container.querySelector('.setup-script-banner')).toBeTruthy();
+    });
+
+    (result.getByLabelText('Close') as HTMLButtonElement).click();
+    await waitFor(() => {
+      expect(result.container.querySelector('.setup-script-banner')).toBeNull();
+    });
+
+    await result.rerender({ workspaceId: 'ws-b' });
+    await waitFor(() => {
+      expect(result.container.querySelector('.setup-script-banner')).toBeTruthy();
+    });
   });
 });

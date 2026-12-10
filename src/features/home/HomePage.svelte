@@ -92,6 +92,8 @@
   import HomeWorkspaceDetail from './HomeWorkspaceDetail.svelte';
   import HomePreviewPane from './HomePreviewPane.svelte';
   import HomeWorkspaceBoard from './HomeWorkspaceBoard.svelte';
+  import HomeWorkspaceLineage from './HomeWorkspaceLineage.svelte';
+  import { homeLineageContext, homeLineageView } from './home-lineage-layout';
   import HomeWorkspaceList from './HomeWorkspaceList.svelte';
   import HomeHiddenRepositories from './HomeHiddenRepositories.svelte';
   import { groupHomeWorkspacesByStatus } from './home-workspace-status-groups';
@@ -119,6 +121,7 @@
   import { loadWorkspacesRequested } from '$store/renderer/slices/workspace/workspace-slice';
   import { homeRetiredWorkspaces } from './home-retired-workspaces.svelte';
   import { selectPrincipalActionContext as admissionSelector } from '$store/renderer/slices/principal/principal-selectors';
+  import { selectRelatedWorkspacesEnabled } from '$features/workspace-lineage/workspace-lineage-selectors';
   import HomeIntegrations from './HomeIntegrations.svelte';
   import type { HomeIntegrationsState } from './home-integrations-types';
 
@@ -445,15 +448,31 @@
           .filter((workspace) => asideSet.has(workspace.id))
           .sort(compareHomeActivityDesc),
   );
-  const selectedWorkspace = $derived(
-    filteredWorkspaces.find((workspace) => workspace.id === selectedId) ??
-      asideWorkspaces.find((workspace) => workspace.id === selectedId),
-  );
+  const lineageSupported$ = selectRelatedWorkspacesEnabled();
+  const lineage = $derived(homeLineageView($view$.view, scopedWorkspaces, $lineageSupported$));
+  const selectable = $derived([
+    ...filteredWorkspaces,
+    ...asideWorkspaces,
+    ...homeLineageContext(lineage.view, scopedWorkspaces, matchedWorkspaces),
+  ]);
+  const selectedWorkspace = $derived(selectable.find((workspace) => workspace.id === selectedId));
   const selection = createHomeSelection({
-    visible: () => [...filteredWorkspaces, ...asideWorkspaces],
+    visible: () => selectable,
     previewId: () => selectedWorkspace?.id ?? null,
     order: () => screenOrder(),
     select: (id) => updateView({ selectedId: id }),
+  });
+  const cardProps = $derived({
+    pinnedIds: $pinnedIds$,
+    showRepository: !selectedRepository,
+    showRepositoryOwner: !selectedOrg,
+    selectedIds: selection.selectedIds,
+    onselect: selection.pickCard,
+    ontoggleselect: selection.toggle,
+    onrangeselect: selection.range,
+    onopen: openWorkspace,
+    doubleClick,
+    oncontextmenu: showWorkspaceMenu,
   });
   // The shelf starts collapsed; a search opens it so matching work is never hidden.
   let asideCollapsedForQuery = $state<string | null>(null);
@@ -636,13 +655,13 @@
       filteredWorkspaces,
       asideWorkspaces,
       asideExpanded,
-      $view$.view,
+      lineage.view,
     ],
     () => tab,
   );
-  // Row ids as shown; the board has no virtualization, so its card order is read from the page.
+  // Row ids as shown; Board and Lineage have no virtualization, so card order comes from the page.
   function screenOrder(): string[] {
-    if ($view$.view === 'board')
+    if (lineage.view !== 'list')
       return [
         ...(homeElement?.querySelectorAll<HTMLElement>(
           '[data-home-destination="workspaces"] [data-home-workspace]',
@@ -1037,7 +1056,8 @@
                           <HomeWorkspaceControls
                             {query}
                             {filter}
-                            view={$view$.view}
+                            view={lineage.view}
+                            showLineage={lineage.available}
                             {filters}
                             onquery={(query) => updateView({ query })}
                             onfilter={chooseFilter}
@@ -1056,7 +1076,7 @@
                             >{#snippet message()}{$workspaceError$}{/snippet}</ErrorState
                           >
                         {:else if !$hasLoaded$}<HomeLoading
-                            view={$view$.view}
+                            view={lineage.view}
                             grouped={$view$.groupBy !== 'none'}
                           />
                         {:else if filteredWorkspaces.length === 0 && asideWorkspaces.length === 0}
@@ -1089,20 +1109,17 @@
                                 >{/if}
                             {/snippet}
                           </EmptyState>
-                        {:else if $view$.view === 'board'}
+                        {:else if lineage.view === 'lineage'}
+                          <HomeWorkspaceLineage
+                            workspaces={scopedWorkspaces}
+                            matches={matchedWorkspaces}
+                            {...cardProps}
+                          />
+                        {:else if lineage.view === 'board'}
                           <HomeWorkspaceBoard
                             workspaces={filteredWorkspaces}
-                            pinnedIds={$pinnedIds$}
                             groups={boardGroups}
-                            showRepository={!selectedRepository}
-                            showRepositoryOwner={!selectedOrg}
-                            selectedIds={selection.selectedIds}
-                            onselect={selection.pickCard}
-                            ontoggleselect={selection.toggle}
-                            onrangeselect={selection.range}
-                            onopen={openWorkspace}
-                            {doubleClick}
-                            oncontextmenu={showWorkspaceMenu}
+                            {...cardProps}
                             archived={filter === 'archived'}
                             aside={asideWorkspaces}
                             dragScope={$persistenceScope$}

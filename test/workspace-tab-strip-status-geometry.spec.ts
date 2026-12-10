@@ -97,6 +97,18 @@ const virtualModules: Record<string, string> = {
       () => readable(() => globalThis.__workspaceTabScenario.workspaces),
       { select: () => globalThis.__workspaceTabScenario.workspaces },
     );`,
+  // The shared workspace menu reads the real store; the tab geometry needs only the Close items.
+  '$features/workspace/menu/workspace-menu': `
+    export const createWorkspaceLifecycleItems = () => [];
+    export const createWorkspacePeopleItems = () => [];
+    export const createWorkspaceShareItem = () => null;
+    export const createWorkspaceTransferItem = () => null;
+    export const toMenuActions = () => [];
+    export const joinWorkspaceActionSections = (sections) => Object.values(sections).flat();
+    export const joinWorkspaceMenuSections = (sections) =>
+      Object.values(sections)
+        .filter((section) => section && section.length > 0)
+        .flatMap((section, index) => (index === 0 ? section : [{ type: 'separator' }, ...section]));`,
   '$store/renderer/slices/hud/hud-selectors': `
     const readable = (read) => ({ subscribe(run) { run(read()); return () => {}; } });
     export const selectWorkspaceTabStatuses = () =>

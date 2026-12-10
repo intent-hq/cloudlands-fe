@@ -14,6 +14,7 @@ import {
 
 describe('workspace tab context actions', () => {
   const order = ['first', 'middle', 'last'];
+  beforeEach(() => store.init());
 
   it('closes every tab except the target for Close Others', () => {
     expect(getWorkspaceTabBulkCloseIds(order, 'middle', 'others')).toEqual(['first', 'last']);
@@ -58,6 +59,58 @@ describe('workspace tab context actions', () => {
       'onClick' in entry && entry.disabled ? [entry.id] : [],
     );
     expect(disabled).toEqual(['close-others', 'close-right']);
+  });
+
+  const archivedItem = (entries: ReturnType<typeof menu>['entries']) =>
+    entries.find((entry) => 'id' in entry && entry.id === 'close-archived') as
+      SidebarMenuItem | undefined;
+
+  function setStatuses(statuses: Record<string, WorkspaceStatus | undefined>) {
+    store.dispatch(
+      replaceWorkspaceList(
+        Object.entries(statuses).map(([id, status]) =>
+          createMockWorkspace({ id: WorkspaceId(id), ...(status ? { status } : {}) }),
+        ),
+      ),
+    );
+  }
+
+  it('closes archived and retired tabs, including the target, for Close all archived', () => {
+    setStatuses({
+      first: WorkspaceStatus.Retired,
+      middle: WorkspaceStatus.Archived,
+      last: undefined,
+    });
+    const { entries, ids, handlers } = menu();
+    expect(ids.slice(0, 5)).toEqual([
+      'close',
+      '-',
+      'close-others',
+      'close-right',
+      'close-archived',
+    ]);
+    archivedItem(entries)!.onClick();
+    expect(handlers.onCloseTabs).toHaveBeenCalledWith(['first', 'middle']);
+  });
+
+  it('keeps an active target open when only other tabs are archived', () => {
+    setStatuses({ first: undefined, middle: undefined, last: WorkspaceStatus.Archived });
+    const { entries, handlers } = menu();
+    archivedItem(entries)!.onClick();
+    expect(handlers.onCloseTabs).toHaveBeenCalledWith(['last']);
+  });
+
+  it('reads archive status at click time', () => {
+    setStatuses({ first: WorkspaceStatus.Archived, middle: undefined, last: undefined });
+    const { entries, handlers } = menu();
+    setStatuses({ first: undefined, middle: undefined, last: WorkspaceStatus.Archived });
+    archivedItem(entries)!.onClick();
+    expect(handlers.onCloseTabs).toHaveBeenCalledWith(['last']);
+  });
+
+  it('omits Close all archived when no open tab is archived', () => {
+    setStatuses({ first: undefined, elsewhere: WorkspaceStatus.Archived });
+    expect(archivedItem(menu().entries)).toBeUndefined();
   });
 });
 

@@ -16,7 +16,10 @@ vi.mock('$features/agent/utils/pending-agent-deletions', () => ({
   isAgentDeletionPending: mocks.isPending,
 }));
 
-vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
   selectAgentSession: {
     *effect() {
       return undefined;
@@ -24,13 +27,19 @@ vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', () => ({
   },
 }));
 
-vi.mock('$store/renderer/slices/unread-tracking/unread-tracking-selectors', () => ({
-  selectCurrentlyViewedAgentId: {
-    *effect() {
-      return null;
+vi.mock(
+  '$store/renderer/slices/unread-tracking/unread-tracking-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/unread-tracking/unread-tracking-selectors')
+    >()),
+    selectCurrentlyViewedAgentId: {
+      *effect() {
+        return null;
+      },
     },
-  },
-}));
+  }),
+);
 
 import { initializeChatRequested } from '../chat-state-slice';
 import { chatSubscribeSaga } from './chat-subscribe-saga';

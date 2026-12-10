@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { EnvEntryRead } from '$shared/provider-profiles';
 import {
+  defaultEnvWithApiKey,
+  defaultHasApiKey,
   MASKED_ENV_VALUE,
   baseProviderIdFor,
   buildCreatePayload,
@@ -530,6 +532,7 @@ describe('providers with profile kinds', () => {
       ['auggie', 'auggie', ['token']],
       ['cursor', 'cursor', ['apiKey']],
       ['dsh', 'dsh', ['apiKey']],
+      ['antigravity', 'antigravity', ['apiKey']],
     ];
     for (const [baseId, provider, kinds] of rows) {
       expect(profileProviderFromBaseId(baseId)).toBe(provider);
@@ -552,6 +555,30 @@ describe('providers with profile kinds', () => {
       { key: 'CURSOR_AUTH_TOKEN', kind: 'unset' },
     ]);
     expect(env('dsh', 'apiKey')).toEqual([{ key: 'DEEPSEEK_API_KEY', kind: 'set', value: 'k' }]);
+    expect(env('antigravity', 'apiKey')).toEqual([
+      { key: 'GEMINI_API_KEY', kind: 'set', value: 'k' },
+    ]);
+    expect(
+      buildCreatePayload('apiKey', 'antigravity', {
+        name: 'n',
+        apiKey: 'AIzaTest',
+        baseUrl: ' https://gemini.gw.example ',
+      }).env,
+    ).toEqual([
+      { key: 'GEMINI_API_KEY', kind: 'set', value: 'AIzaTest' },
+      { key: 'GOOGLE_GEMINI_BASE_URL', kind: 'set', value: 'https://gemini.gw.example' },
+    ]);
+    expect(
+      detectProfileKind('antigravity', [set('GEMINI_API_KEY'), set('GOOGLE_GEMINI_BASE_URL')]),
+    ).toBe('apiKey');
+    expect(
+      buildUpdateEnv(
+        'apiKey',
+        'antigravity',
+        [set('GEMINI_API_KEY'), set('GOOGLE_GEMINI_BASE_URL')],
+        { baseUrl: null },
+      ),
+    ).toEqual([{ key: 'GEMINI_API_KEY', kind: 'keep' }]);
     expect(env('auggie', 'token')).toEqual([
       { key: 'AUGMENT_SESSION_AUTH', kind: 'set', value: 'k' },
     ]);
@@ -565,6 +592,7 @@ describe('providers with profile kinds', () => {
     expect(singleProfileKind('droid')).toBe('apiKey');
     expect(singleProfileKind('cursor')).toBe('apiKey');
     expect(singleProfileKind('dsh')).toBe('apiKey');
+    expect(singleProfileKind('antigravity')).toBe('apiKey');
     expect(singleProfileKind('auggie')).toBe('token');
     expect(singleProfileKind('claude')).toBeUndefined();
     expect(singleProfileKind('codex')).toBeUndefined();
@@ -641,12 +669,50 @@ describe('isSecretWellFormed for Grok, Droid and Cursor', () => {
     ['deepseek key', 'dsh', 'sk-0123456789abcdef0123456789abcdef', true],
     ['deepseek key, too short', 'dsh', 'sk-abc', false],
     ['xai key as deepseek key', 'dsh', `xai-${pad}`, false],
+    ['antigravity key', 'antigravity', `AIzaSy${pad}`, true],
+    ['antigravity key, too short', 'antigravity', 'AIzaSyShort', false],
+    ['openai key as antigravity key', 'antigravity', `sk-${pad}`, false],
   ] as [string, ProfileProvider, string, boolean][])('%s', (_label, provider, value, expected) => {
     expect(isSecretWellFormed(provider, 'apiKey', value)).toBe(expected);
+  });
+
+  it('accepts any key without spaces for an Antigravity Custom endpoint', () => {
+    expect(
+      isSecretWellFormed('antigravity', 'apiKey', 'gateway-key-123', { customEndpoint: true }),
+    ).toBe(true);
+    expect(
+      isSecretWellFormed('antigravity', 'apiKey', 'gateway key', { customEndpoint: true }),
+    ).toBe(false);
   });
 
   it('has no token kind for Grok, Droid or Cursor, nor an API key for Auggie', () => {
     expect(isSecretWellFormed('grok', 'token', 'x'.repeat(40))).toBe(false);
     expect(isSecretWellFormed('auggie', 'apiKey', 'x'.repeat(40))).toBe(false);
+  });
+});
+
+describe('Set API key on the Default configuration', () => {
+  it('sets the key and keeps every other saved Default entry as it is', () => {
+    expect(
+      defaultEnvWithApiKey(
+        'dsh',
+        [set('HTTPS_PROXY'), set('deepseek_api_key'), unset('DSH_EXTRA')],
+        ' sk-new ',
+      ),
+    ).toEqual([
+      { key: 'HTTPS_PROXY', kind: 'keep' },
+      { key: 'DSH_EXTRA', kind: 'keep' },
+      { key: 'DEEPSEEK_API_KEY', kind: 'set', value: 'sk-new' },
+    ]);
+    expect(defaultEnvWithApiKey('dsh', [], 'sk-new')).toEqual([
+      { key: 'DEEPSEEK_API_KEY', kind: 'set', value: 'sk-new' },
+    ]);
+  });
+
+  it('reports a saved key only for a non-empty set entry', () => {
+    expect(defaultHasApiKey('dsh', [set('DEEPSEEK_API_KEY')])).toBe(true);
+    expect(defaultHasApiKey('dsh', [set('DEEPSEEK_API_KEY', '')])).toBe(false);
+    expect(defaultHasApiKey('dsh', [unset('DEEPSEEK_API_KEY')])).toBe(false);
+    expect(defaultHasApiKey('dsh', [set('HTTPS_PROXY')])).toBe(false);
   });
 });

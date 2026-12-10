@@ -4,7 +4,11 @@ import {
   selectCanReadScriptDefinition,
   selectUsesGuestScriptScope,
 } from '$store/renderer/slices/scripts/scripts-selectors';
-import { parseMachineOrder, parseRemoteMachine } from '$shared/types/remote-machines';
+import {
+  parseMachineOrder,
+  parseMachineStrategy,
+  parseRemoteMachine,
+} from '$shared/types/remote-machines';
 import {
   machineOrderLoaded,
   remoteMachineChanged,
@@ -53,6 +57,11 @@ import type {
 import { workspaceCatalogEventReceived } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
 import { providerProfilesChanged } from '$store/renderer/slices/provider-settings/provider-settings-slice';
 import { PROVIDER_PROFILES_CHANGED_EVENT } from '$shared/provider-profiles';
+import {
+  PROVIDER_AUTH_FLOW_CHANGED_EVENT,
+  parseProviderAuthFlowSnapshot,
+} from '$shared/provider-auth-flow';
+import { claudeAuthFlowEventReceived } from '$features/providers/provider-auth-flow-slice';
 import { activeStreamsTracker } from '$features/agent/services/active-streams-tracker';
 import {
   observeSubmissionEvidence,
@@ -60,6 +69,7 @@ import {
   announceSubmissionDelivery,
 } from '$features/agent/submission-evidence';
 import { scriptChangeSnapshot, scriptRuntimeSnapshot } from '$features/scripts/utils/script-change';
+import { parseScriptOutputPosition } from '$features/scripts/utils/script-output-position';
 import { desktopEventReceived } from '$store/renderer/slices/desktop-control/desktop-control-slice';
 import { parseDesktopEvent } from '$features/desktop/renderer/desktop-client';
 import { captureDeletionExpiry } from '$store/renderer/slices/workspace/utils/workspace-deletion';
@@ -1679,6 +1689,12 @@ function projectAgentMetadata(
     updates.goalSetBy = goal.goalSetBy;
     consumed.add('goal');
     consumed.add('goalSetBy');
+  }
+  // Agent steer (`agent:updated { agentId, steerable }`): a handshake or
+  // process stop changed whether the live session can take a steer.
+  if (typeof data.steerable === 'boolean') {
+    updates.steerable = data.steerable;
+    consumed.add('steerable');
   }
   if (consumed.size === 1) return false;
   const metadata = applyAgentMetadataPatch(session.metadata, metadataPatch);
@@ -3593,7 +3609,10 @@ const savedScriptPurpose = { purpose: 'saved' } as const;
  * so `atob` is available; the two-step conversion via `Uint8Array` preserves
  * multibyte characters that a naive `atob(...).split('')` would corrupt.
  */
-function decodeBase64Chunk(decoderKey: string, chunk: string): string | null {
+function decodeBase64Chunk(
+  decoderKey: string,
+  chunk: string,
+): { text: string; byteLength: number } | null {
   try {
     const binary = atob(chunk);
     const bytes = new Uint8Array(binary.length);
@@ -3605,7 +3624,7 @@ function decodeBase64Chunk(decoderKey: string, chunk: string): string | null {
       decoder = new TextDecoder('utf-8');
       scriptOutputDecoders.set(decoderKey, decoder);
     }
-    return decoder.decode(bytes, { stream: true });
+    return { text: decoder.decode(bytes, { stream: true }), byteLength: bytes.length };
   } catch {
     return null;
   }
@@ -3625,10 +3644,18 @@ function handleScriptOutputEvent(event: WorkspaceEvent, workspaceId: string): vo
   const scriptId = data.scriptId;
   const chunk = data.chunk;
   if (typeof scriptId !== 'string' || typeof chunk !== 'string') return;
-  const text = decodeBase64Chunk(`${workspaceId}:${scriptId}`, chunk);
-  if (text === null || text === '') return;
+  const decoded = decodeBase64Chunk(`${workspaceId}:${scriptId}`, chunk);
+  if (decoded === null || decoded.byteLength === 0) return;
+  const position = parseScriptOutputPosition(data, decoded.byteLength);
+  // A positioned chunk whose bytes only start a character still moves the
+  // stream position, so it is kept even with no text.
+  if (decoded.text === '' && !position) return;
   appStore.dispatch(
-    appendScriptOutput(workspaceId, scriptId, { text, timestamp: new Date().toISOString() }),
+    appendScriptOutput(workspaceId, scriptId, {
+      text: decoded.text,
+      timestamp: new Date().toISOString(),
+      ...(position ? { position, data: chunk } : {}),
+    }),
   );
 }
 
@@ -3763,9 +3790,10 @@ function handleSourceControlAuthChangedEvent(event: WorkspaceEvent): void {
  */
 function handleRemoteMachineChangedEvent(event: WorkspaceEvent): void {
   const data = (event as { data?: Record<string, unknown> }).data;
-  // `machineOrder: 1`: `{ order }` after each change of the ordered machine list.
+  // `machineOrder: 1`: `{ order }` after each change of the ordered machine list,
+  // plus `strategy` with `machineStrategy: 1`.
   const order = parseMachineOrder(data?.order);
-  if (order) appStore.dispatch(machineOrderLoaded(order));
+  if (order) appStore.dispatch(machineOrderLoaded(order, parseMachineStrategy(data?.strategy)));
   if (data?.removed === true && typeof data.machineId === 'string' && data.machineId) {
     // `reason: "orchestrator"`: the runner left because it is now an
     // orchestrator. Its name is read before the row goes, for the notice.
@@ -4110,6 +4138,7 @@ export function routeDaemonEventsNotification(
       'skills:changed',
       'mcp.servers:status-changed',
       'workspace:updated',
+      'host:execution-context-changed',
       PROVIDER_PROFILES_CHANGED_EVENT,
     ].includes(type)
   ) {
@@ -4128,6 +4157,14 @@ export function routeDaemonEventsNotification(
   if (type === PROVIDER_PROFILES_CHANGED_EVENT) {
     const revision = (event as { data?: { revision?: unknown } }).data?.revision;
     if (typeof revision === 'number') appStore.dispatch(providerProfilesChanged(revision));
+    return;
+  }
+
+  // `providers:auth-flow-changed` (§5.62) is global and carries redacted guided
+  // sign-in flow snapshots — never secrets or OAuth codes.
+  if (type === PROVIDER_AUTH_FLOW_CHANGED_EVENT) {
+    const snapshot = parseProviderAuthFlowSnapshot((event as { data?: unknown }).data);
+    if (snapshot) appStore.dispatch(claudeAuthFlowEventReceived(snapshot));
     return;
   }
 
@@ -5063,6 +5100,8 @@ export const DAEMON_EVENTS_SUBSCRIBE_TYPES = [
   'settings:changed',
   // Named provider profile mutations (§5.54); global, revision-only refetch trigger.
   'providers:profiles-changed',
+  // Guided provider sign-in flow transitions (§5.62); global, owner-only.
+  'providers:auth-flow-changed',
   'workspace:tokenUsage-changed',
   // `workspace:context-changed` (§5.1 / §6.5) — chat-context attachment
   // list migrated off FE localStorage; the daemon emits the full new items

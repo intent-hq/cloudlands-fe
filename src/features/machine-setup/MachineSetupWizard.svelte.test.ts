@@ -8,7 +8,6 @@ import { render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { store } from '$store/renderer/store';
 import { connectionsListReceived } from '$store/renderer/slices/connections/connections-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
 import type { ConnectionRecord } from '$shared/types/connections';
 import MachineSetupWizard from './MachineSetupWizard.svelte';
@@ -31,10 +30,9 @@ function seed({ remotes = 0, nodes = false } = {}) {
       windowBackendId: null,
     }),
   );
-  store.dispatch(setLabsRemoteAgentsEnabled(nodes));
   store.dispatch(
     remoteMachinesLoaded({
-      supported: true,
+      supported: nodes,
       machines: [],
       localFingerprint: null,
       executorBackends: [],

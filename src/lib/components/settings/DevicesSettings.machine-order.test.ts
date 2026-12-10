@@ -20,7 +20,6 @@ import {
   connectionWorkflowRequested,
 } from '$store/renderer/slices/connections/connections-slice';
 import { principalReceived } from '$store/renderer/slices/principal/principal-slice';
-import { setLabsRemoteAgentsEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import {
   machineOrderSetRequested,
@@ -113,7 +112,6 @@ function seed({
     }),
   );
   admitLegacyPrincipal();
-  store.dispatch(setLabsRemoteAgentsEnabled(true));
   store.dispatch(
     remoteMachinesLoaded({
       supported: true,
@@ -369,7 +367,6 @@ describe('Settings → Machines against another backend', () => {
       }),
     );
     admitLegacyPrincipal('owner', {}, daemonMode);
-    store.dispatch(setLabsRemoteAgentsEnabled(true));
     store.dispatch(
       remoteMachinesLoaded({
         supported: true,

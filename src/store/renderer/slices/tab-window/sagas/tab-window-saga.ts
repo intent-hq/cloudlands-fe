@@ -43,7 +43,9 @@ import {
   type TabWindowTabUpdatedEvent,
 } from '$shared/types/tab-window';
 import { takeEveryFromElectronChannel } from '../../../utils/ipc-channel';
+import { selectOwnClientId } from '../../browser-clients/browser-clients-selectors';
 import { hydrateBrowserClientsRequested } from '../../browser-clients/browser-clients-slice';
+import { registryRemoteClosesPending } from '../../browser-tab-registry/browser-tab-registry-slice';
 import { routedWorkspaceId } from '../../../utils/routed-workspace-id';
 import type { PanelTab } from '../../panel-layout/panel-layout-types';
 import {
@@ -173,10 +175,28 @@ function* onTabUpdated(event: TabWindowTabUpdatedEvent | null): SagaGenerator<vo
   }
 }
 
-function* onTabClosedInWindow(event: TabWindowClosedTabEvent | null): SagaGenerator<void> {
+/** @internal */
+export function* onTabClosedInWindow(event: TabWindowClosedTabEvent | null): SagaGenerator<void> {
   if (!event?.tabId) return;
   yield* call(ensureLayout, event.sourceLayoutId);
+  yield* call(closeMirrorOnHost, event.sourceLayoutId, event.tabId);
   yield* put(closeTab(event.sourceLayoutId, event.tabId, undefined, undefined, { destroy: true }));
+}
+
+/**
+ * A mirror's row lives on its host: destroying the copy here only drops it
+ * from this layout, and the next load would bring it back
+ * (intent-hq/intent#10555). Its close is recorded for the registry saga to
+ * request on the host.
+ */
+function* closeMirrorOnHost(layoutId: string, tabId: string): SagaGenerator<void> {
+  const tab = (yield* selectHiddenTabs.effect(layoutId)).find((t) => t.id === tabId);
+  const ownClientId = yield* selectOwnClientId.effect();
+  if (tab?.type !== 'browser' || !ownClientId || !tab.hostClientId) return;
+  if (tab.hostClientId === ownClientId) return;
+  yield* put(
+    registryRemoteClosesPending([{ tabId, wsId: layoutId, hostClientId: tab.hostClientId }]),
+  );
 }
 
 /**
@@ -196,6 +216,7 @@ function* settleOrphan(layoutId: string, tab: PanelTab): SagaGenerator<boolean> 
   }
   if (status.open) return false;
   if (status.closed) {
+    yield* call(closeMirrorOnHost, layoutId, tab.id);
     yield* put(closeTab(layoutId, tab.id, undefined, undefined, { destroy: true }));
   } else {
     yield* put(tabReturnedFromWindow(layoutId, tab));

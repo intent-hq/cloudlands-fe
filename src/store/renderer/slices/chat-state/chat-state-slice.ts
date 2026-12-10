@@ -916,9 +916,9 @@ export const chatTranscriptSnapshotRerequested = createAction<[wsId: string, age
  * history segment. Deduped per agent by the `fetchingOlderHistory` flag
  * (takeLeading semantics per agent); a no-op once `oldestReached`.
  */
-export const olderHistoryPageRequested = createAction<[wsId: string, agentId: string]>(
-  'chatState/olderHistoryPageRequested',
-);
+export const olderHistoryPageRequested = createAction<
+  [wsId: string, agentId: string, purpose?: 'viewport']
+>('chatState/olderHistoryPageRequested');
 
 /**
  * UI request: fetch ONE page refilling the hole between the
@@ -1019,9 +1019,16 @@ export const scrollbackFetchStarted = createAction<
  * the oldest loaded row it continues below (`anchorId`). Also drops the
  * forward cursor: the prepend may have cap-pruned the window's newest side,
  * so a forward walk continuing from the old position would skip those rows.
+ * Clear a stopped forward request only when its resident boundary changed.
  */
 export const scrollbackOlderPageSettled = createAction<
-  [agentId: string, nextToken: string | null, blocked?: boolean, anchorId?: string | null]
+  [
+    agentId: string,
+    nextToken: string | null,
+    blocked?: boolean,
+    anchorId?: string | null,
+    gapBoundaryChanged?: boolean,
+  ]
 >('chatState/scrollbackOlderPageSettled');
 
 /**
@@ -1031,9 +1038,10 @@ export const scrollbackOlderPageSettled = createAction<
  * the older cursor: the append may have cap-pruned history's oldest side,
  * so a backward walk continuing from the old position would skip the
  * pruned rows.
+ * Clear a stopped backward request only when its resident boundary changed.
  */
 export const scrollbackGapPageSettled = createAction<
-  [agentId: string, prevToken: string | null, blocked?: boolean]
+  [agentId: string, prevToken: string | null, blocked?: boolean, olderBoundaryChanged?: boolean]
 >('chatState/scrollbackGapPageSettled');
 
 /**
@@ -1620,7 +1628,7 @@ chatStateReducer.with(scrollbackFetchStarted, (state, { payload: [agentId, direc
 );
 chatStateReducer.with(
   scrollbackOlderPageSettled,
-  (state, { payload: [agentId, nextToken, blocked, anchorId] }) =>
+  (state, { payload: [agentId, nextToken, blocked, anchorId, gapBoundaryChanged] }) =>
     updateAgent(state, agentId, {
       agentId,
       fetchingOlderHistory: false,
@@ -1629,11 +1637,12 @@ chatStateReducer.with(
       scrollbackWalkStarted: true,
       scrollbackOlderBlocked: blocked === true,
       scrollbackGapToken: null,
+      ...(gapBoundaryChanged ? { scrollbackGapBlocked: false } : {}),
     }),
 );
 chatStateReducer.with(
   scrollbackGapPageSettled,
-  (state, { payload: [agentId, prevToken, blocked] }) =>
+  (state, { payload: [agentId, prevToken, blocked, olderBoundaryChanged] }) =>
     updateAgent(state, agentId, {
       agentId,
       fetchingGapFill: false,
@@ -1642,6 +1651,7 @@ chatStateReducer.with(
       scrollbackGapBlocked: blocked === true,
       scrollbackOlderToken: null,
       scrollbackOlderTokenAnchorId: null,
+      ...(olderBoundaryChanged ? { scrollbackOlderBlocked: false } : {}),
     }),
 );
 chatStateReducer.with(scrollbackSeekSettled, (state, { payload: [agentId, tokens, unsupported] }) =>

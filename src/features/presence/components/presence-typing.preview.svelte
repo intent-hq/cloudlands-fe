@@ -34,6 +34,7 @@
   import { onMount, onDestroy, tick, untrack } from 'svelte';
   import ChatPanelOperationalGeometryHost from '$lib/components/chat/__tests__/ChatPanelOperationalGeometryHost.svelte';
   import { store } from '$store/renderer/store';
+  import { installMockElectronBridge } from '../../../test/ct-mock-electron-bridge';
   import {
     chatTranscriptSnapshotApplied,
     transcriptHydrationSettled,
@@ -55,6 +56,9 @@
     monitors = false,
     initializeStore = false,
   }: Props = $props();
+
+  // The chat panel reads the agent's queue from the daemon on mount; the catalog has none.
+  const restoreBridge = installMockElectronBridge({ 'agent.getQueue': () => ({ queue: [] }) });
 
   onMount(async () => {
     const workspaceId = chief ? '__chief__' : 'chat-panel-operational-geometry';
@@ -110,7 +114,10 @@
       );
     });
   });
-  onDestroy(() => store.dispatch(presenceReset()));
+  onDestroy(() => {
+    store.dispatch(presenceReset());
+    restoreBridge();
+  });
 </script>
 
 <ChatPanelOperationalGeometryHost

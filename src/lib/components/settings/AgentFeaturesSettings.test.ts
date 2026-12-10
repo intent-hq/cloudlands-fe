@@ -1061,6 +1061,27 @@ describe('AgentFeaturesSettings tool approvals default (agents.permissionPolicy)
     mocks.mockSettingsList.mockResolvedValue(entries);
   }
 
+  it('renders the section disabled while settings.list is pending, so loading does not shift the page', async () => {
+    let resolveList!: (entries: unknown[]) => void;
+    mocks.mockSettingsList.mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+    render(AgentFeaturesSettings);
+    const pending = (await screen.findByRole('combobox', { name: LABEL })) as HTMLButtonElement;
+    expect(pending.disabled).toBe(true);
+    resolveList([
+      ...FEATURE_PATHS.map((path) => ({ path, value: true })),
+      { path: 'agents.permissionPolicy', value: 'deny', defaultValue: 'allow', origin: 'user' },
+    ]);
+    await waitFor(() => {
+      const trigger = screen.getByRole('combobox', { name: LABEL }) as HTMLButtonElement;
+      expect(trigger.disabled).toBe(false);
+      expect(trigger.textContent).toContain('Deny all');
+    });
+  });
+
   it('hides the select when the daemon has no agents.permissionPolicy entry', async () => {
     listWith();
     await renderReady();

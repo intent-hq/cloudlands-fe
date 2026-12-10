@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readSelfPairing } from './self-pairing';
 const wire = vi.hoisted(() => vi.fn());
-vi.mock('$lib/client/live/backend-transport', () => ({ backendRequest: wire }));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: wire,
+  }),
+);
 const principal = {
   id: 'member-b',
   login: null,

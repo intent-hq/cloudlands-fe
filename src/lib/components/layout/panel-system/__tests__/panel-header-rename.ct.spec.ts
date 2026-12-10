@@ -59,21 +59,35 @@ for (const kind of ['note', 'agent', 'file'] as const) {
   });
 }
 
-for (const props of [
-  { kind: 'spec' },
-  { kind: 'browser' },
-  { kind: 'note', canRename: false },
-] as const) {
+test('spec rename starts from its title and saves through the callback', async ({
+  mount,
+  page,
+}) => {
+  const component = await mount(PanelHeaderRenameHost, { props: { kind: 'spec' } });
+  const editor = component.getByRole('textbox');
+  await component
+    .locator('[data-panel-tabless-header]')
+    .getByTestId('panel-actions-trigger')
+    .click();
+  await page
+    .locator('[data-slot="menu-content"]')
+    .getByRole('menuitem', { name: 'Rename', exact: true })
+    .click();
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue('Spec');
+  await editor.fill('Plan');
+  await editor.press('Enter');
+  await expect(component).toHaveAttribute('data-renamed', 'active:Plan');
+});
+
+for (const props of [{ kind: 'browser' }, { kind: 'note', canRename: false }] as const) {
   test(`rename unavailable for ${props.kind} with callback ${!('canRename' in props)}`, async ({
     mount,
-    page,
   }) => {
     const component = await mount(PanelHeaderRenameHost, { props });
-    await component
-      .locator('[data-panel-tabless-header]')
-      .getByTestId('panel-actions-trigger')
-      .click();
-    await expect(page.locator('[data-slot="menu-content"]')).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Rename', exact: true })).toHaveCount(0);
+    const header = component.locator('[data-panel-tabless-header]');
+    await expect(header.getByTestId('pane-stack-selector-trigger')).toBeVisible();
+    // Rename is this fixture's only menu item, so without it the header has no menu.
+    await expect(header.getByTestId('panel-actions-trigger')).toHaveCount(0);
   });
 }

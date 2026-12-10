@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeSelectedTabs, orderSelectedTabs } from './multi-select-sidebar-tabs';
+import {
+  normalizeSelectedTabs,
+  orderSelectedTabs,
+  withRevealedTab,
+} from './multi-select-sidebar-tabs';
 import { selectMultiSelectSidebarSelectedTabIds } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
 import type { StoreState } from '$store/renderer/types';
 
@@ -16,15 +20,25 @@ describe('multi-select sidebar tabs', () => {
   });
 
   it('drops persisted browser and shell selections for collaborators (multiplayer w3)', () => {
-    expect([...normalizeSelectedTabs(['browser', 'shell'], true)]).toEqual(['agents']);
-    expect([...normalizeSelectedTabs(['shell', 'files'], true)]).toEqual(['files']);
-    expect([...normalizeSelectedTabs(['browser', 'shell'], false)]).toEqual(['browser', 'shell']);
+    const collaborator = { collaborator: true };
+    expect([...normalizeSelectedTabs(['browser', 'shell'], collaborator)]).toEqual(['agents']);
+    expect([...normalizeSelectedTabs(['shell', 'files'], collaborator)]).toEqual(['files']);
   });
 
   it('allows People for collaborators and drops it when sharing is unavailable', () => {
-    expect([...normalizeSelectedTabs(['people'], true, true)]).toEqual(['people']);
-    expect([...normalizeSelectedTabs(['people'], false, false)]).toEqual(['agents']);
-    expect([...normalizeSelectedTabs(['people', 'context'], true, false)]).toEqual(['context']);
+    expect([...normalizeSelectedTabs(['people'], { collaborator: true, people: true })]).toEqual([
+      'people',
+    ]);
+    expect([...normalizeSelectedTabs(['people'])]).toEqual(['agents']);
+    expect([...normalizeSelectedTabs(['people', 'context'], { collaborator: true })]).toEqual([
+      'context',
+    ]);
+  });
+
+  it('keeps Related only for a workspace with a parent or children', () => {
+    expect([...normalizeSelectedTabs(['related'], { related: true })]).toEqual(['related']);
+    expect([...normalizeSelectedTabs(['related'])]).toEqual(['agents']);
+    expect([...normalizeSelectedTabs(['related', 'files'], { people: true })]).toEqual(['files']);
   });
 
   it('opens People above Agents by default only when the workspace has people', () => {
@@ -32,25 +46,67 @@ describe('multi-select sidebar tabs', () => {
       { sidebarNav: { multiSelectSelectedTabIdsByWorkspaceId: {} } } as unknown as StoreState,
       'ws-1',
     );
-    expect(orderSelectedTabs(normalizeSelectedTabs(fresh, false, true))).toEqual([
+    expect(orderSelectedTabs(normalizeSelectedTabs(fresh, { people: true }))).toEqual([
       'people',
       'agents',
     ]);
-    expect(orderSelectedTabs(normalizeSelectedTabs(fresh, false, false))).toEqual(['agents']);
-    expect(orderSelectedTabs(normalizeSelectedTabs(['agents'], false, true))).toEqual(['agents']);
+    expect(orderSelectedTabs(normalizeSelectedTabs(fresh))).toEqual(['agents']);
+    expect(orderSelectedTabs(normalizeSelectedTabs(['agents'], { people: true }))).toEqual([
+      'agents',
+    ]);
   });
 });
 
 it('keeps a Manager saved-script Shell selection while still stripping Browser', () => {
-  expect([...normalizeSelectedTabs(['shell'], true, true, true)]).toEqual(['shell']);
-  expect([...normalizeSelectedTabs(['browser'], true, true, true)]).toEqual(['agents']);
-  expect([...normalizeSelectedTabs(['shell'], true, true, false)]).toEqual(['agents']);
+  const manager = { collaborator: true };
+  expect([...normalizeSelectedTabs(['shell'], { ...manager, canOperateScripts: true })]).toEqual([
+    'shell',
+  ]);
+  expect([...normalizeSelectedTabs(['browser'], { ...manager, canOperateScripts: true })]).toEqual([
+    'agents',
+  ]);
+  expect([...normalizeSelectedTabs(['shell'], manager)]).toEqual(['agents']);
 });
 
 it('drops a persisted Changes selection for plain-folder workspaces only', () => {
-  expect([...normalizeSelectedTabs(['changes', 'files'], false, true, false, true)]).toEqual([
+  expect([...normalizeSelectedTabs(['changes', 'files'], { plainFolder: true })]).toEqual([
     'files',
   ]);
-  expect([...normalizeSelectedTabs(['changes'], false, true, false, true)]).toEqual(['agents']);
-  expect([...normalizeSelectedTabs(['changes'], false, true, false, false)]).toEqual(['changes']);
+  expect([...normalizeSelectedTabs(['changes'], { plainFolder: true })]).toEqual(['agents']);
+  expect([...normalizeSelectedTabs(['changes'])]).toEqual(['changes']);
+});
+
+describe('withRevealedTab', () => {
+  const DEFAULT = ['people', 'agents'];
+
+  it('adds the tab after the saved ones', () => {
+    expect(withRevealedTab(['context', 'files'], 'related', DEFAULT)).toEqual([
+      'context',
+      'files',
+      'related',
+    ]);
+  });
+
+  it('keeps an already-selected list as is', () => {
+    expect(withRevealedTab(['related', 'agents'], 'related', DEFAULT)).toEqual([
+      'related',
+      'agents',
+    ]);
+  });
+
+  it('drops unknown ids', () => {
+    expect(withRevealedTab(['bogus', 'context'], 'related', DEFAULT)).toEqual([
+      'context',
+      'related',
+    ]);
+  });
+
+  it('keeps the default group when nothing always-shown is saved', () => {
+    for (const saved of [[], ['bogus'], ['people'], ['browser', 'shell'], ['related']]) {
+      const next = withRevealedTab(saved, 'related', DEFAULT);
+      expect(next).toEqual(expect.arrayContaining(['people', 'agents', 'related']));
+      expect(new Set(next).size).toBe(next.length);
+    }
+    expect(withRevealedTab(['bogus'], 'related', DEFAULT)).toEqual(['people', 'agents', 'related']);
+  });
 });

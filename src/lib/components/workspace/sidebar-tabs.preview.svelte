@@ -31,6 +31,8 @@
     navigationEnabled?: boolean;
     /** Plain-folder workspace: no git, so Changes, branch and PRs hide. */
     plainFolder?: boolean;
+    /** Seeds a browser tab, which marks Browsers in use. */
+    browserTab?: boolean;
   }
 
   export const preview = definePreview<Props>({
@@ -64,8 +66,13 @@
       'long-files': { props: { collapsed: true, extraFiles: 200 } },
       'short-collapsed': { props: { collapsed: true, height: 360, items: 200 } },
       'empty-collapsed': { props: { collapsed: true, items: 0 } },
-      'shell-empty': { props: { initialSection: 'shell', scriptsState: 'empty' } },
-      'shell-loading': { props: { initialSection: 'shell', scriptsState: 'loading' } },
+      'no-browser-tabs-or-shells': {
+        props: { browserTab: false, scriptsState: 'empty', initialSections: ['shell', 'files'] },
+      },
+      'shell-empty': { props: { initialSection: 'shell', scriptsState: 'empty', terminals: 1 } },
+      'shell-loading': {
+        props: { initialSection: 'shell', scriptsState: 'loading' },
+      },
       'shell-retry': { props: { initialSection: 'shell', scriptsState: 'retry' } },
       'reveal-nested-note': {
         props: {
@@ -90,7 +97,7 @@
   import WorkspaceLayout from './WorkspaceLayout.svelte';
   import MultiSelectTabbedSidebar from './MultiSelectTabbedSidebar.svelte';
   import { store } from '$store/renderer/store';
-  import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+  import { startPreviewStore } from '$store/renderer/preview-store-lifecycle';
   import {
     setWorkspaceEntity,
     removeWorkspaceEntity,
@@ -159,6 +166,7 @@
     initialSections,
     extraFiles = 0,
     scriptsState = 'ready',
+    browserTab = true,
     navigationEnabled = false,
     plainFolder = false,
   }: Props = $props();
@@ -168,14 +176,12 @@
   let activationCount = $state(0);
   let fileRevealCount = $state(0);
   const activeTab$ = selectActiveTab(workspaceId);
-  const dispose = startRootStoreLifecycle(store, {
-    startSagas: () => [
-      ...(navigationEnabled ? startSidebarNavigationPreview(() => (activationCount += 1)) : []),
-      ...(revealDelay === undefined
-        ? []
-        : [startFileRevealPreview(root, revealDelay, () => (fileRevealCount += 1))]),
-    ],
-  });
+  const dispose = startPreviewStore(store, () => [
+    ...(navigationEnabled ? startSidebarNavigationPreview(() => (activationCount += 1)) : []),
+    ...(revealDelay === undefined
+      ? []
+      : [startFileRevealPreview(root, revealDelay, () => (fileRevealCount += 1))]),
+  ]);
   const initialCollapsed = store.state.uiLayout.sidebarCollapsed;
   const restoreMocks = untrack(() => installChangesSummaryMocks(workspaceId, 'feat/sidebar-tabs'));
   let treeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -340,14 +346,18 @@
                 noteId: 'spec',
                 closable: true,
               },
-              {
-                id: 'sidebar-preview-browser',
-                type: 'browser',
-                title: 'Design reference',
-                workspaceId,
-                browserUrl: 'https://intentapp.dev',
-                closable: true,
-              },
+              ...(browserTab
+                ? [
+                    {
+                      id: 'sidebar-preview-browser',
+                      type: 'browser' as const,
+                      title: 'Design reference',
+                      workspaceId,
+                      browserUrl: 'https://intentapp.dev',
+                      closable: true,
+                    },
+                  ]
+                : []),
             ],
             activeTabId: 'sidebar-preview-note-tab',
           },

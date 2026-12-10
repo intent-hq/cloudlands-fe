@@ -3,7 +3,7 @@
   import { isMacPlatform } from '$lib/utils/shortcuts';
   import Portal from '$lib/components/ui/Portal.svelte';
   import { m } from '$shared/paraglide/messages.js';
-  import { parseGitHubIssueOrPrUrl } from '$shared/utils/link-helpers';
+  import { isExplicitLoopbackAliasUrl, parseGitHubIssueOrPrUrl } from '$shared/utils/link-helpers';
   import GitHubLinkCard from './GitHubLinkCard.svelte';
   import { crispOut, springIn } from '$lib/motion';
 
@@ -45,11 +45,13 @@
       ? m.ui_linkTooltip_copyHint_tooltip({ key: modifierKey })
       : isGitHubIssueOrPr
         ? m.ui_linkTooltip_gitHubActionsHint_tooltip({ key: modifierKey })
-        : m.ui_linkTooltip_inAppHint_tooltip({ key: modifierKey }),
+        : isExplicitLoopbackAliasUrl(tooltip.url)
+          ? m.ui_linkTooltip_openInAppHint_tooltip()
+          : m.ui_linkTooltip_inAppHint_tooltip({ key: modifierKey }),
   );
 </script>
 
-<Portal zIndex={70}>
+<Portal layer="tooltip">
   {#if tooltip.visible}
     <div
       class="link-tooltip overlay-surface"

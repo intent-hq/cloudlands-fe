@@ -50,13 +50,15 @@ import {
 import { selectPRWorkflow } from '../pr-workflow-selectors';
 import { prWorkflowSaga } from './pr-workflow-saga';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-  backendSubscribe: vi.fn().mockResolvedValue({ subscriptionId: 'terminal-subscription' }),
-  backendUnsubscribe: vi.fn().mockResolvedValue(undefined),
-  onBackendNotification: vi.fn(() => () => {}),
-  onBackendReconnected: vi.fn(() => () => {}),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+    backendSubscribe: vi.fn().mockResolvedValue({ subscriptionId: 'terminal-subscription' }),
+    backendUnsubscribe: vi.fn().mockResolvedValue(undefined),
+    onBackendNotification: vi.fn(() => () => {}),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
 vi.mock('$lib/components/patterns/notify', () => ({
   notify: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
@@ -549,6 +551,28 @@ describe('PR workflow production owner with mocked transport', () => {
     await write;
     expect(notify.success).not.toHaveBeenCalled();
     expect(selectGitOperationFlags.select(store.state, 'pr-alpha').isPulling).toBe(false);
+  });
+
+  it('pulls using repositoryPath when worktreePath and path are absent', async () => {
+    store.dispatch(
+      setWorkspaceEntity({
+        ...workspace,
+        worktreePath: '',
+        repositoryPath: '/repo/direct-checkout',
+        path: undefined,
+      }),
+    );
+    handlers.set('git.pull', () => ({ ok: true }));
+    const request = prWorkflowRequested('pr-alpha', { kind: 'pull' });
+    store.dispatch(request);
+    await expect(request.promise).resolves.toMatchObject({ success: true });
+    expect(calls('git.pull')).toEqual([
+      [
+        'git.pull',
+        { repoPath: '/repo/direct-checkout', branchName: 'feature', workspaceId: 'pr-alpha' },
+        { timeoutMs: 150000 },
+      ],
+    ]);
   });
 
   it('preserves an in-flight create across reconnect and reconciles the actual result without replay', async () => {

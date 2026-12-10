@@ -21,6 +21,18 @@ export const selectHostExecutionContext = store.createSelector((state) =>
     : null,
 );
 
+/**
+ * The connected host's effective enabled providers (PROTOCOL §5.12
+ * "Effective provider enablement"), for owners and members alike, or null
+ * while unknown: not read yet, or a host that does not report them.
+ */
+export const selectHostEnabledProviderIds = store.createSelector((state): string[] | null => {
+  const connection = selectHostExecutionReadContext.select(state);
+  return connection !== null && state.hostExecution?.connection === connection
+    ? (state.hostExecution.enabledProviderIds ?? null)
+    : null;
+});
+
 export const selectIsHostMember = store.createSelector(
   (state) => selectHostRole.select(state) === 'member',
 );

@@ -262,6 +262,8 @@ export interface HistorySegmentMeta {
    * newest-side cap prunes minus gap refills); null when untracked.
    */
   holeRowsEstimate: number | null;
+  /** First message pruned immediately after a detached segment, when known. */
+  trailingBoundaryMessage?: AgentMessage;
 }
 
 /** Select scrollback history segment metadata (gap flag, oldestReached, counts). */
@@ -276,6 +278,9 @@ export const selectHistorySegmentMeta = store.createSelector(
       tailCount,
       startOrdinalEstimate: segment?.startOrdinalEstimate ?? null,
       holeRowsEstimate: segment?.holeRowsEstimate ?? null,
+      ...(segment?.trailingBoundaryMessage
+        ? { trailingBoundaryMessage: segment.trailingBoundaryMessage }
+        : {}),
     };
   },
 );

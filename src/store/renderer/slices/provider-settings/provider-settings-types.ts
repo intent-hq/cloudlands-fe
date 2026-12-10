@@ -78,6 +78,8 @@ export type ProviderProfilesState = {
 type ProviderProfileSetupPhase =
   | 'saving'
   | 'openingTerminal'
+  /** Handed off to the guided Claude auth dialog (`providers.authFlow.*`). */
+  | 'guidedSignIn'
   | 'waiting'
   | 'stillWaiting'
   | 'signedIn'
@@ -118,6 +120,12 @@ export type ProviderSettingsState = {
   profiles: ProviderProfilesState;
   fastMode: ProviderFastModeState;
   enabledProviders: Record<string, boolean>;
+  /**
+   * False once the daemon reported no saved `providers.enabled` map, where
+   * every provider is on (PROTOCOL §5.12). The first write then saves every
+   * provider on, so turning one off does not turn the unset ones off too.
+   */
+  enabledProvidersSaved?: boolean;
   nonDisableableProviderIds: string[];
   /** Local intent awaiting confirmation from daemon hydration. */
   pendingEnablementOverrides: Record<string, boolean>;

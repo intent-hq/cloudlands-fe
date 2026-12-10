@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  *
- * Retry setup on a remote agent's setup-failed card: shown only with
+ * Retry setup on a remote agent's setup-failed status bar: shown only with
  * `remoteSetupRetry: 1`, held while the request is in flight and while the
  * retried run goes, which opens its live log.
  */
@@ -14,7 +14,7 @@ import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-s
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import { admitLegacyPrincipal, withHostPrincipal } from '../../test/fixtures/principal-state';
 import { principalReceived } from '$store/renderer/slices/principal/principal-slice';
-import AgentPlacementNotice from './AgentPlacementNotice.svelte';
+import AgentStatusBar from './AgentStatusBar.svelte';
 import {
   remoteMachineOperationSettled,
   remoteMachineOperationStarted,
@@ -102,10 +102,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Retry setup on the setup-failed card', () => {
+describe('Retry setup on the setup-failed status bar', () => {
   it('is absent when the backend does not advertise remoteSetupRetry', () => {
     seed(FAILED, false);
-    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    const { container } = render(AgentStatusBar, { agentId: AGENT });
     expect(notice(container)?.dataset.agentPlacementNotice).toBe('setup-failed');
     expect(retryButton(container)).toBeNull();
   });
@@ -117,7 +117,7 @@ describe('Retry setup on the setup-failed card', () => {
       dispatch.mock.calls
         .map(([action]) => action)
         .filter((action) => (action as { type?: string }).type === remoteSetupRetryRequested.type);
-    const { container, getByRole } = render(AgentPlacementNotice, { agentId: AGENT });
+    const { container, getByRole } = render(AgentStatusBar, { agentId: AGENT });
     expect(retryButton(container)?.disabled).toBe(false);
 
     await fireEvent.click(retryButton(container)!);
@@ -152,14 +152,14 @@ describe('Retry setup on the setup-failed card', () => {
 
   it('is absent for a member: agent.retrySetup is for the host owner', () => {
     seed(FAILED, true, 'member');
-    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    const { container } = render(AgentStatusBar, { agentId: AGENT });
     expect(notice(container)?.dataset.agentPlacementNotice).toBe('setup-failed');
     expect(retryButton(container)).toBeNull();
   });
 
   it('is disabled while the agent runs a turn, and enabled once it is idle', async () => {
     seed(FAILED, true, 'owner', AgentStatus.Processing);
-    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    const { container } = render(AgentStatusBar, { agentId: AGENT });
     expect(retryButton(container)?.disabled).toBe(true);
     upsert(FAILED, AgentStatus.Idle);
     await waitFor(() => expect(retryButton(container)?.disabled).toBe(false));

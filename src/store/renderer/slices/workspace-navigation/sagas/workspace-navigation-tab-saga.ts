@@ -1,17 +1,29 @@
-import { call, put, takeEvery, type SagaGenerator } from 'typed-redux-saga';
+import { call, put, select, takeEvery, type SagaGenerator } from 'typed-redux-saga';
 import { isDockRenderer, openDockMessageTarget } from '$features/hud/dock-navigation';
+import { clearClickedFileLink, startFileLinkLoading } from '$features/navigation/pending-file-link';
 
-import type { TrackedChange } from '$features/file-tracking/types';
+import { ChangeStage, type TrackedChange } from '$features/file-tracking/types';
+import { listGitRoots, type GitRootRow } from '$features/git-roots/git-roots-service';
+import { gitClient } from '$features/git/git.client';
+import { appClient } from '$lib/client';
+import { backendRequest } from '$lib/client/live/backend-transport';
 import {
   downloadAttachment,
   getAttachmentInfo,
   type AttachmentInfo,
 } from '$lib/components/chat/input/context-api';
 import { createLogger } from '$lib/utils/client-logger';
+import { isPlainFolderWorkspace } from '$lib/utils/plain-folder-workspace';
 import { isBinaryExtension } from '$shared/binary-file-extensions';
 import { m } from '$shared/paraglide/messages.js';
+import type { CommitInfo, GitStatus, Workspace, WorkspaceId } from '$shared/types';
+import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { parseFilePathLineSuffix } from '$shared/utils/link-helpers';
 import type { WorkspaceWindowTarget } from '$shared/workspace-window-target';
+import { getItem } from '@themislib/themis/utils/collections/collection-utils';
+import type { StoreState } from '../../../types';
+import { selectSecondaryRootGitRoots } from '../../git/git-selectors';
+import { selectGitRoots } from '../../git-roots/git-roots-selectors';
 import {
   openTab,
   openTabInAdjacentOrSplit,
@@ -19,8 +31,18 @@ import {
 } from '../../panel-layout/panel-layout-slice';
 import { selectFocusedPanelId } from '../../panel-layout/panel-layout-selectors';
 import type { PanelTab } from '../../panel-layout/panel-layout-types';
+import { showSidebarTabRequested } from '../../sidebar-nav/sidebar-nav-slice';
 import { selectIsWorkspaceCollaborator } from '../../workspace/workspace-selectors';
 import { selectNoteById } from '../../workspace-notes/workspace-notes-selectors';
+import {
+  buildBranchDiffTarget,
+  findSecondaryRootWorkingChange,
+  findWorkingTreeChange,
+  matchSecondaryGitRoot,
+  normalizeWorkspaceFilePath,
+  type BranchNumstatEntry,
+  type ResolvedDiffTarget,
+} from '../utils/resolve-changed-file';
 import {
   chatChangesDedupId,
   openWorkspaceActivityChanges,
@@ -52,6 +74,9 @@ function* openWorkspaceTab(
       ...(typeof data?.line === 'number' ? { line: data.line } : {}),
       ...(typeof data?.gitRootId === 'string' ? { gitRootId: data.gitRootId } : {}),
       ...(typeof data?.gitRootPath === 'string' ? { gitRootPath: data.gitRootPath } : {}),
+      ...(typeof data?.assetId === 'string' ? { assetId: data.assetId } : {}),
+      ...(typeof data?.assetName === 'string' ? { assetName: data.assetName } : {}),
+      ...(typeof data?.skillName === 'string' ? { skillName: data.skillName } : {}),
     };
     yield* call(openDockMessageTarget, workspaceId, undefined, target);
     return;
@@ -111,6 +136,235 @@ function* openCommit(action: ReturnType<typeof openWorkspaceCommitChangeset>): S
   );
 }
 
+function* resolveChangedFileDiff(
+  workspaceId: string,
+  rawPath: string,
+): SagaGenerator<ResolvedDiffTarget | null> {
+  if (workspaceId === CHIEF_WORKSPACE_ID || isBinaryExtension(rawPath)) return null;
+
+  const state = (yield* select()) as Partial<StoreState> | undefined;
+  const workspaces = state?.workspace?.workspaces;
+  const workspace: Workspace | undefined = workspaces
+    ? getItem(workspaces, workspaceId as Workspace['id'])
+    : undefined;
+  const wsChanges = state?.changes?.byWorkspaceId?.[workspaceId];
+  if ((!workspace && !wsChanges) || isPlainFolderWorkspace(workspace)) return null;
+
+  const workspaceRoot =
+    workspace?.worktreePath || workspace?.repositoryPath || workspace?.path || null;
+  let gitRoots: GitRootRow[] = [];
+  if (state?.gitRoots?.byWorkspaceId?.[workspaceId]) {
+    gitRoots = yield* selectGitRoots.effect(workspaceId);
+  } else {
+    try {
+      gitRoots = yield* call(listGitRoots, workspaceId);
+    } catch (error) {
+      logger.debug('Git roots lookup failed for file link', { workspaceId, error });
+    }
+  }
+  const secondaryMatch = matchSecondaryGitRoot(rawPath, workspaceRoot, gitRoots);
+  if (secondaryMatch) {
+    try {
+      const statusResult = yield* call(
+        [gitClient, gitClient.getStatus],
+        workspaceId as WorkspaceId,
+        { gitRootId: secondaryMatch.root.id },
+      );
+      if (statusResult?.ok) {
+        const working = findSecondaryRootWorkingChange(
+          secondaryMatch.root,
+          secondaryMatch.relativePath,
+          secondaryMatch.absolutePath,
+          statusResult.data.files,
+        );
+        if (working) return working;
+      }
+    } catch (error) {
+      logger.debug('Secondary root status lookup failed for file link', {
+        workspaceId,
+        gitRootId: secondaryMatch.root.id,
+        error,
+      });
+    }
+
+    const boundary = secondaryMatch.root.registeredCommitSha;
+    if (!boundary) return null;
+
+    const secondaryRoots = state?.git
+      ? yield* selectSecondaryRootGitRoots.effect(workspaceId)
+      : undefined;
+    const secondaryGit = secondaryRoots?.[secondaryMatch.root.id];
+
+    const commits: CommitInfo[] = [];
+    let historyLoaded = false;
+    try {
+      const pageSize = 100;
+      const maxPages = 5;
+      let nextToken: string | undefined;
+      for (let pageIndex = 0; pageIndex < maxPages; pageIndex++) {
+        const page = yield* call(
+          [gitClient, gitClient.getHistory],
+          workspaceId as WorkspaceId,
+          pageSize,
+          { gitRootId: secondaryMatch.root.id, ...(nextToken ? { nextToken } : {}) },
+        );
+        if (!page?.ok) break;
+        historyLoaded = true;
+        const seen = new Set(commits.map((commit) => commit.hash));
+        for (const commit of page.data.items) {
+          if (!seen.has(commit.hash)) {
+            seen.add(commit.hash);
+            commits.push(commit);
+          }
+        }
+        if (commits.some((commit) => commit.hash === boundary) || !page.data.nextToken) break;
+        nextToken = page.data.nextToken;
+      }
+    } catch (error) {
+      logger.debug('Secondary root history lookup failed for file link', {
+        workspaceId,
+        gitRootId: secondaryMatch.root.id,
+        error,
+      });
+    }
+
+    const candidateCommits = historyLoaded ? commits : (secondaryGit?.commits ?? []);
+    const boundaryIndex = candidateCommits.findIndex((commit) => commit.hash === boundary);
+    if (boundaryIndex <= 0) return null;
+
+    const scopedCommits = candidateCommits.slice(0, boundaryIndex);
+    for (const commit of scopedCommits) {
+      const cachedFiles = secondaryGit?.commitFiles?.[commit.hash];
+      if (cachedFiles) {
+        const matched = cachedFiles.find(
+          (entry) => normalizeWorkspaceFilePath(entry.path) === secondaryMatch.relativePath,
+        );
+        if (matched) {
+          return {
+            filePath: secondaryMatch.absolutePath,
+            gitRootId: secondaryMatch.root.id,
+            gitRootPath: secondaryMatch.root.path,
+            change: {
+              id: `commit-${commit.hash}-${secondaryMatch.relativePath}`,
+              file: secondaryMatch.absolutePath,
+              relativePath: secondaryMatch.relativePath,
+              status: 'modified',
+              stage: ChangeStage.Committed,
+              commitHash: commit.hash,
+              stats: { additions: matched.additions ?? 0, deletions: matched.deletions ?? 0 },
+              attribution: { timestamp: Date.parse(commit.date) || Date.now() },
+            },
+          };
+        }
+        continue;
+      }
+
+      try {
+        const detail = yield* call(
+          [appClient.git, appClient.git.commitDetails],
+          workspaceId,
+          commit.hash,
+          { gitRootId: secondaryMatch.root.id },
+        );
+        if (!detail) continue;
+        const matchedDetail = detail.fileDetails.find(
+          (entry) => normalizeWorkspaceFilePath(entry.path) === secondaryMatch.relativePath,
+        );
+        const matchedPath =
+          matchedDetail !== undefined ||
+          detail.files.some(
+            (entry) => normalizeWorkspaceFilePath(entry) === secondaryMatch.relativePath,
+          );
+        if (matchedPath) {
+          return {
+            filePath: secondaryMatch.absolutePath,
+            gitRootId: secondaryMatch.root.id,
+            gitRootPath: secondaryMatch.root.path,
+            change: {
+              id: `commit-${commit.hash}-${secondaryMatch.relativePath}`,
+              file: secondaryMatch.absolutePath,
+              relativePath: secondaryMatch.relativePath,
+              status: 'modified',
+              stage: ChangeStage.Committed,
+              commitHash: commit.hash,
+              stats: {
+                additions: matchedDetail?.additions ?? 0,
+                deletions: matchedDetail?.deletions ?? 0,
+              },
+              attribution: { timestamp: Date.parse(commit.date) || Date.now() },
+            },
+          };
+        }
+      } catch (error) {
+        logger.debug('Secondary root commit details lookup failed for file link', {
+          workspaceId,
+          gitRootId: secondaryMatch.root.id,
+          commitHash: commit.hash,
+          error,
+        });
+      }
+    }
+    return null;
+  }
+
+  const relativePath = normalizeWorkspaceFilePath(rawPath, workspaceRoot);
+  if (!relativePath) return null;
+
+  const trackedChanges = wsChanges?.changes ?? [];
+
+  let liveStatus: GitStatus | null = null;
+  try {
+    liveStatus = yield* call([appClient.git, appClient.git.status], workspaceId);
+  } catch (error) {
+    logger.debug('Working-tree git status lookup failed for file link', { workspaceId, error });
+  }
+
+  const workingChange = findWorkingTreeChange(
+    relativePath,
+    liveStatus ? liveStatus.files : null,
+    trackedChanges,
+  );
+  if (workingChange) {
+    return {
+      change: workingChange,
+      filePath: relativePath,
+    };
+  }
+
+  const baseRef = workspace?.baseRef || undefined;
+  let baseCommitSha = workspace?.baseCommitSha || wsChanges?.boundarySha || undefined;
+  if (!baseRef && !baseCommitSha) {
+    try {
+      const envelope = yield* call([appClient.git, appClient.git.commitsWithBoundary], workspaceId);
+      baseCommitSha = envelope?.boundarySha || undefined;
+    } catch (error) {
+      logger.debug('Boundary lookup failed for file link', { workspaceId, error });
+    }
+  }
+
+  if (baseRef || baseCommitSha) {
+    try {
+      const numstat = yield* call(backendRequest<BranchNumstatEntry[]>, 'git.numstat', {
+        workspaceId,
+        ...(baseRef ? { baseRef } : {}),
+        ...(baseCommitSha ? { baseCommitSha } : {}),
+        targetRef: 'HEAD',
+        paths: [relativePath],
+      });
+      const branchTarget = buildBranchDiffTarget(
+        relativePath,
+        Array.isArray(numstat) ? numstat : [],
+        { baseRef, baseCommitSha },
+      );
+      if (branchTarget) return branchTarget;
+    } catch (error) {
+      logger.debug('Branch numstat lookup failed for file link', { workspaceId, error });
+    }
+  }
+
+  return null;
+}
+
 function* openFile(action: ReturnType<typeof openWorkspaceFile>): SagaGenerator<void> {
   const [workspaceId, filePath, options] = action.payload;
   if (!workspaceId || !filePath) return;
@@ -118,21 +372,70 @@ function* openFile(action: ReturnType<typeof openWorkspaceFile>): SagaGenerator<
     ? { path: filePath, line: undefined }
     : parseFilePathLineSuffix(filePath);
   const line = options?.line !== undefined ? options.line : parsed.line;
+
+  if (
+    options?.preferDiffIfChanged &&
+    !options.gitRootId &&
+    !options.assetId &&
+    !options.skillName &&
+    line === undefined &&
+    !isDockRenderer()
+  ) {
+    const stopLoading = startFileLinkLoading(workspaceId, parsed.path);
+    try {
+      const resolvedDiff = yield* call(resolveChangedFileDiff, workspaceId, parsed.path);
+      if (resolvedDiff) {
+        yield* put(showSidebarTabRequested(workspaceId, 'changes'));
+        yield* put(
+          openWorkspaceDiff(workspaceId, resolvedDiff.change, {
+            changeId: resolvedDiff.change.id,
+            filePath: resolvedDiff.filePath,
+            forceUpdate: true,
+            openInAdjacentPanel: options.openInAdjacentPanel ?? false,
+            sourcePanelId: options.sourcePanelId,
+            ...(resolvedDiff.branchBaseRef ? { branchBaseRef: resolvedDiff.branchBaseRef } : {}),
+            ...(resolvedDiff.branchBaseCommitSha
+              ? { branchBaseCommitSha: resolvedDiff.branchBaseCommitSha }
+              : {}),
+            ...(resolvedDiff.gitRootId ? { gitRootId: resolvedDiff.gitRootId } : {}),
+            ...(resolvedDiff.gitRootPath ? { gitRootPath: resolvedDiff.gitRootPath } : {}),
+          }),
+        );
+        return;
+      }
+    } finally {
+      stopLoading();
+    }
+  } else {
+    clearClickedFileLink(workspaceId, parsed.path);
+  }
+
   yield* openWorkspaceTab(
     workspaceId,
     {
       type: 'file',
-      title: parsed.path.split('/').pop() || m.layout_tabTypes_file_title(),
+      title:
+        options?.assetName ||
+        options?.skillName ||
+        parsed.path.split('/').pop() ||
+        m.layout_tabTypes_file_title(),
       filePath: parsed.path,
       workspaceId,
       closable: true,
-      ...(line !== undefined || options?.gitRootId
+      ...(line !== undefined || options?.gitRootId || options?.assetId || options?.skillName
         ? {
             data: {
               ...(line !== undefined ? { line, jumpTimestamp: Date.now() } : {}),
               ...(options?.gitRootId
                 ? { gitRootId: options.gitRootId, gitRootPath: options.gitRootPath }
                 : {}),
+              ...(options?.assetId
+                ? {
+                    assetId: options.assetId,
+                    ...(options.assetName ? { assetName: options.assetName } : {}),
+                  }
+                : {}),
+              ...(options?.skillName ? { skillName: options.skillName } : {}),
             },
           }
         : {}),

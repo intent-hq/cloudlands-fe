@@ -16,7 +16,6 @@ import {
   findToolResult,
   getStandaloneToolResultPresentation,
   getToolResultPayload,
-  getToolResultText,
   isStandaloneToolResult,
   resolveToolState,
 } from '../tool-result-pairing';
@@ -190,7 +189,7 @@ describe('classifyToolResults — transcript visibility', () => {
   });
 });
 
-describe('getToolResultPayload / getToolResultText — §7.1 output extraction', () => {
+describe('getToolResultPayload / extractPayloadText — §7.1 output extraction', () => {
   it('reads the §7.1 `output` field', () => {
     const result = toolResult('msg_1:1', 'tc_1', { stdout: 'ok' });
     expect(getToolResultPayload(result)).toEqual({ stdout: 'ok' });
@@ -216,10 +215,14 @@ describe('getToolResultPayload / getToolResultText — §7.1 output extraction',
     expect(getToolResultPayload({ type: 'tool_result', tool_use_id: 'tc_1' })).toBeNull();
   });
 
-  it('returns string payloads as text and empty string for non-text payloads', () => {
-    expect(getToolResultText(toolResult('b', 'tc_1', 'Error: nope'))).toBe('Error: nope');
-    expect(getToolResultText(toolResult('b', 'tc_1', { nested: true }))).toBe('');
-    expect(getToolResultText(undefined)).toBe('');
+  it('returns string payloads as text and null for non-text payloads', () => {
+    expect(extractPayloadText(getToolResultPayload(toolResult('b', 'tc_1', 'Error: nope')))).toBe(
+      'Error: nope',
+    );
+    expect(
+      extractPayloadText(getToolResultPayload(toolResult('b', 'tc_1', { nested: true }))),
+    ).toBeNull();
+    expect(extractPayloadText(getToolResultPayload(undefined))).toBeNull();
   });
 
   it('extracts text from MCP content-item array payloads (§7.1)', () => {
@@ -228,7 +231,9 @@ describe('getToolResultPayload / getToolResultText — §7.1 output extraction',
       { type: 'image', data: 'aaaa' },
       { type: 'text', text: 'second line' },
     ]);
-    expect(getToolResultText(arrayResult)).toBe('Error: exploded\nsecond line');
+    expect(extractPayloadText(getToolResultPayload(arrayResult))).toBe(
+      'Error: exploded\nsecond line',
+    );
   });
 });
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { setOwnedPopupClose } from '$lib/components/ui/owned-popup-context';
   import { Popover as PopoverPrimitive } from 'bits-ui';
-  import { provideStaticOverlay } from '../static-overlay-context.svelte';
+  import { provideStaticOverlay } from '$lib/contexts/static-overlay-context.svelte';
 
   let {
     open = $bindable(false),

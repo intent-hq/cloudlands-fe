@@ -40,7 +40,7 @@ vi.mock('./local-prefs', () => ({
   setDockLabEnabledLocalPref: mocks.write,
 }));
 vi.mock('./ipc-validation-middleware', () => ({
-  createSafeValidatedHandler: (_schema: unknown, handler: unknown) => handler,
+  createValidatedHandler: (_schema: unknown, handler: unknown) => handler,
 }));
 
 import { WINDOW_CHANNELS } from '../shared/ipc/channels';

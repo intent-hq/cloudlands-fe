@@ -19,7 +19,10 @@ const { dispatchMock, mocks } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('$store/renderer/slices/workspace/workspace-selectors', () => ({
+vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/workspace/workspace-selectors')
+  >()),
   selectHidesAgentLifecycleActions: () => mocks.readable(mocks.hidesAgentLifecycleActions),
 }));
 
@@ -44,13 +47,9 @@ vi.mock('$features/agent/agent-context', () => ({
   convertContextReferences: vi.fn().mockReturnValue([]),
 }));
 
-// Mock instruction registry
-vi.mock('$features/agent/instruction-registry', () => ({
-  getAgentTypes: vi.fn().mockReturnValue([]),
-}));
-
 // Mock model selectors
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectSelectedModel: Object.assign(
     () => ({
       subscribe: (fn: (v: string) => void) => {

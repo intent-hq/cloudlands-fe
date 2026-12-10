@@ -268,6 +268,36 @@ test('Reveal in Sidebar adds its pane without closing the other panes', async ({
   });
 });
 
+test('Browsers and Shells stay in the tabs and the pane stack with nothing to list', async ({
+  mount,
+  page,
+}, testInfo) => {
+  const component = await mount(SidebarTabsPreview, {
+    props: {
+      browserTab: false,
+      scriptsState: 'empty',
+      initialSections: ['shell', 'browser', 'files'],
+    },
+  });
+  const tabs = component.locator('[data-sidebar-section-tabs="horizontal"]');
+  for (const name of ['Files', 'Browsers', 'Shells']) {
+    await expect(tabs.getByRole('tab', { name, exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  }
+  const visiblePanes = component.locator('[data-sidebar-section]:not([inert])');
+  expect(
+    await visiblePanes.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute('data-sidebar-section')),
+    ),
+  ).toEqual(['files', 'browser', 'shell']);
+  await testInfo.attach('no-browser-tabs-or-shells', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  });
+});
+
 test('all available panes can stay selected and each header stays reachable', async ({
   mount,
   page,

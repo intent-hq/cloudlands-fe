@@ -35,15 +35,9 @@ export function seedManagerAgentAccess(): void {
             category: 'model',
             type: 'string',
           },
-          {
-            path: 'providers.enabled',
-            value: { codex: true, 'claude-code': true },
-            label: '',
-            description: '',
-            category: 'providers',
-            type: 'object',
-          },
         ],
+        // The workspace host's list decides what is on (PROTOCOL §5.12).
+        enabledProviderIds: providerIds,
         specialists: [],
       },
       store.state.providerCatalog.workspaceEpoch ?? 0,

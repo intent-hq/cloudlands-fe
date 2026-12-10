@@ -160,6 +160,35 @@ describe('workspace retire saga', () => {
     run.task.cancel();
   });
 
+  it('shows the reason the daemon refused the purge', async () => {
+    mocks.retire.mockResolvedValue({
+      ok: false,
+      error:
+        'workspace ws-1 cannot be retired yet: 1 remote agent on Mac Studio (offline) has not confirmed saving its work into this folder. Retry once the machine is online, or remove the machine.',
+      errorCode: 'retire-refused',
+      errorData: {
+        code: 'retire-refused',
+        reason: 'remote-agents',
+        machines: [{ machineId: 'm-1', name: 'Mac Studio', online: false, agents: 1 }],
+      },
+    });
+    const run = harness([workspace('ws-1')]);
+    run.send(requestRetireWorkspace('ws-1'));
+    run.send(confirmRetireWorkspace());
+    await settle();
+    expect(mocks.notify.error).toHaveBeenCalledExactlyOnceWith(
+      m.workspace_ops_purgeRefused_error({ title: 'Title ws-1' }),
+      {
+        description: [
+          m.workspace_ops_purgeRefusedMachineOffline_one({ count: 1, name: 'Mac Studio' }),
+          m.workspace_ops_purgeRefusedRetryOffline_description(),
+        ].join(' '),
+      },
+    );
+    expect(run.row('ws-1')?.status).toBe(WorkspaceStatusEnum.Active);
+    run.task.cancel();
+  });
+
   it('reports a generic failure for any other retire error', async () => {
     mocks.retire.mockResolvedValue({ ok: false, error: 'boom' });
     const run = harness([workspace('ws-1')]);
@@ -351,6 +380,36 @@ describe('bulk retire saga', () => {
       m.workspace_ops_purgeFailedCount_many({ count: 2 }),
     );
     expect(run.state().workspaceOperations.bulkOperationInFlight).toBe(false);
+    run.task.cancel();
+  });
+
+  it('shows the first refusal reason under the bulk failure count', async () => {
+    const refusal = (id: string) => ({
+      ok: false,
+      error: `workspace ${id} cannot be retired: its folder is its own repository and still holds work no remote has (unpushed commits); push or discard it first`,
+      errorCode: 'retire-refused',
+      errorData: { code: 'retire-refused', reason: 'local-work', work: 'unpushed' },
+    });
+    mocks.retire.mockImplementation(async (id: string) =>
+      id === 'ws-down' ? Promise.reject(new Error('offline')) : refusal(id),
+    );
+    const run = harness([archivedRow('ws-a'), archivedRow('ws-b'), archivedRow('ws-down')]);
+    run.send(openBulkRetireConfirm({ workspaceIds: ['ws-a', 'ws-b', 'ws-down'] }));
+    run.send(confirmBulkRetire());
+    await settle();
+
+    expect(mocks.notify.error).toHaveBeenCalledExactlyOnceWith(
+      m.workspace_ops_purgeFailedCount_many({ count: 3 }),
+      {
+        description: m.workspace_ops_purgeRefusedMore_description({
+          line: m.workspace_ops_purgeRefusedLine_description({
+            title: 'Title ws-a',
+            reason: m.workspace_ops_purgeRefusedUnpushed_description(),
+          }),
+          count: 1,
+        }),
+      },
+    );
     run.task.cancel();
   });
 

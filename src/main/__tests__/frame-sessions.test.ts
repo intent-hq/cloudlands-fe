@@ -5,6 +5,7 @@ import {
   orderFramesForRestore,
   parseWindowFramesFile,
   keepFrameMachines,
+  remapFrameMachines,
   routeFromRendererUrl,
   type FrameSessionFilter,
 } from '../frame-sessions';
@@ -248,21 +249,108 @@ describe('restore ordering and saving', () => {
     ]);
   });
 
-  it('keeps frames not restored this run unless a live frame holds one of their machines', () => {
+  it('keeps frames not restored this run until live frames hold all of their machines', () => {
     const live = [frame(['b', 'local'])];
-    const parked = [frame(['local']), frame(['remote-1']), frame(['remote-2', 'b'])];
-    expect(mergeParkedFrames(live, parked)).toEqual([frame(['b', 'local']), frame(['remote-1'])]);
+    const parked = [frame(['local', 'b']), frame(['remote-1']), frame(['remote-2', 'b'])];
+    expect(mergeParkedFrames(live, parked)).toEqual([
+      frame(['b', 'local']),
+      frame(['remote-1']),
+      frame(['remote-2', 'b']),
+    ]);
   });
 
-  it('keeps the machines that can connect, moving a dropped selection to the first kept one', () => {
-    const canConnect = (id: string) => id !== 'gone';
-    expect(keepFrameMachines(frame(['gone', 'b', 'c'], 'gone'), canConnect)).toEqual(
+  it('keeps the machines still saved, moving a dropped selection to the first kept one', () => {
+    const isSaved = (id: string) => id !== 'gone';
+    expect(keepFrameMachines(frame(['gone', 'b', 'c'], 'gone'), isSaved)).toEqual(
       frame(['b', 'c'], 'b'),
     );
-    expect(keepFrameMachines(frame(['b', 'gone', 'c'], 'c'), canConnect)).toEqual(
+    expect(keepFrameMachines(frame(['b', 'gone', 'c'], 'c'), isSaved)).toEqual(
       frame(['b', 'c'], 'c'),
     );
-    expect(keepFrameMachines(frame(['gone']), canConnect)).toBeNull();
+    expect(keepFrameMachines(frame(['gone']), isSaved)).toBeNull();
+  });
+
+  it('remaps and deduplicates self machine IDs onto local while preserving selection and routes (#10715)', () => {
+    const mapSelf = (id: string) => (id === 'self-1' ? 'local' : id);
+    const filter: FrameSessionFilter = { ...acceptAll, mapMachineId: mapSelf };
+
+    expect(
+      parseWindowFramesFile(
+        {
+          version: 1,
+          frames: [
+            {
+              bounds: BOUNDS,
+              machines: [
+                { id: 'local' },
+                { id: 'remote-1', route: '/workspace/r' },
+                { id: 'self-1', route: '/workspace/s' },
+              ],
+              selectedId: 'self-1',
+            },
+            {
+              bounds: OTHER_BOUNDS,
+              machines: [
+                { id: 'remote-1', route: '/workspace/r' },
+                { id: 'self-1', route: '/workspace/s2' },
+              ],
+              selectedId: 'self-1',
+            },
+          ],
+        },
+        filter,
+      ),
+    ).toEqual([
+      {
+        bounds: BOUNDS,
+        machines: [
+          { id: 'local', route: '/workspace/s' },
+          { id: 'remote-1', route: '/workspace/r' },
+        ],
+        selectedId: 'local',
+      },
+      {
+        bounds: OTHER_BOUNDS,
+        machines: [
+          { id: 'remote-1', route: '/workspace/r' },
+          { id: 'local', route: '/workspace/s2' },
+        ],
+        selectedId: 'local',
+      },
+    ]);
+
+    expect(
+      remapFrameMachines(
+        {
+          bounds: BOUNDS,
+          machines: [
+            { id: 'local', route: '/workspace/keep' },
+            { id: 'self-1', route: '/workspace/dup' },
+          ],
+          selectedId: 'self-1',
+        },
+        mapSelf,
+      ),
+    ).toEqual({
+      bounds: BOUNDS,
+      machines: [{ id: 'local', route: '/workspace/keep' }],
+      selectedId: 'local',
+    });
+
+    expect(
+      remapFrameMachines(
+        {
+          bounds: BOUNDS,
+          machines: [{ id: 'local' }, { id: 'self-1', route: '/workspace/from-dup' }],
+          selectedId: 'self-1',
+        },
+        mapSelf,
+      ),
+    ).toEqual({
+      bounds: BOUNDS,
+      machines: [{ id: 'local', route: '/workspace/from-dup' }],
+      selectedId: 'local',
+    });
   });
 });
 
@@ -333,6 +421,33 @@ describe('saved tab windows', () => {
       app,
       remote,
       tabFrame,
+    ]);
+  });
+
+  it('remaps a saved self-connection tab window onto local (#10715)', () => {
+    const filter: FrameSessionFilter = {
+      ...acceptAll,
+      mapMachineId: (id) => (id === 'self-1' ? 'local' : id),
+    };
+    expect(
+      read(
+        [
+          {
+            bounds: BOUNDS,
+            machines: [{ id: 'self-1', route: '/tab-window/tw-1' }],
+            selectedId: 'self-1',
+            tabWindow,
+          },
+        ],
+        filter,
+      ),
+    ).toEqual([
+      {
+        bounds: BOUNDS,
+        machines: [{ id: 'local', route: '/tab-window/tw-1' }],
+        selectedId: 'local',
+        tabWindow,
+      },
     ]);
   });
 });

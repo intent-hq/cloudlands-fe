@@ -8,7 +8,7 @@
  */
 
 import { BrowserWindow, ipcMain } from 'electron';
-import { createSafeValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { z } from 'zod';
 import { Logger } from '$shared/logger';
 import { agentCircuitBreaker, type CircuitStatus } from '$shared/services/agent-circuit-breaker';
@@ -104,7 +104,7 @@ export function registerMissingAgentHandlers(): void {
   // broadcast to the renderer via the onAnyStatusChange subscription below.
   ipcMain.handle(
     'agent:circuit-breaker:reset',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       AgentCircuitBreakerResetSchema,
       async (_event, { workspaceId }) => {
         try {
@@ -135,7 +135,7 @@ export function registerMissingAgentHandlers(): void {
   // Universal agent enhance prompt
   ipcMain.handle(
     'universal-agent:enhancePrompt',
-    createSafeValidatedHandler(
+    createValidatedHandler(
       UniversalAgentEnhancePromptSchema,
       async (_event, { prompt, context }) => {
         try {

@@ -17,16 +17,20 @@
   import VoiceSettings from '$lib/components/settings/VoiceSettings.svelte';
   import AutocompleteSettings from '$lib/components/settings/AutocompleteSettings.svelte';
   import GitWorkspaceSettings from '$lib/components/settings/GitWorkspaceSettings.svelte';
+  import StorageSettings from '$features/settings/StorageSettings.svelte';
   import OpenInAppsSettings from '$lib/components/settings/OpenInAppsSettings.svelte';
   import LanguageSettings from '$lib/components/settings/LanguageSettings.svelte';
   import GitHubLinkSettings from '$lib/components/settings/GitHubLinkSettings.svelte';
+  import TerminalLinkSettings from '$lib/components/settings/TerminalLinkSettings.svelte';
   import KeyboardShortcutsSettings from '$lib/components/settings/KeyboardShortcutsSettings.svelte';
+  import ForceSendSteersSettings from '$lib/components/settings/ForceSendSteersSettings.svelte';
   import NotificationSettings from '$lib/components/settings/NotificationSettings.svelte';
   import RtkSettings from '$lib/components/settings/RtkSettings.svelte';
   import HardwareConsoleSettings from '$lib/components/settings/HardwareConsoleSettings.svelte';
   import WorkspaceApiSettings from '$lib/components/settings/WorkspaceApiSettings.svelte';
   import AgentBackendSettings from '$lib/components/settings/AgentBackendSettings.svelte';
   import AgentFeaturesSettings from '$lib/components/settings/AgentFeaturesSettings.svelte';
+  import ResumeCostSettings from '$lib/components/settings/ResumeCostSettings.svelte';
   import Button from '$lib/components/ui/button/button.svelte';
   import CopyButton from '$lib/components/ui/CopyButton.svelte';
   import { highlightTarget } from '$lib/components/ui/highlight/highlight-target';
@@ -65,6 +69,8 @@
   import { isDockLabAvailable } from '$lib/utils/dock-lab-availability';
   import SidebarIconsSettings from '$lib/components/settings/SidebarIconsSettings.svelte';
   import LabsSettings from '$lib/components/settings/LabsSettings.svelte';
+  import IntentAppsSettings from '$features/intent-apps/IntentAppsSettings.svelte';
+  import { selectIntentAppsLibraryShown } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
   import TunnelRelaySettings from '$lib/components/settings/TunnelRelaySettings.svelte';
   import { getNavigatorHid } from '$features/hardware-console/device/platform';
   import { watchSupportedDevicePresence } from '$features/hardware-console/device/presence';
@@ -91,6 +97,7 @@
   const collaborationContext$ = selectPrincipalActionContext();
   const hostAdministrationDenied$ = selectHostAdministrationDenied();
   const labsMultiplayerEnabled$ = selectLabsMultiplayerEnabled();
+  const intentAppsShown$ = selectIntentAppsLibraryShown();
   const pluginsSupported$ = selectAgentPluginsSupported();
   // intent-web serves this page and owns the machines list: there is no
   // keychain sync and no mobile pairing on that host.
@@ -397,6 +404,8 @@
         return isElectronPlatform();
       case 'dock-lab':
         return isDockLabAvailable();
+      case 'intent-apps':
+        return isElectronPlatform() && $intentAppsShown$;
       case 'plugins':
         return $pluginsSupported$;
       case 'tunnel-relay':
@@ -500,7 +509,6 @@
 {/snippet}
 
 {#snippet openInBody()}<OpenInAppsSettings />{/snippet}
-{#snippet githubLinksBody()}<GitHubLinkSettings />{/snippet}
 {#snippet languageBody()}<LanguageSettings />{/snippet}
 {#snippet sidebarIconsBody()}<SidebarIconsSettings />{/snippet}
 {#snippet agentBackendBody()}<AgentBackendSettings />{/snippet}
@@ -539,6 +547,10 @@
     <div id="git-workspace" data-highlight-id="git-workspace" use:highlightTarget>
       <GitWorkspaceSettings bind:this={gitWorkspaceSettingsRef} />
     </div>
+  {:else if id === 'storage'}
+    <div id="storage" data-highlight-id="storage" use:highlightTarget>
+      <StorageSettings />
+    </div>
   {:else if id === 'theme'}
     <AppearanceSettingsSection bind:this={appearanceSectionRef} {show} />
   {:else if id === 'font-style'}
@@ -550,11 +562,17 @@
   {:else if id === 'open-in'}
     {@render titledCard('open-in', m.settings_section_openIn(), openInBody)}
   {:else if id === 'github-link-action'}
-    {@render titledCard(
-      'github-link-action',
-      m.settings_githubLinks_section_title(),
-      githubLinksBody,
-    )}
+    <div id="github-link-action" data-highlight-id="github-link-action" use:highlightTarget>
+      <h2 class="type-title mb-3 text-foreground">{m.settings_links_section_title()}</h2>
+      <div class="flex flex-col bg-card rounded-xl divide-y divide-border">
+        <section data-slot="settings-section-body" class="px-6 py-4">
+          <TerminalLinkSettings />
+        </section>
+        <section data-slot="settings-section-body" class="px-6 py-4">
+          <GitHubLinkSettings />
+        </section>
+      </div>
+    </div>
   {:else if id === 'notifications'}
     <NotificationSettings />
   {:else if id === 'licenses'}
@@ -597,6 +615,7 @@
     </div>
   {:else if id === 'agent-features'}
     <AgentFeaturesSettings />
+    <ResumeCostSettings />
   {:else if id === 'sidebar-icons'}
     {@render titledCard('sidebar-icons', m.settings_sidebarIcons_label(), sidebarIconsBody)}
   {:else if id === 'dock-lab'}
@@ -626,6 +645,9 @@
       <h2 class="type-title mb-3 text-foreground">
         {m.settings_section_keyboardShortcuts()}
       </h2>
+      <div data-slot="settings-section-body" class="mb-3 rounded-xl bg-card px-6 py-4">
+        <ForceSendSteersSettings />
+      </div>
       <div data-slot="settings-section-body" class="rounded-xl bg-card px-6 py-4">
         <KeyboardShortcutsSettings />
       </div>
@@ -652,6 +674,10 @@
     </div>
   {:else if id === 'labs'}
     <LabsSettings />
+  {:else if id === 'intent-apps'}
+    <div id="intent-apps" class="scroll-mt-20">
+      <IntentAppsSettings />
+    </div>
   {:else if id === 'tunnel-relay'}
     <!-- Shown where Mobile is; a host that manages connections owns the relay too. -->
     <TunnelRelaySettings />

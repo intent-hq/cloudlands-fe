@@ -206,23 +206,11 @@ describe('SYSTEM_CHANNELS.EXECUTE_COMMAND → host.exec (shell shim, PROTOCOL.md
 
   it('rejects a cwd-only payload at the schema level before the handler runs (monorepo#578)', async () => {
     const handler = handlerFor(SYSTEM_CHANNELS.EXECUTE_COMMAND);
-    const result = await handler({}, { command: 'git status', cwd: '/ws/repo' });
+    await expect(handler({}, { command: 'git status', cwd: '/ws/repo' })).rejects.toThrow(
+      'workspaceId: cwd requires workspaceId (PROTOCOL §5.14 containment guard)',
+    );
 
     expect(hostExecMock).not.toHaveBeenCalled();
-    expect(result).toEqual({
-      success: false,
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'Invalid request parameters',
-        details: [
-          {
-            code: 'custom',
-            message: 'cwd requires workspaceId (PROTOCOL §5.14 containment guard)',
-            path: ['workspaceId'],
-          },
-        ],
-      },
-    });
   });
 
   it('treats an empty-string cwd as absent — passes validation and hostExec drops it off the wire', async () => {
@@ -359,27 +347,11 @@ describe('SYSTEM_CHANNELS.EXECUTE_COMMAND_STREAMING → host.execStream (shell s
     const send = vi.fn();
     const event = { sender: { send } };
     const handler = handlerFor(SYSTEM_CHANNELS.EXECUTE_COMMAND_STREAMING);
-    const result = await handler(event, {
-      sessionId: 'sess-3',
-      command: 'git status',
-      cwd: '/ws/repo',
-    });
+    await expect(
+      handler(event, { sessionId: 'sess-3', command: 'git status', cwd: '/ws/repo' }),
+    ).rejects.toThrow('workspaceId: cwd requires workspaceId (PROTOCOL §5.14 containment guard)');
 
     expect(hostExecStreamMock).not.toHaveBeenCalled();
-    expect(result).toEqual({
-      success: false,
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'Invalid request parameters',
-        details: [
-          {
-            code: 'custom',
-            message: 'cwd requires workspaceId (PROTOCOL §5.14 containment guard)',
-            path: ['workspaceId'],
-          },
-        ],
-      },
-    });
   });
 
   it('accepts a no-cwd payload without workspaceId — the guard is never armed', async () => {

@@ -400,7 +400,16 @@ fileExplorerReducer.with(workspaceUnmounted, (state, { payload: [wsId] }) => {
   for (const search of getItems(searches)) {
     if (search.workspaceId === wsId) searches = removeItem(searches, search.consumerId);
   }
-  return searches === state.searches ? state : { ...state, searches };
+  const existing = state.byWorkspaceId[wsId];
+  let nextState = searches === state.searches ? state : { ...state, searches };
+  if (existing?.isLoading || existing?.isBulkOperation) {
+    nextState = setWorkspaceState(nextState, wsId, {
+      ...existing,
+      isLoading: false,
+      isBulkOperation: false,
+    });
+  }
+  return nextState;
 });
 fileExplorerReducer.with(setFileExplorerLoading, (state, { payload: [wsId, isLoading] }) => {
   const ws = getWorkspaceState(state, wsId);

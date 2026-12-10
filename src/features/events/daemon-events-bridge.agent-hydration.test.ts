@@ -8,14 +8,16 @@ vi.mock('svelte', async (importOriginal) => ({
 const { pendingGets } = vi.hoisted(() => ({
   pendingGets: [] as Array<(result: unknown) => void>,
 }));
-vi.mock('$lib/client/live/backend-transport', () => ({
-  onBackendNotification: () => () => {},
-  onBackendReconnected: () => () => {},
-  backendRequest: (method: string) =>
-    new Promise((resolve) => {
-      if (method === 'agent.get') pendingGets.push(resolve);
-    }),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    onBackendNotification: () => () => {},
+    onBackendReconnected: () => () => {},
+    backendRequest: (method: string) =>
+      new Promise((resolve) => {
+        if (method === 'agent.get') pendingGets.push(resolve);
+      }),
+  }),
+);
 
 import { store as appStore } from '$store/renderer/store';
 import { routeDaemonEventsNotification } from './daemon-events-bridge.client';
@@ -286,6 +288,26 @@ it('applies a conversation goal from agent:updated without a detail read (set, t
   push(agent, 'agent:updated', { goal: null });
   expect(appStore.state.agentSessions.byAgentId[agent.id].goal).toBeUndefined();
   expect(pendingGets).toHaveLength(0);
+});
+
+it('applies steerable from agent:updated without a detail read', () => {
+  const agent = knownAgent('steerable-live-update');
+  appStore.dispatch(bulkUpsertSessions([agent]));
+
+  push(agent, 'agent:updated', { steerable: true });
+  expect(appStore.state.agentSessions.byAgentId[agent.id].steerable).toBe(true);
+
+  push(agent, 'agent:updated', { steerable: false });
+  expect(appStore.state.agentSessions.byAgentId[agent.id].steerable).toBe(false);
+  expect(pendingGets).toHaveLength(0);
+});
+
+it('lands a session read whose only change is steerable (handshakes keep updatedAt)', () => {
+  const agent = knownAgent('steerable-same-updated-at');
+  appStore.dispatch(bulkUpsertSessions([agent]));
+
+  appStore.dispatch(bulkUpsertSessions([{ ...agent, steerable: true }]));
+  expect(appStore.state.agentSessions.byAgentId[agent.id].steerable).toBe(true);
 });
 
 it('lands a session read whose only change is the goal (goal writes keep updatedAt)', () => {

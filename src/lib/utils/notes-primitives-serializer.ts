@@ -120,9 +120,19 @@ function parseMarkdownToPrimitives(
   let blockContent: string[] = [];
 
   let blockTypeSuffix = ''; // Track the type suffix from the fence
+  let inlineHtmlDelimiter: string | undefined;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    if (inlineHtmlDelimiter) {
+      const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line)?.[1];
+      if (closing?.startsWith(inlineHtmlDelimiter)) inlineHtmlDelimiter = undefined;
+      continue;
+    }
+    if (!inWsBlock) {
+      inlineHtmlDelimiter = /^ {0,3}(`{3,}|~{3,})ws-block:html[ \t]*\r?$/.exec(line)?.[1];
+      if (inlineHtmlDelimiter) continue;
+    }
 
     // Check for ws-block start (with or without type suffix)
     if (line.trim().startsWith('```ws-block')) {

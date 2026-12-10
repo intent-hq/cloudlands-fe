@@ -226,6 +226,9 @@ test('a slow paste lands only in its own draft and connection, and only for its 
   await expect.poll(() => reads(page)).toBe(3);
   await clipboard(page, 'reconnect');
   const attachments = page.locator('[role="group"][aria-label="Attachments"] img');
+  // Wait for the reconnect state and any outgoing [inert] tile transition to settle before counting.
+  await expect(page.getByRole('alert')).toContainText('Reconnect');
+  await expect(page.locator('[role="group"][aria-label="Attachments"] [inert]')).toHaveCount(0);
   const before = await attachments.count();
   await clipboard(page, 'holdReads', false);
   // The conversation now asks to reconnect (no composer to paste a control into):

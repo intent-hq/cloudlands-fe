@@ -32,6 +32,11 @@ const FALLBACKS: ReadonlyArray<[string, () => unknown]> = [
   ],
   [REMOTE_MACHINES.INVITE_CLAIM, (): NodeInviteClaimResult => ({ ok: false, code: 'failed' })],
   [REMOTE_MACHINES.INVITE_DISCARD, () => ({ ok: true })],
+  [
+    REMOTE_MACHINES.TRANSFER_PREVIEW,
+    () => ({ success: false, code: 'unsupported-source' as const }),
+  ],
+  [REMOTE_MACHINES.TRANSFER_RUN, () => ({ success: false, code: 'unsupported-source' as const })],
 ];
 
 for (const [channel, fallback] of FALLBACKS) {

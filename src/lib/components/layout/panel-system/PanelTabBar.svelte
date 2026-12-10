@@ -21,6 +21,7 @@
     faFile,
     faCrosshairs,
     faCopy,
+    faLink,
     faFolderOpen,
     faArrowUpRightFromSquare,
     faExpand,
@@ -56,6 +57,7 @@
   import { startDrag, endDrag } from '$store/renderer/slices/tab-state/tab-state-slice';
   import { toggleExpandPanel } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import { openTabInOwnWindowRequested } from '$store/renderer/slices/tab-window/tab-window-slice';
+  import { pageFullScreenFor } from '$lib/components/browser/page-full-screen';
   import { tabWindowsAvailable } from '$lib/tab-window/tab-window-availability';
   import { isIntentOsRenderer } from '$lib/utils/intent-os-renderer';
   import { browserPagesMode } from '$lib/components/browser/main-owned-browser-page';
@@ -69,8 +71,13 @@
   } from './panel-drag';
 
   import { isSpecNote } from '$shared/constants/notes';
+  import { specDisplayTitle } from '$lib/notes/spec-title';
+  import { agentUrl } from '$shared/constants/intent-links';
 
-  import { selectNoteById } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
+  import {
+    selectAllNotes,
+    selectNoteById,
+  } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
   import PanelHeaderAgentAvatar from './PanelHeaderAgentAvatar.svelte';
   import DiscussionUnreadBadge from '$features/discussions/components/DiscussionUnreadBadge.svelte';
   import BrowserFavicon from './BrowserFavicon.svelte';
@@ -266,6 +273,8 @@
   // state, specialist, and delegation info all derive from this store so the
   // UI updates when agents rename or their session metadata changes.
   const workspaceAgents$ = selectAllWorkspaceAgents(workspaceIdStore);
+  // Subscribing keeps note tab titles current when a note is renamed elsewhere.
+  const workspaceNotes$ = selectAllNotes(workspaceIdStore);
 
   function openBrowserOwner(tab: PanelTab, event: MouseEvent) {
     if (!tab.ownerAgentId) return;
@@ -284,16 +293,13 @@
   function getTabTitle(tab: PanelTab): string {
     // For note tabs, look up the title from the notes store
     if (tab.type === 'note' && tab.noteId) {
-      // Special case for spec note
-      if (isSpecNote(tab.noteId)) {
-        return m.chat_shared_spec_label();
-      }
-      // Look up the note from the store
+      void $workspaceNotes$;
       const note = selectNoteById.select(
         appStore.state,
         tab.workspaceId ?? workspaceId,
         tab.noteId,
       );
+      if (isSpecNote(tab.noteId)) return specDisplayTitle(note?.title);
       if (note) {
         return note.title || m.layout_panelLayout_untitled_fallback();
       }
@@ -423,6 +429,14 @@
         onClick: () => handleLocateInSidebar(tab),
       });
     }
+    if (tab.type === 'agent' && tab.agentId) {
+      items.push({
+        id: 'copy-agent-link',
+        label: m.layout_panelTabBar_copyLink_label(),
+        icon: faLink,
+        onClick: () => void copyAgentLink(tab),
+      });
+    }
     const pathActions =
       tab.type === 'file' || tab.type === 'diff'
         ? {
@@ -490,16 +504,21 @@
           icon: faArrowUpRightFromSquare,
           onClick: () => void openInExternalBrowser(tab),
         });
-      } else if (canOpenTabWindows) {
-        items.push({
-          id: 'full-screen',
-          label: m.browser_overflow_fullScreen_label(),
-          icon: faExpand,
-          onClick: () =>
-            appStore.dispatch(
-              openTabInOwnWindowRequested(layoutId ?? workspaceId, workspaceId, tab.id),
-            ),
-        });
+      } else {
+        const enterPageFullScreen = pageFullScreenFor(tab.id);
+        if (canOpenTabWindows || enterPageFullScreen) {
+          items.push({
+            id: 'full-screen',
+            label: m.browser_overflow_fullScreen_label(),
+            icon: faExpand,
+            onClick: () =>
+              canOpenTabWindows
+                ? appStore.dispatch(
+                    openTabInOwnWindowRequested(layoutId ?? workspaceId, workspaceId, tab.id),
+                  )
+                : enterPageFullScreen?.(),
+          });
+        }
       }
     } else if (tab.type === 'terminal') {
       items.push({
@@ -681,6 +700,21 @@
       return `${workspaceRoot}/.workspace/agents/${tab.agentId}.json`;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Copy the canonical intent:// link for an agent tab to the clipboard
+   */
+  async function copyAgentLink(tab: PanelTab) {
+    if (!tab.agentId) return;
+    const url = agentUrl(tab.agentId, tab.workspaceId ?? workspaceId);
+    try {
+      await writeTextToClipboard(url);
+      notify.success(m.layout_panelTabBar_linkCopied_label());
+    } catch (error) {
+      logger.error('Failed to copy agent link', error, { url });
+      notify.error(m.layout_panelTabBar_copyLinkFailed_error());
     }
   }
 
@@ -1219,13 +1253,8 @@
   /**
    * Check if a tab can be renamed.
    * Notes, agents, and files can be renamed.
-   * Spec notes cannot be renamed.
    */
   function isTabRenameable(tab: PanelTab): boolean {
-    // Spec notes cannot be renamed
-    if (tab.type === 'note' && tab.noteId && isSpecNote(tab.noteId)) {
-      return false;
-    }
     // A truncated note read (§5.2) is render-only, title included
     if (
       tab.type === 'note' &&
@@ -1329,192 +1358,218 @@
       }),
     );
   }
+
+  const showPanelOpenIn = $derived(
+    !!activeTab &&
+      (($isWorkspaceHostLocal$ && canOpenExternalEditors && activeTab.type !== 'browser') ||
+        (!intentOs && isMirroredBrowserTab(activeTab))),
+  );
+  // A full-screen tab window can leave every section empty: hide the ⋮ button then.
+  const hasPanelActions = $derived(
+    !!contentActions?.conversation ||
+      !!contentActions?.display ||
+      !!contentActions?.primary ||
+      !!contentActions?.actions ||
+      !!contentActions?.destructive ||
+      !!contentActions?.additional ||
+      !!contentActions?.footer ||
+      (!!activeTab && isTabRenameable(activeTab) && !!onTabRename) ||
+      paneMoveDirections.some((direction) => direction.enabled) ||
+      showPanelOpenIn,
+  );
 </script>
 
 {#snippet panelActionsDropdown(location: 'tabBar' | 'compact')}
-  <DropdownMenu
-    bind:open={panelActionsMenuOpen[location]}
-    onOpenChangeComplete={async (open) => {
-      if (open) return;
-      const move = pendingPaneMoves[location];
-      pendingPaneMoves[location] = null;
-      if (!move) return;
-      // Remove the portalled menu before a move can unmount its owner.
-      await tick();
-      move();
-    }}
-    align="end"
-    side="bottom"
-    contentClass={cn(
-      'panel-header-menu panel-actions-menu-content',
-      contentActions?.conversation && 'panel-conversation-menu',
-    )}
-    subContentClass="panel-header-menu panel-header-submenu"
-  >
-    <!-- i18n-ignore -->
-    {#snippet trigger({ props }: { props: Record<string, unknown> })}
-      <Button
-        {...props}
-        variant="ghost-light"
-        size="icon-sm"
-        wrapContent={false}
-        aria-label={m.ui_breadcrumb_more_label()}
-        class="panel-header-action-button"
-        data-testid="panel-actions-trigger"
-      >
-        <KebabIcon class="size-4!" />
-      </Button>
-    {/snippet}
-    {#snippet content({ close }: { close: () => void })}
-      {#snippet renameAction()}
-        {#if activeTab && isTabRenameable(activeTab) && onTabRename}
-          <Menu.CommandItem
-            icon={faPen}
-            iconWeight="regular"
-            label={m.workspace_notes_rename_label()}
-            onclick={async () => {
-              const tab = activeTab;
-              close();
-              // Let the menu restore trigger focus before mounting the editor.
-              await tick();
-              await startInlineRename(tab);
-            }}
-          />
-        {/if}
+  {#if hasPanelActions}
+    <DropdownMenu
+      bind:open={panelActionsMenuOpen[location]}
+      onOpenChangeComplete={async (open) => {
+        if (open) return;
+        const move = pendingPaneMoves[location];
+        pendingPaneMoves[location] = null;
+        if (!move) return;
+        // Remove the portalled menu before a move can unmount its owner.
+        await tick();
+        move();
+      }}
+      align="end"
+      side="bottom"
+      contentClass={cn(
+        'panel-header-menu panel-actions-menu-content',
+        contentActions?.conversation && 'panel-conversation-menu',
+      )}
+      subContentClass="panel-header-menu panel-header-submenu"
+    >
+      <!-- i18n-ignore -->
+      {#snippet trigger({ props }: { props: Record<string, unknown> })}
+        <Button
+          {...props}
+          variant="ghost-light"
+          size="icon-sm"
+          wrapContent={false}
+          aria-label={m.ui_breadcrumb_more_label()}
+          class="panel-header-action-button"
+          data-testid="panel-actions-trigger"
+        >
+          <KebabIcon class="size-4!" />
+        </Button>
       {/snippet}
-      {#if contentActions?.conversation}
-        <Menu.Group data-panel-actions-section="conversation">
-          <Menu.Label alignIconColumn={false}>{m.dock_conversation_transcript_label()}</Menu.Label>
-          {@render renameAction()}
-          {@render contentActions.conversation(panelActionsMenuOpen[location])}
-        </Menu.Group>
-        {#if contentActions.display}
-          <Menu.Separator />
-          <Menu.Group data-panel-actions-section="settings">
-            <Menu.Label alignIconColumn={false}>{m.settings_page_title()}</Menu.Label>
-            {@render contentActions.display()}
-          </Menu.Group>
-        {/if}
-        {#if contentActions.lifecycle}
-          <Menu.Separator />
-          <Menu.Group data-panel-actions-section="agent">
-            <Menu.Label alignIconColumn={false}>{m.layout_tabTypes_agent_title()}</Menu.Label>
-            {@render contentActions.lifecycle()}
-          </Menu.Group>
-        {/if}
-      {:else}
-        {#if contentActions?.display}
-          <Menu.Group data-panel-actions-section="display">
-            {@render contentActions.display()}
-          </Menu.Group>
-          <Menu.Separator />
-        {/if}
-        {#if (activeTab && isTabRenameable(activeTab) && onTabRename) || contentActions?.primary || contentActions?.actions || contentActions?.destructive}
-          <Menu.Group data-panel-actions-section="actions">
-            <Menu.Label alignIconColumn={false}
-              >{m.layout_panelTabBar_actionsSection_label()}</Menu.Label
-            >
+      {#snippet content({ close }: { close: () => void })}
+        {#snippet renameAction()}
+          {#if activeTab && isTabRenameable(activeTab) && onTabRename}
+            <Menu.CommandItem
+              icon={faPen}
+              iconWeight="regular"
+              label={m.workspace_notes_rename_label()}
+              onclick={async () => {
+                const tab = activeTab;
+                close();
+                // Let the menu restore trigger focus before mounting the editor.
+                await tick();
+                await startInlineRename(tab);
+              }}
+            />
+          {/if}
+        {/snippet}
+        {#if contentActions?.conversation}
+          <Menu.Group data-panel-actions-section="conversation">
+            <Menu.Label alignIconColumn={false}>
+              {m.dock_conversation_transcript_label()}
+            </Menu.Label>
+            {@render contentActions.conversationStatus?.()}
             {@render renameAction()}
-            {@render contentActions?.primary?.()}
-            {@render contentActions?.actions?.()}
-            {@render contentActions?.destructive?.()}
+            {@render contentActions.conversation(panelActionsMenuOpen[location])}
           </Menu.Group>
-          {#if paneMoveDirections.some((direction) => direction.enabled)}
+          {#if contentActions.display}
+            <Menu.Separator />
+            <Menu.Group data-panel-actions-section="settings">
+              <Menu.Label alignIconColumn={false}>{m.settings_page_title()}</Menu.Label>
+              {@render contentActions.display()}
+            </Menu.Group>
+          {/if}
+          {#if contentActions.lifecycle}
+            <Menu.Separator />
+            <Menu.Group data-panel-actions-section="agent">
+              <Menu.Label alignIconColumn={false}>{m.layout_tabTypes_agent_title()}</Menu.Label>
+              {@render contentActions.lifecycle()}
+            </Menu.Group>
+          {/if}
+        {:else}
+          {#if contentActions?.display}
+            <Menu.Group data-panel-actions-section="display">
+              {@render contentActions.display()}
+            </Menu.Group>
             <Menu.Separator />
           {/if}
-        {/if}
-      {/if}
-      {#if paneMoveDirections.some((direction) => direction.enabled)}
-        {#if contentActions?.conversation}
-          <Menu.Separator />
-        {/if}
-        <Menu.Group data-panel-actions-section="move">
-          <Menu.Label alignIconColumn={false}>{m.layout_panelTabBar_movePanel_label()}</Menu.Label>
-          <div class="panel-move-pad">
-            {#each paneMoveDirections as direction (direction.direction)}
-              <Menu.Item
-                class="panel-move-direction panel-move-{direction.direction}"
-                aria-label={direction.label}
-                disabled={!direction.enabled}
-                onSelect={() => {
-                  pendingPaneMoves[location] = direction.move;
-                  close();
-                }}
-              >
-                <svg viewBox="0 0 16 16" fill="none" class="size-4!" aria-hidden="true">
-                  <g transform="rotate(-90 8 8)" stroke="currentColor" stroke-width="1.33">
-                    <path d="M3 8H12" stroke-linecap="square" />
-                    <path
-                      d="M8.518 3 12.634 7.116C13.122 7.604 13.122 8.396 12.634 8.884L8.518 13"
-                      stroke-linejoin="round"
-                    />
-                  </g>
-                </svg>
-              </Menu.Item>
-            {/each}
-          </div>
-        </Menu.Group>
-      {/if}
-      <!-- A browser page's open-elsewhere actions live in its own ⋮ menu; a page mirrored
-           from another client renders a viewer without one, so it keeps this item. -->
-      {#if ($isWorkspaceHostLocal$ && canOpenExternalEditors && activeTab?.type !== 'browser') || (activeTab && !intentOs && isMirroredBrowserTab(activeTab))}
-        {#if activeTab}
-          {@const externalTarget = getPanelExternalOpenTarget(
-            activeTab,
-            workspaceId,
-            $isWorkspaceHostLocal$,
-          )}
-          <Menu.Separator />
-          <div data-panel-actions-section="open-in">
-            {#if externalTarget.kind === 'browser'}
-              <Menu.CommandItem
-                icon={faArrowUpRightFromSquare}
-                label={m.layout_panelTabBar_openInBrowser_label()}
-                iconWeight="regular"
-                onclick={() => {
-                  openInExternalBrowser(activeTab);
-                  close();
-                }}
-              />
-            {:else if externalTarget.kind === 'path'}
-              {#await import('$features/workspace/components/WorkspaceActionsMenu.svelte') then module}
-                {@const WorkspaceActionsMenu = module.default}
-                <WorkspaceActionsMenu
-                  filePath={externalTarget.filePath}
-                  workspaceId={externalTarget.workspaceId}
-                  isDirectory={externalTarget.isDirectory}
-                  isDiff={externalTarget.isDiff ?? false}
-                  isWorkspaceRoot={externalTarget.isWorkspaceRoot ?? false}
-                  workspaceFolderPath={externalTarget.workspaceFolderPath ?? ''}
-                  showDeleteOption={false}
-                  showArchiveOption={false}
-                  showPathCopy={false}
-                  showFileNameCopy={false}
-                  layout="submenu"
-                  iconWeight="regular"
-                  onClose={close}
-                />
-              {/await}
-            {:else}
-              <Menu.CommandItem
-                icon={faArrowUpRightFromSquare}
-                label={m.ui_fileActions_noRepoPath_tooltip()}
-                iconWeight="regular"
-                disabled
-              />
+          {#if (activeTab && isTabRenameable(activeTab) && onTabRename) || contentActions?.primary || contentActions?.actions || contentActions?.destructive}
+            <Menu.Group data-panel-actions-section="actions">
+              <Menu.Label alignIconColumn={false}>
+                {m.layout_panelTabBar_actionsSection_label()}
+              </Menu.Label>
+              {@render renameAction()}
+              {@render contentActions?.primary?.()}
+              {@render contentActions?.actions?.()}
+              {@render contentActions?.destructive?.()}
+            </Menu.Group>
+            {#if paneMoveDirections.some((direction) => direction.enabled)}
+              <Menu.Separator />
             {/if}
-          </div>
+          {/if}
         {/if}
-      {/if}
-      {#if contentActions?.additional}
-        <Menu.Separator />
-        <Menu.Group data-panel-actions-section="additional">
-          {@render contentActions.additional(panelActionsMenuOpen[location])}
-        </Menu.Group>
-      {/if}
-      {@render contentActions?.footer?.()}
-    {/snippet}
-  </DropdownMenu>
+        {#if paneMoveDirections.some((direction) => direction.enabled)}
+          {#if contentActions?.conversation}
+            <Menu.Separator />
+          {/if}
+          <Menu.Group data-panel-actions-section="move">
+            <Menu.Label alignIconColumn={false}>
+              {m.layout_panelTabBar_movePanel_label()}
+            </Menu.Label>
+            <div class="panel-move-pad">
+              {#each paneMoveDirections as direction (direction.direction)}
+                <Menu.Item
+                  class="panel-move-direction panel-move-{direction.direction}"
+                  aria-label={direction.label}
+                  disabled={!direction.enabled}
+                  onSelect={() => {
+                    pendingPaneMoves[location] = direction.move;
+                    close();
+                  }}
+                >
+                  <svg viewBox="0 0 16 16" fill="none" class="size-4!" aria-hidden="true">
+                    <g transform="rotate(-90 8 8)" stroke="currentColor" stroke-width="1.33">
+                      <path d="M3 8H12" stroke-linecap="square" />
+                      <path
+                        d="M8.518 3 12.634 7.116C13.122 7.604 13.122 8.396 12.634 8.884L8.518 13"
+                        stroke-linejoin="round"
+                      />
+                    </g>
+                  </svg>
+                </Menu.Item>
+              {/each}
+            </div>
+          </Menu.Group>
+        {/if}
+        <!-- A browser page's open-elsewhere actions live in its own ⋮ menu; a page mirrored
+           from another client renders a viewer without one, so it keeps this item. -->
+        {#if showPanelOpenIn}
+          {#if activeTab}
+            {@const externalTarget = getPanelExternalOpenTarget(
+              activeTab,
+              workspaceId,
+              $isWorkspaceHostLocal$,
+            )}
+            <Menu.Separator />
+            <div data-panel-actions-section="open-in">
+              {#if externalTarget.kind === 'browser'}
+                <Menu.CommandItem
+                  icon={faArrowUpRightFromSquare}
+                  label={m.layout_panelTabBar_openInBrowser_label()}
+                  iconWeight="regular"
+                  onclick={() => {
+                    openInExternalBrowser(activeTab);
+                    close();
+                  }}
+                />
+              {:else if externalTarget.kind === 'path'}
+                {#await import('$features/workspace/components/WorkspaceActionsMenu.svelte') then module}
+                  {@const WorkspaceActionsMenu = module.default}
+                  <WorkspaceActionsMenu
+                    filePath={externalTarget.filePath}
+                    workspaceId={externalTarget.workspaceId}
+                    isDirectory={externalTarget.isDirectory}
+                    isDiff={externalTarget.isDiff ?? false}
+                    isWorkspaceRoot={externalTarget.isWorkspaceRoot ?? false}
+                    workspaceFolderPath={externalTarget.workspaceFolderPath ?? ''}
+                    showDeleteOption={false}
+                    showArchiveOption={false}
+                    showPathCopy={false}
+                    showFileNameCopy={false}
+                    layout="submenu"
+                    iconWeight="regular"
+                    onClose={close}
+                  />
+                {/await}
+              {:else}
+                <Menu.CommandItem
+                  icon={faArrowUpRightFromSquare}
+                  label={m.ui_fileActions_noRepoPath_tooltip()}
+                  iconWeight="regular"
+                  disabled
+                />
+              {/if}
+            </div>
+          {/if}
+        {/if}
+        {#if contentActions?.additional}
+          <Menu.Separator />
+          <Menu.Group data-panel-actions-section="additional">
+            {@render contentActions.additional(panelActionsMenuOpen[location])}
+          </Menu.Group>
+        {/if}
+        {@render contentActions?.footer?.()}
+      {/snippet}
+    </DropdownMenu>
+  {/if}
 {/snippet}
 
 {#snippet panelCloseButton(tab: PanelTab | null = null)}
@@ -1888,8 +1943,9 @@
                 <span
                   class="tab-title font-medium truncate max-w-24"
                   use:observeOverflow={(overflow) => (tabTitleOverflow[tab.id] = overflow)}
-                  >{tabTitle}</span
                 >
+                  {tabTitle}
+                </span>
               {/if}
 
               {#if tab.type === 'discussion' && !isActive}
@@ -1901,9 +1957,11 @@
                 />
               {/if}
               {#if isBackgroundAgent(tab)}
-                <span class="text-ui font-medium text-muted-foreground bg-muted px-1 py-0.5 rounded"
-                  >{m.layout_panelTabBar_bgBadge_label()}</span
+                <span
+                  class="text-ui font-medium text-muted-foreground bg-muted px-1 py-0.5 rounded"
                 >
+                  {m.layout_panelTabBar_bgBadge_label()}
+                </span>
               {/if}
 
               {#if tab.hasUnsavedChanges}

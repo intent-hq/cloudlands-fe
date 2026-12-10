@@ -76,23 +76,37 @@
 
 <svelte:window onkeydown={handleKeyDown} />
 
-<div class="h-full flex flex-col gap-2 {className}">
-  {#if $canEdit$ && hasChanges}
-    <div
-      data-testid="agent-rules-header"
-      class="flex min-w-0 shrink-0 flex-wrap items-center gap-2"
-    >
-      <Button
-        variant="ghost-light"
-        size="xs"
-        onclick={() => appStore.dispatch(undoAgentRulesChanges())}
-        class=""
+<div class="h-full flex flex-col gap-4 {className}">
+  <div
+    class="flex min-h-(--control-height-compact) min-w-0 shrink-0 items-center justify-between gap-3"
+  >
+    <p class="type-body text-muted-foreground">
+      {m.settings_agentRules_description()}
+    </p>
+    <div class="flex shrink-0 items-center gap-2">
+      <div
+        data-testid="agent-rules-saved-indicator"
+        class="transition-opacity duration-spring-moderate ease-spring-moderate motion-reduce:transition-none {saveStatus ===
+        'saved'
+          ? 'opacity-100'
+          : 'opacity-0'}"
       >
-        <Fa icon={faRotateLeft} class="w-3 h-3" />
-        {m.settings_agentRules_undoChanges()}
-      </Button>
+        <Fa icon={faCheck} class="w-3.5 h-3.5 text-emerald-500" />
+      </div>
+      {#if $canEdit$ && hasChanges}
+        <div data-testid="agent-rules-header">
+          <Button
+            variant="ghost-light"
+            size="xs"
+            onclick={() => appStore.dispatch(undoAgentRulesChanges())}
+          >
+            <Fa icon={faRotateLeft} class="w-3 h-3" />
+            {m.settings_agentRules_undoChanges()}
+          </Button>
+        </div>
+      {/if}
     </div>
-  {/if}
+  </div>
 
   {#if !$canEdit$}
     <p class="type-body text-muted-foreground">
@@ -138,14 +152,12 @@
   {/if}
 
   {#if loading}
-    <div
-      class="flex grow items-center justify-start rounded-lg border border-border bg-muted/20 px-4 py-16 text-left text-subtle"
-    >
+    <div class="flex items-center type-body text-subtle">
       <IntentMarkLoader size={16} class="mr-2" />
       {m.settings_agentRules_loading()}
     </div>
   {:else}
-    <div class="relative agent-rules-textarea grow flex flex-col min-h-0">
+    <div class="agent-rules-document grow flex flex-col min-h-0 max-w-4xl">
       {#key $admission$}
         <Textarea
           value={rulesContent}
@@ -153,21 +165,14 @@
           oninput={(event) => {
             if ($canEdit$) appStore.dispatch(agentRulesContentChanged(event.currentTarget.value));
           }}
-          noFocusStyle
+          variant="inline"
+          spellcheck="true"
+          aria-label={m.settings_section_globalInstructions()}
+          aria-invalid={isOverLimit || undefined}
           placeholder={m.settings_agentRules_placeholder()}
-          class="type-body leading-relaxed grow {isOverLimit ? 'border-danger' : ''}"
+          class="type-body text-foreground leading-relaxed grow rounded-(--radius-large) bg-card px-6 py-6 hover:bg-card focus-visible:bg-card md:px-12 md:py-10 placeholder:text-muted-foreground/50!"
         />
       {/key}
-      <!-- Saved indicator -->
-      <div
-        data-testid="agent-rules-saved-indicator"
-        class="absolute top-2 right-2 transition-opacity duration-spring-moderate ease-spring-moderate motion-reduce:transition-none {saveStatus ===
-        'saved'
-          ? 'opacity-100'
-          : 'opacity-0'}"
-      >
-        <Fa icon={faCheck} class="w-3.5 h-3.5 text-emerald-500" />
-      </div>
     </div>
 
     <!-- Character count indicator - only show when approaching or over limit -->
@@ -191,15 +196,10 @@
 </div>
 
 <style>
-  .agent-rules-textarea :global(textarea) {
+  .agent-rules-document :global(textarea) {
     field-sizing: content;
-    min-height: 200px;
+    min-height: 50vh;
     resize: none;
-  }
-
-  .agent-rules-textarea :global(textarea::placeholder) {
-    opacity: 0.4;
-    font-style: italic;
   }
 
   .bg-warning\/10 {

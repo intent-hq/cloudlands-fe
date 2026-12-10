@@ -1,6 +1,7 @@
 import { put, takeEvery, type SagaGenerator } from 'typed-redux-saga';
 
-import { m } from '$shared/paraglide/messages.js';
+import { specDisplayTitle } from '$lib/notes/spec-title';
+import { selectSpec } from '../../workspace-notes/workspace-notes-selectors';
 import { openAgentTabRequested } from '../../app-layout/app-layout-slice';
 import { openTabInRightmostColumnRequested } from '../../panel-layout/panel-layout-slice';
 import type { PanelTab } from '../../panel-layout/panel-layout-types';
@@ -25,7 +26,10 @@ function* applyHydratedLayout(
   if (noteId) {
     const tab: Omit<PanelTab, 'id'> = {
       type: 'note',
-      title: noteId === 'spec' ? m.layout_shared_spec_title() : noteId,
+      title:
+        noteId === 'spec'
+          ? specDisplayTitle((yield* selectSpec.effect(workspaceId))?.title)
+          : noteId,
       noteId,
       workspaceId,
       closable: true,

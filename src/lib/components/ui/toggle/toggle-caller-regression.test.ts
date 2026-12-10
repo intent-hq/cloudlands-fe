@@ -96,6 +96,8 @@ describe('B2 caller metadata regression', () => {
       checkbox: [
         'src/features/dev-console/PayloadDetails.svelte',
         'src/features/host-membership/HostInvitationDialog.svelte',
+        'src/features/remote-machines/TransferMachinesModal.svelte',
+        'src/features/settings/StorageSettings.svelte',
         'src/lib/component-catalog/renderers/BasicCatalogPreview.svelte',
         'src/lib/component-catalog/renderers/FieldPreviewCell.svelte',
         'src/lib/component-catalog/renderers/ProposalCatalogPreview.svelte',
@@ -110,6 +112,7 @@ describe('B2 caller metadata regression', () => {
         'src/lib/components/workspace/initializer/RepoAndBranchPicker.svelte',
       ],
       switch: [
+        'src/features/remote-machines/MachineStrategyPicker.svelte',
         'src/features/settings/sections/AnimationsSettingsSection.svelte',
         'src/features/settings/sections/UpdatesSettingsSection.svelte',
         'src/lib/component-catalog/ChatPolishGeometryControls.svelte',
@@ -120,6 +123,7 @@ describe('B2 caller metadata regression', () => {
         'src/lib/components/patterns/settings/custom-controls.ts',
         'src/lib/components/patterns/settings/types.ts',
         'src/lib/components/workspace/initializer/BranchSelector.svelte',
+        'src/lib/components/workspace/initializer/ForgeRepoCreateForm.svelte',
         'src/lib/components/workspace/initializer/InitializeGitToggle.svelte',
         'src/lib/components/workspace/sidebar/FileChangesSection.svelte',
         'src/lib/components/workspace/sidebar/McpServersSection.svelte',
@@ -131,7 +135,6 @@ describe('B2 caller metadata regression', () => {
       ],
       'toggle-group': [
         'src/features/hud/media-editor/recording/DockRecordingSendOptions.svelte',
-        'src/features/session-import/ImportSessionList.svelte',
         'src/features/settings/sections/AppearanceSettingsSection.svelte',
         'src/features/settings/sections/FontSettingsSection.svelte',
         'src/lib/component-catalog/CatalogControls.svelte',

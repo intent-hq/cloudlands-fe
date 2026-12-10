@@ -53,6 +53,7 @@ describe('daemonHealthReducer', () => {
       connectionLimited: false,
       connectionLimitRetryAfterMs: null,
       daemonStartup: null,
+      sidecarStarting: false,
       hostLocality: null,
       sidecarGaveUp: false,
       sidecarGaveUpReason: null,
@@ -269,6 +270,28 @@ describe('daemonHealthReducer', () => {
 
       const connected = daemonHealthReducer(limited, connectionStatusChanged('connected'));
       expect(connected.connectionLimited).toBe(false);
+    });
+
+    // intent-hq/intent#10525: the app-managed intentd was spawned but has not
+    // answered yet; the overlay says it is starting instead of "Cannot connect".
+    it('tracks sidecarStarting from the status extras and clears it on connect', () => {
+      const launching = daemonHealthReducer(
+        initialState,
+        connectionStatusChanged('disconnected', undefined, { sidecarStarting: true }),
+      );
+      expect(launching.sidecarStarting).toBe(true);
+
+      const unscoped = daemonHealthReducer(launching, connectionStatusChanged('connecting'));
+      expect(unscoped.sidecarStarting).toBe(true);
+
+      const exited = daemonHealthReducer(
+        launching,
+        connectionStatusChanged('disconnected', undefined, { sidecarStarting: false }),
+      );
+      expect(exited.sidecarStarting).toBe(false);
+
+      const connected = daemonHealthReducer(launching, connectionStatusChanged('connected'));
+      expect(connected.sidecarStarting).toBe(false);
     });
 
     it('tracks the connection-limit retry wait alongside the posture', () => {
@@ -651,6 +674,7 @@ describe('daemonHealthReducer', () => {
         buildCommit: '0123456789abcdef',
         uptimeSeconds: 120,
         cpuPercent: 12.34,
+        loadAverage: { one: 1.42, five: 1.18, fifteen: 0.95 },
         memoryBytes: 104857600,
         workspacesDiskAvailableBytes: 453316378624,
         workspacesDiskTotalBytes: 1099511627776,
@@ -686,6 +710,7 @@ describe('daemonHealthReducer', () => {
         protocolVersionText: CURRENT_PROTOCOL_VERSION,
         uptimeSeconds: 120,
         cpuPercent: 12.34,
+        loadAverage: { one: 1.42, five: 1.18, fifteen: 0.95 },
         memoryBytes: 104857600,
         workspacesDiskAvailableBytes: 453316378624,
         workspacesDiskTotalBytes: 1099511627776,
@@ -718,6 +743,35 @@ describe('daemonHealthReducer', () => {
         machines: 2,
       });
       expect(poll({})?.remoteLinks).toBeUndefined();
+    });
+
+    it('copies valid loadAverage and drops absent or malformed values', () => {
+      const poll = (extra: Record<string, unknown>) =>
+        daemonHealthReducer(
+          { ...initialState, polling: true },
+          systemStatusSuccess(
+            { ...collaboratorSystemStatusProjection, ...extra } as SystemStatusWirePayload,
+            '2026-12-07T06:00:00.000Z',
+            0,
+          ),
+        ).stats;
+      expect(poll({ loadAverage: { one: 0, five: 1.5, fifteen: 2.25 } })?.loadAverage).toEqual({
+        one: 0,
+        five: 1.5,
+        fifteen: 2.25,
+      });
+      expect(poll({})?.loadAverage).toBeUndefined();
+      expect(poll({ loadAverage: null })?.loadAverage).toBeUndefined();
+      expect(
+        poll({ loadAverage: { one: -0.1, five: 1, fifteen: 1 } })?.loadAverage,
+      ).toBeUndefined();
+      expect(
+        poll({ loadAverage: { one: Number.NaN, five: 1, fifteen: 1 } })?.loadAverage,
+      ).toBeUndefined();
+      expect(
+        poll({ loadAverage: { one: 1, five: Number.POSITIVE_INFINITY, fifteen: 1 } })?.loadAverage,
+      ).toBeUndefined();
+      expect(poll({ loadAverage: { one: 1, five: 1 } })?.loadAverage).toBeUndefined();
     });
 
     it('parses protocolVersion once, keeping only the wire text of a malformed one', () => {
@@ -793,6 +847,7 @@ describe('daemonHealthReducer', () => {
       expect(next.stats?.maxAgents).toBeUndefined();
       expect(next.stats?.uptimeSeconds).toBeUndefined();
       expect(next.stats?.cpuPercent).toBeUndefined();
+      expect(next.stats?.loadAverage).toBeUndefined();
       expect(next.stats?.memoryBytes).toBeUndefined();
       expect(next.stats?.workspacesDiskAvailableBytes).toBeUndefined();
       expect(next.stats?.workspacesDiskTotalBytes).toBeUndefined();

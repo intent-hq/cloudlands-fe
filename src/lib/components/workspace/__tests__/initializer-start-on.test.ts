@@ -47,7 +47,6 @@ const mocks = vi.hoisted(() => {
     /** The backend's auggie `models.list`; an orchestrator's is empty. */
     backendModels: ['fable-5', 'opus4.6', 'user-picked-model'],
     remote: {
-      labs: true,
       supported: true,
       initialAgentPlacement: true,
       machines: {} as Record<string, unknown>,
@@ -75,7 +74,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
+vi.mock('$app/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$app/navigation')>()),
+  goto: mocks.goto,
+}));
 
 vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } =
@@ -107,7 +109,6 @@ vi.mock('$store/renderer/store', async () => {
       userPreferences: {
         ...userPreferences,
         ...(mocks.principalState.userPreferences as object | undefined),
-        labsRemoteAgentsEnabled: mocks.remote.labs,
       },
       connections: {
         ...connections,
@@ -122,6 +123,7 @@ vi.mock('$store/renderer/store', async () => {
         executorBackends: null,
         pending: {},
         failures: {},
+        dismissedSetupFailures: {},
       },
       model: { defaultProviderId: 'auggie' },
       // The auggie catalog KNOWS opus4.6 — the restored override is valid.
@@ -144,31 +146,38 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors', () => ({
-  selectWorkspaceInitializerAgentForRepo: {
-    select: (_state: unknown, repoKey: string) => mocks.agentByRepo[repoKey] ?? null,
-  },
-  selectWorkspaceInitializerGitAvailability: () => ({
-    subscribe(run: (value: boolean) => void) {
-      run(true);
-      return () => {};
+vi.mock(
+  '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/workspace-initializer/workspace-initializer-selectors')
+    >()),
+    selectWorkspaceInitializerAgentForRepo: {
+      select: (_state: unknown, repoKey: string) => mocks.agentByRepo[repoKey] ?? null,
     },
+    selectWorkspaceInitializerGitAvailability: () => ({
+      subscribe(run: (value: boolean) => void) {
+        run(true);
+        return () => {};
+      },
+    }),
+    selectWorkspaceInitializerHydrated: () => mocks.hydrated$,
+    selectCompactWorkspaceInitializerFormState: () => mocks.compactFormState$,
+    selectWorkspaceInitializerLastSelectedRepo: () => mocks.readable(null),
+    selectWorkspaceInitializerLastSubmittedAgent: () => mocks.lastSubmittedAgent$,
+    selectWorkspaceInitializerRecentRepos: () => mocks.readable([]),
+    selectWorkspaceInitializerRecentSpecialistIds: () => mocks.readable([]),
+    selectWorkspaceInitializerPendingGitHubPrefill: () => mocks.readable(null),
+    selectWorkspaceInitializerDefaultParentPath: () => mocks.readable(''),
+    selectWorkspaceInitializerDraftAuthority: () =>
+      mocks.readable({ restore: undefined, clear: undefined }),
+    selectWorkspaceInitializationOutcomeForConsumer: () => mocks.initializationOutcome$,
+    selectWorkspaceInitializationResume: { select: () => undefined },
   }),
-  selectWorkspaceInitializerHydrated: () => mocks.hydrated$,
-  selectCompactWorkspaceInitializerFormState: () => mocks.compactFormState$,
-  selectWorkspaceInitializerLastSelectedRepo: () => mocks.readable(null),
-  selectWorkspaceInitializerLastSubmittedAgent: () => mocks.lastSubmittedAgent$,
-  selectWorkspaceInitializerRecentRepos: () => mocks.readable([]),
-  selectWorkspaceInitializerRecentSpecialistIds: () => mocks.readable([]),
-  selectWorkspaceInitializerPendingGitHubPrefill: () => mocks.readable(null),
-  selectWorkspaceInitializerDefaultParentPath: () => mocks.readable(''),
-  selectWorkspaceInitializerDraftAuthority: () =>
-    mocks.readable({ restore: undefined, clear: undefined }),
-  selectWorkspaceInitializationOutcomeForConsumer: () => mocks.initializationOutcome$,
-  selectWorkspaceInitializationResume: { select: () => undefined },
-}));
+);
 
-vi.mock('$store/renderer/slices/model/model-selectors', () => ({
+vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectAvailableModels: () => mocks.readable([]),
   selectAvailableModelsProviderId: () => mocks.readable(''),
   selectSelectedModel: () => mocks.selectedModel$,
@@ -177,12 +186,22 @@ vi.mock('$store/renderer/slices/model/model-selectors', () => ({
   selectModelEffortLevels: { select: () => undefined },
 }));
 
-vi.mock('$store/renderer/slices/provider-settings/provider-settings-selectors', () => ({
-  selectActiveProviderId: () => mocks.readable('auggie'),
-  selectEnabledProviders: () => mocks.readable({}),
-}));
+vi.mock(
+  '$store/renderer/slices/provider-settings/provider-settings-selectors',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+    >()),
+    selectActiveProviderId: () => mocks.readable('auggie'),
+    // The host's projected list: it turns the default provider on.
+    selectEnabledProviders: () => mocks.readable({ auggie: true }),
+  }),
+);
 
-vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
+vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/specialists/specialists-selectors')
+  >()),
   selectSpecialists: Object.assign(
     () =>
       mocks.readable([
@@ -225,7 +244,10 @@ vi.mock('$store/renderer/slices/specialists/specialists-selectors', () => ({
     specialists.filter((s) => s.role !== 'internal'),
 }));
 
-vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', () => ({
+vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/github-auth/github-auth-selectors')
+  >()),
   selectGitHubAuthIsAuthenticated: () => mocks.readable(true),
 }));
 
@@ -334,10 +356,6 @@ vi.mock('$lib/components/workspace/initializer/RepoAndBranchPicker.svelte', asyn
 }));
 
 vi.mock('$lib/components/chat/AttachmentPreview.svelte', async () => ({
-  default: (await import('../initializer/__tests__/mocks/MockComponent.svelte')).default,
-}));
-
-vi.mock('$features/agent/components/auggie-avatar/AuggieAvatar.svelte', async () => ({
   default: (await import('../initializer/__tests__/mocks/MockComponent.svelte')).default,
 }));
 
@@ -458,7 +476,6 @@ describe('New Workspace → Start On', () => {
     mocks.compactFormState$.set(null);
     mocks.lastSubmittedAgent$.set(null);
     mocks.agentByRepo = {};
-    mocks.remote.labs = true;
     mocks.remote.supported = true;
     mocks.remote.initialAgentPlacement = true;
     mocks.remote.machines = { [MACHINE.id]: MACHINE };
@@ -475,7 +492,7 @@ describe('New Workspace → Start On', () => {
       'the only machine is unreachable',
       () => (mocks.remote.machines = { [MACHINE.id]: { ...MACHINE, state: 'unreachable' } }),
     ],
-    ['the Labs flag is off', () => (mocks.remote.labs = false)],
+    ['the backend has no remote machines', () => (mocks.remote.supported = false)],
     ['the backend predates remoteInitialAgent', () => (mocks.remote.initialAgentPlacement = false)],
   ])('is hidden and sends no placement when %s', async (_case, arrange) => {
     arrange();

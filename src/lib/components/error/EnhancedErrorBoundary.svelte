@@ -26,6 +26,7 @@
     faCheck,
   } from '@fortawesome/free-solid-svg-icons';
   import { navigateToFirstWorkspace } from '$lib/utils/workspace-navigation';
+  import { copyErrorReport } from '$lib/utils/error-report';
   import { m } from '$shared/paraglide/messages.js';
 
   const logger = createLogger('EnhancedErrorBoundary');
@@ -189,9 +190,10 @@
 
   async function handleCopyDetails() {
     try {
-      // i18n-ignore (diagnostic text copied to clipboard for bug reports)
-      const textToCopy = `Error: ${error?.message || 'Unknown error'}\n\nStack Trace:\n${errorInfo}`;
-      await navigator.clipboard.writeText(textToCopy);
+      await copyErrorReport({
+        message: error?.message || 'Unknown error', // i18n-ignore (diagnostic text)
+        stack: errorInfo,
+      });
       copyFeedback = true;
       setTimeout(() => {
         copyFeedback = false;

@@ -27,10 +27,15 @@ export function projectFailureTranscript(
   return {
     ...summary,
     runsByAnchor: new Map(runs.map((run) => [run.records[0].messageId, run])),
-    collapsedMessageIds: new Set(
-      summary.history.flatMap((run) =>
-        run.records.map((record) => record.messageId).filter((id) => !anchors.has(id)),
+    collapsedMessageIds: new Set([
+      ...summary.orphanEchoMessageIds,
+      ...summary.history.flatMap((run) =>
+        run.records.flatMap((record) => [
+          ...(anchors.has(record.messageId) ? [] : [record.messageId]),
+          // A provider's copy of the failure reads as a reply; the notice already says it.
+          ...(record.echoMessageId ? [record.echoMessageId] : []),
+        ]),
       ),
-    ),
+    ]),
   };
 }

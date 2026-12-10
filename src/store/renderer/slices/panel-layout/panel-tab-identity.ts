@@ -54,7 +54,9 @@ export function panelTabsAreEquivalent(
       return (
         !!path &&
         canonicalWorkspacePath(existing.filePath) === path &&
-        existing.data?.gitRootId === requested.data?.gitRootId
+        existing.data?.gitRootId === requested.data?.gitRootId &&
+        existing.data?.assetId === requested.data?.assetId &&
+        existing.data?.skillName === requested.data?.skillName
       );
     }
     case 'terminal':

@@ -14,12 +14,26 @@ import type {
   AgentMemoryUsageWirePayload,
   DaemonHealthState,
   DaemonHealthStats,
+  DaemonLoadAverage,
   DaemonStatusCheckFailure,
   SidecarRunLog,
   SystemStatusWirePayload,
   UnslothStatusWirePayload,
   BackendTransportInfo,
 } from './daemon-health-types';
+
+function isValidLoadValue(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function parseLoadAverage(value: unknown): DaemonLoadAverage | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { one, five, fifteen } = value as Partial<DaemonLoadAverage>;
+  if (!isValidLoadValue(one) || !isValidLoadValue(five) || !isValidLoadValue(fifteen)) {
+    return undefined;
+  }
+  return { one, five, fifteen };
+}
 
 // ---------------------------------------------------------------------------
 // Initial state
@@ -35,6 +49,7 @@ export const initialState: DaemonHealthState = {
   connectionLimited: false,
   connectionLimitRetryAfterMs: null,
   daemonStartup: null,
+  sidecarStarting: false,
   hostLocality: null,
   sidecarGaveUp: false,
   sidecarGaveUpReason: null,
@@ -83,6 +98,8 @@ export interface ConnectionStatusExtras {
   connectionLimitRetryAfterMs?: number | null;
   /** The daemon is starting or failed to start; null or absent otherwise. */
   daemonStartup?: DaemonStartupState | null;
+  /** The app-managed intentd is launching and has not answered yet (intent-hq/intent#10525). */
+  sidecarStarting?: boolean;
   /**
    * Epoch ms of the first drop main observed for this window's backend while
    * a user-requested `system.requestUpdate` is outstanding — the disconnect
@@ -313,6 +330,7 @@ daemonHealthReducer.with(
         connectionLimited: false,
         connectionLimitRetryAfterMs: null,
         daemonStartup: null,
+        sidecarStarting: false,
         // A reported locality belongs to the daemon/transport that produced it.
         // Drop it when switching connections so selectors immediately fall back
         // to the new transport until that daemon's next system.status response.
@@ -354,6 +372,8 @@ daemonHealthReducer.with(
             : transportChanged
               ? null
               : state.daemonStartup,
+        sidecarStarting:
+          extras?.sidecarStarting ?? (transportChanged ? false : state.sidecarStarting),
         connectionLimited: extras?.connectionLimited ?? state.connectionLimited,
         connectionLimitRetryAfterMs:
           extras?.connectionLimited === undefined
@@ -413,6 +433,7 @@ daemonHealthReducer.with(
       protocolVersionText: wirePayload.protocolVersion,
       uptimeSeconds: wirePayload.uptimeSeconds,
       cpuPercent: wirePayload.cpuPercent,
+      loadAverage: parseLoadAverage(wirePayload.loadAverage),
       memoryBytes: wirePayload.memoryBytes,
       workspacesDiskAvailableBytes: wirePayload.workspacesDiskAvailableBytes,
       workspacesDiskTotalBytes: wirePayload.workspacesDiskTotalBytes,

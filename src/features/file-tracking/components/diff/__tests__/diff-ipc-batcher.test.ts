@@ -12,9 +12,11 @@ import { JsonRpcError } from '$features/backend/main/json-rpc-errors';
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('$lib/client/live/backend-transport', () => ({
-  backendRequest: vi.fn(),
-}));
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn(),
+  }),
+);
 vi.mock(
   '$lib/electron-bridge',
   async () => await import('$store/renderer/utils/test-helpers/electron-bridge-mock'),
@@ -26,13 +28,9 @@ const storeState = vi.hoisted(() => ({
 
 vi.mock('$store/renderer/store', async () => {
   const { createCollection } = await import('@themislib/themis/utils/collections/collection-utils');
-  return {
-    store: {
-      get state() {
-        return { workspace: { workspaces: createCollection('id', storeState.workspaces) } };
-      },
-    },
-  };
+  return (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
+    state: () => ({ workspace: { workspaces: createCollection('id', storeState.workspaces) } }),
+  });
 });
 
 import { backendRequest } from '$lib/client/live/backend-transport';
