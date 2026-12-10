@@ -526,6 +526,7 @@
   "chat_chatPanel_assignedTask_fallback": "Tâche assignée",
   "chat_chatPanel_fileChangesAggregate_suffix": "dans la conversation jusqu'ici",
   "chat_chatPanel_historyGapLoading_label": "Chargement de la suite de la conversation…",
+  "chat_chatPanel_loadOlderMessages_label": "Charger les anciens messages",
   "chat_chatPanel_loadingOlderMessages_label": "Chargement des messages plus anciens…",
   "chat_chatPanel_nothingToRetry_toast": "Rien à réessayer — erreur effacée. Envoyez un message pour démarrer un nouveau tour.",
   "chat_chatPanel_previousMessageLoad_error": "Impossible de charger le message utilisateur précédent. Veuillez réessayer.",

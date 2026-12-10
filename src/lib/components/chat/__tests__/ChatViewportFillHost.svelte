@@ -106,6 +106,7 @@
       | 'gap-stalled'
       | 'automatic'
       | 'long-response'
+      | 'long-updates'
       | 'seek';
     condensed?: boolean;
     liveMessages?: AgentMessage[];
@@ -154,7 +155,7 @@
           ? 8
           : fixture === 'automatic'
             ? 400
-            : fixture === 'long-response'
+            : fixture === 'long-response' || fixture === 'long-updates'
               ? 700
               : 100);
   const initialCount = progressiveTotal !== undefined ? 0 : untrack(() => retained) ? 40 : 5;
@@ -190,7 +191,10 @@
   const message = (index: number, large = false): AgentMessage =>
     ({
       id: `m-${index}`,
-      ...(fixture === 'seek' || fixture === 'automatic' || progressiveTotal !== undefined
+      ...(fixture === 'seek' ||
+      fixture === 'automatic' ||
+      fixture === 'long-updates' ||
+      progressiveTotal !== undefined
         ? { seq: index }
         : {}),
       role:
@@ -208,7 +212,14 @@
                 ? { fromPrincipalId: 'local-user' }
                 : { type: 'hook_wake', hookId: `check-${index}` },
           }
-        : {}),
+        : fixture === 'long-updates' && index % 2 === 0
+          ? {
+              metadata:
+                index === 0
+                  ? { fromPrincipalId: 'local-user' }
+                  : { type: 'hook_wake', hookId: `check-${index}` },
+            }
+          : {}),
       timestamp: new Date(Date.parse(timestamp) + index * 1000).toISOString(),
       contentBlocks: [
         {
@@ -260,7 +271,12 @@
         });
       } else await new Promise((resolve) => setTimeout(resolve, 100));
       inFlight--;
-      if (fixture === 'seek' || fixture === 'automatic' || fixture === 'long-response') {
+      if (
+        fixture === 'seek' ||
+        fixture === 'automatic' ||
+        fixture === 'long-response' ||
+        fixture === 'long-updates'
+      ) {
         const anchor = Number(params.aroundMessageId?.replace('m-', ''));
         const start = params.nextToken?.startsWith('before-')
           ? Math.max(0, Number(params.nextToken.slice(7)) - params.limit)

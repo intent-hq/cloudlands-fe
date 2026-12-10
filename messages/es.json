@@ -526,6 +526,7 @@
   "chat_chatPanel_assignedTask_fallback": "Tarea asignada",
   "chat_chatPanel_fileChangesAggregate_suffix": "en la conversación hasta ahora",
   "chat_chatPanel_historyGapLoading_label": "Cargando más de la conversación…",
+  "chat_chatPanel_loadOlderMessages_label": "Cargar mensajes anteriores",
   "chat_chatPanel_loadingOlderMessages_label": "Cargando mensajes anteriores…",
   "chat_chatPanel_nothingToRetry_toast": "Nada que reintentar: error borrado. Envíe un mensaje para iniciar un turno nuevo.",
   "chat_chatPanel_previousMessageLoad_error": "No se pudo cargar el mensaje anterior del usuario. Inténtalo de nuevo.",

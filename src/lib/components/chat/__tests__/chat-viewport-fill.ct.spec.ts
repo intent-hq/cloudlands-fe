@@ -341,6 +341,52 @@ test('condensed unread fill stops at capacity and outer upward input continues w
   }
 });
 
+test('condensed upward paging past capacity loads via top button without decollapsing superseded updates', async ({
+  mount,
+  page,
+}) => {
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      condensed: true,
+      scenario: 'long-updates',
+      height: 900,
+    },
+  });
+  const state = async () => JSON.parse(await component.getByTestId('requests').innerText());
+  const pageChainTimeout = 20_000;
+  // Passive fill stops at HISTORY_SEGMENT_MAX (10 pages of 50) while older updates remain.
+  await expect
+    .poll(async () => (await state()).requests.length, { timeout: pageChainTimeout })
+    .toBe(10);
+  await expect.poll(async () => (await state()).inFlight).toBe(0);
+  await expect(component.locator('[data-surfaced-update-reply]')).toHaveCount(1);
+  await expect(component.locator('[data-surfaced-update-reply]')).toContainText('Message 699.');
+  const loadOlder = component.getByTestId('chat-older-history-load-button');
+  await expect(loadOlder).toBeVisible();
+
+  // Explicit upward paging walks past the cap and detaches from the tail without
+  // decollapsing superseded updates at the detached bottom edge.
+  await loadOlder.click();
+  await expect(component.locator('[data-request-prompt][data-message-id="m-0"]')).toBeVisible({
+    timeout: pageChainTimeout,
+  });
+  await expect.poll(async () => (await state()).inFlight).toBe(0);
+  await expect(loadOlder).toHaveCount(0);
+  await expect(component.getByTestId('chat-history-forward-edge')).toHaveCount(1);
+  await expect(component.locator('[data-surfaced-update-reply]')).toHaveCount(0);
+
+  // Returning to the tail restores the true closing answer.
+  const viewport = component.getByTestId('chat-transcript-scroll-viewport');
+  await viewport.hover();
+  // eslint-disable-next-line intent/no-raw-mouse-wheel-in-ct -- Exercise downward paging intent when the collapsed updates group underfills the viewport.
+  await page.mouse.wheel(0, 40);
+  await expect(component.getByTestId('chat-history-forward-edge')).toHaveCount(0, {
+    timeout: pageChainTimeout,
+  });
+  await expect(component.locator('[data-surfaced-update-reply]')).toHaveCount(1);
+  await expect(component.locator('[data-surfaced-update-reply]')).toContainText('Message 699.');
+});
+
 test('fills with serial five-row pages despite virtual spacers, then stays at the bottom', async ({
   mount,
   page,

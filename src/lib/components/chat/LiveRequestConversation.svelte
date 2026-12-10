@@ -50,6 +50,7 @@
     workspaceId,
     reasoningAsText = false,
     isStreaming = false,
+    trailingReplyTruncated = false,
     streamingStartedAt,
     liveMessageId,
     messageContent,
@@ -66,6 +67,8 @@
     workspaceId: string;
     reasoningAsText?: boolean;
     isStreaming?: boolean;
+    /** Newer assistant/tool rows continue the last reply below a detached scrollback window. */
+    trailingReplyTruncated?: boolean;
     streamingStartedAt?: number;
     liveMessageId?: string;
     messageContent: Snippet<[AgentMessage, boolean, AgentMessage | null]>;
@@ -384,6 +387,7 @@
       replyId={entry.id}
       messages={entry.messages}
       input={entry.input}
+      truncatedAtEnd={trailingReplyTruncated && entry === displayEntries.at(-1)}
       isStreaming={entry.id === liveReplyId &&
         (entry.isStreaming ||
           (isStreaming && entry.messages.some((message) => message.id === liveMessageId)))}

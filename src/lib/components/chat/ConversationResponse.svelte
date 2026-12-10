@@ -22,6 +22,7 @@
     showLiveToolPreview = true,
     peek = false,
     foldProgressText = false,
+    truncatedAtEnd = false,
     traceContent,
     summaryContent,
     activityDetail,
@@ -42,6 +43,7 @@
     showLiveToolPreview?: boolean;
     peek?: boolean;
     foldProgressText?: boolean;
+    truncatedAtEnd?: boolean;
     traceContent?: Snippet;
     summaryContent?: Snippet<[string]>;
     activityDetail?: string;
@@ -58,6 +60,7 @@
       reasoningAsText,
       previewLatestTool: showLiveToolPreview,
       foldProgressText,
+      truncatedAtEnd,
     }),
   );
   const segments = $derived(
