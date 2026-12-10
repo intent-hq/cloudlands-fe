@@ -21,7 +21,12 @@
   import { Button } from '$lib/components/ui/button';
   import { ScrollArea } from '$lib/components/ui/scroll-area';
   import { m } from '$shared/paraglide/messages.js';
-  import { provideWatchTray } from './watch-tray-context';
+  import {
+    provideWatchTray,
+    WATCH_TRAY_HOVER_AIM_MS,
+    WATCH_TRAY_HOVER_CLOSE_GRACE_MS,
+    WATCH_TRAY_HOVER_OPEN_DELAY_MS,
+  } from './watch-tray-context';
 
   let {
     categories,
@@ -47,8 +52,12 @@
   let listElement = $state<HTMLElement | null>(null);
   let listHeight = $state(0);
   let activeId = $state<string | null>(null);
-  /** Only a click (or Enter/Space on a tab) opens the list; hover and focus never do. */
+  /** A click, Enter/Space, or a mouse resting on a tab opens the list; focus never does. */
   let open = $state(false);
+  /** A list the user clicked or used stays open when the pointer leaves; a hovered one closes. */
+  let pinned = false;
+  /** The open tab was chosen by a click, not by hover; clicking it again closes the list. */
+  let clicked = false;
   let focusId = $state<string | null>(null);
 
   const visibleCategories = $derived(categories.filter((category) => category.visible));
@@ -82,25 +91,112 @@
 
   provideWatchTray({
     anchor: () => trayElement,
-    // The list stays open until the user closes it, so detail cards need no bookkeeping.
-    detailOpenChange() {},
+    // A detail card is used from the list, so the list is already pinned; pin anyway.
+    detailOpenChange(_id, next) {
+      if (next) pin();
+    },
     close,
   });
 
   function close() {
     open = false;
+    pinned = false;
+    clearHoverTimer();
+    clearCloseTimer();
+  }
+
+  // Hover intent, mouse only: touch and pen keep click-only.
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  let hoveredId: string | null = null;
+  /** A list closed under a resting pointer stays closed until the pointer leaves that tab. */
+  let hoverBlockedId: string | null = null;
+  let lastPointer: { x: number; y: number } | null = null;
+
+  function clearHoverTimer() {
+    clearTimeout(hoverTimer);
+    hoverTimer = undefined;
+  }
+
+  function clearCloseTimer() {
+    clearTimeout(closeTimer);
+    closeTimer = undefined;
+  }
+
+  $effect(() => () => {
+    clearHoverTimer();
+    clearCloseTimer();
+  });
+
+  function hoverShow(id: string) {
+    hoverTimer = undefined;
+    if (hoveredId !== id || !visibleCategories.some((category) => category.id === id)) return;
+    if (!expanded) pinned = false;
+    clicked = false;
+    // Never scroll the row under a resting pointer: that would slide another tab beneath it.
+    show(id, false);
+  }
+
+  function handleTrayPointerMove(event: PointerEvent) {
+    if (event.pointerType !== 'mouse') return;
+    const previous = lastPointer;
+    lastPointer = { x: event.clientX, y: event.clientY };
+    // Scrolling the row slides tabs under a still pointer; only real movement is intent.
+    if (previous && previous.x === event.clientX && previous.y === event.clientY) return;
+    const button = (event.target as Element | null)?.closest<HTMLElement>(
+      'button[data-watch-category]',
+    );
+    const id = button && toolbarElement?.contains(button) ? button.dataset.watchCategory! : null;
+    if (id === hoveredId) return;
+    if (hoverBlockedId !== id) hoverBlockedId = null;
+    hoveredId = id;
+    clearHoverTimer();
+    if (!id || id === hoverBlockedId || (expanded && id === activeId)) return;
+    if (!expanded) {
+      hoverTimer = setTimeout(() => hoverShow(id), WATCH_TRAY_HOVER_OPEN_DELAY_MS);
+      return;
+    }
+    // Switching is immediate, unless the pointer is heading up into the open list.
+    const dx = previous ? event.clientX - previous.x : 0;
+    const dy = previous ? event.clientY - previous.y : 0;
+    if (-dy > Math.abs(dx)) hoverTimer = setTimeout(() => hoverShow(id), WATCH_TRAY_HOVER_AIM_MS);
+    else hoverShow(id);
+  }
+
+  function handleTrayPointerEnter(event: PointerEvent) {
+    if (event.pointerType === 'mouse') clearCloseTimer();
+  }
+
+  function handleTrayPointerLeave(event: PointerEvent) {
+    if (event.pointerType !== 'mouse') return;
+    hoveredId = null;
+    hoverBlockedId = null;
+    lastPointer = null;
+    clearHoverTimer();
+    if (expanded && !pinned) {
+      clearCloseTimer();
+      closeTimer = setTimeout(close, WATCH_TRAY_HOVER_CLOSE_GRACE_MS);
+    }
+  }
+
+  /** Using the list (a row, a menu, a detail card, a selection) keeps it open. */
+  function pin() {
+    if (!expanded) return;
+    pinned = true;
+    // Focus can arrive during the leave grace; a pinned list must not close then.
+    clearCloseTimer();
   }
 
   /** Opening reveals the list by height alone; only switching slides sideways. */
   let settling = $state(false);
-  function show(id: string) {
+  function show(id: string, reveal = true) {
     if (!expanded && activeId !== id) {
       settling = true;
       requestAnimationFrame(() => requestAnimationFrame(() => (settling = false)));
     }
     activeId = id;
     open = true;
-    void tick().then(() => revealCategory(id));
+    if (reveal) void tick().then(() => revealCategory(id));
   }
 
   /** Scroll a category into the visible part of the category row, without moving the page. */
@@ -138,8 +234,21 @@
   }
 
   function handleCategoryClick(id: string) {
-    if (expanded && activeId === id) close();
-    else show(id);
+    clearHoverTimer();
+    clearCloseTimer();
+    if (expanded && activeId === id) {
+      // The click that follows a hover-open or hover-switch keeps the list.
+      if (!clicked) {
+        clicked = pinned = true;
+        return;
+      }
+      close();
+      hoverBlockedId = hoveredId;
+      return;
+    }
+    hoverBlockedId = null;
+    show(id);
+    clicked = pinned = true;
   }
 
   function handleToolbarKeydown(event: KeyboardEvent) {
@@ -177,6 +286,7 @@
     event.preventDefault();
     event.stopPropagation();
     close();
+    hoverBlockedId = hoveredId;
     focusCategory(activeId);
   }
 
@@ -219,6 +329,9 @@
     data-widened={expanded}
     role="presentation"
     onkeydown={handleKeydown}
+    onpointerenter={handleTrayPointerEnter}
+    onpointermove={handleTrayPointerMove}
+    onpointerleave={handleTrayPointerLeave}
   >
     <!-- The list sits on the tabs: opening grows it upward and switching morphs the
          height from there. The outgoing list stays bottom-anchored in this frame, so
@@ -237,6 +350,8 @@
         data-testid="watch-tray-list"
         role="presentation"
         onkeydown={handleListKeydown}
+        onpointerdown={pin}
+        onfocusin={pin}
       >
         <!-- Hidden lists position against the frame above, outside this scroller, so
              only the shown list sets the height and scroll range. -->

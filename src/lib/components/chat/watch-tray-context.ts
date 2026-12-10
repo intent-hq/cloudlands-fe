@@ -12,6 +12,13 @@ export interface WatchTrayContext {
   close: () => void;
 }
 
+/** A mouse resting this long on a category opens its list; passing over the tray does nothing. */
+export const WATCH_TRAY_HOVER_OPEN_DELAY_MS = 300;
+/** A list the pointer opened closes this long after the pointer leaves the tray. */
+export const WATCH_TRAY_HOVER_CLOSE_GRACE_MS = 250;
+/** While a list is open, a pointer heading up into it crosses other categories this fast. */
+export const WATCH_TRAY_HOVER_AIM_MS = 120;
+
 const key = Symbol('watch-tray');
 
 export function provideWatchTray(context: WatchTrayContext): void {
