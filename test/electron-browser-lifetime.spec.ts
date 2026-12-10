@@ -121,7 +121,7 @@ test.beforeAll(async () => {
           if (id === '\0fixture-backend')
             return 'export function getBackendClient() { throw new Error("No daemon in isolated fixture"); }';
           if (id === '\0fixture-tunnel')
-            return 'export class TunnelForbiddenError extends Error {}';
+            return 'export class TunnelForbiddenError extends Error {}\nexport class TunnelNotSharedError extends Error {}';
         },
       },
     ],

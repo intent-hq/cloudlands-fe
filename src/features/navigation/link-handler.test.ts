@@ -1186,7 +1186,7 @@ describe('handleLink – flipped http(s) routing and link action menu', () => {
     });
 
     expect(result).toBe(true);
-    expect(resolveBrowserLinkForOpenMock).toHaveBeenCalledWith(url);
+    expect(resolveBrowserLinkForOpenMock).toHaveBeenCalledWith(url, TEST_WORKSPACE_ID);
     expect(openBrowserPanelMock).toHaveBeenCalledWith(resolvedUrl, undefined, undefined, url);
   });
 
@@ -1479,7 +1479,7 @@ describe('handleLink – loopback alias links open in the app', () => {
     });
 
     expect(result).toBe(true);
-    expect(resolveBrowserLinkForOpenMock).toHaveBeenCalledWith(url);
+    expect(resolveBrowserLinkForOpenMock).toHaveBeenCalledWith(url, TEST_WORKSPACE_ID);
     expect(openBrowserPanelMock).toHaveBeenCalledWith(tunneledUrl, undefined, undefined, url);
     expect(invokeIpcMock).not.toHaveBeenCalled();
   });
@@ -1595,7 +1595,7 @@ describe('handleLink – loopback alias links open in the app', () => {
         }),
       ).toBe(true);
 
-      expect(resolveBrowserLinkForOpenMock).toHaveBeenCalledWith(url);
+      expect(resolveBrowserLinkForOpenMock).toHaveBeenCalledWith(url, TEST_WORKSPACE_ID);
       expect(openBrowserPanelMock).toHaveBeenCalledWith(tunneledUrl, undefined, undefined, url);
       expect(showLinkActionMenuMock).not.toHaveBeenCalled();
       expect(invokeIpcMock).not.toHaveBeenCalled();

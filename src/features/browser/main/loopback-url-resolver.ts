@@ -14,7 +14,7 @@
 
 import { Logger } from '../../../shared/logger';
 import { relayErrorMessage } from '../../backend/main/json-rpc-errors';
-import { TunnelForbiddenError } from '../../backend/main/tunnel-manager';
+import { TunnelForbiddenError, TunnelNotSharedError } from '../../backend/main/tunnel-manager';
 import {
   classifyLoopbackHost,
   rewriteLoopbackUrl,
@@ -87,6 +87,8 @@ export interface RemoteTargetResolution {
   error?: string;
   /** The daemon refused the forward for lacking host-level access; `error` is set too. */
   forbidden?: true;
+  /** Guest service preview: no running service serves the port; `error` is set too. */
+  notShared?: true;
 }
 
 /**
@@ -304,6 +306,15 @@ export async function resolveRewrittenRemoteTarget(
       });
       // Host-level access is required: a workspace guest cannot forward,
       // so the reachability lecture below does not apply.
+      if (tunnelError instanceof TunnelNotSharedError) {
+        return {
+          rewrite,
+          tunneled: false,
+          notShared: true,
+          // i18n-ignore (agent-facing protocol error; the renderer shows a localized message off `notShared`)
+          error: `${tunnelError.message}: start the server for ${rewrite.requestedUrl} as a service script to share port ${port} with workspace guests.`,
+        };
+      }
       if (tunnelError instanceof TunnelForbiddenError) {
         return {
           rewrite,
@@ -355,6 +366,8 @@ export interface ResolvedBrowserUrl {
   error?: string;
   /** Host-level access was refused: render a localized message, not `error`. */
   forbidden?: true;
+  /** Guest service preview refused the port: render a localized message, not `error`. */
+  notShared?: true;
 }
 
 /** Options for {@link resolveBrowserUrl}. */
@@ -393,5 +406,6 @@ export async function resolveBrowserUrl(
     ...(finalRewrite.warning !== undefined ? { warning: finalRewrite.warning } : {}),
     ...(resolution.error !== undefined ? { error: resolution.error } : {}),
     ...(resolution.forbidden ? { forbidden: true } : {}),
+    ...(resolution.notShared ? { notShared: true } : {}),
   };
 }

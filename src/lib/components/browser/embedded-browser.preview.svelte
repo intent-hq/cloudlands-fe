@@ -6,6 +6,8 @@
     brokenFavicon?: boolean;
     error?: 'connection' | 'long' | 'closed';
     showDetails?: boolean;
+    /** A workspace guest's service preview refusal from `browser:resolve-url`. */
+    guestRefusal?: 'not-shared' | 'host-update';
   }
 
   export const preview = definePreview<Props>({
@@ -20,15 +22,24 @@
       'long-load-error': { props: { error: 'long' } },
       'load-error-details': { props: { error: 'connection', showDetails: true } },
       'page-closed': { props: { error: 'closed' } },
+      'guest-port-not-shared': { props: { guestRefusal: 'not-shared' } },
+      'guest-host-update': { props: { guestRefusal: 'host-update' } },
     },
   });
 </script>
 
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { overrideMockIpcHandler } from '$shared/ipc-mock-router';
   import EmbeddedBrowser from './EmbeddedBrowser.svelte';
 
-  let { loading = false, brokenFavicon = false, error, showDetails = false }: Props = $props();
+  let {
+    loading = false,
+    brokenFavicon = false,
+    error,
+    showDetails = false,
+    guestRefusal,
+  }: Props = $props();
   let root: HTMLElement;
   let url = $state('about:blank');
   let lastAction = $state('');
@@ -36,6 +47,18 @@
 
   onMount(() => {
     let disposed = false;
+    // A guest's daemon.localhost alias resolves through main; the fixture
+    // answers like main does for each refusal so the real copy renders.
+    const refusal = guestRefusal;
+    const restoreResolve = refusal
+      ? overrideMockIpcHandler('browser:resolve-url', async () => ({
+          url: 'http://10.0.0.5:5173/',
+          rewritten: true,
+          requestedUrl: 'http://daemon.localhost:5173/',
+          error: 'Preview refusal',
+          ...(refusal === 'not-shared' ? { notShared: true } : { forbidden: true }),
+        }))
+      : null;
     void tick().then(async () => {
       if (disposed) return;
       const webview = root.querySelector('webview');
@@ -98,10 +121,24 @@
         if (!disposed)
           root.querySelector<HTMLButtonElement>('[data-browser-status] button')?.click();
       }
+      if (refusal) {
+        root.querySelector<HTMLButtonElement>('[data-browser-address-surface] button')?.click();
+        await tick();
+        const input = root.querySelector<HTMLInputElement>('[data-browser-address-surface] input');
+        if (!input) throw new Error('Embedded browser fixture address input missing');
+        input.value = 'http://daemon.localhost:5173/';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await tick();
+        input.form?.requestSubmit();
+        for (let i = 0; i < 50 && !root.querySelector('[data-browser-load-error]'); i++) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      }
       ready = true;
     });
     return () => {
       disposed = true;
+      restoreResolve?.();
     };
   });
 </script>

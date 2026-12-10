@@ -95,6 +95,13 @@ export interface ScriptRuntimeState {
   restartCount: number;
   error?: string;
   detectedUrl?: string; // URL detected from stdout (for services)
+  /**
+   * TCP ports a running service's process tree serves on IPv4 loopback, as
+   * verified by the daemon (ascending, no duplicates; omitted when none or
+   * not running). Daemons advertising `guestServicePreview: 1` send it; it is
+   * the set a workspace guest can open, never an access grant by itself.
+   */
+  servedPorts?: number[];
   previouslyRunning?: boolean; // Service was running before the daemon shut down (PROTOCOL §5.8)
 }
 

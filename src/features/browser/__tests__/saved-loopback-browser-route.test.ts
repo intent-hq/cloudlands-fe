@@ -44,6 +44,7 @@ vi.mock('../../backend/main/backend.ipc', () => ({
   getBackendIdForIpcSender: vi.fn(),
   getConnectedDaemonProtocolVersion: fixture.protocol,
   getBackendClient: () => ({ request: fixture.ownerRequest }),
+  isConnectedWorkspaceGuest: () => false,
 }));
 vi.mock('../../../main/window', () => ({ getFocusedWindowBackendId: fixture.focusedBackend }));
 vi.mock('../main/workspace-forward-cleanup.service', () => ({

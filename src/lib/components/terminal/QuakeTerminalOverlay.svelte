@@ -2,6 +2,7 @@
   import { selectScriptListPageState } from '$store/renderer/slices/scripts/scripts-selectors';
   import { loadMoreScripts } from '$store/renderer/slices/scripts/scripts-slice';
   import { scriptCommandLabel } from '$features/scripts/types';
+  import { scriptBrowserUrl } from '$features/scripts/utils/running-script-browser-target';
   import { truncatedTitle } from '$lib/actions/observe-overflow';
   import HostExecutionNotice from '$features/providers/HostExecutionNotice.svelte';
   import { Input } from '$lib/components/ui/input';
@@ -664,9 +665,14 @@
   // only (daemon host in remote mode), NO probe and NO tunnel, so the chip
   // shows where the link actually points without side effects. The full
   // resolve (probe + tunnel) runs only on click.
+  // Daemon-verified served ports win over the output-parsed URL
+  // (guest service preview); see scriptBrowserUrl.
+  const selectedScriptUrl = $derived(
+    selectedScriptRuntime ? scriptBrowserUrl(selectedScriptRuntime) : null,
+  );
   let displayedDetectedUrl = $state<string | null>(null);
   $effect(() => {
-    const rawUrl = selectedScriptRuntime?.detectedUrl;
+    const rawUrl = selectedScriptUrl;
     if (!rawUrl) {
       displayedDetectedUrl = null;
       return;
@@ -674,7 +680,7 @@
     displayedDetectedUrl = rawUrl;
     void rewriteBrowserLinkForDisplay(rawUrl, window.electronAPI?.invoke).then((rewritten) => {
       // Only apply if the detected URL hasn't changed while resolving.
-      if (selectedScriptRuntime?.detectedUrl === rawUrl) {
+      if (selectedScriptUrl === rawUrl) {
         displayedDetectedUrl = rewritten;
       }
     });
@@ -781,7 +787,7 @@
   // Resolve a script's detected URL (rewrite → probe → tunnel; toasts on
   // resolver warning/error) BEFORE opening the browser panel on it.
   function openScriptUrl(rawUrl: string): void {
-    void resolveBrowserLinkForOpen(rawUrl).then((resolved) => {
+    void resolveBrowserLinkForOpen(rawUrl, workspaceId ?? undefined).then((resolved) => {
       import('$features/layout/panel-layout-adapter')
         .then(({ getPanelLayoutManager }) => {
           const layoutManager = getPanelLayoutManager(workspaceId!);
@@ -794,8 +800,8 @@
   }
 
   function handleScriptOpenUrl(): void {
-    if (!selectedScriptRuntime?.detectedUrl) return;
-    openScriptUrl(selectedScriptRuntime.detectedUrl);
+    if (!selectedScriptUrl) return;
+    openScriptUrl(selectedScriptUrl);
   }
 
   function moveSelectionToPanel(): void {
@@ -1341,8 +1347,8 @@
               {/if}
 
               <!-- Detected URL (display shows the rewrite-only form) -->
-              {#if !selectedMachineRun && selectedScriptRuntime.detectedUrl}
-                {@const shownUrl = displayedDetectedUrl ?? selectedScriptRuntime.detectedUrl}
+              {#if !selectedMachineRun && selectedScriptUrl}
+                {@const shownUrl = displayedDetectedUrl ?? selectedScriptUrl}
                 <Button
                   variant="plain"
                   class="text-blue-400 hover:underline text-xs flex items-center gap-1 cursor-pointer flex-shrink-0"
@@ -1775,7 +1781,7 @@
                     : '-inset-x-1 -inset-y-0.5 border-transparent bg-transparent'}"
                 ></span>
               </div>
-              {#if editingScriptTabId !== script.id && script.runtime.detectedUrl}
+              {#if editingScriptTabId !== script.id && scriptBrowserUrl(script.runtime)}
                 <Button
                   variant="plain"
                   size="icon-xs"
@@ -1783,7 +1789,7 @@
                   class="ml-auto p-1 text-muted-foreground/50 hover:text-foreground cursor-pointer transition-colors shrink-0"
                   onclick={(e) => {
                     e.stopPropagation();
-                    const url = script.runtime.detectedUrl;
+                    const url = scriptBrowserUrl(script.runtime);
                     if (url) openScriptUrl(url);
                   }}
                   title={m.terminal_quakeOverlay_openUrl_tooltip()}

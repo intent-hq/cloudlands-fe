@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   getConnectedDaemonProtocolVersion: vi.fn(),
   onBackendNotification: vi.fn(),
   onBackendReconnected: vi.fn(),
+  isConnectedWorkspaceGuest: vi.fn(() => false),
 }));
 
 // Main-owned browser views (Labs) are covered by browser-view-ipc.test.ts.
@@ -63,6 +64,7 @@ vi.mock('../../backend/main/backend.ipc', () => ({
   // Used by the workspace-forward-cleanup service behind the provider seam.
   onBackendNotification: mocks.onBackendNotification,
   onBackendReconnected: mocks.onBackendReconnected,
+  isConnectedWorkspaceGuest: mocks.isConnectedWorkspaceGuest,
 }));
 vi.mock('../../../main/window', () => ({
   getFocusedWindowBackendId: () => mocks.getPrimaryBackendId(),
@@ -70,6 +72,9 @@ vi.mock('../../../main/window', () => ({
 vi.mock('../../backend/main/tunnel-manager', () => ({
   TunnelManager: mocks.TunnelManager,
   TunnelForbiddenError: class TunnelForbiddenError extends Error {},
+  TunnelNotSharedError: class TunnelNotSharedError extends Error {},
+  supportsGuestServicePreview: (hello: { server?: { capabilities?: Record<string, unknown> } }) =>
+    hello?.server?.capabilities?.guestServicePreview === 1,
 }));
 vi.mock('../../backend/main/direct-relay', () => ({
   DirectRelay: mocks.DirectRelay,
@@ -131,6 +136,7 @@ describe('browser:resolve-url IPC handler', () => {
       getConfig: () => ({ transport: 'tcp', host: '10.0.0.5' }),
     });
     mocks.getBackendClientForConnection.mockImplementation(() => mocks.getBackendClient());
+    mocks.isConnectedWorkspaceGuest.mockReturnValue(false);
     mocks.getConnectedDaemonProtocolVersion.mockReturnValue(null);
     mocks.onBackendNotification.mockImplementation(() => () => {});
     mocks.onBackendReconnected.mockImplementation(() => () => {});
@@ -661,6 +667,7 @@ describe('browser tunnel-backend selection seam', () => {
       getConfig: () => ({ transport: 'tcp', host: '10.0.0.5' }),
     });
     mocks.getBackendClientForConnection.mockImplementation(() => mocks.getBackendClient());
+    mocks.isConnectedWorkspaceGuest.mockReturnValue(false);
     mocks.TunnelManager.mockImplementation(function (this: Record<string, unknown>) {
       this.backend = 'tunnel';
       this.dispose = vi.fn();
@@ -683,6 +690,90 @@ describe('browser tunnel-backend selection seam', () => {
     expect(mocks.DirectRelay).not.toHaveBeenCalled();
     expect(getProvider()).toBe(provider);
     expect(mocks.TunnelManager).toHaveBeenCalledTimes(1);
+  });
+
+  describe('guest service preview routing', () => {
+    const hello = (guestServicePreview?: unknown) => ({
+      server: { capabilities: { guestServicePreview } },
+    });
+    const remoteGuestClient = (helloResult: unknown) => ({
+      getConfig: () => ({ transport: 'tcp', host: '10.0.0.5' }),
+      getAcknowledgedHello: () => helloResult,
+    });
+
+    it('binds a workspace guest on a supporting daemon to its workspace tunnel', async () => {
+      mocks.isConnectedWorkspaceGuest.mockReturnValue(true);
+      mocks.getBackendClient.mockReturnValue(remoteGuestClient(hello(1)));
+      const getProvider = await getInjectedTunnelProviderGetter();
+      getProvider();
+      expect(mocks.TunnelManager).toHaveBeenCalledTimes(1);
+      expect(mocks.TunnelManager.mock.calls[0][0]).toMatchObject({ workspaceId: 'workspace-test' });
+      expect(mocks.isConnectedWorkspaceGuest).toHaveBeenCalledWith('remote-1');
+    });
+
+    it('keeps one tunnel per (connection, workspace) for a guest', async () => {
+      mocks.isConnectedWorkspaceGuest.mockReturnValue(true);
+      mocks.getBackendClient.mockReturnValue(remoteGuestClient(hello(1)));
+      const handler = await registerAndGetHandler('browser:exec');
+      const { executeActions } = await import('../main/browser-action-executor');
+      (executeActions as Mock).mockResolvedValue({ success: true, results: [] });
+      await handler({}, { actions: [], workspaceId: 'ws-a' });
+      await handler({}, { actions: [], workspaceId: 'ws-b' });
+      await handler({}, { actions: [], workspaceId: 'ws-a' });
+      const getters = (executeActions as Mock).mock.calls.map((call) => call[5] as () => unknown);
+      const providers = getters.map((get) => get());
+      expect(mocks.TunnelManager).toHaveBeenCalledTimes(2);
+      expect(mocks.TunnelManager.mock.calls.map((call) => call[0].workspaceId)).toEqual([
+        'ws-a',
+        'ws-b',
+      ]);
+      expect(providers[0]).toBe(providers[2]);
+      expect(providers[0]).not.toBe(providers[1]);
+    });
+
+    it.each([
+      ['no capability', undefined],
+      ['a different version', 2],
+      ['a non-integer value', '1'],
+    ])(
+      'keeps the host-level tunnel for a guest when the daemon sends %s',
+      async (_label, value) => {
+        mocks.isConnectedWorkspaceGuest.mockReturnValue(true);
+        mocks.getBackendClient.mockReturnValue(remoteGuestClient(hello(value)));
+        const getProvider = await getInjectedTunnelProviderGetter();
+        getProvider();
+        expect(mocks.TunnelManager).toHaveBeenCalledTimes(1);
+        expect(mocks.TunnelManager.mock.calls[0][0]).not.toHaveProperty('workspaceId');
+      },
+    );
+
+    it('never binds an owner or host member to a workspace', async () => {
+      mocks.isConnectedWorkspaceGuest.mockReturnValue(false);
+      mocks.getBackendClient.mockReturnValue(remoteGuestClient(hello(1)));
+      const getProvider = await getInjectedTunnelProviderGetter();
+      getProvider();
+      expect(mocks.TunnelManager.mock.calls[0][0]).not.toHaveProperty('workspaceId');
+    });
+
+    it('routes browser:resolve-url through the guest tunnel of the given workspace', async () => {
+      mocks.isConnectedWorkspaceGuest.mockReturnValue(true);
+      mocks.getBackendClient.mockReturnValue(remoteGuestClient(hello(1)));
+      mocks.TunnelManager.mockImplementation(function (this: Record<string, unknown>) {
+        this.backend = 'tunnel';
+        this.forwardPort = vi.fn().mockResolvedValue(45678);
+        this.activeForwards = vi.fn().mockReturnValue([]);
+        this.dispose = vi.fn();
+      });
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+      const handler = await registerAndGetHandler();
+      const result = await handler(
+        {},
+        { url: 'http://daemon.localhost:5173/', workspaceId: 'ws-guest' },
+      );
+      vi.unstubAllGlobals();
+      expect(result.tunneled).toBe(true);
+      expect(mocks.TunnelManager.mock.calls[0][0]).toMatchObject({ workspaceId: 'ws-guest' });
+    });
   });
 
   it('selects TunnelManager for a saved remote reached through loopback WSS', async () => {

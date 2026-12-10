@@ -11,6 +11,7 @@ const runtimeSchema = z
     stoppedAt: z.string().optional(),
     error: z.string().optional(),
     detectedUrl: z.string().optional(),
+    servedPorts: z.array(z.number().int().min(1).max(65535)).optional(),
     previouslyRunning: z.boolean().optional(),
   })
   .passthrough();

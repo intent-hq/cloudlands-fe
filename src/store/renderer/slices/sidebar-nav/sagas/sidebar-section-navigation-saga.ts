@@ -163,7 +163,7 @@ function* activate(action: NavigationAction): SagaGenerator<void> {
             yield* selectWorkspaceScriptEntries.effect(workspaceId),
           );
           if (target) {
-            const resolved = yield* call(resolveBrowserLinkForOpen, target.url);
+            const resolved = yield* call(resolveBrowserLinkForOpen, target.url, workspaceId);
             if (context !== (yield* selectWorkspaceParticipationContext.effect(workspaceId))) break;
             yield* openContent(layoutId, {
               type: 'browser',
