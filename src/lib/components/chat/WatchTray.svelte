@@ -181,7 +181,10 @@
 
   /** Using the list (a row, a menu, a detail card, a selection) keeps it open. */
   function pin() {
-    if (expanded) pinned = true;
+    if (!expanded) return;
+    pinned = true;
+    // Focus can arrive during the leave grace; a pinned list must not close then.
+    clearCloseTimer();
   }
 
   /** Opening reveals the list by height alone; only switching slides sideways. */
