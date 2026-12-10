@@ -242,6 +242,7 @@ export function isConnectionRefusedOpenErr(message: string): boolean {
  * The guest service preview refused a port: no running service script of the
  * tunnel's workspace serves it (`OPEN_ERR` message `not-shared`,
  * docs/protocol/01-transport.md → "Guest service preview tunnel").
+ * @internal Exported as a test seam.
  */
 export function isNotSharedOpenErr(message: string): boolean {
   return message === 'not-shared';
@@ -420,7 +421,10 @@ export class TunnelNotSharedError extends Error {
   }
 }
 
-/** Per-socket options the manager passes to its socket factory. */
+/**
+ * Per-socket options the manager passes to its socket factory.
+ * @internal Exported for test socket factories.
+ */
 export interface TunnelSocketOptions {
   /** Guest service preview binding, sent as `?workspaceId=` on the upgrade. */
   workspaceId?: string;
@@ -499,7 +503,10 @@ function createTunnelSocket(
   });
 }
 
-/** `/tunnel` upgrade URL: the configured base plus the guest workspace binding. */
+/**
+ * `/tunnel` upgrade URL: the configured base plus the guest workspace binding.
+ * @internal Exported as a test seam.
+ */
 export function tunnelUpgradeUrl(base: URL, options: TunnelSocketOptions): URL {
   const url = new URL(base);
   url.pathname = '/tunnel';
