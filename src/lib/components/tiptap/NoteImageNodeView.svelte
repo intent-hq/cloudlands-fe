@@ -3,8 +3,9 @@
   import { NodeViewWrapper } from '$lib/utils/tiptap/svelte-node-view';
   import ImageActionsMenu from '$lib/components/ui/ImageActionsMenu.svelte';
   import ImageLightbox from '$lib/components/ui/ImageLightbox.svelte';
+  import { MEDIA_ACTIONS_FLOATING_TRIGGER_CLASS } from '$lib/components/ui/media-action-trigger';
   import MediaUnavailable from '$lib/components/ui/MediaUnavailable.svelte';
-  import { parseWorkspaceFileImageUrl } from '$lib/utils/image-actions';
+  import { parseWorkspaceFileImageUrl, supportsImageActions } from '$lib/utils/image-actions';
   import { parseIntentFileTarget } from '$lib/utils/workspace-file-image';
   import { m } from '$shared/paraglide/messages.js';
 
@@ -15,6 +16,7 @@
     node.attrs.alt || node.attrs.title || m.ui_imageLightbox_image_alt(),
   );
   let lightboxOpen = $state(false);
+  let imageActionsOpen = $state(false);
   let openerElement: HTMLElement | null = $state(null);
   let failedImageUrl = $state<string | null>(null);
   let configuredWorkspaceId = $derived<string | undefined>(extension.options.workspaceId);
@@ -59,6 +61,13 @@
     if (event.key !== 'Enter' && event.key !== ' ') return;
     openLightbox(event);
   }
+
+  function handleContextMenu(event: MouseEvent) {
+    if (!supportsImageActions(imageUrl)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    imageActionsOpen = true;
+  }
 </script>
 
 <NodeViewWrapper
@@ -74,7 +83,13 @@
       />
     {:else}
       <!-- ProseMirror still selects the image on mousedown; the click opens the preview. -->
-      <span role="button" tabindex="0" onclick={handleImageClick} onkeydown={handleImageKeydown}>
+      <span
+        role="button"
+        tabindex="0"
+        onclick={handleImageClick}
+        onkeydown={handleImageKeydown}
+        oncontextmenu={handleContextMenu}
+      >
         <img
           src={imageUrl}
           alt={imageName}
@@ -84,11 +99,13 @@
           draggable="true"
         />
       </span>
-      <div
-        class="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-        contenteditable="false"
-      >
-        <ImageActionsMenu {imageUrl} {imageName} triggerClass="data-[state=open]:opacity-100" />
+      <div contenteditable="false">
+        <ImageActionsMenu
+          {imageUrl}
+          {imageName}
+          bind:open={imageActionsOpen}
+          triggerClass={MEDIA_ACTIONS_FLOATING_TRIGGER_CLASS}
+        />
       </div>
     {/if}
   </div>

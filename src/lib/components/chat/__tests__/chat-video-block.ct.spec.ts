@@ -31,9 +31,28 @@ for (const theme of ['dark'] as const) {
     const dialog = page.getByRole('dialog', { name: 'Video preview: demo.mp4' });
     await expect(dialog).toBeVisible();
     const player = dialog.getByTestId('chat-video-player');
-    await expect(player).toHaveAttribute('controls', '');
+    await expect(player).not.toHaveAttribute('controls', '');
     await expect(player).not.toHaveAttribute('autoplay', '');
-    await expect(dialog.getByRole('button', { name: 'Video options' })).toBeVisible();
+    await expect(dialog.getByTestId('video-player-controls')).toBeVisible();
+
+    const optionsButton = dialog.getByRole('button', { name: 'Video options' });
+    await expect(optionsButton).toBeVisible();
+    const iconBox = await optionsButton.locator('svg').boundingBox();
+    expect(iconBox?.width ?? 0).toBeGreaterThan(8);
+    expect(iconBox?.height ?? 0).toBeGreaterThan(8);
+
+    const speedButton = dialog.getByRole('button', { name: 'Playback speed' });
+    await speedButton.click();
+    await page.getByRole('menuitemradio', { name: '1.5×' }).click();
+    await expect(speedButton).toHaveText('1.5×');
+    expect(await player.evaluate((el) => (el as HTMLVideoElement).playbackRate)).toBe(1.5);
+
+    await speedButton.click();
+    await expect(page.getByRole('menuitemradio', { name: '2×' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menuitemradio', { name: '2×' })).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     await expect(snapshot).toBeFocused();

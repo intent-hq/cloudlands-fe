@@ -264,8 +264,9 @@ describe('saved-video links', () => {
       const dialog = await screen.findByRole('dialog', { name: /Open target/i });
       const player = dialog.querySelector('video')!;
       expect(player.src).toBe(url);
-      expect(player.controls).toBe(true);
+      expect(player.controls).toBe(false);
       expect(player.autoplay).toBe(false);
+      expect(dialog.querySelector('[data-testid="video-player-controls"]')).not.toBeNull();
       expectNoBrowserOrEditor();
       expect(mocks.dispatch).not.toHaveBeenCalled();
       await fireEvent.click(screen.getByRole('button', { name: /close video preview/i }));

@@ -1,16 +1,17 @@
 <script lang="ts">
   import ImageLightbox from '$lib/components/ui/ImageLightbox.svelte';
   import VideoLightbox from '$lib/components/ui/VideoLightbox.svelte';
-  import { getWorkspaceVideoSource } from '$shared/types/content-block';
   import { browserWorkspaceImage } from '$lib/actions/browser-workspace-image';
   import { readImageBlob } from '$features/file/services/read-image';
   import {
     workspaceAssetImageSource,
     workspaceAssetVideoSource,
   } from '$lib/utils/workspace-file-image';
+  import { resolveWorkspaceVideoLinkSource } from '$lib/utils/workspace-file-video';
 
   interface Props {
     workspaceId?: string;
+    relativeMediaBase?: string;
     canUseMedia: (url: string) => boolean;
   }
   interface Selection {
@@ -22,7 +23,7 @@
     href?: string;
     workspaceId?: string;
   }
-  let { workspaceId, canUseMedia }: Props = $props();
+  let { workspaceId, relativeMediaBase, canUseMedia }: Props = $props();
   let image = $state<Selection | null>(null);
   let video = $state<Selection | null>(null);
   let imageOpen = $state(false);
@@ -30,7 +31,8 @@
 
   function linkVideoSource(href: string) {
     return (
-      workspaceAssetVideoSource(href, workspaceId) ?? getWorkspaceVideoSource(href, workspaceId)
+      workspaceAssetVideoSource(href, workspaceId) ??
+      resolveWorkspaceVideoLinkSource(href, workspaceId, relativeMediaBase)
     );
   }
 
@@ -49,8 +51,12 @@
     imageOpen = true;
   }
 
-  export function openAsset(anchor: HTMLAnchorElement): boolean {
-    const source = workspaceAssetImageSource(anchor.getAttribute('href') || '', workspaceId);
+  export function openAsset(
+    anchor: HTMLAnchorElement,
+    options: { modified?: boolean } = {},
+  ): boolean {
+    const rawHref = anchor.getAttribute('href') || '';
+    const source = workspaceAssetImageSource(rawHref, workspaceId);
     if (source && canUseMedia(source)) {
       image = {
         url: source,
@@ -62,20 +68,38 @@
       imageOpen = true;
       return true;
     }
-    return openVideo(anchor);
+    return openVideo(anchor, options);
   }
 
-  function openVideo(anchor: HTMLAnchorElement): boolean {
+  function openVideo(anchor: HTMLAnchorElement, options: { modified?: boolean } = {}): boolean {
     // Validate the raw href: URL normalization must not hide invalid paths/hints.
     const href = anchor.getAttribute('href') || '';
-    const source = linkVideoSource(href);
-    if (!source || !canUseMedia(source.url)) return false;
+    const assetSource = workspaceAssetVideoSource(href, workspaceId);
+    if (assetSource && canUseMedia(assetSource.url)) {
+      video = {
+        href,
+        url: assetSource.url,
+        mimeType: assetSource.mimeType,
+        name: anchor.textContent?.trim() || undefined,
+        opener: anchor,
+        assetLink: true,
+        workspaceId,
+      };
+      videoOpen = true;
+      return true;
+    }
+    // Cmd+click on a workspace file link still opens it in an adjacent file tab.
+    if (options.modified) return false;
+    const fileSource = resolveWorkspaceVideoLinkSource(href, workspaceId, relativeMediaBase);
+    if (!fileSource || !canUseMedia(fileSource.url)) return false;
     video = {
       href,
-      url: source.url,
-      mimeType: source.mimeType,
+      url: fileSource.url,
+      mimeType: fileSource.mimeType,
       name: anchor.textContent?.trim() || undefined,
       opener: anchor,
+      assetLink: false,
+      workspaceId,
     };
     videoOpen = true;
     return true;

@@ -476,6 +476,7 @@
       <FileVideoPreview
         sourceUrl={videoSource}
         {fileName}
+        {filePath}
         {allowDownload}
         {downloading}
         onDownload={handleDownload}

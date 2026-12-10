@@ -1,10 +1,12 @@
-<!-- @catalog-exempt: full-screen overlay composed from MediaLightbox around a <video>; no catalog fixtures yet -->
+<!-- @catalog-exempt: full-screen overlay composed from MediaLightbox and VideoPlayer; previewed in video-media.preview.svelte -->
 
 <script lang="ts">
   import type { VideoSource } from '$shared/types';
   import { m } from '$shared/paraglide/messages.js';
   import MediaLightbox from '$lib/components/ui/MediaLightbox.svelte';
   import VideoActionsMenu from '$lib/components/ui/VideoActionsMenu.svelte';
+  import VideoPlayer from '$lib/components/ui/VideoPlayer.svelte';
+  import { MEDIA_ACTIONS_LIGHTBOX_TRIGGER_CLASS } from '$lib/components/ui/media-action-trigger';
 
   interface Props {
     open?: boolean;
@@ -28,12 +30,23 @@
     onClose,
   }: Props = $props();
 
-  let playbackUnavailable = $state(false);
+  let videoActionsOpen = $state(false);
+  let videoPlayer: VideoPlayer | undefined = $state();
 
   $effect(() => {
-    if (!open || !videoUrl) return;
-    playbackUnavailable = false;
+    if (!open) videoActionsOpen = false;
   });
+
+  function handleKeydown(event: KeyboardEvent) {
+    if (videoActionsOpen) return;
+    videoPlayer?.handleKeydown(event);
+  }
+
+  function handleContextMenu(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    videoActionsOpen = true;
+  }
 </script>
 
 {#snippet actions()}
@@ -42,7 +55,8 @@
     {videoName}
     {sourceKind}
     {mimeType}
-    triggerClass="h-9 w-9 bg-white/0 hover:bg-white/20"
+    bind:open={videoActionsOpen}
+    triggerClass={MEDIA_ACTIONS_LIGHTBOX_TRIGGER_CLASS}
     contentClass="z-[calc(var(--layer-modal)+2)]"
   />
 {/snippet}
@@ -54,30 +68,24 @@
   {openerElement}
   {onClose}
   {actions}
+  onKeydown={handleKeydown}
 >
   <div
     data-media-lightbox-content
     data-video-lightbox-root
-    class="flex max-h-[90vh] max-w-[90vw] cursor-default flex-col items-center gap-3"
+    class="flex max-h-[90vh] max-w-[90vw] cursor-default flex-col items-center justify-center"
   >
-    <!-- svelte-ignore a11y_media_has_caption (agent video output has no captions field) -->
-    <video
+    <VideoPlayer
+      bind:this={videoPlayer}
       src={videoUrl}
       {poster}
-      controls
-      preload="metadata"
-      playsinline
-      class="max-h-[85vh] max-w-[90vw] rounded-lg bg-black object-contain shadow-(--elevation-overlay)"
-      aria-label={videoName}
-      onerror={() => (playbackUnavailable = true)}
-      data-testid="chat-video-player"
-    >
-      {m.chat_videoBlock_unsupported_description()}
-    </video>
-    {#if playbackUnavailable}
-      <p class="type-body text-white/80" role="status">
-        {m.chat_videoBlock_unavailable_description()}
-      </p>
-    {/if}
+      name={videoName}
+      videoTestId="chat-video-player"
+      errorMode="inline"
+      menuContentClass="z-[calc(var(--layer-modal)+2)]"
+      containerClass="shadow-(--elevation-overlay)"
+      videoClass="max-h-[85vh] max-w-[90vw]"
+      onContextMenu={handleContextMenu}
+    />
   </div>
 </MediaLightbox>

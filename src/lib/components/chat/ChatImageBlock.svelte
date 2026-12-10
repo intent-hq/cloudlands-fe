@@ -2,6 +2,7 @@
   import { truncatedTitle } from '$lib/actions/observe-overflow';
   import ImageLightbox from '$lib/components/ui/ImageLightbox.svelte';
   import ImageActionsMenu from '$lib/components/ui/ImageActionsMenu.svelte';
+  import { MEDIA_ACTIONS_FLOATING_TRIGGER_CLASS } from '$lib/components/ui/media-action-trigger';
   import MediaUnavailable from '$lib/components/ui/MediaUnavailable.svelte';
   import MediaLoadingPlaceholder from '$lib/components/ui/MediaLoadingPlaceholder.svelte';
   import { Button } from '$lib/components/ui/button';
@@ -198,7 +199,7 @@
           {imageUrl}
           imageName={alt}
           bind:open={imageActionsOpen}
-          triggerClass="absolute right-1.5 top-1.5 opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+          triggerClass={MEDIA_ACTIONS_FLOATING_TRIGGER_CLASS}
         />
       {/if}
     </div>

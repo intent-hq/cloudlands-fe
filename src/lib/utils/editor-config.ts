@@ -250,7 +250,8 @@ interface EditorConfigOptions {
   onSelectionUpdate?: (selectedText: string) => void;
   onSuggestionClick?: (suggestion: SuggestionDetails, element: HTMLElement) => void;
   onCommentClick?: (commentId: string) => void;
-  onFilePathClick?: (filePath: string, event: MouseEvent) => void; // Handle clicks on file paths in code elements
+  onFilePathClick?: (filePath: string, event: MouseEvent) => void;
+  onOpenMediaLink?: (anchor: HTMLAnchorElement, event: MouseEvent) => boolean; // Handle clicks on file paths in code elements
   useMarkdown?: boolean;
   enableComments?: boolean;
   useNewCommentSystem?: boolean; // Use new comment system
@@ -275,6 +276,7 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
     onSuggestionClick,
     onCommentClick,
     onFilePathClick,
+    onOpenMediaLink,
     useMarkdown = false,
     enableComments = false,
     workspace,
@@ -1101,6 +1103,7 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
         const anchor = target.closest('a');
         if (anchor?.href) {
           event.preventDefault();
+          if (onOpenMediaLink?.(anchor, event)) return true;
           if (workspace?.id) {
             const panelElement = target.closest('[data-panel-id]');
             const sourcePanelId = panelElement?.getAttribute('data-panel-id') ?? undefined;

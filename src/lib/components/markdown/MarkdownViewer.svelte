@@ -96,8 +96,12 @@
 
   const workspaceFileVersion = createWorkspaceFileVersion();
   const diagramContext = getAllContexts();
-
-  const mediaSegments = $derived(splitWorkspaceVideoMarkdown(content, workspaceId));
+  const effectiveRelativeMediaBase = $derived(
+    relativeMediaBase ?? (workspaceId && workspaceId !== CHIEF_WORKSPACE_ID ? '' : undefined),
+  );
+  const mediaSegments = $derived(
+    splitWorkspaceVideoMarkdown(content, workspaceId, effectiveRelativeMediaBase),
+  );
   const hasVideoSegments = $derived(mediaSegments.some((segment) => segment.type === 'video'));
   const markdownContent = $derived(
     !hasVideoSegments && mediaSegments.length === 1 && mediaSegments[0].type === 'markdown'
@@ -294,6 +298,9 @@
   function mediaFallbacks(node: HTMLElement) {
     return markdownMediaFallbacks(node, {
       getWorkspaceId: () => workspaceId,
+      getAllowFileMedia: () => allowFileMedia,
+      getCanOpenFile: () => canOpenFile,
+      context: diagramContext,
       canUseMedia,
       onMediaRemoved: (media) => {
         if (hoveredImage === media) hoveredImage = null;
@@ -324,7 +331,12 @@
       event.stopPropagation();
       event.stopImmediatePropagation();
 
-      if (mediaPreview?.openAsset(anchor)) return;
+      if (
+        mediaPreview?.openAsset(anchor, {
+          modified: event instanceof MouseEvent && isCmdClickModifier({ event }),
+        })
+      )
+        return;
 
       const sourcePanelId = getSourcePanelId(event);
       const owningWorkspaceId = workspaceId ? WorkspaceId(workspaceId) : undefined;
@@ -578,7 +590,12 @@
   </div>
 {/if}
 
-<MarkdownMediaPreview bind:this={mediaPreview} {workspaceId} {canUseMedia} />
+<MarkdownMediaPreview
+  bind:this={mediaPreview}
+  {workspaceId}
+  relativeMediaBase={effectiveRelativeMediaBase}
+  {canUseMedia}
+/>
 
 <style>
   .markdown-viewer {
@@ -622,12 +639,8 @@
     aspect-ratio: 16 / 9;
     border: 1px solid hsl(var(--border));
     border-radius: 0.5rem;
-    background: black;
+    background: rgb(var(--theme-light-overlay));
     object-fit: contain;
-  }
-
-  .markdown-viewer.chat-image-thumbnails :global(.markdown-video) {
-    cursor: pointer;
   }
 
   .markdown-viewer :global(strong) {

@@ -4,6 +4,8 @@
   import MediaUnavailable from '$lib/components/ui/MediaUnavailable.svelte';
   import VideoActionsMenu from '$lib/components/ui/VideoActionsMenu.svelte';
   import VideoLightbox from '$lib/components/ui/VideoLightbox.svelte';
+  import VideoPlayBadge from '$lib/components/ui/VideoPlayBadge.svelte';
+  import { MEDIA_ACTIONS_FLOATING_TRIGGER_CLASS } from '$lib/components/ui/media-action-trigger';
   import { parseWorkspaceFileImageUrl } from '$lib/utils/image-actions';
   import {
     parseIntentFileTarget,
@@ -16,6 +18,7 @@
   let videoUrl = $derived<string>(node.attrs.src ?? '');
   let videoName = $derived<string>(node.attrs.name || m.chat_videoBlock_fromAgent_label());
   let lightboxOpen = $state(false);
+  let videoActionsOpen = $state(false);
   let openerElement: HTMLElement | null = $state(null);
   let failedVideoUrl = $state<string | null>(null);
   let configuredWorkspaceId = $derived<string | undefined>(extension.options.workspaceId);
@@ -48,6 +51,12 @@
     openLightbox(event);
   }
 
+  function handleContextMenu(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    videoActionsOpen = true;
+  }
+
   // Leave the video selected in an editable note so Delete acts on it.
   function reselectVideo() {
     if (!editor.isEditable) return;
@@ -66,7 +75,7 @@
           path={unavailablePath}
           workspaceId={unavailableWorkspaceId}
         />
-        <VideoActionsMenu {videoUrl} {videoName} {mimeType} sourceKind="workspace" />
+        <VideoActionsMenu {videoUrl} {videoName} {mimeType} sourceKind="workspace" inlineTrigger />
       </div>
     {:else}
       <!-- ProseMirror still selects the video on mousedown; the click opens the player. -->
@@ -75,10 +84,11 @@
         tabindex="0"
         draggable="true"
         data-drag-handle
-        class="relative block cursor-pointer"
+        class="relative block cursor-pointer overflow-hidden rounded-lg border border-border bg-muted/40 shadow-(--elevation-raised)"
         aria-label={m.chat_videoBlock_play_ariaLabel({ name: videoName })}
         onclick={handleVideoClick}
         onkeydown={handleVideoKeydown}
+        oncontextmenu={handleContextMenu}
       >
         <!-- svelte-ignore a11y_media_has_caption (a muted still preview; the lightbox plays it) -->
         <video
@@ -88,24 +98,20 @@
           playsinline
           tabindex="-1"
           aria-hidden="true"
-          class="markdown-video pointer-events-none block max-w-full rounded-md"
+          class="markdown-video pointer-events-none block max-w-full"
           onerror={() => (failedVideoUrl = videoUrl)}
         ></video>
-        <span class="absolute inset-0 flex items-center justify-center" aria-hidden="true">
-          <span
-            class="flex size-11 shrink-0 items-center justify-center rounded-full bg-black/60 text-white shadow-(--elevation-raised) transition-colors group-hover:bg-black/75 motion-reduce:transition-none forced-colors:border"
-          >
-            <svg viewBox="0 0 20 20" class="ml-0.5 size-5" fill="currentColor">
-              <path d="m7 5 7 5-7 5V5Z" />
-            </svg>
-          </span>
-        </span>
+        <VideoPlayBadge />
       </span>
-      <div
-        class="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-        contenteditable="false"
-      >
-        <VideoActionsMenu {videoUrl} {videoName} {mimeType} sourceKind="workspace" />
+      <div contenteditable="false">
+        <VideoActionsMenu
+          {videoUrl}
+          {videoName}
+          {mimeType}
+          sourceKind="workspace"
+          bind:open={videoActionsOpen}
+          triggerClass={MEDIA_ACTIONS_FLOATING_TRIGGER_CLASS}
+        />
       </div>
     {/if}
   </div>

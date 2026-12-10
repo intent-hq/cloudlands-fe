@@ -1,0 +1,17 @@
+.media-actions-overlay-trigger {
+  background-color: rgb(var(--theme-light-overlay) / 0.6);
+  color: rgb(var(--theme-dark-overlay));
+}
+
+.media-actions-overlay-trigger:hover {
+  background-color: rgb(var(--theme-light-overlay) / 0.75);
+}
+
+.media-actions-lightbox-trigger {
+  background-color: transparent;
+  color: rgb(var(--theme-dark-overlay));
+}
+
+.media-actions-lightbox-trigger:hover {
+  background-color: rgb(var(--theme-dark-overlay) / 0.2);
+}

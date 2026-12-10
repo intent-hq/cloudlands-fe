@@ -66,8 +66,9 @@ describe('ChatVideoBlock', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Video preview: demo.mp4' });
     const player = screen.getByTestId('chat-video-player') as HTMLVideoElement;
     expect(dialog.contains(player)).toBe(true);
-    expect(player.controls).toBe(true);
+    expect(player.controls).toBe(false);
     expect(player.autoplay).toBe(false);
+    expect(dialog.contains(screen.getByTestId('video-player-controls'))).toBe(true);
     expect(dialog.contains(screen.getAllByRole('button', { name: 'Video options' })[1])).toBe(true);
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
 
