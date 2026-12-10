@@ -60,7 +60,6 @@
 <section
   class="w-full bg-background p-6 text-foreground"
   data-testid="video-media-preview"
-  data-preview-ready={poster ? 'true' : undefined}
   data-scene={scene}
 >
   {#if poster}
