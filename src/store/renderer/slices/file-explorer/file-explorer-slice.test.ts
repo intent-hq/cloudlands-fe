@@ -13,6 +13,7 @@ import {
   initialState,
   refreshDirectoryRequested,
   removeAgentFileEditsEntries,
+  setBulkOperation,
   setChildrenAtPathAction,
   setFileExplorerError,
   setFileExplorerLoading,
@@ -62,12 +63,15 @@ describe('fileExplorerReducer — search request identity', () => {
     ).toBe(state);
   });
 
-  it('clears in-flight loading state when a workspace unmounts', () => {
+  it('clears in-flight loading and bulk operation state when a workspace unmounts', () => {
     let state = fileExplorerReducer(initialState, setFileExplorerLoading('ws-2', true));
+    state = fileExplorerReducer(state, setBulkOperation('ws-2', true));
     expect(state.byWorkspaceId['ws-2'].isLoading).toBe(true);
+    expect(state.byWorkspaceId['ws-2'].isBulkOperation).toBe(true);
 
     state = fileExplorerReducer(state, workspaceUnmounted('ws-2'));
     expect(state.byWorkspaceId['ws-2'].isLoading).toBe(false);
+    expect(state.byWorkspaceId['ws-2'].isBulkOperation).toBe(false);
   });
 });
 

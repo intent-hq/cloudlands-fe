@@ -402,8 +402,12 @@ fileExplorerReducer.with(workspaceUnmounted, (state, { payload: [wsId] }) => {
   }
   const existing = state.byWorkspaceId[wsId];
   let nextState = searches === state.searches ? state : { ...state, searches };
-  if (existing?.isLoading) {
-    nextState = setWorkspaceState(nextState, wsId, { ...existing, isLoading: false });
+  if (existing?.isLoading || existing?.isBulkOperation) {
+    nextState = setWorkspaceState(nextState, wsId, {
+      ...existing,
+      isLoading: false,
+      isBulkOperation: false,
+    });
   }
   return nextState;
 });

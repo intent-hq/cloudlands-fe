@@ -224,8 +224,8 @@ function* hydrateExplorer(wsId: string, force = false) {
     if (response) {
       const anchorPath =
         response.path ||
-        existing.workspacePath ||
-        (yield* selectEffectiveFileExplorerWorkspacePath.effect(wsId));
+        (yield* selectEffectiveFileExplorerWorkspacePath.effect(wsId)) ||
+        (yield* selectFileExplorerState.effect(wsId)).workspacePath;
       if (anchorPath) {
         const tree: FileNode = response.path
           ? mapFileNode(response, response.path, false)
