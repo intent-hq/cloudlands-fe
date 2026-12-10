@@ -148,7 +148,14 @@
 {/snippet}
 
 {#snippet overlayTriggerButton({ props }: { props: Record<string, unknown> })}
-  <Button {...props} variant="plain" size="icon-sm" wrapContent={false} active={open}>
+  <Button
+    {...props}
+    variant="plain"
+    size="icon-sm"
+    wrapContent={false}
+    active={open}
+    aria-label={m.ui_videoActionsMenu_trigger_ariaLabel()}
+  >
     <KebabIcon class="size-3.5" />
   </Button>
 {/snippet}
