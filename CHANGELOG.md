@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.448.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.448.0...v2.448.1) (2026-12-10)
+
+
+### 🐛 Bug Fixes
+
+* **workspace-home:** remove Wait action and center banner contents ([#5609](https://github.com/intent-hq/cloudlands-fe/issues/5609)) ([2e356bb](https://github.com/intent-hq/cloudlands-fe/commit/2e356bb9d0aad6368621b5465edd0f557f010f9b))
+
 ## [2.448.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.447.5...v2.448.0) (2026-12-10)
 
 
