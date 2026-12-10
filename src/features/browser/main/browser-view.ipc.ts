@@ -9,8 +9,8 @@
 import { app, ipcMain, View, WebContentsView, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
 import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
-import { deleteLocalPref, getLocalPref, setLocalPref } from '../../../main/local-prefs';
-import { intentOsBooleanDefault, isIntentOs } from '../../../shared/intent-os';
+import { deleteLocalPref, getBooleanLocalPref, setLocalPref } from '../../../main/local-prefs';
+import { isIntentOs } from '../../../shared/intent-os';
 import {
   FRAME_LAYOUT_CHANGED_EVENT,
   getWindowMachineInsetPx,
@@ -120,18 +120,21 @@ function requireService(): BrowserViewService {
 }
 
 /**
- * The saved Labs value. On Intent OS an off saved before it became the
- * default there is dropped once, so the default applies; a later off sticks.
+ * On Intent OS an off saved before it became the default there is dropped
+ * once, so the default applies; a later off sticks. Skipped while the prefs
+ * file cannot be read, so a damaged file never turns the setting on.
  */
-async function loadSavedBrowserViewLab(): Promise<unknown> {
-  const saved = await getLocalPref<unknown>('browserViewsInMainEnabled');
-  if (!isIntentOs() || (await getLocalPref<unknown>('browserViewsInMainIntentOsReset')) === true) {
-    return saved;
-  }
+async function resetIntentOsBrowserViewLabOnce(): Promise<void> {
+  if (
+    await getBooleanLocalPref('browserViewsInMainIntentOsReset', { default: false, onError: true })
+  )
+    return;
+  const saved = await getBooleanLocalPref('browserViewsInMainEnabled', {
+    default: true,
+    onError: true,
+  });
   await setLocalPref('browserViewsInMainIntentOsReset', true);
-  if (saved !== false) return saved;
-  await deleteLocalPref('browserViewsInMainEnabled');
-  return undefined;
+  if (!saved) await deleteLocalPref('browserViewsInMainEnabled');
 }
 
 /**
@@ -140,11 +143,11 @@ async function loadSavedBrowserViewLab(): Promise<unknown> {
  * read failure keeps it off.
  */
 async function loadBrowserViewLab(): Promise<void> {
-  try {
-    labEnabled = intentOsBooleanDefault(await loadSavedBrowserViewLab(), false, true);
-  } catch {
-    labEnabled = false;
-  }
+  if (isIntentOs()) await resetIntentOsBrowserViewLabOnce();
+  labEnabled = await getBooleanLocalPref('browserViewsInMainEnabled', {
+    default: isIntentOs(),
+    onError: false,
+  });
   labActive = labEnabled;
 }
 
