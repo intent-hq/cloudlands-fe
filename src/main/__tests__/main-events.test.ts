@@ -67,14 +67,17 @@ describe('mainEvents', () => {
     expect(second).toHaveBeenCalledTimes(1);
   });
 
-  it('fires once() listeners at most once and allows cancellation before emit', () => {
+  it('fires once() listeners at most once and allows cancellation via disposer or off()', () => {
     const fired = vi.fn();
-    const cancelled = vi.fn();
+    const cancelledByDisposer = vi.fn();
+    const cancelledByOff = vi.fn();
 
     const disposeFired = mainEvents.once('main-locale-changed', fired);
-    const cancel = mainEvents.once('main-locale-changed', cancelled);
+    const cancel = mainEvents.once('main-locale-changed', cancelledByDisposer);
+    mainEvents.once('main-locale-changed', cancelledByOff);
     cancel();
     cancel();
+    mainEvents.off('main-locale-changed', cancelledByOff);
 
     mainEvents.emit('main-locale-changed');
     const disposePersistent = mainEvents.on('main-locale-changed', fired);
@@ -84,7 +87,8 @@ describe('mainEvents', () => {
     disposePersistent();
 
     expect(fired).toHaveBeenCalledTimes(2);
-    expect(cancelled).not.toHaveBeenCalled();
+    expect(cancelledByDisposer).not.toHaveBeenCalled();
+    expect(cancelledByOff).not.toHaveBeenCalled();
     expect(mainEvents.listenerCount('main-locale-changed')).toBe(0);
   });
 

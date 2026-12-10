@@ -51,11 +51,13 @@ function createMainEventBus(): MainEventBus {
     once<K extends MainEventName>(event: K, listener: MainEventListener<K>): () => void {
       let disposed = false;
       const wrapped: MainEventListener<K> & { listener?: MainEventListener<K> } = (...args) => {
+        if (disposed) return;
         disposed = true;
+        emitter.off(event, wrapped);
         listener(...args);
       };
       wrapped.listener = listener;
-      emitter.once(event, wrapped);
+      emitter.on(event, wrapped);
       return () => {
         if (disposed) return;
         disposed = true;
