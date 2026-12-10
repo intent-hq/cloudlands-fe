@@ -23,15 +23,6 @@ export interface WindowRail {
 
 const EMPTY_RAIL: WindowRail = Object.freeze({ machineIds: [], selectedId: '' }) as WindowRail;
 
-/**
- * `app` event, with the window: a frame's saved layout changed (a machine
- * view navigated, or its machines or selection changed).
- */
-export const FRAME_LAYOUT_CHANGED_EVENT = 'frame-layout-changed';
-
-/** `app` event, with the window: it now shows another machine's renderer. */
-export const MACHINE_RAIL_SHOWN_CHANGED_EVENT = 'machine-rail-shown-changed';
-
 const rails = new WeakMap<BrowserWindowType, WindowRail>();
 /** A machine a window waits to show; the session saves it as the selection. */
 const pendingSelections = new WeakMap<BrowserWindowType, string>();

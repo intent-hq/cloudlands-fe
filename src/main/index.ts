@@ -374,7 +374,7 @@ import {
 } from './dock-lab';
 import { registerDockMediaClipboardIPC } from '../features/hud/main/dock-media-clipboard';
 import { loadMachineRailEnabled, registerMachineRailHandlers } from './machine-rail';
-import { FRAME_LAYOUT_CHANGED_EVENT, MACHINE_RAIL_SHOWN_CHANGED_EVENT } from './machine-rail-state';
+import { mainEvents } from './main-events';
 import { registerExternalEditorsHandlers } from '../features/external-editors/main/external-editors.ipc';
 import { setupFileIPC } from '../features/file/main/file.ipc';
 import { setupPanelLayoutHistoryIPC } from '../features/layout/main/panel-layout-history.ipc';
@@ -790,7 +790,7 @@ const bootFlow = app.whenReady().then(async () => {
     disconnectBackendClient(backendId);
   });
 
-  app.on(FRAME_LAYOUT_CHANGED_EVENT, debouncedSaveWindowSessions);
+  mainEvents.on('frame-layout-changed', debouncedSaveWindowSessions);
   app.on('browser-window-created', (_event: Electron.Event, window: BrowserWindowType) => {
     if (isOffscreenWindow(window)) return;
     stampWindowWithBackend(window);
@@ -1116,7 +1116,7 @@ const bootFlow = app.whenReady().then(async () => {
       isShuttingDown ? Promise.resolve() : setDockEnabledLocalPref(enabled),
     onStateChange: () => {
       syncDockGlobalShortcuts(isDockLabEnabled() && getDockWindow() !== null);
-      app.emit('dock-window-state-changed');
+      mainEvents.emit('dock-window-state-changed');
     },
   });
   // The dock's own Hide turns Notch dock off: hiding the dock and the Settings switch
@@ -1592,7 +1592,7 @@ const bootFlow = app.whenReady().then(async () => {
   // Rebuild menu when the main-process locale changes (renderer synced a new
   // language preference over app:set-language-preference); the macOS about
   // panel's localized credits are re-applied for the same reason.
-  app.on('main-locale-changed', () => {
+  mainEvents.on('main-locale-changed', () => {
     applyAboutPanelOptions();
     void rebuildMenu();
   });
@@ -1600,30 +1600,30 @@ const bootFlow = app.whenReady().then(async () => {
   // Rebuild menu when the active backend changes (backend switch or boot
   // restore of a remote) — the Help ▸ Sample intentd Process item is gated on
   // win32 + local sidecar (#1889)
-  app.on('dock-window-state-changed', () => {
+  mainEvents.on('dock-window-state-changed', () => {
     void rebuildMenu();
   });
 
-  app.on('backend-connection-changed', () => {
+  mainEvents.on('backend-connection-changed', () => {
     void rebuildMenu();
   });
 
   // A frame switched the machine it shows: its Window menu entry is labeled by it.
-  app.on(MACHINE_RAIL_SHOWN_CHANGED_EVENT, () => {
+  mainEvents.on('machine-rail-shown-changed', () => {
     void rebuildMenu();
   });
 
   // Rebuild menu when connection records change (add/forget/rename/hostname
   // capture) so window entries pick up fresh backend labels
-  app.on('connections-changed', () => {
+  mainEvents.on('connections-changed', () => {
     void rebuildMenu();
   });
-  app.on('guest-sessions-changed', () => {
+  mainEvents.on('guest-sessions-changed', () => {
     void rebuildMenu();
   });
 
   // Rebuild menu when workspace state changes (enables/disables tab menu items)
-  app.on('window-workspace-state-changed', () => {
+  mainEvents.on('window-workspace-state-changed', () => {
     const openWorkspaceIds = getAllOpenWorkspaceIds();
     try {
       workspaceService.trimCachesToOpenWorkspaces(openWorkspaceIds);

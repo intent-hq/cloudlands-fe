@@ -47,7 +47,6 @@ const fakes = vi.hoisted(() => {
   }> = [];
   const children: unknown[] = [];
   const windowListeners: Record<string, Array<() => void>> = {};
-  const appListeners: Record<string, Array<(...args: unknown[]) => void>> = {};
   const menuPopups: Array<{ template: unknown[]; options: unknown }> = [];
   /** A frame window: its own web contents is the frame page. */
   const makeWindow = () => ({
@@ -93,7 +92,6 @@ const fakes = vi.hoisted(() => {
     bindings: new Map<unknown, string>(),
     shown: { current: null as unknown },
     windowListeners,
-    appListeners,
     menuPopups,
   };
 });
@@ -119,21 +117,6 @@ vi.mock('electron', () => {
     }
   }
   return {
-    app: {
-      emit: (event: string, ...args: unknown[]) => {
-        for (const listener of [...(fakes.appListeners[event] ?? [])]) listener(...args);
-        return true;
-      },
-      on: (event: string, listener: (...args: unknown[]) => void) => {
-        (fakes.appListeners[event] ??= []).push(listener);
-      },
-      removeListener: (event: string, listener: (...args: unknown[]) => void) => {
-        const list = fakes.appListeners[event];
-        if (!list) return;
-        const index = list.indexOf(listener);
-        if (index >= 0) list.splice(index, 1);
-      },
-    },
     Menu: {
       buildFromTemplate: (template: unknown[]) => ({
         popup: (options: unknown) => {
@@ -232,6 +215,7 @@ import {
   showRailMachine,
   startRailMachineRenderer,
 } from '../machine-rail-state';
+import { mainEvents } from '../main-events';
 
 const RAIL = IPC_CHANNELS.MACHINE_RAIL;
 const REVEAL_TIMEOUT_MS = 250;
@@ -302,7 +286,7 @@ afterEach(() => {
   fakes.bindings.clear();
   fakes.shown.current = null;
   fakes.menuPopups.length = 0;
-  for (const key of Object.keys(fakes.appListeners)) delete fakes.appListeners[key];
+  mainEvents.removeAllListeners();
   vi.useRealTimers();
 });
 
@@ -1182,7 +1166,7 @@ describe('the frame page', () => {
     ]);
 
     remoteVersion = '0.10.0';
-    for (const listener of fakes.appListeners['connections-changed'] ?? []) listener();
+    mainEvents.emit('connections-changed');
     await vi.waitFor(() => {
       const pushes = framePage().send.mock.calls.filter(
         ([channel]) => channel === RAIL.FRAME_RAIL_CHANGED,

@@ -27,7 +27,7 @@ import type { BrowserWindow } from 'electron';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
 import { Logger } from '../../../shared/logger';
 import { isHudWindow, isTrackedHudWindow } from '../../../main/hud-window';
-import { MACHINE_RAIL_SHOWN_CHANGED_EVENT } from '../../../main/machine-rail-state';
+import { mainEvents } from '../../../main/main-events';
 import { isOffscreenWindow } from '../../../main/offscreen-window';
 import { getRendererWebContents, getShownRendererWebContents } from '../../../main/window-backend';
 
@@ -172,9 +172,7 @@ export function setupConsoleOwnerTracking(): ConsoleOwnerTracker<BrowserWindow> 
     (win) => isHudWindow(win) || isTrackedHudWindow(win),
     { shown: getShownRendererWebContents, all: getRendererWebContents },
   );
-  (app as NodeJS.EventEmitter).on(MACHINE_RAIL_SHOWN_CHANGED_EVENT, (window: BrowserWindow) =>
-    tracker.refreshWindow(window),
-  );
+  mainEvents.on('machine-rail-shown-changed', (window) => tracker.refreshWindow(window));
   app.on('browser-window-created', (_event, window) => {
     if (!isOffscreenWindow(window)) tracker.registerWindow(window);
   });

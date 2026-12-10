@@ -19,6 +19,7 @@ import {
   setupConsoleOwnerTracking,
   type ConsoleOwnerWindow,
 } from '../console-owner';
+import { mainEvents } from '../../../../main/main-events';
 
 interface MockWindow extends ConsoleOwnerWindow {
   webContents: ConsoleOwnerWindow['webContents'] & {
@@ -363,6 +364,7 @@ describe('setupConsoleOwnerTracking', () => {
   beforeEach(() => {
     nextId = 1;
     vi.clearAllMocks();
+    mainEvents.removeAllListeners();
     electronMocks.getAllWindows.mockReturnValue([]);
   });
 
