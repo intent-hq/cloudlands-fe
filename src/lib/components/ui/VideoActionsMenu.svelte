@@ -147,9 +147,22 @@
   </Button>
 {/snippet}
 
+{#snippet overlayTriggerButton({ props }: { props: Record<string, unknown> })}
+  <Button
+    {...props}
+    variant="plain"
+    size="icon-sm"
+    wrapContent={false}
+    active={open}
+    aria-label={m.ui_videoActionsMenu_trigger_ariaLabel()}
+  >
+    <KebabIcon class="size-3.5" />
+  </Button>
+{/snippet}
+
 <Menu.Root bind:open>
   <Menu.Trigger
-    child={inlineTrigger ? inlineTriggerButton : undefined}
+    child={inlineTrigger ? inlineTriggerButton : overlayTriggerButton}
     class={inlineTrigger
       ? triggerClass
       : cn(
@@ -159,9 +172,7 @@
         )}
     aria-label={m.ui_videoActionsMenu_trigger_ariaLabel()}
     onclick={(event: MouseEvent) => event.stopPropagation()}
-  >
-    <KebabIcon class="size-3.5" />
-  </Menu.Trigger>
+  />
   <Menu.Content class={contentClass} align="end">
     <Menu.Item onSelect={() => void download()}>
       {m.ui_videoActionsMenu_download_label()}
