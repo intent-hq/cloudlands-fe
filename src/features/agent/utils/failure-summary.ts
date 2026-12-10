@@ -51,6 +51,8 @@ export interface FailureSummaryInput {
   queue: readonly QueuedMessage[];
   /** Condensed view: a provider reply that only repeats the next failure folds into it. */
   foldEchoes?: boolean;
+  /** First message pruned after a detached window, used to keep a trailing error echo folded. */
+  trailingBoundaryMessage?: AgentMessage;
 }
 
 function textOnly(message: AgentMessage): string | null {
@@ -84,6 +86,7 @@ function isFailureEcho(message: AgentMessage, next: AgentMessage | undefined): b
  */
 export function deriveFailureSummary(input: FailureSummaryInput) {
   const history: FailureHistoryRun[] = [];
+  const orphanEchoMessageIds: string[] = [];
   const seen = new Set<string>();
   let previous: AgentMessage | undefined;
   let run: FailureHistoryRun | undefined;
@@ -107,10 +110,24 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
       run = undefined;
     }
     const notice = getAttentionNotice(message);
-    if (input.foldEchoes && isFailureEcho(message, input.messages[index + 1])) {
+    const nextInSlice = input.messages[index + 1];
+    const atSegmentEdge = !nextInSlice || input.breakBeforeMessageIds?.has(nextInSlice.id);
+    if (input.foldEchoes && !atSegmentEdge && isFailureEcho(message, nextInSlice)) {
       // The reply only repeats the next notice's failure: it belongs to that notice.
       if (!isContiguous(previous, message)) run = undefined;
       echo = message;
+      previous = message;
+      continue;
+    }
+    if (
+      input.foldEchoes &&
+      atSegmentEdge &&
+      input.trailingBoundaryMessage &&
+      isFailureEcho(message, input.trailingBoundaryMessage)
+    ) {
+      orphanEchoMessageIds.push(message.id);
+      run = undefined;
+      echo = undefined;
       previous = message;
       continue;
     }
@@ -192,6 +209,7 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
 
   return {
     history,
+    orphanEchoMessageIds,
     queueRecovery,
     current: { state, error, needsFallbackReason, timestamp, noticeId },
   };

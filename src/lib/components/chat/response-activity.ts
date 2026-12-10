@@ -129,6 +129,7 @@ export function getResponseActivity(
     reasoningAsText = false,
     previewLatestTool = true,
     foldProgressText = false,
+    truncatedAtEnd = false,
   }: {
     workspaceId?: string;
     isStreaming?: boolean;
@@ -136,6 +137,8 @@ export function getResponseActivity(
     previewLatestTool?: boolean;
     /** Condensed replies keep active or interrupted prose with the work that produced it. */
     foldProgressText?: boolean;
+    /** Newer assistant/tool rows of this reply were pruned below the detached window. */
+    truncatedAtEnd?: boolean;
   } = {},
 ): ResponseActivity {
   let segment = 0;
@@ -173,7 +176,7 @@ export function getResponseActivity(
   const allBlocks = normalized.flatMap(({ blocks }) => blocks);
   const persistent = persistentOutput(allBlocks);
   const interrupted = normalized.at(-1)?.message.metadata?.interrupted === true;
-  const showAnswer = !foldProgressText || (!isStreaming && !interrupted);
+  const showAnswer = !foldProgressText || (!isStreaming && !interrupted && !truncatedAtEnd);
   const selected = new Set(showAnswer ? leaves(selectTurnAnswer(allBlocks).answer) : []);
   const owners = new Map<ContentBlock, string>();
   for (const { message, blocks } of normalized) {

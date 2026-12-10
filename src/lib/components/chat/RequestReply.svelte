@@ -23,6 +23,7 @@
     activitySticky = true,
     hideTraceOnlyControl = false,
     peek = false,
+    truncatedAtEnd = false,
     activityDetail,
     triggerContent,
   }: {
@@ -45,6 +46,8 @@
     hideTraceOnlyControl?: boolean;
     /** Hold the live work to its peek, for an update row's collapsed preview. */
     peek?: boolean;
+    /** Newer rows of this reply were pruned below a detached scrollback window. */
+    truncatedAtEnd?: boolean;
     /** Names what live work answers in its Working row (a running update's sender). */
     activityDetail?: string;
     triggerContent?: Snippet;
@@ -63,6 +66,7 @@
     showLiveToolPreview={false}
     {peek}
     foldProgressText
+    {truncatedAtEnd}
     summaryContent={updateMeta}
     {activityDetail}
     traceContent={triggerContent}

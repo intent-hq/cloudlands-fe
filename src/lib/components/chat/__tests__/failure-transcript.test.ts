@@ -82,4 +82,35 @@ describe('failure transcript projection', () => {
     expect(distinct.history.map((run) => run.anchorMessageId)).toEqual(['fail-1', 'fail-2']);
     expect(distinct.collapsedMessageIds.has('reply')).toBe(false);
   });
+
+  it('keeps a trailing error echo collapsed when pruning separates it from its failure notice', () => {
+    const reason = 'Rate limit exceeded';
+    const echo: AgentMessage = {
+      id: 'echo-at-edge',
+      seq: 10,
+      role: 'assistant',
+      timestamp: '2026-10-07T06:00:00Z',
+      contentBlocks: [{ type: 'text', text: reason }],
+    };
+    const prunedNotice: AgentMessage = {
+      ...notice('fail-pruned', 11),
+      contentBlocks: [
+        {
+          type: 'text',
+          text: `session failed: ${reason}`,
+          meta: { kind: 'turn-failure' },
+        },
+      ],
+    };
+    const result = projectFailureTranscript(
+      composeTranscript([echo], [notice('later-tail', 20)], true),
+      {
+        agentId: 'agent',
+        queue: [],
+        foldEchoes: true,
+        trailingBoundaryMessage: prunedNotice,
+      },
+    );
+    expect(result.collapsedMessageIds.has('echo-at-edge')).toBe(true);
+  });
 });

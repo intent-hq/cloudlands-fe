@@ -3,6 +3,7 @@ import type { AgentMessage } from '$shared/types';
 import {
   classifyUpdateReply,
   groupLiveRequestSections,
+  isTimelineRequestMessage,
   projectLiveRequestTimeline,
   surfaceUpdateReplies,
   type LiveRequestTimelineEntry,
@@ -171,6 +172,47 @@ describe('live request timeline', () => {
     const entries = projectLiveRequestTimeline(input);
     expect(entries.at(-1)).toMatchObject({ kind: 'reply', input: input[0], messages: [input[4]] });
     expect(entries.flatMap(sources)).toEqual(input);
+  });
+
+  it('keeps tool-only wakes grouped under an unanswered human prompt until an authored answer arrives', () => {
+    const toolOnly = (id: string): AgentMessage => ({
+      ...message(id),
+      contentBlocks: [{ type: 'tool_use', id: `${id}-tool`, name: 'Bash', input: {} }],
+    });
+    const input = [
+      human('request'),
+      wake('w1'),
+      toolOnly('t1'),
+      wake('w2'),
+      toolOnly('t2'),
+      wake('w3'),
+      message('answer'),
+    ];
+    const entries = projectLiveRequestTimeline(input);
+    expect(entries.map((entry) => entry.kind)).toEqual(['request', 'updates', 'reply']);
+    expect(entries[1]).toMatchObject({
+      sections: [
+        { input: input[1], messages: [input[2]] },
+        { input: input[3], messages: [input[4]] },
+        { input: input[5], messages: [] },
+      ],
+    });
+    expect(entries[2]).toMatchObject({ input: input[0], messages: [input[6]] });
+    expect(entries.flatMap(sources)).toEqual(input);
+  });
+
+  it('identifies human and parent requests without misclassifying automatic wakes or promoted rows', () => {
+    const fromParent = message('brief', 'user', {
+      type: 'agent_message',
+      fromAgentId: 'parent',
+    });
+    expect(isTimelineRequestMessage(human('u'))).toBe(true);
+    expect(isTimelineRequestMessage(wake('w'))).toBe(false);
+    expect(isTimelineRequestMessage(fromParent, { parentAgentId: 'parent' })).toBe(true);
+    expect(isTimelineRequestMessage(fromParent)).toBe(false);
+    expect(isTimelineRequestMessage(human('u'), { promotedMessageIds: new Set(['u']) })).toBe(
+      false,
+    );
   });
 
   it("makes every parent message a request in a sub-agent's chat, and nothing else", () => {
@@ -710,5 +752,33 @@ describe('surfacing update replies', () => {
     expect(new Set(surfaced.map((entry) => entry.id)).size).toBe(surfaced.length);
     const updates = surfaced.find((entry) => entry.kind === 'updates');
     expect(updates?.id).toBe(entries[2].id);
+  });
+
+  it('does not decollapse a trailing update when newer rows exist below a detached window', () => {
+    const input = [
+      human('u1'),
+      say('a1', 'Started first request.'),
+      wake('w1'),
+      say('r1', 'First request finished.'),
+      human('u2'),
+      say('a2', 'Started second request.'),
+      wake('w2'),
+      say('r2', 'Should I merge PR #42?'),
+      wake('w3'),
+      say('r3', 'Superseded intermediate status update.'),
+    ];
+    const detached = shape(
+      surfaceUpdateReplies(projectLiveRequestTimeline(input), { hasNewerRows: true }),
+    );
+    expect(detached).toEqual([
+      'request:u1',
+      'reply:a1',
+      'updates:w1^',
+      'surfaced:r1',
+      'request:u2',
+      'reply:a2',
+      'updates:w2^,w3(r3)',
+      'surfaced:r2',
+    ]);
   });
 });

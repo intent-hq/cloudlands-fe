@@ -90,6 +90,30 @@ function entrySources(entry: LiveRequestTimelineEntry): AgentMessage[] {
   return entry.sections.flatMap((section) => [section.input, ...section.messages]);
 }
 
+function classifyRequestBoundary(
+  message: AgentMessage,
+  options: Pick<LiveRequestTimelineOptions, 'promotedMessageIds' | 'parentAgentId'> = {},
+) {
+  const promoted = options.promotedMessageIds?.has(message.id) === true;
+  const automaticKind = getAutomaticMessageKind(message);
+  // A sub-agent works for its parent: the parent's brief and follow-ups are its requests.
+  const fromParent =
+    !!options.parentAgentId &&
+    (automaticKind === 'agent' || automaticKind === 'chief') &&
+    getAgentMessageAttribution(message.metadata)?.fromAgentId === options.parentAgentId;
+  const automatic = automaticKind !== null && !fromParent;
+  return { promoted, fromParent, automatic };
+}
+
+/** Whether a message begins a new human or parent-agent request scope. */
+export function isTimelineRequestMessage(
+  message: AgentMessage,
+  options: Pick<LiveRequestTimelineOptions, 'promotedMessageIds' | 'parentAgentId'> = {},
+): boolean {
+  const { promoted, automatic } = classifyRequestBoundary(message, options);
+  return !promoted && message.role === 'user' && !automatic;
+}
+
 /**
  * Presentation-only chronological siblings for transcripts without request
  * provenance. An update group has no inferred request owner or semantic state.
@@ -107,14 +131,7 @@ export function projectLiveRequestTimeline(
   let unansweredHuman: AgentMessage | null = null;
 
   for (const message of messages) {
-    const promoted = options.promotedMessageIds?.has(message.id) === true;
-    const automaticKind = getAutomaticMessageKind(message);
-    // A sub-agent works for its parent: the parent's brief and follow-ups are its requests.
-    const fromParent =
-      !!options.parentAgentId &&
-      (automaticKind === 'agent' || automaticKind === 'chief') &&
-      getAgentMessageAttribution(message.metadata)?.fromAgentId === options.parentAgentId;
-    const automatic = automaticKind !== null && !fromParent;
+    const { promoted, fromParent, automatic } = classifyRequestBoundary(message, options);
     if (promoted) {
       reply = null;
       updates = null;
@@ -150,29 +167,29 @@ export function projectLiveRequestTimeline(
         ...(fromParent ? { fromAgent: true as const } : {}),
       });
     } else if (message.role === 'assistant' || message.role === 'tool') {
+      const hasAnswer =
+        message.role === 'assistant' &&
+        Boolean(
+          getAnswerBoundary(
+            groupMessageBlocks(
+              prepareMessageBlocks(message.contentBlocks ?? [], {
+                role: message.role,
+                isStreaming: !!message.isStreaming,
+              }),
+              !!message.isStreaming,
+              false,
+            ),
+          ).lastAnswerBlock,
+        );
       // Interrupting automatic deliveries do not answer the human. Keep their
-      // first authored response visible, even when the provider restarts after
-      // the delivery and supplies no response-start clock.
-      if (unansweredHuman && section) {
+      // first authored response visible without splitting tool-only wakes out
+      // of the updates group.
+      if (unansweredHuman && section && hasAnswer) {
         section = null;
         updates = null;
         input = unansweredHuman;
       }
-      if (
-        unansweredHuman &&
-        message.role === 'assistant' &&
-        getAnswerBoundary(
-          groupMessageBlocks(
-            prepareMessageBlocks(message.contentBlocks ?? [], {
-              role: message.role,
-              isStreaming: !!message.isStreaming,
-            }),
-            !!message.isStreaming,
-            false,
-          ),
-        ).lastAnswerBlock
-      )
-        unansweredHuman = null;
+      if (unansweredHuman && hasAnswer) unansweredHuman = null;
       if (section) section.messages.push(message);
       else {
         if (!reply) {
@@ -338,6 +355,8 @@ export interface SurfaceUpdateRepliesOptions {
   /** The agent is producing output; the tail update's reply has not settled. */
   streaming?: boolean;
   reasoningAsText?: boolean;
+  /** Newer messages exist below the loaded window in the trailing scope; do not lift a closing answer at the open edge. */
+  hasNewerRows?: boolean;
 }
 
 type ReplyCandidate = { cls: UpdateReplyClass; section?: LiveRequestUpdateSection };
@@ -389,7 +408,7 @@ export function surfaceUpdateReplies(
       }
     }
   }
-  closeScope();
+  if (!options.hasNewerRows) closeScope();
   if (surfaced.size === 0) return [...entries];
 
   return entries.flatMap((entry): LiveRequestTimelineEntry[] => {

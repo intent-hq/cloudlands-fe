@@ -250,7 +250,11 @@
   } from './chat-selection-quote';
   import ChatMessage from './ChatMessage.svelte';
   import LiveRequestConversation from './LiveRequestConversation.svelte';
-  import { projectLiveRequestTimeline, surfaceUpdateReplies } from './live-request-timeline';
+  import {
+    isTimelineRequestMessage,
+    projectLiveRequestTimeline,
+    surfaceUpdateReplies,
+  } from './live-request-timeline';
   import ScrollToBottomButton from './ScrollToBottomButton.svelte';
   import NewMessagesDivider from './NewMessagesDivider.svelte';
   import {
@@ -3168,6 +3172,9 @@
       // Hidden automatic entries remain in the daemon queue for execution.
       queue: visibleQueuedMessages,
       foldEchoes: $condensed$,
+      trailingBoundaryMessage: composedTranscript.detached
+        ? $historySegmentMeta$.trailingBoundaryMessage
+        : undefined,
     }),
   );
   // Keep current recovery after saved history, next to the existing queue controls.
@@ -3294,6 +3301,16 @@
       spacerAbove: virtualSpacerHeight,
     });
     if (request) appStore.dispatch(olderHistoryPageRequested(workspace.id, agentId));
+  }
+
+  function requestOlderHistoryExplicit() {
+    if (!isActive || !workspace?.id || !agentId || $initialHistoryPending$) return;
+    if ($fetchingOlderHistory$ || $fetchingGapFill$ || $fetchingHistorySeek$ || seekLandingPending)
+      return;
+    scrollbackNavigationHold = false;
+    historyScrollDirection = 'older';
+    shouldFollowBottom = false;
+    appStore.dispatch(olderHistoryPageRequested(workspace.id, agentId));
   }
 
   // ── Far-flick seek: jump instead of serial page walk ───────────────────
@@ -5219,6 +5236,30 @@
   const liveTimelineStreaming = $derived(
     !transcriptDetached && $agentSessionIsStreaming$ && !pendingStatusMessageId,
   );
+  const liveParentAgentId = $derived(
+    $agentSession$ ? agentDelegationParentOf($agentSession$) : null,
+  );
+  const trailingBoundaryMessage = $derived(
+    transcriptDetached ? $historySegmentMeta$.trailingBoundaryMessage : undefined,
+  );
+  // A detached window has newer rows below it. Skip trailing closing-answer
+  // lifting unless the pruned row immediately below is known to start a new request.
+  const trailingScopeOpen = $derived(
+    transcriptDetached &&
+      !(
+        trailingBoundaryMessage &&
+        isTimelineRequestMessage(trailingBoundaryMessage, {
+          parentAgentId: liveParentAgentId,
+          promotedMessageIds: livePromotedMessageIds,
+        })
+      ),
+  );
+  const trailingReplyTruncated = $derived(
+    transcriptDetached &&
+      !!trailingBoundaryMessage &&
+      (trailingBoundaryMessage.role === 'assistant' || trailingBoundaryMessage.role === 'tool') &&
+      !livePromotedMessageIds.has(trailingBoundaryMessage.id),
+  );
   const liveTimeline = $derived.by(() => {
     const entries = projectLiveRequestTimeline(
       groupedMessages
@@ -5226,7 +5267,7 @@
         .filter((message) => !failureTranscript.collapsedMessageIds.has(message.id)),
       {
         promotedMessageIds: livePromotedMessageIds,
-        parentAgentId: $agentSession$ ? agentDelegationParentOf($agentSession$) : null,
+        parentAgentId: liveParentAgentId,
         previousEntryKeys:
           previousLiveTimelineOwner === agentId ? previousLiveTimelineKeys : undefined,
       },
@@ -5244,7 +5285,11 @@
       }),
     );
     // Keys come from the unlifted timeline: a lifted reply keeps its updates row's identity.
-    return surfaceUpdateReplies(entries, { streaming: liveTimelineStreaming, reasoningAsText });
+    return surfaceUpdateReplies(entries, {
+      streaming: liveTimelineStreaming,
+      reasoningAsText,
+      hasNewerRows: trailingScopeOpen,
+    });
   });
   const liveAgentRequestIds = $derived(
     new Set(
@@ -9045,6 +9090,18 @@
                   <IntentMarkLoader size={12} />
                   <span>{m.chat_chatPanel_loadingOlderMessages_label()}</span>
                 </div>
+              {:else if $condensed$ && !$initialHistoryPending$ && !$fetchingOlderHistory$ && !conversationStartLoaded && $agentHistoryMessages$.length >= HISTORY_SEGMENT_MAX}
+                <div class="flex items-center justify-start py-2 text-left">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="text-xs text-muted-foreground"
+                    data-testid="chat-older-history-load-button"
+                    onclick={requestOlderHistoryExplicit}
+                  >
+                    {m.chat_chatPanel_loadOlderMessages_label()}
+                  </Button>
+                </div>
               {/if}
               {#if $condensed$}
                 <LiveRequestConversation
@@ -9053,6 +9110,7 @@
                   {agentId}
                   workspaceId={workspace.id}
                   isStreaming={liveTimelineStreaming}
+                  {trailingReplyTruncated}
                   streamingStartedAt={$chatStreamingStartTime$ ?? undefined}
                   liveMessageId={groupedMessages
                     .flatMap((group) => group.messages)
