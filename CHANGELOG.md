@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.449.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.449.7...v2.449.8) (2026-12-10)
+
+
+### 🐛 Bug Fixes
+
+* open linked chat videos full screen and darken the lightbox menu button ([#5093](https://github.com/intent-hq/cloudlands-fe/issues/5093)) ([ab099aa](https://github.com/intent-hq/cloudlands-fe/commit/ab099aa0e75243846f372cbedcd3cc5177ab15ec))
+
 ## [2.449.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.449.6...v2.449.7) (2026-12-10)
 
 
