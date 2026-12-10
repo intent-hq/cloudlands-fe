@@ -89,11 +89,6 @@ export const selectHomeSetupOutput = store.createSelector((state, workspaceId: s
   return output && output.homeId === homeId ? output : null;
 });
 
-/** A Wait retry is in flight for the workspace. */
-export const selectHomeWaiting = store.createSelector(
-  (state, workspaceId: string) => state.workspaceHome.waiting[workspaceId] === true,
-);
-
 /** The Move home dialog's workspace, or null while it is closed. */
 export const selectMoveHomeDialogWorkspaceId = store.createSelector(
   (state) => state.workspaceHome.dialogWorkspaceId,

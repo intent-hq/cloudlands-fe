@@ -73,7 +73,7 @@ describe('parseWorkspaceHome: starting and states this app does not know', () =>
 });
 
 describe('workspaceHomeView', () => {
-  it('a starting home is unavailable but calm: no banner, no marker, no Wait; Move stays possible', () => {
+  it('a starting home is unavailable but calm: no banner, no marker; Move stays possible', () => {
     const view = workspaceHomeView({ home: { ...ATTACHED, state: 'starting' } });
     expect(view).toMatchObject({
       state: 'starting',
@@ -81,7 +81,6 @@ describe('workspaceHomeView', () => {
       unavailable: true,
       banner: null,
       marker: null,
-      canWait: false,
       canMove: true,
       moveWarning: false,
     });
@@ -95,7 +94,6 @@ describe('workspaceHomeView', () => {
       unavailable: true,
       banner: null,
       marker: null,
-      canWait: false,
       canMove: true,
       moveWarning: false,
     });
@@ -113,18 +111,16 @@ describe('workspaceHomeView', () => {
     expect(view?.marker).toBeNull();
   });
 
-  it('a detached home blocks files and offers Wait and Move home', () => {
+  it('a detached home blocks files and offers Move home', () => {
     const view = workspaceHomeView({ home: { ...ATTACHED, state: 'detached' } });
     expect(view).toMatchObject({ unavailable: true, banner: 'detached', marker: 'detached' });
     expect(view?.lastBackupAt).toBe('2026-11-12T09:41:00Z');
-    expect(view?.canWait).toBe(true);
     expect(view?.canMove).toBe(true);
   });
 
   it('a moving home blocks files and offers no second move', () => {
     const view = workspaceHomeView({ home: { ...ATTACHED, state: 'moving' } });
     expect(view).toMatchObject({ unavailable: true, banner: 'moving', marker: 'moving' });
-    expect(view?.canWait).toBe(false);
     expect(view?.canMove).toBe(false);
   });
 
@@ -396,9 +392,9 @@ describe('homeUnavailableError (a call failed because the home is away)', () => 
     );
   });
 
-  it('shows the same reason a panel shows for that state, without Wait', () => {
+  it('shows the same reason a panel shows for that state', () => {
     const view = (data: object) => homeErrorView(homeUnavailableError(rpc(-32603, data))!);
-    expect(view({ ...base, starting: true })).toMatchObject({ starting: true, canWait: false });
+    expect(view({ ...base, starting: true })).toMatchObject({ starting: true });
     expect(homeUnavailableText(view({ ...base, starting: true }))).toBe(
       m.workspaceHome_starting_label(),
     );
@@ -406,7 +402,7 @@ describe('homeUnavailableError (a call failed because the home is away)', () => 
       m.workspaceHome_banner_moving(),
     );
     const detached = view(base);
-    expect(detached).toMatchObject({ state: 'detached', canWait: false });
+    expect(detached).toMatchObject({ state: 'detached' });
     expect(homeUnavailableText(detached)).toBe(
       m.workspaceHome_banner_detachedNoBackup({ name: 'E2B · Team' }),
     );

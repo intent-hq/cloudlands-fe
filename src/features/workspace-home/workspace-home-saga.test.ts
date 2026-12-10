@@ -28,7 +28,6 @@ import { workspaceHomeSaga } from './workspace-home-saga';
 import {
   homeSetupFailureDismissed,
   homeSetupOutputRequested,
-  homeWaitRequested,
   moveHomeDialogClosed,
   moveHomeDialogOpened,
   moveHomeRequested,
@@ -37,7 +36,6 @@ import {
   selectHomeSetupFailureKey,
   selectHomeSetupOutput,
   selectWorkspaceHomeBannerView,
-  selectHomeWaiting,
   selectMoveHomeDialogWorkspaceId,
   selectMoveHomeFailure,
   selectMoveHomeSubmitting,
@@ -164,89 +162,6 @@ describe('Move home races', () => {
 
     await vi.waitFor(() => expect(dialog().workspaceId).toBeNull());
     expect(home()).toEqual(attached);
-  });
-});
-
-describe('Wait', () => {
-  it('asks the backend to reconnect the home, then shows the re-read home', async () => {
-    const attached = { ...DETACHED, state: 'attached', since: '2026-11-12T10:05:00Z' };
-    mocks.request.mockImplementation(async (method: string) =>
-      method === 'workspace.get'
-        ? { workspace: { id: WS, title: WS, branch: 'main', status: 'Active', home: attached } }
-        : { machine: {} },
-    );
-    appStore.dispatch(homeWaitRequested(WS));
-    expect(selectHomeWaiting.select(appStore.state, WS)).toBe(true);
-
-    await vi.waitFor(() => expect(selectHomeWaiting.select(appStore.state, WS)).toBe(false));
-    expect(mocks.request.mock.calls.map(([method, params]) => [method, params])).toEqual([
-      ['remoteMachines.refresh', { machineId: 'd-mac-studio' }],
-      ['workspace.get', { workspaceId: WS }],
-    ]);
-    expect(home()).toEqual(attached);
-    expect(mocks.info).not.toHaveBeenCalled();
-  });
-
-  it('says so when the home is still unavailable', async () => {
-    mocks.request.mockImplementation(async (method: string) => {
-      if (method === 'remoteMachines.refresh') {
-        throw new BackendError({
-          code: 'INTERNAL',
-          message: 'unreachable',
-          rpcCode: -32603,
-          data: { code: 'machine-unreachable' },
-        });
-      }
-      return { workspace: { id: WS, title: WS, branch: 'main', status: 'Active', home: DETACHED } };
-    });
-    appStore.dispatch(homeWaitRequested(WS));
-
-    await vi.waitFor(() => expect(selectHomeWaiting.select(appStore.state, WS)).toBe(false));
-    expect(mocks.info).toHaveBeenCalledTimes(1);
-    expect(home()).toEqual(DETACHED);
-  });
-
-  it('runs one retry per workspace at a time', async () => {
-    let resolve!: (value: unknown) => void;
-    mocks.request.mockImplementation((method: string) =>
-      method === 'remoteMachines.refresh'
-        ? new Promise((r) => (resolve = r))
-        : Promise.resolve({
-            workspace: { id: WS, title: WS, branch: 'main', status: 'Active', home: DETACHED },
-          }),
-    );
-    appStore.dispatch(homeWaitRequested(WS));
-    appStore.dispatch(homeWaitRequested(WS));
-    resolve({});
-
-    await vi.waitFor(() => expect(selectHomeWaiting.select(appStore.state, WS)).toBe(false));
-    expect(calls('remoteMachines.refresh')).toHaveLength(1);
-  });
-});
-
-describe('Wait and the machine list', () => {
-  it('keeps the refreshed machine row the backend returns', async () => {
-    const machine = {
-      id: 'd-mac-studio',
-      name: 'Mac Studio',
-      hosts: ['192.0.2.4'],
-      port: 5179,
-      fingerprint: 'AA:BB',
-      state: 'connected',
-      runningAgents: 0,
-      addedAt: '2026-10-30T00:00:00Z',
-    };
-    mocks.request.mockImplementation(async (method: string) =>
-      method === 'remoteMachines.refresh'
-        ? { machine }
-        : { workspace: { id: WS, title: WS, branch: 'main', status: 'Active', home: DETACHED } },
-    );
-    appStore.dispatch(homeWaitRequested(WS));
-
-    await vi.waitFor(() => expect(selectHomeWaiting.select(appStore.state, WS)).toBe(false));
-    expect(appStore.state.remoteMachines.machines['d-mac-studio']).toMatchObject({
-      state: 'connected',
-    });
   });
 });
 

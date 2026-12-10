@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * The workspace's home banner (PROTOCOL `methods/nodes.md` → "Detached
-   * workspaces", "Opening the home"): a detached home with Wait and Move
+   * workspaces", "Opening the home"): a detached home with Move
    * home…, a move in progress, the home still opening on its machine ("Setting
    * up home on Mac Studio…" with its step), an open or setup script that
    * failed (with its output), or a home whose backups are failing. Renders
@@ -29,8 +29,6 @@
   let {
     view,
     canMove = false,
-    waiting = false,
-    onWait,
     onMove,
     outputOpen = false,
     output,
@@ -41,9 +39,6 @@
     view: WorkspaceHomeView | null;
     /** The viewer may move the home (owner or manager, no move running). */
     canMove?: boolean;
-    /** A Wait retry is in flight. */
-    waiting?: boolean;
-    onWait?: () => void;
     onMove?: () => void;
     /** The home's checkout and setup output is shown. */
     outputOpen?: boolean;
@@ -140,7 +135,7 @@
 {:else if view && banner}
   <div
     role="status"
-    class="flex shrink-0 flex-wrap items-start gap-x-3 gap-y-2 border-b border-border px-4 py-3 {banner ===
+    class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5 {banner ===
     'moving'
       ? 'bg-muted/60'
       : 'bg-warning/10'}"
@@ -148,21 +143,13 @@
   >
     <Fa
       {icon}
-      class="mt-0.5 size-4 shrink-0 {banner === 'moving'
-        ? 'text-muted-foreground'
-        : 'text-warning'}"
+      class="size-4 shrink-0 {banner === 'moving' ? 'text-muted-foreground' : 'text-warning'}"
     />
     <p class="type-body min-w-48 flex-1 text-foreground">{homeBannerText(view)}</p>
     {#if banner === 'moving'}
       <IntentMarkLoader size={16} />
     {:else if banner === 'detached' || canMove}
       <div class="flex shrink-0 items-center gap-2">
-        {#if view.canWait}
-          <Button variant="outline" size="sm" disabled={waiting} onclick={() => onWait?.()}>
-            {#if waiting}<IntentMarkLoader size={12} />{/if}
-            {m.workspaceHome_wait_label()}
-          </Button>
-        {/if}
         {#if canMove}
           <Button variant="outline" size="sm" onclick={() => onMove?.()}>
             {m.workspaceHome_move_label()}
