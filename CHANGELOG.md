@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.449.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.448.2...v2.449.0) (2026-12-10)
+
+
+### 🚀 Features
+
+* **workspace:** close workspace tab instead of last open panel ([#5623](https://github.com/intent-hq/cloudlands-fe/issues/5623)) ([bfd8994](https://github.com/intent-hq/cloudlands-fe/commit/bfd8994e7901c63e1f381911f334cd4d93de1c54))
+
 ## [2.448.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.448.1...v2.448.2) (2026-12-10)
 
 
