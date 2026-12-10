@@ -14,7 +14,6 @@ import {
   all,
   call,
   put,
-  takeEvery,
   takeLatest,
   takeLeading,
   type SagaGenerator,

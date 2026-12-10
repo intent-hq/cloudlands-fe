@@ -1,7 +1,8 @@
 /**
  * Workspace homes UI state (PROTOCOL `methods/nodes.md` → "Moving the home",
  * "Detached workspaces"): which workspace the Move home dialog targets, the
- * `workspace.setHome` call in flight or its refusal. The home itself lives on the workspace entity as served.
+ * `workspace.setHome` call in flight or its refusal. The home itself lives on the
+ * workspace entity as served.
  */
 import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
