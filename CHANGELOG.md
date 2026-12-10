@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.448.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.447.5...v2.448.0) (2026-12-10)
+
+
+### 🚀 Features
+
+* **machine-rail:** move machine rail into standalone frame page ([#5582](https://github.com/intent-hq/cloudlands-fe/issues/5582)) ([65fc008](https://github.com/intent-hq/cloudlands-fe/commit/65fc0086c3883b70e236652338f84ddbf9d3970c))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.404 ([#5615](https://github.com/intent-hq/cloudlands-fe/issues/5615)) ([36b6aeb](https://github.com/intent-hq/cloudlands-fe/commit/36b6aebed64052689017e239998ed9e6b61939d8))
+
 ## [2.447.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.447.4...v2.447.5) (2026-12-10)
 
 
