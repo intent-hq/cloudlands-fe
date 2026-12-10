@@ -604,9 +604,26 @@ test('condensed history gap keeps the visible answer mounted as older pages join
   // Replacing an unchanged answer restarts message hydration and produces a
   // visible flash for every raw page in a long automatic response.
   expect(await original!.evaluate((element) => element.isConnected)).toBe(true);
-  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
-    'An earlier automatic status update.',
-  );
+  // ChatPanel moves transcript selections into the `chat-quote-selection` CSS
+  // highlight so the quote popover input can take focus immediately. Verify the
+  // selection (or its live connected highlight range) survived page joins intact.
+  expect(
+    await page.evaluate(() => {
+      const live = window.getSelection()?.toString();
+      if (live) return live;
+      const highlight = CSS.highlights?.get('chat-quote-selection');
+      if (!highlight) return '';
+      return [...highlight]
+        .filter(
+          (range): range is Range =>
+            range instanceof Range &&
+            range.startContainer.isConnected &&
+            range.endContainer.isConnected,
+        )
+        .map((range) => range.toString())
+        .join('');
+    }),
+  ).toBe('An earlier automatic status update.');
   await expect(answer).toBeInViewport();
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
