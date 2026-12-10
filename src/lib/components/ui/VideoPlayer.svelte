@@ -838,7 +838,12 @@
                   aria-label={m.ui_videoPlayer_playbackSpeed_ariaLabel()}
                   onclick={(event: MouseEvent) => event.stopPropagation()}
                 />
-                <Menu.Content class={cn('min-w-24', menuContentClass)} align="end" side="top">
+                <Menu.Content
+                  class={cn('min-w-24', menuContentClass)}
+                  portalProps={isFullscreen && containerEl ? { to: containerEl } : undefined}
+                  align="end"
+                  side="top"
+                >
                   <Menu.RadioGroup value={String(playbackRate)} onValueChange={setPlaybackSpeed}>
                     {#each PLAYBACK_RATES as rate (rate)}
                       <Menu.RadioItem value={String(rate)} closeOnSelect>

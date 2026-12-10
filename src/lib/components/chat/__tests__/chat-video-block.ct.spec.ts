@@ -53,6 +53,28 @@ for (const theme of ['dark'] as const) {
     await expect(page.getByRole('menuitemradio', { name: '2×' })).toHaveCount(0);
     await expect(dialog).toBeVisible();
 
+    // Selecting playback speed while the player container is in fullscreen keeps
+    // the menu portalled inside the fullscreen element rather than behind it.
+    await dialog.getByRole('button', { name: 'Full screen' }).click();
+    await expect
+      .poll(() =>
+        dialog.evaluate((root) => {
+          const stage = root.querySelector('[data-video-player]');
+          return Boolean(stage && document.fullscreenElement === stage);
+        }),
+      )
+      .toBe(true);
+    await speedButton.click();
+    const speedOption2x = dialog.locator('[data-video-player]').getByRole('menuitemradio', {
+      name: '2×',
+    });
+    await expect(speedOption2x).toBeVisible();
+    await speedOption2x.click();
+    await expect(speedButton).toHaveText('2×');
+    expect(await player.evaluate((el) => (el as HTMLVideoElement).playbackRate)).toBe(2);
+    await dialog.getByRole('button', { name: 'Exit full screen' }).click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     await expect(snapshot).toBeFocused();
