@@ -658,9 +658,14 @@
     onContextUsageMenuChange,
   }: Props = $props();
 
+  // Prop and {#key} expressions compile to lazy getters that can re-evaluate
+  // during teardown after a parent's store-backed `workspace` prop becomes
+  // undefined.
+  const resolvedWorkspaceId = $derived(workspace?.id ?? '');
+
   // True when this panel is rendering the Chief workspace, which opens directly
   // into its composer instead of showing the regular-agent welcome.
-  const isChiefWorkspace = $derived(workspace?.id === CHIEF_WORKSPACE_ID);
+  const isChiefWorkspace = $derived(resolvedWorkspaceId === CHIEF_WORKSPACE_ID);
 
   // Writable store mirroring workspace.id so Redux selectors re-evaluate reactively
   // svelte-ignore state_referenced_locally -- the effects below mirror later prop changes.
@@ -668,7 +673,7 @@
   // svelte-ignore state_referenced_locally -- the effects below mirror later prop changes.
   const agentIdStore = writable(agentId ?? '');
   $effect(() => {
-    workspaceIdStore.set(workspace?.id ?? '');
+    workspaceIdStore.set(resolvedWorkspaceId);
   });
   $effect(() => {
     agentIdStore.set(agentId ?? '');
@@ -8435,7 +8440,7 @@
   {#if handOffDraft && handOffDraft.agentId === agentId && workspace && $agentSession$}
     <HandOffAgentModal
       open
-      workspaceId={workspace.id}
+      workspaceId={resolvedWorkspaceId}
       agent={$agentSession$}
       draft={handOffDraft.text}
       carry={handOffDraft.carry}
@@ -9051,7 +9056,7 @@
                   {reasoningAsText}
                   entries={liveTimeline}
                   {agentId}
-                  workspaceId={workspace.id}
+                  workspaceId={resolvedWorkspaceId}
                   isStreaming={liveTimelineStreaming}
                   streamingStartedAt={$chatStreamingStartTime$ ?? undefined}
                   liveMessageId={groupedMessages
@@ -9156,7 +9161,7 @@
                             {#if message.role === 'assistant'}
                               <div class="w-full" data-after-assistant-message={message.id}>
                                 <ChatFileChangesSummary
-                                  workspaceId={workspace.id}
+                                  workspaceId={resolvedWorkspaceId}
                                   {message}
                                   isStreaming={streaming}
                                   {agentId}
@@ -9168,7 +9173,7 @@
                                   status={autoCommitStatuses[
                                     autoCommitTurnByFinalAssistantId.get(message.id) ?? 0
                                   ]}
-                                  workspaceId={workspace.id}
+                                  workspaceId={resolvedWorkspaceId}
                                 />
                               {/if}
                             {/if}
@@ -9577,7 +9582,7 @@
                                 data-after-assistant-message={message.id}
                               >
                                 <ChatFileChangesSummary
-                                  workspaceId={workspace.id}
+                                  workspaceId={resolvedWorkspaceId}
                                   {message}
                                   isStreaming={isCurrentlyStreaming}
                                   {agentId}
@@ -9588,7 +9593,7 @@
                               {#if isLastAssistant}
                                 <AutoCommitStatus
                                   status={autoCommitStatuses[globalTurnIndexMap.get(turnKey) ?? 0]}
-                                  workspaceId={workspace.id}
+                                  workspaceId={resolvedWorkspaceId}
                                 />
                               {/if}
                             {/if}
@@ -9708,7 +9713,7 @@
         {#if showAggregateFileChangesSummary && !deferTranscriptReveal}
           <div class="w-full">
             <ChatFileChangesSummary
-              workspaceId={workspace.id}
+              workspaceId={resolvedWorkspaceId}
               messages={$agentMessages$}
               suffix={m.chat_chatPanel_fileChangesAggregate_suffix()}
               isAggregate={true}
@@ -9909,9 +9914,9 @@
              Hidden until transcript hydration settles; the workspace-task
              task progress is routed to the panel header instead. -->
           {#if workspace?.id && showTranscriptUtilityCard && !$condensed$}
-            {#key `${workspace.id}::${agentId}`}
+            {#key `${resolvedWorkspaceId}::${agentId}`}
               <EventSubscriptionsCard
-                workspaceId={workspace.id}
+                workspaceId={resolvedWorkspaceId}
                 {agentId}
                 {isActive}
                 compact={isCompactMode}
@@ -9987,10 +9992,10 @@
           onfocusout={flushPendingDraftWrite}
         >
           {#if workspace?.id && showTranscriptUtilityCard && $condensed$}
-            {#key `${workspace.id}::${agentId}`}
+            {#key `${resolvedWorkspaceId}::${agentId}`}
               <div class:regular-chat-content-inset={!isChiefWorkspace}>
                 <EventSubscriptionsCard
-                  workspaceId={workspace.id}
+                  workspaceId={resolvedWorkspaceId}
                   {agentId}
                   {isActive}
                   condensed
@@ -10050,7 +10055,7 @@
             {#if workspace && agentId && secretRequestTranscript}
               <SecretRequestCards
                 transcript={secretRequestTranscript}
-                workspaceId={workspace.id}
+                workspaceId={resolvedWorkspaceId}
                 {agentId}
                 resolutions={$agentSession$?.metadata?.secretRequestResolutions}
               />
@@ -10081,7 +10086,7 @@
                     </div>
                   {:else if workspace && agentId && !$condensed$}
                     <PresenceTypingIndicator
-                      workspaceId={workspace.id}
+                      workspaceId={resolvedWorkspaceId}
                       {agentId}
                       class="pointer-events-none absolute inset-x-0 bottom-full mb-1 bg-background"
                     />
@@ -10130,7 +10135,7 @@
                     {#snippet footerStatus()}
                       {#if workspace && agentId && $condensed$}
                         <PresenceTypingIndicator
-                          workspaceId={workspace.id}
+                          workspaceId={resolvedWorkspaceId}
                           {agentId}
                           class="pointer-events-none min-w-0 px-1"
                         />
