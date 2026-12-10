@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.451.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.450.1...v2.451.0) (2026-12-10)
+
+
+### 🚀 Features
+
+* **media:** unify video display, actions menu, and player controls ([#5646](https://github.com/intent-hq/cloudlands-fe/issues/5646)) ([920548b](https://github.com/intent-hq/cloudlands-fe/commit/920548b7fda2a43e3fb1d6acdfae8d29b159af32))
+
 ## [2.450.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.450.0...v2.450.1) (2026-12-10)
 
 
