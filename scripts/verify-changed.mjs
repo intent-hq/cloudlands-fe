@@ -475,17 +475,46 @@ export function importBase(specifier, file, root) {
   return specifier.startsWith('.') ? resolve(root, dirname(file), specifier) : null;
 }
 
-// Every repo path a relative or aliased import may resolve to, existing or not:
-// a spec that imported a now-deleted file still matches it.
-function importTargets(source, file, root) {
+// Strips comments and TypeScript type-only imports/exports so pure type
+// references (erased before Vite bundles the CT graph) do not drag unrelated
+// component tests into the import walk.
+function stripTypeOnlyImports(source) {
+  const noComments = source.replace(
+    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+    (match) => (match.startsWith('/') ? ' ' : match),
+  );
+  const withoutTypeDecls = noComments.replace(
+    /\b(?:import|export)\s+type\s+(?:\*[^;\n]*?|\{[^}]*\}|[\w$]+(?:\s*,\s*\{[^}]*\})?)\s+from\s+["'][^"']+["']/g,
+    '',
+  );
+  return withoutTypeDecls.replace(
+    /\b(?:import|export)\s+\{([^}]*)\}\s+from\s+["'][^"']+["']/g,
+    (full, inner) => {
+      const parts = inner
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      return parts.length > 0 && parts.every((part) => /^type\s+/.test(part)) ? '' : full;
+    },
+  );
+}
+
+// Every repo path a relative or aliased runtime import resolves to. When a
+// target exists on disk, only that resolved path is returned (avoiding 8x
+// speculative stat calls); when none exists, every candidate suffix is returned
+// so a spec importing a now-deleted file still matches it.
+function importTargets(source, file, root, sourceFileCheck) {
   const targets = new Set();
   const importRe = /(?:from\s*|import\s*(?:\(\s*)?)["']([^"']+)["']/g;
-  for (const match of source.matchAll(importRe)) {
+  for (const match of stripTypeOnlyImports(source).matchAll(importRe)) {
     const base = importBase(match[1], file, root);
     if (!base) continue;
-    for (const suffix of IMPORT_SUFFIXES) targets.add(slash(relative(root, `${base}${suffix}`)));
+    const candidates = IMPORT_SUFFIXES.map((suffix) => slash(relative(root, `${base}${suffix}`)));
     // TypeScript ESM style: `./store.js` names `./store.ts`.
-    if (/\.[cm]?js$/.test(base)) targets.add(slash(relative(root, base.replace(/js$/, 'ts'))));
+    if (/\.[cm]?js$/.test(base)) candidates.push(slash(relative(root, base.replace(/js$/, 'ts'))));
+    const existing = candidates.find((candidate) => sourceFileCheck(candidate));
+    if (existing) targets.add(existing);
+    else for (const candidate of candidates) targets.add(candidate);
   }
   return targets;
 }
@@ -505,20 +534,34 @@ function isSourceFile(file, root) {
   }
 }
 
-// Walks static and dynamic imports from `entries`. Returns each reached module
-// mapped to the files that import it. `stopAt` files are reached but not read.
+function cachedSourceFileCheck(root) {
+  const cache = new Map();
+  return (file) => {
+    if (!CODE_EXTENSIONS.has(extname(file))) return false;
+    let known = cache.get(file);
+    if (known === undefined) {
+      known = isSourceFile(file, root);
+      cache.set(file, known);
+    }
+    return known;
+  };
+}
+
+// Walks static and dynamic runtime imports from `entries`. Returns each reached
+// module mapped to the files that import it. `stopAt` files are reached but not read.
 function importGraph(entries, root, readText, stopAt = new Set()) {
+  const sourceFileCheck = cachedSourceFileCheck(root);
   const importers = new Map();
   const visited = new Set(entries);
   const queue = [...entries];
   while (queue.length) {
     const file = queue.pop();
-    for (const target of importTargets(readText(file), file, root)) {
+    for (const target of importTargets(readText(file), file, root, sourceFileCheck)) {
       if (!importers.has(target)) importers.set(target, new Set());
       importers.get(target).add(file);
       if (visited.has(target) || stopAt.has(target)) continue;
       visited.add(target);
-      if (isSourceFile(target, root)) queue.push(target);
+      if (sourceFileCheck(target)) queue.push(target);
     }
   }
   return importers;
@@ -567,6 +610,7 @@ export function findRelatedCtTests(files, options = {}) {
 }
 
 function ctImportGraph(root, options) {
+  if (options.graph) return options.graph;
   const ctTests = options.ctTests ?? listCtTests(root);
   const readText = options.readText ?? defaultReadText(root);
   return {
@@ -808,6 +852,9 @@ function typeChecks(boundaries, svelteCheck) {
         '-p',
         'tsconfig.json',
         '--noEmit',
+        '--incremental',
+        '--tsBuildInfoFile',
+        '.cache/type-check/renderer.tsbuildinfo',
       ]),
     );
   }
@@ -825,6 +872,9 @@ function typeChecks(boundaries, svelteCheck) {
         '-p',
         'tsconfig.main.json',
         '--noEmit',
+        '--incremental',
+        '--tsBuildInfoFile',
+        '.cache/type-check/main.tsbuildinfo',
       ]),
     );
   }
@@ -840,6 +890,9 @@ function typeChecks(boundaries, svelteCheck) {
         '-p',
         'tsconfig.preload.json',
         '--noEmit',
+        '--incremental',
+        '--tsBuildInfoFile',
+        '.cache/type-check/preload.tsbuildinfo',
       ]),
     );
   }
@@ -925,16 +978,20 @@ export const TYPE_AWARE_LINT_FILES = Object.freeze([
 ]);
 
 // Those programs follow imports out of the /main/ folders (src/store/main,
-// src/types, feature IPC modules), so any source or program config edit runs it.
+// src/types, feature IPC modules, shared utils), but never include `.svelte`
+// components, renderer store slices, `src/lib/components/`, or test files.
 const TYPE_AWARE_LINT_INPUT_RE = /^tsconfig\.(?:main|preload(?:\.lint)?)\.json$/;
+const TYPE_AWARE_LINT_EXCLUDED_RE = /^(?:src\/store\/renderer\/|src\/lib\/components\/)/;
+
+function canAffectTypeAwareLint(file) {
+  if (TYPE_AWARE_LINT_INPUT_RE.test(file)) return true;
+  if (!file.startsWith('src/') || !CODE_EXTENSIONS.has(extname(file))) return false;
+  if (file.endsWith('.svelte') || UNIT_TEST_RE.test(file)) return false;
+  return !TYPE_AWARE_LINT_EXCLUDED_RE.test(file);
+}
 
 function typeAwareLintCheck(files) {
-  const input = files.some(
-    (file) =>
-      (file.startsWith('src/') && CODE_EXTENSIONS.has(extname(file))) ||
-      TYPE_AWARE_LINT_INPUT_RE.test(file),
-  );
-  if (!input) return [];
+  if (!files.some(canAffectTypeAwareLint)) return [];
   return [
     command('eslint-type-aware', 'ESLint (type-aware main and preload files)', [
       'exec',
@@ -996,15 +1053,16 @@ const RENDERER_TSC = Object.freeze({
   note: 'runs tsc on the same tsconfig.json program, without the type-check.ts wrapper',
 });
 
-// CI's Type Check & Lint job, step by step: the static check that covers each
-// step, or why verify:static does not run it. A bare check id must run the
-// step's own command or package script; `note` says how a check differs. A
-// step that runs a chained package script maps each link under `parts`. verify:static
-// passed twice on cloudlands-fe#5283 and then this job failed on a UI invariant
-// suite; verify-changed.test.ts fails when this table and the job drift.
+// CI's split static check jobs (Lint, Architecture Validation, Type Check &
+// Main Build), step by step: the static check that covers each step, or why
+// verify:static does not run it. A bare check id must run the step's own
+// command or package script; `note` says how a check differs. A step that runs
+// a chained package script maps each link under `parts`. verify:static passed
+// twice on cloudlands-fe#5283 and then CI failed on a UI invariant suite;
+// verify-changed.test.ts fails when this table and the jobs drift.
 export const STATIC_CI_PARITY = Object.freeze({
   workflow: '.github/workflows/intent-pr.yml',
-  job: 'checks',
+  jobs: Object.freeze(['checks-lint', 'checks-architecture', 'checks-types']),
   steps: Object.freeze({
     Checkout: CI_SETUP,
     'Setup pnpm': CI_SETUP,
@@ -1013,6 +1071,7 @@ export const STATIC_CI_PARITY = Object.freeze({
     'Setup Node.js': CI_SETUP,
     'Cache pnpm store': CI_SETUP,
     'Install dependencies': CI_SETUP,
+    'Cache ESLint': CI_SETUP,
     'actions/setup-python': CI_SETUP,
     "python3 -m pip install 'PyYAML==6.0.3'": CI_SETUP,
     'python3 -I -B scripts/test-ci-event-policy.py': {
@@ -1038,7 +1097,10 @@ export const STATIC_CI_PARITY = Object.freeze({
     },
     'Svelte check': 'svelte-check',
     'Type check (renderer)': RENDERER_TSC,
-    'Type check (preload)': 'tsc-preload',
+    'Type check (preload)': {
+      check: 'tsc-preload',
+      note: 'runs tsc on the same tsconfig.preload.json program with incremental build info under .cache/type-check/',
+    },
     'Accessibility lint': 'accessibility',
     'Architecture validation': {
       parts: {
@@ -1279,7 +1341,18 @@ export function createVerificationPlan(files, options = {}) {
   // Past CT_RELATED_CAP the related specs become a full-suite sweep, so a
   // skipped full suite runs only the changed specs.
   const ctInputs = [...files.filter((file) => !CT_HARNESS_WIDE_FILES.has(file)), ...directCt];
-  const ctOptions = { root, ctTests: options.ctTests, readText: options.readText };
+  const needsCtGraph =
+    (fullCtReasons.length === 0 || options.skipCtFull) &&
+    ctInputs.some((file) => CODE_EXTENSIONS.has(extname(file)) && !UNIT_TEST_RE.test(file));
+  const sharedCtGraph = needsCtGraph
+    ? ctImportGraph(root, { ctTests: options.ctTests, readText: options.readText })
+    : undefined;
+  const ctOptions = {
+    root,
+    ctTests: options.ctTests,
+    readText: options.readText,
+    graph: sharedCtGraph,
+  };
   let relatedCt =
     fullCtReasons.length > 0 && !options.skipCtFull ? [] : findRelatedCtTests(ctInputs, ctOptions);
   let ctFanOutEntries = [];
@@ -1781,10 +1854,28 @@ function executionFor(check, selections, credits, attempt, invocation) {
   }
   if (!UNIT_LANES.has(check.id) || !attempt) return { check };
   let next = check;
-  const laneFiles = selections.find((selection) => selection.id === check.id)?.files ?? [];
+  const selection = selections.find((entry) => entry.id === check.id);
+  const laneFiles = selection?.files ?? [];
   const remaining = remainingLaneFiles(check.id, selections, credits) ?? laneFiles;
   const options = plannedVitestOptions(check);
-  if (remaining.length < laneFiles.length && options) {
+  if (check.id === 'vitest-related' && selection && options) {
+    if (remaining.length === 0) {
+      return { emptyPass: true };
+    }
+    const list = attempt.writeFile(
+      `${remaining.length < laneFiles.length ? 'remaining' : 'selected'}-${check.id}.json`,
+      JSON.stringify(remaining),
+    );
+    next = {
+      ...check,
+      label:
+        remaining.length < laneFiles.length
+          ? `${check.label} [resume: ${remaining.length} of ${laneFiles.length} file(s)]`
+          : check.label,
+      executable: process.execPath,
+      args: [RUN_FILES_PATH, list, ...options],
+    };
+  } else if (remaining.length < laneFiles.length && options) {
     const list = attempt.writeFile(`remaining-${check.id}.json`, JSON.stringify(remaining));
     next = {
       ...check,
@@ -1981,6 +2072,26 @@ export async function runVerificationPlan(plan, root, options = {}) {
       const execution = executionFor(check, selections, credits, attempt, invocation);
       if (execution.skip) {
         log(`\n[verify:changed] ${check.label}: resumed (${execution.skip})`);
+        continue;
+      }
+      if (execution.emptyPass) {
+        log(`\n[verify:changed] ${check.label}: 0 related test file(s)`);
+        const command = commandIdentity(check);
+        attempt?.append({
+          type: 'check-start',
+          id: check.id,
+          invocation,
+          command,
+          executed: { executable: check.executable, args: check.args },
+        });
+        attempt?.append({
+          type: 'check-end',
+          id: check.id,
+          invocation,
+          command,
+          status: 'passed',
+          exitCode: 0,
+        });
         continue;
       }
       if (check.id === 'ct-full')

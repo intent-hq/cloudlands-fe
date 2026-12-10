@@ -27,6 +27,7 @@ import {
 import { canonicalFingerprint } from '../../backend/main/invited-session-key';
 import { captureInviteAttempt } from './invite-attempt';
 import {
+  isLocalSelfFingerprint,
   NodeWindowRefusedError,
   openBackendWindow,
   refreshStoredDaemonMode,
@@ -156,6 +157,14 @@ export async function handlePairDeepLink(url: string): Promise<void> {
         daemonMode: tested.daemonMode,
         name: tested.name,
       });
+      return;
+    }
+    if (
+      typeof isLocalSelfFingerprint === 'function' &&
+      (await isLocalSelfFingerprint(fingerprint))
+    ) {
+      logger.info('Pairing link targets this computer; opening local window');
+      await openBackendWindow(LOCAL_CONNECTION_ID, { parentWindow: attempt.parent });
       return;
     }
     if (existing) {

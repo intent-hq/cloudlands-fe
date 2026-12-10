@@ -165,7 +165,7 @@
 
 <!-- Add-connection modal (portaled to body, same rationale as the reference menu). -->
 {#if connectModalOpen}
-  <Portal target="body" zIndex={100}>
+  <Portal target="body" layer="modal">
     <ConnectBackendModal bind:open={connectModalOpen} />
   </Portal>
 {/if}

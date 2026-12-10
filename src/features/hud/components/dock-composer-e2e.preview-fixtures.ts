@@ -13,6 +13,7 @@ import type {
   DockMarkGeometry,
   DockMarkTool,
 } from '$shared/dock-evidence';
+import { DOCK_CAPTURE_MODES } from '$shared/dock-evidence';
 import type { DockSpeechCapability, DockSpeechEvent } from '$shared/dock-speech';
 import { SYNTHETIC_ELEMENTS } from './dock-composer-e2e-geometry.fixtures';
 import {
@@ -163,7 +164,7 @@ function createSyntheticNative(warmMedia = false) {
   };
 
   const service: DockEvidenceNativeService = {
-    capabilities: { capture: true, captureModes: true, annotate: true, record: true },
+    capabilities: { capture: true, captureModes: DOCK_CAPTURE_MODES, annotate: true, record: true },
     captureDisplay: async (mode = 'fullscreen') => {
       log.captureModes.push(mode);
       log.captures += 1;
@@ -306,7 +307,7 @@ function createSyntheticNative(warmMedia = false) {
     ok: true as const,
     value: {
       capture: true,
-      captureModes: true,
+      captureModes: DOCK_CAPTURE_MODES,
       annotate: true,
       record: true,
       speech: capability,

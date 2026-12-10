@@ -2747,3 +2747,130 @@ describe('SimpleRichInput folder drop (path references, local daemon only)', () 
     expect(new Set(ids).size).toBe(2);
   });
 });
+
+describe('SimpleRichInput blank Cmd+Enter sends queued messages', () => {
+  const baseProps = () => ({
+    value: '',
+    contextItems: [] as any[],
+    workspace: {
+      id: 'ws-1',
+      name: 'Workspace',
+      path: '/tmp/workspace',
+      createdAt: new Date().toISOString(),
+    } as any,
+    agentId: 'agent-1',
+    selectedModel: 'gpt5.4',
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    isComposerMicRecordingMock.mockReturnValue(false);
+    addMockSession('ws-1', createSession());
+  });
+
+  afterEach(() => {
+    cleanup();
+    removeMockSession('ws-1', 'agent-1');
+    document.body.innerHTML = '';
+  });
+
+  it.each(['', '   \n\t '])(
+    'triggers onforcesubmitqueued on Cmd+Enter when input is blank (%j)',
+    async (blank) => {
+      const onforcesubmit = vi.fn();
+      const onforcesubmitqueued = vi.fn();
+      render(SimpleRichInput, {
+        props: { ...baseProps(), value: blank, onforcesubmit, onforcesubmitqueued },
+      });
+
+      await fireEvent.keyDown(screen.getByTestId('tiptap-editor'), {
+        key: 'Enter',
+        metaKey: true,
+      });
+
+      expect(onforcesubmitqueued).toHaveBeenCalledTimes(1);
+      expect(onforcesubmit).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps normal force-submit when input has text', async () => {
+    const onforcesubmit = vi.fn();
+    const onforcesubmitqueued = vi.fn();
+    render(SimpleRichInput, {
+      props: { ...baseProps(), value: 'follow up', onforcesubmit, onforcesubmitqueued },
+    });
+
+    await fireEvent.keyDown(screen.getByTestId('tiptap-editor'), {
+      key: 'Enter',
+      metaKey: true,
+    });
+
+    expect(onforcesubmit).toHaveBeenCalledWith('follow up');
+    expect(onforcesubmitqueued).not.toHaveBeenCalled();
+  });
+
+  it('does not trigger onforcesubmitqueued when attachments exist (ready or blocking)', async () => {
+    const onforcesubmit = vi.fn();
+    const onforcesubmitqueued = vi.fn();
+    const readyAttachment = {
+      id: 'att-1',
+      type: 'file' as const,
+      label: 'notes.txt',
+      attachmentId: 'remote-1',
+    };
+    const view = render(SimpleRichInput, {
+      props: {
+        ...baseProps(),
+        value: '',
+        contextItems: [readyAttachment],
+        onforcesubmit,
+        onforcesubmitqueued,
+      },
+    });
+
+    await fireEvent.keyDown(screen.getByTestId('tiptap-editor'), {
+      key: 'Enter',
+      metaKey: true,
+    });
+    expect(onforcesubmit).toHaveBeenCalledTimes(1);
+    expect(onforcesubmitqueued).not.toHaveBeenCalled();
+
+    onforcesubmit.mockClear();
+    await view.rerender({
+      ...baseProps(),
+      value: '',
+      contextItems: [{ ...readyAttachment, placementStatus: 'placing' as const }],
+      onforcesubmit,
+      onforcesubmitqueued,
+    });
+
+    await fireEvent.keyDown(screen.getByTestId('tiptap-editor'), {
+      key: 'Enter',
+      metaKey: true,
+    });
+    expect(onforcesubmit).not.toHaveBeenCalled();
+    expect(onforcesubmitqueued).not.toHaveBeenCalled();
+  });
+
+  it('does not trigger onforcesubmitqueued when disabled, inputLocked, editMode, or pendingContent', async () => {
+    for (const extra of [
+      { disabled: true },
+      { inputLocked: true },
+      { editMode: true },
+      { pendingContent: true },
+    ]) {
+      const onforcesubmitqueued = vi.fn();
+      const view = render(SimpleRichInput, {
+        props: { ...baseProps(), value: '', onforcesubmitqueued, ...extra },
+      });
+
+      await fireEvent.keyDown(screen.getByTestId('tiptap-editor'), {
+        key: 'Enter',
+        metaKey: true,
+      });
+
+      expect(onforcesubmitqueued).not.toHaveBeenCalled();
+      view.unmount();
+    }
+  });
+});

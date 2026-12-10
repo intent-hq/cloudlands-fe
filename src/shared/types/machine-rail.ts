@@ -8,18 +8,23 @@
  * connections list (`shared/types/connections.ts`), keyed by the same ids.
  */
 
+import type { ConnectionAccent, DetectedDeviceKind, DeviceIconChoice } from './connections';
 import type { TabWindowRecord } from './tab-window';
 
 export const MACHINE_RAIL_CHANGED_EVENT = 'machine-rail:changed';
 
 export const MACHINE_RAIL_TOAST_EVENT = 'machine-rail:toast';
 
+export const MACHINE_RAIL_POPUP_COMMAND_EVENT = 'machine-rail:popup-command';
+
+/** Fixed 1x width (px) reserved on the left of a frame when the rail is shown (8 + 40 + 8). */
+export const MACHINE_RAIL_WIDTH_PX = 56;
+
 /**
- * The shell backdrop a machine's renderer paints under it while the rail is
- * on: `machine-rail:backdrop` params, and (for the machine a frame shows)
- * the frame page's `machine-rail:get-backdrop` result and
+ * The shell backdrop and theme tokens a machine's renderer resolves while the
+ * rail is on: `machine-rail:backdrop` params, and (for the machine a frame
+ * shows) the frame page's `machine-rail:get-backdrop` result and
  * `machine-rail:backdrop-changed` payload, `null` while there is none.
- * Resolved CSS colours, so the frame page needs no theme of its own.
  */
 export interface MachineRailBackdrop {
   /** The shell surface under the page (translucent, or opaque without shell transparency). */
@@ -28,7 +33,65 @@ export interface MachineRailBackdrop {
   tint: string;
   /** Switch the tint without a cross-fade (reduced motion). */
   reducedMotion: boolean;
+  /** Active theme mode for the frame page's rail chrome (`.dark` / `.light`). */
+  themeMode?: 'dark' | 'light';
+  /** Active custom theme CSS variable overrides on `:root` (`--name` -> value). */
+  themeCssVars?: Record<string, string>;
+  /** Active UI locale (e.g. `en`, `fr`) so frame rail labels match the app. */
+  locale?: string;
 }
+
+export type FrameRailItemStatus = 'connected' | 'connecting' | 'disconnected';
+
+/**
+ * One machine in the standalone frame rail (token-free, projected by main).
+ * Display fields stay raw so the frame page formats them in the active locale.
+ */
+export interface FrameRailItem {
+  id: string;
+  isLocal: boolean;
+  guest: boolean;
+  label: string;
+  hostname?: string | null;
+  host?: string | null;
+  port?: number | null;
+  accent?: ConnectionAccent;
+  deviceIcon?: DeviceIconChoice;
+  detectedDeviceKind?: DetectedDeviceKind | null;
+  os?: string | null;
+  /** True once main has a saved connection or guest session record for this id. */
+  known: boolean;
+  selected: boolean;
+  status: FrameRailItemStatus;
+  offline: boolean;
+  degraded: boolean;
+  updatable: boolean;
+  updating: boolean;
+  pending: boolean;
+}
+
+/** `machine-rail:get-frame-rail` result and `machine-rail:frame-rail-changed` payload. */
+export interface FrameRailSnapshot {
+  enabled: boolean;
+  /** True while the rail is on and the window holds more than one machine. */
+  shown: boolean;
+  /** Own machines first, then guest hosts, each in rail order. */
+  items: FrameRailItem[];
+}
+
+export interface FrameRailTooltipPayload {
+  label: string;
+  /** Vertical centre (px, 1x frame coords) of the hovered rail button. */
+  y: number;
+}
+
+/** Commands main forwards to the shown machine view to render unclipped popups beside the rail. */
+export type FrameRailPopupCommand =
+  | { kind: 'add-menu'; y: number }
+  | { kind: 'item-menu'; id: string; y: number }
+  | { kind: 'tooltip'; label: string; y: number }
+  | { kind: 'tooltip-clear' }
+  | { kind: 'close' };
 
 /** Root attribute of a renderer whose machine is not the one the window shows. */
 export const MACHINE_HIDDEN_ATTRIBUTE = 'data-machine-hidden';

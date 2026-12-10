@@ -8,6 +8,7 @@ import {
   selectMachineRailCandidates,
   selectMachineRailGuestCandidates,
   selectMachineRailItems,
+  selectOrderedRailMachineIds,
 } from './machine-rail-selectors';
 import { machineRailReducer, machineRailStateReceived } from './machine-rail-slice';
 
@@ -61,6 +62,7 @@ describe('machineRailReducer', () => {
       shownId: '',
       pendingId: '',
       degradedIds: [],
+      popupEvent: null,
     });
   });
 
@@ -138,6 +140,21 @@ describe('machine rail selectors', () => {
       ['c', false],
       ['d', false],
     ]);
+  });
+
+  it('orders own machines before guest hosts in selectOrderedRailMachineIds', () => {
+    const state = stateWith(
+      { enabled: true, machineIds: ['local', 'g1', 'b', 'g2'], selectedId: 'local' },
+      [record('local'), record('b')],
+      'local',
+      { sessions: [guest('g1'), guest('g2')], connectedIds: ['g1'] },
+    );
+    expect(selectOrderedRailMachineIds.select(state)).toEqual(['local', 'b', 'g1', 'g2']);
+    expect(
+      selectOrderedRailMachineIds.select(
+        stateWith({ enabled: false, machineIds: ['local', 'b'] }, [record('local'), record('b')]),
+      ),
+    ).toEqual([]);
   });
 
   it('treats a machine whose connection was never opened as offline', () => {

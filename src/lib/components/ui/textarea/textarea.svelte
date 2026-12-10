@@ -106,8 +106,9 @@
           textEntryControlClasses,
           textEntryCaretFocusClasses,
           resolvedSize === 'compact' ? 'py-1.5' : 'py-2',
-          shouldAutoResize ? 'resize-none overflow-hidden' : 'min-h-20',
+          !shouldAutoResize && 'min-h-20',
         ],
+    shouldAutoResize && 'resize-none overflow-hidden',
     noFocusStyle && textEntryFocusResetClasses,
     className,
   )}

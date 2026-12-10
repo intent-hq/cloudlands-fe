@@ -506,7 +506,7 @@ function* reconcileQueueSubmissionDisplay(action: QueueReconciliationAction): Sa
   const entry = yield* selectPendingSubmissionEntry.effect(scope);
   if (!entry?.supported || !entry.refreshNeeded || hasUnresolvedQueueProcessing(entry)) return;
   const display = yield* selectAgentSubmissionDisplay.effect(scope.agentId, scope.workspaceId);
-  if (!display.queue.length) return;
+  if (!display.queue.length && !display.processing.length) return;
   // Both services retain their existing scope/connection/read fences and trailing coalescing.
   yield* all([
     ...(!entry.queueFresh ? [call(hydrateAgentQueue, scope.agentId, scope.workspaceId)] : []),

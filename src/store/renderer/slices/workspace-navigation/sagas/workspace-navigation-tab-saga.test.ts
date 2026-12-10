@@ -487,6 +487,33 @@ describe('workspaceNavigationTabSaga', () => {
     }
   });
 
+  it('opens a listed skill as a tab named after the skill that carries skillName', async () => {
+    const channel = stdChannel();
+    const dispatch = vi.fn();
+    const task = runSaga(
+      { channel, dispatch, getState: () => noFocusedPanelState },
+      workspaceNavigationTabSaga,
+    );
+    try {
+      channel.put(
+        openWorkspaceFile('ws-1', '/home/me/.claude/skills/docx/SKILL.md', {
+          skillName: 'docx',
+          filePathIsLiteral: true,
+        }),
+      );
+      await settle();
+      expect(dispatch.mock.calls[0]?.[0].payload.tab).toMatchObject({
+        type: 'file',
+        title: 'docx',
+        filePath: '/home/me/.claude/skills/docx/SKILL.md',
+        data: { skillName: 'docx' },
+      });
+    } finally {
+      task.cancel();
+      await task.toPromise();
+    }
+  });
+
   it('reuses file tabs within a root without conflating identical paths across roots', async () => {
     const channel = stdChannel();
     let panelLayout: PanelLayoutSliceState = {

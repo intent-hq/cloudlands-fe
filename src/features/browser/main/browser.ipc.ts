@@ -7,7 +7,7 @@ import { isDockLoopbackHostname } from '../../../shared/dock-shortcuts';
  * of known browser actions.
  */
 
-import { app, ipcMain, webContents } from 'electron';
+import { ipcMain, webContents } from 'electron';
 import { z } from 'zod';
 import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { BROWSER_PROTOCOLS } from '../../../shared/constants';
@@ -35,13 +35,13 @@ import {
   resetWorkspaceForwardCleanup,
 } from './workspace-forward-cleanup.service';
 import {
-  BACKEND_CLIENT_DISCONNECTED_EVENT,
   getBackendClientForId,
   getBackendClientForConnection,
   getBackendIdForIpcSender,
   getConnectedDaemonProtocolVersion,
   getLiveBackendIds,
 } from '../../backend/main/backend.ipc';
+import { mainEvents } from '../../../main/main-events';
 import { getFocusedWindowBackendId } from '../../../main/window';
 import { startRailMachineRenderer } from '../../../main/machine-rail-state';
 import { DirectRelay } from '../../backend/main/direct-relay';
@@ -574,18 +574,17 @@ async function startRailMachineShell(backendId: string, deadline?: number): Prom
   const startBy = Date.now() + budget;
   if (!(await startRailMachineRenderer(backendId, startBy))) return;
   if (hasWorkspaceShellFor(backendId)) return;
-  const events = app as NodeJS.EventEmitter;
   await new Promise<void>((resolve) => {
     const finish = (): void => {
       clearTimeout(timer);
-      events.removeListener('window-workspace-state-changed', check);
+      off();
       resolve();
     };
     const check = (): void => {
       if (hasWorkspaceShellFor(backendId)) finish();
     };
     const timer = setTimeout(finish, Math.max(0, startBy - Date.now()));
-    events.on('window-workspace-state-changed', check);
+    const off = mainEvents.on('window-workspace-state-changed', check);
   });
 }
 
@@ -688,13 +687,12 @@ export function registerBrowserHandlers(): void {
   registerBrowserViewHandlers();
   logger.info('Registering browser IPC handlers');
 
-  (app as NodeJS.EventEmitter).on(BACKEND_CLIENT_DISCONNECTED_EVENT, disposeTunnelManagerForClient);
+  mainEvents.on('backend-client-disconnected', disposeTunnelManagerForClient);
 
   // A backend switch invalidates every tunnel forward (they target the old
   // daemon's loopback); dispose both backends so the next use rebuilds them
-  // against the new connection. Cast: 'backend-connection-changed' is a
-  // custom app event (emitted by backend.ipc.ts), not in Electron's App type.
-  (app as NodeJS.EventEmitter).on('backend-connection-changed', () => {
+  // against the new connection.
+  mainEvents.on('backend-connection-changed', () => {
     for (const tunnelManager of tunnelManagers.values()) {
       tunnelManager.dispose();
     }

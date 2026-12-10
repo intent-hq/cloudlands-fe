@@ -123,7 +123,12 @@
 
   $effect(() => {
     if (!open) return;
-    return pushEscapeLayer(() => close());
+    return pushEscapeLayer(() => {
+      // Escape that ends element full screen (e.g. a video's Full screen
+      // button) only leaves full screen; the lightbox stays open.
+      if (document.fullscreenElement) return;
+      close();
+    });
   });
 
   $effect(() => {
@@ -133,12 +138,12 @@
 </script>
 
 {#if open}
-  <Portal target={popupOwner?.target() ?? 'body'} zIndex={1000}>
+  <Portal target={popupOwner?.target() ?? 'body'} layer="lightbox">
     <div
       bind:this={dialogElement}
       data-media-lightbox-root
       data-image-lightbox-root
-      class="fixed inset-0 z-[1000] flex cursor-zoom-out flex-col items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      class="fixed inset-0 z-[calc(var(--layer-modal)+1)] flex cursor-zoom-out flex-col items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
       style="pointer-events: auto;"
       onclick={handleBackdropClick}
       onkeydown={handleKeydown}
@@ -149,7 +154,10 @@
       tabindex="-1"
       transition:lightboxFade
     >
-      <div use:registerOwnedPopup class="absolute right-4 top-4 z-[1002] flex items-center gap-1">
+      <div
+        use:registerOwnedPopup
+        class="absolute right-4 top-4 z-[calc(var(--layer-modal)+2)] flex items-center gap-1"
+      >
         {#if actions}
           {@render actions()}
         {/if}

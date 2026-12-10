@@ -15,17 +15,24 @@
  * {@link MachineRailDeps} so it never imports that module graph.
  */
 
-import { app, ipcMain, WebContentsView } from 'electron';
-import type { BrowserWindow as BrowserWindowType } from 'electron';
+import { ipcMain, Menu, WebContentsView } from 'electron';
+import type { BrowserWindow as BrowserWindowType, MenuItemConstructorOptions } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipc-registry';
+import { compareToPinnedVersion } from '../shared/intentd-version-compare';
 import { Logger } from '../shared/logger';
-import { LOCAL_CONNECTION_ID } from '../shared/types/connections';
+import { LOCAL_CONNECTION_ID, type ConnectionRecord } from '../shared/types/connections';
+import type { GuestSessionRecord } from '../shared/types/guest-sessions';
 import {
   addRailMachine,
   MACHINE_RAIL_MAX_MACHINES,
+  MACHINE_RAIL_WIDTH_PX,
   removeRailMachine,
   reorderRailMachines,
   type FrameMachineSession,
+  type FrameRailItem,
+  type FrameRailItemStatus,
+  type FrameRailPopupCommand,
+  type FrameRailSnapshot,
   type MachineRailBackdrop,
   type MachineRailState,
   type MachineRailToastEvent,
@@ -36,19 +43,20 @@ import {
   MachineRailForwardToastSchema,
   MachineRailHealthSchema,
   MachineRailMachineSchema,
+  MachineRailOpenAddMenuSchema,
+  MachineRailOpenItemMenuSchema,
   MachineRailReorderSchema,
   MachineRailSetEnabledSchema,
+  MachineRailSetTooltipSchema,
 } from './ipc-schemas';
 import { createValidatedHandler } from './ipc-validation-middleware';
 import { getStrictLocalPref, setLocalPref } from './local-prefs';
 import {
   clearWindowRail,
   emptyFrameForClose,
-  FRAME_LAYOUT_CHANGED_EVENT,
   getFrameMachinesAside,
   setFrameMachinesAside,
   isMachineRailEnabled,
-  MACHINE_RAIL_SHOWN_CHANGED_EVENT,
   readWindowRail,
   setMachineRailEnabledFlag,
   setPendingSelection,
@@ -59,13 +67,18 @@ import {
   writeWindowRail,
   type ShownRailMachine,
 } from './machine-rail-state';
+import { mainEvents } from './main-events';
 import { getAppWindows } from './offscreen-window';
 import { isChatWindow } from './chat-window-identity';
+import { routeFromRendererUrl } from './frame-sessions';
 import { framesHolding, frameToShow, isMachineInUse, isMachineRendered } from './frames';
 import { attachRendererHangMonitor } from './renderer-hang-monitor';
+import { isTabWindow } from './tab-window-identity';
 import { decorateWindowTitle } from './utils/resolve-app-title';
 import { queueDeepLinkForRenderer } from '../features/deeplink/main/pending-deep-links';
 import type { DeepLinkAction } from '../features/deeplink/deep-link-handler';
+import { isDesktopOverlayRoute } from '../shared/desktop-overlay';
+import { isDevConsoleRoute } from '../shared/dev-console-route';
 import { FRAME_ROUTE } from '../shared/frame-route';
 import {
   buildLoadUrl,
@@ -88,6 +101,15 @@ const logger = new Logger('MachineRail');
 const MACHINE_RAIL = IPC_CHANNELS.MACHINE_RAIL;
 const ENABLED_PREF = 'machineRailEnabled';
 
+export interface MachineRailDirectory {
+  connections: ConnectionRecord[];
+  connectedIds: string[];
+  pinnedVersion: string | null;
+  guestSessions: GuestSessionRecord[];
+  guestConnectedIds: string[];
+  updatingIds: string[];
+}
+
 export interface MachineRailDeps {
   /** Ids of the machines a window may show: saved machines (no nodes) and guest hosts. */
   listMachineIds(): Promise<string[]>;
@@ -101,13 +123,29 @@ export interface MachineRailDeps {
   retry(id: string): Promise<boolean>;
   /** Drop the pooled client of a machine no window or rail uses any more. */
   disconnect(id: string): void;
+  /** Token-free connections + guest sessions snapshot for the standalone frame rail. */
+  readDirectory?(): Promise<MachineRailDirectory>;
+  /** Request a daemon update (used by the native fallback menu when the shown view is unready). */
+  updateBackend?(id: string): Promise<unknown>;
 }
+
+const EMPTY_DIRECTORY: MachineRailDirectory = {
+  connections: [],
+  connectedIds: [],
+  pinnedVersion: null,
+  guestSessions: [],
+  guestConnectedIds: [],
+  updatingIds: [],
+};
 
 let deps: MachineRailDeps | null = null;
 /** Machines whose daemon a renderer reported degraded. */
 const degradedMachines = new Set<string>();
 const viewsByWindow = new WeakMap<BrowserWindowType, Map<string, WebContentsView>>();
 const observedWindows = new WeakSet<BrowserWindowType>();
+/** Per-window sequence for async frame-rail snapshot pushes, dropping stale results. */
+const frameRailSeq = new WeakMap<BrowserWindowType, number>();
+let directoryListenersDisposer: (() => void) | null = null;
 
 function viewsOf(window: BrowserWindowType): Map<string, WebContentsView> {
   let views = viewsByWindow.get(window);
@@ -173,9 +211,139 @@ function stateOf(window: BrowserWindowType): MachineRailState {
   };
 }
 
+function isRailShown(window: BrowserWindowType): boolean {
+  const rail = readWindowRail(window);
+  return isMachineRailEnabled() && rail.machineIds.length > 1;
+}
+
+function isRecordUpdatable(
+  record: ConnectionRecord,
+  connectedIds: readonly string[],
+  pinnedVersion: string | null,
+): boolean {
+  if (!record.daemonVersion || !pinnedVersion) return false;
+  if (compareToPinnedVersion(record.daemonVersion, pinnedVersion) !== 'older') return false;
+  if (record.updateSupported !== true) return false;
+  return connectedIds.includes(record.id);
+}
+
+function buildFrameRailSnapshot(
+  window: BrowserWindowType,
+  directory: MachineRailDirectory,
+): FrameRailSnapshot {
+  const state = stateOf(window);
+  const connectionsById = new Map(directory.connections.map((c) => [c.id, c]));
+  const guestsById = new Map(directory.guestSessions.map((g) => [g.id, g]));
+  const updating = new Set(directory.updatingIds);
+  const items = state.machineIds.map((id): FrameRailItem => {
+    const record = connectionsById.get(id) ?? null;
+    const guest = record ? null : (guestsById.get(id) ?? null);
+    const status: FrameRailItemStatus = guest
+      ? directory.guestConnectedIds.includes(id)
+        ? 'connected'
+        : id === state.pendingId
+          ? 'connecting'
+          : 'disconnected'
+      : !record || record.status === 'connecting'
+        ? 'connecting'
+        : record.status === 'connected'
+          ? 'connected'
+          : 'disconnected';
+    return {
+      id,
+      isLocal: record ? record.isLocal : id === LOCAL_CONNECTION_ID,
+      guest: guest !== null,
+      label: guest ? guest.label : (record?.label ?? ''),
+      hostname: guest ? guest.hostname : (record?.hostname ?? null),
+      host: guest ? guest.host : (record?.host ?? null),
+      port: guest ? guest.port : (record?.port ?? null),
+      accent: record?.accent,
+      deviceIcon: guest ? guest.deviceIcon : record?.deviceIcon,
+      detectedDeviceKind: guest ? guest.detectedDeviceKind : record?.detectedDeviceKind,
+      os: record?.hostOs ?? null,
+      known: record !== null || guest !== null,
+      selected: id === state.selectedId,
+      status,
+      offline: record !== null || guest !== null ? status !== 'connected' : false,
+      degraded: status === 'connected' && state.degradedIds.includes(id),
+      updatable:
+        record !== null &&
+        isRecordUpdatable(record, directory.connectedIds, directory.pinnedVersion),
+      updating: updating.has(id),
+      pending: id === state.pendingId && id !== state.selectedId,
+    };
+  });
+  return {
+    enabled: state.enabled,
+    shown: state.enabled && state.machineIds.length > 1,
+    items: [...items.filter((item) => !item.guest), ...items.filter((item) => item.guest)],
+  };
+}
+
+async function readDirectorySafe(): Promise<MachineRailDirectory> {
+  if (!deps?.readDirectory) return EMPTY_DIRECTORY;
+  try {
+    return await deps.readDirectory();
+  } catch (error) {
+    logger.warn('Failed to read machine rail directory', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return EMPTY_DIRECTORY;
+  }
+}
+
+function pushFrameRail(window: BrowserWindowType): void {
+  if (window.isDestroyed() || !isFrameWindow(window) || window.webContents.isDestroyed()) return;
+  const seq = (frameRailSeq.get(window) ?? 0) + 1;
+  frameRailSeq.set(window, seq);
+  void readDirectorySafe().then((directory) => {
+    if (
+      frameRailSeq.get(window) !== seq ||
+      window.isDestroyed() ||
+      window.webContents.isDestroyed()
+    ) {
+      return;
+    }
+    try {
+      window.webContents.send(
+        MACHINE_RAIL.FRAME_RAIL_CHANGED,
+        buildFrameRailSnapshot(window, directory),
+      );
+    } catch (error) {
+      logger.warn('Failed to send frame machine rail snapshot', {
+        windowId: window.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+}
+
+function refreshAllFrameRails(): void {
+  for (const window of getAppWindows()) {
+    if (!window.isDestroyed() && isFrameWindow(window)) pushFrameRail(window);
+  }
+}
+
+function sendPopupCommand(
+  window: BrowserWindowType,
+  command: FrameRailPopupCommand,
+  target?: Electron.WebContents,
+): boolean {
+  if (window.isDestroyed()) return false;
+  const contents = target ?? getShownRendererWebContents(window);
+  if (contents === window.webContents || contents.isDestroyed()) return false;
+  try {
+    contents.send(MACHINE_RAIL.POPUP_COMMAND, command);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function broadcastState(window: BrowserWindowType): void {
   const state = stateOf(window);
-  app.emit(FRAME_LAYOUT_CHANGED_EVENT, window);
+  mainEvents.emit('frame-layout-changed', window);
+  pushFrameRail(window);
   for (const renderer of getRendererWebContents(window)) {
     try {
       renderer.send(MACHINE_RAIL.CHANGED, state);
@@ -212,25 +380,44 @@ function pushBackdrop(window: BrowserWindowType): void {
 function ensureFramePage(window: BrowserWindowType): void {
   if (!isMachineRailEnabled() || window.isDestroyed() || !isFrameWindow(window)) return;
   const page = window.webContents;
-  if (page.isDestroyed() || page.getURL() !== '' || framePageRequested.has(window)) return;
-  framePageRequested.add(window);
+  if (page.isDestroyed() || page.getURL() !== '' || framePageState.get(window) === 'loaded') return;
   const load = (): void => {
-    if (window.isDestroyed() || page.isDestroyed()) return;
+    if (
+      !isMachineRailEnabled() ||
+      window.isDestroyed() ||
+      page.isDestroyed() ||
+      framePageState.get(window) === 'loaded'
+    ) {
+      return;
+    }
+    framePageState.set(window, 'loaded');
     page
       .loadURL(buildLoadUrl(FRAME_ROUTE))
       .catch((error: unknown) => logger.error('Failed to load the frame page', error as Error));
   };
+  // Multi-machine frames show the standalone rail immediately on the left edge,
+  // so boot the lightweight frame page right away (upgrading any deferred load).
+  if (isRailShown(window)) {
+    load();
+    return;
+  }
+  if (framePageState.get(window) === 'deferred') return;
+  framePageState.set(window, 'deferred');
   const shown = getShownRendererWebContents(window);
   if (shown === page || shown.isDestroyed() || !shown.isLoading()) load();
   else shown.once('did-finish-load', load);
 }
 
-const framePageRequested = new WeakSet<BrowserWindowType>();
+const framePageState = new WeakMap<BrowserWindowType, 'deferred' | 'loaded'>();
 
 function layoutViews(window: BrowserWindowType): void {
   if (window.isDestroyed()) return;
   const [width, height] = window.getContentSize();
-  for (const view of viewsOf(window).values()) view.setBounds({ x: 0, y: 0, width, height });
+  const inset = isRailShown(window) ? MACHINE_RAIL_WIDTH_PX : 0;
+  const viewWidth = Math.max(0, width - inset);
+  for (const view of viewsOf(window).values()) {
+    view.setBounds({ x: inset, y: 0, width: viewWidth, height });
+  }
 }
 
 function releaseMachine(id: string): void {
@@ -292,6 +479,9 @@ function observeWindow(window: BrowserWindowType): void {
       shown.focus();
     }
   });
+  window.on('blur', () => {
+    sendPopupCommand(window, { kind: 'close' });
+  });
   // The machines go with the frame; a machine no other window uses is released.
   window.once('closed', () => {
     // A frame emptied by removing its last machine still has that view.
@@ -318,7 +508,7 @@ function ensureView(window: BrowserWindowType, id: string): WebContentsView {
   forwardRendererConsoleToMainLog(window, view.webContents);
   attachRendererHangMonitor(window, {}, view.webContents);
   const layoutChanged = (): void => {
-    app.emit(FRAME_LAYOUT_CHANGED_EVENT, window);
+    mainEvents.emit('frame-layout-changed', window);
   };
   view.webContents.on('did-navigate', layoutChanged);
   view.webContents.on('did-navigate-in-page', layoutChanged);
@@ -393,9 +583,13 @@ function applySelection(window: BrowserWindowType): void {
   const { selectedId } = readWindowRail(window);
   if (!selectedId) return;
   const transition = transitionOf(window);
+  const previousShown = getShownRendererWebContents(window);
   const selected = ensureView(window, selectedId);
+  if (previousShown !== selected.webContents) {
+    sendPopupCommand(window, { kind: 'close' }, previousShown);
+  }
   setShownMachineView(window, selected.webContents);
-  app.emit(MACHINE_RAIL_SHOWN_CHANGED_EVENT, window);
+  mainEvents.emit('machine-rail-shown-changed', window);
   pushBackdrop(window);
   selected.setVisible(true);
   // Adding a child view again moves it to the top.
@@ -675,6 +869,8 @@ async function addMachine(
   if (!machineIds.includes(id)) throw new MachineRailFullError();
   observeWindow(window);
   writeWindowRail(window, { machineIds, selectedId: rail.selectedId });
+  layoutViews(window);
+  ensureFramePage(window);
   awaitMachine(window, id);
   broadcastState(window);
   await connectQuietly(id);
@@ -754,6 +950,7 @@ function removeMachine(window: BrowserWindowType, id: string): MachineRailState 
     return { ...state, machineIds: [], selectedId: '', shownId: '', pendingId: '' };
   }
   writeWindowRail(window, next);
+  layoutViews(window);
   applySelection(window);
   destroyView(window, id);
   restoredRoutes.get(window)?.delete(id);
@@ -780,7 +977,78 @@ export function removeMachineFromAllRails(id: string): void {
       window,
       aside.filter((machineId) => machineId !== id),
     );
-    app.emit(FRAME_LAYOUT_CHANGED_EVENT, window);
+    mainEvents.emit('frame-layout-changed', window);
+  }
+}
+
+function liveRestorableRouteOf(window: BrowserWindowType, id: string): string | undefined {
+  const view = viewsOf(window).get(id);
+  if (!view || view.webContents.isDestroyed()) return undefined;
+  const route = routeFromRendererUrl(view.webContents.getURL(), '/workspace/new');
+  if (!route || !route.startsWith('/') || route === FRAME_ROUTE) return undefined;
+  if (
+    isDevConsoleRoute(route) ||
+    isDesktopOverlayRoute(route) ||
+    route === '/dock' ||
+    route.startsWith('/dock/') ||
+    route === '/dock-annotation' ||
+    route === '/dock-capture-editor'
+  ) {
+    return undefined;
+  }
+  return route;
+}
+
+/**
+ * Collapse a saved self-connection id into `LOCAL_CONNECTION_ID` across every
+ * live frame and aside list: when the frame already holds `local`, remove the
+ * duplicate (selecting `local` first if the duplicate was selected); otherwise
+ * replace `selfId` in place with `local`, preserving order, selection, and the
+ * live (or pending restored) route. Live tab windows are skipped — they have no
+ * rail and are remapped on next boot.
+ */
+export function coalesceMachineToLocal(selfId: string): void {
+  if (selfId === LOCAL_CONNECTION_ID) return;
+  for (const window of framesHolding(selfId)) {
+    if (window.isDestroyed() || isTabWindow(window)) continue;
+    const rail = readWindowRail(window);
+    if (!rail.machineIds.includes(selfId)) continue;
+    if (transitionOf(window).pendingId === selfId) clearPending(window);
+    if (rail.machineIds.includes(LOCAL_CONNECTION_ID)) {
+      if (rail.selectedId === selfId) {
+        writeWindowRail(window, { machineIds: rail.machineIds, selectedId: LOCAL_CONNECTION_ID });
+      }
+      removeMachine(window, selfId);
+      continue;
+    }
+    const machineIds = rail.machineIds.map((id) => (id === selfId ? LOCAL_CONNECTION_ID : id));
+    const selectedId = rail.selectedId === selfId ? LOCAL_CONNECTION_ID : rail.selectedId;
+    const routes = restoredRoutes.get(window);
+    const preservedRoute = liveRestorableRouteOf(window, selfId) ?? routes?.get(selfId);
+    if (preservedRoute) {
+      const targetRoutes = routes ?? new Map<string, string>();
+      if (!routes) restoredRoutes.set(window, targetRoutes);
+      if (!targetRoutes.has(LOCAL_CONNECTION_ID)) {
+        targetRoutes.set(LOCAL_CONNECTION_ID, preservedRoute);
+      }
+    }
+    routes?.delete(selfId);
+    writeWindowRail(window, { machineIds, selectedId });
+    applySelection(window);
+    destroyView(window, selfId);
+    broadcastState(window);
+    releaseMachine(selfId);
+  }
+  for (const window of getAppWindows()) {
+    const aside = getFrameMachinesAside(window);
+    if (!aside?.includes(selfId) || window.isDestroyed()) continue;
+    const next: string[] = [];
+    for (const rawId of aside) {
+      const id = rawId === selfId ? LOCAL_CONNECTION_ID : rawId;
+      if (!next.includes(id)) next.push(id);
+    }
+    setFrameMachinesAside(window, next);
+    mainEvents.emit('frame-layout-changed', window);
   }
 }
 
@@ -850,6 +1118,7 @@ function resetWindow(window: BrowserWindowType): void {
   clearTransition(window);
   writeWindowRail(window, { machineIds: [keep], selectedId: keep });
   setFrameMachinesAside(window, rail.machineIds);
+  layoutViews(window);
   applySelection(window);
   for (const id of [...viewsOf(window).keys()]) if (id !== keep) destroyView(window, id);
   for (const id of rail.machineIds) if (id !== keep) releaseMachine(id);
@@ -880,6 +1149,7 @@ function restoreMachinesAside(window: BrowserWindowType): void {
   const machineIds = aside.slice(0, MACHINE_RAIL_MAX_MACHINES);
   if (!machineIds.includes(rail.selectedId)) machineIds[machineIds.length - 1] = rail.selectedId;
   writeWindowRail(window, { machineIds, selectedId: rail.selectedId });
+  layoutViews(window);
   const others = machineIds.filter((id) => id !== rail.selectedId);
   void startOthers(window, rail.selectedId, others).catch((error: unknown) =>
     logger.warn("Failed to start a frame's other machines", {
@@ -904,9 +1174,9 @@ function windowOf(sender: Electron.WebContents): BrowserWindowType {
 }
 
 /**
- * The frame whose machine view sent a request. Requests that change a frame's
- * rail, or report a view's progress, must come from one of its machine views:
- * not the frame page (which only reads the backdrop) or any other renderer.
+ * The frame whose machine view sent a request. Requests that report a machine
+ * view's own progress (ready, shown, health, backdrop) must come from one of
+ * its machine views, never the frame page.
  */
 function viewWindowOf(sender: Electron.WebContents): BrowserWindowType {
   const window = windowOf(sender);
@@ -916,6 +1186,136 @@ function viewWindowOf(sender: Electron.WebContents): BrowserWindowType {
   return window;
 }
 
+/**
+ * The frame whose standalone frame page sent a request.
+ */
+function framePageWindowOf(sender: Electron.WebContents): BrowserWindowType {
+  const window = windowOf(sender);
+  if (!isFrameWindow(window) || window.webContents !== sender) {
+    throw new Error('Only the frame page may send this request');
+  }
+  return window;
+}
+
+/**
+ * The frame whose frame page OR one of its machine views sent a rail command
+ * (e.g. select/reorder from the standalone rail, or keyboard shortcuts from a view).
+ */
+function railCallerWindowOf(sender: Electron.WebContents): BrowserWindowType {
+  const window = windowOf(sender);
+  if (
+    !isFrameWindow(window) ||
+    (window.webContents !== sender && !isMachineViewOf(window, sender))
+  ) {
+    throw new Error('Only this frame or one of its machine views may send this request');
+  }
+  return window;
+}
+
+function formatFallbackMachineLabel(record: {
+  id: string;
+  isLocal: boolean;
+  guest?: boolean;
+  label: string;
+  hostname?: string | null;
+  host?: string | null;
+  port?: number | null;
+}): string {
+  if (record.guest) return record.hostname?.trim() || record.label || record.id;
+  if (record.isLocal) return 'This computer';
+  const label = record.label.trim();
+  const address = record.host && record.port != null ? `${record.host}:${record.port}` : '';
+  const configured = label && label !== address ? label : '';
+  return configured || record.hostname?.trim() || label || address || record.id;
+}
+
+async function popupNativeAddMenu(window: BrowserWindowType, y: number): Promise<void> {
+  if (window.isDestroyed()) return;
+  const directory = await readDirectorySafe();
+  if (window.isDestroyed()) return;
+  const rail = readWindowRail(window);
+  const inRail = new Set(rail.machineIds);
+  const template: MenuItemConstructorOptions[] = [];
+  const candidates = directory.connections.filter(
+    (c) => !c.displayOnly && c.daemonMode !== 'node' && !inRail.has(c.id),
+  );
+  if (candidates.length > 0) {
+    template.push({ label: 'Add machine', enabled: false });
+    for (const candidate of candidates) {
+      template.push({
+        label: formatFallbackMachineLabel(candidate),
+        click: () => void addMachine(window, candidate.id).catch(() => {}),
+      });
+    }
+  }
+  const guestCandidates = directory.guestSessions.filter((g) => !inRail.has(g.id));
+  if (guestCandidates.length > 0) {
+    if (template.length > 0) template.push({ type: 'separator' });
+    template.push({ label: 'Guest sessions', enabled: false });
+    for (const guest of guestCandidates) {
+      template.push({
+        label: guest.hostname?.trim() || guest.label || guest.id,
+        click: () => void addMachine(window, guest.id).catch(() => {}),
+      });
+    }
+  }
+  if (rail.machineIds.length > 0) {
+    if (template.length > 0) template.push({ type: 'separator' });
+    template.push({ label: 'Remove from rail', enabled: false });
+    const snapshot = buildFrameRailSnapshot(window, directory);
+    for (const item of snapshot.items) {
+      template.push({
+        label: formatFallbackMachineLabel(item),
+        click: () => removeMachine(window, item.id),
+      });
+    }
+  }
+  if (template.length === 0) return;
+  Menu.buildFromTemplate(template).popup({
+    window,
+    x: MACHINE_RAIL_WIDTH_PX,
+    y: Math.max(0, Math.round(y)),
+  });
+}
+
+async function popupNativeItemMenu(
+  window: BrowserWindowType,
+  id: string,
+  y: number,
+): Promise<void> {
+  if (window.isDestroyed()) return;
+  const directory = await readDirectorySafe();
+  if (window.isDestroyed()) return;
+  const item = buildFrameRailSnapshot(window, directory).items.find((entry) => entry.id === id);
+  if (!item) return;
+  const statusLabel =
+    item.status === 'connected'
+      ? 'Connected'
+      : item.status === 'connecting'
+        ? 'Connecting'
+        : 'Standby';
+  const template: MenuItemConstructorOptions[] = [
+    { label: `Status: ${statusLabel}`, enabled: false },
+    { type: 'separator' },
+  ];
+  if (item.updatable && deps?.updateBackend) {
+    template.push({
+      label: item.updating ? 'Updating…' : 'Update daemon',
+      enabled: !item.updating,
+      click: () => void deps?.updateBackend?.(id).catch(() => {}),
+    });
+  }
+  template.push({
+    label: 'Remove from rail',
+    click: () => removeMachine(window, id),
+  });
+  Menu.buildFromTemplate(template).popup({
+    window,
+    x: MACHINE_RAIL_WIDTH_PX,
+    y: Math.max(0, Math.round(y)),
+  });
+}
+
 function assertEnabled(): void {
   if (!isMachineRailEnabled()) throw new Error('The machine rail is turned off');
 }
@@ -923,8 +1323,19 @@ function assertEnabled(): void {
 export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
   connectedFeed?.();
   connectedFeed = null;
+  directoryListenersDisposer?.();
+  directoryListenersDisposer = null;
   for (const wait of [...connectionWaits]) wait.finish(null);
   deps = railDeps;
+  const onDirectoryChanged = (): void => refreshAllFrameRails();
+  const disposers = [
+    mainEvents.on('connections-changed', onDirectoryChanged),
+    mainEvents.on('guest-sessions-changed', onDirectoryChanged),
+    mainEvents.on('machine-rail-updating-changed', onDirectoryChanged),
+  ];
+  directoryListenersDisposer = () => {
+    for (const dispose of disposers) dispose();
+  };
   setMachineRailRendererStarter(startRendererFor);
   setMachineRailShower(showRailMachineFor);
   setFrameOpener(openFrame);
@@ -941,12 +1352,24 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
     ),
   );
   ipcMain.handle(
+    MACHINE_RAIL.GET_FRAME_RAIL,
+    createValidatedHandler(
+      EmptySchema,
+      async (event) => {
+        const window = framePageWindowOf(event.sender);
+        const directory = await readDirectorySafe();
+        return buildFrameRailSnapshot(window, directory);
+      },
+      MACHINE_RAIL.GET_FRAME_RAIL,
+    ),
+  );
+  ipcMain.handle(
     MACHINE_RAIL.SELECT,
     createValidatedHandler(
       MachineRailMachineSchema,
       async (event, { id }) => {
         assertEnabled();
-        return selectMachine(viewWindowOf(event.sender), id);
+        return selectMachine(railCallerWindowOf(event.sender), id);
       },
       MACHINE_RAIL.SELECT,
     ),
@@ -979,9 +1402,100 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
       MachineRailReorderSchema,
       async (event, { machineIds }) => {
         assertEnabled();
-        return reorderMachines(viewWindowOf(event.sender), machineIds);
+        return reorderMachines(railCallerWindowOf(event.sender), machineIds);
       },
       MACHINE_RAIL.REORDER,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.OPEN_ADD_MENU,
+    createValidatedHandler(
+      MachineRailOpenAddMenuSchema,
+      async (event, { y }) => {
+        assertEnabled();
+        const window = framePageWindowOf(event.sender);
+        const { selectedId } = readWindowRail(window);
+        if (
+          isMachineReady(window, selectedId) &&
+          sendPopupCommand(window, { kind: 'add-menu', y })
+        ) {
+          const shown = getShownRendererWebContents(window);
+          if (window.isFocused() && shown !== window.webContents && !shown.isDestroyed()) {
+            shown.focus();
+          }
+          return { ok: true };
+        }
+        await popupNativeAddMenu(window, y);
+        return { ok: true };
+      },
+      MACHINE_RAIL.OPEN_ADD_MENU,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.OPEN_ITEM_MENU,
+    createValidatedHandler(
+      MachineRailOpenItemMenuSchema,
+      async (event, { id, y }) => {
+        assertEnabled();
+        const window = framePageWindowOf(event.sender);
+        const { selectedId, machineIds } = readWindowRail(window);
+        if (!machineIds.includes(id)) return { ok: true };
+        if (
+          isMachineReady(window, selectedId) &&
+          sendPopupCommand(window, { kind: 'item-menu', id, y })
+        ) {
+          const shown = getShownRendererWebContents(window);
+          if (window.isFocused() && shown !== window.webContents && !shown.isDestroyed()) {
+            shown.focus();
+          }
+          return { ok: true };
+        }
+        await popupNativeItemMenu(window, id, y);
+        return { ok: true };
+      },
+      MACHINE_RAIL.OPEN_ITEM_MENU,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.SET_TOOLTIP,
+    createValidatedHandler(
+      MachineRailSetTooltipSchema,
+      async (event, { tooltip }) => {
+        const window = framePageWindowOf(event.sender);
+        sendPopupCommand(
+          window,
+          tooltip
+            ? { kind: 'tooltip', label: tooltip.label, y: tooltip.y }
+            : { kind: 'tooltip-clear' },
+        );
+        return { ok: true };
+      },
+      MACHINE_RAIL.SET_TOOLTIP,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.CLOSE_POPUPS,
+    createValidatedHandler(
+      EmptySchema,
+      async (event) => {
+        const window = framePageWindowOf(event.sender);
+        sendPopupCommand(window, { kind: 'close' });
+        return { ok: true };
+      },
+      MACHINE_RAIL.CLOSE_POPUPS,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.FOCUS_SHOWN,
+    createValidatedHandler(
+      EmptySchema,
+      async (event) => {
+        const window = framePageWindowOf(event.sender);
+        const shown = getShownRendererWebContents(window);
+        if (shown !== window.webContents && !shown.isDestroyed()) shown.focus();
+        return { ok: true };
+      },
+      MACHINE_RAIL.FOCUS_SHOWN,
     ),
   );
   ipcMain.handle(

@@ -4,6 +4,7 @@
   import { onMount, tick } from 'svelte';
   import type { Snippet } from 'svelte';
   import Portal from './Portal.svelte';
+  import type { PortalLayer } from '$lib/components/ui/portal-layers';
   import { scheduleLayoutRead, type CancelLayoutTask } from '$lib/utils/layout-phases';
   import { crispOut, springIn } from '$lib/motion';
   import {
@@ -22,6 +23,8 @@
     anchorElement?: HTMLElement | null;
     /** Render in normal flow without a portal or positioning observers. */
     staticPosition?: boolean;
+    /** Semantic stacking layer when portaled (defaults to `popover`, below modals). */
+    layer?: PortalLayer;
     class?: string;
     children?: Snippet;
     onmouseenter?: (event: MouseEvent) => void;
@@ -36,6 +39,7 @@
     absolute = false,
     anchorElement = null,
     staticPosition = false,
+    layer = 'popover',
     class: className = '',
     children,
     onmouseenter,
@@ -241,7 +245,7 @@
     {id}
     bind:this={cardEl}
     class={positionClass +
-      ` z-50 w-64 flex flex-col overflow-y-auto border border-border pointer-events-auto ${surfaceClass} ` +
+      ` z-(--layer-popover) w-64 flex flex-col overflow-y-auto border border-border pointer-events-auto ${surfaceClass} ` +
       className}
     data-static-position
     data-surface-level={surface}
@@ -254,7 +258,7 @@
     {id}
     bind:this={cardEl}
     class={positionClass +
-      ` z-50 w-64 flex flex-col border border-border pointer-events-none ${surfaceClass} ` +
+      ` z-(--layer-popover) w-64 flex flex-col border border-border pointer-events-none ${surfaceClass} ` +
       className}
     data-surface-level={surface}
     style:position-anchor={anchor}
@@ -284,12 +288,12 @@
     {@render children?.()}
   </div>
 {:else}
-  <Portal zIndex={50}>
+  <Portal {layer}>
     <div
       {id}
       bind:this={cardEl}
       class={positionClass +
-        ` z-50 w-64 flex flex-col overflow-y-auto border border-border pointer-events-auto ${surfaceClass} ` +
+        ` w-64 flex flex-col overflow-y-auto border border-border pointer-events-auto ${surfaceClass} ` +
         className}
       data-surface-level={surface}
       style={measuredStyle}

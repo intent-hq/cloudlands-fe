@@ -232,7 +232,7 @@ export function findBaselineGrowth(committed, checkedOut, renames = new Map()) {
   return compareCounts(moved, checkedOut).grown;
 }
 
-function runTsc(root, { tsconfig, heapMb = DEFAULT_HEAP_MB }) {
+function runTsc(root, { tsconfig, heapMb = DEFAULT_HEAP_MB }, name) {
   const tsc = createRequire(import.meta.url).resolve('typescript/bin/tsc');
   const args = [
     `--max-old-space-size=${heapMb}`,
@@ -243,6 +243,13 @@ function runTsc(root, { tsconfig, heapMb = DEFAULT_HEAP_MB }) {
     '--pretty',
     'false',
   ];
+  if (name) {
+    args.push(
+      '--incremental',
+      '--tsBuildInfoFile',
+      `.cache/type-check/test-types-${name}.tsbuildinfo`,
+    );
+  }
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
@@ -274,7 +281,7 @@ export async function checkTestTypes({
   let ok = true;
   for (const name of names) {
     // Sequential: two programs at once would hold both heaps (see PROJECTS).
-    const { code, output } = await run(root, projects[name]);
+    const { code, output } = await run(root, projects[name], name);
     const { tsconfig, label } = projects[name];
     const { byFile, global } = parseDiagnostics(output, root);
     // Config or environment errors have no file to baseline. tsc exits 0 or, with

@@ -663,7 +663,7 @@
 {#if embedded}
   {@render pickerBody()}
 {:else if isOpen}
-  <Portal target={popupOwner?.target() ?? 'body'} zIndex={60}>
+  <Portal target={popupOwner?.target() ?? 'body'} layer="popover">
     {@render pickerBody()}
   </Portal>
 {/if}

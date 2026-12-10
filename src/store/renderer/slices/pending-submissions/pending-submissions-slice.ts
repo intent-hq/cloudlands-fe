@@ -115,13 +115,23 @@ function observe(
   now: number,
 ): PendingSubmissionEntry {
   if (!entry.supported) return entry;
-  const ids = rows.flatMap((row) => evidenceSubmissionIds(row, entry.scope.principalId));
+  const activeRows =
+    kind === 'processing'
+      ? rows.filter((row) => {
+          const rowIds = evidenceSubmissionIds(row, entry.scope.principalId);
+          return (
+            rowIds.length > 0 &&
+            !rowIds.every((id) => getItem(entry.tombstones, id)?.reason === 'history')
+          );
+        })
+      : rows;
+  const ids = activeRows.flatMap((row) => evidenceSubmissionIds(row, entry.scope.principalId));
   const next = retireSubmissions(entry, ids, kind, now);
   let processing = kind === 'queue' && entry.attemptActive ? entry.processing : next.processing;
   if (kind === 'processing') {
     // A scoped full processing event is current trusted evidence in its own right,
     // including work admitted by another view or queued longer than terminal TTL.
-    const snapshots = rows.filter(
+    const snapshots = activeRows.filter(
       (row): row is QueuedMessage =>
         typeof row.id === 'string' &&
         typeof row.content === 'string' &&
@@ -335,7 +345,8 @@ pendingSubmissionsReducer.with(
         queueFresh: kind === 'queue',
         historyFresh: false,
         refreshNeeded: kind !== 'queue' || unresolved,
-        attemptActive: kind === 'processing' || entry.attemptActive,
+        attemptActive:
+          (kind === 'processing' && getItems(next.processing).length > 0) || entry.attemptActive,
       };
     }),
 );
@@ -363,8 +374,13 @@ pendingSubmissionsReducer.with(pendingReadCompleted, (state, { payload: [read, r
     const next = observe(entry, read.kind, rows, now);
     const queueFresh = read.kind === 'queue' || next.queueFresh;
     const historyFresh = read.kind === 'history' || next.historyFresh;
+    const processing =
+      queueFresh && historyFresh && !next.attemptActive
+        ? createCollection('id', [] as QueuedMessage[])
+        : next.processing;
     return {
       ...next,
+      processing,
       queueFresh,
       historyFresh,
       observationVersion: entry.observationVersion + 1,

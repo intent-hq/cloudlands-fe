@@ -14,7 +14,7 @@ export interface HomeLineageNode {
   workspace: Workspace;
   column: number;
   row: number;
-  /** Kept only as an ancestor of a match: drawn faded, as context. */
+  /** Kept only as an ancestor or descendant of a match: drawn faded, as context. */
   context: boolean;
 }
 
@@ -68,8 +68,8 @@ function hasHomeLineage(workspaces: readonly Workspace[]): boolean {
 
 /**
  * Lay out the lineage trees of `workspaces` (Home's scope, in Home's order: roots keep it).
- * Only matches of the Home filter and search (`matchIds`) and their ancestors are drawn; an
- * ancestor that does not match is context. A match's children appear only when they match.
+ * Matches of the Home filter and search (`matchIds`) keep both their ancestors and their
+ * descendants; any relative that does not match is drawn faded as context.
  */
 export function layoutHomeLineage(
   workspaces: readonly Workspace[],
@@ -79,6 +79,7 @@ export function layoutHomeLineage(
   const byId = new Map<string, Workspace>(members.map((workspace) => [workspace.id, workspace]));
   const children = childrenIndex(members);
   const keep = new Set<string>();
+  const descendantsVisited = new Set<string>();
   for (const workspace of members) {
     if (!matchIds.has(workspace.id)) continue;
     const seen = new Set<string>();
@@ -89,6 +90,16 @@ export function layoutHomeLineage(
     ) {
       seen.add(current.id);
       keep.add(current.id);
+    }
+    const stack: Workspace[] = [workspace];
+    while (stack.length) {
+      const current = stack.pop();
+      if (!current || descendantsVisited.has(current.id)) continue;
+      descendantsVisited.add(current.id);
+      keep.add(current.id);
+      for (const child of children.get(current.id) ?? []) {
+        if (!descendantsVisited.has(child.id)) stack.push(child);
+      }
     }
   }
 
@@ -136,8 +147,8 @@ export function homeLineageView<View extends string>(
 }
 
 /**
- * The faded context cards the Lineage view draws (ancestors of a match that do not match).
- * Home selects and previews them like any card, so they join its selectable workspaces.
+ * The faded context cards the Lineage view draws (non-matching ancestors and descendants of a
+ * match). Home selects and previews them like any card, so they join its selectable workspaces.
  */
 export function homeLineageContext(
   view: string,

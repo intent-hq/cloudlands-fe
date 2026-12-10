@@ -1,7 +1,9 @@
 /** @vitest-environment jsdom */
 import { cleanup, render } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import OperationalPanelHost from './OperationalPanelHost.svelte';
+import OperationalWindowReactivityHost from './OperationalWindowReactivityHost.svelte';
 import type { AgentMessage } from '$shared/types';
 import { groupContentBlocks } from '$lib/utils/messageParser';
 import { normalizeResponseGroups } from '../response-group-blocks';
@@ -1013,4 +1015,109 @@ it('does not let a retired entrance watcher clear a transferred row measurement'
   frame();
   watcher.destroy();
   expect(panel.measuredHeight(entry.key)).toBe(28);
+});
+
+describe('OperationalWindow reactivity after row eviction', () => {
+  type ReactivityRowItem = { key: string; kind: 'tool'; estimatedHeight: number };
+  type PanelOwner = ReturnType<typeof provideOperationalPanel>;
+
+  function mockWindowRect(container: HTMLElement, top: number) {
+    const windowEl = container.querySelector<HTMLElement>('[data-operational-window="main"]');
+    if (!windowEl) throw new Error('Expected main operational window');
+    vi.spyOn(windowEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 600, 1680));
+    Object.defineProperty(windowEl, 'offsetWidth', { configurable: true, value: 600 });
+    Object.defineProperty(windowEl, 'offsetHeight', { configurable: true, value: 1680 });
+    for (const row of windowEl.querySelectorAll<HTMLElement>('[data-operational-window-key]')) {
+      vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 600, 28));
+    }
+    return windowEl;
+  }
+
+  async function runFrames(container: HTMLElement, top: number, count: number) {
+    for (let i = 0; i < count; i++) {
+      mockWindowRect(container, top);
+      frame();
+      await tick();
+    }
+  }
+
+  it('keeps rendering newly admitted rows after eviction and an items estimate update', async () => {
+    const initialItems: ReactivityRowItem[] = Array.from({ length: 60 }, (_, index) => ({
+      key: `row-${index}`,
+      kind: 'tool',
+      estimatedHeight: index >= 50 ? 1 : 28,
+    }));
+    let owner!: PanelOwner;
+    const onReady = (p: PanelOwner) => (owner = p);
+    const view = render(OperationalWindowReactivityHost, {
+      items: initialItems,
+      teardownTick: 0,
+      ready: onReady,
+    });
+    expect(owner).toBeDefined();
+    // Place the top rows in the viewport and admit them.
+    await runFrames(view.container, 0, 6);
+    expect(view.container.querySelector('[data-test-row="row-0"]')).not.toBeNull();
+
+    // Scroll far down so row-0 is evicted during a single frame publish while a
+    // derived read happens inside its teardown, then immediately update items
+    // before another frame publish can run (as tool entrance settlement does).
+    mockWindowRect(view.container, -1350);
+    frame();
+    await tick();
+    expect(view.container.querySelector('[data-test-row="row-0"]')).toBeNull();
+
+    // Update estimatedHeight on the tail rows (as tool entrance settlement does).
+    const settledItems: ReactivityRowItem[] = initialItems.map((item) => ({
+      ...item,
+      estimatedHeight: 28,
+    }));
+    await view.rerender({ items: settledItems, teardownTick: 1, ready: onReady });
+
+    // Admit the tail rows at the bottom of the window.
+    await runFrames(view.container, -1400, 12);
+    expect(owner.policy.snapshot().mountedKeys).toContain('row-59');
+    expect(view.container.querySelector('[data-test-row="row-59"]')).not.toBeNull();
+  });
+
+  it('keeps rendering newly admitted rows after eviction and a sibling window attach displacement', async () => {
+    const initialItems: ReactivityRowItem[] = Array.from({ length: 60 }, (_, index) => ({
+      key: `row-${index}`,
+      kind: 'tool',
+      estimatedHeight: 28,
+    }));
+    let owner!: PanelOwner;
+    const onReady = (p: PanelOwner) => (owner = p);
+    const view = render(OperationalWindowReactivityHost, {
+      items: initialItems,
+      teardownTick: 0,
+      ready: onReady,
+    });
+    expect(owner).toBeDefined();
+    await runFrames(view.container, 0, 6);
+    expect(view.container.querySelector('[data-test-row="row-0"]')).not.toBeNull();
+
+    // Evict top rows in a single frame with a derived read in teardown, then
+    // immediately mount a sibling OperationalWindow that displaces a key.
+    mockWindowRect(view.container, -1200);
+    frame();
+    await tick();
+    expect(view.container.querySelector('[data-test-row="row-0"]')).toBeNull();
+
+    // Mount a sibling OperationalWindow that displaces one key from the main window.
+    await view.rerender({
+      items: initialItems,
+      teardownTick: 1,
+      showSecond: true,
+      secondItems: [{ key: 'row-45', kind: 'tool', estimatedHeight: 28 }],
+      ready: onReady,
+    });
+    await tick();
+    expect(view.container.querySelector('[data-test-row="row-45"]')).toBeNull();
+
+    // Subsequent frame admission on the main window must still render new rows.
+    await runFrames(view.container, -1400, 12);
+    expect(owner.policy.snapshot().mountedKeys).toContain('row-59');
+    expect(view.container.querySelector('[data-test-row="row-59"]')).not.toBeNull();
+  });
 });

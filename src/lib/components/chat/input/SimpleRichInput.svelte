@@ -19,7 +19,7 @@
   import { createLogger } from '$lib/utils/client-logger';
   import { electronAPI } from '$lib/electron-bridge';
   import { isElectronPlatform } from '$lib/utils/platform-capabilities';
-  import { base64ByteSize } from '$lib/utils/image-actions';
+  import { base64ByteSize, base64ToBlob } from '$lib/utils/image-actions';
   import { IPC_CHANNELS } from '$shared/ipc-registry';
   import DockComposerCapturePicker from '$features/hud/components/DockComposerCapturePicker.svelte';
   import ChatScreenshotEditor from './ChatScreenshotEditor.svelte';
@@ -37,6 +37,7 @@
     ChatScreenshotPixels,
     DockNativeResult,
   } from '$shared/dock-evidence';
+  import { dockCaptureModesFor } from '$shared/dock-evidence';
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
   import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
   import {
@@ -97,7 +98,7 @@
   import { registerEnhancingComposer } from './enhance-escape';
   import type { StackedMenuGroup } from '$lib/components/ui/menu';
   import { parseImageDataUrl } from './image-data-url';
-  import { isSupportedImageMimeType } from './image-attachment-format';
+  import { canonicalImageMimeType, isSupportedImageMimeType } from './image-attachment-format';
   import {
     selectAgentSkillsMachine,
     selectAgentSkillsNodeState,
@@ -254,6 +255,8 @@
     externalDropTarget?: boolean;
     onsubmit?: (value: string) => void;
     onforcesubmit?: (value: string) => void; // Interrupt streaming and send immediately
+    /** Called on `chat.force-send` when the composer is blank, to send queued messages immediately. */
+    onforcesubmitqueued?: () => void;
     onenhance?: () => void | Promise<void>;
     onstop?: () => void;
     /** Cancel callback for edit mode */
@@ -351,6 +354,7 @@
     externalDropTarget = false,
     onsubmit,
     onforcesubmit,
+    onforcesubmitqueued,
     onenhance,
     onstop,
     oncancel,
@@ -475,8 +479,8 @@
   const creation$ = selectWorkspaceCreationVisible();
   const admitted = $derived(workspace?.id ? !!$participation$ : $creation$);
   const screenshotAvailable = $derived(enableScreenshotCapture && admitted && isElectronPlatform());
-  const screenshotModesAvailable = $derived(
-    screenshotAvailable && electronAPI().platform === 'darwin',
+  const screenshotModes = $derived(
+    screenshotAvailable ? dockCaptureModesFor(electronAPI().platform) : undefined,
   );
   const imageMaxBytes = $derived(
     workspace?.id === CHIEF_WORKSPACE_ID ? INLINE_IMAGE_MAX_BYTES : REFERENCE_IMAGE_MAX_BYTES,
@@ -487,7 +491,13 @@
   );
   let screenshotMode = $state<DockCaptureMode>('fullscreen');
   let screenshotRevision = $state(0);
-  let screenshotReview = $state.raw<{ id: string; pixels: ChatScreenshotPixels } | null>(null);
+  /** The open screenshot editor: a new capture, or an attached image (`replaceId`) edited again. */
+  let screenshotReview = $state.raw<{
+    id: string;
+    pixels: ChatScreenshotPixels;
+    replaceId?: string;
+    name?: string;
+  } | null>(null);
   let screenshotRequest = $state.raw<{
     workspaceId: string | undefined;
     agentId: string | undefined;
@@ -649,6 +659,12 @@
     return tiptap?.insertPlainText(text) ?? false;
   }
 
+  /** Append text at the end of the composer (preserving existing draft content) and focus at the end. */
+  export function appendText(text: string): boolean {
+    if (disposed || inputLocked || (disabled && !editableWhileDisabled)) return false;
+    return tiptap?.appendPlainText(text) ?? false;
+  }
+
   // Export clear method for parent components
   /** The text the editor holds now, including just-committed screen evidence. */
   export function getValue(): string {
@@ -678,6 +694,7 @@
     }
     updateValue('');
     contextItems = [];
+    hasInlineImages = false;
   }
 
   // Export setContent method for parent components (e.g., suggested prompts)
@@ -1052,12 +1069,26 @@
 
   function handleForceSubmit() {
     if (screenReferences && !deferScreenEvidenceFlush && !flushScreenEvidence()) return;
-    if (!canSend || disabled || inputLocked || isEnhancing) {
+    if (disabled || inputLocked || isEnhancing) {
       return;
     }
-    handleCancelEnhance();
-    // Force submit interrupts streaming and sends immediately
-    onforcesubmit?.(value);
+    if (canSend) {
+      handleCancelEnhance();
+      // Force submit interrupts streaming and sends immediately
+      onforcesubmit?.(value);
+      return;
+    }
+    if (
+      !editMode &&
+      admitted &&
+      !hasComposerContent &&
+      !pendingContent &&
+      !screenshotRequest &&
+      !micRecording &&
+      !micTranscribing
+    ) {
+      onforcesubmitqueued?.();
+    }
   }
 
   async function handleEnhancePrompt() {
@@ -1189,7 +1220,89 @@
   ) => Promise<DockNativeResult<ChatScreenshotPixels>>;
 
   function canStartScreenshot(): boolean {
-    return !screenshotRequest && screenshotAvailable && !disabled && !inputLocked && !disposed;
+    return (
+      !screenshotRequest &&
+      !screenshotReview &&
+      screenshotAvailable &&
+      !disabled &&
+      !inputLocked &&
+      !disposed
+    );
+  }
+
+  // Static formats the editor can redraw; a GIF would lose its animation.
+  const EDITABLE_IMAGE_TYPES: readonly ChatScreenshotPixels['mimeType'][] = [
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+  ];
+
+  function editableImageType(item: ContextItem): ChatScreenshotPixels['mimeType'] | undefined {
+    const mimeType = canonicalImageMimeType(item.imageMimeType);
+    return item.imageData ? EDITABLE_IMAGE_TYPES.find((type) => type === mimeType) : undefined;
+  }
+
+  /** Reopen an attached image in the screenshot editor; saving replaces it in place. */
+  async function editImageAttachment(id: string): Promise<void> {
+    const item = contextItems.find((candidate) => candidate.id === id);
+    const mimeType = item && editableImageType(item);
+    if (!item?.imageData || !mimeType) return;
+    if (screenshotRequest || screenshotReview || disabled || inputLocked || disposed) return;
+    let size: { width: number; height: number };
+    try {
+      const bitmap = await createImageBitmap(base64ToBlob(item.imageData, mimeType));
+      size = { width: bitmap.width, height: bitmap.height };
+      bitmap.close();
+    } catch (error) {
+      logger.warn('Could not open image attachment for editing', { error });
+      return;
+    }
+    if (screenshotRequest || screenshotReview || disposed) return;
+    if (!contextItems.some((candidate) => candidate.id === id)) return;
+    screenshotReview = {
+      id: crypto.randomUUID(),
+      pixels: { base64: item.imageData, mimeType, ...size },
+      replaceId: id,
+      name: item.label,
+    };
+  }
+
+  async function replaceImageAttachment(file: File): Promise<boolean> {
+    const review = screenshotReview;
+    const replaceId = review?.replaceId;
+    if (!review || !replaceId || disposed) return false;
+    const items = await imageFilesToContextItems([file], {
+      maxBytes: imageMaxBytes,
+      signal: lifetimeAborter.signal,
+    });
+    if (disposed || screenshotReview !== review) return false;
+    const others = contextItems.filter((item) => item.id !== replaceId);
+    const [edited] = admitImageItems(others, items, imageMaxBytes);
+    if (!edited) return false;
+    // Keep the chip's id so it stays in place in the row.
+    // Removed elsewhere (another window shares the draft): never bring it back.
+    if (!contextItems.some((item) => item.id === replaceId)) {
+      screenshotReview = null;
+      return false;
+    }
+    const replacement = { ...edited, id: replaceId };
+    contextItems = contextItems.map((item) => (item.id === replaceId ? replacement : item));
+    oncontextRemove?.(replaceId);
+    oncontextAdd?.(replacement);
+    screenshotReview = null;
+    return true;
+  }
+
+  $effect(() => {
+    const replaceId = screenshotReview?.replaceId;
+    if (replaceId && !contextItems.some((item) => item.id === replaceId)) screenshotReview = null;
+  });
+
+  function deleteEditedImage(): void {
+    const replaceId = screenshotReview?.replaceId;
+    screenshotReview = null;
+    if (replaceId && contextItems.some((item) => item.id === replaceId))
+      removeContextItem(replaceId);
   }
 
   function takeScreenshot(mode: DockCaptureMode): Promise<void> | undefined {
@@ -2106,6 +2219,9 @@
             imageData={item.imageData}
             imageMimeType={item.imageMimeType}
             onRemove={removeContextItem}
+            onEdit={editableImageType(item) && !disabled && !inputLocked
+              ? (id) => void editImageAttachment(id)
+              : undefined}
             variant="thumbnail"
           />
         {/each}
@@ -2311,7 +2427,7 @@
             surface="chat"
             state={{
               captureMode: screenshotMode,
-              captureModesAvailable: screenshotModesAvailable,
+              captureModes: screenshotModes,
               capturePending: !!screenshotRequest && !screenshotReview,
               captureRevision: screenshotRevision,
               captureTooltip:
@@ -2467,8 +2583,10 @@
       agentId={agentId ?? ''}
       pixels={screenshotReview.pixels}
       maxBytes={imageMaxBytes}
-      onAttach={attachScreenshot}
-      onDelete={cancelScreenshot}
+      name={screenshotReview.name}
+      onAttach={screenshotReview.replaceId ? replaceImageAttachment : attachScreenshot}
+      onDelete={screenshotReview.replaceId ? deleteEditedImage : cancelScreenshot}
+      onClose={screenshotReview.replaceId ? () => (screenshotReview = null) : undefined}
       onFocusReturn={() => void restoreComposerFocus()}
     />
   {/key}

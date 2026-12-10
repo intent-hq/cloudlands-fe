@@ -2338,10 +2338,14 @@ agentSessionReducer.with(prependHistoryMessages, (state, { payload: [agentId, me
   // count (floor 0). An estimate only — oldestReached pins it to exactly 0.
   const startOrdinalEstimate = shiftStartOrdinalForPrepend(existing, merged);
   if (merged.length <= HISTORY_SEGMENT_MAX) {
+    const { trailingBoundaryMessage: _droppedBoundary, ...rest } = existing;
     return setHistorySegment(state, agentId, {
-      ...existing,
+      ...rest,
       messages: merged,
       startOrdinalEstimate,
+      ...(existing.detachedFromTail && existing.trailingBoundaryMessage
+        ? { trailingBoundaryMessage: existing.trailingBoundaryMessage }
+        : {}),
     });
   }
   // Past the cap: prune from the NEWEST side (viewport is walking up). The
@@ -2355,6 +2359,7 @@ agentSessionReducer.with(prependHistoryMessages, (state, { payload: [agentId, me
     messages: merged.slice(0, HISTORY_SEGMENT_MAX),
     detachedFromTail: true,
     startOrdinalEstimate,
+    trailingBoundaryMessage: merged[HISTORY_SEGMENT_MAX],
     ...(startOrdinalEstimate === undefined
       ? { holeRowsEstimate: (existing.holeRowsEstimate ?? 0) + prunedNewer }
       : {}),
@@ -2385,7 +2390,11 @@ agentSessionReducer.with(
         ? undefined
         : Math.max(0, existing.holeRowsEstimate - (merged.length - existing.messages.length));
     if (merged.length <= HISTORY_SEGMENT_MAX) {
-      const { holeRowsEstimate: _dropped, ...rest } = existing;
+      const {
+        holeRowsEstimate: _dropped,
+        trailingBoundaryMessage: _droppedBoundary,
+        ...rest
+      } = existing;
       return setHistorySegment(state, agentId, {
         ...rest,
         messages: merged,

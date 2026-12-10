@@ -3,7 +3,6 @@
   import { Button } from '$lib/components/ui/button';
   import DockComposerIcon from './DockComposerIcon.svelte';
   import DockCaptureModeMenu, { DOCK_CAPTURE_GLYPHS } from './DockCaptureModeMenu.svelte';
-  import { DOCK_CAPTURE_MODES } from '$shared/dock-evidence';
   import type {
     DockComposerCaptureMode,
     DockComposerMediaLabels,
@@ -24,7 +23,7 @@
     state: Pick<
       DockComposerMediaState,
       | 'captureMode'
-      | 'captureModesAvailable'
+      | 'captureModes'
       | 'captureRevision'
       | 'capturePending'
       | 'captureDisabled'
@@ -55,10 +54,10 @@
   const blocked = $derived(disabled || !!media.captureDisabled || !!media.capturePending);
   const menuLabels = $derived(labels.captureModes);
   const browserOffered = $derived(!!browserLabel && !!onBrowser);
-  const menuAvailable = $derived(!!media.captureModesAvailable || browserOffered);
-  const menuModes = $derived(
-    media.captureModesAvailable ? DOCK_CAPTURE_MODES : (['fullscreen'] as const),
+  const screenModes = $derived(
+    (media.captureModes?.length ?? 0) > 1 ? media.captureModes! : (['fullscreen'] as const),
   );
+  const menuAvailable = $derived(screenModes.length > 1 || browserOffered);
   const pickable = $derived(menuAvailable && !!menuLabels && !blocked && !media.alerts?.capture);
   // In the chat composer a click opens the mode menu: one stray click must not capture the screen.
   const pressToPick = $derived(surface === 'chat');
@@ -247,7 +246,7 @@
     shortcut={labels.actionHints?.capture.shortcut}
     focusChecked={keyboardOpen}
     {surface}
-    modes={menuModes}
+    modes={screenModes}
     browserLabel={browserOffered ? browserLabel : undefined}
     onSelect={choose}
     onBrowser={chooseBrowser}

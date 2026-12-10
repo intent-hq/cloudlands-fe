@@ -9,7 +9,11 @@
  */
 
 import type { BrowserWindow as BrowserWindowType } from 'electron';
-import type { FrameMachineSession, MachineRailSession } from '../shared/types/machine-rail';
+import {
+  MACHINE_RAIL_WIDTH_PX,
+  type FrameMachineSession,
+  type MachineRailSession,
+} from '../shared/types/machine-rail';
 
 export interface WindowRail {
   /** The frame's machines in rail order; empty only before it opens or once it closed. */
@@ -18,15 +22,6 @@ export interface WindowRail {
 }
 
 const EMPTY_RAIL: WindowRail = Object.freeze({ machineIds: [], selectedId: '' }) as WindowRail;
-
-/**
- * `app` event, with the window: a frame's saved layout changed (a machine
- * view navigated, or its machines or selection changed).
- */
-export const FRAME_LAYOUT_CHANGED_EVENT = 'frame-layout-changed';
-
-/** `app` event, with the window: it now shows another machine's renderer. */
-export const MACHINE_RAIL_SHOWN_CHANGED_EVENT = 'machine-rail-shown-changed';
 
 const rails = new WeakMap<BrowserWindowType, WindowRail>();
 /** A machine a window waits to show; the session saves it as the selection. */
@@ -47,6 +42,14 @@ export function isMachineRailEnabled(): boolean {
 
 export function setMachineRailEnabledFlag(next: boolean): void {
   enabled = next;
+}
+
+/**
+ * Horizontal inset (px, 1x window coords) applied to a frame's machine views
+ * while the standalone frame rail is shown (`enabled` and 2+ machines).
+ */
+export function getWindowMachineInsetPx(window: BrowserWindowType): number {
+  return enabled && readWindowRail(window).machineIds.length > 1 ? MACHINE_RAIL_WIDTH_PX : 0;
 }
 
 /** The frame's machines and the one it shows; empty for a window that is not an open frame. */

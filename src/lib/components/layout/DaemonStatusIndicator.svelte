@@ -561,7 +561,13 @@
   side={railAnchor ? 'right' : 'bottom'}
   alignIconColumn={false}
   bind:open={dropdownOpen}
-  contentClass="px-0"
+  contentClass={cn(
+    'px-0',
+    railAnchor && 'focus-visible:border-border focus-visible:outline-none focus-visible:outline-0',
+  )}
+  subContentClass={railAnchor
+    ? 'focus-visible:border-border focus-visible:outline-none focus-visible:outline-0'
+    : undefined}
   contentMaxHeight="var(--bits-dropdown-menu-content-available-height)"
   portal={true}
 >
@@ -1112,7 +1118,7 @@
 
 <!-- Cert-mismatch failure modal — driven by the connections:cert-mismatch push. -->
 {#if $certMismatch$}
-  <Portal target="body" zIndex={100}>
+  <Portal target="body" layer="modal">
     <CertMismatchModal
       event={$certMismatch$}
       onOpenLocal={openLocalFromCertMismatch}

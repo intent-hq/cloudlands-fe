@@ -3,7 +3,7 @@
  *
  * The composer gate reads the capability and the two settings from the store.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentSession, Workspace } from '$shared/types';
 import { store } from '$store/renderer/store';
 import { selectPrincipalActionContext } from '$store/renderer/slices/principal/principal-selectors';
@@ -55,37 +55,57 @@ function admit(
 const gate = () => resumePromptForSend(store.state, 'agent-1', { session, now: NOW });
 
 describe('resumePromptForSend', () => {
+  let cleanupStore: (() => void) | undefined;
+
   beforeEach(() => {
-    store.init();
+    cleanupStore = store.init();
   });
 
-  it('asks on a daemon with agentCompact and the default settings', () => {
+  afterEach(() => {
+    cleanupStore?.();
+  });
+
+  it('is off by default even on a daemon with agentCompact', () => {
     admit('owner', { agentCompact: 1, agentHandOff: 1 });
+    expect(gate()).toBeNull();
+  });
+
+  it('asks on a daemon with agentCompact when enabled', () => {
+    admit('owner', { agentCompact: 1, agentHandOff: 1 });
+    store.dispatch(resumePromptEnabledHydrated(true));
     expect(gate()).toMatchObject({ canCompact: true, canHandOff: true, usedTokens: 250_000 });
   });
 
   it('never asks on an older daemon', () => {
     admit('owner', {});
+    store.dispatch(resumePromptEnabledHydrated(true));
     expect(gate()).toBeNull();
   });
 
   it('offers no hand-off without agentHandOff', () => {
     admit('owner', { agentCompact: 1 });
+    store.dispatch(resumePromptEnabledHydrated(true));
     expect(gate()?.canHandOff).toBe(false);
   });
 
   it('offers compact but no hand-off to a guest who cannot create agents', () => {
     admit('guest', { agentCompact: 1, agentHandOff: 1 });
+    store.dispatch(resumePromptEnabledHydrated(true));
     expect(gate()).toMatchObject({ canCompact: true, canHandOff: false });
   });
 
   it('follows the prompt settings', () => {
     admit('owner', { agentCompact: 1, agentHandOff: 1 });
+    expect(gate()).toBeNull();
+    store.dispatch(resumePromptEnabledHydrated(true));
+    expect(gate()).not.toBeNull();
     store.dispatch(resumePromptThresholdHydrated(300_000));
     expect(gate()).toBeNull();
     store.dispatch(resumePromptThresholdHydrated(null));
     expect(gate()).not.toBeNull();
     store.dispatch(resumePromptEnabledHydrated(false));
+    expect(gate()).toBeNull();
+    store.dispatch(resumePromptEnabledHydrated(null));
     expect(gate()).toBeNull();
   });
 });

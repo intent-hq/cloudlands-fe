@@ -2300,6 +2300,57 @@ describe('FileTabType Redux integration', () => {
     expect(actionMocks.loadFileContentRequested).not.toHaveBeenCalled();
   });
 
+  it('reads a listed skill outside the workspace through skill.read, read-only', async () => {
+    const text = '---\nname: docx\n---\nBody\n';
+    vi.mocked(backendRequest).mockImplementation(async (method) => {
+      if (method === 'skill.read') {
+        return {
+          name: 'docx',
+          location: '/home/me/.claude/skills/docx/SKILL.md',
+          scope: 'user',
+          content: text,
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+
+    renderFileTab({
+      ...fileTab,
+      id: 'tab-skill-docx',
+      title: 'docx',
+      filePath: '/home/me/.claude/skills/docx/SKILL.md',
+      data: { skillName: 'docx' },
+    });
+
+    await waitFor(() => expect(screen.getByTestId('markdown-viewer').textContent).toBe(text));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
+    await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Markdown preview' }));
+    const editor = await screen.findByTestId<HTMLTextAreaElement>('code-editor');
+    expect(editor.value).toBe(text);
+    expect(editor.readOnly).toBe(true);
+    expect(backendRequest).toHaveBeenCalledWith('skill.read', {
+      workspaceId: 'ws-1',
+      name: 'docx',
+    });
+    expect(screen.queryByText(m.layout_fileTab_outsideWorkspace_label())).toBeNull();
+    expect(actionMocks.loadFileContentRequested).not.toHaveBeenCalled();
+  });
+
+  it('shows the daemon error when a skill can no longer be read', async () => {
+    vi.mocked(backendRequest).mockRejectedValue(new Error('Skill not found: docx'));
+
+    renderFileTab({
+      ...fileTab,
+      id: 'tab-skill-gone',
+      title: 'docx',
+      filePath: '/home/me/.claude/skills/docx/SKILL.md',
+      data: { skillName: 'docx' },
+    });
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByTestId('code-editor')).toBeNull();
+  });
+
   it('passes extension-bearing assetId to FileViewer and uses originalName for media downloads', async () => {
     vi.mocked(backendRequest).mockImplementation(async (method) => {
       if (method === 'note.readAssetChunk') {

@@ -325,7 +325,6 @@ describe('verification planning', () => {
       expect(plan.checks.map((check) => check.id)).toEqual([
         'prettier',
         'eslint',
-        'eslint-type-aware',
         'architecture',
         'knip',
         'tsc-renderer',
@@ -355,7 +354,6 @@ describe('verification planning', () => {
       expect(plan.checks.map((check) => check.id)).toEqual([
         'prettier',
         'eslint',
-        'eslint-type-aware',
         'architecture',
         'knip',
         'svelte-check',
@@ -2138,6 +2136,39 @@ describe('verification planning', () => {
     );
   });
 
+  it('ignores comments and TypeScript type-only imports/exports in the CT import graph', () => {
+    const spec = 'src/lib/__tests__/widget.ct.spec.ts';
+    const root = fixtureRoot({
+      [spec]: "import Widget from '../Widget.svelte';",
+      'src/lib/Widget.svelte': `<script lang="ts">
+        import type { WidgetState } from './widget-types';
+        import { type HelperConfig, type ExtraType } from './helper-types';
+        import { type MixedType, runtimeFn } from './mixed';
+        // import { commented } from './commented-out';
+        /* import { blockCommented } from './block-commented'; */
+        void runtimeFn;
+      </script>`,
+      'src/lib/widget-types.ts':
+        "export type { DeepType } from './deep-types';\nexport interface WidgetState {}",
+      'src/lib/deep-types.ts': 'export type DeepType = string;',
+      'src/lib/helper-types.ts': 'export type HelperConfig = {}; export type ExtraType = number;',
+      'src/lib/mixed.ts': 'export type MixedType = string; export const runtimeFn = () => 1;',
+      'src/lib/commented-out.ts': 'export const commented = 1;',
+      'src/lib/block-commented.ts': 'export const blockCommented = 1;',
+    });
+    const options = { root, ctTests: [spec] };
+    for (const ignored of [
+      'src/lib/widget-types.ts',
+      'src/lib/deep-types.ts',
+      'src/lib/helper-types.ts',
+      'src/lib/commented-out.ts',
+      'src/lib/block-commented.ts',
+    ]) {
+      expect(findRelatedCtTests([ignored], options), ignored).toEqual([]);
+    }
+    expect(findRelatedCtTests(['src/lib/mixed.ts'], options)).toEqual([spec]);
+  });
+
   it('selects preview-based behavior tests through imports without inferring sibling files', () => {
     const spec = 'src/lib/components/workspace/workspace-hover-card.keyboard.ct.spec.ts';
     const root = fixtureRoot({
@@ -3790,8 +3821,9 @@ describe('static-only lane (--static)', () => {
   });
 
   // A type-aware rule (no-floating-promises) can fail an unchanged caller when
-  // any module its program imports changes; CI's eslint lints every file. The
-  // full plan runs the same lane, so a passing verify:changed predicts CI lint.
+  // any module its program imports changes; CI's eslint lints every file. Pure
+  // renderer surfaces (.svelte, src/store/renderer/, src/lib/components/, tests)
+  // are excluded from tsconfig.main.json and tsconfig.preload.lint.json and skip it.
   it.each(
     (
       [
@@ -3802,7 +3834,12 @@ describe('static-only lane (--static)', () => {
         // In tsconfig.main.json's program, outside the /main/ folders (review of #5296).
         ['src/features/agent/agent-context.ipc.ts', true],
         ['src/store/main/state.ts', true],
-        ['src/lib/Widget.svelte', true],
+        ['src/lib/utils/helper.ts', true],
+        ['src/lib/Widget.svelte', false],
+        ['src/lib/components/chat/ChatPanel.svelte', false],
+        ['src/lib/components/chat/response-activity.ts', false],
+        ['src/store/renderer/slices/agent-session/agent-session-slice.ts', false],
+        ['src/main/__tests__/handler.test.ts', false],
         ['tsconfig.main.json', true],
         ['tsconfig.preload.lint.json', true],
         ['docs/guide.md', false],
@@ -3969,11 +4006,13 @@ describe('static lane parity with CI Type Check & Lint', () => {
   }
 
   const root = process.cwd();
-  const job = (
+  const workflowJobs = (
     load(readFileSync(join(root, STATIC_CI_PARITY.workflow), 'utf8')) as {
       jobs: Record<string, { name: string; steps: Step[] }>;
     }
-  ).jobs[STATIC_CI_PARITY.job];
+  ).jobs;
+  const staticJobs = STATIC_CI_PARITY.jobs.map((id) => workflowJobs[id]);
+  const allSteps = staticJobs.flatMap((job) => job.steps);
   const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts;
   // A changed script and workflow plan every conditional static check.
   const checks: Check[] = createVerificationPlan(
@@ -3981,20 +4020,24 @@ describe('static lane parity with CI Type Check & Lint', () => {
     { root, ctTests: [], static: true },
   ).checks;
 
-  it('covers or names a reason for skipping every step of the job', () => {
-    expect(job.name).toBe('Type Check & Lint');
-    expect(parityGaps(job.steps, STATIC_CI_PARITY.steps, scripts, checks)).toEqual([]);
+  it('covers or names a reason for skipping every step of the static check jobs', () => {
+    expect(staticJobs.map((job) => job.name)).toEqual([
+      'Lint',
+      'Architecture Validation',
+      'Type Check & Main Build',
+    ]);
+    expect(parityGaps(allSteps, STATIC_CI_PARITY.steps, scripts, checks)).toEqual([]);
   });
 
   it('reports a step that the static lane neither covers nor skips', () => {
     const withoutArchitecture = checks.filter(
       (check) => !['architecture', 'vitest-ui-invariants'].includes(check.id),
     );
-    expect(parityGaps(job.steps, STATIC_CI_PARITY.steps, scripts, withoutArchitecture)).toEqual([
+    expect(parityGaps(allSteps, STATIC_CI_PARITY.steps, scripts, withoutArchitecture)).toEqual([
       'Architecture validation > lint:architecture: verify:static plans no architecture check',
       'Architecture validation > test:ui-invariants: verify:static plans no vitest-ui-invariants check',
     ]);
-    const added = [...job.steps, { name: 'New gate', run: 'pnpm run lint:new' }];
+    const added = [...allSteps, { name: 'New gate', run: 'pnpm run lint:new' }];
     expect(parityGaps(added, STATIC_CI_PARITY.steps, scripts, checks)).toEqual([
       'New gate: neither covered nor skipped',
     ]);
@@ -4002,7 +4045,7 @@ describe('static lane parity with CI Type Check & Lint', () => {
       ...scripts,
       'validate:architecture': `${scripts['validate:architecture']} && node scripts/pnpm-run.mjs lint:new`,
     };
-    expect(parityGaps(job.steps, STATIC_CI_PARITY.steps, chained, checks)).toEqual([
+    expect(parityGaps(allSteps, STATIC_CI_PARITY.steps, chained, checks)).toEqual([
       'Architecture validation > lint:new: neither covered nor skipped',
     ]);
   });

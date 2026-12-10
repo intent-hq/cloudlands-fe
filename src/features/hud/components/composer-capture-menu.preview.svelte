@@ -14,6 +14,7 @@
     states: {
       browser: { props: { modes: ['fullscreen', 'window', 'region'], browser: true } },
       'browser-fullscreen-only': { props: { modes: ['fullscreen'], browser: true } },
+      'windows-linux': { props: { modes: ['fullscreen', 'region'], browser: true } },
       'no-browser': { props: { modes: ['fullscreen', 'window', 'region'], browser: false } },
     },
   });

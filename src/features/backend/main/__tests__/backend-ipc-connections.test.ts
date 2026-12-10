@@ -368,16 +368,19 @@ async function loadModule() {
   });
   const ensureLocalWindowBeforeClose = vi.fn();
   const closeForBackend = vi.fn();
+  const coalesceSelfBackend = vi.fn();
   mod.__setBackendWindowHooksForTesting({
     openOrFocus,
     ensureLocalWindowBeforeClose,
     closeForBackend,
+    coalesceSelfBackend,
   });
   return {
     mod,
     openOrFocus,
     ensureLocalWindowBeforeClose,
     closeForBackend,
+    coalesceSelfBackend,
   };
 }
 
@@ -5060,6 +5063,83 @@ describe('connections:list hides the self entry on the owning machine', () => {
     });
     expect(rpc.calls.filter((m) => m === 'server.pairingInfo')).toHaveLength(2);
   });
+
+  it('matches self fingerprints across colon-separated and bare hex formats (#10715)', async () => {
+    localPrefs.values.set('selfBackendFingerprint', '11223344');
+    store.list.mockResolvedValue([LOCAL, REMOTE, { ...SELF_ENTRY, fingerprint: '11:22:33:44' }]);
+    const { mod } = await loadModule();
+    mod.registerBackendHandlers();
+
+    await expect(findHandler('connections:list')!({}, undefined)).resolves.toMatchObject({
+      connections: [LOCAL, REMOTE],
+    });
+    await expect(mod.listSelfMachineIds()).resolves.toEqual([SELF_ENTRY.id]);
+    await expect(mod.isLocalSelfFingerprint('11:22:33:44')).resolves.toBe(true);
+    await expect(mod.isLocalSelfFingerprint('11223344')).resolves.toBe(true);
+  });
+
+  it('awaits the live self probe before returning rail candidates on a cold boot (#10715)', async () => {
+    rpc.handler = async (method) => (method === 'server.pairingInfo' ? LIVE_PAIRING_INFO : {});
+    store.list.mockResolvedValue([LOCAL, REMOTE, SELF_ENTRY]);
+    const { mod, coalesceSelfBackend } = await loadModule();
+
+    await expect(mod.listMachineRailCandidateIds()).resolves.toEqual(['local', REMOTE.id]);
+    expect(localPrefs.setLocalPref).toHaveBeenCalledWith('selfBackendFingerprint', '11:22:33:44');
+    expect(coalesceSelfBackend).toHaveBeenCalledWith(SELF_ENTRY.id);
+  });
+
+  it('routes openBackendWindow for a self record to local instead of connecting to itself (#10715)', async () => {
+    localPrefs.values.set('selfBackendFingerprint', '11:22:33:44');
+    store.list.mockResolvedValue([LOCAL, REMOTE, SELF_ENTRY]);
+    const { mod, openOrFocus } = await loadModule();
+
+    await expect(mod.openBackendWindow(SELF_ENTRY.id)).resolves.toEqual({ id: 'local' });
+
+    expect(openOrFocus).toHaveBeenCalledWith('local');
+    expect(mod.getBackendClientForConnection(SELF_ENTRY.id)).toBeUndefined();
+  });
+
+  it('bounds listSelfMachineIds even when an unbounded live probe is already in flight (#10715)', async () => {
+    let finishProbe!: (value: unknown) => void;
+    const pairingInfo = new Promise<unknown>((resolve) => {
+      finishProbe = resolve;
+    });
+    rpc.handler = async (method) => (method === 'server.pairingInfo' ? pairingInfo : {});
+    store.list.mockResolvedValue([LOCAL, REMOTE, SELF_ENTRY]);
+    const { mod, coalesceSelfBackend } = await loadModule();
+    mod.registerBackendHandlers();
+
+    // Kick off an unbounded live probe via connections:list (like client.hello does at boot).
+    await findHandler('connections:list')!({}, undefined);
+
+    // A bounded caller must return on its own deadline without blocking on the shared probe.
+    await expect(mod.listSelfMachineIds(25)).resolves.toEqual([]);
+    expect(coalesceSelfBackend).not.toHaveBeenCalled();
+
+    // The shared probe stays in flight and coalesces + persists once the daemon answers.
+    finishProbe(LIVE_PAIRING_INFO);
+    await vi.waitFor(() => {
+      expect(localPrefs.setLocalPref).toHaveBeenCalledWith('selfBackendFingerprint', '11:22:33:44');
+      expect(coalesceSelfBackend).toHaveBeenCalledWith(SELF_ENTRY.id);
+    });
+  });
+
+  it('rejects punctuation-only fingerprints and does not redirect non-self or guest opens (#10715)', async () => {
+    localPrefs.values.set('selfBackendFingerprint', '11:22:33:44');
+    store.list.mockResolvedValue([LOCAL, REMOTE, SELF_ENTRY]);
+    guestStore.list.mockResolvedValue([GUEST]);
+    guestStore.findById.mockImplementation(async (id: string) => (id === GUEST.id ? GUEST : null));
+    guestStore.getDecryptedToken.mockResolvedValue('guest-token');
+    const { mod, openOrFocus } = await loadModule();
+
+    await expect(mod.isLocalSelfFingerprint(':::')).resolves.toBe(false);
+    await expect(mod.isLocalSelfFingerprint('---')).resolves.toBe(false);
+
+    await expect(mod.openBackendWindow(REMOTE.id)).resolves.toEqual({ id: REMOTE.id });
+    expect(openOrFocus).toHaveBeenCalledWith(REMOTE.id);
+    await expect(mod.openBackendWindow(GUEST.id)).resolves.toEqual({ id: GUEST.id });
+    expect(openOrFocus).toHaveBeenCalledWith(GUEST.id);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -5388,13 +5468,21 @@ describe('backend client pool', () => {
     const local = mod.getBackendClient();
     const remote = await mod.connectBackendClient('remote-1');
     lifecycle.events = [];
-    vi.mocked(app.emit).mockClear();
+    const { mainEvents } = await import('../../../../main/main-events');
+    const onDisconnected = vi.fn();
+    const onConnectionChanged = vi.fn();
+    const offDisconnected = mainEvents.on('backend-client-disconnected', onDisconnected);
+    const offConnectionChanged = mainEvents.on('backend-connection-changed', onConnectionChanged);
+    try {
+      mod.disconnectBackendClient('remote-1');
 
-    mod.disconnectBackendClient('remote-1');
-
-    expect(lifecycle.events.map((event) => event.type)).toEqual(['dispose']);
-    expect(vi.mocked(app.emit)).toHaveBeenCalledWith(mod.BACKEND_CLIENT_DISCONNECTED_EVENT, remote);
-    expect(vi.mocked(app.emit)).not.toHaveBeenCalledWith('backend-connection-changed');
+      expect(lifecycle.events.map((event) => event.type)).toEqual(['dispose']);
+      expect(onDisconnected).toHaveBeenCalledWith(remote);
+      expect(onConnectionChanged).not.toHaveBeenCalled();
+    } finally {
+      offDisconnected();
+      offConnectionChanged();
+    }
     expect(mod.getBackendClient()).toBe(local);
     expect(mod.getBackendClientForConnection('local')).toBe(local);
     expect(mod.getBackendClientForConnection('remote-1')).toBeUndefined();

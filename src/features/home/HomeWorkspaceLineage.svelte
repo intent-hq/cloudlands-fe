@@ -1,7 +1,7 @@
 <!--
   Home's Lineage view (workspace lineage): Board cards laid out as sideways trees on a pannable
   canvas. Roots sit at the left, a first child on its parent's row, later siblings below.
-  Ancestors of a filter or search match stay as faded context. Cards behave exactly as on Board.
+  Ancestors and descendants of a filter or search match stay as faded context. Cards behave exactly as on Board.
   Pan by dragging the background, with the wheel or trackpad, or with the arrow keys.
 -->
 <script lang="ts">
@@ -276,7 +276,7 @@
     stroke-width: 1.5;
   }
 
-  /* An ancestor kept only for context: present, but quieter than the matches. */
+  /* A relative kept only for context: present, but quieter than the matches. */
   .home-lineage-context {
     opacity: 0.55;
   }

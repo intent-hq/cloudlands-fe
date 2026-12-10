@@ -16,6 +16,8 @@ import {
 import { noteFrameFocused } from '../../../main/frames';
 import { consumePendingDeepLinks } from '../../deeplink/main/pending-deep-links';
 import { setMachineRailEnabledFlag, writeWindowRail } from '../../../main/machine-rail-state';
+import { mainEvents } from '../../../main/main-events';
+import type { JsonRpcClient } from '../../backend/main/json-rpc-client';
 import {
   bindMachineViewToBackend,
   getShownRendererWebContents,
@@ -206,7 +208,6 @@ const {
 });
 
 vi.mock('../../backend/main/backend.ipc', () => ({
-  BACKEND_CLIENT_DISCONNECTED_EVENT: 'backend-client-disconnected',
   getBackendClient: () => ({ request: requestMock }),
   getBackendClientForConnection: (id: string) =>
     liveBackendIds.includes(id) ? { request: requestMockFor(id) } : undefined,
@@ -415,6 +416,7 @@ function localSubscriptionId(service: NotificationService): string | undefined {
 describe('NotificationService daemon agent:idle subscription', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mainEvents.removeAllListeners();
     __resetNotificationCacheForTesting();
     mockNotificationIsSupported.value = true;
     mockNotificationInstances.length = 0;
@@ -424,6 +426,7 @@ describe('NotificationService daemon agent:idle subscription', () => {
   });
 
   afterEach(() => {
+    mainEvents.removeAllListeners();
     mockNotificationIsSupported.value = false;
     agentListResponse.agents = [];
   });
@@ -802,7 +805,7 @@ describe('NotificationService daemon agent:idle subscription', () => {
     service.stop();
   });
 
-  it("drops a disposed backend's state on BACKEND_CLIENT_DISCONNECTED_EVENT so a later reopen resubscribes (no daemon-side unsubscribe)", async () => {
+  it("drops a disposed backend's state on backend-client-disconnected so a later reopen resubscribes (no daemon-side unsubscribe)", async () => {
     liveBackendIds.push('remote-1');
     const remoteMock = requestMockFor('remote-1');
     const service = new NotificationService();
@@ -813,21 +816,14 @@ describe('NotificationService daemon agent:idle subscription', () => {
       mock.mock.calls.filter(([m]) => m === 'events.subscribe');
     expect(subscribeCalls(remoteMock)).toHaveLength(1);
 
-    // The service registered a disposal listener on the app emitter.
-    // Read as the plain emitter: Electron's typed overloads do not list this custom event.
-    const appEvents: NodeJS.EventEmitter = app;
-    const disposalCall = vi
-      .mocked(appEvents.on)
-      .mock.calls.find(([evt]) => evt === 'backend-client-disconnected');
-    expect(disposalCall).toBeDefined();
-    const disposalListener = disposalCall![1] as () => void;
+    expect(mainEvents.listenerCount('backend-client-disconnected')).toBeGreaterThan(0);
 
     // disconnectBackendClient removes the client from the pool BEFORE
     // emitting, and the payload is the client instance (not its id) — the
     // listener infers the dropped backend by scanning tracked ids without a
     // live pooled client.
     liveBackendIds.splice(liveBackendIds.indexOf('remote-1'), 1);
-    disposalListener();
+    mainEvents.emit('backend-client-disconnected', {} as JsonRpcClient);
     await flush();
 
     // No daemon-side unsubscribe on the dead connection.
@@ -869,6 +865,7 @@ describe('NotificationService daemon agent:idle subscription', () => {
 describe('getNotificationService app-wide singleton', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mainEvents.removeAllListeners();
     __resetNotificationCacheForTesting();
     mockNotificationIsSupported.value = true;
     mockNotificationInstances.length = 0;
@@ -945,6 +942,7 @@ describe('NotificationService viewing gate (focused window on the workspace)', (
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mainEvents.removeAllListeners();
     __resetNotificationCacheForTesting();
     mockNotificationIsSupported.value = true;
     mockNotificationInstances.length = 0;
@@ -954,6 +952,7 @@ describe('NotificationService viewing gate (focused window on the workspace)', (
   });
 
   afterEach(() => {
+    mainEvents.removeAllListeners();
     mockNotificationIsSupported.value = false;
     agentListResponse.agents = [];
   });
@@ -1051,6 +1050,7 @@ describe('NotificationService frontmost in-app delivery (electron#51885)', () =>
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mainEvents.removeAllListeners();
     __resetNotificationCacheForTesting();
     mockNotificationIsSupported.value = true;
     mockNotificationInstances.length = 0;
@@ -1065,6 +1065,7 @@ describe('NotificationService frontmost in-app delivery (electron#51885)', () =>
   });
 
   afterEach(() => {
+    mainEvents.removeAllListeners();
     mockNotificationIsSupported.value = false;
     agentListResponse.agents = [];
   });
@@ -1279,6 +1280,7 @@ describe('NotificationService on Intent OS (in-app notifications)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mainEvents.removeAllListeners();
     __resetNotificationCacheForTesting();
     vi.stubEnv('INTENT_OS', '1');
     mockNotificationIsSupported.value = true;
@@ -1641,6 +1643,7 @@ describe('NotificationService click-target selection excludes the HUD window', (
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mainEvents.removeAllListeners();
     __resetNotificationCacheForTesting();
     mockNotificationIsSupported.value = true;
     mockNotificationInstances.length = 0;
@@ -1649,6 +1652,7 @@ describe('NotificationService click-target selection excludes the HUD window', (
   });
 
   afterEach(() => {
+    mainEvents.removeAllListeners();
     mockNotificationIsSupported.value = false;
     agentListResponse.agents = [];
   });
@@ -1905,6 +1909,7 @@ describe('NotificationService handleAgentIdle suppression via the bounded idle g
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mainEvents.removeAllListeners();
     __resetNotificationCacheForTesting();
     mockNotificationIsSupported.value = true;
     mockNotificationInstances.length = 0;
@@ -1917,6 +1922,7 @@ describe('NotificationService handleAgentIdle suppression via the bounded idle g
   });
 
   afterEach(() => {
+    mainEvents.removeAllListeners();
     mockNotificationIsSupported.value = false;
     agentListResponse.agents = [];
   });
@@ -2265,6 +2271,7 @@ describe('NotificationService fallbacks for workspaces with no open window', () 
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mainEvents.removeAllListeners();
     __resetNotificationCacheForTesting();
     mockNotificationIsSupported.value = true;
     mockNotificationInstances.length = 0;
@@ -2279,6 +2286,7 @@ describe('NotificationService fallbacks for workspaces with no open window', () 
   });
 
   afterEach(() => {
+    mainEvents.removeAllListeners();
     mockNotificationIsSupported.value = false;
     agentListResponse.agents = [];
   });
@@ -2354,6 +2362,7 @@ describe('NotificationService chief-of-staff special-case', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mainEvents.removeAllListeners();
     __resetNotificationCacheForTesting();
     mockNotificationIsSupported.value = true;
     mockNotificationInstances.length = 0;
@@ -2368,6 +2377,7 @@ describe('NotificationService chief-of-staff special-case', () => {
   });
 
   afterEach(() => {
+    mainEvents.removeAllListeners();
     mockNotificationIsSupported.value = false;
     agentListResponse.agents = [];
   });
@@ -2479,6 +2489,7 @@ describe('NotificationService native id-based replacement', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mainEvents.removeAllListeners();
     __resetNotificationCacheForTesting();
     mockNotificationIsSupported.value = true;
     mockNotificationInstances.length = 0;
@@ -2491,6 +2502,7 @@ describe('NotificationService native id-based replacement', () => {
   });
 
   afterEach(() => {
+    mainEvents.removeAllListeners();
     mockNotificationIsSupported.value = false;
     agentListResponse.agents = [];
   });
@@ -2618,6 +2630,7 @@ describe('NotificationService structured notification:show payload', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mainEvents.removeAllListeners();
     __resetNotificationCacheForTesting();
     mockNotificationIsSupported.value = true;
     mockNotificationInstances.length = 0;
@@ -2632,6 +2645,7 @@ describe('NotificationService structured notification:show payload', () => {
   });
 
   afterEach(() => {
+    mainEvents.removeAllListeners();
     mockNotificationIsSupported.value = false;
     agentListResponse.agents = [];
   });

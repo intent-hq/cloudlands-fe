@@ -1,9 +1,10 @@
 import path from 'path';
-import { app, BrowserWindow, screen, powerMonitor } from 'electron';
+import { BrowserWindow, screen, powerMonitor } from 'electron';
 import type { Rectangle } from 'electron';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
 import { Logger } from '../shared/logger';
+import { mainEvents } from './main-events';
 import {
   getActiveId,
   list as listConnections,
@@ -572,10 +573,6 @@ export async function switchDockBackend(
 
 function attachLifecycleListeners(window: BrowserWindow): void {
   const dockContents = window.webContents;
-  const backendEvents = app as unknown as {
-    on(event: string, listener: () => void): void;
-    off(event: string, listener: () => void): void;
-  };
   const updateBounds = (): void => {
     void placementController
       ?.refreshDisplays()
@@ -653,7 +650,7 @@ function attachLifecycleListeners(window: BrowserWindow): void {
   // Apply the same revision/region/OS-point guards at that handoff immediately.
   dockContents.on('cursor-changed', refreshCursorRouting);
   screen.on('display-removed', updateBounds);
-  backendEvents.on('backend-connection-changed', refreshBackend);
+  const offBackendConnectionChanged = mainEvents.on('backend-connection-changed', refreshBackend);
   removeLifecycleListeners = () => {
     clearTimeout(pointerTimer);
     // The BrowserWindow may already be destroyed when its closed listener runs.
@@ -665,7 +662,7 @@ function attachLifecycleListeners(window: BrowserWindow): void {
     powerMonitor.off('resume', wake);
     powerMonitor.off('unlock-screen', unlock);
     screen.off('display-removed', updateBounds);
-    backendEvents.off('backend-connection-changed', refreshBackend);
+    offBackendConnectionChanged();
   };
 
   window.webContents.on('before-input-event', (event, input) => {

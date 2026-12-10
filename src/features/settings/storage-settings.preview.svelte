@@ -3,7 +3,20 @@
 
   interface Props {
     scenario?: 'default' | 'narrow';
+    selection?: { ids?: string[]; category?: string; search?: string };
   }
+
+  const ALL_ITEM_IDS = [
+    'st-os-temp',
+    'st-repo-cache',
+    'st-script-output',
+    'st-agent-logs',
+    'st-plain-tool-outputs',
+    'st-build-target',
+    'st-orphan-node-modules',
+    'st-archived-ws-long',
+    'st-archived-plain',
+  ];
 
   export const preview = definePreview<Props>({
     id: 'storage-settings',
@@ -12,6 +25,30 @@
     states: {
       default: { props: { scenario: 'default' } },
       narrow: { props: { scenario: 'narrow' } },
+      'some-selected': {
+        props: { selection: { ids: ['st-repo-cache', 'st-build-target'] } },
+      },
+      'all-selected': { props: { selection: { ids: ALL_ITEM_IDS } } },
+      // Search shows two rows; the hidden selected row is left out of the count.
+      filtered: {
+        props: {
+          selection: {
+            search: 'Fix OAuth',
+            ids: ['st-agent-logs', 'st-build-target', 'st-os-temp'],
+          },
+        },
+      },
+      'category-filtered': {
+        props: {
+          selection: {
+            category: 'archived_workspace',
+            ids: ['st-archived-plain', 'st-repo-cache'],
+          },
+        },
+      },
+      'narrow-some-selected': {
+        props: { scenario: 'narrow', selection: { ids: ['st-repo-cache', 'st-build-target'] } },
+      },
     },
   });
 </script>
@@ -21,7 +58,7 @@
   import { ConfirmHost } from '$lib/components/patterns/confirm';
   import StorageSettings from './StorageSettings.svelte';
 
-  let { scenario = 'default' }: Props = $props();
+  let { scenario = 'default', selection }: Props = $props();
 
   const GIB = 1024 * 1024 * 1024;
   const MIB = 1024 * 1024;
@@ -234,6 +271,6 @@
     : 'mx-auto w-full max-w-4xl bg-background p-6 text-foreground'}
   data-testid="storage-settings-preview"
 >
-  <StorageSettings previewStatus={sampleStatus} />
+  <StorageSettings previewStatus={sampleStatus} previewSelection={selection} />
   <ConfirmHost />
 </div>

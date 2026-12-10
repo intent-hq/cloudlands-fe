@@ -561,4 +561,25 @@ describe('response activity across assistant messages', () => {
     ];
     expect(getResponseActivity(messages).answerMessageId).toBe('answer');
   });
+
+  it('keeps intermediate replies folded when truncatedAtEnd marks newer reply rows pruned', () => {
+    const messages = [
+      assistant('step-1', [text('First check complete.')]),
+      assistant('step-2', [text('Second check complete.')]),
+    ];
+    const truncated = getResponseActivity(messages, {
+      foldProgressText: true,
+      truncatedAtEnd: true,
+    });
+    expect(truncated.answerMessageId).toBeNull();
+    expect([...truncated.visibleMessageIds]).toEqual([]);
+    expect(truncated.activityBlocks).toEqual([
+      messages[0].contentBlocks![0],
+      messages[1].contentBlocks![0],
+    ]);
+
+    const attached = getResponseActivity(messages, { foldProgressText: true });
+    expect(attached.answerMessageId).toBe('step-2');
+    expect([...attached.visibleMessageIds]).toEqual(['step-2']);
+  });
 });

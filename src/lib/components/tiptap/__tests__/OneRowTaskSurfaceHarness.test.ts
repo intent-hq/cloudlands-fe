@@ -26,11 +26,15 @@ const workspaceId = WorkspaceId('workspace-one-row-task');
 let disposeBootstrap: () => void;
 beforeEach(() => {
   // Match playwright/index.ts: the CT host initializes the real store before mounting.
+  (window as { __PLAYWRIGHT_CT_STORE_BOOTSTRAP__?: boolean }).__PLAYWRIGHT_CT_STORE_BOOTSTRAP__ =
+    true;
   disposeBootstrap = store.init();
 });
 afterEach(() => {
   cleanup();
   disposeBootstrap();
+  delete (window as { __PLAYWRIGHT_CT_STORE_BOOTSTRAP__?: boolean })
+    .__PLAYWRIGHT_CT_STORE_BOOTSTRAP__;
 });
 
 it('renders the original ten rows and four assignment controls for its admitted workspace', async () => {

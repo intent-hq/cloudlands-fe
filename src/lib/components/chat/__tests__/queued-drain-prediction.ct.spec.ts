@@ -344,3 +344,203 @@ test('keeps new local text on a confirmed queue base with an old transcript iden
   await expect(queue).toContainText('New pending contribution');
   await page.screenshot({ path: info.outputPath('pending-contribution-preserved.png') });
 });
+
+test('retires a drained processing row when the turn finishes after the row ages off the newest page', async ({
+  mount,
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const drainedText = 'run the app again pls';
+  const component = await mount(ChatPanelComposerGeometryHost, {
+    props: {
+      ...props,
+      queueLifecycle: true,
+      submissionSupport: true,
+      streaming: true,
+      queued: false,
+      suggestions: true,
+    },
+  });
+  const drainedBubble = component
+    .locator('[data-message-role="user"]')
+    .filter({ hasText: drainedText });
+
+  await page.evaluate((text) => {
+    const { principalId } = window.__queueLifecycle!.activateScope();
+    const author = { principalId, login: null, displayName: null, avatarUrl: null };
+    const processingRow = {
+      id: 'drained-sub-1',
+      turnId: 'turn-drained-1',
+      content: text,
+      queuedAt: '2026-12-08T10:50:00Z',
+      position: 0,
+      author,
+      submissionIds: ['drained-sub-1'],
+      mergeEligible: false,
+    };
+    window.__queueLifecycle!.setResponse([]);
+    window.__queueLifecycle!.setConversation([
+      {
+        id: 'newer-user-row',
+        role: 'user',
+        timestamp: '2026-12-08T10:55:00Z',
+        contentBlocks: [{ type: 'text', text: 'put these on one line' }],
+        author,
+      },
+      {
+        id: 'newer-assistant-row',
+        role: 'assistant',
+        timestamp: '2026-12-08T10:56:00Z',
+        contentBlocks: [
+          {
+            type: 'text',
+            text: 'All set.\n\n<!-- suggested-prompts\nBuild direction B into the real panels.\nHow far along is D1?\n-->\n',
+          },
+        ],
+      },
+    ]);
+    window.__queueLifecycle!.emit('agent:queue:processing', {
+      messageId: processingRow.id,
+      turnId: processingRow.turnId,
+      queuedMessages: [processingRow],
+    });
+    window.__queueLifecycle!.emit('agent:queue:updated', { queue: [] });
+  }, drainedText);
+
+  await expect(drainedBubble).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath('before-turn-end-processing.png') });
+
+  // Turn ends while the drained row is older than the newest conversation page.
+  await component.update({
+    props: {
+      ...props,
+      queueLifecycle: true,
+      submissionSupport: true,
+      streaming: false,
+      queued: false,
+      suggestions: true,
+    },
+  });
+  await page.evaluate(() => {
+    window.__queueLifecycle!.emit('agent:idle', {});
+  });
+
+  await expect
+    .poll(() => page.evaluate(() => window.__queueLifecycle!.conversationReads()))
+    .toBeGreaterThan(0);
+  await expect(drainedBubble).toHaveCount(0);
+  await expect(
+    component.getByRole('button', { name: 'Build direction B into the real panels.' }),
+  ).toBeVisible();
+  await page.screenshot({ path: info.outputPath('after-turn-end-cleared.png') });
+});
+
+test('does not resurrect a queued row when a late agent:queue:processing arrives after history', async ({
+  mount,
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const sentText = 'run the app again pls';
+  const component = await mount(ChatPanelComposerGeometryHost, {
+    props: {
+      ...props,
+      queueLifecycle: true,
+      submissionSupport: true,
+      streaming: true,
+      queued: false,
+    },
+  });
+  const sentBubble = component.locator('[data-message-role="user"]').filter({ hasText: sentText });
+
+  await page.evaluate((text) => {
+    const { principalId } = window.__queueLifecycle!.activateScope();
+    const author = { principalId, login: null, displayName: null, avatarUrl: null };
+    window.__queueLifecycle!.setResponse([]);
+    window.__queueLifecycle!.setConversation([
+      {
+        id: 'persisted-send-now',
+        role: 'user',
+        timestamp: '2026-12-08T10:55:00Z',
+        contentBlocks: [{ type: 'text', text }],
+        author,
+        metadata: {
+          submissionIds: ['send-now-sub-1'],
+          queueInfo: { queuedMessageId: 'send-now-sub-1' },
+        },
+      },
+      {
+        id: 'reply-after-send-now',
+        role: 'assistant',
+        timestamp: '2026-12-08T10:56:00Z',
+        contentBlocks: [{ type: 'text', text: 'App restarted.' }],
+      },
+    ]);
+    // Trigger an idle history reconciliation that observes the persisted row first.
+    window.__queueLifecycle!.emit('agent:queue:processing', {
+      messageId: 'send-now-sub-1',
+      turnId: 'turn-send-now-1',
+      queuedMessages: [
+        {
+          id: 'send-now-sub-1',
+          turnId: 'turn-send-now-1',
+          content: text,
+          queuedAt: '2026-12-08T10:54:00Z',
+          position: 0,
+          author,
+          submissionIds: ['send-now-sub-1'],
+          mergeEligible: false,
+        },
+      ],
+    });
+    window.__queueLifecycle!.emit('agent:idle', {});
+  }, sentText);
+
+  await expect
+    .poll(() => page.evaluate(() => window.__queueLifecycle!.conversationReads()))
+    .toBeGreaterThan(0);
+  await expect(sentBubble).toHaveCount(1);
+
+  // Now age the confirmed row out of the transcript and emit a late agent:queue:processing
+  // after history already recorded the tombstone.
+  await component.update({
+    props: {
+      ...props,
+      queueLifecycle: true,
+      submissionSupport: true,
+      streaming: false,
+      queued: false,
+    },
+  });
+  await page.evaluate((text) => {
+    const { principalId } = window.__queueLifecycle!.activateScope();
+    const author = { principalId, login: null, displayName: null, avatarUrl: null };
+    window.__queueLifecycle!.replaceTranscript([
+      {
+        id: 'newer-reply-only',
+        role: 'assistant',
+        timestamp: '2026-12-08T10:58:00Z',
+        contentBlocks: [{ type: 'text', text: 'Later turn.' }],
+      },
+    ]);
+    window.__queueLifecycle!.emit('agent:queue:processing', {
+      messageId: 'send-now-sub-1',
+      turnId: 'turn-send-now-1',
+      queuedMessages: [
+        {
+          id: 'send-now-sub-1',
+          turnId: 'turn-send-now-1',
+          content: text,
+          queuedAt: '2026-12-08T10:54:00Z',
+          position: 0,
+          author,
+          submissionIds: ['send-now-sub-1'],
+          mergeEligible: false,
+        },
+      ],
+    });
+  }, sentText);
+
+  // Must not resurrect the already-confirmed message at the bottom.
+  await expect(sentBubble).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('late-processing-not-resurrected.png') });
+});

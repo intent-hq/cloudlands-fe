@@ -1823,4 +1823,312 @@ describe('QueuedMessageList collaborator sender preamble', () => {
     await fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
     await waitFor(() => expect(onedit).toHaveBeenLastCalledWith('q-1', RAW, false));
   });
+
+  it('omits queued-message-actions when no row action is permitted', () => {
+    renderQueue({
+      props: {
+        ownPrincipalId: null,
+        ownerPrincipalId: OWNER,
+        messages: [memberEntry({ id: 'single-unadmitted' })],
+      },
+    });
+    expect(screen.queryByTestId('queued-message-actions')).toBeNull();
+  });
+
+  it('omits queued-message-actions on multi-message rows without permitted actions', () => {
+    renderQueue({
+      props: {
+        ownPrincipalId: 'other-collaborator',
+        ownerPrincipalId: OWNER,
+        messages: [
+          memberEntry({ id: 'other-1', position: 0 }),
+          memberEntry({ id: 'other-2', position: 1 }),
+        ],
+      },
+    });
+    expect(screen.queryByTestId('queued-message-actions')).toBeNull();
+  });
+});
+
+describe('QueuedMessageList forceSendQueued (blank Cmd+Enter)', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+
+  it('returns false when queue is empty, disabled, or has no ready sendable entries', () => {
+    const onsendnow = vi.fn();
+    const onsendall = vi.fn();
+    const { component } = renderQueue({
+      props: {
+        messages: [
+          queued({ id: 'editing', editing: true }),
+          queued({ id: 'held', holdKind: 'debounce', holdUntil: '2099-01-01T00:00:00Z' }),
+          queued({ id: 'foreign', messageMetadata: { fromPrincipalId: 'other' } }),
+          queued({
+            id: 'monitor',
+            messageMetadata: { type: 'script_monitor_wake', monitorId: 'mon-1' },
+          }),
+        ],
+        onsendnow,
+        onsendall,
+      },
+    });
+
+    expect(component.forceSendQueued()).toBe(false);
+    expect(onsendnow).not.toHaveBeenCalled();
+    expect(onsendall).not.toHaveBeenCalled();
+
+    const empty = renderQueue({ props: { messages: [], onsendnow, onsendall } });
+    expect(empty.component.forceSendQueued()).toBe(false);
+
+    const disabledView = renderQueue({
+      props: { messages: [queued({ id: 'ready' })], disabled: true, onsendnow, onsendall },
+    });
+    expect(disabledView.component.forceSendQueued()).toBe(false);
+  });
+
+  it('sends a single ready message with interrupt when steer is disabled or unsupported', async () => {
+    const onsendnow = vi.fn().mockResolvedValue('delivered');
+    const view = renderQueue({
+      props: {
+        messages: [queued({ id: 'q-1' })],
+        onsendnow,
+        canSteer: true,
+        forceSendSteers: false,
+      },
+    });
+
+    expect(view.component.forceSendQueued()).toBe(true);
+    await waitFor(() => expect(onsendnow).toHaveBeenCalledWith('q-1'));
+    expect(onsendnow).toHaveBeenCalledTimes(1);
+
+    onsendnow.mockClear();
+    await view.rerender({
+      messages: [queued({ id: 'q-2' })],
+      onsendnow,
+      canSteer: false,
+      forceSendSteers: true,
+    });
+
+    expect(view.component.forceSendQueued()).toBe(true);
+    await waitFor(() => expect(onsendnow).toHaveBeenCalledWith('q-2'));
+    expect(onsendnow).toHaveBeenCalledTimes(1);
+  });
+
+  it('steers a single ready message when steer is enabled and supported', async () => {
+    const onsendnow = vi.fn().mockResolvedValue('delivered');
+    const { component } = renderQueue({
+      props: {
+        messages: [queued({ id: 'q-1' })],
+        onsendnow,
+        canSteer: true,
+        forceSendSteers: true,
+      },
+    });
+
+    expect(component.forceSendQueued()).toBe(true);
+    await waitFor(() => expect(onsendnow).toHaveBeenCalledWith('q-1', 'steer'));
+    expect(onsendnow).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends all ready messages as one batch in interrupt mode', async () => {
+    const onsendnow = vi.fn().mockResolvedValue('delivered');
+    const onsendall = vi.fn().mockResolvedValue('delivered');
+    const { component } = renderQueue({
+      props: {
+        messages: [
+          queued({ id: 'q-1', position: 0 }),
+          queued({
+            id: 'held',
+            holdKind: 'debounce',
+            holdUntil: '2099-01-01T00:00:00Z',
+            position: 1,
+          }),
+          queued({ id: 'q-2', position: 2 }),
+        ],
+        onsendnow,
+        onsendall,
+        canSteer: true,
+        forceSendSteers: false,
+      },
+    });
+
+    expect(component.forceSendQueued()).toBe(true);
+    await waitFor(() => expect(onsendall).toHaveBeenCalledWith(['q-1', 'q-2']));
+    expect(onsendnow).not.toHaveBeenCalled();
+  });
+
+  it('steers multiple ready messages sequentially in queue order when steer is enabled and supported', async () => {
+    const first = deferred<'delivered'>();
+    const second = deferred<'delivered'>();
+    const onsendnow = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const onsendall = vi.fn();
+    const { component } = renderQueue({
+      props: {
+        messages: [queued({ id: 'q-1', position: 0 }), queued({ id: 'q-2', position: 1 })],
+        onsendnow,
+        onsendall,
+        canSteer: true,
+        forceSendSteers: true,
+      },
+    });
+
+    expect(component.forceSendQueued()).toBe(true);
+    expect(component.forceSendQueued()).toBe(false);
+    expect(onsendnow).toHaveBeenCalledTimes(1);
+    expect(onsendnow).toHaveBeenCalledWith('q-1', 'steer');
+
+    first.resolve('delivered');
+    await waitFor(() => expect(onsendnow).toHaveBeenCalledTimes(2));
+    expect(onsendnow).toHaveBeenNthCalledWith(2, 'q-2', 'steer');
+    expect(onsendall).not.toHaveBeenCalled();
+    second.resolve('delivered');
+  });
+
+  it('stops steering remaining messages if an earlier entry stays queued or fails', async () => {
+    const onsendnow = vi.fn().mockResolvedValueOnce('queued');
+    const view = renderQueue({
+      props: {
+        messages: [queued({ id: 'q-1', position: 0 }), queued({ id: 'q-2', position: 1 })],
+        onsendnow,
+        canSteer: true,
+        forceSendSteers: true,
+      },
+    });
+    // Collapse the queue first to verify it re-expands to surface status.
+    await fireEvent.click(screen.getByTestId('queued-messages-disclosure'));
+    expect(screen.queryByTestId('queued-messages-content')).toBeNull();
+
+    expect(view.component.forceSendQueued()).toBe(true);
+    await waitFor(() => expect(screen.getByTestId('queued-messages-content')).toBeTruthy());
+    await tick();
+    expect(onsendnow).toHaveBeenCalledTimes(1);
+    expect(onsendnow).toHaveBeenCalledWith('q-1', 'steer');
+  });
+
+  it('stops steering remaining messages if steer becomes unsupported mid-batch', async () => {
+    const first = deferred<'delivered'>();
+    const onsendnow = vi.fn().mockReturnValueOnce(first.promise);
+    const view = renderQueue({
+      props: {
+        messages: [queued({ id: 'q-1', position: 0 }), queued({ id: 'q-2', position: 1 })],
+        onsendnow,
+        canSteer: true,
+        forceSendSteers: true,
+      },
+    });
+
+    expect(view.component.forceSendQueued()).toBe(true);
+    await view.rerender({
+      messages: [queued({ id: 'q-1', position: 0 }), queued({ id: 'q-2', position: 1 })],
+      onsendnow,
+      canSteer: false,
+      forceSendSteers: true,
+    });
+    first.resolve('delivered');
+    await tick();
+    await tick();
+    expect(onsendnow).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops steering remaining messages if disabled becomes true mid-batch', async () => {
+    const first = deferred<'delivered'>();
+    const onsendnow = vi.fn().mockReturnValueOnce(first.promise);
+    const view = renderQueue({
+      props: {
+        messages: [queued({ id: 'q-1', position: 0 }), queued({ id: 'q-2', position: 1 })],
+        onsendnow,
+        canSteer: true,
+        forceSendSteers: true,
+      },
+    });
+
+    expect(view.component.forceSendQueued()).toBe(true);
+    await view.rerender({
+      messages: [queued({ id: 'q-1', position: 0 }), queued({ id: 'q-2', position: 1 })],
+      disabled: true,
+      onsendnow,
+      canSteer: true,
+      forceSendSteers: true,
+    });
+    first.resolve('delivered');
+    await tick();
+    await tick();
+    expect(onsendnow).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips a subsequent message that becomes editing mid-batch and steers the next ready row', async () => {
+    const first = deferred<'delivered'>();
+    const third = deferred<'delivered'>();
+    const onsendnow = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(third.promise);
+    const view = renderQueue({
+      props: {
+        messages: [
+          queued({ id: 'q-1', position: 0 }),
+          queued({ id: 'q-2', position: 1 }),
+          queued({ id: 'q-3', position: 2 }),
+        ],
+        onsendnow,
+        canSteer: true,
+        forceSendSteers: true,
+      },
+    });
+
+    expect(view.component.forceSendQueued()).toBe(true);
+    await view.rerender({
+      messages: [
+        queued({ id: 'q-1', position: 0 }),
+        queued({ id: 'q-2', position: 1, editing: true }),
+        queued({ id: 'q-3', position: 2 }),
+      ],
+      onsendnow,
+      canSteer: true,
+      forceSendSteers: true,
+    });
+    first.resolve('delivered');
+    await waitFor(() => expect(onsendnow).toHaveBeenCalledTimes(2));
+    expect(onsendnow).toHaveBeenNthCalledWith(2, 'q-3', 'steer');
+    third.resolve('delivered');
+  });
+
+  it('respects steer vs interrupt on Mod+Enter when a queued row is focused', async () => {
+    const onsendnow = vi.fn().mockResolvedValue('delivered');
+    const view = renderQueue({
+      props: {
+        messages: [queued({ id: 'q-1' })],
+        onsendnow,
+        canSteer: true,
+        forceSendSteers: true,
+      },
+    });
+
+    await fireEvent.keyDown(screen.getByTestId('queued-message-content'), {
+      key: 'Enter',
+      metaKey: true,
+    });
+    expect(onsendnow).toHaveBeenCalledWith('q-1', 'steer');
+
+    onsendnow.mockClear();
+    await view.rerender({
+      messages: [queued({ id: 'q-2' })],
+      onsendnow,
+      canSteer: true,
+      forceSendSteers: false,
+    });
+    await fireEvent.keyDown(screen.getByTestId('queued-message-content'), {
+      key: 'Enter',
+      metaKey: true,
+    });
+    expect(onsendnow).toHaveBeenCalledWith('q-2');
+  });
 });

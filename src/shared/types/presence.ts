@@ -73,6 +73,8 @@ export interface PresenceUpdateParams {
   typing?: { agentId: string } | null;
   /** Omission/null clears this connection's discussion typing target. */
   discussionTyping?: { workspaceId: string; conversationId?: string } | null;
+  /** No input at this computer for two minutes, or its screen is locked. Omitted means active. */
+  idle?: boolean;
 }
 
 /** `presence.update` result: the connection's own opaque typing handle. */

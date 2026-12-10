@@ -11,6 +11,7 @@ import noRawControls from './no-raw-controls.js';
 import noRawMenuRow from './no-raw-menu-row.js';
 import noRawMenuSurface from './no-raw-menu-surface.js';
 import noRawInverseSurface from './no-raw-inverse-surface.js';
+import noRawPortalZIndex from './no-raw-portal-zindex.js';
 import noRawTypography from './no-raw-typography.js';
 import settingsUseSchema from './settings-use-schema.js';
 
@@ -28,6 +29,7 @@ export const designSystemRules = {
   'no-raw-menu-row': noRawMenuRow,
   'no-raw-menu-surface': noRawMenuSurface,
   'no-raw-inverse-surface': noRawInverseSurface,
+  'no-raw-portal-zindex': noRawPortalZIndex,
   'no-raw-typography': noRawTypography,
   'settings-use-schema': settingsUseSchema,
 };

@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { BackendConnectionConfig } from '../../backend/main/backend-connection';
+import type { JsonRpcClient } from '../../backend/main/json-rpc-client';
 import { CURRENT_PROTOCOL_VERSION } from '../../../test/current-protocol-version';
 
 const mocks = vi.hoisted(() => ({
@@ -47,7 +48,6 @@ vi.mock('../../system/main/system.ipc', () => ({
   hasWorkspaceShellFor: vi.fn(() => true),
 }));
 vi.mock('../../backend/main/backend.ipc', () => ({
-  BACKEND_CLIENT_DISCONNECTED_EVENT: 'backend-client-disconnected',
   getBackendClient: mocks.getBackendClient,
   getBackendClientForConnection: mocks.getBackendClientForConnection,
   // Fail-closed like production: no fallback to the primary client.
@@ -735,24 +735,24 @@ describe('browser tunnel-backend selection seam', () => {
   });
 
   it('disposes both backends on backend-connection-changed and rebuilds on next use', async () => {
-    const { app } = await import('electron');
     const getProvider = await getInjectedTunnelProviderGetter();
+    const { mainEvents } = await import('../../../main/main-events');
     const remote = getProvider() as { backend: string };
     expect(remote.backend).toBe('tunnel');
     // The handed-out provider is the ownership wrapper (no dispose on the
     // seam); disposal is observed on the underlying constructed backend.
     const remoteBackend = mocks.TunnelManager.mock.instances[0] as unknown as { dispose: Mock };
 
-    const listener = (app.on as Mock).mock.calls.find(
-      ([event]) => event === 'backend-connection-changed',
-    )?.[1] as () => void;
-    expect(listener, 'backend-connection-changed listener should be registered').toBeDefined();
+    expect(
+      mainEvents.listenerCount('backend-connection-changed'),
+      'backend-connection-changed listener should be registered',
+    ).toBeGreaterThan(0);
 
     mocks.getBackendIdForIpcSender.mockReturnValue('local');
     mocks.getBackendClient.mockReturnValue({
       getConfig: () => ({ transport: 'uds', socketPath: '/tmp/intentd.sock' }),
     });
-    listener();
+    mainEvents.emit('backend-connection-changed');
     expect(remoteBackend.dispose).toHaveBeenCalledTimes(1);
 
     const getLocalProvider = await getInjectedTunnelProviderGetter();
@@ -799,7 +799,7 @@ describe('browser tunnel-backend selection seam', () => {
     });
 
     const handler = await registerAndGetHandler('browser:exec');
-    const { app } = await import('electron');
+    const { mainEvents } = await import('../../../main/main-events');
     const { executeActions } = await import('../main/browser-action-executor');
     (executeActions as Mock).mockResolvedValue({ success: true, results: [] });
     const getProvider = async (backendId: string, workspaceId: string): Promise<unknown> => {
@@ -827,11 +827,11 @@ describe('browser tunnel-backend selection seam', () => {
     await (providerB as { forwardPort(remotePort: number): Promise<number> }).forwardPort(8080);
     managerA.dispose.mockImplementation(() => managerA.onForwardDropped?.(8080));
 
-    const listener = (app.on as Mock).mock.calls.find(
-      ([event]) => event === 'backend-client-disconnected',
-    )?.[1] as (client: unknown) => void;
-    expect(listener, 'pooled-client disconnect listener should be registered').toBeDefined();
-    listener(remoteA);
+    expect(
+      mainEvents.listenerCount('backend-client-disconnected'),
+      'pooled-client disconnect listener should be registered',
+    ).toBeGreaterThan(0);
+    mainEvents.emit('backend-client-disconnected', remoteA as unknown as JsonRpcClient);
 
     expect(managerA.dispose).toHaveBeenCalledTimes(1);
     expect(managerB.dispose).not.toHaveBeenCalled();

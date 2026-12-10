@@ -849,18 +849,68 @@ export const MachineRailSetEnabledSchema = z.object({ enabled: z.boolean() }).st
 
 export const MachineRailHealthSchema = z.object({ degraded: z.boolean() }).strict();
 
-/** CSS colour values (resolved by the renderer); bounded, never markup. */
+/** CSS colour/token values (resolved by the renderer); bounded, never markup or url(). */
 const CssColorSchema = z
   .string()
   .max(256)
   .regex(/^[\w\s().,%#/-]*$/);
 
+const CssVarNameSchema = z
+  .string()
+  .min(3)
+  .max(64)
+  .regex(/^--[a-zA-Z0-9-]+$/);
+
+const CssVarValueSchema = z
+  .string()
+  .max(256)
+  .regex(/^[\w\s().,%#/'"-]*$/)
+  .refine((value) => !/\burl\s*\(/i.test(value), 'url() is not allowed in theme variables');
+
 export const MachineRailBackdropSchema = z
-  .object({ background: CssColorSchema, tint: CssColorSchema, reducedMotion: z.boolean() })
+  .object({
+    background: CssColorSchema,
+    tint: CssColorSchema,
+    reducedMotion: z.boolean(),
+    themeMode: z.enum(['dark', 'light']).optional(),
+    themeCssVars: z
+      .record(CssVarNameSchema, CssVarValueSchema)
+      .refine((vars) => Object.keys(vars).length <= 128, 'Too many theme variables')
+      .optional(),
+    locale: z
+      .string()
+      .min(2)
+      .max(16)
+      .regex(/^[a-zA-Z0-9-]+$/)
+      .optional(),
+  })
   .strict();
 
 export const MachineRailReorderSchema = z
   .object({ machineIds: z.array(z.string().min(1).max(256)).min(1).max(9) })
+  .strict();
+
+export const MachineRailOpenAddMenuSchema = z
+  .object({ y: z.number().finite().min(-1000).max(20_000) })
+  .strict();
+
+export const MachineRailOpenItemMenuSchema = z
+  .object({
+    id: z.string().min(1).max(256),
+    y: z.number().finite().min(-1000).max(20_000),
+  })
+  .strict();
+
+export const MachineRailSetTooltipSchema = z
+  .object({
+    tooltip: z
+      .object({
+        label: z.string().min(1).max(512),
+        y: z.number().finite().min(-1000).max(20_000),
+      })
+      .strict()
+      .nullable(),
+  })
   .strict();
 
 export const WindowSetBrowserFocusedSchema = z.object({

@@ -1452,6 +1452,16 @@ export const IPC_CHANNELS = {
     BACKDROP: forwarded('machine-rail:backdrop', ok),
     GET_BACKDROP: forwarded('machine-rail:get-backdrop', () => null),
     BACKDROP_CHANGED: 'machine-rail:backdrop-changed',
+    // Frame page standalone rail: main projects the token-free snapshot to the
+    // frame page and routes popups/tooltips to the shown machine view.
+    GET_FRAME_RAIL: forwarded('machine-rail:get-frame-rail', () => null),
+    FRAME_RAIL_CHANGED: 'machine-rail:frame-rail-changed',
+    OPEN_ADD_MENU: forwarded('machine-rail:open-add-menu', ok),
+    OPEN_ITEM_MENU: forwarded('machine-rail:open-item-menu', ok),
+    SET_TOOLTIP: forwarded('machine-rail:set-tooltip', ok),
+    CLOSE_POPUPS: forwarded('machine-rail:close-popups', ok),
+    FOCUS_SHOWN: forwarded('machine-rail:focus-shown', ok),
+    POPUP_COMMAND: 'machine-rail:popup-command',
   },
 
   // Workspace presence (multiplayer w5). The daemon connection is pooled per
@@ -1579,6 +1589,8 @@ export const EVENT_CHANNELS = [
   'recent-agents:page-key',
   'machine-rail:toast',
   'machine-rail:backdrop-changed',
+  'machine-rail:frame-rail-changed',
+  'machine-rail:popup-command',
   'window:dock-backend-switch-failed',
   'workspace:created',
   'workspace:updated',

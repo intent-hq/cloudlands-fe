@@ -10,6 +10,7 @@ import { buildConfigForRecord, ConnectionSecretUnavailableError } from './connec
 import { collectListPages } from '$shared/paged-list';
 import { collaborationMachineName } from '../../../shared/collaboration-machine-name';
 import { assertNormalAppOperation, isIsolatedTestBuild } from '../../../main/isolated-test-profile';
+import { mainEvents } from '../../../main/main-events';
 import { createNativeReviewFeed } from './native-review-feed';
 import { registerNativeReviewHandlers } from './native-review-lifecycle';
 /**
@@ -1048,7 +1049,7 @@ function retireOriginalMember(
         poolChanged(scope);
       },
     );
-    app.emit(BACKEND_CLIENT_DISCONNECTED_EVENT, client);
+    mainEvents.emit('backend-client-disconnected', client);
     repositoryFeeds.get(client)?.dispose();
     resourceFeeds.get(client)?.dispose();
     checkoutFeeds.get(client)?.dispose();
@@ -1228,9 +1229,6 @@ export function enrollBackendClientLifecycle(observer?: (event: PoolObservation)
     },
   });
 }
-
-/** Main-process lifecycle signal for services caching state by pooled client. */
-export const BACKEND_CLIENT_DISCONNECTED_EVENT = 'backend-client-disconnected';
 
 /**
  * Lazily-read intentd.version pin, injected into every transport payload so
@@ -1435,6 +1433,7 @@ interface BackendWindowHooks {
   openOrFocus?(backendId: string): void | Promise<void>;
   ensureLocalWindowBeforeClose?(backendId: string): void | Promise<void>;
   closeForBackend?(backendId: string): void | Promise<void>;
+  coalesceSelfBackend?(backendId: string): void | Promise<void>;
 }
 const defaultWindowHooks: BackendWindowHooks = {
   async openInWindow(backendId, window, workspaceId, mayOpen) {
@@ -1474,6 +1473,16 @@ const defaultWindowHooks: BackendWindowHooks = {
       removeMachineFromAllRails: (id: string) => void;
     };
     rail.removeMachineFromAllRails(backendId);
+  },
+  async coalesceSelfBackend(backendId) {
+    const mod = (await import('../../../main/window')) as unknown as {
+      addSelfMachineId: (id: string) => void;
+    };
+    mod.addSelfMachineId(backendId);
+    const rail = (await import('../../../main/machine-rail')) as unknown as {
+      coalesceMachineToLocal: (id: string) => void;
+    };
+    rail.coalesceMachineToLocal(backendId);
   },
 };
 let windowHooks: BackendWindowHooks = defaultWindowHooks;
@@ -1662,7 +1671,11 @@ async function refreshLocalBackendFacts(): Promise<void> {
       port?: unknown;
       version?: unknown;
     }>('system.status');
-    const fingerprint = typeof status?.fingerprint === 'string' ? status.fingerprint : '';
+    const rawFingerprint = typeof status?.fingerprint === 'string' ? status.fingerprint : '';
+    const fingerprint =
+      normalizeFingerprint(rawFingerprint) ??
+      cachedLiveSelfFingerprint ??
+      (await getStoredSelfFingerprint().catch(() => null));
     if (!fingerprint) return;
     const host = getClientHostIdentity();
     localBackendFacts = {
@@ -1815,10 +1828,12 @@ function requestBackendUpdate(id: string): Promise<UpdateBackendResult> {
     poolAuxiliary('backend-updater');
     const pending = backendUpdateRequests.get(id);
     if (pending) return pending;
-    const request = performBackendUpdateOwned(id, owner).finally(() =>
-      backendUpdateRequests.delete(id),
-    );
+    const request = performBackendUpdateOwned(id, owner).finally(() => {
+      backendUpdateRequests.delete(id);
+      mainEvents.emit('machine-rail-updating-changed');
+    });
     backendUpdateRequests.set(id, request);
+    mainEvents.emit('machine-rail-updating-changed');
     return request;
   });
 }
@@ -1977,7 +1992,7 @@ export function disconnectBackendClient(id: string): void {
   clearBackendFailureState(id);
   disposeTransferConnectionsForBackend(id);
   void cancelInflightHostExecStreamsForBackendSwitch(instance);
-  app.emit(BACKEND_CLIENT_DISCONNECTED_EVENT, instance);
+  mainEvents.emit('backend-client-disconnected', instance);
   repositoryFeeds.get(instance)?.dispose();
   resourceFeeds.get(instance)?.dispose();
   checkoutFeeds.get(instance)?.dispose();
@@ -2318,6 +2333,7 @@ function createAdditionalBackendClient(
             // itself guards on external + UDS and clears otherwise.
             void captureLocalUpdateSupportedOwned(owner);
             void captureLocalDeviceKindOwned(owner);
+            void getLiveSelfFingerprintOwned(undefined, owner);
             void captureConnectedProvidersOwned(LOCAL_CONNECTION_ID, owner);
             void captureConnectedEnabledProvidersOwned(LOCAL_CONNECTION_ID, owner);
           }
@@ -3611,37 +3627,57 @@ async function refreshRemoteHostsOriginal(
  * FAILED/unusable probe caches nothing and is retried on a later call.
  * Fail-soft: resolves `null` when the local daemon is unreachable or the app
  * is pinned to a remote with no local pool member — callers fall back to the
- * persisted fingerprint alone. `timeoutMs` bounds a NEWLY started probe's
- * request (an already-cached value or in-flight probe is returned as-is);
- * callers on a latency-sensitive path (boot) pass a short bound so a hung
- * local daemon cannot stall them for the client's 30s default.
+ * persisted fingerprint alone. `timeoutMs` bounds each caller's wait
+ * independently (whether starting or sharing a probe) while letting the
+ * single-flight probe finish, persist, and coalesce in the background; callers
+ * on latency-sensitive paths (boot, rail candidate listing) pass a short bound
+ * so a hung local daemon cannot stall them for the client's 30s default.
  */
 let cachedLiveSelfFingerprint: string | null = null;
 let liveSelfFingerprintProbe: Promise<string | null> | null = null;
+
+function awaitProbeWithDeadline(
+  probe: Promise<string | null>,
+  timeoutMs: number | undefined,
+): Promise<string | null> {
+  if (timeoutMs === undefined) return probe;
+  return new Promise<string | null>((resolve) => {
+    const timer = setTimeout(() => resolve(null), timeoutMs);
+    probe.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
 
 function getLiveSelfFingerprintOwned(
   timeoutMs?: number,
   parent?: PoolOwner,
 ): Promise<string | null> {
-  return poolWork('getLiveSelfFingerprint', parent, (owner) =>
-    getLiveSelfFingerprintOriginal(timeoutMs, owner),
+  if (cachedLiveSelfFingerprint !== null) return Promise.resolve(cachedLiveSelfFingerprint);
+  if (liveSelfFingerprintProbe) {
+    return awaitProbeWithDeadline(liveSelfFingerprintProbe, timeoutMs);
+  }
+  const probe = poolWork('getLiveSelfFingerprint', parent, (owner) =>
+    getLiveSelfFingerprintOriginal(owner),
   );
+  liveSelfFingerprintProbe = probe;
+  const clearProbe = () => {
+    if (liveSelfFingerprintProbe === probe) liveSelfFingerprintProbe = null;
+  };
+  void probe.then(clearProbe, clearProbe);
+  return awaitProbeWithDeadline(probe, timeoutMs);
 }
 
-function getLiveSelfFingerprintOriginal(
-  timeoutMs?: number,
-  owner?: PoolOwner,
-): Promise<string | null> {
-  if (cachedLiveSelfFingerprint !== null) return Promise.resolve(cachedLiveSelfFingerprint);
-  if (liveSelfFingerprintProbe) return liveSelfFingerprintProbe;
+function getLiveSelfFingerprintOriginal(owner?: PoolOwner): Promise<string | null> {
   const localClient = getLocalBackendClientOwned(owner);
-  const probe: Promise<string | null> = poolRequest(
-    owner,
-    localClient,
-    'server.pairingInfo',
-    undefined,
-    { timeoutMs },
-  )
+  return poolRequest(owner, localClient, 'server.pairingInfo')
     .then(
       (result) => normalizeFingerprint(extractSelfPairingInfo(result)?.certFingerprint ?? null),
       () => null,
@@ -3649,19 +3685,30 @@ function getLiveSelfFingerprintOriginal(
     .then(async (fingerprint) => {
       // Fail-soft: never cache an unusable probe (unreachable daemon,
       // malformed result) — a later call retries it.
-      if (liveSelfFingerprintProbe === probe) liveSelfFingerprintProbe = null;
       if (fingerprint !== null && cachedLiveSelfFingerprint === null) {
         cachedLiveSelfFingerprint = fingerprint;
+        // Persist the discovered fingerprint when none is stored yet so the
+        // next cold start recognizes saved self-connections before probing.
+        try {
+          if ((await getStoredSelfFingerprint()) === null) {
+            await setStoredSelfFingerprint(fingerprint);
+          }
+        } catch (error: unknown) {
+          recordPoolError(owner, error);
+        }
         // A list served before the probe resolved could not hide a
-        // live-matching entry — refresh every renderer now that it can, but
-        // only when the new key actually hides a stored record (the common
-        // no-match session would otherwise pay one redundant re-render).
-        // Fail-soft: a store read error just skips the refresh.
+        // live-matching entry — coalesce any live rails holding it and refresh
+        // every renderer now that it can, but only when the new key actually
+        // matches a stored record. Fail-soft on store read errors.
         try {
           const records = await connectionsStore.list();
           const selfKeys = buildSelfFingerprintKeys(fingerprint);
-          if (records.some((c) => isSelfConnectionRecord(c, selfKeys))) {
-            void broadcastConnectionsChangedOwned(owner).catch((error: unknown) => {
+          const selfMatches = records.filter((c) => isSelfConnectionRecord(c, selfKeys));
+          if (selfMatches.length > 0) {
+            for (const match of selfMatches) {
+              await windowHooks.coalesceSelfBackend?.(match.id);
+            }
+            await broadcastConnectionsChangedOwned(owner).catch((error: unknown) => {
               recordPoolError(owner, error);
             });
           }
@@ -3672,8 +3719,6 @@ function getLiveSelfFingerprintOriginal(
       }
       return fingerprint;
     });
-  liveSelfFingerprintProbe = probe;
-  return probe;
 }
 
 /** Collapse persisted/live self fingerprints into a non-null normalized key set. */
@@ -3867,7 +3912,7 @@ function broadcastConnectionsChangedOwned(parent?: PoolOwner): Promise<void> {
 async function broadcastConnectionsChangedOriginal(owner?: PoolOwner): Promise<void> {
   // Also notify main-process listeners (the Window menu labels entries with
   // connection labels) — renderers get the tailored payload below.
-  app.emit('connections-changed');
+  mainEvents.emit('connections-changed');
   const payload = await listConnectionsOwned(undefined, owner);
   for (const win of BrowserWindow.getAllWindows()) {
     for (const renderer of getRendererWebContents(win)) {
@@ -3923,7 +3968,7 @@ function broadcastGuestSessionsChangedOwned(parent?: PoolOwner): Promise<void> {
 async function broadcastGuestSessionsChangedOriginal(owner?: PoolOwner): Promise<void> {
   const payload = await buildGuestSessionsListResult();
   // Native Window-menu entries use the same guest labels as renderer chrome.
-  app.emit('guest-sessions-changed');
+  mainEvents.emit('guest-sessions-changed');
   for (const win of BrowserWindow.getAllWindows()) {
     for (const renderer of getRendererWebContents(win)) {
       try {
@@ -4195,6 +4240,11 @@ const presenceAggregator = new PresenceAggregator((backendId, params) =>
   getBackendClientForId(backendId).request<PresenceUpdateResult>('presence.update', params),
 );
 const presenceTrackedWebContents = new Set<number>();
+
+/** Nobody is using the computer (see `watchUserIdle`); presence carries it. */
+export function setPresenceUserIdle(idle: boolean): void {
+  presenceAggregator.setIdle(idle);
+}
 
 function registerPresenceHandlers(): void {
   ipcMain.handle(
@@ -4506,8 +4556,81 @@ function performOpenBackendWindowOwned(
   );
 }
 
+/** Bounded timeout when awaiting the live self-fingerprint probe on open/rail paths. */
+const SELF_FINGERPRINT_PROBE_TIMEOUT_MS = 1_500;
+
+/**
+ * Resolve stored + live self-fingerprint keys, awaiting a bounded live probe
+ * only when neither a persisted nor a cached fingerprint is available yet.
+ */
+async function resolveSelfFingerprintKeys(
+  timeoutMs: number = SELF_FINGERPRINT_PROBE_TIMEOUT_MS,
+  owner?: PoolOwner,
+): Promise<Set<string>> {
+  const stored = await getStoredSelfFingerprint().catch(() => null);
+  let live = cachedLiveSelfFingerprint;
+  if (stored === null && live === null) {
+    live = await getLiveSelfFingerprintOwned(timeoutMs, owner).catch(() => null);
+  } else if (live === null) {
+    void getLiveSelfFingerprintOwned(undefined, owner);
+  }
+  return buildSelfFingerprintKeys(stored, live);
+}
+
+/** Whether `fingerprint` matches this computer's own local daemon. */
+export async function isLocalSelfFingerprint(
+  fingerprint: string | null | undefined,
+  timeoutMs: number = SELF_FINGERPRINT_PROBE_TIMEOUT_MS,
+): Promise<boolean> {
+  const key = normalizeFingerprint(fingerprint);
+  if (key === null) return false;
+  const selfKeys = await resolveSelfFingerprintKeys(timeoutMs);
+  return selfKeys.has(key);
+}
+
+/**
+ * Saved connection ids matching this computer's own daemon. Used at boot so
+ * persisted window frames collapse duplicate self-connections into `local`.
+ */
+export async function listSelfMachineIds(
+  timeoutMs: number = SELF_FINGERPRINT_PROBE_TIMEOUT_MS,
+): Promise<string[]> {
+  const [connections, selfKeys] = await Promise.all([
+    connectionsStore.list(),
+    resolveSelfFingerprintKeys(timeoutMs),
+  ]);
+  if (selfKeys.size === 0) return [];
+  return connections
+    .filter((connection) => isSelfConnectionRecord(connection, selfKeys))
+    .map((connection) => connection.id);
+}
+
+async function resolveEffectiveOpenBackendId(id: string, owner?: PoolOwner): Promise<string> {
+  if (id === LOCAL_CONNECTION_ID) return LOCAL_CONNECTION_ID;
+  const record = (await connectionsStore.list().catch(() => [])).find(
+    (connection) => connection.id === id,
+  );
+  if (!record?.fingerprint) return id;
+  const stored = await getStoredSelfFingerprint().catch(() => null);
+  let live = cachedLiveSelfFingerprint;
+  if (
+    stored === null &&
+    live === null &&
+    backendClients.get(LOCAL_CONNECTION_ID)?.getStatus() === 'connected'
+  ) {
+    live = await getLiveSelfFingerprintOwned(SELF_FINGERPRINT_PROBE_TIMEOUT_MS, owner).catch(
+      () => null,
+    );
+  }
+  const selfKeys = buildSelfFingerprintKeys(stored, live);
+  if (isSelfConnectionRecord(record, selfKeys)) {
+    return LOCAL_CONNECTION_ID;
+  }
+  return id;
+}
+
 async function performOpenBackendWindowOriginal(
-  id: string,
+  requestedId: string,
   options?: {
     probeTimeoutMs?: number;
     mayOpen?: () => boolean;
@@ -4520,6 +4643,8 @@ async function performOpenBackendWindowOriginal(
   },
   owner?: PoolOwner,
 ): Promise<{ id: string }> {
+  if (options?.mayOpen && !options.mayOpen()) throw new Error('Invitation is no longer current');
+  const id = await resolveEffectiveOpenBackendId(requestedId, owner);
   if (options?.mayOpen && !options.mayOpen()) throw new Error('Invitation is no longer current');
   const hadClient = getBackendClientForConnection(id) !== undefined;
   const target = await connectBackendClientOwned(id, undefined, owner);
@@ -4825,7 +4950,7 @@ async function forgetConnectionLockedOriginal(
   if (forgetsSelf) await setAutoPublishSuppressed(true);
   if (wasActive) {
     // The persisted activeId fell back to local; rebuild anything gated on it.
-    app.emit('backend-connection-changed');
+    mainEvents.emit('backend-connection-changed');
   }
   // If the forgotten backend owns every live window, create/focus local
   // before destroying any of them. This prevents window-all-closed from
@@ -4882,16 +5007,33 @@ export async function listSavedMachineIds(): Promise<string[]> {
   return [...connections, ...guests];
 }
 
+export async function readMachineRailDirectory() {
+  const [list, guests] = await Promise.all([
+    listConnectionsOwned(),
+    buildGuestSessionsListResult(),
+  ]);
+  return {
+    connections: list.connections,
+    connectedIds: list.connectedIds ?? [],
+    pinnedVersion: list.pinnedVersion ?? null,
+    guestSessions: guests.sessions,
+    guestConnectedIds: guests.connectedIds,
+    updatingIds: [...backendUpdateRequests.keys()],
+  };
+}
+
+export function triggerMachineRailBackendUpdate(id: string): Promise<UpdateBackendResult> {
+  return requestBackendUpdate(id);
+}
+
 export async function listMachineRailCandidateIds(): Promise<string[]> {
   // Eligibility must use the actual store, never the presentation snapshots
   // retained for live renderers. Self records remain unavailable for new rails.
-  const [connections, guests, storedFingerprint] = await Promise.all([
+  const [connections, guests, selfKeys] = await Promise.all([
     connectionsStore.list(),
     guestSessionsStore.list(),
-    getStoredSelfFingerprint().catch(() => null),
+    resolveSelfFingerprintKeys(SELF_FINGERPRINT_PROBE_TIMEOUT_MS),
   ]);
-  void getLiveSelfFingerprintOwned();
-  const selfKeys = buildSelfFingerprintKeys(storedFingerprint, cachedLiveSelfFingerprint);
   return [
     ...connections
       .filter(

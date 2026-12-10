@@ -120,13 +120,35 @@
   };
   provideResponseActivity(view);
 
-  // This input and these source messages span only one uninterrupted stretch of work.
-  // The daemon's turn windows are authoritative; rows from older daemons fall back
-  // to the gaps between message timestamps.
+  // Work counts from the latest submitted request: the last user message in this
+  // stretch, else its input.
+  const requestIndex = $derived(messages.findLastIndex((message) => message.role === 'user'));
+  const request = $derived(requestIndex >= 0 ? messages[requestIndex] : input);
+  const requestStart = $derived.by(() => {
+    const start = request ? new Date(request.timestamp).getTime() : NaN;
+    return Number.isFinite(start) ? start : undefined;
+  });
+  // When this panel first saw the request, on the renderer's clock. Retained across
+  // row remounts so the live clock does not change its start.
+  const requestSeenAt = $derived(
+    request ? panel.state(`request-seen:${request.id}`, () => ({ at: Date.now() })).at : undefined,
+  );
+  // Finished work runs from the request to the daemon's latest turn end. Rows from
+  // older daemons have no turn end: they sum the request's turn windows, then the
+  // gaps between its message timestamps.
   const completedDuration = $derived.by(() => {
-    const completed = messages.filter(
-      (message) => message.role === 'assistant' && !(isStreaming && message.id === liveMessageId),
+    const completed = messages
+      .slice(requestIndex + 1)
+      .filter(
+        (message) => message.role === 'assistant' && !(isStreaming && message.id === liveMessageId),
+      );
+    const lastTurnEnd = Math.max(
+      ...completed
+        .map((message) => Date.parse(message.metadata?.turnEndedAt ?? ''))
+        .filter(Number.isFinite),
     );
+    if (requestStart !== undefined && Number.isFinite(lastTurnEnd))
+      return Math.max(0, lastTurnEnd - requestStart);
     const windows = new Map<string, number>();
     for (const message of completed) {
       const window = turnWindowDurationMs(message.metadata);
@@ -134,25 +156,32 @@
         windows.set(`${message.metadata?.turnStartedAt}|${message.metadata?.turnEndedAt}`, window);
     }
     if (windows.size > 0) return [...windows.values()].reduce((sum, window) => sum + window, 0);
-    let start = input ? new Date(input.timestamp).getTime() : NaN;
+    let start = requestStart ?? NaN;
     let duration = 0;
     let known = false;
-    for (const message of messages) {
-      if (message.role === 'user') {
-        start = new Date(message.timestamp).getTime();
-      } else if (message.role === 'assistant' && !(isStreaming && message.id === liveMessageId)) {
-        const end = new Date(message.timestamp).getTime();
-        const elapsed = message.metadata?.duration_ms ?? end - start;
-        if (typeof elapsed === 'number' && Number.isFinite(elapsed) && elapsed >= 0) {
-          duration += elapsed;
-          known = true;
-        }
-        start = end;
+    for (const message of completed) {
+      const end = new Date(message.timestamp).getTime();
+      const elapsed = message.metadata?.duration_ms ?? end - start;
+      if (typeof elapsed === 'number' && Number.isFinite(elapsed) && elapsed >= 0) {
+        duration += elapsed;
+        known = true;
       }
+      start = end;
     }
     return known ? duration : undefined;
   });
   const activityStartedAt = $derived.by(() => {
+    // A daemon clock ahead of the renderer's stamps the request in the renderer's
+    // future: the live clock then counts from when the renderer first saw it.
+    // The session clock starts when the renderer first sees the stream (view load
+    // for a turn already running), so it is only a fallback.
+    if (requestStart !== undefined)
+      return isStreaming && requestSeenAt !== undefined
+        ? Math.min(requestStart, requestSeenAt)
+        : requestStart;
+    const liveStart =
+      streamingStartedAt === undefined ? NaN : streamingStartedAt - (completedDuration ?? 0);
+    if (isStreaming && Number.isFinite(liveStart)) return liveStart;
     const firstAssistant = messages.find((message) => message.role === 'assistant');
     const firstChunk = firstAssistant?.metadata?.firstChunkTime;
     const sourceStart =
@@ -164,11 +193,6 @@
               ? firstAssistant.metadata.duration_ms
               : 0)
           : NaN;
-    const liveStart =
-      streamingStartedAt === undefined ? NaN : streamingStartedAt - (completedDuration ?? 0);
-    // The live session clock survives remounts and is authoritative over message
-    // timestamps, which can belong to a retained or delayed source snapshot.
-    if (isStreaming && Number.isFinite(liveStart)) return liveStart;
     return Number.isFinite(sourceStart) ? sourceStart : undefined;
   });
 

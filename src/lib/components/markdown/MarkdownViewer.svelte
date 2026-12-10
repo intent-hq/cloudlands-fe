@@ -5,7 +5,8 @@
   import { locateItemInSidebarRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
   import { canLoadMediaUrl, filterFileMedia } from '$lib/utils/media-provenance';
   import { classifyMarkdownContent } from '$lib/utils/markdown-content-complexity';
-  import { getAllContexts, onDestroy } from 'svelte';
+  import { getAllContexts, onDestroy, untrack } from 'svelte';
+  import { patchHtml } from '$lib/utils/patch-html-dom';
   import { logger } from '$lib/utils/client-logger';
   import { processMarkdownToHTML } from '$lib/utils/markdown-processor';
   import { handleLink } from '$features/navigation/link-handler';
@@ -106,8 +107,17 @@
 
   const contentComplexity = $derived(classifyMarkdownContent(markdownContent, autoDetectMentions));
 
-  let staticContentElement: HTMLElement | null = $state(null);
   let processedContent = $state('');
+  let hasStreamed = $state(untrack(() => isStreaming));
+  $effect(() => {
+    if (isStreaming) hasStreamed = true;
+  });
+  const useSimpleContent = $derived(
+    !isStreaming &&
+      !hasStreamed &&
+      ((contentComplexity === 'simple' && !allowSanitizedHtml) ||
+        (showSourceWhileLoading && !processedContent)),
+  );
   function canUseMedia(url: string) {
     return canLoadMediaUrl(url, allowFileMedia && canOpenFile?.() !== false);
   }
@@ -139,8 +149,12 @@
       decorateFileAnchors: hasWorkspaceFileContext,
     }),
   );
-  // Keep a stable root while media fallbacks replace child nodes.
-  const contentHtml = $derived(`<div class="markdown-content">${interactiveContent}</div>`);
+  $effect(() => {
+    void interactiveContent;
+    if (hoveredImage && !hoveredImage.isConnected) {
+      hoveredImage = null;
+    }
+  });
   // Ignore obsolete worker results, including after streaming ends or unmount.
   let renderVersion = 0;
   const STREAMING_THROTTLE_MS = 150;
@@ -538,27 +552,7 @@
       {/if}
     {/each}
   </div>
-{:else if isStreaming}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_mouse_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
-  <div
-    role="group"
-    class="markdown-viewer streaming-content {className}"
-    class:chat-image-thumbnails={chatImageThumbnails}
-    data-can-open-files={canOpenFileLinks ? 'true' : 'false'}
-    use:mediaFallbacks
-    use:markdownDiagrams={{ enabled: renderDiagrams, workspaceId, context: diagramContext }}
-    onclick={handleLinkClick}
-    onkeydown={handleLinkKeydown}
-    oncopy={handleImageCopy}
-    oncontextmenu={handleImageContextMenu}
-    onmouseover={handleImageInteraction}
-    onfocusin={handleImageInteraction}
-    onmouseleave={handleImageHoverLeave}
-  >
-    {@html contentHtml}
-    {@render imageActionsOverlay()}
-  </div>
-{:else if (contentComplexity === 'simple' && !allowSanitizedHtml) || (showSourceWhileLoading && !processedContent)}
+{:else if useSimpleContent}
   <div class="markdown-viewer simple-content {className}">
     <p class="whitespace-pre-wrap">{markdownContent}</p>
   </div>
@@ -566,10 +560,9 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_mouse_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
   <div
     role="group"
-    class="markdown-viewer static-content {className}"
+    class="markdown-viewer {isStreaming ? 'streaming-content' : 'static-content'} {className}"
     class:chat-image-thumbnails={chatImageThumbnails}
     data-can-open-files={canOpenFileLinks ? 'true' : 'false'}
-    bind:this={staticContentElement}
     use:mediaFallbacks
     use:markdownDiagrams={{ enabled: renderDiagrams, workspaceId, context: diagramContext }}
     onclick={handleLinkClick}
@@ -580,7 +573,7 @@
     onfocusin={handleImageInteraction}
     onmouseleave={handleImageHoverLeave}
   >
-    {@html contentHtml}
+    <div class="markdown-content" use:patchHtml={interactiveContent}></div>
     {@render imageActionsOverlay()}
   </div>
 {/if}

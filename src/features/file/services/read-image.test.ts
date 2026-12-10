@@ -2,16 +2,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BackendTransport } from '$lib/client/live/backend-transport-types';
 import { resolveBackendTransport } from '$lib/client/live/backend-transport-factory';
 import { isElectronPlatform } from '$lib/utils/platform-capabilities';
-import { browserWorkspaceImageSource, readImageBlob } from './read-image';
+import {
+  browserWorkspaceImageReadsEnabled,
+  browserWorkspaceImageSource,
+  readImageBlob,
+} from './read-image';
 
 vi.mock('$lib/client/live/backend-transport-factory', () => ({
   resolveBackendTransport: vi.fn(),
 }));
 vi.mock('$lib/utils/platform-capabilities', () => ({ isElectronPlatform: vi.fn() }));
+const mockStore = vi.hoisted(() => ({ initialized: true }));
 // Labs: Condensed conversation is on, so web renderers read over the daemon.
 vi.mock('$store/renderer/store', async () =>
   (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
-    state: () => ({ userPreferences: { labsCondensedConversationEnabled: true } }),
+    state: () => {
+      if (!mockStore.initialized) {
+        throw new Error('Cannot access Store.state before Store.init() has been called.');
+      }
+      return { userPreferences: { labsCondensedConversationEnabled: true } };
+    },
   }),
 );
 
@@ -38,6 +48,7 @@ function blobBytes(blob: Blob): Promise<Uint8Array> {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mockStore.initialized = true;
   reconnected = undefined;
   transport = {
     // Vitest erases generic return types; keep the fake transport's request contract.
@@ -242,5 +253,11 @@ describe('fetch-backed image reads', () => {
     fetchImage.mockResolvedValueOnce({ ok: false, status: 404 });
     await expect(readImageBlob(source)).rejects.toThrow('404');
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('disables browser workspace image reads when the renderer store has not been initialized', () => {
+    expect(browserWorkspaceImageReadsEnabled()).toBe(true);
+    mockStore.initialized = false;
+    expect(browserWorkspaceImageReadsEnabled()).toBe(false);
   });
 });

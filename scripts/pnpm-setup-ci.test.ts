@@ -18,17 +18,16 @@ interface Step {
 }
 
 const workflow = load(readFileSync('.github/workflows/intent-pr.yml', 'utf8'));
-const steps: Step[] = workflow.jobs.checks.steps;
 
 type Outcome = 'success' | 'failure' | 'cancelled';
 
 /**
- * Interpret the actual checks-job step conditions and failure propagation.
+ * Interpret a check job's step conditions and failure propagation.
  * Only the external setup action is substituted: it returns the supplied
  * outcomes, representing registry recovery or persistent signature refusal.
  * This tests workflow recovery, not pnpm's own cryptographic validator.
  */
-function runSetup(outcomes: Outcome[]) {
+function runSetup(steps: Step[], outcomes: Outcome[], eventName = 'pull_request') {
   const context: Record<string, { outcome: Outcome; conclusion: Outcome }> = {};
   const calls: Step[] = [];
   const reached: string[] = [];
@@ -39,6 +38,7 @@ function runSetup(outcomes: Outcome[]) {
     const hasStatusFunction = /\b(success|failure|cancelled|always)\(/.test(expression);
     const enabled = runInNewContext(expression, {
       steps: context,
+      github: { event_name: eventName },
       success: () => status === 'success',
       failure: () => status === 'failure',
       cancelled: () => status === 'cancelled',
@@ -58,20 +58,24 @@ function runSetup(outcomes: Outcome[]) {
   return { calls, reached, status };
 }
 
-const gates = ['Cold-checkout gates', 'Svelte check', 'Type check (renderer)'];
+describe.each([
+  ['checks-lint', ['Cold-checkout gates']],
+  ['checks-architecture', ['Architecture validation']],
+  ['checks-types', ['Svelte check', 'Type check (renderer)']],
+] as const)('%s pnpm setup recovery', (jobId, gates) => {
+  const steps: Step[] = workflow.jobs[jobId].steps;
 
-describe('Type Check & Lint pnpm setup recovery', () => {
-  it('reaches lint and types after a transient identity-fetch failure recovers', () => {
-    const result = runSetup(['failure', 'success']);
+  it('reaches gates after a transient identity-fetch failure recovers', () => {
+    const result = runSetup(steps, ['failure', 'success']);
     expect(result.status).toBe('success');
     expect(result.calls).toHaveLength(2);
-    expect(result.reached).toEqual(expect.arrayContaining(gates));
+    expect(result.reached).toEqual(expect.arrayContaining([...gates]));
   });
 
   it.each(['persistent network outage', 'permanent signature identity mismatch'])(
     'fails closed after two attempts for %s',
     () => {
-      const result = runSetup(['failure', 'failure']);
+      const result = runSetup(steps, ['failure', 'failure']);
       expect(result.status).toBe('failure');
       expect(result.calls).toHaveLength(2);
       expect(result.reached).not.toContain('Install dependencies');
@@ -80,14 +84,14 @@ describe('Type Check & Lint pnpm setup recovery', () => {
   );
 
   it('does not retry a successful setup', () => {
-    const result = runSetup(['success']);
+    const result = runSetup(steps, ['success']);
     expect(result.status).toBe('success');
     expect(result.calls).toHaveLength(1);
-    expect(result.reached).toEqual(expect.arrayContaining(gates));
+    expect(result.reached).toEqual(expect.arrayContaining([...gates]));
   });
 
   it('does not retry or run gates after cancellation', () => {
-    const result = runSetup(['cancelled']);
+    const result = runSetup(steps, ['cancelled']);
     expect(result.status).toBe('cancelled');
     expect(result.calls).toHaveLength(1);
     expect(result.reached).not.toContain('Install dependencies');
@@ -95,7 +99,7 @@ describe('Type Check & Lint pnpm setup recovery', () => {
   });
 
   it('replays the full validating action with the same pin and default destination', () => {
-    const { calls } = runSetup(['failure', 'success']);
+    const { calls } = runSetup(steps, ['failure', 'success']);
     expect(calls).toHaveLength(2);
     // Routed Linux jobs run on fresh runners (hosted or intent-cache containers),
     // so the default ~/setup-pnpm cannot race with another job.

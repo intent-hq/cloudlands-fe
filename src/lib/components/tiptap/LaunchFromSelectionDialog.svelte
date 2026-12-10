@@ -82,7 +82,7 @@
 </script>
 
 <!-- Render through portal to avoid clipping -->
-<Portal>
+<Portal layer="popover-submenu">
   <!-- Backdrop - click outside to close -->
   <Button
     variant="ghost"

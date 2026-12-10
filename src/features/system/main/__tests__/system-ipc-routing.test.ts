@@ -1,17 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mainEvents } from '../../../../main/main-events';
 
 const electronMocks = vi.hoisted(() => ({
   getAllWindows: vi.fn(),
   fromId: vi.fn(),
   appOn: vi.fn(),
-  appEmit: vi.fn(),
   broadcastToBrowserIpcClients: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
   app: {
     on: electronMocks.appOn,
-    emit: electronMocks.appEmit,
     getAppPath: vi.fn(() => '/tmp/app'),
     getVersion: vi.fn(() => '0.0.0'),
     getName: vi.fn(() => 'Intent'),
@@ -203,9 +202,14 @@ describe('window close cleanup', () => {
     // Regression: the closed cleanup used to delete the tracking maps
     // silently, leaking notification services (and their daemon agent:idle
     // subscriptions) for workspaces only open in the closed window.
-    electronMocks.appEmit.mockClear();
-    closedHandlers[0]();
-    expect(electronMocks.appEmit).toHaveBeenCalledWith('window-workspace-state-changed');
+    const onWorkspaceStateChanged = vi.fn();
+    const off = mainEvents.on('window-workspace-state-changed', onWorkspaceStateChanged);
+    try {
+      closedHandlers[0]();
+      expect(onWorkspaceStateChanged).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+    }
   });
 
   it('forwards native window focus state to its renderer', () => {

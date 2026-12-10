@@ -34,8 +34,9 @@ jobs:
   # Fork PRs skip every checkout/routed job. CI Gate alone still runs without
   # checkout or permissions and fails red for the guarded skips.
   # Decides where the heavy jobs (build-web / test) run.
-  # Type Check & Lint (checks) and Integration Tests run on ubuntu-24.04 and
-  # keep `needs: route` only as their fork-PR guard. The heavy jobs run on
+  # Lint (checks-lint), Architecture Validation (checks-architecture), Type
+  # Check & Main Build (checks-types) and Integration Tests run on ubuntu-24.04
+  # and keep `needs: route` only as their fork-PR guard. The heavy jobs run on
   # the intent-cache runner slots normally, or on their burst runner (WarpBuild;
   # GitHub's larger runners are off) when every slot is
   # occupied, the fleet is unavailable, or the CI_LINUX_RUNNER_DISABLED
@@ -84,14 +85,14 @@ jobs:
           # The routed heavy jobs; each reads outputs.slots[key] and only as
           # many get a slot as are free (see the slot-fitting note in the
           # script). Minutes are typical merge-queue durations; `events`
-          # keeps a queue-only job from holding a slot on a PR; `shards: 4`
-          # gives each Unit Tests leg its own key (test-1..test-4). Type Check
-          # & Lint is not listed: it runs on the free standard runner (see
-          # the `checks` job). Component tests run nightly, not here
-          # (nightly-browser-tests.yml).
+          # keeps a queue-only job from holding a slot on a PR; `shards: 6`
+          # gives each Unit Tests leg its own key (test-1..test-6). The three
+          # check jobs (checks-lint, checks-architecture, checks-types) are not
+          # listed: they run on the free standard runner. Component tests run
+          # nightly, not here (nightly-browser-tests.yml).
           SLOT_JOBS: >-
             [
-            {"key":"test","label":"gh-linux-8x","minutes":13,"shards":4},
+            {"key":"test","label":"gh-linux-8x","minutes":13,"shards":6},
             {"key":"build-web","label":"gh-linux-8x","minutes":8,"events":["merge_group"]}
             ]
         with:
@@ -736,8 +737,12 @@ jobs:
       - name: Verify runner routing policy
         run: python3 -I -B scripts/test_runner_policy.py
 
-  checks:
-    name: Type Check & Lint
+  # Split static-check jobs (previously one serial "Type Check & Lint" job on
+  # ubuntu-24.04). Splitting into three parallel free ubuntu-24.04 jobs
+  # (checks-lint, checks-architecture, checks-types) cuts PR and merge_group
+  # wall time while keeping every job on free standard runners.
+  checks-lint:
+    name: Lint
     # Skipped at job level when the diff is release-PR-shaped (fast_path ==
     # 'true'; see release-fast-path — safe because this is a non-matrix job
     # and only "CI Gate" is a required context). Fail-safe: skips only when
@@ -748,9 +753,6 @@ jobs:
     # a skip unless the fast path was taken.
     needs: [route, release-fast-path]
     if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.route.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' }}
-    # Measured medium-sized (3.2 busy cores p90, 11.7 GiB peak with page
-    # cache), so it fits the free 4-vCPU / 16 GB standard runner (free for this
-    # public repository; the router never sends it to a self-hosted slot).
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -791,6 +793,19 @@ jobs:
         uses: ./.github/actions/pnpm-store-cache
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      # Persist .eslintcache on PR runs only (keyed on eslint config, .gitignore,
+      # custom rules, package manifest/lockfile, and tsconfigs so rule, ignore,
+      # or dependency edits invalidate cleanly). Skipped on merge_group so
+      # cross-file custom rules (no-dead-vi-mock-path, no-component-async-data-fetch)
+      # always run a cold, authoritative ESLint pass before landing on main.
+      - name: Cache ESLint
+        if: github.event_name != 'merge_group'
+        uses: actions/cache@v6
+        with:
+          path: .eslintcache
+          key: eslint-cache-${{ runner.os }}-${{ hashFiles('eslint.config.js', '.gitignore', 'eslint-rules/**', 'package.json', 'pnpm-lock.yaml', 'tsconfig*.json') }}-${{ github.sha }}
+          restore-keys: |
+            eslint-cache-${{ runner.os }}-${{ hashFiles('eslint.config.js', '.gitignore', 'eslint-rules/**', 'package.json', 'pnpm-lock.yaml', 'tsconfig*.json') }}-
       # Cold-checkout gate: runs the agent-facing `lint` gate BEFORE any
       # generate:* step, on exactly the tree a fresh clone (or an interrupted
       # compile) has — no src/shared/paraglide, no src/preload/index.ts, no
@@ -798,10 +813,10 @@ jobs:
       # output must self-provision it (hash-gated, idempotent) instead of
       # failing on an unrelated-looking error such as knip's "Unresolved
       # imports (779)" for $shared/paraglide (intent-hq/cloudlands-fe#2368
-      # review thread). This is the only `pnpm run lint` step in the job: the
-      # ESLint / knip file set is identical before and after generation (ESLint
-      # ignores the generated paths via .gitignore + eslint.config.js, knip via
-      # gitignore + its `project` excludes; the i18n checks read only
+      # review thread). This is the only `pnpm run lint` step in the workflow:
+      # the ESLint / knip file set is identical before and after generation
+      # (ESLint ignores the generated paths via .gitignore + eslint.config.js,
+      # knip via gitignore + its `project` excludes; the i18n checks read only
       # messages/*.json and ENFORCED_DIRS), so a post-generation rerun would
       # add wall time without coverage. The Prettier check (`format:check`) is
       # part of this gate too, and the generated paths are Prettier-ignored
@@ -814,6 +829,106 @@ jobs:
       - run: python3 -I -B scripts/test-ci-event-policy.py
       - name: Cold-checkout gates
         run: pnpm run lint
+
+  checks-architecture:
+    name: Architecture Validation
+    needs: [route, release-fast-path]
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.route.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=4096'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup pnpm
+        id: pnpm_setup
+        continue-on-error: true
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.30.3
+          run_install: false
+      - name: Wait before retrying pnpm setup
+        if: steps.pnpm_setup.outcome == 'failure'
+        run: sleep 10
+      - name: Retry pnpm setup
+        if: steps.pnpm_setup.outcome == 'failure'
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.30.3
+          run_install: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Cache pnpm store
+        uses: ./.github/actions/pnpm-store-cache
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generate build config
+        run: pnpm run generate:build-config
+      - name: Generate IPC channels
+        run: pnpm run generate:ipc-channels
+      - name: Generate i18n messages
+        run: pnpm run generate:i18n
+      # Architecture gates are added to `lint:architecture` in package.json (run
+      # by both this step and `verify:changed`), never as separate workflow steps.
+      - name: Architecture validation
+        # lint:workflows may fetch the pinned actionlint through the REST API
+        # when the release download fails; the token lifts the anonymous
+        # 60-requests-per-hour limit that shared runner IPs exhaust.
+        # TYPE_CHECK_SKIP_RENDERER: `checks-types` ("Type check (renderer)") runs
+        # the renderer tsc that validate:architecture chains (~40 s) in parallel,
+        # and CI Gate requires both jobs to pass.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TYPE_CHECK_SKIP_RENDERER: '1'
+        run: pnpm run validate:architecture
+
+  checks-types:
+    name: Type Check & Main Build
+    needs: [route, release-fast-path]
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.route.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' }}
+    # Measured medium-sized (3.2 busy cores p90, 11.7 GiB peak with page
+    # cache), so it fits the free 4-vCPU / 16 GB standard runner (free for this
+    # public repository; the router never sends it to a self-hosted slot).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GIT_TERMINAL_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=4096'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup pnpm
+        id: pnpm_setup
+        continue-on-error: true
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.30.3
+          run_install: false
+      - name: Wait before retrying pnpm setup
+        if: steps.pnpm_setup.outcome == 'failure'
+        run: sleep 10
+      - name: Retry pnpm setup
+        if: steps.pnpm_setup.outcome == 'failure'
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.30.3
+          run_install: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Cache pnpm store
+        uses: ./.github/actions/pnpm-store-cache
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
       - name: Generate build config
         run: pnpm run generate:build-config
       - name: Generate IPC channels
@@ -842,18 +957,6 @@ jobs:
         run: pnpm exec tsc --noEmit -p tsconfig.preload.json
       - name: Accessibility lint
         run: bash scripts/check-accessibility.sh
-      # Architecture gates are added to `lint:architecture` in package.json (run
-      # by both this step and `verify:changed`), never as separate workflow steps.
-      - name: Architecture validation
-        # lint:workflows may fetch the pinned actionlint through the REST API
-        # when the release download fails; the token lifts the anonymous
-        # 60-requests-per-hour limit that shared runner IPs exhaust.
-        # TYPE_CHECK_SKIP_RENDERER: "Type check (renderer)" above already ran
-        # the renderer tsc that validate:architecture chains (~40 s).
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          TYPE_CHECK_SKIP_RENDERER: '1'
-        run: pnpm run validate:architecture
       - name: Build main process
         run: pnpm run build:main
       - name: Verify main process imports only runtime dependencies
@@ -952,7 +1055,7 @@ jobs:
     # comment for the full skip/fail-safe rationale (a job-level skip
     # reports 'skipped' for the whole matrix; no per-leg required contexts
     # exist — "CI Gate" is the only required check).
-    name: Unit Tests (shard ${{ matrix.shard }}/4)
+    name: Unit Tests (shard ${{ matrix.shard }}/6)
     needs: [route, release-fast-path]
     if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.route.result == 'success' && needs.release-fast-path.outputs.fast_path != 'true' }}
     runs-on: ${{ fromJSON(needs.route.outputs.slots || '{}')[format('test-{0}', matrix.shard)] || fromJSON('["warp-ubuntu-2404-x64-8x"]') }}
@@ -961,7 +1064,7 @@ jobs:
       # other leg's results.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     timeout-minutes: 30
     permissions:
       contents: read
@@ -1099,7 +1202,7 @@ jobs:
           echo "Transfer selection contract: intent-hq/intent@$contract_sha"
           echo "Transfer selection contract: intent-hq/intent@$contract_sha" >> "$GITHUB_STEP_SUMMARY"
           node scripts/transfer-selection-fixtures.mjs
-          pnpm run test:unit --shard=${{ matrix.shard }}/4
+          pnpm run test:unit --shard=${{ matrix.shard }}/6
 
   test-portable-fixtures:
     name: Portable Fixtures (macOS ARM64, ${{ matrix.zone.name }})
@@ -1341,7 +1444,9 @@ jobs:
         pr-title,
         docs-pr-scope,
         conflict-markers,
-        checks,
+        checks-lint,
+        checks-architecture,
+        checks-types,
         build-web,
         test,
         test-integration,
@@ -1444,7 +1549,9 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             check_pr_meta "pr-static" "${{ needs.pr-static.result }}"
             check_pr_meta "monorepo-consumer-checks" "${{ needs.monorepo-consumer-checks.result }}"
-            check_heavy "checks" "${{ needs.checks.result }}"
+            check_heavy "checks-lint" "${{ needs.checks-lint.result }}"
+            check_heavy "checks-architecture" "${{ needs.checks-architecture.result }}"
+            check_heavy "checks-types" "${{ needs.checks-types.result }}"
             check_heavy "test" "${{ needs.test.result }}"
             case "${{ needs.build-web.result }}" in success|skipped) ;; *) exit 1 ;; esac
             case "${{ needs.test-portable-fixtures.result }}" in success|skipped) ;; *) exit 1 ;; esac
@@ -1456,9 +1563,11 @@ jobs:
             exit 0
           fi
           case "${{ needs.pr-static.result }}" in success|skipped) ;; *) exit 1 ;; esac
-          # Queued heavy jobs (checks / build-web / test): success, or
+          # Queued heavy jobs (checks-* / build-web / test): success, or
           # skipped ONLY via the release-PR fast path (check_heavy above).
-          check_heavy "checks" "${{ needs.checks.result }}"
+          check_heavy "checks-lint" "${{ needs.checks-lint.result }}"
+          check_heavy "checks-architecture" "${{ needs.checks-architecture.result }}"
+          check_heavy "checks-types" "${{ needs.checks-types.result }}"
           check_heavy "build-web" "${{ needs.build-web.result }}"
           check_heavy "test" "${{ needs.test.result }}"
           # Native fixture validation runs on relevant queue entries.

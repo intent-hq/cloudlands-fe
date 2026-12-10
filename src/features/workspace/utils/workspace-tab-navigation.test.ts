@@ -798,21 +798,85 @@ describe('global workspace tab navigation', () => {
       expect(closeWindow).not.toHaveBeenCalled();
     });
 
-    it('closes the workspace tab once its last column is empty and switches to a sibling', () => {
+    it('closes the workspace tab instead of emptying the last open panel and switches to a sibling', () => {
       const store = makeStore('ws-2', layoutWith([makePanel('p1', ['t1'])], 'p1'));
       const navigate = vi.fn();
       const closeWindow = vi.fn();
       const options = { navigate, closeWindow };
 
-      expect(closeActiveTabCascade(store, '/workspace/ws-2', options)).toBe('panel');
       expect(closeActiveTabCascade(store, '/workspace/ws-2', options)).toBe('workspace');
+      expect(store.state.panelLayout.byWorkspaceId['ws-2'].panels.p1).toMatchObject({
+        tabs: [{ id: 't1' }],
+        activeTabId: 't1',
+      });
+      expect(store.actions.map((action) => action.type)).toEqual(['tabState/closeWorkspaceTab']);
       expect(selectWorkspaceTabOrder.select(store.state)).toEqual(['ws-1', 'ws-3']);
       expect(store.state.tabState.recentlyClosedTabIds).toEqual(['ws-2']);
       expect(navigate).toHaveBeenCalledExactlyOnceWith('/workspace/ws-3');
       expect(closeWindow).not.toHaveBeenCalled();
+
+      expect(reopenPanelOrWorkspaceTab(store, '/workspace/ws-3', navigate)).toBe('workspace');
+      expect(store.state.panelLayout.byWorkspaceId['ws-2'].panels.p1).toMatchObject({
+        tabs: [{ id: 't1' }],
+        activeTabId: 't1',
+      });
     });
 
-    it('closes the window with three presses in a two-column, one-tab-each sole workspace', () => {
+    it('closes stacked tabs in a single panel until one remains, then closes the workspace tab', () => {
+      const store = makeStore('ws-2', layoutWith([makePanel('p1', ['t1', 't2'])], 'p1'));
+      const navigate = vi.fn();
+      const closeWindow = vi.fn();
+      const options = { navigate, closeWindow };
+
+      expect(closeActiveTabCascade(store, '/workspace/ws-2', options)).toBe('panel');
+      expect(store.state.panelLayout.byWorkspaceId['ws-2'].panels.p1.tabs.map((t) => t.id)).toEqual(
+        ['t2'],
+      );
+      expect(selectWorkspaceTabOrder.select(store.state)).toEqual(['ws-1', 'ws-2', 'ws-3']);
+
+      expect(closeActiveTabCascade(store, '/workspace/ws-2', options)).toBe('workspace');
+      expect(store.state.panelLayout.byWorkspaceId['ws-2'].panels.p1.tabs.map((t) => t.id)).toEqual(
+        ['t2'],
+      );
+      expect(selectWorkspaceTabOrder.select(store.state)).toEqual(['ws-1', 'ws-3']);
+      expect(navigate).toHaveBeenCalledExactlyOnceWith('/workspace/ws-3');
+      expect(closeWindow).not.toHaveBeenCalled();
+    });
+
+    it('closes vertically split panels until one remains, then closes the workspace tab', () => {
+      for (const bottomTabs of [['t2'], []] as string[][]) {
+        const layout = layoutWith([makePanel('p1', ['t1']), makePanel('p2', bottomTabs)], 'p2');
+        layout.byWorkspaceId['ws-2'].root = {
+          type: 'split',
+          direction: 'vertical',
+          children: [
+            { type: 'panel', panelId: 'p1' },
+            { type: 'panel', panelId: 'p2' },
+          ],
+          sizes: [50, 50],
+        };
+        layout.byWorkspaceId['ws-2'].columnCount = 1;
+        const store = makeStore('ws-2', layout);
+        const navigate = vi.fn();
+        const closeWindow = vi.fn();
+        const options = { navigate, closeWindow };
+
+        expect(closeActiveTabCascade(store, '/workspace/ws-2', options)).toBe('panel');
+        expect(Object.keys(store.state.panelLayout.byWorkspaceId['ws-2'].panels)).toEqual(['p1']);
+        expect(store.state.panelLayout.byWorkspaceId['ws-2'].panels.p1.tabs).toHaveLength(1);
+        expect(selectWorkspaceTabOrder.select(store.state)).toEqual(['ws-1', 'ws-2', 'ws-3']);
+
+        expect(closeActiveTabCascade(store, '/workspace/ws-2', options)).toBe('workspace');
+        expect(
+          store.state.panelLayout.byWorkspaceId['ws-2'].panels.p1.tabs.map((t) => t.id),
+        ).toEqual(['t1']);
+        expect(selectWorkspaceTabOrder.select(store.state)).toEqual(['ws-1', 'ws-3']);
+        expect(navigate).toHaveBeenCalledExactlyOnceWith('/workspace/ws-3');
+        expect(closeWindow).not.toHaveBeenCalled();
+      }
+    });
+
+    it('closes the window with two presses in a two-column, one-tab-each sole workspace', () => {
       const store = makeStore(
         'ws-2',
         layoutWith([makePanel('p1', ['t1']), makePanel('p2', ['t2'])], 'p2'),
@@ -824,11 +888,15 @@ describe('global workspace tab navigation', () => {
 
       expect(closeActiveTabCascade(store, '/workspace/ws-2', options)).toBe('panel');
       expect(store.state.panelLayout.byWorkspaceId['ws-2'].columnCount).toBe(1);
-      expect(closeActiveTabCascade(store, '/workspace/ws-2', options)).toBe('panel');
-      expect(store.state.panelLayout.byWorkspaceId['ws-2'].panels.p1.tabs).toEqual([]);
+      expect(store.state.panelLayout.byWorkspaceId['ws-2'].panels.p1.tabs.map((t) => t.id)).toEqual(
+        ['t1'],
+      );
       expect(closeWindow).not.toHaveBeenCalled();
 
       expect(closeActiveTabCascade(store, '/workspace/ws-2', options)).toBe('window');
+      expect(store.state.panelLayout.byWorkspaceId['ws-2'].panels.p1.tabs.map((t) => t.id)).toEqual(
+        ['t1'],
+      );
       expect(selectWorkspaceTabOrder.select(store.state)).toEqual([]);
       expect(closeWindow).toHaveBeenCalledOnce();
       expect(navigate).not.toHaveBeenCalled();
@@ -966,9 +1034,11 @@ describe('global workspace tab navigation', () => {
     });
 
     it('does not close a workspace whose layout is missing or still restoring', () => {
-      const pending = layoutWith([makePanel('p1')], 'p1');
-      pending.byWorkspaceId['ws-2'].restoreStatus = 'pending';
-      for (const layout of [undefined, pending]) {
+      const pendingEmpty = layoutWith([makePanel('p1')], 'p1');
+      pendingEmpty.byWorkspaceId['ws-2'].restoreStatus = 'pending';
+      const pendingWithTab = layoutWith([makePanel('p1', ['t1'])], 'p1');
+      pendingWithTab.byWorkspaceId['ws-2'].restoreStatus = 'pending';
+      for (const layout of [undefined, pendingEmpty, pendingWithTab]) {
         const store = makeStore('ws-2', layout);
         const navigate = vi.fn();
         const closeWindow = vi.fn();
@@ -1072,7 +1142,10 @@ describe('global workspace tab navigation', () => {
 
   it('escalates Mod+W through workspace-tab close to the injected window close', () => {
     const shortcuts: KeyboardShortcut[] = [];
-    const store = makeStore('ws-2', layoutWith([makePanel('p1', ['t1'])], 'p1'));
+    const store = makeStore(
+      'ws-2',
+      layoutWith([makePanel('p1', ['t1']), makePanel('p2', ['t2'])], 'p2'),
+    );
     store.state.tabState.openTabs = { 'ws-2': true };
     store.state.tabState.workspaceStacks = [['ws-2']];
     const navigate = vi.fn();
@@ -1095,6 +1168,7 @@ describe('global workspace tab navigation', () => {
     expect(store.actions.map((action) => action.type)).toEqual([
       'panelLayout/closeFocusedPanelTab',
     ]);
+    expect(store.state.panelLayout.byWorkspaceId['ws-2'].panels.p1.tabs).toHaveLength(1);
     expect(closeWindow).not.toHaveBeenCalled();
 
     shortcut.action();
@@ -1102,6 +1176,7 @@ describe('global workspace tab navigation', () => {
       'panelLayout/closeFocusedPanelTab',
       'tabState/closeWorkspaceTab',
     ]);
+    expect(store.state.panelLayout.byWorkspaceId['ws-2'].panels.p1.tabs).toHaveLength(1);
     expect(selectWorkspaceTabOrder.select(store.state)).toEqual([]);
     expect(closeWindow).toHaveBeenCalledOnce();
     expect(navigate).not.toHaveBeenCalled();

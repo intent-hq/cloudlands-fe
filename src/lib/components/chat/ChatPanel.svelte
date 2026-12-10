@@ -23,6 +23,7 @@
     selectQueueMutationBlocked,
     selectAgentSubmissionDisplay,
   } from '$store/renderer/slices/pending-submissions/pending-submissions-selectors';
+  import { evidenceSubmissionIds } from '$store/renderer/slices/pending-submissions/pending-submissions-model';
   import {
     pendingSubmissionMessage,
     processingSubmissionMessage,
@@ -237,9 +238,23 @@
   import { createChatRecordingWarm } from './chat-recording-warm.svelte';
   import ChatDraftLoadingGate from './ChatDraftLoadingGate.svelte';
   import SimpleRichInput from './input/SimpleRichInput.svelte';
+  import ChatSelectionQuotePopover from './ChatSelectionQuotePopover.svelte';
+  import {
+    captureTranscriptSelection,
+    formatQuotedChatComment,
+    getRangesBoundingRect,
+    isIndependentTextControl,
+    isSelectionQuoteTriggerKey,
+    type QuotePopoverBounds,
+    type SelectionAnchorRect,
+  } from './chat-selection-quote';
   import ChatMessage from './ChatMessage.svelte';
   import LiveRequestConversation from './LiveRequestConversation.svelte';
-  import { projectLiveRequestTimeline, surfaceUpdateReplies } from './live-request-timeline';
+  import {
+    isTimelineRequestMessage,
+    projectLiveRequestTimeline,
+    surfaceUpdateReplies,
+  } from './live-request-timeline';
   import ScrollToBottomButton from './ScrollToBottomButton.svelte';
   import NewMessagesDivider from './NewMessagesDivider.svelte';
   import {
@@ -387,7 +402,7 @@
   import { Button } from '$lib/components/ui/button';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { PanelFindBar } from '$lib/components/ui/panel-find-bar';
-  import { getSelectedTextWithinSurface } from '$lib/utils/selected-text';
+  import { getSelectedTextWithinSurface, normalizeSelectedText } from '$lib/utils/selected-text';
   import { Skeleton } from '$lib/components/ui/skeleton';
   import AttentionRequestBanner from './AttentionRequestBanner.svelte';
   import AgentPlacementNotice from '$features/remote-machines/AgentPlacementNotice.svelte';
@@ -647,9 +662,14 @@
     onContextUsageMenuChange,
   }: Props = $props();
 
+  // Prop and {#key} expressions compile to lazy getters that can re-evaluate
+  // during teardown after a parent's store-backed `workspace` prop becomes
+  // undefined.
+  const resolvedWorkspaceId = $derived(workspace?.id ?? '');
+
   // True when this panel is rendering the Chief workspace, which opens directly
   // into its composer instead of showing the regular-agent welcome.
-  const isChiefWorkspace = $derived(workspace?.id === CHIEF_WORKSPACE_ID);
+  const isChiefWorkspace = $derived(resolvedWorkspaceId === CHIEF_WORKSPACE_ID);
 
   // Writable store mirroring workspace.id so Redux selectors re-evaluate reactively
   // svelte-ignore state_referenced_locally -- the effects below mirror later prop changes.
@@ -657,7 +677,7 @@
   // svelte-ignore state_referenced_locally -- the effects below mirror later prop changes.
   const agentIdStore = writable(agentId ?? '');
   $effect(() => {
-    workspaceIdStore.set(workspace?.id ?? '');
+    workspaceIdStore.set(resolvedWorkspaceId);
   });
   $effect(() => {
     agentIdStore.set(agentId ?? '');
@@ -680,6 +700,10 @@
   const resumeThreshold$ = selectResumePromptThresholdTokens();
   const hidesAgentCreation$ = selectHidesAgentCreationActions(workspaceIdStore);
   const agentMessages$ = selectAgentMessages(agentIdStore);
+  // Scrollback history segment (older rows hydrated on demand) + paging state.
+  const agentHistoryMessages$ = selectAgentHistoryMessages(agentIdStore);
+  const admittedPrincipal$ = selectPrincipalSnapshot();
+  const queuePrincipalId = $derived($admittedPrincipal$?.principal.id ?? null);
   const autocompleteActive$ = selectAutocompleteActive();
   const submissionDisplay$ = selectAgentSubmissionDisplay(agentIdStore, workspaceIdStore);
   const queuedMessages$ = selectAgentQueueMessages(agentIdStore);
@@ -708,6 +732,30 @@
             ),
         ),
   );
+  const confirmedPendingIdentities = $derived.by(() => {
+    const ids = new Set<string>();
+    const principalId = queuePrincipalId;
+    for (const confirmed of [...$agentHistoryMessages$, ...$agentMessages$]) {
+      ids.add(confirmed.id);
+      if (confirmed.appMessageId) ids.add(confirmed.appMessageId);
+      const queuedId = getQueuedMessageId(confirmed.metadata);
+      if (queuedId) ids.add(queuedId);
+      if (principalId && confirmed.role === 'user') {
+        for (const id of evidenceSubmissionIds(
+          {
+            id: confirmed.id,
+            author: confirmed.author,
+            submissionIds: confirmed.metadata?.submissionIds,
+            recoverySources: confirmed.metadata?.recoverySources,
+          },
+          principalId,
+        )) {
+          ids.add(id);
+        }
+      }
+    }
+    return ids;
+  });
   const pendingConversationMessages = $derived(
     [
       ...$submissionDisplay$.conversation.map(pendingSubmissionMessage),
@@ -715,15 +763,10 @@
       ...predictedDrainRows.map(processingSubmissionMessage),
     ].filter(
       (pending) =>
-        !$agentMessages$.some(
-          (confirmed) =>
-            confirmed.id === pending.id ||
-            (pending.appMessageId && confirmed.appMessageId === pending.appMessageId),
-        ),
+        !confirmedPendingIdentities.has(pending.id) &&
+        !(pending.appMessageId && confirmedPendingIdentities.has(pending.appMessageId)),
     ),
   );
-  // Scrollback history segment (older rows hydrated on demand) + paging state.
-  const agentHistoryMessages$ = selectAgentHistoryMessages(agentIdStore);
   const historySegmentMeta$ = selectHistorySegmentMeta(agentIdStore);
   // FE-owned latch: the client cap dropped live tail rows, so older rows
   // exist even when the (stale) chat-init snapshot meta says otherwise.
@@ -1318,7 +1361,8 @@
     // the prompts block) is still the last *assistant* message even though a
     // user message now trails it, or an optimistic pending user bubble is shown.
     const hasUserMessage = $agentMessages$.some((m) => m.role === 'user');
-    const showingPendingUserMessage = !!pendingMessage && !hasUserMessage;
+    const showingPendingUserMessage =
+      (!!pendingMessage && !hasUserMessage) || pendingConversationMessages.length > 0;
     const lastMessage = $agentMessages$[$agentMessages$.length - 1];
     if (lastMessage?.role === 'user' || showingPendingUserMessage) {
       return [];
@@ -1386,7 +1430,8 @@
 
   const pendingQuestions = $derived.by(() => {
     const hasUserMessage = $agentMessages$.some((m) => m.role === 'user');
-    const showingPendingUserMessage = !!pendingMessage && !hasUserMessage;
+    const showingPendingUserMessage =
+      (!!pendingMessage && !hasUserMessage) || pendingConversationMessages.length > 0;
     // Reading $agentIsResponding$ keeps this $derived reactive to gate flips
     // that do not change the transcript; the dismissal marker read keeps it
     // reactive to metadata-only session updates (optimistic dismiss /
@@ -1508,8 +1553,6 @@
   // view (display-only; the daemon queue and drain order are untouched).
   // Queue membership is daemon-authoritative. Persisted history can also belong
   // to a restored batch that has never reached the provider.
-  const admittedPrincipal$ = selectPrincipalSnapshot();
-
   // Agent secret requests (PROTOCOL §5.56), shown as composer-slot cards
   // only when the daemon advertises `secretRequests: 1`.
   const secretRequestsSupported = $derived($admittedPrincipal$?.capabilities.secretRequests === 1);
@@ -1554,7 +1597,6 @@
   // The viewer's own rows carry no author identity (transcript and queue).
   const presenceOwnPrincipalId$ = selectPresenceOwnPrincipalId();
   const isHostOwner$ = selectCanAdministerHost();
-  const queuePrincipalId = $derived($admittedPrincipal$?.principal.id ?? null);
   // The sender row the daemon will give the viewer's own sends here, shown on
   // pending conversation rows so it does not pop in when the row is confirmed.
   const hostRole$ = selectHostRole();
@@ -2348,7 +2390,10 @@
 
   function openSearchFromSelection() {
     if (!isActive) return;
-    const selectedText = getSelectedTextWithinSurface(panelElement);
+    const quoteFallback = untrack(() => activeSelectionQuote)?.rawText;
+    const selectedText =
+      getSelectedTextWithinSurface(panelElement) ??
+      (quoteFallback ? normalizeSelectedText(quoteFallback) : null);
 
     if (selectedText) {
       if (searchDebounceTimer !== null) {
@@ -3132,6 +3177,9 @@
       // Hidden automatic entries remain in the daemon queue for execution.
       queue: visibleQueuedMessages,
       foldEchoes: $condensed$,
+      trailingBoundaryMessage: composedTranscript.detached
+        ? $historySegmentMeta$.trailingBoundaryMessage
+        : undefined,
     }),
   );
   // Keep current recovery after saved history, next to the existing queue controls.
@@ -3258,6 +3306,16 @@
       spacerAbove: virtualSpacerHeight,
     });
     if (request) appStore.dispatch(olderHistoryPageRequested(workspace.id, agentId));
+  }
+
+  function requestOlderHistoryExplicit() {
+    if (!isActive || !workspace?.id || !agentId || $initialHistoryPending$) return;
+    if ($fetchingOlderHistory$ || $fetchingGapFill$ || $fetchingHistorySeek$ || seekLandingPending)
+      return;
+    scrollbackNavigationHold = false;
+    historyScrollDirection = 'older';
+    shouldFollowBottom = false;
+    appStore.dispatch(olderHistoryPageRequested(workspace.id, agentId));
   }
 
   // ── Far-flick seek: jump instead of serial page walk ───────────────────
@@ -3438,6 +3496,7 @@
     pendingSeek = null;
     virtualSpacerHeight = 0;
     virtualSpacerBelowHeight = 0;
+    scrollNavigationId++;
     shouldFollowBottom = true;
     appStore.dispatch(clearHistorySegment(agentId));
     const container = scrollContainer;
@@ -5182,6 +5241,30 @@
   const liveTimelineStreaming = $derived(
     !transcriptDetached && $agentSessionIsStreaming$ && !pendingStatusMessageId,
   );
+  const liveParentAgentId = $derived(
+    $agentSession$ ? agentDelegationParentOf($agentSession$) : null,
+  );
+  const trailingBoundaryMessage = $derived(
+    transcriptDetached ? $historySegmentMeta$.trailingBoundaryMessage : undefined,
+  );
+  // A detached window has newer rows below it. Skip trailing closing-answer
+  // lifting unless the pruned row immediately below is known to start a new request.
+  const trailingScopeOpen = $derived(
+    transcriptDetached &&
+      !(
+        trailingBoundaryMessage &&
+        isTimelineRequestMessage(trailingBoundaryMessage, {
+          parentAgentId: liveParentAgentId,
+          promotedMessageIds: livePromotedMessageIds,
+        })
+      ),
+  );
+  const trailingReplyTruncated = $derived(
+    transcriptDetached &&
+      !!trailingBoundaryMessage &&
+      (trailingBoundaryMessage.role === 'assistant' || trailingBoundaryMessage.role === 'tool') &&
+      !livePromotedMessageIds.has(trailingBoundaryMessage.id),
+  );
   const liveTimeline = $derived.by(() => {
     const entries = projectLiveRequestTimeline(
       groupedMessages
@@ -5189,7 +5272,7 @@
         .filter((message) => !failureTranscript.collapsedMessageIds.has(message.id)),
       {
         promotedMessageIds: livePromotedMessageIds,
-        parentAgentId: $agentSession$ ? agentDelegationParentOf($agentSession$) : null,
+        parentAgentId: liveParentAgentId,
         previousEntryKeys:
           previousLiveTimelineOwner === agentId ? previousLiveTimelineKeys : undefined,
       },
@@ -5207,7 +5290,11 @@
       }),
     );
     // Keys come from the unlifted timeline: a lifted reply keeps its updates row's identity.
-    return surfaceUpdateReplies(entries, { streaming: liveTimelineStreaming, reasoningAsText });
+    return surfaceUpdateReplies(entries, {
+      streaming: liveTimelineStreaming,
+      reasoningAsText,
+      hasNewerRows: trailingScopeOpen,
+    });
   });
   const liveAgentRequestIds = $derived(
     new Set(
@@ -7640,6 +7727,12 @@
     });
   }
 
+  function handleForceSubmitQueued() {
+    if (!workspace || !isActive || isRetiredSession) return;
+    if (pendingQuestions && !questionWizardCollapsed) return;
+    queuedMessageListRef?.forceSendQueued?.();
+  }
+
   // Handle editing a user message and regenerating. The confirmation gate
   // lives in ChatMessage (the edit UI) — by the time this runs the user has
   // already confirmed the destructive truncation. `blocks` carries the
@@ -7777,6 +7870,262 @@
     return false;
   }
 
+  interface ActiveSelectionQuote {
+    text: string;
+    rawText: string;
+    comment: string;
+    ranges: Range[];
+    anchorRect: SelectionAnchorRect;
+    bounds: QuotePopoverBounds;
+  }
+
+  let activeSelectionQuote = $state<ActiveSelectionQuote | null>(null);
+  let selectionQuotePopoverRef = $state<ChatSelectionQuotePopover | null>(null);
+  let isPointerSelectingTranscript = false;
+
+  function clearSelectionQuoteHighlight() {
+    if (typeof CSS !== 'undefined') {
+      CSS.highlights?.delete('chat-quote-selection');
+    }
+  }
+
+  function setSelectionQuoteHighlight(ranges: readonly Range[]) {
+    if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return;
+    CSS.highlights.set('chat-quote-selection', new Highlight(...ranges));
+  }
+
+  function measureQuotePopoverBounds(): QuotePopoverBounds {
+    const viewportRight = typeof window !== 'undefined' ? window.innerWidth : 1000;
+    const viewportBottom = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const rect = panelElement?.getBoundingClientRect();
+    if (!rect) {
+      return { left: 0, top: 0, right: viewportRight, bottom: viewportBottom };
+    }
+    return {
+      left: Math.max(0, rect.left),
+      top: Math.max(0, rect.top),
+      right: Math.min(viewportRight, rect.right),
+      bottom: Math.min(viewportBottom, rect.bottom),
+    };
+  }
+
+  function canStartSelectionQuote(): boolean {
+    if (!isActive || !scrollContainer || !panelElement || !inputComponent) return false;
+    if (!workspace || !$agentSession$ || isRetiredSession || draftManager.gateActive) return false;
+    if (pendingQuestions && !questionWizardCollapsed) return false;
+    return true;
+  }
+
+  function cancelSelectionQuote() {
+    if (untrack(() => activeSelectionQuote) !== null) {
+      activeSelectionQuote = null;
+      clearSelectionQuoteHighlight();
+    }
+  }
+
+  function openSelectionQuoteFromSelection() {
+    if (untrack(() => activeSelectionQuote) !== null) return;
+
+    if (
+      !canStartSelectionQuote() ||
+      untrack(() => showSearch) ||
+      isIndependentTextControl(document.activeElement) ||
+      isFocusInTerminal(document.activeElement as HTMLElement | null)
+    ) {
+      return;
+    }
+
+    const captured = captureTranscriptSelection(scrollContainer);
+    if (!captured) return;
+
+    setSelectionQuoteHighlight(captured.ranges);
+    window.getSelection()?.removeAllRanges();
+    activeSelectionQuote = {
+      text: captured.text,
+      rawText: captured.rawText,
+      comment: '',
+      ranges: captured.ranges,
+      anchorRect: captured.anchorRect,
+      bounds: measureQuotePopoverBounds(),
+    };
+  }
+
+  function commitSelectionQuote(comment: string) {
+    const quote = untrack(() => activeSelectionQuote);
+    if (!quote) return;
+    activeSelectionQuote = null;
+    clearSelectionQuoteHighlight();
+    window.getSelection()?.removeAllRanges();
+    const formatted = formatQuotedChatComment(quote.text, comment);
+    if (!formatted) return;
+    if (inputComponent?.appendText(formatted)) {
+      onFocus?.();
+    }
+  }
+
+  function handleSelectionQuoteKeyDown(event: KeyboardEvent): boolean {
+    if (!isActive) return false;
+
+    if (activeSelectionQuote) {
+      if (!(selectionQuotePopoverRef?.isAwaitingInitialFocus() ?? true)) return false;
+      if (event.isComposing) return false;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelSelectionQuote();
+        return true;
+      }
+      if (
+        event.key === 'Enter' &&
+        !event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        commitSelectionQuote(activeSelectionQuote.comment);
+        return true;
+      }
+      if (event.key === 'Backspace' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        activeSelectionQuote = {
+          ...activeSelectionQuote,
+          comment: activeSelectionQuote.comment.slice(0, -1),
+        };
+        return true;
+      }
+      if (
+        isSelectionQuoteTriggerKey(event) ||
+        (!event.defaultPrevented &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          event.key === ' ')
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        activeSelectionQuote = {
+          ...activeSelectionQuote,
+          comment: activeSelectionQuote.comment + event.key,
+        };
+        return true;
+      }
+      return false;
+    }
+
+    if (!canStartSelectionQuote() || !isSelectionQuoteTriggerKey(event)) return false;
+    if (
+      isIndependentTextControl(event.target) ||
+      isIndependentTextControl(document.activeElement) ||
+      isFocusInTerminal(document.activeElement as HTMLElement | null)
+    ) {
+      return false;
+    }
+
+    const captured = captureTranscriptSelection(scrollContainer);
+    if (!captured) return false;
+
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectionQuoteHighlight(captured.ranges);
+    window.getSelection()?.removeAllRanges();
+    activeSelectionQuote = {
+      text: captured.text,
+      rawText: captured.rawText,
+      comment: event.key,
+      ranges: captured.ranges,
+      anchorRect: captured.anchorRect,
+      bounds: measureQuotePopoverBounds(),
+    };
+    return true;
+  }
+
+  $effect(() => {
+    const container = scrollContainer;
+    if (!isActive || !container) return;
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      isPointerSelectingTranscript = true;
+    };
+
+    const onPointerUp = () => {
+      if (!isPointerSelectingTranscript) return;
+      isPointerSelectingTranscript = false;
+      openSelectionQuoteFromSelection();
+    };
+
+    const onSelectionChange = () => {
+      if (isPointerSelectingTranscript) return;
+      openSelectionQuoteFromSelection();
+    };
+
+    container.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      isPointerSelectingTranscript = false;
+      container.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      document.removeEventListener('selectionchange', onSelectionChange);
+    };
+  });
+
+  $effect(() => {
+    if (showSearch) cancelSelectionQuote();
+  });
+
+  $effect(() => {
+    if (!isActive) return;
+    const onCaptureKeyDown = (event: KeyboardEvent) => {
+      handleSelectionQuoteKeyDown(event);
+    };
+    window.addEventListener('keydown', onCaptureKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onCaptureKeyDown, true);
+    };
+  });
+
+  $effect(() => {
+    const active = isActive;
+    const currentAgentId = agentId;
+    const currentWorkspaceId = workspace?.id;
+    void currentAgentId;
+    void currentWorkspaceId;
+    if (!active) cancelSelectionQuote();
+    return () => {
+      cancelSelectionQuote();
+    };
+  });
+
+  $effect(() => {
+    const quote = activeSelectionQuote;
+    const container = scrollContainer;
+    if (!quote || !container) return;
+    const ranges = quote.ranges;
+
+    const updateAnchor = () => {
+      const current = untrack(() => activeSelectionQuote);
+      if (!current) return;
+      const nextRect = getRangesBoundingRect(ranges);
+      const nextBounds = measureQuotePopoverBounds();
+      if (!nextRect) return;
+      current.anchorRect = nextRect;
+      current.bounds = nextBounds;
+    };
+
+    container.addEventListener('scroll', updateAnchor, { passive: true });
+    window.addEventListener('resize', updateAnchor, { passive: true });
+    return () => {
+      container.removeEventListener('scroll', updateAnchor);
+      window.removeEventListener('resize', updateAnchor);
+    };
+  });
+
   export function scrollToTop() {
     if (!isActive) return;
     // Explicit navigation (controls outside the scroll container) ends the
@@ -7801,6 +8150,8 @@
   export function scrollToBottom() {
     if (!isActive) return;
     cancelReturnLanding();
+    if (unreadEntryHold) releaseUnreadEntryHold();
+    cancelPendingCachedScrollRestore();
     const container = scrollContainer;
     if (!container) return;
     // The end of a detached transcript is not loaded: show the live tail.
@@ -7998,7 +8349,7 @@
     if (!e.defaultPrevented && matchesShortcut(e, 'mod+f', isMac)) {
       // Only open search if this panel is focused and active, and focus is not in terminal
       if (
-        isPanelFocused &&
+        (isPanelFocused || activeSelectionQuote !== null) &&
         isActive &&
         !isFocusInTerminal(document.activeElement as HTMLElement | null)
       ) {
@@ -8134,7 +8485,7 @@
   {#if handOffDraft && handOffDraft.agentId === agentId && workspace && $agentSession$}
     <HandOffAgentModal
       open
-      workspaceId={workspace.id}
+      workspaceId={resolvedWorkspaceId}
       agent={$agentSession$}
       draft={handOffDraft.text}
       carry={handOffDraft.carry}
@@ -8744,14 +9095,27 @@
                   <IntentMarkLoader size={12} />
                   <span>{m.chat_chatPanel_loadingOlderMessages_label()}</span>
                 </div>
+              {:else if $condensed$ && !$initialHistoryPending$ && !$fetchingOlderHistory$ && !conversationStartLoaded && $agentHistoryMessages$.length >= HISTORY_SEGMENT_MAX}
+                <div class="flex items-center justify-start py-2 text-left">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="text-xs text-muted-foreground"
+                    data-testid="chat-older-history-load-button"
+                    onclick={requestOlderHistoryExplicit}
+                  >
+                    {m.chat_chatPanel_loadOlderMessages_label()}
+                  </Button>
+                </div>
               {/if}
               {#if $condensed$}
                 <LiveRequestConversation
                   {reasoningAsText}
                   entries={liveTimeline}
                   {agentId}
-                  workspaceId={workspace.id}
+                  workspaceId={resolvedWorkspaceId}
                   isStreaming={liveTimelineStreaming}
+                  {trailingReplyTruncated}
                   streamingStartedAt={$chatStreamingStartTime$ ?? undefined}
                   liveMessageId={groupedMessages
                     .flatMap((group) => group.messages)
@@ -8855,7 +9219,7 @@
                             {#if message.role === 'assistant'}
                               <div class="w-full" data-after-assistant-message={message.id}>
                                 <ChatFileChangesSummary
-                                  workspaceId={workspace.id}
+                                  workspaceId={resolvedWorkspaceId}
                                   {message}
                                   isStreaming={streaming}
                                   {agentId}
@@ -8867,7 +9231,7 @@
                                   status={autoCommitStatuses[
                                     autoCommitTurnByFinalAssistantId.get(message.id) ?? 0
                                   ]}
-                                  workspaceId={workspace.id}
+                                  workspaceId={resolvedWorkspaceId}
                                 />
                               {/if}
                             {/if}
@@ -9276,7 +9640,7 @@
                                 data-after-assistant-message={message.id}
                               >
                                 <ChatFileChangesSummary
-                                  workspaceId={workspace.id}
+                                  workspaceId={resolvedWorkspaceId}
                                   {message}
                                   isStreaming={isCurrentlyStreaming}
                                   {agentId}
@@ -9287,7 +9651,7 @@
                               {#if isLastAssistant}
                                 <AutoCommitStatus
                                   status={autoCommitStatuses[globalTurnIndexMap.get(turnKey) ?? 0]}
-                                  workspaceId={workspace.id}
+                                  workspaceId={resolvedWorkspaceId}
                                 />
                               {/if}
                             {/if}
@@ -9407,7 +9771,7 @@
         {#if showAggregateFileChangesSummary && !deferTranscriptReveal}
           <div class="w-full">
             <ChatFileChangesSummary
-              workspaceId={workspace.id}
+              workspaceId={resolvedWorkspaceId}
               messages={$agentMessages$}
               suffix={m.chat_chatPanel_fileChangesAggregate_suffix()}
               isAggregate={true}
@@ -9608,9 +9972,9 @@
              Hidden until transcript hydration settles; the workspace-task
              task progress is routed to the panel header instead. -->
           {#if workspace?.id && showTranscriptUtilityCard && !$condensed$}
-            {#key `${workspace.id}::${agentId}`}
+            {#key `${resolvedWorkspaceId}::${agentId}`}
               <EventSubscriptionsCard
-                workspaceId={workspace.id}
+                workspaceId={resolvedWorkspaceId}
                 {agentId}
                 {isActive}
                 compact={isCompactMode}
@@ -9686,10 +10050,10 @@
           onfocusout={flushPendingDraftWrite}
         >
           {#if workspace?.id && showTranscriptUtilityCard && $condensed$}
-            {#key `${workspace.id}::${agentId}`}
+            {#key `${resolvedWorkspaceId}::${agentId}`}
               <div class:regular-chat-content-inset={!isChiefWorkspace}>
                 <EventSubscriptionsCard
-                  workspaceId={workspace.id}
+                  workspaceId={resolvedWorkspaceId}
                   {agentId}
                   {isActive}
                   condensed
@@ -9749,7 +10113,7 @@
             {#if workspace && agentId && secretRequestTranscript}
               <SecretRequestCards
                 transcript={secretRequestTranscript}
-                workspaceId={workspace.id}
+                workspaceId={resolvedWorkspaceId}
                 {agentId}
                 resolutions={$agentSession$?.metadata?.secretRequestResolutions}
               />
@@ -9780,7 +10144,7 @@
                     </div>
                   {:else if workspace && agentId && !$condensed$}
                     <PresenceTypingIndicator
-                      workspaceId={workspace.id}
+                      workspaceId={resolvedWorkspaceId}
                       {agentId}
                       class="pointer-events-none absolute inset-x-0 bottom-full mb-1 bg-background"
                     />
@@ -9803,6 +10167,7 @@
                     }}
                     onsubmit={(text: string) => handleSend(text, 'composer')}
                     onforcesubmit={(text: string) => handleForceSubmit(text)}
+                    onforcesubmitqueued={handleForceSubmitQueued}
                     onstop={handleStop}
                     onHistoryPrev={handleHistoryPrev}
                     onHistoryNext={handleHistoryNext}
@@ -9828,7 +10193,7 @@
                     {#snippet footerStatus()}
                       {#if workspace && agentId && $condensed$}
                         <PresenceTypingIndicator
-                          workspaceId={workspace.id}
+                          workspaceId={resolvedWorkspaceId}
                           {agentId}
                           class="pointer-events-none min-w-0 px-1"
                         />
@@ -9859,6 +10224,21 @@
       </ChatContentLane>
     </div>
   </div>
+  {#if activeSelectionQuote}
+    <ChatSelectionQuotePopover
+      bind:this={selectionQuotePopoverRef}
+      quotedText={activeSelectionQuote.text}
+      copyText={activeSelectionQuote.rawText}
+      value={activeSelectionQuote.comment}
+      anchorRect={activeSelectionQuote.anchorRect}
+      bounds={activeSelectionQuote.bounds}
+      onValueChange={(nextValue) => {
+        if (activeSelectionQuote) activeSelectionQuote.comment = nextValue;
+      }}
+      onCommit={commitSelectionQuote}
+      onCancel={cancelSelectionQuote}
+    />
+  {/if}
 </div>
 
 <style>
@@ -9996,6 +10376,12 @@
   /* Transient query-term highlight for deep-open navigation (openMessage) */
   ::highlight(deep-open-match) {
     background-color: hsl(var(--primary) / 0.35);
+    color: inherit;
+  }
+
+  /* Active snippet highlight while typing an inline quoted comment */
+  ::highlight(chat-quote-selection) {
+    background-color: hsl(var(--primary) / 0.25);
     color: inherit;
   }
 </style>

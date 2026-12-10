@@ -2,7 +2,7 @@
   /**
    * What file, diff and terminal panels show while the home is detached or
    * moving (PROTOCOL `methods/nodes.md` → "Detached workspaces"): the same
-   * reason as the banner instead of an empty view, with Wait and Move home….
+   * reason as the banner instead of an empty view, with Move home….
    * While a cloud home starts it is a calm "Starting home…" with a spinner
    * and no actions; the panel retries once the home is attached.
    */
@@ -18,14 +18,10 @@
   let {
     view,
     canMove = false,
-    waiting = false,
-    onWait,
     onMove,
   }: {
     view: WorkspaceHomeView;
     canMove?: boolean;
-    waiting?: boolean;
-    onWait?: () => void;
     onMove?: () => void;
   } = $props();
 </script>
@@ -53,11 +49,6 @@
     {#snippet actions()}
       <!-- Narrow panels: the actions wrap instead of overflowing. -->
       <div class="flex flex-wrap justify-center gap-2">
-        {#if view.canWait}
-          <Button variant="outline" size="sm" disabled={waiting} onclick={() => onWait?.()}>
-            {m.workspaceHome_wait_label()}
-          </Button>
-        {/if}
         {#if canMove}
           <Button variant="outline" size="sm" onclick={() => onMove?.()}>
             {m.workspaceHome_move_label()}
