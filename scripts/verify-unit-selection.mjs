@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listUiInvariantSuites } from './ui-invariant-suites.mjs';
 
@@ -161,6 +161,19 @@ function depToFsPath(dep, projectRoot) {
   return null;
 }
 
+function depWatchedDirs(fsPath) {
+  const dir = dirname(fsPath);
+  const dirs = [dir];
+  // A barrel resolution (e.g. `src/widget/index.ts` from `./widget`) can be
+  // shadowed by adding a sibling module (`src/widget.ts`), which updates the
+  // parent directory's mtime without touching `src/widget/`.
+  if (/^index\./.test(basename(fsPath))) {
+    const parent = dirname(dir);
+    if (parent !== dir) dirs.push(parent);
+  }
+  return dirs;
+}
+
 function keepLocalDeps(deps, projectRoot) {
   if (!Array.isArray(deps)) return [];
   const kept = [];
@@ -233,7 +246,7 @@ function loadRelatedDepsCache(root, configDigest, project) {
     for (const dep of [...deps, ...dynamicDeps]) {
       const fsPath = depToFsPath(dep, projectRoot);
       if (!fsPath || fsPath.includes('node_modules')) continue;
-      if (!validDirs.has(dirname(fsPath)) || !existsSync(fsPath)) {
+      if (!depWatchedDirs(fsPath).every((dir) => validDirs.has(dir)) || !existsSync(fsPath)) {
         depsValid = false;
         break;
       }
@@ -259,7 +272,7 @@ function loadRelatedDepsCache(root, configDigest, project) {
   return { seeded };
 }
 
-function saveRelatedDepsCache(root, configDigest, project, seeded) {
+function saveRelatedDepsCache(root, configDigest, project, seeded, scanStartedAt) {
   const mg = project?.vite?.environments?.ssr?.moduleGraph;
   if (!mg?.idToModuleMap) return;
   const projectRoot = project.config.root;
@@ -272,6 +285,13 @@ function saveRelatedDepsCache(root, configDigest, project, seeded) {
       if (st.isDirectory()) dirs[dir] = st.mtimeMs;
     } catch {
       // Ignore vanished directories.
+    }
+  };
+  const recordDepDirs = (depList) => {
+    for (const dep of depList) {
+      const fsPath = depToFsPath(dep, projectRoot);
+      if (!fsPath || fsPath.includes('node_modules')) continue;
+      for (const dir of depWatchedDirs(fsPath)) recordDir(dir);
     }
   };
   for (const [id, mod] of mg.idToModuleMap.entries()) {
@@ -288,10 +308,7 @@ function saveRelatedDepsCache(root, configDigest, project, seeded) {
     if (prior) {
       files[id] = prior;
       recordDir(dirname(id));
-      for (const dep of [...prior.deps, ...prior.dynamicDeps]) {
-        const fsPath = depToFsPath(dep, projectRoot);
-        if (fsPath && !fsPath.includes('node_modules')) recordDir(dirname(fsPath));
-      }
+      recordDepDirs([...prior.deps, ...prior.dynamicDeps]);
       continue;
     }
     let st;
@@ -300,15 +317,13 @@ function saveRelatedDepsCache(root, configDigest, project, seeded) {
     } catch {
       continue;
     }
-    if (!st.isFile()) continue;
+    // Never pair a post-scan stat with a pre-edit transformResult (TOCTOU).
+    if (!st.isFile() || st.mtimeMs >= scanStartedAt) continue;
     const deps = keepLocalDeps(mod.transformResult.deps, projectRoot);
     const dynamicDeps = keepLocalDeps(mod.transformResult.dynamicDeps, projectRoot);
     files[id] = { mtimeMs: st.mtimeMs, size: st.size, deps, dynamicDeps };
     recordDir(dirname(id));
-    for (const dep of [...deps, ...dynamicDeps]) {
-      const fsPath = depToFsPath(dep, projectRoot);
-      if (fsPath && !fsPath.includes('node_modules')) recordDir(dirname(fsPath));
-    }
+    recordDepDirs([...deps, ...dynamicDeps]);
   }
   const cachePath = join(root, CACHE_REL_PATH);
   try {
@@ -319,7 +334,7 @@ function saveRelatedDepsCache(root, configDigest, project, seeded) {
       JSON.stringify({
         version: CACHE_VERSION,
         configDigest,
-        writtenAt: Date.now(),
+        writtenAt: scanStartedAt,
         dirs,
         files,
       }),
@@ -348,6 +363,7 @@ async function resolveLaneWithVitest(vitest, filter, laneOptions) {
       vitest.projects.length === 1;
     let cacheDigest = null;
     let seeded = null;
+    const scanStartedAt = Date.now();
     if (useCache) {
       cacheDigest = cacheConfigDigest(process.cwd(), laneOptions.config);
       ({ seeded } = loadRelatedDepsCache(process.cwd(), cacheDigest, vitest.projects[0]));
@@ -356,7 +372,7 @@ async function resolveLaneWithVitest(vitest, filter, laneOptions) {
     let specifications = await vitest.getRelevantTestSpecifications(filter);
 
     if (useCache && cacheDigest && seeded) {
-      saveRelatedDepsCache(process.cwd(), cacheDigest, vitest.projects[0], seeded);
+      saveRelatedDepsCache(process.cwd(), cacheDigest, vitest.projects[0], seeded, scanStartedAt);
     }
 
     if (vitest.config.experimental.preParse) {

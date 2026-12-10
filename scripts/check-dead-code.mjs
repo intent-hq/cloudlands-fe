@@ -235,10 +235,22 @@ async function main() {
   let production;
   try {
     writeCanary();
-    [result, production] = await Promise.all([
+    const abortSiblings = () => {
+      for (const child of knipChildren) child.kill('SIGTERM');
+    };
+    const runs = [
       runKnip(),
       runKnip(['--production', '--include', PRODUCTION_ISSUE_TYPES.join(',')]),
-    ]);
+    ].map((promise) =>
+      promise.catch((error) => {
+        abortSiblings();
+        throw error;
+      }),
+    );
+    const settled = await Promise.allSettled(runs);
+    const rejected = settled.find((entry) => entry.status === 'rejected');
+    if (rejected) throw rejected.reason;
+    [result, production] = settled.map((entry) => entry.value);
   } finally {
     cleanup();
   }
