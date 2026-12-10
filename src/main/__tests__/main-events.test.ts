@@ -50,6 +50,13 @@ describe('mainEvents', () => {
     disposeFirst();
     expect(mainEvents.listenerCount('backend-connection-changed')).toBe(1);
 
+    // A second dispose of an earlier handle must not detach another active
+    // registration of the same listener function.
+    const disposeDuplicate = mainEvents.on('backend-connection-changed', second);
+    disposeDuplicate();
+    disposeDuplicate();
+    expect(mainEvents.listenerCount('backend-connection-changed')).toBe(1);
+
     mainEvents.emit('backend-connection-changed');
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledTimes(1);
@@ -64,14 +71,19 @@ describe('mainEvents', () => {
     const fired = vi.fn();
     const cancelled = vi.fn();
 
-    mainEvents.once('main-locale-changed', fired);
+    const disposeFired = mainEvents.once('main-locale-changed', fired);
     const cancel = mainEvents.once('main-locale-changed', cancelled);
+    cancel();
     cancel();
 
     mainEvents.emit('main-locale-changed');
+    const disposePersistent = mainEvents.on('main-locale-changed', fired);
+    // Disposing an already-fired once() handle must not detach a later registration.
+    disposeFired();
     mainEvents.emit('main-locale-changed');
+    disposePersistent();
 
-    expect(fired).toHaveBeenCalledTimes(1);
+    expect(fired).toHaveBeenCalledTimes(2);
     expect(cancelled).not.toHaveBeenCalled();
     expect(mainEvents.listenerCount('main-locale-changed')).toBe(0);
   });
