@@ -1,4 +1,5 @@
 import { mount, unmount, type ComponentProps } from 'svelte';
+import ChatVideoBlock from '$lib/components/chat/ChatVideoBlock.svelte';
 import MediaUnavailable from '$lib/components/ui/MediaUnavailable.svelte';
 import MediaLoadingPlaceholder from '$lib/components/ui/MediaLoadingPlaceholder.svelte';
 import VideoActionsMenu from '$lib/components/ui/VideoActionsMenu.svelte';
@@ -17,6 +18,9 @@ import { isActionableImage, sizedImageLabel } from './markdown-image-dom';
 
 interface MediaFallbackOptions {
   getWorkspaceId: () => string | undefined;
+  getAllowFileMedia?: () => boolean;
+  getCanOpenFile?: () => (() => boolean) | undefined;
+  context?: Map<unknown, unknown>;
   canUseMedia: (source: string) => boolean;
   onMediaRemoved: (media: HTMLImageElement | HTMLVideoElement) => void;
 }
@@ -224,15 +228,57 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
         actionsHost,
         mount(VideoActionsMenu, {
           target: actionsHost,
+          context: options.context,
           props: {
             videoUrl: source,
             videoName: name,
             sourceKind: 'workspace',
             mimeType: workspaceAssetVideoSource(source, options.getWorkspaceId())?.mimeType,
+            inlineTrigger: true,
           },
         }),
       );
     }
+  }
+
+  function enhanceMarkdownVideo(video: HTMLVideoElement) {
+    const source = video.getAttribute('src') || '';
+    if (!source || !options.canUseMedia(source)) return;
+    const workspaceId = options.getWorkspaceId();
+    const assetSource = workspaceAssetVideoSource(source, workspaceId);
+    const workspaceFile = parseWorkspaceFileImageUrl(source);
+    const mimeType =
+      assetSource?.mimeType ??
+      (source.split(/[?#]/)[0].toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4');
+    const sourceKind =
+      assetSource || workspaceFile
+        ? 'workspace'
+        : /^https?:/i.test(source)
+          ? 'remote'
+          : 'workspace';
+    const name =
+      video.getAttribute('data-name') || workspaceFile?.path.split('/').pop() || undefined;
+    const poster = video.getAttribute('poster') || undefined;
+
+    const host = document.createElement('div');
+    host.className = 'markdown-video-host';
+    preservePatchedNodeIdentity(video, host);
+    video.replaceWith(host);
+    mountedPlaceholders.set(
+      host,
+      mount(ChatVideoBlock, {
+        target: host,
+        context: options.context,
+        props: {
+          source: { kind: sourceKind, url: source, mimeType },
+          name,
+          poster,
+          workspaceId,
+          allowFileMedia: options.getAllowFileMedia?.() ?? true,
+          canOpenFile: options.getCanOpenFile?.(),
+        },
+      }),
+    );
   }
 
   function reconcile() {
@@ -257,6 +303,15 @@ export function markdownMediaFallbacks(node: HTMLElement, options: MediaFallback
         image.naturalWidth === 0
       )
         imageFailed(image);
+    }
+    for (const video of node.querySelectorAll<HTMLVideoElement>('video.markdown-video')) {
+      if (video.closest('[data-chat-video]')) continue;
+      if (
+        video.hasAttribute('data-media-unsupported') ||
+        video.hasAttribute('data-media-unavailable')
+      )
+        continue;
+      enhanceMarkdownVideo(video);
     }
     for (const media of node.querySelectorAll<HTMLImageElement>('[data-media-unsupported]')) {
       replaceMedia(media, 'unsupported');

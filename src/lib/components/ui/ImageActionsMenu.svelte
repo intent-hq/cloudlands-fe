@@ -30,6 +30,7 @@
     parseWorkspaceFileImageUrl,
     supportsImageActions,
   } from '$lib/utils/image-actions';
+  import { MEDIA_ACTIONS_OVERLAY_TRIGGER_CLASS } from '$lib/components/ui/media-action-trigger';
 
   interface Props {
     /** Image source: data, workspace-file, workspace-asset, or HTTPS URL. */
@@ -261,11 +262,7 @@
 {#if supportsImageActions(imageUrl)}
   <Menu.Root bind:open>
     <Menu.Trigger
-      class={cn(
-        'flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-white',
-        'hover:bg-black/75',
-        triggerClass,
-      )}
+      class={cn(MEDIA_ACTIONS_OVERLAY_TRIGGER_CLASS, triggerClass)}
       onclick={(event: MouseEvent) => event.stopPropagation()}
       onkeydown={(event) => handleCopy(event)}
       oncopy={(event) => handleCopy(event)}

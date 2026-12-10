@@ -249,8 +249,9 @@ describe('MarkdownViewer static rendering', () => {
       await fireEvent.click(trigger);
       const player = screen.getByTestId('chat-video-player') as HTMLVideoElement;
       expect(player.src).toBe(src);
-      expect(player.controls).toBe(true);
+      expect(player.controls).toBe(false);
       expect(player.autoplay).toBe(false);
+      expect(screen.getByTestId('video-player-controls')).toBeTruthy();
     },
   );
 

@@ -16,6 +16,7 @@
   import { supportsImageActions } from '$lib/utils/image-actions';
   import type { Action } from 'svelte/action';
   import { adjacentLightboxOpener } from './lightbox-gallery';
+  import { MEDIA_ACTIONS_LIGHTBOX_TRIGGER_CLASS } from '$lib/components/ui/media-action-trigger';
 
   interface Props {
     open?: boolean;
@@ -91,7 +92,7 @@
       {imageName}
       {readImage}
       bind:open={imageActionsOpen}
-      triggerClass="h-9 w-9 bg-white/0 hover:bg-white/20"
+      triggerClass={MEDIA_ACTIONS_LIGHTBOX_TRIGGER_CLASS}
       contentClass="z-[calc(var(--layer-modal)+2)]"
     />
   {/if}

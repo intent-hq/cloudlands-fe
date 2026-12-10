@@ -5,6 +5,8 @@
   import { m } from '$shared/paraglide/messages.js';
   import VideoActionsMenu from '$lib/components/ui/VideoActionsMenu.svelte';
   import VideoLightbox from '$lib/components/ui/VideoLightbox.svelte';
+  import VideoPlayBadge from '$lib/components/ui/VideoPlayBadge.svelte';
+  import { MEDIA_ACTIONS_FLOATING_TRIGGER_CLASS } from '$lib/components/ui/media-action-trigger';
   import MediaUnavailable from '$lib/components/ui/MediaUnavailable.svelte';
   import { Button } from '$lib/components/ui/button';
   import { parseWorkspaceFileImageUrl } from '$lib/utils/image-actions';
@@ -37,6 +39,7 @@
     compactPreview,
   }: Props = $props();
   let lightboxOpen = $state(false);
+  let videoActionsOpen = $state(false);
   let frameReady = $state(false);
   let frameUnavailable = $state(false);
   let triggerRef: HTMLButtonElement | null = $state(null);
@@ -84,6 +87,13 @@
     frameReady = true;
     frameUnavailable = false;
   }
+
+  function handleContextMenu(event: MouseEvent) {
+    if (compactPreview || blocked || unavailable) return;
+    event.preventDefault();
+    event.stopPropagation();
+    videoActionsOpen = true;
+  }
 </script>
 
 {#snippet videoMenu(inlineTrigger = false)}
@@ -124,12 +134,7 @@
         path={workspaceFile?.path}
         workspaceId={workspaceFile?.workspaceId}
       />
-      <VideoActionsMenu
-        {videoUrl}
-        videoName={name}
-        sourceKind={source.kind}
-        mimeType={source.mimeType}
-      />
+      {@render videoMenu(true)}
     </div>
   {:else}
     <div
@@ -149,6 +154,7 @@
         onclick={() => {
           if (canUseMedia(videoUrl)) lightboxOpen = true;
         }}
+        oncontextmenu={handleContextMenu}
       >
         {#if compactPreview}{@render compactPreview()}{:else}
           <div
@@ -168,31 +174,14 @@
             playsinline
             tabindex="-1"
             aria-hidden="true"
-            class="pointer-events-none absolute inset-0 size-full object-contain transition-opacity motion-reduce:transition-none {safePoster ||
+            class="pointer-events-none absolute inset-0 size-full object-contain transition-opacity duration-spring-fast ease-spring-fast motion-reduce:transition-none {safePoster ||
             (frameReady && !frameUnavailable)
               ? 'opacity-100'
               : 'opacity-0'}"
             onloadeddata={markFrameReady}
             onerror={() => (frameUnavailable = true)}
           ></video>
-          <span
-            class="absolute inset-0 flex items-center justify-center bg-black/10 transition-colors group-hover:bg-black/20 motion-reduce:transition-none forced-colors:bg-transparent"
-            aria-hidden="true"
-          >
-            <span
-              class="flex {compact
-                ? 'size-6'
-                : 'size-11'} shrink-0 aspect-square items-center justify-center rounded-full border border-white/70 bg-black/60 text-white shadow-(--elevation-raised) forced-colors:border forced-colors:bg-[Canvas] forced-colors:text-[CanvasText]"
-            >
-              <svg
-                viewBox="0 0 20 20"
-                class="ml-0.5 {compact ? 'size-3' : 'size-5'}"
-                fill="currentColor"
-              >
-                <path d="m7 5 7 5-7 5V5Z" />
-              </svg>
-            </span>
-          </span>
+          <VideoPlayBadge {compact} />
         {/if}
       </Button>
       {#if !compactPreview}
@@ -201,7 +190,8 @@
           videoName={name}
           sourceKind={source.kind}
           mimeType={source.mimeType}
-          triggerClass="absolute right-1.5 top-1.5 opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+          bind:open={videoActionsOpen}
+          triggerClass={MEDIA_ACTIONS_FLOATING_TRIGGER_CLASS}
         />
       {/if}
     </div>

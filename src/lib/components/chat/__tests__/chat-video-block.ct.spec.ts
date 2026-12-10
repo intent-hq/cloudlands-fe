@@ -31,9 +31,50 @@ for (const theme of ['dark'] as const) {
     const dialog = page.getByRole('dialog', { name: 'Video preview: demo.mp4' });
     await expect(dialog).toBeVisible();
     const player = dialog.getByTestId('chat-video-player');
-    await expect(player).toHaveAttribute('controls', '');
+    await expect(player).not.toHaveAttribute('controls', '');
     await expect(player).not.toHaveAttribute('autoplay', '');
-    await expect(dialog.getByRole('button', { name: 'Video options' })).toBeVisible();
+    await expect(dialog.getByTestId('video-player-controls')).toBeVisible();
+
+    const optionsButton = dialog.getByRole('button', { name: 'Video options' });
+    await expect(optionsButton).toBeVisible();
+    const iconBox = await optionsButton.locator('svg').boundingBox();
+    expect(iconBox?.width ?? 0).toBeGreaterThan(8);
+    expect(iconBox?.height ?? 0).toBeGreaterThan(8);
+
+    const speedButton = dialog.getByRole('button', { name: 'Playback speed' });
+    await speedButton.click();
+    await page.getByRole('menuitemradio', { name: '1.5×' }).click();
+    await expect(speedButton).toHaveText('1.5×');
+    expect(await player.evaluate((el) => (el as HTMLVideoElement).playbackRate)).toBe(1.5);
+
+    await speedButton.click();
+    await expect(page.getByRole('menuitemradio', { name: '2×' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menuitemradio', { name: '2×' })).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+
+    // Selecting playback speed while the player container is in fullscreen keeps
+    // the menu portalled inside the fullscreen element rather than behind it.
+    await dialog.getByRole('button', { name: 'Full screen' }).click();
+    await expect
+      .poll(() =>
+        dialog.evaluate((root) => {
+          const stage = root.querySelector('[data-video-player]');
+          return Boolean(stage && document.fullscreenElement === stage);
+        }),
+      )
+      .toBe(true);
+    await speedButton.click();
+    const speedOption2x = dialog.locator('[data-video-player]').getByRole('menuitemradio', {
+      name: '2×',
+    });
+    await expect(speedOption2x).toBeVisible();
+    await speedOption2x.click();
+    await expect(speedButton).toHaveText('2×');
+    expect(await player.evaluate((el) => (el as HTMLVideoElement).playbackRate)).toBe(2);
+    await dialog.getByRole('button', { name: 'Exit full screen' }).click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     await expect(snapshot).toBeFocused();

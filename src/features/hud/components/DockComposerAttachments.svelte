@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import { m } from '$shared/paraglide/messages.js';
   import { Button } from '$lib/components/ui/button';
+  import VideoPlayer from '$lib/components/ui/VideoPlayer.svelte';
   import { ContentDialog } from '$lib/components/patterns/confirm';
   import Fa from '$lib/components/shared/icons/FaWrapper.svelte';
   import { faFile, faArrowRotateRight } from '$lib/icons/phosphor-icons';
@@ -333,8 +334,12 @@
       {#if selected.kind === 'image' && imageReady(selected)}
         <img src={selected.url} alt={label(selected)} draggable="false" />
       {:else if selected.kind === 'clip' && selected.url}
-        <!-- svelte-ignore a11y_media_has_caption -- user-provided capture; no caption track exists. -->
-        <video src={selected.url} controls playsinline aria-label={label(selected)}></video>
+        <VideoPlayer
+          src={selected.url}
+          name={label(selected)}
+          enableCodecRecovery={false}
+          videoClass="max-h-[60vh] max-w-full"
+        />
       {/if}
     </div>
   {/if}
@@ -501,8 +506,7 @@
     overflow: auto;
     max-height: 70dvh;
   }
-  .media-viewer img,
-  .media-viewer video {
+  .media-viewer img {
     display: block;
     width: 100%;
     height: auto;

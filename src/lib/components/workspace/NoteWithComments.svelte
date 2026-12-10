@@ -114,6 +114,9 @@
   import { selectIsRawNoteViewEnabled } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
   import { createTiptapTaskListMarked } from '$lib/utils/tiptap-task-list-extension';
   import { dispatchWindowEvent } from '$lib/utils/window-events';
+  import { canLoadMediaUrl } from '$lib/utils/media-provenance';
+  import { isCmdClickModifier } from '$shared/utils/link-helpers';
+  import MarkdownMediaPreview from '$lib/components/markdown/MarkdownMediaPreview.svelte';
   import { store as appStore } from '$store/renderer/store';
 
   const logger = createLogger('NoteWithComments');
@@ -506,6 +509,7 @@
   let suggestionAnchor = $state<HTMLElement | null>(null);
   // Task menu state - track discovered task buttons
   let taskMenuData = $state<TaskMenuPopoverData[]>([]);
+  let mediaPreview: MarkdownMediaPreview | undefined = $state();
   let cleanupFn: (() => void) | null = null;
   let cleanupCommentClickHandler: (() => void) | null = null;
 
@@ -1311,6 +1315,12 @@
         logger.info('[NoteWithComments] Comment clicked (V2)', { commentId });
         appStore.dispatch(selectCommentAction(commentId));
       },
+      onOpenMediaLink: (anchor, event) =>
+        Boolean(
+          mediaPreview?.openAsset(anchor, {
+            modified: isCmdClickModifier({ event }),
+          }),
+        ),
       onFilePathClick: (filePath, event) => {
         logger.info('[NoteWithComments] File path clicked', { filePath });
         const openInAdjacentPanel = event.metaKey || event.ctrlKey;
@@ -2391,6 +2401,12 @@
     />
   {/each}
 {/if}
+
+<MarkdownMediaPreview
+  bind:this={mediaPreview}
+  workspaceId={workspace?.id}
+  canUseMedia={(url) => canLoadMediaUrl(url, true)}
+/>
 
 <style>
   .workspace-spec-with-comments {
