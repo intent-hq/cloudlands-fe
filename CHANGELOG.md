@@ -4,6 +4,16 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.449.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.449.1...v2.449.2) (2026-12-10)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.407 ([#5630](https://github.com/intent-hq/cloudlands-fe/issues/5630)) ([00de3b0](https://github.com/intent-hq/cloudlands-fe/commit/00de3b068e92aec5fb8fe09333fca4870f31559f))
+* **chat:** guard condensed scrollback edges against decollapsing updates ([#5616](https://github.com/intent-hq/cloudlands-fe/issues/5616)) ([bf47675](https://github.com/intent-hq/cloudlands-fe/commit/bf4767533934624887cb8c421fe5de66b8c65d34))
+* **file-explorer:** anchor relative hydration and avoid dropping concurrent init ([#5620](https://github.com/intent-hq/cloudlands-fe/issues/5620)) ([9267b45](https://github.com/intent-hq/cloudlands-fe/commit/9267b458af99d9aaffc03dadb35fb71af871d93f))
+* guard ChatPanel template workspaceId getters during teardown ([#5621](https://github.com/intent-hq/cloudlands-fe/issues/5621)) ([9fed14c](https://github.com/intent-hq/cloudlands-fe/commit/9fed14ccd77a3ae73358d53f1c33cd33d87bf2ca))
+
 ## [2.449.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.449.0...v2.449.1) (2026-12-10)
 
 
