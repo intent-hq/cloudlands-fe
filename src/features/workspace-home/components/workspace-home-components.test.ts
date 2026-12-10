@@ -39,33 +39,22 @@ describe('WorkspaceHomeBanner', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  it('a detached home offers Wait and, for owners and managers, Move home', async () => {
-    const onWait = vi.fn();
+  it('a detached home offers Move home to owners and managers', async () => {
     const onMove = vi.fn();
     render(WorkspaceHomeBanner, {
       view: view({ state: 'detached' }),
       canMove: true,
-      onWait,
       onMove,
     });
     expect(screen.getByRole('status').textContent).toContain('Mac Studio');
 
-    await fireEvent.click(screen.getByRole('button', { name: m.workspaceHome_wait_label() }));
     await fireEvent.click(screen.getByRole('button', { name: m.workspaceHome_move_label() }));
-    expect(onWait).toHaveBeenCalledTimes(1);
     expect(onMove).toHaveBeenCalledTimes(1);
   });
 
-  it('a collaborator can wait but not move', () => {
+  it('a collaborator sees no actions', () => {
     render(WorkspaceHomeBanner, { view: view({ state: 'detached' }), canMove: false });
-    expect(screen.getByRole('button', { name: m.workspaceHome_wait_label() })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: m.workspaceHome_move_label() })).toBeNull();
-  });
-
-  it('Wait is disabled while a retry runs', () => {
-    render(WorkspaceHomeBanner, { view: view({ state: 'detached' }), waiting: true });
-    const wait = screen.getByRole('button', { name: new RegExp(m.workspaceHome_wait_label()) });
-    expect((wait as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('a moving home offers no action', () => {

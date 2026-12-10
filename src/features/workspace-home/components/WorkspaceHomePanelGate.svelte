@@ -20,11 +20,10 @@
   import { setHomePanelContext } from '../home-panel-context';
   import {
     selectCanMoveWorkspaceHome,
-    selectHomeWaiting,
     selectWorkspaceHomeView,
     selectWorkspaceRowLoaded,
   } from '../workspace-home-selectors';
-  import { homeWaitRequested, moveHomeDialogOpened } from '../workspace-home-slice';
+  import { moveHomeDialogOpened } from '../workspace-home-slice';
 
   let {
     workspaceId,
@@ -44,7 +43,6 @@
   });
   const view$ = selectWorkspaceHomeView(workspaceId$);
   const canMove$ = selectCanMoveWorkspaceHome(workspaceId$);
-  const waiting$ = selectHomeWaiting(workspaceId$);
   const loaded$ = selectWorkspaceRowLoaded(workspaceId$);
   const view = $derived($view$);
   // Ephemeral panel state: which mount generation the children use.
@@ -86,8 +84,6 @@
       <WorkspaceHomePanelNotice
         {view}
         canMove={$canMove$}
-        waiting={$waiting$}
-        onWait={() => appStore.dispatch(homeWaitRequested(workspaceId))}
         onMove={() => appStore.dispatch(moveHomeDialogOpened(workspaceId))}
       />
     </div>

@@ -54,8 +54,6 @@ export interface WorkspaceHomeView {
   banner: WorkspaceHomeBanner | null;
   /** The marker on the workspace's card and row. */
   marker: 'detached' | 'moving' | null;
-  /** Wait: ask the backend to reconnect the home. */
-  canWait: boolean;
   /** A move may start (none is running); the caller still checks the role. */
   canMove: boolean;
   /** The Move home dialog warns that changes after the last backup stay behind. */
@@ -92,7 +90,7 @@ function homeSetupView(setup: WorkspaceHome['setup']): WorkspaceHomeSetupView | 
 /**
  * How a served state is presented. A state this app does not know is
  * `unknown`: unavailable (panels covered, Run disabled) but neutral, with no
- * banner, marker, Wait or backup-loss warning, since a later backend's state
+ * banner, marker or backup-loss warning, since a later backend's state
  * need not mean the machine is gone.
  */
 function presentedState(state: WorkspaceHomeState): KnownWorkspaceHomeState | 'unknown' {
@@ -140,7 +138,6 @@ export function workspaceHomeView(
     lastBackupAt: home.lastBackupAt ?? null,
     banner,
     marker: loud ? presented : null,
-    canWait: presented === 'detached',
     // Only a running move refuses another (`home-moving`).
     canMove: presented !== 'moving',
     // When the old home is attached the backend pushes first, so nothing is lost.
@@ -392,7 +389,7 @@ export function homeUnavailableError(error: unknown): HomeUnavailableError | nul
   };
 }
 
-/** The panel view of a failed call's home: its reason, without Wait. */
+/** The panel view of a failed call's home: its reason. */
 export function homeErrorView(error: HomeUnavailableError): WorkspaceHomeView {
   const home = {
     homeId: '',
@@ -401,8 +398,7 @@ export function homeErrorView(error: HomeUnavailableError): WorkspaceHomeView {
     since: '',
     ...(error.lastBackupAt ? { lastBackupAt: error.lastBackupAt } : {}),
   };
-  const view = workspaceHomeView({ home }) as WorkspaceHomeView;
-  return { ...view, canWait: false };
+  return workspaceHomeView({ home }) as WorkspaceHomeView;
 }
 
 /**

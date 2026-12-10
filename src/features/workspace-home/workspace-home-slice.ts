@@ -1,8 +1,7 @@
 /**
  * Workspace homes UI state (PROTOCOL `methods/nodes.md` → "Moving the home",
  * "Detached workspaces"): which workspace the Move home dialog targets, the
- * `workspace.setHome` call in flight or its refusal, and the Wait retries in
- * flight. The home itself lives on the workspace entity as served.
+ * `workspace.setHome` call in flight or its refusal. The home itself lives on the workspace entity as served.
  */
 import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
@@ -19,8 +18,6 @@ export interface WorkspaceHomeUiState {
   dialogWorkspaceId: string | null;
   moveStatus: 'idle' | 'submitting';
   moveFailure: MoveHomeFailure | null;
-  /** Workspaces whose Wait retry is in flight. */
-  waiting: Record<string, true>;
   /**
    * Failed openings dismissed this session, by `homeSetupFailureKey` (the
    * home and that failure's time), so a later failure of the same home shows.
@@ -47,7 +44,6 @@ const initialWorkspaceHomeState: WorkspaceHomeUiState = {
   dialogWorkspaceId: null,
   moveStatus: 'idle',
   moveFailure: null,
-  waiting: {},
   dismissedSetupFailures: {},
   setupOutputs: {},
 };
@@ -65,9 +61,6 @@ export const moveHomeRequested = createAction<[workspaceId: string, to: MoveHome
 export const moveHomeSettled = createAction<[workspaceId: string, failure: MoveHomeFailure | null]>(
   'workspaceHome/moveSettled',
 );
-/** Wait: ask the backend to reconnect the home, then re-read the workspace. */
-export const homeWaitRequested = createAction<[workspaceId: string]>('workspaceHome/waitRequested');
-export const homeWaitSettled = createAction<[workspaceId: string]>('workspaceHome/waitSettled');
 /** The home's output log is open or its home changed: read the output again. */
 export const homeSetupOutputRequested = createAction<[workspaceId: string]>(
   'workspaceHome/setupOutputRequested',
@@ -108,16 +101,6 @@ workspaceHomeReducer.with(moveHomeSettled, (state, { payload: [workspaceId, fail
   return failure
     ? { ...state, moveStatus: 'idle', moveFailure: failure }
     : { ...state, dialogWorkspaceId: null, moveStatus: 'idle', moveFailure: null };
-});
-workspaceHomeReducer.with(homeWaitRequested, (state, { payload: [workspaceId] }) =>
-  state.waiting[workspaceId]
-    ? state
-    : { ...state, waiting: { ...state.waiting, [workspaceId]: true } },
-);
-workspaceHomeReducer.with(homeWaitSettled, (state, { payload: [workspaceId] }) => {
-  if (!state.waiting[workspaceId]) return state;
-  const { [workspaceId]: _settled, ...waiting } = state.waiting;
-  return { ...state, waiting };
 });
 workspaceHomeReducer.with(homeSetupFailureDismissed, (state, { payload: [key] }) =>
   state.dismissedSetupFailures[key]
