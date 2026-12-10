@@ -10,14 +10,7 @@
  *   workspace's detail read (`workspace.get`, nodes.md "Opening the home");
  *   rows and events carry no output. The latest request wins.
  */
-import {
-  all,
-  call,
-  put,
-  takeLatest,
-  takeLeading,
-  type SagaGenerator,
-} from 'typed-redux-saga';
+import { all, call, put, takeLatest, takeLeading, type SagaGenerator } from 'typed-redux-saga';
 
 import { appClient } from '$lib/client';
 import { createLogger } from '$lib/utils/client-logger';
