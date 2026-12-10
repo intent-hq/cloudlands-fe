@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.452.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.451.0...v2.452.0) (2026-12-10)
+
+
+### 🚀 Features
+
+* let workspace guests open service ports ([#5645](https://github.com/intent-hq/cloudlands-fe/issues/5645)) ([cf739bb](https://github.com/intent-hq/cloudlands-fe/commit/cf739bb1750acb6003875ceadc7854ad1e371672))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.414 ([#5651](https://github.com/intent-hq/cloudlands-fe/issues/5651)) ([6b4753a](https://github.com/intent-hq/cloudlands-fe/commit/6b4753afda93ed74277641bc082b18f006c045e6))
+
 ## [2.451.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.450.1...v2.451.0) (2026-12-10)
 
 
