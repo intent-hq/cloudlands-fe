@@ -503,7 +503,7 @@ describe('EmbeddedBrowser', () => {
           expect(webview.loadURL).toHaveBeenCalledWith('http://127.0.0.1:41234/'),
         );
         expect(resolveCalls()).toEqual([
-          [RESOLVE_CHANNEL, { url: 'http://daemon.localhost:3000' }],
+          [RESOLVE_CHANNEL, { url: 'http://daemon.localhost:3000', workspaceId: 'workspace-1' }],
         ]);
         expect(recentUrlEntries()).toEqual(['http://daemon.localhost:3000']);
         expect(queryByText(m.browser_embedded_resolveFailed_error())).toBeNull();

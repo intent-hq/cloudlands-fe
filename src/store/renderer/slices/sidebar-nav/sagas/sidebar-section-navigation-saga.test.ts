@@ -384,7 +384,10 @@ describe('sidebar section destinations', () => {
         browserRequestedUrl: requestedScriptUrl,
       }),
     );
-    expect(resolveBrowserLinkForOpen).toHaveBeenCalledExactlyOnceWith(requestedScriptUrl);
+    expect(resolveBrowserLinkForOpen).toHaveBeenCalledExactlyOnceWith(
+      requestedScriptUrl,
+      workspaceId,
+    );
   });
 
   it.each(['context', 'cancellation', 'unmount', 'connection'])(
@@ -397,7 +400,10 @@ describe('sidebar section destinations', () => {
       vi.mocked(resolveBrowserLinkForOpen).mockReturnValue(pending);
       const run = start({ scriptEntries: [runningScript()] });
       run.activate('browser');
-      expect(resolveBrowserLinkForOpen).toHaveBeenCalledExactlyOnceWith(requestedScriptUrl);
+      expect(resolveBrowserLinkForOpen).toHaveBeenCalledExactlyOnceWith(
+        requestedScriptUrl,
+        workspaceId,
+      );
       expect(run.tabs()).toHaveLength(0);
       if (next === 'unmount') run.dispatch(workspaceUnmounted(workspaceId));
       else if (next === 'cancellation') run.dispatch(cancelSidebarSectionNavigation(workspaceId));
