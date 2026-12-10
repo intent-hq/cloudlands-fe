@@ -486,7 +486,7 @@ writeFileSync('real-result.json', JSON.stringify(error));`,
       join(root, '.dev/verify-changed/attempts', attempt, 'logs/vitest-related.log'),
       'utf8',
     );
-    expect(log).toMatch(/^\$ pnpm exec vitest related/);
+    expect(log).toMatch(/^\$ .*verify-changed-run-files\.mjs .*selected-vitest-related\.json/);
     expect(log).toMatch(/FAIL[\s\S]*src\/b\.test\.ts[\s\S]*AssertionError/);
     expect(log).not.toContain('\u001b[');
   });

@@ -55,7 +55,7 @@ const REPO_ROOT = realpathSync(
 const canaryDir = path.join(REPO_ROOT, CANARY_DIR);
 const lockKey = `dead-code:${REPO_ROOT}`;
 let releaseLock;
-let knipChild;
+const knipChildren = new Set();
 let interruptedExitCode;
 let shutdownTimer;
 
@@ -91,25 +91,29 @@ function cleanup() {
   }
 }
 
-function closeCancelledOutput() {
-  if (!knipChild || !interruptedExitCode) return;
-  if (knipChild.exitCode === null && knipChild.signalCode === null) return;
+function closeCancelledOutput(child) {
+  if (!child || !interruptedExitCode) return;
+  if (child.exitCode === null && child.signalCode === null) return;
   // A descendant can inherit these pipes. Once the cancelled scanner has exited,
   // its output is irrelevant; inherited handles must not keep execFile waiting.
-  knipChild.stdout.destroy();
-  knipChild.stderr.destroy();
+  child.stdout?.destroy();
+  child.stderr?.destroy();
 }
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
     const repeated = Boolean(interruptedExitCode);
     interruptedExitCode ??= 128 + (signal === 'SIGINT' ? 2 : signal === 'SIGTERM' ? 15 : 1);
-    if (knipChild) {
-      // Keep ownership until the scanner has stopped using the files.
-      knipChild.kill(repeated ? 'SIGKILL' : signal);
-      closeCancelledOutput();
+    if (knipChildren.size > 0) {
+      // Keep ownership until every scanner has stopped using the files.
+      for (const child of knipChildren) {
+        child.kill(repeated ? 'SIGKILL' : signal);
+        closeCancelledOutput(child);
+      }
       if (!repeated) {
-        shutdownTimer = setTimeout(() => knipChild?.kill('SIGKILL'), 10_000);
+        shutdownTimer = setTimeout(() => {
+          for (const child of knipChildren) child.kill('SIGKILL');
+        }, 10_000);
         shutdownTimer.unref();
       }
     } else {
@@ -121,7 +125,7 @@ process.on('exit', cleanup);
 
 function runKnip(extraArgs = []) {
   return new Promise((resolve, reject) => {
-    knipChild = execFile(
+    const child = execFile(
       process.execPath,
       [
         resolveKnipBin(),
@@ -137,15 +141,16 @@ function runKnip(extraArgs = []) {
         maxBuffer: 256 * 1024 * 1024,
       },
       (error, stdout) => {
-        clearTimeout(shutdownTimer);
-        knipChild = undefined;
+        knipChildren.delete(child);
+        if (knipChildren.size === 0) clearTimeout(shutdownTimer);
         if (error && typeof error.code !== 'number' && !error.signal) reject(error);
         else resolve({ stdout, status: error?.code ?? 0, signal: error?.signal });
       },
     );
-    knipChild.once('exit', closeCancelledOutput);
-    knipChild.stdin.end();
-    knipChild.stderr.pipe(process.stderr);
+    knipChildren.add(child);
+    child.once('exit', () => closeCancelledOutput(child));
+    child.stdin.end();
+    child.stderr.pipe(process.stderr);
   });
 }
 
@@ -230,10 +235,10 @@ async function main() {
   let production;
   try {
     writeCanary();
-    result = await runKnip();
-    if (!interruptedExitCode && !result.signal) {
-      production = await runKnip(['--production', '--include', PRODUCTION_ISSUE_TYPES.join(',')]);
-    }
+    [result, production] = await Promise.all([
+      runKnip(),
+      runKnip(['--production', '--include', PRODUCTION_ISSUE_TYPES.join(',')]),
+    ]);
   } finally {
     cleanup();
   }

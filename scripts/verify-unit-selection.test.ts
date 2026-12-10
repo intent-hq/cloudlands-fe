@@ -645,6 +645,58 @@ it('body', () => appendFileSync(${JSON.stringify(join(root, 'bodies.jsonl'))}, $
     expect(bodies()).toEqual(expected);
   });
 
+  it('caches vitest related dependencies across runs and invalidates when sources or imports change', async () => {
+    const { root, write } = fixture();
+    const relatedPlan = () => plan(check('vitest-related', 'related', '--run', 'src/source.ts'));
+    const resolveFiles = async () => {
+      const lines: string[] = [];
+      await runVerificationPlan(relatedPlan(), root, {
+        resolvedPlan: true,
+        log: (line: string) => lines.push(line),
+      });
+      return lines;
+    };
+    const cachePath = join(root, '.dev/verify-changed/vitest-related-deps.json');
+
+    expect(await resolveFiles()).toContain('    - related.test.ts');
+    expect(existsSync(cachePath)).toBe(true);
+    // Advance writtenAt past the racy-clean window so the next run seeds
+    // Vite's moduleGraph from disk rather than re-transforming fresh fixture files.
+    const advanceCacheWindow = () => {
+      const cached = JSON.parse(readFileSync(cachePath, 'utf8'));
+      cached.writtenAt = Date.now() + 10_000;
+      writeFileSync(cachePath, JSON.stringify(cached));
+    };
+    advanceCacheWindow();
+
+    // Second run hydrates seeded EnvironmentModuleNode entries from cache.
+    expect(await resolveFiles()).toContain('    - related.test.ts');
+    advanceCacheWindow();
+
+    // Editing an importer so it re-transforms while importing a still-cached
+    // module (./src/middle) must work cleanly with Vite's updateModuleInfo().
+    write(
+      'related.test.ts',
+      "import { it, expect } from 'vitest';\nimport { value } from './src/middle';\nit('edited', () => expect(value).toBe(1));",
+    );
+    expect(await resolveFiles()).toContain('    - related.test.ts');
+    advanceCacheWindow();
+
+    // Removing the import invalidates the cached dependency entry for related.test.ts.
+    write(
+      'related.test.ts',
+      "import { it, expect } from 'vitest';\nit('alone', () => expect(1).toBe(1));",
+    );
+    expect(await resolveFiles()).toContain('  vitest-related: 0 file(s)');
+
+    // Restoring it re-selects the suite.
+    write(
+      'related.test.ts',
+      "import { it, expect } from 'vitest';\nimport { value } from './src/middle';\nit('back', () => expect(value).toBe(1));",
+    );
+    expect(await resolveFiles()).toContain('    - related.test.ts');
+  });
+
   it('accepts explicit planning and nonnegative integer budgets; rejects ambiguous or malformed limits', () => {
     expect(parseArgs(['--resolved-plan', '--max-unit-files', '0', 'src/source.ts'])).toMatchObject({
       resolvedPlan: true,

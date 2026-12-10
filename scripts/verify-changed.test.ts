@@ -325,7 +325,6 @@ describe('verification planning', () => {
       expect(plan.checks.map((check) => check.id)).toEqual([
         'prettier',
         'eslint',
-        'eslint-type-aware',
         'architecture',
         'knip',
         'tsc-renderer',
@@ -355,7 +354,6 @@ describe('verification planning', () => {
       expect(plan.checks.map((check) => check.id)).toEqual([
         'prettier',
         'eslint',
-        'eslint-type-aware',
         'architecture',
         'knip',
         'svelte-check',
@@ -2138,6 +2136,39 @@ describe('verification planning', () => {
     );
   });
 
+  it('ignores comments and TypeScript type-only imports/exports in the CT import graph', () => {
+    const spec = 'src/lib/__tests__/widget.ct.spec.ts';
+    const root = fixtureRoot({
+      [spec]: "import Widget from '../Widget.svelte';",
+      'src/lib/Widget.svelte': `<script lang="ts">
+        import type { WidgetState } from './widget-types';
+        import { type HelperConfig, type ExtraType } from './helper-types';
+        import { type MixedType, runtimeFn } from './mixed';
+        // import { commented } from './commented-out';
+        /* import { blockCommented } from './block-commented'; */
+        void runtimeFn;
+      </script>`,
+      'src/lib/widget-types.ts':
+        "export type { DeepType } from './deep-types';\nexport interface WidgetState {}",
+      'src/lib/deep-types.ts': 'export type DeepType = string;',
+      'src/lib/helper-types.ts': 'export type HelperConfig = {}; export type ExtraType = number;',
+      'src/lib/mixed.ts': 'export type MixedType = string; export const runtimeFn = () => 1;',
+      'src/lib/commented-out.ts': 'export const commented = 1;',
+      'src/lib/block-commented.ts': 'export const blockCommented = 1;',
+    });
+    const options = { root, ctTests: [spec] };
+    for (const ignored of [
+      'src/lib/widget-types.ts',
+      'src/lib/deep-types.ts',
+      'src/lib/helper-types.ts',
+      'src/lib/commented-out.ts',
+      'src/lib/block-commented.ts',
+    ]) {
+      expect(findRelatedCtTests([ignored], options), ignored).toEqual([]);
+    }
+    expect(findRelatedCtTests(['src/lib/mixed.ts'], options)).toEqual([spec]);
+  });
+
   it('selects preview-based behavior tests through imports without inferring sibling files', () => {
     const spec = 'src/lib/components/workspace/workspace-hover-card.keyboard.ct.spec.ts';
     const root = fixtureRoot({
@@ -3790,8 +3821,9 @@ describe('static-only lane (--static)', () => {
   });
 
   // A type-aware rule (no-floating-promises) can fail an unchanged caller when
-  // any module its program imports changes; CI's eslint lints every file. The
-  // full plan runs the same lane, so a passing verify:changed predicts CI lint.
+  // any module its program imports changes; CI's eslint lints every file. Pure
+  // renderer surfaces (.svelte, src/store/renderer/, src/lib/components/, tests)
+  // are excluded from tsconfig.main.json and tsconfig.preload.lint.json and skip it.
   it.each(
     (
       [
@@ -3802,7 +3834,12 @@ describe('static-only lane (--static)', () => {
         // In tsconfig.main.json's program, outside the /main/ folders (review of #5296).
         ['src/features/agent/agent-context.ipc.ts', true],
         ['src/store/main/state.ts', true],
-        ['src/lib/Widget.svelte', true],
+        ['src/lib/utils/helper.ts', true],
+        ['src/lib/Widget.svelte', false],
+        ['src/lib/components/chat/ChatPanel.svelte', false],
+        ['src/lib/components/chat/response-activity.ts', false],
+        ['src/store/renderer/slices/agent-session/agent-session-slice.ts', false],
+        ['src/main/__tests__/handler.test.ts', false],
         ['tsconfig.main.json', true],
         ['tsconfig.preload.lint.json', true],
         ['docs/guide.md', false],
