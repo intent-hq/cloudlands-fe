@@ -1,8 +1,13 @@
 <script lang="ts">
-  import { faTerminal } from '@fortawesome/free-solid-svg-icons';
+  import { faSliders, faTerminal } from '@fortawesome/free-solid-svg-icons';
+  import { DiffViewer } from '$features/file-tracking/components/diff';
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
-  import type { RpcCallProposal, RpcCallProposalCall } from '$shared/types/proposal';
+  import type {
+    ProposalDiffPreview,
+    RpcCallProposal,
+    RpcCallProposalCall,
+  } from '$shared/types/proposal';
   import type { RpcProposalResolution } from '$shared/types/rpc-proposal';
   import ProposalCardHeader from './ProposalCardHeader.svelte';
 
@@ -16,6 +21,10 @@
   let error = $state<string | null>(null);
 
   const groups = $derived(groupByBackend(proposal.payload.calls ?? []));
+  const allRulesUpdates = $derived(
+    (proposal.payload.calls?.length ?? 0) > 0 &&
+      (proposal.payload.calls ?? []).every((call) => call.method === 'rules.update'),
+  );
 
   function groupByBackend(calls: RpcCallProposalCall[]) {
     const byId = new Map<string, { name: string; calls: RpcCallProposalCall[] }>();
@@ -26,6 +35,25 @@
       byId.set(id, group);
     }
     return [...byId.entries()].map(([id, group]) => ({ id, ...group }));
+  }
+
+  function renderableDiff(call: RpcCallProposalCall): ProposalDiffPreview | null {
+    const diff = call.diff;
+    if (!diff) return null;
+    if (diff.patch) return diff;
+    if (
+      diff.oldContent !== undefined &&
+      diff.newContent !== undefined &&
+      diff.oldContent !== diff.newContent
+    ) {
+      return diff;
+    }
+    return null;
+  }
+
+  function diffText(value: string | undefined): string | undefined {
+    if (value === undefined || value === '' || value.endsWith('\n')) return value;
+    return `${value}\n`;
   }
 
   function formatParams(params: unknown): string {
@@ -49,7 +77,7 @@
 >
   <div class="px-5 pt-5">
     <ProposalCardHeader
-      icon={faTerminal}
+      icon={allRulesUpdates ? faSliders : faTerminal}
       title={proposal.preview.title}
       summary={proposal.preview.summary}
     />
@@ -63,6 +91,7 @@
         {/if}
         <div class="space-y-2">
           {#each group.calls as call (call.index)}
+            {@const diff = renderableDiff(call)}
             <div
               class="min-w-0 rounded-(--radius-large) border border-border bg-muted/20 px-3 py-2.5"
               data-rpc-call={call.index}
@@ -75,9 +104,49 @@
                   </span>
                 {/if}
               </div>
-              <pre
-                class="type-caption mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-foreground"
-                data-rpc-params>{formatParams(call.params)}</pre>
+              {#if diff}
+                <div
+                  class="mt-2 overflow-hidden rounded-(--radius-medium) border border-border"
+                  data-rpc-diff
+                >
+                  {#if diff.patch}
+                    <DiffViewer
+                      patch={diff.patch}
+                      fileName={diff.fileName ?? m.chat_proposalCard_proposalFile_fallback()}
+                      language={diff.language}
+                      viewMode="unified"
+                      showHeader={true}
+                      showStats={true}
+                      maxHeight="280px"
+                    />
+                  {:else}
+                    <DiffViewer
+                      oldContent={diffText(diff.oldContent)}
+                      newContent={diffText(diff.newContent)}
+                      fileName={diff.fileName ?? m.chat_proposalCard_proposalFile_fallback()}
+                      language={diff.language}
+                      viewMode="unified"
+                      showHeader={true}
+                      showStats={true}
+                      maxHeight="280px"
+                    />
+                  {/if}
+                </div>
+                <details class="mt-2">
+                  <summary
+                    class="type-caption cursor-pointer select-none text-muted-foreground hover:text-foreground"
+                  >
+                    {m.chat_rpcProposal_parameters_label()}
+                  </summary>
+                  <pre
+                    class="type-caption mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-muted-foreground"
+                    data-rpc-params>{formatParams(call.params)}</pre>
+                </details>
+              {:else}
+                <pre
+                  class="type-caption mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-foreground"
+                  data-rpc-params>{formatParams(call.params)}</pre>
+              {/if}
             </div>
           {/each}
         </div>

@@ -40,7 +40,10 @@ import {
   loadDefaultReasoningEffortFromStorage,
 } from '$store/renderer/slices/model/model-slice';
 import { setDefaultSpecialistId } from '$store/renderer/slices/specialists/specialists-slice';
-import { hydrateNotificationVolume } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+import {
+  hydrateAgentRules,
+  hydrateNotificationVolume,
+} from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { autoArchiveIdleAfterDaysHydrated } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 import { hydrateSetupScriptBannerState } from '$store/renderer/slices/setup-scripts/setup-scripts-slice';
 import {
@@ -145,6 +148,19 @@ function applyOne(change: AppliedSettingChange, revision?: number): void {
         appStore.dispatch(setDefaultSpecialistId(value.trim()));
       } else if (value === null) {
         appStore.dispatch(setDefaultSpecialistId(''));
+      }
+      return;
+    }
+    case 'endUserRules': {
+      if (value === null) {
+        appStore.dispatch(hydrateAgentRules(''));
+      } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const entry = (value as Record<string, unknown>)['base-system-prompt'];
+        const content =
+          entry && typeof entry === 'object' && !Array.isArray(entry)
+            ? (entry as { content?: unknown }).content
+            : undefined;
+        appStore.dispatch(hydrateAgentRules(typeof content === 'string' ? content : ''));
       }
       return;
     }

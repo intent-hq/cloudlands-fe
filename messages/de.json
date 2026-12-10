@@ -978,6 +978,7 @@
   "chat_rpcProposal_reject_label": "Ablehnen",
   "chat_rpcProposal_running_label": "Wird ausgeführt…",
   "chat_rpcProposal_resolveFailed_error": "Konnte nicht abgeschlossen werden: {error}",
+  "chat_rpcProposal_parameters_label": "Parameter",
   "chat_proposalCard_providerOff_description": "{provider} ist ausgeschaltet, daher konnte {agent} nicht starten. Wählen Sie oben ein Modell eines anderen Anbieters, oder schalten Sie {provider} unter Einstellungen > Anbieter ein.",
   "chat_proposalCard_providerOffNoAgent_description": "{provider} ist ausgeschaltet. Wählen Sie oben ein Modell eines anderen Anbieters, oder schalten Sie {provider} unter Einstellungen > Anbieter ein.",
   "chat_proposalCard_providerOffSettings_label": "Anbietereinstellungen öffnen",

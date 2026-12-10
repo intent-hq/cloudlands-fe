@@ -2,10 +2,41 @@
  * @vitest-environment jsdom
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { RpcCallProposal } from '$shared/types/proposal';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ProposalDiffPreview, RpcCallProposal } from '$shared/types/proposal';
 import type { RpcProposalResolution } from '$shared/types/rpc-proposal';
+import { store } from '$store/renderer/store';
 import RpcCallProposalCard from './RpcCallProposalCard.svelte';
+
+vi.mock('$lib/utils/diff-highlighter-preloader', () => ({
+  acquireDiffWorkerPool: vi.fn(() => undefined),
+  getSafeDiffLanguage: (language?: string) => language ?? 'text',
+  releaseDiffWorkerPool: vi.fn(),
+}));
+
+vi.mock('@pierre/diffs', () => {
+  class MockFileDiff {
+    render({ containerWrapper }: { containerWrapper?: HTMLElement }) {
+      if (!containerWrapper) return;
+      const host = document.createElement('diffs-container');
+      containerWrapper.replaceChildren(host);
+    }
+    setOptions() {}
+    setLineAnnotations() {}
+    setThemeType() {}
+    setSelectedLines() {}
+    cleanUp() {}
+    rerender() {}
+    expandHunk() {}
+  }
+
+  return {
+    FileDiff: MockFileDiff,
+    VirtualizedFileDiff: MockFileDiff,
+    parsePatchFiles: () => [{ files: [{ hunks: [], lang: 'text' }] }],
+    parseDiffFromFile: () => ({ hunks: [], lang: 'text' }),
+  };
+});
 
 const longNote = 'x'.repeat(5000);
 
@@ -18,15 +49,32 @@ function makeProposal(calls: RpcCallProposal['payload']['calls']): RpcCallPropos
   };
 }
 
-const call = (index: number, backend: string, method: string, params: unknown) => ({
+const call = (
+  index: number,
+  backend: string,
+  method: string,
+  params: unknown,
+  diff?: ProposalDiffPreview,
+) => ({
   index,
   backend: { id: backend, name: backend === 'local' ? 'Studio' : 'Home server' },
   method,
-  summary: 'Archives a workspace.',
+  summary: method === 'rules.update' ? 'Updates a rules file.' : 'Archives a workspace.',
   params,
+  ...(diff ? { diff } : {}),
 });
 
-afterEach(cleanup);
+let stopStore: (() => void) | undefined;
+
+beforeEach(() => {
+  stopStore = store.init();
+});
+
+afterEach(() => {
+  cleanup();
+  stopStore?.();
+  stopStore = undefined;
+});
 
 describe('RpcCallProposalCard', () => {
   it('shows every call with its full params, untruncated', () => {
@@ -37,6 +85,62 @@ describe('RpcCallProposalCard', () => {
     expect(screen.getByText('note.setContent')).toBeTruthy();
     const params = document.querySelector('[data-rpc-params]')!;
     expect(params.textContent).toContain(longNote);
+    expect(document.querySelector('[data-rpc-diff]')).toBeNull();
+  });
+
+  it('renders a diff preview with collapsible raw parameters when a call includes diff changes', () => {
+    const paramsObj = {
+      workspaceId: 'global',
+      ruleType: 'base-system-prompt',
+      content: 'Be concise.\nPrefer TypeScript.',
+      enabled: true,
+    };
+    render(RpcCallProposalCard, {
+      proposal: makeProposal([
+        call(0, 'local', 'rules.update', paramsObj, {
+          fileName: 'Global instructions',
+          language: 'markdown',
+          oldContent: 'Be concise.',
+          newContent: 'Be concise.\nPrefer TypeScript.',
+        }),
+      ]),
+      onResolve: vi.fn(),
+    });
+    expect(screen.getByText('rules.update')).toBeTruthy();
+    expect(document.querySelector('[data-rpc-diff]')).not.toBeNull();
+    expect(screen.getByText('Global instructions')).toBeTruthy();
+    expect(screen.getByText('Parameters')).toBeTruthy();
+    const params = document.querySelector('[data-rpc-params]')!;
+    expect(params.textContent).toContain('base-system-prompt');
+    expect(params.textContent).toContain('Prefer TypeScript.');
+  });
+
+  it('falls back to raw parameters directly when diff oldContent and newContent are identical', () => {
+    render(RpcCallProposalCard, {
+      proposal: makeProposal([
+        call(
+          0,
+          'local',
+          'rules.update',
+          {
+            workspaceId: 'global',
+            ruleType: 'base-system-prompt',
+            content: 'Same',
+            enabled: false,
+          },
+          {
+            fileName: 'Global instructions',
+            language: 'markdown',
+            oldContent: 'Same',
+            newContent: 'Same',
+          },
+        ),
+      ]),
+      onResolve: vi.fn(),
+    });
+    expect(document.querySelector('[data-rpc-diff]')).toBeNull();
+    expect(screen.queryByText('Parameters')).toBeNull();
+    expect(document.querySelector('[data-rpc-params]')?.textContent).toContain('"enabled": false');
   });
 
   it('groups calls by backend and names each backend only when there are several', () => {

@@ -162,6 +162,7 @@ const emptyAgentRulesEditor: AgentRulesEditorState = {
   loading: true,
   errorMessage: null,
   saveStatus: 'idle',
+  writeInFlight: false,
 };
 
 export const initialState: UserPreferencesStoreState = {
@@ -221,6 +222,11 @@ export const undoAgentRulesChanges = createAction('userPreferences/undoAgentRule
 export const saveAgentRules = createAction('userPreferences/saveAgentRules');
 export const agentRulesLoaded = createAction<[generation: number, content: string]>(
   'userPreferences/agentRulesLoaded',
+);
+
+/** External `settings:changed` hydration for an open, clean global instructions editor. */
+export const hydrateAgentRules = createAction<[content: string]>(
+  'userPreferences/hydrateAgentRules',
 );
 export const agentRulesSaveStarted = createAction<[generation: number]>(
   'userPreferences/agentRulesSaveStarted',
@@ -603,6 +609,7 @@ userPreferencesReducer.with(agentRulesEditorClosed, (state) =>
           active: false,
           loading: false,
           saveStatus: 'idle',
+          writeInFlight: false,
         },
       },
 );
@@ -631,29 +638,59 @@ userPreferencesReducer.with(agentRulesLoaded, (state, { payload: [generation, co
           originalContent: content,
           persistedContent: content.trim(),
           loading: false,
+          writeInFlight: false,
         },
       },
 );
+userPreferencesReducer.with(hydrateAgentRules, (state, { payload: [content] }) => {
+  const editor = state.agentRulesEditor;
+  if (
+    !editor.active ||
+    editor.loading ||
+    editor.writeInFlight ||
+    editor.content.trim() !== editor.persistedContent ||
+    editor.content === content
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    agentRulesEditor: {
+      ...editor,
+      content,
+      originalContent: content,
+      persistedContent: content.trim(),
+    },
+  };
+});
 userPreferencesReducer.with(agentRulesSaveStarted, (state, { payload: [generation] }) =>
-  !state.agentRulesEditor.active || state.agentRulesEditor.generation !== generation
-    ? state
-    : {
-        ...state,
-        agentRulesEditor: { ...state.agentRulesEditor, saveStatus: 'saving', errorMessage: null },
-      },
-);
-userPreferencesReducer.with(agentRulesSaved, (state, { payload: [generation, content] }) =>
   !state.agentRulesEditor.active || state.agentRulesEditor.generation !== generation
     ? state
     : {
         ...state,
         agentRulesEditor: {
           ...state.agentRulesEditor,
-          persistedContent: content,
-          saveStatus: state.agentRulesEditor.content.trim() === content ? 'saved' : 'saving',
+          saveStatus: 'saving',
+          writeInFlight: true,
+          errorMessage: null,
         },
       },
 );
+userPreferencesReducer.with(agentRulesSaved, (state, { payload: [generation, content] }) => {
+  if (!state.agentRulesEditor.active || state.agentRulesEditor.generation !== generation) {
+    return state;
+  }
+  const matched = state.agentRulesEditor.content.trim() === content;
+  return {
+    ...state,
+    agentRulesEditor: {
+      ...state.agentRulesEditor,
+      persistedContent: content,
+      saveStatus: matched ? 'saved' : 'saving',
+      writeInFlight: !matched,
+    },
+  };
+});
 userPreferencesReducer.with(agentRulesFailed, (state, { payload: [generation, message] }) =>
   !state.agentRulesEditor.active || state.agentRulesEditor.generation !== generation
     ? state
@@ -663,6 +700,7 @@ userPreferencesReducer.with(agentRulesFailed, (state, { payload: [generation, me
           ...state.agentRulesEditor,
           loading: false,
           saveStatus: 'idle',
+          writeInFlight: false,
           errorMessage: message,
         },
       },
