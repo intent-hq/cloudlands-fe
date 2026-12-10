@@ -34,6 +34,11 @@
     );
   }
 
+  // A short-form link resolves in any workspace, so also require the same resolved URL.
+  function isCurrentVideo(selection: Selection) {
+    return linkVideoSource(selection.href ?? '')?.url === selection.url;
+  }
+
   export function openImage(element: HTMLImageElement) {
     image = {
       url: element.getAttribute('src') || '',
@@ -78,7 +83,7 @@
 
   $effect(() => {
     // A reused Markdown view must not retain another workspace's preview.
-    if (video && !linkVideoSource(video.href ?? '')) {
+    if (video && !isCurrentVideo(video)) {
       videoOpen = false;
       video = null;
     }
@@ -105,7 +110,7 @@
   />
 {/if}
 
-{#if video && linkVideoSource(video.href ?? '') && canUseMedia(video.url)}
+{#if video && isCurrentVideo(video) && canUseMedia(video.url)}
   <VideoLightbox
     bind:open={videoOpen}
     videoUrl={video.url}
