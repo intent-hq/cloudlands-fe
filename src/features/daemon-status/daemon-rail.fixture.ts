@@ -12,6 +12,8 @@ export function createDaemonRailFixture(rail: boolean, onSelect: (id: string) =>
   const root = document.documentElement;
   root.toggleAttribute('data-machine-rail', rail);
   root.toggleAttribute('data-machine-rail-shown', rail);
+  if (rail) root.style.setProperty('--machine-rail-inset', '3.5rem');
+  else root.style.removeProperty('--machine-rail-inset');
   const connections = getItems(store.state.connections.connections).filter(
     (connection) => connection.id !== 'audit-host' && connection.id !== 'local',
   );
@@ -68,6 +70,7 @@ export function createDaemonRailFixture(rail: boolean, onSelect: (id: string) =>
     stop();
     root.removeAttribute('data-machine-rail');
     root.removeAttribute('data-machine-rail-shown');
+    root.style.removeProperty('--machine-rail-inset');
     store.dispatch(machineRailStateReceived(previousRail));
   };
 }

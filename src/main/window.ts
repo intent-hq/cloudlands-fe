@@ -37,6 +37,7 @@ import { loadMenuBarAutoHidePref } from './menu-bar-auto-hide-pref';
 import { isDockRoute, isDockWindow } from './dock-window';
 import { isDockAnnotationWindow } from './dock-annotation-identity';
 import { isDockCaptureEditorWindow } from './dock-capture-editor-identity';
+import { fixWebContentsZoom } from './fixed-zoom';
 
 const isTransientCaptureWindow = (window: BrowserWindowType): boolean =>
   isDockWindow(window) || isDockAnnotationWindow(window) || isDockCaptureEditorWindow(window);
@@ -799,6 +800,9 @@ async function createFrameWindow(opts: {
     webPreferences: buildFramePageWebPreferences(),
   });
   markFrameWindow(window);
+  if (typeof window.webContents.setZoomMode === 'function') {
+    fixWebContentsZoom(window.webContents);
+  }
   if (opts.tabWindow) markTabWindow(window);
   registerChatWindow(window);
   forwardRendererConsoleToMainLog(window);

@@ -9,7 +9,11 @@
  */
 
 import type { BrowserWindow as BrowserWindowType } from 'electron';
-import type { FrameMachineSession, MachineRailSession } from '../shared/types/machine-rail';
+import {
+  MACHINE_RAIL_WIDTH_PX,
+  type FrameMachineSession,
+  type MachineRailSession,
+} from '../shared/types/machine-rail';
 
 export interface WindowRail {
   /** The frame's machines in rail order; empty only before it opens or once it closed. */
@@ -47,6 +51,14 @@ export function isMachineRailEnabled(): boolean {
 
 export function setMachineRailEnabledFlag(next: boolean): void {
   enabled = next;
+}
+
+/**
+ * Horizontal inset (px, 1x window coords) applied to a frame's machine views
+ * while the standalone frame rail is shown (`enabled` and 2+ machines).
+ */
+export function getWindowMachineInsetPx(window: BrowserWindowType): number {
+  return enabled && readWindowRail(window).machineIds.length > 1 ? MACHINE_RAIL_WIDTH_PX : 0;
 }
 
 /** The frame's machines and the one it shows; empty for a window that is not an open frame. */

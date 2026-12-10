@@ -11,7 +11,11 @@ import { z } from 'zod';
 import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { deleteLocalPref, getLocalPref, setLocalPref } from '../../../main/local-prefs';
 import { intentOsBooleanDefault, isIntentOs } from '../../../shared/intent-os';
-import { MACHINE_RAIL_SHOWN_CHANGED_EVENT } from '../../../main/machine-rail-state';
+import {
+  FRAME_LAYOUT_CHANGED_EVENT,
+  getWindowMachineInsetPx,
+  MACHINE_RAIL_SHOWN_CHANGED_EVENT,
+} from '../../../main/machine-rail-state';
 import {
   notifyMainOwnedBrowserPageMoved,
   setMainOwnedBrowserPageOwners,
@@ -160,6 +164,7 @@ export function registerBrowserViewHandlers(): void {
     isNavigationAllowed: isBrowserGuestNavigationAllowed,
     machineViewFor: rendererFor,
     shownMachine,
+    machineInsetPx: getWindowMachineInsetPx,
     cdp: embeddedBrowserCdp,
     send: (target, message) => target.send(CHANNELS.EVENT, message),
     onPageMoved: notifyMainOwnedBrowserPageMoved,
@@ -170,6 +175,9 @@ export function registerBrowserViewHandlers(): void {
   setMainOwnedBrowserPageOwners(views);
   const appEvents: NodeJS.EventEmitter = app;
   appEvents.on(MACHINE_RAIL_SHOWN_CHANGED_EVENT, (window: Electron.BrowserWindow) => {
+    views.handleShownMachineChanged(window);
+  });
+  appEvents.on(FRAME_LAYOUT_CHANGED_EVENT, (window: Electron.BrowserWindow) => {
     views.handleShownMachineChanged(window);
   });
 

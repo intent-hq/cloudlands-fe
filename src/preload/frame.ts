@@ -1,12 +1,22 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { FrameBridge } from '../shared/frame-route';
 
-// The frame page (an app window's own page under its machine views) only
-// paints the backdrop: no general app IPC, backend access or webviews. The
-// channels are literal because a sandboxed preload cannot require app modules;
-// a test checks them against IPC_CHANNELS.MACHINE_RAIL.
+// The frame page (an app window's own page under its machine views) paints the
+// backdrop and hosts the standalone machine rail strip: no general app IPC,
+// backend access or webviews. The channels are literal because a sandboxed
+// preload cannot require app modules; a test checks them against
+// IPC_CHANNELS.MACHINE_RAIL.
 const GET_BACKDROP = 'machine-rail:get-backdrop';
 const BACKDROP_CHANGED = 'machine-rail:backdrop-changed';
+const GET_FRAME_RAIL = 'machine-rail:get-frame-rail';
+const FRAME_RAIL_CHANGED = 'machine-rail:frame-rail-changed';
+const SELECT = 'machine-rail:select';
+const REORDER = 'machine-rail:reorder';
+const OPEN_ADD_MENU = 'machine-rail:open-add-menu';
+const OPEN_ITEM_MENU = 'machine-rail:open-item-menu';
+const SET_TOOLTIP = 'machine-rail:set-tooltip';
+const CLOSE_POPUPS = 'machine-rail:close-popups';
+const FOCUS_SHOWN = 'machine-rail:focus-shown';
 
 const bridge: FrameBridge = {
   getBackdrop: () => ipcRenderer.invoke(GET_BACKDROP, {}),
@@ -15,6 +25,33 @@ const bridge: FrameBridge = {
       callback(backdrop);
     ipcRenderer.on(BACKDROP_CHANGED, listener);
     return () => ipcRenderer.removeListener(BACKDROP_CHANGED, listener);
+  },
+  getRail: () => ipcRenderer.invoke(GET_FRAME_RAIL, {}),
+  onRail: (callback) => {
+    const listener = (_event: unknown, rail: Parameters<typeof callback>[0]) => callback(rail);
+    ipcRenderer.on(FRAME_RAIL_CHANGED, listener);
+    return () => ipcRenderer.removeListener(FRAME_RAIL_CHANGED, listener);
+  },
+  selectMachine: async (id) => {
+    await ipcRenderer.invoke(SELECT, { id });
+  },
+  reorderMachines: async (machineIds) => {
+    await ipcRenderer.invoke(REORDER, { machineIds });
+  },
+  openAddMenu: async (y) => {
+    await ipcRenderer.invoke(OPEN_ADD_MENU, { y });
+  },
+  openItemMenu: async (id, y) => {
+    await ipcRenderer.invoke(OPEN_ITEM_MENU, { id, y });
+  },
+  setTooltip: async (tooltip) => {
+    await ipcRenderer.invoke(SET_TOOLTIP, { tooltip });
+  },
+  closePopups: async () => {
+    await ipcRenderer.invoke(CLOSE_POPUPS, {});
+  },
+  focusShown: async () => {
+    await ipcRenderer.invoke(FOCUS_SHOWN, {});
   },
 };
 contextBridge.exposeInMainWorld('frameBridge', bridge);

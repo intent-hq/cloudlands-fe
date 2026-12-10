@@ -10,9 +10,16 @@
 
 import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
-import type { MachineRailState } from '$shared/types/machine-rail';
+import type { FrameRailPopupCommand, MachineRailState } from '$shared/types/machine-rail';
 
-export type MachineRailSliceState = MachineRailState;
+interface MachineRailPopupEvent {
+  seq: number;
+  command: FrameRailPopupCommand;
+}
+
+export type MachineRailSliceState = MachineRailState & {
+  popupEvent: MachineRailPopupEvent | null;
+};
 
 const initialState: MachineRailSliceState = {
   enabled: false,
@@ -21,11 +28,17 @@ const initialState: MachineRailSliceState = {
   shownId: '',
   pendingId: '',
   degradedIds: [],
+  popupEvent: null,
 };
 
 /** State from `machine-rail:get-state`, a request reply, or a `machine-rail:changed` push. */
 export const machineRailStateReceived = createAction<[state: MachineRailState]>(
   'machineRail/stateReceived',
+);
+
+/** Popup or tooltip command relayed from the standalone frame rail via main. */
+export const machineRailPopupCommandReceived = createAction<[command: FrameRailPopupCommand]>(
+  'machineRail/popupCommandReceived',
 );
 
 export const selectRailMachineRequested = createAction<[id: string]>('machineRail/selectRequested');
@@ -40,11 +53,16 @@ export const setMachineRailEnabledRequested = createAction<[enabled: boolean]>(
 );
 
 export const machineRailReducer = createReducer<MachineRailSliceState>(initialState);
-machineRailReducer.with(machineRailStateReceived, (_state, { payload: [next] }) => ({
+machineRailReducer.with(machineRailStateReceived, (state, { payload: [next] }) => ({
+  ...state,
   enabled: next.enabled,
   machineIds: [...next.machineIds],
   selectedId: next.selectedId,
   shownId: next.shownId,
   pendingId: next.pendingId,
   degradedIds: [...next.degradedIds],
+}));
+machineRailReducer.with(machineRailPopupCommandReceived, (state, { payload: [command] }) => ({
+  ...state,
+  popupEvent: { seq: (state.popupEvent?.seq ?? 0) + 1, command },
 }));

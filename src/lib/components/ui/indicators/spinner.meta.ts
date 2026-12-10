@@ -24,7 +24,7 @@ export const spinnerMetadata = parseUiComponentMetadata({
     'src/features/file-tracking/components/diff/PatchBlockContent.svelte',
     'src/features/home/HomeAssistantThreads.svelte',
     'src/features/intent-apps/launcher/IntentAppLauncherPanel.svelte',
-    'src/features/machine-rail/MachineRail.svelte',
+    'src/features/machine-rail/MachineRailStrip.svelte',
     'src/features/nodes/PairLinkField.svelte',
     'src/features/onboarding/messages/GitHubRepoTab.svelte',
     'src/features/onboarding/messages/ProviderCard.svelte',

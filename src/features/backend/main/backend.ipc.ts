@@ -1830,10 +1830,12 @@ function requestBackendUpdate(id: string): Promise<UpdateBackendResult> {
     poolAuxiliary('backend-updater');
     const pending = backendUpdateRequests.get(id);
     if (pending) return pending;
-    const request = performBackendUpdateOwned(id, owner).finally(() =>
-      backendUpdateRequests.delete(id),
-    );
+    const request = performBackendUpdateOwned(id, owner).finally(() => {
+      backendUpdateRequests.delete(id);
+      app.emit('machine-rail-updating-changed');
+    });
     backendUpdateRequests.set(id, request);
+    app.emit('machine-rail-updating-changed');
     return request;
   });
 }
@@ -5005,6 +5007,25 @@ export async function listSavedMachineIds(): Promise<string[]> {
     guestSessionsStore.listIdsStrict(),
   ]);
   return [...connections, ...guests];
+}
+
+export async function readMachineRailDirectory() {
+  const [list, guests] = await Promise.all([
+    listConnectionsOwned(),
+    buildGuestSessionsListResult(),
+  ]);
+  return {
+    connections: list.connections,
+    connectedIds: list.connectedIds ?? [],
+    pinnedVersion: list.pinnedVersion ?? null,
+    guestSessions: guests.sessions,
+    guestConnectedIds: guests.connectedIds,
+    updatingIds: [...backendUpdateRequests.keys()],
+  };
+}
+
+export function triggerMachineRailBackendUpdate(id: string): Promise<UpdateBackendResult> {
+  return requestBackendUpdate(id);
 }
 
 export async function listMachineRailCandidateIds(): Promise<string[]> {

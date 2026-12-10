@@ -48,7 +48,8 @@
   import GitCredentialsModal from '$lib/components/GitCredentialsModal.svelte';
   import GitHubAuthModal from '$lib/components/GitHubAuthModal.svelte';
   import KeyboardShortcutsCheatSheet from '$lib/components/layout/KeyboardShortcutsCheatSheet.svelte';
-  import MachineRail from '$features/machine-rail/MachineRail.svelte';
+  import MachineRailPopups from '$features/machine-rail/MachineRailPopups.svelte';
+  import { selectOrderedRailMachineIds } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
   import IntentAppLauncherHost from '$features/intent-apps/launcher/IntentAppLauncherHost.svelte';
   import WindowTitleBar from '$lib/components/layout/WindowTitleBar.svelte';
   import WorkspaceWarningDialogs from '$lib/components/modals/WorkspaceWarningDialogs.svelte';
@@ -391,7 +392,6 @@
   });
 
   let paletteShortcuts: KeyboardShortcutManager | null = null;
-  let machineRail: { getMachineIds(): string[] } | undefined = $state();
 
   onMount(() => {
     // Hide the splash screen from app.html now that Svelte has mounted
@@ -535,7 +535,7 @@
       getCurrentPath: () => window.location.pathname,
       navigate: (path) => goto(path),
       openNewWorkspace: () => appStore.dispatch(setShowCreateModal(true)),
-      getRailMachineIds: () => machineRail?.getMachineIds() ?? [],
+      getRailMachineIds: () => selectOrderedRailMachineIds.select(appStore.state),
       onCreateAgent: (workspaceId) => {
         // `agent.create` is refused (-32003) for a collaborator connection.
         if (selectHidesAgentCreationActions.select(appStore.state, workspaceId)) return;
@@ -978,7 +978,7 @@
     <!-- Main Content Area -->
     <ErrorBoundary componentName="MainLayout">
       <div class="workspace-frame-row flex flex-1 min-h-0 bg-transparent pb-2 pl-2">
-        <MachineRail bind:this={machineRail} />
+        <MachineRailPopups />
         <IntentAppLauncherHost />
         <!-- Workspace content area -->
         <div class="workspace-frame relative mr-2 flex min-h-0 min-w-0 flex-1 bg-transparent">
