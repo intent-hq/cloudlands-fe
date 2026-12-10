@@ -119,6 +119,7 @@ import {
   shownMachine,
 } from '../../../main/frames';
 import { selectFrameMachine } from '../../../main/machine-rail-state';
+import { mainEvents } from '../../../main/main-events';
 import { isDockWindow } from '../../../main/dock-window';
 import { saveMenuBarAutoHidePref } from '../../../main/menu-bar-auto-hide-pref';
 import { registerDockPlacementHandlers } from '../../../main/dock-placement-ipc';
@@ -328,7 +329,7 @@ function forgetRenderer(key: number): void {
   lastKnownWindowWorkspaceIds.delete(key);
   windowOpenWorkspaceTabs.delete(key);
   windowBackgroundAdoptions.delete(key);
-  app.emit('window-workspace-state-changed');
+  mainEvents.emit('window-workspace-state-changed');
 }
 
 const observedMachineViews = new WeakSet<Electron.WebContents>();
@@ -342,7 +343,7 @@ function observeMachineView(key: number, contents: Electron.WebContents): void {
   observedMachineViews.add(contents);
   const forgetBackgroundWorkspaces = () => {
     clearWindowBrowserFocusOwner(key);
-    if (windowBackgroundAdoptions.delete(key)) app.emit('window-workspace-state-changed');
+    if (windowBackgroundAdoptions.delete(key)) mainEvents.emit('window-workspace-state-changed');
   };
   contents.on('did-navigate', forgetBackgroundWorkspaces);
   contents.on('render-process-gone', forgetBackgroundWorkspaces);
@@ -596,7 +597,7 @@ export function adoptWorkspaceForBackgroundHosting(
     windowId: renderer.window.id,
     machineView: key < 0,
   });
-  app.emit('window-workspace-state-changed');
+  mainEvents.emit('window-workspace-state-changed');
   return { windowId: renderer.window.id, adopted: true };
 }
 
@@ -616,7 +617,7 @@ function applyBackgroundHostingReport(
   const pending = existing && existing.backendId === backendId ? existing.pending : new Map();
   for (const workspaceId of workspaceIds) pending.delete(workspaceId);
   if (workspaceIds.length === 0 && pending.size === 0) {
-    if (windowBackgroundAdoptions.delete(key)) app.emit('window-workspace-state-changed');
+    if (windowBackgroundAdoptions.delete(key)) mainEvents.emit('window-workspace-state-changed');
     return;
   }
   windowBackgroundAdoptions.set(key, {
@@ -624,7 +625,7 @@ function applyBackgroundHostingReport(
     confirmed: new Set(workspaceIds),
     pending,
   });
-  app.emit('window-workspace-state-changed');
+  mainEvents.emit('window-workspace-state-changed');
 }
 
 /**
@@ -735,7 +736,7 @@ app.on('browser-window-created', (_event, window) => {
     // A close changes the set of open workspaces: notify listeners (menu
     // rebuild, cache trim, notification-service reconciliation) so services
     // for workspaces no longer open anywhere are torn down.
-    app.emit('window-workspace-state-changed');
+    mainEvents.emit('window-workspace-state-changed');
   });
   // A full renderer load (reload, crash recovery) starts from empty state,
   // so the window no longer hosts any background workspace; the next agent
@@ -743,7 +744,8 @@ app.on('browser-window-created', (_event, window) => {
   const windowId = window.id;
   const forgetBackgroundWorkspaces = () => {
     clearWindowBrowserFocusOwner(windowId);
-    if (windowBackgroundAdoptions.delete(windowId)) app.emit('window-workspace-state-changed');
+    if (windowBackgroundAdoptions.delete(windowId))
+      mainEvents.emit('window-workspace-state-changed');
   };
   window.webContents.on('did-navigate', forgetBackgroundWorkspaces);
   window.webContents.on('render-process-gone', forgetBackgroundWorkspaces);
@@ -1105,7 +1107,7 @@ export function setupSystemIPC() {
             changed,
           });
           if (changed) {
-            app.emit('main-locale-changed');
+            mainEvents.emit('main-locale-changed');
           }
           return { success: true };
         } catch (error) {
@@ -1371,7 +1373,7 @@ export function setupSystemIPC() {
               workspaceId: validated.workspaceId,
             });
             // Emit event to trigger menu rebuild
-            app.emit('window-workspace-state-changed');
+            mainEvents.emit('window-workspace-state-changed');
           }
           return { success: true };
         } catch (error) {
@@ -1401,7 +1403,7 @@ export function setupSystemIPC() {
             workspaceIds: validated.workspaceIds,
             backendId: getBackendIdForWebContents(event.sender),
           });
-          app.emit('window-workspace-state-changed');
+          mainEvents.emit('window-workspace-state-changed');
         }
         return { success: true };
       },

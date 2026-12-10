@@ -669,8 +669,8 @@ describe('dock-only backend switch', () => {
     expect(bindings.getStrictBackendBindingForWebContents(window.webContents)?.backendId).toBe(
       'remote',
     );
-    const { app } = await import('electron');
-    app.emit('backend-connection-changed');
+    const { mainEvents } = await import('./main-events');
+    mainEvents.emit('backend-connection-changed');
     await flush();
     expect(bindings.getBackendIdForWindow(window)).toBe('remote');
     expect(fixture.setActiveId).not.toHaveBeenCalled();
@@ -861,8 +861,8 @@ describe('dock-only backend switch', () => {
     await switchTo();
     await finishHandoff();
     fixture.list.mockResolvedValue([{ id: 'local' }]);
-    const { app } = await import('electron');
-    app.emit('backend-connection-changed');
+    const { mainEvents } = await import('./main-events');
+    mainEvents.emit('backend-connection-changed');
     await flush();
     expect(bindings.getBackendIdForWindow(window)).toBe('local');
     expect(fixture.preferences.has('dockBackendId')).toBe(false);

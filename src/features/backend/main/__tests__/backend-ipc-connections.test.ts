@@ -5468,13 +5468,21 @@ describe('backend client pool', () => {
     const local = mod.getBackendClient();
     const remote = await mod.connectBackendClient('remote-1');
     lifecycle.events = [];
-    vi.mocked(app.emit).mockClear();
+    const { mainEvents } = await import('../../../../main/main-events');
+    const onDisconnected = vi.fn();
+    const onConnectionChanged = vi.fn();
+    const offDisconnected = mainEvents.on('backend-client-disconnected', onDisconnected);
+    const offConnectionChanged = mainEvents.on('backend-connection-changed', onConnectionChanged);
+    try {
+      mod.disconnectBackendClient('remote-1');
 
-    mod.disconnectBackendClient('remote-1');
-
-    expect(lifecycle.events.map((event) => event.type)).toEqual(['dispose']);
-    expect(vi.mocked(app.emit)).toHaveBeenCalledWith(mod.BACKEND_CLIENT_DISCONNECTED_EVENT, remote);
-    expect(vi.mocked(app.emit)).not.toHaveBeenCalledWith('backend-connection-changed');
+      expect(lifecycle.events.map((event) => event.type)).toEqual(['dispose']);
+      expect(onDisconnected).toHaveBeenCalledWith(remote);
+      expect(onConnectionChanged).not.toHaveBeenCalled();
+    } finally {
+      offDisconnected();
+      offConnectionChanged();
+    }
     expect(mod.getBackendClient()).toBe(local);
     expect(mod.getBackendClientForConnection('local')).toBe(local);
     expect(mod.getBackendClientForConnection('remote-1')).toBeUndefined();

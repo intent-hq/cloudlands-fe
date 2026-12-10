@@ -5,7 +5,7 @@
  * one renderer prompt, with a native fallback if the renderer is unavailable.
  */
 
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { BrowserWindow, dialog, ipcMain } from 'electron';
 import type { MessageBoxOptions, MessageBoxReturnValue, WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 
@@ -26,8 +26,8 @@ import {
   type RespondingAgent,
   type RunningAgentsRpc,
 } from './running-agents';
+import { mainEvents } from './main-events';
 import { getMainWindow } from './state';
-import { MACHINE_RAIL_SHOWN_CHANGED_EVENT } from './machine-rail-state';
 import {
   getRendererWebContents,
   getShownRendererWebContents,
@@ -35,7 +35,6 @@ import {
 } from './window-backend';
 
 const logger = new Logger('QuitConfirmation');
-const appEvents: NodeJS.EventEmitter = app;
 
 /**
  * Overall budget for the short-lived startup-backend probe opened when no
@@ -285,7 +284,7 @@ async function defaultConfirmViaRenderer(
     dismiss();
     rendererGone();
   };
-  appEvents.on(MACHINE_RAIL_SHOWN_CHANGED_EVENT, shownChanged);
+  const offShownChanged = mainEvents.on('machine-rail-shown-changed', shownChanged);
 
   try {
     contents.send(QUIT_CONFIRMATION_CHANNELS.SHOW, payload);
@@ -295,7 +294,7 @@ async function defaultConfirmViaRenderer(
     });
     pendingRendererRequest = null;
     removeRendererGoneListeners(contents, rendererGone);
-    appEvents.removeListener(MACHINE_RAIL_SHOWN_CHANGED_EVENT, shownChanged);
+    offShownChanged();
     return null;
   }
 
@@ -337,7 +336,7 @@ async function defaultConfirmViaRenderer(
   } finally {
     clearTimeout(ackTimer);
     removeRendererGoneListeners(contents, rendererGone);
-    appEvents.removeListener(MACHINE_RAIL_SHOWN_CHANGED_EVENT, shownChanged);
+    offShownChanged();
     if (pendingRendererRequest === request) pendingRendererRequest = null;
   }
 }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ipcMain } from 'electron';
 
 import { IPC_CHANNELS } from '../../../../shared/ipc-registry';
+import { mainEvents } from '../../../../main/main-events';
 
 const mocks = vi.hoisted(() => ({
   sendToWorkspaceWindows: vi.fn(),
@@ -13,7 +14,6 @@ const mocks = vi.hoisted(() => ({
   ),
   hasWorkspaceShellFor: vi.fn((_backendId: string) => true),
   startRailMachineRenderer: vi.fn(async (_backendId: string, _deadline: number) => false),
-  appListeners: new Map<string, Array<() => void>>(),
   connection: {},
   backendClient: {
     getConfig: vi.fn(() => ({ transport: 'uds' as const, socketPath: '/tmp/intentd.sock' })),
@@ -22,19 +22,9 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('electron', () => {
-  const listen = (event: string, listener: () => void) =>
-    mocks.appListeners.set(event, [...(mocks.appListeners.get(event) ?? []), listener]);
-  const forget = (event: string, listener: () => void) =>
-    mocks.appListeners.set(
-      event,
-      (mocks.appListeners.get(event) ?? []).filter((candidate) => candidate !== listener),
-    );
-  return {
-    app: { on: vi.fn(listen), removeListener: vi.fn(forget) },
-    ipcMain: { handle: vi.fn() },
-  };
-});
+vi.mock('electron', () => ({
+  ipcMain: { handle: vi.fn() },
+}));
 
 vi.mock('../../../system/main/system.ipc', () => ({
   sendToWorkspaceWindows: mocks.sendToWorkspaceWindows,
@@ -47,7 +37,6 @@ vi.mock('../../../../main/machine-rail-state', () => ({
 }));
 
 vi.mock('../../../backend/main/backend.ipc', () => ({
-  BACKEND_CLIENT_DISCONNECTED_EVENT: 'backend-client-disconnected',
   getBackendClient: vi.fn(() => mocks.backendClient),
   getBackendClientForConnection: vi.fn(() => mocks.backendClient),
   getBackendClientForId: vi.fn(() => mocks.backendClient),
@@ -141,7 +130,10 @@ describe('browser:exec IPC workspace routing', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    mainEvents.removeAllListeners();
+    vi.restoreAllMocks();
+  });
 
   it('opens a tab with the exact workspace-scoped channel and payload', async () => {
     const handler = registerAndGetExecHandler();
@@ -302,15 +294,13 @@ describe('browser:exec IPC workspace routing', () => {
       expect(mocks.adoptWorkspaceForBackgroundHosting).not.toHaveBeenCalled();
 
       shell = true;
-      for (const listener of mocks.appListeners.get('window-workspace-state-changed') ?? []) {
-        listener();
-      }
+      mainEvents.emit('window-workspace-state-changed');
       await done;
       expect(mocks.adoptWorkspaceForBackgroundHosting).toHaveBeenCalledExactlyOnceWith(
         'ws-b',
         'local',
       );
-      expect(mocks.appListeners.get('window-workspace-state-changed') ?? []).toEqual([]);
+      expect(mainEvents.listenerCount('window-workspace-state-changed')).toBe(0);
     });
 
     it('hosts at once when no rail lists the machine', async () => {
@@ -397,7 +387,10 @@ describe('browser:report-tab-bounds IPC', () => {
     vi.mocked(embeddedBrowserCdp.clearTabViewBounds).mockClear();
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    mainEvents.removeAllListeners();
+    vi.restoreAllMocks();
+  });
 
   it.each([
     { zoomFactor: 1, width: 640, height: 400 },

@@ -40,7 +40,6 @@ vi.mock('../../backend/main/tunnel-manager', async (importOriginal) => {
 });
 vi.mock('../../backend/main/direct-relay', () => ({ DirectRelay: fixture.directRelay }));
 vi.mock('../../backend/main/backend.ipc', () => ({
-  BACKEND_CLIENT_DISCONNECTED_EVENT: 'backend-client-disconnected',
   getBackendClientForId: fixture.primaryClient,
   getBackendIdForIpcSender: vi.fn(),
   getConnectedDaemonProtocolVersion: fixture.protocol,

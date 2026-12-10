@@ -10,6 +10,7 @@ import { buildConfigForRecord, ConnectionSecretUnavailableError } from './connec
 import { collectListPages } from '$shared/paged-list';
 import { collaborationMachineName } from '../../../shared/collaboration-machine-name';
 import { assertNormalAppOperation, isIsolatedTestBuild } from '../../../main/isolated-test-profile';
+import { mainEvents } from '../../../main/main-events';
 import { createNativeReviewFeed } from './native-review-feed';
 import { registerNativeReviewHandlers } from './native-review-lifecycle';
 /**
@@ -1048,7 +1049,7 @@ function retireOriginalMember(
         poolChanged(scope);
       },
     );
-    app.emit(BACKEND_CLIENT_DISCONNECTED_EVENT, client);
+    mainEvents.emit('backend-client-disconnected', client);
     repositoryFeeds.get(client)?.dispose();
     resourceFeeds.get(client)?.dispose();
     checkoutFeeds.get(client)?.dispose();
@@ -1228,9 +1229,6 @@ export function enrollBackendClientLifecycle(observer?: (event: PoolObservation)
     },
   });
 }
-
-/** Main-process lifecycle signal for services caching state by pooled client. */
-export const BACKEND_CLIENT_DISCONNECTED_EVENT = 'backend-client-disconnected';
 
 /**
  * Lazily-read intentd.version pin, injected into every transport payload so
@@ -1832,10 +1830,10 @@ function requestBackendUpdate(id: string): Promise<UpdateBackendResult> {
     if (pending) return pending;
     const request = performBackendUpdateOwned(id, owner).finally(() => {
       backendUpdateRequests.delete(id);
-      app.emit('machine-rail-updating-changed');
+      mainEvents.emit('machine-rail-updating-changed');
     });
     backendUpdateRequests.set(id, request);
-    app.emit('machine-rail-updating-changed');
+    mainEvents.emit('machine-rail-updating-changed');
     return request;
   });
 }
@@ -1994,7 +1992,7 @@ export function disconnectBackendClient(id: string): void {
   clearBackendFailureState(id);
   disposeTransferConnectionsForBackend(id);
   void cancelInflightHostExecStreamsForBackendSwitch(instance);
-  app.emit(BACKEND_CLIENT_DISCONNECTED_EVENT, instance);
+  mainEvents.emit('backend-client-disconnected', instance);
   repositoryFeeds.get(instance)?.dispose();
   resourceFeeds.get(instance)?.dispose();
   checkoutFeeds.get(instance)?.dispose();
@@ -3914,7 +3912,7 @@ function broadcastConnectionsChangedOwned(parent?: PoolOwner): Promise<void> {
 async function broadcastConnectionsChangedOriginal(owner?: PoolOwner): Promise<void> {
   // Also notify main-process listeners (the Window menu labels entries with
   // connection labels) — renderers get the tailored payload below.
-  app.emit('connections-changed');
+  mainEvents.emit('connections-changed');
   const payload = await listConnectionsOwned(undefined, owner);
   for (const win of BrowserWindow.getAllWindows()) {
     for (const renderer of getRendererWebContents(win)) {
@@ -3970,7 +3968,7 @@ function broadcastGuestSessionsChangedOwned(parent?: PoolOwner): Promise<void> {
 async function broadcastGuestSessionsChangedOriginal(owner?: PoolOwner): Promise<void> {
   const payload = await buildGuestSessionsListResult();
   // Native Window-menu entries use the same guest labels as renderer chrome.
-  app.emit('guest-sessions-changed');
+  mainEvents.emit('guest-sessions-changed');
   for (const win of BrowserWindow.getAllWindows()) {
     for (const renderer of getRendererWebContents(win)) {
       try {
@@ -4952,7 +4950,7 @@ async function forgetConnectionLockedOriginal(
   if (forgetsSelf) await setAutoPublishSuppressed(true);
   if (wasActive) {
     // The persisted activeId fell back to local; rebuild anything gated on it.
-    app.emit('backend-connection-changed');
+    mainEvents.emit('backend-connection-changed');
   }
   // If the forgotten backend owns every live window, create/focus local
   // before destroying any of them. This prevents window-all-closed from

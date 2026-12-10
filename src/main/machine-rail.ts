@@ -15,7 +15,7 @@
  * {@link MachineRailDeps} so it never imports that module graph.
  */
 
-import { app, ipcMain, Menu, WebContentsView } from 'electron';
+import { ipcMain, Menu, WebContentsView } from 'electron';
 import type { BrowserWindow as BrowserWindowType, MenuItemConstructorOptions } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipc-registry';
 import { compareToPinnedVersion } from '../shared/intentd-version-compare';
@@ -54,11 +54,9 @@ import { getStrictLocalPref, setLocalPref } from './local-prefs';
 import {
   clearWindowRail,
   emptyFrameForClose,
-  FRAME_LAYOUT_CHANGED_EVENT,
   getFrameMachinesAside,
   setFrameMachinesAside,
   isMachineRailEnabled,
-  MACHINE_RAIL_SHOWN_CHANGED_EVENT,
   readWindowRail,
   setMachineRailEnabledFlag,
   setPendingSelection,
@@ -69,6 +67,7 @@ import {
   writeWindowRail,
   type ShownRailMachine,
 } from './machine-rail-state';
+import { mainEvents } from './main-events';
 import { getAppWindows } from './offscreen-window';
 import { isChatWindow } from './chat-window-identity';
 import { routeFromRendererUrl } from './frame-sessions';
@@ -343,7 +342,7 @@ function sendPopupCommand(
 
 function broadcastState(window: BrowserWindowType): void {
   const state = stateOf(window);
-  app.emit(FRAME_LAYOUT_CHANGED_EVENT, window);
+  mainEvents.emit('frame-layout-changed', window);
   pushFrameRail(window);
   for (const renderer of getRendererWebContents(window)) {
     try {
@@ -509,7 +508,7 @@ function ensureView(window: BrowserWindowType, id: string): WebContentsView {
   forwardRendererConsoleToMainLog(window, view.webContents);
   attachRendererHangMonitor(window, {}, view.webContents);
   const layoutChanged = (): void => {
-    app.emit(FRAME_LAYOUT_CHANGED_EVENT, window);
+    mainEvents.emit('frame-layout-changed', window);
   };
   view.webContents.on('did-navigate', layoutChanged);
   view.webContents.on('did-navigate-in-page', layoutChanged);
@@ -590,7 +589,7 @@ function applySelection(window: BrowserWindowType): void {
     sendPopupCommand(window, { kind: 'close' }, previousShown);
   }
   setShownMachineView(window, selected.webContents);
-  app.emit(MACHINE_RAIL_SHOWN_CHANGED_EVENT, window);
+  mainEvents.emit('machine-rail-shown-changed', window);
   pushBackdrop(window);
   selected.setVisible(true);
   // Adding a child view again moves it to the top.
@@ -978,7 +977,7 @@ export function removeMachineFromAllRails(id: string): void {
       window,
       aside.filter((machineId) => machineId !== id),
     );
-    app.emit(FRAME_LAYOUT_CHANGED_EVENT, window);
+    mainEvents.emit('frame-layout-changed', window);
   }
 }
 
@@ -1049,7 +1048,7 @@ export function coalesceMachineToLocal(selfId: string): void {
       if (!next.includes(id)) next.push(id);
     }
     setFrameMachinesAside(window, next);
-    app.emit(FRAME_LAYOUT_CHANGED_EVENT, window);
+    mainEvents.emit('frame-layout-changed', window);
   }
 }
 
@@ -1329,14 +1328,13 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
   for (const wait of [...connectionWaits]) wait.finish(null);
   deps = railDeps;
   const onDirectoryChanged = (): void => refreshAllFrameRails();
-  const appEvents = app as unknown as NodeJS.EventEmitter;
-  appEvents.on('connections-changed', onDirectoryChanged);
-  appEvents.on('guest-sessions-changed', onDirectoryChanged);
-  appEvents.on('machine-rail-updating-changed', onDirectoryChanged);
+  const disposers = [
+    mainEvents.on('connections-changed', onDirectoryChanged),
+    mainEvents.on('guest-sessions-changed', onDirectoryChanged),
+    mainEvents.on('machine-rail-updating-changed', onDirectoryChanged),
+  ];
   directoryListenersDisposer = () => {
-    appEvents.removeListener('connections-changed', onDirectoryChanged);
-    appEvents.removeListener('guest-sessions-changed', onDirectoryChanged);
-    appEvents.removeListener('machine-rail-updating-changed', onDirectoryChanged);
+    for (const dispose of disposers) dispose();
   };
   setMachineRailRendererStarter(startRendererFor);
   setMachineRailShower(showRailMachineFor);

@@ -30,6 +30,7 @@ import {
   shownMachine,
 } from '../../../main/frames';
 import { isMachineRailEnabled } from '../../../main/machine-rail-state';
+import { mainEvents } from '../../../main/main-events';
 import { getShownRendererWebContents } from '../../../main/window-backend';
 import { isIntentOs } from '../../../shared/intent-os';
 import { Logger } from '../../../shared/logger';
@@ -40,7 +41,6 @@ import type { AgentIdleEvent } from '../../events/types';
 import type { JsonRpcClient, JsonRpcNotification } from '../../backend/main/json-rpc-client';
 import { readIdleNotificationGate } from '../utils/idle-gate';
 import {
-  BACKEND_CLIENT_DISCONNECTED_EVENT,
   getBackendClient,
   getBackendClientForConnection,
   getLiveBackendIds,
@@ -290,8 +290,8 @@ export class NotificationService {
   private reconnectDisposer?: () => void;
   /** Disposer for the any-backend `status` listener (late connects + retry). */
   private statusDisposer?: () => void;
-  /** Detaches the pooled-client disposal listener on the Electron app emitter. */
-  private clientDisconnectedListener?: (instance: JsonRpcClient) => void;
+  /** Detaches the pooled-client disposal listener on the main event bus. */
+  private clientDisconnectedDisposer?: () => void;
   private activeNotifications = new Set<Notification>();
   /**
    * Latest notification per stable id. When a same-id notification replaces a
@@ -331,13 +331,8 @@ export class NotificationService {
     this.statusDisposer = undefined;
     this.notificationDisposer?.();
     this.notificationDisposer = undefined;
-    if (this.clientDisconnectedListener) {
-      (app as NodeJS.EventEmitter).off(
-        BACKEND_CLIENT_DISCONNECTED_EVENT,
-        this.clientDisconnectedListener,
-      );
-      this.clientDisconnectedListener = undefined;
-    }
+    this.clientDisconnectedDisposer?.();
+    this.clientDisconnectedDisposer = undefined;
     for (const [backendId, state] of this.backendStates) {
       // Invalidate any in-flight subscribe so it can't resurrect a stale id.
       state.epoch++;
@@ -424,7 +419,7 @@ export class NotificationService {
       // instance, not its id; the client was already removed from the pool
       // before the emit, so every tracked id without a live pooled client is
       // the disposed one. No daemon-side unsubscribe: the connection is gone.
-      this.clientDisconnectedListener = (): void => {
+      this.clientDisconnectedDisposer = mainEvents.on('backend-client-disconnected', () => {
         for (const [backendId, state] of this.backendStates) {
           if (getBackendClientForConnection(backendId)) continue;
           state.epoch++;
@@ -434,11 +429,7 @@ export class NotificationService {
             backendId,
           });
         }
-      };
-      (app as NodeJS.EventEmitter).on(
-        BACKEND_CLIENT_DISCONNECTED_EVENT,
-        this.clientDisconnectedListener,
-      );
+      });
       // Seed: subscribe every backend already pooled when the service starts
       // (always includes the local sidecar). Per-backend fail-soft — one dead
       // remote must not break the others.
