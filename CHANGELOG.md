@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.450.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.449.8...v2.450.0) (2026-12-10)
+
+
+### 🚀 Features
+
+* **chat:** open watch tray categories on hover after a delay ([#5642](https://github.com/intent-hq/cloudlands-fe/issues/5642)) ([2c3169c](https://github.com/intent-hq/cloudlands-fe/commit/2c3169c6d589a45baf77fecbac5d0dd408237f13))
+
 ## [2.449.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.449.7...v2.449.8) (2026-12-10)
 
 
