@@ -80,6 +80,25 @@ export function evidenceSubmissionIds(evidence: SubmissionEvidence, principalId:
   return evidence.author?.principalId === principalId ? (evidence.submissionIds ?? []) : [];
 }
 
+/** True when a pending or processing row matches an already-confirmed transcript identity. */
+export function isPendingRowConfirmed(
+  row: {
+    id: string;
+    appMessageId?: string;
+    author?: SubmissionEvidence['author'];
+    submissionIds?: SubmissionEvidence['submissionIds'];
+    recoverySources?: SubmissionEvidence['recoverySources'];
+  },
+  confirmedIds: ReadonlySet<string>,
+  principalId: string | null | undefined,
+): boolean {
+  if (confirmedIds.has(row.id)) return true;
+  if (row.appMessageId && confirmedIds.has(row.appMessageId)) return true;
+  if (principalId && evidenceSubmissionIds(row, principalId).some((id) => confirmedIds.has(id)))
+    return true;
+  return false;
+}
+
 export function pruneSubmissionTombstones(
   entry: PendingSubmissionEntry,
   now: number,
@@ -121,10 +140,12 @@ export function retireSubmissions(
     const submission = getItem(entry.submissions, id);
     if (reason === 'history' || prior || submission || (operation && !operation.observed)) {
       const messageMetadata = prior?.messageMetadata ?? submission?.messageMetadata;
+      // Preserve confirmed history durability across failure requeues so a persisted
+      // message redriven later is not treated as an unpersisted processing row.
       tombstones.push({
         id,
         at: prior?.at ?? now,
-        reason,
+        reason: prior?.reason === 'history' ? 'history' : reason,
         ...(messageMetadata ? { messageMetadata } : {}),
       });
     }

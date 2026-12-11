@@ -544,3 +544,241 @@ test('does not resurrect a queued row when a late agent:queue:processing arrives
   await expect(sentBubble).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('late-processing-not-resurrected.png') });
 });
+
+test('does not park a persisted failed-turn message below the follow-up prompt when redriven', async ({
+  mount,
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const failedPrompt = 'Implement the quota retry change';
+  const followUpPrompt = 'Usage reset — please continue';
+  const component = await mount(ChatPanelComposerGeometryHost, {
+    props: {
+      ...props,
+      queueLifecycle: true,
+      submissionSupport: true,
+      streaming: false,
+      queued: false,
+    },
+  });
+  const failedBubbles = component
+    .locator('[data-message-role="user"]')
+    .filter({ hasText: failedPrompt });
+  const followUpBubbles = component
+    .locator('[data-message-role="user"]')
+    .filter({ hasText: followUpPrompt });
+
+  await page.evaluate(
+    ({ lowerText, topText }) => {
+      const { principalId } = window.__queueLifecycle!.activateScope();
+      const author = { principalId, login: null, displayName: null, avatarUrl: null };
+      const failedMessage = {
+        id: 'lower-sub-1',
+        role: 'user' as const,
+        timestamp: '2026-12-10T10:00:00Z',
+        contentBlocks: [{ type: 'text' as const, text: lowerText }],
+        author,
+        metadata: { submissionIds: ['lower-sub-1'] },
+      };
+      const failureNotice = {
+        id: 'provider-limit-notice',
+        role: 'system' as const,
+        timestamp: '2026-12-10T10:00:05Z',
+        contentBlocks: [
+          {
+            type: 'text' as const,
+            text: 'Provider usage limit reached.',
+            meta: { kind: 'turn-failure' as const },
+          },
+        ],
+      };
+      const requeuedLower = {
+        id: 'requeue-lower-999',
+        turnId: 'turn-lower-1',
+        content: lowerText,
+        queuedAt: '2026-12-10T10:00:05Z',
+        position: 0,
+        author,
+        requeuedAfterFailure: true,
+        submissionIds: ['lower-sub-1', 'requeue-lower-999'],
+        mergeEligible: false,
+      };
+      const followUpQueued = {
+        id: 'top-sub-2',
+        turnId: 'turn-top-2',
+        content: topText,
+        queuedAt: '2026-12-10T10:05:00Z',
+        position: 1,
+        author,
+        submissionIds: ['top-sub-2'],
+        mergeEligible: false,
+      };
+
+      // Step 1: lower message is persisted and hits a provider limit, so the daemon requeues it
+      // under a fresh queue id carrying the original submissionId alias.
+      window.__queueLifecycle!.replaceTranscript([failedMessage, failureNotice]);
+      window.__queueLifecycle!.setConversation([failedMessage, failureNotice]);
+      window.__queueLifecycle!.setResponse([requeuedLower]);
+      window.__queueLifecycle!.emit('agent:queue:updated', { queue: [requeuedLower] });
+      window.__queueLifecycle!.emit('agent:failed', { error: 'Provider usage limit reached.' });
+
+      // Step 2: user resets usage and sends a follow-up prompt; daemon flushes [requeuedLower, followUp]
+      // and skips re-persisting requeuedLower because it was already persisted.
+      window.__queueLifecycle!.setResponse([]);
+      window.__queueLifecycle!.emit('agent:queue:processing', {
+        messageId: requeuedLower.id,
+        turnId: requeuedLower.turnId,
+        queuedMessages: [requeuedLower, followUpQueued],
+      });
+      window.__queueLifecycle!.emit('agent:queue:updated', { queue: [] });
+      window.__queueLifecycle!.replaceTranscript([
+        failedMessage,
+        failureNotice,
+        {
+          id: 'top-sub-2',
+          role: 'user',
+          timestamp: '2026-12-10T10:05:01Z',
+          contentBlocks: [{ type: 'text', text: topText }],
+          author,
+          metadata: { submissionIds: ['top-sub-2'], queueInfo: { queuedMessageId: 'top-sub-2' } },
+        },
+      ]);
+    },
+    { lowerText: failedPrompt, topText: followUpPrompt },
+  );
+
+  // While the follow-up turn is still working, the original failed prompt stays in its
+  // transcript position and must not park as a duplicate below the follow-up prompt.
+  await component.update({
+    props: {
+      ...props,
+      queueLifecycle: true,
+      submissionSupport: true,
+      streaming: true,
+      queued: false,
+    },
+  });
+  await expect(failedBubbles).toHaveCount(1);
+  await expect(followUpBubbles).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath('redriven-failed-turn-not-parked.png') });
+});
+
+test('does not resurrect a history-confirmed failed message into processing after requeue and page rollover', async ({
+  mount,
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const failedPrompt = 'Earlier prompt before provider limit';
+  const followUpPrompt = 'Continue after usage reset';
+  const component = await mount(ChatPanelComposerGeometryHost, {
+    props: {
+      ...props,
+      queueLifecycle: true,
+      submissionSupport: true,
+      streaming: false,
+      queued: false,
+    },
+  });
+  const failedBubbles = component
+    .locator('[data-message-role="user"]')
+    .filter({ hasText: failedPrompt });
+
+  await page.evaluate((lowerText) => {
+    const { principalId } = window.__queueLifecycle!.activateScope();
+    const author = { principalId, login: null, displayName: null, avatarUrl: null };
+    const initialQueued = {
+      id: 'lower-aged-1',
+      turnId: 'turn-aged-1',
+      content: lowerText,
+      queuedAt: '2026-12-10T10:00:00Z',
+      position: 0,
+      author,
+      submissionIds: ['lower-aged-1'],
+      mergeEligible: false,
+    };
+    const failedMessage = {
+      id: 'lower-aged-1',
+      role: 'user' as const,
+      timestamp: '2026-12-10T10:00:00Z',
+      contentBlocks: [{ type: 'text' as const, text: lowerText }],
+      author,
+      metadata: { submissionIds: ['lower-aged-1'] },
+    };
+    window.__queueLifecycle!.setConversation([failedMessage]);
+    window.__queueLifecycle!.setResponse([]);
+    // First turn processes lower-aged-1 and fails, so reconciliation confirms it in history.
+    window.__queueLifecycle!.emit('agent:queue:processing', {
+      messageId: initialQueued.id,
+      turnId: initialQueued.turnId,
+      queuedMessages: [initialQueued],
+    });
+    window.__queueLifecycle!.emit('agent:failed', { error: 'Provider usage limit reached.' });
+  }, failedPrompt);
+
+  await expect
+    .poll(() => page.evaluate(() => window.__queueLifecycle!.conversationReads()))
+    .toBeGreaterThan(0);
+
+  // Even after the original row has aged out of the newest page, a requeue snapshot
+  // followed by redrive processing must keep the history tombstone and skip entry.processing.
+  await component.update({
+    props: {
+      ...props,
+      queueLifecycle: true,
+      submissionSupport: true,
+      streaming: true,
+      queued: false,
+    },
+  });
+  await page.evaluate(
+    ({ lowerText, topText }) => {
+      const { principalId } = window.__queueLifecycle!.activateScope();
+      const author = { principalId, login: null, displayName: null, avatarUrl: null };
+      const requeuedLower = {
+        id: 'requeue-aged-999',
+        turnId: 'turn-aged-1',
+        content: lowerText,
+        queuedAt: '2026-12-10T10:00:05Z',
+        position: 0,
+        author,
+        requeuedAfterFailure: true,
+        submissionIds: ['lower-aged-1', 'requeue-aged-999'],
+        mergeEligible: false,
+      };
+      const followUpQueued = {
+        id: 'top-aged-2',
+        turnId: 'turn-aged-2',
+        content: topText,
+        queuedAt: '2026-12-10T10:05:00Z',
+        position: 1,
+        author,
+        submissionIds: ['top-aged-2'],
+        mergeEligible: false,
+      };
+      window.__queueLifecycle!.replaceTranscript([
+        {
+          id: 'top-aged-2',
+          role: 'user',
+          timestamp: '2026-12-10T10:05:01Z',
+          contentBlocks: [{ type: 'text', text: topText }],
+          author,
+          metadata: { submissionIds: ['top-aged-2'], queueInfo: { queuedMessageId: 'top-aged-2' } },
+        },
+      ]);
+      window.__queueLifecycle!.setResponse([]);
+      window.__queueLifecycle!.emit('agent:queue:updated', {
+        queue: [requeuedLower, followUpQueued],
+      });
+      window.__queueLifecycle!.emit('agent:queue:processing', {
+        messageId: requeuedLower.id,
+        turnId: requeuedLower.turnId,
+        queuedMessages: [requeuedLower, followUpQueued],
+      });
+      window.__queueLifecycle!.emit('agent:queue:updated', { queue: [] });
+    },
+    { lowerText: failedPrompt, topText: followUpPrompt },
+  );
+
+  await expect(failedBubbles).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('aged-requeued-history-not-resurrected.png') });
+});

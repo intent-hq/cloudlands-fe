@@ -121,7 +121,7 @@ function observe(
           const rowIds = evidenceSubmissionIds(row, entry.scope.principalId);
           return (
             rowIds.length > 0 &&
-            !rowIds.every((id) => getItem(entry.tombstones, id)?.reason === 'history')
+            !rowIds.some((id) => getItem(entry.tombstones, id)?.reason === 'history')
           );
         })
       : rows;
