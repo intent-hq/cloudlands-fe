@@ -25,6 +25,8 @@ import {
   resolveStartOn,
   START_ON_BACKEND,
   startOnOptions,
+  startOnSubmitted,
+  startOnWithoutLocalRunner,
   withStartOnAuto,
   startOnRowsWithCloud,
   startOnVisible,
@@ -253,6 +255,7 @@ export const selectInitialAgentPlacementSupported = store.createSelector(
  * Where the first agent starts for a remembered choice: that runner while the
  * row shows and it is usable, else the first usable row in the host's order
  * (`startOnDefault`); the backend ('') while the row is hidden.
+ * @internal
  */
 export const selectEffectiveStartOn = store.createSelector(
   (state, remembered?: string, providerRef?: string): string => {
@@ -265,6 +268,19 @@ export const selectEffectiveStartOn = store.createSelector(
       startOnRowsWithCloud(selectStartOnRows.select(state), cloud),
     );
   },
+);
+
+/**
+ * The Start On id to submit for a choice (`startOnSubmitted`). A choice of
+ * the backend's own local runner is the host the user picked, so it is sent
+ * as the host and the backend does not walk its order.
+ */
+export const selectSubmittedStartOn = store.createSelector(
+  (state, chosen?: string, providerRef?: string): string =>
+    startOnSubmitted(
+      chosen && startOnWithoutLocalRunner(chosen, selectRemoteMachines.select(state)),
+      selectEffectiveStartOn.select(state, chosen, providerRef),
+    ),
 );
 
 /**

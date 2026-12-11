@@ -15,8 +15,14 @@ import {
   selectRemoteMachines,
   selectStartOnOptions,
   selectStartOnVisible,
+  selectSubmittedStartOn,
 } from './remote-machines-selectors';
-import { START_ON_HOST, startOnWithoutLocalRunner } from './start-on';
+import {
+  initialAgentPlacement,
+  START_ON_BACKEND,
+  START_ON_HOST,
+  startOnWithoutLocalRunner,
+} from './start-on';
 
 const backend: ConnectionRecord = {
   id: 'hub',
@@ -108,6 +114,23 @@ describe('Start On with a local runner', () => {
     expect(selectEffectiveStartOn.select(store.state, 'd-runner')).toBe(START_ON_HOST);
     expect(startOnWithoutLocalRunner('d-runner', [STUDIO, RUNNER])).toBe(START_ON_HOST);
     expect(startOnWithoutLocalRunner('d-mac', [STUDIO, RUNNER])).toBe('d-mac');
+  });
+
+  it('submits a remembered runner as this computer, not as no placement', () => {
+    // With no placement the backend walks its order, which another machine leads.
+    seed([STUDIO, RUNNER], true);
+
+    expect(initialAgentPlacement(selectSubmittedStartOn.select(store.state, 'd-runner'))).toEqual({
+      target: 'local',
+    });
+    expect(selectSubmittedStartOn.select(store.state, undefined)).toBe('d-mac');
+  });
+
+  it('still submits an unchosen host default as no placement', () => {
+    seed([STUDIO, RUNNER]);
+
+    expect(selectSubmittedStartOn.select(store.state, undefined)).toBe(START_ON_BACKEND);
+    expect(selectSubmittedStartOn.select(store.state, START_ON_HOST)).toBe(START_ON_HOST);
   });
 
   it('stays hidden when the runner is the only machine', () => {
