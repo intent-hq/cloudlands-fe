@@ -140,6 +140,8 @@ describe('composer mic latch → voice.transcribe wire contract', () => {
           prompt: 'Dictation in the "Feature add" workspace on branch feature-add.',
         },
         workspaceId: 'ws-1',
+        // The capture's log-correlation ID travels to the daemon.
+        requestId: expect.stringMatching(/^dict-[0-9a-f]{12}$/),
       },
       timeoutMs: 120_000,
     });

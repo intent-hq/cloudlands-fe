@@ -80,6 +80,7 @@ export class LiveVoiceClient implements VoiceClient {
     context?: VoiceTranscribeContext,
     workspaceId?: string,
     provider?: VoiceTranscribeProvider,
+    requestId?: string,
   ): Promise<VoiceTranscribeResult> {
     const params: Record<string, unknown> = {
       audio: await blobToBase64(audio),
@@ -99,6 +100,8 @@ export class LiveVoiceClient implements VoiceClient {
     // settings change in another window cannot route WAV or WebM to the
     // wrong engine.
     if (provider !== undefined) params.provider = provider;
+    // Log correlation only: older daemons ignore unknown params.
+    if (typeof requestId === 'string' && requestId.length > 0) params.requestId = requestId;
     return backendRequest<VoiceTranscribeResult>('voice.transcribe', params, {
       timeoutMs: VOICE_TRANSCRIBE_TIMEOUT_MS,
     });

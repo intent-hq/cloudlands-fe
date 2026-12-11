@@ -80,7 +80,9 @@ function isVoiceProviderConfigured(
 export function resolveEffectiveVoiceEngine(
   inputs: EffectiveVoiceEngineInputs,
 ): EffectiveVoiceEngine {
-  if (inputs.engine === 'os') return 'os';
+  // An OS selection only counts while the OS engine can run; otherwise the
+  // daemon provider (or nothing) applies, so dictation never fails every time.
+  if (inputs.engine === 'os' && inputs.osEngineAvailable) return 'os';
   if (inputs.isLoading) return 'daemon';
   if (isVoiceProviderConfigured(inputs) !== false) return 'daemon';
   return inputs.osEngineAvailable ? 'os' : 'unavailable';

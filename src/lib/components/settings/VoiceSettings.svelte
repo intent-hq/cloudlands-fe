@@ -1,14 +1,26 @@
 <script lang="ts">
   import { SettingsDisclosure, SettingsFieldRow } from '$lib/components/patterns/settings';
   import { Button, Input, Select } from '$lib/components/patterns/settings/custom-controls';
-  import { onMount } from 'svelte';
-  import { faCheck, faXmark } from '@fortawesome/free-solid-svg-icons';
-  import { faApple } from '@fortawesome/free-brands-svg-icons';
+  import { onDestroy, onMount } from 'svelte';
+  import { faXmark } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import { m } from '$shared/paraglide/messages.js';
-  import ElevenLabsIcon from '$lib/components/icons/ElevenLabsIcon.svelte';
-  import OpenAIIcon from '$lib/components/icons/OpenAIIcon.svelte';
+  import { confirm } from '$lib/components/patterns/confirm';
   import VoiceWhisperProvider from './VoiceWhisperProvider.svelte';
+  import VoiceProviderList, {
+    type VoiceProviderId,
+    type VoiceProviderRow,
+  } from './VoiceProviderList.svelte';
+  import VoiceProviderDialog from './VoiceProviderDialog.svelte';
+  import {
+    VOICE_FAL_MODEL_NAMES,
+    VOICE_KEY_PLACEHOLDERS,
+    VOICE_KEY_PROVIDER_NAMES,
+    whisperDownloadProgress,
+    whisperModelName,
+  } from './voice-provider-labels';
+  import VoiceDictationTest from './VoiceDictationTest.svelte';
+  import { createDictationTest, type DictationTestState } from '$features/voice/dictation-test';
   import { selectLocalWhisperSupported } from '$store/renderer/slices/principal/principal-selectors';
   import { store as appStore } from '$store/renderer/store';
   import {
@@ -30,6 +42,7 @@
     setVoiceSettingsError,
   } from '$store/renderer/slices/voice-settings/voice-settings-slice';
   import {
+    selectConfiguredVoiceEngine,
     selectVoiceBusyProvider,
     selectVoiceEngine,
     selectVoiceInputDeviceId,
@@ -67,23 +80,13 @@
   import { getActiveLocale } from '$lib/i18n/locale';
   import { isMacPlatform } from '$lib/utils/shortcuts';
 
-  // Provider display names are brand names — not translated.
-  const PROVIDER_LABELS: Record<VoiceKeyProvider, string> = {
-    elevenlabs: 'ElevenLabs',
-    openai: 'OpenAI',
-    fal: 'fal.ai',
-  };
-  // i18n-ignore (API key formats)
-  const KEY_PLACEHOLDERS: Record<VoiceKeyProvider, string> = {
-    elevenlabs: 'sk_...',
-    openai: 'sk-...',
-    fal: '',
-  };
-  // Per-provider row descriptions (getters so strings re-evaluate on locale change).
-  const PROVIDER_DESCRIPTIONS: Record<VoiceKeyProvider, () => string> = {
+  const PROVIDER_LABELS = VOICE_KEY_PROVIDER_NAMES;
+  // Per-provider descriptions (getters so strings re-evaluate on locale change).
+  const PROVIDER_DESCRIPTIONS: Record<VoiceKeyProvider | 'whisper', () => string> = {
     elevenlabs: () => m.settings_voice_elevenlabs_description(),
     openai: () => m.settings_voice_openai_description(),
     fal: () => m.settings_voice_fal_description(),
+    whisper: () => m.settings_voice_whisper_description(),
   };
 
   // The OS dictation row only exists on macOS (the speech helper is mac-only).
@@ -108,6 +111,7 @@
   const whisperModels$ = selectVoiceWhisperModelList();
   const whisperModel$ = selectVoiceWhisperModel();
   const whisperBusyModel$ = selectVoiceWhisperBusyModel();
+  const effectiveEngine$ = selectConfiguredVoiceEngine();
 
   // Language names localized to the active UI locale via Intl.DisplayNames —
   // no name table; unknown codes fall back to the raw tag. One instance per
@@ -157,11 +161,6 @@
     $inputDevices$.find((device) => device.deviceId === $inputDeviceId$),
   );
 
-  // Paste-key flow (mirrors LinearAuthConnection): one provider's input open
-  // at a time. Draft state is ephemeral component-local UI state.
-  let keyInputFor = $state<VoiceKeyProvider | null>(null);
-  let apiKeyDraft = $state('');
-
   // Vocabulary editor drafts — ephemeral component-local UI state.
   let vocabularyDraft = $state('');
   let vocabularyDraftError = $state<string | null>(null);
@@ -180,6 +179,35 @@
     appStore.dispatch(initializeVoiceSettings());
   });
 
+  // Test dictation: ephemeral component-local state; the controller owns the
+  // microphone and is disposed with the page so no stream outlives it.
+  let dictationTestState = $state<DictationTestState>({ phase: 'idle' });
+  const dictationTest = createDictationTest({
+    deviceId: () => selectVoiceInputDeviceId.select(appStore.state) ?? null,
+    onState: (next) => (dictationTestState = next),
+  });
+  onDestroy(() => dictationTest.dispose());
+
+  function knownProviderName(provider: string | null | undefined): string | null {
+    if (provider === 'whisper') return m.settings_voice_whisper_label();
+    if (provider && provider in PROVIDER_LABELS) {
+      return PROVIDER_LABELS[provider as VoiceKeyProvider];
+    }
+    return null;
+  }
+
+  /** The engine the next test uses, as named in the rows above. */
+  const testEngineLabel = $derived(
+    $effectiveEngine$ === 'os'
+      ? m.settings_voice_osEngine_label()
+      : (knownProviderName($provider$) ?? m.settings_voice_test_defaultProvider()),
+  );
+
+  /** Name of the provider that served a test (OS results report none). */
+  function servedByLabel(provider: string | undefined): string {
+    return knownProviderName(provider) ?? testEngineLabel;
+  }
+
   function handleSetProviderDefault(target: VoiceProvider) {
     // Provider first (daemon write, rolls back on failure), engine flip after —
     // so a failed provider write never leaves the engine flipped to `daemon`
@@ -193,40 +221,155 @@
     appStore.dispatch(changeVoiceEngine('os'));
   }
 
-  const falModelLabels: Record<VoiceFalModel, string> = {
-    'fal-ai/elevenlabs/speech-to-text/scribe-v2': 'ElevenLabs Scribe v2', // i18n-ignore (model name)
-    'fal-ai/cohere-transcribe': 'Cohere Transcribe', // i18n-ignore (model name)
-    'fal-ai/elevenlabs/speech-to-text': 'ElevenLabs Scribe v1', // i18n-ignore (model name)
-    'fal-ai/speech-to-text': 'NVIDIA Canary',
-    'fal-ai/speech-to-text/turbo': 'NVIDIA Canary Turbo',
-    'fal-ai/wizper': 'Wizper (experimental)',
-  };
-
-  function handleModelChange(next: string) {
-    appStore.dispatch(changeVoiceOpenAiModel(next as VoiceOpenAiModel));
+  function providerName(id: VoiceProviderId): string {
+    if (id === 'whisper') return m.settings_voice_whisper_label();
+    if (id === 'os') return m.settings_voice_osEngine_label();
+    return PROVIDER_LABELS[id];
   }
 
-  function handleShowKeyInput(target: VoiceKeyProvider) {
-    apiKeyDraft = '';
-    keyInputFor = target;
+  // An OS selection that cannot run falls back to the daemon provider.
+  const osSelected = $derived($engine$ === 'os' && $osEngineAvailable$);
+  const isProviderDefault = (id: VoiceProviderId) =>
+    id === 'os' ? osSelected : !osSelected && $provider$ === id;
+
+  const selectedWhisper = $derived(
+    $whisperModels$?.find((model) => model.id === $whisperModel$) ?? null,
+  );
+  const whisperAdded = $derived(($whisperModels$ ?? []).some((model) => model.state !== 'absent'));
+  const keyProviders = $derived(
+    VOICE_KEY_PROVIDERS.filter((target) => target !== 'fal' || $falModel$ !== undefined),
+  );
+
+  /** Providers that are set up, in the order the add menu lists them. */
+  const providerRows = $derived.by((): VoiceProviderRow[] => {
+    const rows: VoiceProviderRow[] = [];
+    for (const id of keyProviders) {
+      if (!$keyConfigured$[id]) continue;
+      rows.push({
+        id,
+        name: PROVIDER_LABELS[id],
+        detail:
+          id === 'openai'
+            ? ($openaiModel$ ?? undefined)
+            : id === 'fal' && $falModel$
+              ? VOICE_FAL_MODEL_NAMES[$falModel$]
+              : undefined,
+        status: $busyProvider$ === id ? m.settings_voice_saving() : undefined,
+        isDefault: isProviderDefault(id),
+        canSetDefault: true,
+        canEdit: true,
+        canRemove: true,
+      });
+    }
+    if ($localWhisperSupported$ && $whisperModels$ !== null && whisperAdded) {
+      const ready = selectedWhisper?.state === 'ready';
+      rows.push({
+        id: 'whisper',
+        name: m.settings_voice_whisper_label(),
+        detail: selectedWhisper ? whisperModelName(selectedWhisper) : undefined,
+        status:
+          selectedWhisper?.state === 'downloading'
+            ? m.settings_voice_whisper_downloading({
+                percent: whisperDownloadProgress(selectedWhisper),
+              })
+            : undefined,
+        warning:
+          selectedWhisper && !ready && selectedWhisper.state !== 'downloading'
+            ? m.settings_voice_providers_whisperNotDownloaded()
+            : undefined,
+        isDefault: isProviderDefault('whisper'),
+        canSetDefault: ready,
+        canEdit: true,
+        canRemove: true,
+      });
+    }
+    if (showOsRow && $osEngineAvailable$) {
+      rows.push({
+        id: 'os',
+        name: m.settings_voice_osEngine_label(),
+        isDefault: isProviderDefault('os'),
+        canSetDefault: true,
+        canEdit: false,
+        canRemove: false,
+      });
+    }
+    return rows;
+  });
+
+  const addableProviders = $derived.by(() => {
+    const options: { id: VoiceProviderId; name: string }[] = keyProviders
+      .filter((id) => !$keyConfigured$[id])
+      .map((id) => ({ id, name: PROVIDER_LABELS[id] }));
+    if ($localWhisperSupported$ && $whisperModels$ !== null && !whisperAdded) {
+      options.push({ id: 'whisper', name: m.settings_voice_whisper_label() });
+    }
+    return options;
+  });
+
+  // Add/edit dialog: ephemeral component-local UI state.
+  let dialogTarget = $state<{ id: VoiceKeyProvider | 'whisper'; mode: 'add' | 'edit' } | null>(
+    null,
+  );
+  let dialogOpen = $state(false);
+
+  function openProviderDialog(id: VoiceProviderId, mode: 'add' | 'edit') {
+    if (id === 'os') return;
     appStore.dispatch(setVoiceSettingsError(null));
+    dialogTarget = { id, mode };
+    dialogOpen = true;
   }
 
-  function handleCancelKeyInput() {
-    keyInputFor = null;
-    apiKeyDraft = '';
+  function handleSetDefault(id: VoiceProviderId) {
+    if (id === 'os') handleSetOsDefault();
+    else handleSetProviderDefault(id);
   }
 
-  function handleSubmitApiKey(target: VoiceKeyProvider) {
-    const key = apiKeyDraft.trim();
-    if (!key) return;
-    appStore.dispatch(saveVoiceKey(target, key));
-    keyInputFor = null;
-    apiKeyDraft = '';
+  // The first provider added becomes the default once its key is stored; a
+  // failed key save leaves the default alone.
+  let pendingDefault = $state<VoiceKeyProvider | null>(null);
+  $effect(() => {
+    const id = pendingDefault;
+    if (id === null) return;
+    if ($keyConfigured$[id]) {
+      pendingDefault = null;
+      handleSetProviderDefault(id);
+    } else if ($error$) {
+      pendingDefault = null;
+    }
+  });
+
+  function handleSaveProvider(id: VoiceKeyProvider, change: { key?: string; model?: string }) {
+    const firstProvider = providerRows.length === 0;
+    if (change.key) appStore.dispatch(saveVoiceKey(id, change.key));
+    if (change.model && id === 'openai') {
+      appStore.dispatch(changeVoiceOpenAiModel(change.model as VoiceOpenAiModel));
+    }
+    if (change.model && id === 'fal') {
+      appStore.dispatch(changeVoiceFalModel(change.model as VoiceFalModel));
+    }
+    if (firstProvider && change.key) pendingDefault = id;
   }
 
-  function handleClearApiKey(target: VoiceKeyProvider) {
-    appStore.dispatch(clearVoiceKey(target));
+  async function handleRemoveProvider(id: VoiceProviderId) {
+    if (id === 'os') return;
+    const name = providerName(id);
+    const confirmed = await confirm({
+      title: m.settings_voice_providers_removeTitle({ name }),
+      description:
+        id === 'whisper'
+          ? m.settings_voice_providers_removeWhisper_description()
+          : m.settings_voice_providers_removeKey_description({ name }),
+      confirmLabel: m.settings_voice_providers_remove(),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    if (id === 'whisper') {
+      for (const model of $whisperModels$ ?? []) {
+        if (model.state !== 'absent') appStore.dispatch(deleteVoiceWhisperModel(model.id));
+      }
+      return;
+    }
+    appStore.dispatch(clearVoiceKey(id));
   }
 
   function handleAddVocabularyTerm() {
@@ -295,214 +438,14 @@
     <p class="type-body text-subtle">{m.settings_voice_unavailable()}</p>
   {:else}
     <div class="space-y-6">
-      {#each VOICE_KEY_PROVIDERS.filter((provider) => provider !== 'fal' || $falModel$ !== undefined) as target (target)}
-        {@const isDefault = $engine$ === 'daemon' && $provider$ === target}
-        <div class="space-y-3">
-          <div class="flex items-start justify-between gap-4">
-            <div class="space-y-1">
-              <div class="flex items-center gap-2">
-                {#if target === 'elevenlabs'}
-                  <ElevenLabsIcon size={14} class="text-ghost" />
-                {:else if target === 'openai'}
-                  <OpenAIIcon size={14} class="text-ghost" />
-                {:else}
-                  <span class="w-3.5" aria-hidden="true"></span>
-                {/if}
-                <span class="type-body text-foreground">{PROVIDER_LABELS[target]}</span>
-                {#if isDefault}
-                  <span class="type-caption text-subtle flex items-center gap-1">
-                    <Fa icon={faCheck} class="w-2.5 h-2.5 text-green-500" />
-                    {m.settings_voice_default_label()}
-                  </span>
-                {/if}
-              </div>
-              <p class="type-body text-subtle pl-6">{PROVIDER_DESCRIPTIONS[target]()}</p>
-            </div>
-            <div class="flex items-center gap-2 type-caption shrink-0">
-              {#if $busyProvider$ === target}
-                <span class="text-subtle">{m.settings_voice_saving()}</span>
-              {:else}
-                {#if !isDefault && $keyConfigured$[target]}
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    class="text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-                    onclick={() => handleSetProviderDefault(target)}
-                  >
-                    {m.settings_voice_setDefault()}
-                  </Button>
-                  <span class="text-ghost">·</span>
-                {/if}
-                {#if $keyConfigured$[target]}
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    class="text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-                    onclick={() => handleShowKeyInput(target)}
-                  >
-                    {m.settings_voice_replaceKey()}
-                  </Button>
-                  <span class="text-ghost">·</span>
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    class="text-muted-foreground hover:text-danger cursor-pointer transition-colors"
-                    onclick={() => handleClearApiKey(target)}
-                  >
-                    {m.settings_voice_clearKey()}
-                  </Button>
-                {:else}
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    class="type-body text-primary-ink hover:text-primary-ink/80 cursor-pointer transition-colors font-medium"
-                    onclick={() => handleShowKeyInput(target)}
-                  >
-                    {m.settings_voice_setKey()}
-                  </Button>
-                {/if}
-              {/if}
-            </div>
-          </div>
-
-          {#if keyInputFor === target && $busyProvider$ !== target}
-            <div class="pl-6 space-y-2">
-              <div class="flex items-center gap-2">
-                <Input
-                  type="password"
-                  bind:value={apiKeyDraft}
-                  placeholder={KEY_PLACEHOLDERS[target]}
-                  class="h-7 type-body flex-1"
-                  aria-label={m.settings_voice_apiKey_ariaLabel({
-                    provider: PROVIDER_LABELS[target],
-                  })}
-                  onkeydown={(e) => {
-                    if (e.key === 'Enter') handleSubmitApiKey(target);
-                    if (e.key === 'Escape') handleCancelKeyInput();
-                  }}
-                />
-                <Button
-                  type="button"
-                  class="text-primary-ink hover:text-primary-ink/80 cursor-pointer transition-colors font-medium type-body"
-                  onclick={() => handleSubmitApiKey(target)}
-                  disabled={!apiKeyDraft.trim()}
-                >
-                  {m.settings_voice_save()}
-                </Button>
-                <Button
-                  type="button"
-                  class="text-muted-foreground hover:text-foreground cursor-pointer transition-colors type-body"
-                  onclick={handleCancelKeyInput}
-                >
-                  {m.settings_voice_cancel()}
-                </Button>
-              </div>
-              <p class="type-body text-subtle">
-                {m.settings_voice_apiKeyStorageNote()}
-              </p>
-            </div>
-          {/if}
-
-          {#if target === 'openai' && $keyConfigured$.openai && $openaiModel$ !== null}
-            <div class="pl-6 flex items-center gap-3">
-              <span class="type-body text-subtle shrink-0">{m.settings_voice_model_label()}</span>
-              <Select.Root value={$openaiModel$} onchange={(v) => handleModelChange(v)}>
-                <Select.Trigger
-                  class="h-7 type-body w-[200px]"
-                  aria-label={m.settings_voice_model_ariaLabel()}
-                >
-                  {$openaiModel$}
-                </Select.Trigger>
-                <Select.Content>
-                  {#each VOICE_OPENAI_MODELS as model (model)}
-                    <Select.Item value={model}>
-                      <!-- i18n-ignore (model identifiers) -->
-                      <span class="type-body">{model}</span>
-                    </Select.Item>
-                  {/each}
-                </Select.Content>
-              </Select.Root>
-            </div>
-          {/if}
-          {#if target === 'fal' && $keyConfigured$.fal && $falModel$ !== undefined}
-            <div class="pl-6 flex items-center gap-3">
-              <span class="type-body text-subtle shrink-0">{m.settings_voice_model_label()}</span>
-              <Select.Root
-                value={$falModel$}
-                onchange={(v) => appStore.dispatch(changeVoiceFalModel(v as VoiceFalModel))}
-              >
-                <Select.Trigger
-                  class="h-7 type-body w-56"
-                  aria-label={m.settings_voice_fal_model_ariaLabel()}
-                >
-                  {falModelLabels[$falModel$]}
-                </Select.Trigger>
-                <Select.Content>
-                  {#each VOICE_FAL_MODELS as model (model)}
-                    <Select.Item value={model}>
-                      <!-- i18n-ignore (model identifiers) -->
-                      <span class="type-body">{falModelLabels[model]}</span>
-                    </Select.Item>
-                  {/each}
-                </Select.Content>
-              </Select.Root>
-            </div>
-          {/if}
-        </div>
-      {/each}
-
-      {#if $localWhisperSupported$ && $whisperModels$ !== null && $whisperModel$ !== null}
-        <VoiceWhisperProvider
-          models={$whisperModels$}
-          selected={$whisperModel$}
-          isDefault={$engine$ === 'daemon' && $provider$ === 'whisper'}
-          busyModel={$whisperBusyModel$}
-          onSetDefault={() => handleSetProviderDefault('whisper')}
-          onSelectModel={(model) => appStore.dispatch(changeVoiceWhisperModel(model))}
-          onDownload={(model) => appStore.dispatch(downloadVoiceWhisperModel(model))}
-          onDelete={(model) => appStore.dispatch(deleteVoiceWhisperModel(model))}
-        />
-      {/if}
-
-      {#if showOsRow}
-        {@const isOsDefault = $engine$ === 'os'}
-        <div class="flex items-start justify-between gap-4">
-          <div class="space-y-1">
-            <div class="flex items-center gap-2">
-              <Fa icon={faApple} class="w-3.5 h-3.5 text-ghost" />
-              <span class="type-body text-foreground">{m.settings_voice_osEngine_label()}</span>
-              {#if isOsDefault}
-                <span class="type-caption text-subtle flex items-center gap-1">
-                  <Fa icon={faCheck} class="w-2.5 h-2.5 text-green-500" />
-                  {m.settings_voice_default_label()}
-                </span>
-              {/if}
-            </div>
-            <p class="type-body text-subtle pl-6">{m.settings_voice_osEngine_description()}</p>
-            {#if isOsDefault}
-              <p class="type-body text-subtle pl-6">{m.settings_voice_osEngine_permissionNote()}</p>
-            {/if}
-            {#if !$osEngineAvailable$}
-              <p class="type-body text-danger pl-6">
-                {m.settings_voice_osEngine_helperMissing_description()}
-              </p>
-            {/if}
-          </div>
-          <div class="flex items-center gap-2 type-caption shrink-0">
-            {#if !isOsDefault}
-              <Button
-                variant="ghost"
-                type="button"
-                class="text-muted-foreground hover:text-foreground cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                onclick={handleSetOsDefault}
-                disabled={!$osEngineAvailable$}
-              >
-                {m.settings_voice_setDefault()}
-              </Button>
-            {/if}
-          </div>
-        </div>
-      {/if}
+      <VoiceProviderList
+        rows={providerRows}
+        addable={addableProviders}
+        onAdd={(id) => openProviderDialog(id, 'add')}
+        onEdit={(id) => openProviderDialog(id, 'edit')}
+        onSetDefault={handleSetDefault}
+        onRemove={(id) => void handleRemoveProvider(id)}
+      />
 
       {#if $language$ !== null}
         <SettingsFieldRow id="voice-language" label={m.settings_voice_language_label()}>
@@ -562,6 +505,15 @@
           </Select.Content>
         </Select.Root>
       </SettingsFieldRow>
+
+      <VoiceDictationTest
+        test={dictationTestState}
+        engineLabel={testEngineLabel}
+        providerLabel={servedByLabel}
+        onStart={() => dictationTest.start()}
+        onStop={() => dictationTest.stop()}
+        onCancel={() => dictationTest.cancel()}
+      />
 
       {#if $vocabulary$ !== null || $workspaceVocabularyMaxTerms$ !== null}
         <SettingsDisclosure label={m.settings_voice_vocabularySection_label()} flush>
@@ -660,3 +612,52 @@
     </div>
   {/if}
 </div>
+
+{#if dialogTarget}
+  {@const target = dialogTarget}
+  {#if target.id === 'whisper'}
+    <VoiceProviderDialog
+      bind:open={dialogOpen}
+      mode={target.mode}
+      name={m.settings_voice_whisper_label()}
+      description={PROVIDER_DESCRIPTIONS.whisper()}
+      usesKey={false}
+      onSave={() => {}}
+    >
+      {#if $whisperModels$ !== null && $whisperModel$ !== null}
+        <VoiceWhisperProvider
+          models={$whisperModels$}
+          selected={$whisperModel$}
+          busyModel={$whisperBusyModel$}
+          onSelectModel={(model) => appStore.dispatch(changeVoiceWhisperModel(model))}
+          onDownload={(model) => appStore.dispatch(downloadVoiceWhisperModel(model))}
+          onDelete={(model) => appStore.dispatch(deleteVoiceWhisperModel(model))}
+        />
+      {/if}
+    </VoiceProviderDialog>
+  {:else}
+    {@const keyTarget = target.id}
+    <VoiceProviderDialog
+      bind:open={dialogOpen}
+      mode={target.mode}
+      name={PROVIDER_LABELS[keyTarget]}
+      description={PROVIDER_DESCRIPTIONS[keyTarget]()}
+      keyPlaceholder={VOICE_KEY_PLACEHOLDERS[keyTarget]}
+      usesKey
+      models={keyTarget === 'openai'
+        ? VOICE_OPENAI_MODELS.map((model) => ({ value: model, label: model }))
+        : keyTarget === 'fal'
+          ? VOICE_FAL_MODELS.map((model) => ({ value: model, label: VOICE_FAL_MODEL_NAMES[model] }))
+          : undefined}
+      model={keyTarget === 'openai'
+        ? ($openaiModel$ ?? undefined)
+        : keyTarget === 'fal'
+          ? $falModel$
+          : undefined}
+      modelAriaLabel={keyTarget === 'fal'
+        ? m.settings_voice_fal_model_ariaLabel()
+        : m.settings_voice_model_ariaLabel()}
+      onSave={(change) => handleSaveProvider(keyTarget, change)}
+    />
+  {/if}
+{/if}

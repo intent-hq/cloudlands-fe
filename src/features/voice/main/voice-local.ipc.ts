@@ -3,8 +3,9 @@
  * `intent-speech-helper` CLI (resources/speech/transcribe.swift).
  *
  * `voice:local-available` reports whether the engine can run on this host
- * (macOS + helper binary present) — a pure fs probe, it never spawns the
- * helper. `voice:transcribe-local` writes the renderer's recorded audio to a
+ * (macOS, helper binary present, and the app's Info.plist declares
+ * NSSpeechRecognitionUsageDescription, without which macOS kills the helper
+ * on its first Speech call) — fs reads only, it never spawns the helper. `voice:transcribe-local` writes the renderer's recorded audio to a
  * temp file, spawns the helper, and returns its JSON result.
  * `voice:request-local-authorization` spawns the helper in its
  * authorization-only mode (`--request-authorization`) so the macOS speech
@@ -13,7 +14,8 @@
  * idiom) so renderer callers surface typed error codes instead of opaque
  * IPC rejections. Error codes mirror the helper's:
  *   unsupported-platform | helper-missing | authorization-denied |
- *   recognizer-unavailable | audio-unreadable | recognition-failed
+ *   recognizer-unavailable | audio-unreadable | recognition-failed, plus
+ *   helper-crashed when the helper is killed by a signal (e.g. the TCC abort).
  */
 import { app, ipcMain } from 'electron';
 import { execFile } from 'child_process';
@@ -87,6 +89,52 @@ function helperPathCandidates(): string[] {
     path.join(app.getAppPath(), '..', '..', 'resources', 'speech-helper', 'intent-speech-helper'),
     path.join(app.getAppPath(), 'resources', 'speech-helper', 'intent-speech-helper'),
   ];
+}
+
+const SPEECH_USAGE_KEY = 'NSSpeechRecognitionUsageDescription';
+
+/**
+ * Whether the app bundle macOS holds responsible for the helper declares the
+ * speech usage description. A dev Electron.app whose plist lost the key (see
+ * scripts/patch-dev-electron-plist.cjs) aborts every transcription. Binary and
+ * XML plists both store the key as plain bytes. Outside an app bundle the
+ * check cannot tell, so it does not hide the engine.
+ */
+async function appDeclaresSpeechUsage(): Promise<boolean> {
+  const marker = '.app/Contents/';
+  const index = process.execPath.indexOf(marker);
+  if (index < 0) return true;
+  const plistPath = path.join(process.execPath.slice(0, index + marker.length), 'Info.plist');
+  try {
+    return (await fs.readFile(plistPath)).includes(SPEECH_USAGE_KEY);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Set once the helper is killed by a signal: it fails the same way until the
+ * app restarts, so later availability probes (a reopened Settings page, a
+ * reloaded window) keep the engine hidden.
+ */
+let helperCrashedThisSession = false;
+
+/** Whether OS dictation can run here: macOS, helper present, usage description declared. */
+async function isOsTranscriptionUsable(): Promise<boolean> {
+  if (process.platform !== 'darwin') return false;
+  if (helperCrashedThisSession) return false;
+  if ((await resolveHelperPath()) === null) return false;
+  if (!(await appDeclaresSpeechUsage())) {
+    logger.warn(`OS dictation hidden: the app Info.plist lacks ${SPEECH_USAGE_KEY}`);
+    return false;
+  }
+  return true;
+}
+
+/** A helper killed by a signal it did not get from our timeout (e.g. the TCC abort). */
+function isHelperCrash(error: unknown): boolean {
+  const failure = error as { signal?: unknown; killed?: unknown };
+  return typeof failure?.signal === 'string' && failure.killed !== true;
 }
 
 /** First existing candidate, or null when the helper is not built/bundled. */
@@ -207,6 +255,16 @@ export async function transcribeWithOsHelper(
     };
   } catch (error) {
     logger.error('speech helper invocation failed', { error });
+    if (isHelperCrash(error)) {
+      helperCrashedThisSession = true;
+      return {
+        success: false,
+        error: {
+          code: 'helper-crashed',
+          message: `speech helper was terminated (${String((error as { signal: string }).signal)})`,
+        },
+      };
+    }
     return {
       success: false,
       error: {
@@ -284,7 +342,7 @@ export function registerVoiceLocalHandlers(): void {
       VoiceLocalAvailableSchema,
       async () => ({
         success: true,
-        available: process.platform === 'darwin' && (await resolveHelperPath()) !== null,
+        available: await isOsTranscriptionUsable(),
       }),
       VOICE_CHANNELS.LOCAL_AVAILABLE,
     ),

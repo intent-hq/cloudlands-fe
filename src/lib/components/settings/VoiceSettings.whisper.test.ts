@@ -1,10 +1,10 @@
 /**
- * Local Whisper in the Voice settings panel: the row exists only with
- * `server.capabilities.localWhisper`, and its controls dispatch the
- * download / delete / set-default flows for the selected model.
+ * Local Whisper in the Voice settings provider list: it is offered only with
+ * `server.capabilities.localWhisper`, and its ⋯ menu and Edit dialog dispatch
+ * the download / delete / set-default flows for the selected model.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import type { VoiceSettingsSliceState } from '$store/renderer/slices/voice-settings/voice-settings-types';
 import type { VoiceWhisperModel } from '$lib/client';
 import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
@@ -68,27 +68,49 @@ afterEach(cleanup);
 
 const modelPicker = () =>
   screen.queryByRole('combobox', { name: m.settings_voice_whisper_model_ariaLabel() });
+const whisperName = () => m.settings_voice_whisper_label();
+
+async function openActions() {
+  await fireEvent.click(
+    screen.getByRole('button', {
+      name: m.settings_voice_providers_actions_ariaLabel({ name: whisperName() }),
+    }),
+  );
+  return screen.findByRole('menu');
+}
+
+async function openEditDialog() {
+  const menu = await openActions();
+  await fireEvent.click(
+    within(menu).getByRole('menuitem', { name: m.settings_voice_providers_edit() }),
+  );
+  return screen.findByRole('dialog');
+}
 
 describe('Local Whisper voice provider', () => {
-  it('is hidden entirely on daemons without the localWhisper capability', () => {
+  it('is not offered on daemons without the localWhisper capability', async () => {
     mocks.localWhisper = false;
     render(VoiceSettings);
-    expect(modelPicker()).toBeNull();
-    expect(screen.queryByRole('button', { name: m.settings_voice_whisper_download() })).toBeNull();
+    expect(document.querySelector('[data-provider="whisper"]')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: m.settings_voice_providers_add() }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByRole('menuitem', { name: whisperName() })).toBeNull();
   });
 
-  it('downloads the selected model when it is absent', async () => {
+  it('downloads the selected model from the Edit dialog when it is absent', async () => {
     render(VoiceSettings);
-    expect(modelPicker()).not.toBeNull();
     // A model that is not ready cannot become the default.
+    const menu = await openActions();
     expect(
-      screen
-        .queryAllByRole('button', { name: m.settings_voice_setDefault() })
-        .some((button) => button.closest('[data-testid="voice-whisper-provider"]')),
-    ).toBe(false);
-
+      within(menu).queryByRole('menuitem', { name: m.settings_voice_setDefault() }),
+    ).toBeNull();
     await fireEvent.click(
-      screen.getByRole('button', { name: m.settings_voice_whisper_download() }),
+      within(menu).getByRole('menuitem', { name: m.settings_voice_providers_edit() }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(modelPicker()).not.toBeNull();
+    await fireEvent.click(
+      within(dialog).getByRole('button', { name: m.settings_voice_whisper_download() }),
     );
     expect(mocks.dispatch).toHaveBeenCalledWith(downloadVoiceWhisperModel('base'));
   });
@@ -96,23 +118,25 @@ describe('Local Whisper voice provider', () => {
   it('cancels a running download through delete', async () => {
     mocks.voice.whisperModels = createCollection('id', [model('base', 'downloading')]);
     render(VoiceSettings);
-    await fireEvent.click(screen.getByRole('button', { name: m.settings_voice_cancel() }));
+    const dialog = await openEditDialog();
+    await fireEvent.click(within(dialog).getByRole('button', { name: m.settings_voice_cancel() }));
     expect(mocks.dispatch).toHaveBeenCalledWith(deleteVoiceWhisperModel('base'));
   });
 
   it('makes a ready model the default daemon provider', async () => {
     mocks.voice.whisperModel = 'tiny';
     render(VoiceSettings);
-    const row = screen.getByTestId('voice-whisper-provider');
-    const setDefault = Array.from(row.querySelectorAll('button')).find(
-      (button) => button.textContent?.trim() === m.settings_voice_setDefault(),
+    const menu = await openActions();
+    await fireEvent.click(
+      within(menu).getByRole('menuitem', { name: m.settings_voice_setDefault() }),
     );
-    if (!setDefault) throw new Error('Set as default is missing for a ready model');
-    await fireEvent.click(setDefault);
     expect(mocks.dispatch).toHaveBeenCalledWith(changeVoiceProvider('whisper'));
     expect(mocks.dispatch).toHaveBeenCalledWith(changeVoiceEngine('daemon'));
 
-    await fireEvent.click(screen.getByRole('button', { name: m.settings_voice_whisper_delete() }));
+    const dialog = await openEditDialog();
+    await fireEvent.click(
+      within(dialog).getByRole('button', { name: m.settings_voice_whisper_delete() }),
+    );
     expect(mocks.dispatch).toHaveBeenCalledWith(deleteVoiceWhisperModel('tiny'));
   });
 });
