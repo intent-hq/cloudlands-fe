@@ -129,9 +129,9 @@ describe('proportional fixed-canvas divider resizing', () => {
     });
   });
 
-  it('rejects and repairs restored widths below the global minimum', () => {
+  it('repairs restored widths below the global minimum before applying the resize delta', () => {
     const result = resizePanelWidthsAtDivider([800, 50, 150], 0, 10);
-    expect(result.acceptedDelta).toBe(0);
+    expect(result.acceptedDelta).toBe(10);
     expect(result.panelWidths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(1000, 8);
     result.panelWidths.forEach((width) => {
       expect(Number.isFinite(width)).toBe(true);

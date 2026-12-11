@@ -445,7 +445,10 @@
     const renderedContainerWidth = containerRef?.getBoundingClientRect().width ?? 0;
     const layoutContainerWidth = containerRef?.offsetWidth ?? 0;
     rootResizeInlineScale =
-      resizesRootDivider && renderedContainerWidth > 0 && layoutContainerWidth > 0
+      resizesRootDivider &&
+      renderedContainerWidth > 0 &&
+      layoutContainerWidth > 0 &&
+      Math.abs(renderedContainerWidth - layoutContainerWidth) > 1
         ? renderedContainerWidth / layoutContainerWidth
         : 1;
     rootResizeStartChildWidths = measureRootResizeChildWidths();

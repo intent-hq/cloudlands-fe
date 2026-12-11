@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   /**
    * PanelSplitHandle - Resizable divider between panels
@@ -67,6 +68,7 @@
 
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('blur', handleMouseUp);
   }
 
   let pendingResizeDelta = 0;
@@ -93,6 +95,7 @@
   }
 
   function handleMouseUp() {
+    if (!isDragging) return;
     isDragging = false;
     if (resizeFrame !== null) {
       cancelAnimationFrame(resizeFrame);
@@ -107,7 +110,12 @@
 
     window.removeEventListener('mousemove', handleMouseMove);
     window.removeEventListener('mouseup', handleMouseUp);
+    window.removeEventListener('blur', handleMouseUp);
   }
+
+  onDestroy(() => {
+    if (isDragging) handleMouseUp();
+  });
 
   function handleKeyDown(event: KeyboardEvent) {
     if (isDragging || event.altKey || event.ctrlKey || event.metaKey) return;
