@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { selectGuestBrowserTabsSupported } from '$store/renderer/slices/principal/principal-selectors';
   import Fa from 'svelte-fa';
   import * as Tabs from '$lib/components/ui/tabs';
   import { Tooltip } from '$lib/components/ui/tooltip';
@@ -80,6 +81,7 @@
   const selected$ = selectMultiSelectSidebarSelectedTabIds(workspaceId$);
   const collaborator$ = selectIsWorkspaceCollaborator(workspaceId$);
   const scriptContext$ = selectWorkspaceSavedScriptContext(workspaceId$);
+  const guestBrowserTabs$ = selectGuestBrowserTabsSupported();
   const plainFolder$ = selectIsPlainFolderWorkspace(workspaceId$);
   const people$ = selectWorkspacePeopleTilePeople(workspaceId$);
   const invites$ = selectWorkspacePeopleInvites(workspaceId$);
@@ -100,6 +102,7 @@
   const availability = $derived({
     collaborator: $collaborator$,
     canOperateScripts: !!$scriptContext$,
+    guestBrowserTabs: $guestBrowserTabs$,
     plainFolder: $plainFolder$,
     people: showPeople,
     related: $showRelated$,

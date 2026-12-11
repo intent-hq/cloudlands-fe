@@ -294,6 +294,8 @@
   "browser_viewer_forceClose_label": "Close anyway",
   "browser_viewer_hostOffline_description": "{host} is disconnected. This tab shows its last known address; navigation resumes when {host} reconnects.",
   "browser_viewer_navigateFailed_error": "Navigation could not be forwarded to the hosting client",
+  "browser_viewer_guestNavigateRefused_error": "Guests can open websites and this workspace's running services in shared tabs.",
+  "browser_viewer_guestNavigateRefused_backLabel": "Back to the shared page",
   "browser_viewer_navigationPaused_tooltip": "Navigation is paused while {host} is offline",
   "browser_viewport_apply_label": "Apply",
   "browser_viewport_custom_label": "Custom…",

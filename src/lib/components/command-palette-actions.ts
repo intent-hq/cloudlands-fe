@@ -42,6 +42,8 @@ export interface PaletteCommandContext {
   workspaceId: string | undefined;
   hidesAgentLifecycleActions: boolean;
   isCollaborator: boolean;
+  /** Owners, or collaborators on a daemon with `guestBrowserTabs: 1`. */
+  canUseBrowser: boolean;
 }
 
 /** Run a palette command; returns false when the palette must stay open. */
@@ -82,7 +84,7 @@ export function runPaletteCommand(commandId: string, context: PaletteCommandCont
       return true;
     case 'open-url':
       // Open a browser panel with default URL
-      if (workspaceId) {
+      if (workspaceId && context.canUseBrowser) {
         appStore.dispatch(openWorkspaceBrowser(workspaceId, 'about:blank'));
       }
       return true;

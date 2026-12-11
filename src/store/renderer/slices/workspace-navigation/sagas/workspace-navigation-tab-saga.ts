@@ -32,7 +32,7 @@ import {
 import { selectFocusedPanelId } from '../../panel-layout/panel-layout-selectors';
 import type { PanelTab } from '../../panel-layout/panel-layout-types';
 import { showSidebarTabRequested } from '../../sidebar-nav/sidebar-nav-slice';
-import { selectIsWorkspaceCollaborator } from '../../workspace/workspace-selectors';
+import { selectCanUseWorkspaceBrowser } from '../../workspace/workspace-selectors';
 import { selectNoteById } from '../../workspace-notes/workspace-notes-selectors';
 import {
   buildBranchDiffTarget,
@@ -495,9 +495,10 @@ function* openDiff(action: ReturnType<typeof openWorkspaceDiff>): SagaGenerator<
 function* openBrowser(action: ReturnType<typeof openWorkspaceBrowser>): SagaGenerator<void> {
   const [workspaceId, url] = action.payload;
   if (!workspaceId || !url) return;
-  // Browser tabs are owner-only (multiplayer w3): every entry point funnels
-  // here, so a collaborator's request is dropped rather than refused later.
-  if (yield* selectIsWorkspaceCollaborator.effect(workspaceId)) {
+  // Every entry point funnels here. A collaborator may open browser tabs only
+  // when the daemon advertises `guestBrowserTabs: 1`; otherwise the request is
+  // dropped rather than refused later.
+  if (!(yield* selectCanUseWorkspaceBrowser.effect(workspaceId))) {
     logger.debug(`Browser tabs are owner-only for ${workspaceId}; ignoring open`);
     return;
   }

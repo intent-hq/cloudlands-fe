@@ -41,6 +41,7 @@
     selectHidesAgentCreationActions,
     selectIsCollaboratorOnlyClient,
     selectIsWorkspaceCollaborator,
+    selectCanUseWorkspaceBrowser,
     selectWorkspaceItems,
   } from '$store/renderer/slices/workspace/workspace-selectors';
 
@@ -150,9 +151,11 @@
   const labsMultiplayerEnabled$ = selectLabsMultiplayerEnabled();
   const devicePasskeysAvailable$ = selectDevicePasskeysAvailable();
   const labsTabGroups$ = selectLabsTabGroupsEnabled();
-  // Collaborators (multiplayer w3) are refused on terminal + browser methods and
-  // cannot create workspaces, so those commands and result groups are withheld.
+  // Collaborators (multiplayer w3) are refused on terminal methods (and browser
+  // methods on daemons without `guestBrowserTabs: 1`) and cannot create
+  // workspaces, so those commands and result groups are withheld.
   const isCollaborator$ = selectIsWorkspaceCollaborator(workspaceIdStore);
+  const canUseBrowser$ = selectCanUseWorkspaceBrowser(workspaceIdStore);
   const isCollaboratorOnlyClient$ = selectIsCollaboratorOnlyClient();
   const canCreate$ = selectWorkspaceCreationVisible();
   // Agent create is likewise refused (-32003) for a collaborator connection.
@@ -169,6 +172,7 @@
     ].filter(
       (command) =>
         !($isCollaborator$ && WORKSPACE_OWNER_ONLY_COMMAND_IDS.has(command.id)) &&
+        !(!$canUseBrowser$ && command.id === 'open-url') &&
         !($hidesAgentLifecycleActions$ && command.id === 'new-agent') &&
         !(!$canCreate$ && command.id === 'new-workspace') &&
         !(!$labsTabGroups$ && command.id === 'group-tabs-by-project'),
@@ -275,7 +279,7 @@
   let loadedTerminals: WorkspaceObject[] = $state([]);
   let terminals: WorkspaceObject[] = $derived($isCollaborator$ ? [] : loadedTerminals);
   let browserUrls: WorkspaceObject[] = $derived.by(() =>
-    $browserRecentUrls$.map((url) => {
+    ($canUseBrowser$ ? $browserRecentUrls$ : []).map((url) => {
       // Extract domain from URL for display
       let domain = url.url;
       try {
@@ -868,6 +872,7 @@
       workspaceId,
       hidesAgentLifecycleActions: $hidesAgentLifecycleActions$,
       isCollaborator: $isCollaborator$,
+      canUseBrowser: $canUseBrowser$,
     });
   }
 
@@ -996,6 +1001,7 @@
           {workspaceId}
           {activeFilter}
           isCollaborator={$isCollaborator$}
+          canUseBrowser={$canUseBrowser$}
           showRepos={$canCreate$}
           onFilter={applyFilter}
         />

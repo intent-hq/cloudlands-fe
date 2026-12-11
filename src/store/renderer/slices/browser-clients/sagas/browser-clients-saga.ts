@@ -7,6 +7,8 @@
 import { eventChannel, buffers, channel as createChannel, type Channel } from 'redux-saga';
 import { onBackendReconnected } from '$lib/client/live/backend-transport';
 import { invalidateOwnClientId } from '$lib/client/live/live-clients-client';
+import { isForbiddenErrorResponse } from '$lib/client/live/backend-transport-types';
+import { GuestNavigationRefusedError } from '$lib/utils/browser-guest-navigation';
 import { connectionStatusChanged } from '../../daemon-health/daemon-health-slice';
 import { appClient } from '$lib/client';
 import { createLogger } from '$lib/utils/client-logger';
@@ -327,6 +329,13 @@ function* forwardBrowserTabNavigation(
     yield* put(action.failure(new Error(envelope.error ?? 'browser.navigateTab rejected')));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    // A guest's navigation outside what guests may open (`guestBrowserTabs: 1`)
+    // is refused with -32003; the mirrored tab shows it inline, so no toast.
+    if (isForbiddenErrorResponse(error)) {
+      logger.debug('browser.navigateTab refused for this guest', { tabId, url });
+      yield* put(action.failure(new GuestNavigationRefusedError(url)));
+      return;
+    }
     logger.warn('browser.navigateTab failed', { tabId, url, error: message });
     yield* call(toastError, m.browser_viewer_navigateFailed_error(), message);
     yield* put(action.failure(error instanceof Error ? error : new Error(message)));

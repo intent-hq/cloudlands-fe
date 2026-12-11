@@ -3,6 +3,7 @@ import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { m } from '$shared/paraglide/messages.js';
 import BrowserViewerTab from './BrowserViewerTab.svelte';
+import { GuestNavigationRefusedError } from '$lib/utils/browser-guest-navigation';
 
 const CANONICAL = 'https://intentapp.dev/docs';
 const host = { name: 'office-linux', connected: true };
@@ -55,6 +56,37 @@ describe('BrowserViewerTab', () => {
     expect(loadURL).toHaveBeenCalledWith('http://localhost:9876/remote-only');
     expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenCalledWith('http://localhost:9876/remote-only');
+  });
+
+  it('shows the guest notice inline when the guest navigation is refused, and dismisses it', async () => {
+    const { onNavigate, emit } = mountViewer();
+    await emit('dom-ready');
+    await emit('did-navigate', { url: CANONICAL });
+    await emit('did-stop-loading');
+    onNavigate.mockRejectedValueOnce(new GuestNavigationRefusedError('http://10.0.0.5:8080/'));
+
+    await submitAddress('http://10.0.0.5:8080/');
+    await vi.waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+    expect(onNavigate).toHaveBeenCalledWith('http://10.0.0.5:8080/');
+
+    await fireEvent.click(
+      screen.getByRole('button', { name: m.browser_viewer_guestNavigateRefused_backLabel() }),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('does not show the guest notice for other host rejections', async () => {
+    const { onNavigate, emit } = mountViewer();
+    await emit('dom-ready');
+    await emit('did-navigate', { url: CANONICAL });
+    await emit('did-stop-loading');
+    onNavigate.mockRejectedValueOnce(new Error('host refused'));
+
+    await submitAddress('https://intentapp.dev/settings');
+    await tick();
+    await Promise.resolve();
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('does not forward the navigations of its own address-bar load', async () => {

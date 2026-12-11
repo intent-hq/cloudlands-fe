@@ -296,6 +296,8 @@
   "browser_viewer_forceClose_label": "仍要關閉",
   "browser_viewer_hostOffline_description": "{host} 已中斷連線。此分頁顯示其最後已知的網址；{host} 重新連線後會恢復瀏覽。",
   "browser_viewer_navigateFailed_error": "無法將瀏覽轉送至託管用戶端",
+  "browser_viewer_guestNavigateRefused_error": "訪客可以在共用分頁中開啟網站和此工作區正在執行的服務。",
+  "browser_viewer_guestNavigateRefused_backLabel": "返回共用頁面",
   "browser_viewer_navigationPaused_tooltip": "{host} 離線期間瀏覽已暫停",
   "browser_viewport_apply_label": "套用",
   "browser_viewport_custom_label": "自訂…",

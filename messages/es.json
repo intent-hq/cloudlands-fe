@@ -296,6 +296,8 @@
   "browser_viewer_forceClose_label": "Cerrar de todos modos",
   "browser_viewer_hostOffline_description": "{host} está desconectado. Esta pestaña muestra su última dirección conocida; la navegación se reanudará cuando {host} se reconecte.",
   "browser_viewer_navigateFailed_error": "No se pudo reenviar la navegación al cliente anfitrión",
+  "browser_viewer_guestNavigateRefused_error": "Los invitados pueden abrir sitios web y los servicios en ejecución de este espacio de trabajo en pestañas compartidas.",
+  "browser_viewer_guestNavigateRefused_backLabel": "Volver a la página compartida",
   "browser_viewer_navigationPaused_tooltip": "La navegación está en pausa mientras {host} está sin conexión",
   "browser_viewport_apply_label": "Aplicar",
   "browser_viewport_custom_label": "Personalizado…",

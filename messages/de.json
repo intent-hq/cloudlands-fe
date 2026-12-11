@@ -296,6 +296,8 @@
   "browser_viewer_forceClose_label": "Trotzdem schließen",
   "browser_viewer_hostOffline_description": "{host} ist getrennt. Dieser Tab zeigt die zuletzt bekannte Adresse; die Navigation wird fortgesetzt, sobald {host} wieder verbunden ist.",
   "browser_viewer_navigateFailed_error": "Die Navigation konnte nicht an den Host-Client weitergeleitet werden",
+  "browser_viewer_guestNavigateRefused_error": "Gäste können in geteilten Tabs Websites und die laufenden Dienste dieses Workspaces öffnen.",
+  "browser_viewer_guestNavigateRefused_backLabel": "Zurück zur geteilten Seite",
   "browser_viewer_navigationPaused_tooltip": "Die Navigation ist pausiert, solange {host} offline ist",
   "browser_viewport_apply_label": "Anwenden",
   "browser_viewport_custom_label": "Benutzerdefiniert…",

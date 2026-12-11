@@ -164,6 +164,8 @@ function start(
     workspaceIds?: string[];
     /** Start with every layout already loaded from the registry (see `appliedRegistry`). */
     applied?: boolean;
+    /** The daemon advertises `guestBrowserTabs: 1`. */
+    guestBrowserTabs?: boolean;
   } = {},
 ) {
   const channel = stdChannel();
@@ -190,6 +192,15 @@ function start(
     },
   });
   state.daemonHealth.health = opts.health ?? 'healthy';
+  if (opts.guestBrowserTabs) {
+    state.principal = {
+      ...state.principal,
+      snapshot: {
+        ...state.principal.snapshot,
+        capabilities: { ...state.principal.snapshot.capabilities, guestBrowserTabs: 1 },
+      },
+    };
+  }
   const dispatched: StoreAction<unknown>[] = [];
   let afterDispatch: ((action: StoreAction<unknown>) => void) | null = null;
   const dispatch = (action: StoreAction<unknown>) => {
@@ -223,6 +234,22 @@ function start(
     registry: (wsId = WS) => state.browserTabRegistry.byWorkspaceId[wsId],
     closing: () => state.browserTabRegistry.closing as Record<string, string>,
     remoteClosing: () => state.browserTabRegistry.remoteClosing as Record<string, unknown>,
+    /** This client's role in every workspace (`myRole` on the workspace rows). */
+    setWorkspaceRole: (myRole: 'owner' | 'collaborator') => {
+      state = {
+        ...state,
+        workspace: {
+          ...state.workspace,
+          workspaces: createCollection<{ id: string; myRole: string }, 'id'>(
+            'id',
+            (getItems(state.workspace.workspaces) as Array<{ id: string }>).map((ws) => ({
+              ...ws,
+              myRole,
+            })),
+          ),
+        },
+      };
+    },
     setHealth: (health: 'healthy' | 'down', connectionGeneration: number) => {
       state = { ...state, daemonHealth: { health, connectionGeneration } };
       if (health === 'healthy') state = withLegacyPrincipal(state);
@@ -1791,6 +1818,96 @@ describe('browserTabRegistrySaga', () => {
       expect(h.layout().recentlyClosed).toEqual([]);
       h.dispatch(reopenClosedTab(WS, 1002));
       await flush();
+      expect(h.tabs()).toEqual([]);
+      await stop(h);
+    });
+  });
+
+  describe('guest browser tabs (guestBrowserTabs: 1)', () => {
+    const forbidden = () => Object.assign(new Error('Forbidden'), { rpcCode: -32003 });
+
+    it('mirrors the workspace tabs and syncs the guest own tab when the hosted listing is refused', async () => {
+      mocks.listHostedTabs.mockRejectedValue(forbidden());
+      mocks.listTabs.mockResolvedValue([
+        row({ tabId: 'owner-tab', hostClientId: OTHER, url: 'http://localhost:5173/' }),
+      ]);
+      const h = start({
+        guestBrowserTabs: true,
+        layouts: {
+          [WS]: settledLayout([
+            browserTab({ id: 'guest-tab', hostClientId: OWN, browserUrl: 'http://b.test/' }),
+          ]),
+        },
+      });
+      await flush();
+
+      expect(mocks.listHostedTabs).toHaveBeenCalledTimes(1);
+      expect(mocks.listTabs).toHaveBeenCalledWith(WS);
+      expect(mocks.syncTabs).toHaveBeenCalledTimes(1);
+      expect(
+        mocks.syncTabs.mock.calls[0][0].map((input: { tabId: string }) => input.tabId),
+      ).toEqual(['guest-tab']);
+      expect(h.registry()).toMatchObject({ phase: 'applied' });
+      expect(h.tabs().map((tab) => [tab.id, tab.hostClientId])).toEqual(
+        expect.arrayContaining([
+          ['guest-tab', OWN],
+          ['owner-tab', OTHER],
+        ]),
+      );
+
+      // The next sync on this connection does not ask for the hosted listing again.
+      h.dispatch(connectionStatusChanged('connected'));
+      await flush();
+      expect(mocks.listHostedTabs).toHaveBeenCalledTimes(1);
+      await stop(h);
+    });
+
+    it('hides a closed mirror on this client only: no browser.closeTab, and it stays hidden until the host closes it', async () => {
+      mocks.listTabs.mockResolvedValue([row({ tabId: 'owner-tab', hostClientId: OTHER })]);
+      const h = start({
+        guestBrowserTabs: true,
+        layouts: {
+          [WS]: settledLayout([
+            browserTab({ id: 'guest-tab', hostClientId: OWN, browserUrl: 'http://b.test/' }),
+          ]),
+        },
+      });
+      h.setWorkspaceRole('collaborator');
+      await flush();
+      expect(h.tabs().map((tab) => tab.id)).toContain('owner-tab');
+
+      h.dispatch(closeTab(WS, 'owner-tab'));
+      await flush();
+      expect(mocks.closeTab).not.toHaveBeenCalled();
+      expect(h.remoteClosing()).toEqual({});
+      expect(h.tabs().map((tab) => tab.id)).toEqual(['guest-tab']);
+
+      // A row event for the hidden mirror does not bring it back …
+      h.dispatch(browserTabUpserted(WS, row({ tabId: 'owner-tab', hostClientId: OTHER })));
+      await flush();
+      expect(h.tabs().map((tab) => tab.id)).toEqual(['guest-tab']);
+
+      // … until the host closes the row; a later tab with that id shows again.
+      h.dispatch(browserTabClosed(WS, 'owner-tab'));
+      h.dispatch(browserTabUpserted(WS, row({ tabId: 'owner-tab', hostClientId: OTHER })));
+      await flush();
+      expect(h.tabs().map((tab) => tab.id)).toContain('owner-tab');
+      expect(mocks.closeTab).not.toHaveBeenCalled();
+      await stop(h);
+    });
+
+    it('still treats a refusal as owner-only for the connection without the capability', async () => {
+      mocks.listHostedTabs.mockRejectedValue(forbidden());
+      const h = start({
+        layouts: {
+          [WS]: settledLayout([
+            browserTab({ id: 'guest-tab', hostClientId: OWN, browserUrl: 'http://b.test/' }),
+          ]),
+        },
+      });
+      await flush();
+      expect(mocks.listTabs).not.toHaveBeenCalled();
+      expect(mocks.syncTabs).not.toHaveBeenCalled();
       expect(h.tabs()).toEqual([]);
       await stop(h);
     });

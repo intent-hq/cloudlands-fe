@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isSidebarTabAvailable,
   normalizeSelectedTabs,
   orderSelectedTabs,
   withRevealedTab,
@@ -19,10 +20,17 @@ describe('multi-select sidebar tabs', () => {
     expect([...normalizeSelectedTabs([])]).toEqual(['agents']);
   });
 
-  it('keeps Browser but drops a persisted Shell selection for collaborators', () => {
+  it('drops persisted browser and shell selections for collaborators (multiplayer w3)', () => {
     const collaborator = { collaborator: true };
-    expect([...normalizeSelectedTabs(['browser', 'shell'], collaborator)]).toEqual(['browser']);
+    expect([...normalizeSelectedTabs(['browser', 'shell'], collaborator)]).toEqual(['agents']);
     expect([...normalizeSelectedTabs(['shell', 'files'], collaborator)]).toEqual(['files']);
+  });
+
+  it('keeps Browsers but not Shells for collaborators when the daemon has guestBrowserTabs', () => {
+    const guest = { collaborator: true, guestBrowserTabs: true };
+    expect([...normalizeSelectedTabs(['browser', 'shell'], guest)]).toEqual(['browser']);
+    expect(isSidebarTabAvailable('browser', guest)).toBe(true);
+    expect(isSidebarTabAvailable('browser', { collaborator: true })).toBe(false);
   });
 
   it('allows People for collaborators and drops it when sharing is unavailable', () => {
@@ -57,13 +65,13 @@ describe('multi-select sidebar tabs', () => {
   });
 });
 
-it('keeps a Manager saved-script Shell selection and Browser', () => {
+it('keeps a Manager saved-script Shell selection while still stripping Browser', () => {
   const manager = { collaborator: true };
   expect([...normalizeSelectedTabs(['shell'], { ...manager, canOperateScripts: true })]).toEqual([
     'shell',
   ]);
   expect([...normalizeSelectedTabs(['browser'], { ...manager, canOperateScripts: true })]).toEqual([
-    'browser',
+    'agents',
   ]);
   expect([...normalizeSelectedTabs(['shell'], manager)]).toEqual(['agents']);
 });
@@ -102,7 +110,7 @@ describe('withRevealedTab', () => {
   });
 
   it('keeps the default group when nothing always-shown is saved', () => {
-    for (const saved of [[], ['bogus'], ['people'], ['shell'], ['related']]) {
+    for (const saved of [[], ['bogus'], ['people'], ['browser', 'shell'], ['related']]) {
       const next = withRevealedTab(saved, 'related', DEFAULT);
       expect(next).toEqual(expect.arrayContaining(['people', 'agents', 'related']));
       expect(new Set(next).size).toBe(next.length);

@@ -296,6 +296,8 @@
   "browser_viewer_forceClose_label": "仍然关闭",
   "browser_viewer_hostOffline_description": "{host} 已断开连接。此标签页显示其最后已知的地址；{host} 重新连接后将恢复导航。",
   "browser_viewer_navigateFailed_error": "无法将导航转发到托管客户端",
+  "browser_viewer_guestNavigateRefused_error": "访客可以在共享标签页中打开网站和此工作区正在运行的服务。",
+  "browser_viewer_guestNavigateRefused_backLabel": "返回共享页面",
   "browser_viewer_navigationPaused_tooltip": "{host} 离线期间导航已暂停",
   "browser_viewport_apply_label": "应用",
   "browser_viewport_custom_label": "自定义…",
