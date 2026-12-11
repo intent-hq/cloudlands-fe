@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.457.15](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.14...v2.457.15) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* **settings:** move Default actions to the profile row when visible ([#5720](https://github.com/intent-hq/cloudlands-fe/issues/5720)) ([e2f5f18](https://github.com/intent-hq/cloudlands-fe/commit/e2f5f18b608bbe7ff29ed39764631742fd74a7ad))
+
 ## [2.457.14](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.13...v2.457.14) (2026-12-11)
 
 
