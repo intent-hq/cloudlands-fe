@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.457.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.7...v2.457.8) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.426 ([#5702](https://github.com/intent-hq/cloudlands-fe/issues/5702)) ([d975e0d](https://github.com/intent-hq/cloudlands-fe/commit/d975e0d53c6f40608d3437528c3c4b5f36254633))
+* **collection:** preserve row hover highlight across list refreshes ([#5695](https://github.com/intent-hq/cloudlands-fe/issues/5695)) ([589047a](https://github.com/intent-hq/cloudlands-fe/commit/589047aa21f65e73cf7b02b5e22f771fec465ab4))
+
 ## [2.457.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.6...v2.457.7) (2026-12-11)
 
 
