@@ -282,8 +282,6 @@
   "browser_panel_remove_tooltip": "移除",
   "browser_panel_restoreTab_ariaLabel": "還原隱藏的分頁 {title}",
   "browser_panel_restoreTab_tooltip": "還原分頁",
-  "browser_panel_toggleGroup_ariaLabel": "切換 {name} 分頁群組",
-  "browser_panel_unclaimedGroup_label": "未認領",
   "browser_panel_url_placeholder": "輸入 URL…",
   "browser_status_error_label": "頁面錯誤",
   "browser_status_host_description": "此分頁在 {host} 上執行，導覽會跟隨該電腦。",

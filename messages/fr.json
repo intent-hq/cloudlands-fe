@@ -282,8 +282,6 @@
   "browser_panel_remove_tooltip": "Retirer",
   "browser_panel_restoreTab_ariaLabel": "Restaurer l'onglet masqué {title}",
   "browser_panel_restoreTab_tooltip": "Restaurer l'onglet",
-  "browser_panel_toggleGroup_ariaLabel": "Basculer le groupe d'onglets {name}",
-  "browser_panel_unclaimedGroup_label": "Non réclamé",
   "browser_panel_url_placeholder": "Saisir l'URL...",
   "browser_status_error_label": "Erreur de page",
   "browser_status_host_description": "Cet onglet est exécuté sur {host}. La navigation suit cet ordinateur.",

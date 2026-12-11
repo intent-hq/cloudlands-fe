@@ -282,8 +282,6 @@
   "browser_panel_remove_tooltip": "移除",
   "browser_panel_restoreTab_ariaLabel": "恢复隐藏的标签页 {title}",
   "browser_panel_restoreTab_tooltip": "恢复标签页",
-  "browser_panel_toggleGroup_ariaLabel": "切换 {name} 标签页分组",
-  "browser_panel_unclaimedGroup_label": "未认领",
   "browser_panel_url_placeholder": "输入 URL…",
   "browser_status_error_label": "页面错误",
   "browser_status_host_description": "此标签页在 {host} 上运行，导航会跟随该计算机。",

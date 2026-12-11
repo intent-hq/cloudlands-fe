@@ -1,0 +1,183 @@
+import { describe, expect, it } from 'vitest';
+
+import type { AgentSession } from '$shared/types';
+import type { PanelTab } from '$store/renderer/slices/panel-layout/panel-layout-types';
+import {
+  browserTabMatchesTargetUrl,
+  formatRunningTargetHost,
+  listSidebarBrowserTabs,
+  resolveOwnerName,
+} from './sidebar-browser-tabs';
+
+function browserTab(
+  id: string,
+  ownerAgentId?: string,
+  ownerAgentName?: string,
+  extra: Partial<PanelTab> = {},
+): PanelTab {
+  return {
+    id,
+    type: 'browser',
+    title: `Tab ${id}`,
+    closable: true,
+    browserUrl: `https://example.com/${id}`,
+    ...(ownerAgentId === undefined ? {} : { ownerAgentId }),
+    ...(ownerAgentName === undefined ? {} : { ownerAgentName }),
+    ...extra,
+  };
+}
+
+function agent(id: string, name: string): AgentSession {
+  return { id, name } as unknown as AgentSession;
+}
+
+describe('resolveOwnerName', () => {
+  it('resolves the agent display name from sessions', () => {
+    expect(resolveOwnerName('agent-1', [agent('agent-1', 'Docs Writer')])).toBe('Docs Writer');
+  });
+
+  it('falls back to a shortened id when the session is unknown', () => {
+    expect(resolveOwnerName('agent-0123456789abcdef', [])).toBe('agent-01234567…');
+  });
+
+  it('falls back to the full id when it is short', () => {
+    expect(resolveOwnerName('agent-1', [])).toBe('agent-1');
+  });
+
+  it('falls back when the session name is blank', () => {
+    expect(resolveOwnerName('agent-1', [agent('agent-1', '  ')])).toBe('agent-1');
+  });
+
+  it('falls back to the persisted tab name when the session is unknown', () => {
+    expect(resolveOwnerName('agent-0123456789abcdef', [], 'Fix screenshot timeout')).toBe(
+      'Fix screenshot timeout',
+    );
+  });
+
+  it('prefers the live session name over the persisted tab name', () => {
+    expect(resolveOwnerName('agent-1', [agent('agent-1', 'Renamed Agent')], 'Stale Name')).toBe(
+      'Renamed Agent',
+    );
+  });
+
+  it('shortens the id when the persisted name is blank and the session is unknown', () => {
+    expect(resolveOwnerName('agent-0123456789abcdef', [], '  ')).toBe('agent-01234567…');
+  });
+});
+
+describe('listSidebarBrowserTabs', () => {
+  it('returns visible tabs in order followed by hidden browser tabs with resolved owner metadata', () => {
+    const entries = listSidebarBrowserTabs(
+      [
+        { tab: browserTab('t1'), panelId: 'p1', active: false },
+        { tab: browserTab('t2', 'agent-a'), panelId: 'p1', active: true },
+        { tab: browserTab('t3', 'agent-b', 'Persisted B'), panelId: 'p2', active: false },
+      ],
+      [browserTab('t4', 'agent-a'), { ...browserTab('t5'), type: 'note' } as PanelTab],
+      [agent('agent-a', 'Agent A')],
+    );
+
+    expect(
+      entries.map((entry) => ({
+        id: entry.tab.id,
+        hidden: entry.hidden,
+        active: entry.active,
+        panelId: entry.panelId,
+        ownerAgentId: entry.ownerAgentId,
+        ownerName: entry.ownerName,
+      })),
+    ).toEqual([
+      {
+        id: 't1',
+        hidden: false,
+        active: false,
+        panelId: 'p1',
+        ownerAgentId: null,
+        ownerName: null,
+      },
+      {
+        id: 't2',
+        hidden: false,
+        active: true,
+        panelId: 'p1',
+        ownerAgentId: 'agent-a',
+        ownerName: 'Agent A',
+      },
+      {
+        id: 't3',
+        hidden: false,
+        active: false,
+        panelId: 'p2',
+        ownerAgentId: 'agent-b',
+        ownerName: 'Persisted B',
+      },
+      {
+        id: 't4',
+        hidden: true,
+        active: false,
+        panelId: undefined,
+        ownerAgentId: 'agent-a',
+        ownerName: 'Agent A',
+      },
+    ]);
+  });
+
+  it('returns an empty array when there are no tabs', () => {
+    expect(listSidebarBrowserTabs([], [], [])).toEqual([]);
+  });
+});
+
+describe('browserTabMatchesTargetUrl', () => {
+  it('matches normalized loopback URLs and subpaths for root targets', () => {
+    expect(
+      browserTabMatchesTargetUrl({ browserUrl: 'http://localhost:4321/' }, 'http://localhost:4321'),
+    ).toBe(true);
+    expect(
+      browserTabMatchesTargetUrl(
+        { browserUrl: 'http://127.0.0.1:4321/settings' },
+        'http://localhost:4321/',
+      ),
+    ).toBe(true);
+  });
+
+  it('matches against browserRequestedUrl for tunneled remote tabs', () => {
+    expect(
+      browserTabMatchesTargetUrl(
+        {
+          browserUrl: 'http://127.0.0.1:59865/',
+          browserRequestedUrl: 'http://localhost:4321',
+        },
+        'http://localhost:4321/',
+      ),
+    ).toBe(true);
+  });
+
+  it('respects non-root target paths and rejects different ports', () => {
+    expect(
+      browserTabMatchesTargetUrl(
+        { browserUrl: 'http://localhost:4321/app/page' },
+        'http://localhost:4321/app',
+      ),
+    ).toBe(true);
+    expect(
+      browserTabMatchesTargetUrl(
+        { browserUrl: 'http://localhost:4321/other' },
+        'http://localhost:4321/app',
+      ),
+    ).toBe(false);
+    expect(
+      browserTabMatchesTargetUrl(
+        { browserUrl: 'http://localhost:59865/' },
+        'http://localhost:4321',
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('formatRunningTargetHost', () => {
+  it('formats host and optional non-root path', () => {
+    expect(formatRunningTargetHost('http://localhost:4321/')).toBe('localhost:4321');
+    expect(formatRunningTargetHost('http://localhost:5173/app/')).toBe('localhost:5173/app');
+    expect(formatRunningTargetHost('not-a-url')).toBeNull();
+  });
+});

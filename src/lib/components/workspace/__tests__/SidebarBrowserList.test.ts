@@ -1,10 +1,9 @@
 /**
  * @vitest-environment jsdom
  *
- * SidebarBrowserList hidden-tab restore (monorepo#3113): the sidebar reveal
- * must dispatch revealHiddenTabAvoidingPanel with the panel hosting the
- * currently-viewed conversation avoided — never the focused-panel-targeting
- * restoreHiddenTab, which mounted the tab over the chat.
+ * SidebarBrowserList behavior: flat browser list with agent icons for
+ * agent-controlled tabs, deduplicated running-script target launcher, and
+ * hidden-tab restore avoiding the currently-viewed conversation (monorepo#3113).
  */
 import { render, fireEvent, cleanup } from '@testing-library/svelte';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -20,7 +19,7 @@ const { dispatchMock, layoutState, managerMock, scripts } = vi.hoisted(() => ({
   managerMock: {
     setActiveTab: vi.fn(),
     focusPanel: vi.fn(),
-    openBrowserPanel: vi.fn(),
+    openResolvedBrowserPanel: vi.fn(),
   },
   scripts: [] as ScriptWithState[],
 }));
@@ -88,12 +87,27 @@ import SidebarBrowserList from '../SidebarBrowserList.svelte';
 import { revealHiddenTabAvoidingPanel } from '$store/renderer/slices/panel-layout/panel-layout-slice';
 
 const agentTab = (id: string, agentId: string) => ({ id, type: 'agent', title: 'Chat', agentId });
-const ownedTab = (id: string, title: string) => ({
+const ownedTab = (id: string, title: string, url = `http://example.test/${id}`) => ({
   id,
   type: 'browser',
   title,
-  browserUrl: `http://example.test/${id}`, // i18n-ignore (test fixture URL)
+  browserUrl: url, // i18n-ignore (test fixture URL)
   ownerAgentId: 'agent-1',
+});
+
+const devScript = (detectedUrl = 'http://localhost:5173'): ScriptWithState => ({
+  id: 'dev-server',
+  workspaceId: 'ws-1',
+  name: 'Dev server',
+  command: 'pnpm dev',
+  mode: 'service',
+  source: 'user',
+  createdAt: '2026-09-01T00:00:00.000Z',
+  runtime: {
+    status: 'running',
+    restartCount: 0,
+    detectedUrl,
+  },
 });
 
 function seedLayout() {
@@ -122,7 +136,6 @@ function renderList() {
 async function clickRestore() {
   const hiddenRow = document.querySelector('[data-sidebar-browser-hidden-tab="hidden-1"]');
   expect(hiddenRow).not.toBeNull();
-  // Whole-row clickable (monorepo#3169): the hidden row itself is the button.
   expect((hiddenRow as HTMLElement).tagName).toBe('BUTTON');
   await fireEvent.click(hiddenRow as HTMLElement);
 }
@@ -132,45 +145,52 @@ function findRevealAction() {
   return dispatched.find((a) => a.type === revealHiddenTabAvoidingPanel('ws-1', 'x', null).type);
 }
 
-describe('SidebarBrowserList hidden-tab restore', () => {
-  it('opens a running target as new and restores an existing hidden browser tab', async () => {
-    scripts.push({
-      id: 'dev-server',
-      workspaceId: 'ws-1',
-      name: 'Dev server',
-      command: 'pnpm dev',
-      mode: 'service',
-      source: 'user',
-      createdAt: '2026-09-01T00:00:00.000Z',
-      runtime: {
-        status: 'running',
-        restartCount: 0,
-        detectedUrl: 'http://localhost:5173',
-      },
-    });
+describe('SidebarBrowserList', () => {
+  it('opens a running target through the resolved browser panel helper with its script name', async () => {
+    scripts.push(devScript('http://localhost:5173'));
     renderList();
-    await fireEvent.click(document.querySelector<HTMLElement>('[data-browser-running-url]')!);
-    expect(managerMock.openBrowserPanel).toHaveBeenCalledWith('http://localhost:5173');
 
-    cleanup();
-    scripts.length = 0;
-    seedLayout();
-    renderList();
-    await clickRestore();
-    expect(findRevealAction()?.payload).toMatchObject({
-      wsId: 'ws-1',
-      tabId: 'hidden-1',
-      avoidPanelId: 'chat',
+    const targetRow = document.querySelector<HTMLElement>('[data-browser-running-url]');
+    expect(targetRow).not.toBeNull();
+    expect(targetRow?.textContent).toContain('Dev server');
+    expect(targetRow?.textContent).toContain('localhost:5173');
+
+    await fireEvent.click(targetRow!);
+    expect(managerMock.openResolvedBrowserPanel).toHaveBeenCalledWith('http://localhost:5173', {
+      workspaceId: 'ws-1',
+      title: 'Dev server',
     });
   });
 
-  it('reveals avoiding the focused panel hosting the current conversation', async () => {
+  it('hides the running target shortcut when a matching visible or tunneled tab is already listed', () => {
+    scripts.push(devScript('http://localhost:4321'));
+    layoutState.panels = {
+      p1: {
+        id: 'p1',
+        activeTabId: 'b1',
+        tabs: [
+          {
+            id: 'b1',
+            type: 'browser',
+            title: 'Local app',
+            browserUrl: 'http://127.0.0.1:59865/about',
+            browserRequestedUrl: 'http://localhost:4321',
+          },
+        ],
+      },
+    };
+    renderList();
+
+    expect(document.querySelector('[data-browser-running-url]')).toBeNull();
+    expect(document.querySelector('[data-sidebar-browser-tab="b1"]')).not.toBeNull();
+    expect(document.body.textContent).not.toContain('Unclaimed');
+  });
+
+  it('reveals a hidden tab avoiding the focused panel hosting the current conversation', async () => {
     seedLayout();
     renderList();
     await clickRestore();
 
-    // Regression (monorepo#3113): the reveal must not be the focused-panel
-    // targeting restoreHiddenTab — it mounted the tab over the chat.
     expect(dispatchMock.mock.calls.every(([a]) => a.type !== 'panelLayout/restoreHiddenTab')).toBe(
       true,
     );

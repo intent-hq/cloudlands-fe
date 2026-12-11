@@ -1,6 +1,6 @@
 import { call, put, type SagaGenerator } from 'typed-redux-saga';
 import { appClient } from '$lib/client';
-import { groupBrowserTabsByOwner } from '$lib/components/workspace/sidebar-browser-groups';
+import { listSidebarBrowserTabs } from '$lib/components/workspace/sidebar-browser-tabs';
 import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
 import { createLogger } from '$lib/utils/client-logger';
 import { resolveBrowserLinkForOpen } from '$lib/utils/browser-link-open';
@@ -155,7 +155,7 @@ function* activate(action: NavigationAction): SagaGenerator<void> {
             .filter((tab) => tab.type === 'browser')
             .map((tab) => ({ tab, panelId: panel.id, active: panel.activeTabId === tab.id })),
         );
-        const first = groupBrowserTabsByOwner(visible, hidden, agents)[0]?.entries[0];
+        const first = listSidebarBrowserTabs(visible, hidden, agents)[0];
         if (first) {
           yield* put(focusBrowserTabRequested(layoutId, first.tab.id));
         } else {

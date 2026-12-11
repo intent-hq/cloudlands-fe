@@ -25,7 +25,7 @@
     BROWSER_VIEWPORT_CHANGE_EVENT,
     browserViewportAction,
   } from '$lib/components/browser/browser-viewport-action';
-  import { resolveOwnerName } from '$lib/components/workspace/sidebar-browser-groups';
+  import { resolveOwnerName } from '$lib/components/workspace/sidebar-browser-tabs';
   import {
     updateTabBrowserUrl,
     updateTabTitle,

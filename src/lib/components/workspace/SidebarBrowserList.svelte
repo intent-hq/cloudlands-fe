@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { writable } from 'svelte/store';
+  import Fa from 'svelte-fa';
+  import { faArrowUpRightFromSquare } from '$lib/icons/phosphor-icons';
   import { Button } from '$lib/components/ui/button';
   import { getPanelLayoutManager } from '$features/layout/panel-layout-adapter';
   import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
@@ -14,8 +15,12 @@
   import { selectWorkspaceScriptEntries } from '$store/renderer/slices/scripts/scripts-selectors';
   import { selectAllWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
   import { store as appStore } from '$store/renderer/store';
-  import SidebarBrowserGroup from './SidebarBrowserGroup.svelte';
-  import { groupBrowserTabsByOwner } from './sidebar-browser-groups';
+  import SidebarBrowserRows from './SidebarBrowserRows.svelte';
+  import {
+    browserTabMatchesTargetUrl,
+    formatRunningTargetHost,
+    listSidebarBrowserTabs,
+  } from './sidebar-browser-tabs';
 
   let { workspaceId, panelLayoutId }: { workspaceId: string; panelLayoutId: string } = $props();
   const workspaceIdStore = writable(workspaceId);
@@ -34,9 +39,13 @@
         .map((tab) => ({ tab, panelId: panel.id, active: panel.activeTabId === tab.id })),
     ),
   );
-  // Tabs grouped by owner agent, with hidden (user-closed) owned tabs
-  // listed in their owner's group; "Unclaimed" renders last (monorepo#2857).
-  const groups = $derived(groupBrowserTabsByOwner(browserTabs, $hiddenTabs$, $agents$));
+  const entries = $derived(listSidebarBrowserTabs(browserTabs, $hiddenTabs$, $agents$));
+  const showBrowserTarget = $derived(
+    browserTarget !== null &&
+      !entries.some((entry) => browserTabMatchesTargetUrl(entry.tab, browserTarget.url)),
+  );
+  const targetHost = $derived(browserTarget ? formatRunningTargetHost(browserTarget.url) : null);
+
   function openBrowserTab(tabId: string, panelId: string) {
     const manager = getPanelLayoutManager(panelLayoutId);
     manager.setActiveTab(tabId, panelId);
@@ -69,28 +78,42 @@
   }
 
   function openRunningTarget() {
-    if (browserTarget) getPanelLayoutManager(panelLayoutId).openBrowserPanel(browserTarget.url);
+    if (!browserTarget) return;
+    void getPanelLayoutManager(panelLayoutId).openResolvedBrowserPanel(browserTarget.url, {
+      workspaceId,
+      title: browserTarget.name,
+    });
   }
 </script>
 
-<div class="flex min-w-0 flex-col gap-2 type-caption font-normal" data-sidebar-browser-list>
-  {#each uniqueByKey('SidebarBrowserList.groups', groups, (group) => group.ownerAgentId ?? 'unclaimed') as group (group.ownerAgentId ?? 'unclaimed')}
-    <SidebarBrowserGroup {group} onOpenTab={openBrowserTab} onRestoreTab={restoreTab} />
-  {/each}
-  {#if browserTarget}
+<div class="flex min-w-0 flex-col type-caption font-normal" data-sidebar-browser-list>
+  {#if entries.length > 0}
+    <SidebarBrowserRows {entries} onOpenTab={openBrowserTab} onRestoreTab={restoreTab} />
+  {/if}
+  {#if showBrowserTarget && browserTarget}
     <Button
       variant="plain"
-      class="flex h-8 w-full cursor-pointer items-center justify-start gap-2 rounded-md px-2 py-0 text-left hover:bg-muted focus-visible:bg-muted"
+      class="group/target flex h-8 w-full cursor-pointer items-center justify-start gap-2 rounded-md px-2 py-0 text-left hover:bg-muted focus-visible:bg-muted"
       onclick={openRunningTarget}
       title={browserTarget.url}
       data-browser-running-url={browserTarget.url}
     >
-      <span class="size-2 shrink-0 rounded-full bg-success" aria-hidden="true"></span>
-      <span class="min-w-0 flex-1">
-        <span class="block truncate type-caption font-normal text-foreground"
-          >{browserTarget.name}</span
-        >
+      <span
+        class="flex size-3 shrink-0 items-center justify-center text-muted-foreground"
+        aria-hidden="true"
+      >
+        <Fa icon={faArrowUpRightFromSquare} class="size-2.5" />
       </span>
+      <span
+        class="min-w-0 flex-1 truncate type-caption font-normal text-muted-foreground group-hover/target:text-foreground"
+        >{browserTarget.name}</span
+      >
+      {#if targetHost}
+        <span
+          class="max-w-[65%] shrink-0 truncate type-caption font-normal tabular-nums text-muted-foreground"
+          >{targetHost}</span
+        >
+      {/if}
     </Button>
   {/if}
 </div>

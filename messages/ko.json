@@ -282,8 +282,6 @@
   "browser_panel_remove_tooltip": "제거",
   "browser_panel_restoreTab_ariaLabel": "숨겨진 탭 {title} 복원",
   "browser_panel_restoreTab_tooltip": "탭 복원",
-  "browser_panel_toggleGroup_ariaLabel": "{name} 탭 그룹 전환",
-  "browser_panel_unclaimedGroup_label": "소유되지 않음",
   "browser_panel_url_placeholder": "URL 입력...",
   "browser_status_error_label": "페이지 오류",
   "browser_status_host_description": "이 탭은 {host}에서 실행됩니다. 탐색은 해당 컴퓨터를 따릅니다.",
