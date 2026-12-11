@@ -205,6 +205,17 @@ describe('provider availability client', () => {
       expect(mocks.invoke).not.toHaveBeenCalled();
     });
 
+    // The daemon owns the gating verdict (`visible`): a hidden row must not
+    // become a provider that New Workspace can pick automatically.
+    it('leaves a provider that the catalog hides unavailable', async () => {
+      store.dispatch(providerCatalogLoaded(MOCK_PROVIDER_CATALOG));
+
+      const result = await getProviderAvailability();
+
+      expect(result.providers.mock).toEqual({ available: false });
+      expect(result.providers.claudeCode).toEqual({ available: true });
+    });
+
     it('is unknown, not all-unavailable, until the catalog loads', async () => {
       await expect(getProviderAvailability()).rejects.toThrow();
       expect(mocks.invoke).not.toHaveBeenCalled();

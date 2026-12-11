@@ -2,8 +2,10 @@ import {
   selectIsOrchestratorBackend,
   selectPrincipalConnectionContext,
 } from '$store/renderer/slices/principal/principal-selectors';
-import { selectProviderStatusMap } from '$store/renderer/slices/agent-availability/agent-availability-selectors';
-import { selectProviderCatalogLoaded } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
+import {
+  selectProviderCatalogEntries,
+  selectProviderCatalogLoaded,
+} from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
 import { store } from '$store/renderer/store';
 /**
  * Provider Availability Client
@@ -148,19 +150,26 @@ export async function getProviderAvailability(): Promise<ProviderAvailabilityRes
 
 /**
  * An orchestrator checks no provider CLI, so its probe finds none: every
- * catalog provider counts as available with no sign-in verdict, and each
- * machine decides what it runs (see `selectProviderStatusMap`). Unknown
- * (throws) until the catalog loads.
+ * catalog provider the daemon shows counts as available with no sign-in
+ * verdict, and each machine decides what it runs (see
+ * `selectProviderStatusMap`). A row the daemon hides (`visible: false`)
+ * stays unavailable, as a probe reports it. Unknown (throws) until the
+ * catalog loads.
  */
 function orchestratorAvailability(): ProviderAvailabilityResult {
   if (!selectProviderCatalogLoaded.select(store.state)) {
     throw new Error('Provider catalog not loaded');
   }
-  const statusMap = selectProviderStatusMap.select(store.state);
+  const shown = new Set(
+    selectProviderCatalogEntries
+      .select(store.state)
+      .filter((entry) => entry.visible)
+      .map((entry) => entry.id),
+  );
   const providers = Object.fromEntries(
     Object.entries(PROVIDER_AVAILABILITY_KEY_TO_ID).map(([key, id]) => [
       key,
-      { available: statusMap[id]?.available === true },
+      { available: shown.has(id) },
     ]),
   ) as ProviderAvailabilityResult['providers'];
   return {
