@@ -78,7 +78,7 @@ export interface ProviderErrorText {
 }
 
 export function parseQuotaReset(text: string, timestamp?: string | number | Date) {
-  if (timestamp == null || !text.includes('quota reached.')) return null;
+  if (timestamp == null || !text.includes('⚠')) return null;
   const match =
     /^(⚠️? [^\n]+ quota reached\.[^\n]*?) Resets in (?=\d)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.$/u.exec(
       text.trim(),
