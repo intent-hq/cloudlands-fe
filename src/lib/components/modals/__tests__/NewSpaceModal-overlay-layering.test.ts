@@ -1,5 +1,5 @@
 // @verify-changed-triggers: ../NewSpaceModal.svelte, ../../ui/dialog/dialog-overlay.svelte,
-//   ../../ui/select/select-content.svelte
+//   ../../ui/select/select-content.svelte, ../../ui/MediaLightbox.svelte, ../../ui/Portal.svelte
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -82,7 +82,7 @@ describe('NewSpaceModal nested overlay layering', () => {
     expect(document.body.hasAttribute('data-new-space-modal-open')).toBe(false);
   });
 
-  it('raises nested selects, menus, and dialogs above the create modal', () => {
+  it('raises nested selects, menus, dialogs, and lightboxes above the create modal', () => {
     const modal = source('src/lib/components/modals/NewSpaceModal.svelte');
     const selectContent = source('src/lib/components/ui/select/select-content.svelte');
 
@@ -91,6 +91,8 @@ describe('NewSpaceModal nested overlay layering', () => {
     expect(modal).toContain("[data-slot='menu-content']");
     expect(modal).toContain("[data-slot='dialog-overlay']");
     expect(modal).toContain("[data-slot='dialog-content']");
+    expect(modal).toContain("[data-portal-layer='lightbox']");
+    expect(modal).toContain('[data-media-lightbox-root]');
     expect(selectContent).toContain('data-slot="select-content"');
   });
 
