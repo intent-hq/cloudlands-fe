@@ -41,7 +41,7 @@
   />
   {#if expanded}
     <div class="flex min-w-0 flex-col">
-      {#each uniqueByKey('SidebarBrowserGroup group.entries', group.entries, (entry) => entry.tab.id) as entry (entry.tab.id)}
+      {#each uniqueByKey('SidebarBrowserGroup.group.entries', group.entries, (entry) => entry.tab.id) as entry (entry.tab.id)}
         {#if entry.hidden}
           <!-- Whole-row clickable like the visible rows (monorepo#3169); the same
                plain-variant Button box as the visible row keeps identical

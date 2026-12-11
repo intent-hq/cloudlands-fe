@@ -118,11 +118,11 @@
 
   // Derived state from Redux
   const allCommits = $derived(
-    uniqueByKey('CommitsTimeline ftCommits', $ftCommits$ ?? [], (commit) => commit.hash),
+    uniqueByKey('CommitsTimeline.ftCommits', $ftCommits$ ?? [], (commit) => commit.hash),
   );
   const commits = $derived((allCommits ?? []).filter((c) => !c.isPushed));
   const olderCommits = $derived(
-    uniqueByKey('CommitsTimeline ftOlderCommits', $ftOlderCommits$ ?? [], (commit) => commit.hash),
+    uniqueByKey('CommitsTimeline.ftOlderCommits', $ftOlderCommits$ ?? [], (commit) => commit.hash),
   );
   const hasRemote = $derived($postMergeState$.hasRemote);
   const isPushing = $derived($gitOps$.isPushing);
@@ -668,7 +668,7 @@
           {#if isExpanded}
             <div class="pl-8 space-y-px" transition:slide={{ tier: 'moderate' }}>
               <!-- Files list -->
-              {#each uniqueByKey('CommitsTimeline files', files, (file) => file.path) as file (file.path)}
+              {#each uniqueByKey('CommitsTimeline.files', files, (file) => file.path) as file (file.path)}
                 <FileRow
                   compact
                   contextKey={`${workspaceId}:${commit.hash}`}
@@ -760,7 +760,7 @@
 
           {#if isExpanded}
             <div class="pl-8 space-y-px" transition:slide={{ tier: 'moderate' }}>
-              {#each uniqueByKey('CommitsTimeline files', files, (file) => file.path) as file (file.path)}
+              {#each uniqueByKey('CommitsTimeline.files', files, (file) => file.path) as file (file.path)}
                 <FileRow
                   compact
                   contextKey={`${workspaceId}:${commit.hash}`}

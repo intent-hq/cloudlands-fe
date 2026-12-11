@@ -38,12 +38,12 @@ describe('uniqueByKey', () => {
 
   it('logs each dropped key once with the list label', () => {
     const items = [row('a'), row('a'), row('b'), row('b')];
-    uniqueByKey('NotesPanel sortedNotes', items, (r) => r.id);
-    uniqueByKey('NotesPanel sortedNotes', items, (r) => r.id);
+    uniqueByKey('NotesPanel.sortedNotes', items, (r) => r.id);
+    uniqueByKey('NotesPanel.sortedNotes', items, (r) => r.id);
     expect(warn).toHaveBeenCalledTimes(2);
     expect(warn.mock.calls.map(([message, context]) => [message, context.key])).toEqual([
-      [expect.stringContaining('NotesPanel sortedNotes'), 'a'],
-      [expect.stringContaining('NotesPanel sortedNotes'), 'b'],
+      [expect.stringContaining('NotesPanel.sortedNotes'), 'a'],
+      [expect.stringContaining('NotesPanel.sortedNotes'), 'b'],
     ]);
   });
 });

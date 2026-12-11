@@ -652,7 +652,7 @@
         {#if hasAnyAgentAttribution}
           <!-- Grouped view with agent headers -->
           <div class="space-y-1">
-            {#each uniqueByKey('FileChangesSection unstagedGroupDisplay.groups', unstagedGroupDisplay.groups, (entry) => entry.group.agentId ?? 'manual') as entry (entry.group.agentId ?? 'manual')}
+            {#each uniqueByKey('FileChangesSection.unstagedGroupDisplay.groups', unstagedGroupDisplay.groups, (entry) => entry.group.agentId ?? 'manual') as entry (entry.group.agentId ?? 'manual')}
               {@const group = entry.group}
               {@const isCollapsed = isAgentGroupCollapsed(group.agentId)}
               {@const isLocked = isAgentGroupLocked(group.agentId)}
@@ -781,7 +781,7 @@
                 <!-- Files in group -->
                 {#if !isCollapsed}
                   <div class="min-w-0" transition:slide={{ tier: 'moderate' }}>
-                    {#each uniqueByKey('FileChangesSection entry.visibleFiles', entry.visibleFiles, (file) => file.path) as file (file.path)}
+                    {#each uniqueByKey('FileChangesSection.entry.visibleFiles', entry.visibleFiles, (file) => file.path) as file (file.path)}
                       {@const panelState = getFilePanelState(file.path)}
                       <div
                         class="[&>div]:h-8 [&>div]:border-0 [&>div]:rounded-md"
@@ -819,7 +819,7 @@
         {:else}
           <!-- Flat view when no agent attribution -->
           <div class="space-y-px">
-            {#each uniqueByKey('FileChangesSection visibleUnstagedChanges', visibleUnstagedChanges, (change) => change.id) as change (change.id)}
+            {#each uniqueByKey('FileChangesSection.visibleUnstagedChanges', visibleUnstagedChanges, (change) => change.id) as change (change.id)}
               {@const panelState = getFilePanelState(change.relativePath)}
               <div
                 class="[&>div]:h-8 [&>div]:border-0 [&>div]:rounded-md"
@@ -900,7 +900,7 @@
         {#if hasAnyAgentAttribution}
           <!-- Grouped view with agent headers -->
           <div class="space-y-1">
-            {#each uniqueByKey('FileChangesSection stagedGroupDisplay.groups', stagedGroupDisplay.groups, (entry) => entry.group.agentId ?? 'manual') as entry (entry.group.agentId ?? 'manual')}
+            {#each uniqueByKey('FileChangesSection.stagedGroupDisplay.groups', stagedGroupDisplay.groups, (entry) => entry.group.agentId ?? 'manual') as entry (entry.group.agentId ?? 'manual')}
               {@const group = entry.group}
               {@const isCollapsed = isAgentGroupCollapsed(group.agentId)}
               {@const isLocked = isAgentGroupLocked(group.agentId)}
@@ -1018,7 +1018,7 @@
                 <!-- Files in group -->
                 {#if !isCollapsed}
                   <div class="min-w-0" transition:slide={{ tier: 'moderate' }}>
-                    {#each uniqueByKey('FileChangesSection entry.visibleFiles', entry.visibleFiles, (file) => file.path) as file (file.path)}
+                    {#each uniqueByKey('FileChangesSection.entry.visibleFiles', entry.visibleFiles, (file) => file.path) as file (file.path)}
                       {@const panelState = getFilePanelState(file.path)}
                       <div
                         class="[&>div]:h-8 [&>div]:border-0 [&>div]:rounded-md"
@@ -1054,7 +1054,7 @@
         {:else}
           <!-- Flat view when no agent attribution -->
           <div class="space-y-px">
-            {#each uniqueByKey('FileChangesSection visibleStagedChanges', visibleStagedChanges, (change) => change.id) as change (change.id)}
+            {#each uniqueByKey('FileChangesSection.visibleStagedChanges', visibleStagedChanges, (change) => change.id) as change (change.id)}
               {@const panelState = getFilePanelState(change.relativePath)}
               <div
                 class="[&>div]:h-8 [&>div]:border-0 [&>div]:rounded-md"

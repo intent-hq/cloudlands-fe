@@ -713,7 +713,7 @@
                 role="img"
                 aria-label={compositionSummary}
               >
-                {#each uniqueByKey('WorkspaceTokenUsage visibleCompositionRows', visibleCompositionRows, (row) => row.id) as row (row.id)}
+                {#each uniqueByKey('WorkspaceTokenUsage.visibleCompositionRows', visibleCompositionRows, (row) => row.id) as row (row.id)}
                   <span
                     class="composition-strip-segment block h-full shrink-0"
                     data-metric={row.id}
@@ -725,7 +725,7 @@
             {/if}
           </div>
           <dl class="composition-list">
-            {#each uniqueByKey('WorkspaceTokenUsage compositionRows', compositionRows, (row) => row.id) as row (row.id)}
+            {#each uniqueByKey('WorkspaceTokenUsage.compositionRows', compositionRows, (row) => row.id) as row (row.id)}
               <div
                 class="composition-row token-composition-row min-w-0 py-1"
                 data-zero={row.tokens === 0 ? 'true' : undefined}
@@ -852,7 +852,7 @@
                       <ol
                         class="breakdown-stack col-span-full row-start-2 flex h-1.5 w-full min-w-0 overflow-hidden bg-muted/60"
                       >
-                        {#each uniqueByKey('WorkspaceTokenUsage agentRows', agentRows, (row) => row.id) as row (row.id)}
+                        {#each uniqueByKey('WorkspaceTokenUsage.agentRows', agentRows, (row) => row.id) as row (row.id)}
                           <li
                             class="breakdown-stack-item h-full"
                             role="presentation"
@@ -934,7 +934,7 @@
                       <ol
                         class="breakdown-stack col-span-full row-start-2 flex h-1.5 w-full min-w-0 overflow-hidden bg-muted/60"
                       >
-                        {#each uniqueByKey('WorkspaceTokenUsage modelRows', modelRows, (row) => row.id) as row (row.id)}
+                        {#each uniqueByKey('WorkspaceTokenUsage.modelRows', modelRows, (row) => row.id) as row (row.id)}
                           <li
                             class="breakdown-stack-item h-full"
                             role="presentation"

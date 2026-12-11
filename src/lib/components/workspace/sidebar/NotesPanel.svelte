@@ -495,7 +495,7 @@
     </div>
   {:else}
     <ListContainer class={cn('w-full', flush && 'p-0')}>
-      {#each uniqueByKey('NotesPanel sortedNotes', sortedNotes, (note) => note.id) as note (note.id)}
+      {#each uniqueByKey('NotesPanel.sortedNotes', sortedNotes, (note) => note.id) as note (note.id)}
         {@const depth = getNoteDepth(note, notes)}
         {@const childNotes = getChildNotes(note, notes)}
         {@const hasChildren = childNotes.length > 0}
@@ -607,7 +607,7 @@
             {:else if note?.metadata?.task?.status}
               <!-- Task note with status - show TaskStatusIcon -->
               {@const activeAgents = uniqueByKey(
-                'NotesPanel activeAgents',
+                'NotesPanel.activeAgents',
                 getActiveAgentsForNote(note),
                 (agent) => agent.agentId,
               )}
@@ -758,7 +758,7 @@
               </div>
             {:else}
               {@const activeAgents = uniqueByKey(
-                'NotesPanel activeAgents',
+                'NotesPanel.activeAgents',
                 getActiveAgentsForNote(note),
                 (agent) => agent.agentId,
               )}

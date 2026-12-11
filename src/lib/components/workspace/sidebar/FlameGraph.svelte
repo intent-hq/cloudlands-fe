@@ -174,7 +174,7 @@
         total: formatInteger(taskCount),
       })}
     </Button>
-    {#each uniqueByKey('FlameGraph taskList', taskList, (task) => task.note.id) as task (task.note.id)}
+    {#each uniqueByKey('FlameGraph.taskList', taskList, (task) => task.note.id) as task (task.note.id)}
       {@const status = task.note.metadata?.task?.status ?? 'not_started'}
       <Button
         variant="ghost"

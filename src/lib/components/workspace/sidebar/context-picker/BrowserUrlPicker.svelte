@@ -154,7 +154,7 @@
         <span>{m.workspace_browserUrlPicker_recentUrls_label()}</span>
       </div>
       <div class="space-y-1 max-h-48 overflow-y-auto">
-        {#each uniqueByKey('BrowserUrlPicker recentUrls', $recentUrls$.slice(0, 10), (entry) => entry.url) as entry (entry.url)}
+        {#each uniqueByKey('BrowserUrlPicker.recentUrls', $recentUrls$.slice(0, 10), (entry) => entry.url) as entry (entry.url)}
           <Button
             variant="ghost"
             type="button"

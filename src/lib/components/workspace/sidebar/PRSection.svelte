@@ -1035,7 +1035,7 @@
             <!-- Expanded panel content - PR files -->
             {#if isPRExpanded}
               <div class="pl-8 space-y-px" transition:slide={{ tier: 'moderate' }}>
-                {#each uniqueByKey('PRSection prFiles', prFiles, (file) => file.path) as file (file.path)}
+                {#each uniqueByKey('PRSection.prFiles', prFiles, (file) => file.path) as file (file.path)}
                   <FileRow
                     compact
                     contextKey={`${workspaceId}:${prKey(pr)}`}
@@ -1060,18 +1060,18 @@
           <div class="space-y-0.5">
             <!-- In listOnly mode the top rows belong to a secondary root —
                  read-only, no local-files expansion (monorepo#2053). -->
-            {#each uniqueByKey( 'PRSection pullRequests', pullRequests, (pr) => prKey(pr) ) as pr (prKey(pr))}
+            {#each uniqueByKey( 'PRSection.pullRequests', pullRequests, (pr) => prKey(pr) ) as pr (prKey(pr))}
               {@render prRow(pr, !listOnly)}
             {/each}
             {#if otherRootPRs.length > 0}
               {@render prSubDivider(m.workspace_prSection_otherPullRequests_label())}
-              {#each uniqueByKey( 'PRSection otherRootPRs', otherRootPRs, (pr) => prKey(pr) ) as pr (prKey(pr))}
+              {#each uniqueByKey( 'PRSection.otherRootPRs', otherRootPRs, (pr) => prKey(pr) ) as pr (prKey(pr))}
                 {@render prRow(pr, false)}
               {/each}
             {/if}
             {#if otherTrackedPRs.length > 0}
               {@render prSubDivider(m.workspace_prSection_otherTrackedPullRequests_label())}
-              {#each uniqueByKey( 'PRSection otherTrackedPRs', otherTrackedPRs, (pr) => prKey(pr) ) as pr (prKey(pr))}
+              {#each uniqueByKey( 'PRSection.otherTrackedPRs', otherTrackedPRs, (pr) => prKey(pr) ) as pr (prKey(pr))}
                 {@render prRow(pr, false)}
               {/each}
             {/if}

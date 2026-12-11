@@ -74,7 +74,7 @@
 </script>
 
 <div class="flex min-w-0 flex-col gap-2 type-caption font-normal" data-sidebar-browser-list>
-  {#each uniqueByKey('SidebarBrowserList groups', groups, (group) => group.ownerAgentId ?? 'unclaimed') as group (group.ownerAgentId ?? 'unclaimed')}
+  {#each uniqueByKey('SidebarBrowserList.groups', groups, (group) => group.ownerAgentId ?? 'unclaimed') as group (group.ownerAgentId ?? 'unclaimed')}
     <SidebarBrowserGroup {group} onOpenTab={openBrowserTab} onRestoreTab={restoreTab} />
   {/each}
   {#if browserTarget}

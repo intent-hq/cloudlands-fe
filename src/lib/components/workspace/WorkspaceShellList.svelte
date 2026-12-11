@@ -77,7 +77,7 @@
   const runDisabledReasonId = $props.id();
   const orderedScripts = $derived(
     uniqueByKey(
-      'WorkspaceShellList orderedScripts',
+      'WorkspaceShellList.orderedScripts',
       $scripts$.toSorted(
         (left, right) =>
           Number(right.autoStart === true) - Number(left.autoStart === true) ||
@@ -211,7 +211,7 @@
       />
       {#if terminalsExpanded}
         <div class="flex flex-col gap-0">
-          {#each uniqueByKey('WorkspaceShellList terminals', $terminals$, (terminal) => terminal.id) as terminal (terminal.id)}
+          {#each uniqueByKey('WorkspaceShellList.terminals', $terminals$, (terminal) => terminal.id) as terminal (terminal.id)}
             {@const active = terminal.id === $activeTerminalId$}
             {@const terminalName =
               terminal.customName || terminal.name || m.workspace_terminalDock_terminal_fallback()}

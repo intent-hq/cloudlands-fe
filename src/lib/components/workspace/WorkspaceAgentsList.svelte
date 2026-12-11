@@ -135,7 +135,7 @@
   }: Props = $props();
 
   const agents = $derived(
-    uniqueByKey('WorkspaceAgentsList agents', rawAgents, (agent) => agent.id),
+    uniqueByKey('WorkspaceAgentsList.agents', rawAgents, (agent) => agent.id),
   );
 
   const activeAgents = $derived(agents.filter((agent) => !isRetiredAgent(agent)));
@@ -494,7 +494,7 @@
   const listRows = $derived.by((): WorkspaceAgentListRow[] => {
     if (!hasCoordinator)
       return uniqueByKey(
-        'WorkspaceAgentsList rows',
+        'WorkspaceAgentsList.rows',
         buildRows(topLevelForegroundAgents),
         (row) => row.key,
       );
@@ -510,7 +510,7 @@
         ...buildRows(otherAgents),
       );
     }
-    return uniqueByKey('WorkspaceAgentsList rows', rows, (row) => row.key);
+    return uniqueByKey('WorkspaceAgentsList.rows', rows, (row) => row.key);
   });
   const delegatedSectionRows = $derived(buildRows(delegatedSectionAgents));
 
