@@ -1,14 +1,21 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore — plain .mjs module without type declarations
 import {
+  SandboxStartupError,
   baselineFromResults,
   checkPreviews,
+  executePreviewCheck,
   externalHostRules,
   formatPreviewReport,
+  formatStartupFailure,
   isExternalResourceFailure,
   isExternalUrl,
+  loadSandboxCatalog,
   parsePreviewCheckArgs,
   previewModuleUrls,
   retryOnReoptimize,
@@ -16,6 +23,7 @@ import {
   selectPreviewIds,
   skipOtherPreviews,
   summarizeError,
+  waitForSandboxStartup,
 } from './previews.mjs';
 
 type Attempt = { consoleErrors: string[]; error?: Error };
@@ -36,6 +44,7 @@ describe('preview check arguments', () => {
       only: undefined,
       concurrency: 4,
       timeout: 60_000,
+      startupTimeout: 180_000,
       baseUrl: undefined,
       out: '.demo-artifacts/sandbox/previews.json',
       updateBaseline: false,
@@ -52,6 +61,8 @@ describe('preview check arguments', () => {
         '2',
         '--timeout',
         '5000',
+        '--startup-timeout',
+        '90000',
         '--base-url',
         'http://127.0.0.1:5173',
         '--out',
@@ -61,6 +72,7 @@ describe('preview check arguments', () => {
       only: ['sidebar-tabs', 'changes-summary'],
       concurrency: 2,
       timeout: 5000,
+      startupTimeout: 90_000,
       baseUrl: 'http://127.0.0.1:5173/',
       out: 'report.json',
       updateBaseline: false,
@@ -77,6 +89,8 @@ describe('preview check arguments', () => {
   it.each([
     [['--concurrency', '0'], '--concurrency must be an integer from 1 to 16.'],
     [['--timeout', 'soon'], '--timeout must be an integer'],
+    [['--startup-timeout', '0'], '--startup-timeout must be an integer'],
+    [['--startup-timeout', 'soon'], '--startup-timeout must be an integer'],
     [['--only', ' , '], '--only needs at least one preview id.'],
     [['--only'], '--only requires a value.'],
     [['--state', 'x'], 'Unknown option: --state'],
@@ -479,5 +493,360 @@ describe('external resources', () => {
         origin,
       ),
     ).toBe(false);
+  });
+});
+
+function createMockStartupPage(overrides: Record<string, unknown> = {}) {
+  const listeners = new Map<string, Array<(payload: unknown) => void>>();
+  const emit = (event: string, payload: unknown) => {
+    for (const listener of listeners.get(event) ?? []) listener(payload);
+  };
+  const page = {
+    goto: vi.fn().mockResolvedValue(undefined),
+    waitForFunction: vi.fn().mockResolvedValue(undefined),
+    evaluate: vi.fn(),
+    close: vi.fn().mockResolvedValue(undefined),
+    on: vi.fn((event: string, listener: (payload: unknown) => void) => {
+      const list = listeners.get(event) ?? [];
+      list.push(listener);
+      listeners.set(event, list);
+    }),
+    ...overrides,
+  };
+  return { page, emit };
+}
+
+function mockRequest(
+  url: string,
+  { method = 'GET', resourceType = 'script', errorText = '' } = {},
+) {
+  return {
+    url: () => url,
+    method: () => method,
+    resourceType: () => resourceType,
+    failure: () => (errorText ? { errorText } : null),
+  };
+}
+
+describe('sandbox startup diagnostics', () => {
+  const baseUrl = 'http://127.0.0.1:5190/';
+
+  it('captures console errors, failed requests, and pending requests sorted by duration on timeout', async () => {
+    let clock = 10_000;
+    const { page, emit } = createMockStartupPage({
+      goto: vi.fn(async () => {
+        clock += 500;
+      }),
+      waitForFunction: vi.fn(async () => {
+        const finishedReq = mockRequest(`${baseUrl}src/main.ts`);
+        emit('request', finishedReq);
+        emit('requestfinished', finishedReq);
+
+        const externalFailedReq = mockRequest('https://cdn.example.com/logo.png', {
+          errorText: 'net::ERR_NAME_NOT_RESOLVED',
+        });
+        emit('request', externalFailedReq);
+        emit('requestfailed', externalFailedReq);
+
+        const localFailedReq = mockRequest(`${baseUrl}src/broken.ts`, {
+          errorText: 'net::ERR_CONNECTION_RESET',
+        });
+        emit('request', localFailedReq);
+        emit('requestfailed', localFailedReq);
+
+        const httpErrorReq = mockRequest(`${baseUrl}src/server-500.svelte`);
+        emit('request', httpErrorReq);
+        emit('response', {
+          url: () => `${baseUrl}src/server-500.svelte`,
+          status: () => 500,
+          statusText: () => 'Internal Server Error',
+          request: () => httpErrorReq,
+        });
+        emit('requestfinished', httpErrorReq);
+
+        const slowReq = mockRequest(`${baseUrl}src/SlowModule.svelte`, { resourceType: 'script' });
+        emit('request', slowReq);
+        clock += 4_000;
+        const newerReq = mockRequest(`${baseUrl}src/NewerModule.svelte`, {
+          resourceType: 'script',
+        });
+        emit('request', newerReq);
+        clock += 1_500;
+
+        emit('console', {
+          type: () => 'error',
+          text: () => 'Failed to load resource: net::ERR_NAME_NOT_RESOLVED',
+          location: () => ({ url: 'https://cdn.example.com/logo.png' }),
+        });
+        emit('console', {
+          type: () => 'error',
+          text: () => 'SyntaxError: Unexpected token',
+          location: () => ({ url: `${baseUrl}src/broken.ts` }),
+        });
+
+        throw new Error('page.waitForFunction: Timeout 180000ms exceeded.');
+      }),
+    });
+
+    let caught: unknown;
+    try {
+      await waitForSandboxStartup(page, baseUrl, { timeout: 180_000, now: () => clock });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(SandboxStartupError);
+    const startupError = caught as Error & { startup: Record<string, unknown> };
+    expect(page.waitForFunction).toHaveBeenCalledWith(expect.any(Function), undefined, {
+      timeout: 179_500,
+    });
+    expect(startupError.startup).toMatchObject({
+      stage: 'wait-for-preview-api',
+      url: `${baseUrl}sandbox`,
+      timeoutMs: 180_000,
+      elapsedMs: 6_000,
+      consoleErrors: ['SyntaxError: Unexpected token'],
+      pageErrors: [],
+      failedRequests: [
+        {
+          method: 'GET',
+          url: `${baseUrl}src/broken.ts`,
+          errorText: 'net::ERR_CONNECTION_RESET',
+        },
+        {
+          method: 'GET',
+          url: `${baseUrl}src/server-500.svelte`,
+          status: 500,
+          statusText: 'Internal Server Error',
+        },
+      ],
+      pendingRequests: [
+        {
+          method: 'GET',
+          url: `${baseUrl}src/SlowModule.svelte`,
+          resourceType: 'script',
+          elapsedMs: 5_500,
+        },
+        {
+          method: 'GET',
+          url: `${baseUrl}src/NewerModule.svelte`,
+          resourceType: 'script',
+          elapsedMs: 1_500,
+        },
+      ],
+    });
+    expect(startupError.message).toContain('Console errors (1):');
+    expect(startupError.message).toContain('SyntaxError: Unexpected token');
+    expect(startupError.message).toContain('Failed requests (2):');
+    expect(startupError.message).toContain('500 Internal Server Error');
+    expect(startupError.message).toContain('Pending requests (2):');
+    expect(startupError.message).toContain('src/SlowModule.svelte (script, 5.5s)');
+  });
+
+  it('fails fast on an uncaught page error during startup and preserves diagnostics', async () => {
+    let clock = 5_000;
+    const { page, emit } = createMockStartupPage({
+      waitForFunction: vi.fn(() => {
+        emit('request', mockRequest(`${baseUrl}src/app.ts`));
+        clock += 250;
+        emit('pageerror', new Error("ReferenceError: 'missing' is not defined"));
+        return new Promise(() => {});
+      }),
+    });
+
+    let caught: unknown;
+    try {
+      await waitForSandboxStartup(page, baseUrl, { timeout: 180_000, now: () => clock });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(SandboxStartupError);
+    const startupError = caught as Error & { startup: Record<string, unknown> };
+    expect(startupError.startup).toMatchObject({
+      stage: 'wait-for-preview-api',
+      pageErrors: ["ReferenceError: 'missing' is not defined"],
+      readinessFailures: [{ kind: 'page-error' }],
+      pendingRequests: [
+        { method: 'GET', url: `${baseUrl}src/app.ts`, resourceType: 'script', elapsedMs: 250 },
+      ],
+    });
+    expect(startupError.message).toContain('Page errors (1):');
+    expect(startupError.message).toContain("ReferenceError: 'missing' is not defined");
+  });
+
+  it('retries initial catalog startup on a fresh context after 504 Outdated Optimize Dep', async () => {
+    const first = createMockStartupPage({
+      waitForFunction: vi.fn(() => {
+        first.emit('response', {
+          url: () => `${baseUrl}node_modules/.vite-harness/sandbox/deps/svelte.js`,
+          status: () => 504,
+          statusText: () => 'Outdated Optimize Dep',
+          request: () => mockRequest(`${baseUrl}node_modules/.vite-harness/sandbox/deps/svelte.js`),
+        });
+        return new Promise(() => {});
+      }),
+    });
+    const second = createMockStartupPage({
+      evaluate: vi
+        .fn()
+        .mockResolvedValueOnce(['button'])
+        .mockResolvedValueOnce([{ id: 'button', state: 'default' }]),
+    });
+    const firstContext = { newPage: vi.fn().mockResolvedValue(first.page), close: vi.fn() };
+    const secondContext = { newPage: vi.fn().mockResolvedValue(second.page), close: vi.fn() };
+    const newContext = vi
+      .fn()
+      .mockResolvedValueOnce(firstContext)
+      .mockResolvedValueOnce(secondContext);
+
+    const previews = await loadSandboxCatalog(newContext, baseUrl, {
+      startupTimeout: 180_000,
+      activeWatches: new Set(),
+    });
+
+    expect(newContext).toHaveBeenCalledTimes(2);
+    expect(firstContext.close).toHaveBeenCalledTimes(1);
+    expect(secondContext.close).toHaveBeenCalledTimes(1);
+    expect(second.page.goto).toHaveBeenCalledWith(`${baseUrl}sandbox`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 180_000,
+    });
+    expect(previews).toEqual([{ id: 'button', state: 'default' }]);
+  });
+
+  it('formats empty diagnostics clearly and caps long diagnostic lists', () => {
+    const empty = formatStartupFailure({
+      stage: 'wait-for-preview-api',
+      url: `${baseUrl}sandbox`,
+      timeoutMs: 180_000,
+      elapsedMs: 180_000,
+      error: 'page.waitForFunction: Timeout 180000ms exceeded.',
+      readinessFailures: [],
+      pageErrors: [],
+      consoleErrors: [],
+      failedRequests: [],
+      pendingRequests: [],
+    });
+    expect(empty).toContain(
+      'No console errors, page errors, failed requests, or pending requests were observed.',
+    );
+
+    const manyPending = Array.from({ length: 23 }, (_, index) => ({
+      method: 'GET',
+      url: `${baseUrl}src/mod-${index}.svelte`,
+      resourceType: 'script',
+      elapsedMs: 1_000,
+    }));
+    const capped = formatStartupFailure({
+      stage: 'wait-for-preview-api',
+      url: `${baseUrl}sandbox`,
+      timeoutMs: 180_000,
+      elapsedMs: 180_000,
+      error: 'Timeout',
+      readinessFailures: [],
+      pageErrors: [],
+      consoleErrors: [],
+      failedRequests: [],
+      pendingRequests: manyPending,
+    });
+    expect(capped).toContain('Pending requests (23):');
+    expect(capped).toContain('... and 3 more');
+  });
+});
+
+describe('startup failure report artifact', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  it('writes startup timeout diagnostics to the JSON report and stderr', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'sandbox-previews-test-'));
+    tempDirs.push(dir);
+    const out = path.join(dir, 'nested', 'previews.json');
+    const startup = {
+      stage: 'wait-for-preview-api',
+      url: 'http://127.0.0.1:5190/sandbox',
+      timeoutMs: 5_000,
+      elapsedMs: 5_012,
+      attempts: 1,
+      error: 'page.waitForFunction: Timeout 5000ms exceeded.',
+      readinessFailures: [],
+      pageErrors: ['TypeError: boom'],
+      consoleErrors: ['Failed to compile'],
+      failedRequests: [
+        { method: 'GET', url: 'http://127.0.0.1:5190/src/bad.ts', status: 500, statusText: 'Err' },
+      ],
+      pendingRequests: [
+        {
+          method: 'GET',
+          url: 'http://127.0.0.1:5190/src/Slow.svelte',
+          resourceType: 'script',
+          elapsedMs: 4_800,
+        },
+      ],
+    };
+    const startupError = new SandboxStartupError(startup);
+    startupError.seconds = 5.1;
+    startupError.warmUps = [{ passes: 1, modules: 100, seconds: 2.3 }];
+
+    const logError = vi.fn();
+    const ok = await executePreviewCheck(
+      ['--out', out, '--timeout', '1000', '--startup-timeout', '5000'],
+      {
+        loadBaseline: async () => ({}),
+        runCheck: async () => {
+          throw startupError;
+        },
+        log: vi.fn(),
+        logError,
+      },
+    );
+
+    expect(ok).toBe(false);
+    expect(logError).toHaveBeenCalledWith(expect.stringContaining('Page errors (1):'));
+    expect(logError).toHaveBeenCalledWith(expect.stringContaining(`report: ${out}`));
+
+    const report = JSON.parse(await readFile(out, 'utf8'));
+    expect(report).toMatchObject({
+      ok: false,
+      phase: 'startup',
+      seconds: 5.1,
+      concurrency: 4,
+      timeout: 1000,
+      startupTimeout: 5000,
+      warmUps: [{ passes: 1, modules: 100, seconds: 2.3 }],
+      results: [],
+      startup,
+    });
+    expect(report.message).toContain('Pending requests (1):');
+  });
+
+  it('writes a startup failure report even when the run fails before opening a page', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'sandbox-previews-test-'));
+    tempDirs.push(dir);
+    const out = path.join(dir, 'previews.json');
+    const logError = vi.fn();
+
+    const ok = await executePreviewCheck(['--out', out], {
+      loadBaseline: async () => ({}),
+      runCheck: async () => {
+        throw new Error('Failed to launch Chromium');
+      },
+      log: vi.fn(),
+      logError,
+    });
+
+    expect(ok).toBe(false);
+    expect(logError).toHaveBeenCalledWith(expect.stringContaining('Failed to launch Chromium'));
+    const report = JSON.parse(await readFile(out, 'utf8'));
+    expect(report).toMatchObject({
+      ok: false,
+      phase: 'startup',
+      message: 'Failed to launch Chromium',
+      results: [],
+    });
   });
 });
