@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startOnSubmitted } from '$features/remote-machines/start-on';
 import { take } from 'typed-redux-saga';
 
 const mocks = vi.hoisted(() => ({
@@ -552,7 +553,10 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
   });
 
   describe('Start On (remote initial agent)', () => {
-    const remoteAgent = () => ({ ...compactSubmission().agent, startOnMachineId: 'node-mac' });
+    const remoteAgent = () => ({
+      ...compactSubmission().agent,
+      startOnMachineId: startOnSubmitted('node-mac', 'node-mac'),
+    });
     beforeEach(() => {
       appStore.dispatch(
         remoteMachinesLoaded({

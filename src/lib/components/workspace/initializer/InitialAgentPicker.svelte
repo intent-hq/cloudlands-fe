@@ -101,8 +101,7 @@
   } from '$features/remote-machines/remote-model-picker';
   import {
     machineModelFallback,
-    resolveStartOn,
-    START_ON_BACKEND,
+    resolveStartOnChoice,
     startOnBackendLabel,
     startOnModelMachineId,
     startOnRowsWithCloud,
@@ -231,9 +230,13 @@
   const startOnChoices = $derived(startOnRowsWithCloud($startOnOptions$, $startOnCloud$));
   // No usable choice yet: the first usable runner in the host's order.
   const effectiveStartOn = $derived(
-    $startOnVisible$ && !startOnBackendOnly
-      ? resolveStartOn(startOnMachineId, $startOnMachines$, $startOnCloud$, startOnChoices)
-      : START_ON_BACKEND,
+    resolveStartOnChoice({
+      chosen: startOnMachineId,
+      machines: $startOnMachines$,
+      cloud: $startOnCloud$,
+      rows: startOnChoices,
+      hidden: !$startOnVisible$ || !!startOnBackendOnly,
+    }).shown,
   );
   const startOnHostLabel$ = selectCurrentBackendLabel();
   const orchestratorBackend$ = selectIsOrchestratorBackend();

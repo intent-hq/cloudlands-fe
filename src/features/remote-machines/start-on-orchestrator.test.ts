@@ -15,6 +15,7 @@ import { remoteMachinesLoaded } from './remote-machines-slice';
 import {
   selectEffectiveStartOn,
   selectStartOnOptions,
+  selectSubmittedStartOn,
   selectStartOnRows,
 } from './remote-machines-selectors';
 import {
@@ -99,11 +100,13 @@ describe('Start On on an orchestrator', () => {
     for (const remembered of [undefined, START_ON_BACKEND, 'd-gone']) {
       const effective = selectEffectiveStartOn.select(store.state, remembered);
       expect(effective).toBe('d-pc');
-      expect(initialAgentPlacement(effective)).toEqual({
-        target: 'remote',
-        checkout: 'isolated',
-        nodeId: 'd-pc',
-      });
+      expect(initialAgentPlacement(selectSubmittedStartOn.select(store.state, remembered))).toEqual(
+        {
+          target: 'remote',
+          checkout: 'isolated',
+          nodeId: 'd-pc',
+        },
+      );
     }
     // A runner the user chose stays chosen.
     expect(selectEffectiveStartOn.select(store.state, 'd-mac')).toBe('d-mac');
@@ -184,7 +187,9 @@ describe('Start On on a Full backend', () => {
     expect(selectEffectiveStartOn.select(store.state, undefined)).toBe('d-pc');
     const picked = selectEffectiveStartOn.select(store.state, START_ON_HOST);
     expect(picked).toBe(START_ON_HOST);
-    expect(initialAgentPlacement(picked)).toEqual({ target: 'local' });
+    expect(
+      initialAgentPlacement(selectSubmittedStartOn.select(store.state, START_ON_HOST)),
+    ).toEqual({ target: 'local' });
   });
 });
 

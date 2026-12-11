@@ -8,8 +8,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorkspaceCreateProposal } from '$shared/types/proposal';
 import {
   initialAgentPlacement,
+  resolveStartOnChoice,
   START_ON_HOST,
-  startOnSubmitted,
 } from '$features/remote-machines/start-on';
 import { proposalStartOnDefault } from '$lib/components/chat/proposals/proposal-start-on';
 import { buildCreateWorkspaceRequestFromProposal } from '$store/renderer/slices/workspace-operations/utils/workspace-create-proposal';
@@ -33,7 +33,16 @@ describe('a proposal stamped on the host', () => {
   it('creates on a backend with remoteMachines and remoteInitialAgent, without agentNodes', async () => {
     const value = proposalStartOnDefault(proposal, null);
     expect(value).toBe(START_ON_HOST);
-    const placement = initialAgentPlacement(startOnSubmitted(value, value)) ?? null;
+    const { submitted } = resolveStartOnChoice({
+      chosen: value,
+      machines: [],
+      rows: [
+        { id: START_ON_HOST, label: 'Host', platform: null, disabled: false },
+        { id: 'd-mac', label: 'Mac', platform: null, disabled: false },
+      ],
+      keepUnavailable: true,
+    });
+    const placement = initialAgentPlacement(submitted) ?? null;
     expect(placement).toEqual({ target: 'local' });
     const request = buildCreateWorkspaceRequestFromProposal(
       proposal,

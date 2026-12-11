@@ -12,9 +12,8 @@
     START_ON_HOST,
     startOnBackendLabel,
     startOnCloudMachineId,
-    startOnDefault,
+    resolveStartOnChoice,
     startOnRowsWithCloud,
-    startOnSubmitted,
     startOnWithoutLocalRunner,
     type StartOnPlacement,
   } from '$features/remote-machines/start-on';
@@ -32,7 +31,7 @@
     selectCloudEntriesSupported,
   } from '$features/cloud-machines/cloud-machines-selectors';
   import { cloudProviderName, cloudProviderOfEntryId } from '$shared/types/cloud-machines';
-  import { proposalStartOnChoices, resolveImplicitE2b } from './proposal-start-on';
+  import { proposalStartOnChoices } from './proposal-start-on';
 
   interface Props {
     /** Selected Start on id (`''` = the backend). */
@@ -65,7 +64,6 @@
   const rows$ = selectStartOnRows();
   const machines$ = selectRemoteMachines();
   // A proposer on the backend's own local runner runs on this computer.
-  const chosen = $derived(startOnWithoutLocalRunner(value, $machines$));
   const chosenDefault = $derived(startOnWithoutLocalRunner(defaultValue, $machines$));
   const providerRefStore = writable<string | undefined>(undefined);
   $effect(() => {
@@ -91,14 +89,16 @@
       : startOnBackendLabel($rows$, $hostLabel$),
   );
   // No stamp, or the host on a host without its own row: the first usable row in its order.
-  const effective = $derived(
-    backendOnly
-      ? START_ON_BACKEND
-      : chosen === START_ON_BACKEND ||
-          (chosen === START_ON_HOST && !$rows$.some((option) => option.id === START_ON_HOST))
-        ? startOnDefault(startOnRowsWithCloud($rows$, $cloud$))
-        : resolveImplicitE2b(chosen, $rows$),
+  const resolved = $derived(
+    resolveStartOnChoice({
+      chosen: value,
+      machines: $machines$,
+      rows: startOnRowsWithCloud($rows$, $cloud$),
+      hidden: backendOnly,
+      keepUnavailable: true,
+    }),
   );
+  const effective = $derived(resolved.shown);
   function missingLabelFor(id: string): string {
     const entryId = startOnCloudMachineId(id);
     return entryId
@@ -130,7 +130,7 @@
     unavailable = active && choices.unavailable !== null;
     // With nothing to choose the card starts on the backend: say so, so no payload placement wins.
     placement = active
-      ? (initialAgentPlacement(startOnSubmitted(chosen, effective), {
+      ? (initialAgentPlacement(resolved.submitted, {
           cloudEntries: $cloudEntries$,
           providerOf: (id) => $savedEntries$.find((entry) => entry.id === id)?.provider,
         }) ?? null)

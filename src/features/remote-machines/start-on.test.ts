@@ -24,6 +24,9 @@ const machine = (id: string, extra: Partial<RemoteMachine> = {}): RemoteMachine 
   ...extra,
 });
 
+/** A Start On id the user picked, as sent. */
+const picked = (id: string) => startOnSubmitted(id, id);
+
 describe('startOnOptions', () => {
   it('lists the backend first, then each machine, disabling unusable ones with a reason', () => {
     const options = startOnOptions({
@@ -116,14 +119,14 @@ describe('resolveStartOn', () => {
 
 describe('initialAgentPlacement', () => {
   it('is the closed remote placement for a machine and absent for the backend', () => {
-    expect(initialAgentPlacement('mac')).toEqual({
+    expect(initialAgentPlacement(picked('mac'))).toEqual({
       target: 'remote',
       checkout: 'isolated',
       nodeId: 'mac',
     });
-    expect(initialAgentPlacement(START_ON_BACKEND)).toBeUndefined();
+    expect(initialAgentPlacement(picked(START_ON_BACKEND))).toBeUndefined();
     // The host chosen explicitly is sent, so the backend doesn't walk its order.
-    expect(initialAgentPlacement(START_ON_HOST)).toEqual({ target: 'local' });
+    expect(initialAgentPlacement(picked(START_ON_HOST))).toEqual({ target: 'local' });
     // A default that lands on the host stays no placement; only a picked host is sent.
     expect(startOnSubmitted(undefined, START_ON_HOST)).toBe(START_ON_BACKEND);
     expect(startOnSubmitted('', START_ON_HOST)).toBe(START_ON_BACKEND);

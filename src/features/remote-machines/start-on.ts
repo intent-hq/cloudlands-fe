@@ -266,6 +266,7 @@ export function startOnWithoutLocalRunner(id: string, machines: readonly RemoteM
  * A remembered choice while it is still usable, else the default: the first
  * usable row of `rows` (the ordered Start On rows, see {@link startOnDefault}),
  * or the backend without rows.
+ * @internal
  */
 export function resolveStartOn(
   chosen: string | undefined,
@@ -286,13 +287,80 @@ export function resolveStartOn(
 }
 
 /**
+ * An E2B stamp without `cloudMachineId` means the only saved entry, else the
+ * legacy "e2b" entry (PROTOCOL workspace.md "Proposer placement").
+ * @internal
+ */
+export function resolveImplicitE2b(value: string, options: readonly StartOnOption[]): string {
+  if (value !== START_ON_E2B || options.some((option) => option.id === START_ON_E2B)) return value;
+  const entries = options.filter((option) => option.kind === 'cloud');
+  return entries.length === 1 ? entries[0].id : value;
+}
+
+declare const submittedStartOnBrand: unique symbol;
+
+/**
+ * A Start On id ready to send, which {@link initialAgentPlacement} requires.
+ * App code gets one only from {@link resolveStartOnChoice}, so a raw choice (a
+ * local runner's id, a default that lands on the host) fails the type check.
+ * {@link startOnSubmitted} is exported only as a test seam.
+ */
+export type SubmittedStartOn = string & { readonly [submittedStartOnBrand]: true };
+
+/**
  * The Start On id to submit: the effective row, except that a default that
  * lands on the host is sent as no placement, so the backend can still pass
  * over the host (a provider turned off there) as it walks its order. Only a
  * host the user picked is sent as `{ target: "local" }`.
+ * @internal
  */
-export function startOnSubmitted(chosen: string | undefined, effective: string): string {
-  return effective === START_ON_HOST && chosen !== START_ON_HOST ? START_ON_BACKEND : effective;
+export function startOnSubmitted(chosen: string | undefined, effective: string): SubmittedStartOn {
+  return (
+    effective === START_ON_HOST && chosen !== START_ON_HOST ? START_ON_BACKEND : effective
+  ) as SubmittedStartOn;
+}
+
+/** A Start On choice as shown and as sent. */
+export interface ResolvedStartOn {
+  /** The row the picker shows. */
+  shown: string;
+  /** The id {@link initialAgentPlacement} turns into the request's placement. */
+  submitted: SubmittedStartOn;
+}
+
+/**
+ * The one place a Start On choice becomes what is shown and what is sent. A
+ * choice of the backend's own local runner is the host the user picked.
+ * `rows` are the ordered Start On rows with each cloud row's availability.
+ * `hidden` (no row, or a create that can only start on the backend) shows and
+ * sends the backend. `keepUnavailable` is the proposal card: it keeps a
+ * stamped row that can't start an agent now, so the card can say why, and
+ * resolves an implicit E2B stamp.
+ */
+export function resolveStartOnChoice({
+  chosen,
+  machines,
+  cloud,
+  rows,
+  hidden = false,
+  keepUnavailable = false,
+}: {
+  chosen: string | undefined;
+  machines: readonly RemoteMachine[];
+  cloud?: StartOnCloud | null;
+  rows: readonly StartOnOption[];
+  hidden?: boolean;
+  keepUnavailable?: boolean;
+}): ResolvedStartOn {
+  const picked = chosen && startOnWithoutLocalRunner(chosen, machines);
+  const shown = hidden
+    ? START_ON_BACKEND
+    : !keepUnavailable
+      ? resolveStartOn(picked, machines, cloud, rows)
+      : !picked || (picked === START_ON_HOST && !rows.some((row) => row.id === START_ON_HOST))
+        ? startOnDefault(rows)
+        : resolveImplicitE2b(picked, rows);
+  return { shown, submitted: startOnSubmitted(picked, shown) };
 }
 
 /**
@@ -305,7 +373,7 @@ export type StartOnPlacement =
   | { target: 'e2b' | 'cloud'; checkout: 'isolated'; cloudMachineId?: string };
 
 export function initialAgentPlacement(
-  machineId: string | undefined,
+  machineId: SubmittedStartOn | undefined,
   {
     cloudEntries = false,
     providerOf,
