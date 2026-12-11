@@ -1,4 +1,11 @@
-import { selectPrincipalConnectionContext } from '$store/renderer/slices/principal/principal-selectors';
+import {
+  selectIsOrchestratorBackend,
+  selectPrincipalConnectionContext,
+} from '$store/renderer/slices/principal/principal-selectors';
+import {
+  selectProviderCatalogEntries,
+  selectProviderCatalogLoaded,
+} from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
 import { store } from '$store/renderer/store';
 /**
  * Provider Availability Client
@@ -9,7 +16,10 @@ import { store } from '$store/renderer/store';
 
 import { invoke } from '$lib/electron-bridge';
 import { createLogger } from '$lib/utils/client-logger';
-import { getAvailableIdsFromResult } from '$shared/types/provider-availability';
+import {
+  getAvailableIdsFromResult,
+  PROVIDER_AVAILABILITY_KEY_TO_ID,
+} from '$shared/types/provider-availability';
 import { PROVIDERS_CHANNELS } from '$shared/ipc/channels';
 
 const logger = createLogger('ProviderAvailabilityClient');
@@ -84,6 +94,8 @@ export async function getProviderAvailability(): Promise<ProviderAvailabilityRes
     return getDefaultResult();
   }
 
+  if (selectIsOrchestratorBackend.select(store.state)) return orchestratorAvailability();
+
   const connection = selectPrincipalConnectionContext.select(store.state);
   if (inFlight && inFlight.connection === connection) {
     logger.debug('Joining in-flight provider availability request');
@@ -134,6 +146,36 @@ export async function getProviderAvailability(): Promise<ProviderAvailabilityRes
 
   inFlight = { connection, token, promise };
   return promise;
+}
+
+/**
+ * An orchestrator checks no provider CLI, so its probe finds none: every
+ * catalog provider the daemon shows counts as available with no sign-in
+ * verdict, and each machine decides what it runs (see
+ * `selectProviderStatusMap`). A row the daemon hides (`visible: false`)
+ * stays unavailable, as a probe reports it. Unknown (throws) until the
+ * catalog loads.
+ */
+function orchestratorAvailability(): ProviderAvailabilityResult {
+  if (!selectProviderCatalogLoaded.select(store.state)) {
+    throw new Error('Provider catalog not loaded');
+  }
+  const shown = new Set(
+    selectProviderCatalogEntries
+      .select(store.state)
+      .filter((entry) => entry.visible)
+      .map((entry) => entry.id),
+  );
+  const providers = Object.fromEntries(
+    Object.entries(PROVIDER_AVAILABILITY_KEY_TO_ID).map(([key, id]) => [
+      key,
+      { available: shown.has(id) },
+    ]),
+  ) as ProviderAvailabilityResult['providers'];
+  return {
+    hasAnyProvider: Object.values(providers).some((status) => status.available),
+    providers,
+  };
 }
 
 /**

@@ -14,6 +14,7 @@ import {
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 
 import type { CompactWorkspaceInitializerFormState } from '$store/renderer/slices/workspace-initializer/workspace-initializer-types';
 import { createWorkspaceInitializationDispatchAdapter } from './workspace-initialization-dispatch.test-helper';
@@ -70,7 +71,25 @@ const mocks = vi.hoisted(() => {
     agentByRepo: {} as Record<string, unknown>,
     // Never resolves: provider availability stays unknown, so it is never
     // clearing evidence — the provider-models catalog below decides validity.
-    getProviderAvailability: vi.fn(() => new Promise(() => {})),
+    getProviderAvailability: vi.fn<() => Promise<unknown>>(() => new Promise(() => {})),
+    // The backend's own probe when it finds no provider CLI (an orchestrator checks none).
+    backendProbe: {
+      hasAnyProvider: false,
+      providers: Object.fromEntries(
+        [
+          'auggie',
+          'claudeCode',
+          'codex',
+          'cortex',
+          'mock',
+          'opencode',
+          'pi',
+          'droid',
+          'grok',
+          'unsloth',
+        ].map((key) => [key, { available: false }]),
+      ),
+    },
   };
 });
 
@@ -326,6 +345,9 @@ vi.mock('$lib/electron-bridge', () => ({
   invoke: vi.fn(async (channel: string) => {
     if (channel === 'system:check-git') {
       return { success: true, data: { available: true, version: '2.44.0' } };
+    }
+    if (channel === 'providers:get-availability') {
+      return { success: true, data: mocks.backendProbe };
     }
     return { success: true, data: null };
   }),
@@ -621,6 +643,27 @@ describe('New Workspace → Start On', () => {
       REPO_KEY,
       expect.objectContaining({ startOnMachineId: '' }),
     ]);
+  });
+
+  // The orchestrator's own probe finds no provider CLI. That is no evidence
+  // against a saved model: the runner decides what it runs.
+  it('keeps a saved model on an orchestrator whose own probe finds no provider', async () => {
+    const actual = await vi.importActual<
+      typeof import('$features/providers/provider-availability.client')
+    >('$features/providers/provider-availability.client');
+    mocks.getProviderAvailability.mockImplementationOnce(actual.getProviderAvailability);
+    mocks.principalState = withBackendDaemonMode(withLegacyPrincipal({}), 'orchestrator');
+    mocks.backendModels = [];
+    const view = await createWith();
+    await waitFor(() => expect(mocks.getProviderAvailability).toHaveBeenCalled());
+    await mocks.getProviderAvailability.mock.results[0].value;
+    await tick();
+    expect(screen.getAllByTestId('picker-selected')[0].textContent).toBe('opus4.6');
+    expect(await submit(view)).toMatchObject({
+      model: 'opus4.6',
+      provider: 'auggie',
+      placement: { nodeId: 'node-mac' },
+    });
   });
 
   it('keeps a new repository on the backend: a remote agent needs a commit', async () => {
