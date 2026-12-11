@@ -159,7 +159,7 @@
     const busy =
       script.runtime.status === 'starting' ||
       script.runtime.status === 'restarting' ||
-      operation?.inFlight === true;
+      operation?.pending === true;
     return {
       scriptId: script.id,
       name: script.name,

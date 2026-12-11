@@ -64,6 +64,7 @@ describe('SidebarBrowserRows', () => {
     expect(userRow.querySelector('[data-sidebar-browser-agent]')).toBeNull();
     const agentIcon = agentRow.querySelector('[data-sidebar-browser-agent="agent-1"]');
     expect(agentIcon).not.toBeNull();
+    expect(agentIcon?.querySelector('[data-agent-avatar]')).not.toBeNull();
     expect(agentIcon?.getAttribute('title')).toBe('Controlled by Web Layout Designer');
   });
 

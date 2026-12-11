@@ -9,6 +9,7 @@ export interface SidebarBrowserEntry {
   hidden: boolean;
   ownerAgentId: string | null;
   ownerName: string | null;
+  ownerSpecialist?: string | null;
 }
 
 function shortenAgentId(ownerAgentId: string): string {
@@ -33,6 +34,11 @@ export function resolveOwnerName(
   return shortenAgentId(ownerAgentId);
 }
 
+function resolveOwnerSpecialist(ownerAgentId: string, agents: AgentSession[]): string | null {
+  const session = agents.find((agent) => String(agent.id) === ownerAgentId);
+  return session?.metadata?.specialist ?? session?.agentMetadata?.specialist ?? null;
+}
+
 /**
  * Flatten visible and hidden browser tabs into sidebar display order: visible
  * tabs keep panel/tab order and hidden (background agent-controlled) tabs
@@ -53,6 +59,7 @@ export function listSidebarBrowserTabs(
       hidden: false,
       ownerAgentId,
       ownerName: ownerAgentId ? resolveOwnerName(ownerAgentId, agents, tab.ownerAgentName) : null,
+      ownerSpecialist: ownerAgentId ? resolveOwnerSpecialist(ownerAgentId, agents) : null,
     });
   }
   for (const tab of hidden) {
@@ -64,6 +71,7 @@ export function listSidebarBrowserTabs(
       hidden: true,
       ownerAgentId,
       ownerName: ownerAgentId ? resolveOwnerName(ownerAgentId, agents, tab.ownerAgentName) : null,
+      ownerSpecialist: ownerAgentId ? resolveOwnerSpecialist(ownerAgentId, agents) : null,
     });
   }
   return entries;

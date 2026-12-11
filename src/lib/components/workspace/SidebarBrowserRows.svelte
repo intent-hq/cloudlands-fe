@@ -1,7 +1,8 @@
 <script lang="ts">
   import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { truncatedTitle } from '$lib/actions/observe-overflow';
-  import { faRobot, faXmark } from '$lib/icons/phosphor-icons';
+  import AgentAvatar from '$features/agent/components/agent-avatar/AgentAvatar.svelte';
+  import { faXmark } from '$lib/icons/phosphor-icons';
   import Fa from 'svelte-fa';
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
@@ -72,16 +73,18 @@
         <div class="relative flex size-6 shrink-0 items-center justify-center">
           {#if entry.ownerAgentId}
             <span
-              class="flex items-center justify-center text-muted-foreground {entry.hidden
-                ? 'opacity-60'
-                : ''} {onCloseTab
+              class="flex items-center justify-center {entry.hidden ? 'opacity-60' : ''} {onCloseTab
                 ? 'group-hover/browser:opacity-0 group-focus-within/browser:opacity-0'
                 : ''}"
               title={agentLabel}
               aria-hidden="true"
               data-sidebar-browser-agent={entry.ownerAgentId}
             >
-              <Fa icon={faRobot} class="size-3" />
+              <AgentAvatar
+                agentId={entry.ownerAgentId}
+                specialist={entry.ownerSpecialist ?? null}
+                variant="compact"
+              />
             </span>
           {/if}
           {#if onCloseTab}
