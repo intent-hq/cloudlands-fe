@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.457.9](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.8...v2.457.9) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* **sandbox:** separate startup timeout and report startup diagnostics ([#5696](https://github.com/intent-hq/cloudlands-fe/issues/5696)) ([1a5b6fe](https://github.com/intent-hq/cloudlands-fe/commit/1a5b6feff9716617dd1a7a355893558d4b4951fb))
+
 ## [2.457.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.7...v2.457.8) (2026-12-11)
 
 
