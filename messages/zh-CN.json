@@ -1226,6 +1226,8 @@
   "chat_streamingStatus_modelUnavailable_title": "模型不可用",
   "chat_streamingStatus_quotaExceeded_hint": "重置后重试，或切换提供商。",
   "chat_streamingStatus_quotaExceeded_hintResetOnly": "重置后重试。",
+  "chat_quotaReset_at": "配额已于 {timestamp} 重置。",
+  "chat_quotaReset_in": "将在 {duration} 后重置。",
   "chat_streamingStatus_quotaExceeded_title": "已达到使用上限",
   "chat_streamingStatus_responseFailed_label": "响应失败",
   "chat_providerError_notFound_label": "找不到该模型或资源。",

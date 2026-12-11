@@ -1226,6 +1226,8 @@
   "chat_streamingStatus_modelUnavailable_title": "Modèle indisponible",
   "chat_streamingStatus_quotaExceeded_hint": "Réessayez après sa réinitialisation ou changez de fournisseur.",
   "chat_streamingStatus_quotaExceeded_hintResetOnly": "Réessayez après sa réinitialisation.",
+  "chat_quotaReset_at": "Quota réinitialisé le {timestamp}.",
+  "chat_quotaReset_in": "Réinitialisation dans {duration}.",
   "chat_streamingStatus_quotaExceeded_title": "Limite d'utilisation atteinte",
   "chat_streamingStatus_responseFailed_label": "Échec de la réponse",
   "chat_providerError_notFound_label": "Le modèle ou la ressource est introuvable.",

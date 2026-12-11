@@ -2643,6 +2643,7 @@
       >
         <StreamingMessageContent
           content={combinedContent}
+          messageTimestamp={message?.timestamp}
           {isStreaming}
           {proseInset}
           {hideToolCalls}

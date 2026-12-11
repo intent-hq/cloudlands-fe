@@ -1226,6 +1226,8 @@
   "chat_streamingStatus_modelUnavailable_title": "Modell nicht verfügbar",
   "chat_streamingStatus_quotaExceeded_hint": "Erneut versuchen, sobald es zurückgesetzt ist, oder Anbieter wechseln.",
   "chat_streamingStatus_quotaExceeded_hintResetOnly": "Erneut versuchen, sobald es zurückgesetzt ist.",
+  "chat_quotaReset_at": "Kontingent zurückgesetzt am {timestamp}.",
+  "chat_quotaReset_in": "Zurücksetzung in {duration}.",
   "chat_streamingStatus_quotaExceeded_title": "Nutzungslimit erreicht",
   "chat_streamingStatus_responseFailed_label": "Antwort fehlgeschlagen",
   "chat_providerError_notFound_label": "Das Modell oder die Ressource wurde nicht gefunden.",

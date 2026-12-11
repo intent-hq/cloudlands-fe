@@ -1226,6 +1226,8 @@
   "chat_streamingStatus_modelUnavailable_title": "Modelo no disponible",
   "chat_streamingStatus_quotaExceeded_hint": "Reinténtalo cuando se restablezca o cambia de proveedor.",
   "chat_streamingStatus_quotaExceeded_hintResetOnly": "Reinténtalo cuando se restablezca.",
+  "chat_quotaReset_at": "La cuota se restableció el {timestamp}.",
+  "chat_quotaReset_in": "Se restablecerá en {duration}.",
   "chat_streamingStatus_quotaExceeded_title": "Límite de uso alcanzado",
   "chat_streamingStatus_responseFailed_label": "Error en la respuesta",
   "chat_providerError_notFound_label": "No se encontró el modelo o el recurso.",

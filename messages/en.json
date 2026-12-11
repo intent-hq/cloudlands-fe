@@ -1224,6 +1224,8 @@
   "chat_streamingStatus_modelUnavailable_title": "Model unavailable",
   "chat_streamingStatus_quotaExceeded_hint": "Retry once it resets, or switch provider.",
   "chat_streamingStatus_quotaExceeded_hintResetOnly": "Retry once it resets.",
+  "chat_quotaReset_at": "Quota reset at {timestamp}.",
+  "chat_quotaReset_in": "Resets in {duration}.",
   "chat_streamingStatus_quotaExceeded_title": "Usage limit reached",
   "chat_streamingStatus_responseFailed_label": "Response failed",
   "chat_providerError_notFound_label": "The model or resource wasn't found.",
