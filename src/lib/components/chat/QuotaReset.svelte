@@ -24,16 +24,20 @@
 
 <div class={inset} data-assistant-prose="quota">
   {warning}
-  <Tooltip.Provider>
-    <Tooltip.Root>
-      <Tooltip.Trigger>
-        {#snippet child({ props })}
-          <time {...props} datetime={date.toISOString()} class="tabular-nums">
-            {remaining > 0 ? `Resets in ${duration(remaining)}` : 'Reset time passed'}.</time
-          >
-        {/snippet}
-      </Tooltip.Trigger>
-      <Tooltip.Content side="bottom">{date.toLocaleString()}</Tooltip.Content>
-    </Tooltip.Root>
-  </Tooltip.Provider>
+  {#if remaining <= 0}
+    Quota reset at <time datetime={date.toISOString()}>{date.toLocaleString()}</time>.
+  {:else}
+    <Tooltip.Provider>
+      <Tooltip.Root>
+        <Tooltip.Trigger>
+          {#snippet child({ props })}
+            <time {...props} datetime={date.toISOString()} class="tabular-nums">
+              Resets in {duration(remaining)}.</time
+            >
+          {/snippet}
+        </Tooltip.Trigger>
+        <Tooltip.Content side="bottom">{date.toLocaleString()}</Tooltip.Content>
+      </Tooltip.Root>
+    </Tooltip.Provider>
+  {/if}
 </div>
