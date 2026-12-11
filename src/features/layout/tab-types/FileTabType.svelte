@@ -1090,7 +1090,7 @@
             {@const visible = isPreviewing && htmlPreviewIsCurrent}
             <iframe
               title={m.ui_viewSettings_htmlPreview_label()}
-              sandbox=""
+              sandbox="allow-scripts allow-forms"
               referrerpolicy="no-referrer"
               srcdoc={htmlPreview.document}
               class="absolute inset-0 block size-full border-0 bg-background"
