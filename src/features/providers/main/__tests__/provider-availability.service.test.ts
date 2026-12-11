@@ -602,6 +602,36 @@ describe('onboarding adapter preparation IPC', () => {
     expect(requestB).not.toHaveBeenCalled();
   });
 
+  it('shares host.providerDiscovery across connect-time capture and PREPARE_ADAPTERS on the same client', async () => {
+    const { setupProviderAvailabilityIPC } = await import('../provider-availability.service');
+    setupProviderAvailabilityIPC();
+    const request = vi.fn(async (method: string) =>
+      method === 'host.providerDiscovery'
+        ? {
+            ...EMPTY_DISCOVERY,
+            providers: [
+              ...EMPTY_DISCOVERY.providers.filter((p) => p.id !== 'claude-code'),
+              { id: 'claude-code', installed: true, resolvedPath: '/usr/bin/npx' },
+            ],
+          }
+        : { accepted: true },
+    );
+    const { requestSharedProviderDiscovery } =
+      await import('../../../../shared/provider-discovery-cache');
+    const sharedClient = {
+      request: request as <T>(method: string, params: unknown) => Promise<T>,
+    };
+    mocks.clientForEvent.mockReturnValue({ client: sharedClient });
+    const prepareHandler = mocks.handlers.get(PROVIDERS_CHANNELS.PREPARE_ADAPTERS)!;
+    await Promise.all([
+      requestSharedProviderDiscovery(sharedClient, { force: true }),
+      prepareHandler({ sender: { id: 7 } }, 'host:1'),
+    ]);
+    expect(request.mock.calls.filter(([method]) => method === 'host.providerDiscovery')).toEqual([
+      ['host.providerDiscovery', {}],
+    ]);
+  });
+
   it('does not perform discovery for a malformed IPC request', async () => {
     const { setupProviderAvailabilityIPC } = await import('../provider-availability.service');
     setupProviderAvailabilityIPC();

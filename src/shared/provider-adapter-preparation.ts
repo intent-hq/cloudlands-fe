@@ -18,23 +18,28 @@ interface PreparationState {
 const eligibleIds = new Set(['claude-code', 'codex', 'pi']);
 
 /** Each owner retains only the current generation of each captured client. */
-export function createProviderAdapterPreparer() {
+export function createProviderAdapterPreparer(options?: {
+  discover?: (client: AdapterPreparationClient, options: { force: boolean }) => Promise<Discovery>;
+}) {
+  const discover =
+    options?.discover ??
+    ((client: AdapterPreparationClient) => client.request<Discovery>('host.providerDiscovery', {}));
   const states = new WeakMap<AdapterPreparationClient, PreparationState>();
   return function prepare(client: AdapterPreparationClient, context: string): Promise<void> {
-    let state = states.get(client);
-    if (!state || state.context !== context) {
-      state = { context, attempted: new Set(), unsupported: false };
-      states.set(client, state);
+    const existing = states.get(client);
+    const initialRun = !existing || existing.context !== context;
+    const current: PreparationState = initialRun
+      ? { context, attempted: new Set(), unsupported: false }
+      : existing;
+    if (initialRun) states.set(client, current);
+    if (current.unsupported) return Promise.resolve();
+    if (current.discovery) {
+      current.refreshRequested = true;
+      return current.discovery;
     }
-    if (state.unsupported) return Promise.resolve();
-    if (state.discovery) {
-      state.refreshRequested = true;
-      return state.discovery;
-    }
-    const current = state;
-    const run = async () => {
+    const run = async (force: boolean) => {
       try {
-        const discovery = await client.request<Discovery>('host.providerDiscovery', {});
+        const discovery = await discover(client, { force });
         if (states.get(client) !== current || current.unsupported) return;
         const providerIds = [
           ...new Set(
@@ -58,11 +63,13 @@ export function createProviderAdapterPreparer() {
       }
     };
     const drainRefreshes = async () => {
+      let force = !initialRun;
       do {
         // Coalesce refreshes received during a probe into one trailing probe.
         // Its snapshot can include CLIs installed after the current probe began.
         current.refreshRequested = false;
-        await run();
+        await run(force);
+        force = true;
       } while (current.refreshRequested && states.get(client) === current && !current.unsupported);
     };
     current.discovery = drainRefreshes().finally(() => {

@@ -12,24 +12,37 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const authority = vi.hoisted(() => ({ state: {} as object }));
-const providerLifecycle = vi.hoisted(() => ({
-  notification: undefined as
-    ((notification: { method: string; params?: unknown }) => void) | undefined,
-  reconnected: undefined as (() => void) | undefined,
-}));
+const providerLifecycle = vi.hoisted(() => {
+  const notifications = new Set<(notification: { method: string; params?: unknown }) => void>();
+  const reconnected = new Set<() => void>();
+  return {
+    addNotification(handler: (notification: { method: string; params?: unknown }) => void) {
+      notifications.add(handler);
+      return () => {
+        notifications.delete(handler);
+      };
+    },
+    addReconnected(handler: () => void) {
+      reconnected.add(handler);
+      return () => {
+        reconnected.delete(handler);
+      };
+    },
+    notification(notification: { method: string; params?: unknown }) {
+      for (const handler of notifications) handler(notification);
+    },
+    reconnected() {
+      for (const handler of reconnected) handler();
+    },
+  };
+});
 
 // FAKE transport only: the daemon bridge is mocked so no IPC ever fires.
 vi.mock('$lib/client/live/backend-transport', async () =>
   (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
     backendRequest: vi.fn(),
-    onBackendNotification: vi.fn((handler) => {
-      providerLifecycle.notification = handler;
-      return () => {};
-    }),
-    onBackendReconnected: vi.fn((handler) => {
-      providerLifecycle.reconnected = handler;
-      return () => {};
-    }),
+    onBackendNotification: vi.fn((handler) => providerLifecycle.addNotification(handler)),
+    onBackendReconnected: vi.fn((handler) => providerLifecycle.addReconnected(handler)),
   }),
 );
 

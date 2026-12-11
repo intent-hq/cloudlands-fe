@@ -55,6 +55,7 @@ import {
   hostRequirementsReset,
 } from '$store/renderer/slices/host-requirements/host-requirements-slice';
 import { hostRequirementsSaga } from '$store/renderer/slices/host-requirements/sagas/host-requirements-saga';
+import { invalidateProviderDiscovery } from '$features/providers/provider-discovery.client';
 import ProviderCliVersionToast, {
   resetProviderCliVersionToastSession,
 } from './ProviderCliVersionToast.svelte';
@@ -109,6 +110,7 @@ function startSaga() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  invalidateProviderDiscovery();
   resetProviderCliVersionToastSession();
   mocks.state = withHostPrincipal({ hostRequirements: initialState });
   (page as unknown as { set(value: unknown): void }).set({

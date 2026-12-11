@@ -195,6 +195,7 @@ describe('daemon request budgets', () => {
       ...ONE_FULL_LIST,
       'agent.pendingPermissions': 1,
       'client.hello': 1,
+      'host.providerDiscovery': 1,
       'prMonitor.list': 2,
     });
 
@@ -217,6 +218,7 @@ describe('daemon request budgets', () => {
       'prMonitor.list': 0,
       'scriptMonitor.list': 0,
       'host.executionContext': 0,
+      'host.providerDiscovery': 0,
       'settings.get': 1,
     });
 

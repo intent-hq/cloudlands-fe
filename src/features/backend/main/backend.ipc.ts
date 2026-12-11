@@ -8,6 +8,11 @@ import { createChatDraftBroker } from '../../../shared/chat-draft-broker';
 import { DRAFT_SYNC_METHOD, DRAFT_SYNC_CHANGED } from '../../../shared/types/chat-draft-sync';
 import { buildConfigForRecord, ConnectionSecretUnavailableError } from './connection-config';
 import { collectListPages } from '$shared/paged-list';
+import {
+  invalidateSharedProviderDiscovery,
+  isProviderDiscoveryInvalidatingEvent,
+  requestSharedProviderDiscovery,
+} from '../../../shared/provider-discovery-cache';
 import { collaborationMachineName } from '../../../shared/collaboration-machine-name';
 import { assertNormalAppOperation, isIsolatedTestBuild } from '../../../main/isolated-test-profile';
 import { mainEvents } from '../../../main/main-events';
@@ -2390,6 +2395,9 @@ function createAdditionalBackendClient(
     // subscription (the renderer's, on the backend a window uses — where
     // provider settings are edited) receive it; other rows refresh on their
     // next reconnect.
+    if (isProviderDiscoveryInvalidatingEvent(notification)) {
+      invalidateSharedProviderDiscovery(instance);
+    }
     if (isExecutionContextChangedEvent(notification)) {
       void captureConnectedEnabledProvidersOwned(id);
     }
@@ -2412,6 +2420,7 @@ function createAdditionalBackendClient(
   instance.on('status', (status: ConnectionStatus) => {
     if (backendClients.get(id) !== instance) return;
     if (status !== 'connected') {
+      invalidateSharedProviderDiscovery(instance);
       retireDraftBroker(instance);
       if (id === LOCAL_CONNECTION_ID) {
         localIdentityGeneration++;
@@ -3227,7 +3236,10 @@ async function captureConnectedProvidersOriginal(id: string, owner?: PoolOwner):
     // Bind this owner to the member before any await, like the hostname capture.
     poolClient(owner, client);
     if (id !== LOCAL_CONNECTION_ID && (await guestSessionsStore.findById(id))) return;
-    const result = await poolRequest(owner, client, 'host.providerDiscovery', {});
+    const result = await requestSharedProviderDiscovery(client, {
+      force: true,
+      request: () => poolRequest(owner, client, 'host.providerDiscovery', {}),
+    });
     if (backendClients.get(id) !== client) return;
     const providers = extractInstalledProviders(result);
     if (providers) connectedInstalledProviders.set(id, providers);
