@@ -23,6 +23,7 @@ describe('automatic input classification', () => {
     ['event_notification', 'workspace'],
     ['agent_message', 'agent'],
     ['chief_message', 'chief'],
+    ['lineage_message', 'lineage'],
     ['hook_wake', 'hook'],
     ['pr_monitor_wake', 'pr'],
     ['script_monitor_wake', 'script'],

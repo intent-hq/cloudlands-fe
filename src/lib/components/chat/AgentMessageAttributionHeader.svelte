@@ -58,6 +58,10 @@
     readOnly?: boolean;
     /** Workspace owning the viewed conversation (route workspace when omitted). */
     conversationWorkspaceId?: string | null;
+    /** Hide the expand/collapse toggle when rendered inside an already-opened update body. */
+    showToggle?: boolean;
+    /** Render only when the confirmed attribution is cross-workspace (`lineage` or `chief`). */
+    crossWorkspaceOnly?: boolean;
     /** Optional class name */
     class?: string;
   }
@@ -73,6 +77,8 @@
     specialist = null,
     readOnly = false,
     conversationWorkspaceId = null,
+    showToggle = true,
+    crossWorkspaceOnly = false,
     class: className = '',
   }: Props = $props();
 
@@ -202,200 +208,204 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events (pinned activation also lives on the sibling buttons) -->
 <!-- svelte-ignore a11y_no_static_element_interactions (only enlarges the pinned buttons' hit area) -->
-<div
-  class={cn(
-    subtle ? WAKE_INLINE_DISCLOSURE_ROW_CLASS : SUBSCRIPTION_DISCLOSURE_ROW_CLASS,
-    subtle ? '[&_[data-slot=button]]:h-auto!' : 'h-auto! py-1.5! [&_[data-slot=button]]:h-auto!',
-    className,
-  )}
-  data-testid="agent-message-disclosure-header"
-  onclick={onPinnedActivate ? () => onPinnedActivate?.() : undefined}
->
-  {#if shown.kind === 'lineage'}
-    <span
-      class="flex min-w-0 shrink items-center gap-x-2 gap-y-1 flex-wrap"
-      style="max-width: calc(100% - 2.5rem);"
-    >
-      {#if lineageLinks || onPinnedActivate}
-        <Button
-          type="button"
-          variant="plain"
-          class="{SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 max-w-full min-w-0 shrink cursor-pointer items-center gap-2 rounded border-none bg-transparent p-0 text-left font-[inherit] whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          truncateLabel={false}
-          onclick={(event: MouseEvent) => handleLineageLink(event, lineageLinks?.agentUrl)}
-          ondblclick={(event: MouseEvent) => event.stopPropagation()}
-          title={onPinnedActivate && !senderNavigates
-            ? m.chat_stickyMessageHeader_scrollToPrevious_title()
-            : m.chat_msgAttribution_openWorkspaceAgent_title({
-                name: shown.displayName,
-                workspace: lineageWorkspaceTitle,
-              })}
-          data-testid="agent-message-attribution"
-        >
-          {@render lineageSender(shown.displayName)}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="compact"
-          class="h-auto! min-h-6 max-w-full min-w-0 shrink gap-1.5 rounded px-2 py-0.5 type-caption text-muted-foreground!"
-          onclick={(event: MouseEvent) => handleLineageLink(event, lineageLinks?.workspaceUrl)}
-          ondblclick={(event: MouseEvent) => event.stopPropagation()}
-          title={onPinnedActivate && !senderNavigates
-            ? m.chat_stickyMessageHeader_scrollToPrevious_title()
-            : m.chat_msgAttribution_openWorkspace_title({ workspace: lineageWorkspaceTitle })}
-          data-testid="agent-message-workspace"
-          data-workspace-id={shown.fromWorkspaceId}
-        >
-          {@render lineageWorkspace()}
-        </Button>
-      {:else}
-        <span
-          class="{SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 max-w-full min-w-0 items-center gap-2 text-left"
-          data-testid="agent-message-attribution"
-        >
-          {@render lineageSender(shown.displayName)}
-        </span>
-        <span
-          class="flex min-h-6 max-w-full min-w-0 items-center gap-1.5 rounded border border-border px-2 py-0.5 type-caption text-muted-foreground"
-          data-testid="agent-message-workspace"
-          data-workspace-id={shown.fromWorkspaceId}
-        >
-          {@render lineageWorkspace()}
-        </span>
-      {/if}
-    </span>
-  {:else if shown.kind === 'chief' && shown.sourceUrl && (!onPinnedActivate || senderNavigates)}
-    <a
-      class="flex min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded text-left font-[inherit] text-muted-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      style="max-width: calc(100% - 2.5rem);"
-      href={shown.sourceUrl}
-      onclick={handleSourceClick}
-      ondblclick={(event) => event.stopPropagation()}
-      title={m.chat_msgAttribution_openSource_title()}
-      data-testid="agent-message-attribution"
-    >
-      <span
-        class={SUBSCRIPTION_LEADING_COLUMN_CLASS}
-        aria-hidden="true"
-        data-testid="agent-message-avatar-column"
-        data-agent-message-leading-identity
-      >
-        <AgentAvatarWithState
-          agentId={shown.fromAgentId}
-          specialist={senderSpecialist}
-          provider={$senderProvider$}
-          state={senderAvatarState}
-          variant="standard"
-        />
-      </span>
-      <span
-        class="{subtle
-          ? 'truncate font-medium'
-          : 'font-normal wrap-anywhere whitespace-normal'} min-w-0 text-muted-foreground"
-      >
-        {displayName}
-      </span>
-    </a>
-  {:else if shown.kind === 'chief'}
-    <span
-      class="flex min-w-0 shrink-0 items-center gap-2 text-left font-[inherit] text-muted-foreground"
-      style="max-width: calc(100% - 2.5rem);"
-      data-testid="agent-message-attribution"
-    >
-      <span
-        class={SUBSCRIPTION_LEADING_COLUMN_CLASS}
-        aria-hidden="true"
-        data-testid="agent-message-avatar-column"
-        data-agent-message-leading-identity
-      >
-        <AgentAvatarWithState
-          agentId={shown.fromAgentId}
-          specialist={senderSpecialist}
-          provider={$senderProvider$}
-          state={senderAvatarState}
-          variant="standard"
-        />
-      </span>
-      <span
-        class="{subtle
-          ? 'truncate font-medium'
-          : 'font-normal wrap-anywhere whitespace-normal'} min-w-0 text-muted-foreground"
-      >
-        {displayName}
-      </span>
-    </span>
-  {:else}
-    <Button
-      type="button"
-      variant="plain"
-      class="{subtle
-        ? 'type-caption'
-        : SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded border-none bg-transparent p-0 text-left font-[inherit] whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      truncateLabel={false}
-      style="max-width: calc(100% - 2.5rem);"
-      onclick={handleClick}
-      ondblclick={(event) => event.stopPropagation()}
-      title={onPinnedActivate && !senderNavigates
-        ? m.chat_stickyMessageHeader_scrollToPrevious_title()
-        : m.chat_msgAttribution_openAgent_title({ name: displayName })}
-      data-testid="agent-message-attribution"
-    >
-      <span
-        class={SUBSCRIPTION_LEADING_COLUMN_CLASS}
-        aria-hidden="true"
-        data-testid="agent-message-avatar-column"
-        data-agent-message-leading-identity
-      >
-        <AgentAvatarWithState
-          agentId={shown.fromAgentId}
-          specialist={senderSpecialist}
-          provider={$senderProvider$}
-          state={senderAvatarState}
-          variant="standard"
-        />
-      </span>
-      <span
-        class="{subtle
-          ? 'truncate font-medium'
-          : 'font-normal wrap-anywhere whitespace-normal'} min-w-0 text-muted-foreground"
-        data-testid="agent-message-actor-name"
-      >
-        {displayName}
-      </span>
-    </Button>
-  {/if}
-  <Button
-    type="button"
-    variant="plain"
-    class="{subtle
-      ? 'type-caption'
-      : SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden rounded border-none bg-transparent p-0 text-left font-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    onclick={handleToggle}
-    ondblclick={(event) => event.stopPropagation()}
-    aria-expanded={onPinnedActivate ? undefined : expanded}
-    aria-controls={onPinnedActivate ? undefined : controlsId}
-    aria-label={onPinnedActivate
-      ? m.chat_stickyMessageHeader_scrollToPrevious_title()
-      : m.chat_msgAttribution_sentMessage_after()}
-    data-testid="agent-message-disclosure-toggle"
+{#if !crossWorkspaceOnly || shown.kind === 'lineage' || shown.kind === 'chief'}
+  <div
+    class={cn(
+      subtle ? WAKE_INLINE_DISCLOSURE_ROW_CLASS : SUBSCRIPTION_DISCLOSURE_ROW_CLASS,
+      subtle ? '[&_[data-slot=button]]:h-auto!' : 'h-auto! py-1.5! [&_[data-slot=button]]:h-auto!',
+      className,
+    )}
+    data-testid="agent-message-disclosure-header"
+    onclick={onPinnedActivate ? () => onPinnedActivate?.() : undefined}
   >
-    <span class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap">
-      <span class="min-w-0 shrink truncate" data-testid="agent-message-status">
-        {m.chat_msgAttribution_sentMessage_after()}
-      </span>
-    </span>
-    {#if !subtle}<span
-        class="inline-flex h-6 w-6 shrink-0 items-center justify-center"
-        data-testid="agent-message-chevron-column"
+    {#if shown.kind === 'lineage'}
+      <span
+        class="flex min-w-0 shrink items-center gap-x-2 gap-y-1 flex-wrap"
+        style={showToggle ? 'max-width: calc(100% - 2.5rem);' : undefined}
       >
-        <Fa
-          icon={faChevronDown}
-          size={16}
-          class="{SUBSCRIPTION_CHEVRON_SIZE_CLASS} {SUBSCRIPTION_CHEVRON_CLASS} {expanded
-            ? ''
-            : 'rotate-90'}"
-        />
-      </span>{/if}
-  </Button>
-</div>
+        {#if lineageLinks || onPinnedActivate}
+          <Button
+            type="button"
+            variant="plain"
+            class="{SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 max-w-full min-w-0 shrink cursor-pointer items-center gap-2 rounded border-none bg-transparent p-0 text-left font-[inherit] whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            truncateLabel={false}
+            onclick={(event: MouseEvent) => handleLineageLink(event, lineageLinks?.agentUrl)}
+            ondblclick={(event: MouseEvent) => event.stopPropagation()}
+            title={onPinnedActivate && !senderNavigates
+              ? m.chat_stickyMessageHeader_scrollToPrevious_title()
+              : m.chat_msgAttribution_openWorkspaceAgent_title({
+                  name: shown.displayName,
+                  workspace: lineageWorkspaceTitle,
+                })}
+            data-testid="agent-message-attribution"
+          >
+            {@render lineageSender(shown.displayName)}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="compact"
+            class="h-auto! min-h-6 max-w-full min-w-0 shrink gap-1.5 rounded px-2 py-0.5 type-caption text-muted-foreground!"
+            onclick={(event: MouseEvent) => handleLineageLink(event, lineageLinks?.workspaceUrl)}
+            ondblclick={(event: MouseEvent) => event.stopPropagation()}
+            title={onPinnedActivate && !senderNavigates
+              ? m.chat_stickyMessageHeader_scrollToPrevious_title()
+              : m.chat_msgAttribution_openWorkspace_title({ workspace: lineageWorkspaceTitle })}
+            data-testid="agent-message-workspace"
+            data-workspace-id={shown.fromWorkspaceId}
+          >
+            {@render lineageWorkspace()}
+          </Button>
+        {:else}
+          <span
+            class="{SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 max-w-full min-w-0 items-center gap-2 text-left"
+            data-testid="agent-message-attribution"
+          >
+            {@render lineageSender(shown.displayName)}
+          </span>
+          <span
+            class="flex min-h-6 max-w-full min-w-0 items-center gap-1.5 rounded border border-border px-2 py-0.5 type-caption text-muted-foreground"
+            data-testid="agent-message-workspace"
+            data-workspace-id={shown.fromWorkspaceId}
+          >
+            {@render lineageWorkspace()}
+          </span>
+        {/if}
+      </span>
+    {:else if shown.kind === 'chief' && shown.sourceUrl && (!onPinnedActivate || senderNavigates)}
+      <a
+        class="flex min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded text-left font-[inherit] text-muted-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        style={showToggle ? 'max-width: calc(100% - 2.5rem);' : undefined}
+        href={shown.sourceUrl}
+        onclick={handleSourceClick}
+        ondblclick={(event) => event.stopPropagation()}
+        title={m.chat_msgAttribution_openSource_title()}
+        data-testid="agent-message-attribution"
+      >
+        <span
+          class={SUBSCRIPTION_LEADING_COLUMN_CLASS}
+          aria-hidden="true"
+          data-testid="agent-message-avatar-column"
+          data-agent-message-leading-identity
+        >
+          <AgentAvatarWithState
+            agentId={shown.fromAgentId}
+            specialist={senderSpecialist}
+            provider={$senderProvider$}
+            state={senderAvatarState}
+            variant="standard"
+          />
+        </span>
+        <span
+          class="{subtle
+            ? 'truncate font-medium'
+            : 'font-normal wrap-anywhere whitespace-normal'} min-w-0 text-muted-foreground"
+        >
+          {displayName}
+        </span>
+      </a>
+    {:else if shown.kind === 'chief'}
+      <span
+        class="flex min-w-0 shrink-0 items-center gap-2 text-left font-[inherit] text-muted-foreground"
+        style={showToggle ? 'max-width: calc(100% - 2.5rem);' : undefined}
+        data-testid="agent-message-attribution"
+      >
+        <span
+          class={SUBSCRIPTION_LEADING_COLUMN_CLASS}
+          aria-hidden="true"
+          data-testid="agent-message-avatar-column"
+          data-agent-message-leading-identity
+        >
+          <AgentAvatarWithState
+            agentId={shown.fromAgentId}
+            specialist={senderSpecialist}
+            provider={$senderProvider$}
+            state={senderAvatarState}
+            variant="standard"
+          />
+        </span>
+        <span
+          class="{subtle
+            ? 'truncate font-medium'
+            : 'font-normal wrap-anywhere whitespace-normal'} min-w-0 text-muted-foreground"
+        >
+          {displayName}
+        </span>
+      </span>
+    {:else}
+      <Button
+        type="button"
+        variant="plain"
+        class="{subtle
+          ? 'type-caption'
+          : SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded border-none bg-transparent p-0 text-left font-[inherit] whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        truncateLabel={false}
+        style="max-width: calc(100% - 2.5rem);"
+        onclick={handleClick}
+        ondblclick={(event) => event.stopPropagation()}
+        title={onPinnedActivate && !senderNavigates
+          ? m.chat_stickyMessageHeader_scrollToPrevious_title()
+          : m.chat_msgAttribution_openAgent_title({ name: displayName })}
+        data-testid="agent-message-attribution"
+      >
+        <span
+          class={SUBSCRIPTION_LEADING_COLUMN_CLASS}
+          aria-hidden="true"
+          data-testid="agent-message-avatar-column"
+          data-agent-message-leading-identity
+        >
+          <AgentAvatarWithState
+            agentId={shown.fromAgentId}
+            specialist={senderSpecialist}
+            provider={$senderProvider$}
+            state={senderAvatarState}
+            variant="standard"
+          />
+        </span>
+        <span
+          class="{subtle
+            ? 'truncate font-medium'
+            : 'font-normal wrap-anywhere whitespace-normal'} min-w-0 text-muted-foreground"
+          data-testid="agent-message-actor-name"
+        >
+          {displayName}
+        </span>
+      </Button>
+    {/if}
+    {#if showToggle}
+      <Button
+        type="button"
+        variant="plain"
+        class="{subtle
+          ? 'type-caption'
+          : SUBSCRIPTION_ROW_TYPOGRAPHY_CLASS} flex min-h-6 min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden rounded border-none bg-transparent p-0 text-left font-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onclick={handleToggle}
+        ondblclick={(event) => event.stopPropagation()}
+        aria-expanded={onPinnedActivate ? undefined : expanded}
+        aria-controls={onPinnedActivate ? undefined : controlsId}
+        aria-label={onPinnedActivate
+          ? m.chat_stickyMessageHeader_scrollToPrevious_title()
+          : m.chat_msgAttribution_sentMessage_after()}
+        data-testid="agent-message-disclosure-toggle"
+      >
+        <span class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap">
+          <span class="min-w-0 shrink truncate" data-testid="agent-message-status">
+            {m.chat_msgAttribution_sentMessage_after()}
+          </span>
+        </span>
+        {#if !subtle}<span
+            class="inline-flex h-6 w-6 shrink-0 items-center justify-center"
+            data-testid="agent-message-chevron-column"
+          >
+            <Fa
+              icon={faChevronDown}
+              size={16}
+              class="{SUBSCRIPTION_CHEVRON_SIZE_CLASS} {SUBSCRIPTION_CHEVRON_CLASS} {expanded
+                ? ''
+                : 'rotate-90'}"
+            />
+          </span>{/if}
+      </Button>
+    {/if}
+  </div>
+{/if}

@@ -296,6 +296,7 @@ describe('live request timeline', () => {
     'event_notification',
     'agent_message',
     'chief_message',
+    'lineage_message',
     'hook_wake',
     'pr_monitor_wake',
     'script_monitor_wake',
@@ -351,6 +352,56 @@ describe('live request timeline', () => {
       'notice',
     ]);
     expect(entries[2]).toMatchObject({ input: null, messages: [input[3]] });
+    expect(entries.flatMap(sources)).toEqual(input);
+  });
+
+  it.each(['provider_returned', 'provider_failover', 'provider_auto_selected'] as const)(
+    'keeps turn-internal %s notices attached to the active update section and reply',
+    (switchType) => {
+      const lineage = message('lineage-in', 'user', {
+        type: 'lineage_message',
+        fromAgentId: 'agent-remote',
+        fromAgentName: 'Builder, workspace other-ws "Other"',
+        fromWorkspaceId: 'other-ws',
+        senderVerified: true,
+      });
+      const switchNotice = message('switch', 'system', { type: switchType });
+      const answer = { ...message('a2'), isStreaming: true };
+      const input = [
+        human('u1'),
+        message('a0'),
+        wake('w1'),
+        message('a1'),
+        lineage,
+        switchNotice,
+        answer,
+      ];
+      const entries = projectLiveRequestTimeline(input);
+      expect(entries.map((entry) => entry.kind)).toEqual(['request', 'reply', 'updates']);
+      expect(entries[2]).toMatchObject({
+        kind: 'updates',
+        sections: [
+          { input: wake('w1'), messages: [message('a1')] },
+          { input: lineage, messages: [switchNotice, answer] },
+        ],
+      });
+      expect(entries.flatMap(sources)).toEqual(input);
+    },
+  );
+
+  it('keeps provider switch notices attached to human requests and mid-reply failovers, leaving orphan notices standalone', () => {
+    const returned = message('returned', 'system', { type: 'provider_returned' });
+    const failover = message('failover', 'system', { type: 'provider_failover' });
+    const orphan = message('orphan', 'system', { type: 'provider_returned' });
+    const input = [orphan, human('u1'), returned, message('a1'), failover, message('a2')];
+    const entries = projectLiveRequestTimeline(input);
+    expect(entries.map((entry) => entry.kind)).toEqual(['notice', 'request', 'reply']);
+    expect(entries[0]).toMatchObject({ kind: 'notice', message: orphan });
+    expect(entries[2]).toMatchObject({
+      kind: 'reply',
+      input: input[1],
+      messages: [returned, input[3], failover, input[5]],
+    });
     expect(entries.flatMap(sources)).toEqual(input);
   });
 
@@ -779,6 +830,42 @@ describe('surfacing update replies', () => {
       'reply:a2',
       'updates:w2^,w3(r3)',
       'surfaced:r2',
+    ]);
+  });
+
+  it('keeps a streaming lineage update with provider_returned in the live tail, then surfaces both once settled', () => {
+    const lineage = message('lineage-1', 'user', {
+      type: 'lineage_message',
+      fromAgentId: 'agent-remote',
+      fromAgentName: 'Builder, workspace other-ws "Other"',
+      fromWorkspaceId: 'other-ws',
+      senderVerified: true,
+    });
+    const returned = message('returned', 'system', { type: 'provider_returned' });
+    const base = [
+      human('u'),
+      say('a', 'Watching.'),
+      wake('w1'),
+      say('r1', 'Prior answer with links.'),
+    ];
+    const streaming = [
+      ...base,
+      lineage,
+      returned,
+      say('r2', 'Retrying with exact PID.', { isStreaming: true }),
+    ];
+    expect(surface(streaming, true)).toEqual([
+      'request:u',
+      'reply:a',
+      'updates:w1^,lineage-1(returned,r2)',
+      'surfaced:r1',
+    ]);
+    const settled = [...base, lineage, returned, say('r2', 'Killed runner PID 471388 cleanly.')];
+    expect(surface(settled, false)).toEqual([
+      'request:u',
+      'reply:a',
+      'updates:w1(r1),lineage-1^',
+      'surfaced:returned,r2',
     ]);
   });
 });

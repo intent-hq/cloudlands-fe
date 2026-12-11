@@ -9480,6 +9480,7 @@
   "chat_request_trigger_label": "Trigger",
   "chat_request_updatesCount_one": "{count} update",
   "chat_request_updatesCount_many": "{count} updates",
+  "chat_request_lineageSender_label": "{name} ({workspace})",
   "chat_request_result_label": "Result",
   "chat_request_watching_label": "Watching",
   "chat_interruptionNotice_label": "Interrupted",

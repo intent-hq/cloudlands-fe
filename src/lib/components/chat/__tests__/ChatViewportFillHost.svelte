@@ -81,6 +81,8 @@
     streamingComplete,
     autoCommitStatuses,
     captureFollowupActions = false,
+    lineageSenderVerified = false,
+    extraWorkspaces = [],
   }: {
     progressive?: number;
     received?: number;
@@ -113,6 +115,8 @@
     streamingComplete?: boolean;
     autoCommitStatuses?: AutoCommitReadStatus[];
     captureFollowupActions?: boolean;
+    lineageSenderVerified?: boolean;
+    extraWorkspaces?: Array<{ id: string; title: string }>;
     expanded?: boolean;
     controlled?: boolean;
     releasedPages?: number;
@@ -363,13 +367,25 @@
         : []),
     ],
   });
-  admitLegacyPrincipal();
+  admitLegacyPrincipal(
+    'owner',
+    untrack(() => lineageSenderVerified) ? { lineageSenderVerified: 1 } : {},
+  );
   store.dispatch(setClassicTranscript(!untrack(() => condensed)));
   $effect(() => {
     const next = condensed;
     untrack(() => store.dispatch(setClassicTranscript(!next)));
   });
   store.dispatch(setWorkspaceEntity(workspace));
+  for (const extra of untrack(() => extraWorkspaces)) {
+    store.dispatch(
+      setWorkspaceEntity({
+        ...workspace,
+        id: WorkspaceId(extra.id),
+        title: extra.title,
+      } as Workspace),
+    );
+  }
   store.dispatch(backgroundHooksUpdated(workspace.id, []));
   store.dispatch(prMonitorsUpdated(workspace.id, []));
   store.dispatch(

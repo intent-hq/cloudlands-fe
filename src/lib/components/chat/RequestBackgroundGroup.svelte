@@ -17,6 +17,7 @@
     formatUpdateSenders,
     getUpdateRowPresentation,
     hasAutomaticMessageFailure,
+    type UpdateRowPresentationContext,
   } from './event-wake-summary';
   import {
     CHAT_OPERATIONAL_CONTAINER_CLASS,
@@ -59,6 +60,7 @@
     streamingId,
     streamingPreview,
     previewElsewhere = false,
+    presentationContext,
     onOpenChange,
   }: {
     group: { id: string; wakes: readonly BackgroundUpdate[]; latestStatus: string };
@@ -72,6 +74,7 @@
     streamingPreview?: Snippet<[BackgroundUpdate]>;
     /** The request renders the closed row's live peek after its surfaced answers. */
     previewElsewhere?: boolean;
+    presentationContext?: UpdateRowPresentationContext;
     onOpenChange?: (open: boolean) => void;
   } = $props();
   const panel = useOperationalPanel();
@@ -113,7 +116,9 @@
       : m.chat_request_updatesCount_many({ count: formatInteger(listed.length) }),
   );
   const presented = $derived(
-    new Map(listed.map((wake) => [wake.id, getUpdateRowPresentation(wake.message)])),
+    new Map(
+      listed.map((wake) => [wake.id, getUpdateRowPresentation(wake.message, presentationContext)]),
+    ),
   );
   const senderOf = (wake: BackgroundUpdate) => presented.get(wake.id)?.sender ?? sourceLabel(wake);
   // Rows name their sender only when the group mixes senders; the summary already names one.

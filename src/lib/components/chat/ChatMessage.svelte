@@ -2127,6 +2127,19 @@
                 </Button>
               {/if}
             </div>
+          {:else if bodyOnly && agentAttribution && (agentAttribution.kind === 'lineage' || agentAttribution.kind === 'chief')}
+            <AgentMessageAttributionHeader
+              attribution={agentAttribution}
+              expanded={true}
+              controlsId={agentMessageBodyId}
+              subtle={subtleAutomatic}
+              {readOnly}
+              conversationWorkspaceId={getOwningWorkspaceId()}
+              showToggle={false}
+              crossWorkspaceOnly
+              ontoggle={() => {}}
+              class="mb-1 px-0! hover:bg-transparent! focus-within:bg-transparent!"
+            />
           {:else if condensedAutomatic && !bodyOnly}
             <div class="type-body text-muted-foreground">
               {m.chat_eventSubscriptions_eventsHeading_label()}

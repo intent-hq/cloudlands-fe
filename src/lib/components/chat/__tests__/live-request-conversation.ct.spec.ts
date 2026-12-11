@@ -1814,3 +1814,182 @@ test('an interrupted human answer remains visible beside quiet updates', async (
     contentType: 'image/png',
   });
 });
+
+test('cross-workspace and Assistant updates stay named across provider_returned and keep clickable links when opened', async ({
+  mount,
+}, info) => {
+  const remoteAgentId = 'agent-0f3c9a52-7d1e-4b8a-9c61-2e5d4f7a8b90';
+  const chiefAgentId = 'agent-11111111-2222-3333-4444-555555555555';
+  const fromAgentName = 'Builder, workspace amber-falcon "Fix login"';
+  const priorMessages: AgentMessage[] = [
+    message('cw-human', 'user', 'Track the isolated test runner.', {
+      fromPrincipalId: 'local-user',
+    }),
+    message('cw-initial', 'assistant', 'Monitoring the runner.'),
+    message('cw-prior-hook', 'user', 'Earlier check completed.', {
+      type: 'hook_wake',
+      hookId: 'prior-check',
+      hookName: 'Prior check',
+      reason: 'dispatched',
+      hookStillActive: false,
+    }),
+    message('cw-prior-answer', 'assistant', 'Previous run finished and links are ready.'),
+  ];
+  const lineageMessage = message(
+    'cw-lineage',
+    'user',
+    `[MESSAGE FROM AGENT ${fromAgentName} (${remoteAgentId})]\n\nPlease kill the runner PID 471388.`,
+    {
+      type: 'lineage_message',
+      fromAgentId: remoteAgentId,
+      fromAgentName,
+      fromWorkspaceId: 'amber-falcon',
+      senderVerified: true,
+    },
+  );
+  const returnedNotice: AgentMessage = {
+    id: 'cw-provider-returned',
+    role: 'system',
+    timestamp: '2026-11-06T12:01:00.000Z',
+    contentBlocks: [
+      {
+        type: 'text',
+        text: 'Quota on claude-code has reset. Switched back from backup.',
+      },
+    ],
+    metadata: {
+      type: 'provider_returned',
+      fromProvider: 'claude-code@backup',
+      toProvider: 'claude-code',
+      model: 'opus',
+      reason: 'quota-reset',
+    },
+  };
+  const streamingWork: AgentMessage = {
+    id: 'cw-streaming-reply',
+    role: 'assistant',
+    timestamp: '2026-11-06T12:01:05.000Z',
+    isStreaming: true,
+    contentBlocks: [
+      {
+        type: 'text',
+        text: 'The runner (471388) is untouched. Retrying with the exact runner PID.',
+      },
+      {
+        type: 'tool_use',
+        id: 'kill-tool',
+        name: 'Bash',
+        input: { command: 'kill -9 471388' },
+      },
+    ],
+  };
+
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      liveMessages: [...priorMessages, lineageMessage, returnedNotice, streamingWork],
+      condensed: true,
+      lastSeen: 'cw-prior-answer',
+      streamingStartedAt: Date.now() - 16_000,
+      lineageSenderVerified: true,
+      extraWorkspaces: [{ id: 'amber-falcon', title: 'Fix login redirect loop' }],
+      height: 820,
+    },
+  });
+
+  // Below the prior surfaced answer and New messages, the live tail names the cross-workspace sender
+  // and keeps the quota-reset notice + trigger attached instead of showing bare Working.
+  const liveTail = component.locator('[data-request-live-tail]');
+  await expect(liveTail).toBeVisible();
+  await expect(liveTail.getByTestId('turn-activity-detail')).toHaveText(
+    'Builder (Fix login redirect loop)',
+  );
+  await expect(liveTail).toContainText('Retrying with the exact runner PID.');
+  // The collapsed updates summary names the verified sender cleanly, never the raw daemon string.
+  const summary = component.getByTestId('request-background-more-toggle');
+  await expect(summary).toContainText('Builder (Fix login redirect loop)');
+  await expect(summary).not.toContainText('workspace amber-falcon');
+  await info.attach('condensed-lineage-live-tail.png', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
+
+  // Once settled, add an Assistant (chief_message) update and verify both show clean rows and links.
+  const settledReply: AgentMessage = {
+    ...message('cw-streaming-reply', 'assistant', 'Killed runner PID 471388 cleanly.'),
+    timestamp: '2026-11-06T12:01:05.000Z',
+  };
+  const chiefMessage: AgentMessage = {
+    ...message(
+      'cw-chief',
+      'user',
+      `[MESSAGE FROM AGENT Chief of Staff (${chiefAgentId})]\n\nSummarize the cleanup for the status update.`,
+      {
+        type: 'chief_message',
+        fromAgentId: chiefAgentId,
+        fromAgentName: 'Chief of Staff',
+        fromWorkspaceId: '__chief__',
+        sourceMessageId: 'chief-source-1',
+        sourceUrl: `intent://local/__chief__/agent/${chiefAgentId}/message/chief-source-1`,
+      },
+    ),
+    timestamp: '2026-11-06T12:02:00.000Z',
+  };
+  const chiefReply: AgentMessage = {
+    ...message('cw-chief-reply', 'assistant', 'Cleanup complete and verified.'),
+    timestamp: '2026-11-06T12:02:05.000Z',
+  };
+
+  await component.update({
+    props: {
+      liveMessages: [
+        ...priorMessages,
+        lineageMessage,
+        returnedNotice,
+        settledReply,
+        chiefMessage,
+        chiefReply,
+      ],
+      streamingComplete: true,
+    },
+  });
+
+  await expect(liveTail).toHaveCount(0);
+  await expect(summary).toContainText('3 updates');
+  await expect(summary).toContainText('Assistant');
+  await expect(summary).toContainText('Builder (Fix login redirect loop)');
+  await openUpdates(component);
+
+  const lineageRow = component.locator('[data-request-background-update="update-cw-lineage"]');
+  const chiefRow = component.locator('[data-request-background-update="update-cw-chief"]');
+  await expect(lineageRow.getByTestId('request-background-sender')).toHaveText(
+    'Builder (Fix login redirect loop)',
+  );
+  await expect(lineageRow.getByTestId('request-background-preview')).toHaveText(
+    'Please kill the runner PID 471388.',
+  );
+  await expect(chiefRow.getByTestId('request-background-sender')).toHaveText('Assistant');
+  await expect(chiefRow.getByTestId('request-background-preview')).toHaveText(
+    'Summarize the cleanup for the status update.',
+  );
+
+  // Opening each update preserves the clickable cross-workspace workspace chip and Assistant source link.
+  await lineageRow.getByTestId('request-background-toggle').press('Enter');
+  await expect(lineageRow.getByTestId('agent-message-workspace')).toContainText(
+    'Fix login redirect loop',
+  );
+  await expect(lineageRow.getByTestId('agent-message-disclosure-toggle')).toHaveCount(0);
+  await expect(lineageRow).toContainText('Please kill the runner PID 471388.');
+  await expect(lineageRow.locator('[data-message-id="cw-provider-returned"]')).toBeVisible();
+
+  await chiefRow.getByTestId('request-background-toggle').press('Enter');
+  await expect(chiefRow.getByTestId('agent-message-attribution')).toHaveAttribute(
+    'href',
+    `intent://local/__chief__/agent/${chiefAgentId}/message/chief-source-1`,
+  );
+  await expect(chiefRow.getByTestId('agent-message-disclosure-toggle')).toHaveCount(0);
+  await expect(chiefRow).toContainText('Summarize the cleanup for the status update.');
+  await info.attach('condensed-lineage-and-chief-expanded.png', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
+});
