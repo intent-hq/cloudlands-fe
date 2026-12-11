@@ -128,7 +128,7 @@ export function resizePanelWidthsAtDivider(
     panelWidths.length > 0
       ? Math.min(totalWidth / panelWidths.length, (totalWidth * MIN_PANEL_SIZE_PERCENT) / 100)
       : 0;
-  if (panelWidths.some((width) => !isUsableWidth(width) || width < minimumWidth)) {
+  if (panelWidths.some((width) => !isUsableWidth(width))) {
     return {
       panelWidths: allocateWidthsWithMinimum(positiveWidths, totalWidth, minimumWidth),
       acceptedDelta: 0,
@@ -145,24 +145,30 @@ export function resizePanelWidthsAtDivider(
     return { panelWidths: [...panelWidths], acceptedDelta: 0 };
   }
 
-  const referenceWidth = panelWidths[dividerIndex];
-  const rightWidths = panelWidths.slice(dividerIndex + 1);
+  // Repair usable widths that fall below the minimum (for example from browser
+  // subpixel/DPI rounding at the 10% floor) before applying the drag delta so
+  // dividers never lock at the minimum boundary.
+  const baseWidths = panelWidths.some((width) => width < minimumWidth)
+    ? allocateWidthsWithMinimum(positiveWidths, totalWidth, minimumWidth)
+    : [...panelWidths];
+
+  const referenceWidth = baseWidths[dividerIndex];
+  const rightWidths = baseWidths.slice(dividerIndex + 1);
+  const rightTotal = rightWidths.reduce((sum, width) => sum + width, 0);
   const maximumGrowth = rightWidths.reduce(
     (sum, width) => sum + Math.max(0, width - minimumWidth),
     0,
   );
-  const acceptedDelta = Math.min(
-    maximumGrowth,
-    Math.max(minimumWidth - referenceWidth, requestedDelta),
-  );
-  if (acceptedDelta === 0) return { panelWidths: [...panelWidths], acceptedDelta: 0 };
+  const minimumDelta = Math.min(0, minimumWidth - referenceWidth);
+  const acceptedDelta = Math.min(maximumGrowth, Math.max(minimumDelta, requestedDelta));
+  if (acceptedDelta === 0) return { panelWidths: baseWidths, acceptedDelta: 0 };
 
-  const nextWidths = [...panelWidths];
-  nextWidths[dividerIndex] = referenceWidth + acceptedDelta;
-  const targetRightWidth = rightWidths.reduce((sum, width) => sum + width, 0) - acceptedDelta;
+  const nextWidths = [...baseWidths];
+  nextWidths[dividerIndex] = Math.max(minimumWidth, referenceWidth + acceptedDelta);
+  const targetRightWidth = rightTotal - (nextWidths[dividerIndex] - referenceWidth);
 
   if (acceptedDelta < 0) {
-    const scale = targetRightWidth / rightWidths.reduce((sum, width) => sum + width, 0);
+    const scale = rightTotal > 0 ? targetRightWidth / rightTotal : 1;
     rightWidths.forEach((width, index) => {
       nextWidths[dividerIndex + 1 + index] = width * scale;
     });

@@ -4166,7 +4166,18 @@ panelLayoutReducer.with(updateSizes, (state, { payload: [wsId, nodePath, sizes] 
   }
   if (current.type === 'split') {
     current.sizes = sizes;
-    return setWorkspaceState(state, wsId, { ...ws, root: newRoot });
+    return setWorkspaceState(state, wsId, {
+      ...ws,
+      root: newRoot,
+      ...(current.direction === 'horizontal'
+        ? {
+            expandedPanelId: null,
+            savedSizesBeforeExpand: [],
+            savedCanvasWidthBeforeExpand: undefined,
+            savedCanvasWidthSourceBeforeExpand: undefined,
+          }
+        : {}),
+    });
   }
   return state;
 });
@@ -4185,7 +4196,18 @@ panelLayoutReducer.with(updateSplitSizes, (state, { payload: [wsId, sizes, split
   }
   if (node.type === 'split') {
     node.sizes = sizes;
-    return setWorkspaceState(state, wsId, { ...ws, root: newRoot });
+    return setWorkspaceState(state, wsId, {
+      ...ws,
+      root: newRoot,
+      ...(node.direction === 'horizontal'
+        ? {
+            expandedPanelId: null,
+            savedSizesBeforeExpand: [],
+            savedCanvasWidthBeforeExpand: undefined,
+            savedCanvasWidthSourceBeforeExpand: undefined,
+          }
+        : {}),
+    });
   }
   return state;
 });
@@ -4237,7 +4259,8 @@ panelLayoutReducer.with(
     if (
       resized.node === ws.root &&
       ws.canvasWidth === canvasWidthState.canvasWidth &&
-      ws.canvasWidthSource === canvasWidthState.canvasWidthSource
+      ws.canvasWidthSource === canvasWidthState.canvasWidthSource &&
+      ws.expandedPanelId === null
     ) {
       return state;
     }
@@ -4245,6 +4268,10 @@ panelLayoutReducer.with(
       ...ws,
       root: resized.node,
       ...canvasWidthState,
+      expandedPanelId: null,
+      savedSizesBeforeExpand: [],
+      savedCanvasWidthBeforeExpand: undefined,
+      savedCanvasWidthSourceBeforeExpand: undefined,
     });
   },
 );
