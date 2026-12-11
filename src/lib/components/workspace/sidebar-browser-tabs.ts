@@ -182,7 +182,8 @@ function isDevServiceScript(script: ScriptListEntry): boolean {
   return script.mode === 'service' || script.category === 'dev';
 }
 
-function commandMentionsPort(command: string, port: number): boolean {
+function commandMentionsPort(command: string | undefined, port: number): boolean {
+  if (!command) return false;
   const escaped = String(port);
   const pattern = new RegExp(`(?:--port[=\\s]+|-p[=\\s]+|PORT=|:)${escaped}(?:\\b|$)`);
   return pattern.test(command);
