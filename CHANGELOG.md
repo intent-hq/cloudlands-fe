@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.457.11](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.10...v2.457.11) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** prevent redriven persisted messages from parking below the transcript ([#5664](https://github.com/intent-hq/cloudlands-fe/issues/5664)) ([4c3f00e](https://github.com/intent-hq/cloudlands-fe/commit/4c3f00e94a33626f2dc76d9da8a1355543fe21e2))
+
 ## [2.457.10](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.9...v2.457.10) (2026-12-11)
 
 
