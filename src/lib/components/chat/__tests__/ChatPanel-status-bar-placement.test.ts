@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { store } from '$store/renderer/store';
 import { AgentStatus, type AgentSession, type Workspace } from '$shared/types';
@@ -123,5 +123,19 @@ describe('where the agent status bar shows', () => {
 
     await waitFor(() => expect(chat()).toBeTruthy());
     expect(statusBars()).toEqual([]);
+  });
+
+  it('keeps the setup output open while the chat is not the active tab', async () => {
+    const setupLog = () => document.querySelector('[data-remote-setup-log]');
+    const { rerender } = render(PanelBannerHost, { props: { workspace, agentId, agentName } });
+    await waitFor(() => expect(statusBars()).toHaveLength(1));
+    await fireEvent.click(statusBars()[0].querySelector('[aria-expanded]')!);
+    expect(setupLog()).not.toBeNull();
+
+    await rerender({ isActive: false });
+    await waitFor(() => expect(statusBars()).toEqual([]));
+    await rerender({ isActive: true });
+
+    await waitFor(() => expect(setupLog()).not.toBeNull());
   });
 });

@@ -1,5 +1,5 @@
 <!--
-  PanelContentRenderer stand-in that mirrors ChatPanel's banner registration:
+  PanelContentRenderer stand-in that mirrors a chat's banner registration:
   agent tabs register a banner with the surrounding Panel while active; other
   tab types register nothing.
 -->

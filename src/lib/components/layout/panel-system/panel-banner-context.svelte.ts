@@ -1,10 +1,10 @@
 /**
  * Panel Banner Context
  *
- * Lets tab content (ChatPanel) show a banner above its surrounding Panel's
- * header, so a status bar sits above the panel selector like the workspace
- * home banner. Content registers while it is the active tab and unregisters
- * on deactivate/destroy.
+ * Lets tab content (a chat's AgentStatusBar) show a banner above its
+ * surrounding Panel's header, so a status bar sits above the panel selector
+ * like the workspace home banner. Content registers while it is the active tab
+ * and unregisters on deactivate/destroy.
  */
 
 import { getContext, setContext } from 'svelte';
