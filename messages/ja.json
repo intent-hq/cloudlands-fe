@@ -9479,6 +9479,7 @@
   "chat_request_trigger_label": "トリガー",
   "chat_request_updatesCount_one": "{count} 件の更新",
   "chat_request_updatesCount_many": "{count} 件の更新",
+  "chat_request_lineageSender_label": "{name}（{workspace}）",
   "chat_request_result_label": "結果",
   "chat_request_watching_label": "監視中",
   "chat_interruptionNotice_label": "中断",

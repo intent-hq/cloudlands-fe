@@ -4,6 +4,7 @@ import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution
 import { getAnswerBoundary, selectTurnAnswer } from './answer-selection';
 import { prepareMessageBlocks, suggestedPromptsFromBlocks } from './prepare-message-blocks';
 import { groupMessageBlocks } from './operational-run-collapse';
+import { getProviderSwitchNotice } from './provider-failover-notice';
 import type { RenderContentBlock } from '$lib/utils/messageParser';
 
 export interface LiveRequestUpdateSection {
@@ -199,6 +200,20 @@ export function projectLiveRequestTimeline(
         }
         reply.messages.push(message);
         if (message.isStreaming) reply.isStreaming = true;
+      }
+    } else if (
+      !promoted &&
+      message.role === 'system' &&
+      getProviderSwitchNotice(message) !== null &&
+      (section || reply || input)
+    ) {
+      // Turn-internal automatic provider switches stay with the trigger and reply they belong to.
+      if (section) section.messages.push(message);
+      else if (reply) reply.messages.push(message);
+      else {
+        reply = { kind: 'reply', id: `reply-${message.id}`, input, messages: [message] };
+        entries.push(reply);
+        input = null;
       }
     } else {
       reply = null;

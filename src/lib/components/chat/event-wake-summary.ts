@@ -7,6 +7,11 @@
 import { m } from '$shared/paraglide/messages.js';
 import { looksLikeAgentId } from '$shared/utils/agent-name-utils';
 import { extractAllContent, type AgentMessage, type QueuedMessage } from '$shared/types';
+import {
+  confirmLineageAttribution,
+  getAgentMessageAttribution,
+  resolveLineageWorkspaceTitle,
+} from '$lib/utils/agent-message-attribution';
 import { getHookWakeAttribution } from '$lib/utils/hook-wake-attribution';
 import {
   getPrMonitorWakeAttribution,
@@ -26,7 +31,7 @@ import {
 } from './automated-wake-presentation';
 
 type AutomaticMessageKind =
-  'workspace' | 'agent' | 'chief' | 'hook' | 'pr' | 'script' | 'archive' | 'system';
+  'workspace' | 'agent' | 'chief' | 'lineage' | 'hook' | 'pr' | 'script' | 'archive' | 'system';
 
 function metadataCandidates(message: AgentMessage): unknown[] {
   return [
@@ -46,6 +51,8 @@ function metadataKind(metadata: unknown): AutomaticMessageKind | null {
       return 'agent';
     case 'chief_message':
       return 'chief';
+    case 'lineage_message':
+      return 'lineage';
     case 'hook_wake':
       return 'hook';
     case 'pr_monitor_wake':
@@ -340,17 +347,71 @@ export function collapseAgentEventsForTitle(events: readonly unknown[]): unknown
   });
 }
 
+/** Optional store-backed context for confirming cross-workspace lineage senders. */
+export interface UpdateRowPresentationContext {
+  lineageSenderVerified?: boolean;
+  conversationWorkspaceId?: string | null;
+  workspaceTitle?: (workspaceId: string) => string | null | undefined;
+  senderAgentWorkspaceId?: (agentId: string) => string | null | undefined;
+}
+
+function resolveAgentUpdateSender(
+  metadata: Record<string, unknown> | undefined,
+  kind: 'agent' | 'chief' | 'lineage',
+  context?: UpdateRowPresentationContext,
+): string | undefined {
+  const clean = (value?: string) => (value?.trim() ? unwrapQuotes(value) : undefined);
+  if (kind === 'chief') return m.layout_chiefCard_title();
+  if (kind === 'lineage') {
+    const attribution = getAgentMessageAttribution(metadata);
+    if (attribution?.kind === 'lineage') {
+      if (context !== undefined) {
+        const shown = confirmLineageAttribution(attribution, {
+          lineageSenderVerified: !!context.lineageSenderVerified,
+          conversationWorkspaceId: context.conversationWorkspaceId,
+          senderAgentWorkspaceId: context.senderAgentWorkspaceId?.(attribution.fromAgentId),
+        });
+        if (shown.kind === 'lineage') {
+          const workspace = resolveLineageWorkspaceTitle(
+            shown,
+            context.workspaceTitle?.(shown.fromWorkspaceId),
+            m.layout_workspaceTabStrip_untitled_label(),
+          );
+          const name = !looksLikeAgentId(shown.displayName) ? clean(shown.displayName) : undefined;
+          return name ? m.chat_request_lineageSender_label({ name, workspace }) : workspace;
+        }
+        return shown.kind === 'agent' && !looksLikeAgentId(shown.displayName)
+          ? clean(shown.displayName)
+          : undefined;
+      }
+      return !looksLikeAgentId(attribution.displayName)
+        ? clean(attribution.displayName)
+        : undefined;
+    }
+    const fallback =
+      attribution && attribution.kind === 'agent'
+        ? attribution.displayName
+        : firstNonEmptyString(metadata?.fromAgentName, metadata?.agentName, metadata?.name);
+    return fallback && !looksLikeAgentId(fallback) ? clean(fallback) : undefined;
+  }
+  const name = firstNonEmptyString(metadata?.fromAgentName, metadata?.agentName, metadata?.name);
+  return name && !looksLikeAgentId(name) ? clean(name) : undefined;
+}
+
 /** Describe the delivered event, independently of its report or subsequent live state. */
-export function getEventWakeSummary(message: AgentMessage): string | undefined {
+export function getEventWakeSummary(
+  message: AgentMessage,
+  context?: UpdateRowPresentationContext,
+): string | undefined {
   const kind = getAutomaticMessageKind(message);
   const candidates = metadataCandidates(message).filter(
     (value): value is Record<string, unknown> =>
       value !== null && typeof value === 'object' && !Array.isArray(value),
   );
-  if (kind === 'agent' || kind === 'chief') {
+  if (kind === 'agent' || kind === 'chief' || kind === 'lineage') {
     const metadata = candidates.find((value) => metadataKind(value) === kind);
-    const name = firstNonEmptyString(metadata?.fromAgentName, metadata?.agentName, metadata?.name);
-    return name && !looksLikeAgentId(name)
+    const name = resolveAgentUpdateSender(metadata, kind, context);
+    return name
       ? m.events_activity_nameSentMessage_label({ name })
       : m.events_activity_agentSentMessage_label();
   }
@@ -638,16 +699,18 @@ export interface UpdateRowPresentation {
 }
 
 /** Presentation only: names an update's sender and its first readable line. */
-export function getUpdateRowPresentation(message: AgentMessage): UpdateRowPresentation {
+export function getUpdateRowPresentation(
+  message: AgentMessage,
+  context?: UpdateRowPresentationContext,
+): UpdateRowPresentation {
   const kind = getAutomaticMessageKind(message);
   const clean = (value?: string) => (value?.trim() ? unwrapQuotes(value) : undefined);
-  if (kind === 'agent' || kind === 'chief') {
+  if (kind === 'agent' || kind === 'chief' || kind === 'lineage') {
     const metadata = metadataCandidates(message).find(
       (value): value is Record<string, unknown> => metadataKind(value) === kind,
     );
-    const name = firstNonEmptyString(metadata?.fromAgentName, metadata?.agentName, metadata?.name);
     return {
-      sender: name && !looksLikeAgentId(name) ? clean(name) : undefined,
+      sender: resolveAgentUpdateSender(metadata, kind, context),
       preview: firstReadableLine(getUserMessagePreviewText(message)),
     };
   }

@@ -2,7 +2,6 @@
   import type { Action } from 'svelte/action';
   import type { Snippet } from 'svelte';
   import type { AgentMessage } from '$shared/types';
-  import { extractAllContent } from '$shared/types';
   import { m } from '$shared/paraglide/messages.js';
   import Fa from 'svelte-fa';
   import {
@@ -14,6 +13,10 @@
   } from '@fortawesome/free-solid-svg-icons';
   import { truncatedTitle } from '$lib/actions/observe-overflow';
   import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
+  import { getUserMessagePreviewText } from '$lib/utils/user-message-presentation';
+  import { selectLineageSenderVerified } from '$store/renderer/slices/principal/principal-selectors';
+  import { selectWorkspaceTitlesById } from '$store/renderer/slices/workspace/workspace-selectors';
+  import { selectAgentSessionsById } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import UpdateSourceAvatar from './UpdateSourceAvatar.svelte';
   import type { RenderContentBlock } from '$lib/utils/messageParser';
   import { getPrMonitorWakeChipLabel } from '$lib/utils/pr-monitor-wake-attribution';
@@ -28,6 +31,7 @@
     getTaskEventWakeSummary,
     isEventWakeMessage,
     getUpdateRowPresentation,
+    type UpdateRowPresentationContext,
   } from './event-wake-summary';
   import {
     formatScriptMonitorWakeSummary,
@@ -80,6 +84,16 @@
     visibleMessageIds?: ReadonlySet<string>;
     hiddenAppMessageIds?: ReadonlySet<string>;
   } = $props();
+
+  const lineageSenderVerified$ = selectLineageSenderVerified();
+  const workspaceTitlesById$ = selectWorkspaceTitlesById();
+  const agentSessionsById$ = selectAgentSessionsById();
+  const updatePresentationContext = $derived.by((): UpdateRowPresentationContext => ({
+    lineageSenderVerified: $lineageSenderVerified$,
+    conversationWorkspaceId: workspaceId,
+    workspaceTitle: (id) => $workspaceTitlesById$[id],
+    senderAgentWorkspaceId: (id) => $agentSessionsById$[id]?.workspaceId,
+  }));
 
   // A lifted update reply sits below its row; the live tail is the row itself.
   const liveTail = $derived(
@@ -146,7 +160,7 @@
       after = entry;
     }
     const section = updates.sections.find((candidate) => candidate.id === streamingUpdateId);
-    if (!after || !section || section.messages.length === 0) return null;
+    if (!after || !section) return null;
     return { rowId: updates.id, afterKey: entryMountKey(after), section };
   });
   $effect(() => {
@@ -206,7 +220,8 @@
     if (agent) return { text: agent.agentName ?? m.chat_shared_agentName_fallback() };
     return {
       text:
-        getAutomatedWakePresentation(section.input)?.bodyText ?? extractAllContent(section.input),
+        getAutomatedWakePresentation(section.input)?.bodyText ??
+        getUserMessagePreviewText(section.input),
     };
   }
 
@@ -241,7 +256,7 @@
     if (wake?.kind === 'pr') return getPrMonitorWakeSummary(wake.attribution, wake.bodyText);
     const task = getTaskEventWakeSummary(message);
     if (task) return task;
-    const event = getEventWakeSummary(message);
+    const event = getEventWakeSummary(message, updatePresentationContext);
     if (event) return event;
     const metadata = message.metadata;
     for (const label of [
@@ -390,7 +405,9 @@
       truncatedAtEnd={trailingReplyTruncated && entry === displayEntries.at(-1)}
       isStreaming={entry.id === liveReplyId &&
         (entry.isStreaming ||
-          (isStreaming && entry.messages.some((message) => message.id === liveMessageId)))}
+          (isStreaming &&
+            (entry.messages.some((message) => message.id === liveMessageId) ||
+              entry.messages.every((message) => message.role !== 'assistant'))))}
       {streamingStartedAt}
       {agentId}
       {workspaceId}
@@ -430,6 +447,7 @@
       {group}
       streamingId={streamingUpdateId}
       previewElsewhere={livePeekTail?.rowId === entry.id}
+      presentationContext={updatePresentationContext}
       onOpenChange={(value) => (openUpdateRows[entry.id] = value)}
     >
       {#snippet streamingPreview(wake)}
@@ -525,9 +543,15 @@
               {messageIndex}
               {turnNumber}
               {visibleMessageIds}
-              activityDetail={getUpdateRowPresentation(livePeekTail.section.input).sender ??
-                source(livePeekTail.section.input)}
-            />
+              activityDetail={getUpdateRowPresentation(
+                livePeekTail.section.input,
+                updatePresentationContext,
+              ).sender ?? source(livePeekTail.section.input)}
+            >
+              {#snippet triggerContent()}
+                {@render messageContent(livePeekTail.section.input, false, null)}
+              {/snippet}
+            </RequestReply>
           </div>
         {/if}
       {/each}

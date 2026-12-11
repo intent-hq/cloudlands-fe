@@ -9479,6 +9479,7 @@
   "chat_request_trigger_label": "Auslöser",
   "chat_request_updatesCount_one": "{count} Update",
   "chat_request_updatesCount_many": "{count} Updates",
+  "chat_request_lineageSender_label": "{name} ({workspace})",
   "chat_request_result_label": "Ergebnis",
   "chat_request_watching_label": "Beobachtet",
   "chat_interruptionNotice_label": "Unterbrochen",

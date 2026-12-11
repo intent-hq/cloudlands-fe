@@ -9479,6 +9479,7 @@
   "chat_request_trigger_label": "觸發原因",
   "chat_request_updatesCount_one": "{count} 則更新",
   "chat_request_updatesCount_many": "{count} 則更新",
+  "chat_request_lineageSender_label": "{name}（{workspace}）",
   "chat_request_result_label": "結果",
   "chat_request_watching_label": "正在關注",
   "chat_interruptionNotice_label": "已中斷",
