@@ -16,7 +16,8 @@
 // was ejected from the merge queue four times in a row).
 //
 //   pnpm sandbox:previews [--only <id>[,<id>...]] [--concurrency 4]
-//     [--timeout 60000] [--base-url http://127.0.0.1:<port>/]
+//     [--timeout 60000] [--startup-timeout 180000]
+//     [--base-url http://127.0.0.1:<port>/]
 //     [--out .demo-artifacts/sandbox/previews.json] [--update-baseline]
 import { glob, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -24,7 +25,10 @@ import { fileURLToPath } from 'node:url';
 import { scriptArgs } from '../script-args.mjs';
 import {
   buildSandboxUrl,
+  classifyModuleResponse,
   createPageWatch,
+  createReadinessWatch,
+  describeReadinessFailure,
   launchSandboxBrowser,
   normalizeBaseUrl,
   startSandboxServer,
@@ -37,12 +41,17 @@ const DEFAULTS = {
   // Per page wait on a compiled server: the slowest preview loads in about
   // 15 s on four CPU-limited cores.
   timeout: 60_000,
+  // Separate budget for the initial /sandbox mount (cold browser compile or
+  // external --base-url servers without pre-warmed modules).
+  startupTimeout: 180_000,
   baseUrl: undefined,
   out: '.demo-artifacts/sandbox/previews.json',
   updateBaseline: false,
 };
 const MAX_CONCURRENCY = 16;
 const MAX_ERROR_LENGTH = 200;
+const MAX_STARTUP_ATTEMPTS = 3;
+const MAX_DIAGNOSTIC_ITEMS = 20;
 const BASELINE_PATH = 'scripts/sandbox/preview-load-baseline.json';
 // eslint-disable-next-line no-control-regex -- strips ANSI color escapes from logger output
 const ANSI_PATTERN = /\u001b\[[0-9;]*m/g;
@@ -84,7 +93,16 @@ export function parsePreviewCheckArgs(argv) {
       options.updateBaseline = true;
       continue;
     }
-    if (!['--only', '--concurrency', '--timeout', '--base-url', '--out'].includes(flag)) {
+    if (
+      ![
+        '--only',
+        '--concurrency',
+        '--timeout',
+        '--startup-timeout',
+        '--base-url',
+        '--out',
+      ].includes(flag)
+    ) {
       throw new Error(`Unknown option: ${flag}`);
     }
     if (seen.has(flag)) throw new Error(`${flag} may only be specified once.`);
@@ -103,6 +121,7 @@ export function parsePreviewCheckArgs(argv) {
     if (flag === '--concurrency')
       options.concurrency = integerOption(flag, value, 1, MAX_CONCURRENCY);
     if (flag === '--timeout') options.timeout = integerOption(flag, value, 1);
+    if (flag === '--startup-timeout') options.startupTimeout = integerOption(flag, value, 1);
     if (flag === '--base-url') options.baseUrl = normalizeBaseUrl(value);
     if (flag === '--out') options.out = value;
   }
@@ -363,50 +382,316 @@ export function cacheModulesPlugin() {
   };
 }
 
-// Lists preview ids without importing any preview module, so a broken one
-// cannot stop the run and --only never imports unrelated previews.
-async function listCatalogIds(context, baseUrl, timeout) {
-  const page = await context.newPage();
+function formatDiagnosticList(title, items) {
+  if (items.length === 0) return [];
+  const shown = items.slice(0, MAX_DIAGNOSTIC_ITEMS).map((item) => `  - ${item}`);
+  if (items.length > MAX_DIAGNOSTIC_ITEMS) {
+    shown.push(`  ... and ${items.length - MAX_DIAGNOSTIC_ITEMS} more`);
+  }
+  return [`${title} (${items.length}):`, ...shown];
+}
+
+function stripAnsi(text) {
+  return String(text ?? '')
+    .replace(ANSI_PATTERN, '')
+    .trim();
+}
+
+export function formatStartupFailure(startup) {
+  const elapsedSeconds = Number((startup.elapsedMs / 1000).toFixed(1));
+  const lines = [
+    `Sandbox startup failed during ${startup.stage} after ${elapsedSeconds}s (timeout ${startup.timeoutMs}ms, ${startup.url}): ${startup.error}`,
+    ...formatDiagnosticList(
+      'Readiness failures',
+      startup.readinessFailures.map((failure) => describeReadinessFailure(failure)),
+    ),
+    ...formatDiagnosticList('Page errors', startup.pageErrors),
+    ...formatDiagnosticList('Console errors', startup.consoleErrors),
+    ...formatDiagnosticList(
+      'Failed requests',
+      startup.failedRequests.map((req) =>
+        req.status !== undefined
+          ? `${req.method} ${req.url} -> ${req.status}${req.statusText ? ` ${req.statusText}` : ''}`
+          : `${req.method} ${req.url} -> ${req.errorText}`,
+      ),
+    ),
+    ...formatDiagnosticList(
+      'Pending requests',
+      startup.pendingRequests.map((req) => {
+        const details = [
+          ...(req.resourceType ? [req.resourceType] : []),
+          `${(req.elapsedMs / 1000).toFixed(1)}s`,
+        ].join(', ');
+        return `${req.method} ${req.url} (${details})`;
+      }),
+    ),
+  ];
+  const hasDiagnostics =
+    startup.readinessFailures.length > 0 ||
+    startup.pageErrors.length > 0 ||
+    startup.consoleErrors.length > 0 ||
+    startup.failedRequests.length > 0 ||
+    startup.pendingRequests.length > 0;
+  if (!hasDiagnostics) {
+    lines.push(
+      'No console errors, page errors, failed requests, or pending requests were observed.',
+    );
+  }
+  return lines.join('\n');
+}
+
+export class SandboxStartupError extends Error {
+  constructor(startup) {
+    super(formatStartupFailure(startup));
+    this.name = 'SandboxStartupError';
+    this.startup = startup;
+  }
+}
+
+export function createStartupWatch({ origin, ignoreConsoleError, now = Date.now } = {}) {
+  const consoleErrors = [];
+  const pageErrors = [];
+  const failedRequests = [];
+  const pending = new Map();
+  const readiness = createReadinessWatch();
+  let ready = false;
+  const isIgnoredExternal = (url) => Boolean(origin && isExternalUrl(url, origin));
+
+  return {
+    consoleErrors,
+    pageErrors,
+    failedRequests,
+    readiness,
+    markReady() {
+      ready = true;
+    },
+    attach(page) {
+      page.on('console', (message) => {
+        if (message.type() !== 'error' || ignoreConsoleError?.(message)) return;
+        consoleErrors.push(message.text());
+      });
+      page.on('pageerror', (error) => {
+        pageErrors.push(error instanceof Error ? error.message : String(error));
+        if (!ready) readiness.record({ kind: 'page-error' });
+      });
+      page.on('request', (request) => {
+        const url = request.url();
+        if (isIgnoredExternal(url)) return;
+        pending.set(request, {
+          method: request.method?.() ?? 'GET',
+          url,
+          resourceType: request.resourceType?.(),
+          startedAt: now(),
+        });
+      });
+      page.on('requestfinished', (request) => {
+        pending.delete(request);
+      });
+      page.on('requestfailed', (request) => {
+        pending.delete(request);
+        const url = request.url();
+        if (isIgnoredExternal(url)) return;
+        failedRequests.push({
+          method: request.method?.() ?? 'GET',
+          url,
+          errorText: request.failure?.()?.errorText ?? 'request failed',
+        });
+      });
+      page.on('response', (response) => {
+        const status = response.status();
+        const statusText = response.statusText?.() ?? '';
+        const url = response.url();
+        readiness.record(classifyModuleResponse({ url, status, statusText }));
+        if (status >= 400 && !isIgnoredExternal(url)) {
+          failedRequests.push({
+            method: response.request?.()?.method?.() ?? 'GET',
+            url,
+            status,
+            statusText,
+          });
+        }
+      });
+    },
+    snapshot() {
+      const capturedAt = now();
+      const pendingRequests = [...pending.values()]
+        .map(({ method, url, resourceType, startedAt }) => ({
+          method,
+          url,
+          ...(resourceType ? { resourceType } : {}),
+          elapsedMs: Math.max(0, capturedAt - startedAt),
+        }))
+        .sort((a, b) => b.elapsedMs - a.elapsedMs);
+      return {
+        readinessFailures: [...readiness.failures],
+        pageErrors: [...pageErrors],
+        consoleErrors: [...consoleErrors],
+        failedRequests: [...failedRequests],
+        pendingRequests,
+      };
+    },
+  };
+}
+
+export async function waitForSandboxStartup(
+  page,
+  baseUrl,
+  { timeout, activeWatches, now = Date.now } = {},
+) {
+  const url = new URL('sandbox', baseUrl).href;
+  const origin = new URL(baseUrl).origin;
+  const watch = createStartupWatch({
+    origin,
+    ignoreConsoleError: (message) =>
+      isExternalResourceFailure({ text: message.text(), url: message.location().url }, origin),
+    now,
+  });
+  activeWatches?.add(watch);
+  watch.attach(page);
+  const startedAt = now();
+  let stage = 'goto';
   try {
-    await page.goto(new URL('sandbox', baseUrl).href, { waitUntil: 'domcontentloaded', timeout });
-    await page.waitForFunction(() => Boolean(window.__INTENT_PREVIEW__), undefined, { timeout });
-    return await page.evaluate(() => window.__INTENT_PREVIEW__.list());
+    await watch.readiness.race(page.goto(url, { waitUntil: 'domcontentloaded', timeout }));
+    stage = 'wait-for-preview-api';
+    const remaining = Math.max(1, timeout - (now() - startedAt));
+    await watch.readiness.race(
+      page.waitForFunction(() => Boolean(window.__INTENT_PREVIEW__), undefined, {
+        timeout: remaining,
+      }),
+    );
+    watch.markReady();
+    return { watch, elapsedMs: Math.max(0, now() - startedAt) };
+  } catch (error) {
+    const snapshot = watch.snapshot();
+    const cause = watch.readiness.error() ?? error;
+    throw new SandboxStartupError({
+      stage,
+      url,
+      timeoutMs: timeout,
+      elapsedMs: Math.max(0, now() - startedAt),
+      error: stripAnsi(cause instanceof Error ? cause.message : cause),
+      ...snapshot,
+    });
   } finally {
-    await page.close();
+    activeWatches?.delete(watch);
+  }
+}
+
+function isRetryableStartupFailure(error) {
+  return (
+    error instanceof SandboxStartupError &&
+    error.startup.readinessFailures.some((failure) => failure.kind === 'outdated-optimize-dep')
+  );
+}
+
+function closeQuietly(resource) {
+  return Promise.resolve(resource?.close?.()).catch(() => {});
+}
+
+async function openSandboxStartupPage(newContext, baseUrl, { startupTimeout, activeWatches, now }) {
+  let attempts = 0;
+  while (attempts < MAX_STARTUP_ATTEMPTS) {
+    attempts += 1;
+    const context = await newContext();
+    const page = await context.newPage();
+    try {
+      const { watch, elapsedMs } = await waitForSandboxStartup(page, baseUrl, {
+        timeout: startupTimeout,
+        activeWatches,
+        now,
+      });
+      return { context, page, watch, elapsedMs, attempts };
+    } catch (error) {
+      await closeQuietly(page);
+      await closeQuietly(context);
+      if (isRetryableStartupFailure(error) && attempts < MAX_STARTUP_ATTEMPTS) continue;
+      if (error instanceof SandboxStartupError) error.startup.attempts = attempts;
+      throw error;
+    }
   }
 }
 
 // Reads each selected preview's default state. A module that fails to import
 // or validate becomes that preview's failure.
-async function resolveDefaultStates(context, baseUrl, timeout, ids) {
-  const page = await context.newPage();
-  try {
-    await page.goto(new URL('sandbox', baseUrl).href, { waitUntil: 'domcontentloaded', timeout });
-    await page.waitForFunction(() => Boolean(window.__INTENT_PREVIEW__), undefined, { timeout });
-    return await page.evaluate(async (selected) => {
-      const api = window.__INTENT_PREVIEW__;
-      const settled = await Promise.allSettled(selected.map((id) => api.defaultState(id)));
-      return selected.map((id, index) => {
-        const outcome = settled[index];
-        if (outcome.status === 'fulfilled' && outcome.value) return { id, state: outcome.value };
-        const reason = outcome.status === 'rejected' ? outcome.reason : 'no default state';
-        return { id, state: null, loadError: String(reason?.message ?? reason) };
-      });
-    }, ids);
-  } finally {
-    await page.close();
-  }
+function resolveDefaultStatesOnPage(page, ids) {
+  return page.evaluate(async (selected) => {
+    const api = window.__INTENT_PREVIEW__;
+    const settled = await Promise.allSettled(selected.map((id) => api.defaultState(id)));
+    return selected.map((id, index) => {
+      const outcome = settled[index];
+      if (outcome.status === 'fulfilled' && outcome.value) return { id, state: outcome.value };
+      const reason = outcome.status === 'rejected' ? outcome.reason : 'no default state';
+      return { id, state: null, loadError: String(reason?.message ?? reason) };
+    });
+  }, ids);
 }
 
-// A module request can race a dependency re-optimize; resolve those previews
-// again in a fresh context before blaming them.
-async function resolveDefaultStatesWithRetry(context, newContext, baseUrl, timeout, ids) {
-  const resolved = await resolveDefaultStates(context, baseUrl, timeout, ids);
+// Opens /sandbox once with startup diagnostics, lists preview ids before
+// importing preview modules (so --only validates first), and resolves default
+// states. Retries failed default-state imports in a fresh context in case a
+// preview module raced a Vite dependency re-optimize.
+export async function loadSandboxCatalog(
+  newContext,
+  baseUrl,
+  { startupTimeout = DEFAULTS.startupTimeout, activeWatches, only, now = Date.now } = {},
+) {
+  const startedAt = now();
+  const url = new URL('sandbox', baseUrl).href;
+  const runPageStep = async (stage, watch, attempts, fn) => {
+    try {
+      return await fn();
+    } catch (error) {
+      throw new SandboxStartupError({
+        stage,
+        url,
+        timeoutMs: startupTimeout,
+        elapsedMs: Math.max(0, now() - startedAt),
+        attempts,
+        error: stripAnsi(error instanceof Error ? error.message : error),
+        ...watch.snapshot(),
+      });
+    }
+  };
+
+  let resolved;
+  const initial = await openSandboxStartupPage(newContext, baseUrl, {
+    startupTimeout,
+    activeWatches,
+    now,
+  });
+  try {
+    const listed = await runPageStep('list-catalog', initial.watch, initial.attempts, () =>
+      initial.page.evaluate(() => window.__INTENT_PREVIEW__.list()),
+    );
+    const ids = selectPreviewIds(listed, only);
+    resolved = await runPageStep('resolve-default-states', initial.watch, initial.attempts, () =>
+      resolveDefaultStatesOnPage(initial.page, ids),
+    );
+  } finally {
+    await closeQuietly(initial.page);
+    await closeQuietly(initial.context);
+  }
+
   const failed = resolved.filter((preview) => preview.loadError).map((preview) => preview.id);
-  if (failed.length === 0) return resolved;
-  const retried = await resolveDefaultStates(await newContext(), baseUrl, timeout, failed);
-  const again = new Map(retried.map((preview) => [preview.id, preview]));
-  return resolved.map((preview) => again.get(preview.id) ?? preview);
+  if (failed.length > 0) {
+    const retry = await openSandboxStartupPage(newContext, baseUrl, {
+      startupTimeout,
+      activeWatches,
+      now,
+    });
+    try {
+      const retried = await runPageStep('resolve-default-states', retry.watch, retry.attempts, () =>
+        resolveDefaultStatesOnPage(retry.page, failed),
+      );
+      const again = new Map(retried.map((preview) => [preview.id, preview]));
+      resolved = resolved.map((preview) => again.get(preview.id) ?? preview);
+    } finally {
+      await closeQuietly(retry.page);
+      await closeQuietly(retry.context);
+    }
+  }
+
+  return resolved;
 }
 
 async function loadPreviewPage(context, baseUrl, preview, timeout, activeWatches) {
@@ -480,57 +765,61 @@ export async function runPreviewCheck(options, baseline = {}) {
         console.log(`Compiled ${warmUp.modules} modules in ${warmUp.seconds} s${crawls}.`);
       },
     };
-    browser = await launchSandboxBrowser({
-      args: [`--host-resolver-rules=${externalHostRules(baseUrl)}`],
-    });
-    const newContext = () =>
-      browser.newContext({ viewport: { width: CAPTURE.width, height: 900 }, deviceScaleFactor: 1 });
-    const previews = await runOnSettledServer(devServer, async () => {
-      const listContext = await newContext();
-      try {
-        const ids = selectPreviewIds(
-          await listCatalogIds(listContext, baseUrl, options.timeout),
-          options.only,
-        );
-        return await resolveDefaultStatesWithRetry(
-          listContext,
-          newContext,
-          baseUrl,
-          options.timeout,
-          ids,
-        );
-      } finally {
-        await listContext.close().catch(() => {});
+    try {
+      browser = await launchSandboxBrowser({
+        args: [`--host-resolver-rules=${externalHostRules(baseUrl)}`],
+      });
+      const newContext = () =>
+        browser.newContext({
+          viewport: { width: CAPTURE.width, height: 900 },
+          deviceScaleFactor: 1,
+        });
+      const previews = await runOnSettledServer(devServer, () =>
+        loadSandboxCatalog(newContext, baseUrl, {
+          startupTimeout: options.startupTimeout ?? DEFAULTS.startupTimeout,
+          activeWatches,
+          only: options.only,
+        }),
+      );
+      // After a dev-server failure, later loads use a fresh context so no page
+      // reuses modules cached before the re-optimize.
+      let generation = 0;
+      let context = newContext();
+      const loadPage = retryOnReoptimize(
+        async (preview) =>
+          loadPreviewPage(await context, baseUrl, preview, options.timeout, activeWatches),
+        devServer.dependencies,
+      );
+      const load = async (preview) => {
+        const used = generation;
+        const outcome = await loadPage(preview);
+        if (outcome.harness && used === generation) {
+          generation += 1;
+          context = newContext();
+        }
+        return outcome;
+      };
+      console.log(
+        `Checking ${plural(previews.length, 'preview')} with ${plural(options.concurrency, 'page')}…`,
+      );
+      const results = await checkPreviews(previews, load, {
+        concurrency: options.concurrency,
+        onResult: (result) => {
+          if (result.ok) return;
+          const known = isKnownFailure(result, baseline);
+          console.log(`${known ? '· known' : '✗'} ${result.id}: ${result.firstError}`);
+        },
+      });
+      return { results, warmUps, seconds: Number(((Date.now() - started) / 1000).toFixed(1)) };
+    } catch (error) {
+      if (error instanceof Error) {
+        if (error.seconds === undefined) {
+          error.seconds = Number(((Date.now() - started) / 1000).toFixed(1));
+        }
+        if (error.warmUps === undefined) error.warmUps = warmUps;
       }
-    });
-    // After a dev-server failure, later loads use a fresh context so no page
-    // reuses modules cached before the re-optimize.
-    let generation = 0;
-    let context = newContext();
-    const loadPage = retryOnReoptimize(
-      async (preview) =>
-        loadPreviewPage(await context, baseUrl, preview, options.timeout, activeWatches),
-      devServer.dependencies,
-    );
-    const load = async (preview) => {
-      const used = generation;
-      const outcome = await loadPage(preview);
-      if (outcome.harness && used === generation) {
-        generation += 1;
-        context = newContext();
-      }
-      return outcome;
-    };
-    console.log(`Checking ${previews.length} previews with ${options.concurrency} pages…`);
-    const results = await checkPreviews(previews, load, {
-      concurrency: options.concurrency,
-      onResult: (result) => {
-        if (result.ok) return;
-        const known = isKnownFailure(result, baseline);
-        console.log(`${known ? '· known' : '✗'} ${result.id}: ${result.firstError}`);
-      },
-    });
-    return { results, warmUps, seconds: Number(((Date.now() - started) / 1000).toFixed(1)) };
+      throw error;
+    }
   } finally {
     process.removeListener('SIGINT', handleInterrupt);
     await cleanup();
@@ -543,38 +832,79 @@ async function readBaseline() {
   return JSON.parse(await readFile(path.join(scriptRoot, BASELINE_PATH), 'utf8'));
 }
 
-async function main(argv) {
-  const options = parsePreviewCheckArgs(argv);
-  const baseline = await readBaseline();
-  const { results, warmUps, seconds } = await runPreviewCheck(
-    options,
-    options.updateBaseline ? {} : baseline,
-  );
-  const outPath = path.resolve(options.out);
+async function writePreviewReport(out, payload) {
+  const outPath = path.resolve(out);
   await mkdir(path.dirname(outPath), { recursive: true });
+  await writeFile(outPath, `${JSON.stringify(payload, null, 2)}\n`);
+  return outPath;
+}
+
+export async function executePreviewCheck(
+  argv,
+  {
+    runCheck = runPreviewCheck,
+    loadBaseline = readBaseline,
+    log = console.log,
+    logError = console.error,
+  } = {},
+) {
+  const options = parsePreviewCheckArgs(argv);
+  const baseline = await loadBaseline();
+  const started = Date.now();
+  let run;
+  try {
+    run = await runCheck(options, options.updateBaseline ? {} : baseline);
+  } catch (error) {
+    const seconds =
+      typeof error?.seconds === 'number'
+        ? error.seconds
+        : Number(((Date.now() - started) / 1000).toFixed(1));
+    const message = error instanceof Error ? error.message : String(error);
+    await writePreviewReport(options.out, {
+      ok: false,
+      phase: 'startup',
+      message,
+      seconds,
+      concurrency: options.concurrency,
+      timeout: options.timeout,
+      startupTimeout: options.startupTimeout,
+      ...(Array.isArray(error?.warmUps) ? { warmUps: error.warmUps } : {}),
+      ...(error instanceof SandboxStartupError ? { startup: error.startup } : {}),
+      results: [],
+    });
+    logError(`sandbox:previews: ${message}\nreport: ${options.out}`);
+    return false;
+  }
+  const { results, warmUps, seconds } = run;
   const writeReport = (verdict) =>
-    writeFile(
-      outPath,
-      `${JSON.stringify({ ...verdict, seconds, concurrency: options.concurrency, warmUps, results }, null, 2)}\n`,
-    );
+    writePreviewReport(options.out, {
+      ...verdict,
+      seconds,
+      concurrency: options.concurrency,
+      timeout: options.timeout,
+      startupTimeout: options.startupTimeout,
+      warmUps,
+      results,
+    });
   if (options.updateBaseline) {
     const next = baselineFromResults(results);
     await writeReport({ ok: true, message: 'Baseline updated.' });
     await writeFile(path.join(scriptRoot, BASELINE_PATH), `${JSON.stringify(next, null, 2)}\n`);
-    console.log(`Wrote ${plural(Object.keys(next).length, 'known failure')} to ${BASELINE_PATH}.`);
-    return;
+    log(`Wrote ${plural(Object.keys(next).length, 'known failure')} to ${BASELINE_PATH}.`);
+    return true;
   }
   const verdict = formatPreviewReport(results, baseline);
   await writeReport(verdict);
-  console.log(`${verdict.message}\n${seconds} s; report: ${options.out}`);
-  if (!verdict.ok) process.exitCode = 1;
+  log(`${verdict.message}\n${seconds} s; report: ${options.out}`);
+  return verdict.ok;
 }
 
 const directRun =
   process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 if (directRun) {
   try {
-    await main(process.argv.slice(2));
+    const ok = await executePreviewCheck(process.argv.slice(2));
+    if (!ok) process.exitCode = 1;
   } catch (error) {
     console.error(`sandbox:previews: ${error instanceof Error ? error.message : error}`);
     process.exitCode = 1;

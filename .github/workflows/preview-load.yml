@@ -80,7 +80,7 @@ jobs:
           restore-keys: preview-load-vite-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'vite.config.mjs', 'svelte.config.js') }}
       - name: Load every preview
         timeout-minutes: 18
-        run: pnpm --silent sandbox:previews --concurrency 4
+        run: pnpm --silent sandbox:previews --concurrency 4 --startup-timeout 180000
       - name: Save Vite dependency optimizer
         # An import of a new icon adds a dependency without a lockfile change,
         # so a cache saved once per lockfile went stale and every later run
