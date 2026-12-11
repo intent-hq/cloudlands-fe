@@ -398,19 +398,25 @@ async function showUpdateBackendToast(result: UpdateBackendResult): Promise<void
     import('$shared/paraglide/messages.js'),
   ]);
   if (result.ok) {
-    notify.success(m.layout_daemonStatus_updateRequested_toast());
+    notify.success(m.layout_daemonStatus_updateRequested_title(), {
+      description: m.layout_daemonStatus_updateRequested_description(),
+    });
   } else if (result.reason === 'unsupported') {
-    notify.error(m.layout_daemonStatus_updateUnsupported_toast());
+    notify.error(m.layout_daemonStatus_updateUnsupported_title(), {
+      description: m.layout_daemonStatus_updateUnsupported_description(),
+    });
   } else if (result.reason === 'not-connected') {
-    notify.error(m.layout_daemonStatus_updateNotConnected_toast());
+    notify.error(m.layout_daemonStatus_updateNotConnected_title(), {
+      description: m.layout_daemonStatus_updateNotConnected_description(),
+    });
   } else {
-    // A 'failed' result may omit the daemon's reason (or send a blank one);
-    // fall back to generic copy rather than a toast ending in ": " (#5756).
-    const message = result.message;
+    // Short title + full-width description: the title row is clamped to two
+    // lines, so embedding the daemon's reason in the title clips it mid-error.
+    // Omit description when the daemon's reason is missing or blank (#5756).
+    const description = result.message?.trim();
     notify.error(
-      message?.trim()
-        ? m.layout_daemonStatus_updateFailed_toast({ message })
-        : m.layout_daemonStatus_updateFailedGeneric_toast(),
+      m.layout_daemonStatus_updateFailed_title(),
+      description ? { description } : undefined,
     );
   }
 }
