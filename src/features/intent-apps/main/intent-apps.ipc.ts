@@ -14,8 +14,12 @@
  * `app:approval-changed` and on every reconnect of that machine, then pushes
  * the whole state to that machine's renderers (`intent-apps:changed`).
  *
- * Each refresh also copies the Labs switch to the machine's `labs.intentApps`
- * setting, so its daemon gives agents the intent-app skill only while it is on.
+ * The machine's `labs.intentApps` setting follows the Labs switch, so its
+ * daemon gives agents the intent-app skill only while the switch is on. With
+ * the switch on, each refresh turns the setting on, which keeps users who
+ * enabled Intent apps before the setting existed enrolled. Only turning the
+ * switch off turns the setting off: a desktop app that never enabled Labs
+ * must not unenroll a daemon that another desktop app enabled.
  *
  * The open entry (`intent --open-app <id>`, `intent://app/<id>`) names no
  * machine: `open-app-target.ts` picks one. The Intent OS state file lists this
@@ -376,9 +380,8 @@ async function readLabel(machine: Machine): Promise<void> {
   }
 }
 
-/** Write the Labs switch to the machine's daemon when its copy differs. */
-async function syncLabSetting(machine: Machine): Promise<void> {
-  const enabled = labEnabled;
+/** Write `enabled` to the machine's `labs.intentApps` when the daemon's copy differs. */
+async function syncLabSetting(machine: Machine, enabled: boolean): Promise<void> {
   if (machine.labSetting === enabled) return;
   try {
     const client = getBackendClientForId(machine.backendId);
@@ -401,7 +404,7 @@ async function syncLabSetting(machine: Machine): Promise<void> {
 }
 
 async function refreshNow(machine: Machine): Promise<void> {
-  await syncLabSetting(machine);
+  if (labEnabled) await syncLabSetting(machine, true);
   const openAppIds = machine.host.openAppIds();
   if (!labEnabled) {
     machine.loaded = false;
@@ -740,7 +743,7 @@ export function setupIntentAppsIPC(): void {
         const machine = senderMachine(event);
         // The first read of a machine starts to follow its library.
         if (labEnabled && !machine.loaded && !machine.state.labEnabled) await refresh(machine);
-        else if (machine.labSetting === null) void refresh(machine);
+        else if (labEnabled && machine.labSetting !== true) void refresh(machine);
         return machine.state;
       },
       CHANNELS.GET_STATE,
@@ -768,7 +771,10 @@ export function setupIntentAppsIPC(): void {
         await setLocalPref('intentAppsLabEnabled', enabled);
         labEnabled = enabled;
         logger.info('Intent apps (Labs) changed', { enabled });
-        if (!enabled) for (const machine of machines.values()) machine.host.closeAll('closed');
+        if (!enabled) {
+          for (const machine of machines.values()) machine.host.closeAll('closed');
+          await Promise.all([...machines.values()].map((m) => syncLabSetting(m, false)));
+        }
         const machine = senderMachine(event);
         await refreshAll();
         return machine.state;

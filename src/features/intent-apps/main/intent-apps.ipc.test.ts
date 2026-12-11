@@ -283,7 +283,7 @@ describe('Intent apps library in main', () => {
     }
   });
 
-  it('stays off and sends no app request while the Labs switch is off', async () => {
+  it('stays off and sends nothing to the daemon while the Labs switch is off', async () => {
     await setup();
     await settle();
     expect(await invoke('intent-apps:get-state')).toMatchObject({
@@ -292,13 +292,14 @@ describe('Intent apps library in main', () => {
       apps: [],
     });
     expect(localRequests()).toEqual([]);
+    expect(mocks.local.settingsRequests).toEqual([]);
     expect(await invoke('intent-apps:install', { path: '/tmp/app' })).toMatchObject({
       ok: false,
       error: { code: 'lab-off' },
     });
   });
 
-  it('with the Labs switch off: no app call, no window, no push, on every entry point', async () => {
+  it('with the Labs switch off: no daemon call, no window, no push, on every entry point', async () => {
     const module = await setup();
     await settle();
     // Open entry (argv, second instance, intent://app link).
@@ -325,18 +326,15 @@ describe('Intent apps library in main', () => {
     }
     await settle();
     expect(localRequests()).toEqual([]);
+    expect(mocks.local.settingsRequests).toEqual([]);
     expect(hostOf(true)?.openApp).not.toHaveBeenCalled();
     expect(sent()).toEqual([]);
   });
 
-  it("copies the Labs switch to the daemon's labs.intentApps setting", async () => {
-    mocks.local.labSetting = true;
+  it('keeps a user who enabled Intent apps before labs.intentApps existed enrolled', async () => {
+    mocks.prefs.set('intentAppsLabEnabled', true);
     await setup();
     await settle();
-    expect(mocks.local.labSetting).toBe(false);
-    mocks.local.settingsRequests.length = 0;
-
-    await invoke('intent-apps:set-lab', { enabled: true });
     expect(mocks.local.labSetting).toBe(true);
     expect(mocks.local.settingsRequests).toEqual([
       { method: 'settings.get', params: { path: 'labs.intentApps' } },
@@ -358,6 +356,26 @@ describe('Intent apps library in main', () => {
     expect(mocks.local.labSetting).toBe(true);
   });
 
+  it('turns labs.intentApps off only when the user turns the switch off', async () => {
+    // Another desktop app enabled it: this one, with the switch off, leaves it on.
+    mocks.local.labSetting = true;
+    await setup();
+    await settle();
+    await invoke('intent-apps:get-state');
+    mocks.reconnectListeners[0]('local');
+    await settle();
+    expect(mocks.local.labSetting).toBe(true);
+    expect(mocks.local.settingsRequests).toEqual([]);
+
+    await invoke('intent-apps:set-lab', { enabled: true });
+    await invoke('intent-apps:set-lab', { enabled: false });
+    expect(mocks.local.labSetting).toBe(false);
+    expect(mocks.local.settingsRequests.at(-1)).toEqual({
+      method: 'settings.update',
+      params: { changes: [{ path: 'labs.intentApps', value: false }] },
+    });
+  });
+
   it('turns on with a daemon that has no labs.intentApps setting', async () => {
     mocks.local.labSetting = undefined;
     await setup();
@@ -370,7 +388,6 @@ describe('Intent apps library in main', () => {
 
   it('turns on, subscribes to the three app events and reads app.list', async () => {
     await setup();
-    await settle();
     const state = await invoke('intent-apps:set-lab', { enabled: true });
     expect(mocks.prefs.get('intentAppsLabEnabled')).toBe(true);
     expect(localRequests()).toEqual([
