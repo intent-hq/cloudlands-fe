@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.456.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.455.0...v2.456.0) (2026-12-11)
+
+
+### 🚀 Features
+
+* **chat:** list pending questions in the watch tray ([#5659](https://github.com/intent-hq/cloudlands-fe/issues/5659)) ([8000d59](https://github.com/intent-hq/cloudlands-fe/commit/8000d598eeb87805a8c793bf79fee078dc551a94))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.417 ([#5669](https://github.com/intent-hq/cloudlands-fe/issues/5669)) ([88812dd](https://github.com/intent-hq/cloudlands-fe/commit/88812dd2b4247122625328d614db75b574b8bb4b))
+
 ## [2.455.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.454.0...v2.455.0) (2026-12-11)
 
 
