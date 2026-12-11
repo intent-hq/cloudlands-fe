@@ -77,6 +77,19 @@ export interface ProviderErrorText {
   details: string;
 }
 
+export function parseQuotaReset(text: string, timestamp?: string | number | Date) {
+  if (timestamp == null || !text.includes('quota reached.')) return null;
+  const match =
+    /^(⚠️? [^\n]+ quota reached\.[^\n]*?) Resets in (?=\d)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\.$/u.exec(
+      text.trim(),
+    );
+  if (!match) return null;
+  const [, warning, hours, minutes, seconds] = match;
+  const duration = Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds ?? 0);
+  const resetAt = new Date(new Date(timestamp).getTime() + duration * 1000).getTime();
+  return Number.isFinite(resetAt) ? { warning, resetAt } : null;
+}
+
 /**
  * A provider error saved as the reply itself. Recognizes a status-code error
  * and an `API Error:` reply with request diagnostics; any other text is prose.

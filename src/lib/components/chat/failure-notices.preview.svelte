@@ -3,6 +3,7 @@
   interface Props {
     /** Main's full transcript: the setting-off view. */
     raw?: boolean;
+    quota?: boolean;
     /** Scroll this far down. */
     scrolledDown?: number;
     height?: number;
@@ -13,6 +14,7 @@
     defaultState: 'condensed',
     states: {
       condensed: { props: {} },
+      quota: { props: { quota: true, height: 320 } },
       'condensed-lower': { props: { scrolledDown: 100_000 } },
       full: { props: { raw: true } },
       'full-lower': { props: { raw: true, scrolledDown: 100_000 } },
@@ -22,6 +24,7 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { catalogNow } from '$lib/component-catalog/catalog-clock';
   import { appClient } from '$lib/client';
   import { store } from '$store/renderer/store';
   import { selectAgentQueueMessages } from '$store/renderer/slices/agent-queue/agent-queue-selectors';
@@ -29,7 +32,8 @@
   import ChatPanelOperationalGeometryHost from './__tests__/ChatPanelOperationalGeometryHost.svelte';
   import { createFailureNoticeHistory } from './failure-notices.preview-fixtures';
 
-  let { raw = false, scrolledDown, height = 1400 }: Props = $props();
+  let { raw = false, quota = false, scrolledDown, height = 1400 }: Props = $props();
+  const timestamp = new Date(catalogNow()).toISOString();
   let previewWidth = $state(560);
   const previousGetQueue = appClient.agents.getQueue;
   appClient.agents.getQueue = async (agentId, workspaceId) =>
@@ -77,7 +81,22 @@
     {height}
     transcriptReady
     fullTranscript={raw}
-    cardSeamMessages={createFailureNoticeHistory()}
+    cardSeamMessages={quota
+      ? [
+          {
+            id: 'quota-warning',
+            role: 'assistant',
+            seq: 1,
+            timestamp,
+            contentBlocks: [
+              {
+                type: 'text',
+                text: '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h38m33s.',
+              },
+            ],
+          },
+        ]
+      : createFailureNoticeHistory()}
     queueMessages={[]}
   />
 </div>
