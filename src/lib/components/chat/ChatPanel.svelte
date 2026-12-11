@@ -484,7 +484,6 @@
   import {
     selectChatAuroraEnabled,
     selectCollapseToolRuns,
-    selectCollapseIntermediateOutput,
     selectCondensedConversation,
     selectIsAgentMonospace,
     selectShowContextUsageInPromptBox,
@@ -592,8 +591,7 @@
 
   const chatAuroraEnabled$ = selectChatAuroraEnabled();
   const collapseToolRuns$ = selectCollapseToolRuns();
-  const collapseIntermediateOutput$ = selectCollapseIntermediateOutput();
-  // The Labs condensed conversation; Collapse intermediate output alone keeps main's fold.
+  // On for everyone; tests can still reach the classic branches until they are removed.
   const condensed$ = selectCondensedConversation();
   const showContextUsageInPromptBox$ = selectShowContextUsageInPromptBox();
   const isAgentMonospace = selectIsAgentMonospace();
@@ -1842,7 +1840,6 @@
     // Condensed responses retain the raw paths of each original source message and
     // own their work summary, so neither tool-run grouping nor the per-message fold apply.
     collapseToolRuns: $collapseToolRuns$ && !$condensed$,
-    collapseIntermediateOutput: $collapseIntermediateOutput$ && !$condensed$,
     workspaceId: workspace?.id ? String(workspace.id) : undefined,
     reasoningAsText,
   });

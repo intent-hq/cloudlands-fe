@@ -22,8 +22,8 @@
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import {
-    selectCondensedConversation,
     selectCollapseToolRuns,
+    selectCondensedConversation,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { groupMessageBlocks } from './operational-run-collapse';
   import {
@@ -196,6 +196,7 @@
   );
 
   // Group content blocks by <group:Name> tags at the ContentBlock level.
+  // The classic transcript (a test-only seam) groups by its own switch.
   const collapseToolRuns$ = selectCollapseToolRuns();
   const condensed$ = selectCondensedConversation();
   const sharedResponse = $derived(role === 'assistant' && responseActivity?.enabled);
@@ -203,7 +204,7 @@
     groupMessageBlocks(
       blocks,
       isStreaming,
-      (role === 'assistant' || !$condensed$) && $collapseToolRuns$ && !sharedResponse,
+      !sharedResponse && ($condensed$ ? role === 'assistant' : $collapseToolRuns$),
     ),
   );
   const answerLeaves = $derived(
@@ -564,9 +565,7 @@
     {@const blockText = renderedBlockText(block)}
     {@const parsedContent = parsedContentMap.get(parsedKey) || []}
     {@const providerError =
-      $condensed$ && role === 'assistant' && !isStreaming
-        ? parseProviderErrorText(blockText)
-        : null}
+      role === 'assistant' && !isStreaming ? parseProviderErrorText(blockText) : null}
     <div class="w-full" in:fly={{ axis: 'y', distance: 10, tier: 'moderate' }}>
       {#if providerError}
         <ProviderErrorReply
@@ -742,7 +741,7 @@
       />
     {:else}
       <ThinkingBlock
-        forceExpanded={($condensed$ && !$collapseToolRuns$) || !!sharedResponse}
+        forceExpanded={!!sharedResponse}
         {searchPath}
         saved={operationalPanel.state(rowKey, () => ({}))}
         {allowFileMedia}
@@ -861,7 +860,7 @@
         searchPath={chatSearchBlockPath(blockIndex)}
         reasoningPhase={group.isReasoningPhase}
         collapsedRun={group.collapsedRun}
-        forceExpanded={($condensed$ && !$collapseToolRuns$) || !!sharedResponse}
+        forceExpanded={!!sharedResponse}
         adjacentOperationalRow={isAdjacentOperationalClusterRow(
           groupedBlocks,
           blockIndex,

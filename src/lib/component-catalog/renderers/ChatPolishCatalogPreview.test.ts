@@ -7,7 +7,10 @@ import {
 } from '../../components/chat/__tests__/operational-renderer-test';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { store as appStore } from '$store/renderer/store';
-import { setCollapseToolRuns } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+import {
+  setClassicTranscript,
+  setCollapseToolRuns,
+} from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import ChatPolishCatalogPreview from './ChatPolishCatalogPreview.svelte';
 
 const fixture = {
@@ -19,7 +22,11 @@ const fixture = {
 
 describe('ChatPolishCatalogPreview', async () => {
   beforeAll(() => appStore.init());
-  beforeEach(() => appStore.dispatch(setCollapseToolRuns(false)));
+  // The catalog renders the classic transcript paths.
+  beforeEach(() => {
+    appStore.dispatch(setClassicTranscript(true));
+    appStore.dispatch(setCollapseToolRuns(false));
+  });
   afterEach(cleanup);
 
   it('renders one read-only production conversation without dispatching', async () => {

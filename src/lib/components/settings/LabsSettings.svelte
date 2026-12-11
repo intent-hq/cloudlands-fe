@@ -4,14 +4,12 @@
   import { isElectronPlatform } from '$lib/utils/platform-capabilities';
   import { store as appStore } from '$store/renderer/store';
   import {
-    setLabsCondensedConversationEnabled,
     setLabsPlainFolderWorkspacesEnabled,
     setLabsSshMachineSetupEnabled,
     setLabsTabGroupsEnabled,
     setLabsRelatedWorkspacesEnabled,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import {
-    selectLabsCondensedConversationEnabled,
     selectLabsPlainFolderWorkspacesEnabled,
     selectLabsSshMachineSetupEnabled,
     selectLabsTabGroupsEnabled,
@@ -26,7 +24,6 @@
   const plainFolders$ = selectLabsPlainFolderWorkspacesEnabled();
   const tabGroups$ = selectLabsTabGroupsEnabled();
   const relatedWorkspaces$ = selectLabsRelatedWorkspacesEnabled();
-  const condensedConversation$ = selectLabsCondensedConversationEnabled();
   const desktop = isElectronPlatform();
   const browserPagesLab$ = browserViewsLab;
   const intentAppsLab$ = selectIntentAppsLabEnabled();
@@ -82,17 +79,6 @@
               get: () => $relatedWorkspaces$,
               set: (enabled) => {
                 appStore.dispatch(setLabsRelatedWorkspacesEnabled(enabled));
-              },
-            },
-            {
-              kind: 'switch',
-              id: 'labs-condensed-conversation',
-              size: 'sm',
-              label: m.settings_labs_condensedConversation_label(),
-              description: m.settings_labs_condensedConversation_description(),
-              get: () => $condensedConversation$,
-              set: (enabled) => {
-                appStore.dispatch(setLabsCondensedConversationEnabled(enabled));
               },
             },
             {

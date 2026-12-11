@@ -16,7 +16,6 @@ import {
 } from '$store/renderer/slices/auto-update/auto-update-slice';
 import {
   selectChatAuroraEnabled,
-  selectCollapseToolRuns,
   selectUpdateChannel,
   selectNoteFontStyle,
   selectAgentFontStyle,
@@ -25,7 +24,6 @@ import {
 import {
   setAgentFontStyle,
   setChatAuroraEnabled,
-  setCollapseToolRuns,
   setNoteFontStyle,
   setShellTransparencyEnabled,
   setUpdateChannel,
@@ -141,7 +139,6 @@ beforeEach(() => {
   appStore.dispatch(setAgentFontStyle('monospace'));
   appStore.dispatch(setChatAuroraEnabled(true));
   appStore.dispatch(setShellTransparencyEnabled(true));
-  appStore.dispatch(setCollapseToolRuns(false));
   appStore.dispatch(simulateSetState({ status: 'idle' }));
   vi.clearAllMocks();
   (globalThis as typeof globalThis & { __APP_VERSION__: string }).__APP_VERSION__ = '2.0.10';
@@ -183,22 +180,14 @@ describe('Settings migration', () => {
     recorder.restore();
   });
 
-  it('turns on collapsed tool activity through Redux without a backend request', async () => {
-    const recorder = installDispatchRecorder();
+  it('offers no transcript collapse switches now that the condensed view is the only one', () => {
     renderAppearance();
 
-    const toggle = screen.getByRole('switch', {
-      name: m.settings_appearance_collapseToolRuns_label(),
-    });
-    expect(toggle.getAttribute('aria-checked')).toBe('false');
-
-    await fireEvent.click(toggle);
-
-    await waitFor(() => expect(selectCollapseToolRuns.select(appStore.state)).toBe(true));
-    expect(toggle.getAttribute('aria-checked')).toBe('true');
-    expect(recorder.calls).toContainEqual(setCollapseToolRuns(true));
-    expect(backendCalls()).toHaveLength(0);
-    recorder.restore();
+    expect(
+      screen.getByRole('switch', { name: m.settings_appearance_chatContentWidth_label() }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'Collapse tool activity' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Collapse intermediate output' })).toBeNull();
   });
 
   it('dispatches the exact Redux update-channel action without a direct backend request', async () => {

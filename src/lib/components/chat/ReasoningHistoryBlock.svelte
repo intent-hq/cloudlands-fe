@@ -3,7 +3,6 @@
   import { faBrain } from '@fortawesome/free-solid-svg-icons';
   import MarkdownViewer from '$lib/components/markdown/MarkdownViewer.svelte';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
-  import { selectCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { extractReasoningHistory, type ReasoningHistoryItem } from './reasoning-heading';
   import {
     CHAT_OPERATIONAL_ICON_CLASS,
@@ -30,8 +29,6 @@
     allowFileMedia = true,
     adjacentOperationalRow = false,
   }: Props = $props();
-  // The condensed view reads reasoning at body size; the full transcript keeps captions.
-  const condensed$ = selectCondensedConversation();
 
   const history = $derived(item ? [item] : extractReasoningHistory(content));
   const instanceId = $props.id();
@@ -70,9 +67,7 @@
       {/if}
       {#if item.body}
         <div
-          class="reasoning-history-body {OPERATIONAL_EXPANDED_CONTENT_CLASS} pb-2 {$condensed$
-            ? 'type-body [&_.markdown-content]:[font-size:inherit]'
-            : 'type-caption [&_.markdown-content]:text-sm'} text-muted-foreground [&_.markdown-content]:leading-relaxed [&_.markdown-content]:text-muted-foreground"
+          class="reasoning-history-body {OPERATIONAL_EXPANDED_CONTENT_CLASS} pb-2 type-body text-muted-foreground [&_.markdown-content]:[font-size:inherit] [&_.markdown-content]:leading-relaxed [&_.markdown-content]:text-muted-foreground"
           data-reasoning-history-body
         >
           <MarkdownViewer

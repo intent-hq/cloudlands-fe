@@ -5,23 +5,15 @@
   import { m } from '$shared/paraglide/messages.js';
   import {
     selectChatContentWidth,
-    selectCollapseToolRuns,
-    selectCollapseIntermediateOutput,
-    selectCondensedConversation,
     selectShowContextUsageInPromptBox,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     setChatContentWidth,
-    setCollapseToolRuns,
-    setCollapseIntermediateOutput,
     setShowContextUsageInPromptBox,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { store as appStore } from '$store/renderer/store';
 
   const chatContentWidth = selectChatContentWidth();
-  const collapseToolRuns = selectCollapseToolRuns();
-  const collapseIntermediateOutput = selectCollapseIntermediateOutput();
-  const condensedConversation = selectCondensedConversation();
   const showContextUsageInPromptBox = selectShowContextUsageInPromptBox();
 </script>
 
@@ -64,50 +56,5 @@
         ariaDescribedby={descriptionId}
       />
     {/snippet}
-  </SettingsFieldRow>
-</section>
-<section
-  id="collapse-tool-runs"
-  data-highlight-id="collapse-tool-runs"
-  use:highlightTarget
-  data-slot="settings-section-body"
-  class="px-6 py-4"
->
-  <SettingsFieldRow
-    id="settings-appearance-collapseToolRuns-label-field"
-    label={m.settings_appearance_collapseToolRuns_label()}
-    description={m.settings_appearance_collapseToolRuns_description()}
-  >
-    <Switch
-      id="collapse-tool-runs-switch"
-      size="sm"
-      class="mb-auto"
-      checked={$collapseToolRuns}
-      disabled={$condensedConversation}
-      onCheckedChange={(enabled) => appStore.dispatch(setCollapseToolRuns(enabled))}
-      ariaLabel={m.settings_appearance_collapseToolRuns_label()}
-    />
-  </SettingsFieldRow>
-</section>
-<section
-  id="collapse-intermediate-output"
-  data-highlight-id="collapse-intermediate-output"
-  use:highlightTarget
-  data-slot="settings-section-body"
-  class="px-6 py-4"
->
-  <SettingsFieldRow
-    id="settings-appearance-collapseIntermediateOutput-label-field"
-    label={m.settings_appearance_collapseIntermediateOutput_label()}
-    description={m.settings_appearance_collapseIntermediateOutput_description()}
-  >
-    <Switch
-      id="collapse-intermediate-output-switch"
-      size="sm"
-      class="mb-auto"
-      checked={$collapseIntermediateOutput}
-      onCheckedChange={(enabled) => appStore.dispatch(setCollapseIntermediateOutput(enabled))}
-      ariaLabel={m.settings_appearance_collapseIntermediateOutput_label()}
-    />
   </SettingsFieldRow>
 </section>

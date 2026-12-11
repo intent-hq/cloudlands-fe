@@ -42,7 +42,6 @@
   import BlockerReportNotice from './BlockerReportNotice.svelte';
   import TurnFailureNotice from './TurnFailureNotice.svelte';
   import BrowserErrorNotice from './BrowserErrorNotice.svelte';
-  import { selectCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { browserConnectErrorPort } from './failure-text';
   import { getModelChangeNotice } from './model-change-notice';
   import { getEffortChangeNotice } from './effort-change-notice';
@@ -461,10 +460,9 @@
   );
   // Daemon-persisted model-change transcript row (metadata type "model_changed")
   let modelChangeNotice = $derived(getModelChangeNotice(message));
-  // The condensed view reads an app tab error sent as a message as a notice, not a bubble.
-  const condensedTranscript$ = selectCondensedConversation();
+  // An app tab error sent as a message reads as a notice, not a bubble.
   const browserErrorPort = $derived.by(() => {
-    if (!$condensedTranscript$ || role !== 'user' || !message) return null;
+    if (role !== 'user' || !message) return null;
     const blocks = message.contentBlocks ?? [];
     if (blocks.length === 0 || blocks.some((block) => block.type !== 'text')) return null;
     return browserConnectErrorPort(extractAllContent(message));

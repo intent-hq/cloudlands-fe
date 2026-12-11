@@ -244,9 +244,6 @@ vi.mock(
       selectCollapseToolRuns: Object.assign(() => mocks.collapseToolRuns, {
         select: () => mocks.collapseToolRuns.get(),
       }),
-      selectCollapseIntermediateOutput: Object.assign(() => mocks.collapseIntermediateOutput, {
-        select: () => mocks.collapseIntermediateOutput.get(),
-      }),
       selectCondensedConversation: Object.assign(() => mocks.collapseIntermediateOutput, {
         select: () => mocks.collapseIntermediateOutput.get(),
       }),

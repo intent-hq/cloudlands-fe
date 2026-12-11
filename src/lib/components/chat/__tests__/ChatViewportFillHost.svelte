@@ -52,10 +52,7 @@
   import { emitMockIpcEvent } from '$shared/ipc-mock-router';
   import { IPC_CHANNELS } from '$shared/ipc-registry';
   import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
-  import {
-    setCollapseIntermediateOutput,
-    setLabsCondensedConversationEnabled,
-  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { setClassicTranscript } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 
   let {
     progressive,
@@ -367,11 +364,10 @@
     ],
   });
   admitLegacyPrincipal();
-  store.dispatch(setLabsCondensedConversationEnabled(true));
-  store.dispatch(setCollapseIntermediateOutput(untrack(() => condensed)));
+  store.dispatch(setClassicTranscript(!untrack(() => condensed)));
   $effect(() => {
     const next = condensed;
-    untrack(() => store.dispatch(setCollapseIntermediateOutput(next)));
+    untrack(() => store.dispatch(setClassicTranscript(!next)));
   });
   store.dispatch(setWorkspaceEntity(workspace));
   store.dispatch(backgroundHooksUpdated(workspace.id, []));

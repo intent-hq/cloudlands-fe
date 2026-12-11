@@ -33,8 +33,6 @@ import {
   selectAgentFontStyle,
   selectChatAuroraEnabled,
   selectChatContentWidth,
-  selectCollapseToolRuns,
-  selectCollapseIntermediateOutput,
   selectForceSendSteers,
   selectCodeFontFamily,
   selectGroupByRepo,
@@ -46,7 +44,6 @@ import {
   selectLabsTabGroupsEnabled,
   selectLabsRelatedWorkspacesEnabled,
   selectLabsSshMachineSetupEnabled,
-  selectLabsCondensedConversationEnabled,
   selectLanguagePreference,
   selectNoteFontStyle,
   selectMenuBarAutoHide,
@@ -72,8 +69,6 @@ import {
   setAgentFontStyle,
   setChatAuroraEnabled,
   setChatContentWidth,
-  setCollapseToolRuns,
-  setCollapseIntermediateOutput,
   setForceSendSteers,
   setCodeFontFamily,
   setGroupByRepo,
@@ -86,7 +81,6 @@ import {
   setLabsTabGroupsEnabled,
   setLabsRelatedWorkspacesEnabled,
   setLabsSshMachineSetupEnabled,
-  setLabsCondensedConversationEnabled,
   setLanguagePreference,
   setNoteFontStyle,
   setMenuBarAutoHide,
@@ -102,15 +96,12 @@ import {
   toggleGroupByRepo,
   toggleHasCompletedProviderSetup,
   toggleChatAurora,
-  toggleCollapseToolRuns,
-  toggleCollapseIntermediateOutput,
   toggleForceSendSteers,
   toggleLabsSettingsVisibility,
   toggleLabsPlainFolderWorkspaces,
   toggleLabsTabGroups,
   toggleLabsRelatedWorkspaces,
   toggleLabsSshMachineSetup,
-  toggleLabsCondensedConversation,
   togglePauseAnimationsWhenUnfocused,
   toggleReduceMotionOnBattery,
   toggleShowArchived,
@@ -130,8 +121,6 @@ const COMPLETED_PROVIDER_SETUP_STORAGE_KEY = 'workspace-list:completedProviderSe
 const SHOW_REASONING_BLOCKS_STORAGE_KEY = 'chat:showReasoningBlocks';
 const CHAT_AURORA_STORAGE_KEY = 'chat:auroraEnabled';
 const CHAT_CONTENT_WIDTH_STORAGE_KEY = 'chat:contentWidth';
-const COLLAPSE_TOOL_RUNS_STORAGE_KEY = 'chat:collapseToolRuns';
-const COLLAPSE_INTERMEDIATE_OUTPUT_STORAGE_KEY = 'chat:collapseIntermediateOutput';
 const CONTEXT_USAGE_IN_PROMPT_BOX_STORAGE_KEY = 'appearance:showContextUsageInPromptBox';
 const FORCE_SEND_STEERS_STORAGE_KEY = 'chat:forceSendSteers';
 const SHELL_TRANSPARENCY_STORAGE_KEY = 'appearance:shellTransparencyEnabled';
@@ -143,7 +132,6 @@ const LABS_PLAIN_FOLDER_WORKSPACES_STORAGE_KEY = 'labs:plainFolderWorkspacesEnab
 const LABS_TAB_GROUPS_STORAGE_KEY = 'labs:tabGroupsEnabled';
 const LABS_RELATED_WORKSPACES_STORAGE_KEY = 'labs:relatedWorkspacesEnabled';
 const LABS_SSH_MACHINE_SETUP_STORAGE_KEY = 'labs:sshMachineSetupEnabled';
-const LABS_CONDENSED_CONVERSATION_STORAGE_KEY = 'labs:condensedConversationEnabled';
 const AGENT_STORAGE_KEY = 'agent-font-settings';
 const NOTE_STORAGE_KEY = 'note-font-settings';
 const CODE_STORAGE_KEY = 'code-font-settings';
@@ -270,6 +258,8 @@ const languagePreference: SharedPreferenceSagaOptions<string> = {
 // Multiplayer is always on: a saved `labs:multiplayerEnabled` is neither read nor written.
 // It is left in place so an older build sharing this storage keeps its own choice.
 // GitLab is always on too: a saved `labs:gitlabEnabled` is likewise ignored and left in place.
+// The condensed conversation is always on: saved `chat:collapseToolRuns`,
+// `chat:collapseIntermediateOutput` and `labs:condensedConversationEnabled` are ignored the same way.
 
 /** In boot-load order. */
 const PREFERENCES: readonly PersistedPreference[] = [
@@ -319,18 +309,6 @@ const PREFERENCES: readonly PersistedPreference[] = [
     persistOn: setChatContentWidth,
     select: selectChatContentWidth.effect,
   }),
-  booleanPreference(
-    COLLAPSE_TOOL_RUNS_STORAGE_KEY,
-    setCollapseToolRuns,
-    [setCollapseToolRuns, toggleCollapseToolRuns],
-    selectCollapseToolRuns.effect,
-  ),
-  booleanPreference(
-    COLLAPSE_INTERMEDIATE_OUTPUT_STORAGE_KEY,
-    setCollapseIntermediateOutput,
-    [setCollapseIntermediateOutput, toggleCollapseIntermediateOutput],
-    selectCollapseIntermediateOutput.effect,
-  ),
   booleanPreference(
     CONTEXT_USAGE_IN_PROMPT_BOX_STORAGE_KEY,
     setShowContextUsageInPromptBox,
@@ -396,12 +374,6 @@ const PREFERENCES: readonly PersistedPreference[] = [
     setLabsSshMachineSetupEnabled,
     [setLabsSshMachineSetupEnabled, toggleLabsSshMachineSetup],
     selectLabsSshMachineSetupEnabled.effect,
-  ),
-  booleanPreference(
-    LABS_CONDENSED_CONVERSATION_STORAGE_KEY,
-    setLabsCondensedConversationEnabled,
-    [setLabsCondensedConversationEnabled, toggleLabsCondensedConversation],
-    selectLabsCondensedConversationEnabled.effect,
   ),
   persisted<{ fontStyle: FontStyle }>({
     key: AGENT_STORAGE_KEY,

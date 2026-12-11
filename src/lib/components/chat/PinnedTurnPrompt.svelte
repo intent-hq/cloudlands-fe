@@ -17,7 +17,6 @@
   } from './subscription-disclosure';
   import PinnedUserPrompt from './PinnedUserPrompt.svelte';
   import type { ComponentProps } from 'svelte';
-  import { selectCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { canonicalImageMimeType } from './input/image-attachment-format';
   import { resolveAttachmentImageUrl } from './attachment-image-url';
 
@@ -76,11 +75,9 @@
     return m.chat_shared_context_fallback();
   });
 
-  const condensed$ = selectCondensedConversation();
-  // Condensed view: an image-only request pins as its thumbnails.
+  // An image-only request pins as its thumbnails.
   const pinnedImages = $derived(
-    $condensed$ &&
-      !attribution &&
+    !attribution &&
       !wake &&
       !eventWake &&
       !mentionTokensToText(getUserMessagePreviewText(message, workspace?.ownerPrincipalId)).trim()

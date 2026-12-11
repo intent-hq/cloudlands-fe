@@ -9,10 +9,7 @@ import type {
 } from '$store/renderer/slices/panel-layout/panel-layout-types';
 import { store } from '$store/renderer/store';
 import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
-import {
-  setCollapseIntermediateOutput,
-  setLabsCondensedConversationEnabled,
-} from '$store/renderer/slices/user-preferences/user-preferences-slice';
+import { setClassicTranscript } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-session-slice';
 import {
   chatTranscriptSnapshotApplied,
@@ -216,8 +213,7 @@ describe('panel task demand uses displayed menu and zoom visibility', () => {
     dispose = store.init();
     stop = store.runSaga(lifecycleReadSaga);
     // The condensed conversation keeps agent tasks behind the watch tray.
-    store.dispatch(setLabsCondensedConversationEnabled(true));
-    store.dispatch(setCollapseIntermediateOutput(true));
+    store.dispatch(setClassicTranscript(false));
     store.dispatch(
       setWorkspaceEntity({
         id: WS,

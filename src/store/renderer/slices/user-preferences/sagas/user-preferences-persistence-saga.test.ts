@@ -44,8 +44,6 @@ import {
   setAgentFontStyle,
   setChatAuroraEnabled,
   setChatContentWidth,
-  setCollapseToolRuns,
-  setCollapseIntermediateOutput,
   setForceSendSteers,
   setCodeFontFamily,
   setGroupByRepo,
@@ -59,7 +57,6 @@ import {
   setLabsTabGroupsEnabled,
   setLabsRelatedWorkspacesEnabled,
   setLabsSshMachineSetupEnabled,
-  setLabsCondensedConversationEnabled,
   toggleLabsPlainFolderWorkspaces,
   setLabsSettingsVisible,
   setLanguagePreference,
@@ -77,7 +74,6 @@ import {
   toggleGroupByRepo,
   toggleHasCompletedProviderSetup,
   toggleChatAurora,
-  toggleCollapseToolRuns,
   toggleLabsMultiplayer,
   toggleLabsSettingsVisibility,
   togglePauseAnimationsWhenUnfocused,
@@ -223,8 +219,6 @@ describe('userPreferencesPersistenceSaga', () => {
       'chat:showReasoningBlocks': true,
       'chat:auroraEnabled': false,
       'chat:contentWidth': '800',
-      'chat:collapseToolRuns': false,
-      'chat:collapseIntermediateOutput': true,
       'appearance:showContextUsageInPromptBox': true,
       'chat:forceSendSteers': true,
       'appearance:shellTransparencyEnabled': false,
@@ -236,7 +230,6 @@ describe('userPreferencesPersistenceSaga', () => {
       'labs:tabGroupsEnabled': true,
       'labs:relatedWorkspacesEnabled': true,
       'labs:sshMachineSetupEnabled': true,
-      'labs:condensedConversationEnabled': true,
       'agent-font-settings': { fontStyle: 'monospace' },
       'note-font-settings': { fontStyle: 'sans' },
       'code-font-settings': { fontFamily: 'Monaco' },
@@ -245,7 +238,13 @@ describe('userPreferencesPersistenceSaga', () => {
       'github-links:defaultAction': 'copy-link',
       'terminal-links:defaultAction': 'open-in-browser',
     };
-    mocks.getJSON.mockImplementation((key: string) => stored[key]);
+    // Retired with the condensed conversation becoming the only view: never read.
+    const retired: Record<string, unknown> = {
+      'chat:collapseToolRuns': false,
+      'chat:collapseIntermediateOutput': true,
+      'labs:condensedConversationEnabled': true,
+    };
+    mocks.getJSON.mockImplementation((key: string) => stored[key] ?? retired[key]);
     const dispatch = vi.fn();
     await runSaga({ dispatch, getState: () => ({}) }, hydrateUserPreferencesWorker).toPromise();
 
@@ -262,8 +261,6 @@ describe('userPreferencesPersistenceSaga', () => {
       [setShowReasoningBlocks(true)],
       [setChatAuroraEnabled(false)],
       [setChatContentWidth('800')],
-      [setCollapseToolRuns(false)],
-      [setCollapseIntermediateOutput(true)],
       [setShowContextUsageInPromptBox(true)],
       [setForceSendSteers(true)],
       [setShellTransparencyEnabled(false)],
@@ -275,7 +272,6 @@ describe('userPreferencesPersistenceSaga', () => {
       [setLabsTabGroupsEnabled(true)],
       [setLabsRelatedWorkspacesEnabled(true)],
       [setLabsSshMachineSetupEnabled(true)],
-      [setLabsCondensedConversationEnabled(true)],
       [setAgentFontStyle('monospace')],
       [setNoteFontStyle('sans')],
       [setCodeFontFamily('Monaco')],
@@ -287,23 +283,6 @@ describe('userPreferencesPersistenceSaga', () => {
     ]);
     expect(mocks.applyLanguagePreference.mock.calls).toEqual([]);
   });
-
-  it.each([true, false])(
-    'hydrates a persisted chat:collapseToolRuns = %s over the on default',
-    async (stored) => {
-      mocks.getJSON.mockImplementation((key: string) =>
-        key === 'chat:collapseToolRuns' ? stored : undefined,
-      );
-      const dispatch = vi.fn();
-      await runSaga({ dispatch, getState: () => ({}) }, hydrateUserPreferencesWorker).toPromise();
-
-      expect(dispatch.mock.calls).toEqual([
-        [providerSetupHydrated('local', false)],
-        [setCollapseToolRuns(stored)],
-        [userPreferencesHydrated()],
-      ]);
-    },
-  );
 
   it.each([true, false])(
     'hydrates a persisted appearance:reduceMotionOnBattery = %s over the default',
@@ -626,7 +605,6 @@ describe('userPreferencesPersistenceSaga', () => {
         hasCompletedProviderSetup: true,
         showReasoningBlocks: true,
         chatAuroraEnabled: false,
-        collapseToolRuns: true,
         shellTransparencyEnabled: false,
         reduceMotionOnBattery: false,
         pauseAnimationsWhenUnfocused: true,
@@ -661,8 +639,6 @@ describe('userPreferencesPersistenceSaga', () => {
       toggleShowReasoningBlocks(),
       setChatAuroraEnabled(false),
       toggleChatAurora(),
-      setCollapseToolRuns(true),
-      toggleCollapseToolRuns(),
       setShellTransparencyEnabled(false),
       toggleShellTransparency(),
       setReduceMotionOnBattery(false),
@@ -698,8 +674,6 @@ describe('userPreferencesPersistenceSaga', () => {
       ['chat:showReasoningBlocks', true],
       ['chat:auroraEnabled', false],
       ['chat:auroraEnabled', false],
-      ['chat:collapseToolRuns', true],
-      ['chat:collapseToolRuns', true],
       ['appearance:shellTransparencyEnabled', false],
       ['appearance:shellTransparencyEnabled', false],
       ['appearance:reduceMotionOnBattery', false],
@@ -1014,14 +988,14 @@ describe('userPreferencesPersistenceSaga', () => {
     await settle();
     mocks.setJSON.mockClear();
     mocks.getJSON.mockImplementation((key: string) =>
-      key === 'chat:collapseToolRuns' ? false : undefined,
+      key === 'chat:auroraEnabled' ? false : undefined,
     );
     window.dispatchEvent(new StorageEvent('storage', { key: 'workspace-list:showArchived' }));
-    expect(run.getUserPreferences().collapseToolRuns).toBe(true);
-    window.dispatchEvent(new StorageEvent('storage', { key: 'chat:collapseToolRuns' }));
+    expect(run.getUserPreferences().chatAuroraEnabled).toBe(true);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'chat:auroraEnabled' }));
     await settle();
 
-    expect(run.getUserPreferences().collapseToolRuns).toBe(false);
+    expect(run.getUserPreferences().chatAuroraEnabled).toBe(false);
     expect(mocks.setJSON.mock.calls).toEqual([]);
     await run.stop();
   });

@@ -12,18 +12,6 @@ vi.mock('$lib/client/live/backend-transport-factory', () => ({
   resolveBackendTransport: vi.fn(),
 }));
 vi.mock('$lib/utils/platform-capabilities', () => ({ isElectronPlatform: vi.fn() }));
-const mockStore = vi.hoisted(() => ({ initialized: true }));
-// Labs: Condensed conversation is on, so web renderers read over the daemon.
-vi.mock('$store/renderer/store', async () =>
-  (await import('$store/renderer/utils/test-helpers/store-mock')).createAppStoreMockModule({
-    state: () => {
-      if (!mockStore.initialized) {
-        throw new Error('Cannot access Store.state before Store.init() has been called.');
-      }
-      return { userPreferences: { labsCondensedConversationEnabled: true } };
-    },
-  }),
-);
 
 const windowBytes = 1024 * 1024;
 const source = 'workspace-file://workspace-a/screens/preview.png';
@@ -48,7 +36,6 @@ function blobBytes(blob: Blob): Promise<Uint8Array> {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  mockStore.initialized = true;
   reconnected = undefined;
   transport = {
     // Vitest erases generic return types; keep the fake transport's request contract.
@@ -255,9 +242,10 @@ describe('fetch-backed image reads', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it('disables browser workspace image reads when the renderer store has not been initialized', () => {
+  it('reads workspace images over the daemon only in web renderers', () => {
+    vi.mocked(isElectronPlatform).mockReturnValue(false);
     expect(browserWorkspaceImageReadsEnabled()).toBe(true);
-    mockStore.initialized = false;
+    vi.mocked(isElectronPlatform).mockReturnValue(true);
     expect(browserWorkspaceImageReadsEnabled()).toBe(false);
   });
 });
