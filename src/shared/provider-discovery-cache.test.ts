@@ -124,6 +124,17 @@ describe('shared per-client host.providerDiscovery cache', () => {
         params: {
           event: {
             type: 'settings:changed',
+            data: { changes: [{ path: 'providers.paths', value: { codex: '/opt/codex' } }] },
+          },
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isProviderDiscoveryInvalidatingEvent({
+        method: 'events.event',
+        params: {
+          event: {
+            type: 'settings:changed',
             data: { changes: [{ path: 'providers.paths.codex', value: '/opt/codex' }] },
           },
         },

@@ -45,7 +45,8 @@ export function isProviderDiscoveryInvalidatingEvent(notification: {
     const path = (change as { path?: unknown }).path;
     return (
       typeof path === 'string' &&
-      (path.startsWith('providers.paths.') ||
+      (path === 'providers.paths' ||
+        path.startsWith('providers.paths.') ||
         path === 'providers.enabled' ||
         path.startsWith('providers.enabled.') ||
         path === 'context.auggiePath')
