@@ -12,7 +12,7 @@ const DEFAULT_SANDBOX_WIDTH = 720;
 const DEFAULT_SANDBOX_TIMEOUT_MS = 30_000;
 const SANDBOX_HARNESS_NAME = 'sandbox';
 // Liveness bound for compiling the whole preview graph, not a speed budget: a
-// CPU-limited run with a stale dependency cache needs under 100 s.
+// CPU-limited run with a stale dependency cache took under three minutes.
 const WARM_TIMEOUT_MS = 600_000;
 const MAX_WARM_PASSES = 5;
 
@@ -341,7 +341,7 @@ export async function warmModuleGraph(server, urls, { skip, timeoutMs = WARM_TIM
       });
       debug(`warm pass ${passes}: ${modules} modules`);
       if (environment.depsOptimizer?.metadata === dependencies) {
-        return { passes, modules, seconds: Number(((Date.now() - started) / 1000).toFixed(1)) };
+        return { passes, modules };
       }
     }
     throw new Error(
@@ -383,16 +383,21 @@ export async function startSandboxServer({ onReadinessFailure, plugins = [] } = 
     const baseUrl = server.resolvedUrls?.local[0];
     if (!baseUrl) throw new Error('Vite did not expose a local server URL.');
     let closed = false;
+    let listening = Date.now();
     return {
       baseUrl,
       cacheDir,
       root: server.config.root,
       // Compiles the given module URLs and the route files Vite warms at startup.
       warm: async (urls, options) => {
+        // Vite began to compile those files at listen: time the first warm-up from there.
+        const started = listening ?? Date.now();
+        listening = undefined;
         const patterns = server.environments.client.config.dev.warmup ?? [];
         const entries = await Array.fromAsync(glob(patterns, { cwd: server.config.root }));
         const entryUrls = entries.map((file) => `/${file.replaceAll('\\', '/')}`);
-        return warmModuleGraph(server, [...entryUrls, ...urls], options);
+        const warmed = await warmModuleGraph(server, [...entryUrls, ...urls], options);
+        return { ...warmed, seconds: Number(((Date.now() - started) / 1000).toFixed(1)) };
       },
       // Changes identity each time Vite commits a new set of optimized dependencies.
       dependencies: () => server.environments.client.depsOptimizer?.metadata,
