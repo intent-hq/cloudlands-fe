@@ -87,10 +87,10 @@
   import {
     selectCurrentBackendLabel,
     selectDefaultHasOverrides,
-    selectRemoteMachines,
     selectRemoteMachinesVisible,
     selectRemoteModelSwitchSupport,
     selectStartOnCloud,
+    selectStartOnMachines,
     selectStartOnOptions,
     selectStartOnVisible,
   } from '$features/remote-machines/remote-machines-selectors';
@@ -221,7 +221,7 @@
   // agent starts on. The Model row then lists that machine's models.
   const startOnVisible$ = selectStartOnVisible();
   const startOnOptions$ = selectStartOnOptions();
-  const startOnMachines$ = selectRemoteMachines();
+  const startOnMachines$ = selectStartOnMachines();
   // E2B needs a configuration that brings its own key or token.
   const startOnProviderRef = writable<string | undefined>(undefined);
   $effect(() => {

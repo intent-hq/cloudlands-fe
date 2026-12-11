@@ -106,6 +106,14 @@ export const selectRemoteMachines = store.createSelector((state): RemoteMachine[
   Object.values(state.remoteMachines?.machines ?? {}).sort((a, b) => a.name.localeCompare(b.name)),
 );
 
+/**
+ * The machines Start On may offer: every exposed machine but the backend's own
+ * local runner, which "This computer" already stands for.
+ */
+export const selectStartOnMachines = store.createSelector((state): RemoteMachine[] =>
+  selectRemoteMachines.select(state).filter((machine) => !machine.localRunner),
+);
+
 /** This computer's own daemon certificate fingerprint (matches the local row). */
 export const selectLocalMachineFingerprint = store.createSelector(
   (state) => state.remoteMachines.localFingerprint,
@@ -197,7 +205,7 @@ export const selectStartOnVisible = store.createSelector((state) =>
   startOnVisible({
     remoteMachinesVisible: selectRemoteMachinesVisible.select(state),
     supported: state.remoteMachines?.initialAgentPlacement === true,
-    machines: selectRemoteMachines.select(state),
+    machines: selectStartOnMachines.select(state),
     cloud: startOnCloud(state),
   }),
 );
@@ -219,7 +227,7 @@ export const selectStartOnRows = store.createSelector((state): StartOnOption[] =
   const options = startOnOptions({
     backendLabel: selectCurrentBackendLabel.select(state),
     backendPlatform: backendHostPlatform(state),
-    machines: selectRemoteMachines.select(state),
+    machines: selectStartOnMachines.select(state),
     cloud: startOnCloud(state),
     orchestrator,
   });
@@ -252,7 +260,7 @@ export const selectEffectiveStartOn = store.createSelector(
     const cloud = startOnCloudFor(state, providerRef);
     return resolveStartOn(
       remembered,
-      selectRemoteMachines.select(state),
+      selectStartOnMachines.select(state),
       cloud,
       startOnRowsWithCloud(selectStartOnRows.select(state), cloud),
     );
