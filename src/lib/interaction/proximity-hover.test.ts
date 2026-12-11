@@ -170,4 +170,55 @@ describe('createProximityHover', () => {
       ),
     ).toEqual({ top: 20, left: 10, width: 100, height: 40 });
   });
+
+  it.each(['a-first', 'b-first'] as const)(
+    'retains both rectangles when two keyed rows swap indexes (%s)',
+    async (order) => {
+      const container = document.createElement('div');
+      const rowA = document.createElement('div');
+      const rowB = document.createElement('div');
+      let swapped = false;
+
+      vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
+        top: 0,
+        left: 0,
+        width: 200,
+        height: 60,
+      } as DOMRect);
+      vi.spyOn(rowA, 'getBoundingClientRect').mockImplementation(
+        () => ({ top: swapped ? 30 : 0, left: 0, width: 200, height: 30 }) as DOMRect,
+      );
+      vi.spyOn(rowB, 'getBoundingClientRect').mockImplementation(
+        () => ({ top: swapped ? 0 : 30, left: 0, width: 200, height: 30 }) as DOMRect,
+      );
+
+      const hover = createProximityHover(container);
+      const actionA = proximityItem(rowA, { hover, index: 0 });
+      const actionB = proximityItem(rowB, { hover, index: 1 });
+      await Promise.resolve();
+      expect(hover.itemRects).toEqual([
+        { top: 0, left: 0, width: 200, height: 30 },
+        { top: 30, left: 0, width: 200, height: 30 },
+      ]);
+
+      swapped = true;
+      if (order === 'a-first') {
+        actionA?.update?.({ hover, index: 1 });
+        actionB?.update?.({ hover, index: 0 });
+      } else {
+        actionB?.update?.({ hover, index: 0 });
+        actionA?.update?.({ hover, index: 1 });
+      }
+      await Promise.resolve();
+
+      expect(hover.itemRects).toEqual([
+        { top: 0, left: 0, width: 200, height: 30 },
+        { top: 30, left: 0, width: 200, height: 30 },
+      ]);
+
+      actionA?.destroy?.();
+      actionB?.destroy?.();
+      hover.destroy();
+    },
+  );
 });

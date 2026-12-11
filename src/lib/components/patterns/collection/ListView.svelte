@@ -96,6 +96,7 @@
   let typeahead = '';
   let typeaheadAt = 0;
 
+  const hasItems = $derived(items.length > 0);
   const isVirtualized = $derived(
     interaction !== 'passive' &&
       (virtualize === true || (virtualize === 'auto' && items.length > 200)),
@@ -142,7 +143,7 @@
   });
 
   $effect(() => {
-    if (interaction === 'passive' || !content || status !== 'ready' || items.length === 0) {
+    if (interaction === 'passive' || !content || status !== 'ready' || !hasItems) {
       hover = null;
       return;
     }
@@ -155,7 +156,13 @@
   });
 
   $effect(() => {
-    if (activeIndex >= items.length) activeIndex = Math.max(0, items.length - 1);
+    const length = items.length;
+    if (activeIndex >= length) activeIndex = Math.max(0, length - 1);
+    untrack(() => {
+      if (hover?.activeIndex != null && hover.activeIndex >= length) {
+        hover.setActiveIndex(null);
+      }
+    });
   });
 
   $effect(() => {
@@ -178,6 +185,7 @@
     node,
     options,
   ) => {
+    let current = options;
     // Registration measures hover state; do not subscribe the action to those reads.
     let registration = untrack(() =>
       options.store
@@ -186,11 +194,17 @@
     );
     return {
       update(next) {
+        if (next.store === current.store && next.index === current.index) return;
+        current = next;
         untrack(() => {
-          registration?.destroy?.();
-          registration = next.store
-            ? proximityItem(node, { hover: next.store, index: next.index })
-            : undefined;
+          if (registration && next.store) {
+            registration.update?.({ hover: next.store, index: next.index });
+          } else {
+            registration?.destroy?.();
+            registration = next.store
+              ? proximityItem(node, { hover: next.store, index: next.index })
+              : undefined;
+          }
         });
       },
       destroy() {

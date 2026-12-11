@@ -9,18 +9,23 @@
     selectable = false,
     passive = false,
     prepend = false,
+    reverse = false,
   }: {
     count?: number;
     status?: 'ready' | 'loading' | 'error';
     selectable?: false | 'single' | 'multi';
     passive?: boolean;
     prepend?: boolean;
+    reverse?: boolean;
   } = $props();
   let selectedKeys = $state<ListKey[]>([]);
-  const items = $derived([
-    ...(prepend ? [{ id: -1, label: 'Prepended row' }] : []),
-    ...Array.from({ length: count }, (_, index) => ({ id: index, label: `Row ${index}` })),
-  ]);
+  const items = $derived.by(() => {
+    const rows = [
+      ...(prepend ? [{ id: -1, label: 'Prepended row' }] : []),
+      ...Array.from({ length: count }, (_, index) => ({ id: index, label: `Row ${index}` })),
+    ];
+    return reverse ? [...rows].reverse() : rows;
+  });
 </script>
 
 {#if passive}

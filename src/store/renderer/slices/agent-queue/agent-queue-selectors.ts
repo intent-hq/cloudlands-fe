@@ -53,6 +53,9 @@ export const selectQueuedMessageMutations = store.createSelector<
   return scoped;
 });
 
+const EMPTY_QUEUED_MESSAGES: QueuedMessage[] = [];
+const queueItemsByCollection = new WeakMap<AgentQueueEntryState['messages'], QueuedMessage[]>();
+
 export const selectAgentQueueMessages = store.createSelector<
   [agentId: string, workspaceId?: string],
   QueuedMessage[]
@@ -63,6 +66,12 @@ export const selectAgentQueueMessages = store.createSelector<
     entry.workspaceId !== undefined &&
     entry.workspaceId !== workspaceId
   )
-    return [];
-  return getItems(entry.messages);
+    return EMPTY_QUEUED_MESSAGES;
+  if (entry.messages.ids.length === 0) return EMPTY_QUEUED_MESSAGES;
+  let items = queueItemsByCollection.get(entry.messages);
+  if (!items) {
+    items = getItems(entry.messages);
+    queueItemsByCollection.set(entry.messages, items);
+  }
+  return items;
 });
