@@ -16,10 +16,13 @@
  *
  * The machine's `labs.intentApps` setting follows the Labs switch, so its
  * daemon gives agents the intent-app skill only while the switch is on. With
- * the switch on, each refresh turns the setting on, which keeps users who
- * enabled Intent apps before the setting existed enrolled. Only turning the
- * switch off turns the setting off: a desktop app that never enabled Labs
- * must not unenroll a daemon that another desktop app enabled.
+ * the switch on, a refresh turns the setting on at first contact, after each
+ * reconnect and when the switch turns on, which keeps users who enabled
+ * Intent apps before the setting existed enrolled. Only turning the switch
+ * off turns the setting off, retried after reconnects until it lands: a
+ * desktop app that never enabled Labs must not unenroll a daemon that another
+ * desktop app enabled. Every write runs inside the machine's single-flight
+ * refresh, so a later switch change always wins.
  *
  * The open entry (`intent --open-app <id>`, `intent://app/<id>`) names no
  * machine: `open-app-target.ts` picks one. The Intent OS state file lists this
@@ -120,6 +123,8 @@ interface Machine {
   promptSnapshotDue: boolean;
   /** The `labs.intentApps` value the machine's daemon holds, or null until read. */
   labSetting: boolean | null;
+  /** The user turned the switch off and the daemon has not taken `false` yet. */
+  disablePending: boolean;
 }
 
 let labEnabled = false;
@@ -285,6 +290,7 @@ function machineFor(backendId: string): Machine {
     uploads: new Set(),
     promptSnapshotDue: false,
     labSetting: null,
+    disablePending: false,
   };
   machine.host = new IntentAppHost(
     admin(backendId),
@@ -381,8 +387,8 @@ async function readLabel(machine: Machine): Promise<void> {
 }
 
 /** Write `enabled` to the machine's `labs.intentApps` when the daemon's copy differs. */
-async function syncLabSetting(machine: Machine, enabled: boolean): Promise<void> {
-  if (machine.labSetting === enabled) return;
+async function syncLabSetting(machine: Machine, enabled: boolean): Promise<boolean> {
+  if (machine.labSetting === enabled) return true;
   try {
     const client = getBackendClientForId(machine.backendId);
     const current = await client.request<{ value?: unknown }>('settings.get', {
@@ -394,17 +400,23 @@ async function syncLabSetting(machine: Machine, enabled: boolean): Promise<void>
       });
     }
     machine.labSetting = enabled;
+    return true;
   } catch (error) {
-    // An older or node-mode daemon has no such setting, and a guest cannot write it.
     logger.debug('Could not sync the Intent apps Labs setting', {
       backendId: machine.backendId,
       error: error instanceof Error ? error.message : String(error),
     });
+    // An older or node-mode daemon has no such setting, and a guest cannot
+    // write it: nothing to retry. Any other failure retries after a reconnect.
+    const rpcCode = (error as { rpcCode?: unknown } | null)?.rpcCode;
+    return rpcCode === -32602 || rpcCode === -32003;
   }
 }
 
 async function refreshNow(machine: Machine): Promise<void> {
   if (labEnabled) await syncLabSetting(machine, true);
+  else if (machine.disablePending && (await syncLabSetting(machine, false)))
+    machine.disablePending = false;
   const openAppIds = machine.host.openAppIds();
   if (!labEnabled) {
     machine.loaded = false;
@@ -743,7 +755,8 @@ export function setupIntentAppsIPC(): void {
         const machine = senderMachine(event);
         // The first read of a machine starts to follow its library.
         if (labEnabled && !machine.loaded && !machine.state.labEnabled) await refresh(machine);
-        else if (labEnabled && machine.labSetting !== true) void refresh(machine);
+        else if (labEnabled ? machine.labSetting !== true : machine.disablePending)
+          void refresh(machine);
         return machine.state;
       },
       CHANNELS.GET_STATE,
@@ -771,9 +784,11 @@ export function setupIntentAppsIPC(): void {
         await setLocalPref('intentAppsLabEnabled', enabled);
         labEnabled = enabled;
         logger.info('Intent apps (Labs) changed', { enabled });
-        if (!enabled) {
-          for (const machine of machines.values()) machine.host.closeAll('closed');
-          await Promise.all([...machines.values()].map((m) => syncLabSetting(m, false)));
+        for (const machine of machines.values()) {
+          // Read the daemon again: another desktop app may have changed it.
+          machine.labSetting = null;
+          machine.disablePending = !enabled;
+          if (!enabled) machine.host.closeAll('closed');
         }
         const machine = senderMachine(event);
         await refreshAll();
