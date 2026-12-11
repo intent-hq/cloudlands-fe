@@ -9,13 +9,15 @@
 
   $effect(() => {
     if (remaining <= 0) return;
-    const timer = setTimeout(() => (now = Date.now()), Math.min(60000, resetAt - Date.now()));
+    const delay = remaining > 59000 ? Math.min(60000, remaining - 59000) : remaining % 1000 || 1000;
+    const timer = setTimeout(() => (now = Date.now()), delay);
     return () => clearTimeout(timer);
   });
 
   function duration(milliseconds: number) {
-    const minutes = Math.floor(milliseconds / 60000);
-    if (minutes < 1) return '<1m';
+    const seconds = Math.ceil(milliseconds / 1000);
+    if (seconds < 60) return `${seconds}s`;
+    const minutes = Math.floor(seconds / 60);
     const h = Math.floor(minutes / 60);
     const m = minutes % 60;
     return [h && `${h}h`, m && `${m}m`].filter(Boolean).join('');
