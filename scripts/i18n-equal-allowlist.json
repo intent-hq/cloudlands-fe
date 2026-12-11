@@ -5,6 +5,7 @@
   "settings_storage_filter_category": ["de", "es", "fr", "ja", "ko"],
   "settings_storage_history_meta": ["de", "es", "fr", "ko"],
   "settings_storage_rate_stable": ["fr"],
+  "settings_voice_test_resultMeta": ["de", "es", "fr", "ko"],
   "workspace_ops_purgeRefusedLine_description": ["de", "es", "ja", "ko"],
   "agentOverview_hierarchyCard_agent_fallback": ["de", "fr"],
   "agent_failureGroupToast_unknownAgent_label": ["de", "fr"],
@@ -489,6 +490,5 @@
   "settings_intentApps_tier_standard_title": ["de", "fr"],
   "settings_intentApps_auditDialog_code": ["de", "fr"],
   "intentApps_launcher_button_label": ["de", "es"],
-  "intentApps_launcher_list_ariaLabel": ["de", "es"],
-  "settings_voice_test_resultMeta": ["de", "es", "fr", "ko"]
+  "intentApps_launcher_list_ariaLabel": ["de", "es"]
 }
