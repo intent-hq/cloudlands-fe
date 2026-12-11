@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { HTML_FILE_PREVIEW_CSP, previewDocument } from './html-file-preview-document';
+import { previewDocument } from './html-file-preview-document';
+
+function policyOf(doc: Document) {
+  return doc.head.firstElementChild?.getAttribute('content') ?? '';
+}
 
 function parsed(source: string) {
   const output = previewDocument(source);
@@ -29,16 +33,18 @@ describe('previewDocument', () => {
     );
     const first = doc.head.firstElementChild;
     expect(first?.getAttribute('http-equiv')).toBe('Content-Security-Policy');
-    expect(first?.getAttribute('content')).toBe(HTML_FILE_PREVIEW_CSP);
+    expect(first?.getAttribute('content')).toBe(policyOf(parsed('<p>x</p>')));
     expect(doc.querySelectorAll('meta')).toHaveLength(1);
   });
 
   it('allows scripts and remote assets but no plain-http or form targets', () => {
     const directives = Object.fromEntries(
-      HTML_FILE_PREVIEW_CSP.split(';').map((part) => {
-        const [name, ...sources] = part.trim().split(/\s+/);
-        return [name, sources];
-      }),
+      policyOf(parsed('<p>x</p>'))
+        .split(';')
+        .map((part) => {
+          const [name, ...sources] = part.trim().split(/\s+/);
+          return [name, sources];
+        }),
     );
     expect(directives['script-src']).toEqual(
       expect.arrayContaining(["'unsafe-inline'", "'unsafe-eval'", 'https:']),

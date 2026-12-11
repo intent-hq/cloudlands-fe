@@ -33,7 +33,7 @@ const BLOCKED_ATTRIBUTES = new Set([
 // Like a local file in a browser: scripts and https assets run in an opaque,
 // sandboxed origin. Plain http and ws stay blocked, which keeps loopback
 // services (the daemon, dev servers) out of reach.
-export const HTML_FILE_PREVIEW_CSP = [
+const HTML_FILE_PREVIEW_CSP = [
   "default-src 'none'",
   "script-src 'unsafe-inline' 'unsafe-eval' https: data: blob:",
   "style-src 'unsafe-inline' https: data:",
@@ -94,11 +94,7 @@ export function previewDocument(source: string): string | null {
       if (!tree.isElementNode(child)) continue;
       prepareElement(child);
       if (!prepareChildren(child, depth + 1)) return false;
-      if (
-        child.tagName === 'template' &&
-        !prepareChildren(tree.getTemplateContent(child), depth + 1)
-      )
-        return false;
+      if ('content' in child && !prepareChildren(child.content, depth + 1)) return false;
     }
     return true;
   }
