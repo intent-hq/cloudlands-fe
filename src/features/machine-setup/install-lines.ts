@@ -9,13 +9,17 @@ const RELEASE_URL = 'https://github.com/intent-hq/intentd-releases/releases/down
  * node link).
  */
 export function unixInstallCommand(target: MachineSetupTarget): string {
-  const mode = target === 'node' ? 'INTENTD_DAEMON_MODE=node' : 'INTENTD_PAIR=1';
+  const mode =
+    target === 'node' ? 'INTENTD_DAEMON_MODE=node' : 'INTENTD_DAEMON_MODE=full INTENTD_PAIR=1';
   return `curl -fsSL ${RELEASE_URL}/install.sh | INTENTD_INSTALL_SERVICE=1 ${mode} sh`; // i18n-ignore (shell command)
 }
 
 /** The same install for Windows PowerShell. */
 export function windowsInstallCommand(target: MachineSetupTarget): string {
-  const mode = target === 'node' ? "$env:INTENTD_DAEMON_MODE='node'" : "$env:INTENTD_PAIR='1'";
+  const mode =
+    target === 'node'
+      ? "$env:INTENTD_DAEMON_MODE='node'"
+      : "$env:INTENTD_DAEMON_MODE='full'; $env:INTENTD_PAIR='1'";
   return `$env:INTENTD_INSTALL_SERVICE='1'; ${mode}; irm ${RELEASE_URL}/install.ps1 | iex`; // i18n-ignore (shell command)
 }
 
