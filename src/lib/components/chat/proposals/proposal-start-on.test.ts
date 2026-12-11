@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceCreateProposal } from '$shared/types/proposal';
-import type { StartOnOption } from '$features/remote-machines/start-on';
-import {
-  proposalStartOnChoices,
-  proposalStartOnDefault,
-  resolveImplicitE2b,
-} from './proposal-start-on';
+import { resolveImplicitE2b, type StartOnOption } from '$features/remote-machines/start-on';
+import { proposalStartOnChoices, proposalStartOnDefault } from './proposal-start-on';
 
 function proposal(placement?: unknown): WorkspaceCreateProposal {
   return {

@@ -2844,7 +2844,7 @@
             appStore.state,
             startOnMachineId,
             selectedProvider,
-            startOnBackendOnly,
+            startOnBackendOnly !== null,
           ),
         },
         // The default follows the host's order on the next form, so remember the raw choice.

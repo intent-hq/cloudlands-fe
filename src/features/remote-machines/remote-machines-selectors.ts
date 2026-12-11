@@ -257,7 +257,7 @@ export const selectInitialAgentPlacementSupported = store.createSelector(
  * hidden or the create can only start on the backend.
  */
 const selectResolvedStartOn = store.createSelector(
-  (state, chosen?: string, providerRef?: string, backendOnly = false): ResolvedStartOn => {
+  (state, chosen?: string, providerRef?: string, backendOnly: boolean = false): ResolvedStartOn => {
     const cloud = startOnCloudFor(state, providerRef);
     return resolveStartOnChoice({
       chosen,
@@ -277,7 +277,7 @@ export const selectEffectiveStartOn = store.createSelector(
 
 /** The id to send of `selectResolvedStartOn`, for `initialAgentPlacement`. */
 export const selectSubmittedStartOn = store.createSelector(
-  (state, chosen?: string, providerRef?: string, backendOnly = false): SubmittedStartOn =>
+  (state, chosen?: string, providerRef?: string, backendOnly: boolean = false): SubmittedStartOn =>
     selectResolvedStartOn.select(state, chosen, providerRef, backendOnly).submitted,
 );
 

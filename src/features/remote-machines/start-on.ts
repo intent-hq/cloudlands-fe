@@ -300,9 +300,10 @@ export function resolveImplicitE2b(value: string, options: readonly StartOnOptio
 declare const submittedStartOnBrand: unique symbol;
 
 /**
- * A Start On id ready to send. Only {@link startOnSubmitted} makes one, and
- * {@link initialAgentPlacement} takes nothing else, so a raw choice (a local
- * runner's id, a default that lands on the host) can't reach the request.
+ * A Start On id ready to send, which {@link initialAgentPlacement} requires.
+ * App code gets one only from {@link resolveStartOnChoice}, so a raw choice (a
+ * local runner's id, a default that lands on the host) fails the type check.
+ * {@link startOnSubmitted} is exported only as a test seam.
  */
 export type SubmittedStartOn = string & { readonly [submittedStartOnBrand]: true };
 
