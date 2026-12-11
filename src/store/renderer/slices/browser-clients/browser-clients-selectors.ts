@@ -19,7 +19,14 @@ import {
   createLiveClientCollection,
   emptyWorkspaceBrowserClientsState,
   initialState,
+  type WorkspaceBrowserClientsState,
 } from './browser-clients-types';
+
+const EMPTY_LIVE_CLIENTS = createLiveClientCollection();
+const drivingClientCache = new WeakMap<
+  WorkspaceBrowserClientsState,
+  { ownClientId: string; result: ResolvedBrowserClients }
+>();
 
 /** This connection's own `clientId` (null until the hello probe lands). */
 export const selectOwnClientId = store.createSelector(
@@ -85,13 +92,17 @@ function liveClientSummary(client: LiveClient): BrowserClientSummary {
 export const selectWorkspaceDrivingClient = store.createSelector(
   (state, wsId: string): ResolvedBrowserClients => {
     const slice = state?.browserClients ?? initialState;
-    const clients = slice.byWorkspaceId[wsId]?.liveClients ?? createLiveClientCollection();
+    const workspace = slice.byWorkspaceId[wsId];
+    const cacheKey = workspace ?? emptyWorkspaceBrowserClientsState;
+    const ownClientId = slice.ownClientId ?? '';
+    const cached = drivingClientCache.get(cacheKey);
+    if (cached && cached.ownClientId === ownClientId) return cached.result;
+
+    const clients = workspace?.liveClients ?? EMPTY_LIVE_CLIENTS;
     const eligibleClients = getItems(clients)
       .filter((client) => client.capabilities.browserExec === true)
       .map(liveClientSummary);
-    const browserClient = (slice.byWorkspaceId[wsId] ?? emptyWorkspaceBrowserClientsState)
-      .browserClient;
-    const workspace = slice.byWorkspaceId[wsId];
+    const browserClient = cacheKey.browserClient;
     const pinnedClientId =
       workspace?.pinnedClientId !== undefined
         ? workspace.pinnedClientId
@@ -110,13 +121,15 @@ export const selectWorkspaceDrivingClient = store.createSelector(
       // Unpinned but routed (desktop session / claimed tabs) to a client that is gone.
       driving = { clientId: target.clientId, connected: false };
     }
-    return {
+    const result: ResolvedBrowserClients = {
       eligibleClients,
-      ownClientId: slice.ownClientId ?? '',
+      ownClientId,
       routedVia: browserClient?.source === 'default' ? target?.via : undefined,
       driving,
       pinnedClientId,
     };
+    drivingClientCache.set(cacheKey, { ownClientId, result });
+    return result;
   },
 );
 
@@ -125,7 +138,7 @@ export const selectOwnClientLacksBrowserExec = store.createSelector(
   (state, wsId: string): boolean => {
     const slice = state?.browserClients ?? initialState;
     if (!slice.ownClientId || !slice.ownClientIdConfirmed) return false;
-    const clients = slice.byWorkspaceId[wsId]?.liveClients ?? createLiveClientCollection();
+    const clients = slice.byWorkspaceId[wsId]?.liveClients ?? EMPTY_LIVE_CLIENTS;
     const own = getItem(clients, slice.ownClientId);
     return own !== undefined && own.capabilities.browserExec !== true;
   },
@@ -142,7 +155,7 @@ export const selectBrowserTabHost = store.createSelector(
   (state, hostClientId: string, workspaceId?: string): BrowserTabHost => {
     const slice = state?.browserClients ?? initialState;
     const clients = workspaceId
-      ? (slice.byWorkspaceId[workspaceId]?.liveClients ?? createLiveClientCollection())
+      ? (slice.byWorkspaceId[workspaceId]?.liveClients ?? EMPTY_LIVE_CLIENTS)
       : slice.liveClients;
     const loaded = workspaceId
       ? slice.byWorkspaceId[workspaceId]?.liveClientsLoaded

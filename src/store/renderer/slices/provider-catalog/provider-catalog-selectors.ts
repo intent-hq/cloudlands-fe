@@ -310,15 +310,34 @@ export const selectProviderAuthFailureGuidance = store.createSelector(
  * only an agent there on a plain provider (a named profile signs in with its
  * own settings) whose catalog names a login command.
  */
+let cachedAuthErrorMatcher: {
+  isHostMember: boolean;
+  providers: unknown;
+  defaultProviderId: string;
+  matcher: (provider: string, model: string | null | undefined, error: string) => boolean;
+} | null = null;
+
 /**
  * Sync matcher over the current state for "is this a provider sign-in
  * error", for grouping failures without one selector call per entry.
  */
-export const selectProviderAuthErrorMatcher = store.createSelector(
-  (state) =>
-    (provider: string, model: string | null | undefined, error: string): boolean =>
-      selectProviderAuthFailureGuidance.select(state, provider, model, error) !== null,
-);
+export const selectProviderAuthErrorMatcher = store.createSelector((state) => {
+  const isHostMember = selectIsHostMember.select(state);
+  const providers = state.providerCatalog?.providers;
+  const defaultProviderId = selectEffectiveDefaultProviderId.select(state);
+  if (
+    cachedAuthErrorMatcher &&
+    cachedAuthErrorMatcher.isHostMember === isHostMember &&
+    cachedAuthErrorMatcher.providers === providers &&
+    cachedAuthErrorMatcher.defaultProviderId === defaultProviderId
+  ) {
+    return cachedAuthErrorMatcher.matcher;
+  }
+  const matcher = (provider: string, model: string | null | undefined, error: string): boolean =>
+    selectProviderAuthFailureGuidance.select(state, provider, model, error) !== null;
+  cachedAuthErrorMatcher = { isHostMember, providers, defaultProviderId, matcher };
+  return matcher;
+});
 
 export const selectTerminalLoginProviderId = store.createSelector(
   (

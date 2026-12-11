@@ -1,3 +1,4 @@
+import { deepEqual } from 'fast-equals';
 import { dockCandidateScore } from '$shared/dock-shortcuts';
 import {
   deriveWizardPendingQuestions,
@@ -86,7 +87,7 @@ function dockConversationWorkspace(state: StoreState, workspaceId: string): Work
 export const selectDockConversationWorkspaceId = store.createSelector(
   (state) => state.dockConversation.workspaceId,
 );
-export const selectDockConversationView = store.createSelector((state) => {
+function computeDockConversationView(state: StoreState) {
   const dock = state.dockConversation;
   const workspaceId = dock.workspaceId;
   const agentId = dock.agentId;
@@ -293,7 +294,67 @@ export const selectDockConversationView = store.createSelector((state) => {
       dock.sending,
     attention,
   };
+}
+
+let cachedDockConversationView: {
+  dockConversation: unknown;
+  workspace: unknown;
+  principal: unknown;
+  connections: unknown;
+  agentSessions: unknown;
+  questionUi: unknown;
+  pendingSubmissions: unknown;
+  agentQueue: unknown;
+  permission: unknown;
+  chatState: unknown;
+  presence: unknown;
+  languagePreference: unknown;
+  result: ReturnType<typeof computeDockConversationView>;
+} | null = null;
+
+export const selectDockConversationView = store.createSelector((state) => {
+  const languagePreference = state.userPreferences?.languagePreference;
+  if (
+    cachedDockConversationView &&
+    cachedDockConversationView.dockConversation === state.dockConversation &&
+    cachedDockConversationView.workspace === state.workspace &&
+    cachedDockConversationView.principal === state.principal &&
+    cachedDockConversationView.connections === state.connections &&
+    cachedDockConversationView.agentSessions === state.agentSessions &&
+    cachedDockConversationView.questionUi === state.questionUi &&
+    cachedDockConversationView.pendingSubmissions === state.pendingSubmissions &&
+    cachedDockConversationView.agentQueue === state.agentQueue &&
+    cachedDockConversationView.permission === state.permission &&
+    cachedDockConversationView.chatState === state.chatState &&
+    cachedDockConversationView.presence === state.presence &&
+    cachedDockConversationView.languagePreference === languagePreference
+  ) {
+    return cachedDockConversationView.result;
+  }
+  const next = computeDockConversationView(state);
+  const result =
+    cachedDockConversationView && deepEqual(cachedDockConversationView.result, next)
+      ? cachedDockConversationView.result
+      : next;
+  cachedDockConversationView = {
+    dockConversation: state.dockConversation,
+    workspace: state.workspace,
+    principal: state.principal,
+    connections: state.connections,
+    agentSessions: state.agentSessions,
+    questionUi: state.questionUi,
+    pendingSubmissions: state.pendingSubmissions,
+    agentQueue: state.agentQueue,
+    permission: state.permission,
+    chatState: state.chatState,
+    presence: state.presence,
+    languagePreference,
+    result,
+  };
+  return result;
 });
+
+const EMPTY_COMPOSER_CONTEXT_ITEMS: ReturnType<typeof selectComposerContextItems.select> = [];
 
 /** Exact selected pair supplies the same production prompt controls as ChatPanel. */
 export const selectDockConversationComposer = store.createSelector((state) => {
@@ -315,7 +376,9 @@ export const selectDockConversationComposer = store.createSelector((state) => {
     recoverRevision: draft?.recoverRevision ?? 0,
     sharedRevision: draft?.sharedRevision ?? 0,
     contextItems:
-      workspaceId && agentId ? selectComposerContextItems.select(state, workspaceId, agentId) : [],
+      workspaceId && agentId
+        ? selectComposerContextItems.select(state, workspaceId, agentId)
+        : EMPTY_COMPOSER_CONTEXT_ITEMS,
     disabled: view.draftDisabled,
     inputLocked: view.draftDisabled,
     isStreaming: !!agentId && selectAgentSessionIsStreaming.select(state, agentId),
@@ -378,6 +441,88 @@ export const selectDockBackendBinding = store.createSelector(
     `${state.connections.windowBackendId ?? ''}:${state.daemonHealth.connectionGeneration}`,
 );
 
+function computeDockComposerEvidence(state: StoreState, workspaceId: string, agentId: string) {
+  const dock = state.dockConversation;
+  const contextCurrent = !!dock.authority && dock.authority === getPrincipalActionContext(state);
+  const pairId = dockEvidenceId(workspaceId, agentId);
+  const evidence = contextCurrent ? getItem(dock.evidence, pairId) : undefined;
+  const numbered = evidence ? numberDockMarks(evidence) : [];
+  return {
+    evidence: evidence ?? null,
+    tiles: (evidence?.images ?? []).map((image) => ({
+      image,
+      marks: numbered.filter(({ mark }) => mark.imageId === image.id),
+    })),
+    clips: evidence?.clips ?? [],
+    // The editor sees only the in-order prefix whose marks are accepted; queued counts all.
+    insertions: evidence ? readyDockInsertions(evidence) : [],
+    insertionsQueued: evidence?.insertions.length ?? 0,
+    tool:
+      dock.toolByWorkspace[workspaceId] ??
+      dock.rememberedToolByWorkspace[workspaceId] ??
+      ('pick' as const),
+    toolUsed: workspaceId in dock.toolByWorkspace,
+    captureMode: dock.captureMode,
+    annotating: !!evidence?.annotation && evidence.annotation.mode !== 'dictation',
+    dictation: evidence?.dictation ?? null,
+    recording: !!recordingDockClip(evidence),
+    capturePending: evidence?.capture.pending ?? false,
+    captureError: evidence?.capture.error ?? null,
+    captureDisabled: dockCaptureDisabled(evidence),
+    hasEvidence: hasDockEvidence(evidence),
+    /** Raw screenshot context items; presentation shows them only as evidence tiles. */
+    evidenceItemIds: [...dockEvidenceImageItemIds(evidence)],
+    /**
+     * Every composer context item owned by evidence (screenshots and clips).
+     * Anything else is an ordinary attachment routed to SimpleRichInput.
+     */
+    evidenceOwnedItemIds: [...dockEvidenceImageItemIds(evidence), ...dockClipItemIds(evidence)],
+    revision: evidence?.revision ?? 0,
+    /** Advances only on an accepted capture: drives the one-shot capture flash. */
+    captureAccepted: evidence?.capture.accepted ?? 0,
+    /** Ordinary file attachments are storable in this workspace on the current connection. */
+    fileAttachmentsEnabled:
+      workspaceId !== CHIEF_WORKSPACE_ID ||
+      !!currentDockServerCapabilities(state)?.chiefAttachments,
+    /** Draft revision the editor mirrors; echoed by `dockEvidenceInsertionCommitted`. */
+    draftRevision: contextCurrent
+      ? (getItem(dock.drafts, JSON.stringify([workspaceId, agentId]))?.revision ?? 0)
+      : 0,
+    /** Latest actionable annotate failure (permission → settings; unavailable → hint). */
+    annotationIssue: contextCurrent ? (evidence?.annotationIssue ?? null) : null,
+    /** The pair's native dictation mirror (owned by the native-session saga). */
+    speech: speechFor(dock.nativeSpeech, contextCurrent, pairId),
+    /** Honest availability; every control is disabled until its native owner exists. */
+    capabilities: contextCurrent
+      ? {
+          ...(dock.nativeCapabilities ?? { capture: false, annotate: false, record: false }),
+          // Clips ride as file references: the assistant workspace records only where
+          // the current connection advertised its attachment registry.
+          ...(workspaceId === CHIEF_WORKSPACE_ID &&
+          !currentDockServerCapabilities(state)?.chiefAttachments
+            ? { record: false }
+            : {}),
+        }
+      : { capture: false, annotate: false, record: false },
+  };
+}
+
+const dockComposerEvidenceCache = new Map<
+  string,
+  {
+    contextCurrent: boolean;
+    evidence: unknown;
+    tool: unknown;
+    toolUsed: boolean;
+    captureMode: unknown;
+    fileAttachmentsEnabled: boolean;
+    draftRevision: number;
+    nativeSpeech: unknown;
+    nativeCapabilities: unknown;
+    result: ReturnType<typeof computeDockComposerEvidence>;
+  }
+>();
+
 /**
  * Screen evidence for one draft pair. Chip labels are localized by the caller via
  * `screenReferences(evidence, toolLabels)`; this selector carries no UI strings.
@@ -386,68 +531,49 @@ export const selectDockComposerEvidence = store.createSelector(
   (state, workspaceId: string, agentId: string) => {
     const dock = state.dockConversation;
     const contextCurrent = !!dock.authority && dock.authority === getPrincipalActionContext(state);
-    const evidence = contextCurrent
-      ? getItem(dock.evidence, dockEvidenceId(workspaceId, agentId))
-      : undefined;
-    const numbered = evidence ? numberDockMarks(evidence) : [];
-    return {
-      evidence: evidence ?? null,
-      tiles: (evidence?.images ?? []).map((image) => ({
-        image,
-        marks: numbered.filter(({ mark }) => mark.imageId === image.id),
-      })),
-      clips: evidence?.clips ?? [],
-      // The editor sees only the in-order prefix whose marks are accepted; queued counts all.
-      insertions: evidence ? readyDockInsertions(evidence) : [],
-      insertionsQueued: evidence?.insertions.length ?? 0,
-      tool:
-        dock.toolByWorkspace[workspaceId] ??
-        dock.rememberedToolByWorkspace[workspaceId] ??
-        ('pick' as const),
-      toolUsed: workspaceId in dock.toolByWorkspace,
+    const pairId = dockEvidenceId(workspaceId, agentId);
+    const evidence = contextCurrent ? getItem(dock.evidence, pairId) : undefined;
+    const tool =
+      dock.toolByWorkspace[workspaceId] ??
+      dock.rememberedToolByWorkspace[workspaceId] ??
+      ('pick' as const);
+    const toolUsed = workspaceId in dock.toolByWorkspace;
+    const fileAttachmentsEnabled =
+      workspaceId !== CHIEF_WORKSPACE_ID ||
+      !!currentDockServerCapabilities(state)?.chiefAttachments;
+    const draftRevision = contextCurrent
+      ? (getItem(dock.drafts, JSON.stringify([workspaceId, agentId]))?.revision ?? 0)
+      : 0;
+    const cached = dockComposerEvidenceCache.get(pairId);
+    if (
+      cached &&
+      cached.contextCurrent === contextCurrent &&
+      cached.evidence === evidence &&
+      cached.tool === tool &&
+      cached.toolUsed === toolUsed &&
+      cached.captureMode === dock.captureMode &&
+      cached.fileAttachmentsEnabled === fileAttachmentsEnabled &&
+      cached.draftRevision === draftRevision &&
+      cached.nativeSpeech === dock.nativeSpeech &&
+      cached.nativeCapabilities === dock.nativeCapabilities
+    ) {
+      return cached.result;
+    }
+    const result = computeDockComposerEvidence(state, workspaceId, agentId);
+    if (dockComposerEvidenceCache.size >= 32) dockComposerEvidenceCache.clear();
+    dockComposerEvidenceCache.set(pairId, {
+      contextCurrent,
+      evidence,
+      tool,
+      toolUsed,
       captureMode: dock.captureMode,
-      annotating: !!evidence?.annotation && evidence.annotation.mode !== 'dictation',
-      dictation: evidence?.dictation ?? null,
-      recording: !!recordingDockClip(evidence),
-      capturePending: evidence?.capture.pending ?? false,
-      captureError: evidence?.capture.error ?? null,
-      captureDisabled: dockCaptureDisabled(evidence),
-      hasEvidence: hasDockEvidence(evidence),
-      /** Raw screenshot context items; presentation shows them only as evidence tiles. */
-      evidenceItemIds: [...dockEvidenceImageItemIds(evidence)],
-      /**
-       * Every composer context item owned by evidence (screenshots and clips).
-       * Anything else is an ordinary attachment routed to SimpleRichInput.
-       */
-      evidenceOwnedItemIds: [...dockEvidenceImageItemIds(evidence), ...dockClipItemIds(evidence)],
-      revision: evidence?.revision ?? 0,
-      /** Advances only on an accepted capture: drives the one-shot capture flash. */
-      captureAccepted: evidence?.capture.accepted ?? 0,
-      /** Ordinary file attachments are storable in this workspace on the current connection. */
-      fileAttachmentsEnabled:
-        workspaceId !== CHIEF_WORKSPACE_ID ||
-        !!currentDockServerCapabilities(state)?.chiefAttachments,
-      /** Draft revision the editor mirrors; echoed by `dockEvidenceInsertionCommitted`. */
-      draftRevision: contextCurrent
-        ? (getItem(dock.drafts, JSON.stringify([workspaceId, agentId]))?.revision ?? 0)
-        : 0,
-      /** Latest actionable annotate failure (permission → settings; unavailable → hint). */
-      annotationIssue: contextCurrent ? (evidence?.annotationIssue ?? null) : null,
-      /** The pair's native dictation mirror (owned by the native-session saga). */
-      speech: speechFor(dock.nativeSpeech, contextCurrent, dockEvidenceId(workspaceId, agentId)),
-      /** Honest availability; every control is disabled until its native owner exists. */
-      capabilities: contextCurrent
-        ? {
-            ...(dock.nativeCapabilities ?? { capture: false, annotate: false, record: false }),
-            // Clips ride as file references: the assistant workspace records only where
-            // the current connection advertised its attachment registry.
-            ...(workspaceId === CHIEF_WORKSPACE_ID &&
-            !currentDockServerCapabilities(state)?.chiefAttachments
-              ? { record: false }
-              : {}),
-          }
-        : { capture: false, annotate: false, record: false },
-    };
+      fileAttachmentsEnabled,
+      draftRevision,
+      nativeSpeech: dock.nativeSpeech,
+      nativeCapabilities: dock.nativeCapabilities,
+      result,
+    });
+    return result;
   },
 );
 

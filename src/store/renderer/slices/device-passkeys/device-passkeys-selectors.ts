@@ -1,9 +1,22 @@
 import { store } from '../../store';
-import { devicePasskeysView, initialState, type DevicePasskeysView } from './device-passkeys-slice';
+import {
+  devicePasskeysView,
+  initialState,
+  type DevicePasskeysState,
+  type DevicePasskeysView,
+} from './device-passkeys-slice';
 
-export const selectDevicePasskeys = store.createSelector((state): DevicePasskeysView =>
-  devicePasskeysView(state.devicePasskeys ?? initialState),
-);
+const viewByState = new WeakMap<DevicePasskeysState, DevicePasskeysView>();
+
+export const selectDevicePasskeys = store.createSelector((state): DevicePasskeysView => {
+  const slice = state.devicePasskeys ?? initialState;
+  let cached = viewByState.get(slice);
+  if (!cached) {
+    cached = devicePasskeysView(slice);
+    viewByState.set(slice, cached);
+  }
+  return cached;
+});
 
 /** Settings → Passkeys is shown only once the helper confirms device passkeys. */
 export const selectDevicePasskeysAvailable = store.createSelector((state): boolean => {

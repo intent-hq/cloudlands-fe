@@ -1,3 +1,4 @@
+import { deepEqual } from 'fast-equals';
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
 import { m } from '$shared/paraglide/messages.js';
 import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
@@ -228,6 +229,23 @@ function backendHostPlatform(state: Parameters<typeof selectCurrentBackendLabel.
   return connection?.hostOs ? { os: connection.hostOs, arch: connection.hostArch } : undefined;
 }
 
+let cachedStartOnRows: {
+  orchestrator: boolean;
+  backendLabel: string;
+  backendOs: string | undefined;
+  backendArch: string | undefined;
+  machines: unknown;
+  remoteSupported: unknown;
+  cloudMachines: unknown;
+  providerSettings: unknown;
+  providerCatalog: unknown;
+  orderVisible: boolean;
+  order: unknown;
+  strategy: MachineStrategy | null;
+  languagePreference: unknown;
+  result: StartOnOption[];
+} | null = null;
+
 /**
  * The backend first (by its label), then each runner available to it, usable
  * or not; in the stored order with `machineOrder: 1`. An orchestrator has no
@@ -236,19 +254,72 @@ function backendHostPlatform(state: Parameters<typeof selectCurrentBackendLabel.
  */
 export const selectStartOnRows = store.createSelector((state): StartOnOption[] => {
   const orchestrator = selectIsOrchestratorBackend.select(state);
+  const backendLabel = selectCurrentBackendLabel.select(state);
+  const backendPlatform = backendHostPlatform(state);
+  const machines = state.remoteMachines?.machines;
+  const remoteSupported = state.remoteMachines?.supported;
+  const cloudMachines = state.cloudMachines;
+  const providerSettings = state.providerSettings;
+  const providerCatalog = state.providerCatalog;
+  const orderVisible = selectMachineOrderVisible.select(state);
+  const order = state.remoteMachines?.order;
+  const strategy = selectMachineStrategy.select(state);
+  const languagePreference = state.userPreferences?.languagePreference;
+
+  if (
+    cachedStartOnRows &&
+    cachedStartOnRows.orchestrator === orchestrator &&
+    cachedStartOnRows.backendLabel === backendLabel &&
+    cachedStartOnRows.backendOs === backendPlatform?.os &&
+    cachedStartOnRows.backendArch === backendPlatform?.arch &&
+    cachedStartOnRows.machines === machines &&
+    cachedStartOnRows.remoteSupported === remoteSupported &&
+    cachedStartOnRows.cloudMachines === cloudMachines &&
+    cachedStartOnRows.providerSettings === providerSettings &&
+    cachedStartOnRows.providerCatalog === providerCatalog &&
+    cachedStartOnRows.orderVisible === orderVisible &&
+    cachedStartOnRows.order === order &&
+    cachedStartOnRows.strategy === strategy &&
+    cachedStartOnRows.languagePreference === languagePreference
+  ) {
+    return cachedStartOnRows.result;
+  }
+
   const options = startOnOptions({
-    backendLabel: selectCurrentBackendLabel.select(state),
-    backendPlatform: backendHostPlatform(state),
+    backendLabel,
+    backendPlatform,
     machines: selectStartOnMachines.select(state),
     cloud: startOnCloud(state),
     orchestrator,
   });
-  if (!selectMachineOrderVisible.select(state)) return options;
-  // With `machineOrder: 1` the rows follow the user's ordered runner list.
-  return withStartOnAuto(
-    sortByMachineOrder(options, selectMachineOrder.select(state)),
-    selectMachineStrategy.select(state) === 'leastBusy',
-  );
+  const next = !orderVisible
+    ? options
+    : // With `machineOrder: 1` the rows follow the user's ordered runner list.
+      withStartOnAuto(
+        sortByMachineOrder(options, selectMachineOrder.select(state)),
+        strategy === 'leastBusy',
+      );
+  const result =
+    cachedStartOnRows && deepEqual(cachedStartOnRows.result, next)
+      ? cachedStartOnRows.result
+      : next;
+  cachedStartOnRows = {
+    orchestrator,
+    backendLabel,
+    backendOs: backendPlatform?.os,
+    backendArch: backendPlatform?.arch,
+    machines,
+    remoteSupported,
+    cloudMachines,
+    providerSettings,
+    providerCatalog,
+    orderVisible,
+    order,
+    strategy,
+    languagePreference,
+    result,
+  };
+  return result;
 });
 
 /** `selectStartOnRows`; empty while hidden. */

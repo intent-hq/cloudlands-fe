@@ -187,27 +187,35 @@ export const selectCodeFontFamilyLabel = store.createSelector((state) => {
   return codeFontFamily;
 });
 
+const codeFontOptionsByFonts = new WeakMap<string[], FontOption[]>();
+
 export const selectCodeFontOptions = store.createSelector((state) => {
   const { systemFonts } = state.userPreferences;
-  const options: FontOption[] = [
-    {
-      value: 'system-default',
-      get label() {
-        return m.settings_fonts_systemDefault_label();
+  let cached = codeFontOptionsByFonts.get(systemFonts);
+  if (!cached) {
+    const options: FontOption[] = [
+      {
+        value: 'system-default',
+        get label() {
+          return m.settings_fonts_systemDefault_label();
+        },
+        fontFamily: SYSTEM_DEFAULT_FONT,
       },
-      fontFamily: SYSTEM_DEFAULT_FONT,
-    },
-  ];
+    ];
 
-  for (const font of systemFonts) {
-    options.push({
-      value: font,
-      label: font,
-      fontFamily: `'${font}', monospace`,
-    });
+    for (const font of systemFonts) {
+      options.push({
+        value: font,
+        label: font,
+        fontFamily: `'${font}', monospace`,
+      });
+    }
+
+    cached = options;
+    codeFontOptionsByFonts.set(systemFonts, cached);
   }
 
-  return options;
+  return cached;
 });
 
 export const selectNotificationEnabled = store.createSelector((state) => {
