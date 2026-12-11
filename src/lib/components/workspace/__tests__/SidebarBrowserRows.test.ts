@@ -56,12 +56,10 @@ describe('SidebarBrowserRows', () => {
     ]);
 
     expect(document.body.textContent).not.toContain('Unclaimed');
-    const userButton = document.querySelector('[data-sidebar-browser-tab="user-1"]') as HTMLElement;
-    const agentButton = document.querySelector(
-      '[data-sidebar-browser-tab="agent-tab-1"]',
+    const userRow = document.querySelector('[data-sidebar-browser-row="user-1"]') as HTMLElement;
+    const agentRow = document.querySelector(
+      '[data-sidebar-browser-row="agent-tab-1"]',
     ) as HTMLElement;
-    const userRow = userButton.parentElement as HTMLElement;
-    const agentRow = agentButton.parentElement as HTMLElement;
 
     expect(userRow.querySelector('[data-sidebar-browser-agent]')).toBeNull();
     const agentIcon = agentRow.querySelector('[data-sidebar-browser-agent="agent-1"]');
@@ -99,14 +97,15 @@ describe('SidebarBrowserRows', () => {
     );
     expect(onOpenTab).toHaveBeenCalledExactlyOnceWith('visible-1', 'p1');
 
+    const hiddenRow = document.querySelector(
+      '[data-sidebar-browser-row="hidden-1"]',
+    ) as HTMLElement;
     const hiddenButton = document.querySelector(
       '[data-sidebar-browser-hidden-tab="hidden-1"]',
     ) as HTMLElement;
     expect(hiddenButton.tagName).toBe('BUTTON');
     expect(hiddenButton).toBe(screen.getByRole('button', { name: 'Restore hidden tab Preview' }));
-    expect(
-      hiddenButton.parentElement?.querySelector('[data-sidebar-browser-agent="agent-1"]'),
-    ).not.toBeNull();
+    expect(hiddenRow.querySelector('[data-sidebar-browser-agent="agent-1"]')).not.toBeNull();
 
     await fireEvent.click(within(hiddenButton).getByText('Preview'));
     expect(onRestoreTab).toHaveBeenCalledExactlyOnceWith('hidden-1');

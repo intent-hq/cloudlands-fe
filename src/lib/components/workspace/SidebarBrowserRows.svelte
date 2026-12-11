@@ -26,6 +26,7 @@
       : undefined}
     <div
       class="group/browser flex h-8 min-w-0 items-center gap-1 rounded-md px-2 hover:bg-muted focus-within:bg-muted data-[active=true]:bg-muted"
+      data-sidebar-browser-row={entry.tab.id}
       data-active={(!entry.hidden && entry.active) || undefined}
     >
       {#if entry.hidden}
