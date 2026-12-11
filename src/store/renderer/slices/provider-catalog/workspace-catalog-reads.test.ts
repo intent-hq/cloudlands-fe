@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/svelte';
 import McpServersSection from '$lib/components/workspace/sidebar/McpServersSection.svelte';
 import { __resetProviderAuthStatusForTests } from '$features/providers/provider-auth-status.client';
+import { invalidateProviderDiscovery } from '$features/providers/provider-discovery.client';
 vi.mock(
   '$lib/client/live/backend-transport',
   async () =>
@@ -56,6 +57,7 @@ describe('workspace catalog host probes through live clients', () => {
     ipc.invoke.mockReset();
     resetMockBackend();
     __resetProviderAuthStatusForTests();
+    invalidateProviderDiscovery();
     backend = installMockBackend();
     backend.onRequest('providers.catalog', () => ({ providers: [] }));
     backend.onRequest('settings.list', () => ({ settings: [] }));
@@ -743,6 +745,12 @@ describe('workspace catalog host probes through live clients', () => {
     backend.triggerReconnect();
     await settle();
     expect(probes()).toHaveLength(3);
+    store.dispatch(workspaceUnmounted(WS));
+    store.dispatch(workspaceMounted(WS));
+    await settle();
+    expect(probes()).toHaveLength(3);
+    expect(backend.requests.filter((r) => r.method === 'providers.catalog')).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(60_000);
     store.dispatch(workspaceUnmounted(WS));
     store.dispatch(workspaceMounted(WS));
     await settle();

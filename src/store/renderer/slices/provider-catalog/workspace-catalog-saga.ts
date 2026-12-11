@@ -4,6 +4,10 @@ import { call, fork, put, race, take, takeEvery } from 'typed-redux-saga';
 import { appClient } from '$lib/client';
 import { backendRequest, onBackendReconnected } from '$lib/client/live/backend-transport';
 import { getProviderAuthVerdicts } from '$features/providers/provider-auth-status.client';
+import {
+  getProviderDiscovery,
+  invalidateProviderDiscovery,
+} from '$features/providers/provider-discovery.client';
 import { createLogger } from '$lib/utils/client-logger';
 import { takeSingleFlightInContext } from '../../utils/context-saga-effects';
 import { selectMountedWorkspaceIds } from '../workspace-lifecycle/workspace-lifecycle-selectors';
@@ -132,14 +136,14 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
             }),
           resources.has('readiness') &&
             Promise.all([
-              backendRequest<{
+              getProviderDiscovery<{
                 providers: Array<{
                   id: string;
                   installed: boolean;
                   gatedOff?: string | null;
                   hasNpxFallback?: boolean;
                 }>;
-              }>('host.providerDiscovery', { workspaceId }),
+              }>({ workspaceId, force: Boolean(previous) }),
               getProviderAuthVerdicts({ workspaceId }),
             ]).then(([discovery, auth]) => {
               result.readiness = Object.fromEntries(
@@ -400,6 +404,7 @@ function* watchReconnects(seen: Set<string>) {
     while (true) {
       yield* take(channel);
       seen.clear();
+      invalidateProviderDiscovery();
       yield* put(workspaceCatalogInvalidated(true));
       yield* refreshMountedCatalogs();
     }
@@ -431,6 +436,7 @@ export function* workspaceCatalogSaga() {
   yield* takeEvery(ensureWorkspaceCatalogRequested, ensureCatalog, reads);
   yield* takeEvery(workspaceMounted, onMount);
   yield* takeEvery(hostExecutionConnectionChanged, function* () {
+    invalidateProviderDiscovery();
     const mounted = yield* selectMountedWorkspaceIds.effect();
     for (const workspaceId of mounted) yield* put(workspaceCatalogRequested(workspaceId));
   });

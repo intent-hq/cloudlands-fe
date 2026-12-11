@@ -16,6 +16,7 @@ import { Logger } from '../../../shared/logger';
 import { getProviderAuthVerdict } from '../../../shared/main/provider-auth-status';
 import { getBackendClient, getBackendClientForIpcEvent } from '../../backend/main/backend.ipc';
 import { createProviderAdapterPreparer } from '../../../shared/provider-adapter-preparation';
+import { requestSharedProviderDiscovery } from '../../../shared/provider-discovery-cache';
 import { findBinaryStrict } from '../../../shared/main/find-binary';
 import { findAuggiePathStrict } from '../../auggie/main/auggie-path';
 import { CLAUDE_CODE_NPX_MISSING_WARNING } from '../../../shared/constants/claude-code';
@@ -199,15 +200,17 @@ interface ProviderDiscoveryResponse {
  * fabricate an "all unavailable" result from it; the single-check handler
  * returns an explicit failure envelope instead.
  */
-async function callProviderDiscovery(): Promise<ProviderDiscoveryResponse> {
-  return getBackendClient().request<ProviderDiscoveryResponse>('host.providerDiscovery', {});
+async function callProviderDiscovery(force: boolean): Promise<ProviderDiscoveryResponse> {
+  return requestSharedProviderDiscovery<ProviderDiscoveryResponse>(getBackendClient(), { force });
 }
 
 /**
  * Setup IPC handlers for provider availability
  */
 export function setupProviderAvailabilityIPC(): void {
-  const prepareAdapters = createProviderAdapterPreparer();
+  const prepareAdapters = createProviderAdapterPreparer({
+    discover: (client, { force }) => requestSharedProviderDiscovery(client, { force }),
+  });
   ipcMain.handle(PROVIDERS_CHANNELS.PREPARE_ADAPTERS, async (event, context: unknown) => {
     if (typeof context !== 'string' || !context) return;
     try {
@@ -244,7 +247,7 @@ export function setupProviderAvailabilityIPC(): void {
 
         switch (providerId) {
           case 'antigravity': {
-            const discovery = await callProviderDiscovery();
+            const discovery = await callProviderDiscovery(force);
             const row = discovery?.providers.find((provider) => provider.id === providerId);
             if (!discovery) throw new Error(m.providers_antigravity_discoveryUnavailable());
             status = { available: row?.installed === true, hasNpxFallback: false };
@@ -258,7 +261,7 @@ export function setupProviderAvailabilityIPC(): void {
             }
             break;
           case 'claude-code':
-            status = claudeCodeStatusFromDiscovery(await callProviderDiscovery());
+            status = claudeCodeStatusFromDiscovery(await callProviderDiscovery(force));
             if (status.available) {
               authenticated = await checkAuth();
             }

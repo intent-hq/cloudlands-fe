@@ -1,5 +1,5 @@
 import { call, cancelled, put, takeEvery, takeLeading } from 'typed-redux-saga';
-import { backendRequest } from '$lib/client/live/backend-transport';
+import { getProviderDiscovery } from '$features/providers/provider-discovery.client';
 import { invoke } from '$lib/electron-bridge';
 import {
   PROVIDER_CLI_UPDATE_COMMANDS,
@@ -22,11 +22,7 @@ function* checkProviderCliRequirements() {
   const context = yield* selectHostAdministrationContext.effect();
   if (!context || (yield* selectDaemonHealth.effect()) !== 'healthy') return;
   try {
-    const result = yield* call(
-      backendRequest<{ providers: ProviderCliDiscovery[] }>,
-      'host.providerDiscovery',
-      {},
-    );
+    const result = yield* call(getProviderDiscovery<{ providers: ProviderCliDiscovery[] }>);
     if (
       context !== (yield* selectHostAdministrationContext.effect()) ||
       (yield* selectDaemonHealth.effect()) !== 'healthy'

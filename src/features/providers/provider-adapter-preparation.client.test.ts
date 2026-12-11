@@ -12,6 +12,7 @@ vi.mock('$lib/client/live/backend-transport-factory', () => ({
   resolveBackendTransport: mocks.resolve,
 }));
 import { prepareOnboardingAdapters } from './provider-adapter-preparation.client';
+import { invalidateProviderDiscovery } from './provider-discovery.client';
 
 describe('onboarding preparation transport', () => {
   const originalApi = window.electronAPI;
@@ -20,6 +21,7 @@ describe('onboarding preparation transport', () => {
   });
   beforeEach(() => {
     vi.clearAllMocks();
+    invalidateProviderDiscovery();
     mocks.electron = false;
     window.electronAPI = { invoke: mocks.invoke } as unknown as Window['electronAPI'];
   });

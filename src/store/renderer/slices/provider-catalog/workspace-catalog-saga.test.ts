@@ -62,11 +62,15 @@ import {
 } from '../workspace-lifecycle/workspace-lifecycle-slice';
 
 import { initialState as availabilityInitial } from '../agent-availability/agent-availability-slice';
+import { invalidateProviderDiscovery } from '$features/providers/provider-discovery.client';
 
 const settle = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 };
-afterEach(() => vi.resetAllMocks());
+afterEach(() => {
+  invalidateProviderDiscovery();
+  vi.resetAllMocks();
+});
 
 describe('workspace catalog ownership', () => {
   it('sends origin IDs, isolates late responses, and recovers only settings on incomplete events and projects scoped toggles', async () => {

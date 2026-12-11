@@ -69,6 +69,10 @@ import { backendRequest } from '$lib/client/live/backend-transport';
 import { isElectronPlatform } from '$lib/utils/platform-capabilities';
 import { getProviderAuthVerdicts } from '$features/providers/provider-auth-status.client';
 import {
+  getProviderDiscovery,
+  invalidateProviderDiscovery,
+} from '$features/providers/provider-discovery.client';
+import {
   type ProviderAuthStatusParams,
   type ProviderAuthVerdict,
 } from '$shared/provider-auth-status';
@@ -179,7 +183,7 @@ function withAuth(
  */
 async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
   if (selectHostRole.select(appStore.state) === 'member') {
-    const [discovery, auth] = await Promise.all([discoveryRead.shared(), getAuthVerdicts()]);
+    const [discovery, auth] = await Promise.all([sharedProviderDiscovery(), getAuthVerdicts()]);
     const statuses = Object.fromEntries(
       Object.entries(PROVIDER_AVAILABILITY_KEY_TO_ID).map(([key, id]) => [
         key,
@@ -204,7 +208,7 @@ async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
     // Serves Antigravity and Claude availability. A
     // successful discovery can omit a provider; a failed discovery is unknown
     // and must reach the existing failure envelope.
-    discoveryRead.shared(),
+    sharedProviderDiscovery(),
     // Main-side env gating via the preload bridge (packaged app only).
     checkMockProvider(),
   ]);
@@ -484,11 +488,9 @@ function sharedRead<T>(read: () => Promise<T>): { fresh(): Promise<T>; shared():
 /** @internal Test isolation: forget every shared read. */
 export function __resetProviderStatusReadsForTests(): void {
   for (const reset of sharedReads) reset();
+  invalidateProviderDiscovery();
 }
 
-const discoveryRead = sharedRead(() =>
-  backendRequest<ProviderDiscoverySnapshot>('host.providerDiscovery', {}),
-);
 const toolsRead = sharedRead(() =>
   backendRequest<HostToolAvailabilityResult>('host.toolAvailability', {
     // `codex-acp` (the adapter) rides along for the codex warning —
@@ -500,12 +502,16 @@ const toolsRead = sharedRead(() =>
 const auggieRead = sharedRead(checkAuggie);
 
 function fetchProviderDiscovery(): Promise<ProviderDiscoverySnapshot> {
-  return discoveryRead.fresh();
+  return getProviderDiscovery<ProviderDiscoverySnapshot>({ force: true });
+}
+
+function sharedProviderDiscovery(): Promise<ProviderDiscoverySnapshot> {
+  return getProviderDiscovery<ProviderDiscoverySnapshot>();
 }
 
 /** Discovery for display versions only. Failures yield none. */
 function discoveryForVersions(): Promise<ProviderDiscoverySnapshot | undefined> {
-  return discoveryRead.shared().catch(() => undefined);
+  return sharedProviderDiscovery().catch(() => undefined);
 }
 
 /**
@@ -597,7 +603,7 @@ async function checkSingleProviderStatus(
   // tool lookup, the all-provider auth sweep); a forced recheck reads fresh.
   // Both resolve binaries through `host.toolAvailability`, which also checks
   // grok's native install directory.
-  const readDiscovery = force ? fetchProviderDiscovery : discoveryRead.shared;
+  const readDiscovery = force ? fetchProviderDiscovery : sharedProviderDiscovery;
   const checkAuth = async (): Promise<ProviderAuthVerdict | undefined> =>
     (await getAuthVerdicts(force || forceAuth ? { providerId, force: true } : {}))[providerId];
   let tools: Promise<HostToolAvailabilityResult> | undefined;
@@ -746,7 +752,7 @@ interface ProviderDiscoveryEntry {
  */
 registerMockIpcHandler(PROVIDERS_CHANNELS.GET_PATHS, async () => {
   try {
-    const discovery = await discoveryRead.shared().catch(() => undefined);
+    const discovery = await sharedProviderDiscovery().catch(() => undefined);
     const paths: Record<string, string | null> = {};
     const secondaryPaths: Record<string, string | null> = {};
     const npxPackages: Record<string, string> = {};
