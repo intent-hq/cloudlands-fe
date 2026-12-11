@@ -22,16 +22,15 @@ import {
   startOnCloud,
 } from '$features/cloud-machines/cloud-machines-selectors';
 import {
-  resolveStartOn,
-  START_ON_BACKEND,
+  resolveStartOnChoice,
   startOnOptions,
-  startOnSubmitted,
-  startOnWithoutLocalRunner,
   withStartOnAuto,
   startOnRowsWithCloud,
   startOnVisible,
   type StartOnCloud,
+  type ResolvedStartOn,
   type StartOnOption,
+  type SubmittedStartOn,
 } from './start-on';
 
 /** Every remote-machine surface shows while the backend advertises `remoteMachines: 1`. */
@@ -252,35 +251,34 @@ export const selectInitialAgentPlacementSupported = store.createSelector(
 );
 
 /**
- * Where the first agent starts for a remembered choice: that runner while the
- * row shows and it is usable, else the first usable row in the host's order
- * (`startOnDefault`); the backend ('') while the row is hidden.
- * @internal
+ * A remembered Start On choice as shown and as sent (`resolveStartOnChoice`):
+ * that runner while the row shows and it is usable, else the first usable row
+ * in the host's order (`startOnDefault`); the backend ('') while the row is
+ * hidden or the create can only start on the backend.
  */
-export const selectEffectiveStartOn = store.createSelector(
-  (state, remembered?: string, providerRef?: string): string => {
-    if (!selectStartOnVisible.select(state)) return START_ON_BACKEND;
+export const selectResolvedStartOn = store.createSelector(
+  (state, chosen?: string, providerRef?: string, backendOnly = false): ResolvedStartOn => {
     const cloud = startOnCloudFor(state, providerRef);
-    return resolveStartOn(
-      remembered,
-      selectRemoteMachines.select(state),
+    return resolveStartOnChoice({
+      chosen,
+      machines: selectRemoteMachines.select(state),
       cloud,
-      startOnRowsWithCloud(selectStartOnRows.select(state), cloud),
-    );
+      rows: startOnRowsWithCloud(selectStartOnRows.select(state), cloud),
+      hidden: backendOnly || !selectStartOnVisible.select(state),
+    });
   },
 );
 
-/**
- * The Start On id to submit for a choice (`startOnSubmitted`). A choice of
- * the backend's own local runner is the host the user picked, so it is sent
- * as the host and the backend does not walk its order.
- */
+/** The shown row of `selectResolvedStartOn`. @internal */
+export const selectEffectiveStartOn = store.createSelector(
+  (state, remembered?: string, providerRef?: string): string =>
+    selectResolvedStartOn.select(state, remembered, providerRef).shown,
+);
+
+/** The id to send of `selectResolvedStartOn`, for `initialAgentPlacement`. */
 export const selectSubmittedStartOn = store.createSelector(
-  (state, chosen?: string, providerRef?: string): string =>
-    startOnSubmitted(
-      chosen && startOnWithoutLocalRunner(chosen, selectRemoteMachines.select(state)),
-      selectEffectiveStartOn.select(state, chosen, providerRef),
-    ),
+  (state, chosen?: string, providerRef?: string, backendOnly = false): SubmittedStartOn =>
+    selectResolvedStartOn.select(state, chosen, providerRef, backendOnly).submitted,
 );
 
 /**

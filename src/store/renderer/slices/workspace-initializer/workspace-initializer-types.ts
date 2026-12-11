@@ -7,6 +7,7 @@ import type { KnownRepo } from '$shared/types/known-repo';
 import type { CheckoutSelection } from '$shared/types/repository-checkout';
 import type { SetupScriptNameSource } from '$features/setup-scripts/repo-config';
 import type { BaseRefreshFailure } from '$shared/types/base-refresh-failure';
+import type { SubmittedStartOn } from '$features/remote-machines/start-on';
 
 type WorkspaceInitializerRepoType = 'local' | 'github' | 'remote';
 
@@ -407,7 +408,10 @@ export interface CompactWorkspaceInitializationSubmission extends WorkspaceIniti
   checkoutInstanceBaseUrl: string | null;
   selectedPRBranch: string;
   selectedPRTargetBranch: string;
-  agent: WorkspaceInitializerAgentSettings;
+  /** `startOnMachineId` is the resolved id to send (`selectSubmittedStartOn`), never a raw choice. */
+  agent: Omit<WorkspaceInitializerAgentSettings, 'startOnMachineId'> & {
+    startOnMachineId?: SubmittedStartOn;
+  };
   /**
    * The Start On choice to remember ('' until the user picks), while
    * `agent.startOnMachineId` is the resolved row sent as the placement.

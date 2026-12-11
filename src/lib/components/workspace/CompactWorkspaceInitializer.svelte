@@ -2840,9 +2840,12 @@
           isTeamMode,
           selectedProvider,
           // A new repository or a plain folder has no commit for a remote agent to start from.
-          startOnMachineId: startOnBackendOnly
-            ? ''
-            : selectSubmittedStartOn.select(appStore.state, startOnMachineId, selectedProvider),
+          startOnMachineId: selectSubmittedStartOn.select(
+            appStore.state,
+            startOnMachineId,
+            selectedProvider,
+            startOnBackendOnly,
+          ),
         },
         // The default follows the host's order on the next form, so remember the raw choice.
         rememberStartOn: startOnBackendOnly ? '' : startOnMachineId,
