@@ -79,7 +79,7 @@ describe('previewDocument', () => {
     const [outside, inside] = [...doc.querySelectorAll('a')];
     expect(outside?.hasAttribute('href')).toBe(false);
     expect(outside?.hasAttribute('target')).toBe(false);
-    expect(inside?.getAttribute('href')).toBe('about:srcdoc#part');
+    expect(inside?.getAttribute('href')).toBe('#part');
     expect(doc.querySelector('form')?.hasAttribute('action')).toBe(false);
     expect(doc.querySelector('button')?.hasAttribute('formaction')).toBe(false);
   });

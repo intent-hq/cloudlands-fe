@@ -58,15 +58,12 @@ function keepElement(element: Ast.Element) {
 }
 
 function prepareElement(element: Ast.Element) {
-  const isLink = element.tagName === 'a' || element.tagName === 'area';
   element.attrs = element.attrs.filter((attribute) => {
     const { name, value } = attribute;
     if (BLOCKED_ATTRIBUTES.has(name)) return false;
     if (name !== 'href') return true;
-    if (value.startsWith('#')) {
-      if (isLink) attribute.value = `about:srcdoc${value}`;
-      return true;
-    }
+    // The shell document is the preview, so a fragment scrolls within it.
+    if (value.startsWith('#')) return true;
     if (element.tagName === 'link') return true;
     return (
       element.namespaceURI === html.NS.SVG &&

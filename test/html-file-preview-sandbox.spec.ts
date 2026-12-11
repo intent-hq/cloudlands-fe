@@ -15,6 +15,9 @@ const sample = `<!doctype html><html><head>
 <script src="https://cdn.example/lib.js"></script>
 </head><body>
 <button id="add" onclick="document.body.dataset.clicked = 'yes'">Add</button>
+<a id="jump" href="#part">Jump</a>
+<div style="height: 3000px"></div>
+<h2 id="part">Part</h2>
 <script>
   document.body.dataset.inline = 'ran';
   document.body.dataset.cdn = String(window.cdnLoaded === true);
@@ -107,6 +110,11 @@ test('runs preview scripts in the shell under the production app policy', async 
     // The bare app shell's splash covers the frame, so dispatch instead of a pointer click.
     await preview.getByRole('button', { name: 'Add' }).dispatchEvent('click');
     await expect(preview.locator('body')).toHaveAttribute('data-clicked', 'yes');
+    await preview.locator('#jump').dispatchEvent('click');
+    await expect
+      .poll(() => preview.locator('#part').evaluate((part) => part.getBoundingClientRect().top))
+      .toBeLessThan(150);
+    await expect(preview.locator('body')).toHaveAttribute('data-inline', 'ran');
     expect(loopbackRequests).toBe(0);
   } finally {
     await web.close();
