@@ -219,7 +219,10 @@ test('restored multi-selection is filtered by permissions and keeps canonical pa
     },
   });
   const tabs = component.locator('[data-sidebar-section-tabs="horizontal"]');
-  await expect(tabs.getByRole('tab', { name: inUseTab('Browsers') })).toHaveCount(0);
+  await expect(tabs.getByRole('tab', { name: inUseTab('Browsers') })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   await expect(tabs.getByRole('tab', { name: inUseTab('Shells') })).toHaveCount(0);
   await expect(tabs.getByRole('tab', { name: 'People', exact: true })).toHaveCount(0);
   await expect(tabs.getByRole('tab', { name: 'Files', exact: true })).toHaveAttribute(
@@ -231,12 +234,12 @@ test('restored multi-selection is filtered by permissions and keeps canonical pa
     'true',
   );
   const visiblePanes = component.locator('[data-sidebar-section]:not([inert])');
-  await expect(visiblePanes).toHaveCount(2);
+  await expect(visiblePanes).toHaveCount(3);
   expect(
     await visiblePanes.evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute('data-sidebar-section')),
     ),
-  ).toEqual(['context', 'files']);
+  ).toEqual(['context', 'files', 'browser']);
   await testInfo.attach('permitted-restored-panes', {
     body: await page.screenshot(),
     contentType: 'image/png',

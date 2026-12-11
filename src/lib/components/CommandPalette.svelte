@@ -159,7 +159,6 @@
   const hidesAgentLifecycleActions$ = selectHidesAgentCreationActions(workspaceIdStore);
   const WORKSPACE_OWNER_ONLY_COMMAND_IDS: ReadonlySet<string> = new Set([
     'new-terminal',
-    'open-url',
   ]);
   const commands = $derived(
     [
@@ -278,7 +277,7 @@
   let loadedTerminals: WorkspaceObject[] = $state([]);
   let terminals: WorkspaceObject[] = $derived($isCollaborator$ ? [] : loadedTerminals);
   let browserUrls: WorkspaceObject[] = $derived.by(() =>
-    ($isCollaborator$ ? [] : $browserRecentUrls$).map((url) => {
+    $browserRecentUrls$.map((url) => {
       // Extract domain from URL for display
       let domain = url.url;
       try {

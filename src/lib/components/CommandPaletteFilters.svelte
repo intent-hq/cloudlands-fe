@@ -38,10 +38,10 @@
       ? [{ filter: 'change', label: m.layout_commandPalette_changes_group(), prefix: '~' }]
       : []),
     ...(workspaceId && !isCollaborator
-      ? [
-          { filter: 'terminal', label: m.layout_commandPalette_terminals_group(), prefix: '>' },
-          { filter: 'browser', label: m.layout_commandPalette_browser_group(), prefix: '^' },
-        ]
+      ? [{ filter: 'terminal', label: m.layout_commandPalette_terminals_group(), prefix: '>' }]
+      : []),
+    ...(workspaceId
+      ? [{ filter: 'browser', label: m.layout_commandPalette_browser_group(), prefix: '^' }]
       : []),
   ]);
 

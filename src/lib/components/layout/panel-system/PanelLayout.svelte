@@ -1551,7 +1551,7 @@
           {onCreateAgentWithSpecialist}
           {onCreateNote}
           onCreateTerminal={$isCollaborator$ ? undefined : handleCreateTerminal}
-          onOpenBrowser={canOpenBrowserPanel && !$isCollaborator$ ? handleOpenBrowser : undefined}
+          onOpenBrowser={canOpenBrowserPanel ? handleOpenBrowser : undefined}
         />
       </div>
       {#if visiblePanelMovePreview}

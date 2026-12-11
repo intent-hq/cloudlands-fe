@@ -19,9 +19,9 @@ describe('multi-select sidebar tabs', () => {
     expect([...normalizeSelectedTabs([])]).toEqual(['agents']);
   });
 
-  it('drops persisted browser and shell selections for collaborators (multiplayer w3)', () => {
+  it('keeps Browser but drops a persisted Shell selection for collaborators', () => {
     const collaborator = { collaborator: true };
-    expect([...normalizeSelectedTabs(['browser', 'shell'], collaborator)]).toEqual(['agents']);
+    expect([...normalizeSelectedTabs(['browser', 'shell'], collaborator)]).toEqual(['browser']);
     expect([...normalizeSelectedTabs(['shell', 'files'], collaborator)]).toEqual(['files']);
   });
 
@@ -57,13 +57,13 @@ describe('multi-select sidebar tabs', () => {
   });
 });
 
-it('keeps a Manager saved-script Shell selection while still stripping Browser', () => {
+it('keeps a Manager saved-script Shell selection and Browser', () => {
   const manager = { collaborator: true };
   expect([...normalizeSelectedTabs(['shell'], { ...manager, canOperateScripts: true })]).toEqual([
     'shell',
   ]);
   expect([...normalizeSelectedTabs(['browser'], { ...manager, canOperateScripts: true })]).toEqual([
-    'agents',
+    'browser',
   ]);
   expect([...normalizeSelectedTabs(['shell'], manager)]).toEqual(['agents']);
 });

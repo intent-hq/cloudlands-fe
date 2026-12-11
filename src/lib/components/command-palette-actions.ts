@@ -82,7 +82,7 @@ export function runPaletteCommand(commandId: string, context: PaletteCommandCont
       return true;
     case 'open-url':
       // Open a browser panel with default URL
-      if (workspaceId && !isCollaborator) {
+      if (workspaceId) {
         appStore.dispatch(openWorkspaceBrowser(workspaceId, 'about:blank'));
       }
       return true;
