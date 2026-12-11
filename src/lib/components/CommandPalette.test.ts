@@ -659,7 +659,7 @@ describe('CommandPalette new actions', () => {
     },
   );
 
-  it('withholds agent-creation, terminal, browser, and workspace-creation commands and results for collaborators', async () => {
+  it('withholds agent-creation, terminal, and workspace-creation commands from collaborators but keeps browsers', async () => {
     collaboratorState.workspace = true;
     collaboratorState.client = true;
     vi.mocked(terminalManager.loadTerminalMetadata).mockReturnValue([
@@ -674,7 +674,7 @@ describe('CommandPalette new actions', () => {
     await screen.findByRole('button', { name: 'New Note' });
     expect(screen.queryByRole('button', { name: 'New Agent Chat' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'New Terminal' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Open URL in Browser/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /Open URL in Browser/i })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /New Workspace/i })).toBeNull();
 
     const input = screen.getByRole('textbox');
@@ -683,9 +683,7 @@ describe('CommandPalette new actions', () => {
       expect(screen.queryByRole('button', { name: /Owner Shell/ })).toBeNull();
     });
     await fireEvent.input(input, { target: { value: 'Example' } });
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /example\.com/ })).toBeNull();
-    });
+    expect(await screen.findByRole('button', { name: /example\.com/ })).toBeTruthy();
     expect(reduxDispatchMock).not.toHaveBeenCalledWith(createTerminalRequested('ws-1'));
   });
 
