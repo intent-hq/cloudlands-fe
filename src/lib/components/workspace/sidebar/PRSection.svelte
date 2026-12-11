@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
 
   import { untrack } from 'svelte';
@@ -1034,7 +1035,7 @@
             <!-- Expanded panel content - PR files -->
             {#if isPRExpanded}
               <div class="pl-8 space-y-px" transition:slide={{ tier: 'moderate' }}>
-                {#each prFiles as file (file.path)}
+                {#each uniqueByKey(prFiles, (file) => file.path) as file (file.path)}
                   <FileRow
                     compact
                     contextKey={`${workspaceId}:${prKey(pr)}`}
@@ -1059,18 +1060,18 @@
           <div class="space-y-0.5">
             <!-- In listOnly mode the top rows belong to a secondary root —
                  read-only, no local-files expansion (monorepo#2053). -->
-            {#each pullRequests as pr (prKey(pr))}
+            {#each uniqueByKey(pullRequests, (pr) => prKey(pr)) as pr (prKey(pr))}
               {@render prRow(pr, !listOnly)}
             {/each}
             {#if otherRootPRs.length > 0}
               {@render prSubDivider(m.workspace_prSection_otherPullRequests_label())}
-              {#each otherRootPRs as pr (prKey(pr))}
+              {#each uniqueByKey(otherRootPRs, (pr) => prKey(pr)) as pr (prKey(pr))}
                 {@render prRow(pr, false)}
               {/each}
             {/if}
             {#if otherTrackedPRs.length > 0}
               {@render prSubDivider(m.workspace_prSection_otherTrackedPullRequests_label())}
-              {#each otherTrackedPRs as pr (prKey(pr))}
+              {#each uniqueByKey(otherTrackedPRs, (pr) => prKey(pr)) as pr (prKey(pr))}
                 {@render prRow(pr, false)}
               {/each}
             {/if}

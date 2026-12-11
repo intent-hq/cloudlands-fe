@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
   import HistoryBoundary from './HistoryBoundary.svelte';
 
@@ -472,7 +473,7 @@
 >
   {#if allCommits.length > 0}
     <div class="space-y-0.5">
-      {#each allCommits as commit, index (commit.hash)}
+      {#each uniqueByKey(allCommits, (commit) => commit.hash) as commit, index (commit.hash)}
         <!-- Divider between local and pushed commits (only when remote exists) -->
         {#if hasRemote && commit.isPushed && index > 0 && !allCommits[index - 1].isPushed && commits.length > 0}
           <div class="flex items-center gap-2 px-2 py-1.5">
@@ -663,7 +664,7 @@
           {#if isExpanded}
             <div class="pl-8 space-y-px" transition:slide={{ tier: 'moderate' }}>
               <!-- Files list -->
-              {#each files as file (file.path)}
+              {#each uniqueByKey(files, (file) => file.path) as file (file.path)}
                 <FileRow
                   compact
                   contextKey={`${workspaceId}:${commit.hash}`}
@@ -700,7 +701,7 @@
   <!-- Older commits (dimmed, below boundary) -->
   {#if olderCommits.length > 0}
     <div class="space-y-0.5 text-muted-foreground">
-      {#each olderCommits as commit (commit.hash)}
+      {#each uniqueByKey(olderCommits, (commit) => commit.hash) as commit (commit.hash)}
         {@const isExpanded = expandedCommits.has(commit.hash)}
         {@const commitFiles = getCommitFiles(commit)}
         {@const files = commitFiles.map((f) => ({
@@ -755,7 +756,7 @@
 
           {#if isExpanded}
             <div class="pl-8 space-y-px" transition:slide={{ tier: 'moderate' }}>
-              {#each files as file (file.path)}
+              {#each uniqueByKey(files, (file) => file.path) as file (file.path)}
                 <FileRow
                   compact
                   contextKey={`${workspaceId}:${commit.hash}`}

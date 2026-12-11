@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { Button } from '$lib/components/ui/button';
   import type { Note, TaskStatus } from '$shared/types';
   import { isSpecNote } from '$shared/constants/notes';
@@ -173,7 +174,7 @@
         total: formatInteger(taskCount),
       })}
     </Button>
-    {#each taskList as task (task.note.id)}
+    {#each uniqueByKey(taskList, (task) => task.note.id) as task (task.note.id)}
       {@const status = task.note.metadata?.task?.status ?? 'not_started'}
       <Button
         variant="ghost"

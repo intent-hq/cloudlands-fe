@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   /**
    * BrowserUrlPicker - Picker component for adding browser URLs
    *
@@ -153,7 +154,7 @@
         <span>{m.workspace_browserUrlPicker_recentUrls_label()}</span>
       </div>
       <div class="space-y-1 max-h-48 overflow-y-auto">
-        {#each $recentUrls$.slice(0, 10) as entry (entry.url)}
+        {#each uniqueByKey($recentUrls$.slice(0, 10), (entry) => entry.url) as entry (entry.url)}
           <Button
             variant="ghost"
             type="button"

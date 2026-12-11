@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { truncatedTitle } from '$lib/actions/observe-overflow';
   /**
    * GitRootBrowser - Changes tab git-root dropdown + read-only per-root
@@ -132,7 +133,7 @@
         {/snippet}
       </Select.Trigger>
       <Select.Content portal class="max-h-72">
-        {#each $gitRootEntries$ ?? [] as entry (entry.key)}
+        {#each uniqueByKey($gitRootEntries$ ?? [], (entry) => entry.key) as entry (entry.key)}
           <Select.Item value={entry.key} label={rootDisplayLabel(entry)}>
             <span class="block truncate">{rootDisplayLabel(entry)}</span>
             <span

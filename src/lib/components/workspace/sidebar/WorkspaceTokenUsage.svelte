@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { truncatedTitle } from '$lib/actions/observe-overflow';
   /**
    * Compact token disclosure with on-demand composition and agent/model details.
@@ -712,7 +713,7 @@
                 role="img"
                 aria-label={compositionSummary}
               >
-                {#each visibleCompositionRows as row (row.id)}
+                {#each uniqueByKey(visibleCompositionRows, (row) => row.id) as row (row.id)}
                   <span
                     class="composition-strip-segment block h-full shrink-0"
                     data-metric={row.id}
@@ -724,7 +725,7 @@
             {/if}
           </div>
           <dl class="composition-list">
-            {#each compositionRows as row (row.id)}
+            {#each uniqueByKey(compositionRows, (row) => row.id) as row (row.id)}
               <div
                 class="composition-row token-composition-row min-w-0 py-1"
                 data-zero={row.tokens === 0 ? 'true' : undefined}
@@ -851,7 +852,7 @@
                       <ol
                         class="breakdown-stack col-span-full row-start-2 flex h-1.5 w-full min-w-0 overflow-hidden bg-muted/60"
                       >
-                        {#each agentRows as row (row.id)}
+                        {#each uniqueByKey(agentRows, (row) => row.id) as row (row.id)}
                           <li
                             class="breakdown-stack-item h-full"
                             role="presentation"
@@ -933,7 +934,7 @@
                       <ol
                         class="breakdown-stack col-span-full row-start-2 flex h-1.5 w-full min-w-0 overflow-hidden bg-muted/60"
                       >
-                        {#each modelRows as row (row.id)}
+                        {#each uniqueByKey(modelRows, (row) => row.id) as row (row.id)}
                           <li
                             class="breakdown-stack-item h-full"
                             role="presentation"

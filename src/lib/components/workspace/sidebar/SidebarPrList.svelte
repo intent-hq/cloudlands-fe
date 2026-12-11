@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { monitorAccessibleLabel } from '$lib/utils/review-monitor-presentation';
   import Fa from 'svelte-fa';
   import * as Menu from '$lib/components/ui/menu';
@@ -65,7 +66,7 @@
 {/snippet}
 
 <div class="grid w-full gap-0.5 {className}" data-sidebar-pr-list>
-  {#each rows as pr (pr.identity)}
+  {#each uniqueByKey(rows, (pr) => pr.identity) as pr (pr.identity)}
     {#if inline}
       <Button
         variant="ghost"

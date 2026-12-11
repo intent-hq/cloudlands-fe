@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
 
   import { Input } from '$lib/components/ui/input';
@@ -494,7 +495,7 @@
     </div>
   {:else}
     <ListContainer class={cn('w-full', flush && 'p-0')}>
-      {#each sortedNotes as note (note.id)}
+      {#each uniqueByKey(sortedNotes, (note) => note.id) as note (note.id)}
         {@const depth = getNoteDepth(note, notes)}
         {@const childNotes = getChildNotes(note, notes)}
         {@const hasChildren = childNotes.length > 0}
@@ -637,7 +638,7 @@
                 <!-- Show active agents working on this note -->
                 {#if activeAgents.length > 0}
                   <div class="flex items-center gap-0.5 pr-1 -space-x-1">
-                    {#each activeAgents.slice(0, 3) as { agentId, state, onClick, specialist } (agentId)}
+                    {#each uniqueByKey(activeAgents, (agent) => agent.agentId).slice(0, 3) as { agentId, state, onClick, specialist } (agentId)}
                       <Button
                         variant="ghost"
                         type="button"
@@ -781,7 +782,7 @@
                 <!-- Show active agents working on this note -->
                 {#if activeAgents.length > 0}
                   <div class="flex items-center gap-0.5 pr-1 -space-x-1">
-                    {#each activeAgents.slice(0, 3) as { agentId, state, onClick, specialist } (agentId)}
+                    {#each uniqueByKey(activeAgents, (agent) => agent.agentId).slice(0, 3) as { agentId, state, onClick, specialist } (agentId)}
                       <Button
                         variant="ghost"
                         type="button"
