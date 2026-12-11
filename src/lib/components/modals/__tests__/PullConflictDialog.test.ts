@@ -133,7 +133,7 @@ describe('PullConflictDialog dismissal', () => {
     await expectDismissedOnce(second.trigger, '2');
   });
 
-  it('uses the top modal stack and marks the production dialog surface as non-draggable', async () => {
+  it('uses the shared modal stack and marks the production dialog surface as non-draggable', async () => {
     const Harness = (await import('./PullConflictDialogHarness.svelte')).default;
     render(Harness);
 
@@ -142,55 +142,11 @@ describe('PullConflictDialog dismissal', () => {
     expect(dialog.className).toContain('app-no-drag');
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(document.querySelector('[data-pull-conflict-dialog]')).toBe(dialog);
+    expect(document.body.hasAttribute('data-pull-conflict-dialog-open')).toBe(false);
     expect(overlay).toBeTruthy();
   });
 
-  it('marks <body> only while the dialog is mounted so layering rules need no body :has() anchor', async () => {
-    const Harness = (await import('./PullConflictDialogHarness.svelte')).default;
-    render(Harness);
-    expect(document.body.hasAttribute('data-pull-conflict-dialog-open')).toBe(false);
-
-    const { trigger, dialog } = await openDialog();
-    expect(document.body.hasAttribute('data-pull-conflict-dialog-open')).toBe(true);
-
-    await fireEvent.keyDown(dialog, { key: 'Escape' });
-    await expectDismissedOnce(trigger);
-    await waitFor(() =>
-      expect(document.body.hasAttribute('data-pull-conflict-dialog-open')).toBe(false),
-    );
-  });
-
-  it.each([
-    ['first', 0],
-    ['second', 1],
-  ])(
-    'keeps the <body> marker until the last overlapping dialog unmounts (%s unmounts first)',
-    async (_label, unmountFirst) => {
-      const PullConflictDialog = (await import('../PullConflictDialog.svelte')).default;
-      const props = { open: true, error: 'conflict', repoPath: '/tmp/example', branchName: 'main' };
-      const first = render(PullConflictDialog, { props });
-      const second = render(PullConflictDialog, { props });
-      await waitFor(() =>
-        expect(document.querySelectorAll('[data-pull-conflict-dialog]')).toHaveLength(2),
-      );
-      expect(document.body.hasAttribute('data-pull-conflict-dialog-open')).toBe(true);
-
-      const [gone, survivor] = unmountFirst === 0 ? [first, second] : [second, first];
-      gone.unmount();
-      await waitFor(() =>
-        expect(document.querySelectorAll('[data-pull-conflict-dialog]')).toHaveLength(1),
-      );
-      expect(document.body.hasAttribute('data-pull-conflict-dialog-open')).toBe(true);
-
-      survivor.unmount();
-      await waitFor(() =>
-        expect(document.querySelectorAll('[data-pull-conflict-dialog]')).toHaveLength(0),
-      );
-      expect(document.body.hasAttribute('data-pull-conflict-dialog-open')).toBe(false);
-    },
-  );
-
-  it('keeps the <body> marker through one dialog closing (outro) while another stays open', async () => {
+  it('tracks per-instance dialog markers cleanly without adding a global <body> override marker', async () => {
     const PullConflictDialog = (await import('../PullConflictDialog.svelte')).default;
     const props = { open: true, error: 'conflict', repoPath: '/tmp/example', branchName: 'main' };
     const first = render(PullConflictDialog, { props });
@@ -198,12 +154,12 @@ describe('PullConflictDialog dismissal', () => {
     await waitFor(() =>
       expect(document.querySelectorAll('[data-pull-conflict-dialog]')).toHaveLength(2),
     );
+    expect(document.body.hasAttribute('data-pull-conflict-dialog-open')).toBe(false);
 
     await first.rerender({ ...props, open: false });
     await waitFor(() =>
       expect(document.querySelectorAll('[data-pull-conflict-dialog]')).toHaveLength(1),
     );
-    expect(document.body.hasAttribute('data-pull-conflict-dialog-open')).toBe(true);
 
     await second.rerender({ ...props, open: false });
     await waitFor(() =>

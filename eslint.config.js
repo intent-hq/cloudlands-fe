@@ -1336,6 +1336,7 @@ export default [
       'intent/icon-only-button-size': ['error', { baseline: iconOnlyButtonSizeBaseline }],
       'intent/no-dialog-root-outside-patterns': 'error',
       'intent/no-direct-toast': 'error',
+      'intent/no-global-dialog-layer-override': 'error',
       'intent/no-legacy-spinner': 'error',
       'intent/no-native-dialogs': 'error',
       'intent/no-raw-controls': 'error',
@@ -1357,7 +1358,10 @@ export default [
     files: ['src/**/*.css'],
     languageOptions: { parser: cssParser },
     plugins: { intent: intentPlugin },
-    rules: { 'intent/no-uppercase': 'error' },
+    rules: {
+      'intent/no-global-dialog-layer-override': 'error',
+      'intent/no-uppercase': 'error',
+    },
   },
   ...designSystemBaselineOverrides,
   {

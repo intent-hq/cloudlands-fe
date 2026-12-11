@@ -219,10 +219,7 @@
           dropUp={!embedded}
           class={cn(
             'effort-picker-content w-max min-w-(--bits-select-anchor-width)',
-            embedded &&
-              (modalAware
-                ? 'z-[calc(var(--layer-tooltip)+1)]!'
-                : 'z-[calc(var(--layer-popover)+1)]!'),
+            embedded && (modalAware ? 'z-(--layer-modal)!' : 'z-[calc(var(--layer-popover)+1)]!'),
           )}
         >
           {#each options as option (option.value)}
