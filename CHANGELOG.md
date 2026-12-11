@@ -4,6 +4,20 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.458.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.15...v2.458.0) (2026-12-11)
+
+
+### 🚀 Features
+
+* **intent-apps:** sync the Labs switch to the daemon's labs.intentApps ([#5715](https://github.com/intent-hq/cloudlands-fe/issues/5715)) ([bce5f70](https://github.com/intent-hq/cloudlands-fe/commit/bce5f703d54c8ebd7c23fefdbb7b9b659e1c54c6))
+* show a live reset countdown in quota warnings ([#5721](https://github.com/intent-hq/cloudlands-fe/issues/5721)) ([5a9e965](https://github.com/intent-hq/cloudlands-fe/commit/5a9e9653ad699c893a3a6e56578377a78a5eb41c))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.430 ([#5726](https://github.com/intent-hq/cloudlands-fe/issues/5726)) ([bac475e](https://github.com/intent-hq/cloudlands-fe/commit/bac475e4fd64977ad9dde03d8d9aa9a62fa4078d))
+* **connections:** accept staged newer daemon and show full update error toast ([#5710](https://github.com/intent-hq/cloudlands-fe/issues/5710)) ([0aefb65](https://github.com/intent-hq/cloudlands-fe/commit/0aefb65b08a47d06a75812596b8d6cd531eac5f0))
+
 ## [2.457.15](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.14...v2.457.15) (2026-12-11)
 
 
