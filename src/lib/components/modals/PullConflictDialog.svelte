@@ -87,20 +87,10 @@
   let dropdownOpen = $state(false);
   let contentRef: HTMLElement | null = $state(null);
 
-  // Mark <body> while the dialog content is mounted (including its outro) so the
-  // layering rules below can key off an attribute. A `body:has(...)` anchor would
-  // make every DOM/style mutation in the page a candidate `:has()` invalidation.
-  // The marker is leased per instance: overlapping dialogs (onboarding + the
-  // global create flow) keep it until the last one detaches.
   $effect(() => {
     if (staticPosition || !contentRef) return;
-    const releaseBody = acquireMarkerAttribute(
-      contentRef.ownerDocument.body,
-      'data-pull-conflict-dialog-open',
-    );
     const releaseMarker = acquireMarkerAttribute(contentRef, 'data-pull-conflict-dialog');
     return () => {
-      releaseBody();
       releaseMarker();
     };
   });
@@ -264,7 +254,12 @@
           </p>
           <!-- Open in dropdown (combined IDEs and terminals) -->
           {#if $installedEditors$.length > 0}
-            <DropdownMenu bind:open={dropdownOpen} align="start" portal={true}>
+            <DropdownMenu
+              bind:open={dropdownOpen}
+              align="start"
+              portal={true}
+              contentClass="z-(--layer-modal)"
+            >
               {#snippet trigger({ props })}
                 <Button
                   {...props}
@@ -329,19 +324,3 @@
     </div>
   {/snippet}
 </ContentDialog>
-
-<style>
-  :global(body[data-pull-conflict-dialog-open] [data-slot='dialog-overlay']) {
-    z-index: 10000 !important;
-    -webkit-app-region: no-drag;
-  }
-
-  :global(body[data-pull-conflict-dialog-open] [data-slot='dialog-content']) {
-    z-index: 10001 !important;
-    -webkit-app-region: no-drag;
-  }
-
-  :global(body[data-pull-conflict-dialog-open] [data-slot='menu-content']) {
-    z-index: 10002 !important;
-  }
-</style>

@@ -330,7 +330,9 @@
   import { faChevronDown, faPlus, faSearch } from '@fortawesome/free-solid-svg-icons';
   import { Skeleton } from '$lib/components/ui/skeleton';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
+  import { useDialogPortalTarget } from '$lib/components/ui/dialog';
   import { Select } from '$lib/components/ui/select';
+  import { cn } from '$lib/utils';
   import { TooltipRich } from '$lib/components/ui/tooltip';
   import { linearAuthClient } from '$features/linear-auth/renderer/linear-auth.client';
   import { handleLink } from '$features/navigation/link-handler';
@@ -372,6 +374,7 @@
   } from './context-source-preference';
 
   const logger = createLogger('ContextPicker');
+  const dialogPortalTarget = useDialogPortalTarget();
   const githubAuthIsAuthenticated$ = selectGitHubAuthIsAuthenticated();
   const githubAuthIsAuthenticating$ = selectGitHubAuthIsAuthenticating();
   const linearIsAuthenticating$ = selectLinearIsAuthenticating();
@@ -1956,7 +1959,10 @@
               <span class="truncate">{selectedLinearTeamLabel}</span>
               <Fa icon={faChevronDown} size={8} class="opacity-50 shrink-0" />
             </Select.Trigger>
-            <Select.Content portal class="max-h-[300px] min-w-[10rem]">
+            <Select.Content
+              portal
+              class={cn('max-h-[300px] min-w-[10rem]', dialogPortalTarget() && 'z-(--layer-modal)')}
+            >
               <Select.Item
                 value="__all-teams__"
                 label={m.workspace_issueSuggestions_all_label()}

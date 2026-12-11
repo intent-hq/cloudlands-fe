@@ -4,6 +4,7 @@ import noArbitraryMotionOrColor from './no-arbitrary-motion-or-color.js';
 import noButtonCompatibilityAliases from './no-button-compatibility-aliases.js';
 import noDialogRootOutsidePatterns from './no-dialog-root-outside-patterns.js';
 import noDirectToast from './no-direct-toast.js';
+import noGlobalDialogLayerOverride from './no-global-dialog-layer-override.js';
 import noLegacySpinner from './no-legacy-spinner.js';
 import noUppercase from './no-uppercase.js';
 import noNativeDialogs from './no-native-dialogs.js';
@@ -23,6 +24,7 @@ export const designSystemRules = {
   'no-button-compatibility-aliases': noButtonCompatibilityAliases,
   'no-dialog-root-outside-patterns': noDialogRootOutsidePatterns,
   'no-direct-toast': noDirectToast,
+  'no-global-dialog-layer-override': noGlobalDialogLayerOverride,
   'no-legacy-spinner': noLegacySpinner,
   'no-native-dialogs': noNativeDialogs,
   'no-raw-controls': noRawControls,

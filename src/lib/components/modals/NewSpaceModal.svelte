@@ -71,24 +71,16 @@
     initializerRef?.applyPrefill();
   });
 
-  // Mark <body> while the dialog content is mounted (including its outro) so the
-  // layering rules below can key off an attribute. A `body:has(...)` anchor would
-  // make every DOM/style mutation in the page a candidate `:has()` invalidation.
-  // The marker is leased per instance so overlapping modals keep it until the
-  // last one detaches.
+  // Mark this dialog content while mounted so its layout overrides and model
+  // picker collision boundary stay scoped to this modal instance.
   $effect(() => {
     if (!contentRef) return;
-    const releaseBody = acquireMarkerAttribute(
-      contentRef.ownerDocument.body,
-      'data-new-space-modal-open',
-    );
     const releaseMarker = acquireMarkerAttribute(contentRef, 'data-new-space-modal');
     const releaseBoundary = acquireMarkerAttribute(
       contentRef,
       'data-model-picker-collision-boundary',
     );
     return () => {
-      releaseBody();
       releaseMarker();
       releaseBoundary();
     };
@@ -130,7 +122,7 @@
     padding-top: 1.5rem;
   }
 
-  :global(body[data-new-space-modal-open] [data-slot='dialog-content']) {
+  :global([data-slot='dialog-content'][data-new-space-modal]) {
     max-width: min(60rem, calc(100vw - 2rem));
   }
 
@@ -210,38 +202,5 @@
       border-end-start-radius: var(--radius-medium);
       border-end-end-radius: var(--radius-medium);
     }
-  }
-
-  :global(body[data-new-space-modal-open] [data-slot='select-content']),
-  :global(body[data-new-space-modal-open] [data-slot='menu-content']) {
-    z-index: var(--layer-tooltip);
-  }
-
-  :global(body[data-new-space-modal-open] [data-slot='dialog-overlay']) {
-    z-index: calc(var(--layer-tooltip) - 1);
-  }
-
-  :global(body[data-new-space-modal-open] [data-slot='dialog-content']) {
-    z-index: var(--layer-tooltip);
-  }
-
-  :global(
-    body[data-new-space-modal-open] [data-slot='dialog-content']:not([data-new-space-modal])
-  ) {
-    z-index: calc(var(--layer-tooltip) + 2);
-  }
-
-  :global(
-    body[data-new-space-modal-open]
-      [data-slot='dialog-overlay']:has(+ [data-slot='dialog-content']:not([data-new-space-modal]))
-  ) {
-    z-index: calc(var(--layer-tooltip) + 1);
-  }
-
-  /* MediaLightbox resolves calc(var(--layer-modal) + 1/+2) inside its portal; rebinding
-     --layer-modal lifts the portal container and lightbox above this modal and nested dialogs. */
-  :global(body[data-new-space-modal-open] [data-portal-layer='lightbox']),
-  :global(body[data-new-space-modal-open] [data-media-lightbox-root]) {
-    --layer-modal: calc(var(--layer-tooltip) + 2);
   }
 </style>
