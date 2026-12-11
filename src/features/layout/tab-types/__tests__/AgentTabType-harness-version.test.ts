@@ -284,17 +284,14 @@ describe('AgentTabType harness version panel-actions menu item', () => {
     expect(stateFor('backgroundHooks')!.dataset.enabled).toBe('false');
   });
 
-  it('opens Font settings and the modal for a legacy session without a features snapshot (all OFF)', async () => {
+  it('omits global appearance settings and opens the modal for a legacy session without a features snapshot (all OFF)', async () => {
     seedSession({ harnessVersion: '1.0' });
     renderTab();
     await openPanelActionsMenu();
 
-    const fontTrigger = screen.getByRole('menuitem', { name: /^Font / });
-    await fireEvent.keyDown(fontTrigger, { key: 'ArrowRight' });
-    const sans = await screen.findByRole('menuitemradio', { name: 'Sans-serif' });
-    expect(sans.getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByRole('menuitemradio', { name: /Mono/ })).toBeTruthy();
-    await fireEvent.keyDown(sans, { key: 'ArrowLeft' });
+    expect(screen.queryByRole('menuitem', { name: /^Font/ })).toBeNull();
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Full width' })).toBeNull();
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Chat aurora' })).toBeNull();
 
     const item = await screen.findByText('Harness v1.0');
     const menuItem = item.closest('[role="menuitem"]');

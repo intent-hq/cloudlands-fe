@@ -6,7 +6,7 @@
   /**
    * Agent Tab Type Component
    *
-   * Renders an agent chat panel with header actions for copy, delete, task note, and font style.
+   * Renders an agent chat panel with header actions for copy, delete, task note, and agent settings.
    */
 
   import DesktopConsentToast from '$features/desktop/renderer/DesktopConsentToast.svelte';
@@ -307,6 +307,7 @@
     if (delegatedByName)
       subtitleParts.push(m.layout_panelTabBar_delegatedBy_label({ name: delegatedByName }));
     const subtitle = subtitleParts.length > 0 ? subtitleParts.join(' · ') : undefined;
+    const hasDisplayActions = !!($agent$ || (workspaceId && tab.agentId && $desktop?.permission));
     const hasLifecycleActions =
       canReplaceAgent ||
       ($retirementSupported$ && $agent$ && !$agent$.retiredAt) ||
@@ -315,7 +316,7 @@
     const conversationStatus = contextUsageMenu;
     untrack(() => {
       headerContext.registerActions({
-        display: agentDisplayActions,
+        display: hasDisplayActions ? agentDisplayActions : undefined,
         conversationStatus,
         conversation: agentConversationActions,
         lifecycle: hasLifecycleActions ? agentLifecycleActions : undefined,
