@@ -25,6 +25,7 @@ export interface LiveEditDisplayItem {
   isSeeded: boolean;
   oldSnippet?: string;
   newSnippet?: string;
+  toolStatus?: 'pending' | 'applied';
   oldContent?: string;
   newContent?: string;
   diff?: string;
@@ -167,6 +168,7 @@ export function buildLiveEditItems(input: {
       isSeeded: false,
       oldSnippet: entry.oldSnippet,
       newSnippet: entry.newSnippet,
+      toolStatus: entry.toolStatus,
       oldContent: entry.oldContent ?? tracked?.content?.oldContent,
       newContent: entry.newContent ?? tracked?.content?.newContent,
       diff: entry.diff ?? tracked?.content?.diff,

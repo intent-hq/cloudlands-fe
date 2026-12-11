@@ -309,7 +309,10 @@ import {
   workspacePullRequestsRefreshed,
 } from '$store/renderer/slices/workspace/workspace-slice';
 import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
-import { liveToolEditReceived } from '$store/renderer/slices/live-file-edits/live-file-edits-slice';
+import {
+  liveToolEditReceived,
+  liveToolEditSettled,
+} from '$store/renderer/slices/live-file-edits/live-file-edits-slice';
 import { extractToolFileEdits } from '$features/live-file-edits/utils/tool-edit-extractor';
 import {
   closeWorkspaceTabAndNavigateAway,
@@ -993,8 +996,14 @@ function handleToolCallEvent(event: WorkspaceEvent, workspaceId: string): void {
   dispatchStreamUpdate(agentId, state, 'content-blocks');
 
   // Surface live file edit/write tool calls immediately into the Live Edits stream
-  // (including `old_string` / `new_string` snippets for interactive find + live typing).
-  if (nextInput && typeof nextInput === 'object') {
+  // (including `old_string` / `new_string` snippets for animated find + live typing),
+  // reconciling speculative pending entries when the tool completes or fails.
+  const isTerminalFailure = status === 'error' || status === 'failed' || status === 'cancelled';
+  const isTerminalSuccess = status === 'completed';
+
+  if (isTerminalFailure) {
+    appStore.dispatch(liveToolEditSettled(workspaceId, toolCallId, 'failed'));
+  } else if (nextInput && typeof nextInput === 'object') {
     const ws = selectWorkspaceById.select(appStore.state, workspaceId);
     const workspacePath = ws?.worktreePath || ws?.repositoryPath || undefined;
     const extracted = extractToolFileEdits({
@@ -1010,10 +1019,13 @@ function handleToolCallEvent(event: WorkspaceEvent, workspaceId: string): void {
           : NaN;
       const timestampMs = Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : Date.now();
       const agentName = event.actor?.name;
+      const toolStatus = isTerminalSuccess ? 'applied' : 'pending';
       for (const edit of extracted) {
         appStore.dispatch(
           liveToolEditReceived(workspaceId, {
             toolCallId,
+            operationIndex: edit.operationIndex,
+            toolStatus,
             filePath: edit.filePath,
             action: edit.action,
             timestampMs,
@@ -1028,7 +1040,11 @@ function handleToolCallEvent(event: WorkspaceEvent, workspaceId: string): void {
           }),
         );
       }
+    } else if (isTerminalSuccess) {
+      appStore.dispatch(liveToolEditSettled(workspaceId, toolCallId, 'applied'));
     }
+  } else if (isTerminalSuccess) {
+    appStore.dispatch(liveToolEditSettled(workspaceId, toolCallId, 'applied'));
   }
 
   // Status hint: track the actual tool-execution window so the "Calling tool"

@@ -11,6 +11,7 @@ import {
   initialState,
   liveFileEditsReducer,
   liveToolEditReceived,
+  liveToolEditSettled,
 } from './live-file-edits-slice';
 
 const WS = 'ws-live-1';
@@ -223,5 +224,127 @@ describe('liveFileEditsReducer', () => {
     expect(entries[0]!.newSnippet).toBe('return 2;');
     expect(entries[0]!.agentId).toBe('agent-1');
     expect(entries[0]!.pulseSequence).toBe(2);
+  });
+
+  it('preserves distinct equal-length MultiEdit chunks and deduplicates repeated status updates', () => {
+    const ts = Date.parse('2026-12-11T12:00:00.000Z');
+    let state = liveFileEditsReducer(
+      initialState,
+      liveToolEditReceived(WS, {
+        toolCallId: 'tc-multi-1',
+        operationIndex: 0,
+        toolStatus: 'pending',
+        filePath: 'src/a.ts',
+        action: 'modify',
+        timestampMs: ts,
+        agentId: 'agent-1',
+        oldSnippet: 'a()',
+        newSnippet: 'b()',
+        additions: 1,
+        deletions: 1,
+      }),
+    );
+    state = liveFileEditsReducer(
+      state,
+      liveToolEditReceived(WS, {
+        toolCallId: 'tc-multi-1',
+        operationIndex: 1,
+        toolStatus: 'pending',
+        filePath: 'src/a.ts',
+        action: 'modify',
+        timestampMs: ts,
+        agentId: 'agent-1',
+        oldSnippet: 'c()',
+        newSnippet: 'd()',
+        additions: 1,
+        deletions: 1,
+      }),
+    );
+
+    // Repeat completed status ticks should promote both chunks in place without duplicating them.
+    state = liveFileEditsReducer(
+      state,
+      liveToolEditReceived(WS, {
+        toolCallId: 'tc-multi-1',
+        operationIndex: 0,
+        toolStatus: 'applied',
+        filePath: 'src/a.ts',
+        action: 'modify',
+        timestampMs: ts + 50,
+        agentId: 'agent-1',
+        oldSnippet: 'a()',
+        newSnippet: 'b()',
+        additions: 1,
+        deletions: 1,
+      }),
+    );
+    state = liveFileEditsReducer(
+      state,
+      liveToolEditReceived(WS, {
+        toolCallId: 'tc-multi-1',
+        operationIndex: 1,
+        toolStatus: 'applied',
+        filePath: 'src/a.ts',
+        action: 'modify',
+        timestampMs: ts + 50,
+        agentId: 'agent-1',
+        oldSnippet: 'c()',
+        newSnippet: 'd()',
+        additions: 1,
+        deletions: 1,
+      }),
+    );
+
+    const ws = state.byWorkspaceId[WS]!;
+    const entries = getItems(ws.entries);
+    expect(entries).toHaveLength(2);
+    expect(entries.map((entry) => entry.oldSnippet)).toEqual(['c()', 'a()']);
+    expect(entries.every((entry) => entry.toolStatus === 'applied')).toBe(true);
+    expect(ws.editCountsByPath['src/a.ts']).toBe(2);
+  });
+
+  it('removes speculative pending tool edits on failure and promotes them on completion or disk echo', () => {
+    const ts = Date.parse('2026-12-11T12:00:00.000Z');
+    let state = liveFileEditsReducer(
+      initialState,
+      liveToolEditReceived(WS, {
+        toolCallId: 'tc-write-fail',
+        operationIndex: 0,
+        toolStatus: 'pending',
+        filePath: 'src/readonly.ts',
+        action: 'create',
+        timestampMs: ts,
+        agentId: 'agent-1',
+        oldContent: '',
+        newContent: 'export const x = 1;\n',
+        additions: 1,
+        deletions: 0,
+      }),
+    );
+    expect(getItems(state.byWorkspaceId[WS]!.entries)[0]!.toolStatus).toBe('pending');
+
+    state = liveFileEditsReducer(state, liveToolEditSettled(WS, 'tc-write-fail', 'failed'));
+    expect(getItems(state.byWorkspaceId[WS]!.entries)).toHaveLength(0);
+    expect(state.byWorkspaceId[WS]!.editCountsByPath).toEqual({});
+
+    // A pending edit that receives a watcher echo or completed signal becomes applied.
+    state = liveFileEditsReducer(
+      state,
+      liveToolEditReceived(WS, {
+        toolCallId: 'tc-write-ok',
+        operationIndex: 0,
+        toolStatus: 'pending',
+        filePath: 'src/ok.ts',
+        action: 'create',
+        timestampMs: ts + 100,
+        agentId: 'agent-1',
+        oldContent: '',
+        newContent: 'export const ok = true;\n',
+        additions: 1,
+        deletions: 0,
+      }),
+    );
+    state = liveFileEditsReducer(state, liveToolEditSettled(WS, 'tc-write-ok', 'applied'));
+    expect(getItems(state.byWorkspaceId[WS]!.entries)[0]!.toolStatus).toBe('applied');
   });
 });

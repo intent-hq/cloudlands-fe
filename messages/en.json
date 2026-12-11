@@ -10166,6 +10166,7 @@
   "liveEdits_phase_typing_label": "Typing at line {line}",
   "liveEdits_phase_speed_label": "{rate} chars/s",
   "liveEdits_phase_applied_label": "Edit applied",
+  "liveEdits_phase_pending_label": "Applying edit…",
   "liveEdits_phase_charsProgress_label": "{typed} / {total} chars",
   "liveEdits_replay_tooltip": "Replay typing animation",
   "liveEdits_stageMode_showDiff_label": "Diff",

@@ -16,6 +16,7 @@ describe('extractToolFileEdits', () => {
 
     expect(edits).toEqual([
       {
+        operationIndex: 0,
         filePath: 'src/lib/app.ts',
         action: 'modify',
         oldSnippet: 'const x = 1;',
@@ -26,19 +27,30 @@ describe('extractToolFileEdits', () => {
     ]);
   });
 
-  it('extracts MultiEdit chunks and full Write payloads', () => {
+  it('extracts MultiEdit chunks (including equal-length replacements with distinct indices) and full Write payloads', () => {
     const multi = extractToolFileEdits({
       toolName: 'MultiEdit',
       input: {
         path: 'src/a.ts',
         edits: [
           { old_string: 'a()', new_string: 'b()' },
-          { old_string: 'c()', new_string: 'd()\ne()' },
+          { old_string: 'c()', new_string: 'd()' },
         ],
       },
     });
     expect(multi).toHaveLength(2);
-    expect(multi[1]).toMatchObject({ filePath: 'src/a.ts', oldSnippet: 'c()', additions: 2 });
+    expect(multi[0]).toMatchObject({
+      operationIndex: 0,
+      filePath: 'src/a.ts',
+      oldSnippet: 'a()',
+      newSnippet: 'b()',
+    });
+    expect(multi[1]).toMatchObject({
+      operationIndex: 1,
+      filePath: 'src/a.ts',
+      oldSnippet: 'c()',
+      newSnippet: 'd()',
+    });
 
     const write = extractToolFileEdits({
       toolName: 'write_file',

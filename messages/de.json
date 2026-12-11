@@ -10166,6 +10166,7 @@
   "liveEdits_phase_typing_label": "Tippe in Zeile {line}",
   "liveEdits_phase_speed_label": "{rate} Zeichen/s",
   "liveEdits_phase_applied_label": "Änderung angewendet",
+  "liveEdits_phase_pending_label": "Änderung wird angewendet…",
   "liveEdits_phase_charsProgress_label": "{typed} / {total} Zeichen",
   "liveEdits_replay_tooltip": "Tippanimation wiederholen",
   "liveEdits_stageMode_showDiff_label": "Vergleich",

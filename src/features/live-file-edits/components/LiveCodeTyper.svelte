@@ -37,6 +37,8 @@
     newContent?: string;
     oldSnippet?: string;
     newSnippet?: string;
+    /** True while an in-flight tool call has not yet completed or been confirmed on disk. */
+    isPending?: boolean;
     /** Speed multiplier (>1 speeds up typing when rapid bursts are queued). */
     speedMultiplier?: number;
     /** Optional deterministic phase for catalog previews (bypasses rAF loop). */
@@ -57,6 +59,7 @@
     newContent = undefined,
     oldSnippet = undefined,
     newSnippet = undefined,
+    isPending = false,
     speedMultiplier = 1,
     previewPhase = undefined,
     onComplete = undefined,
@@ -466,6 +469,9 @@
             · {m.liveEdits_phase_speed_label({ rate: formatInteger(frame.charsPerSecond) })}
           </span>
         {/if}
+      {:else if isPending}
+        <span class="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true"></span>
+        <span class="truncate text-muted-foreground">{m.liveEdits_phase_pending_label()}</span>
       {:else}
         <CheckIcon size={13} weight="bold" class="shrink-0 text-success" aria-hidden="true" />
         <span class="truncate text-muted-foreground">{m.liveEdits_phase_applied_label()}</span>

@@ -10166,6 +10166,7 @@
   "liveEdits_phase_typing_label": "Saisie à la ligne {line}",
   "liveEdits_phase_speed_label": "{rate} car./s",
   "liveEdits_phase_applied_label": "Modification appliquée",
+  "liveEdits_phase_pending_label": "Application de la modification…",
   "liveEdits_phase_charsProgress_label": "{typed} / {total} car.",
   "liveEdits_replay_tooltip": "Rejouer l'animation de saisie",
   "liveEdits_stageMode_showDiff_label": "Comparaison",

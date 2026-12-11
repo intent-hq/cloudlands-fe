@@ -41,6 +41,8 @@ export const clearLiveFileEdits = createAction<[wsId: string]>('liveFileEdits/cl
 
 export interface LiveToolEditPayload {
   toolCallId: string;
+  operationIndex?: number;
+  toolStatus?: 'pending' | 'applied';
   filePath: string;
   action: LiveFileEditAction;
   timestampMs: number;
@@ -57,6 +59,10 @@ export interface LiveToolEditPayload {
 export const liveToolEditReceived = createAction<[wsId: string, edit: LiveToolEditPayload]>(
   'liveFileEdits/toolEditReceived',
 );
+
+export const liveToolEditSettled = createAction<
+  [wsId: string, toolCallId: string, status: 'applied' | 'failed']
+>('liveFileEdits/toolEditSettled');
 
 function normalizeRelativePath(raw: string): string {
   return raw.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+/g, '/').replace(/^\/+/, '');
@@ -146,6 +152,8 @@ function applyIncomingEdit(
     oldSnippet?: string;
     newSnippet?: string;
     toolCallId?: string;
+    operationIndex?: number;
+    toolStatus?: 'pending' | 'applied';
     oldContent?: string;
     newContent?: string;
     diff?: string;
@@ -174,6 +182,10 @@ function applyIncomingEdit(
         (existing.source === 'agent' || existing.source === 'watcher')));
 
   if (shouldCoalesce && existing) {
+    const confirmedByDisk =
+      incoming.source === 'watcher' ||
+      incoming.source === 'tracked' ||
+      incoming.coalesceWithExisting;
     const merged: LiveFileEditEntry = {
       ...existing,
       pulseSequence: nextSeq,
@@ -193,6 +205,8 @@ function applyIncomingEdit(
       oldSnippet: incoming.oldSnippet ?? existing.oldSnippet,
       newSnippet: incoming.newSnippet ?? existing.newSnippet,
       toolCallId: incoming.toolCallId ?? existing.toolCallId,
+      operationIndex: incoming.operationIndex ?? existing.operationIndex,
+      toolStatus: confirmedByDisk ? 'applied' : (incoming.toolStatus ?? existing.toolStatus),
       oldContent: incoming.oldContent ?? existing.oldContent,
       newContent: incoming.newContent ?? existing.newContent,
       diff: incoming.diff ?? existing.diff,
@@ -226,6 +240,8 @@ function applyIncomingEdit(
     oldSnippet: incoming.oldSnippet,
     newSnippet: incoming.newSnippet,
     toolCallId: incoming.toolCallId,
+    operationIndex: incoming.operationIndex,
+    toolStatus: incoming.toolStatus,
     oldContent: incoming.oldContent,
     newContent: incoming.newContent,
     diff: incoming.diff,
@@ -339,20 +355,51 @@ liveFileEditsReducer.with(
 
 liveFileEditsReducer.with(liveToolEditReceived, (state, { payload: [workspaceId, edit] }) => {
   if (!workspaceId || !edit?.filePath) return state;
-  const ws = getWorkspaceState(state, workspaceId);
-  const dedupKey = `tool:${edit.toolCallId}:${edit.filePath}:${edit.oldSnippet?.length ?? 0}:${edit.newSnippet?.length ?? 0}`;
-  if (ws.seenEventIds.includes(dedupKey)) return state;
-
   const filePath = normalizeRelativePath(edit.filePath);
   if (!filePath || filePath.startsWith('.git/')) return state;
 
-  const fallbackTs = getItems(ws.entries)[0]?.timestampMs ?? 0;
+  const ws = getWorkspaceState(state, workspaceId);
+  const operationIndex = edit.operationIndex ?? 0;
+  const toolStatus = edit.toolStatus ?? 'applied';
+  const dedupKey = `tool:${edit.toolCallId}:${operationIndex}:${filePath}`;
+
+  const currentEntries = getItems(ws.entries);
+  const existingIdx = currentEntries.findIndex(
+    (entry) =>
+      entry.toolCallId === edit.toolCallId &&
+      (entry.operationIndex ?? 0) === operationIndex &&
+      entry.filePath === filePath,
+  );
+  if (existingIdx >= 0) {
+    const existing = currentEntries[existingIdx];
+    if (existing && existing.toolStatus === 'pending' && toolStatus === 'applied') {
+      const updated: LiveFileEditEntry = {
+        ...existing,
+        toolStatus: 'applied',
+        timestampMs: Math.max(existing.timestampMs, parseTimestampMs(edit.timestampMs, 0)),
+      };
+      const nextEntries = [
+        ...currentEntries.slice(0, existingIdx),
+        updated,
+        ...currentEntries.slice(existingIdx + 1),
+      ];
+      return setWorkspaceState(state, workspaceId, {
+        ...ws,
+        entries: createCollection('id', nextEntries),
+      });
+    }
+    return state;
+  }
+
+  if (ws.seenEventIds.includes(dedupKey)) return state;
+
+  const fallbackTs = currentEntries[0]?.timestampMs ?? 0;
   const timestampMs = parseTimestampMs(edit.timestampMs, fallbackTs);
 
   const nextWs = applyIncomingEdit(
     ws,
     {
-      id: `tool-${edit.toolCallId}-${ws.nextSequence + 1}`,
+      id: `tool-${edit.toolCallId}-${operationIndex}-${ws.nextSequence + 1}`,
       filePath,
       action: edit.action,
       timestampMs,
@@ -364,6 +411,8 @@ liveFileEditsReducer.with(liveToolEditReceived, (state, { payload: [workspaceId,
       oldSnippet: edit.oldSnippet,
       newSnippet: edit.newSnippet,
       toolCallId: edit.toolCallId,
+      operationIndex,
+      toolStatus,
       oldContent: edit.oldContent,
       newContent: edit.newContent,
     },
@@ -371,6 +420,53 @@ liveFileEditsReducer.with(liveToolEditReceived, (state, { payload: [workspaceId,
   );
   return setWorkspaceState(state, workspaceId, nextWs);
 });
+
+liveFileEditsReducer.with(
+  liveToolEditSettled,
+  (state, { payload: [workspaceId, toolCallId, status] }) => {
+    if (!workspaceId || !toolCallId) return state;
+    const ws = getWorkspaceState(state, workspaceId);
+    const currentEntries = getItems(ws.entries);
+    const hasPending = currentEntries.some(
+      (entry) => entry.toolCallId === toolCallId && entry.toolStatus === 'pending',
+    );
+    if (!hasPending) return state;
+
+    if (status === 'applied') {
+      const nextEntries = currentEntries.map((entry) =>
+        entry.toolCallId === toolCallId && entry.toolStatus === 'pending'
+          ? { ...entry, toolStatus: 'applied' as const }
+          : entry,
+      );
+      return setWorkspaceState(state, workspaceId, {
+        ...ws,
+        entries: createCollection('id', nextEntries),
+      });
+    }
+
+    // Tool failed/cancelled before applying: remove speculative pending entries and restore counts.
+    const nextCounts = { ...ws.editCountsByPath };
+    const nextEntries: LiveFileEditEntry[] = [];
+    for (const entry of currentEntries) {
+      if (entry.toolCallId === toolCallId && entry.toolStatus === 'pending') {
+        const remaining = (nextCounts[entry.filePath] ?? 0) - (entry.burstCount ?? 1);
+        if (remaining > 0) {
+          nextCounts[entry.filePath] = remaining;
+        } else {
+          delete nextCounts[entry.filePath];
+        }
+        continue;
+      }
+      nextEntries.push(entry);
+    }
+
+    return setWorkspaceState(state, workspaceId, {
+      ...ws,
+      entries: createCollection('id', nextEntries),
+      editCountsByPath: nextCounts,
+    });
+  },
+);
 
 liveFileEditsReducer.with(clearLiveFileEdits, (state, { payload: [workspaceId] }) => {
   if (!workspaceId) return state;

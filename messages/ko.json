@@ -10166,6 +10166,7 @@
   "liveEdits_phase_typing_label": "{line}번째 줄 입력 중",
   "liveEdits_phase_speed_label": "초당 {rate}자",
   "liveEdits_phase_applied_label": "편집 적용됨",
+  "liveEdits_phase_pending_label": "편집 적용 중…",
   "liveEdits_phase_charsProgress_label": "{typed} / {total}자",
   "liveEdits_replay_tooltip": "입력 애니메이션 다시 재생",
   "liveEdits_stageMode_showDiff_label": "차이",

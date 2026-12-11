@@ -10166,6 +10166,7 @@
   "liveEdits_phase_typing_label": "正在第 {line} 行輸入",
   "liveEdits_phase_speed_label": "{rate} 字元/秒",
   "liveEdits_phase_applied_label": "已套用編輯",
+  "liveEdits_phase_pending_label": "正在套用編輯…",
   "liveEdits_phase_charsProgress_label": "{typed} / {total} 字元",
   "liveEdits_replay_tooltip": "重播輸入動畫",
   "liveEdits_stageMode_showDiff_label": "差異",

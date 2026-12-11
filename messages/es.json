@@ -10166,6 +10166,7 @@
   "liveEdits_phase_typing_label": "Escribiendo en la línea {line}",
   "liveEdits_phase_speed_label": "{rate} car./s",
   "liveEdits_phase_applied_label": "Cambio aplicado",
+  "liveEdits_phase_pending_label": "Aplicando cambio…",
   "liveEdits_phase_charsProgress_label": "{typed} / {total} car.",
   "liveEdits_replay_tooltip": "Repetir animación de escritura",
   "liveEdits_stageMode_showDiff_label": "Diferencias",

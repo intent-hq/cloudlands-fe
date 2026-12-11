@@ -807,6 +807,7 @@
                     newContent={selectedItem.newContent}
                     oldSnippet={selectedItem.oldSnippet}
                     newSnippet={selectedItem.newSnippet}
+                    isPending={selectedItem.toolStatus === 'pending'}
                     speedMultiplier={metrics.liveEditsInWindow >= 8 ? 1.8 : 1}
                     previewPhase={previewTypingPhase}
                   />

@@ -1,6 +1,8 @@
 import type { LiveFileEditAction } from '$store/renderer/slices/live-file-edits/live-file-edits-types';
 
 export interface ExtractedToolFileEdit {
+  /** Zero-based operation index within a single tool call (distinct for each MultiEdit chunk). */
+  operationIndex: number;
   filePath: string;
   action: LiveFileEditAction;
   oldSnippet?: string;
@@ -122,6 +124,7 @@ export function extractToolFileEdits(params: {
       ]);
       if (oldSnippet === undefined && newSnippet === undefined) continue;
       results.push({
+        operationIndex: results.length,
         filePath,
         action: oldSnippet ? 'modify' : 'create',
         oldSnippet,
@@ -156,6 +159,7 @@ export function extractToolFileEdits(params: {
     const isCreate = !oldSnippet && Boolean(newSnippet);
     return [
       {
+        operationIndex: 0,
         filePath,
         action: isDelete ? 'modify' : isCreate ? 'create' : 'modify',
         oldSnippet: oldSnippet ?? '',
@@ -171,6 +175,7 @@ export function extractToolFileEdits(params: {
   if (content !== undefined) {
     return [
       {
+        operationIndex: 0,
         filePath,
         action: 'create',
         oldSnippet: '',
@@ -186,6 +191,7 @@ export function extractToolFileEdits(params: {
   if (DELETE_TOOL_NAME_PATTERN.test(toolName)) {
     return [
       {
+        operationIndex: 0,
         filePath,
         action: 'delete',
         additions: 0,

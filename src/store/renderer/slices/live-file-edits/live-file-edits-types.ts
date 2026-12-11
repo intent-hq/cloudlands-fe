@@ -26,6 +26,10 @@ export interface LiveFileEditEntry {
   newSnippet?: string;
   /** Tool call identifier when originated from `agent:tool:call`. */
   toolCallId?: string;
+  /** Zero-based operation index within a multi-chunk tool call (e.g. MultiEdit). */
+  operationIndex?: number;
+  /** Execution status for tool-originated edits; pending until tool completes or disk confirms. */
+  toolStatus?: 'pending' | 'applied';
   /** Optional inline diff payload when supplied directly by an event or preview fixture. */
   oldContent?: string;
   newContent?: string;
