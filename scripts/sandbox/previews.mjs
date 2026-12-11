@@ -9,10 +9,16 @@
 // listed preview failing differently, fails the run; a listed preview that
 // loads cleanly is reported for removal.
 //
+// The run's own dev server compiles every selected preview's module graph, and
+// lets Vite bundle the dependencies that finds, before the first page opens.
+// Otherwise a dependency found mid-run reloads every open page, and each page's
+// readiness timers run while a slow runner still compiles (cloudlands-fe#5659
+// was ejected from the merge queue four times in a row).
+//
 //   pnpm sandbox:previews [--only <id>[,<id>...]] [--concurrency 4]
 //     [--timeout 60000] [--base-url http://127.0.0.1:<port>/]
 //     [--out .demo-artifacts/sandbox/previews.json] [--update-baseline]
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { glob, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scriptArgs } from '../script-args.mjs';
@@ -28,8 +34,8 @@ import {
 const DEFAULTS = {
   only: undefined,
   concurrency: 4,
-  // Above sandbox:shot's 30 s: a loaded runner stretches serial renders such as
-  // diagram-workbench's (its own readiness budget is 45 s).
+  // Per page wait on a compiled server: the slowest preview loads in about
+  // 15 s on four CPU-limited cores.
   timeout: 60_000,
   baseUrl: undefined,
   out: '.demo-artifacts/sandbox/previews.json',
@@ -42,7 +48,21 @@ const BASELINE_PATH = 'scripts/sandbox/preview-load-baseline.json';
 const ANSI_PATTERN = /\u001b\[[0-9;]*m/g;
 const DEV_ORIGIN = /https?:\/\/[^/\s]+/g;
 const LOGGER_TIMESTAMP = /\[\d{4}-\d\d-\d\dT[\d:.]+Z\]\s*/g;
-const CAPTURE = { theme: 'light', width: 720, motion: 'reduced', allowConsoleErrors: false };
+// `cases: 'target'` asks a preview that otherwise mounts every state on one page
+// for the requested state alone, like every other preview. Without it
+// diagram-workbench renders 58 diagrams one after another: 40 s on a passing CI
+// run against its own 45 s readiness budget, and a timeout on a slower runner.
+const CAPTURE = {
+  theme: 'light',
+  width: 720,
+  motion: 'reduced',
+  cases: 'target',
+  allowConsoleErrors: false,
+};
+// The catalog's own rule (preview-discovery.ts): the file name is the preview id.
+const PREVIEW_GLOBS = ['src/**/*.preview.ts', 'src/**/*.preview.svelte'];
+const PREVIEW_MODULE = /\/([^/]+)\.preview\.(?:ts|svelte)$/;
+const MAX_SETTLE_ATTEMPTS = 3;
 
 function integerOption(flag, value, min, max = Number.MAX_SAFE_INTEGER) {
   const parsed = Number(value);
@@ -142,6 +162,59 @@ export function isExternalUrl(url, origin) {
 
 export function isExternalResourceFailure({ text, url }, origin) {
   return text.startsWith('Failed to load resource') && isExternalUrl(url, origin);
+}
+
+// Dev-server URLs of the preview modules to compile before the first page.
+export function previewModuleUrls(files, only) {
+  return files
+    .map((file) => `/${file.replaceAll('\\', '/')}`)
+    .filter((url) => {
+      const id = url.match(PREVIEW_MODULE)?.[1];
+      return id !== undefined && (!only || only.includes(id));
+    })
+    .sort();
+}
+
+// The catalog imports every preview lazily; a narrowed run compiles only its own.
+export function skipOtherPreviews(selectedUrls) {
+  const selected = new Set(selectedUrls);
+  return (url) => PREVIEW_MODULE.test(url) && !selected.has(url);
+}
+
+// Runs `task` until it finishes on one unchanged set of optimized dependencies.
+// Vite reloads every open page when it bundles a dependency it found late, so
+// neither a result nor an error from such an attempt describes the previews.
+export async function runOnSettledServer(server, task) {
+  for (let attempt = 1; ; attempt += 1) {
+    await server.warm();
+    const dependencies = server.dependencies();
+    let outcome;
+    try {
+      outcome = { value: await task() };
+    } catch (error) {
+      outcome = { error };
+    }
+    if (server.dependencies() === dependencies) {
+      if (outcome.error) throw outcome.error;
+      return outcome.value;
+    }
+    if (attempt === MAX_SETTLE_ATTEMPTS) {
+      throw new Error(
+        `Vite re-optimized dependencies during each of ${MAX_SETTLE_ATTEMPTS} attempts to list the previews.`,
+      );
+    }
+  }
+}
+
+// A load that failed while Vite re-optimized is a dev-server failure, retried
+// on a fresh context like a 504.
+export function retryOnReoptimize(load, dependencies) {
+  return async (preview) => {
+    const before = dependencies();
+    const outcome = await load(preview);
+    if (!outcomeFailed(outcome) || dependencies() === before) return outcome;
+    return { ...outcome, harness: true };
+  };
 }
 
 function shouldRetry(outcome, attempts) {
@@ -389,36 +462,59 @@ export async function runPreviewCheck(options, baseline = {}) {
           },
         });
     const baseUrl = options.baseUrl ?? server.baseUrl;
+    // A --base-url server is not ours to compile or to watch.
+    const previewUrls = server
+      ? previewModuleUrls(
+          await Array.fromAsync(glob(PREVIEW_GLOBS, { cwd: server.root })),
+          options.only,
+        )
+      : [];
+    const warmUps = [];
+    const devServer = {
+      dependencies: () => server?.dependencies(),
+      warm: async () => {
+        if (!server) return;
+        const warmUp = await server.warm(previewUrls, { skip: skipOtherPreviews(previewUrls) });
+        warmUps.push(warmUp);
+        const crawls = warmUp.passes > 1 ? `, ${warmUp.passes} crawls after a re-optimize` : '';
+        console.log(`Compiled ${warmUp.modules} modules in ${warmUp.seconds} s${crawls}.`);
+      },
+    };
     browser = await launchSandboxBrowser({
       args: [`--host-resolver-rules=${externalHostRules(baseUrl)}`],
     });
     const newContext = () =>
       browser.newContext({ viewport: { width: CAPTURE.width, height: 900 }, deviceScaleFactor: 1 });
-    const listContext = await newContext();
-    const ids = selectPreviewIds(
-      await listCatalogIds(listContext, baseUrl, options.timeout),
-      options.only,
-    );
-    const previews = await resolveDefaultStatesWithRetry(
-      listContext,
-      newContext,
-      baseUrl,
-      options.timeout,
-      ids,
-    );
+    const previews = await runOnSettledServer(devServer, async () => {
+      const listContext = await newContext();
+      try {
+        const ids = selectPreviewIds(
+          await listCatalogIds(listContext, baseUrl, options.timeout),
+          options.only,
+        );
+        return await resolveDefaultStatesWithRetry(
+          listContext,
+          newContext,
+          baseUrl,
+          options.timeout,
+          ids,
+        );
+      } finally {
+        await listContext.close().catch(() => {});
+      }
+    });
     // After a dev-server failure, later loads use a fresh context so no page
     // reuses modules cached before the re-optimize.
     let generation = 0;
     let context = newContext();
+    const loadPage = retryOnReoptimize(
+      async (preview) =>
+        loadPreviewPage(await context, baseUrl, preview, options.timeout, activeWatches),
+      devServer.dependencies,
+    );
     const load = async (preview) => {
       const used = generation;
-      const outcome = await loadPreviewPage(
-        await context,
-        baseUrl,
-        preview,
-        options.timeout,
-        activeWatches,
-      );
+      const outcome = await loadPage(preview);
       if (outcome.harness && used === generation) {
         generation += 1;
         context = newContext();
@@ -434,7 +530,7 @@ export async function runPreviewCheck(options, baseline = {}) {
         console.log(`${known ? '· known' : '✗'} ${result.id}: ${result.firstError}`);
       },
     });
-    return { results, seconds: Number(((Date.now() - started) / 1000).toFixed(1)) };
+    return { results, warmUps, seconds: Number(((Date.now() - started) / 1000).toFixed(1)) };
   } finally {
     process.removeListener('SIGINT', handleInterrupt);
     await cleanup();
@@ -450,7 +546,7 @@ async function readBaseline() {
 async function main(argv) {
   const options = parsePreviewCheckArgs(argv);
   const baseline = await readBaseline();
-  const { results, seconds } = await runPreviewCheck(
+  const { results, warmUps, seconds } = await runPreviewCheck(
     options,
     options.updateBaseline ? {} : baseline,
   );
@@ -459,7 +555,7 @@ async function main(argv) {
   const writeReport = (verdict) =>
     writeFile(
       outPath,
-      `${JSON.stringify({ ...verdict, seconds, concurrency: options.concurrency, results }, null, 2)}\n`,
+      `${JSON.stringify({ ...verdict, seconds, concurrency: options.concurrency, warmUps, results }, null, 2)}\n`,
     );
   if (options.updateBaseline) {
     const next = baselineFromResults(results);

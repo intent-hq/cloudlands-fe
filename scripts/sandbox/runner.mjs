@@ -4,12 +4,17 @@
 //   in-process Vite server spawns, bounding its Go runtime threads. This is a
 //   diagnostic knob for the dependency-scan crashes tracked in
 //   intent-hq/intent#4617, not a fix; leave it unset for normal runs.
-import { viteHarnessCacheDir } from '../../test/vite-harness-cache.mjs';
+import { glob } from 'node:fs/promises';
+import { settleDepsOptimizer, viteHarnessCacheDir } from '../../test/vite-harness-cache.mjs';
 import { scriptArgs } from '../script-args.mjs';
 
 const DEFAULT_SANDBOX_WIDTH = 720;
 const DEFAULT_SANDBOX_TIMEOUT_MS = 30_000;
 const SANDBOX_HARNESS_NAME = 'sandbox';
+// Liveness bound for compiling the whole preview graph, not a speed budget: a
+// CPU-limited run with a stale dependency cache took under three minutes.
+const WARM_TIMEOUT_MS = 600_000;
+const MAX_WARM_PASSES = 5;
 
 const THEMES = new Set(['light', 'dark', 'system']);
 const MOTIONS = new Set(['reduced', 'full']);
@@ -264,7 +269,87 @@ export function buildSandboxUrl(baseUrl, options) {
   url.searchParams.set('width', String(options.width));
   url.searchParams.set('motion', options.motion);
   url.searchParams.set('fit', 'component');
+  if (options.cases) url.searchParams.set('cases', options.cases);
   return url.href;
+}
+
+// Vite marks imports of non-JS files with this query and strips it before it
+// transforms the request.
+const IMPORT_QUERY = /([?&])import=?(?:&|$)/;
+
+// Transforms every module the URLs reach through static and dynamic imports,
+// the way page requests would, so Vite finds their dependencies while no page
+// waits. A module that fails to transform is left for its page to report.
+//
+// It follows `staticImportedUrls`, the imports Vite read from the module's
+// code (dynamic ones too, despite the name). `importedModules` also holds every
+// file a plugin watches for the module (Tailwind adds each scanned source
+// file), which reaches test files and Node-only packages.
+export async function crawlModuleGraph(environment, urls, { skip } = {}) {
+  const seen = new Set();
+  let analyzed = 0;
+  const visit = async (importUrl) => {
+    const url = importUrl.replace(IMPORT_QUERY, '$1').replace(/[?&]$/, '');
+    if (seen.has(url) || skip?.(url) || environment.depsOptimizer?.isOptimizedDepUrl(url)) return;
+    seen.add(url);
+    try {
+      await environment.transformRequest(url);
+    } catch {
+      return;
+    }
+    const imports = (await environment.moduleGraph.getModuleByUrl(url))?.staticImportedUrls;
+    if (!imports) return;
+    analyzed += 1;
+    await Promise.all([...imports].map(visit));
+  };
+  await Promise.all(urls.map(visit));
+  return { modules: seen.size, analyzed };
+}
+
+// Compiles the module graph before any page opens. A page that loads while
+// Vite still discovers dependencies is reloaded when they are bundled, and
+// its readiness timers run while the server compiles. A re-optimize drops
+// every transformed module, so this crawls again until one whole crawl finds
+// no new dependency.
+export async function warmModuleGraph(server, urls, { skip, timeoutMs = WARM_TIMEOUT_MS } = {}) {
+  const environment = server.environments.client;
+  const started = Date.now();
+  let timer;
+  const expired = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`The dev server did not finish compiling in ${timeoutMs}ms.`)),
+      timeoutMs,
+    );
+  });
+  expired.catch(() => {});
+  try {
+    for (let passes = 1; passes <= MAX_WARM_PASSES; passes += 1) {
+      const dependencies = environment.depsOptimizer?.metadata;
+      const crawl = crawlModuleGraph(environment, urls, { skip });
+      // Vite's own startup warm-up (server.warmup) runs alongside the first crawl.
+      const [{ modules, analyzed }] = await Promise.race([
+        Promise.all([crawl, server.waitForRequestsIdle()]),
+        expired,
+      ]);
+      if (modules > 0 && analyzed === 0) {
+        throw new Error(
+          'Vite reported no imports for any module (staticImportedUrls is internal): update crawlModuleGraph.',
+        );
+      }
+      await settleDepsOptimizer(server, {
+        timeoutMs: Math.max(1, timeoutMs - (Date.now() - started)),
+      });
+      debug(`warm pass ${passes}: ${modules} modules`);
+      if (environment.depsOptimizer?.metadata === dependencies) {
+        return { passes, modules };
+      }
+    }
+    throw new Error(
+      `Vite re-optimized dependencies during each of ${MAX_WARM_PASSES} crawls of the module graph.`,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function startSandboxServer({ onReadinessFailure, plugins = [] } = {}) {
@@ -298,9 +383,24 @@ export async function startSandboxServer({ onReadinessFailure, plugins = [] } = 
     const baseUrl = server.resolvedUrls?.local[0];
     if (!baseUrl) throw new Error('Vite did not expose a local server URL.');
     let closed = false;
+    let listening = Date.now();
     return {
       baseUrl,
       cacheDir,
+      root: server.config.root,
+      // Compiles the given module URLs and the route files Vite warms at startup.
+      warm: async (urls, options) => {
+        // Vite began to compile those files at listen: time the first warm-up from there.
+        const started = listening ?? Date.now();
+        listening = undefined;
+        const patterns = server.environments.client.config.dev.warmup ?? [];
+        const entries = await Array.fromAsync(glob(patterns, { cwd: server.config.root }));
+        const entryUrls = entries.map((file) => `/${file.replaceAll('\\', '/')}`);
+        const warmed = await warmModuleGraph(server, [...entryUrls, ...urls], options);
+        return { ...warmed, seconds: Number(((Date.now() - started) / 1000).toFixed(1)) };
+      },
+      // Changes identity each time Vite commits a new set of optimized dependencies.
+      dependencies: () => server.environments.client.depsOptimizer?.metadata,
       close: async () => {
         if (closed) return;
         closed = true;

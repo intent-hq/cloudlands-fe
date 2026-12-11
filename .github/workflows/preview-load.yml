@@ -67,18 +67,30 @@ jobs:
       - name: Install Playwright browsers
         timeout-minutes: 8
         run: pnpm exec playwright install chromium
-      - name: Cache Vite dependency optimizer
-        # A cold optimizer discovers dependencies while previews load and
-        # re-optimizes mid-run; a warm one already holds them. Vite validates
-        # the cache itself against the lockfile and config.
-        uses: actions/cache@v6
+      - name: Restore Vite dependency optimizer
+        # Saves the check a cold bundle of the dependencies. Vite validates the
+        # cache against the lockfile and config, and the check bundles what the
+        # cache lacks before it opens a page. The run id makes each saved key
+        # new, so the restore takes the latest one for this lockfile.
+        id: vite-cache
+        uses: actions/cache/restore@v6
         with:
           path: node_modules/.vite-harness/sandbox
-          key: preview-load-vite-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'vite.config.mjs', 'svelte.config.js') }}
-          restore-keys: preview-load-vite-${{ runner.os }}-
+          key: preview-load-vite-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'vite.config.mjs', 'svelte.config.js') }}-${{ github.run_id }}
+          restore-keys: preview-load-vite-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'vite.config.mjs', 'svelte.config.js') }}
       - name: Load every preview
         timeout-minutes: 18
         run: pnpm --silent sandbox:previews --concurrency 4
+      - name: Save Vite dependency optimizer
+        # An import of a new icon adds a dependency without a lockfile change,
+        # so a cache saved once per lockfile went stale and every later run
+        # bundled again (cloudlands-fe#5646). Queue runs read only the default
+        # branch's caches, so the nightly run saves a current one.
+        if: success() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: node_modules/.vite-harness/sandbox
+          key: ${{ steps.vite-cache.outputs.cache-primary-key }}
       - name: Upload preview report
         if: always()
         uses: actions/upload-artifact@v7

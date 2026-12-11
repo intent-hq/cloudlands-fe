@@ -10,7 +10,11 @@ import {
   isExternalResourceFailure,
   isExternalUrl,
   parsePreviewCheckArgs,
+  previewModuleUrls,
+  retryOnReoptimize,
+  runOnSettledServer,
   selectPreviewIds,
+  skipOtherPreviews,
   summarizeError,
 } from './previews.mjs';
 
@@ -310,6 +314,135 @@ describe('preview check report', () => {
       ['alpha', 'page: a'],
       ['zeta', 'console: z'],
     ]);
+  });
+});
+
+describe('preview module warm-up selection', () => {
+  const files = [
+    'src/lib/components/ui/button/button.preview.svelte',
+    'src/lib/components/ui/button-group/button-group.preview.svelte',
+    'src/features/home/home.preview.ts',
+  ];
+
+  it('turns every preview file into its dev-server URL', () => {
+    expect(previewModuleUrls(files)).toEqual([
+      '/src/features/home/home.preview.ts',
+      '/src/lib/components/ui/button-group/button-group.preview.svelte',
+      '/src/lib/components/ui/button/button.preview.svelte',
+    ]);
+  });
+
+  it('keeps only the --only previews, matching the whole id', () => {
+    expect(previewModuleUrls(files, ['button'])).toEqual([
+      '/src/lib/components/ui/button/button.preview.svelte',
+    ]);
+  });
+
+  it('leaves the other previews out of a narrowed warm-up but nothing else', () => {
+    const skip = skipOtherPreviews(previewModuleUrls(files, ['button']));
+    expect(skip('/src/features/home/home.preview.ts')).toBe(true);
+    expect(skip('/src/lib/components/ui/button/button.preview.svelte')).toBe(false);
+    expect(skip('/src/lib/components/ui/button/button.svelte')).toBe(false);
+  });
+});
+
+describe('work on a settled dev server', () => {
+  // `reoptimizeDuring` lists the attempts (1-based) in which Vite bundles a
+  // dependency found late, which reloads every open page.
+  function fakeServer(reoptimizeDuring: number[] = []) {
+    let dependencies = {};
+    let attempt = 0;
+    return {
+      warm: vi.fn(async () => ({ passes: 1, modules: 10, seconds: 1 })),
+      dependencies: () => dependencies,
+      task: vi.fn(async () => {
+        attempt += 1;
+        if (!reoptimizeDuring.includes(attempt)) return `listed on attempt ${attempt}`;
+        dependencies = {};
+        throw new Error('page.evaluate: Execution context was destroyed');
+      }),
+    };
+  }
+
+  it('warms the server before the work and returns its result', async () => {
+    const server = fakeServer();
+    await expect(runOnSettledServer(server, server.task)).resolves.toBe('listed on attempt 1');
+    expect(server.warm.mock.invocationCallOrder[0]).toBeLessThan(
+      server.task.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('repeats work that a re-optimize interrupted instead of failing the run', async () => {
+    const server = fakeServer([1]);
+    await expect(runOnSettledServer(server, server.task)).resolves.toBe('listed on attempt 2');
+    expect(server.warm).toHaveBeenCalledTimes(2);
+  });
+
+  it('repeats work that finished while the dependencies changed under it', async () => {
+    let dependencies = {};
+    const task = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        dependencies = {};
+        return 'mixed';
+      })
+      .mockResolvedValue('clean');
+    const server = { warm: vi.fn(async () => undefined), dependencies: () => dependencies };
+    await expect(runOnSettledServer(server, task)).resolves.toBe('clean');
+  });
+
+  it('reports an error that no re-optimize explains', async () => {
+    const server = fakeServer();
+    const task = vi.fn().mockRejectedValue(new Error('The catalog listed no previews.'));
+    await expect(runOnSettledServer(server, task)).rejects.toThrow(
+      'The catalog listed no previews.',
+    );
+    expect(task).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops with the cause when every attempt re-optimizes', async () => {
+    const server = fakeServer([1, 2, 3, 4, 5, 6]);
+    await expect(runOnSettledServer(server, server.task)).rejects.toThrow(
+      /re-optimized dependencies during each of \d+ attempts/,
+    );
+  });
+});
+
+describe('preview load during a dependency re-optimize', () => {
+  const preview = { id: 'button', state: 'default' };
+
+  it('marks a load that failed while the dependencies changed as a dev-server failure', async () => {
+    let dependencies = {};
+    const load = retryOnReoptimize(
+      async () => {
+        dependencies = {};
+        return { consoleErrors: [], error: new Error('Execution context was destroyed') };
+      },
+      () => dependencies,
+    );
+    await expect(load(preview)).resolves.toMatchObject({ harness: true });
+  });
+
+  it('leaves a failure on unchanged dependencies to the preview', async () => {
+    const dependencies = {};
+    const failure = { consoleErrors: ['page: boom'] };
+    const load = retryOnReoptimize(
+      async () => failure,
+      () => dependencies,
+    );
+    await expect(load(preview)).resolves.toBe(failure);
+  });
+
+  it('keeps a clean load clean when the dependencies changed', async () => {
+    let dependencies = {};
+    const load = retryOnReoptimize(
+      async () => {
+        dependencies = {};
+        return { consoleErrors: [] };
+      },
+      () => dependencies,
+    );
+    await expect(load(preview)).resolves.toEqual({ consoleErrors: [] });
   });
 });
 
