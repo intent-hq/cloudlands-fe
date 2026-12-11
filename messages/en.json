@@ -823,6 +823,7 @@
   "chat_modelPicker_remoteMachine_reported": "Reported {time}",
   "chat_modelPicker_remoteMachine_title": "Models on {machine}",
   "chat_modelPicker_remoteMissing_description": "Its models appear here once {machine} connects to this backend. The models on this backend aren't shown, because this agent can't use them.",
+  "chat_modelPicker_hostMissing_description": "{host} runs this agent in a separate process. Its models appear here once that process reports them.",
   "chat_modelPicker_remoteMissing_title": "{machine} hasn't reported its models",
   "chat_modelPicker_remoteModelsPending_hint": "Refresh above to ask again.",
   "chat_modelPicker_remoteModelsPending_label": "{machine} hasn't listed these models yet",

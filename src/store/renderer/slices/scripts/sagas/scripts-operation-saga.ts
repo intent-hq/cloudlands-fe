@@ -19,6 +19,7 @@ import { WorkspaceId } from '$shared/types/branded-ids';
 import { scriptsOutputSaga } from './scripts-output-saga';
 import {
   isAgentEndingRefusal,
+  machineRunFailureMessage,
   machineRunLocation,
   scriptMachineRuns,
 } from '$features/scripts/utils/script-location';
@@ -363,10 +364,16 @@ function* machineFailureMessage(
   const agent = yield* selectAgentSession.effect(remoteAgentId);
   const machine = yield* selectRemoteMachine.effect(run?.nodeId);
   const backend = yield* selectCurrentBackendLabel.effect();
-  const name = run
-    ? machineRunLocation(run, agent, machine, backend).name
-    : m.remoteAgent_location_unknownMachine();
-  return remoteMachineFailureMessage(failure, { machine: name, backend });
+  if (!run)
+    return remoteMachineFailureMessage(failure, {
+      machine: m.remoteAgent_location_unknownMachine(),
+      backend,
+    });
+  return machineRunFailureMessage(
+    failure,
+    machineRunLocation(run, agent, machine, backend),
+    backend,
+  );
 }
 
 function* readDefinition(workspaceId: string, scriptId: string): SagaGenerator<ScriptWithState> {

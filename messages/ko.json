@@ -825,6 +825,7 @@
   "chat_modelPicker_remoteMachine_reported": "{time} 보고됨",
   "chat_modelPicker_remoteMachine_title": "{machine}의 모델",
   "chat_modelPicker_remoteMissing_description": "{machine}이(가) 이 백엔드에 연결되면 여기에 모델이 표시됩니다. 이 에이전트는 이 백엔드의 모델을 사용할 수 없으므로 표시하지 않습니다.",
+  "chat_modelPicker_hostMissing_description": "{host}은(는) 이 에이전트를 별도 프로세스에서 실행합니다. 그 프로세스가 모델을 보고하면 여기에 표시됩니다.",
   "chat_modelPicker_remoteMissing_title": "{machine}이(가) 모델을 보고하지 않았습니다",
   "chat_modelPicker_remoteModelsPending_hint": "위에서 새로고침하여 다시 요청하세요.",
   "chat_modelPicker_remoteModelsPending_label": "{machine}에서 아직 이 모델 목록을 보고하지 않았습니다",

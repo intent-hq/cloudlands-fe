@@ -825,6 +825,7 @@
   "chat_modelPicker_remoteMachine_reported": "回報於{time}",
   "chat_modelPicker_remoteMachine_title": "{machine} 上的模型",
   "chat_modelPicker_remoteMissing_description": "{machine} 連線到此後端後，其模型會顯示在這裡。此後端的模型不會顯示，因為此代理程式無法使用它們。",
+  "chat_modelPicker_hostMissing_description": "{host} 在獨立的處理程序中執行此代理程式。該處理程序回報模型後，模型會顯示在這裡。",
   "chat_modelPicker_remoteMissing_title": "{machine} 尚未回報其模型",
   "chat_modelPicker_remoteModelsPending_hint": "點選上方的重新整理再次詢問。",
   "chat_modelPicker_remoteModelsPending_label": "{machine} 尚未列出這些模型",

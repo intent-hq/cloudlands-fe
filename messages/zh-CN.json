@@ -825,6 +825,7 @@
   "chat_modelPicker_remoteMachine_reported": "报告于{time}",
   "chat_modelPicker_remoteMachine_title": "{machine} 上的模型",
   "chat_modelPicker_remoteMissing_description": "{machine} 连接到此后端后，其模型会显示在这里。此后端的模型不会显示，因为此代理无法使用它们。",
+  "chat_modelPicker_hostMissing_description": "{host} 在单独的进程中运行此代理。该进程报告模型后，模型会显示在这里。",
   "chat_modelPicker_remoteMissing_title": "{machine} 尚未报告其模型",
   "chat_modelPicker_remoteModelsPending_hint": "点击上方的刷新再次询问。",
   "chat_modelPicker_remoteModelsPending_label": "{machine} 尚未列出这些模型",

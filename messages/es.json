@@ -825,6 +825,7 @@
   "chat_modelPicker_remoteMachine_reported": "Informado {time}",
   "chat_modelPicker_remoteMachine_title": "Modelos en {machine}",
   "chat_modelPicker_remoteMissing_description": "Sus modelos aparecerán aquí cuando {machine} se conecte a este backend. Los modelos de este backend no se muestran porque este agente no puede usarlos.",
+  "chat_modelPicker_hostMissing_description": "{host} ejecuta este agente en un proceso aparte. Sus modelos aparecerán aquí cuando ese proceso los informe.",
   "chat_modelPicker_remoteMissing_title": "{machine} no ha informado de sus modelos",
   "chat_modelPicker_remoteModelsPending_hint": "Actualiza arriba para volver a preguntar.",
   "chat_modelPicker_remoteModelsPending_label": "{machine} aún no ha enumerado estos modelos",

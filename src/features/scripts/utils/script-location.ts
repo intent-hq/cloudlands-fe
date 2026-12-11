@@ -21,6 +21,7 @@ import {
   machinePlatformLabel,
   type AgentMachineLocation,
 } from '$features/remote-machines/agent-location';
+import { remoteMachineFailureMessage } from '$features/remote-machines/remote-machines-messages';
 import type { ScriptMachineRun, ScriptRuntimeState, ScriptStatus } from '../types';
 import {
   getScriptStatusKind,
@@ -163,6 +164,20 @@ const AGENT_ENDING_REFUSAL = /\bremote-script-agent-ending:/;
  */
 export function isAgentEndingRefusal(message: string | undefined): boolean {
   return !!message && AGENT_ENDING_REFUSAL.test(message);
+}
+
+/**
+ * How a machine run's refusal reads. A run on the host's own local runner that
+ * can't be reached names that process: the host does not fail to reach itself.
+ */
+export function machineRunFailureMessage(
+  failure: RemoteMachineFailure,
+  location: Pick<AgentMachineLocation, 'name' | 'host'>,
+  backend: string,
+): string {
+  if (location.host && failure.code === 'machine-unreachable')
+    return m.remoteAgent_notice_hostUnreachable_title({ host: location.name });
+  return remoteMachineFailureMessage(failure, { machine: location.name, backend });
 }
 
 /**

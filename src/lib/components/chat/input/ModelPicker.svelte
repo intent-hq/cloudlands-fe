@@ -703,6 +703,12 @@
         title: m.chat_modelPicker_remoteEmpty_title({ machine }),
         description: m.chat_modelPicker_remoteEmpty_description({ machine }),
       };
+    // The host does not connect to itself: its separate process has not reported yet.
+    if (remoteLocation?.host)
+      return {
+        title: m.chat_modelPicker_cloudWaiting_title(),
+        description: m.chat_modelPicker_hostMissing_description({ host: machine }),
+      };
     return {
       title: m.chat_modelPicker_remoteMissing_title({ machine }),
       description: m.chat_modelPicker_remoteMissing_description({ machine }),
@@ -2141,7 +2147,7 @@
   const lockedButtonTitle = $derived(
     isGuestLocked
       ? m.chat_modelPicker_guestLocked_title()
-      : remoteLocation
+      : remoteLocation && !remoteLocation.host
         ? m.chat_modelPicker_remoteLocked_title({ machine: remoteLocation.name })
         : lockedTitle?.trim() ||
           m.chat_modelPicker_modelLocked_title({ model: triggerAccessibleLabel }),
