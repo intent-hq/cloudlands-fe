@@ -4,6 +4,16 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.457.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.2...v2.457.3) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.421 ([#5687](https://github.com/intent-hq/cloudlands-fe/issues/5687)) ([3829c45](https://github.com/intent-hq/cloudlands-fe/commit/3829c45627f9a4575c4c64f3c56141f96e445893))
+* **modals:** stack attached image lightbox above New Workspace modal ([#5684](https://github.com/intent-hq/cloudlands-fe/issues/5684)) ([c89a6fd](https://github.com/intent-hq/cloudlands-fe/commit/c89a6fd552cfc94b69d2e4f59a0164c4dcae5c79))
+* **sandbox:** compile previews before the preview load check opens a page ([#5680](https://github.com/intent-hq/cloudlands-fe/issues/5680)) ([49640ce](https://github.com/intent-hq/cloudlands-fe/commit/49640ce0398fe9b917ec46eb928bc309ddc71d23))
+* **sandbox:** load only the requested diagram workbench case in component-fit captures ([#5678](https://github.com/intent-hq/cloudlands-fe/issues/5678)) ([973ece2](https://github.com/intent-hq/cloudlands-fe/commit/973ece2b62f10628d1de6fd732ee94aa1c24a2a8))
+
 ## [2.457.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.1...v2.457.2) (2026-12-11)
 
 
