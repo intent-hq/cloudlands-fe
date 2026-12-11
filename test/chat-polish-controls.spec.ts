@@ -2,6 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './root-browser-fixtures';
 import type { ViteDevServer } from 'vite';
 import { createServer } from 'vite';
+import { prepareRootHarnessModules } from './root-harness-import';
 import { viteHarnessCacheDir } from './vite-harness-cache.mjs';
 
 let server: ViteDevServer;
@@ -21,8 +22,24 @@ test.beforeAll(async () => {
 test.afterAll(async () => server?.close());
 
 async function openSandbox(page: Page) {
-  await page.goto(`${baseUrl}sandbox/chat-polish`, { waitUntil: 'networkidle' });
+  await prepareRootHarnessModules(
+    page,
+    baseUrl,
+    [
+      '/src/store/renderer/store.ts',
+      '/src/store/renderer/slices/user-preferences/user-preferences-slice.ts',
+    ],
+    { documentPath: 'sandbox/chat-polish' },
+  );
   await expect(page.getByTestId('chat-polish-conversation')).toHaveCount(1);
+  // Exercise the classic transcript disclosure rows kept under the test seam (#5657).
+  await page.evaluate(async () => {
+    const [{ store }, { setClassicTranscript }] = await Promise.all([
+      import('/src/store/renderer/store.ts'),
+      import('/src/store/renderer/slices/user-preferences/user-preferences-slice.ts'),
+    ]);
+    store.dispatch(setClassicTranscript(true));
+  });
 }
 
 test('opens tool details and streaming groups', async ({ page }) => {
