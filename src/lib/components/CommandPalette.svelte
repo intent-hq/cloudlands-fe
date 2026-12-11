@@ -157,9 +157,7 @@
   const canCreate$ = selectWorkspaceCreationVisible();
   // Agent create is likewise refused (-32003) for a collaborator connection.
   const hidesAgentLifecycleActions$ = selectHidesAgentCreationActions(workspaceIdStore);
-  const WORKSPACE_OWNER_ONLY_COMMAND_IDS: ReadonlySet<string> = new Set([
-    'new-terminal',
-  ]);
+  const WORKSPACE_OWNER_ONLY_COMMAND_IDS: ReadonlySet<string> = new Set(['new-terminal']);
   const commands = $derived(
     [
       ...COMMAND_PALETTE_COMMANDS,
