@@ -2,7 +2,6 @@
   import Fa from 'svelte-fa';
   import { faCircleExclamation, faRefresh } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
-  import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { ErrorState } from '$lib/components/patterns/screen';
   import { m } from '$shared/paraglide/messages.js';
   import type { BrowserScriptRecovery } from './browser-script-recovery';
@@ -44,19 +43,16 @@
         <Button
           variant="secondary"
           size="default"
-          disabled={scriptRecovery.busy}
+          loading={scriptRecovery.busy}
           onclick={scriptRecovery.onRestart}
           data-browser-restart-script={scriptRecovery.scriptId}
         >
-          {#if scriptRecovery.busy}
-            <IntentMarkLoader size={12} />
-            {m.workspace_devScripts_restarting_label()}
-          {:else}
+          {#snippet leadingIcon()}
             <Fa icon={faRefresh} size="xs" />
-            {scriptRecovery.running
-              ? m.workspace_devScripts_restart_ariaLabel({ name: scriptRecovery.name })
-              : m.workspace_devScripts_start_ariaLabel({ name: scriptRecovery.name })}
-          {/if}
+          {/snippet}
+          {scriptRecovery.running
+            ? m.workspace_devScripts_restart_ariaLabel({ name: scriptRecovery.name })
+            : m.workspace_devScripts_start_ariaLabel({ name: scriptRecovery.name })}
         </Button>
       {/if}
     {/snippet}
