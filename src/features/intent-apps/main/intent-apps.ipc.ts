@@ -14,6 +14,9 @@
  * `app:approval-changed` and on every reconnect of that machine, then pushes
  * the whole state to that machine's renderers (`intent-apps:changed`).
  *
+ * Each refresh also copies the Labs switch to the machine's `labs.intentApps`
+ * setting, so its daemon gives agents the intent-app skill only while it is on.
+ *
  * The open entry (`intent --open-app <id>`, `intent://app/<id>`) names no
  * machine: `open-app-target.ts` picks one. The Intent OS state file lists this
  * computer's apps only.
@@ -91,6 +94,9 @@ const APP_EVENTS: readonly string[] = [...LIBRARY_EVENTS, ...PRIVILEGED_EVENTS];
 /** The Intent OS helper (intent-hq/intent-os): focuses an open app's window, else opens it. */
 const INTENT_OS_APPS_HELPER = '/usr/lib/intent-os/apps';
 
+/** The daemon's copy of the Labs switch: its agents get the intent-app skill only while it is on. */
+const LAB_SETTING = 'labs.intentApps';
+
 /** The library of one machine, as main follows it. */
 interface Machine {
   backendId: string;
@@ -108,6 +114,8 @@ interface Machine {
   uploads: Set<string>;
   /** The machine reconnected: read the open app prompts again (M3). */
   promptSnapshotDue: boolean;
+  /** The `labs.intentApps` value the machine's daemon holds, or null until read. */
+  labSetting: boolean | null;
 }
 
 let labEnabled = false;
@@ -272,6 +280,7 @@ function machineFor(backendId: string): Machine {
     iconCache: new Map(),
     uploads: new Set(),
     promptSnapshotDue: false,
+    labSetting: null,
   };
   machine.host = new IntentAppHost(
     admin(backendId),
@@ -367,7 +376,32 @@ async function readLabel(machine: Machine): Promise<void> {
   }
 }
 
+/** Write the Labs switch to the machine's daemon when its copy differs. */
+async function syncLabSetting(machine: Machine): Promise<void> {
+  const enabled = labEnabled;
+  if (machine.labSetting === enabled) return;
+  try {
+    const client = getBackendClientForId(machine.backendId);
+    const current = await client.request<{ value?: unknown }>('settings.get', {
+      path: LAB_SETTING,
+    });
+    if (current?.value !== enabled) {
+      await client.request('settings.update', {
+        changes: [{ path: LAB_SETTING, value: enabled }],
+      });
+    }
+    machine.labSetting = enabled;
+  } catch (error) {
+    // An older or node-mode daemon has no such setting, and a guest cannot write it.
+    logger.debug('Could not sync the Intent apps Labs setting', {
+      backendId: machine.backendId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 async function refreshNow(machine: Machine): Promise<void> {
+  await syncLabSetting(machine);
   const openAppIds = machine.host.openAppIds();
   if (!labEnabled) {
     machine.loaded = false;
@@ -706,6 +740,7 @@ export function setupIntentAppsIPC(): void {
         const machine = senderMachine(event);
         // The first read of a machine starts to follow its library.
         if (labEnabled && !machine.loaded && !machine.state.labEnabled) await refresh(machine);
+        else if (machine.labSetting === null) void refresh(machine);
         return machine.state;
       },
       CHANNELS.GET_STATE,
@@ -905,6 +940,8 @@ export function setupIntentAppsIPC(): void {
     const machine = machines.get(backendId);
     if (!machine) return;
     machine.subscriptionId = null;
+    // A restarted daemon may hold another copy of the Labs switch.
+    machine.labSetting = null;
     // The refresh reads `app.pendingPermissions` again for the open windows.
     machine.promptSnapshotDue = true;
     void refresh(machine);
