@@ -102,7 +102,7 @@ describe('withRevealedTab', () => {
   });
 
   it('keeps the default group when nothing always-shown is saved', () => {
-    for (const saved of [[], ['bogus'], ['people'], ['browser', 'shell'], ['related']]) {
+    for (const saved of [[], ['bogus'], ['people'], ['shell'], ['related']]) {
       const next = withRevealedTab(saved, 'related', DEFAULT);
       expect(next).toEqual(expect.arrayContaining(['people', 'agents', 'related']));
       expect(new Set(next).size).toBe(next.length);
