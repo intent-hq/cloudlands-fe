@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.453.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.453.0...v2.453.1) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* **layout:** prevent panel divider resize lockout at minimum width and clear expand on drag ([#5655](https://github.com/intent-hq/cloudlands-fe/issues/5655)) ([0b5a20c](https://github.com/intent-hq/cloudlands-fe/commit/0b5a20c7cbcca642f12511d95f25c63bf220532c))
+
 ## [2.453.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.452.1...v2.453.0) (2026-12-10)
 
 
