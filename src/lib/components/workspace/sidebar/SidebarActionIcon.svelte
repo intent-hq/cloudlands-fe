@@ -11,7 +11,8 @@
     | 'pull-request'
     | 'merge'
     | 'hourglass'
-    | 'broom';
+    | 'broom'
+    | 'live-edits';
 </script>
 
 <script lang="ts">
@@ -27,6 +28,7 @@
   import GitMergeIcon from 'phosphor-svelte/lib/GitMergeIcon';
   import HourglassIcon from 'phosphor-svelte/lib/HourglassIcon';
   import BroomIcon from 'phosphor-svelte/lib/BroomIcon';
+  import WaveformIcon from 'phosphor-svelte/lib/WaveformIcon';
   import { cn } from '$lib/utils';
 
   let { icon, class: className }: { icon: SidebarActionIconName; class?: string } = $props();
@@ -44,6 +46,7 @@
     merge: GitMergeIcon,
     hourglass: HourglassIcon,
     broom: BroomIcon,
+    'live-edits': WaveformIcon,
   };
   const Glyph = $derived(icons[icon]);
 </script>

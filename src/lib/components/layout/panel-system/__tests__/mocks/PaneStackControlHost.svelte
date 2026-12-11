@@ -38,6 +38,7 @@
     diff: 'Panel changes',
     changes: 'Changes',
     'local-changes': 'Local changes',
+    'live-edits': 'Live Edits',
     'chat-changes': 'Chat changes',
     agent: 'Build agent',
     terminal: 'Development server',

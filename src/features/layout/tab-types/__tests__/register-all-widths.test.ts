@@ -15,6 +15,7 @@ vi.mock('../FileTabType.svelte', mockTabType);
 vi.mock('../DiffTabType.svelte', mockTabType);
 vi.mock('../ChangesTabType.svelte', mockTabType);
 vi.mock('../LocalChangesTabType.svelte', mockTabType);
+vi.mock('../LiveEditsTabType.svelte', mockTabType);
 vi.mock('../ChatChangesTabType.svelte', mockTabType);
 vi.mock('../ActivityChangesTabType.svelte', mockTabType);
 vi.mock('../HookScriptTabType.svelte', mockTabType);
@@ -37,6 +38,7 @@ const expectedTiers = {
   diff: 'wide',
   file: 'wide',
   'hook-script': 'medium',
+  'live-edits': 'wide',
   'local-changes': 'wide',
   note: 'medium',
   overview: 'narrow',

@@ -12,6 +12,7 @@ const RESOURCE_KIND_BY_TAB_TYPE: Record<string, ResourceIconKind> = {
   note: 'note',
   changes: 'changes',
   'local-changes': 'changes',
+  'live-edits': 'changes',
   'chat-changes': 'changes',
   'activity-changes': 'changes',
 };

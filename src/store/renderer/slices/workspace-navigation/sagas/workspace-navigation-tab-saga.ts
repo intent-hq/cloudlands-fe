@@ -53,6 +53,7 @@ import {
   openWorkspaceCommitChangeset,
   openWorkspaceDiff,
   openWorkspaceFile,
+  openWorkspaceLiveEdits,
   openWorkspaceLocalChanges,
   openWorkspaceNote,
 } from '../workspace-navigation-slice';
@@ -532,6 +533,22 @@ function* openLocalChanges(
   );
 }
 
+function* openLiveEdits(action: ReturnType<typeof openWorkspaceLiveEdits>): SagaGenerator<void> {
+  const [workspaceId, options] = action.payload;
+  if (!workspaceId) return;
+  yield* openWorkspaceTab(
+    workspaceId,
+    {
+      type: 'live-edits',
+      title: m.layout_tabTypes_liveEdits_title(),
+      workspaceId,
+      closable: true,
+    },
+    Boolean(options?.openInAdjacentPanel),
+    options?.sourcePanelId,
+  );
+}
+
 function* openChatChanges(
   action: ReturnType<typeof openWorkspaceChatChanges>,
 ): SagaGenerator<void> {
@@ -651,6 +668,7 @@ export function* workspaceNavigationTabSaga(): SagaGenerator<void> {
   yield* takeEvery(openWorkspaceCodeReview, openCodeReview);
   yield* takeEvery(openWorkspaceCommitChangeset, openCommit);
   yield* takeEvery(openWorkspaceFile, openFile);
+  yield* takeEvery(openWorkspaceLiveEdits, openLiveEdits);
   yield* takeEvery(openWorkspaceLocalChanges, openLocalChanges);
   yield* takeEvery(openWorkspaceNote, openNote);
   yield* takeEvery(openWorkspaceDiff, openDiff);

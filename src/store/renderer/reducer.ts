@@ -59,6 +59,7 @@ import { workspaceNotesReducer } from './slices/workspace-notes/workspace-notes-
 import { workspaceTasksReducer } from './slices/workspace-tasks/workspace-tasks-slice';
 import { workspaceSummariesReducer } from './slices/workspace-summaries/workspace-summaries-slice';
 import { workspaceEventsReducer } from './slices/workspace-events/workspace-events-slice';
+import { liveFileEditsReducer } from './slices/live-file-edits/live-file-edits-slice';
 import { paletteReducer } from './slices/palette/palette-slice';
 import { releaseNotesReducer } from './slices/release-notes/release-notes-slice';
 import { skillsReducer } from './slices/skills/skills-slice';
@@ -200,6 +201,7 @@ export const reducers = {
   workspaceOperations: workspaceOperationsReducer,
   workspaceSettings: workspaceSettingsReducer,
   workspaceEvents: workspaceEventsReducer,
+  liveFileEdits: liveFileEditsReducer,
   palette: paletteReducer,
   releaseNotes: releaseNotesReducer,
   workspace: workspaceReducer,

@@ -26,6 +26,7 @@ type WorkspaceNavigationHistoryType =
   | 'agent-turn-changes'
   | 'activity-changes'
   | 'local-changes'
+  | 'live-edits'
   | 'browser'
   | 'activity'
   | 'staged'
@@ -47,6 +48,7 @@ export type WorkspaceNavigationMainPanelType =
   | 'agent-turn-changes'
   | 'activity-changes'
   | 'local-changes'
+  | 'live-edits'
   | 'browser'
   | 'activity'
   | 'staged'
@@ -460,6 +462,10 @@ export const openWorkspaceLocalChanges = createAction<
   [wsId: string, options?: { gitRootId?: string }]
 >('workspaceNavigation/openWorkspaceLocalChanges');
 
+export const openWorkspaceLiveEdits = createAction<
+  [wsId: string, options?: { openInAdjacentPanel?: boolean; sourcePanelId?: string }]
+>('workspaceNavigation/openWorkspaceLiveEdits');
+
 export const openWorkspaceCommitChangeset = createAction<
   [
     wsId: string,
@@ -827,6 +833,20 @@ workspaceNavigationReducer.with(openWorkspaceLocalChanges, (state, { payload: [w
         type: 'local-changes',
         id: 'local',
         label: m.workspace_nav_localChanges_label(),
+      },
+    ),
+  ),
+);
+workspaceNavigationReducer.with(openWorkspaceLiveEdits, (state, { payload: [wsId] }) =>
+  withWorkspaceNavigationState(state, wsId, (workspaceState) =>
+    pushHistoryEntry(
+      mergeWorkspaceNavigationState(workspaceState, {
+        mainPanel: createMainPanelState('live-edits'),
+      }),
+      {
+        type: 'live-edits',
+        id: 'live-edits',
+        label: m.layout_tabTypes_liveEdits_title(),
       },
     ),
   ),

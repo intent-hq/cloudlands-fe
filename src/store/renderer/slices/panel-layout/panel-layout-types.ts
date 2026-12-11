@@ -28,6 +28,7 @@ export type PanelTabType =
   | 'diff'
   | 'changes'
   | 'local-changes'
+  | 'live-edits'
   | 'chat-changes'
   | 'agent'
   | 'discussion'

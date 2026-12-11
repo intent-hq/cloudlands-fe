@@ -104,7 +104,10 @@
     selectAllNotes,
     selectNotesLoading,
   } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
-  import { openWorkspaceDiff } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
+  import {
+    openWorkspaceDiff,
+    openWorkspaceLiveEdits,
+  } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { createTerminalRequested } from '$store/renderer/slices/terminals/terminals-slice';
   import {
     setMultiSelectSidebarSelectedTabs,
@@ -434,11 +437,22 @@
     return null;
   });
   const effectiveIsAllChangesViewActive = $derived(focusedContentType === 'local-changes');
+  const effectiveIsLiveEditsViewActive = $derived(focusedContentType === 'live-edits');
 
   type PaneOpenEvent = MouseEvent | KeyboardEvent;
 
   function isAdjacentOpen(event?: PaneOpenEvent): boolean {
     return event ? isCmdClickModifier({ event }) : false;
+  }
+
+  function handleOpenLiveEditsInPanel(event?: PaneOpenEvent) {
+    const sourcePanelId = selectFocusedPanelId.select(appStore.state, panelLayoutId) ?? undefined;
+    appStore.dispatch(
+      openWorkspaceLiveEdits(workspaceId, {
+        openInAdjacentPanel: isAdjacentOpen(event),
+        sourcePanelId,
+      }),
+    );
   }
 
   function handleOpenAgentInPanel(agentId: string, event?: PaneOpenEvent) {
@@ -941,6 +955,13 @@
                         filesExpandedTick++;
                       }}
                     />
+                    <SidebarHeaderAction
+                      icon="live-edits"
+                      pressed={effectiveIsLiveEditsViewActive}
+                      label={m.liveEdits_openFromSidebar_tooltip()}
+                      data-testid="files-open-live-edits"
+                      onclick={(event) => handleOpenLiveEditsInPanel(event)}
+                    />
                     {#if $fileExplorerWorkspacePath}
                       <OpenComboButton
                         filePath={$fileExplorerWorkspacePath}
@@ -955,6 +976,13 @@
                       </OpenComboButton>
                     {/if}
                   {:else if tabId === 'changes'}
+                    <SidebarHeaderAction
+                      icon="live-edits"
+                      pressed={effectiveIsLiveEditsViewActive}
+                      label={m.liveEdits_openFromSidebar_tooltip()}
+                      data-testid="changes-open-live-edits"
+                      onclick={(event) => handleOpenLiveEditsInPanel(event)}
+                    />
                     {@render changesRefreshAction?.()}
                   {:else if tabId === 'related'}
                     <SidebarExpandableSearch

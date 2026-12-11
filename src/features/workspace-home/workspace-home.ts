@@ -412,6 +412,7 @@ const HOME_BACKED_TAB_TYPES = new Set([
   'terminal',
   'changes',
   'local-changes',
+  'live-edits',
   'code-review',
   'chat-changes',
   'activity-changes',

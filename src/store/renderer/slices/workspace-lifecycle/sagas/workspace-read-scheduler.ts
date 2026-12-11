@@ -161,6 +161,7 @@ const panelBranches: Partial<Record<PanelTabType, readonly WorkspaceHydrationBra
   changes: ['changes', 'prStatus'],
   'code-review': ['changes', 'prStatus'],
   diff: ['changes'],
+  'live-edits': ['changes'],
   'hook-script': ['scripts'],
   note: ['notes'],
   overview: ['agents', 'notes', 'prStatus'],

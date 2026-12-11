@@ -21,6 +21,7 @@ import {
   faCodeCommit,
   faRobot,
   faCode,
+  faWaveSquare,
 } from '@fortawesome/free-solid-svg-icons';
 import { RESOURCE_ICON_BY_KIND } from '$lib/components/shared/resource-icon';
 import { m } from '$shared/paraglide/messages.js';
@@ -210,6 +211,22 @@ export function registerAllTabTypes(): void {
     icon: RESOURCE_ICON_BY_KIND.changes,
     get defaultTitle() {
       return m.layout_tabTypes_localChanges_title();
+    },
+    get categoryLabel() {
+      return m.layout_tabTypes_changes_category();
+    },
+    sidebarTabId: 'changes',
+    renameable: false,
+  });
+
+  // Live File Edits tab
+  tabTypeRegistry.register({
+    type: 'live-edits',
+    loadComponent: () => import('./LiveEditsTabType.svelte'),
+    defaultWidthTier: 'wide',
+    icon: faWaveSquare,
+    get defaultTitle() {
+      return m.layout_tabTypes_liveEdits_title();
     },
     get categoryLabel() {
       return m.layout_tabTypes_changes_category();

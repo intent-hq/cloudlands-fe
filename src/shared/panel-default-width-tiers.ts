@@ -17,6 +17,7 @@ const PANEL_DEFAULT_WIDTH_TIERS = {
   diff: 'wide',
   file: 'wide',
   'hook-script': 'medium',
+  'live-edits': 'wide',
   'local-changes': 'wide',
   note: 'medium',
   overview: 'narrow',

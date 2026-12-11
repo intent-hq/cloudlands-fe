@@ -112,6 +112,7 @@ export function panelTabsAreEquivalent(
     case 'overview':
     case 'agent-overview':
     case 'local-changes':
+    case 'live-edits':
       return true;
     default:
       return false;
