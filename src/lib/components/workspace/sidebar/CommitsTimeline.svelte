@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
   import HistoryBoundary from './HistoryBoundary.svelte';
 
@@ -116,9 +117,13 @@
   const undoPending$ = selectAcceptOperationPending(workspaceIdStore, 'undo');
 
   // Derived state from Redux
-  const allCommits = $derived($ftCommits$ ?? []);
+  const allCommits = $derived(
+    uniqueByKey('CommitsTimeline.ftCommits', $ftCommits$ ?? [], (commit) => commit.hash),
+  );
   const commits = $derived((allCommits ?? []).filter((c) => !c.isPushed));
-  const olderCommits = $derived($ftOlderCommits$ ?? []);
+  const olderCommits = $derived(
+    uniqueByKey('CommitsTimeline.ftOlderCommits', $ftOlderCommits$ ?? [], (commit) => commit.hash),
+  );
   const hasRemote = $derived($postMergeState$.hasRemote);
   const isPushing = $derived($gitOps$.isPushing);
 
@@ -663,7 +668,7 @@
           {#if isExpanded}
             <div class="pl-8 space-y-px" transition:slide={{ tier: 'moderate' }}>
               <!-- Files list -->
-              {#each files as file (file.path)}
+              {#each uniqueByKey('CommitsTimeline.files', files, (file) => file.path) as file (file.path)}
                 <FileRow
                   compact
                   contextKey={`${workspaceId}:${commit.hash}`}
@@ -755,7 +760,7 @@
 
           {#if isExpanded}
             <div class="pl-8 space-y-px" transition:slide={{ tier: 'moderate' }}>
-              {#each files as file (file.path)}
+              {#each uniqueByKey('CommitsTimeline.files', files, (file) => file.path) as file (file.path)}
                 <FileRow
                   compact
                   contextKey={`${workspaceId}:${commit.hash}`}

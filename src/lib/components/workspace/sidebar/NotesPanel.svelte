@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
 
   import { Input } from '$lib/components/ui/input';
@@ -494,7 +495,7 @@
     </div>
   {:else}
     <ListContainer class={cn('w-full', flush && 'p-0')}>
-      {#each sortedNotes as note (note.id)}
+      {#each uniqueByKey('NotesPanel.sortedNotes', sortedNotes, (note) => note.id) as note (note.id)}
         {@const depth = getNoteDepth(note, notes)}
         {@const childNotes = getChildNotes(note, notes)}
         {@const hasChildren = childNotes.length > 0}
@@ -605,7 +606,11 @@
               </div>
             {:else if note?.metadata?.task?.status}
               <!-- Task note with status - show TaskStatusIcon -->
-              {@const activeAgents = getActiveAgentsForNote(note)}
+              {@const activeAgents = uniqueByKey(
+                'NotesPanel.activeAgents',
+                getActiveAgentsForNote(note),
+                (agent) => agent.agentId,
+              )}
               <div class="relative flex w-full min-w-0 flex-1 items-center gap-1">
                 <ListItem
                   size="sm"
@@ -752,7 +757,11 @@
                 </ListItem>
               </div>
             {:else}
-              {@const activeAgents = getActiveAgentsForNote(note)}
+              {@const activeAgents = uniqueByKey(
+                'NotesPanel.activeAgents',
+                getActiveAgentsForNote(note),
+                (agent) => agent.agentId,
+              )}
               <div class="relative flex w-full min-w-0 flex-1 items-center gap-1">
                 <ListItem
                   size="sm"

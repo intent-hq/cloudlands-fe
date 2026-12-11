@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import DisclosureIcon from '$lib/components/icons/DisclosureIcon.svelte';
 
   import type { AgentDelegatedCounts, AgentScopeCounts, AgentSession } from '$shared/types';
@@ -104,7 +105,7 @@
   }
 
   let {
-    agents = [],
+    agents: rawAgents = [],
     selectedAgentId = null,
     onSelect,
     onCreate,
@@ -132,6 +133,10 @@
     loadingBackground = false,
     onLoadBackground,
   }: Props = $props();
+
+  const agents = $derived(
+    uniqueByKey('WorkspaceAgentsList.agents', rawAgents, (agent) => agent.id),
+  );
 
   const activeAgents = $derived(agents.filter((agent) => !isRetiredAgent(agent)));
   // Retired agents render as a flat list (no delegation tree) sorted by recency.
@@ -487,7 +492,12 @@
   }
 
   const listRows = $derived.by((): WorkspaceAgentListRow[] => {
-    if (!hasCoordinator) return buildRows(topLevelForegroundAgents);
+    if (!hasCoordinator)
+      return uniqueByKey(
+        'WorkspaceAgentsList.rows',
+        buildRows(topLevelForegroundAgents),
+        (row) => row.key,
+      );
     const coordinatorAgents = topLevelForegroundAgents.filter(isCoordinator);
     const otherAgents = topLevelForegroundAgents.filter((agent) => !isCoordinator(agent));
     const rows: WorkspaceAgentListRow[] = [
@@ -500,7 +510,7 @@
         ...buildRows(otherAgents),
       );
     }
-    return rows;
+    return uniqueByKey('WorkspaceAgentsList.rows', rows, (row) => row.key);
   });
   const delegatedSectionRows = $derived(buildRows(delegatedSectionAgents));
 

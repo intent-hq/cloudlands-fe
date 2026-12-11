@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   /**
    * ContextPanel - Enhanced sidebar panel for context items
    *
@@ -346,7 +347,7 @@
 
     <!-- Standalone context items (rendered in same list flow) -->
     {#if filteredTopLevelItems.length > 0}
-      {#each filteredTopLevelItems as item (item.id)}
+      {#each uniqueByKey('ContextPanel.filteredTopLevelItems', filteredTopLevelItems, (item) => item.id) as item (item.id)}
         {@const panelState = getItemPanelState(item)}
         <ContextItemRow
           {item}

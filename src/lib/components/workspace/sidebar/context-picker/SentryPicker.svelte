@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   /**
    * SentryPicker - Picker component for Sentry issues
    *
@@ -226,7 +227,7 @@
         {searchQuery ? 'No matching issues found' : 'No issues found'}
       </div>
     {:else}
-      {#each filteredIssues as issue (issue.id)}
+      {#each uniqueByKey('SentryPicker.filteredIssues', filteredIssues, (issue) => issue.id) as issue (issue.id)}
         <Button
           variant="ghost"
           type="button"

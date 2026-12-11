@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { ensureWorkspaceCatalogRequested } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
   import SidebarGroupHeader from './SidebarGroupHeader.svelte';
   import { Button } from '$lib/components/ui/button';
@@ -132,7 +133,7 @@
 
     {#if isExpanded}
       <div class="mt-0.5" transition:slide={{ axis: 'y', tier: 'moderate' }}>
-        {#each serverRows as { server, enabled, error } (getMcpServerKey(server))}
+        {#each uniqueByKey( 'McpServersSection.serverRows', serverRows, (row) => getMcpServerKey(row.server) ) as { server, enabled, error } (getMcpServerKey(server))}
           {@const serverKey = getMcpServerKey(server)}
           {@const isEnabled = enabled}
           {@const serverError = error}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { truncatedTitle } from '$lib/actions/observe-overflow';
   /**
    * One owner group in the sidebar browser list (monorepo#2857): a
@@ -40,7 +41,7 @@
   />
   {#if expanded}
     <div class="flex min-w-0 flex-col">
-      {#each group.entries as entry (entry.tab.id)}
+      {#each uniqueByKey('SidebarBrowserGroup.group.entries', group.entries, (entry) => entry.tab.id) as entry (entry.tab.id)}
         {#if entry.hidden}
           <!-- Whole-row clickable like the visible rows (monorepo#3169); the same
                plain-variant Button box as the visible row keeps identical
