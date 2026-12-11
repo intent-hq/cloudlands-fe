@@ -13,7 +13,7 @@
     {#if kind === 'note'}
       <NoteViewSettingsDropdown workspaceId="view-settings" noteId="note-1" embedded />
     {:else}
-      <AgentViewSettingsDropdown embedded />
+      <AgentViewSettingsDropdown workspaceId="view-settings" agentId="agent-1" embedded />
     {/if}
   </Menu.Content>
 </Menu.Root>

@@ -1,26 +1,11 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mockState = vi.hoisted(() => {
-  let value = 'sans';
-  const subscribers = new Set<(value: string) => void>();
-  return {
-    dispatch: vi.fn(),
-    desktop: undefined as unknown,
-    session: undefined as unknown,
-    fontStyle: {
-      set(next: string) {
-        value = next;
-        subscribers.forEach((run) => run(value));
-      },
-      subscribe(run: (value: string) => void) {
-        run(value);
-        subscribers.add(run);
-        return () => subscribers.delete(run);
-      },
-    },
-  };
-});
+const mockState = vi.hoisted(() => ({
+  dispatch: vi.fn(),
+  desktop: undefined as unknown,
+  session: undefined as unknown,
+}));
 
 vi.mock('$store/renderer/store', async () => {
   const { createAppStoreMockModule } =
@@ -36,42 +21,6 @@ vi.mock('$store/renderer/store', async () => {
   });
 });
 
-vi.mock(
-  '$store/renderer/slices/user-preferences/user-preferences-selectors',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('$store/renderer/slices/user-preferences/user-preferences-selectors')
-    >()),
-    selectAgentFontStyle: () => mockState.fontStyle,
-    selectChatContentWidth: () => ({
-      subscribe: (run: (value: string) => void) => (run('full'), () => {}),
-    }),
-    selectChatAuroraEnabled: () => ({
-      subscribe: (run: (value: boolean) => void) => (run(true), () => {}),
-    }),
-  }),
-);
-vi.mock(
-  '$store/renderer/slices/user-preferences/user-preferences-slice',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('$store/renderer/slices/user-preferences/user-preferences-slice')
-    >()),
-    setAgentFontStyle: (style: string) => ({
-      type: 'fontSettings/setAgentFontStyle',
-      payload: [style],
-    }),
-    setChatContentWidth: (width: string) => ({
-      type: 'userPreferences/setChatContentWidth',
-      payload: [width],
-    }),
-    setChatAuroraEnabled: (enabled: boolean) => ({
-      type: 'userPreferences/setChatAuroraEnabled',
-      payload: [enabled],
-    }),
-  }),
-);
-
 import AgentViewSettingsDropdown from '../AgentViewSettingsDropdown.svelte';
 import { desktopPermissionRequested } from '$store/renderer/slices/desktop-control/desktop-control-slice';
 import { setAgentPermissionPolicyRequested } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
@@ -80,23 +29,27 @@ describe('AgentViewSettingsDropdown', () => {
   beforeEach(() => {
     mockState.dispatch.mockClear();
     mockState.desktop = undefined;
-    mockState.fontStyle.set('sans');
+    mockState.session = undefined;
   });
   afterEach(cleanup);
 
-  it('moves agent font selection into the view settings menu', async () => {
-    render(AgentViewSettingsDropdown);
+  it('omits global appearance settings from the agent settings menu', async () => {
+    mockState.session = {
+      id: 'agent',
+      workspaceId: 'workspace',
+      name: 'Agent',
+      messages: [],
+      permissionPolicy: null,
+      effectivePermissionPolicy: 'allow',
+    };
+    render(AgentViewSettingsDropdown, { workspaceId: 'workspace', agentId: 'agent' });
 
     await fireEvent.click(screen.getByRole('button', { name: 'View settings' }));
-    expect(
-      screen.getByRole('menuitemradio', { name: /Sans-serif/ }).getAttribute('aria-checked'),
-    ).toBe('true');
-    await fireEvent.click(screen.getByRole('menuitemradio', { name: /Mono/ }));
-
-    expect(mockState.dispatch).toHaveBeenCalledWith({
-      type: 'fontSettings/setAgentFontStyle',
-      payload: ['monospace'],
-    });
+    expect(screen.queryByRole('menuitem', { name: /^Font/ })).toBeNull();
+    expect(screen.queryByRole('menuitemradio', { name: /Sans-serif|Mono/ })).toBeNull();
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Full width' })).toBeNull();
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Chat aurora' })).toBeNull();
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Ask before using tools' })).toBeTruthy();
   });
 });
 
