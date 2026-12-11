@@ -3,6 +3,7 @@
   import type { AgentMessage } from '$shared/types';
   import ConversationResponse from './ConversationResponse.svelte';
   import MessageContent from './MessageContent.svelte';
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
 
   let {
     replyId,
@@ -77,7 +78,7 @@
     liveMessageId={isStreaming ? messages.at(-1)?.id : undefined}
   >
     {#snippet children(view, sources)}
-      {#each sources as message (message.id)}
+      {#each uniqueByKey('RequestReply.sources', sources, (message) => message.id) as message (message.id)}
         <div
           data-message-id={message.id}
           data-message-role={message.role}

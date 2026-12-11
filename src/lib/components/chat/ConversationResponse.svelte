@@ -6,6 +6,7 @@
   import { getResponseActivity, getResponseActivityKey } from './response-activity';
   import type { ResponseActivityContext } from './response-activity-context';
   import { hasAutomaticMessageFailure } from './event-wake-summary';
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
 
   let {
     responseKey,
@@ -104,7 +105,7 @@
   {onCollapse}
 >
   {#snippet children(collapsed)}
-    {#each segments.slice(1) as segment (getResponseActivityKey(responseKey, segment.wakeMessage?.id))}
+    {#each uniqueByKey( 'ConversationResponse.segments', segments.slice(1), (segment) => getResponseActivityKey(responseKey, segment.wakeMessage?.id) ) as segment (getResponseActivityKey(responseKey, segment.wakeMessage?.id))}
       {@render renderSegment(segment, collapsed)}
     {/each}
   {/snippet}

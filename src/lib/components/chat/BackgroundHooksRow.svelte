@@ -1,5 +1,6 @@
 <script lang="ts">
   import { CHAT_OPERATIONAL_ICON_CLASS } from './operational-disclosure-row';
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   /**
    * BackgroundHooksRow Component
    *
@@ -111,8 +112,12 @@
   // Only the active agent's live hooks get chips; terminal states
   // (dispatched/evicted/cancelled) are history the row never renders.
   const agentHooks = $derived(
-    $hooks$.filter(
-      (h) => h.agentId === agentId && (h.state === 'scheduled' || h.state === 'running'),
+    uniqueByKey(
+      'BackgroundHooksRow.agentHooks',
+      $hooks$.filter(
+        (h) => h.agentId === agentId && (h.state === 'scheduled' || h.state === 'running'),
+      ),
+      (h) => h.hookId,
     ),
   );
 

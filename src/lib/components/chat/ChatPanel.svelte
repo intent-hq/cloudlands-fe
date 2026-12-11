@@ -6,6 +6,7 @@
   } from '$features/inline-html/inline-visual-handoff';
   import { isInlineVisualSnapshot } from '$features/inline-html/inline-visual-types';
   import { isTextEntryTarget } from '$lib/utils/text-entry';
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { selectInlineVisualDrafts } from '$store/renderer/slices/inline-visuals/inline-visuals-selectors';
   import {
     inlineVisualDraftRequested,
@@ -757,17 +758,29 @@
     }
     return ids;
   });
-  const pendingConversationMessages = $derived([
-    ...$submissionDisplay$.conversation
-      .filter((row) => !isPendingRowConfirmed(row, confirmedPendingIdentities, queuePrincipalId))
-      .map(pendingSubmissionMessage),
-    ...$submissionDisplay$.processing
-      .filter((row) => !isPendingRowConfirmed(row, confirmedPendingIdentities, queuePrincipalId))
-      .map(processingSubmissionMessage),
-    ...predictedDrainRows
-      .filter((row) => !isPendingRowConfirmed(row, confirmedPendingIdentities, queuePrincipalId))
-      .map(processingSubmissionMessage),
-  ]);
+  const pendingConversationMessages = $derived(
+    uniqueByKey(
+      'ChatPanel.pendingConversationMessages',
+      [
+        ...$submissionDisplay$.conversation
+          .filter(
+            (row) => !isPendingRowConfirmed(row, confirmedPendingIdentities, queuePrincipalId),
+          )
+          .map(pendingSubmissionMessage),
+        ...$submissionDisplay$.processing
+          .filter(
+            (row) => !isPendingRowConfirmed(row, confirmedPendingIdentities, queuePrincipalId),
+          )
+          .map(processingSubmissionMessage),
+        ...predictedDrainRows
+          .filter(
+            (row) => !isPendingRowConfirmed(row, confirmedPendingIdentities, queuePrincipalId),
+          )
+          .map(processingSubmissionMessage),
+      ],
+      (message) => message.appMessageId ?? message.id,
+    ),
+  );
   const historySegmentMeta$ = selectHistorySegmentMeta(agentIdStore);
   // FE-owned latch: the client cap dropped live tail rows, so older rows
   // exist even when the (stale) chat-init snapshot meta says otherwise.
@@ -1568,16 +1581,20 @@
       .filter((message) => !predictedDrainIds.has(message.id)),
   );
   const pendingAutomaticMessages = $derived(
-    $queuedMessages$
-      .filter(isAutomaticQueuedMessage)
-      .filter((message) => !predictedDrainIds.has(message.id))
-      .map((message): AgentMessage => ({
-        id: `pending-event:${message.id}`,
-        role: 'user',
-        timestamp: message.queuedAt,
-        metadata: message.messageMetadata,
-        contentBlocks: [{ type: 'text', text: message.content }],
-      })),
+    uniqueByKey(
+      'ChatPanel.pendingAutomaticMessages',
+      $queuedMessages$
+        .filter(isAutomaticQueuedMessage)
+        .filter((message) => !predictedDrainIds.has(message.id))
+        .map((message): AgentMessage => ({
+          id: `pending-event:${message.id}`,
+          role: 'user',
+          timestamp: message.queuedAt,
+          metadata: message.messageMetadata,
+          contentBlocks: [{ type: 'text', text: message.content }],
+        })),
+      (message) => message.id,
+    ),
   );
   const automaticEventsNeedAttention = $derived(
     pendingAutomaticMessages.some(hasAutomaticMessageFailure),
@@ -5269,9 +5286,13 @@
   );
   const liveTimeline = $derived.by(() => {
     const entries = projectLiveRequestTimeline(
-      groupedMessages
-        .flatMap((group) => group.messages)
-        .filter((message) => !failureTranscript.collapsedMessageIds.has(message.id)),
+      uniqueByKey(
+        'ChatPanel.liveTimelineMessages',
+        groupedMessages
+          .flatMap((group) => group.messages)
+          .filter((message) => !failureTranscript.collapsedMessageIds.has(message.id)),
+        (message) => message.id,
+      ),
       {
         promotedMessageIds: livePromotedMessageIds,
         parentAgentId: liveParentAgentId,
@@ -5474,20 +5495,28 @@
     selectPendingProposalTitles(agentId, watchTrayShown ? openPendingProposalRefs : []),
   );
   const trayProposals = $derived(
-    (watchTrayShown ? openPendingProposalRefs : []).map((ref, index) => ({
-      key: trayProposalKey(ref),
-      title: $trayProposalTitles$[index] || m.chat_watchTray_proposalFallback_label(),
-    })),
+    uniqueByKey(
+      'ChatPanel.trayProposals',
+      (watchTrayShown ? openPendingProposalRefs : []).map((ref, index) => ({
+        key: trayProposalKey(ref),
+        title: $trayProposalTitles$[index] || m.chat_watchTray_proposalFallback_label(),
+      })),
+      (proposal) => proposal.key,
+    ),
   );
   // Questions answered at their source message scroll away as updates arrive;
   // the composer surface is always in view and needs no tray entry.
   const trayQuestions = $derived(
-    watchTrayShown && inlinePendingQuestionMessageId && pendingQuestions
-      ? pendingQuestions.questions.map((question) => ({
-          key: question.attachmentId,
-          title: question.question,
-        }))
-      : [],
+    uniqueByKey(
+      'ChatPanel.trayQuestions',
+      watchTrayShown && inlinePendingQuestionMessageId && pendingQuestions
+        ? pendingQuestions.questions.map((question) => ({
+            key: question.attachmentId,
+            title: question.question,
+          }))
+        : [],
+      (question) => question.key,
+    ),
   );
 
   // Watch pending turns against the transcript viewport. The persistent
