@@ -36,7 +36,7 @@ export async function updateDaemonToPin(
   const status = await client.request<UpdateStatus>('system.status');
   if (status.exactUpdateSupported !== true) return { ok: false, reason: 'unsupported' };
   const comparison = compareToPinnedVersion(status.version ?? '', targetVersion);
-  if (comparison === 'equal') return { ok: true };
+  if (comparison === 'equal' || comparison === 'newer') return { ok: true };
   if (comparison !== 'older') return { ok: false, reason: 'unsupported' };
   if (client.getStatus() !== 'connected') return { ok: false, reason: 'not-connected' };
   // Mark before the request: a fast install can restart before its response arrives.
@@ -124,8 +124,10 @@ export async function updateDaemonToPin(
         await pause(1000);
         continue;
       }
-      if (compareToPinnedVersion(current.version ?? '', targetVersion) === 'equal')
+      const reconnectedComparison = compareToPinnedVersion(current.version ?? '', targetVersion);
+      if (reconnectedComparison === 'equal' || reconnectedComparison === 'newer') {
         return { ok: true };
+      }
       const update = current.targetUpdate;
       if (!update || update.targetVersion !== targetVersion) {
         if (acceptanceError) throw acceptanceError;
