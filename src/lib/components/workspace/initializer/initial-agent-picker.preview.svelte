@@ -90,6 +90,23 @@
           },
         },
       );
+    if (scenario === 'start-on-local-runner-open')
+      // The backend's own local runner stays a machine but is never a choice.
+      return setupStartOnPreview(
+        [
+          startOnPreviewMachine('d-mac', 'Mac mini', 'connected'),
+          {
+            ...startOnPreviewMachine('d-runner', 'This computer (isolated)', 'connected'),
+            localRunner: true,
+          },
+        ],
+        {
+          order: [
+            { kind: 'local', name: 'intent1' },
+            { kind: 'machine', nodeId: 'd-mac', name: 'Mac mini' },
+          ],
+        },
+      );
     return setupStartOnPreview(
       scenario === 'start-on-none'
         ? []
@@ -116,6 +133,7 @@
       | 'start-on-machine'
       | 'start-on-unreachable'
       | 'start-on-open'
+      | 'start-on-local-runner-open'
       | 'start-on-orchestrator'
       | 'start-on-orchestrator-open'
       | 'start-on-auto-pick'
@@ -143,6 +161,8 @@
       'start-on-unreachable': { props: { state: 'start-on-unreachable' } },
       // The open machine list: backend and machine rows both show their platform.
       'start-on-open': { props: { state: 'start-on-open' } },
+      // The backend's own local runner is a machine, but not a row here.
+      'start-on-local-runner-open': { props: { state: 'start-on-local-runner-open' } },
       // An orchestrator: its first usable runner in Settings → Machines order is preselected.
       'start-on-orchestrator': { props: { state: 'start-on-orchestrator' } },
       'start-on-orchestrator-open': { props: { state: 'start-on-orchestrator-open' } },
@@ -276,11 +296,7 @@
 <section
   class="w-full min-w-0 p-4 {scenario === 'sidebar' || startOn ? 'max-w-[300px]' : ''} {startOn
     ? 'ml-auto'
-    : ''} {scenario === 'start-on-open' ||
-  scenario === 'start-on-orchestrator-open' ||
-  scenario === 'start-on-least-busy-open'
-    ? 'min-h-[420px]'
-    : ''}"
+    : ''} {scenario.endsWith('-open') ? 'min-h-[420px]' : ''}"
   data-testid="specialist-fixture"
 >
   {#if scenario === 'compact'}
@@ -290,7 +306,7 @@
       session={welcomeSession}
       onSpecialistChange={(value) => (selected = value)}
     />
-  {:else if scenario === 'start-on-open' || scenario === 'start-on-orchestrator-open' || scenario === 'start-on-least-busy-open'}
+  {:else if scenario.endsWith('-open')}
     <StartOnPicker
       open
       value={startOnMachineId || startOnDefault($startOnOptions$)}

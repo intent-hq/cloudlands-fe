@@ -255,19 +255,28 @@ export function startOnRowsWithCloud(
 }
 
 /**
+ * A Start On id that names the backend's own local runner means the host:
+ * the runner is part of "This computer" and never a row of its own.
+ */
+export function startOnWithoutLocalRunner(id: string, machines: readonly RemoteMachine[]): string {
+  return machines.some((machine) => machine.id === id && machine.localRunner) ? START_ON_HOST : id;
+}
+
+/**
  * A remembered choice while it is still usable, else the default: the first
  * usable row of `rows` (the ordered Start On rows, see {@link startOnDefault}),
  * or the backend without rows.
  */
 export function resolveStartOn(
-  remembered: string | undefined,
+  chosen: string | undefined,
   machines: readonly RemoteMachine[],
   cloud?: StartOnCloud | null,
   rows?: readonly StartOnOption[],
 ): string {
   const fallback = rows ? startOnDefault(rows) : START_ON_BACKEND;
   // No choice yet follows the host's order.
-  if (!remembered) return fallback;
+  if (!chosen) return fallback;
+  const remembered = startOnWithoutLocalRunner(chosen, machines);
   if (remembered === START_ON_HOST)
     return !rows || rows.some((row) => row.id === START_ON_HOST) ? START_ON_HOST : fallback;
   if (startOnCloudMachineId(remembered))

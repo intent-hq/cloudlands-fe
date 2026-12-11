@@ -4,6 +4,7 @@
   type Scene =
     | 'backend'
     | 'remote'
+    | 'local-runner'
     | 'e2b'
     | 'unavailable'
     | 'removed'
@@ -27,6 +28,8 @@
       backend: scene('backend'),
       // The proposer runs on a remote machine.
       remote: scene('remote'),
+      // The proposer runs on the backend's own local runner: this computer.
+      'local-runner': scene('local-runner'),
       // The proposer runs in an E2B sandbox: a new sandbox from the same entry.
       e2b: scene('e2b'),
       // The proposer's machine is unreachable: warning, Apply blocked.
@@ -72,6 +75,7 @@
   const placements: Partial<Record<Scene, unknown>> = {
     backend: { target: 'local', checkout: 'worktree' },
     remote: { target: 'remote', checkout: 'isolated', nodeId: 'd-mac' },
+    'local-runner': { target: 'remote', checkout: 'isolated', nodeId: 'd-runner' },
     e2b: { target: 'e2b', checkout: 'isolated', cloudMachineId: 'e2b-team' },
     unavailable: { target: 'remote', checkout: 'isolated', nodeId: 'd-lab' },
     removed: { target: 'remote', checkout: 'isolated', nodeId: 'd-old' },
@@ -129,6 +133,14 @@
         : [
             startOnPreviewMachine('d-mac', 'Mac mini', 'connected'),
             startOnPreviewMachine('d-lab', 'Lab PC', 'unreachable'),
+            ...(s === 'local-runner'
+              ? [
+                  {
+                    ...startOnPreviewMachine('d-runner', 'This computer (isolated)', 'connected'),
+                    localRunner: true as const,
+                  },
+                ]
+              : []),
           ],
     ),
   );

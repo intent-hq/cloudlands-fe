@@ -101,6 +101,11 @@ export interface RemoteMachine {
   lastConnectedAt?: string;
   /** Only on cloud machine rows (`cloudMachines.list`, `cloudMachine:changed`). */
   cloud?: CloudMachineState;
+  /**
+   * The backend's own local runner (PROTOCOL `methods/nodes.md` → "Local
+   * runners"): part of "This computer", never offered as a place to start on.
+   */
+  localRunner?: true;
 }
 
 /** One `executor.list` entry: a backend this machine is available to. */
@@ -391,6 +396,7 @@ export function parseRemoteMachine(value: unknown): RemoteMachine | null {
     addedAt: value.addedAt,
     ...(lastConnectedAt ? { lastConnectedAt } : {}),
     ...(cloud ? { cloud } : {}),
+    ...(value.localRunner === true ? { localRunner: true as const } : {}),
   };
 }
 

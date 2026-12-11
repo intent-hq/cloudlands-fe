@@ -137,8 +137,7 @@
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import CreateButtonProgress from './initializer/CreateButtonProgress.svelte';
   import WorkspaceCreateButton from './initializer/WorkspaceCreateButton.svelte';
-  import { selectEffectiveStartOn } from '$features/remote-machines/remote-machines-selectors';
-  import { startOnSubmitted } from '$features/remote-machines/start-on';
+  import { selectSubmittedStartOn } from '$features/remote-machines/remote-machines-selectors';
   import InitialAgentPicker from './initializer/InitialAgentPicker.svelte';
   import type { SessionImportSelection } from '$features/session-import/importable-session';
   import {
@@ -2843,10 +2842,7 @@
           // A new repository or a plain folder has no commit for a remote agent to start from.
           startOnMachineId: startOnBackendOnly
             ? ''
-            : startOnSubmitted(
-                startOnMachineId,
-                selectEffectiveStartOn.select(appStore.state, startOnMachineId, selectedProvider),
-              ),
+            : selectSubmittedStartOn.select(appStore.state, startOnMachineId, selectedProvider),
         },
         // The default follows the host's order on the next form, so remember the raw choice.
         rememberStartOn: startOnBackendOnly ? '' : startOnMachineId,
