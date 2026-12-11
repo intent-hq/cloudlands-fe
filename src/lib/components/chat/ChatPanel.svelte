@@ -1524,12 +1524,14 @@
       : undefined;
   });
 
-  function handleQuestionWizardCollapsed(collapsed: boolean): void {
+  /** Returns whether the change was sent; the readable follows on a later store tick. */
+  function handleQuestionWizardCollapsed(collapsed: boolean): boolean {
     const pending = pendingQuestions;
     const consumer = selectQuestionUiConsumer.select(appStore.state, instanceId);
     if (!pending || !consumer || consumer.storageKey !== wizardDraftKey(agentId, pending.messageId))
-      return;
+      return false;
     appStore.dispatch(questionWizardCollapsedChanged(instanceId, consumer.requestId, collapsed));
+    return true;
   }
 
   function handleQuestionWizardDraftChanged(draft: QuestionWizardDraft): void {
@@ -5463,16 +5465,26 @@
 
   // The condensed view lists pending proposals in the composer watch tray
   // instead of floating a pill over the transcript.
-  const proposalsInTray = $derived($condensed$ && !!workspace?.id && showTranscriptUtilityCard);
+  const watchTrayShown = $derived($condensed$ && !!workspace?.id && showTranscriptUtilityCard);
   const trayProposalKey = (ref: PendingProposalRef) => `${ref.messageId}:${ref.proposalId}`;
   const trayProposalTitles$ = $derived(
-    selectPendingProposalTitles(agentId, proposalsInTray ? openPendingProposalRefs : []),
+    selectPendingProposalTitles(agentId, watchTrayShown ? openPendingProposalRefs : []),
   );
   const trayProposals = $derived(
-    (proposalsInTray ? openPendingProposalRefs : []).map((ref, index) => ({
+    (watchTrayShown ? openPendingProposalRefs : []).map((ref, index) => ({
       key: trayProposalKey(ref),
       title: $trayProposalTitles$[index] || m.chat_watchTray_proposalFallback_label(),
     })),
+  );
+  // Questions answered at their source message scroll away as updates arrive;
+  // the composer surface is always in view and needs no tray entry.
+  const trayQuestions = $derived(
+    watchTrayShown && inlinePendingQuestionMessageId && pendingQuestions
+      ? pendingQuestions.questions.map((question) => ({
+          key: question.attachmentId,
+          title: question.question,
+        }))
+      : [],
   );
 
   // Watch pending turns against the transcript viewport. The persistent
@@ -6315,6 +6327,22 @@
   function revealTrayProposal(key: string): void {
     const ref = openPendingProposalRefs.find((candidate) => trayProposalKey(candidate) === key);
     if (ref) void showPendingProposal(ref);
+  }
+
+  function showInlineQuestions(): void {
+    const getContainer = beginScrollNavigation();
+    const wizard = getContainer()?.querySelector<HTMLElement>('[data-question-wizard]');
+    if (!wizard) return;
+    smoothScrollTo(wizard, 'center', undefined, getContainer);
+    questionWizard?.focusQuestion();
+  }
+
+  function revealTrayQuestions(): void {
+    const messageId = inlinePendingQuestionMessageId;
+    if (!messageId) return;
+    // A hidden card that cannot reopen is still worth scrolling to.
+    if (questionWizardCollapsed && !handleQuestionWizardCollapsed(false)) showInlineQuestions();
+    else trayQuestionReveal = messageId;
   }
 
   async function showPendingProposal(ref: PendingProposalRef): Promise<void> {
@@ -7850,6 +7878,28 @@
       if (cancelled || !isActive || attentionFocusRequest?.requestId !== request.requestId) return;
       const focused = action === 'focus-question' ? questionWizard?.focusQuestion() : focusPrompt();
       if (focused) handledAttentionFocus = request.requestId;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  // The question a tray row asked to show. A hidden card reopens on a later
+  // store tick, so scrolling and focus wait until it is open.
+  let trayQuestionReveal = $state<string | null>(null);
+  $effect(() => {
+    const messageId = trayQuestionReveal;
+    if (!messageId) return;
+    if (!isActive || inlinePendingQuestionMessageId !== messageId) {
+      trayQuestionReveal = null;
+      return;
+    }
+    if (questionWizardCollapsed || !questionWizard) return;
+    let cancelled = false;
+    void tick().then(() => {
+      if (cancelled) return;
+      trayQuestionReveal = null;
+      showInlineQuestions();
     });
     return () => {
       cancelled = true;
@@ -10064,6 +10114,8 @@
                   reserveEnd={isActive && showJumpToLatest && !deferTranscriptReveal}
                   proposals={trayProposals}
                   onRevealProposal={revealTrayProposal}
+                  questions={trayQuestions}
+                  onRevealQuestions={revealTrayQuestions}
                   bind:visible={hasVisibleTranscriptUtility}
                 />
               </div>
@@ -10090,7 +10142,7 @@
               </Button>
             </div>
           {:else}
-            {#if offscreenPendingProposalMessageId && !proposalsInTray}
+            {#if offscreenPendingProposalMessageId && !watchTrayShown}
               <div
                 class="flex w-full justify-center px-4 pb-2"
                 data-testid="pending-proposal-chip-slot"

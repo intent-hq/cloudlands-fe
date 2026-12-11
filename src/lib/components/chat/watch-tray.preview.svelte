@@ -1,6 +1,7 @@
 <script module lang="ts">
   import { definePreview } from '$lib/component-catalog/preview-definition';
-  type Category = 'prs' | 'hooks' | 'scripts' | 'agents' | 'proposals' | 'queued' | 'history';
+  type Category =
+    'prs' | 'hooks' | 'scripts' | 'agents' | 'questions' | 'proposals' | 'queued' | 'history';
   type Props = {
     open?: Category;
     manyAgents?: boolean;
@@ -10,6 +11,8 @@
     pair?: boolean;
     /** Pending proposals lead the tray. */
     withProposals?: boolean;
+    /** Pending questions lead the tray, ahead of proposals. */
+    withQuestions?: boolean;
   };
   export const preview = definePreview<Props>({
     id: 'watch-tray',
@@ -25,6 +28,8 @@
       events: { props: { open: 'history' } },
       proposals: { props: { open: 'proposals', withProposals: true } },
       'proposals-closed': { props: { withProposals: true } },
+      questions: { props: { open: 'questions', withQuestions: true, withProposals: true } },
+      'questions-closed': { props: { withQuestions: true, withProposals: true } },
       'agents-many': { props: { open: 'agents', manyAgents: true } },
       attention: { props: { open: 'prs', attention: true } },
       'attention-closed': { props: { attention: true } },
@@ -59,6 +64,7 @@
     only,
     pair = false,
     withProposals = false,
+    withQuestions = false,
   }: Props = $props();
 
   const has = (category: Category) =>
@@ -324,6 +330,16 @@
     { key: 'tray-proposal-docs', title: 'Update the assistant app guide for the watch tray' },
   ];
 
+  const questions = [
+    { key: 'tray-question-scope', title: 'Which checks should run before the release?' },
+    {
+      key: 'tray-question-rollout',
+      title:
+        'Should the watch tray change roll out to every workspace at once, or start with the workspaces that already use the condensed conversation?',
+    },
+    { key: 'tray-question-owner', title: 'Who reviews the release notes?' },
+  ];
+
   function openCategory(node: HTMLElement, category: Category | undefined) {
     if (!category) return;
     const observer = new MutationObserver(tryOpen);
@@ -359,6 +375,7 @@
         historyMessages={has('history') ? historyMessages : []}
         {attention}
         proposals={withProposals ? proposals : []}
+        questions={withQuestions ? questions : []}
       />
     </div>
   {/key}

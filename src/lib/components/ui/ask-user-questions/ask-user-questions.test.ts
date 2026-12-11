@@ -43,6 +43,26 @@ describe('AskUserQuestions', () => {
     expect(view.getByText('Choose an audience')).toBeTruthy();
   });
 
+  it('ignores a repeated Enter or Space on an option, so a held key cannot answer', async () => {
+    const onAnswersChange = vi.fn();
+    const onComplete = vi.fn();
+    const view = render(AskUserQuestions, {
+      props: { questions: [twoQuestions[0]], onAnswersChange, onComplete },
+    });
+    const option = view.getByRole('radio', { name: /Speed/ });
+
+    await fireEvent.keyDown(option, { key: 'Enter', repeat: true });
+    await fireEvent.keyDown(option, { key: ' ', repeat: true });
+    expect(onAnswersChange).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+
+    await fireEvent.keyDown(option, { key: 'Enter' });
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith({
+      priority: expect.objectContaining({ selectedIds: ['speed'] }),
+    });
+  });
+
   it('toggles multi-select answers and submits Continue then Finish', async () => {
     const onComplete = vi.fn();
     const questions = twoQuestions.map((question) => ({ ...question, multiSelect: true }));

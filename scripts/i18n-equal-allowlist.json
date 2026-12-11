@@ -490,5 +490,6 @@
   "settings_intentApps_tier_standard_title": ["de", "fr"],
   "settings_intentApps_auditDialog_code": ["de", "fr"],
   "intentApps_launcher_button_label": ["de", "es"],
-  "intentApps_launcher_list_ariaLabel": ["de", "es"]
+  "intentApps_launcher_list_ariaLabel": ["de", "es"],
+  "chat_watchTray_questions_label": ["fr"]
 }

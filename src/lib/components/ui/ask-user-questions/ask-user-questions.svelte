@@ -769,6 +769,8 @@
                           !event.ctrlKey
                         ) {
                           event.preventDefault();
+                          // A key still held from the control that moved focus here must not answer.
+                          if (event.repeat) return;
                           if (isMulti) toggleMulti(id);
                           else selectSingle(id);
                         }
