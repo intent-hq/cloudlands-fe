@@ -24,6 +24,18 @@ test('defaults to the proposer machine and sends it on Apply', async ({ mount, p
   expect(await applied(page)).toEqual({ target: 'remote', checkout: 'isolated', nodeId: 'd-mac' });
 });
 
+test('a proposer on the local runner starts on this computer', async ({ mount, page }) => {
+  await mount(ProposalStartOnPreview, { props: { state: 'local-runner' } });
+  await expect(machine(page)).toContainText('intent1');
+  await expect(page.getByTestId('proposal-start-on-warning')).toHaveCount(0);
+  await machine(page).click();
+  const popup = page.getByRole('dialog', { name: 'Start on', exact: true });
+  await expect(popup.getByRole('option', { name: /isolated/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await create(page).click();
+  expect(await applied(page)).toEqual({ target: 'local' });
+});
+
 test('defaults to a new sandbox from the same E2B entry', async ({ mount, page }) => {
   await mount(ProposalStartOnPreview, { props: { state: 'e2b' } });
   await expect(machine(page)).toContainText('E2B · Team');

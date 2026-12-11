@@ -15,12 +15,14 @@
     startOnDefault,
     startOnRowsWithCloud,
     startOnSubmitted,
+    startOnWithoutLocalRunner,
     type StartOnPlacement,
   } from '$features/remote-machines/start-on';
   import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
   import {
     selectCurrentBackendLabel,
     selectInitialAgentPlacementSupported,
+    selectRemoteMachines,
     selectRemoteMachinesVisible,
     selectStartOnCloud,
     selectStartOnRows,
@@ -61,6 +63,10 @@
   const remoteVisible$ = selectRemoteMachinesVisible();
   const supported$ = selectInitialAgentPlacementSupported();
   const rows$ = selectStartOnRows();
+  const machines$ = selectRemoteMachines();
+  // A proposer on the backend's own local runner runs on this computer.
+  const chosen = $derived(startOnWithoutLocalRunner(value, $machines$));
+  const chosenDefault = $derived(startOnWithoutLocalRunner(defaultValue, $machines$));
   const providerRefStore = writable<string | undefined>(undefined);
   $effect(() => {
     providerRefStore.set(providerRef);
@@ -88,10 +94,10 @@
   const effective = $derived(
     backendOnly
       ? START_ON_BACKEND
-      : value === START_ON_BACKEND ||
-          (value === START_ON_HOST && !$rows$.some((option) => option.id === START_ON_HOST))
+      : chosen === START_ON_BACKEND ||
+          (chosen === START_ON_HOST && !$rows$.some((option) => option.id === START_ON_HOST))
         ? startOnDefault(startOnRowsWithCloud($rows$, $cloud$))
-        : resolveImplicitE2b(value, $rows$),
+        : resolveImplicitE2b(chosen, $rows$),
   );
   function missingLabelFor(id: string): string {
     const entryId = startOnCloudMachineId(id);
@@ -108,10 +114,10 @@
     enabled &&
       !active &&
       !backendOnly &&
-      defaultValue !== START_ON_BACKEND &&
-      defaultValue !== START_ON_HOST
+      chosenDefault !== START_ON_BACKEND &&
+      chosenDefault !== START_ON_HOST
       ? m.chat_proposalCard_startOnGone_label({
-          machine: missingLabelFor(defaultValue),
+          machine: missingLabelFor(chosenDefault),
           backend: placeLabel,
         })
       : null,
@@ -124,7 +130,7 @@
     unavailable = active && choices.unavailable !== null;
     // With nothing to choose the card starts on the backend: say so, so no payload placement wins.
     placement = active
-      ? (initialAgentPlacement(startOnSubmitted(value, effective), {
+      ? (initialAgentPlacement(startOnSubmitted(chosen, effective), {
           cloudEntries: $cloudEntries$,
           providerOf: (id) => $savedEntries$.find((entry) => entry.id === id)?.provider,
         }) ?? null)

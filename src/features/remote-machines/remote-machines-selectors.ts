@@ -110,7 +110,7 @@ export const selectRemoteMachines = store.createSelector((state): RemoteMachine[
  * The machines Start On may offer: every exposed machine but the backend's own
  * local runner, which "This computer" already stands for.
  */
-export const selectStartOnMachines = store.createSelector((state): RemoteMachine[] =>
+const selectStartOnMachines = store.createSelector((state): RemoteMachine[] =>
   selectRemoteMachines.select(state).filter((machine) => !machine.localRunner),
 );
 
@@ -260,7 +260,7 @@ export const selectEffectiveStartOn = store.createSelector(
     const cloud = startOnCloudFor(state, providerRef);
     return resolveStartOn(
       remembered,
-      selectStartOnMachines.select(state),
+      selectRemoteMachines.select(state),
       cloud,
       startOnRowsWithCloud(selectStartOnRows.select(state), cloud),
     );

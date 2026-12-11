@@ -13,11 +13,10 @@ import { remoteMachinesLoaded } from './remote-machines-slice';
 import {
   selectEffectiveStartOn,
   selectRemoteMachines,
-  selectStartOnMachines,
   selectStartOnOptions,
   selectStartOnVisible,
 } from './remote-machines-selectors';
-import { START_ON_HOST } from './start-on';
+import { START_ON_HOST, startOnWithoutLocalRunner } from './start-on';
 
 const backend: ConnectionRecord = {
   id: 'hub',
@@ -46,7 +45,7 @@ const RUNNER = parseRemoteMachine(
 ) as RemoteMachine;
 const STUDIO = parseRemoteMachine(wire('d-mac', 'Mac Studio')) as RemoteMachine;
 
-function seed(machines: RemoteMachine[]) {
+function seed(machines: RemoteMachine[], machinesFirst = false) {
   store.dispatch(
     connectionsListReceived({
       connections: [backend],
@@ -61,10 +60,11 @@ function seed(machines: RemoteMachine[]) {
       initialAgentPlacement: true,
       machineOrder: true,
       order: [
-        { kind: 'local', name: backend.label },
+        ...(machinesFirst ? [] : [{ kind: 'local' as const, name: backend.label }]),
         ...machines
           .filter((machine) => !machine.localRunner)
           .map((machine) => ({ kind: 'machine' as const, nodeId: machine.id, name: machine.name })),
+        ...(machinesFirst ? [{ kind: 'local' as const, name: backend.label }] : []),
       ],
       localFingerprint: null,
       executorBackends: null,
@@ -95,21 +95,19 @@ describe('Start On with a local runner', () => {
       START_ON_HOST,
       'd-mac',
     ]);
-    expect(selectStartOnMachines.select(store.state).map((machine) => machine.id)).toEqual([
-      'd-mac',
-    ]);
     expect(selectRemoteMachines.select(store.state).map((machine) => machine.id)).toContain(
       'd-runner',
     );
   });
 
-  it('falls back from a remembered runner to the default row', () => {
-    seed([STUDIO, RUNNER]);
+  it('reads a remembered runner as this computer, whatever the order', () => {
+    // A machine leads the order, so the default row is not this computer.
+    seed([STUDIO, RUNNER], true);
 
-    expect(selectEffectiveStartOn.select(store.state, 'd-runner')).toBe(
-      selectEffectiveStartOn.select(store.state, undefined),
-    );
-    expect(selectEffectiveStartOn.select(store.state, 'd-mac')).toBe('d-mac');
+    expect(selectEffectiveStartOn.select(store.state, undefined)).toBe('d-mac');
+    expect(selectEffectiveStartOn.select(store.state, 'd-runner')).toBe(START_ON_HOST);
+    expect(startOnWithoutLocalRunner('d-runner', [STUDIO, RUNNER])).toBe(START_ON_HOST);
+    expect(startOnWithoutLocalRunner('d-mac', [STUDIO, RUNNER])).toBe('d-mac');
   });
 
   it('stays hidden when the runner is the only machine', () => {
