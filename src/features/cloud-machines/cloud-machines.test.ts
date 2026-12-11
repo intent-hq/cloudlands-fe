@@ -20,6 +20,7 @@ import type { AgentSession } from '$shared/types';
 import type { ProviderProfilesState } from '$store/renderer/slices/provider-settings/provider-settings-types';
 import {
   initialAgentPlacement,
+  startOnSubmitted,
   resolveStartOn,
   START_ON_BACKEND,
   START_ON_E2B,
@@ -68,6 +69,9 @@ import {
   liveRunningSeconds,
   sandboxLabel,
 } from './cloud-machines-format';
+
+/** A Start On id the user picked, as sent. */
+const picked = (id: string) => startOnSubmitted(id, id);
 
 describe('wire parsing', () => {
   it('drops a key the backend must never send, and unknown providers', () => {
@@ -236,13 +240,18 @@ describe('Start On', () => {
   });
 
   it('names the entry in the placement only when the backend keeps entries', () => {
-    expect(initialAgentPlacement(START_ON_E2B)).toEqual({ target: 'e2b', checkout: 'isolated' });
-    expect(initialAgentPlacement(startOnCloudId(TEAM_ENTRY.id), { cloudEntries: true })).toEqual({
+    expect(initialAgentPlacement(picked(START_ON_E2B))).toEqual({
+      target: 'e2b',
+      checkout: 'isolated',
+    });
+    expect(
+      initialAgentPlacement(picked(startOnCloudId(TEAM_ENTRY.id)), { cloudEntries: true }),
+    ).toEqual({
       target: 'e2b',
       checkout: 'isolated',
       cloudMachineId: TEAM_ENTRY.id,
     });
-    expect(initialAgentPlacement('d-mac', { cloudEntries: true })).toEqual({
+    expect(initialAgentPlacement(picked('d-mac'), { cloudEntries: true })).toEqual({
       target: 'remote',
       checkout: 'isolated',
       nodeId: 'd-mac',
@@ -564,16 +573,18 @@ describe('Northflank entries', () => {
   it('places a Northflank entry with the provider-neutral target, and E2B as before', () => {
     const providerOf = (id: string) => (id === NORTHFLANK_ENTRY.id ? 'northflank' : 'e2b');
     expect(
-      initialAgentPlacement(startOnCloudId(NORTHFLANK_ENTRY.id), {
+      initialAgentPlacement(picked(startOnCloudId(NORTHFLANK_ENTRY.id)), {
         cloudEntries: true,
         providerOf,
       }),
     ).toEqual({ target: 'cloud', checkout: 'isolated', cloudMachineId: NORTHFLANK_ENTRY.id });
-    expect(initialAgentPlacement(START_ON_E2B, { cloudEntries: true, providerOf })).toEqual({
-      target: 'e2b',
-      checkout: 'isolated',
-      cloudMachineId: 'e2b',
-    });
+    expect(initialAgentPlacement(picked(START_ON_E2B), { cloudEntries: true, providerOf })).toEqual(
+      {
+        target: 'e2b',
+        checkout: 'isolated',
+        cloudMachineId: 'e2b',
+      },
+    );
   });
 
   it('lists a Northflank entry in Start On by provider and name', () => {
@@ -660,7 +671,10 @@ describe('Agent37 entries', () => {
   it('places an Agent37 entry with the provider-neutral target', () => {
     const providerOf = (id: string) => (id === AGENT37_ENTRY.id ? 'agent37' : 'e2b');
     expect(
-      initialAgentPlacement(startOnCloudId(AGENT37_ENTRY.id), { cloudEntries: true, providerOf }),
+      initialAgentPlacement(picked(startOnCloudId(AGENT37_ENTRY.id)), {
+        cloudEntries: true,
+        providerOf,
+      }),
     ).toEqual({ target: 'cloud', checkout: 'isolated', cloudMachineId: AGENT37_ENTRY.id });
   });
 
@@ -783,7 +797,10 @@ describe('Vercel entries', () => {
   it('places a Vercel entry with the provider-neutral target', () => {
     const providerOf = (id: string) => (id === VERCEL_ENTRY.id ? 'vercel' : 'e2b');
     expect(
-      initialAgentPlacement(startOnCloudId(VERCEL_ENTRY.id), { cloudEntries: true, providerOf }),
+      initialAgentPlacement(picked(startOnCloudId(VERCEL_ENTRY.id)), {
+        cloudEntries: true,
+        providerOf,
+      }),
     ).toEqual({ target: 'cloud', checkout: 'isolated', cloudMachineId: VERCEL_ENTRY.id });
   });
 

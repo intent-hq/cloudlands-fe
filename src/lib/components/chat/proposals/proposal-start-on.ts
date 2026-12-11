@@ -16,6 +16,8 @@ import {
   type StartOnOption,
 } from '$features/remote-machines/start-on';
 
+export { resolveImplicitE2b } from '$features/remote-machines/start-on';
+
 type Proposer = Pick<AgentSession, 'placement' | 'nodeId'>;
 
 function nonEmpty(value: unknown): string | undefined {
