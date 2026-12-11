@@ -256,7 +256,7 @@ export const selectInitialAgentPlacementSupported = store.createSelector(
  * in the host's order (`startOnDefault`); the backend ('') while the row is
  * hidden or the create can only start on the backend.
  */
-export const selectResolvedStartOn = store.createSelector(
+const selectResolvedStartOn = store.createSelector(
   (state, chosen?: string, providerRef?: string, backendOnly = false): ResolvedStartOn => {
     const cloud = startOnCloudFor(state, providerRef);
     return resolveStartOnChoice({

@@ -266,6 +266,7 @@ export function startOnWithoutLocalRunner(id: string, machines: readonly RemoteM
  * A remembered choice while it is still usable, else the default: the first
  * usable row of `rows` (the ordered Start On rows, see {@link startOnDefault}),
  * or the backend without rows.
+ * @internal
  */
 export function resolveStartOn(
   chosen: string | undefined,
@@ -288,6 +289,7 @@ export function resolveStartOn(
 /**
  * An E2B stamp without `cloudMachineId` means the only saved entry, else the
  * legacy "e2b" entry (PROTOCOL workspace.md "Proposer placement").
+ * @internal
  */
 export function resolveImplicitE2b(value: string, options: readonly StartOnOption[]): string {
   if (value !== START_ON_E2B || options.some((option) => option.id === START_ON_E2B)) return value;
@@ -309,6 +311,7 @@ export type SubmittedStartOn = string & { readonly [submittedStartOnBrand]: true
  * lands on the host is sent as no placement, so the backend can still pass
  * over the host (a provider turned off there) as it walks its order. Only a
  * host the user picked is sent as `{ target: "local" }`.
+ * @internal
  */
 export function startOnSubmitted(chosen: string | undefined, effective: string): SubmittedStartOn {
   return (
