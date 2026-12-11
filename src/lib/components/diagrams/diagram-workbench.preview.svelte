@@ -18,9 +18,21 @@
    * mounts every case and waits for all of them, whose serial Mermaid renders exceed
    * a loaded runner's readiness budget for specs that need one custom case
    * (intent-hq/intent#8188).
+   *
+   * A component-fit capture (`fit=component`: sandbox:shot, sandbox:probe and the
+   * preview load check) names one state and never scrolls, so it is scoped the same
+   * way. Waiting there for every other case took the load check past this preview's
+   * readiness budget on a shared CI runner and ejected unrelated merge queue entries.
    */
   export const DIAGRAM_WORKBENCH_TARGET_SCOPE_PARAM = 'cases';
   export const DIAGRAM_WORKBENCH_TARGET_SCOPE_VALUE = 'target';
+
+  function mountsTargetCaseOnly(params: URLSearchParams): boolean {
+    return (
+      params.get(DIAGRAM_WORKBENCH_TARGET_SCOPE_PARAM) === DIAGRAM_WORKBENCH_TARGET_SCOPE_VALUE ||
+      params.get('fit') === 'component'
+    );
+  }
 
   function countCases(ids: readonly DiagramWorkbenchCaseId[]) {
     return {
@@ -67,8 +79,7 @@
   let bindingTargets = $state<Partial<Record<DiagramWorkbenchCaseId, string>>>({});
   const targetOnly =
     typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get(DIAGRAM_WORKBENCH_TARGET_SCOPE_PARAM) ===
-      DIAGRAM_WORKBENCH_TARGET_SCOPE_VALUE;
+    mountsTargetCaseOnly(new URLSearchParams(window.location.search));
   const visibleGroups = $derived(
     targetOnly
       ? DIAGRAM_WORKBENCH_CASE_GROUPS.filter((group) =>
