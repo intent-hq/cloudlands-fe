@@ -309,6 +309,7 @@ describe('ssh setup runner: success', () => {
     expect(steps(h.events)).toEqual(['connecting', 'installing', 'starting', 'pairing', 'adding']);
     expect(h.holdLink).toHaveBeenCalledWith(PAIR_URI, 'build-box');
     expect(h.clients[0].commands).toContain(installCommand('backend'));
+    expect(installCommand('backend')).toContain('INTENTD_DAEMON_MODE=full');
     expect(h.clients[0].commands.some((c) => c.startsWith('INTENTD='))).toBe(false);
     expect(logLines(h.events)).toContain(
       'install.sh: waiting for the daemon to respond (first start downloads the daemon binary)...',

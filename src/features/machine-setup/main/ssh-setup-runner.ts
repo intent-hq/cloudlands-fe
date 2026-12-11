@@ -193,7 +193,7 @@ function expandHome(path: string, homeDir: string): string {
 
 /** @internal */
 export function installCommand(target: SshSetupStartParams['target']): string {
-  const mode = target === 'node' ? ' INTENTD_DAEMON_MODE=node' : '';
+  const mode = target === 'node' ? ' INTENTD_DAEMON_MODE=node' : ' INTENTD_DAEMON_MODE=full';
   return (
     `(curl -fsSL ${INSTALL_SCRIPT_URL} || wget -qO- ${INSTALL_SCRIPT_URL}) | ` +
     `INTENTD_INSTALL_SERVICE=1 INTENTD_PAIR=1 INTENTD_LINK_MARKER=1${mode} sh`
