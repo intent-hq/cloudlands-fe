@@ -1,14 +1,7 @@
 <script module lang="ts">
   import { definePreview } from '$lib/component-catalog/preview-definition';
   type Category =
-    | 'prs'
-    | 'hooks'
-    | 'scripts'
-    | 'agents'
-    | 'questions'
-    | 'proposals'
-    | 'queued'
-    | 'history';
+    'prs' | 'hooks' | 'scripts' | 'agents' | 'questions' | 'proposals' | 'queued' | 'history';
   type Props = {
     open?: Category;
     manyAgents?: boolean;

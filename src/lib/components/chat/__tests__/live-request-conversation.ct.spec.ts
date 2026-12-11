@@ -1452,9 +1452,9 @@ test('a pending question scrolled out of view stays reachable from the watch tra
   await expect(wizard).toBeInViewport();
   await expect(component.getByTestId('watch-tray')).toHaveAttribute('data-open', 'false');
   // The keyboard lands in the question, so it can be answered without a pointer.
-  await expect.poll(() => wizard.evaluate((node) => node.contains(document.activeElement))).toBe(
-    true,
-  );
+  await expect
+    .poll(() => wizard.evaluate((node) => node.contains(document.activeElement)))
+    .toBe(true);
 
   await component.update({
     props: {
