@@ -367,6 +367,39 @@ describe('shared pending submission state', () => {
     expect(f.display().processing).toEqual([]);
   });
 
+  // intent-hq/intent#11210: a failed drained turn left its row parked under the next turn.
+  it('drops a failed turn’s processing row when the next turn starts', () => {
+    const f = fixture();
+    const lifecycle = (active: boolean) =>
+      f.store.dispatch(pendingLifecycleObserved(scope, active));
+    f.accept('a');
+    f.event([queued('a')], 'processing');
+    lifecycle(false);
+    expect(f.display().processing.map((s) => s.content)).toEqual(['a']);
+    lifecycle(true);
+    expect(f.display().processing).toEqual([]);
+  });
+
+  it('replaces a failed turn’s processing row with the next drained turn’s rows', () => {
+    const f = fixture();
+    f.accept('a');
+    f.accept('b');
+    f.event([queued('a')], 'processing');
+    f.store.dispatch(pendingLifecycleObserved(scope, false));
+    f.event([queued('b')], 'processing');
+    expect(f.display().processing.map((s) => s.content)).toEqual(['b']);
+  });
+
+  it('keeps processing rows while their own turn is still running', () => {
+    const f = fixture();
+    f.accept('a');
+    f.accept('b');
+    f.event([queued('a')], 'processing');
+    f.store.dispatch(pendingLifecycleObserved(scope, true));
+    f.event([queued('b')], 'processing');
+    expect(f.display().processing.map((s) => s.content)).toEqual(['a', 'b']);
+  });
+
   it('keeps uncertain delivery visible through empty snapshots until matching evidence arrives', () => {
     const f = fixture();
     f.accept('a', 'conversation');

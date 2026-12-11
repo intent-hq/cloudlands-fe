@@ -139,8 +139,10 @@ function observe(
         typeof row.position === 'number' &&
         evidenceSubmissionIds(row, entry.scope.principalId).length > 0,
     );
+    // Rows from an attempt that already ended never belong to the newly drained turn.
+    const retained = entry.attemptActive ? getItems(entry.processing) : [];
     processing = createCollection('id', [
-      ...getItems(entry.processing).filter((row) => !snapshots.some((s) => s.id === row.id)),
+      ...retained.filter((row) => !snapshots.some((s) => s.id === row.id)),
       ...snapshots,
     ]);
   }
@@ -359,6 +361,12 @@ pendingSubmissionsReducer.with(pendingLifecycleObserved, (state, { payload: [sco
     historyFresh: false,
     refreshNeeded: true,
     attemptActive: active,
+    // A new turn after an ended one: the ended turn's rows are in history or requeued by now,
+    // and keeping them would lend this turn's status to a stale row (intent-hq/intent#11210).
+    processing:
+      active && !entry.attemptActive
+        ? createCollection('id', [] as QueuedMessage[])
+        : entry.processing,
   })),
 );
 pendingSubmissionsReducer.with(pendingReadStarted, (state, { payload: [read] }) =>
