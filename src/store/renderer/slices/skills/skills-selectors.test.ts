@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
 import type { StoreState } from '../../types';
 import {
   selectAgentSkillsMachine,
@@ -64,5 +65,28 @@ describe('skills selectors', () => {
 
     capabilities.value = {};
     expect(selectAgentSkillsMachine.select(state, 'remote')).toBeUndefined();
+  });
+
+  it("names the host for an agent on the backend's own local runner", () => {
+    const state = {
+      skills: { byWorkspaceId: {}, byAgentId: {} },
+      agentSessions: {
+        byAgentId: {
+          isolated: { nodeId: 'node-runner', nodeName: 'This computer (isolated)' },
+          remote: { nodeId: 'node-1', nodeName: 'Mac Studio' },
+        },
+      },
+      remoteMachines: {
+        machines: {
+          'node-runner': { id: 'node-runner', localRunner: true },
+          'node-1': { id: 'node-1' },
+        },
+      },
+      connections: { windowBackendId: LOCAL_CONNECTION_ID },
+    } as unknown as StoreState;
+
+    capabilities.value = { remoteAgentSkills: 1 };
+    expect(selectAgentSkillsMachine.select(state, 'isolated')).toBe('This computer');
+    expect(selectAgentSkillsMachine.select(state, 'remote')).toBe('Mac Studio');
   });
 });

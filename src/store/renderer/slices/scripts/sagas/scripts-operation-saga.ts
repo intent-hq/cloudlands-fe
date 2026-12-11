@@ -364,7 +364,7 @@ function* machineFailureMessage(
   const machine = yield* selectRemoteMachine.effect(run?.nodeId);
   const backend = yield* selectCurrentBackendLabel.effect();
   const name = run
-    ? machineRunLocation(run, agent, machine).name
+    ? machineRunLocation(run, agent, machine, backend).name
     : m.remoteAgent_location_unknownMachine();
   return remoteMachineFailureMessage(failure, { machine: name, backend });
 }

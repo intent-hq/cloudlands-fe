@@ -163,9 +163,11 @@
     agentMachineChipLabel,
     agentMachineLocation,
     machineLocation,
+    showsMachineChip,
   } from '$features/remote-machines/agent-location';
   import {
     selectDefaultHasOverrides,
+    selectLocalRunnerHostLabel,
     selectRemoteMachine,
     selectRemoteMachines,
     selectRemoteMachineOperations,
@@ -608,6 +610,7 @@
   // machines (no machine report to list) and for a revoked machine.
   const remoteNodeId$ = writable('');
   const remoteMachine$ = selectRemoteMachine(remoteNodeId$);
+  const hostLabel$ = selectLocalRunnerHostLabel(remoteNodeId$);
   const remoteMachinesVisible$ = selectRemoteMachinesVisible();
   const remoteSwitchSupport$ = selectRemoteModelSwitchSupport(workspaceIdStore);
   const defaultRemoteIncompatibility$ =
@@ -618,9 +621,9 @@
   const remoteLocation = $derived(
     agentId
       ? !isGuestLocked && $agentSession$?.id === agentId
-        ? agentMachineLocation($agentSession$, $remoteMachine$)
+        ? agentMachineLocation($agentSession$, $remoteMachine$, $hostLabel$)
         : null
-      : machineLocation(machineId ?? '', $remoteMachine$),
+      : machineLocation(machineId ?? '', $remoteMachine$, $hostLabel$),
   );
   $effect(() => {
     remoteNodeId$.set(remoteLocation?.nodeId ?? '');
@@ -2783,7 +2786,7 @@
         >{triggerLabel}</span
       >
       {#if remoteLocation}
-        {#if showMachine}
+        {#if showMachine && showsMachineChip(remoteLocation)}
           <span
             class="inline-flex min-w-[0.875rem]! max-w-28 shrink-[4] items-center gap-1 overflow-hidden text-subtle"
             aria-hidden="true"
@@ -2823,7 +2826,7 @@
         {/if}
         <span class="text-xs truncate">{triggerLabel}</span>
         {#if remoteLocation}
-          {#if showMachine}
+          {#if showMachine && showsMachineChip(remoteLocation)}
             <span
               class="inline-flex min-w-[0.875rem]! max-w-28 shrink-[4] items-center gap-1 overflow-hidden text-xs text-subtle"
               aria-hidden="true"
@@ -3096,7 +3099,7 @@
             >{triggerLabel}</span
           >
           {#if remoteLocation}
-            {#if showMachine}
+            {#if showMachine && showsMachineChip(remoteLocation)}
               <span
                 class="inline-flex min-w-[0.875rem]! max-w-28 shrink-[4] items-center gap-1 overflow-hidden text-subtle"
                 aria-hidden="true"

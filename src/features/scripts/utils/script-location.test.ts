@@ -82,6 +82,15 @@ describe('machineRunLocation', () => {
     });
   });
 
+  it("names the host for a run on the backend's own local runner", () => {
+    const runner = machine({ name: 'This computer (isolated)', localRunner: true });
+    const onRunner = agent({ nodeName: 'This computer (isolated)' });
+    expect(machineRunLocation(run, onRunner, runner, 'devbox')).toMatchObject({
+      name: 'devbox',
+      host: true,
+    });
+  });
+
   it('ignores an agent placed on a different machine', () => {
     expect(
       machineRunLocation(run, agent({ nodeId: 'node-other', nodeName: 'Other' }), null),

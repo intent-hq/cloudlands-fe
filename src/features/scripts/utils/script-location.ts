@@ -64,9 +64,10 @@ export function machineRunLocation(
   run: Pick<ScriptMachineRun, 'nodeId'>,
   agent?: AgentSession | null,
   machine?: RemoteMachine | null,
+  hostLabel?: string | null,
 ): AgentMachineLocation {
   // A machine run always names its node (`scriptMachineRuns` drops runs without one).
-  const location = machineLocation(run.nodeId, machine) ?? {
+  const location = machineLocation(run.nodeId, machine, hostLabel) ?? {
     nodeId: run.nodeId,
     name: m.remoteAgent_location_unknownMachine(),
     platform: null,
