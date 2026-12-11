@@ -1,4 +1,5 @@
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
+import type { QueuedMessage } from '$shared/types';
 import { store } from '../../store';
 import type { AppSelector } from '../../types';
 import { selectAgentQueueMessages } from '../agent-queue/agent-queue-selectors';
@@ -34,12 +35,36 @@ export const selectPendingSubmissionEntry: AppSelector<
   },
 );
 
+const EMPTY_ENTRY_KEY = {};
+const submissionDisplayCache = new WeakMap<
+  object,
+  WeakMap<QueuedMessage[], ReturnType<typeof projectPendingSubmissions>>
+>();
+
+function cachedProjectPendingSubmissions(
+  entry: PendingSubmissionEntry | undefined,
+  confirmedQueue: QueuedMessage[],
+): ReturnType<typeof projectPendingSubmissions> {
+  const entryKey = entry ?? EMPTY_ENTRY_KEY;
+  let byQueue = submissionDisplayCache.get(entryKey);
+  if (!byQueue) {
+    byQueue = new WeakMap();
+    submissionDisplayCache.set(entryKey, byQueue);
+  }
+  let cached = byQueue.get(confirmedQueue);
+  if (!cached) {
+    cached = projectPendingSubmissions(entry, confirmedQueue);
+    byQueue.set(confirmedQueue, cached);
+  }
+  return cached;
+}
+
 export const selectPendingSubmissionDisplay: AppSelector<
   ReturnType<typeof projectPendingSubmissions>,
   [scope: SubmissionScope]
 > = store.createSelector<[scope: SubmissionScope], ReturnType<typeof projectPendingSubmissions>>(
   (state, scope) =>
-    projectPendingSubmissions(
+    cachedProjectPendingSubmissions(
       selectPendingSubmissionEntry.select(state, scope),
       selectAgentQueueMessages.select(state, scope.agentId, scope.workspaceId),
     ),
@@ -65,7 +90,7 @@ export const selectAgentSubmissionDisplay = store.createSelector(
     const display =
       scope?.workspaceId === workspaceId
         ? selectPendingSubmissionDisplay.select(state, scope)
-        : projectPendingSubmissions(
+        : cachedProjectPendingSubmissions(
             undefined,
             selectAgentQueueMessages.select(state, agentId, workspaceId),
           );

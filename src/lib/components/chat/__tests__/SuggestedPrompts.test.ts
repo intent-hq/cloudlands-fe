@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceId } from '$shared/types/branded-ids';
 import SuggestedPrompts from '../SuggestedPrompts.svelte';
@@ -351,5 +351,69 @@ describe('SuggestedPrompts', () => {
       ]);
       expect(screen.getByRole('button', { name: 'Merge #1 then note.' })).toBeTruthy();
     });
+  });
+
+  it('keeps row hover highlight when prompts re-render with a fresh array reference', async () => {
+    const ROW_HEIGHT = 28;
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const indexAttr = this.getAttribute('data-list-index');
+        if (indexAttr !== null) {
+          const index = Number(indexAttr);
+          const top = index * ROW_HEIGHT;
+          return {
+            x: 0,
+            y: top,
+            top,
+            left: 0,
+            right: 320,
+            bottom: top + ROW_HEIGHT,
+            width: 320,
+            height: ROW_HEIGHT,
+            toJSON: () => ({}),
+          };
+        }
+        return {
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: 320,
+          bottom: ROW_HEIGHT * 2,
+          width: 320,
+          height: ROW_HEIGHT * 2,
+          toJSON: () => ({}),
+        };
+      });
+
+    try {
+      const onSelect = vi.fn();
+      const { container, rerender } = render(SuggestedPrompts, {
+        props: {
+          prompts: ['First prompt', 'Second prompt'],
+          onSelect,
+        },
+      });
+
+      const secondItem = container.querySelector<HTMLElement>('[data-list-index="1"]')!;
+      await fireEvent.pointerEnter(secondItem, { clientX: 40, clientY: ROW_HEIGHT + 10 });
+      await fireEvent.pointerMove(secondItem, { clientX: 40, clientY: ROW_HEIGHT + 10 });
+
+      await waitFor(() => {
+        expect(secondItem.getAttribute('data-highlighted')).toBe('true');
+        expect(container.querySelector('[data-proximity-highlight="hover"]')).not.toBeNull();
+      });
+
+      await rerender({
+        prompts: ['First prompt', 'Second prompt'],
+        onSelect,
+      });
+
+      expect(secondItem.getAttribute('data-highlighted')).toBe('true');
+      expect(container.querySelector('[data-proximity-highlight="hover"]')).not.toBeNull();
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 });

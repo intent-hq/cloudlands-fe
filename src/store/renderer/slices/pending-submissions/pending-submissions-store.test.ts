@@ -275,4 +275,39 @@ describe('pending submissions with the production renderer store', () => {
         .conversation.map((s) => s.content),
     ).toEqual(['new lifetime']);
   });
+
+  it('keeps submission display references stable across unrelated store dispatches', () => {
+    const store = fixture();
+    const emptyBefore = selectAgentSubmissionDisplay.select(store.state, 'agent', 'workspace');
+    store.dispatch(setWorkspaceEntity({ id: 'unrelated', myRole: 'owner' } as Workspace));
+    const emptyAfter = selectAgentSubmissionDisplay.select(store.state, 'agent', 'workspace');
+    expect(emptyAfter).toBe(emptyBefore);
+
+    const timestamp = '2026-10-07T06:00:00.123456Z';
+    store.dispatch(
+      replaceAgentQueue(
+        'agent',
+        [{ id: 'q1', turnId: 't1', content: 'Queued', position: 0, queuedAt: timestamp }],
+        'workspace',
+      ),
+    );
+    const queuedBefore = selectAgentSubmissionDisplay.select(store.state, 'agent', 'workspace');
+    expect(queuedBefore).not.toBe(emptyBefore);
+    store.dispatch(setWorkspaceEntity({ id: 'unrelated-2', myRole: 'owner' } as Workspace));
+    expect(selectAgentSubmissionDisplay.select(store.state, 'agent', 'workspace')).toBe(
+      queuedBefore,
+    );
+
+    const admitted = admitAgentSubmission(store, 'agent', 'workspace', 1, {
+      content: 'Pending',
+      destination: 'conversation',
+    })!;
+    const pendingBefore = selectAgentSubmissionDisplay.select(store.state, 'agent', 'workspace');
+    expect(pendingBefore).not.toBe(queuedBefore);
+    store.dispatch(setWorkspaceEntity({ id: 'unrelated-3', myRole: 'owner' } as Workspace));
+    expect(selectAgentSubmissionDisplay.select(store.state, 'agent', 'workspace')).toBe(
+      pendingBefore,
+    );
+    expect(selectPendingSubmissionDisplay.select(store.state, admitted.scope)).toBe(pendingBefore);
+  });
 });

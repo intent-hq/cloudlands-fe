@@ -128,3 +128,43 @@ test('selection does not change without the owner accepting it', async ({ mount,
   await expect(beta).toHaveAttribute('aria-selected', 'true');
   await expectSelectionMatchesOwner(page);
 });
+
+test('hover highlight persists when items refresh while the pointer stays still', async ({
+  mount,
+  page,
+}, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(CollectionStateHarness, { props: { count: 3 } });
+  const list = page.getByRole('list');
+  const row1 = list.locator('[data-list-index="1"]');
+  const box = await row1.boundingBox();
+  expect(box).not.toBeNull();
+
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  const highlight = list.locator('[data-proximity-highlight="hover"]');
+  await expect(row1).toHaveAttribute('data-highlighted', 'true');
+  await expect(highlight).toBeVisible();
+
+  await component.update({ props: { count: 4 } });
+
+  await expect(row1).toHaveAttribute('data-highlighted', 'true');
+  await expect(highlight).toBeVisible();
+  await expect
+    .poll(async () => {
+      const target = await row1.boundingBox();
+      const fill = await highlight.boundingBox();
+      if (!target || !fill) return Infinity;
+      return Math.max(
+        Math.abs(fill.y - target.y),
+        Math.abs(fill.x - target.x),
+        Math.abs(fill.width - target.width),
+        Math.abs(fill.height - target.height),
+      );
+    })
+    .toBeLessThan(1);
+
+  await testInfo.attach('hover-persists-after-refresh', {
+    body: await list.screenshot({ path: testInfo.outputPath('hover-persists-after-refresh.png') }),
+    contentType: 'image/png',
+  });
+});

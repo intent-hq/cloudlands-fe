@@ -166,4 +166,46 @@ describe('collection pattern', () => {
     expect(list?.getAttribute('data-virtualized')).toBe('true');
     expect(virtualized.container.querySelectorAll('[data-list-index]').length).toBeLessThan(205);
   });
+
+  it('preserves proximity hover highlight when items update while the list stays non-empty', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const indexAttr = this.getAttribute('data-list-index');
+      if (indexAttr !== null) {
+        return rect(Number(indexAttr) * 48);
+      }
+      return {
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 240,
+        bottom: 192,
+        width: 240,
+        height: 192,
+        toJSON: () => ({}),
+      };
+    });
+
+    const view = render(CollectionStateHarness, { props: { count: 3 } });
+    const row1 = view.container.querySelector<HTMLElement>('[data-list-index="1"]')!;
+    await fireEvent.pointerEnter(row1, { clientX: 40, clientY: 64 });
+    await fireEvent.pointerMove(row1, { clientX: 40, clientY: 64 });
+
+    await waitFor(() => {
+      expect(row1.getAttribute('data-highlighted')).toBe('true');
+      expect(view.container.querySelector('[data-proximity-highlight="hover"]')).not.toBeNull();
+    });
+
+    await view.rerender({ count: 4 });
+
+    expect(
+      view.container.querySelector('[data-list-index="1"]')?.getAttribute('data-highlighted'),
+    ).toBe('true');
+    expect(view.container.querySelector('[data-proximity-highlight="hover"]')).not.toBeNull();
+
+    await view.rerender({ count: 0 });
+    expect(view.container.querySelector('[data-proximity-highlight="hover"]')).toBeNull();
+  });
 });
