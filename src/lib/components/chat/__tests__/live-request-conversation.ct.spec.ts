@@ -1400,9 +1400,8 @@ test('an authoritative pending question stays outside quiet groups with one reac
   ).toBeVisible();
 });
 
-test('a pending question scrolled out of view stays reachable from the watch tray', async ({
-  mount,
-}, info) => {
+// Enough earlier turns that the pending question leaves a 620px panel scrolled to the top.
+const questionAfterLongHistory = () => {
   const history = Array.from({ length: 12 }, (_, index) => [
     message(`tray-human-${index}`, 'user', `Earlier request ${index + 1}.`, {
       fromPrincipalId: 'local-user',
@@ -1410,26 +1409,21 @@ test('a pending question scrolled out of view stays reachable from the watch tra
     message(`tray-answer-${index}`, 'assistant', `Original earlier reply ${index + 1}.`),
   ]).flat();
   const question = pendingQuestion();
-  const messages = [...history, ...sourceMessages(), question];
-  const component = await mount(ChatViewportFillHost, {
-    props: {
-      liveMessages: messages,
-      pendingQuestionMessageId: question.id,
-      condensed: true,
-      height: 620,
-    },
-  });
-  const viewport = component.getByTestId('chat-transcript-scroll-viewport');
-  const wizard = component.locator('[data-question-wizard]');
-  const tab = component.locator(
-    '[data-testid="watch-tray-category"][data-watch-category="questions"]',
-  );
-  const rows = component
-    .locator('[data-testid="watch-tray-panel"][data-watch-category="questions"]')
-    .getByTestId('watch-tray-row');
-  await expect(wizard).toBeInViewport();
-  await expect(tab).toBeVisible();
+  return { question, messages: [...history, ...sourceMessages(), question] };
+};
 
+const questionTray = (component: Locator) => ({
+  wizard: component.locator('[data-question-wizard]'),
+  tab: component.locator('[data-testid="watch-tray-category"][data-watch-category="questions"]'),
+  rows: component
+    .locator('[data-testid="watch-tray-panel"][data-watch-category="questions"]')
+    .getByTestId('watch-tray-row'),
+});
+
+/** Scroll the inline question away, then open its tray list with the keyboard. */
+async function openQuestionsTrayOffscreen(component: Locator) {
+  const { wizard, tab, rows } = questionTray(component);
+  const viewport = component.getByTestId('chat-transcript-scroll-viewport');
   await wheelUntilScrolled(viewport, {
     deltaY: -(await viewport.evaluate((node) => node.scrollHeight)),
   });
@@ -1438,23 +1432,49 @@ test('a pending question scrolled out of view stays reachable from the watch tra
   await tab.press('Enter');
   await expect(tab).toHaveAttribute('aria-expanded', 'true');
   await expect(rows).toHaveCount(1);
+}
+
+async function activateQuestionRow(component: Locator) {
+  const { rows } = questionTray(component);
+  await expect(async () => {
+    await rows.focus();
+    await expect(rows).toBeFocused({ timeout: 500 });
+  }).toPass();
+  await rows.press('Enter');
+  await expect(component.getByTestId('watch-tray')).toHaveAttribute('data-open', 'false');
+}
+
+test('a pending question scrolled out of view stays reachable from the watch tray', async ({
+  mount,
+}, info) => {
+  const { question, messages } = questionAfterLongHistory();
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      liveMessages: messages,
+      pendingQuestionMessageId: question.id,
+      condensed: true,
+      height: 620,
+    },
+  });
+  const { wizard, tab, rows } = questionTray(component);
+  await expect(wizard).toBeInViewport();
+  await expect(tab).toBeVisible();
+
+  await openQuestionsTrayOffscreen(component);
   await expect(rows).toContainText('Keep yours or allow the agent to overwrite it?');
   await info.attach('live-request-questions-tray.png', {
     body: await component.screenshot(),
     contentType: 'image/png',
   });
 
-  await expect(async () => {
-    await rows.focus();
-    await expect(rows).toBeFocused({ timeout: 500 });
-  }).toPass();
-  await rows.press('Enter');
+  await activateQuestionRow(component);
   await expect(wizard).toBeInViewport();
-  await expect(component.getByTestId('watch-tray')).toHaveAttribute('data-open', 'false');
   // The keyboard lands in the question, so it can be answered without a pointer.
   await expect
     .poll(() => wizard.evaluate((node) => node.contains(document.activeElement)))
     .toBe(true);
+  // Landing there answers nothing.
+  await expect(wizard.locator('[aria-checked="true"]')).toHaveCount(0);
 
   await component.update({
     props: {
@@ -1466,6 +1486,32 @@ test('a pending question scrolled out of view stays reachable from the watch tra
     },
   });
   await expect(tab).toHaveCount(0);
+});
+
+test('a hidden pending question reopens with keyboard focus from the watch tray', async ({
+  mount,
+}) => {
+  const { question, messages } = questionAfterLongHistory();
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      liveMessages: messages,
+      pendingQuestionMessageId: question.id,
+      condensed: true,
+      height: 620,
+    },
+  });
+  const { wizard } = questionTray(component);
+  const card = component.getByTestId('question-wizard-card');
+  await expect(card).toBeInViewport();
+  await wizard.getByRole('button', { name: 'Hide', exact: true }).click();
+  await expect(card).toHaveCount(0);
+
+  await openQuestionsTrayOffscreen(component);
+  await activateQuestionRow(component);
+  await expect(card).toBeInViewport();
+  await expect
+    .poll(() => wizard.evaluate((node) => node.contains(document.activeElement)))
+    .toBe(true);
 });
 
 test('inline decision choices stay open while the user has an unfinished composer draft', async ({
