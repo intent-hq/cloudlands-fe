@@ -18,6 +18,8 @@
     | 'remote-start-timeout'
     | 'machine-unreachable'
     | 'machine-revoked'
+    | 'local-runner'
+    | 'local-runner-unreachable'
     | 'picker'
     | 'picker-stale'
     | 'picker-missing'
@@ -74,6 +76,10 @@
       'remote-start-timeout': sceneState('remote-start-timeout'),
       'machine-unreachable': sceneState('machine-unreachable'),
       'machine-revoked': sceneState('machine-revoked'),
+      // An agent on the host's own local runner reads as on the host: no badge or chip
+      // while the runner is reachable, the host's name when it is not.
+      'local-runner': sceneState('local-runner'),
+      'local-runner-unreachable': sceneState('local-runner-unreachable'),
       picker: sceneState('picker'),
       'picker-stale': sceneState('picker-stale'),
       'picker-missing': sceneState('picker-missing'),
@@ -164,6 +170,8 @@
   const T = '2026-11-02T08:00:00.000Z';
   const MAC = 'node-mac-mini';
   const BOX = 'node-build-box';
+  const RUNNER = 'node-local-runner';
+  const isLocalRunnerScene = (s: Scene) => s.startsWith('local-runner');
 
   const machine = (
     id: string,
@@ -566,6 +574,16 @@
       nodeState: 'offline',
       updatedAt: '2026-11-02T06:10:00.000Z',
     }),
+    ...(isLocalRunnerScene(s)
+      ? [
+          agent('ral-runner', 'Schema migrator', {
+            ...remote(RUNNER, 'This computer (isolated)', 'linux', 'x86_64'),
+            effectiveIsolation: 'isolated',
+            ...(s === 'local-runner-unreachable' ? { nodeState: 'offline' as const } : {}),
+            updatedAt: '2026-11-02T08:28:00.000Z',
+          }),
+        ]
+      : []),
   ];
 
   const selectedAgentId = $derived(
@@ -575,7 +593,9 @@
         ? 'ral-local'
         : scene === 'machine-unreachable'
           ? 'ral-box'
-          : 'ral-mac',
+          : isLocalRunnerScene(scene)
+            ? 'ral-runner'
+            : 'ral-mac',
   );
   const agents = $derived(agentsFor(scene));
   const e2bQueued = $derived(!!E2B_ERRORS[scene] && scene !== 'e2b-bootstrap-not-queued');
@@ -716,6 +736,20 @@
               }
             : mac,
           machine(BOX, 'Build box', 'linux', 'x86_64', 'unreachable'),
+          ...(isLocalRunnerScene(s)
+            ? [
+                {
+                  ...machine(
+                    RUNNER,
+                    'This computer (isolated)',
+                    'linux',
+                    'x86_64',
+                    s === 'local-runner-unreachable' ? 'unreachable' : 'connected',
+                  ),
+                  localRunner: true as const,
+                },
+              ]
+            : []),
         ],
         localFingerprint: null,
         executorBackends: null,
