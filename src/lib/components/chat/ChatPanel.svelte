@@ -5463,16 +5463,26 @@
 
   // The condensed view lists pending proposals in the composer watch tray
   // instead of floating a pill over the transcript.
-  const proposalsInTray = $derived($condensed$ && !!workspace?.id && showTranscriptUtilityCard);
+  const watchTrayShown = $derived($condensed$ && !!workspace?.id && showTranscriptUtilityCard);
   const trayProposalKey = (ref: PendingProposalRef) => `${ref.messageId}:${ref.proposalId}`;
   const trayProposalTitles$ = $derived(
-    selectPendingProposalTitles(agentId, proposalsInTray ? openPendingProposalRefs : []),
+    selectPendingProposalTitles(agentId, watchTrayShown ? openPendingProposalRefs : []),
   );
   const trayProposals = $derived(
-    (proposalsInTray ? openPendingProposalRefs : []).map((ref, index) => ({
+    (watchTrayShown ? openPendingProposalRefs : []).map((ref, index) => ({
       key: trayProposalKey(ref),
       title: $trayProposalTitles$[index] || m.chat_watchTray_proposalFallback_label(),
     })),
+  );
+  // Questions answered at their source message scroll away as updates arrive;
+  // the composer surface is always in view and needs no tray entry.
+  const trayQuestions = $derived(
+    watchTrayShown && inlinePendingQuestionMessageId && pendingQuestions
+      ? pendingQuestions.questions.map((question) => ({
+          key: question.attachmentId,
+          title: question.question,
+        }))
+      : [],
   );
 
   // Watch pending turns against the transcript viewport. The persistent
@@ -6315,6 +6325,17 @@
   function revealTrayProposal(key: string): void {
     const ref = openPendingProposalRefs.find((candidate) => trayProposalKey(candidate) === key);
     if (ref) void showPendingProposal(ref);
+  }
+
+  async function revealTrayQuestions(): Promise<void> {
+    if (!inlinePendingQuestionMessageId) return;
+    if (questionWizardCollapsed) handleQuestionWizardCollapsed(false);
+    const getContainer = beginScrollNavigation();
+    await tick();
+    const wizard = getContainer()?.querySelector<HTMLElement>('[data-question-wizard]');
+    if (!wizard) return;
+    smoothScrollTo(wizard, 'center', undefined, getContainer);
+    questionWizard?.focusQuestion();
   }
 
   async function showPendingProposal(ref: PendingProposalRef): Promise<void> {
@@ -10064,6 +10085,8 @@
                   reserveEnd={isActive && showJumpToLatest && !deferTranscriptReveal}
                   proposals={trayProposals}
                   onRevealProposal={revealTrayProposal}
+                  questions={trayQuestions}
+                  onRevealQuestions={revealTrayQuestions}
                   bind:visible={hasVisibleTranscriptUtility}
                 />
               </div>
@@ -10090,7 +10113,7 @@
               </Button>
             </div>
           {:else}
-            {#if offscreenPendingProposalMessageId && !proposalsInTray}
+            {#if offscreenPendingProposalMessageId && !watchTrayShown}
               <div
                 class="flex w-full justify-center px-4 pb-2"
                 data-testid="pending-proposal-chip-slot"

@@ -112,6 +112,10 @@
     proposals?: Array<{ key: string; title: string }>;
     /** Bring a listed proposal's card into view. */
     onRevealProposal?: (key: string) => void;
+    /** Pending questions answered in the transcript; the tray lists one row per question. */
+    questions?: Array<{ key: string; title: string }>;
+    /** Bring the pending questions into view. */
+    onRevealQuestions?: () => void;
     attention?: boolean;
     forceExpanded?: boolean;
     revealKey?: string;
@@ -149,6 +153,8 @@
     reserveEnd = true,
     proposals = [],
     onRevealProposal,
+    questions = [],
+    onRevealQuestions,
     attention = false,
     forceExpanded = false,
     revealKey,
@@ -269,11 +275,13 @@
       : $agentSubscriptionLane$.visible || hasHooks || hasPrs || hasScripts || hasWorkers,
   );
   const hasProposals = $derived(tray && proposals.length > 0);
+  const hasQuestions = $derived(tray && questions.length > 0);
   const hasSubscriptions = $derived(
     hasEventSubscriptions ||
       (grouped && (pendingCount > 0 || historyCount > 0)) ||
       needsAttention ||
-      hasProposals,
+      hasProposals ||
+      hasQuestions,
   );
   const totalCount = $derived(
     isolatedPreview
@@ -391,7 +399,7 @@
   const trayCategories = $derived.by((): WatchTrayCategory[] => {
     if (isolatedPreview)
       return [
-        proposalCategory(),
+        ...decisionCategories(),
         {
           id: 'preview',
           label: m.chat_request_watching_label(),
@@ -402,7 +410,7 @@
         ...queueAndHistory(),
       ];
     return [
-      proposalCategory(),
+      ...decisionCategories(),
       {
         id: 'prs',
         label: m.chat_watchTray_prs_label(),
@@ -464,21 +472,36 @@
       ...queueAndHistory(),
     ];
   });
-  // Leads the tray: each proposal waits for the user's decision.
-  function proposalCategory(): WatchTrayCategory {
-    return {
-      id: 'proposals',
-      label: m.chat_watchTray_proposals_label(),
-      count: countLabel(proposals.length),
-      attention: hasProposals,
-      visible: hasProposals,
-      title: titleFor(
-        proposals.length,
-        m.chat_watchTray_proposalsTitle_one,
-        m.chat_watchTray_proposalsTitle_many,
-      ),
-      content: proposalRows,
-    };
+  // Lead the tray: each question and proposal waits for the user's decision.
+  function decisionCategories(): WatchTrayCategory[] {
+    return [
+      {
+        id: 'questions',
+        label: m.chat_watchTray_questions_label(),
+        count: countLabel(questions.length),
+        attention: hasQuestions,
+        visible: hasQuestions,
+        title: titleFor(
+          questions.length,
+          m.chat_watchTray_questionsTitle_one,
+          m.chat_watchTray_questionsTitle_many,
+        ),
+        content: questionRows,
+      },
+      {
+        id: 'proposals',
+        label: m.chat_watchTray_proposals_label(),
+        count: countLabel(proposals.length),
+        attention: hasProposals,
+        visible: hasProposals,
+        title: titleFor(
+          proposals.length,
+          m.chat_watchTray_proposalsTitle_one,
+          m.chat_watchTray_proposalsTitle_many,
+        ),
+        content: proposalRows,
+      },
+    ];
   }
   function queueAndHistory(): WatchTrayCategory[] {
     return [
@@ -773,6 +796,16 @@
       watchId={`proposal-${proposal.key}`}
       closesTray
       onclick={() => onRevealProposal?.(proposal.key)}
+    />
+  {/each}
+{/snippet}
+{#snippet questionRows()}
+  {#each questions as question (question.key)}
+    <WatchPill
+      label={question.title}
+      watchId={`question-${question.key}`}
+      closesTray
+      onclick={() => onRevealQuestions?.()}
     />
   {/each}
 {/snippet}
