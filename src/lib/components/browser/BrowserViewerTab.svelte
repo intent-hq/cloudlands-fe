@@ -37,6 +37,8 @@
     scriptRecovery?: BrowserScriptRecovery;
     /** Incremented when a restarted backing script becomes ready so the page retries. */
     reloadToken?: number;
+    /** Updated target URL when a restarted backing script moved to a new port/origin. */
+    reloadTargetUrl?: string;
     /**
      * Forward a navigation to the host (`browser.navigateTab`). A returned
      * promise that rejects means the host stayed put; the mirror then
@@ -59,6 +61,7 @@
     isActive = true,
     scriptRecovery,
     reloadToken = 0,
+    reloadTargetUrl,
     onNavigate,
     onClose,
     onFaviconChange,
@@ -173,16 +176,30 @@
     requestedUrl && isForwardableBrowserUrl(requestedUrl) ? requestedUrl : undefined,
   );
 
-  function refreshViewer() {
+  function refreshViewer(overrideTargetUrl?: string) {
     errorMessage = '';
+    const effectiveForwardUrl =
+      overrideTargetUrl && isForwardableBrowserUrl(overrideTargetUrl)
+        ? overrideTargetUrl
+        : refreshForwardUrl;
+    const retargeted = Boolean(
+      overrideTargetUrl &&
+      overrideTargetUrl !== requestedUrl &&
+      overrideTargetUrl !== url &&
+      isForwardableBrowserUrl(overrideTargetUrl),
+    );
     if (webviewReady) {
-      dispatch({ type: 'refresh', forwardUrl: refreshForwardUrl });
+      dispatch({
+        type: 'refresh',
+        forwardUrl: effectiveForwardUrl,
+        forwardOnly: retargeted,
+      });
     } else {
       if (host.connected) {
-        const forwardTarget = refreshForwardUrl ?? (isForwardableBrowserUrl(url) ? url : null);
+        const forwardTarget = effectiveForwardUrl ?? (isForwardableBrowserUrl(url) ? url : null);
         if (forwardTarget) void Promise.resolve(onNavigate?.(forwardTarget)).catch(() => {});
       }
-      if (webviewRef && isValidBrowserUrl(url)) {
+      if (!retargeted && webviewRef && isValidBrowserUrl(url)) {
         try {
           void webviewRef.loadURL(url).catch(() => {});
         } catch {
@@ -196,7 +213,8 @@
   $effect(() => {
     if (reloadToken === lastReloadToken) return;
     lastReloadToken = reloadToken;
-    if (untrack(() => errorMessage)) refreshViewer();
+    const targetUrl = untrack(() => reloadTargetUrl);
+    if (untrack(() => errorMessage)) refreshViewer(targetUrl);
   });
 
   $effect(() => {
@@ -270,7 +288,7 @@
     onNavigate={navigateFromAddressBar}
     onGoBack={() => webviewReady && webviewRef?.goBack()}
     onGoForward={() => webviewReady && webviewRef?.goForward()}
-    onRefresh={refreshViewer}
+    onRefresh={() => refreshViewer()}
     {onClose}
   />
   <div class="relative min-h-0 flex-1">
@@ -284,7 +302,7 @@
       allowpopups
     ></webview>
     {#if errorMessage}
-      <BrowserLoadErrorOverlay {errorMessage} onRetry={refreshViewer} {scriptRecovery} />
+      <BrowserLoadErrorOverlay {errorMessage} onRetry={() => refreshViewer()} {scriptRecovery} />
     {/if}
   </div>
 </div>

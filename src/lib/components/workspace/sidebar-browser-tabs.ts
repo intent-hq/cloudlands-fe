@@ -77,21 +77,34 @@ export function listSidebarBrowserTabs(
   return entries;
 }
 
-function isLoopbackHost(hostname: string): boolean {
+function isDaemonLoopbackHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
   return (
     lower === 'localhost' ||
     lower === '127.0.0.1' ||
     lower === '::1' ||
     lower === '[::1]' ||
-    lower === 'daemon.localhost' ||
-    lower === 'client.localhost'
+    lower === 'daemon.localhost'
   );
+}
+
+function isClientLoopbackUrl(raw: string | undefined): boolean {
+  if (!raw) return false;
+  try {
+    return new URL(raw.trim()).hostname.toLowerCase() === 'client.localhost';
+  } catch {
+    return false;
+  }
 }
 
 function normalizeLoopbackHost(hostname: string): string {
   const lower = hostname.toLowerCase();
-  return lower === '127.0.0.1' || lower === '::1' || lower === '[::1]' ? 'localhost' : lower;
+  return lower === '127.0.0.1' ||
+    lower === '::1' ||
+    lower === '[::1]' ||
+    lower === 'daemon.localhost'
+    ? 'localhost'
+    : lower;
 }
 
 function effectivePort(url: URL): string {
@@ -150,13 +163,18 @@ export function formatRunningTargetHost(url: string): string | null {
   }
 }
 
-function extractLoopbackPorts(tab: Pick<PanelTab, 'browserUrl' | 'browserRequestedUrl'>): number[] {
+function extractDaemonLoopbackPorts(
+  tab: Pick<PanelTab, 'browserUrl' | 'browserRequestedUrl'>,
+): number[] {
   const ports: number[] = [];
-  for (const raw of [tab.browserUrl, tab.browserRequestedUrl]) {
+  const candidates = tab.browserRequestedUrl
+    ? [tab.browserRequestedUrl, tab.browserUrl]
+    : [tab.browserUrl];
+  for (const raw of candidates) {
     if (!raw) continue;
     try {
       const parsed = new URL(raw.trim());
-      if (!isLoopbackHost(parsed.hostname)) continue;
+      if (!isDaemonLoopbackHost(parsed.hostname)) continue;
       const port = Number(effectivePort(parsed));
       if (Number.isInteger(port) && port >= 1 && port <= 65535 && !ports.includes(port)) {
         ports.push(port);
@@ -166,24 +184,6 @@ function extractLoopbackPorts(tab: Pick<PanelTab, 'browserUrl' | 'browserRequest
     }
   }
   return ports;
-}
-
-function hasLoopbackUrl(tab: Pick<PanelTab, 'browserUrl' | 'browserRequestedUrl'>): boolean {
-  for (const raw of [tab.browserUrl, tab.browserRequestedUrl]) {
-    if (!raw) continue;
-    try {
-      const parsed = new URL(raw.trim());
-      if (
-        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-        isLoopbackHost(parsed.hostname)
-      ) {
-        return true;
-      }
-    } catch {
-      // Ignore invalid URLs.
-    }
-  }
-  return false;
 }
 
 function isDevServiceScript(script: ScriptListEntry): boolean {
@@ -197,9 +197,41 @@ function commandMentionsPort(command: string | undefined, port: number): boolean
   return pattern.test(command);
 }
 
+function urlMatchesDaemonOrigin(
+  tab: Pick<PanelTab, 'browserUrl' | 'browserRequestedUrl'>,
+  targetRaw: string,
+): boolean {
+  let target: URL;
+  try {
+    target = new URL(targetRaw.trim());
+  } catch {
+    return false;
+  }
+  if (!isDaemonLoopbackHost(target.hostname)) return false;
+  const targetPort = effectivePort(target);
+  for (const raw of [tab.browserRequestedUrl, tab.browserUrl]) {
+    if (!raw) continue;
+    try {
+      const candidate = new URL(raw.trim());
+      if (
+        candidate.protocol === target.protocol &&
+        isDaemonLoopbackHost(candidate.hostname) &&
+        effectivePort(candidate) === targetPort
+      ) {
+        return true;
+      }
+    } catch {
+      // Ignore invalid URLs.
+    }
+  }
+  return false;
+}
+
 /**
  * Identify the workspace script backing a browser tab so a load failure can
- * offer restarting it directly in the tab.
+ * offer restarting it directly in the tab. Requires an explicit script link or
+ * a matching URL/port in the daemon loopback namespace so unrelated services
+ * and `client.localhost` tabs are never mismatched.
  */
 export function findScriptForBrowserTab(
   tab: Pick<PanelTab, 'browserScriptId' | 'browserUrl' | 'browserRequestedUrl'>,
@@ -212,12 +244,26 @@ export function findScriptForBrowserTab(
     if (direct) return direct;
   }
 
+  // `client.localhost` explicitly targets the local client machine, never a
+  // workspace script running on the daemon.
+  if (
+    isClientLoopbackUrl(tab.browserRequestedUrl) ||
+    (!tab.browserRequestedUrl && isClientLoopbackUrl(tab.browserUrl))
+  ) {
+    return null;
+  }
+
   for (const script of scripts) {
     const detected = script.runtime.detectedUrl?.trim();
     if (detected && browserTabMatchesTargetUrl(tab, detected)) return script;
   }
 
-  const ports = extractLoopbackPorts(tab);
+  for (const script of scripts) {
+    const health = script.healthUrl?.trim();
+    if (health && urlMatchesDaemonOrigin(tab, health)) return script;
+  }
+
+  const ports = extractDaemonLoopbackPorts(tab);
   if (ports.length > 0) {
     for (const script of scripts) {
       const served = script.runtime.servedPorts ?? [];
@@ -229,11 +275,6 @@ export function findScriptForBrowserTab(
         ports.some((port) => commandMentionsPort(script.command, port)),
     );
     if (byCommandPort) return byCommandPort;
-  }
-
-  if (hasLoopbackUrl(tab)) {
-    const services = scripts.filter(isDevServiceScript);
-    if (services.length === 1) return services[0];
   }
 
   return null;

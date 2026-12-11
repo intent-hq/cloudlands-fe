@@ -800,6 +800,73 @@ describe('EmbeddedBrowser', () => {
         expect(resolveCalls()).toEqual([]);
         expect(recentUrlEntries()).toEqual(['https://example.org/path']);
       });
+
+      it('re-resolves and persists the updated requested/resolved URL pair when a restarted script changes ports', async () => {
+        mocks.invoke.mockImplementation(async (channel: string, payload?: { url?: string }) =>
+          channel === RESOLVE_CHANNEL
+            ? {
+                url: 'http://127.0.0.1:56400/wiki',
+                rewritten: true,
+                requestedUrl: payload?.url,
+                tunneled: true,
+              }
+            : undefined,
+        );
+        const onNavigate = vi.fn();
+        const { container, rerender } = render(EmbeddedBrowser, {
+          props: {
+            url: 'http://127.0.0.1:55481/wiki',
+            requestedUrl: 'http://localhost:4321/wiki',
+            workspaceId: 'ws-1',
+            tabId: 'tab-1',
+            reloadToken: 0,
+            reloadTargetUrl: undefined as string | undefined,
+            onNavigate,
+          },
+        });
+        const webview = container.querySelector('webview') as HTMLElement & {
+          loadURL: ReturnType<typeof vi.fn>;
+          getURL: () => string;
+          getWebContentsId: () => number;
+          canGoBack: () => boolean;
+          canGoForward: () => boolean;
+          executeJavaScript: ReturnType<typeof vi.fn>;
+        };
+        Object.assign(webview, {
+          loadURL: vi.fn().mockResolvedValue(undefined),
+          getURL: () => 'http://127.0.0.1:55481/wiki',
+          getWebContentsId: () => 42,
+          canGoBack: () => false,
+          canGoForward: () => false,
+          executeJavaScript: vi.fn().mockResolvedValue(undefined),
+        });
+
+        await failLoad(webview, 'http://127.0.0.1:55481/wiki');
+        expect(
+          screen.getByText(m.browser_embedded_localhostRefusedPort_error({ port: '4321' })),
+        ).toBeTruthy();
+
+        await rerender({
+          url: 'http://127.0.0.1:55481/wiki',
+          requestedUrl: 'http://localhost:4321/wiki',
+          workspaceId: 'ws-1',
+          tabId: 'tab-1',
+          reloadToken: 1,
+          reloadTargetUrl: 'http://localhost:4322/wiki',
+          onNavigate,
+        });
+
+        await waitFor(() =>
+          expect(webview.loadURL).toHaveBeenCalledWith('http://127.0.0.1:56400/wiki'),
+        );
+        expect(resolveCalls()).toEqual([
+          [RESOLVE_CHANNEL, { url: 'http://localhost:4322/wiki', workspaceId: 'ws-1' }],
+        ]);
+        expect(onNavigate).toHaveBeenCalledWith(
+          'http://127.0.0.1:56400/wiki',
+          'http://localhost:4322/wiki',
+        );
+      });
     });
 
     describe('destroyed guest webContents', () => {

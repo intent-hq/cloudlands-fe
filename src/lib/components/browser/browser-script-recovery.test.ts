@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ScriptListEntry } from '$features/scripts/types';
-import { stepScriptRestartWait, type ScriptRestartWait } from './browser-script-recovery';
+import {
+  resolveRecoveredTabUrl,
+  stepScriptRestartWait,
+  type ScriptRestartWait,
+} from './browser-script-recovery';
 
 function scriptEntry(
   status: ScriptListEntry['runtime']['status'],
@@ -67,11 +71,11 @@ describe('stepScriptRestartWait', () => {
       bootingStep.next,
       scriptEntry('running', {
         startedAt: '2026-12-11T18:01:00Z',
-        servedPorts: [4321],
+        servedPorts: [4322],
       }),
       undefined,
     );
-    expect(readyStep).toEqual({ kind: 'reload' });
+    expect(readyStep).toEqual({ kind: 'reload', targetUrl: 'http://localhost:4322/' });
   });
 
   it('reloads when a new startedAt and url arrive even if the intermediate restarting status was skipped', () => {
@@ -89,7 +93,7 @@ describe('stepScriptRestartWait', () => {
         }),
         undefined,
       ),
-    ).toEqual({ kind: 'reload' });
+    ).toEqual({ kind: 'reload', targetUrl: 'http://localhost:4321/' });
   });
 
   it('cancels if the restart fails or the script exits after transitioning', () => {
@@ -108,5 +112,25 @@ describe('stepScriptRestartWait', () => {
         { action: 'start', pending: false, error: 'boom' },
       ),
     ).toEqual({ kind: 'cancel' });
+  });
+});
+
+describe('resolveRecoveredTabUrl', () => {
+  it('rebases the tab path, query, and hash onto the restarted script port', () => {
+    expect(
+      resolveRecoveredTabUrl('http://localhost:4321/wiki?sort=all#top', 'http://localhost:4322/'),
+    ).toBe('http://localhost:4322/wiki?sort=all#top');
+  });
+
+  it('preserves daemon.localhost alias when rebasing onto a new port', () => {
+    expect(
+      resolveRecoveredTabUrl('http://daemon.localhost:4321/docs', 'http://localhost:4322/'),
+    ).toBe('http://daemon.localhost:4322/docs');
+  });
+
+  it('keeps the script base path when the tab is on root', () => {
+    expect(resolveRecoveredTabUrl('http://localhost:4321/', 'http://localhost:4322/app/')).toBe(
+      'http://localhost:4322/app/',
+    );
   });
 });

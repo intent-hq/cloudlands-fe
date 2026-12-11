@@ -235,14 +235,65 @@ describe('findScriptForBrowserTab', () => {
     ).toBe(api);
   });
 
-  it('falls back to a port in the command or the sole service script for loopback URLs only', () => {
+  it('matches by explicit command port or healthUrl, including daemon.localhost tabs', () => {
     const dev = scriptEntry('dev', 'dev', { command: 'astro dev --port 4321' });
+    const api = scriptEntry('api', 'api', {
+      command: 'pnpm start',
+      healthUrl: 'http://localhost:8080/health',
+    });
+    expect(
+      findScriptForBrowserTab({ browserUrl: 'http://daemon.localhost:4321/wiki' }, [dev, api]),
+    ).toBe(dev);
+    expect(findScriptForBrowserTab({ browserUrl: 'http://localhost:8080/docs' }, [dev, api])).toBe(
+      api,
+    );
+  });
+
+  it('returns null for an unmatched loopback tab even when only one service exists', () => {
+    const dev = scriptEntry('dev', 'dev', {
+      command: 'astro dev --port 4321',
+      runtime: {
+        status: 'running',
+        restartCount: 0,
+        detectedUrl: 'http://localhost:4321/',
+        servedPorts: [4321],
+      },
+    });
     const build = scriptEntry('build', 'build', { mode: 'command', command: 'pnpm build' });
+
+    expect(
+      findScriptForBrowserTab({ browserUrl: 'http://localhost:8080/app' }, [dev, build]),
+    ).toBeNull();
     expect(
       findScriptForBrowserTab({ browserUrl: 'http://127.0.0.1:53980/wiki' }, [dev, build]),
-    ).toBe(dev);
+    ).toBeNull();
     expect(
       findScriptForBrowserTab({ browserUrl: 'https://example.com/wiki' }, [dev, build]),
+    ).toBeNull();
+  });
+
+  it('never matches explicit client.localhost tabs to daemon workspace scripts', () => {
+    const dev = scriptEntry('dev', 'dev', {
+      command: 'astro dev --port 4321',
+      runtime: {
+        status: 'running',
+        restartCount: 0,
+        detectedUrl: 'http://localhost:4321/',
+        servedPorts: [4321],
+      },
+    });
+
+    expect(
+      findScriptForBrowserTab({ browserUrl: 'http://client.localhost:4321/' }, [dev]),
+    ).toBeNull();
+    expect(
+      findScriptForBrowserTab(
+        {
+          browserUrl: 'http://127.0.0.1:4321/',
+          browserRequestedUrl: 'http://client.localhost:4321/',
+        },
+        [dev],
+      ),
     ).toBeNull();
   });
 });

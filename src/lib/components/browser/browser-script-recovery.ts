@@ -20,7 +20,7 @@ export interface ScriptRestartWait {
 export type ScriptRestartStep =
   | { kind: 'wait'; next: ScriptRestartWait }
   | { kind: 'wait-for-url'; next: ScriptRestartWait }
-  | { kind: 'reload' }
+  | { kind: 'reload'; targetUrl: string }
   | { kind: 'cancel' };
 
 /**
@@ -47,11 +47,50 @@ export function stepScriptRestartWait(
       wait.sawTransition ||
       (script.runtime.startedAt != null && script.runtime.startedAt !== wait.prevStartedAt);
     if (!restarted) return { kind: 'wait', next: wait };
-    if (scriptBrowserUrl(script.runtime)) return { kind: 'reload' };
+    const targetUrl = scriptBrowserUrl(script.runtime);
+    if (targetUrl) return { kind: 'reload', targetUrl };
     return { kind: 'wait-for-url', next: { ...wait, sawTransition: true } };
   }
   if (wait.sawTransition) return { kind: 'cancel' };
   return { kind: 'wait', next: wait };
+}
+
+/**
+ * Rebase a tab's current path/query/hash onto a restarted script's current
+ * origin so a port change (e.g. 4321 → 4322) navigates to the new server
+ * instead of retrying the stale port. Preserves an explicit `daemon.localhost`
+ * alias when the tab used one.
+ */
+export function resolveRecoveredTabUrl(
+  currentUrl: string | undefined,
+  scriptTargetUrl: string | undefined,
+): string | undefined {
+  const targetTrimmed = scriptTargetUrl?.trim();
+  if (!targetTrimmed) return currentUrl;
+  let target: URL;
+  try {
+    target = new URL(targetTrimmed);
+  } catch {
+    return currentUrl;
+  }
+  const currentTrimmed = currentUrl?.trim();
+  if (!currentTrimmed) return target.toString();
+  let current: URL;
+  try {
+    current = new URL(currentTrimmed);
+  } catch {
+    return target.toString();
+  }
+  const next = new URL(target.toString());
+  if (current.hostname.toLowerCase() === 'daemon.localhost') {
+    next.hostname = 'daemon.localhost';
+  }
+  if (current.pathname && current.pathname !== '/') {
+    next.pathname = current.pathname;
+  }
+  next.search = current.search;
+  next.hash = current.hash;
+  return next.toString();
 }
 
 export function formatBrowserLoadError(

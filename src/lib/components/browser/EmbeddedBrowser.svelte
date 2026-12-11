@@ -118,6 +118,8 @@
     scriptRecovery?: BrowserScriptRecovery;
     /** Incremented when a restarted backing script becomes ready so the page retries. */
     reloadToken?: number;
+    /** Updated target URL when a restarted backing script moved to a new port/origin. */
+    reloadTargetUrl?: string;
   }
 
   let {
@@ -138,6 +140,7 @@
     onFullScreen,
     scriptRecovery,
     reloadToken = 0,
+    reloadTargetUrl,
   }: Props = $props();
   // Intent OS has no external browser: its Open in external browser would only reopen the page here.
   const intentOs = isIntentOsRenderer();
@@ -1031,13 +1034,17 @@
   $effect(() => {
     if (reloadToken === lastReloadToken) return;
     lastReloadToken = reloadToken;
-    if (untrack(() => errorMessage)) retryLoadError();
+    const targetUrl = untrack(() => reloadTargetUrl);
+    if (untrack(() => errorMessage)) retryLoadError(targetUrl);
   });
 
-  function retryLoadError() {
+  function retryLoadError(overrideTargetUrl?: string) {
     refreshButtonRef?.focus();
-    if (requestedUrl && isValidBrowserUrl(requestedUrl)) {
-      void loadResolvedAliasUrl(requestedUrl);
+    const targetRequested = overrideTargetUrl ?? requestedUrl;
+    if (targetRequested && isValidBrowserUrl(targetRequested)) {
+      void loadResolvedAliasUrl(targetRequested, {
+        persistTarget: Boolean(overrideTargetUrl && overrideTargetUrl !== requestedUrl),
+      });
       return;
     }
     if (webviewReady || isGuestDestroyed) {
@@ -1267,7 +1274,10 @@
    * with the committed URL in did-navigate) so the tab persists it instead of
    * the ephemeral tunnel forward.
    */
-  async function loadResolvedAliasUrl(targetRequestedUrl: string) {
+  async function loadResolvedAliasUrl(
+    targetRequestedUrl: string,
+    options: { persistTarget?: boolean } = {},
+  ) {
     const generation = beginNavigation();
     const resolved = await resolveBrowserLinkUrl(
       targetRequestedUrl,
@@ -1289,6 +1299,16 @@
       reason: resolved.reason,
       error: resolved.error,
     });
+    if (options.persistTarget && isValidBrowserUrl(resolved.url)) {
+      displayUrl = resolved.url;
+      isSecure = resolved.url.startsWith('https://');
+      recordEmbeddedBrowserNavigation(navigationSync, resolved.url);
+      if (resolved.rewritten) {
+        onNavigate?.(resolved.url, targetRequestedUrl);
+      } else {
+        onNavigate?.(resolved.url);
+      }
+    }
     await loadUrl(resolved.url);
     if (resolved.rewritten) {
       navigationRequestedUrl = targetRequestedUrl;
@@ -1566,7 +1586,7 @@
         {errorMessage}
         descriptionId={loadErrorDescriptionId}
         {isGuestDestroyed}
-        onRetry={retryLoadError}
+        onRetry={() => retryLoadError()}
         {scriptRecovery}
       />
     {/if}

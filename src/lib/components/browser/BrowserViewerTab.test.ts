@@ -242,4 +242,52 @@ describe('BrowserViewerTab', () => {
     await fireEvent.click(screen.getByRole('button', { name: m.chat_shared_retry_label() }));
     expect(onNavigate).toHaveBeenCalledWith('http://localhost:4321/wiki');
   });
+
+  it('forwards the new port target when a restarted backing script changes ports', async () => {
+    const onNavigate = vi.fn().mockResolvedValue(undefined);
+    const { container, rerender } = render(BrowserViewerTab, {
+      props: {
+        url: 'http://127.0.0.1:55481/wiki',
+        requestedUrl: 'http://localhost:4321/wiki',
+        reloadToken: 0,
+        reloadTargetUrl: undefined as string | undefined,
+        host,
+        onNavigate,
+      },
+    });
+    const guest = container.querySelector('webview') as HTMLElement & {
+      loadURL: ReturnType<typeof vi.fn>;
+    };
+    const loadURL = vi.fn().mockResolvedValue(undefined);
+    Object.assign(guest, {
+      loadURL,
+      canGoBack: () => false,
+      canGoForward: () => false,
+      setAudioMuted: vi.fn(),
+    });
+
+    guest.dispatchEvent(
+      Object.assign(new Event('did-fail-load'), {
+        isMainFrame: true,
+        errorCode: -102,
+        errorDescription: 'ERR_CONNECTION_REFUSED',
+        validatedURL: 'http://127.0.0.1:55481/wiki',
+      }),
+    );
+    guest.dispatchEvent(new Event('did-stop-loading'));
+    await tick();
+
+    await rerender({
+      url: 'http://127.0.0.1:55481/wiki',
+      requestedUrl: 'http://localhost:4321/wiki',
+      reloadToken: 1,
+      reloadTargetUrl: 'http://localhost:4322/wiki',
+      host,
+      onNavigate,
+    });
+    await tick();
+
+    expect(onNavigate).toHaveBeenCalledWith('http://localhost:4322/wiki');
+    expect(loadURL).not.toHaveBeenCalled();
+  });
 });

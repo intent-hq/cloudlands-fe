@@ -50,7 +50,7 @@ export type ViewerNavigationEvent =
   /** The user submitted the address bar: navigate the host to `url` and mirror it here. */
   | { type: 'address'; url: string }
   /** The user pressed refresh: reload the canonical URL here and on the host. */
-  | { type: 'refresh'; forwardUrl?: string };
+  | { type: 'refresh'; forwardUrl?: string; forwardOnly?: boolean };
 
 export type ViewerNavigationCommand =
   /** Load `url` into the mirror webview; report `follow-settled { seq }` when it settles. */
@@ -234,6 +234,12 @@ export function applyViewerNavigationEvent(
         event.forwardUrl && state.isForwardableUrl(event.forwardUrl) ? event.forwardUrl : canonical;
       // The host cannot take this URL: only the mirror reloads.
       if (!state.isForwardableUrl(forwardTarget)) return [issueFollow(state, canonical)];
+      // When a restarted backing script moved to a different target URL, only
+      // forward that new target to the host so the mirror waits for the host's
+      // canonical echo instead of retrying the stale port.
+      if (event.forwardOnly && forwardTarget !== canonical) {
+        return [issueForward(state, forwardTarget, { retarget: false })];
+      }
       // The mirror reloads as a follow so the resulting navigation is not
       // forwarded again; the host reloads by navigating to its requested URL
       // when present so tunneled tabs re-resolve their original target instead

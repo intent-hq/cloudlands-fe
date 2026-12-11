@@ -30,6 +30,7 @@
     resolveOwnerName,
   } from '$lib/components/workspace/sidebar-browser-tabs';
   import {
+    resolveRecoveredTabUrl,
     stepScriptRestartWait,
     type BrowserScriptRecovery,
     type ScriptRestartWait,
@@ -126,10 +127,12 @@
   const scriptOperations$ = selectWorkspaceScriptOperations(workspaceIdStore);
   let scriptRestartWait = $state<ScriptRestartWait | null>(null);
   let scriptReloadToken = $state(0);
+  let scriptReloadTargetUrl = $state<string | undefined>(undefined);
 
   $effect(() => {
     void tab.id;
     scriptRestartWait = null;
+    scriptReloadTargetUrl = undefined;
   });
 
   // Pin the script being restarted so clearing runtime ports/URL mid-restart
@@ -154,6 +157,10 @@
     }
     if (step.kind === 'reload') {
       scriptRestartWait = null;
+      scriptReloadTargetUrl = resolveRecoveredTabUrl(
+        tab.browserRequestedUrl ?? tab.browserUrl,
+        step.targetUrl,
+      );
       scriptReloadToken += 1;
       return;
     }
@@ -164,6 +171,7 @@
       const timer = setTimeout(() => {
         if (scriptRestartWait?.scriptId === wait.scriptId) {
           scriptRestartWait = null;
+          scriptReloadTargetUrl = undefined;
           scriptReloadToken += 1;
         }
       }, 3000);
@@ -230,6 +238,7 @@
         {isActive}
         {scriptRecovery}
         reloadToken={scriptReloadToken}
+        reloadTargetUrl={scriptReloadTargetUrl}
         onNavigate={(newUrl: string) => {
           return appStore.dispatch(navigateBrowserTabRequested(tab.id, newUrl));
         }}
@@ -257,6 +266,7 @@
         {isActive}
         {scriptRecovery}
         reloadToken={scriptReloadToken}
+        reloadTargetUrl={scriptReloadTargetUrl}
         focusUrlBarOnMount={isActive && isPanelFocused && !isFocusPreservingReveal}
         isFocused={isPanelFocused}
         ownerAgentId={tab.ownerAgentId}
