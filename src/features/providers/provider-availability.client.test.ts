@@ -1,5 +1,7 @@
 import { connectionsListReceived } from '$store/renderer/slices/connections/connections-slice';
 import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
+import { MOCK_PROVIDER_CATALOG } from '../../test/fixtures/provider-catalog.fixture';
+import { providerCatalogLoaded } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
 import { store } from '$store/renderer/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderAvailabilityResult } from './provider-availability.client';
@@ -175,5 +177,37 @@ describe('provider availability client', () => {
     expect(result.hasAnyProvider).toBe(false);
     expect('hiddenProviders' in result).toBe(false);
     expect(result.hiddenProviders).toBeUndefined();
+  });
+
+  // An orchestrator runs and checks no provider CLI, so its own probe finds
+  // none; whether a provider runs is each machine's report (PROTOCOL
+  // `provider-profiles.md` → "Profiles on an orchestrator").
+  describe('on an orchestrator', () => {
+    beforeEach(() => {
+      admitLegacyPrincipal('owner', {}, 'orchestrator');
+      mockAvailability(createAvailabilityResult({}));
+    });
+
+    it('counts every catalog provider as available with no sign-in verdict, without a probe', async () => {
+      store.dispatch(
+        providerCatalogLoaded({
+          providers: MOCK_PROVIDER_CATALOG.providers.filter((row) => row.id !== 'codex'),
+        }),
+      );
+
+      const result = await getProviderAvailability();
+
+      expect(result.providers.claudeCode).toEqual({ available: true });
+      expect(result.providers.auggie).toEqual({ available: true });
+      expect(result.providers.codex).toEqual({ available: false });
+      expect(result.hasAnyProvider).toBe(true);
+      expect(result.hiddenProviders).toBeUndefined();
+      expect(mocks.invoke).not.toHaveBeenCalled();
+    });
+
+    it('is unknown, not all-unavailable, until the catalog loads', async () => {
+      await expect(getProviderAvailability()).rejects.toThrow();
+      expect(mocks.invoke).not.toHaveBeenCalled();
+    });
   });
 });
