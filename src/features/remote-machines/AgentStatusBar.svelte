@@ -1,9 +1,13 @@
 <!--
-  Status bar at the top of a remote agent's chat, shaped as the workspace home
-  banner: the agent is starting on its machine (cloud or not, with the step),
+  Status bar of a remote agent's chat, shaped as the workspace home banner:
+  the agent is starting on its machine (cloud or not, with the step),
   its setup script runs again, or it failed after the agent started (Retry
   setup, Dismiss). The checkout and setup output opens here as a read-only log.
   Errors that stop the agent stay in the conversation (AgentPlacementNotice).
+
+  In a panel the bar shows above the panel header, like the home banner, while
+  its chat is the active tab; outside a panel it shows where it is mounted. The
+  component stays mounted with its chat, so an open log survives a tab switch.
 -->
 <script lang="ts">
   import { derived, writable } from 'svelte/store';
@@ -20,6 +24,7 @@
   import { selectResolvedProviderCatalogEntry } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
   import { selectCanRetryRemoteSetup } from '$store/renderer/slices/principal/principal-selectors';
   import { store as appStore } from '$store/renderer/store';
+  import { getPanelBannerContext } from '$lib/components/layout/panel-system/panel-banner-context.svelte';
   import { selectCloudEntries } from '$features/cloud-machines/cloud-machines-selectors';
   import { cloudProviderCopy } from '$features/cloud-machines/cloud-machines-format';
   import {
@@ -44,11 +49,16 @@
   let {
     agentId,
     homeOpeningNodeId = '',
+    isActive = true,
   }: {
     agentId: string;
     /** The machine the workspace's "Setting up home on …" banner names, or ''. */
     homeOpeningNodeId?: string;
+    /** The chat is the active tab of its panel. */
+    isActive?: boolean;
   } = $props();
+
+  const panelBanner = getPanelBannerContext();
 
   // Seeded with the first id so the first render already has the agent.
   // svelte-ignore state_referenced_locally
@@ -173,6 +183,13 @@
     previousKind = kind;
   });
 
+  const shown = $derived(!!location && !!kind);
+  $effect(() => {
+    if (!panelBanner || !isActive || !shown) return;
+    panelBanner.register(bar);
+    return () => panelBanner.unregister(bar);
+  });
+
   function retrySetup() {
     const agent = $agent$;
     if (!agent || setupRetryDisabled) return;
@@ -186,79 +203,85 @@
   }
 </script>
 
-{#if location && kind}
-  {@const failed = kind === 'setup-failed'}
-  <div
-    class="flex shrink-0 flex-wrap items-start gap-x-3 gap-y-2 border-b border-border px-4 py-3 {failed
-      ? 'bg-warning/10'
-      : 'bg-muted/60'}"
-    data-agent-status-bar
-    data-agent-placement-notice={kind}
-    data-agent-setup-state={setup?.state}
-  >
-    {#if failed}
-      <Fa icon={faCircleExclamation} class="mt-0.5 size-4 shrink-0 text-warning" />
-    {:else}
-      <span class="mt-0.5 shrink-0" aria-hidden="true"><IntentMarkLoader size={16} /></span>
-    {/if}
-    <!-- The live region: a step change is announced politely, a failure at once. -->
-    <div class="min-w-48 flex-1 space-y-0.5" role={failed ? 'alert' : 'status'}>
-      <p class="type-body text-foreground">{title}</p>
-      {#if kind === 'starting'}
-        <p class="flex flex-wrap gap-x-1.5 type-caption">
-          {#if startingStep}
-            <span class="text-muted-foreground">{startingStep}</span>
-          {/if}
-          <span class="text-subtle">{startingDescription}</span>
-        </p>
-      {:else if failed}
-        <p class="type-caption text-muted-foreground">{setupFailedDescription}</p>
-      {/if}
-    </div>
-    <div class="flex shrink-0 items-center gap-2">
-      {#if showSetupRetry}
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={setupRetryDisabled}
-          loading={setupRetryInFlight}
-          data-setup-retry
-          onclick={retrySetup}
-        >
-          {m.remoteAgent_setupRetry_label()}
-        </Button>
-      {/if}
-      {#if canShowOutput}
-        <Button
-          variant="ghost-light"
-          size="compact"
-          class="shrink-0"
-          aria-expanded={outputOpen}
-          aria-controls={logId}
-          onclick={() => (outputOpen = !outputOpen)}
-        >
-          {outputOpen ? m.remoteAgent_setup_hideOutput() : m.remoteAgent_setup_showOutput()}
-        </Button>
-      {/if}
+{#snippet bar()}
+  {#if location && kind}
+    {@const failed = kind === 'setup-failed'}
+    <div
+      class="flex shrink-0 flex-wrap items-start gap-x-3 gap-y-2 border-b border-border px-4 py-3 {failed
+        ? 'bg-warning/10'
+        : 'bg-muted/60'}"
+      data-agent-status-bar
+      data-agent-placement-notice={kind}
+      data-agent-setup-state={setup?.state}
+    >
       {#if failed}
-        <Button
-          variant="ghost-light"
-          size="icon-sm"
-          aria-label={m.remoteMachines_failure_dismiss_label()}
-          onclick={() => appStore.dispatch(agentSetupFailureDismissed(failureKey))}
-        >
-          <Fa icon={faXmark} class="size-3.5" />
-        </Button>
+        <Fa icon={faCircleExclamation} class="mt-0.5 size-4 shrink-0 text-warning" />
+      {:else}
+        <span class="mt-0.5 shrink-0" aria-hidden="true"><IntentMarkLoader size={16} /></span>
+      {/if}
+      <!-- The live region: a step change is announced politely, a failure at once. -->
+      <div class="min-w-48 flex-1 space-y-0.5" role={failed ? 'alert' : 'status'}>
+        <p class="type-body text-foreground">{title}</p>
+        {#if kind === 'starting'}
+          <p class="flex flex-wrap gap-x-1.5 type-caption">
+            {#if startingStep}
+              <span class="text-muted-foreground">{startingStep}</span>
+            {/if}
+            <span class="text-subtle">{startingDescription}</span>
+          </p>
+        {:else if failed}
+          <p class="type-caption text-muted-foreground">{setupFailedDescription}</p>
+        {/if}
+      </div>
+      <div class="flex shrink-0 items-center gap-2">
+        {#if showSetupRetry}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={setupRetryDisabled}
+            loading={setupRetryInFlight}
+            data-setup-retry
+            onclick={retrySetup}
+          >
+            {m.remoteAgent_setupRetry_label()}
+          </Button>
+        {/if}
+        {#if canShowOutput}
+          <Button
+            variant="ghost-light"
+            size="compact"
+            class="shrink-0"
+            aria-expanded={outputOpen}
+            aria-controls={logId}
+            onclick={() => (outputOpen = !outputOpen)}
+          >
+            {outputOpen ? m.remoteAgent_setup_hideOutput() : m.remoteAgent_setup_showOutput()}
+          </Button>
+        {/if}
+        {#if failed}
+          <Button
+            variant="ghost-light"
+            size="icon-sm"
+            aria-label={m.remoteMachines_failure_dismiss_label()}
+            onclick={() => appStore.dispatch(agentSetupFailureDismissed(failureKey))}
+          >
+            <Fa icon={faXmark} class="size-3.5" />
+          </Button>
+        {/if}
+      </div>
+      {#if outputOpen && canShowOutput}
+        <div class="min-w-0 basis-full" id={logId}>
+          <RemoteSetupLog
+            machine={location.name}
+            output={setup?.output}
+            truncated={setup?.outputTruncated}
+          />
+        </div>
       {/if}
     </div>
-    {#if outputOpen && canShowOutput}
-      <div class="min-w-0 basis-full" id={logId}>
-        <RemoteSetupLog
-          machine={location.name}
-          output={setup?.output}
-          truncated={setup?.outputTruncated}
-        />
-      </div>
-    {/if}
-  </div>
+  {/if}
+{/snippet}
+
+{#if !panelBanner}
+  {@render bar()}
 {/if}

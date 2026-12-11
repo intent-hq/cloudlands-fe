@@ -8542,10 +8542,11 @@
     />
   {/if}
 
-  <!-- The agent's machine start and setup (hidden for a local agent or once it runs) -->
+  <!-- The agent's machine start and setup (hidden for a local agent or once it runs).
+       In a panel it shows above the panel header, not here. -->
   {#if workspace?.id && agentId}
     {#key agentId}
-      <AgentStatusBar {agentId} homeOpeningNodeId={$homeOpeningNodeId$} />
+      <AgentStatusBar {agentId} homeOpeningNodeId={$homeOpeningNodeId$} {isActive} />
     {/key}
   {/if}
   <!-- Pinned conversation goal (hidden when unset or unsupported) -->
