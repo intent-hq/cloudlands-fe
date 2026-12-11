@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.457.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.1...v2.457.2) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* pass explicit full daemon mode in host install command ([#5666](https://github.com/intent-hq/cloudlands-fe/issues/5666)) ([7cd762c](https://github.com/intent-hq/cloudlands-fe/commit/7cd762c1e360d6c2876c22f23349014a50e7a621))
+
 ## [2.457.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.0...v2.457.1) (2026-12-11)
 
 
