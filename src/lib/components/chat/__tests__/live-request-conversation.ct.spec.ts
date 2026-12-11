@@ -1400,6 +1400,74 @@ test('an authoritative pending question stays outside quiet groups with one reac
   ).toBeVisible();
 });
 
+test('a pending question scrolled out of view stays reachable from the watch tray', async ({
+  mount,
+}, info) => {
+  const history = Array.from({ length: 12 }, (_, index) => [
+    message(`tray-human-${index}`, 'user', `Earlier request ${index + 1}.`, {
+      fromPrincipalId: 'local-user',
+    }),
+    message(`tray-answer-${index}`, 'assistant', `Original earlier reply ${index + 1}.`),
+  ]).flat();
+  const question = pendingQuestion();
+  const messages = [...history, ...sourceMessages(), question];
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      liveMessages: messages,
+      pendingQuestionMessageId: question.id,
+      condensed: true,
+      height: 620,
+    },
+  });
+  const viewport = component.getByTestId('chat-transcript-scroll-viewport');
+  const wizard = component.locator('[data-question-wizard]');
+  const tab = component.locator(
+    '[data-testid="watch-tray-category"][data-watch-category="questions"]',
+  );
+  const rows = component
+    .locator('[data-testid="watch-tray-panel"][data-watch-category="questions"]')
+    .getByTestId('watch-tray-row');
+  await expect(wizard).toBeInViewport();
+  await expect(tab).toBeVisible();
+
+  await wheelUntilScrolled(viewport, {
+    deltaY: -(await viewport.evaluate((node) => node.scrollHeight)),
+  });
+  await expect(wizard).not.toBeInViewport();
+  await tab.focus();
+  await tab.press('Enter');
+  await expect(tab).toHaveAttribute('aria-expanded', 'true');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Keep yours or allow the agent to overwrite it?');
+  await info.attach('live-request-questions-tray.png', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
+
+  await expect(async () => {
+    await rows.focus();
+    await expect(rows).toBeFocused({ timeout: 500 });
+  }).toPass();
+  await rows.press('Enter');
+  await expect(wizard).toBeInViewport();
+  await expect(component.getByTestId('watch-tray')).toHaveAttribute('data-open', 'false');
+  // The keyboard lands in the question, so it can be answered without a pointer.
+  await expect.poll(() => wizard.evaluate((node) => node.contains(document.activeElement))).toBe(
+    true,
+  );
+
+  await component.update({
+    props: {
+      pendingQuestionMessageId: '',
+      liveMessages: [
+        ...messages,
+        message('tray-question-answer', 'user', 'Keep my edit.', { fromPrincipalId: 'local-user' }),
+      ],
+    },
+  });
+  await expect(tab).toHaveCount(0);
+});
+
 test('inline decision choices stay open while the user has an unfinished composer draft', async ({
   mount,
 }) => {
