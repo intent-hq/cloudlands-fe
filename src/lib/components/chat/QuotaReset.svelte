@@ -4,7 +4,7 @@
 
   let { warning, resetAt, inset }: { warning: string; resetAt: number; inset: string } = $props();
   let now = $state(Date.now());
-  const remaining = $derived(Math.ceil((resetAt - now) / 1000));
+  const remaining = $derived(resetAt - now);
   const date = $derived(new Date(resetAt));
 
   $effect(() => {
@@ -13,12 +13,12 @@
     return () => clearTimeout(timer);
   });
 
-  function duration(seconds: number) {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor(seconds / 60) % 60;
-    return [h && `${h}h`, m && `${m}m`, seconds % 60 && `${seconds % 60}s`]
-      .filter(Boolean)
-      .join('');
+  function duration(milliseconds: number) {
+    const minutes = Math.floor(milliseconds / 60000);
+    if (minutes < 1) return '<1m';
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return [h && `${h}h`, m && `${m}m`].filter(Boolean).join('');
   }
 </script>
 
