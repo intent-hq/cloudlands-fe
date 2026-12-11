@@ -11,6 +11,7 @@ import {
   buildSandboxUrl,
   classifyModuleResponse,
   classifyServerLog,
+  crawlModuleGraph,
   createReadinessWatch,
   describeReadinessFailure,
   launchSandboxBrowser,
@@ -19,6 +20,7 @@ import {
   sandboxBrowserLaunchOptions,
   sandboxProcessEnvironment,
   startSandboxServer,
+  warmModuleGraph,
 } from './runner.mjs';
 import { VITE_HARNESS_CACHE_ROOT, viteHarnessCacheDir } from '../../test/vite-harness-cache.mjs';
 
@@ -115,6 +117,196 @@ describe('buildSandboxUrl', () => {
     const options = parseSandboxArgs(['workspace card', '--state', 'wide', '--width', '720']);
     expect(buildSandboxUrl('http://localhost:5173/root', options)).toBe(
       'http://localhost:5173/root/sandbox/workspace%20card?state=wide&theme=light&width=720&motion=reduced&fit=component',
+    );
+  });
+
+  it('asks for the target case only when the caller scopes the preview', () => {
+    const options = { ...parseSandboxArgs(['diagram-workbench', '--state', 'mermaid-flow']) };
+    const scoped = new URL(
+      buildSandboxUrl('http://localhost:5173', { ...options, cases: 'target' }),
+    );
+    expect(scoped.searchParams.get('cases')).toBe('target');
+    expect(
+      new URL(buildSandboxUrl('http://localhost:5173', options)).searchParams.has('cases'),
+    ).toBe(false);
+  });
+});
+
+type FakeMetadata = { discovered: Record<string, never> };
+
+// A module graph as URL → URLs imported in its code. `onTransform` runs for each
+// transform so a test can re-optimize dependencies or fail a module mid-crawl.
+// `watched` lists the files a plugin watches for a module: Vite keeps them in
+// `importedModules` only. Vite does not analyze the imports of a CSS module.
+function fakeViteServer(
+  graph: Record<string, string[]>,
+  onTransform: (
+    url: string,
+    server: ReturnType<typeof fakeViteServer>,
+  ) => void | Promise<void> = () => {},
+  watched: Record<string, string[]> = {},
+) {
+  const transformed: string[] = [];
+  const cached = new Set<string>();
+  const depsOptimizer = {
+    metadata: { discovered: {} } as FakeMetadata,
+    isOptimizedDepUrl: (url: string) => url.startsWith('/deps/'),
+  };
+  const server = {
+    transformed,
+    depsOptimizer,
+    // What Vite does when it bundles a dependency found late: new metadata,
+    // and every transformed module is dropped.
+    reoptimize() {
+      depsOptimizer.metadata = { discovered: {} };
+      cached.clear();
+    },
+    waitForRequestsIdle: vi.fn(async () => {}),
+    environments: {
+      client: {
+        depsOptimizer,
+        transformRequest: async (url: string) => {
+          if (cached.has(url)) return;
+          const dependencies = depsOptimizer.metadata;
+          await onTransform(url, server);
+          if (depsOptimizer.metadata === dependencies) cached.add(url);
+          transformed.push(url);
+        },
+        moduleGraph: {
+          getModuleByUrl: async (url: string) => ({
+            staticImportedUrls: url.endsWith('.css') ? undefined : new Set(graph[url] ?? []),
+            importedModules: new Set(
+              [...(graph[url] ?? []), ...(watched[url] ?? [])].map((imported) => ({
+                url: imported,
+              })),
+            ),
+          }),
+        },
+      },
+    },
+  };
+  return server;
+}
+
+describe('module graph crawl', () => {
+  it('transforms static and dynamic imports once each, through an import cycle', async () => {
+    const server = fakeViteServer({
+      '/src/a.preview.svelte': ['/src/shared.ts', '/src/lazy.svelte'],
+      '/src/b.preview.svelte': ['/src/shared.ts'],
+      '/src/shared.ts': ['/src/a.preview.svelte'],
+    });
+    const crawled = await crawlModuleGraph(server.environments.client, [
+      '/src/a.preview.svelte',
+      '/src/b.preview.svelte',
+    ]);
+    expect(crawled).toEqual({ modules: 4, analyzed: 4 });
+    expect([...server.transformed].sort()).toEqual([
+      '/src/a.preview.svelte',
+      '/src/b.preview.svelte',
+      '/src/lazy.svelte',
+      '/src/shared.ts',
+    ]);
+  });
+
+  it('never requests an optimized dependency, which would wait on the optimizer', async () => {
+    const server = fakeViteServer({ '/src/a.ts': ['/deps/mermaid.js', '/src/b.ts'] });
+    await crawlModuleGraph(server.environments.client, ['/src/a.ts']);
+    expect(server.transformed).toEqual(['/src/a.ts', '/src/b.ts']);
+  });
+
+  it('leaves a module that fails to transform to its page and keeps crawling the rest', async () => {
+    const server = fakeViteServer(
+      { '/src/a.ts': ['/src/broken.svelte', '/src/b.ts'], '/src/broken.svelte': ['/src/c.ts'] },
+      (url) => {
+        if (url === '/src/broken.svelte') throw new Error('Unexpected token');
+      },
+    );
+    await crawlModuleGraph(server.environments.client, ['/src/a.ts']);
+    expect(server.transformed).toEqual(['/src/a.ts', '/src/b.ts']);
+  });
+
+  it('does not follow the files a plugin only watches for a module', async () => {
+    const server = fakeViteServer({ '/src/a.svelte': ['/src/b.ts'] }, undefined, {
+      '/src/a.svelte': ['/src/app.css', '/src/a.test.ts'],
+    });
+    await crawlModuleGraph(server.environments.client, ['/src/a.svelte']);
+    expect(server.transformed).toEqual(['/src/a.svelte', '/src/b.ts']);
+  });
+
+  it('requests an imported asset or stylesheet the way the page does', async () => {
+    const server = fakeViteServer({
+      '/src/a.ts': [
+        '/src/logo.svg?import',
+        '/src/a.css',
+        '/src/b.svelte?svelte&type=style&lang.css',
+      ],
+    });
+    const crawled = await crawlModuleGraph(server.environments.client, ['/src/a.ts']);
+    expect(server.transformed).toEqual([
+      '/src/a.ts',
+      '/src/logo.svg',
+      '/src/a.css',
+      '/src/b.svelte?svelte&type=style&lang.css',
+    ]);
+    expect(crawled).toEqual({ modules: 4, analyzed: 2 });
+  });
+
+  it('skips the subtrees the caller leaves out', async () => {
+    const server = fakeViteServer({
+      '/src/catalog.ts': ['/src/a.preview.svelte', '/src/b.preview.svelte'],
+      '/src/b.preview.svelte': ['/src/only-b.ts'],
+    });
+    await crawlModuleGraph(server.environments.client, ['/src/catalog.ts'], {
+      skip: (url: string) => url === '/src/b.preview.svelte',
+    });
+    expect(server.transformed).toEqual(['/src/catalog.ts', '/src/a.preview.svelte']);
+  });
+});
+
+describe('module graph warm-up', () => {
+  const graph = { '/src/a.ts': ['/src/b.ts'] };
+
+  it('returns after one crawl when the dependency set does not change', async () => {
+    const server = fakeViteServer(graph);
+    await expect(warmModuleGraph(server, ['/src/a.ts'])).resolves.toMatchObject({
+      passes: 1,
+      modules: 2,
+    });
+    expect(server.waitForRequestsIdle).toHaveBeenCalled();
+  });
+
+  it('crawls again after a re-optimize dropped the transformed modules', async () => {
+    let reoptimized = false;
+    const server = fakeViteServer(graph, (url, self) => {
+      if (url !== '/src/b.ts' || reoptimized) return;
+      reoptimized = true;
+      self.reoptimize();
+    });
+    await expect(warmModuleGraph(server, ['/src/a.ts'])).resolves.toMatchObject({ passes: 2 });
+    // The second crawl transformed both modules again against the new dependencies.
+    expect(server.transformed).toEqual(['/src/a.ts', '/src/b.ts', '/src/a.ts', '/src/b.ts']);
+  });
+
+  it('fails loudly when Vite stops reporting the imports it read', async () => {
+    const server = fakeViteServer({});
+    await expect(warmModuleGraph(server, ['/src/app.css'])).rejects.toThrow(
+      /reported no imports for any module/,
+    );
+  });
+
+  it('fails with the cause when every crawl re-optimizes instead of hanging', async () => {
+    const server = fakeViteServer(graph, (url, self) => {
+      if (url === '/src/b.ts') self.reoptimize();
+    });
+    await expect(warmModuleGraph(server, ['/src/a.ts'])).rejects.toThrow(
+      /re-optimized dependencies during each of \d+ crawls/,
+    );
+  });
+
+  it('fails when the server never finishes compiling', async () => {
+    const server = fakeViteServer(graph, () => new Promise(() => {}));
+    await expect(warmModuleGraph(server, ['/src/a.ts'], { timeoutMs: 20 })).rejects.toThrow(
+      'did not finish compiling in 20ms',
     );
   });
 });
