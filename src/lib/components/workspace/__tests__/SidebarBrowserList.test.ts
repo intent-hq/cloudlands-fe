@@ -159,6 +159,35 @@ describe('SidebarBrowserList', () => {
     expect(managerMock.openResolvedBrowserPanel).toHaveBeenCalledWith('http://localhost:5173', {
       workspaceId: 'ws-1',
       title: 'Dev server',
+      scriptId: 'dev-server',
+    });
+  });
+
+  it('permanently closes local visible and hidden tabs from the sidebar row action', async () => {
+    seedLayout();
+    renderList();
+
+    await fireEvent.click(
+      document.querySelector('[data-sidebar-browser-close-tab="hidden-1"]') as HTMLElement,
+    );
+    await fireEvent.click(
+      document.querySelector('[data-sidebar-browser-close-tab="visible-1"]') as HTMLElement,
+    );
+
+    const closeActions = dispatchMock.mock.calls
+      .map(([action]) => action)
+      .filter((action) => action.type === 'panelLayout/closeTab');
+    expect(closeActions).toHaveLength(2);
+    expect(closeActions[0].payload).toMatchObject({
+      wsId: 'ws-1',
+      tabId: 'hidden-1',
+      destroy: true,
+    });
+    expect(closeActions[1].payload).toMatchObject({
+      wsId: 'ws-1',
+      tabId: 'visible-1',
+      panelId: 'p1',
+      destroy: true,
     });
   });
 

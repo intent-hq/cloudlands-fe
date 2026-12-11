@@ -6,9 +6,10 @@
     title: 'Sidebar browser list',
     defaultState: 'mixed',
     states: {
-      mixed: { props: { width: 260, targetOpen: false } },
-      'target-open': { props: { width: 260, targetOpen: true } },
-      narrow: { props: { width: 200, targetOpen: false } },
+      mixed: { props: { width: 260, targetOpen: false, showLoadError: false } },
+      'target-open': { props: { width: 260, targetOpen: true, showLoadError: false } },
+      narrow: { props: { width: 200, targetOpen: false, showLoadError: false } },
+      'load-error-script': { props: { width: 520, targetOpen: false, showLoadError: true } },
     },
   });
 </script>
@@ -33,9 +34,14 @@
     initializeLayout,
   } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import { removeScript, setScriptsData } from '$store/renderer/slices/scripts/scripts-slice';
+  import BrowserLoadErrorOverlay from '../browser/BrowserLoadErrorOverlay.svelte';
   import SidebarBrowserList from './SidebarBrowserList.svelte';
 
-  let { width = 260, targetOpen = false }: { width?: number; targetOpen?: boolean } = $props();
+  let {
+    width = 260,
+    targetOpen = false,
+    showLoadError = false,
+  }: { width?: number; targetOpen?: boolean; showLoadError?: boolean } = $props();
 
   const WORKSPACE_ID = 'sidebar-browser-list-preview';
   const AGENT_ID = AgentId('sidebar-browser-agent-1');
@@ -167,10 +173,29 @@
   });
 </script>
 
-<div
-  class="flex flex-col gap-2 rounded-lg border border-border bg-sidebar p-3 text-foreground"
-  style="width: {width}px;"
->
-  <div class="px-2 type-caption font-medium text-muted-foreground">Browsers</div>
-  <SidebarBrowserList workspaceId={WORKSPACE_ID} panelLayoutId={WORKSPACE_ID} />
-</div>
+{#if showLoadError}
+  <div
+    class="relative h-64 overflow-hidden rounded-lg border border-border bg-background text-foreground"
+    style="width: {width}px;"
+  >
+    <BrowserLoadErrorOverlay
+      errorMessage="Cannot connect to localhost:4321. The server may not be running."
+      onRetry={() => {}}
+      scriptRecovery={{
+        scriptId: 'preview-dev-script',
+        name: 'dev',
+        running: true,
+        busy: false,
+        onRestart: () => {},
+      }}
+    />
+  </div>
+{:else}
+  <div
+    class="flex flex-col gap-2 rounded-lg border border-border bg-sidebar p-3 text-foreground"
+    style="width: {width}px;"
+  >
+    <div class="px-2 type-caption font-medium text-muted-foreground">Browsers</div>
+    <SidebarBrowserList workspaceId={WORKSPACE_ID} panelLayoutId={WORKSPACE_ID} />
+  </div>
+{/if}

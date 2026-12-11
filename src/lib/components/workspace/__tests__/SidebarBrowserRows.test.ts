@@ -19,12 +19,17 @@ const browserTab = (id: string, title: string, ownerAgentId?: string): PanelTab 
 
 function renderRows(
   entries: SidebarBrowserEntry[],
-  overrides: { onOpenTab?: () => void; onRestoreTab?: (id: string) => void } = {},
+  overrides: {
+    onOpenTab?: () => void;
+    onRestoreTab?: (id: string) => void;
+    onCloseTab?: (entry: SidebarBrowserEntry) => void;
+  } = {},
 ) {
   const onOpenTab = overrides.onOpenTab ?? vi.fn();
   const onRestoreTab = overrides.onRestoreTab ?? vi.fn();
-  render(SidebarBrowserRows, { entries, onOpenTab, onRestoreTab });
-  return { onOpenTab, onRestoreTab };
+  const onCloseTab = overrides.onCloseTab ?? vi.fn();
+  render(SidebarBrowserRows, { entries, onOpenTab, onRestoreTab, onCloseTab });
+  return { onOpenTab, onRestoreTab, onCloseTab };
 }
 
 afterEach(cleanup);
@@ -100,5 +105,40 @@ describe('SidebarBrowserRows', () => {
 
     await fireEvent.click(within(hiddenRow).getByText('Preview'));
     expect(onRestoreTab).toHaveBeenCalledExactlyOnceWith('hidden-1');
+  });
+
+  it('closes visible and hidden tabs via the row close button without opening or restoring them', async () => {
+    const onOpenTab = vi.fn();
+    const onRestoreTab = vi.fn();
+    const onCloseTab = vi.fn();
+    const visibleEntry: SidebarBrowserEntry = {
+      tab: browserTab('visible-1', 'Docs'),
+      panelId: 'p1',
+      active: true,
+      hidden: false,
+      ownerAgentId: null,
+      ownerName: null,
+    };
+    const hiddenEntry: SidebarBrowserEntry = {
+      tab: browserTab('hidden-1', 'Preview', 'agent-1'),
+      active: false,
+      hidden: true,
+      ownerAgentId: 'agent-1',
+      ownerName: 'Helper',
+    };
+    renderRows([visibleEntry, hiddenEntry], { onOpenTab, onRestoreTab, onCloseTab });
+
+    await fireEvent.click(
+      document.querySelector('[data-sidebar-browser-close-tab="visible-1"]') as HTMLElement,
+    );
+    await fireEvent.click(
+      document.querySelector('[data-sidebar-browser-close-tab="hidden-1"]') as HTMLElement,
+    );
+
+    expect(onCloseTab).toHaveBeenCalledTimes(2);
+    expect(onCloseTab).toHaveBeenNthCalledWith(1, visibleEntry);
+    expect(onCloseTab).toHaveBeenNthCalledWith(2, hiddenEntry);
+    expect(onOpenTab).not.toHaveBeenCalled();
+    expect(onRestoreTab).not.toHaveBeenCalled();
   });
 });

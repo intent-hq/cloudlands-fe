@@ -148,4 +148,58 @@ describe('BrowserViewerTab', () => {
     expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenCalledWith(`${CANONICAL}#install`);
   });
+
+  it('shows a load error overlay with script restart recovery on did-fail-load and clears it on navigation', async () => {
+    const onRestart = vi.fn();
+    const { container } = render(BrowserViewerTab, {
+      props: {
+        url: 'http://127.0.0.1:53980/wiki',
+        host,
+        scriptRecovery: {
+          scriptId: 'dev',
+          name: 'dev',
+          running: false,
+          busy: false,
+          onRestart,
+        },
+      },
+    });
+    const guest = container.querySelector('webview') as HTMLElement & {
+      loadURL: ReturnType<typeof vi.fn>;
+    };
+    Object.assign(guest, {
+      loadURL: vi.fn().mockResolvedValue(undefined),
+      canGoBack: () => false,
+      canGoForward: () => false,
+      setAudioMuted: vi.fn(),
+    });
+
+    guest.dispatchEvent(
+      Object.assign(new Event('did-fail-load'), {
+        isMainFrame: true,
+        errorCode: -102,
+        errorDescription: 'ERR_CONNECTION_REFUSED',
+        validatedURL: 'http://127.0.0.1:53980/wiki',
+      }),
+    );
+    await tick();
+
+    expect(container.querySelector('[data-browser-load-error]')).not.toBeNull();
+    expect(
+      screen.getByText(m.browser_embedded_localhostRefusedPort_error({ port: '53980' })),
+    ).toBeTruthy();
+
+    const restartBtn = container.querySelector(
+      '[data-browser-restart-script="dev"]',
+    ) as HTMLElement;
+    expect(restartBtn).not.toBeNull();
+    await fireEvent.click(restartBtn);
+    expect(onRestart).toHaveBeenCalledOnce();
+
+    guest.dispatchEvent(
+      Object.assign(new Event('did-navigate'), { url: 'http://127.0.0.1:53980/wiki' }),
+    );
+    await tick();
+    expect(container.querySelector('[data-browser-load-error]')).toBeNull();
+  });
 });

@@ -1,3 +1,4 @@
+import type { ScriptListEntry } from '$features/scripts/types';
 import type { AgentSession } from '$shared/types';
 import type { PanelTab } from '$store/renderer/slices/panel-layout/panel-layout-types';
 
@@ -68,6 +69,18 @@ export function listSidebarBrowserTabs(
   return entries;
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === 'localhost' ||
+    lower === '127.0.0.1' ||
+    lower === '::1' ||
+    lower === '[::1]' ||
+    lower === 'daemon.localhost' ||
+    lower === 'client.localhost'
+  );
+}
+
 function normalizeLoopbackHost(hostname: string): string {
   const lower = hostname.toLowerCase();
   return lower === '127.0.0.1' || lower === '::1' || lower === '[::1]' ? 'localhost' : lower;
@@ -127,4 +140,92 @@ export function formatRunningTargetHost(url: string): string | null {
   } catch {
     return null;
   }
+}
+
+function extractLoopbackPorts(tab: Pick<PanelTab, 'browserUrl' | 'browserRequestedUrl'>): number[] {
+  const ports: number[] = [];
+  for (const raw of [tab.browserUrl, tab.browserRequestedUrl]) {
+    if (!raw) continue;
+    try {
+      const parsed = new URL(raw.trim());
+      if (!isLoopbackHost(parsed.hostname)) continue;
+      const port = Number(effectivePort(parsed));
+      if (Number.isInteger(port) && port >= 1 && port <= 65535 && !ports.includes(port)) {
+        ports.push(port);
+      }
+    } catch {
+      // Ignore invalid URLs.
+    }
+  }
+  return ports;
+}
+
+function hasLoopbackUrl(tab: Pick<PanelTab, 'browserUrl' | 'browserRequestedUrl'>): boolean {
+  for (const raw of [tab.browserUrl, tab.browserRequestedUrl]) {
+    if (!raw) continue;
+    try {
+      const parsed = new URL(raw.trim());
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        isLoopbackHost(parsed.hostname)
+      ) {
+        return true;
+      }
+    } catch {
+      // Ignore invalid URLs.
+    }
+  }
+  return false;
+}
+
+function isDevServiceScript(script: ScriptListEntry): boolean {
+  return script.mode === 'service' || script.category === 'dev';
+}
+
+function commandMentionsPort(command: string, port: number): boolean {
+  const escaped = String(port);
+  const pattern = new RegExp(`(?:--port[=\\s]+|-p[=\\s]+|PORT=|:)${escaped}(?:\\b|$)`);
+  return pattern.test(command);
+}
+
+/**
+ * Identify the workspace script backing a browser tab so a load failure can
+ * offer restarting it directly in the tab.
+ */
+export function findScriptForBrowserTab(
+  tab: Pick<PanelTab, 'browserScriptId' | 'browserUrl' | 'browserRequestedUrl'>,
+  scripts: ScriptListEntry[],
+): ScriptListEntry | null {
+  if (scripts.length === 0) return null;
+
+  if (tab.browserScriptId) {
+    const direct = scripts.find((script) => script.id === tab.browserScriptId);
+    if (direct) return direct;
+  }
+
+  for (const script of scripts) {
+    const detected = script.runtime.detectedUrl?.trim();
+    if (detected && browserTabMatchesTargetUrl(tab, detected)) return script;
+  }
+
+  const ports = extractLoopbackPorts(tab);
+  if (ports.length > 0) {
+    for (const script of scripts) {
+      const served = script.runtime.servedPorts ?? [];
+      if (served.some((port) => ports.includes(port))) return script;
+    }
+    const byCommandPort = scripts.find(
+      (script) =>
+        isDevServiceScript(script) &&
+        ports.some((port) => commandMentionsPort(script.command, port)),
+    );
+    if (byCommandPort) return byCommandPort;
+  }
+
+  if (hasLoopbackUrl(tab)) {
+    const services = scripts.filter(isDevServiceScript);
+    if (services.length === 1) return services[0];
+  }
+
+  return null;
 }

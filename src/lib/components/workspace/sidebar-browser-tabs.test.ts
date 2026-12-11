@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import type { ScriptListEntry } from '$features/scripts/types';
 import type { AgentSession } from '$shared/types';
 import type { PanelTab } from '$store/renderer/slices/panel-layout/panel-layout-types';
 import {
   browserTabMatchesTargetUrl,
+  findScriptForBrowserTab,
   formatRunningTargetHost,
   listSidebarBrowserTabs,
   resolveOwnerName,
@@ -179,5 +181,68 @@ describe('formatRunningTargetHost', () => {
     expect(formatRunningTargetHost('http://localhost:4321/')).toBe('localhost:4321');
     expect(formatRunningTargetHost('http://localhost:5173/app/')).toBe('localhost:5173/app');
     expect(formatRunningTargetHost('not-a-url')).toBeNull();
+  });
+});
+
+function scriptEntry(
+  id: string,
+  name: string,
+  overrides: Partial<ScriptListEntry> = {},
+): ScriptListEntry {
+  return {
+    id,
+    workspaceId: 'ws-1',
+    name,
+    command: 'pnpm dev',
+    mode: 'service',
+    source: 'user',
+    createdAt: '2026-09-01T00:00:00.000Z',
+    runtime: { status: 'exited', restartCount: 0 },
+    ...overrides,
+  };
+}
+
+describe('findScriptForBrowserTab', () => {
+  it('matches by explicit browserScriptId first', () => {
+    const dev = scriptEntry('dev-1', 'dev');
+    const docs = scriptEntry('docs-1', 'docs');
+    expect(
+      findScriptForBrowserTab({ browserScriptId: 'docs-1', browserUrl: 'http://localhost:4321/' }, [
+        dev,
+        docs,
+      ]),
+    ).toBe(docs);
+  });
+
+  it('matches by detectedUrl or servedPorts for agent-opened and tunneled tabs', () => {
+    const web = scriptEntry('web', 'web', {
+      runtime: { status: 'exited', restartCount: 0, detectedUrl: 'http://localhost:4321' },
+    });
+    const api = scriptEntry('api', 'api', {
+      runtime: { status: 'running', restartCount: 0, servedPorts: [8080] },
+    });
+    expect(
+      findScriptForBrowserTab(
+        {
+          browserUrl: 'http://127.0.0.1:53980/wiki',
+          browserRequestedUrl: 'http://localhost:4321/wiki',
+        },
+        [web, api],
+      ),
+    ).toBe(web);
+    expect(
+      findScriptForBrowserTab({ browserUrl: 'http://localhost:8080/health' }, [web, api]),
+    ).toBe(api);
+  });
+
+  it('falls back to a port in the command or the sole service script for loopback URLs only', () => {
+    const dev = scriptEntry('dev', 'dev', { command: 'astro dev --port 4321' });
+    const build = scriptEntry('build', 'build', { mode: 'command', command: 'pnpm build' });
+    expect(
+      findScriptForBrowserTab({ browserUrl: 'http://127.0.0.1:53980/wiki' }, [dev, build]),
+    ).toBe(dev);
+    expect(
+      findScriptForBrowserTab({ browserUrl: 'https://example.com/wiki' }, [dev, build]),
+    ).toBeNull();
   });
 });

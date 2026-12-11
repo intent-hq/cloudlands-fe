@@ -1441,6 +1441,16 @@ describe('browserTabRegistrySaga', () => {
       await flush();
       expect(h.hidden()).toEqual([]);
       expect(h.tabs()[0]).not.toHaveProperty('hiddenByUser');
+      expect(h.tabs()[0]).toMatchObject({ id: 'b1', revealedByUser: true });
+
+      // A host echo carrying visibility: 'hidden' (e.g. after reloading a
+      // mirrored tab) must not re-hide a tab the user just revealed here.
+      h.dispatch(
+        browserTabUpserted(WS, { ...mirrorRow, visibility: 'hidden', title: 'Reloaded on host' }),
+      );
+      await flush();
+      expect(h.tabs()).toHaveLength(1);
+      expect(h.hidden()).toEqual([]);
       await stop(h);
     });
 

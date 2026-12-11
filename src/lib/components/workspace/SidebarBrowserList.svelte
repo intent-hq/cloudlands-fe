@@ -6,11 +6,19 @@
   import { getPanelLayoutManager } from '$features/layout/panel-layout-adapter';
   import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
   import {
+    selectBrowserTabHost,
+    selectOwnClientId,
+  } from '$store/renderer/slices/browser-clients/browser-clients-selectors';
+  import { closeBrowserTabRequested } from '$store/renderer/slices/browser-clients/browser-clients-slice';
+  import {
     selectFocusedPanelId,
     selectHiddenTabs,
     selectPanels,
   } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
-  import { revealHiddenTabAvoidingPanel } from '$store/renderer/slices/panel-layout/panel-layout-slice';
+  import {
+    closeTab,
+    revealHiddenTabAvoidingPanel,
+  } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import type { PanelState } from '$store/renderer/slices/panel-layout/panel-layout-types';
   import { selectWorkspaceScriptEntries } from '$store/renderer/slices/scripts/scripts-selectors';
   import { selectAllWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
@@ -20,6 +28,7 @@
     browserTabMatchesTargetUrl,
     formatRunningTargetHost,
     listSidebarBrowserTabs,
+    type SidebarBrowserEntry,
   } from './sidebar-browser-tabs';
 
   let { workspaceId, panelLayoutId }: { workspaceId: string; panelLayoutId: string } = $props();
@@ -53,16 +62,6 @@
   }
 
   function restoreTab(tabId: string) {
-    // Reveal into a panel other than the one hosting the currently-viewed
-    // conversation (the reducer splits when it is the only panel), so the
-    // sidebar reveal never moves keyboard focus off the chat (monorepo#3113)
-    // and only displaces its active tab in one case: pin mode with the
-    // conversation panel as the sole (reusable) panel, where a split would
-    // be collapsed by the reusable-panel invariant and re-hide the tab
-    // (monorepo#3121). Unlike the conversation-footer path, the sidebar has
-    // no agent context, so the conversation panel is derived from the focused
-    // panel when it is actively showing a conversation, falling back to any
-    // panel whose active tab is one.
     const panels = selectPanels.select(appStore.state, panelLayoutId);
     const focusedPanelId = selectFocusedPanelId.select(appStore.state, panelLayoutId);
     const showsConversation = (panel: PanelState) =>
@@ -77,18 +76,38 @@
     );
   }
 
+  function closeBrowserTab(entry: SidebarBrowserEntry) {
+    const ownClientId = selectOwnClientId.select(appStore.state);
+    const tab = entry.tab;
+    const hostedHere = tab.hostClientId === undefined || tab.hostClientId === ownClientId;
+    if (hostedHere) {
+      appStore.dispatch(
+        closeTab(panelLayoutId, tab.id, entry.panelId, undefined, { destroy: true }),
+      );
+      return;
+    }
+    const host = selectBrowserTabHost.select(appStore.state, tab.hostClientId ?? '', workspaceId);
+    appStore.dispatch(closeBrowserTabRequested(tab.id, !host.connected));
+  }
+
   function openRunningTarget() {
     if (!browserTarget) return;
     void getPanelLayoutManager(panelLayoutId).openResolvedBrowserPanel(browserTarget.url, {
       workspaceId,
       title: browserTarget.name,
+      scriptId: browserTarget.scriptId,
     });
   }
 </script>
 
-<div class="flex min-w-0 flex-col type-caption font-normal" data-sidebar-browser-list>
+<div class="flex min-w-0 flex-col gap-px type-caption font-normal" data-sidebar-browser-list>
   {#if entries.length > 0}
-    <SidebarBrowserRows {entries} onOpenTab={openBrowserTab} onRestoreTab={restoreTab} />
+    <SidebarBrowserRows
+      {entries}
+      onOpenTab={openBrowserTab}
+      onRestoreTab={restoreTab}
+      onCloseTab={closeBrowserTab}
+    />
   {/if}
   {#if showBrowserTarget && browserTarget}
     <Button

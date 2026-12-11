@@ -9,9 +9,11 @@
    * executes its commands. The mirror never registers for CDP or reports
    * bounds — those belong to the host's live webview.
    */
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { BROWSER_PANEL_PARTITION } from '$shared/constants';
+  import BrowserLoadErrorOverlay from './BrowserLoadErrorOverlay.svelte';
   import BrowserViewerTabHeader from './BrowserViewerTabHeader.svelte';
+  import { formatBrowserLoadError, type BrowserScriptRecovery } from './browser-script-recovery';
   import type { BrowserTabHost } from './browser-tab-host';
   import type { EmbeddedBrowserWebview } from './embedded-browser-webview';
   import { isForwardableBrowserUrl, isValidBrowserUrl } from './embedded-browser-url-validation';
@@ -29,6 +31,10 @@
     host: BrowserTabHost;
     agentOwned?: boolean;
     isActive?: boolean;
+    /** Optional workspace script backing this tab, offered on load failures. */
+    scriptRecovery?: BrowserScriptRecovery;
+    /** Incremented when a restarted backing script becomes ready so the page retries. */
+    reloadToken?: number;
     /**
      * Forward a navigation to the host (`browser.navigateTab`). A returned
      * promise that rejects means the host stayed put; the mirror then
@@ -48,6 +54,8 @@
     host,
     agentOwned = false,
     isActive = true,
+    scriptRecovery,
+    reloadToken = 0,
     onNavigate,
     onClose,
     onFaviconChange,
@@ -67,6 +75,7 @@
   let webviewReady = $state(false);
   let canGoBack = $state(false);
   let canGoForward = $state(false);
+  let errorMessage = $state('');
   let listeners: Array<{ event: string; handler: (e: any) => void }> = [];
 
   function runCommand(command: ViewerNavigationCommand) {
@@ -136,6 +145,7 @@
     e: { url?: string; isMainFrame?: boolean },
     inPage: boolean,
   ) {
+    if (e.isMainFrame !== false) errorMessage = '';
     dispatch({
       type: 'guest-navigated',
       url: e.url ?? '',
@@ -152,8 +162,29 @@
    */
   function navigateFromAddressBar(nextUrl: string) {
     if (!host.connected) return;
+    errorMessage = '';
     dispatch({ type: 'address', url: nextUrl });
   }
+
+  function refreshViewer() {
+    errorMessage = '';
+    if (webviewReady) {
+      dispatch({ type: 'refresh' });
+    } else if (webviewRef && isValidBrowserUrl(url)) {
+      try {
+        void webviewRef.loadURL(url).catch(() => {});
+      } catch {
+        // Guest not ready yet.
+      }
+    }
+  }
+
+  let lastReloadToken = untrack(() => reloadToken);
+  $effect(() => {
+    if (reloadToken === lastReloadToken) return;
+    lastReloadToken = reloadToken;
+    if (untrack(() => errorMessage)) refreshViewer();
+  });
 
   $effect(() => {
     const target = webviewRef;
@@ -176,6 +207,13 @@
     addListener(target, 'did-fail-load', (e) => {
       if (e.isMainFrame === false) return;
       dispatch({ type: 'follow-settled', seq: INITIAL_FOLLOW_SEQ });
+      if (e.errorCode !== -3) {
+        errorMessage = formatBrowserLoadError(
+          e.errorCode,
+          e.errorDescription,
+          e.validatedURL || url,
+        );
+      }
     });
     addListener(target, 'did-navigate', (e) => handleNavigated(target, e, false));
     addListener(target, 'did-navigate-in-page', (e) => handleNavigated(target, e, true));
@@ -219,16 +257,21 @@
     onNavigate={navigateFromAddressBar}
     onGoBack={() => webviewReady && webviewRef?.goBack()}
     onGoForward={() => webviewReady && webviewRef?.goForward()}
-    onRefresh={() => webviewReady && dispatch({ type: 'refresh' })}
+    onRefresh={refreshViewer}
     {onClose}
   />
-  <div class="relative min-h-0 flex-1" class:pointer-events-none={!host.connected}>
+  <div class="relative min-h-0 flex-1">
     <webview
       bind:this={webviewRef}
       class="h-full w-full border-none"
+      class:pointer-events-none={!host.connected}
+      inert={!!errorMessage}
       src={initialUrl}
       partition={BROWSER_PANEL_PARTITION}
       allowpopups
     ></webview>
+    {#if errorMessage}
+      <BrowserLoadErrorOverlay {errorMessage} onRetry={refreshViewer} {scriptRecovery} />
+    {/if}
   </div>
 </div>

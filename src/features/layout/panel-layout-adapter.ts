@@ -152,6 +152,7 @@ export class PanelLayoutAdapter {
     sourcePanelId?: string,
     requestedUrl?: string,
     title?: string,
+    scriptId?: string,
   ): void {
     const tab: Omit<PanelTab, 'id'> = {
       type: 'browser',
@@ -160,6 +161,7 @@ export class PanelLayoutAdapter {
       // Pre-rewrite URL persisted with the tab so a restart can re-run the
       // loopback/tunnel rewrite (intent-hq/monorepo#2789).
       ...(requestedUrl === undefined ? {} : { browserRequestedUrl: requestedUrl }),
+      ...(scriptId === undefined ? {} : { browserScriptId: scriptId }),
       contextItemId,
       closable: true,
     };
@@ -172,6 +174,7 @@ export class PanelLayoutAdapter {
       contextItemId?: string;
       sourcePanelId?: string;
       title?: string;
+      scriptId?: string;
     },
   ): Promise<void> {
     const resolved = await resolveBrowserLinkForOpen(url, options?.workspaceId ?? this.workspaceId);
@@ -181,6 +184,7 @@ export class PanelLayoutAdapter {
       options?.sourcePanelId,
       resolved.requestedUrl,
       options?.title,
+      options?.scriptId,
     );
   }
   closeTab(tabId: string, panelId?: string) {

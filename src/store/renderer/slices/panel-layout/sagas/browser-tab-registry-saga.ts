@@ -551,6 +551,7 @@ function* reconcileVisibility(
     if (existing.tab.hiddenByUser) return;
     yield* effect(fence, restoreHiddenTab(wsId, row.tabId, undefined, false));
   } else {
+    if (existing.tab.revealedByUser) return;
     yield* effect(fence, closeTab(wsId, row.tabId, undefined, undefined, { registry: true }));
   }
 }

@@ -25,7 +25,21 @@
     BROWSER_VIEWPORT_CHANGE_EVENT,
     browserViewportAction,
   } from '$lib/components/browser/browser-viewport-action';
-  import { resolveOwnerName } from '$lib/components/workspace/sidebar-browser-tabs';
+  import {
+    findScriptForBrowserTab,
+    resolveOwnerName,
+  } from '$lib/components/workspace/sidebar-browser-tabs';
+  import type { BrowserScriptRecovery } from '$lib/components/browser/browser-script-recovery';
+  import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
+  import { scriptBrowserUrl } from '$features/scripts/utils/running-script-browser-target';
+  import {
+    selectWorkspaceScriptEntries,
+    selectWorkspaceScriptOperations,
+  } from '$store/renderer/slices/scripts/scripts-selectors';
+  import {
+    restartScriptRequested,
+    startScriptRequested,
+  } from '$store/renderer/slices/scripts/scripts-slice';
   import {
     updateTabBrowserUrl,
     updateTabTitle,
@@ -104,6 +118,64 @@
   const hostClientIdStore = writable(untrack(() => tab.hostClientId ?? ''));
   $effect(() => hostClientIdStore.set(tab.hostClientId ?? ''));
   const tabHost$ = selectBrowserTabHost(hostClientIdStore, workspaceIdStore);
+
+  const scripts$ = selectWorkspaceScriptEntries(workspaceIdStore);
+  const scriptOperations$ = selectWorkspaceScriptOperations(workspaceIdStore);
+  const matchingScript = $derived(findScriptForBrowserTab(tab, $scripts$));
+  let awaitingScriptRestartId = $state<string | null>(null);
+  let sawScriptTransition = $state(false);
+  let scriptReloadToken = $state(0);
+
+  $effect(() => {
+    if (!awaitingScriptRestartId) return;
+    const script = $scripts$.find((entry) => entry.id === awaitingScriptRestartId);
+    if (!script) {
+      awaitingScriptRestartId = null;
+      sawScriptTransition = false;
+      return;
+    }
+    const status = script.runtime.status;
+    if (status === 'starting' || status === 'restarting') {
+      sawScriptTransition = true;
+      return;
+    }
+    if (status === 'running' && (sawScriptTransition || scriptBrowserUrl(script.runtime))) {
+      awaitingScriptRestartId = null;
+      sawScriptTransition = false;
+      scriptReloadToken += 1;
+    } else if (status === 'exited' || status === 'idle') {
+      if (sawScriptTransition) {
+        awaitingScriptRestartId = null;
+        sawScriptTransition = false;
+      }
+    }
+  });
+
+  const scriptRecovery = $derived.by<BrowserScriptRecovery | undefined>(() => {
+    const script = matchingScript;
+    if (!script) return undefined;
+    const operation = $scriptOperations$[script.id];
+    const running = isLiveScriptStatus(script.runtime.status);
+    const busy =
+      script.runtime.status === 'starting' ||
+      script.runtime.status === 'restarting' ||
+      operation?.inFlight === true;
+    return {
+      scriptId: script.id,
+      name: script.name,
+      running,
+      busy,
+      onRestart: () => {
+        awaitingScriptRestartId = script.id;
+        sawScriptTransition = false;
+        appStore.dispatch(
+          running
+            ? restartScriptRequested(workspaceId, script.id)
+            : startScriptRequested(workspaceId, script.id),
+        );
+      },
+    };
+  });
 </script>
 
 {#snippet connectedAgent()}
@@ -131,6 +203,8 @@
         host={$tabHost$}
         agentOwned={!!tab.ownerAgentId}
         {isActive}
+        {scriptRecovery}
+        reloadToken={scriptReloadToken}
         onNavigate={(newUrl: string) => {
           return appStore.dispatch(navigateBrowserTabRequested(tab.id, newUrl));
         }}
@@ -155,6 +229,8 @@
         {workspaceId}
         tabId={tab.id}
         {isActive}
+        {scriptRecovery}
+        reloadToken={scriptReloadToken}
         focusUrlBarOnMount={isActive && isPanelFocused && !isFocusPreservingReveal}
         isFocused={isPanelFocused}
         ownerAgentId={tab.ownerAgentId}

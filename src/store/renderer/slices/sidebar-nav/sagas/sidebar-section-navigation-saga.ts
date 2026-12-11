@@ -169,6 +169,7 @@ function* activate(action: NavigationAction): SagaGenerator<void> {
               type: 'browser',
               browserUrl: resolved.url,
               browserRequestedUrl: resolved.requestedUrl,
+              browserScriptId: target.scriptId,
               title: target.name,
               workspaceId,
               closable: true,
