@@ -20,6 +20,7 @@ import {
   setMachineRailEnabledRequested,
 } from '../machine-rail-slice';
 import { MACHINE_HIDDEN_ATTRIBUTE } from '$shared/types/machine-rail';
+import { registerWindowScrim } from '$lib/utils/window-scrim';
 import { machineRailSaga } from './machine-rail-saga';
 
 // The root attributes app.css keys the frame backdrop and the rail inset on.
@@ -252,8 +253,33 @@ describe('machineRailSaga', () => {
       const main = installMain(railState({ enabled: false }));
       const { task } = createHarness('b');
       await settle();
+      const release = registerWindowScrim(document.body);
       await new Promise((resolve) => setTimeout(resolve, 5));
+      release();
       expect(backdropCalls(main)).toHaveLength(0);
+      task.cancel();
+    });
+
+    it('reports the colour of a modal scrim over its page, and drops it when the modal closes', async () => {
+      const main = installMain(railState({ machineIds: ['local', 'b'] }));
+      const { task } = createHarness('local');
+      await vi.waitFor(() => expect(backdropCalls(main)).toHaveLength(1));
+      expect(backdropCalls(main)[0][1]).not.toHaveProperty('scrim');
+
+      const overlay = document.createElement('div');
+      overlay.style.backgroundColor = 'rgba(0, 0, 0, 0.4)';
+      document.body.append(overlay);
+      const release = registerWindowScrim(overlay);
+      await vi.waitFor(() => expect(backdropCalls(main)).toHaveLength(2));
+      expect(backdropCalls(main)[1][1]).toMatchObject({
+        scrim: 'rgba(0, 0, 0, 0.4)',
+        tint: 'transparent',
+      });
+
+      release();
+      overlay.remove();
+      await vi.waitFor(() => expect(backdropCalls(main)).toHaveLength(3));
+      expect(backdropCalls(main)[2][1]).not.toHaveProperty('scrim');
       task.cancel();
     });
   });

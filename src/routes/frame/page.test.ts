@@ -125,6 +125,31 @@ it('hydrates rail and backdrop, applies theme and locale, and updates labels whe
   });
 });
 
+it('lays the modal scrim of the shown machine over the rail, and lifts it when the modal closes', async () => {
+  const backdrop: MachineRailBackdrop = {
+    background: 'rgb(10, 10, 10)',
+    tint: 'transparent',
+    reducedMotion: false,
+  };
+  const { bridge, pushBackdrop } = makeBridge(SAMPLE_RAIL, {
+    ...backdrop,
+    scrim: 'rgba(0, 0, 0, 0.8)',
+  });
+  (window as Window & { frameBridge?: FrameBridge }).frameBridge = bridge;
+
+  render(FramePage);
+  const scrim = await screen.findByTestId('frame-rail-scrim');
+  // A modal already open when the frame page starts.
+  await waitFor(() => expect(scrim.style.backgroundColor).toBe('rgba(0, 0, 0, 0.8)'));
+  expect(screen.getByTestId('frame-rail-host').contains(scrim)).toBe(true);
+
+  pushBackdrop(backdrop);
+  await waitFor(() => expect(scrim.style.backgroundColor).toBe('transparent'));
+
+  pushBackdrop({ ...backdrop, scrim: 'rgba(0, 0, 0, 0.4)' });
+  await waitFor(() => expect(scrim.style.backgroundColor).toBe('rgba(0, 0, 0, 0.4)'));
+});
+
 it('relays hover tooltips, closes popups on empty-rail click and Escape, and ignores Ctrl+click drag', async () => {
   vi.useFakeTimers();
   const { bridge } = makeBridge(SAMPLE_RAIL, null);

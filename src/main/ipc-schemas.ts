@@ -872,6 +872,7 @@ export const MachineRailBackdropSchema = z
     background: CssColorSchema,
     tint: CssColorSchema,
     reducedMotion: z.boolean(),
+    scrim: CssColorSchema.optional(),
     themeMode: z.enum(['dark', 'light']).optional(),
     themeCssVars: z
       .record(CssVarNameSchema, CssVarValueSchema)

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { m } from '$shared/paraglide/messages.js';
 import ImageLightbox from '$lib/components/ui/ImageLightbox.svelte';
+import { windowScrimColor } from '$lib/utils/window-scrim';
 import SheetHarness from './SheetHarness.svelte';
 import { sheetMetadata } from './sheet.meta';
 
@@ -37,6 +38,19 @@ describe('Sheet', () => {
     await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it('is a window scrim while open, and stops as soon as it starts closing', async () => {
+    render(SheetHarness);
+    expect(windowScrimColor()).toBeNull();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Open sheet' }));
+    const sheet = screen.getByRole('dialog');
+    await waitFor(() => expect(windowScrimColor()).not.toBeNull());
+
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(windowScrimColor()).toBeNull());
+    await waitFor(() => expect(sheet.isConnected).toBe(false));
   });
 
   it('supports outside dismissal, a disabled close control, and reduced motion', async () => {

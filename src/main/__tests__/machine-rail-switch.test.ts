@@ -967,6 +967,23 @@ describe('a frame open on the local machine', () => {
       expect(pushed().at(-1)).toEqual(backdrop('teal'));
     });
 
+    it("hands the shown machine's modal scrim to the frame page, and refuses one that is not a colour", async () => {
+      const dimmed = { ...backdrop('transparent'), scrim: 'rgba(0, 0, 0, 0.4)' };
+      await invoke(RAIL.BACKDROP, local(), dimmed);
+      expect(pushed().at(-1)).toEqual(dimmed);
+      expect(await invoke(RAIL.GET_BACKDROP, framePage())).toEqual(dimmed);
+
+      await invoke(RAIL.ADD, local(), { id: 'b' });
+      await invoke(RAIL.BACKDROP, viewOf('b').webContents, backdrop('teal'));
+      await invoke(RAIL.READY, viewOf('b').webContents);
+      // The other machine has no modal open: its rail is not dimmed.
+      expect(pushed().at(-1)).toEqual(backdrop('teal'));
+
+      await expect(
+        invoke(RAIL.BACKDROP, local(), { ...backdrop('transparent'), scrim: 'red; inset: 0' }),
+      ).rejects.toThrow();
+    });
+
     it('paints nothing while the rail is off', async () => {
       await invoke(RAIL.BACKDROP, local(), backdrop('transparent'));
       await invoke(RAIL.SET_ENABLED, local(), { enabled: false });

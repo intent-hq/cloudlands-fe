@@ -4,7 +4,8 @@
    * main/frames.ts). It paints the shell backdrop with the shown machine's
    * tint (so the tint cross-fades between machines) and hosts the standalone
    * machine rail strip on the left edge (fixed 1x 56px width) when the window
-   * holds more than one machine.
+   * holds more than one machine. A modal scrim over the shown machine's page
+   * is repeated over the rail, which stays usable under it.
    *
    * Boots without the app store or a backend connection: main pushes both the
    * backdrop/theme tokens and the token-free `FrameRailSnapshot` over
@@ -208,6 +209,33 @@
           />
         {/key}
       </div>
+      <div
+        class="frame-rail-scrim"
+        style:background-color={backdrop?.scrim ?? 'transparent'}
+        data-open={backdrop?.scrim ? '' : undefined}
+        data-reduced-motion={backdrop?.reducedMotion || undefined}
+        data-testid="frame-rail-scrim"
+        aria-hidden="true"
+      ></div>
     </div>
   {/if}
 </Screen>
+
+<style>
+  /* Fades like the dialog backdrop it repeats (overlayMotion.backdrop). */
+  .frame-rail-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: var(--layer-modal);
+    pointer-events: none;
+    transition: background-color var(--spring-moderate-exit) var(--spring-exit-ease);
+  }
+
+  .frame-rail-scrim[data-open] {
+    transition: background-color var(--spring-moderate) var(--spring-moderate-ease);
+  }
+
+  .frame-rail-scrim[data-reduced-motion] {
+    transition: none;
+  }
+</style>

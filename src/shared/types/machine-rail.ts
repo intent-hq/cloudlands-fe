@@ -33,6 +33,8 @@ export interface MachineRailBackdrop {
   tint: string;
   /** Switch the tint without a cross-fade (reduced motion). */
   reducedMotion: boolean;
+  /** The colour of the modal scrim over the machine's page, which the frame page lays over the rail; missing while none is up. */
+  scrim?: string;
   /** Active theme mode for the frame page's rail chrome (`.dark` / `.light`). */
   themeMode?: 'dark' | 'light';
   /** Active custom theme CSS variable overrides on `:root` (`--name` -> value). */
