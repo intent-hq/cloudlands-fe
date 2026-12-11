@@ -8,7 +8,7 @@
     />
     <script>
       (() => {
-        if (window.parent === window) return;
+        if (window.parent === window || window.origin !== 'null') return;
         const channel = location.hash.slice(1);
         if (!channel) return;
         const initialize = (event) => {

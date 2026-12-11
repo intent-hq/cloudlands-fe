@@ -41,7 +41,11 @@
     downloadWorkspaceFile,
   } from '$features/file/services/download-workspace-file';
   import { fileContentKey } from '$features/file/utils/file-content-key';
-  import { requestHtmlFilePreview } from '$features/file/utils/html-file-preview';
+  import {
+    HTML_FILE_PREVIEW_SANDBOX,
+    HTML_FILE_PREVIEW_SHELL,
+    requestHtmlFilePreview,
+  } from '$features/file/utils/html-file-preview';
   import { workspaceRelativeFilePath } from '$features/file/utils/workspace-file-path';
   import { notify } from '$lib/components/patterns/notify';
   import { gitReadRequested, releaseGitRead } from '$store/renderer/slices/git/git-slice';
@@ -1113,18 +1117,15 @@
               {@render sourceEditor(!isPreviewing)}
             </div>
           {/if}
-          {#if htmlPreview?.document != null}
-            {@const visible = isPreviewing && htmlPreviewIsCurrent}
+          {#if isPreviewing && htmlPreviewIsCurrent && htmlPreview?.document != null}
             {#key htmlPreview.channel}
               <iframe
                 bind:this={htmlPreviewFrame}
                 title={m.ui_viewSettings_htmlPreview_label()}
-                sandbox="allow-scripts allow-forms"
+                sandbox={HTML_FILE_PREVIEW_SANDBOX}
                 referrerpolicy="no-referrer"
-                src={`/html-file-preview-sandbox.html#${htmlPreview.channel}`}
+                src={`${HTML_FILE_PREVIEW_SHELL}#${htmlPreview.channel}`}
                 class="absolute inset-0 block size-full border-0 bg-background"
-                class:invisible={!visible}
-                inert={!visible}
               ></iframe>
             {/key}
           {/if}

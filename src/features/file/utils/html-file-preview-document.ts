@@ -77,7 +77,7 @@ function prepareElement(element: Ast.Element) {
 }
 
 export function previewDocument(source: string): string | null {
-  const document = parse(source, { scriptingEnabled: false });
+  const document = parse(source);
   const root = document.childNodes.find(tree.isElementNode);
   if (!root) return null;
   const head = root.childNodes.find(

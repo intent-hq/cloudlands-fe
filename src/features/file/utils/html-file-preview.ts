@@ -1,3 +1,6 @@
+export const HTML_FILE_PREVIEW_SANDBOX = 'allow-scripts allow-forms';
+export const HTML_FILE_PREVIEW_SHELL = '/html-file-preview-sandbox.html';
+
 const MAX_HTML_PREVIEW_BYTES = 1024 * 1024;
 const PREVIEW_TIMEOUT_MS = 5_000;
 
