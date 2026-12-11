@@ -237,4 +237,11 @@
   ) {
     z-index: calc(var(--layer-tooltip) + 1);
   }
+
+  /* MediaLightbox resolves calc(var(--layer-modal) + 1/+2) inside its portal; rebinding
+     --layer-modal lifts the portal container and lightbox above this modal and nested dialogs. */
+  :global(body[data-new-space-modal-open] [data-portal-layer='lightbox']),
+  :global(body[data-new-space-modal-open] [data-media-lightbox-root]) {
+    --layer-modal: calc(var(--layer-tooltip) + 2);
+  }
 </style>
