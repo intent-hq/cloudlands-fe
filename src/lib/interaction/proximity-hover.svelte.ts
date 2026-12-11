@@ -31,8 +31,11 @@ export interface ProximityHover {
   measure(): void;
   /** Overrides the pointer-derived index for keyboard navigation. */
   setActiveIndex(index: number | null): void;
-  /** Registers an item at its ordered list index; measurement is batched to a microtask. */
-  registerItem(index: number, element: HTMLElement | null): void;
+  /**
+   * Registers an item at its ordered list index; measurement is batched to a microtask.
+   * Pass `expected` with `element: null` to clear only if that element still owns `index`.
+   */
+  registerItem(index: number, element: HTMLElement | null, expected?: HTMLElement): void;
   /** Removes listeners and observers owned by this helper. */
   destroy(): void;
 }
@@ -211,13 +214,16 @@ export function createProximityHover(
     setActiveIndex(index) {
       activeIndex = index;
     },
-    registerItem(index, element) {
+    registerItem(index, element, expected) {
       const previous = items.get(index);
-      if (previous) observer?.unobserve?.(previous);
       if (element) {
+        if (previous === element) return;
+        if (previous) observer?.unobserve?.(previous);
         items.set(index, element);
         observer?.observe(element);
       } else {
+        if (!previous || (expected && previous !== expected)) return;
+        observer?.unobserve?.(previous);
         items.delete(index);
       }
       scheduleMeasure();
@@ -241,13 +247,13 @@ export const proximityItem: Action<HTMLElement, ProximityItemOptions> = (node, o
   return {
     update(next) {
       if (next.hover !== current.hover || next.index !== current.index) {
-        current.hover.registerItem(current.index, null);
+        current.hover.registerItem(current.index, null, node);
         next.hover.registerItem(next.index, node);
       }
       current = next;
     },
     destroy() {
-      current.hover.registerItem(current.index, null);
+      current.hover.registerItem(current.index, null, node);
     },
   };
 };

@@ -197,10 +197,14 @@
         if (next.store === current.store && next.index === current.index) return;
         current = next;
         untrack(() => {
-          registration?.destroy?.();
-          registration = next.store
-            ? proximityItem(node, { hover: next.store, index: next.index })
-            : undefined;
+          if (registration && next.store) {
+            registration.update?.({ hover: next.store, index: next.index });
+          } else {
+            registration?.destroy?.();
+            registration = next.store
+              ? proximityItem(node, { hover: next.store, index: next.index })
+              : undefined;
+          }
         });
       },
       destroy() {
