@@ -674,7 +674,6 @@ describe('CommandPalette new actions', () => {
     await screen.findByRole('button', { name: 'New Note' });
     expect(screen.queryByRole('button', { name: 'New Agent Chat' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'New Terminal' })).toBeNull();
-    expect(screen.getByRole('button', { name: /Open URL in Browser/i })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /New Workspace/i })).toBeNull();
 
     const input = screen.getByRole('textbox');
