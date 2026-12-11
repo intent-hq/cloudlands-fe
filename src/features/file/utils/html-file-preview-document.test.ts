@@ -37,7 +37,7 @@ describe('previewDocument', () => {
     expect(doc.querySelectorAll('meta')).toHaveLength(1);
   });
 
-  it('allows scripts and remote assets but no plain-http or form targets', () => {
+  it('allows inline scripts and https data, but no remote code or plain http', () => {
     const directives = Object.fromEntries(
       policyOf(parsed('<p>x</p>'))
         .split(';')
@@ -47,8 +47,11 @@ describe('previewDocument', () => {
         }),
     );
     expect(directives['script-src']).toEqual(
-      expect.arrayContaining(["'unsafe-inline'", "'unsafe-eval'", 'https:']),
+      expect.arrayContaining(["'unsafe-inline'", "'unsafe-eval'"]),
     );
+    for (const name of ['script-src', 'style-src', 'font-src']) {
+      expect(directives[name]).not.toContain('https:');
+    }
     expect(directives['default-src']).toEqual(["'none'"]);
     expect(directives['form-action']).toEqual(["'none'"]);
     expect(directives['base-uri']).toEqual(["'none'"]);
@@ -80,11 +83,11 @@ describe('previewDocument', () => {
     expect(doc.querySelector('button')?.hasAttribute('formaction')).toBe(false);
   });
 
-  it('keeps https stylesheets', () => {
+  it('drops external stylesheets because the app policy blocks them', () => {
     const doc = parsed(
       `<head><link rel="stylesheet" href="https://cdn.example/site.css"></head><body></body>`,
     );
-    expect(doc.querySelector('link')?.getAttribute('href')).toBe('https://cdn.example/site.css');
+    expect(doc.querySelector('link')).toBeNull();
   });
 
   it('refuses documents past the size limits', () => {
