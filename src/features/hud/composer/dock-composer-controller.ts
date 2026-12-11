@@ -28,6 +28,7 @@ import {
   type EditorScreenReference,
 } from '$shared/dock-evidence';
 import type { ContextItem } from '$lib/components/chat/input/context-api';
+import { editableImageMimeType } from '$lib/components/chat/input/image-attachment-format';
 import {
   selectDockComposerEvidence,
   selectDockSpeechStopOutcome,
@@ -425,9 +426,18 @@ export function createDockComposerController(
             const clip = view.clips.find((row) => row.id === id || row.contextItemId === id);
             // Screenshots, and recordings with a canonical source, open through the
             // output owner (which prepares and persists the source first). A recording
-            // without one opens read-only, here.
+            // without one opens read-only, here. Manually attached editable images
+            // also open through the output owner on demand.
             const logicalId = image?.id ?? clip?.id;
-            if (!logicalId) return;
+            if (!logicalId) {
+              const attached = selectComposerContextItems
+                .select(appStore.state, workspaceId, agentId)
+                .find((row) => row.id === id);
+              if (attached?.imageData && editableImageMimeType(attached.imageMimeType)) {
+                dispatch(dockMediaEditorOpenRequested(workspaceId, agentId, attached.id));
+              }
+              return;
+            }
             if (image || (clip && dockMediaSourceFor(view.evidence ?? undefined, clip.id))) {
               dispatch(dockMediaEditorOpenRequested(workspaceId, agentId, logicalId));
               return;

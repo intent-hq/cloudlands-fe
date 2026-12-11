@@ -98,7 +98,7 @@
   import { registerEnhancingComposer } from './enhance-escape';
   import type { StackedMenuGroup } from '$lib/components/ui/menu';
   import { parseImageDataUrl } from './image-data-url';
-  import { canonicalImageMimeType, isSupportedImageMimeType } from './image-attachment-format';
+  import { editableImageMimeType, isSupportedImageMimeType } from './image-attachment-format';
   import {
     selectAgentSkillsMachine,
     selectAgentSkillsNodeState,
@@ -1230,16 +1230,8 @@
     );
   }
 
-  // Static formats the editor can redraw; a GIF would lose its animation.
-  const EDITABLE_IMAGE_TYPES: readonly ChatScreenshotPixels['mimeType'][] = [
-    'image/png',
-    'image/jpeg',
-    'image/webp',
-  ];
-
   function editableImageType(item: ContextItem): ChatScreenshotPixels['mimeType'] | undefined {
-    const mimeType = canonicalImageMimeType(item.imageMimeType);
-    return item.imageData ? EDITABLE_IMAGE_TYPES.find((type) => type === mimeType) : undefined;
+    return item.imageData ? editableImageMimeType(item.imageMimeType) : undefined;
   }
 
   /** Reopen an attached image in the screenshot editor; saving replaces it in place. */

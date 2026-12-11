@@ -115,8 +115,8 @@ export type DockComposerAttachment = (
       markCount: number;
       /**
        * A pasted or dropped image: an ordinary attachment, not a screenshot. It
-       * renders with the shared preview (file name, lightbox), takes no marks
-       * and does not count toward the screenshot limit.
+       * renders with the shared preview (file name, lightbox), does not count
+       * toward the screenshot limit, and opens the editor only via its Edit button.
        */
       file?: { name: string; imageData: string; imageMimeType: string };
     }
