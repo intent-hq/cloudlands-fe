@@ -296,4 +296,32 @@ describe('findScriptForBrowserTab', () => {
       ),
     ).toBeNull();
   });
+
+  it('ignores ephemeral client tunnel ports when browserRequestedUrl is set', () => {
+    const collidingService = scriptEntry('other', 'other', {
+      command: 'pnpm other --port 53980',
+      healthUrl: 'http://localhost:53980/health',
+      runtime: {
+        status: 'running',
+        restartCount: 0,
+        detectedUrl: 'http://localhost:53980/',
+        servedPorts: [53980],
+      },
+    });
+    const intendedService = scriptEntry('dev', 'dev', {
+      command: 'astro dev --port 4321',
+      runtime: { status: 'exited', restartCount: 0 },
+    });
+    const tunneledTab = {
+      browserUrl: 'http://127.0.0.1:53980/wiki',
+      browserRequestedUrl: 'http://daemon.localhost:4321/wiki',
+    };
+
+    expect(findScriptForBrowserTab(tunneledTab, [collidingService, intendedService])).toBe(
+      intendedService,
+    );
+    expect(findScriptForBrowserTab(tunneledTab, [collidingService])).toBeNull();
+    expect(browserTabMatchesTargetUrl(tunneledTab, 'http://localhost:53980/')).toBe(false);
+    expect(browserTabMatchesTargetUrl(tunneledTab, 'http://localhost:4321/')).toBe(true);
+  });
 });

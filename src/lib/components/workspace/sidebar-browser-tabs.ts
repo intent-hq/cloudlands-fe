@@ -143,13 +143,18 @@ function urlsMatchTarget(candidateRaw: string, targetRaw: string): boolean {
   return candidatePath === targetPath || candidatePath.startsWith(`${targetPath}/`);
 }
 
+function authoritativeTabUrl(
+  tab: Pick<PanelTab, 'browserUrl' | 'browserRequestedUrl'>,
+): string | null {
+  return tab.browserRequestedUrl?.trim() || tab.browserUrl?.trim() || null;
+}
+
 export function browserTabMatchesTargetUrl(
   tab: Pick<PanelTab, 'browserUrl' | 'browserRequestedUrl'>,
   targetUrl: string,
 ): boolean {
-  if (tab.browserUrl && urlsMatchTarget(tab.browserUrl, targetUrl)) return true;
-  if (tab.browserRequestedUrl && urlsMatchTarget(tab.browserRequestedUrl, targetUrl)) return true;
-  return false;
+  const candidate = authoritativeTabUrl(tab);
+  return candidate !== null && urlsMatchTarget(candidate, targetUrl);
 }
 
 export function formatRunningTargetHost(url: string): string | null {
@@ -163,27 +168,15 @@ export function formatRunningTargetHost(url: string): string | null {
   }
 }
 
-function extractDaemonLoopbackPorts(
-  tab: Pick<PanelTab, 'browserUrl' | 'browserRequestedUrl'>,
-): number[] {
-  const ports: number[] = [];
-  const candidates = tab.browserRequestedUrl
-    ? [tab.browserRequestedUrl, tab.browserUrl]
-    : [tab.browserUrl];
-  for (const raw of candidates) {
-    if (!raw) continue;
-    try {
-      const parsed = new URL(raw.trim());
-      if (!isDaemonLoopbackHost(parsed.hostname)) continue;
-      const port = Number(effectivePort(parsed));
-      if (Number.isInteger(port) && port >= 1 && port <= 65535 && !ports.includes(port)) {
-        ports.push(port);
-      }
-    } catch {
-      // Ignore invalid URLs.
-    }
+function extractDaemonLoopbackPort(raw: string): number | null {
+  try {
+    const parsed = new URL(raw);
+    if (!isDaemonLoopbackHost(parsed.hostname)) return null;
+    const port = Number(effectivePort(parsed));
+    return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+  } catch {
+    return null;
   }
-  return ports;
 }
 
 function isDevServiceScript(script: ScriptListEntry): boolean {
@@ -197,41 +190,27 @@ function commandMentionsPort(command: string | undefined, port: number): boolean
   return pattern.test(command);
 }
 
-function urlMatchesDaemonOrigin(
-  tab: Pick<PanelTab, 'browserUrl' | 'browserRequestedUrl'>,
-  targetRaw: string,
-): boolean {
-  let target: URL;
+function urlMatchesDaemonOrigin(candidateRaw: string, targetRaw: string): boolean {
   try {
-    target = new URL(targetRaw.trim());
+    const candidate = new URL(candidateRaw);
+    const target = new URL(targetRaw.trim());
+    return (
+      candidate.protocol === target.protocol &&
+      isDaemonLoopbackHost(candidate.hostname) &&
+      isDaemonLoopbackHost(target.hostname) &&
+      effectivePort(candidate) === effectivePort(target)
+    );
   } catch {
     return false;
   }
-  if (!isDaemonLoopbackHost(target.hostname)) return false;
-  const targetPort = effectivePort(target);
-  for (const raw of [tab.browserRequestedUrl, tab.browserUrl]) {
-    if (!raw) continue;
-    try {
-      const candidate = new URL(raw.trim());
-      if (
-        candidate.protocol === target.protocol &&
-        isDaemonLoopbackHost(candidate.hostname) &&
-        effectivePort(candidate) === targetPort
-      ) {
-        return true;
-      }
-    } catch {
-      // Ignore invalid URLs.
-    }
-  }
-  return false;
 }
 
 /**
  * Identify the workspace script backing a browser tab so a load failure can
  * offer restarting it directly in the tab. Requires an explicit script link or
- * a matching URL/port in the daemon loopback namespace so unrelated services
- * and `client.localhost` tabs are never mismatched.
+ * a matching URL/port in the daemon loopback namespace so unrelated services,
+ * ephemeral client tunnel endpoints, and `client.localhost` tabs are never
+ * mismatched.
  */
 export function findScriptForBrowserTab(
   tab: Pick<PanelTab, 'browserScriptId' | 'browserUrl' | 'browserRequestedUrl'>,
@@ -244,35 +223,29 @@ export function findScriptForBrowserTab(
     if (direct) return direct;
   }
 
-  // `client.localhost` explicitly targets the local client machine, never a
-  // workspace script running on the daemon.
-  if (
-    isClientLoopbackUrl(tab.browserRequestedUrl) ||
-    (!tab.browserRequestedUrl && isClientLoopbackUrl(tab.browserUrl))
-  ) {
-    return null;
-  }
+  // When a requested URL exists, use it as the sole target so an ephemeral
+  // client tunnel port in `browserUrl` is never compared with daemon scripts.
+  const candidate = authoritativeTabUrl(tab);
+  if (!candidate || isClientLoopbackUrl(candidate)) return null;
 
   for (const script of scripts) {
     const detected = script.runtime.detectedUrl?.trim();
-    if (detected && browserTabMatchesTargetUrl(tab, detected)) return script;
+    if (detected && urlsMatchTarget(candidate, detected)) return script;
   }
 
   for (const script of scripts) {
     const health = script.healthUrl?.trim();
-    if (health && urlMatchesDaemonOrigin(tab, health)) return script;
+    if (health && urlMatchesDaemonOrigin(candidate, health)) return script;
   }
 
-  const ports = extractDaemonLoopbackPorts(tab);
-  if (ports.length > 0) {
+  const port = extractDaemonLoopbackPort(candidate);
+  if (port !== null) {
     for (const script of scripts) {
       const served = script.runtime.servedPorts ?? [];
-      if (served.some((port) => ports.includes(port))) return script;
+      if (served.includes(port)) return script;
     }
     const byCommandPort = scripts.find(
-      (script) =>
-        isDevServiceScript(script) &&
-        ports.some((port) => commandMentionsPort(script.command, port)),
+      (script) => isDevServiceScript(script) && commandMentionsPort(script.command, port),
     );
     if (byCommandPort) return byCommandPort;
   }
