@@ -23,7 +23,10 @@
     selectQueueMutationBlocked,
     selectAgentSubmissionDisplay,
   } from '$store/renderer/slices/pending-submissions/pending-submissions-selectors';
-  import { evidenceSubmissionIds } from '$store/renderer/slices/pending-submissions/pending-submissions-model';
+  import {
+    evidenceSubmissionIds,
+    isPendingRowConfirmed,
+  } from '$store/renderer/slices/pending-submissions/pending-submissions-model';
   import {
     pendingSubmissionMessage,
     processingSubmissionMessage,
@@ -754,17 +757,17 @@
     }
     return ids;
   });
-  const pendingConversationMessages = $derived(
-    [
-      ...$submissionDisplay$.conversation.map(pendingSubmissionMessage),
-      ...$submissionDisplay$.processing.map(processingSubmissionMessage),
-      ...predictedDrainRows.map(processingSubmissionMessage),
-    ].filter(
-      (pending) =>
-        !confirmedPendingIdentities.has(pending.id) &&
-        !(pending.appMessageId && confirmedPendingIdentities.has(pending.appMessageId)),
-    ),
-  );
+  const pendingConversationMessages = $derived([
+    ...$submissionDisplay$.conversation
+      .filter((row) => !isPendingRowConfirmed(row, confirmedPendingIdentities, queuePrincipalId))
+      .map(pendingSubmissionMessage),
+    ...$submissionDisplay$.processing
+      .filter((row) => !isPendingRowConfirmed(row, confirmedPendingIdentities, queuePrincipalId))
+      .map(processingSubmissionMessage),
+    ...predictedDrainRows
+      .filter((row) => !isPendingRowConfirmed(row, confirmedPendingIdentities, queuePrincipalId))
+      .map(processingSubmissionMessage),
+  ]);
   const historySegmentMeta$ = selectHistorySegmentMeta(agentIdStore);
   // FE-owned latch: the client cap dropped live tail rows, so older rows
   // exist even when the (stale) chat-init snapshot meta says otherwise.

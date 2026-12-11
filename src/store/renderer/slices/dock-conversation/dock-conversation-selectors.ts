@@ -35,6 +35,10 @@ import {
   selectTranscriptHydration,
 } from '../chat-state/chat-state-selectors';
 import { selectAgentSubmissionDisplay } from '../pending-submissions/pending-submissions-selectors';
+import {
+  evidenceSubmissionIds,
+  isPendingRowConfirmed,
+} from '../pending-submissions/pending-submissions-model';
 import { selectPendingCount } from '../permission/permission-selectors';
 import { selectCanAdministerHost, selectPrincipalSnapshot } from '../principal/principal-selectors';
 import { getQueuedMessageId } from '$lib/utils/queue-info';
@@ -147,22 +151,36 @@ export const selectDockConversationView = store.createSelector((state) => {
     const confirmed = [...new Map(rows.map((row) => [row.id, row])).values()];
     // A drained queue row is confirmed under a new id; its queue id and
     // submission ids survive in metadata.
+    const principalId = selectPrincipalSnapshot.select(state)?.principal.id ?? null;
     const delivered = new Set<string>();
     for (const message of confirmed) {
       delivered.add(message.id);
       if (message.appMessageId) delivered.add(message.appMessageId);
       const queuedId = getQueuedMessageId(message.metadata);
       if (queuedId) delivered.add(queuedId);
+      if (principalId && message.role === 'user') {
+        for (const id of evidenceSubmissionIds(
+          {
+            id: message.id,
+            author: message.author,
+            submissionIds: message.metadata?.submissionIds,
+            recoverySources: message.metadata?.recoverySources,
+          },
+          principalId,
+        )) {
+          delivered.add(id);
+        }
+      }
       for (const id of message.metadata?.submissionIds ?? []) delivered.add(id);
     }
     pendingMessages = [
-      ...(pending?.conversation ?? []).map(pendingSubmissionMessage),
-      ...(pending?.processing ?? []).map(processingSubmissionMessage),
-    ]
-      .filter(
-        (row) => !delivered.has(row.id) && !(row.appMessageId && delivered.has(row.appMessageId)),
-      )
-      .slice(-60);
+      ...(pending?.conversation ?? [])
+        .filter((row) => !isPendingRowConfirmed(row, delivered, principalId))
+        .map(pendingSubmissionMessage),
+      ...(pending?.processing ?? [])
+        .filter((row) => !isPendingRowConfirmed(row, delivered, principalId))
+        .map(processingSubmissionMessage),
+    ].slice(-60);
     messages = confirmed.slice(Math.max(0, confirmed.length - (60 - pendingMessages.length)));
     // Same display-only authored/drained policy as ChatPanel. Automatic queue
     // work is never rewritten into a user bubble or a synthetic transcript line.
