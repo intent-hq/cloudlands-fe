@@ -67,6 +67,22 @@ describe('diagram workbench case scope', () => {
     ]);
   });
 
+  // sandbox:shot, sandbox:probe and sandbox:previews always request fit=component.
+  it('mounts only the requested case for a component-fit capture', () => {
+    const { container } = mount('mermaid-flow', '?state=mermaid-flow&fit=component');
+    const workbench = container.querySelector<HTMLElement>('[data-diagram-workbench]')!;
+
+    expect(mountedCases(container)).toEqual(['mermaid-flow']);
+    expect(workbench.dataset.diagramWorkbenchScope).toBe('target');
+  });
+
+  it('gates component-fit capture readiness on the requested case alone', async () => {
+    const { container } = mount('mermaid-loading', '?state=mermaid-loading&fit=component');
+    const workbench = container.querySelector<HTMLElement>('[data-diagram-workbench]')!;
+
+    await vi.waitFor(() => expect(workbench.dataset.diagramWorkbenchReady).toBe('true'));
+  });
+
   it('gates readiness on the requested case alone with cases=target', async () => {
     const scoped = mount('mermaid-loading', '?state=mermaid-loading&cases=target');
     const scopedWorkbench = scoped.container.querySelector<HTMLElement>(
