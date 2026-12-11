@@ -1,7 +1,7 @@
 /**
  * Window scrims: the modal backdrops that dim a whole page. With the machine
  * rail on, the rail is drawn by the frame page beside this page, so the rail
- * saga reports the scrim's colour for the frame page to dim the rail with it.
+ * saga reports the scrims' colours for the frame page to dim the rail with them.
  * Transient UI-only state, never canonical.
  */
 
@@ -28,10 +28,9 @@ export function registerWindowScrim(element: Element): () => void {
   };
 }
 
-/** The colour of the topmost scrim that is up; `null` when there is none. */
-export function windowScrimColor(): string | null {
-  const top = scrims.at(-1);
-  return top ? getComputedStyle(top).backgroundColor : null;
+/** The colours of the scrims that are up, bottom first: stacked scrims dim the page once each. */
+export function windowScrimColors(): string[] {
+  return scrims.map((scrim) => getComputedStyle(scrim).backgroundColor);
 }
 
 /** Call `listener` each time a scrim opens or closes; returns the unsubscribe. */

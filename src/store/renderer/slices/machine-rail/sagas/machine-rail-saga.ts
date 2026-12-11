@@ -19,6 +19,7 @@ import { m } from '$shared/paraglide/messages.js';
 import { getLocale } from '$shared/paraglide/runtime.js';
 import {
   MACHINE_HIDDEN_ATTRIBUTE,
+  MACHINE_RAIL_MAX_SCRIMS,
   MACHINE_RAIL_CHANGED_EVENT,
   MACHINE_RAIL_POPUP_COMMAND_EVENT,
   MACHINE_RAIL_TOAST_EVENT,
@@ -30,7 +31,7 @@ import {
 } from '$shared/types/machine-rail';
 import { formatConnectionLabel, formatLocalMachineLabel } from '$lib/utils/connection-label';
 import { prefersReducedMotion } from '$lib/utils/reduced-motion';
-import { onWindowScrimChange, windowScrimColor } from '$lib/utils/window-scrim';
+import { onWindowScrimChange, windowScrimColors } from '$lib/utils/window-scrim';
 import { selectConnectionRecoveryTarget } from '../../connections/connections-selectors';
 import { selectDaemonHealth } from '../../daemon-health/daemon-health-selectors';
 import type { DaemonHealth } from '../../daemon-health/daemon-health-types';
@@ -187,7 +188,7 @@ async function resolveBackdrop(inputs: RailBackdropInputs): Promise<MachineRailB
   document.body.append(probe);
   const background = getComputedStyle(probe).backgroundColor;
   probe.remove();
-  const scrim = windowScrimColor();
+  const scrims = windowScrimColors().filter(Boolean).slice(-MACHINE_RAIL_MAX_SCRIMS);
   const themeMode = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
   const themeCssVars = readInlineThemeCssVars();
   let locale: string | undefined;
@@ -200,7 +201,7 @@ async function resolveBackdrop(inputs: RailBackdropInputs): Promise<MachineRailB
     background,
     tint: inputs.tint,
     reducedMotion: prefersReducedMotion(),
-    ...(scrim ? { scrim } : {}),
+    ...(scrims.length > 0 ? { scrims } : {}),
     themeMode,
     ...(Object.keys(themeCssVars).length > 0 ? { themeCssVars } : {}),
     ...(locale ? { locale } : {}),

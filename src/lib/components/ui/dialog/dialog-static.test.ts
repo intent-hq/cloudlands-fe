@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
-import { windowScrimColor } from '$lib/utils/window-scrim';
+import { windowScrimColors } from '$lib/utils/window-scrim';
 import StaticDialogHarness from './StaticDialogHarness.svelte';
 
 afterEach(cleanup);
@@ -19,7 +19,7 @@ describe('Dialog static positioning', () => {
     expect(document.body.style.overflow).toBe(beforeOverflow);
     expect(document.documentElement.hasAttribute('data-scroll-locked')).toBe(false);
     expect(dialog.contains(document.activeElement)).toBe(false);
-    expect(windowScrimColor()).toBeNull();
+    expect(windowScrimColors()).toHaveLength(0);
 
     outsideAction.focus();
     expect(document.activeElement).toBe(outsideAction);
