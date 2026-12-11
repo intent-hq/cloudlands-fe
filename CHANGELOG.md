@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.457.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.456.3...v2.457.0) (2026-12-11)
+
+
+### 🚀 Features
+
+* **remote-machines:** leave the local runner out of Start on ([#5665](https://github.com/intent-hq/cloudlands-fe/issues/5665)) ([45dab8d](https://github.com/intent-hq/cloudlands-fe/commit/45dab8d16548a8aa41f0c1a126e8bcbeafbe4cdb))
+
 ## [2.456.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.456.2...v2.456.3) (2026-12-11)
 
 
