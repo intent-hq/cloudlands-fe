@@ -303,8 +303,9 @@ describe('liveFileEditsReducer', () => {
     expect(ws.editCountsByPath['src/a.ts']).toBe(2);
   });
 
-  it('removes speculative pending tool edits on failure and promotes them on completion or disk echo', () => {
+  it('removes speculative pending tool edits on failure and keeps unrelated same-file disk events separate', () => {
     const ts = Date.parse('2026-12-11T12:00:00.000Z');
+    // Direct pending -> failed removes entry and resets path count.
     let state = liveFileEditsReducer(
       initialState,
       liveToolEditReceived(WS, {
@@ -327,7 +328,52 @@ describe('liveFileEditsReducer', () => {
     expect(getItems(state.byWorkspaceId[WS]!.entries)).toHaveLength(0);
     expect(state.byWorkspaceId[WS]!.editCountsByPath).toEqual({});
 
-    // A pending edit that receives a watcher echo or completed signal becomes applied.
+    // Pending Write A -> unrelated same-file watcher save -> Write A fails:
+    // watcher must NOT promote A to applied or inherit A's speculative content,
+    // and failing A removes A while preserving the real disk-observed watcher entry.
+    state = liveFileEditsReducer(
+      state,
+      liveToolEditReceived(WS, {
+        toolCallId: 'tc-write-race',
+        operationIndex: 0,
+        toolStatus: 'pending',
+        filePath: 'src/shared.ts',
+        action: 'create',
+        timestampMs: ts + 100,
+        agentId: 'agent-1',
+        oldContent: '',
+        newContent: 'speculative content from A\n',
+        additions: 1,
+        deletions: 0,
+      }),
+    );
+    state = liveFileEditsReducer(
+      state,
+      eventReceived(
+        WS,
+        fileEvent({
+          id: 'unrelated-watcher-1',
+          timestamp: new Date(ts + 300).toISOString(),
+          actor: { type: 'system', id: 'system', name: 'System' },
+          data: { relativePath: 'src/shared.ts', action: 'modify' },
+        }),
+      ),
+    );
+
+    const beforeFail = getItems(state.byWorkspaceId[WS]!.entries);
+    expect(beforeFail).toHaveLength(2);
+    const pendingEntry = beforeFail.find((entry) => entry.toolCallId === 'tc-write-race');
+    expect(pendingEntry?.toolStatus).toBe('pending');
+
+    state = liveFileEditsReducer(state, liveToolEditSettled(WS, 'tc-write-race', 'failed'));
+    const afterFail = getItems(state.byWorkspaceId[WS]!.entries);
+    expect(afterFail).toHaveLength(1);
+    expect(afterFail[0]!.source).toBe('watcher');
+    expect(afterFail[0]!.toolCallId).toBeUndefined();
+    expect(afterFail[0]!.newContent).toBeUndefined();
+    expect(state.byWorkspaceId[WS]!.editCountsByPath['src/shared.ts']).toBe(1);
+
+    // Pending -> completed promotes to applied cleanly.
     state = liveFileEditsReducer(
       state,
       liveToolEditReceived(WS, {
@@ -336,7 +382,7 @@ describe('liveFileEditsReducer', () => {
         toolStatus: 'pending',
         filePath: 'src/ok.ts',
         action: 'create',
-        timestampMs: ts + 100,
+        timestampMs: ts + 500,
         agentId: 'agent-1',
         oldContent: '',
         newContent: 'export const ok = true;\n',
@@ -345,6 +391,9 @@ describe('liveFileEditsReducer', () => {
       }),
     );
     state = liveFileEditsReducer(state, liveToolEditSettled(WS, 'tc-write-ok', 'applied'));
-    expect(getItems(state.byWorkspaceId[WS]!.entries)[0]!.toolStatus).toBe('applied');
+    const okEntry = getItems(state.byWorkspaceId[WS]!.entries).find(
+      (entry) => entry.toolCallId === 'tc-write-ok',
+    );
+    expect(okEntry?.toolStatus).toBe('applied');
   });
 });

@@ -168,6 +168,7 @@ function applyIncomingEdit(
   const matchIdx = currentEntries.findIndex(
     (entry) =>
       entry.filePath === incoming.filePath &&
+      entry.toolStatus !== 'pending' &&
       !entry.burstCount &&
       !incoming.burstCount &&
       withinCoalesceWindow(entry.timestampMs, incoming.timestampMs),
@@ -182,10 +183,6 @@ function applyIncomingEdit(
         (existing.source === 'agent' || existing.source === 'watcher')));
 
   if (shouldCoalesce && existing) {
-    const confirmedByDisk =
-      incoming.source === 'watcher' ||
-      incoming.source === 'tracked' ||
-      incoming.coalesceWithExisting;
     const merged: LiveFileEditEntry = {
       ...existing,
       pulseSequence: nextSeq,
@@ -206,7 +203,7 @@ function applyIncomingEdit(
       newSnippet: incoming.newSnippet ?? existing.newSnippet,
       toolCallId: incoming.toolCallId ?? existing.toolCallId,
       operationIndex: incoming.operationIndex ?? existing.operationIndex,
-      toolStatus: confirmedByDisk ? 'applied' : (incoming.toolStatus ?? existing.toolStatus),
+      toolStatus: incoming.toolStatus ?? existing.toolStatus,
       oldContent: incoming.oldContent ?? existing.oldContent,
       newContent: incoming.newContent ?? existing.newContent,
       diff: incoming.diff ?? existing.diff,
