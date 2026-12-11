@@ -495,7 +495,7 @@
     </div>
   {:else}
     <ListContainer class={cn('w-full', flush && 'p-0')}>
-      {#each uniqueByKey(sortedNotes, (note) => note.id) as note (note.id)}
+      {#each uniqueByKey('NotesPanel sortedNotes', sortedNotes, (note) => note.id) as note (note.id)}
         {@const depth = getNoteDepth(note, notes)}
         {@const childNotes = getChildNotes(note, notes)}
         {@const hasChildren = childNotes.length > 0}
@@ -606,7 +606,11 @@
               </div>
             {:else if note?.metadata?.task?.status}
               <!-- Task note with status - show TaskStatusIcon -->
-              {@const activeAgents = getActiveAgentsForNote(note)}
+              {@const activeAgents = uniqueByKey(
+                'NotesPanel activeAgents',
+                getActiveAgentsForNote(note),
+                (agent) => agent.agentId,
+              )}
               <div class="relative flex w-full min-w-0 flex-1 items-center gap-1">
                 <ListItem
                   size="sm"
@@ -638,7 +642,7 @@
                 <!-- Show active agents working on this note -->
                 {#if activeAgents.length > 0}
                   <div class="flex items-center gap-0.5 pr-1 -space-x-1">
-                    {#each uniqueByKey(activeAgents, (agent) => agent.agentId).slice(0, 3) as { agentId, state, onClick, specialist } (agentId)}
+                    {#each activeAgents.slice(0, 3) as { agentId, state, onClick, specialist } (agentId)}
                       <Button
                         variant="ghost"
                         type="button"
@@ -753,7 +757,11 @@
                 </ListItem>
               </div>
             {:else}
-              {@const activeAgents = getActiveAgentsForNote(note)}
+              {@const activeAgents = uniqueByKey(
+                'NotesPanel activeAgents',
+                getActiveAgentsForNote(note),
+                (agent) => agent.agentId,
+              )}
               <div class="relative flex w-full min-w-0 flex-1 items-center gap-1">
                 <ListItem
                   size="sm"
@@ -782,7 +790,7 @@
                 <!-- Show active agents working on this note -->
                 {#if activeAgents.length > 0}
                   <div class="flex items-center gap-0.5 pr-1 -space-x-1">
-                    {#each uniqueByKey(activeAgents, (agent) => agent.agentId).slice(0, 3) as { agentId, state, onClick, specialist } (agentId)}
+                    {#each activeAgents.slice(0, 3) as { agentId, state, onClick, specialist } (agentId)}
                       <Button
                         variant="ghost"
                         type="button"

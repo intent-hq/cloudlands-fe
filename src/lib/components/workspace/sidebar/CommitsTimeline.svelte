@@ -117,9 +117,13 @@
   const undoPending$ = selectAcceptOperationPending(workspaceIdStore, 'undo');
 
   // Derived state from Redux
-  const allCommits = $derived($ftCommits$ ?? []);
+  const allCommits = $derived(
+    uniqueByKey('CommitsTimeline ftCommits', $ftCommits$ ?? [], (commit) => commit.hash),
+  );
   const commits = $derived((allCommits ?? []).filter((c) => !c.isPushed));
-  const olderCommits = $derived($ftOlderCommits$ ?? []);
+  const olderCommits = $derived(
+    uniqueByKey('CommitsTimeline ftOlderCommits', $ftOlderCommits$ ?? [], (commit) => commit.hash),
+  );
   const hasRemote = $derived($postMergeState$.hasRemote);
   const isPushing = $derived($gitOps$.isPushing);
 
@@ -473,7 +477,7 @@
 >
   {#if allCommits.length > 0}
     <div class="space-y-0.5">
-      {#each uniqueByKey(allCommits, (commit) => commit.hash) as commit, index (commit.hash)}
+      {#each allCommits as commit, index (commit.hash)}
         <!-- Divider between local and pushed commits (only when remote exists) -->
         {#if hasRemote && commit.isPushed && index > 0 && !allCommits[index - 1].isPushed && commits.length > 0}
           <div class="flex items-center gap-2 px-2 py-1.5">
@@ -664,7 +668,7 @@
           {#if isExpanded}
             <div class="pl-8 space-y-px" transition:slide={{ tier: 'moderate' }}>
               <!-- Files list -->
-              {#each uniqueByKey(files, (file) => file.path) as file (file.path)}
+              {#each uniqueByKey('CommitsTimeline files', files, (file) => file.path) as file (file.path)}
                 <FileRow
                   compact
                   contextKey={`${workspaceId}:${commit.hash}`}
@@ -701,7 +705,7 @@
   <!-- Older commits (dimmed, below boundary) -->
   {#if olderCommits.length > 0}
     <div class="space-y-0.5 text-muted-foreground">
-      {#each uniqueByKey(olderCommits, (commit) => commit.hash) as commit (commit.hash)}
+      {#each olderCommits as commit (commit.hash)}
         {@const isExpanded = expandedCommits.has(commit.hash)}
         {@const commitFiles = getCommitFiles(commit)}
         {@const files = commitFiles.map((f) => ({
@@ -756,7 +760,7 @@
 
           {#if isExpanded}
             <div class="pl-8 space-y-px" transition:slide={{ tier: 'moderate' }}>
-              {#each uniqueByKey(files, (file) => file.path) as file (file.path)}
+              {#each uniqueByKey('CommitsTimeline files', files, (file) => file.path) as file (file.path)}
                 <FileRow
                   compact
                   contextKey={`${workspaceId}:${commit.hash}`}

@@ -227,7 +227,7 @@
         {searchQuery ? 'No matching issues found' : 'No issues found'}
       </div>
     {:else}
-      {#each uniqueByKey(filteredIssues, (issue) => issue.id) as issue (issue.id)}
+      {#each uniqueByKey('SentryPicker filteredIssues', filteredIssues, (issue) => issue.id) as issue (issue.id)}
         <Button
           variant="ghost"
           type="button"

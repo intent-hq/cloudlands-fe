@@ -347,7 +347,7 @@
 
     <!-- Standalone context items (rendered in same list flow) -->
     {#if filteredTopLevelItems.length > 0}
-      {#each uniqueByKey(filteredTopLevelItems, (item) => item.id) as item (item.id)}
+      {#each uniqueByKey('ContextPanel filteredTopLevelItems', filteredTopLevelItems, (item) => item.id) as item (item.id)}
         {@const panelState = getItemPanelState(item)}
         <ContextItemRow
           {item}

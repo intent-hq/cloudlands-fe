@@ -66,7 +66,7 @@
 {/snippet}
 
 <div class="grid w-full gap-0.5 {className}" data-sidebar-pr-list>
-  {#each uniqueByKey(rows, (pr) => pr.identity) as pr (pr.identity)}
+  {#each uniqueByKey('SidebarPrList rows', rows, (pr) => pr.identity) as pr (pr.identity)}
     {#if inline}
       <Button
         variant="ghost"

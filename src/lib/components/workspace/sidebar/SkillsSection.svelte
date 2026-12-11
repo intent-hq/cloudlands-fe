@@ -152,7 +152,7 @@
       </Button>
       {#if expandedSubgroups[key]}
         <div class="pl-5.5" transition:slide={{ axis: 'y', tier: 'moderate' }}>
-          {#each uniqueByKey(groups[key], (skill) => skill.name) as skill (skill.name)}
+          {#each uniqueByKey('SkillsSection groups[key]', groups[key], (skill) => skill.name) as skill (skill.name)}
             {@render skillRow(skill, true)}
           {/each}
         </div>
@@ -173,13 +173,13 @@
     {#if isExpanded}
       <div class="mt-0.5" transition:slide={{ axis: 'y', tier: 'moderate' }}>
         {#if showSubgroups}
-          {#each uniqueByKey(groups.project, (skill) => skill.name) as skill (skill.name)}
+          {#each uniqueByKey('SkillsSection groups.project', groups.project, (skill) => skill.name) as skill (skill.name)}
             {@render skillRow(skill)}
           {/each}
           {@render subgroup('global', m.workspace_skills_global_title())}
           {@render subgroup('provider', m.workspace_skills_provider_title())}
         {:else}
-          {#each uniqueByKey([...groups.project, ...groups.global, ...groups.provider], (skill) => skill.name) as skill (skill.name)}
+          {#each uniqueByKey('SkillsSection allSkills', [...groups.project, ...groups.global, ...groups.provider], (skill) => skill.name) as skill (skill.name)}
             {@render skillRow(skill)}
           {/each}
         {/if}

@@ -133,7 +133,7 @@
         {/snippet}
       </Select.Trigger>
       <Select.Content portal class="max-h-72">
-        {#each uniqueByKey($gitRootEntries$ ?? [], (entry) => entry.key) as entry (entry.key)}
+        {#each uniqueByKey('GitRootBrowser gitRootEntries', $gitRootEntries$ ?? [], (entry) => entry.key) as entry (entry.key)}
           <Select.Item value={entry.key} label={rootDisplayLabel(entry)}>
             <span class="block truncate">{rootDisplayLabel(entry)}</span>
             <span

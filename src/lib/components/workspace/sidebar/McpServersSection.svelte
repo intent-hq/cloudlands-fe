@@ -133,7 +133,7 @@
 
     {#if isExpanded}
       <div class="mt-0.5" transition:slide={{ axis: 'y', tier: 'moderate' }}>
-        {#each uniqueByKey( serverRows, (row) => getMcpServerKey(row.server) ) as { server, enabled, error } (getMcpServerKey(server))}
+        {#each uniqueByKey( 'McpServersSection serverRows', serverRows, (row) => getMcpServerKey(row.server) ) as { server, enabled, error } (getMcpServerKey(server))}
           {@const serverKey = getMcpServerKey(server)}
           {@const isEnabled = enabled}
           {@const serverError = error}

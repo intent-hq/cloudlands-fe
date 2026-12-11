@@ -550,6 +550,29 @@ describe('CommitsTimeline', () => {
     expect(mockExecute).not.toHaveBeenCalled();
   });
 
+  it('undo-commit targets the clicked row when the selector repeats a commit', async () => {
+    mocks.ftCommits.push(
+      makeCommit('aaa', 'feat: one'),
+      makeCommit('aaa', 'feat: one'),
+      makeCommit('ccc', 'feat: three'),
+    );
+    mocks.workspaceEntity.baseCommitSha = 'base';
+
+    const { container } = await renderTimeline();
+    const undoButtons = container.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="commit-undo-button"]',
+    );
+    expect(undoButtons).toHaveLength(2);
+    await fireEvent.click(undoButtons[1]);
+
+    expect(reduxDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'acceptWorkflow/undoRequested',
+        payload: ['ws-1', { action: 'undo-commit', commitHash: 'ccc' }],
+      }),
+    );
+  });
+
   // Double-click the rendered message into edit mode, type a new message, and
   // commit with Enter (saveCommitEdit).
   async function editCommitMessage(container: HTMLElement, from: string, to: string) {

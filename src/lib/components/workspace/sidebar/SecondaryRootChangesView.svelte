@@ -319,7 +319,7 @@
         </p>
         {#if status && status.files.length > 0}
           <ul class="flex flex-col">
-            {#each uniqueByKey(displayedFiles.visible, (file) => `${file.staged}:${file.path}`) as file (`${file.staged}:${file.path}`)}
+            {#each uniqueByKey('SecondaryRootChangesView displayedFiles.visible', displayedFiles.visible, (file) => `${file.staged}:${file.path}`) as file (`${file.staged}:${file.path}`)}
               <li class="min-w-0">
                 <Button
                   type="button"
@@ -368,7 +368,7 @@
       {#if commits.length > 0}
         {#if recentCommits.length > 0}
           <ul class="flex flex-col">
-            {#each uniqueByKey(recentCommits, (commit) => commit.hash) as commit (commit.hash)}
+            {#each uniqueByKey('SecondaryRootChangesView recentCommits', recentCommits, (commit) => commit.hash) as commit (commit.hash)}
               {@render commitRow(commit)}
             {/each}
           </ul>
@@ -387,7 +387,7 @@
           {#if olderExpanded}
             <!-- Older commits (dimmed, at/below the registration boundary) -->
             <ul class="flex flex-col" data-testid="secondary-root-older-commits">
-              {#each uniqueByKey(olderCommits, (commit) => commit.hash) as commit (commit.hash)}
+              {#each uniqueByKey('SecondaryRootChangesView olderCommits', olderCommits, (commit) => commit.hash) as commit (commit.hash)}
                 {@render commitRow(commit)}
               {/each}
             </ul>
@@ -486,7 +486,7 @@
     <!-- Expanded lazy file list (read-only; clicking a file opens the same changeset) -->
     {#if isExpanded}
       <div class="pl-8 space-y-px" transition:slide={{ tier: 'moderate' }}>
-        {#each uniqueByKey(files, (file) => file.path) as file (file.path)}
+        {#each uniqueByKey('SecondaryRootChangesView files', files, (file) => file.path) as file (file.path)}
           <FileRow
             compact
             contextKey={`${workspaceId}:${gitRootId}:${commit.hash}`}
