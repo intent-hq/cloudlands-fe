@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { setClassicTranscript } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { cleanup, render } from '@testing-library/svelte';
 import StreamingStatus from '$lib/components/chat/StreamingStatus.svelte';
 import SimpleRichInput from '$lib/components/chat/input/SimpleRichInput.svelte';
@@ -254,6 +255,8 @@ describe('chatSubscribeSaga (fake seam, real store)', () => {
 
   beforeAll(() => {
     appStore.init(createAdmittedLegacyPrincipal());
+    // These cases pin the classic transcript's page size.
+    appStore.dispatch(setClassicTranscript(true));
     stopSaga = appStore.runSaga(chatSubscribeSaga);
   });
   afterAll(() => stopSaga?.());

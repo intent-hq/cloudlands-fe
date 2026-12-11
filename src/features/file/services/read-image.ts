@@ -2,19 +2,10 @@ import { resolveBackendTransport } from '$lib/client/live/backend-transport-fact
 import { OBJECT_WHOLE_MAX_BYTES, readAllChunks } from '$lib/client/live/bounded-object-read';
 import { isElectronPlatform } from '$lib/utils/platform-capabilities';
 import { workspaceFileImageUrlToIntentFileUrl } from '$lib/utils/workspace-file-image';
-import { store as appStore } from '$store/renderer/store';
-import { selectLabsCondensedConversationEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 
-/** Web renderers read workspace images over the daemon only under the Labs condensed conversation. */
+/** Web renderers read workspace images over the daemon; Electron serves the schemes itself. */
 export function browserWorkspaceImageReadsEnabled(): boolean {
-  if (isElectronPlatform()) return false;
-  let state: typeof appStore.state;
-  try {
-    state = appStore.state;
-  } catch {
-    return false;
-  }
-  return Boolean(state) && selectLabsCondensedConversationEnabled.select(state);
+  return !isElectronPlatform();
 }
 
 const IMAGE_CHUNK_BYTES = 1024 * 1024;

@@ -70,10 +70,6 @@ export type UserPreferencesState = {
   showReasoningBlocks: boolean;
   chatAuroraEnabled: boolean;
   chatContentWidth: ChatContentWidth;
-  /** Whether runs of consecutive tool calls and thinking steps collapse into one chat row. */
-  collapseToolRuns: boolean;
-  /** Whether a finished turn's work folds behind one "Worked for" row above its final reply. */
-  collapseIntermediateOutput: boolean;
   showContextUsageInPromptBox: boolean;
   /** ⌘Enter (`chat.force-send`) steers a busy steerable agent instead of interrupting it. */
   forceSendSteers: boolean;
@@ -98,13 +94,18 @@ export type UserPreferencesState = {
   labsRelatedWorkspacesEnabled: boolean;
   /** Labs: Set up a new machine over SSH (desktop app only). */
   labsSshMachineSetupEnabled: boolean;
-  /** Labs: the condensed conversation view, shown while Collapse intermediate output is on. */
-  labsCondensedConversationEnabled: boolean;
   /**
    * Internal gate for the native review pull-request flow. Off for everyone, so PR creation
    * keeps the classic flow; not persisted and has no UI. Tests and previews turn it on.
    */
   nativeReviewEnabled: boolean;
+  /**
+   * Internal seam for the classic transcript the condensed conversation replaced. Off for
+   * everyone; not persisted and has no UI. Tests turn it on until its branches are removed.
+   */
+  classicTranscript: boolean;
+  /** Classic transcript only (same seam): group runs of tool calls into one row. */
+  collapseToolRuns: boolean;
   /** Saved preferences have been read from local storage at least once this session. */
   preferencesHydrated: boolean;
   agentFontStyle: AgentFontStyle;
@@ -177,8 +178,6 @@ export const initialState: UserPreferencesStoreState = {
   showReasoningBlocks: false,
   chatAuroraEnabled: true,
   chatContentWidth: 'full',
-  collapseToolRuns: true,
-  collapseIntermediateOutput: false,
   showContextUsageInPromptBox: false,
   forceSendSteers: false,
   shellTransparencyEnabled: true,
@@ -192,8 +191,9 @@ export const initialState: UserPreferencesStoreState = {
   labsTabGroupsEnabled: false,
   labsRelatedWorkspacesEnabled: false,
   labsSshMachineSetupEnabled: false,
-  labsCondensedConversationEnabled: false,
   nativeReviewEnabled: false,
+  classicTranscript: false,
+  collapseToolRuns: true,
   preferencesHydrated: false,
   ...fontSettingsInitialState,
   ...notificationSettingsInitialState,
@@ -426,28 +426,6 @@ export const setShowContextUsageInPromptBox = createAction<[enabled: boolean]>(
   'userPreferences/setShowContextUsageInPromptBox',
 );
 
-const collapseToolRunsPreference = createBooleanPreference<UserPreferencesStoreState>({
-  sliceName: 'userPreferences',
-  field: 'collapseToolRuns',
-  setActionName: 'setCollapseToolRuns',
-  toggleActionName: 'toggleCollapseToolRuns',
-});
-
-export const setCollapseToolRuns = collapseToolRunsPreference.setAction;
-
-export const toggleCollapseToolRuns = collapseToolRunsPreference.toggleAction;
-
-const collapseIntermediateOutputPreference = createBooleanPreference<UserPreferencesStoreState>({
-  sliceName: 'userPreferences',
-  field: 'collapseIntermediateOutput',
-  setActionName: 'setCollapseIntermediateOutput',
-  toggleActionName: 'toggleCollapseIntermediateOutput',
-});
-
-export const setCollapseIntermediateOutput = collapseIntermediateOutputPreference.setAction;
-
-export const toggleCollapseIntermediateOutput = collapseIntermediateOutputPreference.toggleAction;
-
 const forceSendSteersPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'forceSendSteers',
@@ -570,17 +548,6 @@ export const setLabsSshMachineSetupEnabled = labsSshMachineSetupPreference.setAc
 
 export const toggleLabsSshMachineSetup = labsSshMachineSetupPreference.toggleAction;
 
-const labsCondensedConversationPreference = createBooleanPreference<UserPreferencesStoreState>({
-  sliceName: 'userPreferences',
-  field: 'labsCondensedConversationEnabled',
-  setActionName: 'setLabsCondensedConversationEnabled',
-  toggleActionName: 'toggleLabsCondensedConversation',
-});
-
-export const setLabsCondensedConversationEnabled = labsCondensedConversationPreference.setAction;
-
-export const toggleLabsCondensedConversation = labsCondensedConversationPreference.toggleAction;
-
 const nativeReviewPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
   field: 'nativeReviewEnabled',
@@ -589,6 +556,26 @@ const nativeReviewPreference = createBooleanPreference<UserPreferencesStoreState
 });
 
 export const setNativeReviewEnabled = nativeReviewPreference.setAction;
+
+const classicTranscriptPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'classicTranscript',
+  setActionName: 'setClassicTranscript',
+  toggleActionName: 'toggleClassicTranscript',
+});
+
+/** @internal Test seam for the classic transcript; nothing in the app turns it on. */
+export const setClassicTranscript = classicTranscriptPreference.setAction;
+
+const collapseToolRunsPreference = createBooleanPreference<UserPreferencesStoreState>({
+  sliceName: 'userPreferences',
+  field: 'collapseToolRuns',
+  setActionName: 'setCollapseToolRuns',
+  toggleActionName: 'toggleCollapseToolRuns',
+});
+
+/** @internal Test seam: classic transcript tool-run grouping. */
+export const setCollapseToolRuns = collapseToolRunsPreference.setAction;
 
 export const userPreferencesReducer = createReducer<UserPreferencesStoreState>(initialState);
 userPreferencesReducer.with(agentRulesEditorOpened, (state) => ({
@@ -738,8 +725,6 @@ userPreferencesReducer.with(setChatContentWidth, (state, { payload: [width] }) =
     ? state
     : { ...state, chatContentWidth: width },
 );
-collapseToolRunsPreference.register(userPreferencesReducer);
-collapseIntermediateOutputPreference.register(userPreferencesReducer);
 userPreferencesReducer.with(setShowContextUsageInPromptBox, (state, { payload: [enabled] }) =>
   state.showContextUsageInPromptBox === enabled
     ? state
@@ -756,8 +741,9 @@ labsPlainFolderWorkspacesPreference.register(userPreferencesReducer);
 labsTabGroupsPreference.register(userPreferencesReducer);
 labsRelatedWorkspacesPreference.register(userPreferencesReducer);
 labsSshMachineSetupPreference.register(userPreferencesReducer);
-labsCondensedConversationPreference.register(userPreferencesReducer);
 nativeReviewPreference.register(userPreferencesReducer);
+classicTranscriptPreference.register(userPreferencesReducer);
+collapseToolRunsPreference.register(userPreferencesReducer);
 userPreferencesReducer.with(setUpdateChannel, (state, { payload: [channel] }) => ({
   ...state,
   updateChannel: channel,

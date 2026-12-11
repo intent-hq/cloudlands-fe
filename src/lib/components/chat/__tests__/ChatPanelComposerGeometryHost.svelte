@@ -86,10 +86,7 @@
   } from '$store/renderer/slices/desktop-control/desktop-control-slice';
   import { request as desktopRequest } from '$features/desktop/renderer/desktop-test-fixtures';
   import { m } from '$shared/paraglide/messages.js';
-  import {
-    setCollapseIntermediateOutput,
-    setLabsCondensedConversationEnabled,
-  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { setClassicTranscript } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 
   let {
     theme = 'light',
@@ -170,11 +167,10 @@
 
   // This fixture exercises the composer recovery surface in full transcript.
   // The live request fixture covers condensed questions at their source row.
-  store.dispatch(setLabsCondensedConversationEnabled(true));
-  store.dispatch(setCollapseIntermediateOutput(!untrack(() => fullTranscript)));
+  store.dispatch(setClassicTranscript(untrack(() => fullTranscript)));
   $effect(() => {
     const raw = fullTranscript;
-    untrack(() => store.dispatch(setCollapseIntermediateOutput(!raw)));
+    untrack(() => store.dispatch(setClassicTranscript(raw)));
   });
 
   $effect(() => {

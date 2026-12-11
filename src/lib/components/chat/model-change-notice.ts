@@ -130,7 +130,8 @@ function describeProfileSide(
  * Format the notice's display label ("Switched from <pretty name>
  * (<providerId> / <modelId>) to <pretty name> (<providerId> / <modelId>)"),
  * or return `fallbackText` when either side of the switch cannot be
- * described from the metadata.
+ * described from the metadata. The condensed label falls back to it; tests read it directly.
+ * @internal
  */
 export function formatModelChangeLabel(
   notice: ModelChangeNoticeInfo,

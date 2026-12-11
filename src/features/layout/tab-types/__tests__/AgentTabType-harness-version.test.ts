@@ -163,9 +163,6 @@ vi.mock(
     selectCollapseToolRuns: () => ({
       subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
     }),
-    selectCollapseIntermediateOutput: () => ({
-      subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
-    }),
     selectCondensedConversation: () => ({
       subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
     }),

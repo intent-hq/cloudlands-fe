@@ -22,9 +22,8 @@
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import {
-    selectCollapseIntermediateOutput,
-    selectCondensedConversation,
     selectCollapseToolRuns,
+    selectCondensedConversation,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { groupMessageBlocks } from './operational-run-collapse';
   import { deriveTurnFold, turnFoldStateKey } from './turn-fold';
@@ -242,15 +241,15 @@
   );
 
   // Group content blocks by <group:Name> tags at the ContentBlock level.
+  // The classic transcript (a test-only seam) groups by its own switch.
   const collapseToolRuns$ = selectCollapseToolRuns();
-  const collapseIntermediateOutput$ = selectCollapseIntermediateOutput();
   const condensed$ = selectCondensedConversation();
   const sharedResponse = $derived(role === 'assistant' && responseActivity?.enabled);
   let groupedBlocks = $derived(
     groupMessageBlocks(
       blocks,
       isStreaming,
-      (role === 'assistant' || !$condensed$) && $collapseToolRuns$ && !sharedResponse,
+      !sharedResponse && ($condensed$ ? role === 'assistant' : $collapseToolRuns$),
     ),
   );
   const answerLeaves = $derived(
@@ -277,16 +276,12 @@
   const isVisibleInResponse = (block: RenderContentBlock) =>
     isVisibleResponseBlock(block, responseLeaves);
   const providerErrorIn = (text: string) =>
-    $condensed$ && role === 'assistant' && !isStreaming ? parseProviderErrorText(text) : null;
+    role === 'assistant' && !isStreaming ? parseProviderErrorText(text) : null;
 
   const turnFold = $derived(
     deriveTurnFold(groupedBlocks, {
       // A condensed response already summarizes its work, so it never folds a message again.
-      enabled:
-        $collapseIntermediateOutput$ &&
-        foldTurn &&
-        role === 'assistant' &&
-        !responseActivity?.enabled,
+      enabled: $condensed$ && foldTurn && role === 'assistant' && !responseActivity?.enabled,
       isStreaming,
       metadata,
     }),
@@ -911,7 +906,7 @@
       />
     {:else}
       <ThinkingBlock
-        forceExpanded={($condensed$ && !$collapseToolRuns$) || !!sharedResponse}
+        forceExpanded={!!sharedResponse}
         {searchPath}
         saved={operationalPanel.state(rowKey, () => ({}))}
         {allowFileMedia}
@@ -1051,7 +1046,7 @@
         searchPath={chatSearchBlockPath(blockIndex)}
         reasoningPhase={group.isReasoningPhase}
         collapsedRun={group.collapsedRun}
-        forceExpanded={($condensed$ && !$collapseToolRuns$) || !!sharedResponse}
+        forceExpanded={!!sharedResponse}
         adjacentOperationalRow={isAdjacentOperationalClusterRow(
           groupedBlocks,
           blockIndex,

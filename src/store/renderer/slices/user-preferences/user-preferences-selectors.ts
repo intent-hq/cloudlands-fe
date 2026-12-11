@@ -67,28 +67,17 @@ export const selectChatContentWidth = store.createSelector((state) => {
   return state.userPreferences?.chatContentWidth ?? 'full';
 });
 
-export const selectCollapseToolRuns = store.createSelector((state) => {
-  return state.userPreferences?.collapseToolRuns ?? true;
-});
-
-export const selectCollapseIntermediateOutput = store.createSelector((state) => {
-  return state.userPreferences?.collapseIntermediateOutput ?? false;
-});
-
-/** Labs: the condensed conversation flag on its own. */
-export const selectLabsCondensedConversationEnabled = store.createSelector((state) => {
-  return state.userPreferences?.labsCondensedConversationEnabled === true;
-});
-
 /**
- * The condensed conversation view: the Labs flag and Collapse intermediate output.
- * Every condensed-only layout check reads this; Collapse intermediate output alone keeps main's fold.
+ * The condensed conversation, on for everyone: the store starts with `classicTranscript` false.
+ * Only tests reach the classic transcript, by turning the seam on or by a partial mock state.
  */
 export const selectCondensedConversation = store.createSelector((state) => {
-  return (
-    state.userPreferences?.labsCondensedConversationEnabled === true &&
-    state.userPreferences?.collapseIntermediateOutput === true
-  );
+  return state.userPreferences?.classicTranscript === false;
+});
+
+/** Classic transcript only (test seam): group runs of tool calls into one row. */
+export const selectCollapseToolRuns = store.createSelector((state) => {
+  return state.userPreferences?.collapseToolRuns ?? true;
 });
 
 export const selectShowContextUsageInPromptBox = store.createSelector(

@@ -12,8 +12,8 @@ import {
 import { store } from '../src/store/renderer/configured-store';
 import { guestSessionsListUnavailable } from '../src/store/renderer/slices/guest-sessions/guest-sessions-slice';
 import {
+  setClassicTranscript,
   setCollapseToolRuns,
-  setLabsCondensedConversationEnabled,
 } from '../src/store/renderer/slices/user-preferences/user-preferences-slice';
 import { registerMockIpcHandler } from '../src/shared/ipc-mock-router';
 import { startChatFixtureSagas } from '../src/test/chat-fixture-sagas';
@@ -34,7 +34,9 @@ store.init();
 // fail-closed owner-only surfaces (intent-hq/cloudlands-fe#2652) render in
 // previews as they do in the product instead of staying withheld forever.
 store.dispatch(guestSessionsListUnavailable());
-// Component specs assert the ungrouped tool-run layout; the product default groups them.
+// Component specs assert the classic transcript's ungrouped tool-run layout; hosts opt
+// into the condensed conversation the app always shows. Both go with the classic branches.
+store.dispatch(setClassicTranscript(true));
 store.dispatch(setCollapseToolRuns(false));
 // Answer every composer's draft restore, as the app's root sagas do. A ChatPanel
 // whose `drafts.get` goes unanswered shows the draft loading gate until its 5 s
@@ -72,8 +74,6 @@ interface MockHooksConfig {
   mockIpc?: Record<string, unknown>;
   /** Saved composer drafts the default `drafts.get` fixture restores. */
   chatDrafts?: Array<{ workspaceId: string; agentId: string; text: string }>;
-  /** Labs: Condensed conversation for this mount (off unless set, like the app). */
-  labsCondensedConversation?: boolean;
 }
 
 interface PreviewHooksConfig {
@@ -87,9 +87,6 @@ interface PreviewHooksConfig {
 // before-mount hook's return value as the mounted component, so a hook that
 // returns nothing must not run after one that returns a component.
 beforeMount<MockHooksConfig>(async ({ hooksConfig }) => {
-  store.dispatch(
-    setLabsCondensedConversationEnabled(hooksConfig?.labsCondensedConversation === true),
-  );
   if (hooksConfig?.mockBackend) {
     installMockElectronBridge(
       Object.fromEntries(

@@ -17,7 +17,6 @@
   import CodeBlock from '$lib/components/editor/CodeBlock.svelte';
   import { formatNumber } from '$lib/i18n/format';
   import * as m from '$shared/paraglide/messages.js';
-  import { selectLabsCondensedConversationEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     emptyInlineVisualRecord,
     INLINE_VISUAL_MAX_SCENARIOS,
@@ -77,10 +76,9 @@
   let documentHtml = $state('');
   let channel = $state('');
   let ready = $state(false);
-  // Labs: the frame stays behind the skeleton until it reports its height.
-  const waitForSize$ = selectLabsCondensedConversationEnabled();
+  // The frame stays behind the skeleton until it reports its height.
   let sized = $state(false);
-  const revealed = $derived(ready && (sized || !$waitForSize$));
+  const revealed = $derived(ready && sized);
   let runtimeError = $state('');
   let contentHeight = $state(INLINE_HTML_MIN_HEIGHT);
   let sourceHeightLimit = $state(SOURCE_MAX_HEIGHT);

@@ -13,10 +13,7 @@
   import PanelLayout from '$lib/components/layout/panel-system/PanelLayout.svelte';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
-  import {
-    setCollapseIntermediateOutput,
-    setLabsCondensedConversationEnabled,
-  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { setClassicTranscript } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { startChatFixtureSagas } from '../../../../test/chat-fixture-sagas';
   import {
     chatScrollbackSaga,
@@ -191,11 +188,8 @@
       updatedAt: timestamp,
     } as never),
   );
-  // Condensed history is gated by Collapse intermediate output; the default view stays main's.
-  if (condensed) {
-    store.dispatch(setLabsCondensedConversationEnabled(true));
-    store.dispatch(setCollapseIntermediateOutput(true));
-  }
+  // Fixtures keep the classic transcript unless they ask for the condensed conversation.
+  store.dispatch(setClassicTranscript(!condensed));
   store.dispatch(bulkUpsertSessions([session], { preserveExplicitRuntimeFlags: false }));
   const transcriptHydration$ = selectTranscriptHydration(agentId);
   const transcriptSnapshot$ = selectTranscriptSnapshotMeta(agentId);

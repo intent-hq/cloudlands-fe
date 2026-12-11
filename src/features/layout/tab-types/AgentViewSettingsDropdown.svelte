@@ -4,28 +4,17 @@
   import { toStore } from 'svelte/store';
   import { faSliders, faFont } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
-  import {
-    faArrowsInLineVertical,
-    faArrowsOutLineHorizontal,
-    faCompressAlt,
-    faShield,
-    faSparkle,
-  } from '$lib/icons/phosphor-icons';
+  import { faArrowsOutLineHorizontal, faShield, faSparkle } from '$lib/icons/phosphor-icons';
   import * as Menu from '$lib/components/ui/menu';
   import {
     selectAgentFontStyle,
     selectChatContentWidth,
     selectChatAuroraEnabled,
-    selectCollapseToolRuns,
-    selectCollapseIntermediateOutput,
-    selectCondensedConversation,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     setAgentFontStyle,
     setChatContentWidth,
     setChatAuroraEnabled,
-    setCollapseToolRuns,
-    setCollapseIntermediateOutput,
     type AgentFontStyle,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
@@ -41,9 +30,6 @@
   const fontStyle = selectAgentFontStyle();
   const chatContentWidth = selectChatContentWidth();
   const chatAuroraEnabled = selectChatAuroraEnabled();
-  const collapseToolRuns = selectCollapseToolRuns();
-  const collapseIntermediateOutput = selectCollapseIntermediateOutput();
-  const condensedConversation = selectCondensedConversation();
   const agentSession = selectAgentSession(toStore(() => agentId));
   // Hidden on daemons without the per-chat override (`permissionPolicy`
   // absent) and for remote agents (`effectivePermissionPolicy` omitted).
@@ -93,25 +79,6 @@
     onCheckedChange={(enabled) => appStore.dispatch(setChatAuroraEnabled(enabled))}
   >
     {m.settings_appearance_chatAurora_label()}
-  </Menu.CheckboxItem>
-  <Menu.CheckboxItem
-    indicator="switch"
-    icon={faArrowsInLineVertical}
-    checked={$collapseToolRuns}
-    disabled={$condensedConversation}
-    closeOnSelect={false}
-    onCheckedChange={(enabled) => appStore.dispatch(setCollapseToolRuns(enabled))}
-  >
-    {m.settings_appearance_collapseToolRuns_label()}
-  </Menu.CheckboxItem>
-  <Menu.CheckboxItem
-    indicator="switch"
-    icon={faCompressAlt}
-    checked={$collapseIntermediateOutput}
-    closeOnSelect={false}
-    onCheckedChange={(enabled) => appStore.dispatch(setCollapseIntermediateOutput(enabled))}
-  >
-    {m.settings_appearance_collapseIntermediateOutput_label()}
   </Menu.CheckboxItem>
 {/snippet}
 

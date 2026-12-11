@@ -1,7 +1,5 @@
 <script module lang="ts">
   import { definePreview } from '$lib/component-catalog/preview-definition';
-  import { store as appStore } from '$store/renderer/store';
-  import { setCollapseIntermediateOutput } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 
   type Scenario = 'finished' | 'ends-on-work' | 'stopped';
 
@@ -13,29 +11,19 @@
     finishAfterMs?: number;
   }
 
-  function withSetting(enabled: boolean) {
-    return () => {
-      const previous = appStore.state.userPreferences?.collapseIntermediateOutput ?? false;
-      appStore.dispatch(setCollapseIntermediateOutput(enabled));
-      return () => appStore.dispatch(setCollapseIntermediateOutput(previous));
-    };
-  }
-
   export const preview = definePreview<Props>({
     id: 'turn-fold',
     title: 'Worked-for turn fold',
     defaultState: 'collapsed',
     states: {
-      collapsed: { props: { scenario: 'finished' }, setup: withSetting(true) },
-      expanded: { props: { scenario: 'finished', expanded: true }, setup: withSetting(true) },
+      collapsed: { props: { scenario: 'finished' } },
+      expanded: { props: { scenario: 'finished', expanded: true } },
       'just-finished': {
         props: { scenario: 'finished', finishAfterMs: 1500 },
-        setup: withSetting(true),
       },
-      'older-daemon': { props: { scenario: 'finished', timed: false }, setup: withSetting(true) },
-      'setting-off': { props: { scenario: 'finished' }, setup: withSetting(false) },
-      'ends-on-work': { props: { scenario: 'ends-on-work' }, setup: withSetting(true) },
-      stopped: { props: { scenario: 'stopped' }, setup: withSetting(true) },
+      'older-daemon': { props: { scenario: 'finished', timed: false } },
+      'ends-on-work': { props: { scenario: 'ends-on-work' } },
+      stopped: { props: { scenario: 'stopped' } },
     },
   });
 </script>

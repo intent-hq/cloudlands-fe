@@ -114,7 +114,6 @@
   import { proposalStartOnDefault } from './proposal-start-on';
   import type { StartOnPlacement } from '$features/remote-machines/start-on';
   import { m } from '$shared/paraglide/messages.js';
-  import { selectLabsCondensedConversationEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 
   interface Props {
     proposal: Proposal;
@@ -171,8 +170,6 @@
     resolvedCreatedWorkspaceId,
     proposer = null,
   }: Props = $props();
-  // Labs: a narrow card stacks the branch under the repo so neither truncates.
-  const stackProjectLine$ = selectLabsCondensedConversationEnabled();
 
   // Captured once at init (tray remounts per proposal via {#key}), so a
   // teardown-frame prop change can never re-overlay stale edits.
@@ -1357,7 +1354,7 @@
               >
                 <Fa icon={faCodeBranch} class="size-3.5" />
               </span>
-              <div class="min-w-0 flex-1 {$stackProjectLine$ ? '@container/project' : ''}">
+              <div class="@container/project min-w-0 flex-1">
                 <span
                   id={`${metadataIdPrefix}-project-label`}
                   class={workspacePickerStyles.metadataLabel}
@@ -1367,9 +1364,7 @@
                 </span>
                 <!-- A narrow card stacks the branch under the repo so neither truncates. -->
                 <div
-                  class="flex min-w-0 items-center gap-1 {$stackProjectLine$
-                    ? '@max-[16rem]/project:flex-col @max-[16rem]/project:items-start @max-[16rem]/project:gap-0.5 @max-[16rem]/project:*:max-w-full'
-                    : ''}"
+                  class="flex min-w-0 items-center gap-1 @max-[16rem]/project:flex-col @max-[16rem]/project:items-start @max-[16rem]/project:gap-0.5 @max-[16rem]/project:*:max-w-full"
                   data-testid="proposal-project-line"
                 >
                   {#if isSiblingWorkspaceCreate}
@@ -1394,16 +1389,14 @@
                     </div>
                   {/if}
                   <span
-                    class="type-body shrink-0 text-muted-foreground {$stackProjectLine$
-                      ? '@max-[16rem]/project:hidden'
-                      : ''}"
+                    class="type-body shrink-0 text-muted-foreground @max-[16rem]/project:hidden"
                     aria-hidden="true">/</span
                   >
                   <div
                     bind:this={branchRowElement}
-                    class="min-w-0 max-w-[50%] focus:outline-none {$stackProjectLine$
-                      ? '@max-[16rem]/project:max-w-full'
-                      : ''} {branchNeedsAttention ? 'rounded-md ring-1 ring-warning/30' : ''}"
+                    class="min-w-0 max-w-[50%] focus:outline-none @max-[16rem]/project:max-w-full {branchNeedsAttention
+                      ? 'rounded-md ring-1 ring-warning/30'
+                      : ''}"
                     data-testid="proposal-branch-picker"
                     data-branch-warning={branchNeedsAttention ? 'true' : undefined}
                     tabindex="-1"

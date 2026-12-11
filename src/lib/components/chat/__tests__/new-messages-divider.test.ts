@@ -123,9 +123,6 @@ vi.mock(
     const { withRealSelectors, stub } = await import('./mocks/chat-panel-render-scaffold');
     return withRealSelectors(importOriginal, {
       ...stub({ selectChatAuroraEnabled: false }),
-      selectCollapseIntermediateOutput: Object.assign(() => readable(layout.condensed), {
-        select: () => layout.condensed,
-      }),
       selectCondensedConversation: Object.assign(() => readable(layout.condensed), {
         select: () => layout.condensed,
       }),

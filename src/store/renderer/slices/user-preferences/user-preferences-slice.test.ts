@@ -51,7 +51,6 @@ import {
   toggleGroupByRepo,
   toggleHasCompletedProviderSetup,
   toggleChatAurora,
-  toggleCollapseToolRuns,
   toggleLabsMultiplayer,
   toggleLabsPlainFolderWorkspaces,
   toggleLabsSettingsVisibility,
@@ -574,10 +573,10 @@ describe('userPreferencesReducer', () => {
       expect(enabled.chatAuroraEnabled).toBe(true);
     });
 
-    it('defaults collapseToolRuns to on, then sets and toggles it', () => {
+    it('defaults collapseToolRuns to on, then sets it', () => {
       expect(initialState.collapseToolRuns).toBe(true);
       const disabled = userPreferencesReducer(initialState, setCollapseToolRuns(false));
-      const enabled = userPreferencesReducer(disabled, toggleCollapseToolRuns());
+      const enabled = userPreferencesReducer(disabled, setCollapseToolRuns(true));
       expect(disabled.collapseToolRuns).toBe(false);
       expect(enabled.collapseToolRuns).toBe(true);
     });

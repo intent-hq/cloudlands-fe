@@ -49,15 +49,6 @@ vi.mock(
     selectChatAuroraEnabled: () => ({
       subscribe: (run: (value: boolean) => void) => (run(true), () => {}),
     }),
-    selectCollapseToolRuns: () => ({
-      subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
-    }),
-    selectCollapseIntermediateOutput: () => ({
-      subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
-    }),
-    selectCondensedConversation: () => ({
-      subscribe: (run: (value: boolean) => void) => (run(false), () => {}),
-    }),
   }),
 );
 vi.mock(
@@ -76,10 +67,6 @@ vi.mock(
     }),
     setChatAuroraEnabled: (enabled: boolean) => ({
       type: 'userPreferences/setChatAuroraEnabled',
-      payload: [enabled],
-    }),
-    setCollapseToolRuns: (enabled: boolean) => ({
-      type: 'userPreferences/setCollapseToolRuns',
       payload: [enabled],
     }),
   }),
