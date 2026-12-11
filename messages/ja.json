@@ -10154,5 +10154,20 @@
   "liveEdits_action_modified_label": "変更",
   "liveEdits_action_deleted_label": "削除",
   "liveEdits_action_renamed_label": "名前変更",
-  "liveEdits_openDiffTab_tooltip": "差分タブで開く"
+  "liveEdits_openDiffTab_tooltip": "差分タブで開く",
+  "liveEdits_find_matchCount_label": "{current} / {total}",
+  "liveEdits_find_searching_label": "検索中…",
+  "liveEdits_typer_noPreview_label": "ファイル内容を待機中",
+  "liveEdits_typer_folded_one": "変更なしの行 {count}行",
+  "liveEdits_typer_folded_many": "変更なしの行 {count}行",
+  "liveEdits_phase_finding_label": "コードを検索中…",
+  "liveEdits_phase_matchFound_label": "{line}行目で一致を検出",
+  "liveEdits_phase_replacing_label": "{line}行目を置換中",
+  "liveEdits_phase_typing_label": "{line}行目を入力中",
+  "liveEdits_phase_speed_label": "{rate}文字/秒",
+  "liveEdits_phase_applied_label": "編集を適用しました",
+  "liveEdits_phase_charsProgress_label": "{typed} / {total}文字",
+  "liveEdits_replay_tooltip": "入力アニメーションを再生",
+  "liveEdits_stageMode_showDiff_label": "差分",
+  "liveEdits_stageMode_showLive_label": "ライブ"
 }

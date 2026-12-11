@@ -10154,5 +10154,20 @@
   "liveEdits_action_modified_label": "Modificado",
   "liveEdits_action_deleted_label": "Eliminado",
   "liveEdits_action_renamed_label": "Renombrado",
-  "liveEdits_openDiffTab_tooltip": "Abrir en pestaña de diff"
+  "liveEdits_openDiffTab_tooltip": "Abrir en pestaña de diff",
+  "liveEdits_find_matchCount_label": "{current} de {total}",
+  "liveEdits_find_searching_label": "Buscando…",
+  "liveEdits_typer_noPreview_label": "Esperando contenido del archivo",
+  "liveEdits_typer_folded_one": "{count} línea sin cambios",
+  "liveEdits_typer_folded_many": "{count} líneas sin cambios",
+  "liveEdits_phase_finding_label": "Buscando en el código…",
+  "liveEdits_phase_matchFound_label": "Coincidencia en la línea {line}",
+  "liveEdits_phase_replacing_label": "Reemplazando en la línea {line}",
+  "liveEdits_phase_typing_label": "Escribiendo en la línea {line}",
+  "liveEdits_phase_speed_label": "{rate} car./s",
+  "liveEdits_phase_applied_label": "Cambio aplicado",
+  "liveEdits_phase_charsProgress_label": "{typed} / {total} car.",
+  "liveEdits_replay_tooltip": "Repetir animación de escritura",
+  "liveEdits_stageMode_showDiff_label": "Diferencias",
+  "liveEdits_stageMode_showLive_label": "En vivo"
 }

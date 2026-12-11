@@ -23,6 +23,8 @@ export interface LiveEditDisplayItem {
   editCount: number;
   burstCount?: number;
   isSeeded: boolean;
+  oldSnippet?: string;
+  newSnippet?: string;
   oldContent?: string;
   newContent?: string;
   diff?: string;
@@ -163,6 +165,8 @@ export function buildLiveEditItems(input: {
       editCount: editCountsByPath[key] ?? 1,
       burstCount: entry.burstCount,
       isSeeded: false,
+      oldSnippet: entry.oldSnippet,
+      newSnippet: entry.newSnippet,
       oldContent: entry.oldContent ?? tracked?.content?.oldContent,
       newContent: entry.newContent ?? tracked?.content?.newContent,
       diff: entry.diff ?? tracked?.content?.diff,

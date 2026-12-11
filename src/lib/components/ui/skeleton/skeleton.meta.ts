@@ -20,6 +20,7 @@ export const skeletonMetadata = parseUiComponentMetadata({
     'src/features/inline-html/InlineHtmlPreview.svelte',
     'src/features/layout/tab-types/FileTabType.svelte',
     'src/features/layout/tab-types/NoteTabType.svelte',
+    'src/features/live-file-edits/components/LiveCodeTyper.svelte',
     'src/lib/component-catalog/renderers/ContentFieldCatalogPreview.svelte',
     'src/lib/component-catalog/renderers/ScreenStatesCatalogPreview.svelte',
     'src/lib/components/CommandPalette.svelte',

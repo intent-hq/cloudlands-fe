@@ -309,6 +309,8 @@ import {
   workspacePullRequestsRefreshed,
 } from '$store/renderer/slices/workspace/workspace-slice';
 import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
+import { liveToolEditReceived } from '$store/renderer/slices/live-file-edits/live-file-edits-slice';
+import { extractToolFileEdits } from '$features/live-file-edits/utils/tool-edit-extractor';
 import {
   closeWorkspaceTabAndNavigateAway,
   navigateAwayIfViewing,
@@ -989,6 +991,45 @@ function handleToolCallEvent(event: WorkspaceEvent, workspaceId: string): void {
   state.blocksByIndex.set(blockIndex, toolUseBlock);
 
   dispatchStreamUpdate(agentId, state, 'content-blocks');
+
+  // Surface live file edit/write tool calls immediately into the Live Edits stream
+  // (including `old_string` / `new_string` snippets for interactive find + live typing).
+  if (nextInput && typeof nextInput === 'object') {
+    const ws = selectWorkspaceById.select(appStore.state, workspaceId);
+    const workspacePath = ws?.worktreePath || ws?.repositoryPath || undefined;
+    const extracted = extractToolFileEdits({
+      toolName: nextName,
+      toolKind: nextToolKind,
+      input: nextInput,
+      workspacePath,
+    });
+    if (extracted.length > 0) {
+      const parsedTs =
+        typeof event.timestamp === 'string' && event.timestamp.length > 0
+          ? Date.parse(event.timestamp)
+          : NaN;
+      const timestampMs = Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : Date.now();
+      const agentName = event.actor?.name;
+      for (const edit of extracted) {
+        appStore.dispatch(
+          liveToolEditReceived(workspaceId, {
+            toolCallId,
+            filePath: edit.filePath,
+            action: edit.action,
+            timestampMs,
+            agentId,
+            agentName,
+            oldSnippet: edit.oldSnippet,
+            newSnippet: edit.newSnippet,
+            oldContent: edit.oldContent,
+            newContent: edit.newContent,
+            additions: edit.additions,
+            deletions: edit.deletions,
+          }),
+        );
+      }
+    }
+  }
 
   // Status hint: track the actual tool-execution window so the "Calling tool"
   // entry's duration in `computeCompletedEvents` ends at the tool's terminal

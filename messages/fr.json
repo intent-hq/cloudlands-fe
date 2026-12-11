@@ -10154,5 +10154,20 @@
   "liveEdits_action_modified_label": "Modifié",
   "liveEdits_action_deleted_label": "Supprimé",
   "liveEdits_action_renamed_label": "Renommé",
-  "liveEdits_openDiffTab_tooltip": "Ouvrir dans un onglet diff"
+  "liveEdits_openDiffTab_tooltip": "Ouvrir dans un onglet diff",
+  "liveEdits_find_matchCount_label": "{current} sur {total}",
+  "liveEdits_find_searching_label": "Recherche…",
+  "liveEdits_typer_noPreview_label": "En attente du contenu du fichier",
+  "liveEdits_typer_folded_one": "{count} ligne inchangée",
+  "liveEdits_typer_folded_many": "{count} lignes inchangées",
+  "liveEdits_phase_finding_label": "Recherche dans le code…",
+  "liveEdits_phase_matchFound_label": "Correspondance à la ligne {line}",
+  "liveEdits_phase_replacing_label": "Remplacement à la ligne {line}",
+  "liveEdits_phase_typing_label": "Saisie à la ligne {line}",
+  "liveEdits_phase_speed_label": "{rate} car./s",
+  "liveEdits_phase_applied_label": "Modification appliquée",
+  "liveEdits_phase_charsProgress_label": "{typed} / {total} car.",
+  "liveEdits_replay_tooltip": "Rejouer l'animation de saisie",
+  "liveEdits_stageMode_showDiff_label": "Comparaison",
+  "liveEdits_stageMode_showLive_label": "En direct"
 }

@@ -4,18 +4,20 @@
   interface PreviewProps {
     width: number;
     height: number;
-    mode: 'streaming' | 'paused' | 'empty' | 'narrow';
+    mode: 'typing' | 'finding' | 'diff' | 'paused' | 'empty' | 'narrow';
   }
 
   export const preview = definePreview<PreviewProps>({
     id: 'live-file-edits',
     title: 'Live File Edits',
-    defaultState: 'streaming',
+    defaultState: 'typing',
     states: {
-      streaming: { props: { width: 960, height: 560, mode: 'streaming' } },
-      paused: { props: { width: 960, height: 560, mode: 'paused' } },
-      empty: { props: { width: 960, height: 480, mode: 'empty' } },
-      narrow: { props: { width: 520, height: 580, mode: 'narrow' } },
+      typing: { props: { width: 920, height: 540, mode: 'typing' } },
+      finding: { props: { width: 920, height: 540, mode: 'finding' } },
+      diff: { props: { width: 920, height: 540, mode: 'diff' } },
+      paused: { props: { width: 920, height: 540, mode: 'paused' } },
+      empty: { props: { width: 920, height: 460, mode: 'empty' } },
+      narrow: { props: { width: 492, height: 560, mode: 'narrow' } },
     },
   });
 </script>
@@ -31,6 +33,16 @@
 
   let items = $derived(mode === 'empty' ? [] : LIVE_EDITS_PREVIEW_ITEMS);
   let latestSequence = $derived(mode === 'empty' ? 0 : 14);
+  let stageMode = $derived<'live' | 'diff'>(mode === 'diff' ? 'diff' : 'live');
+  let typingPhase = $derived<'finding' | 'deleting' | 'typing' | 'done' | undefined>(
+    mode === 'finding'
+      ? 'finding'
+      : mode === 'typing' || mode === 'narrow'
+        ? 'typing'
+        : mode === 'paused'
+          ? 'done'
+          : undefined,
+  );
 </script>
 
 <section
@@ -47,5 +59,7 @@
     initialPaused={mode === 'paused'}
     initialSelectedId={mode === 'paused' ? 'preview-edit-3' : null}
     initialUnreadCount={mode === 'paused' ? 3 : 0}
+    initialStageMode={stageMode}
+    previewTypingPhase={typingPhase}
   />
 </section>

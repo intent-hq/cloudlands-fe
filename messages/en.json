@@ -10154,5 +10154,20 @@
   "liveEdits_action_modified_label": "Modified",
   "liveEdits_action_deleted_label": "Deleted",
   "liveEdits_action_renamed_label": "Renamed",
-  "liveEdits_openDiffTab_tooltip": "Open in diff tab"
+  "liveEdits_openDiffTab_tooltip": "Open in diff tab",
+  "liveEdits_find_matchCount_label": "{current} of {total}",
+  "liveEdits_find_searching_label": "Finding…",
+  "liveEdits_typer_noPreview_label": "Waiting for file content",
+  "liveEdits_typer_folded_one": "{count} unchanged line",
+  "liveEdits_typer_folded_many": "{count} unchanged lines",
+  "liveEdits_phase_finding_label": "Searching code…",
+  "liveEdits_phase_matchFound_label": "Match found at line {line}",
+  "liveEdits_phase_replacing_label": "Replacing at line {line}",
+  "liveEdits_phase_typing_label": "Typing at line {line}",
+  "liveEdits_phase_speed_label": "{rate} chars/s",
+  "liveEdits_phase_applied_label": "Edit applied",
+  "liveEdits_phase_charsProgress_label": "{typed} / {total} chars",
+  "liveEdits_replay_tooltip": "Replay typing animation",
+  "liveEdits_stageMode_showDiff_label": "Diff",
+  "liveEdits_stageMode_showLive_label": "Live"
 }

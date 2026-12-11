@@ -10154,5 +10154,20 @@
   "liveEdits_action_modified_label": "已修改",
   "liveEdits_action_deleted_label": "已删除",
   "liveEdits_action_renamed_label": "已重命名",
-  "liveEdits_openDiffTab_tooltip": "在差异标签页中打开"
+  "liveEdits_openDiffTab_tooltip": "在差异标签页中打开",
+  "liveEdits_find_matchCount_label": "第 {current} / {total} 项",
+  "liveEdits_find_searching_label": "查找中…",
+  "liveEdits_typer_noPreview_label": "正在等待文件内容",
+  "liveEdits_typer_folded_one": "{count} 行未更改",
+  "liveEdits_typer_folded_many": "{count} 行未更改",
+  "liveEdits_phase_finding_label": "正在搜索代码…",
+  "liveEdits_phase_matchFound_label": "在第 {line} 行找到匹配",
+  "liveEdits_phase_replacing_label": "正在替换第 {line} 行",
+  "liveEdits_phase_typing_label": "正在第 {line} 行输入",
+  "liveEdits_phase_speed_label": "{rate} 字符/秒",
+  "liveEdits_phase_applied_label": "已应用编辑",
+  "liveEdits_phase_charsProgress_label": "{typed} / {total} 字符",
+  "liveEdits_replay_tooltip": "重播输入动画",
+  "liveEdits_stageMode_showDiff_label": "差异",
+  "liveEdits_stageMode_showLive_label": "实时"
 }

@@ -10154,5 +10154,20 @@
   "liveEdits_action_modified_label": "수정됨",
   "liveEdits_action_deleted_label": "삭제됨",
   "liveEdits_action_renamed_label": "이름 변경됨",
-  "liveEdits_openDiffTab_tooltip": "차이 탭에서 열기"
+  "liveEdits_openDiffTab_tooltip": "차이 탭에서 열기",
+  "liveEdits_find_matchCount_label": "{current} / {total}",
+  "liveEdits_find_searching_label": "찾는 중…",
+  "liveEdits_typer_noPreview_label": "파일 내용 대기 중",
+  "liveEdits_typer_folded_one": "변경 없는 줄 {count}개",
+  "liveEdits_typer_folded_many": "변경 없는 줄 {count}개",
+  "liveEdits_phase_finding_label": "코드 검색 중…",
+  "liveEdits_phase_matchFound_label": "{line}번째 줄에서 일치 항목 찾음",
+  "liveEdits_phase_replacing_label": "{line}번째 줄 교체 중",
+  "liveEdits_phase_typing_label": "{line}번째 줄 입력 중",
+  "liveEdits_phase_speed_label": "초당 {rate}자",
+  "liveEdits_phase_applied_label": "편집 적용됨",
+  "liveEdits_phase_charsProgress_label": "{typed} / {total}자",
+  "liveEdits_replay_tooltip": "입력 애니메이션 다시 재생",
+  "liveEdits_stageMode_showDiff_label": "차이",
+  "liveEdits_stageMode_showLive_label": "실시간"
 }

@@ -10154,5 +10154,20 @@
   "liveEdits_action_modified_label": "Geändert",
   "liveEdits_action_deleted_label": "Gelöscht",
   "liveEdits_action_renamed_label": "Umbenannt",
-  "liveEdits_openDiffTab_tooltip": "In Diff-Tab öffnen"
+  "liveEdits_openDiffTab_tooltip": "In Diff-Tab öffnen",
+  "liveEdits_find_matchCount_label": "{current} von {total}",
+  "liveEdits_find_searching_label": "Suche…",
+  "liveEdits_typer_noPreview_label": "Warte auf Dateiinhalt",
+  "liveEdits_typer_folded_one": "{count} unveränderte Zeile",
+  "liveEdits_typer_folded_many": "{count} unveränderte Zeilen",
+  "liveEdits_phase_finding_label": "Durchsuche Code…",
+  "liveEdits_phase_matchFound_label": "Treffer in Zeile {line}",
+  "liveEdits_phase_replacing_label": "Ersetze in Zeile {line}",
+  "liveEdits_phase_typing_label": "Tippe in Zeile {line}",
+  "liveEdits_phase_speed_label": "{rate} Zeichen/s",
+  "liveEdits_phase_applied_label": "Änderung angewendet",
+  "liveEdits_phase_charsProgress_label": "{typed} / {total} Zeichen",
+  "liveEdits_replay_tooltip": "Tippanimation wiederholen",
+  "liveEdits_stageMode_showDiff_label": "Vergleich",
+  "liveEdits_stageMode_showLive_label": "Echtzeit"
 }

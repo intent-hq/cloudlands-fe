@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import ArrowClockwiseIcon from 'phosphor-svelte/lib/ArrowClockwiseIcon';
   import FileCodeIcon from 'phosphor-svelte/lib/FileCodeIcon';
   import FileMinusIcon from 'phosphor-svelte/lib/FileMinusIcon';
   import FilePlusIcon from 'phosphor-svelte/lib/FilePlusIcon';
@@ -11,6 +12,7 @@
   import ArrowUpIcon from 'phosphor-svelte/lib/ArrowUpIcon';
   import AgentAvatar from '$features/agent/components/agent-avatar/AgentAvatar.svelte';
   import { DiffViewer, TrackedChangeDiffViewer } from '$features/file-tracking/components/diff';
+  import LiveCodeTyper from './LiveCodeTyper.svelte';
   import type { TrackedChange } from '$features/file-tracking/types';
   import { scrollFade } from '$lib/actions/scroll-fade';
   import { EmptyState } from '$lib/components/patterns/screen';
@@ -45,6 +47,10 @@
     initialPaused?: boolean;
     initialSelectedId?: string | null;
     initialUnreadCount?: number;
+    /** Default stage display mode: live typing animation or static diff. */
+    initialStageMode?: 'live' | 'diff';
+    /** Optional deterministic typing frame for catalog previews. */
+    previewTypingPhase?: 'finding' | 'deleting' | 'typing' | 'done';
     onClear?: () => void;
     onOpenFile?: (filePath: string, event?: MouseEvent) => void;
     onOpenDiff?: (change: TrackedChange, event?: MouseEvent) => void;
@@ -63,6 +69,8 @@
     initialPaused = false,
     initialSelectedId = null,
     initialUnreadCount = 0,
+    initialStageMode = 'live',
+    previewTypingPhase = undefined,
     onClear,
     onOpenFile,
     onOpenDiff,
@@ -79,6 +87,9 @@
   // svelte-ignore state_referenced_locally
   let lastObservedSequence = $state(latestSequence);
   let stageSweepKey = $state(0);
+  // svelte-ignore state_referenced_locally
+  let stageMode = $state<'live' | 'diff'>(initialStageMode);
+  let replayTick = $state(0);
   let feedContainer = $state<HTMLDivElement | null>(null);
 
   // Live 1-second ticker for relative ages, hot highlights, and rolling waveform.
@@ -706,6 +717,35 @@
                 />
               {/if}
 
+              {#if stageMode === 'live'}
+                <Tooltip content={m.liveEdits_replay_tooltip()}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onclick={() => {
+                      replayTick += 1;
+                      stageSweepKey += 1;
+                    }}
+                    aria-label={m.liveEdits_replay_tooltip()}
+                    data-live-replay
+                  >
+                    <ArrowClockwiseIcon size={15} weight="regular" aria-hidden="true" />
+                  </Button>
+                </Tooltip>
+              {/if}
+
+              <Button
+                variant="ghost"
+                size="sm"
+                onclick={() => (stageMode = stageMode === 'live' ? 'diff' : 'live')}
+                class="h-7 px-2 type-caption text-muted-foreground hover:text-foreground"
+                data-live-stage-mode-toggle
+              >
+                {stageMode === 'live'
+                  ? m.liveEdits_stageMode_showDiff_label()
+                  : m.liveEdits_stageMode_showLive_label()}
+              </Button>
+
               {#if onOpenFile}
                 <Tooltip content={m.layout_diffHeader_goToFile_tooltip()}>
                   <Button
@@ -750,34 +790,56 @@
             {/key}
           </div>
 
-          <!-- Diff content -->
+          <!-- Diff / Live Typing content -->
           <div class="relative min-h-0 flex-1 overflow-hidden">
-            {#key selectedItem.filePath}
-              <div class="h-full w-full" in:fade={{ tier: 'fast' }}>
-                {#if selectedHasInlineDiff}
-                  <DiffViewer
-                    fileName={selectedItem.filePath}
+            {#if stageMode === 'live'}
+              {#key selectedItem.filePath}
+                <div class="h-full w-full" in:fade={{ tier: 'fast' }}>
+                  <LiveCodeTyper
+                    {workspaceId}
+                    filePath={selectedItem.filePath}
+                    animationKey={`${selectedItem.id}-${selectedItem.pulseSequence}-${replayTick}`}
+                    {active}
+                    {lineWrapping}
+                    agentId={selectedItem.agentId}
+                    agentName={selectedItem.agentName}
                     oldContent={selectedItem.oldContent}
                     newContent={selectedItem.newContent}
-                    patch={selectedItem.diff}
-                    {viewMode}
-                    expandUnchanged={!foldUnchanged}
-                    showHeader={false}
-                    class="h-full"
+                    oldSnippet={selectedItem.oldSnippet}
+                    newSnippet={selectedItem.newSnippet}
+                    speedMultiplier={metrics.liveEditsInWindow >= 8 ? 1.8 : 1}
+                    previewPhase={previewTypingPhase}
                   />
-                {:else}
-                  <TrackedChangeDiffViewer
-                    {active}
-                    change={selectedTrackedChange}
-                    {workspaceId}
-                    {viewMode}
-                    {foldUnchanged}
-                    {lineWrapping}
-                    refreshKey={selectedItem.pulseSequence}
-                  />
-                {/if}
-              </div>
-            {/key}
+                </div>
+              {/key}
+            {:else}
+              {#key selectedItem.filePath}
+                <div class="h-full w-full" in:fade={{ tier: 'fast' }}>
+                  {#if selectedHasInlineDiff}
+                    <DiffViewer
+                      fileName={selectedItem.filePath}
+                      oldContent={selectedItem.oldContent}
+                      newContent={selectedItem.newContent}
+                      patch={selectedItem.diff}
+                      {viewMode}
+                      expandUnchanged={!foldUnchanged}
+                      showHeader={false}
+                      class="h-full"
+                    />
+                  {:else}
+                    <TrackedChangeDiffViewer
+                      {active}
+                      change={selectedTrackedChange}
+                      {workspaceId}
+                      {viewMode}
+                      {foldUnchanged}
+                      {lineWrapping}
+                      refreshKey={selectedItem.pulseSequence}
+                    />
+                  {/if}
+                </div>
+              {/key}
+            {/if}
           </div>
         {/if}
       </section>

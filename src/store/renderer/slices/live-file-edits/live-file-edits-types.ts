@@ -20,6 +20,12 @@ export interface LiveFileEditEntry {
   deletions?: number;
   /** Present when the OS watcher collapsed a directory storm into one summary event. */
   burstCount?: number;
+  /** Live find-target snippet extracted from an agent edit tool call (old_string / Target). */
+  oldSnippet?: string;
+  /** Live replacement text extracted from an agent edit tool call (new_string / Replacement). */
+  newSnippet?: string;
+  /** Tool call identifier when originated from `agent:tool:call`. */
+  toolCallId?: string;
   /** Optional inline diff payload when supplied directly by an event or preview fixture. */
   oldContent?: string;
   newContent?: string;

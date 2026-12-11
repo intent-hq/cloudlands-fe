@@ -39,6 +39,25 @@ const { getWorkspaceState, setWorkspaceState, clearWorkspaceState } = createWork
 
 export const clearLiveFileEdits = createAction<[wsId: string]>('liveFileEdits/clear');
 
+export interface LiveToolEditPayload {
+  toolCallId: string;
+  filePath: string;
+  action: LiveFileEditAction;
+  timestampMs: number;
+  agentId: string;
+  agentName?: string;
+  oldSnippet?: string;
+  newSnippet?: string;
+  oldContent?: string;
+  newContent?: string;
+  additions?: number;
+  deletions?: number;
+}
+
+export const liveToolEditReceived = createAction<[wsId: string, edit: LiveToolEditPayload]>(
+  'liveFileEdits/toolEditReceived',
+);
+
 function normalizeRelativePath(raw: string): string {
   return raw.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+/g, '/').replace(/^\/+/, '');
 }
@@ -124,6 +143,9 @@ function applyIncomingEdit(
     additions?: number;
     deletions?: number;
     burstCount?: number;
+    oldSnippet?: string;
+    newSnippet?: string;
+    toolCallId?: string;
     oldContent?: string;
     newContent?: string;
     diff?: string;
@@ -168,6 +190,9 @@ function applyIncomingEdit(
       agentName: incoming.agentName ?? existing.agentName,
       additions: incoming.additions ?? existing.additions,
       deletions: incoming.deletions ?? existing.deletions,
+      oldSnippet: incoming.oldSnippet ?? existing.oldSnippet,
+      newSnippet: incoming.newSnippet ?? existing.newSnippet,
+      toolCallId: incoming.toolCallId ?? existing.toolCallId,
       oldContent: incoming.oldContent ?? existing.oldContent,
       newContent: incoming.newContent ?? existing.newContent,
       diff: incoming.diff ?? existing.diff,
@@ -198,6 +223,9 @@ function applyIncomingEdit(
     additions: incoming.additions,
     deletions: incoming.deletions,
     burstCount: incoming.burstCount,
+    oldSnippet: incoming.oldSnippet,
+    newSnippet: incoming.newSnippet,
+    toolCallId: incoming.toolCallId,
     oldContent: incoming.oldContent,
     newContent: incoming.newContent,
     diff: incoming.diff,
@@ -308,6 +336,41 @@ liveFileEditsReducer.with(
     return mutated ? setWorkspaceState(state, workspaceId, ws) : state;
   },
 );
+
+liveFileEditsReducer.with(liveToolEditReceived, (state, { payload: [workspaceId, edit] }) => {
+  if (!workspaceId || !edit?.filePath) return state;
+  const ws = getWorkspaceState(state, workspaceId);
+  const dedupKey = `tool:${edit.toolCallId}:${edit.filePath}:${edit.oldSnippet?.length ?? 0}:${edit.newSnippet?.length ?? 0}`;
+  if (ws.seenEventIds.includes(dedupKey)) return state;
+
+  const filePath = normalizeRelativePath(edit.filePath);
+  if (!filePath || filePath.startsWith('.git/')) return state;
+
+  const fallbackTs = getItems(ws.entries)[0]?.timestampMs ?? 0;
+  const timestampMs = parseTimestampMs(edit.timestampMs, fallbackTs);
+
+  const nextWs = applyIncomingEdit(
+    ws,
+    {
+      id: `tool-${edit.toolCallId}-${ws.nextSequence + 1}`,
+      filePath,
+      action: edit.action,
+      timestampMs,
+      source: 'agent',
+      agentId: edit.agentId,
+      agentName: edit.agentName,
+      additions: edit.additions,
+      deletions: edit.deletions,
+      oldSnippet: edit.oldSnippet,
+      newSnippet: edit.newSnippet,
+      toolCallId: edit.toolCallId,
+      oldContent: edit.oldContent,
+      newContent: edit.newContent,
+    },
+    dedupKey,
+  );
+  return setWorkspaceState(state, workspaceId, nextWs);
+});
 
 liveFileEditsReducer.with(clearLiveFileEdits, (state, { payload: [workspaceId] }) => {
   if (!workspaceId) return state;

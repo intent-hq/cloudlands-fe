@@ -10,6 +10,7 @@ import {
   clearLiveFileEdits,
   initialState,
   liveFileEditsReducer,
+  liveToolEditReceived,
 } from './live-file-edits-slice';
 
 const WS = 'ws-live-1';
@@ -184,5 +185,43 @@ describe('liveFileEditsReducer', () => {
 
     state = liveFileEditsReducer(state, workspaceUnmounted(WS));
     expect(state.byWorkspaceId[WS]).toBeUndefined();
+  });
+
+  it('records liveToolEditReceived with old/new snippets and retains them across watcher echoes', () => {
+    let state = liveFileEditsReducer(
+      initialState,
+      liveToolEditReceived(WS, {
+        toolCallId: 'tc-edit-1',
+        filePath: 'src/engine.ts',
+        action: 'modify',
+        timestampMs: Date.parse('2026-12-11T12:00:00.000Z'),
+        agentId: 'agent-1',
+        agentName: 'Builder',
+        oldSnippet: 'return 1;',
+        newSnippet: 'return 2;',
+        additions: 1,
+        deletions: 1,
+      }),
+    );
+
+    state = liveFileEditsReducer(
+      state,
+      eventReceived(
+        WS,
+        fileEvent({
+          id: 'watcher-after-tool',
+          timestamp: '2026-12-11T12:00:00.400Z',
+          actor: { type: 'system', id: 'system', name: 'System' },
+          data: { relativePath: 'src/engine.ts', action: 'modify' },
+        }),
+      ),
+    );
+
+    const entries = getItems(state.byWorkspaceId[WS]!.entries);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.oldSnippet).toBe('return 1;');
+    expect(entries[0]!.newSnippet).toBe('return 2;');
+    expect(entries[0]!.agentId).toBe('agent-1');
+    expect(entries[0]!.pulseSequence).toBe(2);
   });
 });

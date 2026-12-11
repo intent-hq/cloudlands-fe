@@ -20,15 +20,37 @@ export const LIVE_EDITS_PREVIEW_ITEMS: LiveEditDisplayItem[] = [
     hasLineStats: true,
     editCount: 3,
     isSeeded: false,
-    oldContent: `export function computeTempo(events: number[]): number {
+    oldSnippet: `  if (events.length === 0) return 0;\n  return events.length;`,
+    newSnippet: `  if (events.length === 0 || windowMs <= 0) return 0;\n  const recent = events.filter((delta) => delta <= windowMs);\n  return Math.round((recent.length * 60_000) / windowMs);`,
+    oldContent: `// Compute rolling edit velocity for the live activity header.
+export interface TempoSample {
+  timestampMs: number;
+  weight: number;
+}
+
+export function computeTempo(events: number[]): number {
   if (events.length === 0) return 0;
   return events.length;
 }
+
+export function isBursting(rate: number): boolean {
+  return rate >= 8;
+}
 `,
-    newContent: `export function computeTempo(events: number[], windowMs = 60_000): number {
+    newContent: `// Compute rolling edit velocity for the live activity header.
+export interface TempoSample {
+  timestampMs: number;
+  weight: number;
+}
+
+export function computeTempo(events: number[], windowMs = 60_000): number {
   if (events.length === 0 || windowMs <= 0) return 0;
   const recent = events.filter((delta) => delta <= windowMs);
   return Math.round((recent.length * 60_000) / windowMs);
+}
+
+export function isBursting(rate: number): boolean {
+  return rate >= 8;
 }
 `,
   },
@@ -77,8 +99,10 @@ export const LIVE_EDITS_PREVIEW_ITEMS: LiveEditDisplayItem[] = [
     hasLineStats: true,
     editCount: 1,
     isSeeded: false,
-    oldContent: `const COALESCE_WINDOW_MS = 1_000;\n`,
-    newContent: `const COALESCE_WINDOW_MS = 2_500;\nexport const MAX_LIVE_FILE_EDITS = 200;\n`,
+    oldSnippet: `const COALESCE_WINDOW_MS = 1_000;`,
+    newSnippet: `const COALESCE_WINDOW_MS = 2_500;\nexport const MAX_LIVE_FILE_EDITS = 200;`,
+    oldContent: `const MAX_SEEN_EVENT_IDS = 400;\nconst COALESCE_WINDOW_MS = 1_000;\n`,
+    newContent: `const MAX_SEEN_EVENT_IDS = 400;\nconst COALESCE_WINDOW_MS = 2_500;\nexport const MAX_LIVE_FILE_EDITS = 200;\n`,
   },
   {
     id: 'preview-edit-4',
