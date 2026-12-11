@@ -381,8 +381,8 @@
             {@const canInstall = !provider.available && !provider.unavailableReason}
             {@const canAddProfile =
               !provider.statusPending && provider.available && supportsProfiles(provider.id)}
-            {@const defaultOnlyRemote =
-              $remoteReady$ && canAddProfile && !$baseIdsWithProfiles$.includes(provider.id)}
+            {@const hasDefaultRow = canAddProfile && $baseIdsWithProfiles$.includes(provider.id)}
+            {@const defaultOnlyRemote = $remoteReady$ && canAddProfile && !hasDefaultRow}
             {@const remoteItems = $remoteReady$ && canAddProfile}
             {@const showSignedIn = provider.available && provider.authenticated === true}
             {@const canSetDefaultKey = canAddProfile && DEFAULT_KEY_PROVIDERS.has(provider.id)}
@@ -400,6 +400,79 @@
               $defaultConfigs$[provider.id]?.name,
               $providerStatusMap$[provider.id]?.authDetails,
             )}
+            {#snippet defaultActions()}
+              {#if showSignedIn}
+                <p
+                  role="status"
+                  class="flex items-center gap-2 px-2 py-1.5 type-caption text-subtle"
+                >
+                  <span class="flex size-4 shrink-0 items-center justify-center">
+                    <Fa icon={faCheck} class="size-3 text-green-500" />
+                  </span>
+                  {m.settings_providers_loggedInStatus()}
+                </p>
+              {/if}
+              {#if $fastModeProviders$.includes(provider.id)}
+                <ProviderFastModeMenuItems providerRef={provider.id} />
+              {/if}
+              {#if remoteItems}
+                <ProviderRemoteMenuItems providerId={provider.id} />
+              {/if}
+              {#if canLogIn}
+                <Menu.Item
+                  class="cursor-pointer text-foreground"
+                  onSelect={() => logIn(provider.id, provider.loginDocsUrl)}
+                >
+                  <span class="flex size-4 shrink-0 items-center justify-center">
+                    <Fa icon={faRightToBracket} class="size-3.5 text-muted-foreground" />
+                  </span>
+                  {m.settings_providers_logIn()}
+                </Menu.Item>
+              {/if}
+              {#if canSetDefaultKey}
+                <Menu.Item
+                  class="cursor-pointer text-foreground"
+                  onSelect={() => openDefaultKey(provider.id, provider.name)}
+                >
+                  <span class="flex size-4 shrink-0 items-center justify-center">
+                    <Fa icon={faKey} class="size-3.5 text-muted-foreground" />
+                  </span>
+                  {m.settings_providers_setApiKey_label()}
+                </Menu.Item>
+              {/if}
+              {#if canAddProfile}
+                <Menu.Item
+                  class="cursor-pointer text-foreground"
+                  data-testid="provider-default-env-menu-item"
+                  onSelect={() => {
+                    openDefaultEnv(provider.id, provider.name);
+                  }}
+                >
+                  <span class="flex size-4 shrink-0 items-center justify-center">
+                    <Fa icon={faSliders} class="size-3.5 text-muted-foreground" />
+                  </span>
+                  {m.settings_providerDefault_menu_label()}
+                </Menu.Item>
+              {/if}
+              {#if canRecheck}
+                <Menu.Item
+                  class="cursor-pointer text-foreground"
+                  disabled={$providerLoadingMap$[provider.id]}
+                  onSelect={() => {
+                    appStore.dispatch(checkSingleProviderRequested(provider.id));
+                  }}
+                >
+                  <span class="flex size-4 shrink-0 items-center justify-center">
+                    {#if $providerLoadingMap$[provider.id]}
+                      <IntentMarkLoader size={14} class="text-muted-foreground" />
+                    {:else}
+                      <Fa icon={faArrowsRotate} class="size-3.5 text-muted-foreground" />
+                    {/if}
+                  </span>
+                  {m.settings_providers_recheck_label()}
+                </Menu.Item>
+              {/if}
+            {/snippet}
             {@const hasNodeMissing =
               !provider.statusPending &&
               provider.hasNpxFallback &&
@@ -631,7 +704,7 @@
                           {/if}
                           <!-- Everything under the heading changes only the Default configuration.
                                An orchestrator runs no probe: Recheck there only retries a sign-in. -->
-                          {#if hasDefaultSection}
+                          {#if hasDefaultSection && !hasDefaultRow}
                             {#if hasProviderWideItems}
                               <Menu.Separator />
                             {/if}
@@ -642,83 +715,7 @@
                               >
                                 {m.settings_providers_defaultSection_label({ name: defaultLabel })}
                               </Menu.GroupHeading>
-                              {#if showSignedIn}
-                                <p
-                                  role="status"
-                                  class="flex items-center gap-2 px-2 py-1.5 type-caption text-subtle"
-                                >
-                                  <span class="flex size-4 shrink-0 items-center justify-center">
-                                    <Fa icon={faCheck} class="size-3 text-green-500" />
-                                  </span>
-                                  {m.settings_providers_loggedInStatus()}
-                                </p>
-                              {/if}
-                              {#if $fastModeProviders$.includes(provider.id)}
-                                <ProviderFastModeMenuItems providerRef={provider.id} />
-                              {/if}
-                              {#if remoteItems}
-                                <ProviderRemoteMenuItems providerId={provider.id} />
-                              {/if}
-                              {#if canLogIn}
-                                <Menu.Item
-                                  class="cursor-pointer text-foreground"
-                                  onSelect={() => logIn(provider.id, provider.loginDocsUrl)}
-                                >
-                                  <span class="flex size-4 shrink-0 items-center justify-center">
-                                    <Fa
-                                      icon={faRightToBracket}
-                                      class="size-3.5 text-muted-foreground"
-                                    />
-                                  </span>
-                                  {m.settings_providers_logIn()}
-                                </Menu.Item>
-                              {/if}
-                              {#if canSetDefaultKey}
-                                <Menu.Item
-                                  class="cursor-pointer text-foreground"
-                                  onSelect={() => openDefaultKey(provider.id, provider.name)}
-                                >
-                                  <span class="flex size-4 shrink-0 items-center justify-center">
-                                    <Fa icon={faKey} class="size-3.5 text-muted-foreground" />
-                                  </span>
-                                  {m.settings_providers_setApiKey_label()}
-                                </Menu.Item>
-                              {/if}
-                              {#if canAddProfile}
-                                <Menu.Item
-                                  class="cursor-pointer text-foreground"
-                                  data-testid="provider-default-env-menu-item"
-                                  onSelect={() => {
-                                    openDefaultEnv(provider.id, provider.name);
-                                  }}
-                                >
-                                  <span class="flex size-4 shrink-0 items-center justify-center">
-                                    <Fa icon={faSliders} class="size-3.5 text-muted-foreground" />
-                                  </span>
-                                  {m.settings_providerDefault_menu_label()}
-                                </Menu.Item>
-                              {/if}
-                              {#if canRecheck}
-                                <Menu.Item
-                                  class="cursor-pointer text-foreground"
-                                  disabled={$providerLoadingMap$[provider.id]}
-                                  onSelect={() => {
-                                    appStore.dispatch(checkSingleProviderRequested(provider.id));
-                                  }}
-                                >
-                                  <span class="flex size-4 shrink-0 items-center justify-center">
-                                    {#if $providerLoadingMap$[provider.id]}
-                                      <IntentMarkLoader size={14} class="text-muted-foreground" />
-                                    {:else}
-                                      <Fa
-                                        icon={faArrowsRotate}
-                                        class="size-3.5 text-muted-foreground"
-                                      />
-                                    {/if}
-                                  </span>
-                                  {m.settings_providers_recheck_label()}
-                                </Menu.Item>
-                              {/if}
+                              {@render defaultActions()}
                             </Menu.Group>
                           {/if}
                         </div>
@@ -728,7 +725,11 @@
                 </div>
               </div>
               {#if canAddProfile}
-                <ProviderProfiles providerId={provider.id} providerName={provider.name} />
+                <ProviderProfiles
+                  {defaultActions}
+                  providerId={provider.id}
+                  providerName={provider.name}
+                />
               {/if}
             </div>
           {/each}
