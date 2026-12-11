@@ -19,6 +19,7 @@
   import { createPanelHeaderContext } from './panel-header-context.svelte';
   import { createPanelFileDropContext } from './panel-file-drop-context.svelte';
   import type { PanelFileDropHandler } from './panel-file-drop-context.svelte';
+  import { createPanelBannerContext } from './panel-banner-context.svelte';
   import { setPanelContext } from './panel-context';
   import { createFileDropTarget } from '$lib/utils/file-drop';
   import {
@@ -149,6 +150,9 @@
 
   // Create header context for content components to register their actions
   const { actions: headerActions } = createPanelHeaderContext();
+
+  // The active tab's banner (a chat's agent status bar), shown above the header.
+  const { banner } = createPanelBannerContext();
 
   // File-drop seam: chat content (ChatPanel) registers a handler while it is
   // the active tab, extending its OS-file drop target to the panel header.
@@ -491,6 +495,10 @@
   role="region"
   aria-label={m.layout_panel_ariaLabel()}
 >
+  {#if banner.current}
+    <div class="shrink-0" data-panel-banner>{@render banner.current()}</div>
+  {/if}
+
   <!-- Tab Bar (shows group label and actions when focused) -->
   <div
     data-panel-header

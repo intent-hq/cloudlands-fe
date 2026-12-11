@@ -1,6 +1,7 @@
 <!--
-  Status bar at the top of a remote agent's chat, shaped as the workspace home
-  banner: the agent is starting on its machine (cloud or not, with the step),
+  Status bar of a remote agent's chat, shaped as the workspace home banner and
+  shown above the panel header like it (at the top of a chat outside a panel):
+  the agent is starting on its machine (cloud or not, with the step),
   its setup script runs again, or it failed after the agent started (Retry
   setup, Dismiss). The checkout and setup output opens here as a read-only log.
   Errors that stop the agent stay in the conversation (AgentPlacementNotice).

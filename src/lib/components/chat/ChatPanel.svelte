@@ -232,6 +232,7 @@
   import { prefersReducedMotion } from '$lib/utils/reduced-motion';
   import type { DropSplit } from '$lib/utils/drop-split';
   import { getPanelFileDropContext } from '$lib/components/layout/panel-system/panel-file-drop-context.svelte';
+  import { getPanelBannerContext } from '$lib/components/layout/panel-system/panel-banner-context.svelte';
   import { createChatDraftManager } from './chat-panel-draft.svelte';
   import ChatRecordingAttachments from './ChatRecordingAttachments.svelte';
   import { chatRecordingEvidence } from './chat-recording-attachments';
@@ -1802,6 +1803,16 @@
       panelFileDropContext.unregister(handler);
       isFileDragOverHeader = false;
     };
+  });
+
+  // In a panel the agent status bar shows above the panel header, where the
+  // workspace home banner shows; outside a panel it stays at the top of the chat.
+  const panelBannerContext = getPanelBannerContext();
+  const hasAgentStatusBar = $derived(!!workspace?.id && !!agentId);
+  $effect(() => {
+    if (!panelBannerContext || !isActive || !hasAgentStatusBar) return;
+    panelBannerContext.register(agentStatusBar);
+    return () => panelBannerContext.unregister(agentStatusBar);
   });
 
   $effect(() => {
@@ -8312,6 +8323,15 @@
   {/if}
 {/snippet}
 
+<!-- The agent's machine start and setup (hidden for a local agent or once it runs) -->
+{#snippet agentStatusBar()}
+  {#if hasAgentStatusBar && agentId}
+    {#key agentId}
+      <AgentStatusBar {agentId} homeOpeningNodeId={$homeOpeningNodeId$} />
+    {/key}
+  {/if}
+{/snippet}
+
 {#snippet contextUsage(placement: 'composer' | 'menu')}
   <ContextUsageIndicator
     {placement}
@@ -8492,11 +8512,8 @@
     />
   {/if}
 
-  <!-- The agent's machine start and setup (hidden for a local agent or once it runs) -->
-  {#if workspace?.id && agentId}
-    {#key agentId}
-      <AgentStatusBar {agentId} homeOpeningNodeId={$homeOpeningNodeId$} />
-    {/key}
+  {#if !panelBannerContext}
+    {@render agentStatusBar()}
   {/if}
   <!-- Pinned conversation goal (hidden when unset or unsupported) -->
   <GoalStrip

@@ -763,6 +763,9 @@
 
   <main class="flex min-w-0 flex-1 flex-col" data-panel-id="ral-panel">
     {#if ready}
+      {#key selectedAgentId}
+        <AgentStatusBar agentId={selectedAgentId} />
+      {/key}
       <div class="bg-card text-card-foreground">
         <PanelTabBar
           tabs={[tab]}
@@ -772,9 +775,6 @@
           isFocused
         />
       </div>
-      {#key selectedAgentId}
-        <AgentStatusBar agentId={selectedAgentId} />
-      {/key}
     {/if}
     <div class="flex min-h-0 flex-1 flex-col items-center">
       <div class="flex w-full max-w-[760px] flex-1 flex-col justify-end px-6 pb-4">
