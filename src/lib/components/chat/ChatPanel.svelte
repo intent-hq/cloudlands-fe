@@ -1524,12 +1524,14 @@
       : undefined;
   });
 
-  function handleQuestionWizardCollapsed(collapsed: boolean): void {
+  /** Returns whether the change was sent; the readable follows on a later store tick. */
+  function handleQuestionWizardCollapsed(collapsed: boolean): boolean {
     const pending = pendingQuestions;
     const consumer = selectQuestionUiConsumer.select(appStore.state, instanceId);
     if (!pending || !consumer || consumer.storageKey !== wizardDraftKey(agentId, pending.messageId))
-      return;
+      return false;
     appStore.dispatch(questionWizardCollapsedChanged(instanceId, consumer.requestId, collapsed));
+    return true;
   }
 
   function handleQuestionWizardDraftChanged(draft: QuestionWizardDraft): void {
@@ -6327,15 +6329,20 @@
     if (ref) void showPendingProposal(ref);
   }
 
-  async function revealTrayQuestions(): Promise<void> {
-    if (!inlinePendingQuestionMessageId) return;
-    if (questionWizardCollapsed) handleQuestionWizardCollapsed(false);
+  function showInlineQuestions(): void {
     const getContainer = beginScrollNavigation();
-    await tick();
     const wizard = getContainer()?.querySelector<HTMLElement>('[data-question-wizard]');
     if (!wizard) return;
     smoothScrollTo(wizard, 'center', undefined, getContainer);
     questionWizard?.focusQuestion();
+  }
+
+  function revealTrayQuestions(): void {
+    const messageId = inlinePendingQuestionMessageId;
+    if (!messageId) return;
+    // A hidden card that cannot reopen is still worth scrolling to.
+    if (questionWizardCollapsed && !handleQuestionWizardCollapsed(false)) showInlineQuestions();
+    else trayQuestionReveal = messageId;
   }
 
   async function showPendingProposal(ref: PendingProposalRef): Promise<void> {
@@ -7871,6 +7878,28 @@
       if (cancelled || !isActive || attentionFocusRequest?.requestId !== request.requestId) return;
       const focused = action === 'focus-question' ? questionWizard?.focusQuestion() : focusPrompt();
       if (focused) handledAttentionFocus = request.requestId;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  // The question a tray row asked to show. A hidden card reopens on a later
+  // store tick, so scrolling and focus wait until it is open.
+  let trayQuestionReveal = $state<string | null>(null);
+  $effect(() => {
+    const messageId = trayQuestionReveal;
+    if (!messageId) return;
+    if (!isActive || inlinePendingQuestionMessageId !== messageId) {
+      trayQuestionReveal = null;
+      return;
+    }
+    if (questionWizardCollapsed || !questionWizard) return;
+    let cancelled = false;
+    void tick().then(() => {
+      if (cancelled) return;
+      trayQuestionReveal = null;
+      showInlineQuestions();
     });
     return () => {
       cancelled = true;
