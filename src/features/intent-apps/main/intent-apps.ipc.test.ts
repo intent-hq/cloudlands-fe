@@ -16,6 +16,10 @@ const mocks = vi.hoisted(() => {
     hello: { server: { capabilities: { intentApps: 1 } } } as unknown,
     responses: new Map<string, Responder>(),
     requests: [] as { method: string; params: unknown }[],
+    /** `labs.intentApps`; undefined models a daemon without the setting. */
+    labSetting: false as boolean | undefined,
+    /** `settings.*` requests, kept apart so the app-library assertions stay exact. */
+    settingsRequests: [] as { method: string; params: unknown }[],
   });
   return {
     handlers: new Map<string, (event: unknown, payload: unknown) => Promise<unknown>>(),
@@ -103,6 +107,14 @@ vi.mock('../../backend/main/backend.ipc', () => {
     readHelloSnapshot: async () => daemon.hello,
     getConfig: () => daemon.config,
     request: async (method: string, params: unknown) => {
+      if (method.startsWith('settings.')) {
+        daemon.settingsRequests.push({ method, params });
+        if (daemon.labSetting === undefined) throw new Error('Unknown setting: labs.intentApps');
+        if (method === 'settings.get') return { path: 'labs.intentApps', value: daemon.labSetting };
+        const [change] = (params as { changes: { value: boolean }[] }).changes;
+        daemon.labSetting = change.value;
+        return { applied: [change], revision: 1 };
+      }
       daemon.requests.push({ method, params });
       const respond = daemon.responses.get(method);
       if (!respond) throw new Error(`unexpected ${method} on ${daemon.backendId}`);
@@ -249,6 +261,8 @@ describe('Intent apps library in main', () => {
     for (const daemon of [mocks.local, mocks.remote]) {
       daemon.hello = { server: { capabilities: { intentApps: 1, intentAppPackages: 1 } } };
       daemon.responses.clear();
+      daemon.labSetting = false;
+      daemon.settingsRequests = [];
       daemon.responses.set('events.subscribe', () => ({ subscriptionId: 'sub-1' }));
       daemon.responses.set('app.list', () => ({ apps: [APP] }));
       daemon.responses.set('file.attachmentUpload.begin', () => ({
@@ -269,7 +283,7 @@ describe('Intent apps library in main', () => {
     }
   });
 
-  it('stays off and sends nothing to the daemon while the Labs switch is off', async () => {
+  it('stays off and sends no app request while the Labs switch is off', async () => {
     await setup();
     await settle();
     expect(await invoke('intent-apps:get-state')).toMatchObject({
@@ -284,7 +298,7 @@ describe('Intent apps library in main', () => {
     });
   });
 
-  it('with the Labs switch off: no daemon call, no window, no push, on every entry point', async () => {
+  it('with the Labs switch off: no app call, no window, no push, on every entry point', async () => {
     const module = await setup();
     await settle();
     // Open entry (argv, second instance, intent://app link).
@@ -315,8 +329,48 @@ describe('Intent apps library in main', () => {
     expect(sent()).toEqual([]);
   });
 
+  it("copies the Labs switch to the daemon's labs.intentApps setting", async () => {
+    mocks.local.labSetting = true;
+    await setup();
+    await settle();
+    expect(mocks.local.labSetting).toBe(false);
+    mocks.local.settingsRequests.length = 0;
+
+    await invoke('intent-apps:set-lab', { enabled: true });
+    expect(mocks.local.labSetting).toBe(true);
+    expect(mocks.local.settingsRequests).toEqual([
+      { method: 'settings.get', params: { path: 'labs.intentApps' } },
+      {
+        method: 'settings.update',
+        params: { changes: [{ path: 'labs.intentApps', value: true }] },
+      },
+    ]);
+
+    // In sync: a refresh does not ask again.
+    mocks.local.settingsRequests.length = 0;
+    await invoke('intent-apps:refresh');
+    expect(mocks.local.settingsRequests).toEqual([]);
+
+    // A restarted daemon may hold another value: read it again after a reconnect.
+    mocks.local.labSetting = false;
+    mocks.reconnectListeners[0]('local');
+    await settle();
+    expect(mocks.local.labSetting).toBe(true);
+  });
+
+  it('turns on with a daemon that has no labs.intentApps setting', async () => {
+    mocks.local.labSetting = undefined;
+    await setup();
+    const state = await invoke('intent-apps:set-lab', { enabled: true });
+    expect(state).toMatchObject({ labEnabled: true, supported: true, apps: [APP] });
+    expect(mocks.local.settingsRequests.map((request) => request.method)).not.toContain(
+      'settings.update',
+    );
+  });
+
   it('turns on, subscribes to the three app events and reads app.list', async () => {
     await setup();
+    await settle();
     const state = await invoke('intent-apps:set-lab', { enabled: true });
     expect(mocks.prefs.get('intentAppsLabEnabled')).toBe(true);
     expect(localRequests()).toEqual([
