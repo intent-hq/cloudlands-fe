@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.455.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.454.0...v2.455.0) (2026-12-11)
+
+
+### 🚀 Features
+
+* **voice:** add a dictation test and a voice provider list ([#5557](https://github.com/intent-hq/cloudlands-fe/issues/5557)) ([0c5815b](https://github.com/intent-hq/cloudlands-fe/commit/0c5815b82f0659a1064513d55c9681d16d582a13))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.416 ([#5661](https://github.com/intent-hq/cloudlands-fe/issues/5661)) ([462cad2](https://github.com/intent-hq/cloudlands-fe/commit/462cad2550370a03a3e5f5f0400e80b111eeacf3))
+
 ## [2.454.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.453.1...v2.454.0) (2026-12-11)
 
 
