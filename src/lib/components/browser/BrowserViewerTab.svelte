@@ -27,6 +27,8 @@
   interface Props {
     /** Canonical URL as last reported by the host (daemon registry row). */
     url: string;
+    /** Pre-rewrite loopback URL for tunneled tabs, forwarded on refresh instead of ephemeral ports. */
+    requestedUrl?: string;
     title?: string;
     host: BrowserTabHost;
     agentOwned?: boolean;
@@ -50,6 +52,7 @@
 
   let {
     url,
+    requestedUrl,
     title,
     host,
     agentOwned = false,
@@ -166,15 +169,25 @@
     dispatch({ type: 'address', url: nextUrl });
   }
 
+  const refreshForwardUrl = $derived(
+    requestedUrl && isForwardableBrowserUrl(requestedUrl) ? requestedUrl : undefined,
+  );
+
   function refreshViewer() {
     errorMessage = '';
     if (webviewReady) {
-      dispatch({ type: 'refresh' });
-    } else if (webviewRef && isValidBrowserUrl(url)) {
-      try {
-        void webviewRef.loadURL(url).catch(() => {});
-      } catch {
-        // Guest not ready yet.
+      dispatch({ type: 'refresh', forwardUrl: refreshForwardUrl });
+    } else {
+      if (host.connected) {
+        const forwardTarget = refreshForwardUrl ?? (isForwardableBrowserUrl(url) ? url : null);
+        if (forwardTarget) void Promise.resolve(onNavigate?.(forwardTarget)).catch(() => {});
+      }
+      if (webviewRef && isValidBrowserUrl(url)) {
+        try {
+          void webviewRef.loadURL(url).catch(() => {});
+        } catch {
+          // Guest not ready yet.
+        }
       }
     }
   }
@@ -211,7 +224,7 @@
         errorMessage = formatBrowserLoadError(
           e.errorCode,
           e.errorDescription,
-          e.validatedURL || url,
+          requestedUrl || e.validatedURL || url,
         );
       }
     });

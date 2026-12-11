@@ -202,4 +202,44 @@ describe('BrowserViewerTab', () => {
     await tick();
     expect(container.querySelector('[data-browser-load-error]')).toBeNull();
   });
+
+  it('shows the requested loopback port on load failure and forwards requestedUrl on retry instead of the ephemeral tunnel port', async () => {
+    const onNavigate = vi.fn().mockResolvedValue(undefined);
+    const { container } = render(BrowserViewerTab, {
+      props: {
+        url: 'http://127.0.0.1:55481/wiki',
+        requestedUrl: 'http://localhost:4321/wiki',
+        host,
+        onNavigate,
+      },
+    });
+    const guest = container.querySelector('webview') as HTMLElement & {
+      loadURL: ReturnType<typeof vi.fn>;
+    };
+    const loadURL = vi.fn().mockResolvedValue(undefined);
+    Object.assign(guest, {
+      loadURL,
+      canGoBack: () => false,
+      canGoForward: () => false,
+      setAudioMuted: vi.fn(),
+    });
+
+    guest.dispatchEvent(
+      Object.assign(new Event('did-fail-load'), {
+        isMainFrame: true,
+        errorCode: -102,
+        errorDescription: 'ERR_CONNECTION_REFUSED',
+        validatedURL: 'http://127.0.0.1:55481/wiki',
+      }),
+    );
+    guest.dispatchEvent(new Event('did-stop-loading'));
+    await tick();
+
+    expect(
+      screen.getByText(m.browser_embedded_localhostRefusedPort_error({ port: '4321' })),
+    ).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: m.chat_shared_retry_label() }));
+    expect(onNavigate).toHaveBeenCalledWith('http://localhost:4321/wiki');
+  });
 });

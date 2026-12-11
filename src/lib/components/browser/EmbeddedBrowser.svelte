@@ -87,6 +87,8 @@
 
   interface Props {
     url: string;
+    /** Pre-rewrite loopback URL for tunneled tabs, re-resolved on retry. */
+    requestedUrl?: string;
     workspaceId: string;
     /** Unique tab ID for CDP registration */
     tabId?: string;
@@ -120,6 +122,7 @@
 
   let {
     url,
+    requestedUrl,
     workspaceId: _workspaceId,
     tabId,
     onNavigate,
@@ -798,7 +801,11 @@
             errorDescription: e.errorDescription,
           });
         } else {
-          errorMessage = formatBrowserLoadError(e.errorCode, e.errorDescription, failedUrl);
+          errorMessage = formatBrowserLoadError(
+            e.errorCode,
+            e.errorDescription,
+            requestedUrl || failedUrl,
+          );
           if (e.errorCode === -102 && isLocalhost) {
             logger.warn('Localhost connection refused', {
               url: failedUrl,
@@ -1029,6 +1036,10 @@
 
   function retryLoadError() {
     refreshButtonRef?.focus();
+    if (requestedUrl && isValidBrowserUrl(requestedUrl)) {
+      void loadResolvedAliasUrl(requestedUrl);
+      return;
+    }
     if (webviewReady || isGuestDestroyed) {
       refresh();
       return;
@@ -1256,18 +1267,22 @@
    * with the committed URL in did-navigate) so the tab persists it instead of
    * the ephemeral tunnel forward.
    */
-  async function loadResolvedAliasUrl(requestedUrl: string) {
+  async function loadResolvedAliasUrl(targetRequestedUrl: string) {
     const generation = beginNavigation();
-    const resolved = await resolveBrowserLinkUrl(requestedUrl, invoke, _workspaceId || undefined);
+    const resolved = await resolveBrowserLinkUrl(
+      targetRequestedUrl,
+      invoke,
+      _workspaceId || undefined,
+    );
     if (generation !== navigationGeneration) {
       logger.info('Dropping superseded address-bar alias resolution', {
-        requestedUrl,
+        requestedUrl: targetRequestedUrl,
         url: resolved.url,
       });
       return;
     }
     logger.info('Resolved address-bar loopback alias', {
-      requestedUrl,
+      requestedUrl: targetRequestedUrl,
       url: resolved.url,
       rewritten: resolved.rewritten,
       tunneled: resolved.tunneled,
@@ -1276,7 +1291,7 @@
     });
     await loadUrl(resolved.url);
     if (resolved.rewritten) {
-      navigationRequestedUrl = requestedUrl;
+      navigationRequestedUrl = targetRequestedUrl;
       navigationResolvedUrl = resolved.url;
     }
     if (resolved.error && resolved.rewritten) {

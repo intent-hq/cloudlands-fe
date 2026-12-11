@@ -29,9 +29,12 @@
     findScriptForBrowserTab,
     resolveOwnerName,
   } from '$lib/components/workspace/sidebar-browser-tabs';
-  import type { BrowserScriptRecovery } from '$lib/components/browser/browser-script-recovery';
+  import {
+    stepScriptRestartWait,
+    type BrowserScriptRecovery,
+    type ScriptRestartWait,
+  } from '$lib/components/browser/browser-script-recovery';
   import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
-  import { scriptBrowserUrl } from '$features/scripts/utils/running-script-browser-target';
   import {
     selectWorkspaceScriptEntries,
     selectWorkspaceScriptOperations,
@@ -121,33 +124,50 @@
 
   const scripts$ = selectWorkspaceScriptEntries(workspaceIdStore);
   const scriptOperations$ = selectWorkspaceScriptOperations(workspaceIdStore);
-  const matchingScript = $derived(findScriptForBrowserTab(tab, $scripts$));
-  let awaitingScriptRestartId = $state<string | null>(null);
-  let sawScriptTransition = $state(false);
+  let scriptRestartWait = $state<ScriptRestartWait | null>(null);
   let scriptReloadToken = $state(0);
 
   $effect(() => {
-    if (!awaitingScriptRestartId) return;
-    const script = $scripts$.find((entry) => entry.id === awaitingScriptRestartId);
-    if (!script) {
-      awaitingScriptRestartId = null;
-      sawScriptTransition = false;
+    void tab.id;
+    scriptRestartWait = null;
+  });
+
+  // Pin the script being restarted so clearing runtime ports/URL mid-restart
+  // never causes the Restart button to vanish under the user's cursor.
+  const matchingScript = $derived.by(() => {
+    if (scriptRestartWait) {
+      const pinned = $scripts$.find((entry) => entry.id === scriptRestartWait?.scriptId);
+      if (pinned) return pinned;
+    }
+    return findScriptForBrowserTab(tab, $scripts$);
+  });
+
+  $effect(() => {
+    const wait = scriptRestartWait;
+    if (!wait) return;
+    const script = $scripts$.find((entry) => entry.id === wait.scriptId);
+    const operation = $scriptOperations$[wait.scriptId];
+    const step = stepScriptRestartWait(wait, script, operation);
+    if (step.kind === 'cancel') {
+      scriptRestartWait = null;
       return;
     }
-    const status = script.runtime.status;
-    if (status === 'starting' || status === 'restarting') {
-      sawScriptTransition = true;
-      return;
-    }
-    if (status === 'running' && (sawScriptTransition || scriptBrowserUrl(script.runtime))) {
-      awaitingScriptRestartId = null;
-      sawScriptTransition = false;
+    if (step.kind === 'reload') {
+      scriptRestartWait = null;
       scriptReloadToken += 1;
-    } else if (status === 'exited' || status === 'idle') {
-      if (sawScriptTransition) {
-        awaitingScriptRestartId = null;
-        sawScriptTransition = false;
-      }
+      return;
+    }
+    if (step.next.sawTransition !== wait.sawTransition) {
+      scriptRestartWait = step.next;
+    }
+    if (step.kind === 'wait-for-url') {
+      const timer = setTimeout(() => {
+        if (scriptRestartWait?.scriptId === wait.scriptId) {
+          scriptRestartWait = null;
+          scriptReloadToken += 1;
+        }
+      }, 3000);
+      return () => clearTimeout(timer);
     }
   });
 
@@ -157,6 +177,7 @@
     const operation = $scriptOperations$[script.id];
     const running = isLiveScriptStatus(script.runtime.status);
     const busy =
+      scriptRestartWait?.scriptId === script.id ||
       script.runtime.status === 'starting' ||
       script.runtime.status === 'restarting' ||
       operation?.pending === true;
@@ -166,8 +187,11 @@
       running,
       busy,
       onRestart: () => {
-        awaitingScriptRestartId = script.id;
-        sawScriptTransition = false;
+        scriptRestartWait = {
+          scriptId: script.id,
+          prevStartedAt: script.runtime.startedAt ?? null,
+          sawTransition: false,
+        };
         appStore.dispatch(
           running
             ? restartScriptRequested(workspaceId, script.id)
@@ -199,6 +223,7 @@
     >
       <BrowserViewerTab
         url={browserUrl}
+        requestedUrl={tab.browserRequestedUrl}
         title={tab.title}
         host={$tabHost$}
         agentOwned={!!tab.ownerAgentId}
@@ -226,6 +251,7 @@
     >
       <EmbeddedBrowser
         url={browserUrl}
+        requestedUrl={tab.browserRequestedUrl}
         {workspaceId}
         tabId={tab.id}
         {isActive}
