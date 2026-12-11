@@ -376,7 +376,8 @@
   const fileLanguage = $derived(tab.filePath ? getLanguageFromPath(tab.filePath) : 'plaintext');
   const isMarkdownFile = $derived(fileLanguage === 'markdown');
   const isHtmlFile = $derived(/\.html?$/i.test(tab.filePath ?? ''));
-  let htmlPreview = $state.raw<{ source: string; document: string | null }>();
+  let htmlPreview = $state.raw<{ source: string; document: string | null; channel: string }>();
+  let htmlPreviewFrame = $state<HTMLIFrameElement>();
   const htmlPreviewIsCurrent = $derived(htmlPreview?.source === fileContent);
   const hasPreview = $derived(
     isMarkdownFile || (isHtmlFile && !(htmlPreviewIsCurrent && htmlPreview?.document === null)),
@@ -388,13 +389,39 @@
     const source = fileContent;
     if (source === null || htmlPreviewIsCurrent) return;
     return requestHtmlFilePreview(source, (document) => {
-      htmlPreview = { source, document };
+      htmlPreview = { source, document, channel: crypto.randomUUID() };
       if (document === null) previewEnabled = false;
     });
   });
 
   $effect(() => {
     if (isHtmlFile && !isPreviewing && tab.filePath) openedHtmlSourcePath = tab.filePath;
+  });
+
+  // The shell has its own policy; a srcdoc frame would inherit the app's.
+  $effect(() => {
+    const preview = htmlPreview;
+    if (!preview?.document) return;
+    const onMessage = (event: MessageEvent) => {
+      const frame = htmlPreviewFrame?.contentWindow;
+      if (!frame || event.source !== frame || event.origin !== 'null') return;
+      const data: unknown = event.data;
+      if (
+        !data ||
+        typeof data !== 'object' ||
+        !('channel' in data) ||
+        data.channel !== preview.channel ||
+        !('type' in data) ||
+        data.type !== 'bootstrap'
+      )
+        return;
+      frame.postMessage(
+        { channel: preview.channel, type: 'initialize', documentHtml: preview.document },
+        '*',
+      );
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
   });
 
   $effect(() => {
@@ -1088,15 +1115,18 @@
           {/if}
           {#if htmlPreview?.document != null}
             {@const visible = isPreviewing && htmlPreviewIsCurrent}
-            <iframe
-              title={m.ui_viewSettings_htmlPreview_label()}
-              sandbox="allow-scripts allow-forms"
-              referrerpolicy="no-referrer"
-              srcdoc={htmlPreview.document}
-              class="absolute inset-0 block size-full border-0 bg-background"
-              class:invisible={!visible}
-              inert={!visible}
-            ></iframe>
+            {#key htmlPreview.channel}
+              <iframe
+                bind:this={htmlPreviewFrame}
+                title={m.ui_viewSettings_htmlPreview_label()}
+                sandbox="allow-scripts allow-forms"
+                referrerpolicy="no-referrer"
+                src={`/html-file-preview-sandbox.html#${htmlPreview.channel}`}
+                class="absolute inset-0 block size-full border-0 bg-background"
+                class:invisible={!visible}
+                inert={!visible}
+              ></iframe>
+            {/key}
           {/if}
           {#if isPreviewing && !htmlPreviewIsCurrent}
             <div

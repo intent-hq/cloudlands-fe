@@ -15,7 +15,6 @@ const BLOCKED_ELEMENTS = new Set([
   'frame',
   'frameset',
   'iframe',
-  'link',
   'meta',
   'object',
   'portal',
@@ -31,16 +30,17 @@ const BLOCKED_ATTRIBUTES = new Set([
   'target',
 ]);
 
-// Inline scripts run in an opaque, sandboxed origin. A srcdoc frame also
-// inherits the app policy, so only sources both policies allow can load:
-// no remote scripts, styles or fonts. Plain http and ws stay blocked, which
-// keeps loopback services (the daemon, dev servers) out of reach.
+// Like a local file in a browser: scripts and https assets run in an opaque,
+// sandboxed origin. Plain http and ws stay blocked, which keeps loopback
+// services (the daemon, dev servers) out of reach. The preview shell
+// (static/html-file-preview-sandbox.html) sets the same policy; a srcdoc
+// frame would inherit the app policy instead, which blocks page scripts.
 const HTML_FILE_PREVIEW_CSP = [
   "default-src 'none'",
-  "script-src 'unsafe-inline' 'unsafe-eval'",
-  "style-src 'unsafe-inline'",
+  "script-src 'unsafe-inline' 'unsafe-eval' https: blob:",
+  "style-src 'unsafe-inline' https:",
   'img-src https: data: blob:',
-  'font-src data:',
+  'font-src https: data:',
   'media-src https: data: blob:',
   'connect-src https: wss: blob:',
   'worker-src blob:',
@@ -49,6 +49,13 @@ const HTML_FILE_PREVIEW_CSP = [
 ].join('; ');
 
 const isHttps = (value: string) => /^https:\/\//i.test(value.trim());
+
+function keepElement(element: Ast.Element) {
+  if (BLOCKED_ELEMENTS.has(element.tagName)) return false;
+  if (element.tagName !== 'link') return true;
+  const attribute = (name: string) => element.attrs.find((attr) => attr.name === name)?.value;
+  return /(^|\s)stylesheet(\s|$)/i.test(attribute('rel') ?? '') && isHttps(attribute('href') ?? '');
+}
 
 function prepareElement(element: Ast.Element) {
   const isLink = element.tagName === 'a' || element.tagName === 'area';
@@ -60,6 +67,7 @@ function prepareElement(element: Ast.Element) {
       if (isLink) attribute.value = `about:srcdoc${value}`;
       return true;
     }
+    if (element.tagName === 'link') return true;
     return (
       element.namespaceURI === html.NS.SVG &&
       element.tagName === 'image' &&
@@ -82,7 +90,7 @@ export function previewDocument(source: string): string | null {
     remaining -= parent.childNodes.length;
     if (remaining < 0 || depth > MAX_DEPTH) return false;
     parent.childNodes = parent.childNodes.filter(
-      (child) => !tree.isElementNode(child) || !BLOCKED_ELEMENTS.has(child.tagName),
+      (child) => !tree.isElementNode(child) || keepElement(child),
     );
     for (const child of parent.childNodes) {
       if (!tree.isElementNode(child)) continue;

@@ -1,3 +1,7 @@
+// @verify-changed-triggers: static/html-file-preview-sandbox.html
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { previewDocument } from './html-file-preview-document';
@@ -37,7 +41,7 @@ describe('previewDocument', () => {
     expect(doc.querySelectorAll('meta')).toHaveLength(1);
   });
 
-  it('allows inline scripts and https data, but no remote code or plain http', () => {
+  it('allows scripts and remote assets but no plain-http or form targets', () => {
     const directives = Object.fromEntries(
       policyOf(parsed('<p>x</p>'))
         .split(';')
@@ -47,11 +51,8 @@ describe('previewDocument', () => {
         }),
     );
     expect(directives['script-src']).toEqual(
-      expect.arrayContaining(["'unsafe-inline'", "'unsafe-eval'"]),
+      expect.arrayContaining(["'unsafe-inline'", "'unsafe-eval'", 'https:']),
     );
-    for (const name of ['script-src', 'style-src', 'font-src']) {
-      expect(directives[name]).not.toContain('https:');
-    }
     expect(directives['default-src']).toEqual(["'none'"]);
     expect(directives['form-action']).toEqual(["'none'"]);
     expect(directives['base-uri']).toEqual(["'none'"]);
@@ -83,11 +84,22 @@ describe('previewDocument', () => {
     expect(doc.querySelector('button')?.hasAttribute('formaction')).toBe(false);
   });
 
-  it('drops external stylesheets because the app policy blocks them', () => {
+  it('keeps https stylesheets', () => {
     const doc = parsed(
       `<head><link rel="stylesheet" href="https://cdn.example/site.css"></head><body></body>`,
     );
-    expect(doc.querySelector('link')).toBeNull();
+    expect(doc.querySelector('link')?.getAttribute('href')).toBe('https://cdn.example/site.css');
+  });
+
+  it('matches the policy of the preview shell, so neither one narrows the other', () => {
+    const shell = new DOMParser().parseFromString(
+      readFileSync(resolve('static/html-file-preview-sandbox.html'), 'utf8'),
+      'text/html',
+    );
+    const shellPolicy = shell
+      .querySelector('meta[http-equiv="Content-Security-Policy"]')
+      ?.getAttribute('content');
+    expect(shellPolicy).toBe(parsed('<p>x</p>').head.firstElementChild?.getAttribute('content'));
   });
 
   it('refuses documents past the size limits', () => {
