@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.457.10](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.9...v2.457.10) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* **sidebar:** drop duplicate-key items before keyed lists render ([#5699](https://github.com/intent-hq/cloudlands-fe/issues/5699)) ([2ad64e9](https://github.com/intent-hq/cloudlands-fe/commit/2ad64e9a8ad4dc5100682ef7ac2e0d94ba912870))
+
+
+### ⚡ Performance
+
+* **providers:** share and cache host.providerDiscovery calls ([#5703](https://github.com/intent-hq/cloudlands-fe/issues/5703)) ([812b668](https://github.com/intent-hq/cloudlands-fe/commit/812b6685bef34a0e1bb3c43b358db67d65174f20))
+
 ## [2.457.9](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.8...v2.457.9) (2026-12-11)
 
 
