@@ -45,7 +45,7 @@ afterEach(async () => {
 
 it('offers Done only for the update and reverses it from the notification', async () => {
   render(Toast);
-  render(BenchInbox, { remoteItems: [], openRemote: vi.fn() });
+  render(BenchInbox, { remoteItems: [], openRemote: vi.fn(), onOpenConversation: vi.fn() });
   expect(screen.getAllByRole('button', { name: 'Snooze 1 hour' })).toHaveLength(2);
   await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
   expect(readInboxTriage('inbox-test')).toEqual({ update: 0 });
@@ -55,7 +55,7 @@ it('offers Done only for the update and reverses it from the notification', asyn
 
 it('can undo snoozing an approval without marking it done', async () => {
   render(Toast);
-  render(BenchInbox, { remoteItems: [], openRemote: vi.fn() });
+  render(BenchInbox, { remoteItems: [], openRemote: vi.fn(), onOpenConversation: vi.fn() });
   const before = Date.now();
   await fireEvent.click(screen.getAllByRole('button', { name: 'Snooze 1 hour' })[0]);
   expect(readInboxTriage('inbox-test').approval).toBeGreaterThanOrEqual(before + 3600000);

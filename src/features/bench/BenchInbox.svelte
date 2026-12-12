@@ -14,10 +14,12 @@
     later = false,
     remoteItems,
     openRemote,
+    onOpenConversation,
   }: {
     later?: boolean;
     remoteItems: { row: RemoteRow; update: boolean }[];
     openRemote: (row: RemoteRow) => void;
+    onOpenConversation: (workspaceId: string, agentId?: string) => void;
   } = $props();
   const inbox = selectBenchInbox();
   let selectedId = $state<string | null>(null);
@@ -106,7 +108,11 @@
   {#if selected}
     <div class="min-w-0 flex-[2] border-l border-border">
       {#key selected.workspace.id}
-        <HomeWorkspaceDetail workspace={selected.workspace} onclose={() => (selectedId = null)} />
+        <HomeWorkspaceDetail
+          {onOpenConversation}
+          workspace={selected.workspace}
+          onclose={() => (selectedId = null)}
+        />
       {/key}
     </div>
   {/if}

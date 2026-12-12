@@ -133,6 +133,10 @@
     {#key view}<BenchInbox
         later={view === 'later'}
         {remoteItems}
+        onOpenConversation={(id, agent) => {
+          destination = null;
+          void openAndShowWorkspace(id, { query: agent ? { bench: '1', agent } : { bench: '1' } });
+        }}
         openRemote={(row) => navigation.openRemote(row.connection, row.id, row.host)}
       />{/key}
   {:else if view === 'unread'}

@@ -96,6 +96,21 @@ describe('Home workspace preview agent choice', () => {
     expect(mocks.show).toHaveBeenCalledExactlyOnceWith('ws-1');
   });
 
+  it('uses direct agent tabs in Bench and opens the displayed conversation', async () => {
+    const onOpenConversation = vi.fn();
+    agents$.update((agents) => [...agents, agent('child', { parentAgentId: 'initial' })]);
+    render(HomeWorkspaceDetail, { workspace, onclose: vi.fn(), onOpenConversation });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    await fireEvent.click(screen.getByRole('tab', { name: 'Agent initial' }));
+    expect(mocks.dispatch).toHaveBeenCalledWith(setHomePreviewAgent('ws-1', 'initial'));
+    pickedId$.set('initial');
+    await tick();
+    expect(shownAgent()).toBe('initial');
+    await fireEvent.click(screen.getByRole('button', { name: m.home_open_workspace() }));
+    expect(onOpenConversation).toHaveBeenCalledExactlyOnceWith('ws-1', 'initial');
+  });
+
   it('shows the most recently active top-level agent instead of the initial agent', async () => {
     renderDetail();
     await tick();
