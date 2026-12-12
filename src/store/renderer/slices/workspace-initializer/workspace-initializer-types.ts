@@ -279,6 +279,13 @@ export interface WorkspaceInitializationRequest {
   agentTitle: string;
   stagedItems: WorkspaceInitializationStagedItem[];
   heldMessage?: WorkspaceInitializationHeldMessage;
+  /**
+   * Deliver `heldMessage` (staged attachment placement + first `agent.sendMessage`)
+   * in the background once the workspace is installed so the caller can dismiss
+   * and open the workspace immediately instead of waiting on uploads or remote
+   * home checkout setup.
+   */
+  deliverHeldMessageInBackground?: boolean;
   lastSubmittedAgent: WorkspaceInitializerAgentSettings;
   /** Repository (`agentSettingsRepoKey`) to remember `lastSubmittedAgent` for once created. */
   rememberAgentRepoKey?: string;
@@ -500,6 +507,8 @@ export interface WorkspaceInitializationOutcome extends WorkspaceInitializationC
   retryImageBlocks?: WorkspaceInitializationImageBlock[];
   /** Set on a failure whose request was retained for resume. */
   resumable?: boolean;
+  /** Set when the initiating dialog closed while the create stayed in flight. */
+  detached?: boolean;
   /** Published on the pending outcome once a submission is prepared. */
   prepared?: WorkspaceInitializationPrepared;
 }

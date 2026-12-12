@@ -193,6 +193,9 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
 vi.mock('$lib/components/ui/toast', () => ({
   toast: { error: mocks.toastError, success: vi.fn(), warning: vi.fn(), message: vi.fn() },
 }));
+vi.mock('$lib/components/patterns/notify', () => ({
+  notify: { error: mocks.toastError, success: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}));
 
 vi.mock('$lib/config/debug', () => ({
   debugConfig: { get: vi.fn((key: string) => key === 'enableFormPersistence') },
@@ -312,7 +315,6 @@ import {
 } from '$store/renderer/slices/repository-checkout/repository-checkout-slice';
 import {
   hydrateWorkspaceInitializer,
-  workspaceInitializationResumeRequested,
   workspaceInitializerDraftOwnerReleased,
   workspaceInitializerDraftRestoreRequested,
 } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
@@ -450,69 +452,52 @@ describe('actual initializer submission admission', () => {
 // condition for half the test budget, leaving the test timeout to report a real hang.
 const coldPathWait = { timeout: defaultTestTimeoutMs() / 2 };
 
-it.each([false, true])(
-  'failed attachment retry retains its original admission (readmission=%s)',
-  async (readmission) => {
-    const dispatch = vi.spyOn(store, 'dispatch');
-    mocks.create.mockResolvedValue({
-      ok: true,
-      data: {
-        workspace: { id: 'created', title: 'created', status: 'active' },
-        initialAgent: { id: 'created-agent' },
-      },
-    });
-    mocks.placement.mockRejectedValue(new Error('held placement failure'));
-    mocks.send.mockResolvedValue({ success: true });
-    sessionStorage.setItem('workspace-prefill', JSON.stringify({ prompt: 'Build project' }));
-    const view = render(CompactWorkspaceInitializer, { props: { isExpanded: true } });
-    const file = new File(['owned test data'], 'notes.txt', { type: 'text/plain' });
-    window.electronAPI.getPathForFile = vi.fn(() => '/owned/notes.txt');
-    await fireEvent.drop(view.container.querySelector('[role="region"]')!, {
-      dataTransfer: {
-        files: [file],
-        items: [
-          {
-            kind: 'file',
-            type: 'text/plain',
-            getAsFile: () => file,
-            webkitGetAsEntry: () => ({ isDirectory: false }),
-          },
-        ],
-        types: ['Files'],
-      },
-    });
-    const button = view.container.querySelector<HTMLButtonElement>('[data-dialog-primary-action]')!;
-    await waitFor(() => expect(button.disabled).toBe(false), coldPathWait);
-    await fireEvent.click(button);
-    await waitFor(() => expect(mocks.placement).toHaveBeenCalledTimes(1), coldPathWait);
-    await screen.findByTestId('attachment-retry', undefined, coldPathWait);
-    if (readmission) {
-      store.dispatch(backendReconnected());
-      admitLegacyPrincipal();
-    }
-    mocks.placement.mockResolvedValue({
-      attachmentId: 'placed',
-      fileName: 'notes.txt',
-      path: '/owned/placed',
-    });
-    const beforeRetry = dispatch.mock.calls.length;
-    await fireEvent.click(screen.getByTestId('attachment-retry'));
-    // A retry the initializer admits dispatches its resume from the click handler. Wait for
-    // each resume's saga to settle instead of sleeping, so the counts below are final whether
-    // the retry was admitted (readmission=false) or dropped (readmission=true).
-    const resumes = dispatch.mock.calls
-      .slice(beforeRetry)
-      .map(([action]) => action)
-      .filter(
-        (action): action is ReturnType<typeof workspaceInitializationResumeRequested> =>
-          action.type === workspaceInitializationResumeRequested.type,
-      );
-    await Promise.allSettled(resumes.map((resume) => resume.promise));
-    expect(mocks.placement).toHaveBeenCalledTimes(readmission ? 1 : 2);
-    expect(mocks.send).toHaveBeenCalledTimes(readmission ? 0 : 1);
-    expect(mocks.create).toHaveBeenCalledTimes(1);
-  },
-);
+it('dismisses once workspace exists even while staged attachment placement runs in the background, and notifies on placement failure', async () => {
+  const heldPlacement = Promise.withResolvers<unknown>();
+  mocks.create.mockResolvedValue({
+    ok: true,
+    data: {
+      workspace: { id: 'created', title: 'created', status: 'active' },
+      initialAgent: { id: 'created-agent' },
+    },
+  });
+  mocks.placement.mockReturnValue(heldPlacement.promise);
+  mocks.send.mockResolvedValue({ success: true });
+  sessionStorage.setItem('workspace-prefill', JSON.stringify({ prompt: 'Build project' }));
+  const oncreate = vi.fn();
+  const view = render(CompactWorkspaceInitializer, { props: { isExpanded: true, oncreate } });
+  const file = new File(['owned test data'], 'notes.txt', { type: 'text/plain' });
+  window.electronAPI.getPathForFile = vi.fn(() => '/owned/notes.txt');
+  await fireEvent.drop(view.container.querySelector('[role="region"]')!, {
+    dataTransfer: {
+      files: [file],
+      items: [
+        {
+          kind: 'file',
+          type: 'text/plain',
+          getAsFile: () => file,
+          webkitGetAsEntry: () => ({ isDirectory: false }),
+        },
+      ],
+      types: ['Files'],
+    },
+  });
+  const button = view.container.querySelector<HTMLButtonElement>('[data-dialog-primary-action]')!;
+  await waitFor(() => expect(button.disabled).toBe(false), coldPathWait);
+  await fireEvent.click(button);
+
+  // Modal dismisses and navigates before placement resolves.
+  await waitFor(() => expect(oncreate).toHaveBeenCalledOnce(), coldPathWait);
+  expect(mocks.goto).toHaveBeenCalledWith('/workspace/created');
+  await waitFor(() => expect(mocks.placement).toHaveBeenCalledTimes(1), coldPathWait);
+
+  // Modal unmounts after dismissal; a late placement failure surfaces via toast.
+  view.unmount();
+  heldPlacement.reject(new Error('held placement failure'));
+  await waitFor(() => expect(mocks.toastError).toHaveBeenCalledOnce(), coldPathWait);
+  expect(mocks.send).not.toHaveBeenCalled();
+  expect(mocks.create).toHaveBeenCalledTimes(1);
+});
 
 it('drops an original submission held by setup-probe settlement after readmission', async () => {
   let release!: () => void;
@@ -529,9 +514,16 @@ it('drops an original submission held by setup-probe settlement after readmissio
   await new Promise((r) => setTimeout(r, 20));
   expect(mocks.create).not.toHaveBeenCalled();
 });
-it('does not create after validation completes on an unmounted initializer', async () => {
+it('continues creating in the background after validation completes on an unmounted initializer', async () => {
   // Keep the branch picker's independent autosave out of this submission check.
   mocks.getBranches.mockReturnValue(new Promise(() => {}));
+  mocks.create.mockResolvedValue({
+    ok: true,
+    data: {
+      workspace: { id: 'created', title: 'created', status: 'active' },
+      initialAgent: { id: 'created-agent' },
+    },
+  });
   let release!: (v: unknown) => void;
   mocks.validate.mockReturnValue(
     new Promise((r) => {
@@ -541,24 +533,48 @@ it('does not create after validation completes on an unmounted initializer', asy
   await submit();
   cleanup();
   release({ valid: true });
-  await new Promise((r) => setTimeout(r, 20));
-  expect(mocks.create).not.toHaveBeenCalled();
-  expect(store.state.workspaceInitializer.branchByRepo['/owned/test/repo']).toBeUndefined();
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce(), coldPathWait);
+  await waitFor(() =>
+    expect(store.state.workspaceInitializer.branchByRepo['/owned/test/repo']).toBe('main'),
+  );
+  expect(mocks.goto).not.toHaveBeenCalled();
 });
 
-it('releases an in-flight create when the initializer unmounts', async () => {
+it('continues an in-flight create in the background when the initializer unmounts early', async () => {
   let release!: (value: unknown) => void;
   mocks.create.mockReturnValue(
     new Promise((resolve) => {
       release = resolve;
     }),
   );
+  mocks.placement.mockResolvedValue({
+    attachmentId: 'placed',
+    fileName: 'notes.txt',
+    path: '/owned/placed',
+  });
+  mocks.send.mockResolvedValue({ success: true });
   sessionStorage.setItem('workspace-prefill', JSON.stringify({ prompt: 'Build project' }));
   const view = render(CompactWorkspaceInitializer, { props: { isExpanded: true } });
+  const file = new File(['owned test data'], 'notes.txt', { type: 'text/plain' });
+  window.electronAPI.getPathForFile = vi.fn(() => '/owned/notes.txt');
+  await fireEvent.drop(view.container.querySelector('[role="region"]')!, {
+    dataTransfer: {
+      files: [file],
+      items: [
+        {
+          kind: 'file',
+          type: 'text/plain',
+          getAsFile: () => file,
+          webkitGetAsEntry: () => ({ isDirectory: false }),
+        },
+      ],
+      types: ['Files'],
+    },
+  });
   const button = view.container.querySelector<HTMLButtonElement>('[data-dialog-primary-action]')!;
-  await waitFor(() => expect(button.disabled).toBe(false));
+  await waitFor(() => expect(button.disabled).toBe(false), coldPathWait);
   await fireEvent.click(button);
-  await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce(), coldPathWait);
 
   view.unmount();
   release({
@@ -568,9 +584,36 @@ it('releases an in-flight create when the initializer unmounts', async () => {
       initialAgent: { id: 'created-agent' },
     },
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  await waitFor(() => expect(mocks.placement).toHaveBeenCalledOnce(), coldPathWait);
+  await waitFor(() => expect(mocks.send).toHaveBeenCalledOnce(), coldPathWait);
+  expect(mocks.goto).not.toHaveBeenCalled();
+});
+
+it('cancels a detached in-flight create when the host connection changes', async () => {
+  const created = Promise.withResolvers<unknown>();
+  mocks.create.mockReturnValue(created.promise);
+  sessionStorage.setItem('workspace-prefill', JSON.stringify({ prompt: 'Build project' }));
+  const view = render(CompactWorkspaceInitializer, { props: { isExpanded: true } });
+  const button = view.container.querySelector<HTMLButtonElement>('[data-dialog-primary-action]')!;
+  await waitFor(() => expect(button.disabled).toBe(false), coldPathWait);
+  await fireEvent.click(button);
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce(), coldPathWait);
+
+  view.unmount();
+  store.dispatch(hostExecutionConnectionChanged('replacement-connection'));
+  admitLegacyPrincipal();
+  created.resolve({
+    ok: true,
+    data: {
+      workspace: { id: 'created', title: 'created', status: 'active' },
+      initialAgent: { id: 'created-agent' },
+    },
+  });
+  await new Promise((r) => setTimeout(r, 20));
 
   expect(mocks.placement).not.toHaveBeenCalled();
+  expect(mocks.send).not.toHaveBeenCalled();
   expect(mocks.goto).not.toHaveBeenCalled();
 });
 

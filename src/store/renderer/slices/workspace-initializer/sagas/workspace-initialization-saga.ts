@@ -32,7 +32,7 @@ import {
   selectPrincipalActionContext,
   selectWorkspaceCreationVisible,
 } from '../../principal/principal-selectors';
-import { openWorkspaceTab } from '../../tab-state/tab-state-slice';
+import { openWorkspaceTab, restoreWorkspaceTab } from '../../tab-state/tab-state-slice';
 import { setInitialAgentId } from '../../workspace-agents/workspace-agents-slice';
 import {
   goToStep,
@@ -101,6 +101,23 @@ interface InitializationRun {
   failure: (error: Error) => { type: string };
 }
 
+function isAdmissionCurrent(admission: string, dispatch: typeof appStore.dispatch): boolean {
+  return (
+    appStore.dispatch === dispatch &&
+    selectPrincipalActionContext.select(appStore.state) === admission &&
+    selectWorkspaceCreationVisible.select(appStore.state)
+  );
+}
+
+function isAttemptDetached(seq: number, consumer: WorkspaceInitializationConsumer): boolean {
+  const outcome = selectWorkspaceInitializationOutcome.select(
+    appStore.state,
+    consumer.id,
+    consumer.resourceId,
+  );
+  return outcome?.seq === seq && outcome.detached === true;
+}
+
 function isCurrentAttempt(
   seq: number,
   consumer: WorkspaceInitializationConsumer,
@@ -113,11 +130,7 @@ function isCurrentAttempt(
     consumer.resourceId,
   );
   return (
-    outcome?.seq === seq &&
-    outcome.status === 'pending' &&
-    appStore.dispatch === dispatch &&
-    selectPrincipalActionContext.select(appStore.state) === admission &&
-    selectWorkspaceCreationVisible.select(appStore.state)
+    outcome?.seq === seq && outcome.status === 'pending' && isAdmissionCurrent(admission, dispatch)
   );
 }
 
@@ -145,9 +158,27 @@ function* finish(
   yield* finishAttempt(action.seq, action.consumer, action.request.entrypoint, outcome);
 }
 
+function detachedFailureMessage(
+  stage: WorkspaceInitializationOutcome['stage'],
+  error: unknown,
+): string {
+  const detail = error instanceof Error ? error.message.trim() : String(error ?? '').trim();
+  if (stage === 'pull') return detail || m.workspace_compactInitializer_pullFailed_error();
+  if (stage === 'attachments') {
+    return m.workspace_compactInitializer_attachmentPlacementFailed_error();
+  }
+  if (stage === 'first-message') {
+    return detail && detail !== 'first-message-send-failed'
+      ? m.workspace_compactInitializer_firstMessageSendFailedDetail_error({ detail })
+      : m.workspace_compactInitializer_firstMessageSendFailed_error();
+  }
+  return detail || m.workspace_compactInitializer_createFailed_error();
+}
+
 function* complete(
   request: WorkspaceInitializationRequest,
   workspaceId: string,
+  skipDraft = false,
 ): SagaGenerator<void> {
   const record = request.setupScriptRecord;
   if (record) {
@@ -161,7 +192,7 @@ function* complete(
   const { lastSelectedRepo, compactFormState, onboarding, draft } = request.completion ?? {};
   if (lastSelectedRepo) yield* put(setWorkspaceInitializerLastSelectedRepo(lastSelectedRepo));
   if (compactFormState) yield* put(setCompactWorkspaceInitializerFormState(compactFormState));
-  if (draft) {
+  if (draft && !skipDraft) {
     // Cancel the queued save before clearing so a close/unmount cannot re-save the prompt.
     yield* put(
       workspaceInitializerDraftSaveCancelled(
@@ -264,20 +295,23 @@ function* installWorkspace(
       ui: { hasInitialized: false },
     }),
   );
-  yield* put(openWorkspaceTab(workspace.id));
+  yield* put(
+    isAttemptDetached(action.seq, action.consumer)
+      ? restoreWorkspaceTab(workspace.id)
+      : openWorkspaceTab(workspace.id),
+  );
 }
 
-function* deliverHeldMessage(
+function* deliverHeldMessageWithGuard(
   action: InitializationRun,
   workspaceId: string,
-  dispatch: typeof appStore.dispatch,
   agentId: string | undefined,
+  isCurrent: () => boolean,
 ): SagaGenerator<
   Pick<WorkspaceInitializationOutcome, 'stage' | 'error' | 'stagedItems' | 'retryImageBlocks'>
 > {
   const { request } = action;
   if (!request.heldMessage) return {};
-  const isCurrent = () => current(action, dispatch);
   const items = request.stagedItems as ContextItem[];
   const redemption = yield* call(
     redeemStagedAttachments,
@@ -288,7 +322,7 @@ function* deliverHeldMessage(
     isCurrent,
   );
   const stagedItems = redemption.items as WorkspaceInitializationStagedItem[];
-  if (!current(action, dispatch)) return {};
+  if (!isCurrent()) return {};
   if (redemption.failedCount > 0) {
     return {
       stage: 'attachments',
@@ -310,7 +344,7 @@ function* deliverHeldMessage(
     undefined,
     isCurrent,
   );
-  if (!current(action, dispatch)) return {};
+  if (!isCurrent()) return {};
   if (!sent.sent) {
     return {
       stage: 'first-message',
@@ -323,6 +357,48 @@ function* deliverHeldMessage(
     };
   }
   return { stagedItems };
+}
+
+function* deliverHeldMessage(
+  action: InitializationRun,
+  workspaceId: string,
+  dispatch: typeof appStore.dispatch,
+  agentId: string | undefined,
+): SagaGenerator<
+  Pick<WorkspaceInitializationOutcome, 'stage' | 'error' | 'stagedItems' | 'retryImageBlocks'>
+> {
+  return yield* call(deliverHeldMessageWithGuard, action, workspaceId, agentId, () =>
+    current(action, dispatch),
+  );
+}
+
+function* deliverHeldMessageInBackground(
+  action: InitializationRun,
+  workspaceId: string,
+  dispatch: typeof appStore.dispatch,
+  agentId: string | undefined,
+): SagaGenerator<void> {
+  const { request } = action;
+  if (!request.heldMessage) return;
+  const isAdmitted = () => isAdmissionCurrent(request.admission, dispatch);
+  try {
+    const delivery = yield* call(
+      deliverHeldMessageWithGuard,
+      action,
+      workspaceId,
+      agentId,
+      isAdmitted,
+    );
+    if (!isAdmitted() || !delivery.stage) return;
+    yield* call(notify.error, detachedFailureMessage(delivery.stage, delivery.error));
+  } catch (error) {
+    if (!isAdmitted()) return;
+    logger.warn('Background first-message delivery failed', {
+      workspaceId,
+      error: errorMessage(error),
+    });
+    yield* call(notify.error, detachedFailureMessage('first-message', error));
+  }
 }
 
 function* initialize(action: InitializationRun): SagaGenerator<void> {
@@ -449,34 +525,52 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
       installPending = false;
     }
     if (!workspaceId) throw new Error('missing-workspace-id');
-    stage = request.heldMessage ? 'attachments' : 'post-create';
-    const delivery = yield* call(deliverHeldMessage, action, workspaceId, dispatch, agentId);
-    if (!current(action, dispatch)) throw new Error('initialization-cancelled');
-    if (delivery.stage) {
-      yield* put(
-        workspaceInitializationResumeStored(
-          buildWorkspaceInitializationResume(action.consumer.id, request, {
-            ...delivery,
-            workspaceId,
-            agentId,
-            workspacePath,
-          }),
-        ),
-      );
-      yield* finish(action, {
-        status: 'failure',
-        ...delivery,
-        workspaceId,
-        agentId,
-        workspacePath,
-        ...(pullCompleted ? { pullCompleted: true } : {}),
-        resumable: true,
-      });
-      yield* put(action.failure(new Error(delivery.error)));
-      settled = true;
-      return;
+    const backgroundHeldDelivery = Boolean(
+      request.heldMessage && request.deliverHeldMessageInBackground && !request.resume,
+    );
+    let delivery: Pick<
+      WorkspaceInitializationOutcome,
+      'stage' | 'error' | 'stagedItems' | 'retryImageBlocks'
+    > = {};
+    if (!backgroundHeldDelivery) {
+      stage = request.heldMessage ? 'attachments' : 'post-create';
+      delivery = yield* call(deliverHeldMessage, action, workspaceId, dispatch, agentId);
+      if (!current(action, dispatch)) throw new Error('initialization-cancelled');
+      if (delivery.stage) {
+        const detached = isAttemptDetached(action.seq, action.consumer);
+        if (!detached) {
+          yield* put(
+            workspaceInitializationResumeStored(
+              buildWorkspaceInitializationResume(action.consumer.id, request, {
+                ...delivery,
+                workspaceId,
+                agentId,
+                workspacePath,
+              }),
+            ),
+          );
+        } else {
+          yield* call(notify.error, detachedFailureMessage(delivery.stage, delivery.error));
+        }
+        yield* finish(action, {
+          status: 'failure',
+          ...delivery,
+          workspaceId,
+          agentId,
+          workspacePath,
+          ...(pullCompleted ? { pullCompleted: true } : {}),
+          ...(detached ? {} : { resumable: true }),
+        });
+        if (detached) {
+          yield* put(clearWorkspaceInitializationOutcome(action.consumer.id, action.seq));
+        }
+        yield* put(action.failure(new Error(delivery.error)));
+        settled = true;
+        return;
+      }
     }
     stage = 'post-create';
+    const detached = isAttemptDetached(action.seq, action.consumer);
     yield* put(setWorkspaceInitializerLastSubmittedAgent(request.lastSubmittedAgent));
     if (request.rememberAgentRepoKey) {
       yield* put(
@@ -497,7 +591,7 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
     if (request.selectedPrNumber) yield* fork(storePrNumber, workspaceId, request.selectedPrNumber);
     if (request.recentGitHubRepository) yield* fork(registerRecent, request.recentGitHubRepository);
     yield* put(clearWorkspaceInitializationResume(action.consumer.id));
-    yield* call(complete, request, workspaceId);
+    yield* call(complete, request, workspaceId, detached);
     // Continue from last-fetched: only the creating computer is told the base may be stale.
     if (request.staleBase)
       yield* call(
@@ -507,6 +601,9 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
           remote: request.staleBase.remote,
         }),
       );
+    if (backgroundHeldDelivery) {
+      yield* fork(deliverHeldMessageInBackground, action, workspaceId, dispatch, agentId);
+    }
     yield* finish(action, {
       status: 'success',
       workspaceId,
@@ -515,16 +612,23 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
       ...(pullCompleted ? { pullCompleted: true } : {}),
       stagedItems: delivery.stagedItems,
     });
+    if (detached) {
+      yield* put(clearWorkspaceInitializationOutcome(action.consumer.id, action.seq));
+    }
     yield* put(action.success({ workspaceId, agentId, workspacePath }));
     settled = true;
   } catch (error) {
     const cancelledAttempt =
       !current(action, dispatch) || errorMessage(error) === 'initialization-cancelled';
+    const detached = !cancelledAttempt && isAttemptDetached(action.seq, action.consumer);
     const errorCode = (error as { errorCode?: string })?.errorCode;
     const baseRefreshFailure = (error as { baseRefreshFailure?: BaseRefreshFailure })
       ?.baseRefreshFailure;
     const resumable =
-      !cancelledAttempt && !!workspaceId && (stage === 'post-create' || stage === 'attachments');
+      !cancelledAttempt &&
+      !detached &&
+      !!workspaceId &&
+      (stage === 'post-create' || stage === 'attachments');
     if (resumable && workspaceId) {
       yield* put(
         workspaceInitializationResumeStored(
@@ -539,6 +643,9 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
     } else if (!cancelledAttempt && stage === 'create') {
       yield* put(clearWorkspaceInitializationResume(action.consumer.id));
     }
+    if (detached) {
+      yield* call(notify.error, detachedFailureMessage(stage, error));
+    }
     yield* finish(action, {
       status: cancelledAttempt ? 'cancelled' : 'failure',
       stage,
@@ -551,6 +658,9 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
       ...(baseRefreshFailure ? { baseRefreshFailure } : {}),
       ...(resumable ? { resumable: true } : {}),
     });
+    if (detached) {
+      yield* put(clearWorkspaceInitializationOutcome(action.consumer.id, action.seq));
+    }
     yield* put(action.failure(error instanceof Error ? error : new Error(errorMessage(error))));
     settled = true;
   } finally {
@@ -616,13 +726,20 @@ function* submit(action: SubmittedAction): SagaGenerator<void> {
     preparationSettled = true;
   } catch (error) {
     const cancelledAttempt = !isCurrent() || errorMessage(error) === 'initialization-cancelled';
+    const detached = !cancelledAttempt && isAttemptDetached(action.seq, consumer);
     if (!cancelledAttempt)
       logger.error('Workspace initialization preparation failed', error as Error);
+    if (detached) {
+      yield* call(notify.error, detachedFailureMessage('prepare', error));
+    }
     yield* finishAttempt(action.seq, consumer, submission.entrypoint, {
       status: cancelledAttempt ? 'cancelled' : 'failure',
       stage: 'prepare',
       error: errorMessage(error),
     });
+    if (detached) {
+      yield* put(clearWorkspaceInitializationOutcome(consumer.id, action.seq));
+    }
     yield* put(action.failure(error instanceof Error ? error : new Error(errorMessage(error))));
     preparationSettled = true;
     return;

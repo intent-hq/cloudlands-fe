@@ -23,6 +23,7 @@ import {
   setWorkspaceInitializerRemoteSetups,
   upsertWorkspaceInitializerRemoteSetup,
   clearWorkspaceInitializationOutcome,
+  workspaceInitializationDetached,
   clearWorkspaceInitializationResume,
   workspaceInitializationFinished,
   workspaceInitializationPrepared,
@@ -589,6 +590,43 @@ describe('workspaceInitializerReducer', () => {
         clearWorkspaceInitializationOutcome('onboarding', request.seq),
       ).initializationOutcomes.ids,
     ).toEqual([]);
+  });
+
+  it('marks only a matching pending outcome detached and still cancels it on connection change', () => {
+    const consumer = { id: 'compact-detach', resourceId: 'attempt-1' };
+    const submitted = workspaceInitializationSubmitted(
+      { entrypoint: 'compact', admission: 'host/member' } as Parameters<
+        typeof workspaceInitializationSubmitted
+      >[0],
+      consumer,
+    );
+    const pending = workspaceInitializerReducer(initialState, submitted);
+    expect(
+      workspaceInitializerReducer(
+        pending,
+        workspaceInitializationDetached(consumer.id, submitted.seq + 1),
+      ),
+    ).toBe(pending);
+
+    const detached = workspaceInitializerReducer(
+      pending,
+      workspaceInitializationDetached(consumer.id, submitted.seq),
+    );
+    expect(getItem(detached.initializationOutcomes, consumer.id)).toMatchObject({
+      seq: submitted.seq,
+      status: 'pending',
+      detached: true,
+    });
+
+    const reset = workspaceInitializerReducer(
+      detached,
+      hostExecutionConnectionChanged('replacement'),
+    );
+    expect(getItem(reset.initializationOutcomes, consumer.id)).toMatchObject({
+      seq: submitted.seq,
+      status: 'cancelled',
+      error: 'initialization-cancelled',
+    });
   });
 
   it('correlates submitted preparation and retained resume state', () => {

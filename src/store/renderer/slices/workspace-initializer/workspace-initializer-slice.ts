@@ -253,6 +253,9 @@ export const workspaceInitializationRequested = createAsyncAction<
 export const workspaceInitializationFinished = createAction<
   [outcome: WorkspaceInitializationOutcome]
 >('workspaceInitializer/initializationFinished');
+export const workspaceInitializationDetached = createAction<[id: string, seq: number]>(
+  'workspaceInitializer/initializationDetached',
+);
 export const clearWorkspaceInitializationOutcome = createAction<[id: string, seq?: number]>(
   'workspaceInitializer/clearInitializationOutcome',
 );
@@ -723,6 +726,21 @@ workspaceInitializerReducer.with(
     )
       return state;
     return { ...state, initializationOutcomes: upsertItem(state.initializationOutcomes, outcome) };
+  },
+);
+workspaceInitializerReducer.with(
+  workspaceInitializationDetached,
+  (state, { payload: [id, seq] }) => {
+    const current = getItem(state.initializationOutcomes, id);
+    if (!current || current.seq !== seq || current.status !== 'pending' || current.detached)
+      return state;
+    return {
+      ...state,
+      initializationOutcomes: upsertItem(state.initializationOutcomes, {
+        ...current,
+        detached: true,
+      }),
+    };
   },
 );
 workspaceInitializerReducer.with(

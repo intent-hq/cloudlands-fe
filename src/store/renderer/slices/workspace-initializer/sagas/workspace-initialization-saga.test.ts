@@ -52,7 +52,10 @@ import {
   bootstrapNewWorkspaceLayout,
   resolveNewWorkspaceInitialAgent,
 } from '$store/renderer/slices/panel-layout/panel-layout-slice';
-import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
+import {
+  openWorkspaceTab,
+  restoreWorkspaceTab,
+} from '$store/renderer/slices/tab-state/tab-state-slice';
 import {
   goToStep,
   resetOnboarding,
@@ -72,6 +75,7 @@ import {
   clearWorkspaceInitializationOutcome,
   setCompactWorkspaceInitializerFormState,
   setWorkspaceInitializerLastSelectedRepo,
+  workspaceInitializationDetached,
   workspaceInitializationRequested,
   workspaceInitializationResumeRequested,
   workspaceInitializationSubmitted,
@@ -259,6 +263,7 @@ beforeEach(() => {
           resolveNewWorkspaceInitialAgent,
           hydrateWorkspaceNavigation,
           openWorkspaceTab,
+          restoreWorkspaceTab,
         ])) as RecordedAction,
       );
     }
@@ -892,7 +897,7 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
 
   it('resumes a retained submitted failure without pulling or creating again', async () => {
     mocks.redeem.mockResolvedValueOnce({ items: failed, fileBlocks: [], failedCount: 1 });
-    const submission = compactSubmission({
+    const submission = onboardingSubmission({
       stagedItems: staged,
       prompt: 'held',
     });
@@ -908,7 +913,7 @@ describe('workspaceInitializerSaga (registered production owner, reducer-backed 
     });
     const resume = workspaceInitializationResumeRequested(
       {
-        entrypoint: 'compact',
+        entrypoint: 'onboarding',
         admission: selectPrincipalActionContext.select(appStore.state) as string,
         stagedItems: failed,
       },
@@ -1857,6 +1862,7 @@ describe('import a session as the first agent', () => {
     appStore.dispatch(action);
 
     await expect(action.promise).resolves.toMatchObject({ agentId: 'imported-1' });
+    await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
     expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({
       workspaceId: 'ws-1',
       agentId: 'imported-1',
@@ -1895,5 +1901,128 @@ describe('import a session as the first agent', () => {
     expect(create).toHaveBeenCalledTimes(1);
     expect(mocks.importSession).toHaveBeenCalledTimes(2);
     expect(recorded).toContainEqual(setInitialAgentId('ws-1', 'imported-2'));
+  });
+});
+
+describe('background held-message delivery and detached modal exit', () => {
+  it('resolves compact submission immediately once workspace exists while held attachments and message finish in the background', async () => {
+    const heldRedeem = deferred<{
+      items: typeof placed;
+      fileBlocks: unknown[];
+      failedCount: number;
+    }>();
+    const heldSend = deferred<{ sent: true }>();
+    mocks.redeem.mockReturnValueOnce(heldRedeem.promise);
+    mocks.send.mockReturnValueOnce(heldSend.promise);
+
+    const action = workspaceInitializationSubmitted(
+      compactSubmission({ stagedItems: staged, prompt: 'attached prompt' }),
+      consumer,
+    );
+    appStore.dispatch(action);
+
+    // Modal can dismiss as soon as workspace.create + installWorkspace complete,
+    // without waiting for file.placeAttachment or agent.sendMessage.
+    await expect(action.promise).resolves.toMatchObject({
+      workspaceId: 'ws-1',
+      agentId: 'agent-1',
+    });
+    expect(outcome()).toMatchObject({ seq: action.seq, status: 'success', workspaceId: 'ws-1' });
+    expect(recorded).toContainEqual(openWorkspaceTab('ws-1'));
+
+    // Modal closes and clears its outcome; background delivery still completes.
+    appStore.dispatch(clearWorkspaceInitializationOutcome(consumer.id, action.seq));
+    heldRedeem.resolve({ items: placed, fileBlocks: [{ id: 'block' }], failedCount: 0 });
+    await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+    expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({
+      workspaceId: 'ws-1',
+      agentId: 'agent-1',
+      content: 'attached prompt',
+    });
+    heldSend.resolve({ sent: true });
+    await Promise.resolve();
+    expect(notify.error).not.toHaveBeenCalled();
+  });
+
+  it('notifies via toast when background held-message delivery fails', async () => {
+    mocks.redeem.mockResolvedValueOnce({ items: placed, fileBlocks: [], failedCount: 0 });
+    mocks.send.mockResolvedValueOnce({ sent: false, errorDetail: 'attachment too large' });
+
+    const action = workspaceInitializationSubmitted(
+      compactSubmission({ stagedItems: staged, prompt: 'attached prompt' }),
+      consumer,
+    );
+    appStore.dispatch(action);
+
+    await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
+    await vi.waitFor(() => expect(notify.error).toHaveBeenCalledOnce());
+    expect(notify.error).toHaveBeenCalledWith(
+      m.workspace_compactInitializer_firstMessageSendFailedDetail_error({
+        detail: 'attachment too large',
+      }),
+    );
+  });
+
+  it('aborts background held-message delivery when principal admission changes', async () => {
+    const heldRedeem = deferred<{
+      items: typeof placed;
+      fileBlocks: unknown[];
+      failedCount: number;
+    }>();
+    mocks.redeem.mockReturnValueOnce(heldRedeem.promise);
+
+    const action = workspaceInitializationSubmitted(
+      compactSubmission({ stagedItems: staged, prompt: 'attached prompt' }),
+      consumer,
+    );
+    appStore.dispatch(action);
+
+    await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
+    appStore.dispatch(principalContextChanged('replacement/backend/member'));
+    heldRedeem.resolve({ items: placed, fileBlocks: [], failedCount: 0 });
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(notify.error).not.toHaveBeenCalled();
+  });
+
+  it('continues creating, opens a background tab, and delivers held message when detached during create', async () => {
+    const heldCreate = deferred<typeof created>();
+    create.mockReturnValueOnce(heldCreate.promise);
+
+    const action = workspaceInitializationSubmitted(
+      compactSubmission({ stagedItems: staged, prompt: 'detached prompt' }),
+      consumer,
+    );
+    appStore.dispatch(action);
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+
+    appStore.dispatch(workspaceInitializationDetached(consumer.id, action.seq));
+    heldCreate.resolve(created);
+
+    await expect(action.promise).resolves.toMatchObject({
+      workspaceId: 'ws-1',
+      agentId: 'agent-1',
+    });
+    expect(recorded).toContainEqual(restoreWorkspaceTab('ws-1'));
+    expect(types()).not.toContain(openWorkspaceTab.type);
+    await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+    expect(outcome()).toBeUndefined();
+  });
+
+  it('notifies via toast and cleans up when a detached create fails', async () => {
+    const heldCreate = deferred<typeof created | { ok: false; error: string }>();
+    create.mockReturnValueOnce(heldCreate.promise as ReturnType<typeof workspaceClient.create>);
+
+    const action = workspaceInitializationSubmitted(compactSubmission(), consumer);
+    appStore.dispatch(action);
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+
+    appStore.dispatch(workspaceInitializationDetached(consumer.id, action.seq));
+    heldCreate.resolve({ ok: false, error: 'clone failed: repository not found' });
+
+    await expect(action.promise).rejects.toThrow('clone failed: repository not found');
+    expect(notify.error).toHaveBeenCalledWith('clone failed: repository not found');
+    expect(outcome()).toBeUndefined();
   });
 });

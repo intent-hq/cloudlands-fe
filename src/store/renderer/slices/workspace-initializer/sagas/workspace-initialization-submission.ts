@@ -442,6 +442,7 @@ export function* prepareCompactWorkspaceInitialization(
       hasStagedFiles || importHeldMessage
         ? { content: prompt, imageBlocks, contextReferences }
         : undefined,
+    deliverHeldMessageInBackground: true,
     ...(importSession
       ? {
           importSession: {
