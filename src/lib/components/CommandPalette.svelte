@@ -46,6 +46,7 @@
   } from '$store/renderer/slices/workspace/workspace-selectors';
 
   import { dispatchWindowEvent } from '$lib/utils/window-events';
+  import { registerWindowScrim } from '$lib/utils/window-scrim';
 
   import { openWorkspaceBrowser } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
@@ -945,6 +946,7 @@
         onClose();
       }
     }}
+    {@attach registerWindowScrim}
   ></div>
 {/if}
 
