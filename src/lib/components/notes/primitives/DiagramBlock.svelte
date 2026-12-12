@@ -6,8 +6,16 @@
   import Fa from 'svelte-fa';
   import { faChevronDown } from '@fortawesome/free-solid-svg-icons';
   import { slide } from '$lib/motion';
+  import { untrack } from 'svelte';
   import DiagramPresentation from '$lib/components/diagrams/DiagramPresentation.svelte';
   import DiagramRenderer from '$lib/components/diagrams/DiagramRenderer.svelte';
+  import {
+    diagramHeightCacheKey,
+    estimateCustomDiagramHeight,
+    getCachedDiagramHeight,
+    getNoteDiagramController,
+    recordDiagramHeight,
+  } from '$lib/components/diagrams/note-diagram-admission';
   import AgentAvatar from '$features/agent/components/agent-avatar/AgentAvatar.svelte';
   import { getWorkspaceRouteContext } from '$lib/utils/workspace-route-context';
 
@@ -23,10 +31,34 @@
   const workspaceId = getWorkspaceRouteContext()?.workspaceId;
 
   // TipTap NodeViewProps
-  let { node, selected, updateAttributes }: NodeViewProps = $props();
+  let { node, selected, updateAttributes, editor }: NodeViewProps = $props();
 
   // Extract primitive data
   let primitive = $derived<DiagramPrimitive | null>(node.attrs.data);
+
+  const admissionController = untrack(() => getNoteDiagramController(editor?.options?.element));
+  let admitted = $state(!admissionController || admissionController.isAdmitAllActive());
+  let hostElement = $state<HTMLElement>();
+  let contentHostElement = $state<HTMLDivElement>();
+
+  function admitNow() {
+    if (admitted) return;
+    if (admissionController && hostElement) {
+      admissionController.admitNow(hostElement);
+    }
+    admitted = true;
+  }
+
+  $effect(() => {
+    const target = hostElement;
+    if (!admissionController || admitted || !target) return;
+    return admissionController.register({
+      element: target,
+      admit: () => {
+        admitted = true;
+      },
+    });
+  });
 
   // Expanded state
   let expanded = $state(true);
@@ -36,6 +68,9 @@
 
   function toggleExpanded() {
     expanded = !expanded;
+    if (expanded && !admitted) {
+      admitNow();
+    }
   }
 
   // Handle diagram updates
@@ -60,6 +95,36 @@
         m.notes_diagramBlock_grammarDiagram_label({ grammar: primitive?.grammar ?? '' }),
     ),
   );
+
+  let heightCacheKey = $derived(
+    primitive ? diagramHeightCacheKey('custom', primitive.id || displayName) : '',
+  );
+  let estimatedHeight = $derived(
+    primitive
+      ? (getCachedDiagramHeight(heightCacheKey) ?? estimateCustomDiagramHeight(primitive))
+      : 200,
+  );
+
+  $effect(() => {
+    const container = contentHostElement;
+    const key = heightCacheKey;
+    if (!admitted || !expanded || !container || !key) return;
+    const record = () => {
+      const renderer = container.querySelector<HTMLElement>('[data-diagram-settled="true"]');
+      if (!renderer) return;
+      const height = renderer.getBoundingClientRect().height;
+      if (height > 0) recordDiagramHeight(key, height);
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(container, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-diagram-settled'],
+    });
+    record();
+    return () => observer.disconnect();
+  });
 
   // Handle binding clicks - dispatch nav action directly
   function handleBindingClick(e: MouseEvent, binding: { type: string; target: string }) {
@@ -86,7 +151,13 @@
 <NodeViewWrapper>
   {#if primitive}
     {@const linkedAgentId = primitive.createdByAgentId}
-    <DiagramPresentation kind="custom" selected={Boolean(selected)} fileName={displayName}>
+    <DiagramPresentation
+      kind="custom"
+      selected={Boolean(selected)}
+      fileName={displayName}
+      deferred={!admitted}
+      bind:rootElement={hostElement}
+    >
       {#snippet header()}
         <div class="flex min-w-0 items-center gap-2">
           {#if linkedAgentId}
@@ -136,16 +207,31 @@
       {/snippet}
 
       <!-- Expanded content -->
-      <div id={regionId} role="region" aria-labelledby={disclosureId} aria-hidden={!expanded}>
+      <div
+        id={regionId}
+        role="region"
+        aria-labelledby={disclosureId}
+        aria-hidden={!expanded}
+        bind:this={contentHostElement}
+      >
         {#if expanded}
-          <div transition:slide={{ axis: 'y', tier: 'moderate' }}>
-            <DiagramRenderer
-              diagram={primitive}
-              onUpdate={handleDiagramUpdate}
-              editable={false}
-              onBindingClick={handleBindingClick}
-            />
-          </div>
+          {#if admitted}
+            <div transition:slide={{ axis: 'y', tier: 'moderate' }}>
+              <DiagramRenderer
+                diagram={primitive}
+                onUpdate={handleDiagramUpdate}
+                editable={false}
+                onBindingClick={handleBindingClick}
+              />
+            </div>
+          {:else}
+            <div
+              class="diagram-deferred-placeholder"
+              data-diagram-deferred="true"
+              aria-busy="true"
+              style:min-height="{estimatedHeight}px"
+            ></div>
+          {/if}
         {/if}
       </div>
     </DiagramPresentation>
@@ -155,3 +241,11 @@
     </DiagramPresentation>
   {/if}
 </NodeViewWrapper>
+
+<style>
+  .diagram-deferred-placeholder {
+    width: 100%;
+    border-radius: var(--radius-medium);
+    background: hsl(var(--muted) / 0.18);
+  }
+</style>

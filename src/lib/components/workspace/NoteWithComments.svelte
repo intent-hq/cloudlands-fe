@@ -13,6 +13,11 @@
   import { m } from '$shared/paraglide/messages.js';
   import { formatInteger } from '$lib/i18n/format';
   import { untrack, onMount, onDestroy, tick } from 'svelte';
+  import {
+    createNoteDiagramAdmissionController,
+    registerNoteDiagramController,
+    type NoteDiagramAdmissionController,
+  } from '$lib/components/diagrams/note-diagram-admission';
   import { createTaskAgentStatusMountManager } from './note-with-comments/task-agent-status-mount-manager';
   import { runAssignAgentTaskMenuAction } from './note-with-comments/task-menu-assign-agent-action';
   import {
@@ -439,6 +444,10 @@
     const query = untrack(() => searchQuery);
     currentSearchIndex = 0;
 
+    if (query.trim() && diagramAdmissionController?.hasDeferred()) {
+      void diagramAdmissionController.admitAll();
+    }
+
     // Find and highlight matches, get the count
     const { count, currentRange } = findAndHighlightMatches(query, 0);
     searchMatchCount = count;
@@ -451,6 +460,59 @@
       }
     }
   }
+
+  // While Find-in-note is active, admit any deferred diagrams and refresh
+  // search highlights as newly rendered diagrams settle into the DOM.
+  $effect(() => {
+    const active = showSearch;
+    const query = searchQuery;
+    const editorHost = element;
+    if (!active || !query.trim() || !editorHost) return;
+
+    const controller = diagramAdmissionController;
+    if (controller?.hasDeferred()) {
+      void controller.admitAll();
+    }
+
+    let refreshFrame: number | null = null;
+    const scheduleRefresh = () => {
+      if (refreshFrame !== null) return;
+      refreshFrame = requestAnimationFrame(() => {
+        refreshFrame = null;
+        if (isComponentDestroyed) return;
+        const currentQuery = untrack(() => searchQuery);
+        if (!currentQuery.trim()) return;
+        const previousCount = untrack(() => searchMatchCount);
+        const index = untrack(() => currentSearchIndex);
+        const { count, currentRange } = findAndHighlightMatches(currentQuery, index);
+        searchMatchCount = count;
+        if (previousCount === 0 && count > 0 && currentRange) {
+          const container = untrack(() => scrollContainer);
+          if (container) scrollToRange(currentRange, container);
+        }
+      });
+    };
+
+    const observer = new MutationObserver(scheduleRefresh);
+    observer.observe(editorHost, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [
+        'data-diagram-deferred',
+        'data-diagram-presentation-settled',
+        'data-render-settled',
+        'data-diagram-settled',
+      ],
+    });
+    const unsubscribeController = controller?.onStateChange(scheduleRefresh);
+
+    return () => {
+      observer.disconnect();
+      unsubscribeController?.();
+      if (refreshFrame !== null) cancelAnimationFrame(refreshFrame);
+    };
+  });
 
   // Scroll to a specific match (wraps around at boundaries)
   function scrollToMatch(index: number) {
@@ -512,6 +574,23 @@
   let mediaPreview: MarkdownMediaPreview | undefined = $state();
   let cleanupFn: (() => void) | null = null;
   let cleanupCommentClickHandler: (() => void) | null = null;
+  let diagramAdmissionController: NoteDiagramAdmissionController | null = null;
+  let unregisterDiagramController: (() => void) | null = null;
+
+  function ensureDiagramAdmissionController(): NoteDiagramAdmissionController | null {
+    if (!element) return null;
+    if (!diagramAdmissionController) {
+      diagramAdmissionController = createNoteDiagramAdmissionController({
+        scrollRoot: scrollContainer,
+        initialIdleEnabled: false,
+      });
+      unregisterDiagramController = registerNoteDiagramController(
+        element,
+        diagramAdmissionController,
+      );
+    }
+    return diagramAdmissionController;
+  }
 
   const taskAgentStatusMountManager = createTaskAgentStatusMountManager({
     getRootElement: () => element,
@@ -604,28 +683,42 @@
       return;
     }
 
+    const controller = diagramAdmissionController;
     const observer = new MutationObserver(revealSettledNote);
+    const unsubscribeController = controller?.onStateChange(revealSettledNote);
     function revealSettledNote() {
       const diagrams = element.querySelectorAll('.node-mermaidBlock, .node-diagram_block');
-      const ready = [...diagrams].every(
-        (diagram) =>
-          diagram
-            .querySelector('[data-diagram-presentation]')
-            ?.getAttribute('data-diagram-presentation-settled') === 'true' &&
+      if (diagrams.length > 0 && controller && !controller.hasCompletedInitialScan()) {
+        return;
+      }
+      if (controller?.hasPendingVisible()) {
+        return;
+      }
+      const ready = [...diagrams].every((diagram) => {
+        const presentation = diagram.querySelector<HTMLElement>('[data-diagram-presentation]');
+        if (presentation && controller?.isDeferred(presentation)) {
+          return true;
+        }
+        return (
+          presentation?.getAttribute('data-diagram-presentation-settled') === 'true' &&
           !diagram.querySelector(
             '[data-render-settled="false"], [data-diagram-settled="false"], [data-diagram-presentation-initializing="true"]',
-          ),
-      );
+          )
+        );
+      });
       if (!ready) return;
       isLayingOutDiagrams = false;
+      controller?.setIdleEnabled(true);
       // Later edits and panel resizing must not hide an already readable note.
       observer.disconnect();
+      unsubscribeController?.();
     }
     observer.observe(element, {
       childList: true,
       subtree: true,
       attributes: true,
       attributeFilter: [
+        'data-diagram-deferred',
         'data-diagram-presentation-settled',
         'data-diagram-presentation-initializing',
         'data-render-settled',
@@ -633,7 +726,10 @@
       ],
     });
     revealSettledNote();
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      unsubscribeController?.();
+    };
   });
 
   $effect(() => {
@@ -784,6 +880,7 @@
       if (wasRawNoteViewEnabled && !editor && element && !isComponentDestroyed) {
         wasRawNoteViewEnabled = false;
         isInitializing = true;
+        diagramAdmissionController?.reset();
         void ensureCurrentWorkspaceEditor()
           .catch((err) => {
             logger.error(
@@ -1348,6 +1445,7 @@
       enableNotePrimitives: true, // Enable note primitives for ws-block support
     });
 
+    ensureDiagramAdmissionController();
     editor = new Editor(config);
     editor.on('transaction', closeDetachedSuggestion);
 
@@ -1619,6 +1717,7 @@
           editor = null!;
           isInitialized = false;
           isInitializing = true;
+          diagramAdmissionController?.reset();
 
           void ensureCurrentWorkspaceEditor()
             .then(() => {
@@ -1673,6 +1772,7 @@
         isTooLargeForRichEditor = false;
 
         isInitializing = true;
+        diagramAdmissionController?.reset();
 
         // Clear the editor and set new content
         processMarkdownToHTML(newContent, {
@@ -1712,6 +1812,7 @@
           const cursorPos = conversionEditor.state.selection.$head.pos;
 
           // Mark this as an external update to prevent orphan checks
+          diagramAdmissionController?.reset();
           const didUpdate = applyExternalUpdateHtmlToEditorPreservingCursor({
             editor: conversionEditor,
             html: newHtmlContent,
@@ -1750,6 +1851,7 @@
       if (workspaceChanged && element && !editor) {
         isInitialized = false;
         isInitializing = true;
+        diagramAdmissionController?.reset();
         void ensureCurrentWorkspaceEditor()
           .then(() => {
             if (
@@ -1991,6 +2093,10 @@
     noteConversionGeneration += 1;
 
     taskAgentStatusMountManager.destroy();
+    unregisterDiagramController?.();
+    unregisterDiagramController = null;
+    diagramAdmissionController?.dispose();
+    diagramAdmissionController = null;
   });
 
   // Lifecycle
@@ -2062,6 +2168,10 @@
       }
     };
     window.addEventListener('panel:focus-content', handlePanelFocusContent as EventListener);
+    const handleBeforePrint = () => {
+      diagramAdmissionController?.admitAllSync();
+    };
+    window.addEventListener('beforeprint', handleBeforePrint);
 
     // Check for pending scroll position from navigation history or initial prop
     const checkAndRestoreScrollPosition = () => {
@@ -2201,6 +2311,7 @@
         handleRestoreScrollPosition as EventListener,
       );
       window.removeEventListener('panel:focus-content', handlePanelFocusContent as EventListener);
+      window.removeEventListener('beforeprint', handleBeforePrint);
       cleanup();
     };
   });
