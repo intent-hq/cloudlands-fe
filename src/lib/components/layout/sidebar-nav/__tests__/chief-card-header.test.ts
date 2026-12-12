@@ -73,7 +73,18 @@ describe('ChiefCard header', () => {
       await fireEvent.keyDown(buttons[0], { key: 'End' });
       expect(document.activeElement).toBe(buttons[1]);
       expect(nav.querySelector('[aria-current="page"]')).toBe(selected);
-      const title = selected?.querySelector('button');
+      const next = Array.from(buttons).find((button) => !selected?.contains(button));
+      if (!next) throw new Error('Missing second thread');
+      Object.defineProperty(nav, 'scrollWidth', { value: 600 });
+      Object.defineProperty(nav, 'clientWidth', { value: 300 });
+      const reveal = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
+      next.focus();
+      await fireEvent.click(next, { detail: 0 });
+      const current = nav.querySelector('[aria-current="page"]');
+      expect(current?.textContent?.trim()).toBe(next.textContent?.trim());
+      expect(reveal.mock.contexts).toContain(current);
+      const title = current?.querySelector('button');
+      await waitFor(() => expect(document.activeElement).toBe(title));
       if (!title) throw new Error('Missing editable thread title');
       await fireEvent.click(title);
       const input = await screen.findByRole('textbox', {

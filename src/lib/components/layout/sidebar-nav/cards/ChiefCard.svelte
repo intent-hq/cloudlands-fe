@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { getContext, onDestroy, type Snippet } from 'svelte';
+  import { getContext, onDestroy, tick, type Snippet } from 'svelte';
   const readBenchView = getContext<() => boolean>('intent-bench-window');
   const benchWindow = $derived(readBenchView?.() ?? false);
   import { faChevronDown, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
@@ -213,7 +213,30 @@
     }
   });
 
+  async function activateBenchThread(event: MouseEvent, id: string) {
+    const button = event.currentTarget;
+    const keyboard =
+      event.detail === 0 && button instanceof HTMLElement && button === document.activeElement;
+    const row = keyboard ? button.closest('[data-bench-threads]') : null;
+    handleThreadChange(id);
+    if (!row) return;
+    await tick();
+    if (activeAgentId === id && row.isConnected && document.activeElement === document.body) {
+      row
+        .querySelector<HTMLButtonElement>('[aria-current="page"] button')
+        ?.focus({ preventScroll: true });
+    }
+  }
+
   function navigateThreads(node: HTMLElement) {
+    $effect(() => {
+      if (!activeAgentId || !isActive) return;
+      const selected = node.querySelector<HTMLElement>('[aria-current="page"]');
+      if (node.scrollWidth > node.clientWidth) {
+        selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    });
+
     function keydown(event: KeyboardEvent) {
       if (
         event.defaultPrevented ||
@@ -324,7 +347,7 @@
                 class="max-w-56 shrink-0"
                 title={thread.title}
                 aria-current={thread.agentId === activeThread?.agentId ? 'page' : undefined}
-                onclick={() => handleThreadChange(thread.agentId)}
+                onclick={(event) => activateBenchThread(event, thread.agentId)}
               >
                 {#if thread.isActive}<span class="size-1.5 rounded-full bg-primary"></span>{/if}
                 <span class="truncate">{thread.title}</span>
