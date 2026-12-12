@@ -88,6 +88,8 @@
   }
   async function send(text: string, context: AssistantVoiceContext | null) {
     if (!valid(context)) throw new Error('Assistant context changed');
+    // Reject a stale destination before navigating away from the source chat.
+    if (target && currentThread() !== target) throw new Error('Assistant thread changed');
     onAssistant();
     for (let i = 0; i < 50 && !currentThread() && valid(context); i++)
       await new Promise((resolve) => setTimeout(resolve, 100));
