@@ -73,20 +73,20 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
     assert.equal(prefs.assistantVoiceShortcut, null);
     console.log('Cleared unavailable startup shortcut from the temporary profile.');
   }
-  await key.fill('Control+Shift+F12');
-  await app.evaluate(({ globalShortcut }) => {
-    Object.defineProperty(globalShortcut, 'register', { configurable: true, value: () => false });
-  });
-  try {
-    await review.getByRole('button', { name: 'Save shortcut' }).click();
-    await review
-      .getByText('This shortcut is unavailable. Your previous shortcut is unchanged.')
-      .waitFor({ timeout: 5000 });
-    assert.equal(await draft.inputValue(), 'Keep this review');
-    assert.equal(await key.inputValue(), 'Control+Shift+F12');
-  } finally {
-    await app.evaluate(({ globalShortcut }) => Reflect.deleteProperty(globalShortcut, 'register'));
-  }
+  await key.fill('InvalidBenchTestKey');
+  await review.getByRole('button', { name: 'Save shortcut' }).click();
+  const warningText = review.locator('details [role=alert]');
+  await warningText.waitFor({ timeout: 5000 });
+  assert.equal(
+    await warningText.innerText(),
+    'This shortcut is unavailable. Your previous shortcut is unchanged.',
+  );
+  assert.equal(await draft.inputValue(), 'Keep this review');
+  assert.equal(await key.inputValue(), 'InvalidBenchTestKey');
+  const settings = await page.evaluate(() =>
+    window.electronAPI.invoke('assistant-voice:settings', {}),
+  );
+  assert.equal(settings.accelerator, null);
   await page.keyboard.press('Escape');
   await review.waitFor({ state: 'detached', timeout: 5000 });
   assert.equal(await editor.innerText(), 'Unsent chat draft');
