@@ -439,7 +439,8 @@
     safeLocalStorage.setJSON('bench.collapsed', collapsed);
   }
   const sections = $derived.by(() => {
-    const groups = new Map<string, typeof ordered>();
+    type Result = (typeof ordered)[number] & { matchAgent?: { id: string; name: string } };
+    const groups = new Map<string, Result[]>();
     groups.set('pinned', []);
     for (const section of $personal.sections) groups.set('custom:' + section.id, []);
     for (const row of ordered) {
@@ -449,18 +450,24 @@
         row,
       );
       const custom = $personal.sections.find((section) => section.id === assigned);
-      if (
-        needle &&
-        ![
+      let matchAgent: Result['matchAgent'];
+      if (needle) {
+        const matches = (name?: string | null) => name?.toLocaleLowerCase().includes(needle);
+        const workspaceMatch = [
           row.title,
           row.host,
           row.repository,
           custom?.name,
-          ...row.agents,
           ...(row.connection ? [] : [localSearchName, $currentHost?.hostname, $currentHost?.label]),
-        ].some((name) => name?.toLocaleLowerCase().includes(needle))
-      )
-        continue;
+        ].some(matches);
+        if (!workspaceMatch) {
+          if (!row.agents.some(matches)) continue;
+          if ('directAgents' in row) {
+            const agents = row.directAgents.filter((agent) => matches(agent.name));
+            if (agents.length === 1) matchAgent = agents[0];
+          }
+        }
+      }
       const key = row.pinned
         ? 'pinned'
         : custom
@@ -469,7 +476,7 @@
             ? 'repo:' + row.repository
             : 'all';
       const list = groups.get(key) ?? [];
-      list.push(row);
+      list.push(matchAgent ? { ...row, matchAgent } : row);
       groups.set(key, list);
     }
     return Array.from(groups, ([key, rows]) => ({
@@ -775,8 +782,11 @@
                 if (row.connection) return void openRemote(row.connection, row.id, row.host);
                 openError = '';
                 onWorkspace();
+                const agent = row.matchAgent?.id;
                 if (row.id === id) clearSearch();
-                else void openAndShowWorkspace(row.id, { query: { bench: '1' } });
+                if (agent) void openAndShowWorkspace(row.id, { query: { bench: '1', agent } });
+                else if (row.id !== id)
+                  void openAndShowWorkspace(row.id, { query: { bench: '1' } });
               }}
             >
               <span
@@ -784,6 +794,12 @@
                 style:font-weight={row.waiting ? 700 : undefined}
                 >{row.title || m.layout_workspaceTabStrip_untitled_label()}</span
               >
+              {#if row.matchAgent}
+                <span
+                  class="max-w-[40%] truncate text-xs text-muted-foreground"
+                  title={row.matchAgent.name}>{row.matchAgent.name}</span
+                >
+              {/if}
               {#if until}
                 <span
                   title={m.bench_inbox_snooze() + ' · ' + new Date(until).toLocaleTimeString()}

@@ -8,6 +8,24 @@ export default async function checkBenchSearch({ page }) {
   const field = sidebar.getByRole('searchbox', { name: 'Search workspaces' });
   const rows = sidebar.locator('nav button[data-bench-workspace]');
   await rows.nth(1).waitFor({ timeout: 12000 });
+  const bench = page.locator('[data-retained-workspace-active=true] [data-bench]');
+  await bench
+    .getByRole('tab', { name: /Coordinator/ })
+    .first()
+    .click();
+  await search.click();
+  await field.fill('Agent 2');
+  const agentResult = rows.and(sidebar.locator('[aria-current=page]'));
+  await agentResult.getByText('Agent 2', { exact: true }).waitFor({ timeout: 5000 });
+  await agentResult.click();
+  await bench.getByRole('tab', { name: /Agent 2/, selected: true }).waitFor({ timeout: 5000 });
+  await search.click();
+  await field.fill('Agent');
+  assert.equal(await agentResult.getByText('Agent 2', { exact: true }).count(), 0);
+  await field.press('Escape');
+  console.log(
+    'Unique agent search opened the matching conversation and ambiguous search kept the workspace.',
+  );
   const original = await sidebar.locator('nav [aria-current=page]').getAttribute('title');
   const target = (await rows.evaluateAll((items) => items.map((item) => item.title))).find(
     (name) => name && name !== original,

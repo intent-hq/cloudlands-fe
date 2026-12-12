@@ -38,6 +38,7 @@ export const selectBenchRows = store.createSelector((state) => {
         id,
         title,
         repository: benchRepository(workspace),
+        directAgents: agents.map(({ id, name }) => ({ id, name })),
         agents: agents.map((agent) => agent.name),
         status: workspace,
         pinned: pinned.has(id),
