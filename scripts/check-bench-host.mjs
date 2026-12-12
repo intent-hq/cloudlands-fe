@@ -5,6 +5,11 @@ export default async function checkBenchHost({ app, page: initial }) {
   const host = process.env.BENCH_HOST;
   assert(host, 'Set BENCH_HOST to a saved host with at least one workspace');
   const timeout = 45000;
+  const waitForPanel = (view) =>
+    view
+      .locator('[data-retained-workspace-active="true"] [data-bench] [data-panel-id]:visible')
+      .first()
+      .waitFor({ timeout });
   // Use the palette's native window path. Navigating the initial page only changes its renderer.
   const opened = app.context().waitForEvent('page', {
     timeout,
@@ -58,6 +63,7 @@ export default async function checkBenchHost({ app, page: initial }) {
     if (!remote) await new Promise((resolve) => setTimeout(resolve, 250));
   }
   assert(remote, 'The remote workspace did not open');
+  await waitForPanel(remote);
   const rows = remote.locator(
     '[data-bench] aside nav button:not([data-host]) .workspace-status-icon',
   );
@@ -78,6 +84,7 @@ export default async function checkBenchHost({ app, page: initial }) {
       .filter({ hasText: process.env.BENCH_RETURN_TITLE })
       .first()
       .waitFor({ timeout });
+    await waitForPanel(page);
     assert.equal(await frameId(page), original);
   }
 }

@@ -377,7 +377,7 @@
   >
     <Fa icon={faPlus} size="xs" />{m.bench_section_new()}
   </Button>
-  <nav class="min-h-0 flex-1 overflow-y-auto" aria-label={m.home_tab_workspaces()}>
+  <nav class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto" aria-label={m.home_tab_workspaces()}>
     {#each sections as section (section.key)}
       {@const expanded = Boolean(needle) || !collapsed.includes(section.key)}
       <div class="flex items-center">
@@ -432,7 +432,7 @@
             <Button
               variant={selected ? 'secondary' : 'ghost'}
               size="sm"
-              class="w-full justify-start gap-2"
+              class="min-w-0 flex-1 justify-start gap-2"
               title={row.host ? row.title + ' · ' + row.host : row.title}
               data-host={row.host || undefined}
               aria-current={selected ? 'page' : undefined}
