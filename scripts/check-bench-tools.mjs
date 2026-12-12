@@ -1,9 +1,35 @@
 // Run in a disposable mock workspace with a visible Coordinator conversation.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { openMockBench } from './check-bench-drafts.mjs';
 
-export default async function checkBenchTools({ page }) {
+export default async function checkBenchTools({ page, userDataDir }) {
   await openMockBench(page);
+  const fixture = createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+    response.end(
+      '<!doctype html><title>Bench session check</title><body style="height:3000px"><label>Draft <input autocomplete="off"></label></body>',
+    );
+  });
+  fixture.listen(0, '127.0.0.1');
+  try {
+    await once(fixture, 'listening');
+    await checkTools(page, userDataDir, `http://127.0.0.1:${fixture.address().port}/`);
+  } catch (error) {
+    if (process.env.BENCH_TOOLS_SCREENSHOT)
+      await page.screenshot({ path: process.env.BENCH_TOOLS_SCREENSHOT + '.failure.png' });
+    throw error;
+  } finally {
+    fixture.close();
+    fixture.closeAllConnections();
+  }
+}
+
+async function checkTools(page, userDataDir, url) {
   const workspace = page.locator('[data-retained-workspace-active="true"] [data-bench]');
   const chat = workspace.getByRole('tab', { name: /Coordinator/, selected: true }).first();
   await chat.waitFor({ timeout: 45000 });
@@ -28,16 +54,65 @@ export default async function checkBenchTools({ page }) {
   await checkPositions();
   const terminalId = await rightTab.getAttribute('data-tab-id');
   assert(terminalId);
+  const shellPid = async (stage) => {
+    const file = join(userDataDir, stage);
+    assert(!/['\r\n]/.test(file));
+    await terminal.focus();
+    assert(await terminal.evaluate((element) => element === document.activeElement));
+    await page.keyboard.type(`echo $$ > '${file}'`);
+    await page.keyboard.press('Enter');
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const pid = await readFile(file, 'utf8').catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+        return '';
+      });
+      if (/^\d+\n$/.test(pid)) return pid.trim();
+      await delay(100);
+    }
+    assert.fail(`Terminal did not execute the ${stage} command`);
+  };
+  const initialPid = await shellPid('before-switch');
   const count = await selected.count();
   await open('browser', 'New Browser');
   await terminal.waitFor({ state: 'hidden', timeout: 8000 });
   await checkPositions();
   assert.equal(await selected.count(), count);
-  assert.notEqual(await rightTab.getAttribute('data-tab-id'), terminalId);
+  const browserId = await rightTab.getAttribute('data-tab-id');
+  assert(browserId && browserId !== terminalId);
+  const activeBrowser = workspace.locator(
+    `.tab-content-wrapper[aria-hidden=false][data-tab-id="${browserId}"]`,
+  );
+  const address = activeBrowser.locator('[data-browser-address-surface]');
+  await address.click({ timeout: 8000 });
+  await address.getByRole('textbox').fill(url, { timeout: 5000 });
+  await address.getByRole('textbox').press('Enter');
+  const browser = activeBrowser.locator('webview:visible');
+  const readBrowser = async (initialize) => {
+    await browser.waitFor({ timeout: 10000 });
+    return browser.evaluate(
+      async (view, { url, initialize }) => {
+        for (let i = 0; i < 100; i++) {
+          if (view.getURL() === url && !view.isLoading()) {
+            return view.executeJavaScript(
+              initialize
+                ? `document.querySelector('input').value = 'Unsent browser draft'; window.scrollTo(0, 620); performance.timeOrigin`
+                : `[document.querySelector('input').value, window.scrollY, performance.timeOrigin]`,
+            );
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        throw new Error('The local browser fixture did not load');
+      },
+      { url, initialize },
+    );
+  };
+  const origin = await readBrowser(true);
   await workspace.locator(`[data-tab-id="${terminalId}"]`).first().click();
   await terminal.waitFor({ timeout: 8000 });
   await checkPositions();
-  const chatPanel = workspace.locator('[data-panel-id]').filter({ has: chat });
+  const chatPanel = workspace.locator('[data-panel-id]').filter({
+    has: page.getByRole('tab', { name: /Coordinator/, selected: true }),
+  });
   const before = await terminal.elementHandle();
   await chatPanel.getByRole('button', { name: 'Zoom Panel', exact: true }).click();
   await terminal.waitFor({ state: 'hidden', timeout: 5000 });
@@ -45,8 +120,14 @@ export default async function checkBenchTools({ page }) {
   await terminal.waitFor({ timeout: 5000 });
   assert(await before.evaluate((element) => element.isConnected));
   assert.equal(await rightTab.getAttribute('data-tab-id'), terminalId);
+  assert.equal(await shellPid('after-zoom'), initialPid);
   await checkPositions();
   if (process.env.BENCH_TOOLS_SCREENSHOT)
     await page.screenshot({ path: process.env.BENCH_TOOLS_SCREENSHOT, animations: 'disabled' });
-  console.log('Terminal and browser shared the right panel while chat remained selected');
+  await workspace.locator(`[role=tab][data-tab-id="${browserId}"]`).click();
+  assert.deepEqual(await readBrowser(false), ['Unsent browser draft', 620, origin]);
+  console.log('The same browser document retained its form and scroll position');
+  console.log(
+    'Chat stayed selected and the same shell answered before and after switching and zooming',
+  );
 }

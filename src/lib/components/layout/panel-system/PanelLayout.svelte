@@ -891,7 +891,10 @@
   // Zoom shows only the focused panel: it ends when focus moves to a panel it
   // hides (a tab opened or revealed there) or the zoomed panel is gone.
   $effect(() => {
-    keyboardShortcuts.syncZoom($focusedPanelId$, $panelIds$);
+    const focused = $focusedPanelId$;
+    const ids = $panelIds$;
+    // A header click can zoom before the focus subscription catches up.
+    untrack(() => keyboardShortcuts.syncZoom(focused, ids));
   });
 
   // Register keyboard shortcuts in cache so they can be accessed from outside
