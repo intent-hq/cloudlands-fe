@@ -36,15 +36,16 @@ export async function rankBenchWorkspaces(
   const scans = cache.get(sender) ?? new Map<string, Entry>();
   cache.set(sender, scans);
   const identity = await client
-    .request<{ principal?: { id: string } }>('principal.me', {}, { timeoutMs: 5000 })
+    .request<{ id: string }>('principal.me', {}, { timeoutMs: 5000 })
     .catch(() => null);
-  const principalId = identity?.principal?.id;
+  const principalId = identity?.id;
   const rows = workspaces.map((workspace): BenchWorkspace => ({
     id: workspace.id,
     title: workspace.title,
     waiting: workspace.attention === 'unread',
     status: {
       displayStatus: workspace.displayStatus,
+      activity: workspace.activity,
       attention: workspace.attention,
       waiting: workspace.waiting,
     },
@@ -55,6 +56,7 @@ export async function rankBenchWorkspaces(
     sent: 0,
     created: Date.parse(workspace.createdAt ?? '') || 0,
   }));
+  if (typeof principalId !== 'string' || !principalId.trim()) return rows;
   const jobs = workspaces.flatMap((workspace, index) =>
     (workspace.agentSummary?.agents ?? [])
       .filter((agent) => !agent.parentAgentId && !agent.isBackground)
