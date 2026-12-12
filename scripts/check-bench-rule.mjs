@@ -11,7 +11,7 @@ export default async function checkBenchRule({ page }) {
   const input = page.locator('[role=dialog] input');
   const name = 'Rule check';
   const group = sidebar.locator('nav > div').filter({ has: page.getByText(name, { exact: true }) });
-  const member = group.locator('[aria-current=page]');
+  const member = group.locator('xpath=following-sibling::div[1]').locator('[aria-current=page]');
   await sidebar.getByText('New section', { exact: true }).click();
   await input.fill(name);
   await input.press('Enter');
@@ -49,7 +49,10 @@ export default async function checkBenchRule({ page }) {
   await active.hover();
   await pin.click({ timeout: 5000 });
   try {
-    await pinned.locator('[aria-current=page]').waitFor({ timeout: 5000 });
+    await pinned
+      .locator('xpath=following-sibling::div[1]')
+      .locator('[aria-current=page]')
+      .waitFor({ timeout: 5000 });
     await member.waitFor({ state: 'detached', timeout: 5000 });
   } finally {
     await active.hover();
