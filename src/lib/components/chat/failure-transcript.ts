@@ -50,13 +50,7 @@ export function projectFailureTranscript(
   return {
     ...summary,
     runsByAnchor: new Map(runs.map((run) => [run.records[0].messageId, run])),
-    echoTextByMessageId: new Map(
-      summary.history.flatMap((run) =>
-        run.records.flatMap((record) =>
-          record.echoBlock ? [[record.echoBlock.messageId, record.echoBlock.text] as const] : [],
-        ),
-      ),
-    ),
+    echoTextByMessageId: new Map(summary.echoBlocks.map((echo) => [echo.messageId, echo.text])),
     collapsedMessageIds: new Set([
       ...summary.orphanEchoMessageIds,
       ...summary.history.flatMap((run) =>

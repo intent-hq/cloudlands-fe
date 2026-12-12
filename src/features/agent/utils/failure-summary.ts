@@ -9,8 +9,12 @@ export interface FailureRecord {
   timestamp: AgentMessage['timestamp'];
   /** The provider's copy of this failure saved as a reply just before the notice. */
   echoMessageId?: string;
-  /** The same copy as the last reply text of a turn that also did work. */
-  echoBlock?: { messageId: string; text: string };
+}
+
+/** The provider's copy of a failure as the last reply text of a turn that also did work. */
+interface FailureEchoBlock {
+  messageId: string;
+  text: string;
 }
 
 /**
@@ -73,34 +77,36 @@ function textOnly(message: AgentMessage): string | null {
   return text || null;
 }
 
+/** The reason of the failure notice saved directly after this reply, if any. */
+function failureReasonAfter(message: AgentMessage, next: AgentMessage | undefined): string | null {
+  if (message.role !== 'assistant' || !next || next.seq !== (message.seq ?? NaN) + 1) return null;
+  if (next.agentId && message.agentId && next.agentId !== message.agentId) return null;
+  const notice = getAttentionNotice(next);
+  return notice?.kind === 'turn-failure' ? notice.reason : null;
+}
+
 /**
  * A provider that fails a turn often saves the error as a plain reply, and the
  * daemon's failure notice follows with the same text inside its transport
  * wrapper. Only an all-text reply immediately followed by that notice counts.
  */
 function isFailureEcho(message: AgentMessage, next: AgentMessage | undefined): boolean {
-  if (message.role !== 'assistant' || !next || next.seq !== (message.seq ?? NaN) + 1) return false;
-  if (next.agentId && message.agentId && next.agentId !== message.agentId) return false;
-  const notice = getAttentionNotice(next);
-  if (notice?.kind !== 'turn-failure') return false;
+  const reason = failureReasonAfter(message, next);
   const text = textOnly(message);
-  return text !== null && notice.reason.includes(text);
+  return reason !== null && text !== null && reason.includes(text);
 }
 
 /**
- * The last reply text of a turn that also did work, when the next notice
+ * The last reply text of a turn that also did work, when the failure reason
  * already says it. Work after that text means the turn went on: no echo.
  */
-function trailingFailureEcho(message: AgentMessage, next: AgentMessage | undefined): string | null {
-  if (message.role !== 'assistant' || !next || next.seq !== (message.seq ?? NaN) + 1) return null;
-  if (next.agentId && message.agentId && next.agentId !== message.agentId) return null;
-  const notice = getAttentionNotice(next);
-  if (notice?.kind !== 'turn-failure') return null;
+function trailingFailureEcho(message: AgentMessage, reason: string | null): string | null {
+  if (reason === null) return null;
   const last = message.contentBlocks?.findLast(
     (block) => block.type !== 'text' || (block.text ?? '').trim(),
   );
   const text = last?.type === 'text' ? (last.text ?? '').trim() : '';
-  return text && notice.reason.includes(text) ? text : null;
+  return text && reason.includes(text) ? text : null;
 }
 
 /**
@@ -115,7 +121,7 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
   let previous: AgentMessage | undefined;
   let run: FailureHistoryRun | undefined;
   let echo: AgentMessage | undefined;
-  let echoBlock: FailureRecord['echoBlock'];
+  const echoBlocks: FailureEchoBlock[] = [];
   const isContiguous = (before: AgentMessage | undefined, after: AgentMessage) =>
     before?.seq !== undefined &&
     after.seq !== undefined &&
@@ -158,13 +164,14 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
     }
     const echoMessageId = echo?.id;
     echo = undefined;
-    const noticeEchoBlock = echoBlock;
-    echoBlock = undefined;
     if (notice?.kind !== 'turn-failure') {
       run = undefined;
-      const text =
-        input.foldEchoes && !atSegmentEdge ? trailingFailureEcho(message, nextInSlice) : null;
-      if (text) echoBlock = { messageId: message.id, text };
+      // At a window edge the notice can be the first row pruned below it.
+      const following = atSegmentEdge ? input.trailingBoundaryMessage : nextInSlice;
+      const text = input.foldEchoes
+        ? trailingFailureEcho(message, failureReasonAfter(message, following))
+        : null;
+      if (text) echoBlocks.push({ messageId: message.id, text });
     } else {
       // Missing rows may contain a request or partial work. Never bridge their gap.
       const contiguous = isContiguous(previous, message);
@@ -183,7 +190,6 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
         reason: notice.reason,
         timestamp: message.timestamp,
         ...(echoMessageId ? { echoMessageId } : {}),
-        ...(noticeEchoBlock ? { echoBlock: noticeEchoBlock } : {}),
       });
       run.recordedFailureCount += 1;
     }
@@ -214,6 +220,20 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
   const stopReason = sessionFailed ? session.stopReason || null : null;
   const error = input.transientError || stopReason;
   const needsFallbackReason = sessionFailed && !error;
+  // The daemon saves one notice per streak of identical failures. A later
+  // failure of the streak has no notice, so its reply pairs with the stop reason.
+  const lastMessage = input.messages.at(-1);
+  if (
+    input.foldEchoes &&
+    stopReason &&
+    lastMessage?.role === 'assistant' &&
+    !(lastMessage.agentId && lastMessage.agentId !== input.agentId)
+  ) {
+    const reply = textOnly(lastMessage);
+    const trailing = trailingFailureEcho(lastMessage, stopReason);
+    if (reply !== null && stopReason.includes(reply)) orphanEchoMessageIds.push(lastMessage.id);
+    else if (trailing) echoBlocks.push({ messageId: lastMessage.id, text: trailing });
+  }
   const errorIsStopReason =
     !input.transientError ||
     input.transientError === stopReason ||
@@ -244,6 +264,7 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
   return {
     history,
     orphanEchoMessageIds,
+    echoBlocks,
     queueRecovery,
     current: { state, error, needsFallbackReason, timestamp, noticeId },
   };

@@ -275,14 +275,56 @@ describe('provider usage limit as the daemon reports it', () => {
       messages: [worked('turn', 1, sentence), failure('notice', 2, stopReason)],
       foldEchoes: true,
     });
-    expect(result.history[0].records).toEqual([
-      {
-        messageId: 'notice',
-        reason: stopReason,
-        timestamp,
-        echoBlock: { messageId: 'turn', text: sentence },
-      },
-    ]);
+    expect(result.echoBlocks).toEqual([{ messageId: 'turn', text: sentence }]);
+    expect(result.orphanEchoMessageIds).toEqual([]);
+  });
+
+  it('finds the repeated text when a detached window prunes the notice below it', () => {
+    const result = project({
+      messages: [worked('turn', 1, sentence)],
+      foldEchoes: true,
+      trailingBoundaryMessage: failure('notice', 2, stopReason),
+    });
+    expect(result.echoBlocks).toEqual([{ messageId: 'turn', text: sentence }]);
+  });
+
+  // The daemon saves one notice per streak of identical failures, so a second
+  // failure after a typed message has no notice: only the stop reason names it.
+  it('pairs a repeated failure with the stop reason when the daemon saved no new notice', () => {
+    const afterWork = project({
+      messages: [failure('notice', 1, stopReason), worked('again', 2, sentence)],
+      foldEchoes: true,
+      session,
+    });
+    expect(afterWork.echoBlocks).toEqual([{ messageId: 'again', text: sentence }]);
+
+    const replyOnly: AgentMessage = {
+      id: 'again',
+      seq: 2,
+      role: 'assistant',
+      timestamp,
+      contentBlocks: [{ type: 'text', text: sentence }],
+    };
+    const immediate = project({
+      messages: [failure('notice', 1, stopReason), replyOnly],
+      foldEchoes: true,
+      session,
+    });
+    expect(immediate.orphanEchoMessageIds).toEqual(['again']);
+    expect(immediate.echoBlocks).toEqual([]);
+  });
+
+  it.each([
+    ['the session recovered', { ...session, status: AgentStatus.RuntimeIdle }],
+    ['the stop reason is another failure', { ...session, stopReason: 'Provider failed' }],
+  ])('keeps the last reply when %s', (_name, current) => {
+    const result = project({
+      messages: [worked('again', 1, sentence)],
+      foldEchoes: true,
+      session: current,
+    });
+    expect(result.echoBlocks).toEqual([]);
+    expect(result.orphanEchoMessageIds).toEqual([]);
   });
 
   it.each([
@@ -312,14 +354,15 @@ describe('provider usage limit as the daemon reports it', () => {
       messages: [...messages, failure('notice', messages.length + 1, stopReason)],
       foldEchoes: true,
     });
-    expect(result.history[0].records[0].echoBlock).toBeUndefined();
+    expect(result.echoBlocks).toEqual([]);
   });
 
   it('leaves the reply alone outside the condensed view', () => {
     const result = project({
       messages: [worked('turn', 1, sentence), failure('notice', 2, stopReason)],
+      session,
     });
-    expect(result.history[0].records[0].echoBlock).toBeUndefined();
+    expect(result.echoBlocks).toEqual([]);
   });
 });
 
