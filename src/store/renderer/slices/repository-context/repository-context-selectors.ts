@@ -42,7 +42,7 @@ export const selectRepositoryContextRoot: AppSelector<
 export const selectRepositoryContextForDemand: AppSelector<
   RepositoryContextDemandView | null,
   [demand: RepositoryContextDemand]
-> = store.createSelector((state, demand) => {
+> = store.createSelector((state, demand: RepositoryContextDemand) => {
   if (demand.admission === null || selectPrincipalActionContext.select(state) !== demand.admission)
     return null;
   const current = getRepositoryContextWorkspaceState(state.repositoryContext, demand.workspaceId);
@@ -67,7 +67,7 @@ export const selectRepositoryContextForDemand: AppSelector<
 export const selectRepositorySelectionForEdit: AppSelector<
   RepositorySelectionEditState | null,
   [owner: RepositorySelectionEdit]
-> = store.createSelector((state, owner) => {
+> = store.createSelector((state, owner: RepositorySelectionEdit) => {
   if (owner.admission === null || selectPrincipalActionContext.select(state) !== owner.admission)
     return null;
   const edits = state.repositoryContext.selectionEdits;
@@ -101,7 +101,7 @@ export const selectRepositorySelectionPending = store.createSelector(
 export const selectNativeReviewForOwner: AppSelector<
   NativeReviewAttemptState | null,
   [owner: NativeReviewOwner]
-> = store.createSelector((state, owner) => {
+> = store.createSelector((state, owner: NativeReviewOwner) => {
   if (owner.admission === null || selectPrincipalActionContext.select(state) !== owner.admission)
     return null;
   if (
@@ -124,7 +124,7 @@ export const selectNativeReviewForOwner: AppSelector<
 export const selectNativeReviewOccupancy: AppSelector<
   NativeReviewAttemptState | undefined,
   [attemptId: string]
-> = store.createSelector((state, attemptId) =>
+> = store.createSelector((state, attemptId: string) =>
   state.repositoryContext.nativeReviewAttempts
     ? getItem(state.repositoryContext.nativeReviewAttempts, attemptId)
     : undefined,
