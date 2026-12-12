@@ -74,3 +74,28 @@ test('a usage limit after real work shows one recovery card and no copy of the e
     contentType: 'image/png',
   });
 });
+
+test('a rehydrated usage limit session renders one Usage limit card with alternate-provider retry and no duplicate error rows', async ({
+  mount,
+}, testInfo) => {
+  const component = await mount(Preview, {
+    props: { state: 'failed', usageLimit: true, rehydrated: true },
+  });
+  const card = component.getByTestId('failure-recovery-card');
+  await expect(card).toHaveCount(1);
+  await expect(card.getByTestId('error-quota-exceeded')).toBeVisible();
+  await expect(card.getByTestId('quota-provider-label')).toContainText(/Codex/);
+  const altButtons = card.getByTestId('retry-with-provider');
+  await expect(altButtons).toHaveCount(1);
+  await expect(altButtons.first()).toContainText(/Claude Code/);
+  await expect(card.getByTestId('quota-retry-same-provider')).toBeVisible();
+  // No duplicate error prose or saved failure notice row after reload.
+  await expect(component.getByText(/hit your usage limit/)).toHaveCount(0);
+  await expect(component.getByTestId('turn-failure-notice')).toHaveCount(0);
+  await card.getByRole('button', { name: 'Details', exact: true }).click();
+  await expect(component.getByText(/usageLimitExceeded/)).toBeVisible();
+  await testInfo.attach('usage-limit-rehydrated-card', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
+});

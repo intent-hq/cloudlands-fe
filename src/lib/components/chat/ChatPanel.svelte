@@ -85,6 +85,7 @@
   import { writable } from 'svelte/store';
   import { WorkspaceRebindTracker } from './workspace-rebind-tracker';
   import { shouldHandleChatFocusRequest, type ChatFocusRequest } from './chat-focus-ownership';
+  import { resolveEffectiveQuotaExceeded } from './streaming-status-utils';
   import type { AgentMessage } from '$shared/types';
   import { getPresentedUserMessageText } from '$lib/utils/user-message-presentation';
   import {
@@ -7590,13 +7591,21 @@
   const gatedRetryWithProvider = $derived(isRetiredSession ? undefined : handleRetryWithProvider);
   const gatedStalledRetry = $derived(isRetiredSession ? undefined : handleStalledRetry);
 
+  const effectiveQuotaExceeded = $derived(
+    resolveEffectiveQuotaExceeded({
+      liveQuotaExceeded: $chatQuotaExceeded$,
+      liveError: $chatError$,
+      session: $agentSession$,
+    }),
+  );
+
   /**
    * The exhausted provider, carrying its configuration label — StreamingStatus
    * cannot resolve that name itself because the offer list below deliberately
    * excludes the exhausted provider.
    */
   const quotaExceeded = $derived.by(() => {
-    const quota = $chatQuotaExceeded$;
+    const quota = effectiveQuotaExceeded;
     if (!quota) return null;
     void $providerCatalogEntries$;
     void $workspaceCatalogEpoch$;
@@ -7621,7 +7630,7 @@
    * bare name that looks like the same provider again.
    */
   const quotaRetryProviders = $derived.by(() => {
-    const quota = $chatQuotaExceeded$;
+    const quota = effectiveQuotaExceeded;
     if (!quota) return [];
     void $providerCatalogEntries$;
     void $availableEnabledProviderIds$;
