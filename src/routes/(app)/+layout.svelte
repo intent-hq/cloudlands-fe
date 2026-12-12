@@ -198,10 +198,8 @@
   onDestroy(disposeAppStore);
 
   const routePathname = $derived($page.url.pathname);
-  setContext(
-    'intent-bench-window',
-    untrack(() => $page.url.searchParams.get('bench') === '1'),
-  );
+  const benchWindow = untrack(() => $page.url.searchParams.get('bench') === '1');
+  setContext('intent-bench-window', benchWindow);
   const routeWorkspaceId = $derived(($page.params?.id as string | undefined) ?? '');
   const workspaceId = $derived(workspaceIdFromRoute(routePathname, routeWorkspaceId) ?? undefined);
   const workspaceItems = selectWorkspaceItems();
@@ -353,6 +351,10 @@
       onboardingSkipped,
     });
     if (decision.kind !== 'resolve') return;
+    if (benchWindow && window.location.pathname === '/') {
+      appStore.dispatch(bootRouteGateResolved());
+      return;
+    }
     untrack(() => {
       if (decision.openTabWorkspaceId) {
         appStore.dispatch(openWorkspaceTab(decision.openTabWorkspaceId));

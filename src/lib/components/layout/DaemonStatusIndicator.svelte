@@ -194,9 +194,8 @@
   let {
     open: dropdownOpen = $bindable(false),
     railAnchor = false,
-    sidebar = false,
     railActions,
-  }: { open?: boolean; railAnchor?: boolean; sidebar?: boolean; railActions?: Snippet } = $props();
+  }: { open?: boolean; railAnchor?: boolean; railActions?: Snippet } = $props();
   let menuBody = $state<HTMLDivElement | null>(null);
   // Align the details surface to the parent menu, not its inset first row.
   const menuAnchor = $derived(menuBody?.closest<HTMLElement>('[data-slot="menu-content"]') ?? null);
@@ -558,8 +557,8 @@
 </script>
 
 <DropdownMenu
-  align={railAnchor || sidebar ? 'start' : 'end'}
-  side={railAnchor ? 'right' : sidebar ? 'top' : 'bottom'}
+  align={railAnchor ? 'start' : 'end'}
+  side={railAnchor ? 'right' : 'bottom'}
   alignIconColumn={false}
   bind:open={dropdownOpen}
   contentClass={cn(
@@ -576,19 +575,17 @@
     <Button
       {...props}
       variant="ghost-light"
-      size={sidebar ? 'sm' : currentRemoteName ? 'compact' : 'icon-compact'}
+      size={currentRemoteName ? 'compact' : 'icon-compact'}
       wrapContent={false}
       class={cn(
         'hover:bg-muted/50 rounded',
         currentRemoteName && 'gap-1.5 px-1.5',
-        sidebar && 'min-w-0 flex-1 justify-start gap-2',
         railAnchor && 'pointer-events-none opacity-0',
       )}
       tabindex={railAnchor ? -1 : undefined}
-      aria-label={sidebar ? m.settings_sidebar_devices_label() : triggerAriaLabel}
-      title={sidebar ? triggerAriaLabel : undefined}
+      aria-label={triggerAriaLabel}
     >
-      {#if currentRemoteName && !sidebar}
+      {#if currentRemoteName}
         <span class="text-xs text-subtle truncate max-w-32">{currentRemoteName}</span>
       {/if}
       <span class="flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
@@ -598,9 +595,6 @@
           class={iconColorClass}
         />
       </span>
-      {#if sidebar}
-        <span class="truncate">{currentRemoteName || m.settings_sidebar_devices_label()}</span>
-      {/if}
     </Button>
   {/snippet}
 

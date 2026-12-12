@@ -110,11 +110,9 @@ export function runPaletteCommand(commandId: string, context: PaletteCommandCont
       void openDevConsole();
       return true;
     case 'open-bench':
-      if (workspaceId) {
-        void invoke(IPC_CHANNELS.WINDOW.OPEN_NEW, {
-          route: `/workspace/${encodeURIComponent(workspaceId)}?bench=1`,
-        });
-      }
+      void invoke(IPC_CHANNELS.WINDOW.OPEN_NEW, {
+        route: workspaceId ? `/workspace/${encodeURIComponent(workspaceId)}?bench=1` : '/?bench=1',
+      });
       return true;
     case 'open-hud':
       void invoke(IPC_CHANNELS.WINDOW.OPEN_NEW, { route: '/hud' });

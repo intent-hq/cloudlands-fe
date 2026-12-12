@@ -11,7 +11,6 @@
     faTableColumns,
   } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
-  import DaemonStatusIndicator from '$lib/components/layout/DaemonStatusIndicator.svelte';
   import IntentNavigationIcon from '$lib/icons/IntentNavigationIcon.svelte';
   import { navigateToSettings } from '$lib/utils/workspace-navigation';
   import { selectZoomFactor } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
@@ -33,12 +32,14 @@
 
   let {
     workspaceId,
-    assistant,
+    view,
+    onUnread,
     onAssistant,
     onWorkspace,
   }: {
     workspaceId: string;
-    assistant: boolean;
+    view: 'assistant' | 'unread' | 'workspace';
+    onUnread: () => void;
     onAssistant?: () => void;
     onWorkspace: () => void;
   } = $props();
@@ -50,12 +51,10 @@
   const browser = selectCanUseWorkspaceBrowser(id);
   const guest = selectIsWorkspaceCollaborator(id);
   let query = $state('');
-  let unreadOnly = $state(false);
-  const unread = $derived($rows.filter((row) => row.unread));
+  const assistant = $derived(view !== 'workspace');
+  const unread = $derived($rows.flatMap((row) => row.unread));
   const matches = $derived(
-    (unreadOnly ? unread : $rows).filter((row) =>
-      row.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
-    ),
+    $rows.filter((row) => row.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())),
   );
 </script>
 
@@ -112,21 +111,21 @@
   <div class="flex flex-col gap-0.5">
     {#if onAssistant}
       <Button
-        variant={assistant ? 'secondary' : 'ghost'}
+        variant={view === 'assistant' ? 'secondary' : 'ghost'}
         size="sm"
         class="justify-start gap-2"
-        aria-pressed={assistant}
+        aria-current={view === 'assistant' ? 'page' : undefined}
         onclick={onAssistant}
       >
         <Fa icon={faWandMagicSparkles} size="sm" />{m.home_assistant()}
       </Button>
     {/if}
     <Button
-      variant={unreadOnly ? 'secondary' : 'ghost'}
+      variant={view === 'unread' ? 'secondary' : 'ghost'}
       size="sm"
       class="justify-start gap-2"
-      aria-pressed={unreadOnly}
-      onclick={() => (unreadOnly = !unreadOnly)}
+      aria-current={view === 'unread' ? 'page' : undefined}
+      onclick={onUnread}
     >
       <Fa icon={faEnvelope} size="sm" />{m.home_filter_unread()}
       {#if unread.length}<span class="ml-auto tabular-nums">{unread.length}</span>{/if}
@@ -152,7 +151,7 @@
             }}
           >
             <Fa icon={faComment} size="sm" />
-            <span class="truncate" class:font-bold={row.unread}
+            <span class="truncate" class:font-bold={row.unread.length > 0}
               >{row.title || m.layout_workspaceTabStrip_untitled_label()}</span
             >
           </Button>
@@ -161,12 +160,12 @@
     {/each}
     {#if matches.length === 0}
       <p class="text-muted-foreground text-ui p-2">
-        {query || unreadOnly ? m.chat_contextPicker_noResults_label() : m.home_board_empty_column()}
+        {query ? m.chat_contextPicker_noResults_label() : m.home_board_empty_column()}
       </p>
     {/if}
   </nav>
   <footer class="flex shrink-0 flex-wrap items-center gap-1">
-    <DaemonStatusIndicator sidebar />
+    <div class="flex-1"></div>
     {@render tools()}
     <Button
       variant="ghost"

@@ -1,0 +1,78 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import { Button } from '$lib/components/ui/button';
+  import { m } from '$shared/paraglide/messages.js';
+  import { openAndShowWorkspace } from '$lib/utils/show-workspace';
+  import HomeAssistantPanels from '$features/home/HomeAssistantPanels.svelte';
+  import ChiefCard from '$lib/components/layout/sidebar-nav/cards/ChiefCard.svelte';
+  import { selectIsCollaboratorOnlyClient } from '$store/renderer/slices/workspace/workspace-selectors';
+  import BenchNavigation from './BenchNavigation.svelte';
+  import { selectBenchRows } from './bench-selectors';
+
+  let {
+    workspaceId = '',
+    active = true,
+    children,
+    showingWorkspace = $bindable(true),
+  }: {
+    workspaceId?: string;
+    active?: boolean;
+    children?: Snippet;
+    showingWorkspace?: boolean;
+  } = $props();
+  const collaboratorOnly = selectIsCollaboratorOnlyClient();
+  const rows = selectBenchRows();
+  const unread = $derived($rows.filter((row) => row.unread.length));
+  let destination = $state<'assistant' | 'unread' | null>(null);
+  const view = $derived(
+    destination ?? (workspaceId ? 'workspace' : $collaboratorOnly ? 'unread' : 'assistant'),
+  );
+  $effect(() => {
+    showingWorkspace = view === 'workspace';
+    if (!active || ($collaboratorOnly && destination === 'assistant')) destination = null;
+  });
+</script>
+
+<div class="flex h-full min-w-0 bg-sidebar" data-bench>
+  <BenchNavigation
+    {workspaceId}
+    {view}
+    onAssistant={$collaboratorOnly ? undefined : () => (destination = 'assistant')}
+    onUnread={() => (destination = 'unread')}
+    onWorkspace={() => (destination = null)}
+  />
+  {#if active && view === 'assistant' && !$collaboratorOnly}
+    <div class="min-w-0 flex-1 py-2 pr-2">
+      <HomeAssistantPanels><ChiefCard /></HomeAssistantPanels>
+    </div>
+  {:else if view === 'unread'}
+    <section class="m-2 min-w-0 flex-1 overflow-y-auto rounded-xl bg-background p-5">
+      <h1 class="mb-4 font-semibold">{m.home_filter_unread()}</h1>
+      {#each unread as row (row.id)}
+        <h2 class="text-ui text-muted-foreground mt-3 mb-1">{row.title}</h2>
+        {#each row.unread as agent (agent.id)}
+          <Button
+            variant="ghost"
+            size="sm"
+            class="w-full justify-start font-semibold"
+            onclick={() => {
+              destination = null;
+              void openAndShowWorkspace(row.id, { query: { bench: '1', agent: agent.id } });
+            }}
+          >
+            <span class="truncate">{agent.name}</span>
+          </Button>
+        {/each}
+      {:else}
+        <p class="text-ui text-muted-foreground">
+          {m.hardwareConsole_actionKey_noUnreadAgents_message()}
+        </p>
+      {/each}
+    </section>
+  {/if}
+  {#if children}
+    <div class="relative min-w-0 flex-1" hidden={view !== 'workspace'} inert={view !== 'workspace'}>
+      {@render children()}
+    </div>
+  {/if}
+</div>

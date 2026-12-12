@@ -1,7 +1,7 @@
 import { WorkspaceStatus } from '$shared/types';
 import { store } from '$store/renderer/store';
 import { selectPinnedWorkspaceIds } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
-import { selectWorkspaceHasUnreadForegroundAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
+import { selectForegroundWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
 import {
   selectWorkspaceItems,
   selectWorkspacesSortedByRecency,
@@ -18,7 +18,10 @@ export const selectBenchRows = store.createSelector((state) => {
       id,
       title,
       pinned: pinned.has(id),
-      unread: selectWorkspaceHasUnreadForegroundAgents.select(state, id),
+      unread: selectForegroundWorkspaceAgents
+        .select(state, id)
+        .filter((agent) => !agent.retiredAt && agent.hasUnread)
+        .map((agent) => ({ id: agent.id, name: agent.name })),
     }))
-    .sort((a, b) => Number(b.unread) - Number(a.unread));
+    .sort((a, b) => Number(b.unread.length > 0) - Number(a.unread.length > 0));
 });

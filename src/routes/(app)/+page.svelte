@@ -1,9 +1,16 @@
 <script lang="ts">
+  import { getContext } from 'svelte';
+  import BenchShell from '$features/bench/BenchShell.svelte';
+  const bench = getContext<boolean>('intent-bench-window');
   import HomeNewLabelHost from '$features/home/HomeNewLabelHost.svelte';
   import HomePage from '$features/home/HomePage.svelte';
   import { m } from '$shared/paraglide/messages.js';
 </script>
 
 <svelte:head><title>{m.home_page_title()}</title></svelte:head>
-<HomePage />
-<HomeNewLabelHost />
+{#if bench}
+  <BenchShell />
+{:else}
+  <HomePage />
+  <HomeNewLabelHost />
+{/if}
