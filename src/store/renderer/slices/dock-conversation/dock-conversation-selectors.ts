@@ -44,6 +44,7 @@ import { selectPendingCount } from '../permission/permission-selectors';
 import { selectCanAdministerHost, selectPrincipalSnapshot } from '../principal/principal-selectors';
 import { getQueuedMessageId } from '$lib/utils/queue-info';
 import { m } from '$shared/paraglide/messages.js';
+import { getLocale } from '$shared/paraglide/runtime.js';
 import type { DockConversationMessage, DockNativeSpeechState } from './dock-conversation-types';
 import type { DockSpeechCapability } from '$shared/dock-speech';
 import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
@@ -301,6 +302,8 @@ let cachedDockConversationView: {
   workspace: unknown;
   principal: unknown;
   connections: unknown;
+  daemonHealth: unknown;
+  workspaceEvents: unknown;
   agentSessions: unknown;
   questionUi: unknown;
   pendingSubmissions: unknown;
@@ -308,18 +311,22 @@ let cachedDockConversationView: {
   permission: unknown;
   chatState: unknown;
   presence: unknown;
-  languagePreference: unknown;
+  labsMultiplayerEnabled: unknown;
+  locale: string;
   result: ReturnType<typeof computeDockConversationView>;
 } | null = null;
 
 export const selectDockConversationView = store.createSelector((state) => {
-  const languagePreference = state.userPreferences?.languagePreference;
+  const labsMultiplayerEnabled = state.userPreferences?.labsMultiplayerEnabled;
+  const locale = getLocale();
   if (
     cachedDockConversationView &&
     cachedDockConversationView.dockConversation === state.dockConversation &&
     cachedDockConversationView.workspace === state.workspace &&
     cachedDockConversationView.principal === state.principal &&
     cachedDockConversationView.connections === state.connections &&
+    cachedDockConversationView.daemonHealth === state.daemonHealth &&
+    cachedDockConversationView.workspaceEvents === state.workspaceEvents &&
     cachedDockConversationView.agentSessions === state.agentSessions &&
     cachedDockConversationView.questionUi === state.questionUi &&
     cachedDockConversationView.pendingSubmissions === state.pendingSubmissions &&
@@ -327,7 +334,8 @@ export const selectDockConversationView = store.createSelector((state) => {
     cachedDockConversationView.permission === state.permission &&
     cachedDockConversationView.chatState === state.chatState &&
     cachedDockConversationView.presence === state.presence &&
-    cachedDockConversationView.languagePreference === languagePreference
+    cachedDockConversationView.labsMultiplayerEnabled === labsMultiplayerEnabled &&
+    cachedDockConversationView.locale === locale
   ) {
     return cachedDockConversationView.result;
   }
@@ -341,6 +349,8 @@ export const selectDockConversationView = store.createSelector((state) => {
     workspace: state.workspace,
     principal: state.principal,
     connections: state.connections,
+    daemonHealth: state.daemonHealth,
+    workspaceEvents: state.workspaceEvents,
     agentSessions: state.agentSessions,
     questionUi: state.questionUi,
     pendingSubmissions: state.pendingSubmissions,
@@ -348,7 +358,8 @@ export const selectDockConversationView = store.createSelector((state) => {
     permission: state.permission,
     chatState: state.chatState,
     presence: state.presence,
-    languagePreference,
+    labsMultiplayerEnabled,
+    locale,
     result,
   };
   return result;

@@ -1,10 +1,40 @@
 // @verify-changed-triggers: src/store/renderer/slices/**/*-selectors.ts, src/features/**/*-selectors.ts
 import { shallowEqual } from 'fast-equals';
 import { afterEach, describe, expect, it } from 'vitest';
+import { getLocale, overwriteGetLocale } from '$shared/paraglide/runtime.js';
+import type { AgentSession, Workspace } from '$shared/types';
+import { createAdmittedLegacyPrincipal } from '../../test/fixtures/admitted-legacy-principal';
+import { cloudMachinesLoaded } from '$features/cloud-machines/cloud-machines-slice';
+import { remoteMachinesLoaded } from '$features/remote-machines/remote-machines-slice';
+import { selectStartOnRows } from '$features/remote-machines/remote-machines-selectors';
 import { store as appStore } from './store';
 import type { StoreState } from './types';
+import { bulkUpsertSessions } from './slices/agent-session/agent-session-slice';
+import { transcriptHydrationSettled } from './slices/chat-state/chat-state-slice';
+import { connectionStatusChanged } from './slices/daemon-health/daemon-health-slice';
+import {
+  dockConversationContextSet,
+  dockConversationDraftRestored,
+  dockConversationLoaded,
+  openDockConversationRequested,
+} from './slices/dock-conversation/dock-conversation-slice';
+import { selectDockConversationView } from './slices/dock-conversation/dock-conversation-selectors';
+import {
+  hostExecutionConnectionChanged,
+  hostExecutionReceived,
+} from './slices/host-execution/host-execution-slice';
+import {
+  getPrincipalActionContext,
+  getPrincipalConnectionContext,
+} from './slices/principal/principal-context';
+import { principalReceived } from './slices/principal/principal-slice';
+import { providerCatalogLoaded } from './slices/provider-catalog/provider-catalog-slice';
+import { selectProviderAuthErrorMatcher } from './slices/provider-catalog/provider-catalog-selectors';
 import { toggleCheatSheet } from './slices/shortcuts-cheatsheet/shortcuts-cheatsheet-slice';
 import { setInitialized as setReleaseNotesInitialized } from './slices/release-notes/release-notes-slice';
+import { setLabsMultiplayerEnabled } from './slices/user-preferences/user-preferences-slice';
+import { daemonEventsSubscribing } from './slices/workspace-events/workspace-events-slice';
+import { setWorkspaceEntity } from './slices/workspace/workspace-slice';
 
 type Selectable = {
   select: (state: StoreState, ...args: unknown[]) => unknown;
@@ -293,5 +323,266 @@ describe('renderer store selector stability', () => {
     expect(staleArgKeys, 'Remove stale entries from SELECTOR_ARGS').toEqual([]);
     expect(checkedCount).toBeGreaterThan(1000);
     expect(failures, failures.join('\n')).toEqual([]);
+  });
+
+  describe('selector cache invalidation on relevant inputs', () => {
+    it('invalidates selectStartOnRows on host-only provider enablement and active locale changes', () => {
+      const admitted = createAdmittedLegacyPrincipal();
+      const connection = getPrincipalConnectionContext(admitted)!;
+      appStore.init(admitted);
+      appStore.dispatch(
+        principalReceived(
+          { context: connection, invalidation: 0, presentationVersion: 0 },
+          {
+            principal: {
+              id: 'principal',
+              login: null,
+              displayName: null,
+              avatarUrl: null,
+              isAdministrator: true,
+              hostRole: 'owner',
+              hostMembershipRevision: 1,
+            },
+            capabilities: {
+              hostMembership: true,
+              personalPairing: false,
+              authenticatedDevices: false,
+              collaborationIdentity: false,
+            },
+          },
+        ),
+      );
+      appStore.dispatch(
+        remoteMachinesLoaded({
+          supported: true,
+          initialAgentPlacement: true,
+          machines: [],
+          localFingerprint: null,
+          executorBackends: null,
+        }),
+      );
+      appStore.dispatch(
+        cloudMachinesLoaded({
+          supported: true,
+          providers: [
+            {
+              id: 'e2b',
+              provider: 'e2b',
+              name: 'E2B',
+              agentProviders: ['claude-code'],
+              state: 'ready',
+              template: 'intent-default',
+              templateProject: '',
+              sizes: [],
+              size: '4x8',
+              idlePauseMinutes: 15,
+              pausedDeleteDays: 7,
+              configuredAt: '2026-10-01T00:00:00Z',
+            },
+          ],
+          machines: [],
+          readAt: 1,
+        }),
+      );
+      appStore.dispatch(hostExecutionConnectionChanged(connection));
+      const generation = appStore.state.hostExecution.generation;
+      appStore.dispatch(
+        providerCatalogLoaded({
+          providers: [
+            {
+              id: 'claude-code',
+              displayName: 'Claude Code',
+              shortName: 'Claude',
+              command: 'claude',
+              canBeDisabled: true,
+              visible: true,
+            },
+          ],
+          profiles: [
+            {
+              id: 'work',
+              providerRef: 'claude-code:work',
+              baseProviderId: 'claude-code',
+              name: 'Work',
+              remoteCompatible: true,
+            },
+          ],
+        }),
+      );
+      const baseHostContext = {
+        defaultProviderId: 'claude-code',
+        defaultModelId: null,
+        repositoryConnections: [],
+        gitCredentialPolicy: {
+          provider: 'github' as const,
+          protocol: 'https' as const,
+          host: 'github.com' as const,
+          managedHelperEnabled: false,
+          setting: 'sourceControl.github.exposeGitCredentialToChildren' as const,
+        },
+      };
+      appStore.dispatch(
+        hostExecutionReceived(connection, generation, {
+          ...baseHostContext,
+          enabledProviderIds: ['claude-code'],
+        }),
+      );
+
+      const initialRows = selectStartOnRows.select(appStore.state);
+      expect(initialRows.find((row) => row.id === 'cloud:e2b')?.hint).toBeUndefined();
+
+      appStore.dispatch(toggleCheatSheet('global'));
+      expect(selectStartOnRows.select(appStore.state)).toBe(initialRows);
+
+      // Host-only enablement change leaves providerSettings untouched; cache must still invalidate.
+      const prevProviderSettings = appStore.state.providerSettings;
+      appStore.dispatch(
+        hostExecutionReceived(connection, generation, {
+          ...baseHostContext,
+          enabledProviderIds: [],
+        }),
+      );
+      expect(appStore.state.providerSettings).toBe(prevProviderSettings);
+
+      const updatedRows = selectStartOnRows.select(appStore.state);
+      expect(updatedRows).not.toBe(initialRows);
+      expect(updatedRows.find((row) => row.id === 'cloud:e2b')?.hint).toBeTruthy();
+
+      // Changing the active paraglide locale without changing languagePreference invalidates too.
+      const originalGetLocale = getLocale;
+      try {
+        overwriteGetLocale(() => 'fr');
+        const localizedRows = selectStartOnRows.select(appStore.state);
+        expect(localizedRows).not.toBe(updatedRows);
+      } finally {
+        overwriteGetLocale(originalGetLocale);
+      }
+    });
+
+    it('invalidates selectDockConversationView on daemonHealth, workspaceEvents, and multiplayer changes', () => {
+      const setupLiveDock = () => {
+        const admitted = createAdmittedLegacyPrincipal();
+        appStore.init(admitted);
+        const authority = getPrincipalActionContext(appStore.state)!;
+        appStore.dispatch(
+          setWorkspaceEntity({
+            id: 'ws-dock',
+            name: 'Dock WS',
+            title: 'Dock WS',
+            myRole: 'owner',
+          } as unknown as Workspace),
+        );
+        appStore.dispatch(
+          bulkUpsertSessions([
+            {
+              id: 'agent-dock',
+              backendSessionId: null,
+              workspaceId: 'ws-dock',
+              name: 'Dock Agent',
+              status: 'idle',
+              messages: [],
+              createdAt: '2026-10-01T00:00:00Z',
+              updatedAt: '2026-10-01T00:00:00Z',
+            } as unknown as AgentSession,
+          ]),
+        );
+        appStore.dispatch(transcriptHydrationSettled('agent-dock'));
+        appStore.dispatch(dockConversationContextSet('local', authority));
+        appStore.dispatch(openDockConversationRequested('ws-dock'));
+        const generation = appStore.state.dockConversation.generation;
+        appStore.dispatch(
+          dockConversationLoaded(
+            generation,
+            'ws-dock',
+            'Dock WS',
+            [{ id: 'agent-dock', name: 'Dock Agent', isMain: true }],
+            'agent-dock',
+          ),
+        );
+        appStore.dispatch(dockConversationDraftRestored('ws-dock', 'agent-dock', 'hello', false));
+      };
+
+      setupLiveDock();
+      const liveView = selectDockConversationView.select(appStore.state);
+      expect(liveView.error).toBeNull();
+      expect(liveView.draftDisabled).toBe(false);
+      expect(liveView.blocked).toBe(false);
+
+      appStore.dispatch(toggleCheatSheet('global'));
+      expect(selectDockConversationView.select(appStore.state)).toBe(liveView);
+
+      // Flipping only daemonHealth to down must invalidate the cached live view.
+      appStore.dispatch(connectionStatusChanged('disconnected'));
+      const disconnectedView = selectDockConversationView.select(appStore.state);
+      expect(disconnectedView).not.toBe(liveView);
+      expect(disconnectedView.error).not.toBeNull();
+      expect(disconnectedView.draftDisabled).toBe(true);
+      expect(disconnectedView.blocked).toBe(true);
+
+      // Flipping only workspaceEvents.subscriptionPending must also invalidate.
+      setupLiveDock();
+      const liveBeforeSub = selectDockConversationView.select(appStore.state);
+      expect(liveBeforeSub.error).toBeNull();
+      appStore.dispatch(daemonEventsSubscribing());
+      const pendingSubView = selectDockConversationView.select(appStore.state);
+      expect(pendingSubView).not.toBe(liveBeforeSub);
+      expect(pendingSubView.error).not.toBeNull();
+      expect(pendingSubView.draftDisabled).toBe(true);
+
+      // Toggling labsMultiplayerEnabled must also invalidate the cached live view.
+      setupLiveDock();
+      const liveBeforePref = selectDockConversationView.select(appStore.state);
+      expect(liveBeforePref.draftDisabled).toBe(false);
+      appStore.dispatch(setLabsMultiplayerEnabled(false));
+      const afterPref = selectDockConversationView.select(appStore.state);
+      expect(afterPref).not.toBe(liveBeforePref);
+      expect(afterPref.draftDisabled).toBe(true);
+    });
+
+    it('keeps selectProviderAuthErrorMatcher stable across unrelated dispatches and updates on catalog change', () => {
+      appStore.init();
+      appStore.dispatch(
+        providerCatalogLoaded({
+          providers: [
+            {
+              id: 'claude-code',
+              displayName: 'Claude Code',
+              shortName: 'Claude',
+              command: 'claude',
+              canBeDisabled: true,
+              visible: true,
+              authErrorPatterns: ['please sign in'],
+            },
+          ],
+        }),
+      );
+
+      const matcherBefore = selectProviderAuthErrorMatcher.select(appStore.state);
+      expect(matcherBefore('claude-code', null, 'Please sign in to continue')).toBe(true);
+      expect(matcherBefore('claude-code', null, 'Network timeout')).toBe(false);
+
+      appStore.dispatch(toggleCheatSheet('global'));
+      expect(selectProviderAuthErrorMatcher.select(appStore.state)).toBe(matcherBefore);
+
+      appStore.dispatch(
+        providerCatalogLoaded({
+          providers: [
+            {
+              id: 'claude-code',
+              displayName: 'Claude Code',
+              shortName: 'Claude',
+              command: 'claude',
+              canBeDisabled: true,
+              visible: true,
+              authErrorPatterns: ['expired token'],
+            },
+          ],
+        }),
+      );
+      const matcherAfter = selectProviderAuthErrorMatcher.select(appStore.state);
+      expect(matcherAfter).not.toBe(matcherBefore);
+      expect(matcherAfter('claude-code', null, 'Please sign in to continue')).toBe(false);
+      expect(matcherAfter('claude-code', null, 'Expired token')).toBe(true);
+    });
   });
 });

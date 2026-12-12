@@ -1,6 +1,7 @@
-import { deepEqual } from 'fast-equals';
+import { deepEqual, shallowEqual } from 'fast-equals';
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
 import { m } from '$shared/paraglide/messages.js';
+import { getLocale } from '$shared/paraglide/runtime.js';
 import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
 import type {
   MachineOrderRow,
@@ -15,7 +16,10 @@ import {
   selectProviderCatalogDefaultRemoteLaunch,
   selectProviderCatalogProfiles,
 } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
-import { selectRemoteReadyProfilesSupported } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+import {
+  selectEnabledProviders,
+  selectRemoteReadyProfilesSupported,
+} from '$store/renderer/slices/provider-settings/provider-settings-selectors';
 import { remoteModelSwitchSupport, type RemoteModelSwitchSupport } from './remote-model-picker';
 import { sortByMachineOrder } from './machine-order';
 import {
@@ -239,10 +243,11 @@ let cachedStartOnRows: {
   cloudMachines: unknown;
   providerSettings: unknown;
   providerCatalog: unknown;
+  enabledProviders: Record<string, boolean>;
   orderVisible: boolean;
   order: unknown;
   strategy: MachineStrategy | null;
-  languagePreference: unknown;
+  locale: string;
   result: StartOnOption[];
 } | null = null;
 
@@ -261,10 +266,11 @@ export const selectStartOnRows = store.createSelector((state): StartOnOption[] =
   const cloudMachines = state.cloudMachines;
   const providerSettings = state.providerSettings;
   const providerCatalog = state.providerCatalog;
+  const enabledProviders = selectEnabledProviders.select(state);
   const orderVisible = selectMachineOrderVisible.select(state);
   const order = state.remoteMachines?.order;
   const strategy = selectMachineStrategy.select(state);
-  const languagePreference = state.userPreferences?.languagePreference;
+  const locale = getLocale();
 
   if (
     cachedStartOnRows &&
@@ -277,10 +283,11 @@ export const selectStartOnRows = store.createSelector((state): StartOnOption[] =
     cachedStartOnRows.cloudMachines === cloudMachines &&
     cachedStartOnRows.providerSettings === providerSettings &&
     cachedStartOnRows.providerCatalog === providerCatalog &&
+    shallowEqual(cachedStartOnRows.enabledProviders, enabledProviders) &&
     cachedStartOnRows.orderVisible === orderVisible &&
     cachedStartOnRows.order === order &&
     cachedStartOnRows.strategy === strategy &&
-    cachedStartOnRows.languagePreference === languagePreference
+    cachedStartOnRows.locale === locale
   ) {
     return cachedStartOnRows.result;
   }
@@ -313,10 +320,11 @@ export const selectStartOnRows = store.createSelector((state): StartOnOption[] =
     cloudMachines,
     providerSettings,
     providerCatalog,
+    enabledProviders,
     orderVisible,
     order,
     strategy,
-    languagePreference,
+    locale,
     result,
   };
   return result;
