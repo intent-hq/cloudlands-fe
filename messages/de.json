@@ -1,4 +1,6 @@
 {
+  "bench_section_follow": "Allen im Abschnitt folgen",
+  "bench_section_mute": "Alle im Abschnitt stummschalten",
   "bench_mute": "In Bench stummschalten",
   "bench_switch_view": "Zwischen Standard und Bench wechseln",
   "bench_once": "Einmal nach Titel gruppieren",

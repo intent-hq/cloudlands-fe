@@ -1,4 +1,6 @@
 {
+  "bench_section_follow": "Follow all in section",
+  "bench_section_mute": "Mute all in section",
   "bench_mute": "Mute in Bench",
   "bench_switch_view": "Switch view between Default and Bench",
   "bench_once": "Group by title once",

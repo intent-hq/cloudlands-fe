@@ -1,4 +1,6 @@
 {
+  "bench_section_follow": "섹션 전체 팔로우",
+  "bench_section_mute": "섹션 전체 음소거",
   "bench_mute": "Bench에서 음소거",
   "bench_switch_view": "기본 보기와 Bench 간 전환",
   "bench_once": "제목으로 한 번 그룹화",

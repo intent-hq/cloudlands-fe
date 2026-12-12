@@ -1,4 +1,6 @@
 {
+  "bench_section_follow": "Seguir toda la sección",
+  "bench_section_mute": "Silenciar toda la sección",
   "bench_mute": "Silenciar en Bench",
   "bench_switch_view": "Alternar entre la vista predeterminada y Bench",
   "bench_once": "Agrupar una vez por título",

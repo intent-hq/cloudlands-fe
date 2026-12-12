@@ -1,4 +1,6 @@
 {
+  "bench_section_follow": "追蹤區段內的所有工作區",
+  "bench_section_mute": "將區段內的所有工作區靜音",
   "bench_mute": "在 Bench 中靜音",
   "bench_switch_view": "切換預設檢視與 Bench",
   "bench_once": "依標題分組一次",

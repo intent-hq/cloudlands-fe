@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { toggleBenchPreference } from './bench-preferences';
 import {
   benchActivity,
   resolveBenchSection,
@@ -9,6 +10,18 @@ import {
 } from './bench-sections-slice';
 
 describe('personal Bench sections', () => {
+  it('applies a mixed section preference in one step without changing other hosts or follows', () => {
+    const a = benchMembershipKey('remote', 'same');
+    const b = benchMembershipKey('remote', 'another');
+    const outside = benchMembershipKey('local', 'same');
+    const previous = { ...state, muted: { [a]: true, [outside]: true }, following: { [b]: true } };
+    const all = toggleBenchPreference(previous, 'muted', [a, b]);
+    expect(all.muted).toEqual({ [a]: true, [b]: true, [outside]: true });
+    expect(all.following).toBe(previous.following);
+    expect(previous.muted).toEqual({ [a]: true, [outside]: true });
+    expect(toggleBenchPreference(all, 'muted', [a, b]).muted).toEqual({ [outside]: true });
+    expect(toggleBenchPreference(all, 'following', [])).toBe(all);
+  });
   it('temporarily suppresses unread and followed updates only on the muted host', () => {
     const key = benchMembershipKey('remote', 'same');
     const other = benchMembershipKey('local', 'same');

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toggleBenchPreference } from './bench-preferences';
   import { ActionMenu } from '$lib/components/patterns/action-menu';
   import { confirm, prompt } from '$lib/components/patterns/confirm';
   import { notify } from '$lib/components/patterns/notify';
@@ -289,10 +290,7 @@
     const key = benchMembershipKey(connection || $connectionId, workspace);
     if (section === 'follow' || section === 'mute') {
       const field = section === 'follow' ? 'following' : 'muted';
-      const preferences = { ...$personal[field] };
-      if (preferences[key]) delete preferences[key];
-      else preferences[key] = true;
-      changeSections({ ...$personal, [field]: preferences });
+      changeSections(toggleBenchPreference($personal, field, [key]));
       return;
     }
     if (section) memberships[key] = section;
@@ -514,6 +512,20 @@
         </Button>
         {#if section.key.startsWith('custom:')}
           {@const sectionId = section.key.slice(7)}
+          {@const keys = section.rows.map((row) =>
+            benchMembershipKey(row.connection || $connectionId, row.id),
+          )}
+          {@const bulk = (['following', 'muted'] as const).map((field) => {
+            const count = keys.filter((key) => $personal[field]?.[key]).length;
+            return {
+              id: field,
+              kind: 'checkbox' as const,
+              label: field === 'following' ? m.bench_section_follow() : m.bench_section_mute(),
+              checked: count === keys.length,
+              indeterminate: count > 0 && count < keys.length,
+              closeOnSelect: true,
+            };
+          })}
           <div class="absolute right-0 bottom-0">
             <ActionMenu
               ariaLabel={m.bench_section_menu()}
@@ -521,6 +533,7 @@
                 { id: 'rename', kind: 'action', label: m.bench_section_rename() },
                 { id: 'once', kind: 'action', label: m.bench_once() },
                 { id: 'rule', kind: 'action', label: m.bench_rule() },
+                ...(!needle && keys.length && storageKey ? bulk : []),
                 {
                   id: 'up',
                   kind: 'action',
@@ -542,7 +555,10 @@
               ]}
               onAction={(action) => {
                 if (action === 'rename') void nameSection(sectionId);
-                else if (action === 'once' || action === 'rule')
+                else if (action === 'following' || action === 'muted') {
+                  if (!needle && storageKey)
+                    changeSections(toggleBenchPreference($personal, action, keys));
+                } else if (action === 'once' || action === 'rule')
                   void groupTitles(sectionId, action === 'once');
                 else if (action === 'delete')
                   changeSections(removeBenchSection($personal, sectionId));
