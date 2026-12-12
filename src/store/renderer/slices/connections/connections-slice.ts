@@ -243,7 +243,7 @@ export const rotateConnectionSecretRequested = createAsyncAction<
 /** Saga-owned non-destructive open/focus request for one backend. */
 export const benchWorkspacesRequested = createAsyncAction<
   [id: string],
-  { id: string; title: string; waiting: boolean; sent: number }[]
+  import('$shared/types/bench').BenchWorkspace[]
 >('connections/benchWorkspaces', 'connections/benchWorkspacesRequested');
 
 export const openConnectionRequested = createAsyncAction<

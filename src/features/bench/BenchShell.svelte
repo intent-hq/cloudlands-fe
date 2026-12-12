@@ -7,7 +7,15 @@
   import ChiefCard from '$lib/components/layout/sidebar-nav/cards/ChiefCard.svelte';
   import { selectIsCollaboratorOnlyClient } from '$store/renderer/slices/workspace/workspace-selectors';
   import BenchNavigation from './BenchNavigation.svelte';
+  import BenchInbox from './BenchInbox.svelte';
+  import { selectBenchInbox } from './bench-inbox';
   import { selectBenchRows } from './bench-selectors';
+  import { remoteBenchRows } from './bench-remote';
+  import {
+    selectBackendConnections,
+    selectCurrentConnectionId,
+  } from '$store/renderer/slices/connections/connections-selectors';
+  import { compareBenchRows } from './bench-order';
 
   let {
     workspaceId = '',
@@ -22,8 +30,15 @@
   } = $props();
   const collaboratorOnly = selectIsCollaboratorOnlyClient();
   const rows = selectBenchRows();
-  const unread = $derived($rows.filter((row) => row.unread.length));
-  let destination = $state<'assistant' | 'unread' | null>(null);
+  const inbox = selectBenchInbox();
+  const remote = remoteBenchRows(selectBackendConnections(), selectCurrentConnectionId());
+  let navigation: BenchNavigation;
+  const unread = $derived(
+    [...$rows.map((row) => ({ ...row, connection: '', host: '' })), ...(active ? $remote : [])]
+      .filter((row) => row.waiting)
+      .sort(compareBenchRows),
+  );
+  let destination = $state<'assistant' | 'unread' | 'inbox' | 'later' | null>(null);
   const view = $derived(
     destination ?? (workspaceId ? 'workspace' : $collaboratorOnly ? 'unread' : 'assistant'),
   );
@@ -35,34 +50,57 @@
 
 <div class="flex h-full min-w-0 bg-sidebar" data-bench>
   <BenchNavigation
+    bind:this={navigation}
+    remote={active ? $remote : []}
+    {active}
     {workspaceId}
     {view}
     onAssistant={$collaboratorOnly ? undefined : () => (destination = 'assistant')}
     onUnread={() => (destination = 'unread')}
+    onInbox={() => (destination = 'inbox')}
+    onLater={() => (destination = 'later')}
+    inboxCount={$inbox.filter((item) => !item.aside).reduce((total, item) => total + item.count, 0)}
     onWorkspace={() => (destination = null)}
   />
   {#if active && view === 'assistant' && !$collaboratorOnly}
     <div class="min-w-0 flex-1 py-2 pr-2">
       <HomeAssistantPanels><ChiefCard /></HomeAssistantPanels>
     </div>
+  {:else if view === 'inbox' || view === 'later'}
+    {#key view}<BenchInbox later={view === 'later'} />{/key}
   {:else if view === 'unread'}
     <section class="m-2 min-w-0 flex-1 overflow-y-auto rounded-xl bg-background p-5">
       <h1 class="mb-4 font-semibold">{m.home_filter_unread()}</h1>
-      {#each unread as row (row.id)}
-        <h2 class="text-ui text-muted-foreground mt-3 mb-1">{row.title}</h2>
-        {#each row.unread as agent (agent.id)}
+      {#each unread as row (JSON.stringify([row.connection, row.id]))}
+        {#if !row.unread.length}
           <Button
             variant="ghost"
             size="sm"
             class="w-full justify-start font-semibold"
+            title={row.host || row.title}
             onclick={() => {
+              if (row.connection)
+                return void navigation.openRemote(row.connection, row.id, row.host);
               destination = null;
-              void openAndShowWorkspace(row.id, { query: { bench: '1', agent: agent.id } });
-            }}
+              void openAndShowWorkspace(row.id, { query: { bench: '1' } });
+            }}>{row.title}</Button
           >
-            <span class="truncate">{agent.name}</span>
-          </Button>
-        {/each}
+        {:else}
+          <h2 class="text-ui text-muted-foreground mt-3 mb-1">{row.title}</h2>
+          {#each row.unread as agent (agent.id)}
+            <Button
+              variant="ghost"
+              size="sm"
+              class="w-full justify-start font-semibold"
+              onclick={() => {
+                destination = null;
+                void openAndShowWorkspace(row.id, { query: { bench: '1', agent: agent.id } });
+              }}
+            >
+              <span class="truncate">{agent.name}</span>
+            </Button>
+          {/each}
+        {/if}
       {:else}
         <p class="text-ui text-muted-foreground">
           {m.hardwareConsole_actionKey_noUnreadAgents_message()}

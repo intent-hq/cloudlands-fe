@@ -2,13 +2,21 @@ import { scanDockHumanMessages, type DockHumanScan } from '../../hud/utils/dock-
 import type { JsonRpcClient } from './json-rpc-client';
 import type { UserMessageIndexItem } from '$shared/types/user-message-index';
 
-type Summary = {
+import {
+  benchRepository,
+  type BenchSummary,
+  type BenchWorkspace,
+} from '../../../shared/types/bench';
+
+type Summary = BenchSummary & {
   id: string;
   title: string;
-  attention?: string;
+  repositoryOwner?: string;
+  repositoryName?: string;
   agentSummary?: {
     agents?: {
       id: string;
+      name?: string;
       parentAgentId?: string;
       isBackground?: boolean;
       lastActivity?: string;
@@ -30,10 +38,19 @@ export async function rankBenchWorkspaces(
     .request<{ principal?: { id: string } }>('principal.me', {}, { timeoutMs: 5000 })
     .catch(() => null);
   const principalId = identity?.principal?.id;
-  const rows = workspaces.map(({ id, title, attention }) => ({
-    id,
-    title,
-    waiting: attention === 'unread',
+  const rows = workspaces.map((workspace): BenchWorkspace => ({
+    id: workspace.id,
+    title: workspace.title,
+    waiting: workspace.attention === 'unread',
+    status: {
+      displayStatus: workspace.displayStatus,
+      attention: workspace.attention,
+      waiting: workspace.waiting,
+    },
+    repository: benchRepository(workspace),
+    agents: (workspace.agentSummary?.agents ?? [])
+      .filter((agent) => !agent.parentAgentId && !agent.isBackground)
+      .map((agent) => agent.name ?? ''),
     sent: 0,
   }));
   const jobs = workspaces.flatMap((workspace, index) =>

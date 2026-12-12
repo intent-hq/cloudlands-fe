@@ -1315,12 +1315,9 @@ function* pumpUpdateActions(updateActions: Channel<UpdateBackendAction>): SagaGe
 async function readBenchWorkspaces(id: string) {
   const api = getApi();
   if (!api) return [];
-  return (await api.invoke(CONNECTIONS.BENCH_WORKSPACES, { id })) as {
-    waiting: boolean;
-    sent: number;
-    id: string;
-    title: string;
-  }[];
+  return (await api.invoke(CONNECTIONS.BENCH_WORKSPACES, {
+    id,
+  })) as import('$shared/types/bench').BenchWorkspace[];
 }
 
 function* loadBenchWorkspaces(

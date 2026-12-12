@@ -6,8 +6,8 @@ import { benchWorkspacesRequested } from '$store/renderer/slices/connections/con
 import { formatConnectionLabel } from '$lib/utils/connection-label';
 import { m } from '$shared/paraglide/messages.js';
 
-type Ref = { id: string; title: string; waiting: boolean; sent: number };
-type RemoteRow = Ref & { connection: string; host: string; pinned: false; unread: never[] };
+import type { BenchWorkspace as Ref } from '$shared/types/bench';
+export type RemoteRow = Ref & { connection: string; host: string; pinned: false; unread: never[] };
 
 export function remoteBenchRows(backends: Readable<ConnectionRecord[]>, source: Readable<string>) {
   const reads = new Map<string, Promise<Ref[]>>();

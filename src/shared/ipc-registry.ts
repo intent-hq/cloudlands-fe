@@ -108,6 +108,13 @@ const saveMarkdownUnavailable = () => ({
 });
 
 export const IPC_CHANNELS = {
+  ASSISTANT_VOICE: {
+    START: 'assistant-voice:start',
+    SETTINGS: forwarded('assistant-voice:settings', () => ({
+      available: false,
+      accelerator: null,
+    })),
+  },
   DEV_CONSOLE: {
     OPEN: 'dev-console:open',
     CONNECT: 'dev-console:connect',

@@ -620,7 +620,14 @@ function frameFromWindow(window: BrowserWindowType): FrameSession | null {
       (renderer && !renderer.isDestroyed()
         ? routeFromRendererUrl(renderer.getURL(), DEFAULT_WINDOW_ROUTE)
         : null) ?? restoredRoute(id);
-    return route && isRestorableRoute(route) ? { id, route } : { id };
+    if (!route || !isRestorableRoute(route)) return { id };
+    // In-app navigation can omit the query without changing the window's mode.
+    if (renderer && benchFrames.has(renderer)) {
+      const target = new URL(route, 'app://workspaces');
+      target.searchParams.set('bench', '1');
+      return { id, route: `${target.pathname}${target.search}` };
+    }
+    return { id, route };
   });
   return withPlacement(window, {
     bounds: window.getBounds(),
@@ -843,7 +850,50 @@ async function createFrameWindow(opts: {
  * centred on the primary display. `show: false` keeps it hidden until the
  * caller shows it (a dock launch waits for the page to render).
  */
+const pendingBenchFrames = new Map<string, Promise<OpenedFrame>>();
+
 export async function openMachineFrame(opts: {
+  machineId: string;
+  route?: string;
+  show?: boolean;
+}): Promise<OpenedFrame> {
+  const target = new URL(opts.route ?? '/', 'app://workspaces');
+  if (target.searchParams.get('bench') !== '1') return createMachineFrame(opts);
+  let opened: OpenedFrame | undefined;
+  for (const window of getAppWindows()) {
+    if (window.isDestroyed()) continue;
+    const contents = rendererFor(window, opts.machineId);
+    if (!contents || contents.isDestroyed() || !benchFrames.has(contents)) continue;
+    opened = { window, contents };
+    break;
+  }
+  if (!opened) {
+    let pending = pendingBenchFrames.get(opts.machineId);
+    if (!pending) {
+      pending = createMachineFrame(opts);
+      pendingBenchFrames.set(opts.machineId, pending);
+    }
+    try {
+      opened = await pending;
+    } finally {
+      if (pendingBenchFrames.get(opts.machineId) === pending) {
+        pendingBenchFrames.delete(opts.machineId);
+      }
+    }
+  }
+  selectFrameMachine(opened.window, opts.machineId);
+  const workspace = target.pathname.match(/^\/workspace\/([^/]+)$/);
+  if (workspace && opened.contents) {
+    queueDeepLinkForRenderer(opened.contents, {
+      type: 'open',
+      params: { id: decodeURIComponent(workspace[1]) },
+    });
+  }
+  if (opts.show !== false) bringToFront(opened.window);
+  return opened;
+}
+
+async function createMachineFrame(opts: {
   machineId: string;
   route?: string;
   show?: boolean;
@@ -1130,16 +1180,6 @@ export async function openOrFocusWindowsForBackend(backendId: string): Promise<v
 const benchFrames = new WeakSet<Electron.WebContents>();
 
 export async function openOrFocusBench(backendId: string, workspaceId: string): Promise<void> {
-  for (const frame of getAppWindows()) {
-    if (frame.isDestroyed() || !getMachineRailSession(frame)?.machineIds.includes(backendId))
-      continue;
-    const contents = rendererFor(frame, backendId);
-    if (!contents || contents.isDestroyed() || !benchFrames.has(contents)) continue;
-    selectFrameMachine(frame, backendId);
-    queueDeepLinkForRenderer(contents, { type: 'open', params: { id: workspaceId } });
-    bringToFront(frame);
-    return;
-  }
   const opened = await openMachineFrame({
     machineId: backendId,
     route: `/workspace/${encodeURIComponent(workspaceId)}?bench=1`,

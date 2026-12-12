@@ -302,7 +302,7 @@ export function routeFromRendererUrl(url: string, defaultRoute: string): string 
   try {
     const parsed = new URL(url);
     if (parsed.protocol === 'file:') return parsed.searchParams.get('initialRoute') || defaultRoute;
-    return parsed.pathname;
+    return `${parsed.pathname}${parsed.searchParams.get('bench') === '1' ? '?bench=1' : ''}`;
   } catch {
     return defaultRoute;
   }

@@ -1,5 +1,25 @@
 import { expect, it } from 'vitest';
-import { compareBenchRows } from './bench-order';
+import { compareBenchRows, createBenchOrder } from './bench-order';
+
+it('keeps live changes in place until navigation, including identical ids on different hosts', () => {
+  const order = createBenchOrder();
+  const a = { connection: 'a', id: 'one', sent: 3, waiting: false };
+  const b = { ...a, connection: 'b', sent: 1 };
+  expect(order([b, a], 'one')).toEqual([a, b]);
+  const unread = { ...b, waiting: true, sent: 4 };
+  expect(order([unread, a], 'one')).toEqual([a, unread]);
+  expect(order([a, unread], 'two')).toEqual([unread, a]);
+  expect(order([a, b], 'two')).toEqual([b, a]);
+  expect(order([a, b], 'three')).toEqual([a, b]);
+});
+
+it('orders initially unknown times when the message index arrives', () => {
+  const order = createBenchOrder();
+  const a = { connection: '', id: 'one', sent: 0, waiting: false };
+  const b = { ...a, id: 'two', sent: 1 };
+  order([a, b], '');
+  expect(order([{ ...a, sent: 3 }, b], '')[0].id).toBe('one');
+});
 
 it('sorts unread first, then by human send time across hosts, with unknown times last', () => {
   const rows = [

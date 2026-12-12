@@ -357,6 +357,9 @@ describe('restore ordering and saving', () => {
 describe('routeFromRendererUrl', () => {
   it.each([
     ['app://workspaces/workspace/abc', '/workspace/abc'],
+    ['app://workspaces/workspace/abc?bench=1', '/workspace/abc?bench=1'],
+    ['http://127.0.0.1:5190/?bench=1&dockLaunch=1', '/?bench=1'],
+    ['app://workspaces/settings?dockLaunch=1', '/settings'],
     ['http://127.0.0.1:5190/settings', '/settings'],
     ['file:///app/index.html?initialRoute=%2Fworkspace%2Fx', '/workspace/x'],
     ['file:///app/index.html', '/workspace/new'],

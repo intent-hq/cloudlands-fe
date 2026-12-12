@@ -18,6 +18,7 @@
  * @internal
  */
 export const LOCAL_PREF_KEYS = [
+  'assistantVoiceShortcut',
   // Auto-update
   'updateChannel',
   /** Legacy boolean, migrated to `updateChannel` on first load. */

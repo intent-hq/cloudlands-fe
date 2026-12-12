@@ -4,6 +4,7 @@ import { selectPinnedWorkspaceIds } from '$store/renderer/slices/sidebar-nav/sid
 import { selectForegroundWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
 import { selectWorkspaceItems } from '$store/renderer/slices/workspace/workspace-selectors';
 import { compareBenchRows } from './bench-order';
+import { benchRepository } from '$shared/types/bench';
 import { isAutomatedChatMessage } from '$lib/utils/previous-user-message';
 
 export const selectBenchRows = store.createSelector((state) => {
@@ -13,7 +14,8 @@ export const selectBenchRows = store.createSelector((state) => {
     .select(state)
     .filter((workspace) => workspace.status === WorkspaceStatus.Active);
   return workspaces
-    .map(({ id, title, attention }) => {
+    .map((workspace) => {
+      const { id, title, attention } = workspace;
       const agents = selectForegroundWorkspaceAgents
         .select(state, id)
         .filter((agent) => !agent.retiredAt);
@@ -35,6 +37,9 @@ export const selectBenchRows = store.createSelector((state) => {
       return {
         id,
         title,
+        repository: benchRepository(workspace),
+        agents: agents.map((agent) => agent.name),
+        status: workspace,
         pinned: pinned.has(id),
         unread,
         sent,

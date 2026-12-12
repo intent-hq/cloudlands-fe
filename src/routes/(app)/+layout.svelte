@@ -3,6 +3,8 @@
   import './app-layout.css';
   import { m } from '$shared/paraglide/messages.js';
   import { afterNavigate, goto } from '$app/navigation';
+  import BenchVoice from '$features/bench/BenchVoice.svelte';
+  import { openPanel } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
   import { navigateToAppRoute } from '$lib/utils/show-workspace';
   import { page } from '$app/stores';
   import { navigateToSettings } from '$lib/utils/workspace-navigation';
@@ -1177,6 +1179,16 @@
   <InviteNoticeHost bind:open={showInviteNotice} />
   <InviteProgressHost bind:open={showInviteProgress} />
   <PasskeyDialogHost />
+  {#if !benchWindow && !$isCollaboratorOnlyClient$}
+    <BenchVoice
+      shortcutOnly
+      workspaceId={workspaceId ?? ''}
+      onAssistant={() => {
+        appStore.dispatch(openPanel('chief'));
+        void goto('/');
+      }}
+    />
+  {/if}
 
   {#if import.meta.env.DEV}
     <DebugPanel />

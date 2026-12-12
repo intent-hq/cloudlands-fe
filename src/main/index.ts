@@ -1,3 +1,4 @@
+import { initializeAssistantGlobalShortcut } from './assistant-global-shortcut';
 import { setupChatMediaIPC } from '../features/hud/main/chat-media.ipc';
 import { setupChatScreenshotIPC } from '../features/hud/main/chat-screenshot.ipc';
 /**
@@ -1812,6 +1813,7 @@ const bootFlow = app.whenReady().then(async () => {
     readDirectory: readMachineRailDirectory,
     updateBackend: triggerMachineRailBackendUpdate,
   });
+  await initializeAssistantGlobalShortcut();
   markRendererWindowsAllowed();
   await startDockLab();
   syncDockGlobalShortcuts(isDockLabEnabled() && getDockWindow() !== null);

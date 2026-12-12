@@ -236,12 +236,20 @@ function* persistPanelCollapsed(
 }
 
 export function* uiLayoutPersistenceSaga(): SagaGenerator<void> {
+  const collapsedPreference: SharedPreferenceSagaOptions<boolean> =
+    new URLSearchParams(globalThis.location?.search).get('bench') === '1'
+      ? {
+          ...sidebarCollapsedPreference,
+          key: 'bench-tools-collapsed',
+          hydrate: (collapsed) => setCollapsed(collapsed ?? true),
+        }
+      : sidebarCollapsedPreference;
   yield* hydrateSharedPreference(sidebarSidePreference);
   yield* hydrateSharedPreference(editorSettingsPreference);
-  yield* hydrateSharedPreference(sidebarCollapsedPreference);
+  yield* hydrateSharedPreference(collapsedPreference);
   yield* watchSharedPreference(sidebarSidePreference);
   yield* watchSharedPreference(editorSettingsPreference);
-  yield* watchSharedPreference(sidebarCollapsedPreference);
+  yield* watchSharedPreference(collapsedPreference);
   yield* takeEvery(requestResizablePanelSize, hydratePanelSize);
   yield* takeEvery(setResizablePanelSize, persistPanelSize);
   yield* takeEvery(requestResizablePanelGroupLayout, hydratePanelGroupLayout);

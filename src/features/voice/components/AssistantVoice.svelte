@@ -1,0 +1,178 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import Fa from 'svelte-fa';
+  import { faMicrophone } from '@fortawesome/free-solid-svg-icons';
+  import { m } from '$shared/paraglide/messages.js';
+  import { Input } from '$lib/components/ui/input';
+  import { Textarea } from '$lib/components/ui/textarea';
+  import { installAssistantVoiceShortcut, saveAssistantShortcut } from '../assistant-voice-service';
+  import { Button } from '$lib/components/patterns/settings/custom-controls';
+  import DictationMeter from './DictationMeter.svelte';
+  import { createDictationTest, type DictationTestState } from '../dictation-test';
+  import { loadVoiceInputDevicePreference } from '../voice-input-device-preference';
+  import type { AssistantVoiceContext } from '../assistant-voice-context';
+
+  let {
+    captureContext,
+    validateContext,
+    send,
+    available = true,
+    shortcutOnly = false,
+  }: {
+    captureContext: () => AssistantVoiceContext | null;
+    validateContext: (context: AssistantVoiceContext | null) => Promise<boolean>;
+    send: (text: string, context: AssistantVoiceContext | null) => Promise<void>;
+    available?: boolean;
+    shortcutOnly?: boolean;
+  } = $props();
+  let open = $state(false);
+  let context = $state<AssistantVoiceContext | null>(null);
+  let test = $state<DictationTestState>({ phase: 'idle' });
+  let text = $state('');
+  let error = $state('');
+  let sending = $state(false);
+  let shortcut = $state('');
+  async function saveShortcut() {
+    try {
+      // eslint-disable-next-line intent/no-component-async-data-fetch -- transient native shortcut preference; no daemon domain data
+      const result = await saveAssistantShortcut(shortcut.trim() || null);
+      error = result.error ?? (result.available ? '' : m.bench_voice_text0());
+    } catch {
+      error = m.bench_voice_text1();
+    }
+  }
+  let source: HTMLElement | null = null;
+  const recording = createDictationTest({
+    deviceId: loadVoiceInputDevicePreference,
+    onState(next) {
+      test = next;
+      if (next.phase === 'result') text = [text.trim(), next.text].filter(Boolean).join(' ');
+    },
+  });
+  export function start(lastActive = false) {
+    if (open) return;
+    source = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    context = captureContext();
+    if (context) context = { ...context, lastActive };
+    text = '';
+    error = '';
+    open = true;
+    if (available) recording.start();
+  }
+  function cancel() {
+    if (sending) return;
+    recording.cancel();
+    open = false;
+    source?.focus({ preventScroll: true });
+  }
+  async function submit() {
+    if (sending || !text.trim()) return;
+    sending = true;
+    error = '';
+    try {
+      if (!(await validateContext(context))) {
+        error = m.bench_voice_text2();
+        return;
+      }
+      await send(text.trim(), context);
+      recording.cancel();
+      open = false;
+      source?.focus({ preventScroll: true });
+    } catch {
+      error = m.bench_voice_text3();
+    } finally {
+      sending = false;
+    }
+  }
+  onMount(() =>
+    // eslint-disable-next-line intent/no-component-async-data-fetch -- installs a transient native event listener, not domain data
+    installAssistantVoiceShortcut(start, (key) => {
+      if (!open) shortcut = key;
+    }),
+  );
+  onDestroy(() => recording.dispose());
+</script>
+
+<svelte:window
+  onkeydown={(event) => {
+    if (open && event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    }
+  }}
+/>
+{#if !shortcutOnly}
+  <Button
+    variant="ghost"
+    size="icon-compact"
+    onclick={() => start()}
+    aria-label={m.bench_voice_text9()}
+    title={m.bench_voice_text9()}><Fa icon={faMicrophone} /></Button
+  >
+{/if}
+{#if open}
+  <section aria-label={m.bench_voice_text9()} class="assistant-voice">
+    <p>
+      {context?.lastActive ? m.bench_voice_text4() : m.bench_voice_text5()}
+      {context?.label ?? m.bench_voice_text6()}
+    </p>
+    <Button onclick={() => (context = null)} disabled={sending}>{m.bench_voice_text10()}</Button>
+    {#if test.phase === 'recording'}
+      <p role="status">
+        {m.bench_voice_text11()}
+        <DictationMeter levels={test.waveform} startedAt={test.startedAt} />
+      </p>
+      <Button onclick={() => recording.stop()}>{m.bench_voice_text12()}</Button>
+    {:else if test.phase === 'starting' || test.phase === 'transcribing'}
+      <p role="status">
+        {test.phase === 'starting' ? m.bench_voice_text7() : m.bench_voice_text8()}
+      </p>
+    {:else if test.phase === 'error' || !available}
+      <p role="status">{m.bench_voice_text13()}</p>
+    {:else if test.phase === 'empty'}
+      <p role="status">{m.bench_voice_text14()}</p>
+    {/if}
+    <details>
+      <summary>{m.bench_voice_text15()}</summary><label
+        >{m.bench_voice_text16()}<Input
+          bind:value={shortcut}
+          placeholder="CommandOrControl+Shift+Space"
+        /></label
+      ><Button onclick={saveShortcut}>{m.bench_voice_text17()}</Button>
+      <p>{m.bench_voice_text18()}</p>
+    </details>
+    <label>{m.bench_voice_text19()}<Textarea bind:value={text} disabled={sending} /></label>
+    {#if error}<p role="alert">{error}</p>{/if}
+    <Button
+      onclick={submit}
+      disabled={sending ||
+        !text.trim() ||
+        test.phase === 'starting' ||
+        test.phase === 'recording' ||
+        test.phase === 'transcribing'}>{m.bench_voice_text20()}</Button
+    >
+    <Button onclick={cancel} disabled={sending}>{m.bench_voice_text21()}</Button>
+  </section>
+{/if}
+
+<style>
+  .assistant-voice {
+    position: fixed;
+    z-index: 1000;
+    inset: auto 16px 48px auto;
+    width: min(420px, calc(100vw - 32px));
+    max-height: calc(100vh - 64px);
+    overflow: auto;
+    background: var(--background);
+    color: var(--foreground);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    display: grid;
+    gap: 8px;
+  }
+  p {
+    margin: 0;
+  }
+</style>
