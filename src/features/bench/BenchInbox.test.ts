@@ -12,7 +12,10 @@ vi.mock('$store/renderer/store', async () =>
     state: { theme: { name: 'light' } },
   }),
 );
-vi.mock('$features/home/HomeWorkspaceDetail.svelte', () => ({ default: vi.fn() }));
+vi.mock(
+  '$features/home/HomeWorkspaceDetail.svelte',
+  () => import('./__tests__/InboxPreviewStub.svelte'),
+);
 vi.mock('$features/home/home-workspaces-selectors', async () => {
   const { readable } = await import('svelte/store');
   return {
@@ -22,19 +25,26 @@ vi.mock('$features/home/home-workspaces-selectors', async () => {
   };
 });
 vi.mock('./bench-inbox', async () => {
-  const { readable } = await import('svelte/store');
-  return {
-    selectBenchInbox: () =>
-      readable([
-        {
-          workspace: { id: 'w', title: 'Example' },
-          events: [
-            { id: 'approval', kind: 'approval', snoozed: false },
-            { id: 'update', kind: 'update', snoozed: false },
-          ],
-        },
-      ]),
-  };
+  const { writable } = await import('svelte/store');
+  const items = writable([
+    {
+      workspace: { id: 'w', title: 'Example' },
+      events: [
+        { id: 'approval', kind: 'approval', snoozed: false },
+        { id: 'update', kind: 'update', snoozed: false },
+      ],
+    },
+  ]);
+  const toggle = () =>
+    items.update((rows) =>
+      rows.map((row) => ({
+        ...row,
+        events: row.events.map((event) =>
+          event.id === 'approval' ? { ...event, snoozed: !event.snoozed } : event,
+        ),
+      })),
+    );
+  return { selectBenchInbox: () => items, toggle };
 });
 afterEach(async () => {
   toast.dismiss();
@@ -61,4 +71,19 @@ it('can undo snoozing an approval without marking it done', async () => {
   expect(readInboxTriage('inbox-test').approval).toBeGreaterThanOrEqual(before + 3600000);
   await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
   expect(readInboxTriage('inbox-test')).toEqual({});
+});
+
+it('returns focus to the request and drops a preview when only its sibling remains', async () => {
+  const { toggle } = await vi.importMock<{ toggle: () => void }>('./bench-inbox');
+  render(BenchInbox, { remoteItems: [], openRemote: vi.fn(), onOpenConversation: vi.fn() });
+  const request = screen.getAllByRole('button', { name: /Example/ })[0];
+  await fireEvent.click(request);
+  await fireEvent.click(screen.getByRole('button', { name: 'Close preview' }));
+  await waitFor(() => expect(document.activeElement).toBe(request));
+  await fireEvent.click(request);
+  toggle();
+  await waitFor(() => expect(screen.queryByText('Close preview')).toBeNull());
+  toggle();
+  await screen.findAllByText('Example');
+  expect(screen.queryByText('Close preview')).toBeNull();
 });

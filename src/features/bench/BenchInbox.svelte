@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { notify } from '$lib/components/patterns/notify';
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
@@ -32,11 +33,21 @@
       onUndo: () => undo(selectHomePersistenceScope.select(store.state)),
     });
   }
-  const selected = $derived($inbox.find((item) => item.workspace.id === selectedId));
+  let trigger: HTMLElement | undefined;
+  let preview = $state<HTMLDivElement>();
+  async function closePreview() {
+    selectedId = null;
+    await tick();
+    trigger?.focus();
+  }
   const events = $derived(
     $inbox.flatMap((item) => item.events.map((event) => ({ ...event, workspace: item.workspace }))),
   );
   const visible = $derived(events.filter((event) => event.snoozed === later));
+  const selected = $derived(visible.find((item) => item.id === selectedId));
+  $effect(() => {
+    if (selectedId && !selected) selectedId = null;
+  });
   const groups = $derived(
     later
       ? [{ label: m.bench_later(), items: visible }]
@@ -48,7 +59,7 @@
 </script>
 
 <section class="flex h-full min-h-0 min-w-0 flex-1" data-bench-inbox>
-  <div class="min-w-0 flex-1 overflow-y-auto p-4">
+  <div class="min-w-0 flex-1 overflow-y-auto p-4" class:previewing={!!selected}>
     {#each groups as group, index (group.label)}
       {@const summaries = later ? [] : remoteItems.filter((item) => item.update === (index === 1))}
       <h2 class="mb-2 font-semibold">{group.label}</h2>
@@ -67,10 +78,13 @@
           <Button
             variant="ghost"
             class="min-w-0 flex-1 justify-start"
-            onclick={() => {
+            onclick={async (event) => {
+              trigger = event.currentTarget;
               if (item.agentId)
                 store.dispatch(setHomePreviewAgent(item.workspace.id, item.agentId));
-              selectedId = item.workspace.id;
+              selectedId = item.id;
+              await tick();
+              if (!trigger?.getClientRects().length) preview?.querySelector('button')?.focus();
             }}
           >
             <span class="min-w-0 text-left">
@@ -106,14 +120,25 @@
     {/each}
   </div>
   {#if selected}
-    <div class="min-w-0 flex-[2] border-l border-border">
+    <div bind:this={preview} class="min-w-0 flex-[2] border-l border-border">
       {#key selected.workspace.id}
         <HomeWorkspaceDetail
           {onOpenConversation}
           workspace={selected.workspace}
-          onclose={() => (selectedId = null)}
+          onclose={closePreview}
         />
       {/key}
     </div>
   {/if}
 </section>
+
+<style>
+  [data-bench-inbox] {
+    container-type: inline-size;
+  }
+  @container (max-width: 760px) {
+    .previewing {
+      display: none;
+    }
+  }
+</style>
