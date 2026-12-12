@@ -85,8 +85,10 @@ export default async function checkBenchDrafts({ page }) {
   await page.keyboard.press('ArrowLeft');
   assert(await tabs.last().evaluate((node) => node === document.activeElement));
   await page.keyboard.press('Home');
+  assert(await first.evaluate((node) => node === document.activeElement));
   assert.equal(await first.getAttribute('aria-selected'), 'false');
   await page.keyboard.press('Space');
+  await bar.getByRole('tab', { name: /Coordinator/, selected: true }).waitFor({ timeout: 5000 });
   await editor.waitFor({ timeout: 5000 });
   assert.equal(await first.getAttribute('aria-selected'), 'true');
   console.log('Arrow keys wrapped without switching chat until Space');
@@ -100,10 +102,22 @@ export default async function checkBenchDrafts({ page }) {
     ['Left', original],
   ]) {
     await page.keyboard.press('Alt+Shift+Arrow' + direction);
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(true))));
+    await page.waitForFunction(
+      ({ id, index }) => {
+        const focused = document.activeElement;
+        if (focused?.getAttribute('data-tab-id') !== id) return false;
+        const strip = focused.closest('[data-panel-tab-bar]');
+        return strip?.querySelectorAll('[role=tab]')[index] === focused;
+      },
+      { id: original[0], index: expected.indexOf(original[0]) },
+      { timeout: 3000 },
+    );
     assert.deepEqual(await tabOrder(), expected);
     assert.equal(await first.getAttribute('aria-selected'), 'true');
-    assert(await first.evaluate((node) => node === document.activeElement));
+    assert(
+      await first.evaluate((node) => node === document.activeElement),
+      direction + ' focus: ' + (await page.evaluate(() => document.activeElement?.className)),
+    );
   }
   console.log('Keyboard reordering preserved tab focus, selection and the first-tab boundary');
   const agentTab = bar.getByRole('tab').filter({ has: page.getByText('Agent', { exact: true }) });

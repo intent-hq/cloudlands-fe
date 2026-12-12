@@ -401,10 +401,13 @@
         name,
         position: move.position,
       });
-      void tick().then(() => {
-        if (!(button instanceof HTMLElement) || !button.isConnected) return;
-        button.focus({ preventScroll: true });
-        button.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body && document.activeElement !== button) return;
+        const moved = tabsContainerRef?.querySelector<HTMLElement>(
+          `[role="tab"][data-tab-id="${CSS.escape(tabId)}"]`,
+        );
+        moved?.focus({ preventScroll: true });
+        moved?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
       });
       return;
     }
