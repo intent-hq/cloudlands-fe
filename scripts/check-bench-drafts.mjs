@@ -153,9 +153,17 @@ export default async function checkBenchDrafts({ page }) {
   console.log('Closed agent reopened as the active tab without a duplicate shortcut');
   await editor.getByText('Second unsent draft', { exact: true }).waitFor({ timeout: 5000 });
   console.log('Both drafts survived closing the inactive agent and reopening it');
+  // Reload with the second agent selected. Check it before any click can
+  // mask a failure to restore the active conversation.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await agentTab.waitFor({ timeout: 30000 });
+  await editor.getByText('Second unsent draft', { exact: true }).waitFor({ timeout: 8000 });
+  assert.equal(await agentTab.getAttribute('aria-selected'), 'true');
+  assert.equal(await first.getAttribute('aria-selected'), 'false');
   for (const [tab, draft] of pairs) {
     await tab.click();
-    await editor.getByText(draft).waitFor();
+    await editor.getByText(draft, { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal((await editor.innerText()).trim(), draft);
     await editor.click();
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('Backspace');
