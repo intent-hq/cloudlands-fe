@@ -11,6 +11,7 @@
    */
   import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import { fade, scale } from '$lib/motion';
+  import { registerWindowScrim } from '$lib/utils/window-scrim';
   import { m } from '$shared/paraglide/messages.js';
   import { selectHardwareConsoleRadialPrompt } from '$store/renderer/slices/hardware-console/hardware-console-selectors';
   import {
@@ -64,10 +65,19 @@
   }
 
   // Split out so a sector change (new store object, same lists) does not
-  // rebuild the slots or rerun label fitting.
+  // rebuild the slots, rerun label fitting, or re-register the window scrim.
+  const isOpen = $derived($radial$.open);
   const suggestions = $derived($radial$.suggestions);
   const prompts = $derived($radial$.prompts);
   const slots = $derived(buildRadialSlots(suggestions, prompts));
+
+  let backdropElement = $state<HTMLElement | null>(null);
+
+  // Released as soon as the picker starts closing, not once its fade finishes.
+  $effect(() => {
+    if (!isOpen || !backdropElement) return;
+    return registerWindowScrim(backdropElement);
+  });
 
   const ring = $derived.by(() => {
     const viewport = Math.min(innerWidth.current ?? 1200, innerHeight.current ?? 900);
@@ -127,8 +137,9 @@
   );
 </script>
 
-{#if $radial$.open}
+{#if isOpen}
   <div
+    bind:this={backdropElement}
     class="radial-backdrop fixed inset-0 z-50"
     transition:fade={{ tier: 'moderate' }}
     role="region"

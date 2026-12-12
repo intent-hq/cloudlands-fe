@@ -11,6 +11,7 @@
    * only dispatches `loadUsageStatsRequested` and reads the `stats` slice.
    */
   import { fade } from '$lib/motion';
+  import { registerWindowScrim } from '$lib/utils/window-scrim';
   import { Button } from '$lib/components/ui/button';
   import { Select } from '$lib/components/ui/select';
   import Fa from 'svelte-fa';
@@ -62,6 +63,13 @@
 
   let dropdownOpen = $state(false);
   let showCached = $state(false);
+  let backdropElement = $state<HTMLElement | null>(null);
+
+  // Released as soon as the overlay starts closing, not once its fade finishes.
+  $effect(() => {
+    if (!$isOpen$ || !backdropElement) return;
+    return registerWindowScrim(backdropElement);
+  });
   const cardData = $derived($data$ && !showCached ? withoutCachedTokens($data$) : $data$);
 
   const available = $derived($data$?.availablePeriods ?? { months: [], years: [] });
@@ -138,6 +146,7 @@
 {#if $isOpen$}
   <!-- Backdrop: blur + dim the real app behind (design shows it at ~.22 opacity) -->
   <div
+    bind:this={backdropElement}
     class="stats-backdrop fixed inset-0 z-50"
     transition:fade={{ tier: 'moderate' }}
     onclick={close}
