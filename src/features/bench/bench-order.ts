@@ -66,3 +66,22 @@ export function createBenchOrder() {
     },
   });
 }
+
+// Cache identities only. Keep live badges and never retain a disconnected host's data.
+export function createBenchListGuard() {
+  let keys: string[] = [];
+  return function visible<T extends { connection: string; id: string }>(
+    rows: T[],
+    interacting: boolean,
+  ) {
+    const key = (row: T) => JSON.stringify([row.connection, row.id]);
+    if (!interacting || !keys.length) {
+      keys = rows.map(key);
+      return rows;
+    }
+    const live = new Map(rows.map((row) => [key(row), row]));
+    keys = keys.filter((id) => live.has(id));
+    if (!keys.length) keys = rows.map(key);
+    return keys.map((id) => live.get(id)).filter((row): row is T => row !== undefined);
+  };
+}

@@ -1,5 +1,10 @@
 import { expect, it } from 'vitest';
-import { compareBenchRows, createBenchOrder, createUnreadOrder } from './bench-order';
+import {
+  compareBenchRows,
+  createBenchListGuard,
+  createBenchOrder,
+  createUnreadOrder,
+} from './bench-order';
 
 it('appends unread arrivals until reopening and forgets rows that leave the list', () => {
   const order = createUnreadOrder();
@@ -67,4 +72,17 @@ it('keeps manual positions within frozen unread groups and restores recency on r
   expect(order([a, b, c], 'three')).toEqual([a, b, c]);
   const reset = [a, b, c].map((row) => ({ ...row, manualPosition: undefined }));
   expect(order(reset, 'three')).toEqual([reset[2], reset[1], reset[0]]);
+});
+
+it('holds targets during interaction while updating badges and dropping removed workspaces', () => {
+  const guard = createBenchListGuard();
+  const a = { connection: '', id: 'one', waiting: false };
+  const b = { ...a, id: 'two' };
+  const remote = { ...a, connection: 'remote', waiting: true };
+  const updated = { ...b, waiting: true };
+  guard([a, b], false);
+  expect(guard([remote, updated, a], true)).toEqual([a, updated]);
+  expect(guard([remote, updated], true)).toEqual([updated]);
+  expect(guard([remote, updated], false)).toEqual([remote, updated]);
+  expect(guard([remote, updated], true)).toEqual([remote, updated]);
 });

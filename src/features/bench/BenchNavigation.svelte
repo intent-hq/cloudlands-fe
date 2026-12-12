@@ -60,7 +60,7 @@
   import { conversationPanelId } from '$lib/components/workspace/conversation-panel';
   import { openWorkspaceBrowser } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { selectBenchRows } from './bench-selectors';
-  import { createBenchOrder } from './bench-order';
+  import { createBenchOrder, createBenchListGuard } from './bench-order';
   import WorkspaceStatusIcon from '$lib/components/workspace/WorkspaceStatusIcon.svelte';
   import {
     resolveWorkspaceStatusState,
@@ -441,12 +441,23 @@
     collapsed = collapsed.includes(key) ? collapsed.filter((k) => k !== key) : [...collapsed, key];
     safeLocalStorage.setJSON('bench.collapsed', collapsed);
   }
+  let pointerInside = $state(false);
+  let keyboardInside = $state(false);
+  const guard = $derived.by(() => {
+    // Explicit grouping and manual moves must take effect immediately.
+    void $personal.sections;
+    void grouped;
+    return createBenchListGuard();
+  });
+  const visibleRows = $derived(
+    guard(ordered, active && !needle && (pointerInside || keyboardInside)),
+  );
   const sections = $derived.by(() => {
     type Result = (typeof ordered)[number] & { matchAgent?: { id: string; name: string } };
     const groups = new Map<string, Result[]>();
     groups.set('pinned', []);
     for (const section of $personal.sections) groups.set('custom:' + section.id, []);
-    for (const row of ordered) {
+    for (const row of visibleRows) {
       const assigned = resolveBenchSection(
         $personal,
         benchMembershipKey(row.connection || $connectionId, row.id),
@@ -669,6 +680,12 @@
   </Button>
   <nav
     bind:this={workspaceList}
+    onpointerenter={() => (pointerInside = true)}
+    onpointerleave={() => (pointerInside = false)}
+    onfocusin={() => (keyboardInside = true)}
+    onfocusout={(event) =>
+      (keyboardInside =
+        event.relatedTarget instanceof Node && workspaceList.contains(event.relatedTarget))}
     class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
     aria-label={m.home_tab_workspaces()}
   >
