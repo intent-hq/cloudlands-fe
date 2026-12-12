@@ -60,7 +60,10 @@ export default async function checkBenchView({ page, app }) {
     const screenshot = bench
       ? process.env.BENCH_VIEW_SCREENSHOT
       : process.env.DEFAULT_VIEW_SCREENSHOT;
-    if (screenshot) await page.screenshot({ path: screenshot });
+    if (screenshot) {
+      await page.locator('[data-palette-results]').waitFor({ state: 'hidden' });
+      await page.screenshot({ path: screenshot, animations: 'disabled' });
+    }
   }
   await editor.click();
   await page.keyboard.press('ControlOrMeta+a');
