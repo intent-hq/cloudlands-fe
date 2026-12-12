@@ -54,6 +54,18 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
     .locator('.tab-content-wrapper[aria-hidden=false] .tiptap[contenteditable=true]:visible')
     .first();
   await editor.fill('Unsent chat draft');
+  // A backward selection exercises both endpoints and the direction of the caret.
+  await page.keyboard.press('End');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowLeft');
+  const selection = () =>
+    editor.evaluate((el) => {
+      const range = window.getSelection();
+      if (!range || !el.contains(range.anchorNode) || !el.contains(range.focusNode)) return null;
+      return [range.toString(), range.anchorOffset, range.focusOffset];
+    });
+  const before = await selection();
+  assert.equal(before?.[0], 'draft');
+  assert(before[1] > before[2]);
   const trigger = () =>
     app.evaluate(({ BrowserWindow }, url) => {
       const renderer = BrowserWindow.getAllWindows()
@@ -103,9 +115,38 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
   await review.waitFor({ state: 'detached', timeout: 5000 });
   assert.equal(await editor.innerText(), 'Unsent chat draft');
   assert(await editor.evaluate((el) => el === document.activeElement));
+  assert.deepEqual(await selection(), before);
+  await bench.getByRole('button', { name: 'Talk to Assistant' }).click();
+  await draft.waitFor({ timeout: 5000 });
+  assert(await draft.evaluate((node) => node === document.activeElement));
+  await page.keyboard.insertText('Typed fallback');
+  assert.equal(await draft.inputValue(), 'Typed fallback');
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await review.waitFor({ state: 'detached', timeout: 5000 });
+  assert.equal(await editor.innerText(), 'Unsent chat draft');
+  assert(await editor.evaluate((node) => node === document.activeElement));
+  assert.deepEqual(await selection(), before);
+  console.log('Microphone button routed typing to review and Cancel restored chat selection.');
+  // The original composer remains mounted while the other agent is selected.
+  await trigger();
+  await draft.waitFor({ timeout: 5000 });
+  await bar.getByText('Agent', { exact: true }).first().click();
+  await selected.waitFor({ timeout: 5000 });
+  await editor.waitFor({ timeout: 5000 });
+  const otherDraft = await editor.innerText();
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await review.waitFor({ state: 'detached', timeout: 5000 });
+  assert(await selected.isVisible());
+  assert.equal(await editor.innerText(), otherDraft);
+  assert(
+    await page.evaluate(() => !document.activeElement?.closest('[aria-hidden=true], [inert]')),
+  );
+  await bar.getByText('Coordinator', { exact: true }).click();
+  await editor.getByText('Unsent chat draft', { exact: true }).waitFor({ timeout: 5000 });
+  console.log('Cancel left the other agent selected and preserved the hidden source draft.');
   await editor.fill('');
   console.log(
-    'Repeated shortcut delivery preserved review and chat drafts. Escape restored focus.',
+    'Repeated shortcut delivery preserved review and chat drafts. Escape restored focus and backward selection.',
   );
   console.log(
     'Voice context stayed fixed until retargeted. Clear preserved typed text. Cancel closed review.',

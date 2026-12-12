@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import Fa from 'svelte-fa';
   import { faMicrophone } from '@fortawesome/free-solid-svg-icons';
   import { m } from '$shared/paraglide/messages.js';
@@ -53,7 +53,54 @@
       savingShortcut = false;
     }
   }
-  let source: HTMLElement | null = null;
+  let reviewInput = $state<HTMLTextAreaElement | null>(null);
+  let restoreSource: (() => void) | undefined;
+  function captureSource() {
+    const source = document.activeElement;
+    if (!(source instanceof HTMLElement)) return;
+    const selection = window.getSelection();
+    const range =
+      source.isContentEditable &&
+      selection?.rangeCount &&
+      source.contains(selection.anchorNode) &&
+      source.contains(selection.focusNode)
+        ? selection.getRangeAt(0).cloneRange()
+        : null;
+    const backwards =
+      range &&
+      selection?.anchorNode === range.endContainer &&
+      selection.anchorOffset === range.endOffset;
+    return () => {
+      if (
+        !source.isConnected ||
+        !source.getClientRects().length ||
+        source.closest('[inert], [aria-hidden="true"]')
+      )
+        return;
+      source.focus({ preventScroll: true });
+      if (
+        !range ||
+        document.activeElement !== source ||
+        !source.contains(range.commonAncestorContainer)
+      )
+        return;
+      const { startContainer, startOffset, endContainer, endOffset } = range;
+      if (backwards)
+        window
+          .getSelection()
+          ?.setBaseAndExtent(endContainer, endOffset, startContainer, startOffset);
+      else
+        window
+          .getSelection()
+          ?.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset);
+    };
+  }
+  function closeReview() {
+    open = false;
+    const restore = restoreSource;
+    restoreSource = undefined;
+    restore?.();
+  }
   const recording = createDictationTest({
     source: 'assistant',
     deviceId: loadVoiceInputDevicePreference,
@@ -64,19 +111,21 @@
   });
   export function start(lastActive = false) {
     if (open) return;
-    source = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    restoreSource = captureSource();
     context = captureContext();
     if (context) context = { ...context, lastActive };
     text = '';
     error = '';
     open = true;
+    void tick().then(() => {
+      if (open) reviewInput?.focus({ preventScroll: true });
+    });
     if (available) recording.start();
   }
   function cancel() {
     if (sending) return;
     recording.cancel();
-    open = false;
-    source?.focus({ preventScroll: true });
+    closeReview();
   }
   async function submit() {
     if (sending || !text.trim() || ['starting', 'recording', 'transcribing'].includes(test.phase))
@@ -90,8 +139,7 @@
       }
       await send(text.trim(), context);
       recording.cancel();
-      open = false;
-      source?.focus({ preventScroll: true });
+      closeReview();
     } catch {
       error = m.bench_voice_text3();
     } finally {
@@ -122,6 +170,15 @@
   <Button
     variant="ghost"
     size="icon-compact"
+    onmousedown={(event) => {
+      // Keep the editor selection intact until start captures it on click.
+      if (
+        event.button === 0 &&
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement.isContentEditable
+      )
+        event.preventDefault();
+    }}
     onclick={() => start()}
     aria-label={m.bench_voice_text9()}
     title={m.bench_voice_text9()}><Fa icon={faMicrophone} /></Button
@@ -189,7 +246,13 @@
       <p>{m.bench_voice_text18()}</p>
       {#if shortcutError}<p role="alert">{shortcutError}</p>{/if}
     </details>
-    <label>{m.bench_voice_text19()}<Textarea bind:value={text} disabled={sending} /></label>
+    <label
+      >{m.bench_voice_text19()}<Textarea
+        bind:ref={reviewInput}
+        bind:value={text}
+        disabled={sending}
+      /></label
+    >
     {#if error}<p role="alert">{error}</p>{/if}
     <Button
       onclick={submit}
