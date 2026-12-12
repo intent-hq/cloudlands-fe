@@ -332,6 +332,9 @@ export default defineConfig(({ command, mode, isPreview }, testOverrides = {}) =
   const env = loadEnv(mode, __dirname, '');
 
   const webDefines = {};
+  if (useIntentdBridge) {
+    webDefines['import.meta.env.VITE_BENCH_PORT'] = JSON.stringify(process.env.DEV_PORT || '5190');
+  }
   const isProductionWebBuild = isWebBuild && mode === 'production';
   const browserWsUrl = env.VITE_INTENTD_WS_URL || (useIntentdBridge ? '/intentd/ws' : '');
   const hasBuildTimeBrowserWsUrl = !isProductionWebBuild && Boolean(browserWsUrl);

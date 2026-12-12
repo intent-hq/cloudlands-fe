@@ -30,6 +30,7 @@
   import { createPanelTerminalRequested } from '$store/renderer/slices/terminals/terminals-slice';
   import { openWorkspaceBrowser } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { selectBenchRows } from './bench-selectors';
+  import BenchHostMenu from './BenchHostMenu.svelte';
 
   let {
     workspaceId,
@@ -166,6 +167,7 @@
       {#if unread.length}<span class="ml-auto tabular-nums">{unread.length}</span>{/if}
     </Button>
   </div>
+  <BenchHostMenu />
   <nav class="min-h-0 flex-1 overflow-y-auto" aria-label={m.home_tab_workspaces()}>
     {#each [true, false] as pinned}
       {@const section = matches.filter((row) => row.pinned === pinned)}

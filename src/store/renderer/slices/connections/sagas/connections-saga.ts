@@ -364,7 +364,11 @@ async function invokeOpenConnection(params: OpenConnectionParams): Promise<OpenC
       undefined,
       pageHost.backendId === null,
       // Switch to lands on the host's Settings → Machines, as in the desktop app.
-      params.switchTo ? `/settings?tab=${SWITCH_TO_SETTINGS_TAB}` : '/',
+      params.switchTo
+        ? `/settings?tab=${SWITCH_TO_SETTINGS_TAB}`
+        : new URLSearchParams(globalThis.location?.search).get('bench') === '1'
+          ? '/?bench=1'
+          : '/',
     );
   }
   const api = getApi();
