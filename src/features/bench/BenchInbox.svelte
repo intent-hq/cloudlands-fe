@@ -79,7 +79,8 @@
             variant="ghost"
             class="min-w-0 flex-1 justify-start"
             onclick={async (event) => {
-              trigger = event.currentTarget;
+              trigger =
+                event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
               if (item.agentId)
                 store.dispatch(setHomePreviewAgent(item.workspace.id, item.agentId));
               selectedId = item.id;
