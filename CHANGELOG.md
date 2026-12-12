@@ -4,6 +4,15 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.459.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.459.1...v2.459.2) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.434 ([#5739](https://github.com/intent-hq/cloudlands-fe/issues/5739)) ([fc8a688](https://github.com/intent-hq/cloudlands-fe/commit/fc8a688d1c2495d48f28bebd55c2bc2f76d958cd))
+* **files:** run scripts in HTML file previews ([#5671](https://github.com/intent-hq/cloudlands-fe/issues/5671)) ([92f9343](https://github.com/intent-hq/cloudlands-fe/commit/92f9343b9105fb5cb96a5fc8e55f7649a9bdfc90))
+* **store:** type-check createSelector parameters that have a default ([#5733](https://github.com/intent-hq/cloudlands-fe/issues/5733)) ([0608bed](https://github.com/intent-hq/cloudlands-fe/commit/0608bedbf08f78dff78f8a87356517107eef8566))
+
 ## [2.459.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.459.0...v2.459.1) (2026-12-12)
 
 
