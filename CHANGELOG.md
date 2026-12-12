@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.460.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.6...v2.460.7) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* **machine-rail:** dim the rail under the command palette and media lightbox ([#5757](https://github.com/intent-hq/cloudlands-fe/issues/5757)) ([4ef399f](https://github.com/intent-hq/cloudlands-fe/commit/4ef399fb580c8b99b576f791750722edf27dffb7))
+
 ## [2.460.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.5...v2.460.6) (2026-12-12)
 
 
