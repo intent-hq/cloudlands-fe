@@ -256,7 +256,11 @@
   let suppressResizeCommitMotion = $state(false);
   let resizeCommitMotionFrame: number | null = null;
   const layoutMotionEnabled = $derived(
-    lifecycleMotionReady && !isResizing && !suppressLayoutMotion && !suppressResizeCommitMotion,
+    !narrowTools &&
+      lifecycleMotionReady &&
+      !isResizing &&
+      !suppressLayoutMotion &&
+      !suppressResizeCommitMotion,
   );
 
   function resizePanelChild(
@@ -908,6 +912,7 @@
 
   .bench-overlay-host > .panel-split-child {
     position: absolute;
+    z-index: 0;
     inset: 0;
   }
 

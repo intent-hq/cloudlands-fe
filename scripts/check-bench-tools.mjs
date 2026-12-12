@@ -255,9 +255,18 @@ async function checkTools(app, page, userDataDir, url) {
     await toolPanel.locator('[role=tab][aria-selected=true]').first().click({ timeout: 5000 });
     await resize(800, 600);
     await workspace.locator('[data-bench-tool-overlay]').waitFor({ timeout: 5000 });
+    await toolPanel.evaluate(async (panel) => {
+      const overlay = panel.closest('[data-bench-tool-overlay]');
+      await Promise.all(
+        overlay.getAnimations().map((animation) => animation.finished.catch(() => {})),
+      );
+    });
+    await toolPanel
+      .getByRole('button', { name: 'Collapse panel', exact: true })
+      .click({ trial: true, timeout: 5000 });
     const box = await toolPanel.boundingBox();
     const rail = await workspace.locator('[data-workspace-sidebar-rail-shell]').boundingBox();
-    assert(box && rail && box.x + box.width <= rail.x + 1);
+    assert(box && rail && box.x + box.width <= rail.x + 1, JSON.stringify({ box, rail }));
     if (process.env.BENCH_TOOLS_SCREENSHOT)
       await page.screenshot({
         path: process.env.BENCH_TOOLS_SCREENSHOT + '.narrow.png',
