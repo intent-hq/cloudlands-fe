@@ -827,6 +827,14 @@ async function createFrameWindow(opts: {
   else if (opts.maximize) window.maximize();
   // The rail owner loads the frame page itself, once the shown machine has loaded.
   const contents = openFrameMachines(window, opts.machines, opts.selectedId);
+  const selectedRoute = opts.machines.find((machine) => machine.id === opts.selectedId)?.route;
+  if (
+    contents &&
+    selectedRoute &&
+    new URLSearchParams(selectedRoute.split('?')[1]).get('bench') === '1'
+  ) {
+    benchFrames.add(contents);
+  }
   return { window, contents };
 }
 
@@ -1117,6 +1125,22 @@ function showInFrame(
  */
 export async function openOrFocusWindowsForBackend(backendId: string): Promise<void> {
   await openOrFocusMachine(backendId, true);
+}
+
+const benchFrames = new WeakSet<Electron.WebContents>();
+
+export async function openOrFocusBench(backendId: string): Promise<void> {
+  for (const frame of getAppWindows()) {
+    if (frame.isDestroyed() || !getMachineRailSession(frame)?.machineIds.includes(backendId))
+      continue;
+    const contents = rendererFor(frame, backendId);
+    if (!contents || contents.isDestroyed() || !benchFrames.has(contents)) continue;
+    selectFrameMachine(frame, backendId);
+    bringToFront(frame);
+    return;
+  }
+  const opened = await openMachineFrame({ machineId: backendId, route: '/?bench=1' });
+  bringToFront(opened.window);
 }
 
 /**

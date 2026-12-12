@@ -505,6 +505,15 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('openBackendWindow connect-before-open', () => {
+  it('opens the connected host in Bench without focusing its standard window', async () => {
+    const { mod, openOrFocus } = await loadModule();
+    const openBench = vi.fn();
+    mod.__setBackendWindowHooksForTesting({ openOrFocus, openBench });
+    await mod.openBackendWindow('remote-1', { bench: true });
+    expect(openBench).toHaveBeenCalledWith('remote-1');
+    expect(openOrFocus).not.toHaveBeenCalled();
+  });
+
   it('routes an invitation through its original window before considering a new window', async () => {
     const { mod, openOrFocus } = await loadModule();
     const openInWindow = vi.fn(async () => true);

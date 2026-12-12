@@ -1436,6 +1436,7 @@ interface BackendWindowHooks {
   showAgent?(backendId: string, agent: ConnectionAgentTarget): void | Promise<void>;
   showHostsSettings?(backendId: string): void | Promise<void>;
   openOrFocus?(backendId: string): void | Promise<void>;
+  openBench?(backendId: string): void | Promise<void>;
   ensureLocalWindowBeforeClose?(backendId: string): void | Promise<void>;
   closeForBackend?(backendId: string): void | Promise<void>;
   coalesceSelfBackend?(backendId: string): void | Promise<void>;
@@ -1456,6 +1457,10 @@ const defaultWindowHooks: BackendWindowHooks = {
   async showHostsSettings(backendId) {
     const { showHostsSettingsInBackendWindow } = await import('../../../main/window');
     showHostsSettingsInBackendWindow(backendId);
+  },
+  async openBench(backendId) {
+    const { openOrFocusBench } = await import('../../../main/window');
+    await openOrFocusBench(backendId);
   },
   async openOrFocus(backendId) {
     const mod = (await import('../../../main/window')) as unknown as {
@@ -4560,6 +4565,7 @@ export function openBackendWindow(
     agent?: ConnectionAgentTarget;
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
+    bench?: boolean;
   },
 ): Promise<{ id: string }> {
   return enqueueConnectionOperation((owner) => performOpenBackendWindowOwned(id, options, owner));
@@ -4576,6 +4582,7 @@ function performOpenBackendWindowOwned(
     agent?: ConnectionAgentTarget;
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
+    bench?: boolean;
   },
   parent?: PoolOwner,
 ): Promise<{ id: string }> {
@@ -4668,6 +4675,7 @@ async function performOpenBackendWindowOriginal(
     agent?: ConnectionAgentTarget;
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
+    bench?: boolean;
   },
   owner?: PoolOwner,
 ): Promise<{ id: string }> {
@@ -4720,6 +4728,10 @@ async function performOpenBackendWindowOriginal(
     )
       return { id };
     if (options?.mayOpen && !options.mayOpen()) throw new Error('Invitation is no longer current');
+    if (options?.bench && windowHooks.openBench) {
+      await windowHooks.openBench(id);
+      return { id };
+    }
     await windowHooks.openOrFocus?.(id);
     if (options?.workspaceId && (!options.mayOpen || options.mayOpen()))
       await windowHooks.showWorkspace?.(id, options.workspaceId);
@@ -5884,7 +5896,7 @@ function registerConnectionsHandlers(): void {
     CONNECTIONS.OPEN,
     createValidatedHandler(
       ConnectionsOpenSchema,
-      async (event, { id, agent, switchTo }) => {
+      async (event, { id, agent, switchTo, bench }) => {
         const allowed = captureCollaborationPolicy(event.sender?.id ?? null);
         const invited = (await guestSessionsStore.findById(id)) !== null;
         const mayOpen = () => allowed() && !event.sender.isDestroyed();
@@ -5894,6 +5906,7 @@ function registerConnectionsHandlers(): void {
             ...(invited ? { mayOpen } : {}),
             ...(agent ? { agent } : {}),
             ...(switchTo ? { switchTo } : {}),
+            ...(bench && !agent && !switchTo ? { bench } : {}),
           });
           return { status: 'opened', id: opened.id } satisfies OpenConnectionResult;
         } catch (error) {

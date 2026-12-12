@@ -49,7 +49,7 @@
       return;
     }
     try {
-      const result = await store.dispatch(openConnectionRequested(id));
+      const result = await store.dispatch(openConnectionRequested(id, undefined, undefined, true));
       if (result.status === 'secret-unavailable')
         error = m.hud_backendMenu_secretUnavailable_error({ label });
     } catch {

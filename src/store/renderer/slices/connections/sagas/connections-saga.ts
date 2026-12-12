@@ -366,7 +366,7 @@ async function invokeOpenConnection(params: OpenConnectionParams): Promise<OpenC
       // Switch to lands on the host's Settings → Machines, as in the desktop app.
       params.switchTo
         ? `/settings?tab=${SWITCH_TO_SETTINGS_TAB}`
-        : new URLSearchParams(globalThis.location?.search).get('bench') === '1'
+        : params.bench
           ? '/?bench=1'
           : '/',
     );
@@ -761,7 +761,7 @@ function* rotateConnectionSecret(
 }
 
 function* openConnection(action: ReturnType<typeof openConnectionRequested>): SagaGenerator<void> {
-  const [id, agent, switchTo] = action.payload;
+  const [id, agent, switchTo, bench] = action.payload;
   let settled = false;
   yield* put(openOperationStarted(id));
   try {
@@ -786,6 +786,7 @@ function* openConnection(action: ReturnType<typeof openConnectionRequested>): Sa
       id,
       ...(agent ? { agent } : {}),
       ...(switchTo ? { switchTo } : {}),
+      ...(bench ? { bench } : {}),
     });
     yield* put(openOperationSettled(id));
     yield* put(action.success(result));

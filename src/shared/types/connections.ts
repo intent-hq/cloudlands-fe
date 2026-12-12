@@ -504,6 +504,7 @@ export interface ConnectionAgentTarget {
 
 export interface OpenConnectionParams {
   id: string;
+  bench?: true;
   /** Open this agent once the window shows (the recent-agent switcher). */
   agent?: ConnectionAgentTarget;
   /**
