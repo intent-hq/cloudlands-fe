@@ -151,8 +151,8 @@ export default async function checkBenchHost({ app, page: initial }) {
         .filter({ hasText: agentTitle });
       await agent.click({ button: 'right', timeout });
       const menuAction = page
-        .getByText('Retire Agent', { exact: true })
-        .and(page.locator(':not(dialog *, [role=dialog] *, [role=alertdialog] *)'));
+        .getByRole('menu', { name: 'Actions' })
+        .getByText('Retire Agent', { exact: true });
       await menuAction.click({ timeout });
       const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
       await cancel.click({ timeout });
