@@ -5,7 +5,7 @@ import { createLogger } from '$lib/utils/client-logger';
 import { m } from '$shared/paraglide/messages.js';
 import { ROOT_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { selectFocusedPanelId } from '../../panel-layout/panel-layout-selectors';
-import { openTab } from '../../panel-layout/panel-layout-slice';
+import { openTab, openTabInAdjacentOrSplit } from '../../panel-layout/panel-layout-slice';
 import {
   selectIsWorkspaceCollaborator,
   selectWorkspaceActionContext,
@@ -138,14 +138,14 @@ function* openPanelTerminalTab(
   terminalId: string,
   title: string,
   targetPanelId: string | undefined,
+  placement?: 'adjacent',
 ): SagaGenerator<void> {
   const panelId = targetPanelId ?? (yield* selectFocusedPanelId.effect(workspaceId));
+  const tab = { type: 'terminal' as const, title, terminalId, closable: true };
   yield* put(
-    openTab(
-      workspaceId,
-      { type: 'terminal', title, terminalId, closable: true },
-      panelId ?? undefined,
-    ),
+    placement === 'adjacent' && panelId
+      ? openTabInAdjacentOrSplit(workspaceId, tab, panelId, { force: true })
+      : openTab(workspaceId, tab, panelId ?? undefined),
   );
 }
 
@@ -154,6 +154,7 @@ function* createPanelTerminal(
   workspaceId: string,
   context: string,
   targetPanelId: string | undefined,
+  placement?: 'adjacent',
 ): SagaGenerator<string | null> {
   try {
     const result: Awaited<ReturnType<typeof appClient.terminals.create>> = yield* call(
@@ -177,6 +178,7 @@ function* createPanelTerminal(
       result.id,
       m.layout_panelLayout_terminal_fallback(),
       targetPanelId,
+      placement,
     );
     return result.id;
   } catch (error) {
@@ -188,13 +190,13 @@ function* createPanelTerminal(
 function* createTerminalWorker(
   action: ReturnType<typeof createPanelTerminalRequested>,
 ): SagaGenerator<void> {
-  const [workspaceId, targetPanelId] = action.payload;
+  const [workspaceId, targetPanelId, placement] = action.payload;
   // `terminal.create` is owner-only (multiplayer w3): the global new-terminal
   // shortcut still dispatches here, so the request is dropped rather than refused.
   if (yield* selectIsWorkspaceCollaborator.effect(workspaceId)) return;
   const context = yield* selectWorkspaceActionContext.effect(workspaceId);
   if (!context) return;
-  yield* createPanelTerminal(workspaceId, context, targetPanelId);
+  yield* createPanelTerminal(workspaceId, context, targetPanelId, placement);
 }
 
 /**

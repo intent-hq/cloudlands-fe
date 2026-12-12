@@ -1,7 +1,9 @@
 <script lang="ts">
   import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { truncatedTitle } from '$lib/actions/observe-overflow';
-  import { onDestroy } from 'svelte';
+  import { getContext, onDestroy } from 'svelte';
+  import { conversationPanelId } from './conversation-panel';
+  const isBench = getContext<() => boolean>('intent-bench-window');
   import { writable } from 'svelte/store';
   import Fa from 'svelte-fa';
   import SidebarGroupHeader from './sidebar/SidebarGroupHeader.svelte';
@@ -131,16 +133,16 @@
     appStore.dispatch(openTerminalOverlay(workspaceId));
   }
 
-  // `openUserTab` activates an equivalent existing terminal/script tab
-  // instead of opening a duplicate (see panel-tab-identity).
+  function openShellTab(title: string, target: { terminalId: string } | { scriptId: string }) {
+    const manager = getPanelLayoutManager(workspaceId);
+    const tab = { type: 'terminal' as const, title, ...target, workspaceId, closable: true };
+    const source = isBench?.() ? conversationPanelId(workspaceId) : undefined;
+    if (source) manager.openTabInAdjacentOrSplit(tab, source, { force: true });
+    else manager.openUserTab(tab);
+  }
+
   function openTerminalInPanel(terminalId: string, title: string) {
-    getPanelLayoutManager(workspaceId).openUserTab({
-      type: 'terminal',
-      title,
-      terminalId,
-      workspaceId,
-      closable: true,
-    });
+    openShellTab(title, { terminalId });
     appStore.dispatch(setTerminalPlacement(workspaceId, terminalId, 'panel'));
     const state = selectWorkspaceTerminalState.select(appStore.state, workspaceId);
     if (state.isOpen && state.selectedScriptId === null && state.activeTerminalId === terminalId) {
@@ -149,13 +151,7 @@
   }
 
   function openScriptInPanel(scriptId: string, title: string) {
-    getPanelLayoutManager(workspaceId).openUserTab({
-      type: 'terminal',
-      title,
-      scriptId,
-      workspaceId,
-      closable: true,
-    });
+    openShellTab(title, { scriptId });
     appStore.dispatch(setTerminalPlacement(workspaceId, scriptId, 'panel'));
     const state = selectWorkspaceTerminalState.select(appStore.state, workspaceId);
     if (state.isOpen && state.selectedScriptId === scriptId) {

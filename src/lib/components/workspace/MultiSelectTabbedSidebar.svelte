@@ -66,7 +66,9 @@
   import { selectGitRoots } from '$store/renderer/slices/git-roots/git-roots-selectors';
   import { constructPrUrl, legacyWorkspacePullRequest } from './sidebar/sidebar-changes-utils';
   import { selectReviewMonitors } from '$store/renderer/slices/pr-monitor/pr-monitor-selectors';
-  import { onMount, tick, untrack, type Snippet } from 'svelte';
+  import { getContext, onMount, tick, untrack, type Snippet } from 'svelte';
+  import { conversationPanelId } from './conversation-panel';
+  const isBench = getContext<() => boolean>('intent-bench-window');
   import { prefersReducedMotion } from '$lib/utils/reduced-motion';
   import { writable } from 'svelte/store';
   import SidebarActionIcon from './sidebar/SidebarActionIcon.svelte';
@@ -106,7 +108,10 @@
     selectNotesLoading,
   } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
   import { openWorkspaceDiff } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
-  import { createTerminalRequested } from '$store/renderer/slices/terminals/terminals-slice';
+  import {
+    createPanelTerminalRequested,
+    createTerminalRequested,
+  } from '$store/renderer/slices/terminals/terminals-slice';
   import {
     setMultiSelectSidebarSelectedTabs,
     setWorkspaceNoteExpanded,
@@ -378,11 +383,18 @@
   }
 
   function createBrowser() {
-    panelLayoutManager.openBrowserPanel();
+    const source = isBench?.() ? conversationPanelId(panelLayoutId) : undefined;
+    if (source) panelLayoutManager.openBrowserPanel(undefined, undefined, source);
+    else panelLayoutManager.openBrowserPanel();
   }
 
   function createTerminal() {
-    appStore.dispatch(createTerminalRequested(workspaceId));
+    const source = isBench?.() ? conversationPanelId(panelLayoutId) : undefined;
+    appStore.dispatch(
+      source
+        ? createPanelTerminalRequested(workspaceId, source, 'adjacent')
+        : createTerminalRequested(workspaceId),
+    );
   }
 
   const stagedChanges$ = selectStagedWorkingChanges(workspaceIdStore);
