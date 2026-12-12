@@ -13,6 +13,7 @@ import {
   exitPackagedApp,
   getSmokeWorkspace,
   selectSidebarSection,
+  ACTIVE_WORKING_INDICATOR_SELECTOR,
 } from './build-smoke-helpers';
 
 const artifactPhase = process.env.EDITORIAL_ARTIFACT_PHASE ?? 'current';
@@ -399,7 +400,7 @@ test.describe('Build Smoke — Editorial Workspace Shell', () => {
 
     await waitForAgentNotStreaming(page, workspaceId, 90_000);
     const assistantMessages = page.locator(
-      '.tab-content-wrapper:not(.hidden) [data-message-role="assistant"].message-nav-target',
+      '.tab-content-wrapper:not(.hidden) [data-message-id][data-message-role="assistant"]',
     );
     const assistantCount = await assistantMessages.count();
     const streamingBehavior = setMockAgentBehavior({
@@ -414,7 +415,9 @@ test.describe('Build Smoke — Editorial Workspace Shell', () => {
       process.env.MOCK_AGENT_BEHAVIOR = value;
     }, streamingBehavior.MOCK_AGENT_BEHAVIOR);
     await sendFollowUpMessage(page, 'Verify the active streaming layout.');
-    await expect(page.getByTestId('streaming-status-thinking')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(ACTIVE_WORKING_INDICATOR_SELECTOR).first()).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(page.getByRole('button', { name: 'Stop streaming' })).toBeVisible();
     await expectConversationGeometry();
     await capture('conversation-desktop-light-streaming');

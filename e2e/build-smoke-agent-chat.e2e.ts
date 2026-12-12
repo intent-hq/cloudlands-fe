@@ -22,6 +22,7 @@ import {
   exitPackagedApp,
   openAgentsSidebarPanel,
   openAgentChat,
+  ACTIVE_WORKING_INDICATOR_SELECTOR,
 } from './build-smoke-helpers';
 
 const SCREENSHOT_DIR = path.join(process.cwd(), 'e2e-reports', 'build-smoke');
@@ -99,9 +100,9 @@ test.describe('Build Smoke — Agent Chat UI', () => {
       const agentId = await agentCard.getAttribute('data-agent-id');
       await openAgentChat(page, agentId!);
 
-      // 3. Thinking indicator appears
-      await page.waitForSelector('[data-testid="streaming-status-thinking"]', { timeout: 15_000 });
-      console.log('✅ Thinking indicator appeared');
+      // 3. Working/thinking indicator appears
+      await page.waitForSelector(ACTIVE_WORKING_INDICATOR_SELECTOR, { timeout: 15_000 });
+      console.log('✅ Working/thinking indicator appeared');
 
       // 4. Streaming indicator appears (during chunked response)
       await page.waitForSelector('[data-streaming="true"], [data-agent-status="streaming"]', {
@@ -123,10 +124,10 @@ test.describe('Build Smoke — Agent Chat UI', () => {
       expect(messageText).toContain('Processing your request');
       console.log('✅ Assistant message rendered:', messageText?.substring(0, 50));
 
-      // 8. Thinking/streaming indicators are gone
+      // 8. Working/thinking/streaming indicators are gone
       const streamingVisible = await page
         .locator(
-          '[data-streaming="true"], [data-agent-status="streaming"], [data-testid="streaming-status-thinking"]',
+          `[data-streaming="true"], [data-agent-status="streaming"], ${ACTIVE_WORKING_INDICATOR_SELECTOR}`,
         )
         .first()
         .isVisible({ timeout: 2_000 })
