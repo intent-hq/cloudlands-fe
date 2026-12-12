@@ -125,6 +125,19 @@ export default async function checkBenchDrafts({ page }) {
     { timeout: 3000 },
   );
   await shortcut.focus({ timeout: 5000 });
+  const shortcuts = bar.getByRole('navigation').getByRole('button');
+  for (const [key, expected] of [
+    ['Home', shortcuts.first()],
+    ['ArrowLeft', shortcuts.last()],
+    ['ArrowRight', shortcuts.first()],
+    ['End', shortcuts.last()],
+  ]) {
+    await page.keyboard.press(key);
+    assert(await expected.evaluate((node) => node === document.activeElement), key);
+    assert.equal(await first.getAttribute('aria-selected'), 'true');
+    assert.equal(await agentTab.count(), 0);
+  }
+  await shortcut.focus();
   await page.keyboard.press('Enter');
   await agentTab.waitFor({ timeout: 5000 });
   await shortcut.waitFor({ state: 'detached', timeout: 5000 });

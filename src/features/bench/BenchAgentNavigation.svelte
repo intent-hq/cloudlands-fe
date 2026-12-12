@@ -1,5 +1,6 @@
 <script lang="ts">
   import { isBenchDirectAgent } from './bench-direct-agent';
+  import { resolveWorkspaceTabKeyAction } from '$lib/components/layout/workspace-tab-strip-keys';
   import { untrack } from 'svelte';
   import { writable } from 'svelte/store';
   import { Button } from '$lib/components/ui/button';
@@ -35,6 +36,32 @@
     $agents.filter((agent) => isBenchDirectAgent(agent) && !openIds.has(agent.id)),
   );
 
+  function navigateShortcut(event: KeyboardEvent, agentId: string) {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
+    const action = resolveWorkspaceTabKeyAction(
+      event,
+      directAgents.map((agent) => agent.id),
+      agentId,
+    );
+    if (action?.kind !== 'select' || !(event.currentTarget instanceof HTMLElement)) return;
+    const target = event.currentTarget
+      .closest('nav')
+      ?.querySelector<HTMLElement>(`[data-bench-reopen="${CSS.escape(action.targetId)}"]`);
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'instant' });
+  }
+
   function openAgent(agentId: string, event: MouseEvent) {
     const bar =
       event.detail === 0 && event.currentTarget instanceof HTMLElement
@@ -67,6 +94,8 @@
         size="sm"
         class="max-w-48 shrink-0"
         title={agent.name}
+        data-bench-reopen={agent.id}
+        onkeydown={(event) => navigateShortcut(event, agent.id)}
         onclick={(event) => openAgent(agent.id, event)}
       >
         <span class="truncate" class:font-semibold={agent.hasUnread}>{agent.name}</span>
