@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isBenchDirectAgent } from './bench-direct-agent';
   import { untrack } from 'svelte';
   import { writable } from 'svelte/store';
   import { Button } from '$lib/components/ui/button';
@@ -31,10 +32,7 @@
     ),
   );
   const directAgents = $derived(
-    $agents.filter(
-      (agent) =>
-        !agent.retiredAt && !agent.parentAgentId && !agent.isBackground && !openIds.has(agent.id),
-    ),
+    $agents.filter((agent) => isBenchDirectAgent(agent) && !openIds.has(agent.id)),
   );
 
   function openAgent(agentId: string, event: MouseEvent) {

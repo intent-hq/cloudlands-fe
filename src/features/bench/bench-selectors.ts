@@ -1,3 +1,4 @@
+import { isBenchDirectAgent } from './bench-direct-agent';
 import { WorkspaceStatus } from '$shared/types';
 import { store } from '$store/renderer/store';
 import { selectPinnedWorkspaceIds } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
@@ -16,9 +17,7 @@ export const selectBenchRows = store.createSelector((state) => {
   return workspaces
     .map((workspace) => {
       const { id, title, attention } = workspace;
-      const agents = selectForegroundWorkspaceAgents
-        .select(state, id)
-        .filter((agent) => !agent.retiredAt);
+      const agents = selectForegroundWorkspaceAgents.select(state, id).filter(isBenchDirectAgent);
       const unread = agents
         .filter((agent) => agent.hasUnread)
         .map((agent) => ({ id: agent.id, name: agent.name }));
