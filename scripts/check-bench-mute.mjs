@@ -54,20 +54,37 @@ export default async function checkBenchMute({ page }) {
   assert.equal(await mute.getAttribute('aria-checked'), 'false');
   await choose(resume);
   await clock.waitFor({ state: 'detached', timeout: 5000 });
-  await page.clock.install();
   await openMenu();
   await choose(snooze);
   await clock.waitFor({ timeout: 5000 });
-  await page.clock.fastForward('59:00');
+  const duration = await page.evaluate(() => {
+    const storage = window.localStorage;
+    const key = Object.keys(storage).find((name) => name.startsWith('bench.sections:'));
+    if (!key) throw new Error('Missing personal sections');
+    const previous = storage.getItem(key);
+    const state = JSON.parse(previous);
+    const ids = Object.keys(state.snoozedUntil);
+    if (ids.length !== 1) throw new Error('Expected one snoozed workspace');
+    const remaining = state.snoozedUntil[ids[0]] - Date.now();
+    state.snoozedUntil[ids[0]] = Date.now() + 1500;
+    const value = JSON.stringify(state);
+    storage.setItem(key, value);
+    window.dispatchEvent(
+      new window.StorageEvent('storage', { key, oldValue: previous, newValue: value }),
+    );
+    return remaining;
+  });
+  assert(duration > 3590000 && duration <= 3600000);
   assert(await clock.isVisible());
-  await page.clock.fastForward('02:00');
   await clock.waitFor({ state: 'detached', timeout: 5000 });
   await openMenu();
   await snooze.waitFor({ timeout: 5000 });
   assert.equal(await follow.getAttribute('aria-checked'), 'true');
   assert.equal(await mute.getAttribute('aria-checked'), 'false');
   await choose(follow);
-  console.log('Snooze was active after 59 minutes and expired automatically by minute 61.');
+  console.log(
+    'Verified the one-hour deadline and automatic expiry with a shortened test deadline.',
+  );
   console.log('Workspace snooze survived reload and resumed without changing mute or follow.');
   console.log('Mute survived reload on one workspace and unmute preserved its follow setting.');
 }
