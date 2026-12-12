@@ -249,25 +249,13 @@
                   <div class="diagram-print-fallback-nodes">{printSummary.nodes.join(' · ')}</div>
                 {/if}
                 {#if printSummary.groups.length > 0}
-                  <ul class="diagram-print-fallback-list">
-                    {#each printSummary.groups as groupLine}
-                      <li>{groupLine}</li>
-                    {/each}
-                  </ul>
+                  <div class="diagram-print-fallback-lines">{printSummary.groups.join('\n')}</div>
                 {/if}
                 {#if printSummary.edges.length > 0}
-                  <ul class="diagram-print-fallback-list">
-                    {#each printSummary.edges as edgeLine}
-                      <li>{edgeLine}</li>
-                    {/each}
-                  </ul>
+                  <div class="diagram-print-fallback-lines">{printSummary.edges.join('\n')}</div>
                 {/if}
                 {#if printSummary.states.length > 0}
-                  <ul class="diagram-print-fallback-list">
-                    {#each printSummary.states as stateLine}
-                      <li>{stateLine}</li>
-                    {/each}
-                  </ul>
+                  <div class="diagram-print-fallback-lines">{printSummary.states.join('\n')}</div>
                 {/if}
               </div>
             {/if}
@@ -316,9 +304,9 @@
       margin-top: var(--space-1);
     }
 
-    .diagram-print-fallback-list {
-      margin: var(--space-1) 0 0;
-      padding-left: var(--space-4);
+    .diagram-print-fallback-lines {
+      margin-top: var(--space-1);
+      white-space: pre-wrap;
     }
   }
 </style>

@@ -671,8 +671,8 @@ describe('note-diagram-admission', () => {
     expect(summary.edges).toEqual([
       'Source valid? → Inspect diagram: yes',
       'Source valid? → Inspect error source: no',
-      'Inspect error source ← Source valid?: retry',
-      'Inspect diagram ↔ Inspect error source',
+      'Inspect error source → Source valid?: retry',
+      'Inspect diagram → Inspect error source',
     ]);
     expect(summary.groups).toEqual(['Review loop: Source valid?, Inspect error source']);
     expect(summary.states).toEqual(['Step 1 — Validate — Check diagram syntax first.']);

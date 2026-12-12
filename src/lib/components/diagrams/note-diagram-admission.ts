@@ -76,10 +76,8 @@ export function formatCustomDiagramPrintSummary(
   for (const edge of diagram.model?.edges ?? []) {
     const from = nodeLabelById.get(edge.from) ?? edge.from;
     const to = nodeLabelById.get(edge.to) ?? edge.to;
-    const arrow =
-      edge.flowDirection === 'bidirectional' ? '↔' : edge.flowDirection === 'backward' ? '←' : '→';
     const edgeLabel = edge.label?.trim();
-    edges.push(edgeLabel ? `${from} ${arrow} ${to}: ${edgeLabel}` : `${from} ${arrow} ${to}`);
+    edges.push(edgeLabel ? `${from} → ${to}: ${edgeLabel}` : `${from} → ${to}`);
   }
   const groups: string[] = [];
   for (const group of diagram.model?.groups ?? []) {
