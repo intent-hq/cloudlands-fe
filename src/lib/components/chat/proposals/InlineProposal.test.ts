@@ -193,18 +193,17 @@ vi.mock(
 );
 vi.mock(
   '$store/renderer/slices/provider-settings/provider-settings-selectors',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
-    >()),
-    selectEnabledProviders: () => ({
-      subscribe: (run: (value: Record<string, boolean>) => void) => {
-        run({});
-        return () => {};
-      },
-    }),
-    selectActiveProviderId: () => readable(() => ''),
-  }),
+  async (importOriginal) => {
+    const { createMockSelector } =
+      await import('$store/renderer/utils/test-helpers/selector-runtime');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+      >()),
+      selectEnabledProviders: createMockSelector({}),
+      selectActiveProviderId: createMockSelector(''),
+    };
+  },
 );
 vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),

@@ -17,6 +17,7 @@ export { RATCHET_LINT_DIR_KEY };
  * parser services, or it would count differently from `pnpm lint`.
  */
 export const ratchetedRuleIds = [
+  'no-bare-selector-mock',
   'no-class-name-assertions-in-tests',
   'no-fixed-wait-timeout-in-tests',
   'no-hand-rolled-backend-transport-mock',

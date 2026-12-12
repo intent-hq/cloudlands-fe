@@ -422,19 +422,24 @@ const mockAgentSession$ = writable<
 const enabledProvidersMap$ = writable<Record<string, boolean>>({});
 vi.mock(
   '$store/renderer/slices/provider-settings/provider-settings-selectors',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
-    >()),
-    selectActiveProviderId: () => activeProviderId$,
-    selectEnabledProviders: () => enabledProvidersMap$,
-    selectModelFetchProviderIds: () =>
-      derived(
-        [hasCheckedOnce$, enabledProviderIds$, availableEnabledProviderIds$],
-        ([checked, enabled, available]) => (checked ? available : enabled),
+  async (importOriginal) => {
+    const { createMockSelector } =
+      await import('$store/renderer/utils/test-helpers/selector-runtime');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+      >()),
+      selectActiveProviderId: createMockSelector(() => activeProviderId$),
+      selectEnabledProviders: createMockSelector(() => enabledProvidersMap$),
+      selectModelFetchProviderIds: createMockSelector(() =>
+        derived(
+          [hasCheckedOnce$, enabledProviderIds$, availableEnabledProviderIds$],
+          ([checked, enabled, available]) => (checked ? available : enabled),
+        ),
       ),
-    selectAvailableEnabledProviderIds: () => availableEnabledProviderIds$,
-  }),
+      selectAvailableEnabledProviderIds: createMockSelector(() => availableEnabledProviderIds$),
+    };
+  },
 );
 
 vi.mock('$shared/types/agent-session', () => ({
