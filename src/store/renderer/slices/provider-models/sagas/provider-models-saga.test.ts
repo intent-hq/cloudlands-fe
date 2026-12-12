@@ -36,6 +36,7 @@ import {
   selectProviderModelsCacheEntry,
   selectProviderModelsRequests,
 } from '../provider-models-selectors';
+import { EMPTY_WARNING_RETRY_DELAY_MS } from './provider-models-saga';
 
 const request = vi.mocked(backendRequest);
 const reply = (providerId: string, id: string) => ({
@@ -903,6 +904,82 @@ describe('registered model reload owner: picker catalogs', () => {
       ['models.list', { providerId: 'codex' }],
       ['models.list', { providerId: 'codex' }],
     ]);
+  });
+
+  it('retries once after the negative-cache window when an observed provider returns empty with a warning', async () => {
+    request
+      .mockResolvedValueOnce({
+        providerId: 'codex',
+        source: 'static',
+        models: [],
+        warning:
+          'codex: adapter returned an error: JSON-RPC error -32603: Internal error: {"details":"failed to load workspace requirements: cloud config: authentication failed (HTTP 401)"}',
+        warningKind: 'auth-required',
+      })
+      .mockResolvedValueOnce(reply('codex', 'gpt-5-codex'));
+
+    store.dispatch(providerModelsObserved('picker', ['codex']));
+    await vi.advanceTimersByTimeAsync(50);
+    await settle();
+
+    expect(cache('codex')?.models).toEqual([]);
+    expect(cache('codex')?.warningKind).toBe('auth-required');
+    expect(request.mock.calls).toEqual([['models.list', { providerId: 'codex' }]]);
+
+    // Before the negative-cache window expires, no automatic retry fires.
+    await vi.advanceTimersByTimeAsync(EMPTY_WARNING_RETRY_DELAY_MS - 1_000);
+    expect(request.mock.calls).toHaveLength(1);
+
+    // After the negative-cache window expires, one background retry recovers the list.
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settle();
+    expect(request.mock.calls).toEqual([
+      ['models.list', { providerId: 'codex' }],
+      ['models.list', { providerId: 'codex' }],
+    ]);
+    expect(cache('codex')?.models.map((m) => m.value)).toEqual(['gpt-5-codex']);
+    expect(cache('codex')?.warning).toBeUndefined();
+  });
+
+  it('bounds automatic empty-warning recovery to one retry per episode and skips missing-CLI warnings', async () => {
+    request.mockResolvedValue({
+      providerId: 'codex',
+      source: 'static',
+      models: [],
+      warning: 'codex: authentication failed (HTTP 401)',
+      warningKind: 'auth-required',
+    });
+
+    store.dispatch(providerModelsObserved('picker', ['codex']));
+    await vi.advanceTimersByTimeAsync(50);
+    await settle();
+    expect(request.mock.calls).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(EMPTY_WARNING_RETRY_DELAY_MS);
+    await settle();
+    expect(request.mock.calls).toHaveLength(2);
+
+    // Does not loop endlessly if the retry is still empty.
+    await vi.advanceTimersByTimeAsync(EMPTY_WARNING_RETRY_DELAY_MS * 3);
+    await settle();
+    expect(request.mock.calls).toHaveLength(2);
+
+    // Missing CLI warnings never schedule an automatic retry.
+    request.mockClear();
+    request.mockResolvedValue({
+      providerId: 'claude-code',
+      source: 'static',
+      models: [],
+      warning: 'claude-code: Install claude on the execution host',
+      warningKind: 'cli-missing',
+    });
+    store.dispatch(providerModelsObserved('picker-2', ['claude-code']));
+    await vi.advanceTimersByTimeAsync(50);
+    await settle();
+    expect(request.mock.calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(EMPTY_WARNING_RETRY_DELAY_MS * 2);
+    await settle();
+    expect(request.mock.calls).toHaveLength(1);
   });
 });
 

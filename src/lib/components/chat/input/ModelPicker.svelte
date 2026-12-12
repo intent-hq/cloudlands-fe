@@ -70,7 +70,11 @@
     selectDaemonHealth,
     selectIsDaemonAppOwned,
   } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
-  import { ensureProvidersChecked } from '$store/renderer/slices/agent-availability/agent-availability-slice';
+  import {
+    ensureProvidersChecked,
+    providerLoginRequested,
+  } from '$store/renderer/slices/agent-availability/agent-availability-slice';
+  import type { ModelWarningKind } from '$shared/models/wire-model-info';
   import { selectActiveProviderId } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
   import {
     selectContextDefaultProvider,
@@ -1555,12 +1559,17 @@
   });
 
   // Read the workspace-scoped catalog, including degraded successful responses.
+  const activeProviderWarningKind = $derived.by<ModelWarningKind | undefined>(() => {
+    const providerId = normalizeProviderId(activeBrowseProviderId || preferredBrowseProviderId);
+    if (!providerId) return undefined;
+    return $providerCatalogs$[providerId]?.warningKind ?? $allProviderWarningKinds$[providerId];
+  });
   const activeProviderIssue = $derived.by<ProviderLoadError | null>(() => {
     const providerId = activeBrowseProviderId || preferredBrowseProviderId;
     const error = $providerRequests$[providerId]?.error;
     if (error) return formatProviderLoadError(providerId, error);
     const warning = $providerCatalogs$[providerId]?.warning;
-    if (warning) return formatProviderLoadError(providerId, warning);
+    if (warning) return formatProviderLoadError(providerId, warning, activeProviderWarningKind);
     if (loadError && providerId === effectiveProviderId)
       return formatProviderLoadError(providerId, loadError);
     return null;
@@ -1605,6 +1614,18 @@
     void navigateToSettings({ tab: 'accounts', hash: 'providers' }).catch((error: unknown) => {
       logger.error('Failed to open provider settings from model picker', error);
     });
+  }
+
+  function handleAuthLogin() {
+    if (!$canAdministerHost$) return;
+    const pid = normalizeProviderId(activeBrowseProviderId || preferredBrowseProviderId);
+    if (!pid) return;
+    if (isProviderProfileRef(pid)) {
+      openProviderSettings();
+      return;
+    }
+    dropdownOpen = false;
+    void appStore.dispatch(providerLoginRequested(providerRefBaseId(pid)));
   }
 
   $effect(() => {
@@ -1698,6 +1719,7 @@
       allProviderLoading,
       allProviderErrors,
       allProviderWarnings: $allProviderWarnings$,
+      allProviderWarningKinds: $allProviderWarningKinds$,
       profiles: $providerProfiles$,
     }).filter(
       (group) =>
@@ -1839,6 +1861,26 @@
     }
   });
 
+  // Re-ask the daemon after its 60s negative-cache window when the user opens
+  // the picker (or switches to a tab) on an empty warning-only catalog, so a
+  // renewed token or external `codex login` populates models without a manual refresh.
+  const EMPTY_WARNING_REOPEN_STALE_MS = 60_000;
+  $effect(() => {
+    if (!dropdownOpen || remoteScoped) return;
+    const pid = normalizeProviderId(activeBrowseProviderId || preferredBrowseProviderId);
+    if (!pid) return;
+    const entry = untrack(() => $providerCatalogs$[pid]);
+    const request = untrack(() => $providerRequests$[pid]);
+    if (!entry || entry.models.length > 0 || !entry.warning) return;
+    if (entry.warningKind === 'cli-missing' || entry.warningKind === 'prerequisite-missing') return;
+    if (request?.status === 'loading') return;
+    const fetchedAtMs = Date.parse(entry.fetchedAt);
+    if (!Number.isFinite(fetchedAtMs) || Date.now() - fetchedAtMs < EMPTY_WARNING_REOPEN_STALE_MS) {
+      return;
+    }
+    appStore.dispatch(providerModelsRequested(pid, 'background', workspaceId));
+  });
+
   // The "install Codex CLI" notice lives inside the open picker and only on
   // the Codex tab being browsed: it concerns Codex's list alone, so it must not
   // repeat under every closed picker or on other providers' tabs.
@@ -1867,6 +1909,12 @@
     if ($allProviderStaleFlags$[providerId] && hasCatalogModels(providerId)) return null;
     if ($allProviderWarningKinds$[providerId] !== 'cli-missing') return null;
     return createProviderWarningNotice(providerId, $allProviderWarnings$[providerId]);
+  });
+  const activeProviderAuthRequired = $derived.by(() => {
+    if (remoteScoped) return false;
+    const providerId = normalizeProviderId(activeBrowseProviderId || preferredBrowseProviderId);
+    if (!providerId) return false;
+    return activeProviderWarningKind === 'auth-required';
   });
   // The notice restates the catalog's fallback warning, so drop the generic
   // row for it; a request error on the same provider still gets its own row.
@@ -2988,14 +3036,38 @@
                 />
               </div>
               {#if warning === activeProviderIssue}
-                {@render providerDetailsLink(warning)}
+                <div class="flex shrink-0 items-center gap-2">
+                  {#if activeProviderAuthRequired && $canAdministerHost$}
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      data-testid="model-picker-login-button"
+                      onclick={handleAuthLogin}
+                    >
+                      {m.settings_providers_logIn()}
+                    </Button>
+                  {/if}
+                  {@render providerDetailsLink(warning)}
+                </div>
               {/if}
             </div>
           {/each}
         </div>
       {/if}
       {#if showProviderIssue && activeProviderIssue && !footerProviderWarnings.includes(activeProviderIssue)}
-        <div class="px-(--model-picker-gutter) py-2">
+        <div class="flex items-center gap-2 px-(--model-picker-gutter) py-2">
+          {#if activeProviderAuthRequired && $canAdministerHost$ && displayGroups.length > 0}
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              data-testid="model-picker-login-button"
+              onclick={handleAuthLogin}
+            >
+              {m.settings_providers_logIn()}
+            </Button>
+          {/if}
           {@render providerDetailsLink(activeProviderIssue)}
         </div>
       {/if}
@@ -3513,6 +3585,7 @@
           {hasNoAvailableProvider}
           hostManaged={!$canAdministerHost$}
           onOpenProviderSettings={openProviderSettings}
+          onLogin={activeProviderAuthRequired && $canAdministerHost$ ? handleAuthLogin : undefined}
           onRetry={handleRetry}
         />
       {/if}

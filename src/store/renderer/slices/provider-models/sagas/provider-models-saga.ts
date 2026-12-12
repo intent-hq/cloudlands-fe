@@ -1,6 +1,6 @@
 import { takeLatestFromSelector } from '@themislib/themis/saga';
 import { channel } from 'redux-saga';
-import { call, cancelled, delay, join, put, takeEvery } from 'typed-redux-saga';
+import { all, call, cancelled, delay, join, put, takeEvery } from 'typed-redux-saga';
 import { notify } from '$lib/components/patterns/notify';
 import { m } from '$shared/paraglide/messages.js';
 import { getModelsForProviderForLoadingState } from '../../model/model-utils';
@@ -27,11 +27,25 @@ import type { ProviderModelsRequest, ProviderModelsRequestMode } from '../provid
 import { takeLatestInContext } from '../../../utils/context-saga-effects';
 import { providerModelsContextKey } from '../provider-models-utils';
 import { hostExecutionInvalidated } from '../../host-execution/host-execution-slice';
+import type { ModelWarningKind } from '$shared/models/wire-model-info';
+
+/** @internal Wait past the daemon's 60s `MODELS_NEGATIVE_TTL` before one automatic recovery probe. */
+export const EMPTY_WARNING_RETRY_DELAY_MS = 65_000;
+
+function isRetryableEmptyWarning(warningKind: ModelWarningKind | undefined): boolean {
+  return warningKind !== 'cli-missing' && warningKind !== 'prerequisite-missing';
+}
 
 type CatalogRead = {
   providerId: string;
   workspaceId?: string;
   mode: ProviderModelsRequestMode | null;
+};
+
+type RetrySchedule = {
+  providerId: string;
+  workspaceId?: string;
+  epoch: number | null;
 };
 
 /** One catalog coordinator, composed by the registered modelReloadSaga. */
@@ -47,16 +61,68 @@ export function* providerModelsSaga() {
     }
   >();
   const reads = channel<CatalogRead>();
+  const retries = channel<RetrySchedule>();
   // Pending debounce admissions, not catalog state. Retain additions across
   // membership bursts, and remember which request existed when each arrived.
   const pendingObservations = new Map<
     string,
     { providerId: string; workspaceId?: string; requestId?: string }
   >();
+  // Metadata only; `retryWatcher` (takeLatestInContext) owns retry task lifetime.
+  const scheduledRetries = new Map<string, { providerId: string; workspaceId?: string }>();
+  const autoRetriedKeys = new Set<string>();
+
+  function* cancelAutoRetry(key: string) {
+    const entry = scheduledRetries.get(key);
+    if (!entry) return;
+    scheduledRetries.delete(key);
+    yield* put(retries, { ...entry, epoch: null });
+  }
+
+  function* cancelAllAutoRetries() {
+    const entries = [...scheduledRetries.values()];
+    scheduledRetries.clear();
+    autoRetriedKeys.clear();
+    for (const entry of entries) {
+      yield* put(retries, { ...entry, epoch: null });
+    }
+  }
+
+  function* scheduleAutoRetry(
+    key: string,
+    providerId: string,
+    workspaceId: string | undefined,
+    epoch: number,
+  ) {
+    if (autoRetriedKeys.has(key)) return;
+    scheduledRetries.set(key, { providerId, workspaceId });
+    yield* put(retries, { providerId, workspaceId, epoch });
+  }
+
+  function* retryAfterNegativeTtl({ providerId, workspaceId, epoch }: RetrySchedule) {
+    if (epoch === null) return;
+    const key = providerModelsContextKey(providerId, workspaceId);
+    try {
+      yield* delay(EMPTY_WARNING_RETRY_DELAY_MS);
+      scheduledRetries.delete(key);
+      if ((yield* selectProviderModelsClearEpoch.effect()) !== epoch) return;
+      const observed = yield* selectObservedModelProviders.effect();
+      if (!observed[key]) return;
+      const cached = yield* selectProviderModelsCacheEntry.effect(providerId, workspaceId);
+      if (!cached || cached.models.length > 0 || !cached.warning) return;
+      if (!isRetryableEmptyWarning(cached.warningKind)) return;
+      autoRetriedKeys.add(key);
+      yield* put(providerModelsRequested(providerId, 'background', workspaceId));
+    } finally {
+      if (yield* cancelled()) scheduledRetries.delete(key);
+    }
+  }
 
   function* load({ providerId, workspaceId, mode }: CatalogRead) {
     if (mode === null) return;
     const key = providerModelsContextKey(providerId, workspaceId);
+    yield* call(cancelAutoRetry, key);
+    if (mode === 'refresh' || mode === 'retry') autoRetriedKeys.delete(key);
     const flight = { providerId, workspaceId, mode, invalidated: false };
     flights.set(key, flight);
     try {
@@ -92,6 +158,15 @@ export function* providerModelsSaga() {
             yield* put(setLoadingStateForProvider({ ...labels, providerId, status: 'success' }));
           }
           yield* put(providerModelsRequestSettled({ ...request, status: 'success' }));
+          if (result.models.length > 0) {
+            autoRetriedKeys.delete(key);
+          } else if (
+            request.mode !== 'silentRetry' &&
+            result.warning &&
+            isRetryableEmptyWarning(result.warningKind)
+          ) {
+            yield* call(scheduleAutoRetry, key, providerId, workspaceId, request.epoch);
+          }
           if (request.mode === 'silentRetry' && result.models.length === 0)
             yield* call(warnNoModels, providerId, workspaceId);
         } catch (error) {
@@ -138,6 +213,15 @@ export function* providerModelsSaga() {
     for (const [key, { providerId, workspaceId }] of flights) {
       if (!observed[key]) yield* put(reads, { providerId, workspaceId, mode: null });
     }
+    for (const key of [...scheduledRetries.keys()]) {
+      if (!observed[key]) {
+        yield* call(cancelAutoRetry, key);
+        autoRetriedKeys.delete(key);
+      }
+    }
+    for (const key of [...autoRetriedKeys]) {
+      if (!observed[key]) autoRetriedKeys.delete(key);
+    }
   }
 
   try {
@@ -145,6 +229,11 @@ export function* providerModelsSaga() {
       reads,
       ({ providerId, workspaceId }) => providerModelsContextKey(providerId, workspaceId),
       load,
+    );
+    const retryWatcher = yield* takeLatestInContext(
+      retries,
+      ({ providerId, workspaceId }) => providerModelsContextKey(providerId, workspaceId),
+      retryAfterNegativeTtl,
     );
     yield* takeEvery(
       providerModelsRequested,
@@ -186,6 +275,7 @@ export function* providerModelsSaga() {
       }
     });
     yield* takeEvery([providerModelsCacheCleared, hostExecutionInvalidated], function* () {
+      yield* call(cancelAllAutoRetries);
       for (const [key, { providerId, workspaceId }] of Object.entries(
         yield* selectObservedModelProviders.effect(),
       )) {
@@ -196,10 +286,13 @@ export function* providerModelsSaga() {
         else yield* put(providerModelsRequested(providerId, 'background', workspaceId));
       }
     });
-    yield* join(watcher);
+    yield* all([join(watcher), join(retryWatcher)]);
   } finally {
     reads.close();
+    retries.close();
     flights.clear();
     pendingObservations.clear();
+    scheduledRetries.clear();
+    autoRetriedKeys.clear();
   }
 }

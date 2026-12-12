@@ -43,3 +43,13 @@ it('keeps short unrelated errors readable without classifying their cause', () =
     hint: undefined,
   });
 });
+
+it('formats auth-required warnings as Sign-in required while preserving full details', () => {
+  admitLegacyPrincipal();
+  const raw =
+    'codex: adapter returned an error: JSON-RPC error -32603: Internal error: {"details":"failed to load workspace requirements: cloud config: authentication failed (HTTP 401)"}';
+  const formatted = formatProviderLoadError('codex', raw, 'auth-required');
+  expect(formatted.message).toBe('Sign-in required');
+  expect(formatted.details).toBe(raw);
+  expect(formatted.hint).toMatch(/login/i);
+});

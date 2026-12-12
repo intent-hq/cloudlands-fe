@@ -55,6 +55,20 @@ describe('toGetModelsEnvelope', () => {
     ).toEqual({ success: true, data: [], warning: 'adapter crashed' });
   });
 
+  it.each(['cli-missing', 'prerequisite-missing', 'timeout', 'auth-required'] as const)(
+    'preserves known warningKind %s when paired with a warning',
+    (warningKind) => {
+      expect(
+        toGetModelsEnvelope({ models: [], warning: 'codex: auth failed', warningKind }),
+      ).toEqual({
+        success: true,
+        data: [],
+        warning: 'codex: auth failed',
+        warningKind,
+      });
+    },
+  );
+
   it('drops a warningKind that arrives without a warning', () => {
     expect(toGetModelsEnvelope({ models: [], warningKind: 'cli-missing' })).toEqual({
       success: true,
