@@ -488,10 +488,17 @@
         onRequestGroupMessages?.(startSeq, endSeq, loadMore)}
     >
       {#snippet renderSectionMessages(section, sectionMessages)}
-        {@const inputMsg = sectionMessages.find((msg) => msg.role === 'user') ?? null}
+        {@const inputMsg =
+          (section.inputMessageId
+            ? sectionMessages.find((msg) => msg.id === section.inputMessageId)
+            : undefined) ??
+          sectionMessages.find((msg) => msg.role === 'user') ??
+          null}
         {@const replyMsgs = sectionMessages.filter((msg) => msg !== inputMsg)}
         {#if replyMsgs.length === 0 && inputMsg}
-          {@render messageContent(inputMsg, false, null)}
+          <div data-message-id={inputMsg.id} data-message-role={inputMsg.role} class="min-w-0">
+            {@render messageContent(inputMsg, false, null)}
+          </div>
         {:else}
           <RequestReply
             {reasoningAsText}
@@ -515,7 +522,15 @@
               >
             {/snippet}
             {#snippet triggerContent()}
-              {#if inputMsg}{@render messageContent(inputMsg, false, null)}{/if}
+              {#if inputMsg}
+                <div
+                  data-message-id={inputMsg.id}
+                  data-message-role={inputMsg.role}
+                  class="min-w-0"
+                >
+                  {@render messageContent(inputMsg, false, null)}
+                </div>
+              {/if}
             {/snippet}
           </RequestReply>
         {/if}

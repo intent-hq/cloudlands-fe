@@ -529,6 +529,7 @@ export class ChatTranscriptReconciler {
   private condensedNextToken: string | null = null;
   private condensedResumed?: boolean;
   private condensedReplaceFromSeq?: number;
+  private lastLiveUpdatedMessages: AgentMessage[] = [];
   private lastTimelineDelta?: CondensedTimelineDelta;
   private lastCondensedEventKind?: 'snapshot' | 'timeline_delta' | 'live_delta';
 
@@ -715,11 +716,13 @@ export class ChatTranscriptReconciler {
         (message) => message.role === 'assistant' && message.isStreaming === true,
       );
     } else if (sawUpsert) this.streaming = true;
-    if (this.condensedMode && touchedMessageIds.size > 0) {
+    if (this.condensedMode) {
       let nextItems = this.condensedItems;
+      const updatedMessages: AgentMessage[] = [];
       for (const messageId of touchedMessageIds) {
         const updated = this.messages.find((m) => m.id === messageId);
         if (updated) {
+          updatedMessages.push(updated);
           nextItems = applyLiveMessageToCondensedItems(
             nextItems,
             updated,
@@ -728,6 +731,7 @@ export class ChatTranscriptReconciler {
         }
       }
       this.condensedItems = nextItems;
+      this.lastLiveUpdatedMessages = updatedMessages;
       this.lastTimelineDelta = undefined;
       this.lastCondensedEventKind = 'live_delta';
     }
@@ -753,10 +757,15 @@ export class ChatTranscriptReconciler {
       },
       delta,
     );
-    this.condensedItems = spliced.items;
-    this.condensedHasOlder = spliced.hasOlder;
+    const MAX_WIRE_CONDENSED_ITEMS = 200;
+    this.condensedItems =
+      spliced.items.length > MAX_WIRE_CONDENSED_ITEMS
+        ? spliced.items.slice(-MAX_WIRE_CONDENSED_ITEMS)
+        : spliced.items;
+    this.condensedHasOlder = spliced.hasOlder || spliced.items.length > MAX_WIRE_CONDENSED_ITEMS;
     this.condensedNextToken = spliced.nextToken;
     this.lastTimelineDelta = delta;
+    this.lastLiveUpdatedMessages = [];
     this.lastCondensedEventKind = 'timeline_delta';
     this.messages = flattenCondensedTimelineMessages(this.condensedItems);
     this.truncated = spliced.hasOlder;
@@ -833,6 +842,7 @@ export class ChatTranscriptReconciler {
           kind: 'live_delta',
           classifierVersion: this.classifierVersion,
           items: this.condensedItems,
+          updatedMessages: this.lastLiveUpdatedMessages,
           totalMessages: this.totalMessages,
           turnInFlight: this.streaming,
         };
@@ -1362,7 +1372,7 @@ export class LiveChatClient implements ChatClient {
       // events lease: any delivery for this agent on the shared connection is
       // a hint. Overlapping leases coalesce during recovery; once canonical,
       // the row guard below ignores their duplicate terminal notifications.
-      if (disposed || n.method !== 'events.event' || !isRecord(n.params)) return;
+      if (disposed || condensedMode || n.method !== 'events.event' || !isRecord(n.params)) return;
       const event = isRecord(n.params.event) ? n.params.event : n.params;
       if (event.type !== 'agent:stream:end' || !isRecord(event.data)) return;
       const data = event.data;

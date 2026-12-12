@@ -925,9 +925,15 @@ function* handleSubscriptionEvent(
       event.replayed === true,
     );
     if (event.transcript.condensedTimeline) {
-      yield* put(
-        condensedTimelineStreamEventApplied(event.agentId, event.transcript.condensedTimeline),
-      );
+      const condensedEvent = event.transcript.condensedTimeline;
+      const alreadyActive = (yield* selectCondensedTimelineAgentState.effect(event.agentId)).active;
+      if (!(event.replayed === true && alreadyActive)) {
+        const forwardedEvent =
+          condensedEvent.kind === 'snapshot' && resetsCachedHistory
+            ? { ...condensedEvent, resetsCachedHistory: true }
+            : condensedEvent;
+        yield* put(condensedTimelineStreamEventApplied(event.agentId, forwardedEvent));
+      }
     } else if (
       event.transcript.fromSnapshot === true &&
       (yield* selectCondensedTimelineAgentState.effect(event.agentId)).active
@@ -1004,6 +1010,18 @@ function* handleSubscriptionEvent(
 const resumeAnchors = new Map<string, string>();
 const condensedResumeSeqs = new Map<string, number>();
 
+function maxSettledCondensedEndSeq(
+  items: readonly import('$shared/types/condensed-timeline').CondensedTimelineItem[],
+): number | undefined {
+  let maxSeq: number | undefined;
+  for (const item of items) {
+    if (item.kind === 'reply' && item.isStreaming) continue;
+    if (item.kind === 'updates' && item.liveSection) continue;
+    if (maxSeq === undefined || item.endSeq > maxSeq) maxSeq = item.endSeq;
+  }
+  return maxSeq;
+}
+
 function* resolveCondensedResumeSeq(agentId: string): SagaGenerator<number | undefined> {
   const hydration = yield* selectTranscriptHydration.effect(agentId);
   if (hydration !== 'settled') return undefined;
@@ -1012,10 +1030,8 @@ function* resolveCondensedResumeSeq(agentId: string): SagaGenerator<number | und
     return undefined;
   }
   const captured = condensedResumeSeqs.get(agentId);
-  if (captured !== undefined) return captured;
-  const last = getItems(condensed.items).at(-1);
-  if (!last || (last.kind === 'reply' && last.isStreaming)) return undefined;
-  return last.endSeq;
+  if (captured !== undefined) return captured >= 0 ? captured : undefined;
+  return maxSettledCondensedEndSeq(getItems(condensed.items));
 }
 
 /**
@@ -1216,17 +1232,16 @@ function* closeSubscription(
       const incomplete = yield* selectInitialChatHistoryPending.effect(agentId);
       resumeAnchors.set(agentId, incomplete ? '' : (newestPersistedMessageId(messages) ?? ''));
       const condensed = yield* selectCondensedTimelineAgentState.effect(agentId);
-      const lastItem = getItems(condensed.items).at(-1);
+      const settledSeq = maxSettledCondensedEndSeq(getItems(condensed.items));
       if (
         condensed.active &&
         condensed.prevToken === null &&
         !condensed.turnInFlight &&
-        lastItem &&
-        !(lastItem.kind === 'reply' && lastItem.isStreaming)
+        settledSeq !== undefined
       ) {
-        condensedResumeSeqs.set(agentId, lastItem.endSeq);
+        condensedResumeSeqs.set(agentId, settledSeq);
       } else {
-        condensedResumeSeqs.delete(agentId);
+        condensedResumeSeqs.set(agentId, -1);
       }
     }
   } catch (error) {
@@ -1945,15 +1960,22 @@ function* routeLifecycleAction(
     action.type === toggleCondensedConversation.type
   ) {
     if (!(yield* selectCondensedTimelineSupported.effect())) return;
+    const wantCondensed = yield* selectCondensedConversation.effect();
     const activeSlots = [...coordinator.slots.entries()].filter(
       ([, slot]) => slot.desiredToken !== undefined,
     );
     for (const [agentId, slot] of activeSlots) {
+      const condensedActive = (yield* selectCondensedTimelineAgentState.effect(agentId)).active;
+      if (condensedActive === wantCondensed) continue;
       const wsId =
         slot.wsId ??
         coordinator.subscriptions.get(agentId)?.wsId ??
         (yield* selectAgentSession.effect(agentId))?.workspaceId;
       const close = enqueueClose(coordinator, agentId, true);
+      // Suppress resume across Condensed <-> Raw mode switches so a Raw open
+      // never resumes from the sparse flattened subset and drops collapsed history.
+      resumeAnchors.set(agentId, '');
+      condensedResumeSeqs.set(agentId, -1);
       yield* enqueueOpen(coordinator, agentId, wsId, [close]);
     }
   } else {

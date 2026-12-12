@@ -129,8 +129,8 @@ export function adaptDaemonCondensedTimeline(
         : undefined;
       const mergedMessages = mergeHydratedMessages(
         item.messages,
-        omittedMessagesState?.status === 'loaded' ? omittedMessagesState.messages : undefined,
-        omittedActivityState?.status === 'loaded' ? omittedActivityState.messages : undefined,
+        omittedMessagesState?.messages.length ? omittedMessagesState.messages : undefined,
+        omittedActivityState?.messages.length ? omittedActivityState.messages : undefined,
       );
       const input = item.inputMessageId ? (requestById.get(item.inputMessageId) ?? null) : null;
       entries.push({

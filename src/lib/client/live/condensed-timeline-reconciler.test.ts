@@ -730,4 +730,179 @@ describe('condensed timeline reconciler & ChatTranscriptReconciler', () => {
     ).toBe(false);
     vi.restoreAllMocks();
   });
+
+  it('keeps stale failed older fetch from blocking a reconciled cursor and prunes stale group caches on timeline_delta', () => {
+    const agentId = 'agent-review-fixes';
+    let state = condensedTimelineReducer(
+      initialState,
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [
+          {
+            kind: 'updates',
+            id: 'updates-1',
+            startSeq: 5,
+            endSeq: 8,
+            totalSectionCount: 2,
+            visibleUpdateCount: 2,
+            failureCount: 0,
+            recentSenders: [{ kind: 'hook', label: 'Watch', count: 2 }],
+            otherSenderCount: 0,
+            firstTimestamp: '2026-12-11T00:00:05Z',
+            lastTimestamp: '2026-12-11T00:00:08Z',
+          },
+        ],
+        hasOlder: true,
+        nextToken: 'tok-before-5',
+        totalMessages: 9,
+        turnInFlight: false,
+      }),
+    );
+    const epoch = state.byAgentId[agentId].discardEpoch;
+    state = condensedTimelineReducer(
+      state,
+      condensedGroupHeadersSettled(
+        agentId,
+        condensedRangeKey(5, 8),
+        {
+          agentId,
+          startSeq: 5,
+          endSeq: 8,
+          sections: [],
+          totalSections: 2,
+          nextToken: null,
+          prevToken: null,
+        },
+        false,
+        false,
+        undefined,
+        epoch,
+      ),
+    );
+    state = condensedTimelineReducer(state, condensedTimelineOlderFetchStarted(agentId));
+
+    // Reconciling timeline_delta replaces from seq 4 and updates nextToken without bumping discardEpoch.
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'timeline_delta',
+        classifierVersion: 1,
+        replaceFromSeq: 4,
+        items: [
+          {
+            kind: 'request',
+            id: 'request-4',
+            startSeq: 4,
+            endSeq: 4,
+            message: makeMsg('u4', 4, 'user', 'Prompt'),
+          },
+        ],
+        hasOlder: true,
+        nextToken: 'tok-before-4',
+        totalMessages: 10,
+        turnInFlight: false,
+      }),
+    );
+    expect(state.byAgentId[agentId].groupsByKey[condensedRangeKey(5, 8)]).toBeUndefined();
+
+    // Stale failed older fetch against 'tok-before-5' must NOT set olderBlocked on 'tok-before-4'.
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineOlderPageSettled(agentId, null, 'tok-before-5', epoch, true),
+    );
+    expect(state.byAgentId[agentId].olderBlocked).toBe(false);
+    expect(state.byAgentId[agentId].fetchingOlder).toBe(false);
+  });
+
+  it('uses max endSeq for live messages after nested surfaced replies and keeps empty live deltas from replaying snapshots', () => {
+    const items: CondensedTimelineItem[] = [
+      {
+        kind: 'updates',
+        id: 'updates-1',
+        startSeq: 1,
+        endSeq: 10,
+        totalSectionCount: 3,
+        visibleUpdateCount: 3,
+        failureCount: 0,
+        recentSenders: [{ kind: 'agent', label: 'Helper', count: 3 }],
+        otherSenderCount: 0,
+        firstTimestamp: '2026-12-11T00:00:01Z',
+        lastTimestamp: '2026-12-11T00:00:10Z',
+      },
+      {
+        kind: 'reply',
+        id: 'reply-surfaced',
+        startSeq: 4,
+        endSeq: 5,
+        surfacedFrom: 'updates',
+        messages: [makeMsg('a5', 5, 'assistant', 'Surfaced')],
+      },
+    ];
+    const updated = applyLiveMessageToCondensedItems(
+      items,
+      makeMsg('a11', 11, 'assistant', 'Streaming...', { isStreaming: true }),
+      true,
+    );
+    const provisional = updated.at(-1);
+    expect(provisional?.kind).toBe('reply');
+    expect(provisional?.startSeq).toBe(11);
+
+    const reconciler = new ChatTranscriptReconciler();
+    reconciler.applySnapshot(0, {
+      timeline: 'condensed',
+      classifierVersion: 1,
+      items: [
+        {
+          kind: 'request',
+          id: 'req-1',
+          startSeq: 0,
+          endSeq: 0,
+          message: makeMsg('u0', 0, 'user', 'Hello'),
+        },
+      ],
+      hasOlder: false,
+      nextToken: null,
+      totalMessages: 1,
+      turnInFlight: true,
+      isResponding: true,
+      deltaEncoding: 'incremental',
+    });
+    expect(reconciler.transcript().condensedTimeline?.kind).toBe('snapshot');
+    reconciler.applyDelta(1, { added: [], updated: [], removedIds: [] });
+    const afterEmptyDelta = reconciler.transcript();
+    expect(afterEmptyDelta.condensedTimeline?.kind).toBe('live_delta');
+  });
+
+  it('preserves already-loaded omitted reply rows while loading the next page', () => {
+    const omittedMsg = makeMsg('m1', 1, 'assistant', 'Earlier step');
+    const closingMsg = makeMsg('m2', 2, 'assistant', 'Final answer');
+    const adapted = adaptDaemonCondensedTimeline({
+      items: createCollection('id', [
+        {
+          kind: 'reply',
+          id: 'reply-2',
+          startSeq: 1,
+          endSeq: 2,
+          messages: [closingMsg],
+          omittedActivity: { startSeq: 1, endSeq: 1, messageCount: 1 },
+        },
+      ]),
+      groupsByKey: {},
+      messagesByRangeKey: {
+        [condensedRangeKey(1, 1)]: {
+          status: 'loading',
+          messages: createCollection('id', [omittedMsg]),
+          nextToken: 'page-2',
+          truncated: false,
+          seq: 1,
+        },
+      },
+      seekTarget: null,
+    });
+    expect(adapted.entries[0]?.kind).toBe('reply');
+    if (adapted.entries[0]?.kind === 'reply') {
+      expect(adapted.entries[0].messages.map((m) => m.id)).toEqual(['m1', 'm2']);
+    }
+  });
 });

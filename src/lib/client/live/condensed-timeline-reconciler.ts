@@ -272,7 +272,15 @@ function normalizeLiveSection(
   const endSeq = nonNegInt(raw.endSeq);
   const sender = normalizeUpdateSender(raw.sender);
   const message = normalizeCondensedMessage(raw.message, fallbackAgentId);
-  if (!id || !inputMessageId || startSeq === null || endSeq === null || !sender || !message) {
+  if (
+    !id ||
+    !inputMessageId ||
+    startSeq === null ||
+    endSeq === null ||
+    endSeq < startSeq ||
+    !sender ||
+    !message
+  ) {
     return undefined;
   }
   return { id, inputMessageId, startSeq, endSeq, sender, message };
@@ -719,7 +727,10 @@ export function applyCondensedNewerPageToWindow(
     return { applied: false, window: state };
   }
   const existingIds = new Set(state.items.map((item) => item.id));
-  const newestResidentEndSeq = state.items.at(-1)?.endSeq;
+  const newestResidentEndSeq =
+    state.items.length > 0
+      ? state.items.reduce((max, item) => Math.max(max, item.endSeq), -1)
+      : undefined;
   const freshNewer = page.items.filter(
     (item) =>
       !existingIds.has(item.id) &&
@@ -794,7 +805,8 @@ export function applyLiveMessageToCondensedItems(
   }
 
   const tail = items.at(-1);
-  const nextSeq = liveMessage.seq ?? (tail !== undefined ? tail.endSeq + 1 : 0);
+  const maxEndSeq = items.reduce((max, item) => Math.max(max, item.endSeq), -1);
+  const nextSeq = liveMessage.seq ?? (items.length > 0 ? maxEndSeq + 1 : 0);
 
   // 2. Append to a non-surfaced tail direct reply.
   if (tail?.kind === 'reply' && !tail.surfacedFrom) {

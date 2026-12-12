@@ -92,23 +92,42 @@
 <div data-request-reply={replyId} class="min-w-0">
   {#if hasMoreOmittedMessages && onLoadOmittedMessages}
     <div class="mb-2 flex items-center gap-2">
-      <Button
-        variant="ghost"
-        size="sm"
-        class="h-7 px-2 text-xs text-muted-foreground"
-        disabled={omittedMessagesState?.status === 'loading'}
-        onclick={() => onLoadOmittedMessages(omittedMessagesState?.status === 'loaded')}
-        data-testid="reply-load-omitted-messages"
-      >
-        {#if omittedMessagesState?.status === 'loading'}
-          <IntentMarkLoader size={12} />
-          <span class="ms-1.5">{m.chat_chatMessage_loading_label()}</span>
-        {:else if omittedMessagesState?.status === 'loaded'}
-          {m.chat_chatMessage_showMore_label()}
-        {:else}
-          {m.chat_chatPanel_loadOlderMessages_label()}
-        {/if}
-      </Button>
+      {#if omittedMessagesState?.status === 'error'}
+        <span class="text-xs text-muted-foreground">{m.chat_shared_actionFailed_label()}</span>
+        <Button
+          variant="ghost"
+          size="sm"
+          class="h-7 px-2 text-xs text-muted-foreground"
+          onclick={() =>
+            onLoadOmittedMessages(
+              Boolean(omittedMessagesState.nextToken && omittedMessagesState.messages.length > 0),
+            )}
+          data-testid="reply-omitted-messages-retry"
+        >
+          {m.chat_shared_retry_label()}
+        </Button>
+      {:else}
+        <Button
+          variant="ghost"
+          size="sm"
+          class="h-7 px-2 text-xs text-muted-foreground"
+          disabled={omittedMessagesState?.status === 'loading'}
+          onclick={() =>
+            onLoadOmittedMessages(
+              Boolean(omittedMessagesState?.nextToken && omittedMessagesState.messages.length > 0),
+            )}
+          data-testid="reply-load-omitted-messages"
+        >
+          {#if omittedMessagesState?.status === 'loading'}
+            <IntentMarkLoader size={12} />
+            <span class="ms-1.5">{m.chat_chatMessage_loading_label()}</span>
+          {:else if omittedMessagesState?.status === 'loaded'}
+            {m.chat_chatMessage_showMore_label()}
+          {:else}
+            {m.chat_chatPanel_loadOlderMessages_label()}
+          {/if}
+        </Button>
+      {/if}
     </div>
   {/if}
   <ConversationResponse
@@ -128,8 +147,12 @@
     hasOmittedActivity={!!omittedActivity}
     overrideDurationMs={workSummary?.durationMs}
     onExpandChange={(value) => {
-      if (value && hasMoreOmittedActivity && omittedActivityState?.status !== 'loading') {
-        onLoadOmittedActivity?.(omittedActivityState?.status === 'loaded');
+      if (
+        value &&
+        hasMoreOmittedActivity &&
+        (!omittedActivityState || omittedActivityState.status === 'idle')
+      ) {
+        onLoadOmittedActivity?.(false);
       }
     }}
     traceContent={triggerContent}
@@ -147,6 +170,22 @@
         >
           <IntentMarkLoader size={12} />
           <span>{m.chat_chatMessage_loading_label()}</span>
+        </div>
+      {:else if view.expanded && omittedActivityState?.status === 'error' && omittedActivityState.messages.length === 0 && onLoadOmittedActivity}
+        <div
+          class="flex items-center gap-2 py-1 text-xs text-muted-foreground"
+          data-testid="reply-omitted-activity-error"
+        >
+          <span>{m.chat_shared_actionFailed_label()}</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            class="h-6 px-2 text-xs"
+            onclick={() => onLoadOmittedActivity(false)}
+            data-testid="reply-omitted-activity-retry"
+          >
+            {m.chat_shared_retry_label()}
+          </Button>
         </div>
       {/if}
       {#each uniqueByKey('RequestReply.sources', sources, (message) => message.id) as message (message.id)}
@@ -182,6 +221,38 @@
         </div>
         {#if afterMessage}{@render afterMessage(message.id)}{/if}
       {/each}
+      {#if view.expanded && hasMoreOmittedActivity && onLoadOmittedActivity && omittedActivityState && omittedActivityState.messages.length > 0}
+        <div class="flex items-center gap-2 py-1" data-response-work-row>
+          {#if omittedActivityState.status === 'error'}
+            <span class="text-xs text-muted-foreground">{m.chat_shared_actionFailed_label()}</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              class="h-6 px-2 text-xs"
+              onclick={() => onLoadOmittedActivity(Boolean(omittedActivityState.nextToken))}
+              data-testid="reply-omitted-activity-retry"
+            >
+              {m.chat_shared_retry_label()}
+            </Button>
+          {:else if omittedActivityState.nextToken !== null}
+            <Button
+              variant="ghost"
+              size="sm"
+              class="h-6 px-2 text-xs text-muted-foreground"
+              disabled={omittedActivityState.status === 'loading'}
+              onclick={() => onLoadOmittedActivity(true)}
+              data-testid="reply-load-more-omitted-activity"
+            >
+              {#if omittedActivityState.status === 'loading'}
+                <IntentMarkLoader size={12} />
+                <span class="ms-1.5">{m.chat_chatMessage_loading_label()}</span>
+              {:else}
+                {m.chat_chatMessage_showMore_label()}
+              {/if}
+            </Button>
+          {/if}
+        </div>
+      {/if}
     {/snippet}
   </ConversationResponse>
 </div>

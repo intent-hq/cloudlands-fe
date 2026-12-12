@@ -80,6 +80,13 @@
   $effect(() => {
     saved.expanded = expanded;
   });
+  // Pre-expanded replies (saved disclosure or flat inside an opened update)
+  // must still trigger lazy omitted-activity hydration on mount/arrival.
+  $effect(() => {
+    if (expanded && hasOmittedActivity) {
+      onExpandChange?.(true);
+    }
+  });
   let contentElement: HTMLElement | undefined = $state();
   let headerElement: HTMLDivElement | undefined = $state();
   const instanceId = $props.id();
@@ -314,7 +321,7 @@
         blocks={activityBlocks}
         {saved}
         {activityStartedAt}
-        activityDurationMs={completedDuration ?? overrideDurationMs}
+        activityDurationMs={overrideDurationMs ?? completedDuration}
         searchPath={`response:${responseKey}`}
         externalContent
         externalDetailsId={detailsId}

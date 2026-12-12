@@ -14,7 +14,6 @@ import {
   applyCondensedNewerPageToWindow,
   applyCondensedOlderPageToWindow,
   applyLiveMessageToCondensedItems,
-  flattenCondensedTimelineMessages,
   spliceCondensedTimelineWindow,
 } from '$lib/client/live/condensed-timeline-reconciler';
 import { clearAllSessions, removeSession } from '../agent-session/agent-session-slice';
@@ -157,10 +156,6 @@ export const condensedTimelineNewerPageSettled = createAction<
   ]
 >('condensedTimeline/newerPageSettled');
 
-export const condensedTimelineSeekRequested = createAction<
-  [workspaceId: string, agentId: string, target: { aroundMessageId?: string; aroundSeq?: number }]
->('condensedTimeline/seekRequested');
-
 export const condensedTimelineSeekStarted = createAction<[agentId: string]>(
   'condensedTimeline/seekStarted',
 );
@@ -195,6 +190,7 @@ export const condensedGroupHeadersSettled = createAction<
     append: boolean,
     includeBookkeeping: boolean,
     error?: string,
+    requestEpoch?: number,
   ]
 >('condensedTimeline/groupHeadersSettled');
 
@@ -219,6 +215,7 @@ export const condensedGroupMessagesSettled = createAction<
     page: CondensedGroupMessagesPage | null,
     append: boolean,
     error?: string,
+    requestEpoch?: number,
   ]
 >('condensedTimeline/groupMessagesSettled');
 
@@ -262,7 +259,8 @@ condensedTimelineReducer.with(
           olderBlocked: false,
         });
       }
-      const hardReset = event.resumed === false || !current.active;
+      const hardReset =
+        event.resumed === false || event.resetsCachedHistory === true || !current.active;
       return setAgent(state, agentId, {
         ...current,
         active: true,
@@ -297,6 +295,20 @@ condensedTimelineReducer.with(
         },
         event,
       );
+      const nextGroups: Record<string, CondensedGroupHeadersEntry> = {};
+      for (const [key, entry] of Object.entries(current.groupsByKey)) {
+        const endSeq = Number(key.split(':')[1]);
+        if (!Number.isFinite(endSeq) || endSeq < event.replaceFromSeq) {
+          nextGroups[key] = entry;
+        }
+      }
+      const nextRanges: Record<string, CondensedGroupMessagesEntry> = {};
+      for (const [key, entry] of Object.entries(current.messagesByRangeKey)) {
+        const endSeq = Number(key.split(':')[1]);
+        if (!Number.isFinite(endSeq) || endSeq < event.replaceFromSeq) {
+          nextRanges[key] = entry;
+        }
+      }
       return setAgent(state, agentId, {
         ...current,
         active: true,
@@ -307,11 +319,14 @@ condensedTimelineReducer.with(
         totalMessages: spliced.totalMessages,
         turnInFlight: spliced.turnInFlight,
         olderBlocked: current.nextToken !== spliced.nextToken ? false : current.olderBlocked,
+        groupsByKey: nextGroups,
+        messagesByRangeKey: nextRanges,
       });
     }
 
-    // `live_delta`: overlay streaming messages onto the resident live tail
-    // without discarding older scrollback pages or splicing into a seeked slice.
+    // `live_delta`: overlay only the newly touched streaming messages onto the
+    // resident live tail without discarding older scrollback pages or splicing
+    // into a seeked slice.
     if (current.prevToken !== null) {
       return setAgent(state, agentId, {
         ...current,
@@ -319,9 +334,7 @@ condensedTimelineReducer.with(
         turnInFlight: event.turnInFlight,
       });
     }
-    const liveMessages = flattenCondensedTimelineMessages(event.items).filter(
-      (message) => message.isStreaming === true || message.role === 'assistant',
-    );
+    const liveMessages = event.updatedMessages;
     let nextItems = currentItems;
     for (const message of liveMessages) {
       nextItems = applyLiveMessageToCondensedItems(
@@ -357,7 +370,7 @@ condensedTimelineReducer.with(
   condensedTimelineOlderPageSettled,
   (state, { payload: [agentId, page, requestToken, requestEpoch, blocked] }) => {
     const current = getAgent(state, agentId);
-    if (current.discardEpoch !== requestEpoch) {
+    if (current.discardEpoch !== requestEpoch || current.nextToken !== requestToken) {
       return setAgent(state, agentId, { ...current, fetchingOlder: false });
     }
     if (!page) {
@@ -408,7 +421,7 @@ condensedTimelineReducer.with(
   condensedTimelineNewerPageSettled,
   (state, { payload: [agentId, page, requestToken, requestEpoch, blocked] }) => {
     const current = getAgent(state, agentId);
-    if (current.discardEpoch !== requestEpoch) {
+    if (current.discardEpoch !== requestEpoch || current.prevToken !== requestToken) {
       return setAgent(state, agentId, { ...current, fetchingNewer: false });
     }
     if (!page) {
@@ -504,8 +517,14 @@ condensedTimelineReducer.with(
 
 condensedTimelineReducer.with(
   condensedGroupHeadersSettled,
-  (state, { payload: [agentId, rangeKey, page, append, includeBookkeeping, error] }) => {
+  (
+    state,
+    { payload: [agentId, rangeKey, page, append, includeBookkeeping, error, requestEpoch] },
+  ) => {
     const current = getAgent(state, agentId);
+    if (requestEpoch !== undefined && current.discardEpoch !== requestEpoch) {
+      return state;
+    }
     const prior = current.groupsByKey[rangeKey];
     if (!page) {
       const nextGroups = setBoundedEntry<CondensedGroupHeadersEntry>(
@@ -564,8 +583,11 @@ condensedTimelineReducer.with(
 
 condensedTimelineReducer.with(
   condensedGroupMessagesSettled,
-  (state, { payload: [agentId, rangeKey, page, append, error] }) => {
+  (state, { payload: [agentId, rangeKey, page, append, error, requestEpoch] }) => {
     const current = getAgent(state, agentId);
+    if (requestEpoch !== undefined && current.discardEpoch !== requestEpoch) {
+      return state;
+    }
     const prior = current.messagesByRangeKey[rangeKey];
     if (!page) {
       const nextRanges = setBoundedEntry<CondensedGroupMessagesEntry>(

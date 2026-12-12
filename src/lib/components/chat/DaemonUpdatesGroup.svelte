@@ -88,11 +88,6 @@
     if (!open) {
       open = true;
       saved.open = true;
-      if (item.visibleUpdateCount === 1 && item.singleSection) {
-        onRequestSectionMessages(item.singleSection.startSeq, item.singleSection.endSeq);
-      } else {
-        onRequestHeaders();
-      }
     }
     if (!expandedIds.includes(autoExpandSectionId)) {
       expandedIds = [...expandedIds, autoExpandSectionId];
@@ -115,13 +110,43 @@
     const labels = item.recentSenders
       .map((entry) => entry.label.trim())
       .filter((label) => label.length > 0);
-    if (labels.length === 0) return '';
-    return formatUpdateSenders(labels);
+    if (labels.length === 0 && item.otherSenderCount <= 0) return '';
+    return formatUpdateSenders(labels, 2, item.otherSenderCount);
   });
 
   const listedHeaders = $derived.by((): CondensedUpdateHeader[] => {
     if (single && item.singleSection) return [item.singleSection];
     return headers?.sections ?? [];
+  });
+
+  // Ensure an open group or expanded section fetches whenever its range changes
+  // (e.g. a timeline_delta grows [startSeq, endSeq], transitions 1 -> 2, or
+  // remounts with saved disclosure state).
+  $effect(() => {
+    if (!open) return;
+    if (single && item.singleSection) {
+      const rangeKey = condensedRangeKey(item.singleSection.startSeq, item.singleSection.endSeq);
+      const msgState = sectionMessagesByKey[rangeKey];
+      if (!msgState || msgState.status === 'idle') {
+        onRequestSectionMessages(item.singleSection.startSeq, item.singleSection.endSeq);
+      }
+      return;
+    }
+    if (!headers || headers.status === 'idle') {
+      onRequestHeaders();
+    }
+  });
+
+  $effect(() => {
+    if (!open || single) return;
+    for (const section of listedHeaders) {
+      if (!expandedIds.includes(section.id)) continue;
+      const rangeKey = condensedRangeKey(section.startSeq, section.endSeq);
+      const msgState = sectionMessagesByKey[rangeKey];
+      if (!msgState || msgState.status === 'idle') {
+        onRequestSectionMessages(section.startSeq, section.endSeq);
+      }
+    }
   });
 
   const mixedSenders = $derived(
@@ -250,6 +275,22 @@
           <IntentMarkLoader size={12} />
           <span>{m.chat_chatMessage_loading_label()}</span>
         </div>
+      {:else if !single && headers?.status === 'error' && listedHeaders.length === 0}
+        <div
+          class="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground"
+          data-testid="daemon-updates-headers-error"
+        >
+          <span>{m.chat_shared_actionFailed_label()}</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            class="h-6 px-2 text-xs"
+            onclick={onRequestHeaders}
+            data-testid="daemon-updates-headers-retry"
+          >
+            {m.chat_shared_retry_label()}
+          </Button>
+        </div>
       {/if}
 
       {#each listedHeaders as section (section.id)}
@@ -369,9 +410,46 @@
                   <IntentMarkLoader size={12} />
                   <span>{m.chat_chatMessage_loading_label()}</span>
                 </div>
+              {:else if msgState?.status === 'error' && sectionMessages.length === 0}
+                <div
+                  class="flex items-center gap-2 py-1 text-xs text-muted-foreground"
+                  data-testid="daemon-update-messages-error"
+                >
+                  <span>{m.chat_shared_actionFailed_label()}</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="h-6 px-2 text-xs"
+                    onclick={() => onRequestSectionMessages(section.startSeq, section.endSeq)}
+                    data-testid="daemon-update-messages-retry"
+                  >
+                    {m.chat_shared_retry_label()}
+                  </Button>
+                </div>
               {:else if sectionMessages.length > 0}
                 {@render renderSectionMessages(section, sectionMessages)}
-                {#if msgState?.nextToken}
+                {#if msgState?.status === 'error'}
+                  <div
+                    class="flex items-center gap-2 py-1 text-xs text-muted-foreground"
+                    data-testid="daemon-update-messages-error"
+                  >
+                    <span>{m.chat_shared_actionFailed_label()}</span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      class="h-6 px-2 text-xs"
+                      onclick={() =>
+                        onRequestSectionMessages(
+                          section.startSeq,
+                          section.endSeq,
+                          Boolean(msgState.nextToken),
+                        )}
+                      data-testid="daemon-update-messages-retry"
+                    >
+                      {m.chat_shared_retry_label()}
+                    </Button>
+                  </div>
+                {:else if msgState?.nextToken}
                   <Button
                     variant="ghost"
                     size="sm"
@@ -380,7 +458,9 @@
                     onclick={() => onRequestSectionMessages(section.startSeq, section.endSeq, true)}
                     data-testid="daemon-update-messages-load-more"
                   >
-                    {m.chat_chatMessage_showMore_label()}
+                    {msgState.status === 'loading'
+                      ? m.chat_chatMessage_loading_label()
+                      : m.chat_chatMessage_showMore_label()}
                   </Button>
                 {/if}
               {/if}
@@ -389,7 +469,23 @@
         </section>
       {/each}
 
-      {#if !single && headers?.nextToken}
+      {#if !single && headers?.status === 'error' && listedHeaders.length > 0}
+        <div
+          class="flex items-center gap-2 px-3 py-1 text-xs text-muted-foreground"
+          data-testid="daemon-updates-headers-error"
+        >
+          <span>{m.chat_shared_actionFailed_label()}</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            class="h-6 px-2 text-xs"
+            onclick={headers.nextToken ? onLoadMoreHeaders : onRequestHeaders}
+            data-testid="daemon-updates-headers-retry"
+          >
+            {m.chat_shared_retry_label()}
+          </Button>
+        </div>
+      {:else if !single && headers?.nextToken}
         <div class="px-3 py-1">
           <Button
             variant="ghost"

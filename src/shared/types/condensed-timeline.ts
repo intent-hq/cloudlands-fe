@@ -237,6 +237,7 @@ export type CondensedTimelineStreamEvent =
       turnInFlight: boolean;
       resumed?: boolean;
       replaceFromSeq?: number;
+      resetsCachedHistory?: boolean;
     }
   | {
       kind: 'timeline_delta';
@@ -252,6 +253,7 @@ export type CondensedTimelineStreamEvent =
       kind: 'live_delta';
       classifierVersion: number;
       items: CondensedTimelineItem[];
+      updatedMessages: AgentMessage[];
       totalMessages: number;
       turnInFlight: boolean;
     };

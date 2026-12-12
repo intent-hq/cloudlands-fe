@@ -21,7 +21,6 @@ import {
   condensedTimelineOlderPageRequested,
   condensedTimelineOlderPageSettled,
   condensedTimelineReturnToTailRequested,
-  condensedTimelineSeekRequested,
   condensedTimelineSeekSettled,
   condensedTimelineSeekStarted,
 } from '../condensed-timeline-slice';
@@ -57,7 +56,12 @@ function* olderPageWorker(
       agentId,
       { workspaceId, limit: DEFAULT_TIMELINE_PAGE_LIMIT, nextToken: requestToken },
     );
-    if (yield* call(isAgentDeletionPending, agentId)) return;
+    if (yield* call(isAgentDeletionPending, agentId)) {
+      yield* put(
+        condensedTimelineOlderPageSettled(agentId, null, requestToken, requestEpoch, false),
+      );
+      return;
+    }
     const blocked = page.nextToken !== null && page.nextToken === requestToken;
     yield* put(
       condensedTimelineOlderPageSettled(agentId, page, requestToken, requestEpoch, blocked),
@@ -92,7 +96,12 @@ function* newerPageWorker(
       agentId,
       { workspaceId, limit: DEFAULT_TIMELINE_PAGE_LIMIT, nextToken: requestToken },
     );
-    if (yield* call(isAgentDeletionPending, agentId)) return;
+    if (yield* call(isAgentDeletionPending, agentId)) {
+      yield* put(
+        condensedTimelineNewerPageSettled(agentId, null, requestToken, requestEpoch, false),
+      );
+      return;
+    }
     const blocked = page.prevToken !== null && page.prevToken === requestToken;
     yield* put(
       condensedTimelineNewerPageSettled(agentId, page, requestToken, requestEpoch, blocked),
@@ -100,62 +109,6 @@ function* newerPageWorker(
   } catch (error) {
     logger.error('Failed to fetch newer condensed timeline page', error);
     yield* put(condensedTimelineNewerPageSettled(agentId, null, requestToken, requestEpoch, true));
-  }
-}
-
-function* seekWorker(
-  action: ReturnType<typeof condensedTimelineSeekRequested>,
-): SagaGenerator<void> {
-  const [workspaceId, agentId, target] = action.payload;
-  if (yield* call(isAgentDeletionPending, agentId)) return;
-  const current = yield* selectCondensedTimelineAgentState.effect(agentId);
-  if (current.fetchingSeek) return;
-  const requestEpoch = current.discardEpoch;
-  yield* put(condensedTimelineSeekStarted(agentId));
-  try {
-    const page: CondensedTimelinePage = yield* call(
-      [appClient.agents, appClient.agents.getCondensedTimeline],
-      agentId,
-      {
-        workspaceId,
-        limit: DEFAULT_TIMELINE_PAGE_LIMIT,
-        ...(target.aroundMessageId !== undefined
-          ? { aroundMessageId: target.aroundMessageId }
-          : {}),
-        ...(target.aroundSeq !== undefined ? { aroundSeq: target.aroundSeq } : {}),
-      },
-    );
-    if (yield* call(isAgentDeletionPending, agentId)) return;
-    yield* put(condensedTimelineSeekSettled(agentId, page, requestEpoch));
-    // Auto-hydrate collapsed updates stub when seek lands inside an update section.
-    const seekTarget = page.seekTarget;
-    if (seekTarget && seekTarget.itemKind === 'updates') {
-      const updatesItem = page.items.find((item) => item.id === seekTarget.itemId);
-      if (updatesItem && updatesItem.kind === 'updates') {
-        yield* put(
-          condensedGroupHeadersRequested(
-            workspaceId,
-            agentId,
-            updatesItem.startSeq,
-            updatesItem.endSeq,
-            { aroundMessageId: seekTarget.messageId },
-          ),
-        );
-      }
-      if (seekTarget.sectionStartSeq !== undefined && seekTarget.sectionEndSeq !== undefined) {
-        yield* put(
-          condensedGroupMessagesRequested(
-            workspaceId,
-            agentId,
-            seekTarget.sectionStartSeq,
-            seekTarget.sectionEndSeq,
-          ),
-        );
-      }
-    }
-  } catch (error) {
-    logger.error('Failed to seek condensed timeline', error);
-    yield* put(condensedTimelineSeekSettled(agentId, null, requestEpoch));
   }
 }
 
@@ -174,7 +127,10 @@ function* returnToTailWorker(
       agentId,
       { workspaceId, limit: DEFAULT_TIMELINE_PAGE_LIMIT, includeInProgress: true },
     );
-    if (yield* call(isAgentDeletionPending, agentId)) return;
+    if (yield* call(isAgentDeletionPending, agentId)) {
+      yield* put(condensedTimelineSeekSettled(agentId, null, requestEpoch));
+      return;
+    }
     yield* put(condensedTimelineSeekSettled(agentId, page, requestEpoch));
   } catch (error) {
     logger.error('Failed to return condensed timeline to live tail', error);
@@ -189,6 +145,7 @@ function* groupHeadersWorker(
   if (yield* call(isAgentDeletionPending, agentId)) return;
   const rangeKey = condensedRangeKey(startSeq, endSeq);
   const current = yield* selectCondensedTimelineAgentState.effect(agentId);
+  const requestEpoch = current.discardEpoch;
   const prior = current.groupsByKey[rangeKey];
   const includeBookkeeping = options?.includeBookkeeping ?? prior?.includeBookkeeping ?? false;
   const loadMore = options?.loadMore === true;
@@ -212,14 +169,37 @@ function* groupHeadersWorker(
         workspaceId,
         limit: DEFAULT_GROUP_HEADERS_LIMIT,
         ...(loadMore && prior?.nextToken ? { nextToken: prior.nextToken } : {}),
-        ...(options?.aroundMessageId !== undefined
+        ...(!loadMore && options?.aroundMessageId !== undefined
           ? { aroundMessageId: options.aroundMessageId }
           : {}),
         ...(includeBookkeeping ? { includeBookkeeping: true } : {}),
       },
     );
-    if (yield* call(isAgentDeletionPending, agentId)) return;
-    yield* put(condensedGroupHeadersSettled(agentId, rangeKey, page, loadMore, includeBookkeeping));
+    if (yield* call(isAgentDeletionPending, agentId)) {
+      yield* put(
+        condensedGroupHeadersSettled(
+          agentId,
+          rangeKey,
+          null,
+          loadMore,
+          includeBookkeeping,
+          undefined,
+          requestEpoch,
+        ),
+      );
+      return;
+    }
+    yield* put(
+      condensedGroupHeadersSettled(
+        agentId,
+        rangeKey,
+        page,
+        loadMore,
+        includeBookkeeping,
+        undefined,
+        requestEpoch,
+      ),
+    );
   } catch (error) {
     logger.error('Failed to fetch condensed group headers', error);
     yield* put(
@@ -230,6 +210,7 @@ function* groupHeadersWorker(
         loadMore,
         includeBookkeeping,
         error instanceof Error ? error.message : String(error),
+        requestEpoch,
       ),
     );
   }
@@ -242,6 +223,7 @@ function* groupMessagesWorker(
   if (yield* call(isAgentDeletionPending, agentId)) return;
   const rangeKey = condensedRangeKey(startSeq, endSeq);
   const current = yield* selectCondensedTimelineAgentState.effect(agentId);
+  const requestEpoch = current.discardEpoch;
   const prior = current.messagesByRangeKey[rangeKey];
   const loadMore = options?.loadMore === true;
   if (prior?.status === 'loading') return;
@@ -260,8 +242,15 @@ function* groupMessagesWorker(
         ...(loadMore && prior?.nextToken ? { nextToken: prior.nextToken } : {}),
       },
     );
-    if (yield* call(isAgentDeletionPending, agentId)) return;
-    yield* put(condensedGroupMessagesSettled(agentId, rangeKey, page, loadMore));
+    if (yield* call(isAgentDeletionPending, agentId)) {
+      yield* put(
+        condensedGroupMessagesSettled(agentId, rangeKey, null, loadMore, undefined, requestEpoch),
+      );
+      return;
+    }
+    yield* put(
+      condensedGroupMessagesSettled(agentId, rangeKey, page, loadMore, undefined, requestEpoch),
+    );
   } catch (error) {
     logger.error('Failed to fetch condensed group messages', error);
     yield* put(
@@ -271,6 +260,7 @@ function* groupMessagesWorker(
         null,
         loadMore,
         error instanceof Error ? error.message : String(error),
+        requestEpoch,
       ),
     );
   }
@@ -280,7 +270,6 @@ export function* condensedTimelineSaga(): SagaGenerator<void> {
   yield* all([
     takeEvery(condensedTimelineOlderPageRequested, olderPageWorker),
     takeEvery(condensedTimelineNewerPageRequested, newerPageWorker),
-    takeEvery(condensedTimelineSeekRequested, seekWorker),
     takeEvery(condensedTimelineReturnToTailRequested, returnToTailWorker),
     takeEvery(condensedGroupHeadersRequested, groupHeadersWorker),
     takeEvery(condensedGroupMessagesRequested, groupMessagesWorker),
