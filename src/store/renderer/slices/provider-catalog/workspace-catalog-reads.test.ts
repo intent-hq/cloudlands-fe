@@ -327,6 +327,71 @@ describe('workspace catalog host probes through live clients', () => {
     });
   });
 
+  it.each([
+    {
+      name: 'full-map providers.paths',
+      path: 'providers.paths',
+      initialValue: {},
+      nextValue: { codex: '/opt/codex' },
+    },
+    {
+      name: 'nested providers.paths.*',
+      path: 'providers.paths.codex',
+      initialValue: '',
+      nextValue: '/opt/codex',
+    },
+  ])(
+    'refreshes only readiness when settings:changed emits $name',
+    async ({ path, initialValue, nextValue }) => {
+      backend.onRequest('settings.list', () => ({
+        settings: [{ path, value: initialValue }],
+      }));
+      backend.onRequest('host.providerDiscovery', () => ({
+        providers: [{ id: 'codex', installed: false }],
+      }));
+      store.dispatch(workspaceMounted(WS));
+      await settle();
+      expect(store.state.providerCatalog.byWorkspaceId?.[WS].readiness.codex.available).toBe(false);
+
+      const requestOffset = backend.requests.length;
+      backend.onRequest('host.providerDiscovery', () => ({
+        providers: [{ id: 'codex', installed: true }],
+      }));
+      backend.pushEvent({
+        type: 'settings:changed',
+        workspaceId: '',
+        data: { changes: [{ path, value: nextValue, origin: 'file' }], revision: 4 },
+      });
+      await settle();
+
+      expect(backend.requests.slice(requestOffset)).toEqual([
+        { method: 'host.providerDiscovery', params: { workspaceId: WS } },
+      ]);
+      expect(store.state.providerCatalog.byWorkspaceId?.[WS].readiness.codex.available).toBe(true);
+    },
+  );
+
+  it('does not refresh readiness for unrelated settings sharing the providers.paths prefix', async () => {
+    backend.onRequest('settings.list', () => ({
+      settings: [{ path: 'providers.pathsExtra', value: 'old' }],
+    }));
+    store.dispatch(workspaceMounted(WS));
+    await settle();
+    const requestOffset = backend.requests.length;
+
+    backend.pushEvent({
+      type: 'settings:changed',
+      workspaceId: '',
+      data: {
+        changes: [{ path: 'providers.pathsExtra', value: 'new', origin: 'file' }],
+        revision: 4,
+      },
+    });
+    await settle();
+
+    expect(backend.requests.slice(requestOffset)).toEqual([]);
+  });
+
   it.each(['reconnect', 'identity'] as const)(
     'abandons old reads on %s and preserves pushes on the replacement read',
     async (kind) => {
