@@ -35,10 +35,37 @@ export async function withBrowserFixture(page, check) {
 
 async function checkTools(page, userDataDir, url) {
   const workspace = page.locator('[data-retained-workspace-active="true"] [data-bench]');
+  await workspace
+    .getByRole('tab', { name: /Coordinator/ })
+    .first()
+    .click({ timeout: 45000 });
   const chat = workspace.getByRole('tab', { name: /Coordinator/, selected: true }).first();
   await chat.waitFor({ timeout: 45000 });
   const shell = workspace.locator('[data-workspace-sidebar-shell]');
   const open = async (section, label) => {
+    if (process.env.BENCH_TOOLS_ENTRY === 'shortcut') {
+      await workspace
+        .locator('aside')
+        .first()
+        .getByRole('button', {
+          name: section === 'browser' ? 'New Browser' : 'New terminal',
+          exact: true,
+        })
+        .click({ timeout: 5000 });
+      return;
+    }
+    if (process.env.BENCH_TOOLS_ENTRY === 'palette') {
+      const command = section === 'browser' ? 'Open URL in Browser' : label;
+      await page.keyboard.press('ControlOrMeta+Shift+p');
+      await page.locator('[data-palette-results]').waitFor({ timeout: 5000 });
+      await page.keyboard.insertText(command);
+      await page
+        .locator('[data-palette-index]')
+        .filter({ hasText: command })
+        .first()
+        .click({ timeout: 5000 });
+      return;
+    }
     await shell
       .locator(`[data-sidebar-section-tab="${section}"]:visible`)
       .first()

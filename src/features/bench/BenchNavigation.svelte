@@ -51,6 +51,7 @@
     selectIsWorkspaceCollaborator,
   } from '$store/renderer/slices/workspace/workspace-selectors';
   import { createPanelTerminalRequested } from '$store/renderer/slices/terminals/terminals-slice';
+  import { conversationPanelId } from '$lib/components/workspace/conversation-panel';
   import { openWorkspaceBrowser } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { selectBenchRows } from './bench-selectors';
   import { createBenchOrder } from './bench-order';
@@ -404,7 +405,8 @@
         size="icon-compact"
         title={m.menu_new_browser()}
         aria-label={m.menu_new_browser()}
-        onclick={() => store.dispatch(openWorkspaceBrowser(id, 'about:blank'))}
+        onclick={() =>
+          store.dispatch(openWorkspaceBrowser(id, 'about:blank', conversationPanelId(id)))}
       >
         <Fa icon={faGlobe} size="sm" />
       </Button>
@@ -415,7 +417,14 @@
         size="icon-compact"
         title={m.terminal_quakeOverlay_newTerminal_ariaLabel()}
         aria-label={m.terminal_quakeOverlay_newTerminal_ariaLabel()}
-        onclick={() => store.dispatch(createPanelTerminalRequested(id))}
+        onclick={() => {
+          const source = conversationPanelId(id);
+          store.dispatch(
+            source
+              ? createPanelTerminalRequested(id, source, 'adjacent')
+              : createPanelTerminalRequested(id),
+          );
+        }}
       >
         <Fa icon={faTerminal} size="sm" />
       </Button>

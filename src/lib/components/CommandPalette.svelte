@@ -1,6 +1,7 @@
 <script lang="ts">
   import { selectBenchView } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
   const frameBench = selectBenchView();
+  import { conversationPanelId } from './workspace/conversation-panel';
   import { getSettingsPaletteCommands } from '$features/settings/settings-palette-commands';
   import {
     selectPrincipalConnectionContext,
@@ -840,7 +841,13 @@
           break;
         case 'browser':
           if (item.url && workspaceId) {
-            appStore.dispatch(openWorkspaceBrowser(workspaceId, item.url));
+            appStore.dispatch(
+              openWorkspaceBrowser(
+                workspaceId,
+                item.url,
+                $frameBench ? conversationPanelId(workspaceId) : undefined,
+              ),
+            );
           }
           break;
         case 'file':
@@ -876,6 +883,7 @@
 
   function handleCommand(commandId: string): boolean {
     return runPaletteCommand(commandId, {
+      besidePanelId: $frameBench && workspaceId ? conversationPanelId(workspaceId) : undefined,
       commands,
       workspaceId,
       hidesAgentLifecycleActions: $hidesAgentLifecycleActions$,
