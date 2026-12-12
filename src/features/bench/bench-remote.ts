@@ -15,11 +15,11 @@ export function remoteBenchRows(
   scope: Readable<string | null>,
 ) {
   const unavailable = writable<string[]>([]);
-  const retry = writable(0);
+  let retry: (() => void) | undefined;
   const reads = new Map<string, Promise<Ref[]>>();
   let owner: string | null = null;
   const rows = derived(
-    [backends, source, scope, retry],
+    [backends, source, scope],
     ([connections, current, key], set: (rows: RemoteRow[]) => void) => {
       if (owner !== key) {
         reads.clear();
@@ -33,8 +33,11 @@ export function remoteBenchRows(
       const failures = new Map<string, string>();
       const groups = new Map<string, RemoteRow[]>();
       set([]);
-      function refresh() {
+      const pending = new Set<string>();
+      function refresh(failedOnly = false) {
         for (const host of hosts) {
+          if (pending.has(host.id) || (failedOnly && !failures.has(host.id))) continue;
+          pending.add(host.id);
           let read = reads.get(host.id);
           if (!read) {
             read = store.dispatch(benchWorkspacesRequested(host.id));
@@ -71,22 +74,25 @@ export function remoteBenchRows(
               );
               unavailable.set([...failures.values()]);
               set(hosts.flatMap((h) => groups.get(h.id) ?? []));
-            });
+            })
+            .finally(() => pending.delete(host.id));
         }
       }
+      retry = () => refresh(true);
       refresh();
       const resume = () => {
-        if (!document.hidden && failures.size) refresh();
+        if (!document.hidden && failures.size) refresh(true);
       };
       document.addEventListener('visibilitychange', resume);
       window.addEventListener('online', resume);
       const timer = setInterval(() => {
         if (document.hidden) return;
-        for (const id of groups.keys()) reads.delete(id);
+        for (const id of groups.keys()) if (!pending.has(id)) reads.delete(id);
         refresh();
       }, 60000);
       return () => {
         live = false;
+        retry = undefined;
         document.removeEventListener('visibilitychange', resume);
         window.removeEventListener('online', resume);
         clearInterval(timer);
@@ -94,5 +100,5 @@ export function remoteBenchRows(
     },
     [] as RemoteRow[],
   );
-  return { rows, unavailable, reconnect: () => retry.update((n) => n + 1) };
+  return { rows, unavailable, reconnect: () => retry?.() };
 }
