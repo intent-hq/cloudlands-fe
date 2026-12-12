@@ -282,8 +282,6 @@
   "browser_panel_remove_tooltip": "Entfernen",
   "browser_panel_restoreTab_ariaLabel": "Ausgeblendeten Tab {title} wiederherstellen",
   "browser_panel_restoreTab_tooltip": "Tab wiederherstellen",
-  "browser_panel_toggleGroup_ariaLabel": "Tab-Gruppe {name} umschalten",
-  "browser_panel_unclaimedGroup_label": "Nicht beansprucht",
   "browser_panel_url_placeholder": "URL eingeben...",
   "browser_status_error_label": "Seitenfehler",
   "browser_status_host_description": "Dieser Tab läuft auf {host}. Die Navigation folgt diesem Computer.",

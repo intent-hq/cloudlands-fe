@@ -282,8 +282,6 @@
   "browser_panel_remove_tooltip": "削除",
   "browser_panel_restoreTab_ariaLabel": "非表示のタブ {title} を復元",
   "browser_panel_restoreTab_tooltip": "タブを復元",
-  "browser_panel_toggleGroup_ariaLabel": "{name} タブグループを切り替え",
-  "browser_panel_unclaimedGroup_label": "未所有",
   "browser_panel_url_placeholder": "URL を入力...",
   "browser_status_error_label": "ページエラー",
   "browser_status_host_description": "このタブは {host} で実行されています。表示先はそのコンピューターに追従します。",
