@@ -1954,7 +1954,15 @@
   let consumedInitializationSeq: number | null = null;
 
   function isDetachingInitialization(): boolean {
-    return activeInitializationSeq !== null && isCreating;
+    if (activeInitializationSeq === null || !isCreating) return false;
+    const outcome =
+      typeof selectWorkspaceInitializationOutcomeForConsumer.select === 'function'
+        ? selectWorkspaceInitializationOutcomeForConsumer.select(
+            appStore.state,
+            initializationConsumerId,
+          )
+        : $initializationOutcome$;
+    return outcome?.seq === activeInitializationSeq && outcome.status === 'pending';
   }
 
   function releaseInitialization(seq: number) {
@@ -2110,7 +2118,7 @@
   let previousSetupScriptProbeKey: string | null = null;
   let disposeProbeAfterInitialization = false;
   onDestroy(() => {
-    if (isDetachingInitialization()) {
+    if (isDetachingInitialization() && releaseCompactPreparation !== null) {
       disposeProbeAfterInitialization = true;
       return;
     }

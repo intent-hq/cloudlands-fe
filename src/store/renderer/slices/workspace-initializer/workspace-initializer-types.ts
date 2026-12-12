@@ -255,7 +255,7 @@ export interface WorkspaceInitializationConsumer {
   resourceId: string;
 }
 
-interface WorkspaceInitializationHeldMessage {
+export interface WorkspaceInitializationHeldMessage {
   content: string;
   imageBlocks: WorkspaceInitializationImageBlock[];
   contextReferences: WorkspaceInitializationJson[];
@@ -484,6 +484,23 @@ export interface WorkspaceInitializationResume {
   request: WorkspaceInitializationRequest;
 }
 
+/**
+ * Recoverable background first-message delivery owned by the created workspace.
+ * Stored before the initializer dialog clears its draft/composer so an attachment
+ * placement or send failure never loses the user's prompt or placement identities.
+ */
+export interface WorkspaceBackgroundFirstMessageDelivery {
+  workspaceId: string;
+  agentId?: string;
+  admission: string;
+  status: 'sending' | 'failed';
+  stage?: 'attachments' | 'first-message';
+  error?: string;
+  heldMessage: WorkspaceInitializationHeldMessage;
+  stagedItems: WorkspaceInitializationStagedItem[];
+  retryImageBlocks?: WorkspaceInitializationImageBlock[];
+}
+
 export interface WorkspaceInitializationResult {
   workspaceId: string;
   agentId?: string;
@@ -545,6 +562,10 @@ export interface WorkspaceInitializerState {
   directoryStatusChecks: Collection<WorkspaceInitializerDirectoryStatusCheck, 'id'>;
   initializationOutcomes: Collection<WorkspaceInitializationOutcome, 'id'>;
   initializationResumes: Collection<WorkspaceInitializationResume, 'id'>;
+  backgroundFirstMessageDeliveries: Collection<
+    WorkspaceBackgroundFirstMessageDelivery,
+    'workspaceId'
+  >;
   draftRestores: Collection<WorkspaceInitializerDraftRestore, 'id'>;
   draftClears: Collection<WorkspaceInitializerDraftClear, 'id'>;
 }

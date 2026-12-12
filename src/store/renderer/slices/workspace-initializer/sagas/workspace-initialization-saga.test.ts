@@ -70,15 +70,21 @@ import { selectProviderDisplayName } from '$store/renderer/slices/provider-catal
 import { workspaceStorageManager } from '$store/renderer/slices/workspace/utils/workspace-storage-manager';
 import { admitLegacyPrincipal } from '../../../../../test/fixtures/principal-state';
 import { createMockWorkspace } from '../../../../../test/factories/workspace.factory';
-import { selectWorkspaceInitializationOutcomeForConsumer } from '../workspace-initializer-selectors';
+import {
+  selectWorkspaceBackgroundFirstMessageDelivery,
+  selectWorkspaceInitializationOutcomeForConsumer,
+} from '../workspace-initializer-selectors';
 import {
   clearWorkspaceInitializationOutcome,
   setCompactWorkspaceInitializerFormState,
   setWorkspaceInitializerLastSelectedRepo,
+  workspaceBackgroundFirstMessageDeliveryStarted,
+  workspaceBackgroundFirstMessageRetryRequested,
   workspaceInitializationDetached,
   workspaceInitializationRequested,
   workspaceInitializationResumeRequested,
   workspaceInitializationSubmitted,
+  workspaceInitializerDraftClearRequested,
 } from '../workspace-initializer-slice';
 import type {
   CompactWorkspaceInitializationSubmission,
@@ -244,6 +250,8 @@ beforeEach(() => {
   pull = vi.spyOn(appClient.git, 'pull').mockResolvedValue({ success: true });
   create = vi.spyOn(workspaceClient, 'create').mockResolvedValue(created);
   clearState = vi.spyOn(workspaceStorageManager, 'clearState').mockImplementation(() => {});
+  mocks.redeem.mockReset();
+  mocks.send.mockReset();
   mocks.redeem.mockResolvedValue({ items: placed, fileBlocks: [{ id: 'block' }], failedCount: 0 });
   mocks.send.mockResolvedValue({ sent: true });
   mocks.resolveOnboardingModel.mockResolvedValue({
@@ -1914,6 +1922,17 @@ describe('background held-message delivery and detached modal exit', () => {
     const heldSend = deferred<{ sent: true }>();
     mocks.redeem.mockReturnValueOnce(heldRedeem.promise);
     mocks.send.mockReturnValueOnce(heldSend.promise);
+    const dispatchOrder: string[] = [];
+    const orderRecorder = appStore.runSaga(function* () {
+      while (true) {
+        const seen = (yield* take([
+          workspaceBackgroundFirstMessageDeliveryStarted,
+          workspaceInitializerDraftClearRequested,
+        ])) as RecordedAction;
+        dispatchOrder.push(seen.type);
+      }
+    });
+    stops.push(orderRecorder);
 
     const action = workspaceInitializationSubmitted(
       compactSubmission({ stagedItems: staged, prompt: 'attached prompt' }),
@@ -1932,6 +1951,20 @@ describe('background held-message delivery and detached modal exit', () => {
 
     // Modal closes and clears its outcome; background delivery still completes.
     appStore.dispatch(clearWorkspaceInitializationOutcome(consumer.id, action.seq));
+    expect(
+      selectWorkspaceBackgroundFirstMessageDelivery.select(appStore.state, 'ws-1'),
+    ).toMatchObject({
+      workspaceId: 'ws-1',
+      agentId: 'agent-1',
+      status: 'sending',
+      heldMessage: { content: 'attached prompt' },
+    });
+    // Background delivery record was stored BEFORE the dialog draft was cleared.
+    const startedIndex = dispatchOrder.indexOf(workspaceBackgroundFirstMessageDeliveryStarted.type);
+    const draftClearIndex = dispatchOrder.indexOf(workspaceInitializerDraftClearRequested.type);
+    expect(startedIndex).toBeGreaterThan(-1);
+    expect(draftClearIndex).toBeGreaterThan(startedIndex);
+
     heldRedeem.resolve({ items: placed, fileBlocks: [{ id: 'block' }], failedCount: 0 });
     await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
     expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({
@@ -1940,16 +1973,41 @@ describe('background held-message delivery and detached modal exit', () => {
       content: 'attached prompt',
     });
     heldSend.resolve({ sent: true });
-    await Promise.resolve();
+    await vi.waitFor(() =>
+      expect(
+        selectWorkspaceBackgroundFirstMessageDelivery.select(appStore.state, 'ws-1'),
+      ).toBeUndefined(),
+    );
     expect(notify.error).not.toHaveBeenCalled();
   });
 
-  it('notifies via toast when background held-message delivery fails', async () => {
-    mocks.redeem.mockResolvedValueOnce({ items: placed, fileBlocks: [], failedCount: 0 });
-    mocks.send.mockResolvedValueOnce({ sent: false, errorDetail: 'attachment too large' });
+  it('retains prompt and image placement identities on background send failure and retries without creating another workspace', async () => {
+    const retryImageBlocks = [
+      { type: 'image' as const, attachmentId: 'att-img-1', mimeType: 'image/png' },
+    ];
+    const stagedWithImage: WorkspaceInitializationStagedItem[] = [
+      ...staged,
+      {
+        id: 'img-1',
+        type: 'file',
+        label: 'shot.png',
+        imageData: 'ZmFrZQ==',
+        imageMimeType: 'image/png',
+      },
+    ];
+    mocks.redeem.mockResolvedValueOnce({
+      items: placed,
+      fileBlocks: [{ id: 'f-1' }],
+      failedCount: 0,
+    });
+    mocks.send.mockResolvedValueOnce({
+      sent: false,
+      errorDetail: 'attachment too large',
+      imageBlocks: retryImageBlocks,
+    });
 
     const action = workspaceInitializationSubmitted(
-      compactSubmission({ stagedItems: staged, prompt: 'attached prompt' }),
+      compactSubmission({ stagedItems: stagedWithImage, prompt: 'attached prompt' }),
       consumer,
     );
     appStore.dispatch(action);
@@ -1961,6 +2019,100 @@ describe('background held-message delivery and detached modal exit', () => {
         detail: 'attachment too large',
       }),
     );
+
+    expect(
+      selectWorkspaceBackgroundFirstMessageDelivery.select(appStore.state, 'ws-1'),
+    ).toMatchObject({
+      workspaceId: 'ws-1',
+      agentId: 'agent-1',
+      status: 'failed',
+      stage: 'first-message',
+      error: 'attachment too large',
+      heldMessage: { content: 'attached prompt' },
+      retryImageBlocks,
+    });
+
+    // Retry from the created workspace reuses the preserved image placement identities.
+    mocks.redeem.mockResolvedValueOnce({
+      items: placed,
+      fileBlocks: [{ id: 'f-1' }],
+      failedCount: 0,
+    });
+    mocks.send.mockResolvedValueOnce({ sent: true });
+    appStore.dispatch(workspaceBackgroundFirstMessageRetryRequested('ws-1'));
+
+    await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(mocks.send.mock.calls[1]?.[0]).toMatchObject({
+      workspaceId: 'ws-1',
+      agentId: 'agent-1',
+      content: 'attached prompt',
+      imageBlocks: retryImageBlocks,
+    });
+    await vi.waitFor(() =>
+      expect(
+        selectWorkspaceBackgroundFirstMessageDelivery.select(appStore.state, 'ws-1'),
+      ).toBeUndefined(),
+    );
+  });
+
+  it('retains failed staged file items on background placement failure and retries them', async () => {
+    const failedFileItem: WorkspaceInitializationStagedItem = {
+      ...staged[0],
+      placementStatus: 'failed',
+      placementIdempotencyKey: 'idem-key-1',
+      placementError: 'disk busy',
+    };
+    mocks.redeem.mockResolvedValueOnce({
+      items: [failedFileItem],
+      fileBlocks: [],
+      failedCount: 1,
+    });
+
+    const action = workspaceInitializationSubmitted(
+      compactSubmission({ stagedItems: staged, prompt: 'retry files' }),
+      consumer,
+    );
+    appStore.dispatch(action);
+
+    await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
+    await vi.waitFor(() =>
+      expect(
+        selectWorkspaceBackgroundFirstMessageDelivery.select(appStore.state, 'ws-1'),
+      ).toMatchObject({
+        status: 'failed',
+        stage: 'attachments',
+        stagedItems: [failedFileItem],
+      }),
+    );
+
+    mocks.redeem.mockResolvedValueOnce({
+      items: placed,
+      fileBlocks: [{ id: 'f-1' }],
+      failedCount: 0,
+    });
+    mocks.send.mockResolvedValueOnce({ sent: true });
+    appStore.dispatch(workspaceBackgroundFirstMessageRetryRequested('ws-1'));
+
+    await vi.waitFor(() => expect(mocks.redeem).toHaveBeenCalledTimes(2));
+    expect(mocks.redeem.mock.calls[1]?.[1]).toEqual([failedFileItem]);
+    await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+    expect(
+      selectWorkspaceBackgroundFirstMessageDelivery.select(appStore.state, 'ws-1'),
+    ).toBeUndefined();
+  });
+
+  it('clears the finished outcome if the modal detaches during completion', async () => {
+    const action = workspaceInitializationSubmitted(compactSubmission(), consumer);
+    const detachDuringComplete = appStore.runSaga(function* () {
+      yield* take(workspaceInitializerDraftClearRequested);
+      appStore.dispatch(workspaceInitializationDetached(consumer.id, action.seq));
+    });
+    stops.push(detachDuringComplete);
+    appStore.dispatch(action);
+
+    await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
+    expect(outcome()).toBeUndefined();
   });
 
   it('aborts background held-message delivery when principal admission changes', async () => {

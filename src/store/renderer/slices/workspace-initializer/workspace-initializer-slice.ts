@@ -1,4 +1,5 @@
 import { hostExecutionConnectionChanged } from '../host-execution/host-execution-slice';
+import { removeWorkspaceEntity } from '../workspace/workspace-slice';
 import { createAction, createAsyncAction } from '@themislib/themis/utils/store/create-action';
 import { readRepositoryCheckoutDraft } from '../repository-checkout/repository-checkout-draft';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
@@ -34,6 +35,7 @@ import type {
   WorkspaceInitializationResume,
   WorkspaceInitializationResumeInput,
   WorkspaceInitializationSubmission,
+  WorkspaceBackgroundFirstMessageDelivery,
 } from './workspace-initializer-types';
 
 import { recentRepoKey } from './utils/recent-repo-key';
@@ -64,6 +66,10 @@ export const initialState: WorkspaceInitializerState = {
   directoryStatusChecks: createCollection<WorkspaceInitializerDirectoryStatusCheck, 'id'>('id'),
   initializationOutcomes: createCollection<WorkspaceInitializationOutcome, 'id'>('id'),
   initializationResumes: createCollection<WorkspaceInitializationResume, 'id'>('id'),
+  backgroundFirstMessageDeliveries: createCollection<
+    WorkspaceBackgroundFirstMessageDelivery,
+    'workspaceId'
+  >('workspaceId'),
   draftRestores: createCollection<WorkspaceInitializerDraftRestore, 'id'>('id'),
   draftClears: createCollection<WorkspaceInitializerDraftClear, 'id'>('id'),
 };
@@ -295,6 +301,26 @@ export const workspaceInitializationResumeStored = createAction<
 >('workspaceInitializer/initializationResumeStored');
 export const clearWorkspaceInitializationResume = createAction<[id: string]>(
   'workspaceInitializer/clearInitializationResume',
+);
+export const workspaceBackgroundFirstMessageDeliveryStarted = createAction<
+  [delivery: WorkspaceBackgroundFirstMessageDelivery]
+>('workspaceInitializer/backgroundFirstMessageDeliveryStarted');
+export const workspaceBackgroundFirstMessageDeliveryFailed = createAction<
+  [
+    update: Pick<
+      WorkspaceBackgroundFirstMessageDelivery,
+      'workspaceId' | 'stage' | 'error' | 'stagedItems' | 'retryImageBlocks'
+    >,
+  ]
+>('workspaceInitializer/backgroundFirstMessageDeliveryFailed');
+export const workspaceBackgroundFirstMessageDeliveryCleared = createAction<[workspaceId: string]>(
+  'workspaceInitializer/backgroundFirstMessageDeliveryCleared',
+);
+export const workspaceBackgroundFirstMessageAttachmentRemoved = createAction<
+  [workspaceId: string, itemId: string]
+>('workspaceInitializer/backgroundFirstMessageAttachmentRemoved');
+export const workspaceBackgroundFirstMessageRetryRequested = createAction<[workspaceId: string]>(
+  'workspaceInitializer/backgroundFirstMessageRetryRequested',
 );
 
 function recentReposCollection(
@@ -750,6 +776,74 @@ workspaceInitializerReducer.with(
     if (!current || (seq !== undefined && current.seq !== seq)) return state;
     return { ...state, initializationOutcomes: removeItem(state.initializationOutcomes, id) };
   },
+);
+workspaceInitializerReducer.with(
+  workspaceBackgroundFirstMessageDeliveryStarted,
+  (state, { payload: [delivery] }) => ({
+    ...state,
+    backgroundFirstMessageDeliveries: upsertItem(state.backgroundFirstMessageDeliveries, delivery),
+  }),
+);
+workspaceInitializerReducer.with(
+  workspaceBackgroundFirstMessageDeliveryFailed,
+  (state, { payload: [update] }) => {
+    const current = getItem(state.backgroundFirstMessageDeliveries, update.workspaceId);
+    if (!current) return state;
+    return {
+      ...state,
+      backgroundFirstMessageDeliveries: upsertItem(state.backgroundFirstMessageDeliveries, {
+        ...current,
+        status: 'failed',
+        stage: update.stage,
+        error: update.error,
+        stagedItems: update.stagedItems,
+        ...(update.retryImageBlocks !== undefined
+          ? { retryImageBlocks: update.retryImageBlocks }
+          : {}),
+      }),
+    };
+  },
+);
+workspaceInitializerReducer.with(
+  workspaceBackgroundFirstMessageDeliveryCleared,
+  (state, { payload: [workspaceId] }) =>
+    getItem(state.backgroundFirstMessageDeliveries, workspaceId)
+      ? {
+          ...state,
+          backgroundFirstMessageDeliveries: removeItem(
+            state.backgroundFirstMessageDeliveries,
+            workspaceId,
+          ),
+        }
+      : state,
+);
+workspaceInitializerReducer.with(
+  workspaceBackgroundFirstMessageAttachmentRemoved,
+  (state, { payload: [workspaceId, itemId] }) => {
+    const current = getItem(state.backgroundFirstMessageDeliveries, workspaceId);
+    if (!current || current.status !== 'failed') return state;
+    const stagedItems = current.stagedItems.filter((item) => item.id !== itemId);
+    if (stagedItems.length === current.stagedItems.length) return state;
+    const hasRemainingPayload =
+      current.heldMessage.content.trim().length > 0 ||
+      stagedItems.length > 0 ||
+      (current.retryImageBlocks?.length ?? current.heldMessage.imageBlocks.length) > 0 ||
+      current.heldMessage.contextReferences.length > 0;
+    return {
+      ...state,
+      backgroundFirstMessageDeliveries: hasRemainingPayload
+        ? upsertItem(state.backgroundFirstMessageDeliveries, { ...current, stagedItems })
+        : removeItem(state.backgroundFirstMessageDeliveries, workspaceId),
+    };
+  },
+);
+workspaceInitializerReducer.with(removeWorkspaceEntity, (state, { payload: [wsId] }) =>
+  getItem(state.backgroundFirstMessageDeliveries, wsId)
+    ? {
+        ...state,
+        backgroundFirstMessageDeliveries: removeItem(state.backgroundFirstMessageDeliveries, wsId),
+      }
+    : state,
 );
 
 workspaceInitializerReducer.with(hostExecutionConnectionChanged, (state) => ({
