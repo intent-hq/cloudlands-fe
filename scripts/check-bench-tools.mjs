@@ -216,11 +216,23 @@ async function checkTools(app, page, userDataDir, url) {
       .first();
     await editor.click({ timeout: 5000 });
     assert.equal((await editor.innerText()).trim(), '');
+    async function assertChatFocus() {
+      const focus = await editor.evaluate((node) => {
+        const current = document.activeElement;
+        return {
+          inEditor: node === current,
+          tag: current?.tagName,
+          classes: current?.className,
+          panel: current?.closest('[data-panel-id]')?.getAttribute('data-focused'),
+        };
+      });
+      assert(focus.inEditor, 'Unexpected keyboard focus after resize: ' + JSON.stringify(focus));
+    }
     await page.keyboard.insertText('Unsent narrow chat draft');
     try {
       await resize(800, 600);
       await terminal.waitFor({ state: 'hidden', timeout: 5000 });
-      assert(await editor.evaluate((node) => node === document.activeElement));
+      await assertChatFocus();
       assert.equal((await editor.innerText()).trim(), 'Unsent narrow chat draft');
       if (process.env.BENCH_TOOLS_SCREENSHOT)
         await page.screenshot({
@@ -229,7 +241,7 @@ async function checkTools(app, page, userDataDir, url) {
         });
       await resize(...originalSize);
       await terminal.waitFor({ timeout: 5000 });
-      assert(await editor.evaluate((node) => node === document.activeElement));
+      await assertChatFocus();
       assert.equal((await editor.innerText()).trim(), 'Unsent narrow chat draft');
       console.log('Chat retained focus and unsent text through narrow and wide layouts.');
     } finally {
