@@ -13,6 +13,21 @@ export default async function checkBenchSearch({ page }) {
     .getByRole('tab', { name: /Coordinator/ })
     .first()
     .click();
+  const launcher = sidebar.getByRole('button', { name: 'New Workspace', exact: true });
+  const dialog = page.getByRole('dialog');
+  const initialUrl = page.url();
+  await launcher.click({ timeout: 5000 });
+  await dialog.waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+  assert.equal(page.url(), initialUrl);
+  assert(
+    await bench
+      .getByRole('tab', { name: /Coordinator/, selected: true })
+      .first()
+      .isVisible(),
+  );
+  console.log('New Workspace opened and canceled without leaving the current agent.');
   await search.click();
   await field.fill('Agent 2');
   const agentResult = rows.and(sidebar.locator('[aria-current=page]'));

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import WorkspaceRepoLauncher from '$lib/components/layout/WorkspaceRepoLauncher.svelte';
+  import { selectOnboardingActive } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
   import {
     toggleBenchPreference,
     toggleWorkspaceSnooze,
@@ -106,6 +108,7 @@
     onWorkspace: () => void;
   } = $props();
   const id = untrack(() => workspaceId);
+  const onboarding = selectOnboardingActive();
   const rows = selectBenchRows();
   let openError = $state('');
   export async function openRemote(connection: string, workspace: string, label: string) {
@@ -548,6 +551,9 @@
       >
         <Fa icon={faLayerGroup} size="sm" />
       </Button>
+      {#if active && !$onboarding}
+        <WorkspaceRepoLauncher />
+      {/if}
     {/if}
   </div>
   {#snippet tools()}
