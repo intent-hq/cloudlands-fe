@@ -1,0 +1,48 @@
+// Use headless-electron.mjs with the disposable mock workspace and a fresh profile.
+import assert from 'node:assert/strict';
+import { openMockBench } from './check-bench-drafts.mjs';
+
+export default async function checkBenchMute({ page }) {
+  await openMockBench(page);
+  const sidebar = page
+    .locator('[data-retained-workspace-active="true"] [data-bench] aside')
+    .first();
+  const current = sidebar.locator('nav button[aria-current="page"]');
+  const muted = current.getByTitle('Mute in Bench');
+  const follow = page.getByRole('menuitemcheckbox', { name: 'Follow updates' });
+  const mute = page.getByRole('menuitemcheckbox', { name: 'Mute in Bench' });
+  const openMenu = async () => {
+    await current.hover({ timeout: 12000 });
+    await current
+      .locator('xpath=ancestor::div[contains(@class,"group/row")]')
+      .getByRole('button', { name: 'Section options' })
+      .click({ timeout: 5000 });
+    await mute.waitFor({ timeout: 5000 });
+  };
+  const choose = async (item) => {
+    await item.click();
+    if (await mute.isVisible()) await page.keyboard.press('Escape');
+    await mute.waitFor({ state: 'hidden', timeout: 5000 });
+  };
+  await openMenu();
+  assert.equal(await follow.getAttribute('aria-checked'), 'false');
+  await choose(follow);
+  await openMenu();
+  await choose(mute);
+  await muted.waitFor({ timeout: 5000 });
+  await page.reload();
+  await muted.waitFor({ timeout: 20000 });
+  assert.equal(await sidebar.getByTitle('Mute in Bench').count(), 1);
+  await openMenu();
+  assert.equal(await follow.getAttribute('aria-checked'), 'true');
+  assert.equal(await mute.getAttribute('aria-checked'), 'true');
+  if (process.env.BENCH_MUTE_SCREENSHOT)
+    await page.screenshot({ path: process.env.BENCH_MUTE_SCREENSHOT, animations: 'disabled' });
+  await choose(mute);
+  await muted.waitFor({ state: 'hidden', timeout: 5000 });
+  await openMenu();
+  assert.equal(await follow.getAttribute('aria-checked'), 'true');
+  assert.equal(await mute.getAttribute('aria-checked'), 'false');
+  await choose(follow);
+  console.log('Mute survived reload on one workspace and unmute preserved its follow setting.');
+}
