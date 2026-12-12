@@ -215,6 +215,8 @@
     onMovePaneDown,
     onMovePaneLeft,
     onMovePaneRight,
+    onMoveLeft,
+    onMoveRight,
     onCloseOtherTabs,
     onCloseTabsToRight,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -2074,6 +2076,20 @@
     <!-- Panel Actions (on tab bar) -->
     <div class="shrink-0 h-full flex items-center">
       <div class="panel-actions flex items-center gap-0.5 px-1 z-20" data-panel-header-actions>
+        {#if benchTabs && onZoomToggle && (isZoomed || onMoveLeft || onMoveRight)}
+          {@const zoomLabel = isZoomed
+            ? m.layout_panelTabBar_unzoomPanel_label()
+            : m.layout_panelTabBar_zoomPanel_label()}
+          <Button
+            variant="ghost"
+            size="icon-compact"
+            aria-label={zoomLabel}
+            title={zoomLabel}
+            onclick={() => onZoomToggle?.()}
+          >
+            <Fa icon={isZoomed ? faCompress : faExpand} size="sm" />
+          </Button>
+        {/if}
         {#if benchTabs && onCreateAgent}
           <Button
             variant="ghost"

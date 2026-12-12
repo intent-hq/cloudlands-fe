@@ -1,9 +1,9 @@
 // Run in a disposable mock workspace with a visible Coordinator conversation.
 import assert from 'node:assert/strict';
-import { requireMockStack } from './check-bench-drafts.mjs';
+import { openMockBench } from './check-bench-drafts.mjs';
 
 export default async function checkBenchTools({ page }) {
-  await requireMockStack();
+  await openMockBench(page);
   const workspace = page.locator('[data-retained-workspace-active="true"] [data-bench]');
   const chat = workspace.getByRole('tab', { name: /Coordinator/, selected: true }).first();
   await chat.waitFor({ timeout: 45000 });
@@ -36,6 +36,15 @@ export default async function checkBenchTools({ page }) {
   assert.notEqual(await rightTab.getAttribute('data-tab-id'), terminalId);
   await workspace.locator(`[data-tab-id="${terminalId}"]`).first().click();
   await terminal.waitFor({ timeout: 8000 });
+  await checkPositions();
+  const chatPanel = workspace.locator('[data-panel-id]').filter({ has: chat });
+  const before = await terminal.elementHandle();
+  await chatPanel.getByRole('button', { name: 'Zoom Panel', exact: true }).click();
+  await terminal.waitFor({ state: 'hidden', timeout: 5000 });
+  await chatPanel.getByRole('button', { name: 'Unzoom Panel', exact: true }).click();
+  await terminal.waitFor({ timeout: 5000 });
+  assert(await before.evaluate((element) => element.isConnected));
+  assert.equal(await rightTab.getAttribute('data-tab-id'), terminalId);
   await checkPositions();
   if (process.env.BENCH_TOOLS_SCREENSHOT)
     await page.screenshot({ path: process.env.BENCH_TOOLS_SCREENSHOT, animations: 'disabled' });

@@ -11,8 +11,27 @@ export async function requireMockStack() {
   assert(stack.mockAgent && socket > 0 && resolve(process.argv[socket + 1]) === stack.socket);
 }
 
-export default async function checkBenchDrafts({ page }) {
+export async function openMockBench(page) {
   await requireMockStack();
+  await page
+    .locator('[data-retained-workspace-active="true"] [data-panel-id]:visible')
+    .first()
+    .waitFor({ timeout: 45000 });
+  const frame = await page.evaluate(() => window.electronAPI.invoke('machine-rail:get-state', {}));
+  if (!frame.bench) {
+    await page.keyboard.press('ControlOrMeta+Shift+p');
+    await page.locator('[data-palette-results]').waitFor({ timeout: 5000 });
+    await page.keyboard.insertText('Switch view between Default and Bench');
+    await page
+      .locator('[data-palette-index]')
+      .filter({ hasText: 'Switch view between Default and Bench' })
+      .first()
+      .click();
+  }
+}
+
+export default async function checkBenchDrafts({ page }) {
+  await openMockBench(page);
   const workspace = page.locator('[data-retained-workspace-active="true"] [data-bench]');
   const first = workspace.getByRole('tab', { name: /Coordinator/ }).first();
   await first.waitFor({ timeout: 45000 });
