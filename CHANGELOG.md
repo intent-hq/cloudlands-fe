@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.460.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.5...v2.460.6) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** show a usage limit failure once, as its recovery card ([#5750](https://github.com/intent-hq/cloudlands-fe/issues/5750)) ([1f0a9fa](https://github.com/intent-hq/cloudlands-fe/commit/1f0a9fa3f775c535188ae217a11be2db05e95646))
+
 ## [2.460.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.4...v2.460.5) (2026-12-12)
 
 
