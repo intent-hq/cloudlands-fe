@@ -21,7 +21,7 @@ import ChatChangesPanelHarness from '$lib/components/chat/ChatChangesPanelHarnes
 import ToolDetails from '$lib/components/chat/ToolDetails.svelte';
 import { getFileChangesFromMessages } from '$lib/utils/get-file-changes-from-messages';
 import {
-  setClassicTranscript,
+  setCondensedConversation,
   setCollapseToolRuns,
 } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 vi.mock('$features/file-tracking/components/diff/DiffViewer.svelte', async () => ({
@@ -107,7 +107,7 @@ beforeEach(() => {
   }));
   appStore.init();
   // Exercise provenance on mounted nested content in the full transcript.
-  appStore.dispatch(setClassicTranscript(true));
+  appStore.dispatch(setCondensedConversation(false));
   appStore.dispatch(setCollapseToolRuns(false));
   stopOwners = [appStore.runSaga(chatChangesSaga), appStore.runSaga(gitConsumerReadSaga)];
   appStore.dispatch(bulkUpsertSessions([agent()]));

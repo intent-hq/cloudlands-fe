@@ -52,7 +52,7 @@
   import { emitMockIpcEvent } from '$shared/ipc-mock-router';
   import { IPC_CHANNELS } from '$shared/ipc-registry';
   import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
-  import { setClassicTranscript } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { setCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 
   let {
     progressive,
@@ -371,10 +371,10 @@
     'owner',
     untrack(() => lineageSenderVerified) ? { lineageSenderVerified: 1 } : {},
   );
-  store.dispatch(setClassicTranscript(!untrack(() => condensed)));
+  store.dispatch(setCondensedConversation(untrack(() => condensed)));
   $effect(() => {
     const next = condensed;
-    untrack(() => store.dispatch(setClassicTranscript(!next)));
+    untrack(() => store.dispatch(setCondensedConversation(next)));
   });
   store.dispatch(setWorkspaceEntity(workspace));
   for (const extra of untrack(() => extraWorkspaces)) {

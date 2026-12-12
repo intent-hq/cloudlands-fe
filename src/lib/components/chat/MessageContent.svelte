@@ -196,7 +196,7 @@
   );
 
   // Group content blocks by <group:Name> tags at the ContentBlock level.
-  // The classic transcript (a test-only seam) groups by its own switch.
+  // The classic transcript (Condensed conversation off) groups tool runs on its own.
   const collapseToolRuns$ = selectCollapseToolRuns();
   const condensed$ = selectCondensedConversation();
   const sharedResponse = $derived(role === 'assistant' && responseActivity?.enabled);

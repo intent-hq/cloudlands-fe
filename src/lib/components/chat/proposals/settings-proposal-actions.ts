@@ -38,6 +38,7 @@ import {
 import {
   selectAgentFontStyle,
   selectChatAuroraEnabled,
+  selectCondensedConversation,
   selectCodeFontFamily,
   selectGroupByRepo,
   selectGithubLinkDefaultAction,
@@ -98,6 +99,7 @@ import {
 import {
   setAgentFontStyle,
   setChatAuroraEnabled,
+  setCondensedConversation,
   setCodeFontFamily,
   setGroupByRepo,
   setGithubLinkDefaultAction,
@@ -323,6 +325,8 @@ async function readCurrentSettingValue(
       return selectSpellcheckEnabled.select(state);
     case 'appearance.chatAurora':
       return selectChatAuroraEnabled.select(state);
+    case 'appearance.condensedConversation':
+      return selectCondensedConversation.select(state);
     case 'appearance.shellTransparency':
       return selectShellTransparencyEnabled.select(state);
     case 'appearance.pauseAnimationsWhenUnfocused':
@@ -442,6 +446,10 @@ function dispatchReduxAction(path: string, value: unknown): boolean {
       return true;
     case 'appearance.chatAurora':
       appStore.dispatch(setChatAuroraEnabled(Boolean(value)));
+      return true;
+    case 'appearance.condensedConversation':
+      if (typeof value !== 'boolean') return false;
+      appStore.dispatch(setCondensedConversation(value));
       return true;
     case 'appearance.shellTransparency':
       appStore.dispatch(setShellTransparencyEnabled(Boolean(value)));

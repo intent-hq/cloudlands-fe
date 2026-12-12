@@ -5122,6 +5122,8 @@
   "settings_appearance_chatContentWidth_label": "Pleine largeur",
   "settings_appearance_contextUsage_description": "Affichez l’utilisation du contexte dans la zone de saisie.",
   "settings_appearance_contextUsage_label": "Utilisation du contexte",
+  "settings_appearance_condensedConversation_description": "Affiche chaque demande avec sa réponse et replie le travail intermédiaire.",
+  "settings_appearance_condensedConversation_label": "Conversation condensée",
   "settings_appearance_menuBarAutoHide_description": "Masque les menus Fichier, Édition et Affichage jusqu’à ce que vous appuyiez sur Alt.",
   "settings_appearance_menuBarAutoHide_label": "Masquer automatiquement la barre de menus",
   "settings_appearance_pauseAnimationsWhenUnfocused_description": "Met en pause les animations en boucle lorsqu’une autre fenêtre est au premier plan.",

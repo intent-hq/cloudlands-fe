@@ -13,7 +13,7 @@
   import PanelLayout from '$lib/components/layout/panel-system/PanelLayout.svelte';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { store } from '$store/renderer/store';
-  import { setClassicTranscript } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { setCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { startChatFixtureSagas } from '../../../../test/chat-fixture-sagas';
   import {
     chatScrollbackSaga,
@@ -189,7 +189,7 @@
     } as never),
   );
   // Fixtures keep the classic transcript unless they ask for the condensed conversation.
-  store.dispatch(setClassicTranscript(!condensed));
+  store.dispatch(setCondensedConversation(condensed));
   store.dispatch(bulkUpsertSessions([session], { preserveExplicitRuntimeFlags: false }));
   const transcriptHydration$ = selectTranscriptHydration(agentId);
   const transcriptSnapshot$ = selectTranscriptSnapshotMeta(agentId);

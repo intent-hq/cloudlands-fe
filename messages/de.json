@@ -5122,6 +5122,8 @@
   "settings_appearance_chatContentWidth_label": "Volle Breite",
   "settings_appearance_contextUsage_description": "Kontextnutzung im Eingabefeld anzeigen.",
   "settings_appearance_contextUsage_label": "Kontextnutzung",
+  "settings_appearance_condensedConversation_description": "Zeigt jede Anfrage mit ihrer Antwort und klappt die Arbeit dazwischen ein.",
+  "settings_appearance_condensedConversation_label": "Kompakte Unterhaltung",
   "settings_appearance_menuBarAutoHide_description": "Blendet die Menüs Datei, Bearbeiten und Ansicht aus, bis Sie Alt drücken.",
   "settings_appearance_menuBarAutoHide_label": "Menüleiste automatisch ausblenden",
   "settings_appearance_pauseAnimationsWhenUnfocused_description": "Pausiert wiederholte Animationen, solange ein anderes Fenster im Vordergrund ist.",

@@ -595,7 +595,7 @@
 
   const chatAuroraEnabled$ = selectChatAuroraEnabled();
   const collapseToolRuns$ = selectCollapseToolRuns();
-  // On for everyone; tests can still reach the classic branches until they are removed.
+  // Settings → Appearance → Condensed conversation, on by default; off shows the classic transcript.
   const condensed$ = selectCondensedConversation();
   const showContextUsageInPromptBox$ = selectShowContextUsageInPromptBox();
   const isAgentMonospace = selectIsAgentMonospace();

@@ -5122,6 +5122,8 @@
   "settings_appearance_chatContentWidth_label": "全宽",
   "settings_appearance_contextUsage_description": "在输入框中显示上下文用量。",
   "settings_appearance_contextUsage_label": "上下文用量",
+  "settings_appearance_condensedConversation_description": "将每个请求与其回答一起显示，并折叠中间的工作。",
+  "settings_appearance_condensedConversation_label": "精简对话",
   "settings_appearance_menuBarAutoHide_description": "在按下 Alt 键之前隐藏“文件”“编辑”和“视图”菜单。",
   "settings_appearance_menuBarAutoHide_label": "自动隐藏菜单栏",
   "settings_appearance_pauseAnimationsWhenUnfocused_description": "当其他窗口位于前台时，暂停循环动画。",
