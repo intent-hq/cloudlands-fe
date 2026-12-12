@@ -13,6 +13,7 @@ export default async function checkBenchWidths({ app, page }) {
     .locator('.tab-content-wrapper[aria-hidden=false] .tiptap[contenteditable=true]:visible')
     .first();
   await editor.waitFor({ timeout: 10000 });
+  const footer = sidebar.locator('footer');
   for (const width of [800, 1100, 1440]) {
     await app.evaluate(
       ({ BrowserWindow }, { url, width }) => {
@@ -40,10 +41,22 @@ export default async function checkBenchWidths({ app, page }) {
     assert(composer.x + composer.width <= tools.x + 1);
     assert(tools.x + tools.width <= width + 1);
     assert(composer.y + composer.height <= (await page.evaluate(() => window.innerHeight)));
+    const warning = page.locator('[data-sonner-toast][data-visible=true]').first();
+    if (await warning.isVisible()) {
+      const toast = await warning.boundingBox();
+      const controls = await footer.boundingBox();
+      assert(
+        toast && controls && toast.y + toast.height <= controls.y,
+        JSON.stringify({ toast, controls }),
+      );
+      console.log('Notification cleared the footer at', width);
+    }
+    for (const name of ['Talk to Assistant', 'Settings']) {
+      await footer.getByRole('button', { name, exact: true }).click({ trial: true, timeout: 3000 });
+    }
     await chat.click({ trial: true, timeout: 3000 });
     await editor.click({ trial: true, timeout: 3000 });
   }
-  const footer = sidebar.locator('footer');
   for (const [id, name] of [
     ['browser', 'New Browser'],
     ['shell', 'New terminal'],

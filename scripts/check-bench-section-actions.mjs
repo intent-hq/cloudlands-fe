@@ -60,6 +60,21 @@ export default async function checkBenchSectionActions({ page }) {
   console.log('Manual workspace order survived reload and reset to recency.');
   await toggle();
   await muted.nth(1).waitFor({ timeout: 5000 });
+  const footer = sidebar.locator('footer');
+  const notice = page.locator('[data-sonner-toast]').filter({ hasText: 'Undo' }).last();
+  await notice.waitFor({ timeout: 5000 });
+  await notice.hover({ timeout: 3000 });
+  const controls = await footer.boundingBox();
+  const clearAll = page.getByRole('button', { name: /^Dismiss all .* notifications$/ });
+  for (const item of [notice, clearAll]) {
+    if (item === clearAll && !(await item.isVisible())) continue;
+    const box = await item.boundingBox();
+    assert(box && controls && box.y + box.height <= controls.y, JSON.stringify({ box, controls }));
+  }
+  console.log(
+    'Section notification cleared sidebar controls. Clear all visible',
+    await clearAll.isVisible(),
+  );
   const count = await muted.count();
   await page.reload();
   await muted.nth(count - 1).waitFor({ timeout: 15000 });

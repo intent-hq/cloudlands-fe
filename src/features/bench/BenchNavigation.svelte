@@ -20,7 +20,7 @@
   import { selectPrincipalSnapshot } from '$store/renderer/slices/principal/principal-selectors';
   import { selectCurrentConnectionId } from '$store/renderer/slices/connections/connections-selectors';
   import { openAndShowWorkspace } from '$lib/utils/show-workspace';
-  import { tick, untrack } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import Fa from 'svelte-fa';
   import {
     faEllipsis,
@@ -484,6 +484,14 @@
             : key.slice(5) || m.layout_allCard_noRepository_label(),
     })).filter((group) => group.rows.length || (!needle && group.key.startsWith('custom:')));
   });
+
+  const registerFooter = getContext<((height: () => number) => () => void) | undefined>(
+    'bench-footer-height',
+  );
+  let footerHeight = $state(0);
+  $effect(() => {
+    if (active) return registerFooter?.(() => footerHeight);
+  });
 </script>
 
 <aside class="flex min-h-0 w-60 max-w-[38%] shrink-0 flex-col gap-2 px-2 pb-2">
@@ -893,7 +901,7 @@
       </p>
     {/if}
   </nav>
-  <footer class="flex shrink-0 flex-wrap items-center gap-1">
+  <footer bind:clientHeight={footerHeight} class="flex shrink-0 flex-wrap items-center gap-1">
     {#if active && onAssistant}
       <BenchVoice workspaceId={assistant ? '' : id} {onAssistant} />
     {/if}

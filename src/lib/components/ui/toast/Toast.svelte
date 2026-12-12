@@ -19,6 +19,7 @@
     regionId?: string;
     toasterId?: string;
     position?: ToasterProps['position'];
+    bottomInset?: number;
     staticPosition?: boolean;
     staticToastCount?: number;
     onClearAll?: () => void;
@@ -29,6 +30,7 @@
     regionId = 'app-toast-region',
     toasterId,
     position = 'bottom-left',
+    bottomInset = 0,
     staticPosition = false,
     staticToastCount,
     onClearAll,
@@ -47,7 +49,9 @@
   let toastCount = $derived(staticToastCount ?? activeToastCount);
   let showClearAll = $derived(toastCount >= 2);
   let offset = $derived({
-    bottom: showClearAll ? 'calc(1rem + var(--control-height-large) + 0.5rem)' : 16,
+    bottom: showClearAll
+      ? `calc(1rem + var(--control-height-large) + 0.5rem + ${bottomInset}px)`
+      : 16 + bottomInset,
     left: 16,
   });
   let mobileOffset = $derived(offset);
@@ -278,6 +282,7 @@
     variant="secondary"
     size="lg"
     class={staticPosition ? 'toast-clear-all toast-clear-all-static' : 'toast-clear-all'}
+    style={bottomInset ? `bottom: calc(var(--space-4) + ${bottomInset}px)` : undefined}
     onclick={clearVisibleToasts}
     aria-controls={regionId}
     aria-label={m.ui_toast_clearAll_ariaLabel({ count: toastCount })}
