@@ -1,7 +1,9 @@
-type Rank = { waiting: boolean; sent: number };
+type Rank = { waiting: boolean; sent: number; created?: number };
 
 export function compareBenchRows(a: Rank, b: Rank) {
-  return Number(b.waiting) - Number(a.waiting) || b.sent - a.sent;
+  return (
+    Number(b.waiting) - Number(a.waiting) || b.sent - a.sent || (b.created ?? 0) - (a.created ?? 0)
+  );
 }
 
 export function createBenchOrder() {
@@ -18,7 +20,12 @@ export function createBenchOrder() {
     return rows
       .map((row) => {
         const key = JSON.stringify([row.connection, row.id]);
-        const rank = ranks.get(key) ?? { waiting: row.waiting, sent: row.sent, index: ranks.size };
+        const rank = ranks.get(key) ?? {
+          waiting: row.waiting,
+          sent: row.sent,
+          created: row.created,
+          index: ranks.size,
+        };
         if (!rank.sent && row.waiting === rank.waiting) rank.sent = row.sent;
         ranks.set(key, rank);
         return { row, rank };

@@ -43,6 +43,7 @@ export const selectBenchRows = store.createSelector((state) => {
         pinned: pinned.has(id),
         unread,
         sent,
+        created: Date.parse(workspace.createdAt) || 0,
         waiting: unread.length > 0 || attention === 'unread',
       };
     })

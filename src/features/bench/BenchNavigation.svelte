@@ -61,9 +61,19 @@
   import BenchVoice from './BenchVoice.svelte';
   import { openConnectionRequested } from '$store/renderer/slices/connections/connections-slice';
 
+  import { selectDaemonHealth } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
+  import { selectCurrentConnection } from '$store/renderer/slices/connections/connections-selectors';
+  import { formatConnectionLabel } from '$lib/utils/connection-label';
+  const health = selectDaemonHealth();
+  const currentHost = selectCurrentConnection();
+  const currentLabel = $derived(
+    $currentHost && !$currentHost.isLocal ? formatConnectionLabel($currentHost) : '',
+  );
   let {
     active,
     remote,
+    unavailable,
+    reconnect,
     workspaceId,
     view,
     onUnread,
@@ -75,6 +85,8 @@
   }: {
     active: boolean;
     remote: RemoteRow[];
+    unavailable: string[];
+    reconnect: () => void;
     workspaceId: string;
     view: 'assistant' | 'unread' | 'workspace' | 'inbox' | 'later';
     onInbox: () => void;
@@ -128,7 +140,7 @@
   const order = createBenchOrder();
   const ordered = $derived(
     order(
-      [...$rows.map((row) => ({ ...row, connection: '', host: '' })), ...remote],
+      [...$rows.map((row) => ({ ...row, connection: '', host: currentLabel })), ...remote],
       active ? workspaceId : 'inactive:' + workspaceId,
     ),
   );
@@ -376,6 +388,22 @@
     </Button>
   </div>
   {#if openError}<p role="alert" class="text-destructive text-ui px-2">{openError}</p>{/if}
+  {#if $health === 'down'}
+    <p role="status" class="px-2 text-ui text-muted-foreground">
+      {currentLabel || m.layout_daemonStatus_localConnection_label()} · {m.devConsole_disconnected_label()}
+    </p>
+  {/if}
+  {#if unavailable.length}
+    <Button
+      variant="ghost"
+      size="sm"
+      class="min-w-0 justify-start"
+      title={unavailable.join(', ')}
+      onclick={reconnect}
+    >
+      <span class="truncate">{unavailable.join(', ')}</span> · {m.devConsole_disconnected_label()}
+    </Button>
+  {/if}
   <Button
     variant="ghost"
     size="sm"
@@ -456,7 +484,7 @@
               size="sm"
               class="w-full min-w-0 justify-start gap-2"
               title={row.host ? row.title + ' · ' + row.host : row.title}
-              data-host={row.host || undefined}
+              data-host={row.connection ? row.host : undefined}
               aria-current={selected ? 'page' : undefined}
               onclick={() => {
                 if (row.connection) return void openRemote(row.connection, row.id, row.host);
@@ -470,6 +498,9 @@
                 style:font-weight={row.waiting ? 700 : undefined}
                 >{row.title || m.layout_workspaceTabStrip_untitled_label()}</span
               >
+              {#if row.host}
+                <span class="max-w-[38%] truncate text-xs text-muted-foreground">{row.host}</span>
+              {/if}
               <span
                 class="inline-flex shrink-0"
                 title={getWorkspaceStatusPresentation(status).label}

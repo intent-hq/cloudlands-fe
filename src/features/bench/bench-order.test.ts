@@ -13,6 +13,14 @@ it('keeps live changes in place until navigation, including identical ids on dif
   expect(order([a, b], 'three')).toEqual([a, b]);
 });
 
+it('breaks unknown timestamps by newest creation without outranking a known send', () => {
+  const order = createBenchOrder();
+  const a = { connection: '', id: 'old', sent: 0, waiting: false, created: 1 };
+  const b = { ...a, id: 'new', created: 3 };
+  const c = { ...a, id: 'known', sent: 2 };
+  expect(order([a, b, c], '')).toEqual([c, b, a]);
+});
+
 it('orders initially unknown times when the message index arrives', () => {
   const order = createBenchOrder();
   const a = { connection: '', id: 'one', sent: 0, waiting: false };

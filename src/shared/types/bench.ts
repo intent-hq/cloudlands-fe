@@ -6,6 +6,7 @@ export interface BenchWorkspace {
   title: string;
   waiting: boolean;
   sent: number;
+  created?: number;
   status: BenchSummary;
   repository: string;
   agents: string[];

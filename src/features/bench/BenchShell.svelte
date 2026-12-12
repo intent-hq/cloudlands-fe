@@ -59,7 +59,11 @@
     );
     return () => clearTimeout(timer);
   });
-  const remote = remoteBenchRows(selectBackendConnections(), selectCurrentConnectionId());
+  const {
+    rows: remote,
+    unavailable,
+    reconnect,
+  } = remoteBenchRows(selectBackendConnections(), selectCurrentConnectionId(), scope);
   const following = store.createSelector((state) => state.benchSections.following)();
   const remoteItems = $derived(active ? remoteInbox($remote, $following) : []);
   let navigation: BenchNavigation;
@@ -82,6 +86,8 @@
   <BenchNavigation
     bind:this={navigation}
     remote={active ? $remote : []}
+    unavailable={$unavailable}
+    {reconnect}
     {active}
     {workspaceId}
     {view}

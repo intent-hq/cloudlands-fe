@@ -9,6 +9,7 @@ import {
 } from '../../../shared/types/bench';
 
 type Summary = BenchSummary & {
+  createdAt?: string;
   id: string;
   title: string;
   repositoryOwner?: string;
@@ -52,6 +53,7 @@ export async function rankBenchWorkspaces(
       .filter((agent) => !agent.parentAgentId && !agent.isBackground)
       .map((agent) => agent.name ?? ''),
     sent: 0,
+    created: Date.parse(workspace.createdAt ?? '') || 0,
   }));
   const jobs = workspaces.flatMap((workspace, index) =>
     (workspace.agentSummary?.agents ?? [])
