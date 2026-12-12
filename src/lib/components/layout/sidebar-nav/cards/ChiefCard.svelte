@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { getContext, onDestroy, tick, type Snippet } from 'svelte';
+  import { getContext, onDestroy, type Snippet } from 'svelte';
   const readBenchView = getContext<() => boolean>('intent-bench-window');
   const benchWindow = $derived(readBenchView?.() ?? false);
   import { faChevronDown, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
@@ -213,19 +213,20 @@
     }
   });
 
-  async function activateBenchThread(event: MouseEvent, id: string) {
+  function activateBenchThread(event: MouseEvent, id: string) {
     const button = event.currentTarget;
     const keyboard =
       event.detail === 0 && button instanceof HTMLElement && button === document.activeElement;
     const row = keyboard ? button.closest('[data-bench-threads]') : null;
     handleThreadChange(id);
     if (!row) return;
-    await tick();
-    if (activeAgentId === id && row.isConnected && document.activeElement === document.body) {
-      row
-        .querySelector<HTMLButtonElement>('[aria-current="page"] button')
-        ?.focus({ preventScroll: true });
-    }
+    requestAnimationFrame(() => {
+      if (activeAgentId === id && row.isConnected && document.activeElement === document.body) {
+        row
+          .querySelector<HTMLButtonElement>('[aria-current="page"] button')
+          ?.focus({ preventScroll: true });
+      }
+    });
   }
 
   function navigateThreads(node: HTMLElement) {
