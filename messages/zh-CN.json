@@ -1,4 +1,8 @@
 {
+  "bench_once": "按标题分组一次",
+  "bench_rule": "标题规则",
+  "bench_match": "标题包含",
+  "bench_stale": "工作区已更改。请重新预览。",
   "bench_follow": "关注更新",
   "bench_inbox_done": "完成",
   "bench_inbox_snooze": "1 小时后提醒",

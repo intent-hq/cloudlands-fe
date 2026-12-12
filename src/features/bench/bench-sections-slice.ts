@@ -3,13 +3,27 @@ import { createReducer } from '@themislib/themis/utils/store/create-reducer';
 
 export interface BenchSectionsState {
   following?: Record<string, boolean>;
-  sections: { id: string; name: string }[];
+  sections: { id: string; name: string; match?: string }[];
   memberships: Record<string, string>;
 }
 export const initialBenchSectionsState: BenchSectionsState = { sections: [], memberships: {} };
 export const setBenchSections = createAction<[value: BenchSectionsState]>('benchSections/set');
 export const benchSectionsReducer = createReducer<BenchSectionsState>(initialBenchSectionsState);
 benchSectionsReducer.with(setBenchSections, (_state, { payload: [value] }) => value);
+
+export function resolveBenchSection(
+  state: BenchSectionsState,
+  key: string,
+  row: { title: string; pinned: boolean },
+) {
+  const manual = state.memberships[key];
+  if (manual) return manual;
+  if (row.pinned) return undefined;
+  const title = row.title.toLowerCase();
+  return state.sections.find(
+    (section) => section.match && title.includes(section.match.toLowerCase()),
+  )?.id;
+}
 
 export function benchMembershipKey(connection: string, workspaceId: string): string {
   return JSON.stringify([connection, workspaceId]);

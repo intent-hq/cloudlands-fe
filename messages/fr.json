@@ -1,4 +1,8 @@
 {
+  "bench_once": "Regrouper une fois par titre",
+  "bench_rule": "Règle de titre",
+  "bench_match": "Le titre contient",
+  "bench_stale": "Les espaces ont changé. Relancez l’aperçu.",
   "bench_follow": "Suivre les mises à jour",
   "bench_inbox_done": "Terminé",
   "bench_inbox_snooze": "Reporter de 1 h",

@@ -1,4 +1,8 @@
 {
+  "bench_once": "Einmal nach Titel gruppieren",
+  "bench_rule": "Titelregel",
+  "bench_match": "Titel enthält",
+  "bench_stale": "Arbeitsbereiche geändert. Vorschau erneut öffnen.",
   "bench_follow": "Updates folgen",
   "bench_inbox_done": "Fertig",
   "bench_inbox_snooze": "1 Stunde zurückstellen",

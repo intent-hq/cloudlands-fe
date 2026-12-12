@@ -1,8 +1,9 @@
 <script lang="ts">
   import { ActionMenu } from '$lib/components/patterns/action-menu';
-  import { prompt } from '$lib/components/patterns/confirm';
+  import { confirm, prompt } from '$lib/components/patterns/confirm';
   import { notify } from '$lib/components/patterns/notify';
   import {
+    resolveBenchSection,
     benchMembershipKey,
     setBenchSections,
     removeBenchSection,
@@ -210,6 +211,68 @@
         : [...$personal.sections, { id: crypto.randomUUID(), name: name.trim() }],
     });
   }
+  async function groupTitles(id: string, once: boolean) {
+    const before = $personal;
+    const current = before.sections.find((s) => s.id === id);
+    const account = storageKey;
+    if (!current || !account) return;
+    const title = once ? m.bench_once() : m.bench_rule();
+    const input = await prompt({
+      title,
+      field: {
+        label: m.bench_match(),
+        initialValue: current.match ?? '',
+        required: once || !current.match,
+      },
+    });
+    if (input === null || $personal !== before || account !== storageKey) return;
+    const match = input.trim();
+    if (once && !match) return;
+    const plan = () => {
+      const next = {
+        ...before,
+        memberships: { ...before.memberships },
+        sections: before.sections.map((s) =>
+          !once && s.id === id ? { ...s, match: match || undefined } : s,
+        ),
+      };
+      const items = [];
+      for (const row of ordered) {
+        const key = benchMembershipKey(row.connection || $connectionId, row.id);
+        if (
+          once &&
+          !row.pinned &&
+          !before.memberships[key] &&
+          row.title.toLowerCase().includes(match.toLowerCase())
+        )
+          next.memberships[key] = id;
+        const destination = resolveBenchSection(next, key, row);
+        if (resolveBenchSection(before, key, row) === destination) continue;
+        const name =
+          next.sections.find((s) => s.id === destination)?.name ?? m.bench_section_default();
+        items.push({ key, label: row.title, detail: [row.host, name].filter(Boolean).join(' → ') });
+      }
+      return { next, items };
+    };
+    const { next, items } = plan();
+    const accepted = await confirm({
+      title: current.name + ' · ' + title,
+      description: match || m.bench_section_default(),
+      items,
+      confirmLabel: m.chat_shared_apply_label(),
+    });
+    if (!accepted) return;
+    if (
+      account !== storageKey ||
+      before !== $personal ||
+      JSON.stringify(items) !== JSON.stringify(plan().items)
+    ) {
+      notify.error(m.bench_stale());
+      return;
+    }
+    changeSections(next);
+  }
+
   function assignSection(connection: string, workspace: string, section: string) {
     const memberships = { ...$personal.memberships };
     const key = benchMembershipKey(connection || $connectionId, workspace);
@@ -235,8 +298,11 @@
     groups.set('pinned', []);
     for (const section of $personal.sections) groups.set('custom:' + section.id, []);
     for (const row of matches) {
-      const assigned =
-        $personal.memberships[benchMembershipKey(row.connection || $connectionId, row.id)];
+      const assigned = resolveBenchSection(
+        $personal,
+        benchMembershipKey(row.connection || $connectionId, row.id),
+        row,
+      );
       const custom = $personal.sections.some((section) => section.id === assigned);
       const key = custom
         ? 'custom:' + assigned
@@ -419,7 +485,7 @@
   >
     {#each sections as section (section.key)}
       {@const expanded = Boolean(needle) || !collapsed.includes(section.key)}
-      <div class="flex items-center">
+      <div class="flex items-center [&>:first-child]:min-w-0 [&>:first-child]:flex-1">
         <Button
           variant="ghost"
           size="sm"
@@ -440,6 +506,8 @@
             ariaLabel={m.bench_section_menu()}
             actions={[
               { id: 'rename', kind: 'action', label: m.bench_section_rename() },
+              { id: 'once', kind: 'action', label: m.bench_once() },
+              { id: 'rule', kind: 'action', label: m.bench_rule() },
               {
                 id: 'up',
                 kind: 'action',
@@ -456,6 +524,8 @@
             ]}
             onAction={(action) => {
               if (action === 'rename') void nameSection(sectionId);
+              else if (action === 'once' || action === 'rule')
+                void groupTitles(sectionId, action === 'once');
               else if (action === 'delete')
                 changeSections(removeBenchSection($personal, sectionId));
               else changeSections(moveBenchSection($personal, sectionId, action === 'up' ? -1 : 1));

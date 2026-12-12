@@ -1,4 +1,8 @@
 {
+  "bench_once": "제목으로 한 번 그룹화",
+  "bench_rule": "제목 규칙",
+  "bench_match": "제목에 포함",
+  "bench_stale": "변경되었습니다. 다시 미리 보세요.",
   "bench_follow": "업데이트 팔로우",
   "bench_inbox_done": "완료",
   "bench_inbox_snooze": "1시간 후 다시 알림",
