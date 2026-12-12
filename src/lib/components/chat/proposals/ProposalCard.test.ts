@@ -370,24 +370,23 @@ vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) =
 }));
 vi.mock(
   '$store/renderer/slices/provider-settings/provider-settings-selectors',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
-    >()),
-    selectEnabledProviders: () => ({
-      subscribe: (run: (value: Record<string, boolean>) => void) => {
-        run(enabledProvidersState.value);
-        enabledProvidersState.listeners.add(run);
-        return () => enabledProvidersState.listeners.delete(run);
-      },
-    }),
-    selectActiveProviderId: () => ({
-      subscribe: (run: (value: string) => void) => {
-        run(providerDefaultsState.active);
-        return () => {};
-      },
-    }),
-  }),
+  async (importOriginal) => {
+    const { createMockSelector } =
+      await import('$store/renderer/utils/test-helpers/selector-runtime');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+      >()),
+      selectEnabledProviders: createMockSelector(() => ({
+        subscribe: (run: (value: Record<string, boolean>) => void) => {
+          run(enabledProvidersState.value);
+          enabledProvidersState.listeners.add(run);
+          return () => enabledProvidersState.listeners.delete(run);
+        },
+      })),
+      selectActiveProviderId: createMockSelector(() => providerDefaultsState.active),
+    };
+  },
 );
 vi.mock('$features/providers/provider-availability.client', () => ({
   getProviderAvailability: vi.fn(async () => providerDefaultsState.availability),

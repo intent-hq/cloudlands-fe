@@ -55,6 +55,7 @@ import noModuleLevelSvelteStoreRule from './eslint-rules/no-module-level-svelte-
 import noHandRolledBackendTransportMockRule from './eslint-rules/no-hand-rolled-backend-transport-mock.js';
 import noHandRolledNavigationMockRule from './eslint-rules/no-hand-rolled-navigation-mock.js';
 import noHandRolledSelectorsMockRule from './eslint-rules/no-hand-rolled-selectors-mock.js';
+import noBareSelectorMockRule from './eslint-rules/no-bare-selector-mock.js';
 import noHandRolledStoreMockRule from './eslint-rules/no-hand-rolled-store-mock.js';
 import noHandRolledSliceMockRule from './eslint-rules/no-hand-rolled-slice-mock.js';
 import noDeadViMockPathRule from './eslint-rules/no-dead-vi-mock-path.js';
@@ -80,6 +81,7 @@ const handRolledBackendTransportMockBaseline =
   baselineCounts(lintBaseline['no-hand-rolled-backend-transport-mock']) ?? {};
 const handRolledSelectorsMockBaseline =
   baselineCounts(lintBaseline['no-hand-rolled-selectors-mock']) ?? {};
+const bareSelectorMockBaseline = baselineCounts(lintBaseline['no-bare-selector-mock']) ?? {};
 const handRolledStoreMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-store-mock']) ?? {};
 const handRolledSliceMockBaseline = baselineCounts(lintBaseline['no-hand-rolled-slice-mock']) ?? {};
 const hostScopedSettingsWriteBaseline =
@@ -137,6 +139,7 @@ const intentPlugin = {
     'no-hand-rolled-backend-transport-mock': noHandRolledBackendTransportMockRule,
     'no-hand-rolled-navigation-mock': noHandRolledNavigationMockRule,
     'no-hand-rolled-selectors-mock': noHandRolledSelectorsMockRule,
+    'no-bare-selector-mock': noBareSelectorMockRule,
     'no-hand-rolled-store-mock': noHandRolledStoreMockRule,
     'no-hand-rolled-slice-mock': noHandRolledSliceMockRule,
     'no-dead-vi-mock-path': noDeadViMockPathRule,
@@ -948,6 +951,11 @@ export default [
         'error',
         { baseline: handRolledSelectorsMockBaseline },
       ],
+      // A bare-function select* override strips `.select`, so composing another selector
+      // from it crashes unrelated tests (cloudlands-fe#5741 broke 11 test files). Wrap
+      // overrides with createMockSelector from selector-runtime.ts. The baseline maps
+      // legacy overrides to their per-file counts and may only shrink.
+      'intent/no-bare-selector-mock': ['error', { baseline: bareSelectorMockBaseline }],
     },
   },
   // A hand-written $store/renderer/store fake has only the members its test needed: real
