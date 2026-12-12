@@ -115,9 +115,15 @@ export default async function checkBenchDrafts({ page }) {
   console.log('Keyboard reordering preserved tab focus, selection and the first-tab boundary');
   const agentTab = bar.getByRole('tab').filter({ has: page.getByText('Agent', { exact: true }) });
   const shortcut = bar.getByRole('navigation').getByRole('button', { name: 'Agent', exact: true });
-  await agentTab.getByRole('button', { name: 'Close tab' }).click({ timeout: 5000 });
+  await agentTab.focus();
+  await page.keyboard.press('Delete');
   await agentTab.waitFor({ state: 'detached', timeout: 5000 });
   await editor.getByText('First unsent draft', { exact: true }).waitFor({ timeout: 5000 });
+  await page.waitForFunction(
+    (id) => document.activeElement?.getAttribute('data-tab-id') === id,
+    await first.getAttribute('data-tab-id'),
+    { timeout: 3000 },
+  );
   await shortcut.focus({ timeout: 5000 });
   await page.keyboard.press('Enter');
   await agentTab.waitFor({ timeout: 5000 });

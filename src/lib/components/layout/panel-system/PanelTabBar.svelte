@@ -391,11 +391,27 @@
   function handleBenchTabKey(event: KeyboardEvent, tabId: string) {
     if (event.target !== event.currentTarget || event.defaultPrevented || event.isComposing) return;
     handleTabContextMenu(event, tabId);
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey) return;
+    if (event.defaultPrevented) return;
+    const order = tabs.map((tab) => tab.id);
+    const action = resolveWorkspaceTabKeyAction(event, order, tabId);
+    if (action?.kind === 'close' && !event.shiftKey && !event.altKey) {
+      if (event.key === 'Delete' && (event.metaKey || event.ctrlKey)) return;
+      const tab = tabs.find((item) => item.id === tabId);
+      if (tab?.type !== 'agent' || !tab.closable || !onTabClose || event.repeat) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onTabClose(tabId);
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body || tabs.some((item) => item.id === tabId))
+          return;
+        tabsContainerRef?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+      });
+      return;
+    }
+    if (event.metaKey || event.ctrlKey) return;
     if (event.altKey || event.shiftKey) {
       if (!onTabReorder || !event.altKey || !event.shiftKey) return;
-      const order = tabs.map((tab) => tab.id);
-      const move = resolveWorkspaceTabKeyAction(event, order, tabId);
+      const move = action;
       if (move?.kind !== 'move') return;
       event.preventDefault();
       event.stopPropagation();
@@ -432,11 +448,6 @@
       handleTabClick(tabId);
       return;
     }
-    const action = resolveWorkspaceTabKeyAction(
-      event,
-      tabs.map((tab) => tab.id),
-      tabId,
-    );
     if (action?.kind !== 'select') return;
     event.preventDefault();
     event.stopPropagation();
