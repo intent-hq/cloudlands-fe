@@ -165,30 +165,7 @@ async function checkTools(app, page, userDataDir, url) {
   const activeBrowser = workspace.locator(
     `.tab-content-wrapper[aria-hidden=false][data-tab-id="${browserId}"]`,
   );
-  const address = activeBrowser.locator('[data-browser-address-surface]');
-  await address.click({ timeout: 8000 });
-  await address.getByRole('textbox').fill(url, { timeout: 5000 });
-  await address.getByRole('textbox').press('Enter');
-  const browser = activeBrowser.locator('webview:visible');
-  const readBrowser = async (initialize) => {
-    await browser.waitFor({ timeout: 10000 });
-    return browser.evaluate(
-      async (view, { url, initialize }) => {
-        for (let i = 0; i < 100; i++) {
-          if (view.getURL() === url && !view.isLoading()) {
-            return view.executeJavaScript(
-              initialize
-                ? `document.querySelector('input').value = 'Unsent browser draft'; window.scrollTo(0, 620); performance.timeOrigin`
-                : `[document.querySelector('input').value, window.scrollY, performance.timeOrigin]`,
-            );
-          }
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        }
-        throw new Error('The local browser fixture did not load');
-      },
-      { url, initialize },
-    );
-  };
+  const readBrowser = await loadBrowserDraft(activeBrowser, url);
   const origin = await readBrowser(true);
   await workspace.locator(`[data-tab-id="${terminalId}"]`).first().click();
   await terminal.waitFor({ timeout: 8000 });
@@ -302,4 +279,32 @@ async function checkTools(app, page, userDataDir, url) {
   console.log(
     'Chat stayed selected and the same shell answered before and after switching and zooming',
   );
+}
+
+export async function loadBrowserDraft(activeBrowser, url) {
+  const address = activeBrowser.locator('[data-browser-address-surface]');
+  await address.click({ timeout: 8000 });
+  await address.getByRole('textbox').fill(url, { timeout: 5000 });
+  await address.getByRole('textbox').press('Enter');
+  const browser = activeBrowser.locator('webview:visible');
+  const readBrowser = async (initialize) => {
+    await browser.waitFor({ timeout: 10000 });
+    return browser.evaluate(
+      async (view, { url, initialize }) => {
+        for (let i = 0; i < 100; i++) {
+          if (view.getURL() === url && !view.isLoading()) {
+            return view.executeJavaScript(
+              initialize
+                ? `document.querySelector('input').value = 'Unsent browser draft'; window.scrollTo(0, 620); performance.timeOrigin`
+                : `[document.querySelector('input').value, window.scrollY, performance.timeOrigin]`,
+            );
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        throw new Error('The local browser fixture did not load');
+      },
+      { url, initialize },
+    );
+  };
+  return readBrowser;
 }

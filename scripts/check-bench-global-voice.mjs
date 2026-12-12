@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { XVFB_MARKER } from './headless-electron-lib.mjs';
+import { withBrowserFixture, loadBrowserDraft } from './check-bench-tools.mjs';
 import { openMockBench } from './check-bench-drafts.mjs';
 
 // A separate X11 client holds Ctrl+Shift+F9 and sends Ctrl+Shift+F8 from its own window.
@@ -58,12 +59,49 @@ export default async function checkGlobalVoice({ app, page }) {
       },
     });
   });
+  if (process.env.BENCH_VOICE_BROWSER === '1') {
+    return withBrowserFixture(page, async (url) => {
+      await page.keyboard.press('ControlOrMeta+Alt+b');
+      const active = bench
+        .locator('.tab-content-wrapper[aria-hidden=false]')
+        .filter({ has: page.locator('[data-browser-address-surface]') })
+        .first();
+      const read = await loadBrowserDraft(active, url);
+      const origin = await read(true);
+      const browser = active.locator('webview:visible');
+      await browser.focus();
+      const focused = await browser.evaluate((view) =>
+        view.executeJavaScript(`
+        const field=document.querySelector('input');
+        field.focus({preventScroll:true});
+        field.setSelectionRange(2,6);
+        document.activeElement===field && document.hasFocus()
+      `),
+      );
+      assert(focused);
+      await checkShortcut(app, page, bench, true);
+      assert.deepEqual(await read(false), ['Unsent browser draft', 620, origin]);
+      assert.deepEqual(
+        await browser.evaluate((view) =>
+          view.executeJavaScript(`
+        [document.activeElement.selectionStart,document.activeElement.selectionEnd]
+      `),
+        ),
+        [2, 6],
+      );
+      console.log('X11 browser review preserved the document, form selection and scroll.');
+    });
+  }
+  await checkShortcut(app, page, bench, false);
+}
+
+async function checkShortcut(app, page, bench, fromBrowser) {
   const configure = (accelerator) =>
     page.evaluate(
       (accelerator) => window.electronAPI.invoke('assistant-voice:settings', { accelerator }),
       accelerator,
     );
-  const fromShell = process.env.BENCH_VOICE_TERMINAL === '1';
+  const fromShell = !fromBrowser && process.env.BENCH_VOICE_TERMINAL === '1';
   const terminal = bench
     .locator('.tab-content-wrapper[aria-hidden=false] .xterm-helper-textarea:visible')
     .first();
@@ -140,13 +178,17 @@ export default async function checkGlobalVoice({ app, page }) {
       console.log('X11 shortcut restored and focused the same minimized Bench frame.');
     }
     assert.equal(await review.count(), 1);
-    assert(await review.getByText(fromShell ? /· terminal$/ : /Coordinator/).isVisible());
-    if (fromShell) {
+    assert(
+      await review
+        .getByText(fromBrowser ? /· browser$/ : fromShell ? /· terminal$/ : /Coordinator/)
+        .isVisible(),
+    );
+    if (fromShell || fromBrowser) {
       const field = review.locator('textarea');
       assert(await field.evaluate((node) => document.activeElement === node));
       await page.keyboard.type('review only');
       assert.equal(await field.inputValue(), 'review only');
-      assert.equal(await terminal.getAttribute('data-voice-leak'), null);
+      if (fromShell) assert.equal(await terminal.getAttribute('data-voice-leak'), null);
     }
     await review.getByRole('button', { name: 'Cancel' }).click();
     if (fromShell) {
