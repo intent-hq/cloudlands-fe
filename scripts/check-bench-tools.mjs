@@ -194,6 +194,34 @@ async function checkTools(app, page, userDataDir, url) {
   await terminal.waitFor({ timeout: 8000 });
   await checkPositions();
   const before = await terminal.elementHandle();
+  const originalSize = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
+  async function resize(width, height) {
+    await app.evaluate(
+      ({ BrowserWindow }, { url, width, height }) => {
+        const frame = BrowserWindow.getAllWindows().find((win) =>
+          win.contentView.children.some(
+            (child) => child.getVisible() && child.webContents?.getURL() === url,
+          ),
+        );
+        frame.setContentSize(width, height);
+      },
+      { url: page.url(), width, height },
+    );
+    await page.waitForFunction((w) => window.innerWidth === w, width, { timeout: 5000 });
+  }
+  if (process.env.BENCH_NARROW_TOOL) {
+    assert(process.env.BENCH_COLLAPSE_TOOL);
+    await resize(800, 600);
+    await workspace.locator('[data-bench-tool-overlay]').waitFor({ timeout: 5000 });
+    const box = await toolPanel.boundingBox();
+    const rail = await workspace.locator('[data-workspace-sidebar-rail-shell]').boundingBox();
+    assert(box && rail && box.x + box.width <= rail.x + 1);
+    if (process.env.BENCH_TOOLS_SCREENSHOT)
+      await page.screenshot({
+        path: process.env.BENCH_TOOLS_SCREENSHOT + '.narrow.png',
+        animations: 'disabled',
+      });
+  }
   if (process.env.BENCH_COLLAPSE_TOOL) {
     await toolPanel
       .getByRole('button', { name: 'Collapse panel', exact: true })
@@ -205,6 +233,12 @@ async function checkTools(app, page, userDataDir, url) {
   await terminal.waitFor({ state: 'hidden', timeout: 5000 });
   await chatPanel.getByRole('button', { name: 'Unzoom Panel', exact: true }).click();
   await terminal.waitFor({ timeout: 5000 });
+  if (process.env.BENCH_NARROW_TOOL) {
+    await resize(...originalSize);
+    await workspace
+      .locator('[data-bench-tool-overlay]')
+      .waitFor({ state: 'detached', timeout: 5000 });
+  }
   assert(await before.evaluate((element) => element.isConnected));
   assert.equal(await rightTab.getAttribute('data-tab-id'), terminalId);
   assert.equal(await shellPid('after-zoom'), initialPid);

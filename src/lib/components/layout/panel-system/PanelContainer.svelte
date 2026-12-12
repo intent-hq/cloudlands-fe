@@ -6,7 +6,8 @@
    * Handles resizing between children.
    */
 
-  import { onDestroy } from 'svelte';
+  import { getContext, onDestroy } from 'svelte';
+  import { MIN_PANEL_CANVAS_WIDTH, PANEL_SPLIT_GUTTER_WIDTH } from '$shared/panel-layout-sizing';
   import type {
     PanelLayoutNode,
     PanelState,
@@ -177,6 +178,33 @@
     onOpenBrowser,
   }: Props = $props();
 
+  const isBench = getContext<() => boolean>('intent-bench-window');
+  const narrowTools = $derived.by(() => {
+    if (
+      !isBench?.() ||
+      zoomedPanelId ||
+      !availableCanvasWidth ||
+      availableCanvasWidth >= 2 * MIN_PANEL_CANVAS_WIDTH + PANEL_SPLIT_GUTTER_WIDTH ||
+      nodePath.length ||
+      node.type !== 'split' ||
+      node.direction !== 'horizontal' ||
+      node.children.length !== 2 ||
+      panelOrder.length !== 2
+    )
+      return false;
+    const [left, right] = node.children;
+    if (left.type !== 'panel' || right.type !== 'panel') return false;
+    const chat = panels[left.panelId];
+    const tool = panels[right.panelId];
+    return (
+      !!chat?.tabs.some((t) => t.id === chat.activeTabId && t.type === 'agent') &&
+      !!tool?.tabs.some(
+        (t) => t.id === tool.activeTabId && (t.type === 'browser' || t.type === 'terminal'),
+      )
+    );
+  });
+  const toolVisible = $derived(narrowTools && focusedPanelId === panelOrder[1]);
+
   // Check if this panel node should be hidden due to zoom
   function isPanelHiddenByZoom(nodeToCheck: PanelLayoutNode): boolean {
     if (!zoomedPanelId) return false;
@@ -213,7 +241,7 @@
     node.children.forEach((child, index) => {
       const childKey = getNodeTransitionKey(child);
       items.push({ type: 'panel', child, index, key: `panel:${childKey}` });
-      if (index < node.children.length - 1 && !zoomedPanelId) {
+      if (index < node.children.length - 1 && !zoomedPanelId && !narrowTools) {
         items.push({ type: 'gutter', index, key: `gutter:${index}` });
       }
     });
@@ -739,6 +767,7 @@
 {:else if node.type === 'split'}
   <div
     bind:this={containerRef}
+    class:bench-overlay-host={narrowTools}
     class={cn(
       'panel-split-container flex h-full w-full',
       contained && 'contained',
@@ -751,7 +780,10 @@
         class={item.type === 'panel'
           ? 'panel-split-child'
           : cn('panel-split-handle-wrapper relative', node.direction)}
-        class:hidden={item.type === 'panel' && isPanelHiddenByZoom(item.child)}
+        data-bench-tool-overlay={toolVisible && item.index === 1 ? true : undefined}
+        inert={toolVisible && item.index === 0}
+        class:hidden={item.type === 'panel' &&
+          (isPanelHiddenByZoom(item.child) || (narrowTools && !toolVisible && item.index === 1))}
         style:flex={item.type === 'panel' ? getPanelChildFlex(item.child, item.index) : undefined}
         data-split-gutter={item.type === 'gutter' ? node.direction : undefined}
         animate:translatePanel={{ enabled: layoutMotionEnabled, tier: 'moderate' }}
@@ -777,12 +809,12 @@
             {focusedPanelId}
             {workspaceId}
             {layoutId}
-            active={effectiveActive}
+            active={effectiveActive && (!narrowTools || (item.index === 1) === toolVisible)}
             {availableCanvasWidth}
             {contained}
             {suppressLayoutMotion}
             nodePath={[...nodePath, item.index]}
-            {zoomedPanelId}
+            zoomedPanelId={narrowTools && !toolVisible ? panelOrder[0] : zoomedPanelId}
             {dominantPanelId}
             {onFocusPanel}
             {onTabClick}
@@ -794,7 +826,13 @@
             {onCloseAllOthersEverywhere}
             {onSplitPanel}
             {onClosePanel}
-            {onZoomToggle}
+            onZoomToggle={narrowTools && onFocusPanel
+              ? toolVisible
+                ? (id) => {
+                    if (id === panelOrder[1]) onZoomToggle?.(id);
+                  }
+                : () => onFocusPanel?.(panelOrder[1])
+              : onZoomToggle}
             {onUpdateSizes}
             {onResizeRootDivider}
             {onTabDropToSplit}
@@ -861,6 +899,23 @@
   :global(body.panel-resizing) .panel-split-handle-wrapper {
     animation: none !important;
     transition: none !important;
+  }
+
+  .bench-overlay-host {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .bench-overlay-host > .panel-split-child {
+    position: absolute;
+    inset: 0;
+  }
+
+  .bench-overlay-host > [data-bench-tool-overlay] {
+    inset-inline-start: min(var(--space-4), 4%);
+    z-index: 1;
+    background: var(--color-sidebar);
+    box-shadow: var(--shadow-lg);
   }
 
   .panel-split-container.contained {
