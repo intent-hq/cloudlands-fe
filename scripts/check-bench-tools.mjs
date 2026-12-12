@@ -74,14 +74,28 @@ async function checkTools(page, userDataDir, url) {
     await chat.hover();
   };
   const selected = workspace.locator('[data-panel-tab-bar] [role=tab][aria-selected=true]:visible');
-  const rightTab = selected.last();
+  const chatPanel = workspace.locator('.panel[data-panel-id]').filter({
+    has: page.getByRole('tab', { name: /Coordinator/, selected: true }),
+  });
+  const existingTabs = await workspace
+    .locator('[data-panel-tab-bar] [role=tab][data-tab-id]')
+    .evaluateAll((tabs) => tabs.map((tab) => globalThis.CSS.escape(tab.dataset.tabId)));
+  const excludeExisting = existingTabs.map((id) => `:not([data-tab-id="${id}"])`).join('');
+  await open('shell', 'New Terminal');
+  const terminal = workspace.locator(
+    `.tab-content-wrapper[aria-hidden=false]${excludeExisting} .xterm-helper-textarea:visible`,
+  );
+  await terminal.waitFor({ timeout: 15000 });
+  const toolId = await terminal.evaluate((node) => node.closest('.panel').dataset.panelId);
+  assert(toolId && toolId !== (await chatPanel.getAttribute('data-panel-id')));
+  const toolPanel = workspace.locator(`.panel[data-panel-id="${toolId}"]`);
+  const rightTab = toolPanel.locator('[data-panel-tab-bar] [role=tab][aria-selected=true]');
   const checkPositions = async () => {
     await chat.waitFor({ timeout: 8000 });
-    assert((await rightTab.boundingBox()).x > (await chat.boundingBox()).x);
+    const left = await chatPanel.boundingBox();
+    const right = await toolPanel.boundingBox();
+    assert(left && right && right.x >= left.x + left.width - 1, 'Tools must be beside chat');
   };
-  await open('shell', 'New Terminal');
-  const terminal = workspace.locator('.xterm-helper-textarea:visible').first();
-  await terminal.waitFor({ timeout: 15000 });
   await checkPositions();
   const terminalId = await rightTab.getAttribute('data-tab-id');
   assert(terminalId);
@@ -110,6 +124,11 @@ async function checkTools(page, userDataDir, url) {
   assert.equal(await selected.count(), count);
   const browserId = await rightTab.getAttribute('data-tab-id');
   assert(browserId && browserId !== terminalId);
+  assert(
+    !existingTabs.includes(
+      await rightTab.evaluate((tab) => globalThis.CSS.escape(tab.dataset.tabId)),
+    ),
+  );
   const activeBrowser = workspace.locator(
     `.tab-content-wrapper[aria-hidden=false][data-tab-id="${browserId}"]`,
   );
@@ -141,9 +160,6 @@ async function checkTools(page, userDataDir, url) {
   await workspace.locator(`[data-tab-id="${terminalId}"]`).first().click();
   await terminal.waitFor({ timeout: 8000 });
   await checkPositions();
-  const chatPanel = workspace.locator('[data-panel-id]').filter({
-    has: page.getByRole('tab', { name: /Coordinator/, selected: true }),
-  });
   const before = await terminal.elementHandle();
   await chatPanel.getByRole('button', { name: 'Zoom Panel', exact: true }).click();
   await terminal.waitFor({ state: 'hidden', timeout: 5000 });
