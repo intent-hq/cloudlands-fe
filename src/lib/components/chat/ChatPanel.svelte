@@ -9260,6 +9260,9 @@
                                 ownsMessageIdentity={false}
                                 proseInset="message"
                                 requestLayout
+                                failureEchoText={failureTranscript.echoTextByMessageId.get(
+                                  message.id,
+                                )}
                                 {workspace}
                                 ownPrincipalId={$presenceOwnPrincipalId$}
                                 isStreaming={streaming}

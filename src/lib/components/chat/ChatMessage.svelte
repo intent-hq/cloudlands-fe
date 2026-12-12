@@ -41,6 +41,7 @@
   import DiscussionRequestNotice from './DiscussionRequestNotice.svelte';
   import BlockerReportNotice from './BlockerReportNotice.svelte';
   import TurnFailureNotice from './TurnFailureNotice.svelte';
+  import { hideFailureEcho } from './failure-transcript';
   import BrowserErrorNotice from './BrowserErrorNotice.svelte';
   import { browserConnectErrorPort } from './failure-text';
   import { getModelChangeNotice } from './model-change-notice';
@@ -361,6 +362,8 @@
     backendSessionId?: string | null;
     /** Hide noisy stopped badges for interrupted automated coordination turns. */
     suppressCoordinationStoppedIndicator?: boolean;
+    /** Reply text that only repeats this turn's failure notice; the recovery card shows it. */
+    failureEchoText?: string;
     /** Disable all outbound actions in isolated catalog and visual-test previews. */
     readOnly?: boolean;
     /** False when an outer transcript row owns the canonical message identity attributes. */
@@ -404,6 +407,7 @@
     onStickyClick,
     backendSessionId,
     suppressCoordinationStoppedIndicator = false,
+    failureEchoText,
     readOnly = false,
     ownsMessageIdentity = true,
     suppressAutomatedWakeTopSpacing = false,
@@ -1588,7 +1592,9 @@
   }
 
   // Get combined content for StreamingMessageContent - use $derived for reactivity
-  const combinedContent = $derived(withoutOmittedStubs(mergedContent));
+  const combinedContent = $derived(
+    hideFailureEcho(withoutOmittedStubs(mergedContent), failureEchoText),
+  );
 
   // Agent Q&A wizard-only rendering: question-only turns render no bubble.
   const questionOnlyTurn = $derived(role === 'assistant' && isQuestionOnlyContent(combinedContent));

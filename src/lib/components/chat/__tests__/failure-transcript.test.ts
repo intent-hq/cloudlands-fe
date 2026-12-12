@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentMessage } from '$shared/types';
 import { composeTranscript } from '../chat-scrollback-composition';
-import { projectFailureTranscript } from '../failure-transcript';
+import {
+  hideFailureEcho,
+  isFailureEchoBlock,
+  projectFailureTranscript,
+} from '../failure-transcript';
 
 const notice = (id: string, seq: number, appMessageId?: string): AgentMessage => ({
   id,
@@ -81,6 +85,41 @@ describe('failure transcript projection', () => {
     );
     expect(distinct.history.map((run) => run.anchorMessageId)).toEqual(['fail-1', 'fail-2']);
     expect(distinct.collapsedMessageIds.has('reply')).toBe(false);
+  });
+
+  it('hides only the repeated reply text of a failed turn that did real work', () => {
+    const sentence = "You've hit your usage limit. Try again at 5:00 PM.";
+    const turn: AgentMessage = {
+      id: 'turn',
+      seq: 1,
+      role: 'assistant',
+      timestamp: '2026-10-07T06:00:00Z',
+      contentBlocks: [
+        { type: 'tool_use', id: 'tool-1', name: 'shell', input: {} },
+        { type: 'tool_result', tool_use_id: 'tool-1', content: sentence },
+        { type: 'text', text: `${sentence}\n` },
+      ],
+    };
+    const failed: AgentMessage = {
+      ...notice('fail', 2),
+      contentBlocks: [
+        {
+          type: 'text',
+          text: `internal error: session/prompt failed: ${JSON.stringify({ message: sentence })}`,
+          meta: { kind: 'turn-failure' },
+        },
+      ],
+    };
+    const result = project([turn, failed], []);
+    expect(result.collapsedMessageIds.has('turn')).toBe(false);
+
+    const shown = hideFailureEcho(turn.contentBlocks ?? [], result.echoTextByMessageId.get('turn'));
+    expect(shown.map(isFailureEchoBlock)).toEqual([false, false, true]);
+    // The message itself is untouched, and a message with no echo passes through.
+    expect((turn.contentBlocks ?? []).some(isFailureEchoBlock)).toBe(false);
+    expect(hideFailureEcho(turn.contentBlocks ?? [], result.echoTextByMessageId.get('fail'))).toBe(
+      turn.contentBlocks,
+    );
   });
 
   it('keeps a trailing error echo collapsed when pruning separates it from its failure notice', () => {
