@@ -35,7 +35,7 @@ export default async function checkBenchSectionActions({ page }) {
   assert.equal(await muted.count(), count);
   await toggle();
   await muted.first().waitFor({ state: 'detached', timeout: 5000 });
-  await page.getByRole('button', { name: 'Undo', exact: true }).click({ timeout: 5000 });
+  await page.getByText('Undo', { exact: true }).last().click({ timeout: 5000 });
   await muted.nth(count - 1).waitFor({ timeout: 5000 });
   console.log('Section mute survived reload. Undo restored', count, 'muted workspaces.');
 }
