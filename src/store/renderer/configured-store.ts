@@ -1,5 +1,10 @@
 import { Store } from '@themislib/themis/svelte-store';
-import type { StoreMiddleware, StoreStateFromReducers } from '@themislib/themis/types';
+import type {
+  StoreMiddleware,
+  StoreSelector,
+  StoreSelectorCallback,
+  StoreStateFromReducers,
+} from '@themislib/themis/types';
 import { readable, type Readable } from 'svelte/store';
 
 import { safeLocalStorage } from '$lib/utils/safe-storage';
@@ -10,6 +15,12 @@ import { reducers } from './reducer';
 type RendererStateMap = StoreStateFromReducers<typeof reducers>;
 type RendererBaseStore = Store<RendererStateMap, typeof reducers>;
 type RendererBoundState = ReturnType<RendererBaseStore['getStoreStateSnapshot']>;
+
+/** A selector callback; `never` is the type its extra parameters get from context. */
+type SelectorCallback<R = unknown> = (state: RendererBoundState, ...args: never[]) => R;
+
+/** The parameters a selector callback declares after `state`. */
+type SelectorArgs<F> = F extends (state: never, ...args: infer ARGS) => unknown ? ARGS : never;
 
 function isPlaywrightCtEnvironment(): boolean {
   // Playwright CT bundle: playwright/index.ts sets this flag before calling
@@ -39,6 +50,26 @@ function isReduxActionLoggingEnabled(): boolean {
 }
 
 class RendererStore extends Store<RendererStateMap, typeof reducers> {
+  /**
+   * Takes the selector arguments from the callback's own type. Themis types the callback
+   * as `(state, ...args: ARGS)`, so a parameter with no annotation got the still-unknown
+   * `ARGS[n]` and callers could pass any value for it (cloudlands-fe#5685). Here the extra
+   * parameters are `never` in context: one with a default takes the default's type, and
+   * one with neither stays `never`, so it needs an annotation.
+   */
+  createSelector<F extends SelectorCallback, R = unknown>(
+    selectorFunc: F & SelectorCallback<R>,
+  ): StoreSelector<R, SelectorArgs<F>, RendererBoundState, RendererBaseStore>;
+  /** `createSelector<ARGS, R>(...)`: the type arguments declare the selector arguments. */
+  createSelector<ARGS extends unknown[] = [], R = unknown>(
+    selectorFunc: StoreSelectorCallback<R, ARGS, RendererBoundState>,
+  ): StoreSelector<R, ARGS, RendererBoundState, RendererBaseStore>;
+  createSelector<ARGS extends unknown[], R>(
+    selectorFunc: StoreSelectorCallback<R, ARGS, RendererBoundState>,
+  ): StoreSelector<R, ARGS, RendererBoundState, RendererBaseStore> {
+    return super.createSelector(selectorFunc);
+  }
+
   getReadableState(): Readable<RendererBoundState> {
     return readable(this.state, (set) => {
       set(this.state);
