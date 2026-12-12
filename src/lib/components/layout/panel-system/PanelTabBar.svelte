@@ -418,6 +418,14 @@
       });
       return;
     }
+    if (event.key === 'F2' && onTabRename) {
+      const agent = tabs.find((tab) => tab.id === tabId && tab.type === 'agent');
+      if (!agent) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void startInlineRename(agent);
+      return;
+    }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       event.stopPropagation();
@@ -2064,13 +2072,16 @@
                   bind:ref={renameInputRef}
                   bind:value={renameValue}
                   class="tab-title w-auto min-w-[1ch] max-w-24 font-medium"
-                  onkeydown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      saveInlineRename();
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault();
-                      cancelInlineRename();
+                  onkeydown={async (e) => {
+                    if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const trigger = e.currentTarget.closest<HTMLElement>('[role="tab"]');
+                    if (e.key === 'Enter') saveInlineRename();
+                    else cancelInlineRename();
+                    if (benchTabs) {
+                      await tick();
+                      if (document.activeElement === document.body) trigger?.focus();
                     }
                   }}
                   onblur={saveInlineRename}

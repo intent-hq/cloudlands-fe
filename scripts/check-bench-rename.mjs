@@ -11,11 +11,16 @@ export default async function checkBenchRename({ page }) {
   const changed = 'Bench rename check';
   const tab = (name) => bar.getByRole('tab').filter({ has: page.getByText(name, { exact: true }) });
   const rename = async (from, to, key = 'Enter') => {
-    await tab(from).getByText(from, { exact: true }).dblclick({ timeout: 6000 });
+    if (from === original) {
+      await tab(from).focus();
+      await page.keyboard.press('F2');
+    } else await tab(from).getByText(from, { exact: true }).dblclick({ timeout: 6000 });
     const input = bar.locator('input.tab-title');
     await input.fill(to, { timeout: 5000 });
     await input.press(key);
-    await tab(key === 'Escape' ? from : to).waitFor({ timeout: 5000 });
+    const restored = tab(key === 'Escape' ? from : to);
+    await restored.waitFor({ timeout: 5000 });
+    assert(await restored.evaluate((node) => document.activeElement === node));
   };
   await bar.waitFor({ timeout: 12000 });
   const shortcut = (name) => bar.getByRole('navigation').getByRole('button', { name, exact: true });
