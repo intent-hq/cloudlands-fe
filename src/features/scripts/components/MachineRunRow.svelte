@@ -14,7 +14,10 @@
   import { cn } from '$lib/utils';
   import { m } from '$shared/paraglide/messages.js';
   import { agentMachineTooltip } from '$features/remote-machines/agent-location';
-  import { selectRemoteMachine } from '$features/remote-machines/remote-machines-selectors';
+  import {
+    selectLocalRunnerHostLabel,
+    selectRemoteMachine,
+  } from '$features/remote-machines/remote-machines-selectors';
   import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { machineRunOperationRequested } from '$store/renderer/slices/scripts/scripts-slice';
   import { store as appStore } from '$store/renderer/store';
@@ -43,7 +46,8 @@
   });
   const agent$ = selectAgentSession(agentIdStore);
   const machine$ = selectRemoteMachine(machineIdStore);
-  const location = $derived(machineRunLocation(run, $agent$, $machine$));
+  const hostLabel$ = selectLocalRunnerHostLabel(machineIdStore);
+  const location = $derived(machineRunLocation(run, $agent$, $machine$, $hostLabel$));
   const status = $derived(machineRunStatus(run.runtime));
   function request(operation: 'stop' | 'restart') {
     appStore.dispatch(

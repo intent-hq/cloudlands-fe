@@ -924,6 +924,34 @@ describe('ModelPicker guest / collaborator lock', () => {
       );
     });
 
+    describe("on the host's own local runner", () => {
+      const RUNNER_NAME = 'This computer (isolated)';
+      const runnerRow = (extra: Record<string, unknown> = {}) =>
+        machineRow({ name: RUNNER_NAME, localRunner: true, ...extra });
+      beforeEach(() => mockAgentSession$.set({ ...REMOTE_SESSION, nodeName: RUNNER_NAME }));
+
+      it('shows no machine chip, and its own wording before the first report', async () => {
+        withMachine(runnerRow({ capabilities: undefined, observedAt: undefined }));
+        renderAgentPicker('gpt-5');
+        const button = screen.getByRole('button');
+        expect(button.querySelector('[data-remote-model-machine]')).toBeNull();
+
+        await fireEvent.click(button);
+        const missing = await screen.findByTestId('model-picker-remote-missing');
+        expect(missing.textContent).not.toContain('(isolated)');
+        // The host does not connect to itself.
+        expect(missing.textContent).not.toContain('connects to this backend');
+      });
+
+      it('does not say a locked agent runs on another machine', () => {
+        withMachine(runnerRow(), { supported: false });
+        renderAgentPicker('gpt-5');
+        const button = screen.getByRole('button');
+        expect(button.getAttribute('aria-disabled')).toBe('true');
+        expect(button.title).not.toContain('while it runs on');
+      });
+    });
+
     it("lists only the machine's providers and models and switches on the machine", async () => {
       const { agentClient } = await import('$features/agent/agent.client');
       withMachine();

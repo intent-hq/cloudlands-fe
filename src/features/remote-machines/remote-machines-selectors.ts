@@ -164,6 +164,17 @@ export const selectRemoteMachine = store.createSelector(
 );
 
 /**
+ * The current host's label when `machineId` names its own local runner, which
+ * is shown as the host itself; null for any other machine.
+ */
+export const selectLocalRunnerHostLabel = store.createSelector(
+  (state, machineId?: string): string | null =>
+    machineId && state.remoteMachines.machines[machineId]?.localRunner
+      ? selectCurrentBackendLabel.select(state)
+      : null,
+);
+
+/**
  * Whether the backend lets a remote agent switch its model (see
  * `remoteModelSwitchSupport`). Reads the profile list's Default rows when
  * the catalog alone can't tell.

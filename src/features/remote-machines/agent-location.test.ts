@@ -11,6 +11,8 @@ import {
   machinePlatformLabel,
   placementFailure,
   remoteAttachmentFailure,
+  showsMachineBadge,
+  showsMachineChip,
 } from './agent-location';
 
 const remoteAgent = (extra: Partial<AgentSession> = {}): AgentSession =>
@@ -102,6 +104,52 @@ describe('agentMachineLocation', () => {
     expect(
       agentMachineLocation(remoteAgent(), machine({ id: 'other', state: 'revoked' }))?.state,
     ).toBe('ready');
+  });
+});
+
+describe("the backend's own local runner", () => {
+  const runner = (extra: Partial<RemoteMachine> = {}) =>
+    machine({ name: 'This computer (isolated)', localRunner: true, ...extra });
+  const onRunner = remoteAgent({ nodeName: 'This computer (isolated)' });
+
+  it('names the host and flags the location as the host', () => {
+    expect(agentMachineLocation(onRunner, runner(), 'devbox')).toEqual({
+      nodeId: 'node-mac',
+      name: 'devbox',
+      platform: 'macOS arm64',
+      state: 'ready',
+      host: true,
+    });
+    expect(machineLocation('node-mac', runner(), 'devbox')).toMatchObject({
+      name: 'devbox',
+      host: true,
+    });
+    // Without the host's label the location still drops the runner's name.
+    expect(agentMachineLocation(onRunner, runner())?.name).not.toContain('isolated');
+  });
+
+  it("keeps the runner's own state for notices", () => {
+    const location = agentMachineLocation(onRunner, runner({ state: 'unreachable' }), 'devbox');
+    expect(location).toMatchObject({ name: 'devbox', state: 'unreachable' });
+    expect(agentPlacementNoticeKind(onRunner, location)).toBe('unreachable');
+  });
+
+  it('shows no badge or chip for it while it is ready, and a badge when it is not', () => {
+    const ready = agentMachineLocation(onRunner, runner(), 'devbox')!;
+    const down = agentMachineLocation(onRunner, runner({ state: 'unreachable' }), 'devbox')!;
+    const other = agentMachineLocation(remoteAgent(), machine(), 'devbox')!;
+    expect([ready, down, other].map(showsMachineBadge)).toEqual([false, true, true]);
+    expect([ready, down, other].map(showsMachineChip)).toEqual([false, false, true]);
+  });
+
+  it('leaves another machine, and a runner without its list row, as they are', () => {
+    expect(agentMachineLocation(remoteAgent(), machine(), 'devbox')).toEqual({
+      nodeId: 'node-mac',
+      name: 'Mac mini',
+      platform: 'macOS arm64',
+      state: 'ready',
+    });
+    expect(agentMachineLocation(onRunner, null, 'devbox')?.name).toBe('This computer (isolated)');
   });
 });
 
