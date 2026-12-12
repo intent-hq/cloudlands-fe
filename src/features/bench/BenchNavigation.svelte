@@ -1,10 +1,11 @@
 <script lang="ts">
   import { openAndShowWorkspace } from '$lib/utils/show-workspace';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import Fa from 'svelte-fa';
   import {
     faComment,
     faGlobe,
+    faMagnifyingGlass,
     faTerminal,
     faWandMagicSparkles,
     faEnvelope,
@@ -51,6 +52,25 @@
   const browser = selectCanUseWorkspaceBrowser(id);
   const guest = selectIsWorkspaceCollaborator(id);
   let query = $state('');
+  let searching = $state(false);
+  let searchInput = $state<HTMLInputElement>();
+  let searchRow: HTMLDivElement;
+
+  async function openSearch() {
+    searching = true;
+    await tick();
+    searchInput?.focus();
+  }
+
+  async function handleSearchKey(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.stopPropagation();
+    event.preventDefault();
+    query = '';
+    searching = false;
+    await tick();
+    searchRow?.querySelector('button')?.focus();
+  }
   const assistant = $derived(view !== 'workspace');
   const unread = $derived($rows.flatMap((row) => row.unread));
   const matches = $derived(
@@ -66,12 +86,27 @@
       aria-hidden="true"
     ></div>
   {/if}
-  <div class="min-w-0" class:pt-3={!hasCapability('windowChrome')}>
-    <Input
-      bind:value={query}
-      aria-label={m.layout_sidebarPanel_searchWorkspaces_ariaLabel()}
-      placeholder={m.home_search_workspaces()}
-    />
+  <div bind:this={searchRow} class="min-w-0" class:pt-3={!hasCapability('windowChrome')}>
+    {#if searching}
+      <Input
+        type="search"
+        bind:ref={searchInput}
+        bind:value={query}
+        aria-label={m.layout_sidebarPanel_searchWorkspaces_ariaLabel()}
+        placeholder={m.home_search_workspaces()}
+        onkeydown={handleSearchKey}
+        onblur={() => {
+          if (!query.trim()) {
+            query = '';
+            searching = false;
+          }
+        }}
+      />
+    {:else}
+      <Button variant="ghost" size="sm" class="w-full justify-start gap-2" onclick={openSearch}>
+        <Fa icon={faMagnifyingGlass} size="sm" />{m.ui_shortcuts_search_label()}
+      </Button>
+    {/if}
   </div>
   {#snippet tools()}
     {#if !assistant && $panels.length > 1}
@@ -165,7 +200,6 @@
     {/if}
   </nav>
   <footer class="flex shrink-0 flex-wrap items-center gap-1">
-    <div class="flex-1"></div>
     {@render tools()}
     <Button
       variant="ghost"

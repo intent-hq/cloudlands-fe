@@ -55,10 +55,13 @@ export default async function checkBench({ app, page }) {
     page.waitForEvent('close', { timeout: 10000 }),
     app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id)?.close(), source),
   ]);
-  const search = surface.getByRole('textbox', { name: 'Search workspaces' });
+  const openSearch = surface.getByRole('button', { name: 'Search', exact: true });
+  await openSearch.click();
+  const search = surface.getByRole('searchbox', { name: 'Search workspaces' });
   await search.fill('no-such-workspace-bench-test');
   await surface.getByText('No results found').waitFor({ timeout: 5000 });
-  await search.clear();
+  await search.press('Escape');
+  await openSearch.waitFor();
   await surface.locator('aside nav button').first().waitFor();
   assert.equal(bench.isClosed(), false);
   const response = process.env.BENCH_MOCK_REPLY;
