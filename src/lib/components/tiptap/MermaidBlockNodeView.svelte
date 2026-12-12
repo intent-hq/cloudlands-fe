@@ -221,12 +221,35 @@
   );
 
   $effect(() => {
+    if (!admitted && !decodedSavedCode.trim()) {
+      admitNow();
+    }
+  });
+
+  $effect(() => {
     if (!admitted || (renderState !== 'rendered' && renderState !== 'error')) return;
+    const presentation = hostElement;
     const container = diagramContainerEl;
     const key = heightCacheKey;
-    if (!container || !key) return;
-    const height = container.getBoundingClientRect().height;
-    if (height > 0) recordDiagramHeight(key, height);
+    if (!presentation || !container || !key) return;
+    let recorded = false;
+    const record = () => {
+      if (recorded) return;
+      if (presentation.dataset.diagramPresentationSettled !== 'true') return;
+      const height = container.getBoundingClientRect().height;
+      if (height > 0) {
+        recorded = true;
+        recordDiagramHeight(key, height);
+        observer.disconnect();
+      }
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(presentation, {
+      attributes: true,
+      attributeFilter: ['data-diagram-presentation-settled'],
+    });
+    record();
+    return () => observer.disconnect();
   });
 
   // The code to render in the diagram
@@ -391,6 +414,11 @@
             aria-busy="true"
             style:min-height="{estimatedHeight}px"
           ></div>
+        {/if}
+        {#if (!admitted || renderState === 'pending') && decodedSavedCode.trim()}
+          <pre class="mermaid-print-fallback" data-diagram-print-fallback="true"><code
+              >{decodedSavedCode}</code
+            ></pre>
         {/if}
       </div>
 
@@ -639,5 +667,28 @@
   }
   .mermaid-note-content:not(.dark-mode) :global(.hljs-strong) {
     font-weight: bold;
+  }
+
+  .mermaid-print-fallback {
+    display: none;
+  }
+
+  @media print {
+    .mermaid-deferred-placeholder {
+      display: none;
+    }
+
+    .mermaid-print-fallback {
+      display: block;
+      margin: 0;
+      padding: var(--space-3);
+      border: 1px solid hsl(var(--border));
+      border-radius: var(--radius-medium);
+      font-family: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.75rem;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
   }
 </style>

@@ -11,17 +11,12 @@
 
   interface Props {
     noteId?: string;
-    showAlternateNote?: boolean;
+    editable?: boolean;
   }
 
-  let { noteId = 'diagram-examples-24', showAlternateNote = false }: Props = $props();
+  let { noteId = 'diagram-examples-24', editable = false }: Props = $props();
 
-  let activeAlternate = $state(false);
-  let clickCount = $state(0);
-
-  $effect(() => {
-    activeAlternate = showAlternateNote;
-  });
+  let activeNote = $state<'gallery' | 'short' | 'second-diagrams'>('gallery');
 
   const workspace: Workspace = {
     id: WorkspaceId('diagram-progressive-ct'),
@@ -82,23 +77,49 @@
   }
   const GALLERY_CONTENT = sections.join('\n\n');
   const ALTERNATE_CONTENT = '# Short Note\n\nSwitched away cleanly with no diagrams.';
+  const secondMermaid = DIAGRAM_WORKBENCH_CASES['mermaid-state'];
+  const secondCustom = CUSTOM_WORKBENCH_CASES['custom-timeline'];
+  const SECOND_DIAGRAMS_CONTENT = [
+    '# Second Diagram Note\n\nVerifies ProseMirror NodeView reuse across diagram-bearing notes.',
+    secondMermaid.kind === 'mermaid'
+      ? `## State Diagram\n\n\`\`\`mermaid\n${secondMermaid.source}\n\`\`\``
+      : '',
+    `## Timeline Diagram\n\n\`\`\`diagram\n${JSON.stringify(secondCustom.diagram)}\n\`\`\``,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  let currentNoteId = $derived(
+    activeNote === 'gallery'
+      ? noteId
+      : activeNote === 'short'
+        ? `${noteId}-alt`
+        : `${noteId}-second`,
+  );
+  let currentContent = $derived(
+    activeNote === 'gallery'
+      ? GALLERY_CONTENT
+      : activeNote === 'short'
+        ? ALTERNATE_CONTENT
+        : SECOND_DIAGRAMS_CONTENT,
+  );
 </script>
 
 <div class="progressive-host" data-testid="progressive-host">
   <div class="toolbar">
-    <Button data-testid="probe-click" onclick={() => (clickCount += 1)}>
-      Probe clicks: {clickCount}
+    <Button data-testid="switch-note" onclick={() => (activeNote = 'short')}>
+      Switch to short note
     </Button>
-    <Button data-testid="switch-note" onclick={() => (activeAlternate = !activeAlternate)}>
-      Switch note
+    <Button data-testid="switch-diagram-note" onclick={() => (activeNote = 'second-diagrams')}>
+      Switch to second diagram note
     </Button>
   </div>
   <div class="note-frame" data-testid="note-frame">
     <NoteWithComments
       {workspace}
-      noteId={activeAlternate ? `${noteId}-alt` : noteId}
-      content={activeAlternate ? ALTERNATE_CONTENT : GALLERY_CONTENT}
-      editable={false}
+      noteId={currentNoteId}
+      content={currentContent}
+      {editable}
       showComments={false}
       showSuggestions={false}
       isPanelFocused={true}

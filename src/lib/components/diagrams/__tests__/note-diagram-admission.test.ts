@@ -242,7 +242,62 @@ describe('note-diagram-admission', () => {
     controller.dispose();
   });
 
-  it('cancels queued offscreen admissions on dispose and reset (rapid navigation)', () => {
+  it('cancels queued offscreen admissions on reset and dispose, and re-observes surviving deferred entries', () => {
+    installMockIntersectionObserver();
+    const root = makeScrollRoot(600);
+    const controller = createNoteDiagramAdmissionController({
+      scrollRoot: root,
+      idleDelayMs: 100,
+      initialIdleEnabled: false,
+    });
+
+    const admitted: string[] = [];
+    const el1 = makeDiagramEl(root, 40);
+    const el2 = makeDiagramEl(root, 1800);
+    const el3 = makeDiagramEl(root, 2400);
+    controller.register({ element: el1, admit: () => admitted.push('d1') });
+    controller.register({ element: el2, admit: () => admitted.push('d2') });
+    controller.register({ element: el3, admit: () => admitted.push('d3') });
+
+    mockIOInstances[0].trigger([
+      { target: el1, isIntersecting: true, top: 40 },
+      { target: el2, isIntersecting: true, top: 1800 },
+      { target: el3, isIntersecting: false, top: 2400 },
+    ]);
+
+    // Only d1 has been drained; d2 is still queued and marked visible.
+    vi.advanceTimersToNextTimer();
+    expect(admitted).toEqual(['d1']);
+
+    // Reset clears queued work and re-observes surviving deferred entries (d2, d3)
+    // without stranding hasPendingVisible() or hasCompletedInitialScan().
+    controller.reset();
+    expect(controller.hasPendingVisible()).toBe(false);
+    expect(controller.hasCompletedInitialScan()).toBe(false);
+    expect(mockIOInstances[0].observed.has(el2)).toBe(true);
+    expect(mockIOInstances[0].observed.has(el3)).toBe(true);
+
+    // No queued admission fires while waiting for the new note's scan.
+    vi.advanceTimersByTime(500);
+    expect(admitted).toEqual(['d1']);
+
+    // Fresh IO scan on the switched note admits visible entries cleanly.
+    mockIOInstances[0].trigger([
+      { target: el2, isIntersecting: true, top: 60 },
+      { target: el3, isIntersecting: false, top: 2400 },
+    ]);
+    expect(controller.hasCompletedInitialScan()).toBe(true);
+    vi.advanceTimersToNextTimer();
+    expect(admitted).toEqual(['d1', 'd2']);
+
+    // Dispose cancels any remaining deferred work permanently.
+    controller.setIdleEnabled(true);
+    controller.dispose();
+    vi.advanceTimersByTime(2000);
+    expect(admitted).toEqual(['d1', 'd2']);
+  });
+
+  it('does not deadlock hasCompletedInitialScan after reset when all surviving entries are already admitted', () => {
     installMockIntersectionObserver();
     const root = makeScrollRoot(600);
     const controller = createNoteDiagramAdmissionController({
@@ -250,23 +305,53 @@ describe('note-diagram-admission', () => {
       idleDelayMs: 100,
     });
 
-    const admitted: string[] = [];
     const el1 = makeDiagramEl(root, 40);
-    const el2 = makeDiagramEl(root, 1800);
-    controller.register({ element: el1, admit: () => admitted.push('d1') });
-    controller.register({ element: el2, admit: () => admitted.push('d2') });
+    controller.register({ element: el1, admit: () => {} });
+    mockIOInstances[0].trigger([{ target: el1, isIntersecting: true, top: 40 }]);
+    vi.advanceTimersToNextTimer();
+    expect(controller.hasDeferred()).toBe(false);
 
-    mockIOInstances[0].trigger([
-      { target: el1, isIntersecting: true, top: 40 },
-      { target: el2, isIntersecting: false, top: 1800 },
-    ]);
-
-    vi.advanceTimersByTime(0);
-    expect(admitted).toEqual(['d1']);
+    controller.reset();
+    expect(controller.hasCompletedInitialScan()).toBe(true);
+    expect(controller.hasPendingVisible()).toBe(false);
 
     controller.dispose();
-    vi.advanceTimersByTime(2000);
-    expect(admitted).toEqual(['d1']);
+  });
+
+  it('completes scan via fallback after reset when surviving deferred entries get no new register or IO event', () => {
+    installMockIntersectionObserver();
+    const root = makeScrollRoot(600);
+    const controller = createNoteDiagramAdmissionController({
+      scrollRoot: root,
+      initialScanFallbackMs: 500,
+      initialIdleEnabled: false,
+    });
+
+    const admitted: string[] = [];
+    const elVisible = makeDiagramEl(root, 40);
+    const elOffscreen = makeDiagramEl(root, 2000);
+    controller.register({ element: elVisible, admit: () => admitted.push('visible') });
+    controller.register({ element: elOffscreen, admit: () => admitted.push('offscreen') });
+
+    // Initial scan marks both observed; only elVisible is queued and drained.
+    mockIOInstances[0].trigger([
+      { target: elVisible, isIntersecting: true, top: 40 },
+      { target: elOffscreen, isIntersecting: false, top: 2000 },
+    ]);
+    vi.advanceTimersToNextTimer();
+    expect(admitted).toEqual(['visible']);
+
+    // Simulate switching to an identical-HTML note: reset() runs with surviving
+    // deferred elOffscreen and neither register() nor IO callback fires again.
+    controller.reset();
+    expect(controller.hasCompletedInitialScan()).toBe(false);
+    expect(controller.hasPendingVisible()).toBe(false);
+
+    vi.advanceTimersByTime(500);
+    expect(controller.hasCompletedInitialScan()).toBe(true);
+    expect(admitted).toEqual(['visible']);
+
+    controller.dispose();
   });
 
   it('drains all deferred diagrams via admitAll() and synchronously via admitAllSync()', async () => {
@@ -292,6 +377,7 @@ describe('note-diagram-admission', () => {
     vi.advanceTimersToNextTimer();
     expect(admitted).toEqual(['d1', 'd2']);
     await done;
+    expect(controller.isAdmitAllActive()).toBe(false);
 
     // Now test synchronous admission (used for beforeprint).
     controller.reset();
@@ -304,6 +390,190 @@ describe('note-diagram-admission', () => {
     controller.admitAllSync();
     expect(syncAdmitted).toEqual(['d3', 'd4']);
     expect(controller.hasDeferred()).toBe(false);
+    expect(controller.isAdmitAllActive()).toBe(false);
+
+    controller.dispose();
+  });
+
+  it('compensates scrollTop above viewport without double-anchoring and handles growth past root top', () => {
+    installMockIntersectionObserver();
+    const resizeCallbacks = new Map<Element, ResizeObserverCallback>();
+    class MockResizeObserver {
+      private callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        resizeCallbacks.set(target, this.callback);
+      }
+      unobserve(target: Element) {
+        resizeCallbacks.delete(target);
+      }
+      disconnect() {
+        for (const [el, cb] of resizeCallbacks) {
+          if (cb === this.callback) resizeCallbacks.delete(el);
+        }
+      }
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+    const root = makeScrollRoot(600);
+    root.scrollTop = 1000;
+    const controller = createNoteDiagramAdmissionController({
+      scrollRoot: root,
+      idleDelayMs: 50,
+    });
+
+    // Diagram sits 100px above rootRect.top (top=-300, height=200 => bottom=-100).
+    let height = 200;
+    const elAbove = makeDiagramEl(root, -300, 200);
+    Object.defineProperty(elAbove, 'offsetHeight', {
+      configurable: true,
+      get: () => height,
+    });
+    elAbove.getBoundingClientRect = () =>
+      ({
+        top: -300,
+        bottom: -300 + height,
+        left: 0,
+        right: 800,
+        width: 800,
+        height,
+        x: 0,
+        y: -300,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const admitted: string[] = [];
+    controller.register({ element: elAbove, admit: () => admitted.push('above') });
+    mockIOInstances[0].trigger([{ target: elAbove, isIntersecting: false, top: -300 }]);
+
+    vi.advanceTimersByTime(150);
+    expect(admitted).toEqual(['above']);
+    // Scroll anchoring is suppressed while compensating.
+    expect(root.style.getPropertyValue('overflow-anchor')).toBe('none');
+
+    // Diagram grows by +250px (200 -> 450), crossing rootRect.top (bottom = +150).
+    // Pre-resize bottom was -100 <= 0, so scrollTop must still be compensated by +250.
+    height = 450;
+    const cb = resizeCallbacks.get(elAbove);
+    expect(cb).toBeDefined();
+    cb?.([], {} as ResizeObserver);
+    expect(root.scrollTop).toBe(1250);
+
+    // After compensation window expires, overflow-anchor is restored cleanly.
+    vi.advanceTimersByTime(900);
+    expect(root.style.getPropertyValue('overflow-anchor')).toBe('');
+
+    controller.dispose();
+  });
+
+  it('pauses idle trickle when scrollRoot is hidden and resumes when it becomes visible again', () => {
+    installMockIntersectionObserver();
+    const resizeCallbacks = new Map<Element, ResizeObserverCallback>();
+    class MockResizeObserver {
+      private callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        resizeCallbacks.set(target, this.callback);
+      }
+      unobserve(target: Element) {
+        resizeCallbacks.delete(target);
+      }
+      disconnect() {
+        for (const [el, cb] of resizeCallbacks) {
+          if (cb === this.callback) resizeCallbacks.delete(el);
+        }
+      }
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+    let rootHeight = 0;
+    const root = document.createElement('div');
+    Object.defineProperty(root, 'clientHeight', {
+      configurable: true,
+      get: () => rootHeight,
+    });
+    root.getBoundingClientRect = () =>
+      ({
+        top: 0,
+        bottom: rootHeight,
+        left: 0,
+        right: 800,
+        width: 800,
+        height: rootHeight,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.appendChild(root);
+
+    const controller = createNoteDiagramAdmissionController({
+      scrollRoot: root,
+      idleDelayMs: 50,
+    });
+
+    const admitted: string[] = [];
+    const elOffscreen = makeDiagramEl(root, 1800);
+    controller.register({ element: elOffscreen, admit: () => admitted.push('offscreen') });
+    mockIOInstances[0].trigger([{ target: elOffscreen, isIntersecting: false, top: 1800 }]);
+
+    vi.advanceTimersByTime(500);
+    expect(admitted).toEqual([]);
+
+    // Container becomes visible again -> ResizeObserver resumes idle trickle.
+    rootHeight = 600;
+    resizeCallbacks.get(root)?.([], {} as ResizeObserver);
+    vi.advanceTimersByTime(200);
+    expect(admitted).toEqual(['offscreen']);
+
+    controller.dispose();
+  });
+
+  it('uses configured rootMargin in initialScanFallback and defers observation for disconnected elements', async () => {
+    installMockIntersectionObserver();
+    const root = makeScrollRoot(600);
+    const controller = createNoteDiagramAdmissionController({
+      scrollRoot: root,
+      rootMargin: '100px 0px',
+      initialScanFallbackMs: 500,
+      initialIdleEnabled: false,
+    });
+
+    const admitted: string[] = [];
+    // Disconnected at registration time (simulates TipTap SvelteNodeView.mount).
+    const elNear = document.createElement('div');
+    elNear.getBoundingClientRect = () =>
+      ({
+        top: 680,
+        bottom: 880,
+        left: 0,
+        right: 800,
+        width: 800,
+        height: 200,
+        x: 0,
+        y: 680,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const elFar = makeDiagramEl(root, 750);
+
+    controller.register({ element: elNear, admit: () => admitted.push('near') });
+    controller.register({ element: elFar, admit: () => admitted.push('far') });
+
+    // Disconnected element is not observed synchronously; observed on microtask.
+    expect(mockIOInstances[0].observed.has(elNear)).toBe(false);
+    root.appendChild(elNear);
+    await Promise.resolve();
+    expect(mockIOInstances[0].observed.has(elNear)).toBe(true);
+
+    // IO never fires -> fallback uses rootMargin (100px): elNear (top 680 <= 700)
+    // is admitted while elFar (top 750 > 700) stays deferred.
+    vi.advanceTimersByTime(500);
+    expect(controller.hasCompletedInitialScan()).toBe(true);
+    vi.advanceTimersToNextTimer();
+    expect(admitted).toEqual(['near']);
 
     controller.dispose();
   });

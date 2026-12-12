@@ -91,8 +91,16 @@ interface InternalEntry {
   admit: () => void;
   admitted: boolean;
   visible: boolean;
-  observed: boolean;
   order: number;
+}
+
+function parseVerticalRootMarginPx(rootMargin: string, fallback: number): number {
+  const firstToken = rootMargin.trim().split(/\s+/)[0];
+  if (!firstToken) return fallback;
+  const match = /^(-?\d+(?:\.\d+)?)px$/i.exec(firstToken);
+  if (!match) return fallback;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
 type IdleHandle = { cancel: () => void };
@@ -150,6 +158,39 @@ export function createNoteDiagramAdmissionController(
   let idleHandle: IdleHandle | null = null;
   let initialScanTimer: ReturnType<typeof setTimeout> | null = null;
   const scrollCompensationCleanups = new Set<() => void>();
+  let activeScrollAnchorSuppressions = 0;
+  let savedOverflowAnchor: { value: string; priority: string } | null = null;
+  let ignoreProgrammaticScroll = false;
+  let programmaticScrollTop = 0;
+
+  function suppressScrollAnchoring() {
+    if (!scrollRoot) return;
+    if (activeScrollAnchorSuppressions === 0) {
+      savedOverflowAnchor = {
+        value: scrollRoot.style.getPropertyValue('overflow-anchor'),
+        priority: scrollRoot.style.getPropertyPriority('overflow-anchor'),
+      };
+      scrollRoot.style.setProperty('overflow-anchor', 'none');
+    }
+    activeScrollAnchorSuppressions += 1;
+  }
+
+  function releaseScrollAnchoring() {
+    if (!scrollRoot || activeScrollAnchorSuppressions === 0) return;
+    activeScrollAnchorSuppressions -= 1;
+    if (activeScrollAnchorSuppressions === 0) {
+      if (savedOverflowAnchor?.value) {
+        scrollRoot.style.setProperty(
+          'overflow-anchor',
+          savedOverflowAnchor.value,
+          savedOverflowAnchor.priority,
+        );
+      } else {
+        scrollRoot.style.removeProperty('overflow-anchor');
+      }
+      savedOverflowAnchor = null;
+    }
+  }
 
   function notifyStateChange() {
     for (const listener of stateChangeListeners) {
@@ -162,8 +203,9 @@ export function createNoteDiagramAdmissionController(
   }
 
   function resolveAdmitAllIfDone() {
-    if (admitAllResolvers.length === 0) return;
     if (hasDeferredEntries()) return;
+    admitAllActive = false;
+    if (admitAllResolvers.length === 0) return;
     const resolvers = admitAllResolvers.splice(0);
     for (const resolve of resolvers) resolve();
   }
@@ -219,6 +261,10 @@ export function createNoteDiagramAdmissionController(
     if (initialRect.bottom > rootRect.top) return;
     if (typeof globalThis.ResizeObserver !== 'function') return;
 
+    // Disable browser scroll anchoring while we own above-viewport height
+    // compensation so Chromium does not double-adjust scrollTop.
+    suppressScrollAnchoring();
+
     let previousHeight = element.offsetHeight;
     let settled = false;
     const stop = () => {
@@ -229,17 +275,29 @@ export function createNoteDiagramAdmissionController(
       scrollRoot.removeEventListener('wheel', stop);
       scrollRoot.removeEventListener('touchstart', stop);
       scrollCompensationCleanups.delete(stop);
+      releaseScrollAnchoring();
     };
     const resizeObserver = new ResizeObserver(() => {
       if (settled || disposed) return;
+      if (!element.isConnected) {
+        stop();
+        return;
+      }
       const currentHeight = element.offsetHeight;
       const delta = currentHeight - previousHeight;
       if (delta === 0) return;
       previousHeight = currentHeight;
       const currentRootRect = scrollRoot.getBoundingClientRect();
       const currentRect = element.getBoundingClientRect();
-      if (currentRect.bottom <= currentRootRect.top && scrollRoot.scrollTop > 0) {
-        scrollRoot.scrollTop = Math.max(0, scrollRoot.scrollTop + delta);
+      // With overflow-anchor disabled, growth expands downward from the same
+      // top edge; use pre-resize bottom so a diagram that grows past
+      // rootRect.top still gets compensated instead of jumping the viewport.
+      const preResizeBottom = currentRect.bottom - delta;
+      if (preResizeBottom <= currentRootRect.top + 1 && scrollRoot.scrollTop > 0) {
+        const nextScrollTop = Math.max(0, scrollRoot.scrollTop + delta);
+        programmaticScrollTop = nextScrollTop;
+        ignoreProgrammaticScroll = true;
+        scrollRoot.scrollTop = nextScrollTop;
       } else {
         stop();
       }
@@ -395,14 +453,50 @@ export function createNoteDiagramAdmissionController(
   }
 
   const handleScroll = () => {
+    if (
+      ignoreProgrammaticScroll &&
+      scrollRoot &&
+      Math.abs(scrollRoot.scrollTop - programmaticScrollTop) <= 1
+    ) {
+      ignoreProgrammaticScroll = false;
+      return;
+    }
+    ignoreProgrammaticScroll = false;
     lastScrollTime = Date.now();
-    if (idleDelayTimer !== null || idleHandle !== null) {
+    if (
+      idleDelayTimer !== null ||
+      idleHandle !== null ||
+      (idleEnabled && !admitAllActive && visibleDrainTimer === null && hasDeferredEntries())
+    ) {
       clearScheduledIdle();
       scheduleIdleTrickle(scrollCooldownMs);
     }
   };
 
   scrollRoot?.addEventListener('scroll', handleScroll, { passive: true });
+
+  let lastScrollRootHeight = scrollRoot?.clientHeight ?? 0;
+  const scrollRootResizeObserver =
+    scrollRoot && typeof globalThis.ResizeObserver === 'function'
+      ? new ResizeObserver(() => {
+          if (disposed) return;
+          const nextHeight = scrollRoot.clientHeight;
+          const becameVisible = lastScrollRootHeight === 0 && nextHeight > 0;
+          lastScrollRootHeight = nextHeight;
+          if (
+            becameVisible &&
+            idleEnabled &&
+            !admitAllActive &&
+            visibleDrainTimer === null &&
+            hasDeferredEntries()
+          ) {
+            scheduleIdleTrickle(idleDelayMs);
+          }
+        })
+      : null;
+  if (scrollRoot) {
+    scrollRootResizeObserver?.observe(scrollRoot);
+  }
 
   const observer = hasIntersectionObserver
     ? new IntersectionObserver(
@@ -414,7 +508,6 @@ export function createNoteDiagramAdmissionController(
             const target = ioEntry.target as HTMLElement;
             const entry = entriesByElement.get(target);
             if (!entry || entry.admitted) continue;
-            entry.observed = true;
             entry.visible = ioEntry.isIntersecting;
             if (ioEntry.isIntersecting) {
               newlyVisible.push({ entry, top: ioEntry.boundingClientRect.top });
@@ -456,7 +549,7 @@ export function createNoteDiagramAdmissionController(
       if (disposed || initialScanComplete) return;
       if (scrollRoot && scrollRoot.clientHeight > 0) {
         const rootRect = scrollRoot.getBoundingClientRect();
-        const margin = 250;
+        const margin = parseVerticalRootMarginPx(rootMargin, 250);
         const visibleFallback: Array<{ entry: InternalEntry; top: number }> = [];
         for (const entry of entriesByElement.values()) {
           if (entry.admitted) continue;
@@ -479,6 +572,23 @@ export function createNoteDiagramAdmissionController(
     }, initialScanFallbackMs);
   }
 
+  function observeEntryWhenConnected(entry: InternalEntry) {
+    if (!observer) return;
+    // TipTap node views run Svelte onMount before ProseMirror attaches
+    // nodeView.dom to .ProseMirror. Wait until the element is connected so
+    // IntersectionObserver evaluates real geometry against scrollRoot rather
+    // than reporting a transient disconnected false intersection.
+    if (entry.element.isConnected) {
+      observer.observe(entry.element);
+    } else {
+      queueMicrotask(() => {
+        if (disposed || entry.admitted) return;
+        if (entriesByElement.get(entry.element) !== entry) return;
+        observer.observe(entry.element);
+      });
+    }
+  }
+
   return {
     register(registration) {
       const { element, admit } = registration;
@@ -487,7 +597,6 @@ export function createNoteDiagramAdmissionController(
         admit,
         admitted: false,
         visible: false,
-        observed: false,
         order: ++seq,
       };
       entriesByElement.set(element, entry);
@@ -505,19 +614,7 @@ export function createNoteDiagramAdmissionController(
         scheduleVisibleDrain();
       } else {
         armInitialScanFallback();
-        // TipTap node views run Svelte onMount before ProseMirror attaches
-        // nodeView.dom to .ProseMirror. Wait until the element is connected so
-        // IntersectionObserver evaluates real geometry against scrollRoot rather
-        // than reporting a transient disconnected false intersection.
-        if (element.isConnected) {
-          observer?.observe(element);
-        } else {
-          queueMicrotask(() => {
-            if (disposed || entry.admitted) return;
-            if (entriesByElement.get(element) !== entry) return;
-            observer?.observe(element);
-          });
-        }
+        observeEntryWhenConnected(entry);
       }
 
       return () => {
@@ -540,8 +637,8 @@ export function createNoteDiagramAdmissionController(
     },
 
     admitAll() {
-      if (disposed || !hasDeferredEntries()) {
-        admitAllActive = true;
+      if (disposed) return Promise.resolve();
+      if (!hasDeferredEntries()) {
         return Promise.resolve();
       }
       admitAllActive = true;
@@ -549,6 +646,7 @@ export function createNoteDiagramAdmissionController(
       scheduleVisibleDrain();
       return new Promise<void>((resolve) => {
         if (!hasDeferredEntries()) {
+          admitAllActive = false;
           resolve();
         } else {
           admitAllResolvers.push(resolve);
@@ -558,7 +656,6 @@ export function createNoteDiagramAdmissionController(
 
     admitAllSync() {
       if (disposed) return;
-      admitAllActive = true;
       clearScheduledIdle();
       clearScheduledVisibleDrain();
       const pending = [...entriesByElement.values()]
@@ -585,7 +682,7 @@ export function createNoteDiagramAdmissionController(
     },
 
     hasCompletedInitialScan() {
-      return initialScanComplete || entriesByElement.size === 0;
+      return initialScanComplete || !hasDeferredEntries();
     },
 
     hasPendingVisible() {
@@ -617,6 +714,7 @@ export function createNoteDiagramAdmissionController(
     },
 
     reset() {
+      if (disposed) return;
       admitAllActive = false;
       idleEnabled = initialIdleEnabled;
       initialScanComplete = !hasIntersectionObserver;
@@ -627,6 +725,22 @@ export function createNoteDiagramAdmissionController(
       clearScrollCompensations();
       const resolvers = admitAllResolvers.splice(0);
       for (const resolve of resolvers) resolve();
+
+      // Re-observe surviving unadmitted entries (e.g. reused ProseMirror
+      // NodeViews or identical-HTML note switches) so IntersectionObserver
+      // delivers a fresh scan and note reveal cannot deadlock.
+      let hasSurvivingDeferred = false;
+      for (const entry of entriesByElement.values()) {
+        if (entry.admitted) continue;
+        hasSurvivingDeferred = true;
+        entry.visible = false;
+        observer?.unobserve(entry.element);
+        observeEntryWhenConnected(entry);
+      }
+      if (hasSurvivingDeferred) {
+        armInitialScanFallback();
+      }
+      notifyStateChange();
     },
 
     dispose() {
@@ -638,6 +752,7 @@ export function createNoteDiagramAdmissionController(
       clearInitialScanTimer();
       clearScrollCompensations();
       observer?.disconnect();
+      scrollRootResizeObserver?.disconnect();
       scrollRoot?.removeEventListener('scroll', handleScroll);
       entriesByElement.clear();
       stateChangeListeners.clear();

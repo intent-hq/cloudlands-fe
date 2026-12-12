@@ -40,13 +40,39 @@
   // presentation measurement and its Svelte style update to have completed.
   let presentationSettled = $state(false);
   let initializing = $state(false);
+  let wasDeferred = false;
 
   $effect(() => {
     const content = contentElement;
     if (deferred) {
+      wasDeferred = true;
       presentationSettled = false;
       initializing = false;
-      return;
+      if (!content) return;
+      return untrack(() => {
+        const lane = content.closest<HTMLElement>('.node-mermaidBlock, .node-diagram_block');
+        const prose = lane?.parentElement;
+        if (!lane || !prose?.matches('.tiptap-editor.ProseMirror')) return;
+        let disposed = false;
+        let cancelWrite: (() => void) | undefined;
+        const cancelRead = scheduleLayoutRead(() => {
+          const laneWidth = lane.clientWidth;
+          const proseWidth = prose.clientWidth;
+          const nextWidth = Math.min(laneWidth, proseWidth);
+          if (nextWidth <= 0) return;
+          cancelWrite = scheduleLayoutWrite(() => {
+            if (disposed) return;
+            cancelWrite = undefined;
+            if (noteWidth === undefined) noteWidth = nextWidth;
+            controlsWidth = nextWidth;
+          });
+        });
+        return () => {
+          disposed = true;
+          cancelRead();
+          cancelWrite?.();
+        };
+      });
     }
     if (!content) return;
     return untrack(() => {
@@ -56,7 +82,11 @@
         presentationSettled = true;
         return;
       }
-      initializing = true;
+      // Only hide/inert on initial non-deferred mount; post-reveal admission of
+      // a deferred diagram must not flash opacity:0 or drop focus (e.g. Edit code).
+      if (!wasDeferred) {
+        initializing = true;
+      }
       let intrinsic = 0;
       let revision = 0;
       let disposed = false;
@@ -201,6 +231,10 @@
 
   .diagram-presentation.initializing {
     opacity: 0;
+  }
+
+  .diagram-presentation[data-diagram-presentation-deferred='true'] {
+    width: 100%;
   }
 
   :global([data-diagram-presentation] [data-diagram-presentation]) {

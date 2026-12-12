@@ -82,7 +82,7 @@ test('Find-in-note forces admission of deferred diagrams and highlights matches 
   await expect(component).toContainText('1 / 1', { timeout: 10_000 });
 });
 
-test('beforeprint synchronously admits all remaining deferred diagrams', async ({
+test('beforeprint synchronously provides ready print content at the print boundary and admits deferred diagrams', async ({
   mount,
   page,
 }) => {
@@ -91,14 +91,42 @@ test('beforeprint synchronously admits all remaining deferred diagrams', async (
 
   const editorWrapper = component.locator('.tiptap-editor-wrapper');
   await expect(editorWrapper).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+  expect(await component.locator('[data-diagram-deferred="true"]').count()).toBeGreaterThan(0);
 
-  await page.evaluate(() => {
+  // Emulate the synchronous print snapshot boundary: dispatch beforeprint and
+  // switch to print media with zero wait for async Mermaid completion.
+  await page.emulateMedia({ media: 'print' });
+  const printSnapshot = await component.evaluate((root) => {
     window.dispatchEvent(new Event('beforeprint'));
+    const blocks = [...root.querySelectorAll('.node-mermaidBlock, .node-diagram_block')];
+    const visiblePlaceholders = [...root.querySelectorAll('[data-diagram-deferred="true"]')].filter(
+      (el) => getComputedStyle(el).display !== 'none',
+    );
+    const printableBlocks = blocks.filter((block) => {
+      const settled =
+        block
+          .querySelector('[data-diagram-presentation]')
+          ?.getAttribute('data-diagram-presentation-settled') === 'true';
+      const fallback = block.querySelector<HTMLElement>('[data-diagram-print-fallback="true"]');
+      const hasVisibleFallback =
+        fallback !== null &&
+        getComputedStyle(fallback).display !== 'none' &&
+        (fallback.textContent?.trim().length ?? 0) > 0;
+      return settled || hasVisibleFallback;
+    });
+    return {
+      total: blocks.length,
+      visiblePlaceholderCount: visiblePlaceholders.length,
+      printableCount: printableBlocks.length,
+      deferredRemaining: root.querySelectorAll('[data-diagram-deferred="true"]').length,
+    };
   });
+  await page.emulateMedia({ media: 'screen' });
 
-  await expect(component.locator('[data-diagram-deferred="true"]')).toHaveCount(0, {
-    timeout: 5_000,
-  });
+  expect(printSnapshot.total).toBe(24);
+  expect(printSnapshot.deferredRemaining).toBe(0);
+  expect(printSnapshot.visiblePlaceholderCount).toBe(0);
+  expect(printSnapshot.printableCount).toBe(24);
 });
 
 test('switching away from a 24-diagram note cancels offscreen diagram rendering', async ({
@@ -119,4 +147,53 @@ test('switching away from a 24-diagram note cancels offscreen diagram rendering'
     timeout: 10_000,
   });
   await expect(component.locator('.node-mermaidBlock, .node-diagram_block')).toHaveCount(0);
+});
+
+test('switching between two diagram-bearing notes reveals cleanly without deadlocking', async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 960, height: 820 });
+  const component = await mount(NoteDiagramProgressiveHarness);
+
+  const editorWrapper = component.locator('.tiptap-editor-wrapper');
+  await expect(editorWrapper).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+  expect(await component.locator('[data-diagram-deferred="true"]').count()).toBeGreaterThan(0);
+
+  await component.getByTestId('switch-diagram-note').click();
+  await expect(component).toContainText('Second Diagram Note', { timeout: 10_000 });
+  await expect(editorWrapper).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+  await expect(component.locator('.node-mermaidBlock, .node-diagram_block')).toHaveCount(2);
+  await expect(
+    component.locator('.node-mermaidBlock').first().locator('[data-diagram-presentation]'),
+  ).toHaveAttribute('data-diagram-presentation-settled', 'true', { timeout: 15_000 });
+});
+
+test('Edit code on a deferred Mermaid block opens a visible, focused editor', async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 960, height: 820 });
+  const component = await mount(NoteDiagramProgressiveHarness, {
+    props: { editable: true },
+  });
+
+  const editorWrapper = component.locator('.tiptap-editor-wrapper');
+  await expect(editorWrapper).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+
+  // Target the last Mermaid block while it is still deferred, then click Edit code
+  // without scrolling first (programmatic click on the action button in the DOM).
+  const lastMermaid = component.locator('.node-mermaidBlock').last();
+  await expect(lastMermaid.locator('[data-diagram-deferred="true"]')).toHaveCount(1);
+
+  const editButton = lastMermaid.getByRole('button', { name: /edit/i });
+  await editButton.evaluate((el) => (el as HTMLButtonElement).click());
+
+  const textarea = lastMermaid.locator('textarea.code-textarea');
+  await expect(textarea).toBeVisible({ timeout: 5_000 });
+  await expect(textarea).toBeFocused({ timeout: 5_000 });
+  await expect(lastMermaid.locator('[data-diagram-presentation]')).toHaveAttribute(
+    'data-diagram-presentation-initializing',
+    'false',
+  );
 });

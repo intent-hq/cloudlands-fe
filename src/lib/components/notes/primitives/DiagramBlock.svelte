@@ -38,6 +38,7 @@
 
   const admissionController = untrack(() => getNoteDiagramController(editor?.options?.element));
   let admitted = $state(!admissionController || admissionController.isAdmitAllActive());
+  let settledForPrint = $state(false);
   let hostElement = $state<HTMLElement>();
   let contentHostElement = $state<HTMLDivElement>();
 
@@ -105,22 +106,35 @@
       : 200,
   );
 
+  let printSummaryNodes = $derived(
+    (primitive?.model?.nodes ?? [])
+      .map((item) => item.label?.trim())
+      .filter((label): label is string => Boolean(label)),
+  );
+
   $effect(() => {
+    const presentation = hostElement;
     const container = contentHostElement;
     const key = heightCacheKey;
-    if (!admitted || !expanded || !container || !key) return;
+    if (!admitted || !expanded || !presentation || !container || !key) return;
+    let recorded = false;
     const record = () => {
+      if (recorded) return;
+      if (presentation.dataset.diagramPresentationSettled !== 'true') return;
       const renderer = container.querySelector<HTMLElement>('[data-diagram-settled="true"]');
       if (!renderer) return;
+      settledForPrint = true;
       const height = renderer.getBoundingClientRect().height;
-      if (height > 0) recordDiagramHeight(key, height);
+      if (height > 0) {
+        recorded = true;
+        recordDiagramHeight(key, height);
+        observer.disconnect();
+      }
     };
     const observer = new MutationObserver(record);
-    observer.observe(container, {
-      childList: true,
-      subtree: true,
+    observer.observe(presentation, {
       attributes: true,
-      attributeFilter: ['data-diagram-settled'],
+      attributeFilter: ['data-diagram-presentation-settled'],
     });
     record();
     return () => observer.disconnect();
@@ -215,23 +229,31 @@
         bind:this={contentHostElement}
       >
         {#if expanded}
-          {#if admitted}
-            <div transition:slide={{ axis: 'y', tier: 'moderate' }}>
+          <div transition:slide={{ axis: 'y', tier: 'moderate' }}>
+            {#if admitted}
               <DiagramRenderer
                 diagram={primitive}
                 onUpdate={handleDiagramUpdate}
                 editable={false}
                 onBindingClick={handleBindingClick}
               />
-            </div>
-          {:else}
-            <div
-              class="diagram-deferred-placeholder"
-              data-diagram-deferred="true"
-              aria-busy="true"
-              style:min-height="{estimatedHeight}px"
-            ></div>
-          {/if}
+            {:else}
+              <div
+                class="diagram-deferred-placeholder"
+                data-diagram-deferred="true"
+                aria-busy="true"
+                style:min-height="{estimatedHeight}px"
+              ></div>
+            {/if}
+            {#if !admitted || !settledForPrint}
+              <div class="diagram-print-fallback" data-diagram-print-fallback="true">
+                <div class="diagram-print-fallback-title">{displayName}</div>
+                {#if printSummaryNodes.length > 0}
+                  <div class="diagram-print-fallback-nodes">{printSummaryNodes.join(' · ')}</div>
+                {/if}
+              </div>
+            {/if}
+          </div>
         {/if}
       </div>
     </DiagramPresentation>
@@ -247,5 +269,33 @@
     width: 100%;
     border-radius: var(--radius-medium);
     background: hsl(var(--muted) / 0.18);
+  }
+
+  .diagram-print-fallback {
+    display: none;
+  }
+
+  @media print {
+    .diagram-deferred-placeholder {
+      display: none;
+    }
+
+    .diagram-print-fallback {
+      display: block;
+      padding: var(--space-3);
+      border: 1px solid hsl(var(--border));
+      border-radius: var(--radius-medium);
+      font-family: var(--font-ui);
+      font-size: 0.75rem;
+      line-height: 1.5;
+    }
+
+    .diagram-print-fallback-title {
+      font-weight: 600;
+    }
+
+    .diagram-print-fallback-nodes {
+      margin-top: var(--space-1);
+    }
   }
 </style>

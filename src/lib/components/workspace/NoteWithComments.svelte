@@ -12,7 +12,7 @@
   import { getSelectedTextWithinSurface } from '$lib/utils/selected-text';
   import { m } from '$shared/paraglide/messages.js';
   import { formatInteger } from '$lib/i18n/format';
-  import { untrack, onMount, onDestroy, tick } from 'svelte';
+  import { flushSync, untrack, onMount, onDestroy, tick } from 'svelte';
   import {
     createNoteDiagramAdmissionController,
     registerNoteDiagramController,
@@ -331,8 +331,12 @@
     while ((node = walker.nextNode() as Text | null)) {
       const parent = node.parentElement;
       // Skip script, style, and other non-content elements
-      // eslint-disable-next-line intent/no-hand-written-typing-check -- text-search walk skips form-control text; not a typing check.
-      if (parent && !['SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT'].includes(parent.tagName)) {
+      if (
+        parent &&
+        // eslint-disable-next-line intent/no-hand-written-typing-check -- text-search walk skips form-control text; not a typing check.
+        !['SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT'].includes(parent.tagName) &&
+        !parent.closest('[data-diagram-print-fallback]')
+      ) {
         const text = node.textContent || '';
         const lowerText = text.toLowerCase();
         let index = lowerText.indexOf(lowerQuery);
@@ -482,13 +486,23 @@
         if (isComponentDestroyed) return;
         const currentQuery = untrack(() => searchQuery);
         if (!currentQuery.trim()) return;
+        if (controller?.hasDeferred()) {
+          void controller.admitAll();
+        }
         const previousCount = untrack(() => searchMatchCount);
-        const index = untrack(() => currentSearchIndex);
-        const { count, currentRange } = findAndHighlightMatches(currentQuery, index);
-        searchMatchCount = count;
-        if (previousCount === 0 && count > 0 && currentRange) {
+        const rawIndex = untrack(() => currentSearchIndex);
+        let result = findAndHighlightMatches(currentQuery, rawIndex);
+        if (result.count === 0) {
+          currentSearchIndex = 0;
+        } else if (rawIndex >= result.count) {
+          const clampedIndex = result.count - 1;
+          currentSearchIndex = clampedIndex;
+          result = findAndHighlightMatches(currentQuery, clampedIndex);
+        }
+        searchMatchCount = result.count;
+        if (previousCount === 0 && result.count > 0 && result.currentRange) {
           const container = untrack(() => scrollContainer);
-          if (container) scrollToRange(currentRange, container);
+          if (container) scrollToRange(result.currentRange, container);
         }
       });
     };
@@ -574,7 +588,7 @@
   let mediaPreview: MarkdownMediaPreview | undefined = $state();
   let cleanupFn: (() => void) | null = null;
   let cleanupCommentClickHandler: (() => void) | null = null;
-  let diagramAdmissionController: NoteDiagramAdmissionController | null = null;
+  let diagramAdmissionController = $state<NoteDiagramAdmissionController | null>(null);
   let unregisterDiagramController: (() => void) | null = null;
 
   function ensureDiagramAdmissionController(): NoteDiagramAdmissionController | null {
@@ -2170,6 +2184,7 @@
     window.addEventListener('panel:focus-content', handlePanelFocusContent as EventListener);
     const handleBeforePrint = () => {
       diagramAdmissionController?.admitAllSync();
+      flushSync();
     };
     window.addEventListener('beforeprint', handleBeforePrint);
 
