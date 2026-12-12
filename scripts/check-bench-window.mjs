@@ -72,4 +72,5 @@ export default async function checkBenchWindow({ app, page }) {
   console.log(
     'Concurrent and repeated opens reused Bench. The draft stayed editable after Default closed.',
   );
+  return bench;
 }

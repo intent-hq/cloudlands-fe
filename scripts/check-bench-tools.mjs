@@ -9,18 +9,22 @@ import { openMockBench } from './check-bench-drafts.mjs';
 
 export default async function checkBenchTools({ page, userDataDir }) {
   await openMockBench(page);
+  await withBrowserFixture(page, (url) => checkTools(page, userDataDir, url));
+}
+
+export async function withBrowserFixture(page, check) {
   const fixture = createServer((_request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
     response.end(
-      '<!doctype html><title>Bench session check</title><body style="height:3000px"><label>Draft <input autocomplete="off"></label></body>',
+      `<!doctype html><title>Bench session check ${fixture.address().port}</title><body style="height:3000px"><label>Draft <input autocomplete="off"></label></body>`,
     );
   });
   fixture.listen(0, '127.0.0.1');
   try {
     await once(fixture, 'listening');
-    await checkTools(page, userDataDir, `http://127.0.0.1:${fixture.address().port}/`);
+    await check(`http://127.0.0.1:${fixture.address().port}/`);
   } catch (error) {
-    if (process.env.BENCH_TOOLS_SCREENSHOT)
+    if (process.env.BENCH_TOOLS_SCREENSHOT && !page.isClosed())
       await page.screenshot({ path: process.env.BENCH_TOOLS_SCREENSHOT + '.failure.png' });
     throw error;
   } finally {
