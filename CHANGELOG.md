@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.460.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.3...v2.460.4) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* **browser:** keep the collapsed sidebar flyout above browser pages ([#5752](https://github.com/intent-hq/cloudlands-fe/issues/5752)) ([bfa3a4a](https://github.com/intent-hq/cloudlands-fe/commit/bfa3a4aa013f841c01e47460f522bd8981ffddb0))
+* bump intentd sidecar to v0.11.435 ([#5753](https://github.com/intent-hq/cloudlands-fe/issues/5753)) ([b82ab2b](https://github.com/intent-hq/cloudlands-fe/commit/b82ab2bd3bf967101ee2f1d1aa789ccf31a680f6))
+
 ## [2.460.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.2...v2.460.3) (2026-12-12)
 
 
