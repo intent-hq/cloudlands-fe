@@ -83,8 +83,12 @@ export async function initializeAssistantGlobalShortcut() {
       if (!target || target.isDestroyed()) return;
       const renderer = getShownRendererWebContents(target);
       if (renderer.isDestroyed()) return;
-      renderer.send(IPC_CHANNELS.ASSISTANT_VOICE.START, { lastActive: target !== current });
-      if (target.isMinimized()) target.restore();
+      // On X11 Electron can still report the minimized frame as focused.
+      const minimized = target.isMinimized();
+      renderer.send(IPC_CHANNELS.ASSISTANT_VOICE.START, {
+        lastActive: minimized || target !== current,
+      });
+      if (minimized) target.restore();
       target.show();
       target.focus();
     },

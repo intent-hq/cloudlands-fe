@@ -16,7 +16,12 @@ d = c.c_void_p(x.XOpenDisplay(None))
 assert d
 root = x.XDefaultRootWindow(d)
 w = x.XCreateSimpleWindow(d, root, 0, 0, 50, 50, 0, 0, 0)
+x.XSelectInput(d, w, 1 << 17)
 x.XMapWindow(d, w)
+event = (c.c_long * 24)()
+while x.XNextEvent(d, event) == 0:
+    if c.c_int.from_buffer(event).value == 19:  # MapNotify
+        break
 x.XSetInputFocus(d, w, 1, 0)
 def key(name):
     code = x.XKeysymToKeycode(d, x.XStringToKeysym(name.encode()))
@@ -38,7 +43,7 @@ if sys.stdin.readline().strip() == 'press':
 x.XCloseDisplay(d)
 `;
 
-export default async function checkGlobalVoice({ page }) {
+export default async function checkGlobalVoice({ app, page }) {
   assert.equal(process.env[XVFB_MARKER], '1');
   await openMockBench(page);
   const bench = page.locator('[data-retained-workspace-active=true] [data-bench]');
@@ -60,6 +65,30 @@ export default async function checkGlobalVoice({ page }) {
     );
   const original = 'Control+Shift+F8';
   assert.equal((await configure(original)).accelerator, original);
+  // Optional on a private Xvfb with a window manager. Bare Xvfb ignores minimize.
+  const minimized = process.env.BENCH_MINIMIZE === '1';
+  const frameId = minimized
+    ? await app.evaluate(async ({ BrowserWindow }, url) => {
+        const frame = BrowserWindow.getAllWindows().find((window) =>
+          window.contentView.children.some(
+            (child) => child.webContents?.getURL() === url && child.getVisible(),
+          ),
+        );
+        if (!frame) throw new Error('Missing Bench window');
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(
+            () => reject(new Error('Window manager did not minimize Bench')),
+            5000,
+          );
+          frame.once('minimize', () => {
+            clearTimeout(timer);
+            resolve();
+          });
+          frame.minimize();
+        });
+        return frame.id;
+      }, page.url())
+    : null;
   const other = spawn('python3', ['-c', client], { stdio: ['pipe', 'pipe', 'inherit'] });
   try {
     const [data] = await once(other.stdout, 'data', { signal: AbortSignal.timeout(5000) });
@@ -67,9 +96,25 @@ export default async function checkGlobalVoice({ page }) {
     const conflict = await configure('Control+Shift+F9');
     assert(conflict.error, JSON.stringify(conflict));
     assert.equal(conflict.accelerator, original);
+    if (minimized)
+      assert(
+        await app.evaluate(
+          ({ BrowserWindow }, id) => BrowserWindow.fromId(id)?.isMinimized(),
+          frameId,
+        ),
+      );
     other.stdin.write('press\n');
     const review = bench.getByRole('region', { name: 'Talk to Assistant' });
     await review.getByText(/Last active context/).waitFor({ timeout: 8000 });
+    if (minimized) {
+      assert(
+        await app.evaluate(({ BrowserWindow }, id) => {
+          const frame = BrowserWindow.fromId(id);
+          return frame?.isVisible() && !frame.isMinimized() && frame.isFocused();
+        }, frameId),
+      );
+      console.log('X11 shortcut restored and focused the same minimized Bench frame.');
+    }
     assert.equal(await review.count(), 1);
     assert(await review.getByText(/Coordinator/).isVisible());
     await review.getByRole('button', { name: 'Cancel' }).click();
