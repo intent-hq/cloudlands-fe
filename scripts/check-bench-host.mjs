@@ -42,6 +42,25 @@ export default async function checkBenchHost({ app, page: initial }) {
   );
   const row = sourceRows.first();
   await row.waitFor({ timeout });
+  const followed = process.env.BENCH_FOLLOW_TITLE;
+  if (followed) {
+    const sidebar = page.locator('[data-bench] aside').first();
+    const workspace = sidebar.getByText(followed, { exact: true });
+    await workspace.hover({ timeout });
+    await workspace
+      .locator('xpath=ancestor::div[contains(@class,"group/row")]')
+      .getByRole('button', { name: 'Section options' })
+      .click({ timeout });
+    await page.getByText('Follow updates', { exact: true }).click({ timeout });
+    await page.keyboard.press('Escape');
+    await sidebar.getByRole('button', { name: /^Inbox/ }).click({ timeout });
+    const inbox = page.locator('[data-bench-inbox]');
+    await inbox.getByText(followed, { exact: true }).waitFor({ timeout });
+    console.log('Followed workspace appeared in Inbox');
+    if (process.env.BENCH_INBOX_SCREENSHOT) {
+      await page.screenshot({ path: process.env.BENCH_INBOX_SCREENSHOT });
+    }
+  }
   const title = await row.locator('span.text-left').innerText();
   assert.equal(await row.locator('.workspace-status-icon').count(), 1);
   await row.click();
