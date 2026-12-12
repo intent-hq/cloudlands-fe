@@ -155,6 +155,15 @@ export default async function checkBenchDrafts({ page }) {
   console.log('Both drafts survived closing the inactive agent and reopening it');
   // Reload with the second agent selected. Check it before any click can
   // mask a failure to restore the active conversation.
+  const startupErrors = [];
+  const captureStartupError = (message) => {
+    if (
+      message.type() === 'error' &&
+      /dock-context:get|Provider discovery requires an admitted host/.test(message.text())
+    )
+      startupErrors.push(message.text());
+  };
+  page.on('console', captureStartupError);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await agentTab.waitFor({ timeout: 30000 });
   await editor.getByText('Second unsent draft', { exact: true }).waitFor({ timeout: 8000 });
@@ -168,4 +177,6 @@ export default async function checkBenchDrafts({ page }) {
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('Backspace');
   }
+  page.off('console', captureStartupError);
+  assert.deepEqual(startupErrors, [], 'Workspace reload made an unauthorized startup request');
 }

@@ -45,7 +45,7 @@
   import { registerWorkspaceTabShortcuts } from '$features/workspace/utils/workspace-tab-navigation';
   import { registerWorkspaceSpacesShortcut } from '$features/workspace/utils/workspace-spaces-shortcut';
   import { WORKSPACE_TAB_MOVED_EVENT } from '$features/workspace/utils/workspace-tab-move-event';
-  import AuggieSetupGate from '$lib/components/AuggieSetupGate.svelte';
+  import ProviderSetupHost from '$lib/components/ProviderSetupHost.svelte';
   import CommandPalette from '$lib/components/CommandPalette.svelte';
   import RecentAgentSwitcher from '$features/recent-agents/RecentAgentSwitcher.svelte';
   import DebugPanel from '$lib/components/debug/DebugPanel.svelte';
@@ -1044,7 +1044,7 @@
 
   <KeyboardShortcutsCheatSheet />
 
-  <AuggieSetupGate />
+  <ProviderSetupHost />
 
   <Toast
     bottomInset={isBench() ? benchFooter?.().height : undefined}
