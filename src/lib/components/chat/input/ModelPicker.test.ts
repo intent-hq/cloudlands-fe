@@ -3672,6 +3672,183 @@ describe('ModelPicker multi-provider mode', () => {
     },
   );
 
+  it('shows Sign-in required with a Log in action for an auth-required Codex warning', async () => {
+    const { providerLoginRequested } =
+      await import('$store/renderer/slices/agent-availability/agent-availability-slice');
+    const rawWarning =
+      'codex: adapter returned an error: JSON-RPC error -32603: Internal error: {"details":"failed to load workspace requirements: cloud config: authentication failed (HTTP 401)"}';
+    vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+      providerId === 'codex'
+        ? { models: [], warning: rawWarning, warningKind: 'auth-required' }
+        : { models: [] },
+    );
+    enabledProviderIds$.set(['codex']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'codex:gpt-5-codex',
+        variant: 'default',
+        portal: false,
+      },
+    });
+
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    expect((await screen.findAllByText(/Sign-in required/)).length).toBeGreaterThan(0);
+    const loginButton = await screen.findByTestId('model-picker-login-button');
+    expect(loginButton.textContent).toContain('Log in');
+
+    mockSvelteDispatch.mockClear();
+    await fireEvent.click(loginButton);
+    expect(mockSvelteDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: providerLoginRequested.type,
+        payload: ['codex'],
+      }),
+    );
+  });
+
+  it('re-fetches an empty warning-only catalog when reopened after the 60s negative-cache window', async () => {
+    const rawWarning = 'codex: authentication failed (HTTP 401)';
+    vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+      providerId === 'codex'
+        ? { models: [], warning: rawWarning, warningKind: 'auth-required' }
+        : { models: [] },
+    );
+    enabledProviderIds$.set(['codex']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'codex:gpt-5-codex',
+        variant: 'default',
+        portal: false,
+      },
+    });
+
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+
+    // Age the cached empty warning past the daemon's 60s negative-cache window.
+    const aged = new Date(Date.now() - 65_000).toISOString();
+    mockProviderModelsState.byProviderId = {
+      ...mockProviderModelsState.byProviderId,
+      codex: {
+        ...mockProviderModelsState.byProviderId.codex,
+        fetchedAt: aged,
+      },
+    };
+    (mockAppStore as unknown as { emitState: () => void }).emitState();
+
+    mockSvelteDispatch.mockClear();
+    await fireEvent.click(screen.getByRole('button'));
+    await waitFor(() => {
+      expect(mockSvelteDispatch).toHaveBeenCalledWith(
+        providerModelsRequested('codex', 'background', undefined),
+      );
+    });
+  });
+
+  it('hides the Log in button when a later transport error overrides a cached auth-required warning', async () => {
+    vi.mocked(getModelsForProviderForLoadingState)
+      .mockResolvedValueOnce({
+        models: [],
+        warning: 'codex: authentication failed (HTTP 401)',
+        warningKind: 'auth-required',
+      })
+      .mockRejectedValueOnce(new Error('Daemon unreachable'));
+    enabledProviderIds$.set(['codex']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'codex:gpt-5-codex',
+        variant: 'default',
+        portal: false,
+      },
+    });
+
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+
+    // Trigger a refresh that fails with a transport error (while old warning remains in cache).
+    mockAppStore.dispatch(providerModelsRequested('codex', 'refresh'));
+    await waitFor(() => {
+      expect(mockProviderModelsState.requests.map.codex?.error).toBe('Daemon unreachable');
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    expect((await screen.findAllByText(/Daemon unreachable/)).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('model-picker-login-button')).toBeNull();
+  });
+
+  it('keeps stale models selectable and renders exactly one Log in button on an auth-required stale warning', async () => {
+    vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+      providerId === 'codex'
+        ? {
+            models: [{ value: 'gpt-5-codex', label: 'GPT-5 Codex' }],
+            stale: true,
+            warning: 'codex: authentication failed (HTTP 401)',
+            warningKind: 'auth-required',
+          }
+        : { models: [] },
+    );
+    enabledProviderIds$.set(['codex']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'codex:gpt-5-codex',
+        variant: 'default',
+        portal: false,
+      },
+    });
+
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    expect(await screen.findByRole('option', { name: /GPT-5 Codex/ })).toBeTruthy();
+    expect(await screen.findAllByTestId('model-picker-login-button')).toHaveLength(1);
+  });
+
+  it('hides the Log in button for non-owner host members on auth-required warnings', async () => {
+    const state = withLegacyPrincipal(mockRoleState.current);
+    state.principal.snapshot!.capabilities.hostMembership = true;
+    state.principal.snapshot!.principal.hostRole = 'member';
+    state.principal.snapshot!.principal.isAdministrator = false;
+    Object.assign(mockRoleState.current, state);
+    vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+      providerId === 'codex'
+        ? {
+            models: [],
+            warning: 'codex: authentication failed (HTTP 401)',
+            warningKind: 'auth-required',
+          }
+        : { models: [] },
+    );
+    enabledProviderIds$.set(['codex']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'codex:gpt-5-codex',
+        variant: 'default',
+        portal: false,
+      },
+    });
+
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    expect((await screen.findAllByText(/Sign-in required/)).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('model-picker-login-button')).toBeNull();
+  });
+
   it('does not show the Codex stale-list notice when no fallback warning is present', async () => {
     vi.mocked(getModelsForProviderForLoadingState).mockResolvedValue({
       models: [{ value: 'codex:gpt-5-codex', label: 'GPT-5 Codex', description: 'Smart' }],
