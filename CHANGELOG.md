@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.460.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.1...v2.460.2) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* **providers:** guard direct host.providerDiscovery calls and refresh readiness on full providers.paths updates ([#5744](https://github.com/intent-hq/cloudlands-fe/issues/5744)) ([2565d1d](https://github.com/intent-hq/cloudlands-fe/commit/2565d1dbeed020edb81f6aa35bb1329eea6415f1))
+
 ## [2.460.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.0...v2.460.1) (2026-12-12)
 
 
