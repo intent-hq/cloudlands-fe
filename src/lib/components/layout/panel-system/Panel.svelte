@@ -68,6 +68,7 @@
     onCloseAllOthersEverywhere?: (tabId: string) => void;
     onClosePanel?: () => void;
     onZoomToggle?: () => void;
+    onCollapseTool?: () => void;
     /** Whether the panel is currently zoomed */
     isZoomed?: boolean;
     /** Handler for dropping a tab on this panel's drop zones */
@@ -118,6 +119,7 @@
     onCloseAllOthersEverywhere,
     onClosePanel,
     onZoomToggle,
+    onCollapseTool,
     isZoomed = false,
     onTabDrop,
     onTabMoveToPanel,
@@ -542,6 +544,7 @@
       {onCloseAllOthersEverywhere}
       {onClosePanel}
       {onZoomToggle}
+      {onCollapseTool}
       {isZoomed}
       {onTabRename}
       onCreateAgent={onCreateAgent ? () => onCreateAgent?.(panelId) : undefined}

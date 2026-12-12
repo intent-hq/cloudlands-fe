@@ -194,7 +194,14 @@ async function checkTools(app, page, userDataDir, url) {
   await terminal.waitFor({ timeout: 8000 });
   await checkPositions();
   const before = await terminal.elementHandle();
-  await chatPanel.getByRole('button', { name: 'Zoom Panel', exact: true }).click();
+  if (process.env.BENCH_COLLAPSE_TOOL) {
+    await toolPanel
+      .getByRole('button', { name: 'Collapse panel', exact: true })
+      .click({ timeout: 5000 });
+    await chat.waitFor({ timeout: 5000 });
+  } else {
+    await chatPanel.getByRole('button', { name: 'Zoom Panel', exact: true }).click();
+  }
   await terminal.waitFor({ state: 'hidden', timeout: 5000 });
   await chatPanel.getByRole('button', { name: 'Unzoom Panel', exact: true }).click();
   await terminal.waitFor({ timeout: 5000 });

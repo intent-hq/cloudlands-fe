@@ -659,6 +659,7 @@
 {#if node.type === 'panel'}
   {@const panel = panels[node.panelId]}
   {@const panelIndex = panelOrder.indexOf(node.panelId)}
+  {@const left = panels[panelOrder[0]]}
   <div class="h-full w-full min-h-0 min-w-0">
     {#if panel}
       <Panel
@@ -682,6 +683,17 @@
         onCloseAllOthersEverywhere={(tabId) => onCloseAllOthersEverywhere?.(node.panelId, tabId)}
         onClosePanel={() => onClosePanel?.(node.panelId)}
         onZoomToggle={() => onZoomToggle?.(node.panelId)}
+        onCollapseTool={panelOrder.length === 2 &&
+        panelIndex === 1 &&
+        !zoomedPanelId &&
+        left?.tabs.some((tab) => tab.id === left.activeTabId && tab.type === 'agent') &&
+        onFocusPanel &&
+        onZoomToggle
+          ? () => {
+              onFocusPanel?.(left.id);
+              onZoomToggle?.(left.id);
+            }
+          : undefined}
         onTabDrop={(tabId, fromPanelId, zone) =>
           onTabDropToSplit?.(node.panelId, tabId, fromPanelId, zone)}
         onTabMoveToPanel={(tabId, fromPanelId, insertIndex?: number) =>

@@ -32,6 +32,7 @@
     faTableColumns,
     faArrowLeft,
     faArrowRight,
+    faChevronRight,
     faCheck,
     faComment,
     faWindowRestore,
@@ -191,6 +192,7 @@
     onClosePanel?: () => void;
     /** Toggle zoom on the panel */
     onZoomToggle?: () => void;
+    onCollapseTool?: () => void;
     /** Whether the panel is currently zoomed */
     isZoomed?: boolean;
     /** Handler for renaming a tab (note, agent, or file) */
@@ -230,6 +232,7 @@
     onCloseAllOthersEverywhere,
     onClosePanel,
     onZoomToggle,
+    onCollapseTool,
     isZoomed = false,
     onTabRename,
     onSplitHorizontal,
@@ -2158,6 +2161,17 @@
     <!-- Panel Actions (on tab bar) -->
     <div class="shrink-0 h-full flex items-center">
       <div class="panel-actions flex items-center gap-0.5 px-1 z-20" data-panel-header-actions>
+        {#if benchTabs && onCollapseTool && (activeTab?.type === 'terminal' || activeTab?.type === 'browser')}
+          <Button
+            variant="ghost"
+            size="icon-compact"
+            aria-label={m.ui_vscodePanel_collapse_ariaLabel()}
+            title={m.ui_vscodePanel_collapse_ariaLabel()}
+            onclick={onCollapseTool}
+          >
+            <Fa icon={faChevronRight} size="sm" />
+          </Button>
+        {/if}
         {#if benchTabs && onZoomToggle && (isZoomed || onMoveLeft || onMoveRight)}
           {@const zoomLabel = isZoomed
             ? m.layout_panelTabBar_unzoomPanel_label()
