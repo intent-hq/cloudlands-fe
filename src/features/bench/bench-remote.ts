@@ -44,7 +44,12 @@ export function remoteBenchRows(backends: Readable<ConnectionRecord[]>, source: 
               );
               set(hosts.flatMap((h) => groups.get(h.id) ?? []));
             })
-            .catch(() => reads.delete(host.id));
+            .catch(() => {
+              if (reads.get(host.id) === read) reads.delete(host.id);
+              if (!live) return;
+              groups.delete(host.id);
+              set(hosts.flatMap((h) => groups.get(h.id) ?? []));
+            });
         }
       }
       refresh();

@@ -1,4 +1,5 @@
 {
+  "bench_follow": "Follow updates",
   "bench_inbox_done": "Done",
   "bench_inbox_snooze": "Snooze 1 hour",
   "bench_inbox_resume": "Bring back",

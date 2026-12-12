@@ -2,6 +2,7 @@ import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
 
 export interface BenchSectionsState {
+  following?: Record<string, boolean>;
   sections: { id: string; name: string }[];
   memberships: Record<string, string>;
 }
@@ -16,6 +17,7 @@ export function benchMembershipKey(connection: string, workspaceId: string): str
 
 export function removeBenchSection(state: BenchSectionsState, id: string): BenchSectionsState {
   return {
+    ...state,
     sections: state.sections.filter((section) => section.id !== id),
     memberships: Object.fromEntries(
       Object.entries(state.memberships).filter(([, value]) => value !== id),

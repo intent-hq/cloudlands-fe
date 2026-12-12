@@ -1,3 +1,6 @@
+import { benchMembershipKey } from './bench-sections-slice';
+import type { RemoteRow } from './bench-remote';
+import type { BenchSummary } from '$shared/types/bench';
 import { store } from '$store/renderer/store';
 import { WorkspaceStatus } from '$shared/types';
 import { selectWorkspaceItems } from '$store/renderer/slices/workspace/workspace-selectors';
@@ -5,6 +8,27 @@ import { selectAllWorkspaceAgents } from '$store/renderer/slices/workspace-agent
 import { selectPermissionRequests } from '$store/renderer/slices/permission/permission-selectors';
 import { selectHomePersistenceScope } from '$features/home/home-workspaces-selectors';
 import { getHomeAttentionRequests } from '$features/home/home-attention';
+
+function hasUpdate(status: BenchSummary) {
+  return (
+    status.attention === 'review_required' ||
+    status.displayStatus === 'complete' ||
+    status.displayStatus === 'pr_ready'
+  );
+}
+
+export function remoteInbox(rows: RemoteRow[], following: Record<string, boolean> = {}) {
+  return rows.flatMap((row) => {
+    const status = row.status;
+    const request =
+      status.displayStatus === 'needs_attention' ||
+      status.displayStatus === 'blocked' ||
+      status.displayStatus === 'failed';
+    if (!request && !(hasUpdate(status) && following[benchMembershipKey(row.connection, row.id)]))
+      return [];
+    return [{ row, update: !request }];
+  });
+}
 
 export const selectBenchInbox = store.createSelector((state) => {
   const triage = state.benchInbox;
@@ -47,9 +71,10 @@ export const selectBenchInbox = store.createSelector((state) => {
               reason: request.reason ?? request.agentName,
             })),
           ...(!count &&
-          (workspace.attention === 'review_required' ||
-            workspace.displayStatus === 'complete' ||
-            workspace.displayStatus === 'pr_ready')
+          hasUpdate(workspace) &&
+          state.benchSections.following?.[
+            benchMembershipKey(state.connections.windowBackendId, workspace.id)
+          ]
             ? [
                 {
                   id: JSON.stringify([

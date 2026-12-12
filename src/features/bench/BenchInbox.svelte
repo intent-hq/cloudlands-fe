@@ -8,7 +8,16 @@
   import { changeInboxTriage } from './bench-inbox-triage';
   import { selectBenchInbox } from './bench-inbox';
 
-  let { later = false }: { later?: boolean } = $props();
+  import type { RemoteRow } from './bench-remote';
+  let {
+    later = false,
+    remoteItems,
+    openRemote,
+  }: {
+    later?: boolean;
+    remoteItems: { row: RemoteRow; update: boolean }[];
+    openRemote: (row: RemoteRow) => void;
+  } = $props();
   const inbox = selectBenchInbox();
   let selectedId = $state<string | null>(null);
   const scope = selectHomePersistenceScope();
@@ -29,8 +38,19 @@
 
 <section class="flex h-full min-h-0 min-w-0 flex-1" data-bench-inbox>
   <div class="min-w-0 flex-1 overflow-y-auto p-4">
-    {#each groups as group (group.label)}
+    {#each groups as group, index (group.label)}
+      {@const summaries = later ? [] : remoteItems.filter((item) => item.update === (index === 1))}
       <h2 class="mb-2 font-semibold">{group.label}</h2>
+      {#each summaries as { row } (JSON.stringify([row.connection, row.id]))}
+        <Button
+          variant="ghost"
+          class="mb-2 flex w-full min-w-0 justify-start gap-3"
+          onclick={() => openRemote(row)}
+        >
+          <span class="truncate">{row.title}</span>
+          <span class="ml-auto shrink-0 text-muted-foreground">{row.host}</span>
+        </Button>
+      {/each}
       {#each group.items as item (item.id)}
         <div class="mb-2 flex items-center gap-1">
           <Button
@@ -74,7 +94,9 @@
           </Button>
         </div>
       {:else}
-        <p class="text-ui text-muted-foreground mb-4">{m.bench_inbox_empty()}</p>
+        {#if !summaries.length}<p class="text-ui text-muted-foreground mb-4">
+            {m.bench_inbox_empty()}
+          </p>{/if}
       {/each}
     {/each}
   </div>

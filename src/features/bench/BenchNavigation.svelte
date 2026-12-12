@@ -16,6 +16,7 @@
   import { tick, untrack } from 'svelte';
   import Fa from 'svelte-fa';
   import {
+    faEllipsis,
     faChevronRight,
     faLayerGroup,
     faBell,
@@ -200,6 +201,13 @@
   function assignSection(connection: string, workspace: string, section: string) {
     const memberships = { ...$personal.memberships };
     const key = benchMembershipKey(connection || $connectionId, workspace);
+    if (section === 'follow') {
+      const following = { ...$personal.following };
+      if (following[key]) delete following[key];
+      else following[key] = true;
+      changeSections({ ...$personal, following });
+      return;
+    }
     if (section) memberships[key] = section;
     else delete memberships[key];
     changeSections({ ...$personal, memberships });
@@ -377,7 +385,10 @@
   >
     <Fa icon={faPlus} size="xs" />{m.bench_section_new()}
   </Button>
-  <nav class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto" aria-label={m.home_tab_workspaces()}>
+  <nav
+    class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+    aria-label={m.home_tab_workspaces()}
+  >
     {#each sections as section (section.key)}
       {@const expanded = Boolean(needle) || !collapsed.includes(section.key)}
       <div class="flex items-center">
@@ -421,18 +432,29 @@
                 changeSections(removeBenchSection($personal, sectionId));
               else changeSections(moveBenchSection($personal, sectionId, action === 'up' ? -1 : 1));
             }}
-          />
+          >
+            {#snippet trigger({ props })}
+              <Button
+                {...props}
+                variant="ghost"
+                size="icon-compact"
+                aria-label={m.bench_section_menu()}><Fa icon={faEllipsis} size="sm" /></Button
+              >
+            {/snippet}
+          </ActionMenu>
         {/if}
       </div>
       {#if expanded}
         {#each section.rows as row (JSON.stringify([row.connection, row.id]))}
           {@const status = resolveWorkspaceStatusState(row.status)}
           {@const selected = !row.connection && !assistant && row.id === id}
-          <div class="group/row flex items-center relative">
+          <div
+            class="group/row relative flex items-center [&>:first-child]:min-w-0 [&>:first-child]:flex-1"
+          >
             <Button
               variant={selected ? 'secondary' : 'ghost'}
               size="sm"
-              class="min-w-0 flex-1 justify-start gap-2"
+              class="w-full min-w-0 justify-start gap-2"
               title={row.host ? row.title + ' · ' + row.host : row.title}
               data-host={row.host || undefined}
               aria-current={selected ? 'page' : undefined}
@@ -454,47 +476,68 @@
                 ><WorkspaceStatusIcon {status} size={14} /></span
               >
             </Button>
-            {#if $personal.sections.length}
-              <ActionMenu
-                ariaLabel={m.bench_section_move()}
-                actions={[
-                  {
-                    id: '',
-                    kind: 'checkbox',
-                    label: m.bench_section_default(),
-                    checked:
-                      !$personal.memberships[
-                        benchMembershipKey(row.connection || $connectionId, row.id)
-                      ],
-                  },
-                  ...$personal.sections.map((section) => ({
-                    id: section.id,
-                    kind: 'checkbox' as const,
-                    label: section.name,
-                    checked:
-                      $personal.memberships[
-                        benchMembershipKey(row.connection || $connectionId, row.id)
-                      ] === section.id,
-                  })),
-                ]}
-                onAction={(section) => assignSection(row.connection, row.id, section)}
-              />
-            {/if}
-            {#if !row.connection}
-              {@const pinLabel = row.pinned
-                ? m.workspace_card_unpin_ariaLabel()
-                : m.workspace_card_pin_ariaLabel()}
-              <Button
-                variant="ghost"
-                size="icon-compact"
-                title={pinLabel}
-                aria-label={pinLabel}
-                class="bg-sidebar opacity-0 pointer-events-none group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:opacity-100"
-                onclick={() => store.dispatch(togglePinWorkspace(row.id))}
-              >
-                <Fa icon={faThumbtack} size="xs" />
-              </Button>
-            {/if}
+            <div
+              class="absolute right-0 flex items-center rounded-md bg-sidebar opacity-0 pointer-events-none group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
+            >
+              {#if storageKey}
+                <ActionMenu
+                  ariaLabel={m.bench_section_menu()}
+                  actions={[
+                    {
+                      id: 'follow',
+                      kind: 'checkbox',
+                      label: m.bench_follow(),
+                      checked:
+                        !!$personal.following?.[
+                          benchMembershipKey(row.connection || $connectionId, row.id)
+                        ],
+                    },
+                    {
+                      id: '',
+                      kind: 'checkbox',
+                      label: m.bench_section_default(),
+                      checked:
+                        !$personal.memberships[
+                          benchMembershipKey(row.connection || $connectionId, row.id)
+                        ],
+                    },
+                    ...$personal.sections.map((section) => ({
+                      id: section.id,
+                      kind: 'checkbox' as const,
+                      label: section.name,
+                      checked:
+                        $personal.memberships[
+                          benchMembershipKey(row.connection || $connectionId, row.id)
+                        ] === section.id,
+                    })),
+                  ]}
+                  onAction={(section) => assignSection(row.connection, row.id, section)}
+                >
+                  {#snippet trigger({ props })}
+                    <Button
+                      {...props}
+                      variant="ghost"
+                      size="icon-compact"
+                      aria-label={m.bench_section_menu()}><Fa icon={faEllipsis} size="sm" /></Button
+                    >
+                  {/snippet}
+                </ActionMenu>
+              {/if}
+              {#if !row.connection}
+                {@const pinLabel = row.pinned
+                  ? m.workspace_card_unpin_ariaLabel()
+                  : m.workspace_card_pin_ariaLabel()}
+                <Button
+                  variant="ghost"
+                  size="icon-compact"
+                  title={pinLabel}
+                  aria-label={pinLabel}
+                  onclick={() => store.dispatch(togglePinWorkspace(row.id))}
+                >
+                  <Fa icon={faThumbtack} size="xs" />
+                </Button>
+              {/if}
+            </div>
           </div>
         {/each}
       {/if}

@@ -12,7 +12,7 @@
   import { selectHomePersistenceScope } from '$features/home/home-workspaces-selectors';
   import { setBenchInboxTriage } from './bench-inbox-slice';
   import { readInboxTriage } from './bench-inbox-triage';
-  import { selectBenchInbox } from './bench-inbox';
+  import { selectBenchInbox, remoteInbox } from './bench-inbox';
   import { selectBenchRows } from './bench-selectors';
   import { remoteBenchRows } from './bench-remote';
   import {
@@ -60,6 +60,8 @@
     return () => clearTimeout(timer);
   });
   const remote = remoteBenchRows(selectBackendConnections(), selectCurrentConnectionId());
+  const following = store.createSelector((state) => state.benchSections.following)();
+  const remoteItems = $derived(active ? remoteInbox($remote, $following) : []);
   let navigation: BenchNavigation;
   const unread = $derived(
     [...$rows.map((row) => ({ ...row, connection: '', host: '' })), ...(active ? $remote : [])]
@@ -88,8 +90,9 @@
     onInbox={() => (destination = 'inbox')}
     onLater={() => (destination = 'later')}
     inboxCount={$inbox.reduce(
-      (total, item) => total + item.events.filter((event) => !event.snoozed).length,
-      0,
+      (total, item) =>
+        total + item.events.filter((event) => !event.snoozed && event.kind !== 'update').length,
+      remoteItems.filter((item) => !item.update).length,
     )}
     onWorkspace={() => (destination = null)}
   />
@@ -98,7 +101,11 @@
       <HomeAssistantPanels><ChiefCard /></HomeAssistantPanels>
     </div>
   {:else if view === 'inbox' || view === 'later'}
-    {#key view}<BenchInbox later={view === 'later'} />{/key}
+    {#key view}<BenchInbox
+        later={view === 'later'}
+        {remoteItems}
+        openRemote={(row) => navigation.openRemote(row.connection, row.id, row.host)}
+      />{/key}
   {:else if view === 'unread'}
     <section class="m-2 min-w-0 flex-1 overflow-y-auto rounded-xl bg-background p-5">
       <h1 class="mb-4 font-semibold">{m.home_filter_unread()}</h1>
