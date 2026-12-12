@@ -118,11 +118,19 @@ export default async function checkBenchDrafts({ page }) {
   await agentTab.getByRole('button', { name: 'Close tab' }).click({ timeout: 5000 });
   await agentTab.waitFor({ state: 'detached', timeout: 5000 });
   await editor.getByText('First unsent draft', { exact: true }).waitFor({ timeout: 5000 });
-  await shortcut.click({ timeout: 5000 });
+  await shortcut.focus({ timeout: 5000 });
+  await page.keyboard.press('Enter');
   await agentTab.waitFor({ timeout: 5000 });
   await shortcut.waitFor({ state: 'detached', timeout: 5000 });
   assert.equal(await agentTab.getAttribute('aria-selected'), 'true');
   assert.equal(await first.getAttribute('aria-selected'), 'false');
+  await page.waitForFunction(
+    (id) =>
+      document.activeElement?.getAttribute('data-tab-id') === id ||
+      document.activeElement?.matches('.tiptap[contenteditable=true]'),
+    await agentTab.getAttribute('data-tab-id'),
+    { timeout: 3000 },
+  );
   console.log('Closed agent reopened as the active tab without a duplicate shortcut');
   await editor.getByText('Second unsent draft', { exact: true }).waitFor({ timeout: 5000 });
   console.log('Both drafts survived closing the inactive agent and reopening it');

@@ -37,7 +37,11 @@
     ),
   );
 
-  function openAgent(agentId: string) {
+  function openAgent(agentId: string, event: MouseEvent) {
+    const bar =
+      event.detail === 0 && event.currentTarget instanceof HTMLElement
+        ? event.currentTarget.closest('[data-panel-tab-bar]')
+        : null;
     store.dispatch(
       openAgentTabRequested(workspaceId, {
         agentId,
@@ -45,6 +49,15 @@
         sourcePanelId: panelId,
       }),
     );
+    if (!bar) return;
+    // Keyboard activation removes the focused shortcut. Respect composer autofocus.
+    requestAnimationFrame(() => {
+      if (!bar.isConnected || document.activeElement !== document.body) return;
+      const panel = $panels[panelId];
+      const tab = panel?.tabs.find((item) => item.id === panel.activeTabId);
+      if (tab?.type !== 'agent' || tab.agentId !== agentId) return;
+      bar.querySelector<HTMLElement>(`[role="tab"][data-tab-id="${CSS.escape(tab.id)}"]`)?.focus();
+    });
   }
 </script>
 
@@ -56,7 +69,7 @@
         size="sm"
         class="max-w-48 shrink-0"
         title={agent.name}
-        onclick={() => openAgent(agent.id)}
+        onclick={(event) => openAgent(agent.id, event)}
       >
         <span class="truncate" class:font-semibold={agent.hasUnread}>{agent.name}</span>
       </Button>
