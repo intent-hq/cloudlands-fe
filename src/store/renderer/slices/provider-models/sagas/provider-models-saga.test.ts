@@ -980,6 +980,74 @@ describe('registered model reload owner: picker catalogs', () => {
     await vi.advanceTimersByTimeAsync(EMPTY_WARNING_RETRY_DELAY_MS * 2);
     await settle();
     expect(request.mock.calls).toHaveLength(1);
+
+    // Prerequisite-missing warnings also skip automatic retry.
+    request.mockClear();
+    request.mockResolvedValue({
+      providerId: 'pi',
+      source: 'static',
+      models: [],
+      warning: 'pi: Node.js with npx is required',
+      warningKind: 'prerequisite-missing',
+    });
+    store.dispatch(providerModelsObserved('picker-3', ['pi']));
+    await vi.advanceTimersByTimeAsync(50);
+    await settle();
+    expect(request.mock.calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(EMPTY_WARNING_RETRY_DELAY_MS * 2);
+    await settle();
+    expect(request.mock.calls).toHaveLength(1);
+  });
+
+  it('keeps a pending automatic retry alive across silentRetry, and cancels it on observer release or manual refresh', async () => {
+    request
+      .mockResolvedValueOnce({
+        providerId: 'codex',
+        source: 'static',
+        models: [],
+        warning: 'codex: authentication failed (HTTP 401)',
+        warningKind: 'auth-required',
+      })
+      .mockResolvedValueOnce({
+        providerId: 'codex',
+        source: 'static',
+        models: [],
+        warning: 'codex: authentication failed (HTTP 401)',
+        warningKind: 'auth-required',
+      })
+      .mockResolvedValueOnce(reply('codex', 'gpt-5-codex'));
+
+    store.dispatch(providerModelsObserved('picker', ['codex']));
+    await vi.advanceTimersByTimeAsync(50);
+    await settle();
+    expect(request.mock.calls).toHaveLength(1);
+
+    // A silentRetry returning empty must NOT wipe out the scheduled 65s auto-retry.
+    store.dispatch(providerModelsRequested('codex', 'silentRetry'));
+    await settle();
+    expect(request.mock.calls).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(EMPTY_WARNING_RETRY_DELAY_MS);
+    await settle();
+    expect(request.mock.calls).toHaveLength(3);
+    expect(cache('codex')?.models.map((m) => m.value)).toEqual(['gpt-5-codex']);
+
+    // Releasing the last observer cancels any newly scheduled auto-retry.
+    request.mockClear();
+    request.mockResolvedValue({
+      providerId: 'codex',
+      source: 'static',
+      models: [],
+      warning: 'codex: authentication failed (HTTP 401)',
+      warningKind: 'auth-required',
+    });
+    store.dispatch(providerModelsRequested('codex', 'refresh'));
+    await settle();
+    expect(request.mock.calls).toHaveLength(1);
+    store.dispatch(providerModelsReleased('picker'));
+    await vi.advanceTimersByTimeAsync(EMPTY_WARNING_RETRY_DELAY_MS * 2);
+    await settle();
+    expect(request.mock.calls).toHaveLength(1);
   });
 });
 

@@ -1,6 +1,7 @@
 import {
   selectIsProviderAuthenticationError,
   selectNormalizedProviderId,
+  selectProviderDisplayName,
   selectResolvedProviderCatalogEntry,
 } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
 import { store as appStore } from '$store/renderer/store';
@@ -24,9 +25,17 @@ function getErrorMessage(error: unknown): string {
   return m.chat_modelPicker_loadFailed_label();
 }
 
-function stripProviderPrefix(message: string, providerId: string, providerName: string): string {
-  const command = selectResolvedProviderCatalogEntry.select(appStore.state, providerId)?.command;
-  const prefixes = [providerName, providerId, command].filter(Boolean);
+function stripProviderPrefix(
+  message: string,
+  providerId: string,
+  baseId: string,
+  providerName: string,
+  baseDisplayName?: string,
+  command?: string,
+): string {
+  const prefixes = [providerName, baseDisplayName, providerId, baseId, command].filter(
+    (prefix): prefix is string => Boolean(prefix),
+  );
   const trimmed = message.trim();
 
   for (const prefix of prefixes) {
@@ -103,10 +112,19 @@ export function formatProviderLoadError(
 ): ProviderLoadError {
   const state = appStore.state;
   const normalizedId = selectNormalizedProviderId.select(state, providerId);
-  const entry = selectResolvedProviderCatalogEntry.select(state, providerRefBaseId(normalizedId));
-  const providerName = entry?.displayName || normalizedId;
+  const baseId = providerRefBaseId(normalizedId);
+  const entry = selectResolvedProviderCatalogEntry.select(state, baseId);
+  const providerName =
+    selectProviderDisplayName.select(state, normalizedId) || entry?.displayName || normalizedId;
   const details = getErrorMessage(error);
-  const stripped = stripProviderPrefix(details, providerRefBaseId(normalizedId), providerName);
+  const stripped = stripProviderPrefix(
+    details,
+    normalizedId,
+    baseId,
+    providerName,
+    entry?.displayName,
+    entry?.command,
+  );
   // Diagnostics belong in the reading dialog, not in a clipped picker row.
   const message =
     warningKind === 'auth-required'

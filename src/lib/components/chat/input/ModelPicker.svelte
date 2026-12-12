@@ -1562,6 +1562,8 @@
   const activeProviderWarningKind = $derived.by<ModelWarningKind | undefined>(() => {
     const providerId = normalizeProviderId(activeBrowseProviderId || preferredBrowseProviderId);
     if (!providerId) return undefined;
+    if ($providerRequests$[providerId]?.error) return undefined;
+    if (!$providerCatalogs$[providerId]?.warning) return undefined;
     return $providerCatalogs$[providerId]?.warningKind ?? $allProviderWarningKinds$[providerId];
   });
   const activeProviderIssue = $derived.by<ProviderLoadError | null>(() => {
@@ -1616,7 +1618,7 @@
     });
   }
 
-  function handleAuthLogin() {
+  async function handleAuthLogin() {
     if (!$canAdministerHost$) return;
     const pid = normalizeProviderId(activeBrowseProviderId || preferredBrowseProviderId);
     if (!pid) return;
@@ -1625,7 +1627,11 @@
       return;
     }
     dropdownOpen = false;
-    void appStore.dispatch(providerLoginRequested(providerRefBaseId(pid)));
+    try {
+      await appStore.dispatch(providerLoginRequested(providerRefBaseId(pid)));
+    } catch (cause) {
+      notify.error(cause instanceof Error ? cause.message : m.terminal_adapter_openFailed_error());
+    }
   }
 
   $effect(() => {
@@ -3037,7 +3043,7 @@
               </div>
               {#if warning === activeProviderIssue}
                 <div class="flex shrink-0 items-center gap-2">
-                  {#if activeProviderAuthRequired && $canAdministerHost$}
+                  {#if activeProviderAuthRequired && $canAdministerHost$ && displayGroups.length > 0}
                     <Button
                       type="button"
                       variant="secondary"
