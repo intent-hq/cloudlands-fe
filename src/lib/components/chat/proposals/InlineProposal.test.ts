@@ -395,6 +395,45 @@ describe('InlineProposal', () => {
     );
   });
 
+  it.each(['applied', 'dismissed', 'notResolved', 'launch-failed'])(
+    'only opens a locally approved Bench workspace on success (%s)',
+    async (outcome) => {
+      const id = 'bench-create';
+      const proposal = makeWorkspaceProposal(id);
+      proposal.preview.applyLabel = 'Create workspace';
+      state.pendingProposals = [{ proposalId: id, messageId: 'message-inline' }];
+      const open = vi.fn();
+      render(InlineProposal, {
+        props: {
+          agentId: AGENT_ID,
+          workspaceId: '__chief__',
+          messageId: 'message-inline',
+          proposal,
+        },
+        context: new Map([['bench-workspace-created', () => open]]),
+      });
+      await fireEvent.click(await screen.findByRole('button', { name: /^Create workspace/ }));
+      const key = getCardProposalId(proposal, AGENT_ID, 'message-inline');
+      state.lifecycle = {
+        [key]: {
+          status: 'applied',
+          result: {
+            workspaceId: 'created',
+            ...(outcome === 'launch-failed'
+              ? { launchError: 'Unavailable' }
+              : { proposalOrigin: { proposalId: id, outcome } }),
+          },
+        },
+      };
+      notifySubscribers();
+      await tick();
+      notifySubscribers();
+      await tick();
+      if (outcome === 'applied') expect(open).toHaveBeenCalledExactlyOnceWith('created');
+      else expect(open).not.toHaveBeenCalled();
+    },
+  );
+
   it('renders an applied workspace outcome with a link to the created workspace', async () => {
     const proposal = makeWorkspaceProposal('tool-applied');
     state.pendingProposals = [{ proposalId: 'tool-applied', messageId: 'message-inline' }];

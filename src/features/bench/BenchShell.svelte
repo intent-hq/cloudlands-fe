@@ -1,8 +1,8 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { setContext, type Snippet } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
-  import { openAndShowWorkspace } from '$lib/utils/show-workspace';
+  import { claimNavigation, openAndShowWorkspace } from '$lib/utils/show-workspace';
   import HomeAssistantPanels from '$features/home/HomeAssistantPanels.svelte';
   import ChiefCard from '$lib/components/layout/sidebar-nav/cards/ChiefCard.svelte';
   import { selectIsCollaboratorOnlyClient } from '$store/renderer/slices/workspace/workspace-selectors';
@@ -98,6 +98,26 @@
   const view = $derived(
     destination ?? (workspaceId ? 'workspace' : $collaboratorOnly ? 'unread' : 'assistant'),
   );
+  setContext('bench-workspace-created', () => {
+    if (!active || view !== 'assistant' || $collaboratorOnly || !$scope) return;
+    const owner = $scope;
+    const connection = $connectionId;
+    const ownsNavigation = claimNavigation();
+    return (id: string) => {
+      if (
+        !active ||
+        view !== 'assistant' ||
+        $collaboratorOnly ||
+        owner !== $scope ||
+        connection !== $connectionId ||
+        !ownsNavigation()
+      )
+        return;
+      void openAndShowWorkspace(id, { query: { bench: '1' } }).then((opened) => {
+        if (opened && view === 'assistant') destination = null;
+      });
+    };
+  });
   $effect(() => {
     showingWorkspace = view === 'workspace';
     if (!active || view !== 'unread') orderUnread = createUnreadOrder();
