@@ -7,6 +7,7 @@ import {
   keepFrameMachines,
   remapFrameMachines,
   routeFromRendererUrl,
+  routeForFrameMode,
   type FrameSessionFilter,
 } from '../frame-sessions';
 import type { FrameSession } from '../../shared/types/machine-rail';
@@ -452,5 +453,22 @@ describe('saved tab windows', () => {
         tabWindow,
       },
     ]);
+  });
+});
+
+describe('routeForFrameMode', () => {
+  it('removes stale Bench flags from hidden machine routes after switching to Default', () => {
+    expect(routeForFrameMode('/workspace/a?bench=1&agent=b&bench=1', false)).toBe(
+      '/workspace/a?agent=b',
+    );
+    expect(routeForFrameMode('/workspace/a?bench=1', false)).toBe('/workspace/a');
+  });
+
+  it('preserves other route state and writes the current mode once', () => {
+    expect(routeForFrameMode('/workspace/a?agent=b#history', true)).toBe(
+      '/workspace/a?agent=b&bench=1#history',
+    );
+    expect(routeForFrameMode('/?bench=1', true)).toBe('/?bench=1');
+    expect(routeForFrameMode('/settings', false)).toBe('/settings');
   });
 });

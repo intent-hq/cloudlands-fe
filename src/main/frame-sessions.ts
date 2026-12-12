@@ -307,3 +307,19 @@ export function routeFromRendererUrl(url: string, defaultRoute: string): string 
     return defaultRoute;
   }
 }
+
+/** Hidden or still-loading machine views may retain a previous window mode. */
+export function routeForFrameMode(route: string, bench: boolean): string {
+  const hash = route.indexOf('#');
+  const path = hash < 0 ? route : route.slice(0, hash);
+  const query = path.indexOf('?');
+  const params = new URLSearchParams(query < 0 ? '' : path.slice(query + 1));
+  if (bench) params.set('bench', '1');
+  else if (params.has('bench')) params.delete('bench');
+  else return route;
+  return (
+    (query < 0 ? path : path.slice(0, query)) +
+    (params.size ? '?' + params : '') +
+    (hash < 0 ? '' : route.slice(hash))
+  );
+}

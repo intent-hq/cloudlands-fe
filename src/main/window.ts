@@ -81,6 +81,7 @@ import {
   parseWindowFramesFile,
   remapFrameMachines,
   routeFromRendererUrl,
+  routeForFrameMode,
   WINDOW_FRAMES_VERSION,
   type FrameSessionFilter,
 } from './frame-sessions';
@@ -622,13 +623,7 @@ function frameFromWindow(window: BrowserWindowType): FrameSession | null {
         ? routeFromRendererUrl(renderer.getURL(), DEFAULT_WINDOW_ROUTE)
         : null) ?? restoredRoute(id);
     if (!route || !isRestorableRoute(route)) return { id };
-    // In-app navigation can omit the query without changing the window's mode.
-    if (benchWindows.has(window)) {
-      const target = new URL(route, 'app://workspaces');
-      target.searchParams.set('bench', '1');
-      return { id, route: `${target.pathname}${target.search}` };
-    }
-    return { id, route };
+    return { id, route: routeForFrameMode(route, benchWindows.has(window)) };
   });
   return withPlacement(window, {
     bounds: window.getBounds(),
