@@ -11,6 +11,9 @@ export default async function checkBenchView({ page, app }) {
     page.evaluate(() => window.electronAPI.invoke('machine-rail:get-state', {}));
   const initial = await readFrame();
   assert.equal(initial.bench, false);
+  const rail = workspace.locator('[data-workspace-sidebar-rail-shell]');
+  const initialHidden = await rail.getAttribute('aria-hidden');
+  assert.equal(initialHidden, 'true', 'The fresh Default profile starts with an expanded sidebar');
   const count = app.windows().length;
   const marker = await page.evaluateHandle(() => document);
   const errors = [];
@@ -50,6 +53,10 @@ export default async function checkBenchView({ page, app }) {
     assert.equal(frame.selectedId, initial.selectedId);
     assert.deepEqual(frame.machineIds, initial.machineIds);
     assert.equal(frame.enabled, bench ? false : initial.enabled);
+    const hidden = bench ? 'false' : initialHidden;
+    await workspace
+      .locator(`[data-workspace-sidebar-rail-shell][aria-hidden="${hidden}"]`)
+      .waitFor({ state: 'attached', timeout: 5000 });
     const screenshot = bench
       ? process.env.BENCH_VIEW_SCREENSHOT
       : process.env.DEFAULT_VIEW_SCREENSHOT;
@@ -58,5 +65,5 @@ export default async function checkBenchView({ page, app }) {
   await editor.click();
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('Backspace');
-  console.log('Switched views twice with the same workspace, document and draft');
+  console.log('Switched views twice and restored the sidebar, workspace, document and draft');
 }
