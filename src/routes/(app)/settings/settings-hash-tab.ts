@@ -99,6 +99,7 @@ const hashToTab: Record<string, SettingsTab> = {
   'menu-bar-auto-hide': 'display',
   'reduce-motion-on-battery': 'performance',
   'chat-content-width': 'display',
+  'condensed-conversation': 'display',
   'utility-default-model': 'providers',
   hardware: 'input',
   'hardware-encoder': 'input',

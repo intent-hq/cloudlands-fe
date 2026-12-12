@@ -8,7 +8,7 @@ import { createAdmittedLegacyPrincipal } from '../../../../test/fixtures/admitte
 import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
 import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-session-slice';
 import { transcriptHydrationSettled } from '$store/renderer/slices/chat-state/chat-state-slice';
-import { setClassicTranscript } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+import { setCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import {
   installMockBackend,
   resetMockBackend,
@@ -135,7 +135,7 @@ describe('ChatPanel teardown when workspace becomes undefined', () => {
     { label: 'condensed conversation (LiveRequestConversation)', condensed: true },
     { label: 'standard conversation', condensed: false },
   ])('unmounts without TypeError in $label', async ({ condensed }) => {
-    store.dispatch(setClassicTranscript(!condensed));
+    store.dispatch(setCondensedConversation(condensed));
 
     const errors: unknown[] = [];
     const onError = (event: ErrorEvent) => {

@@ -5116,6 +5116,8 @@
   "settings_appearance_chatContentWidth_label": "Full width",
   "settings_appearance_contextUsage_description": "Show context usage in the prompt box.",
   "settings_appearance_contextUsage_label": "Context usage",
+  "settings_appearance_condensedConversation_description": "Show each request with its answer and fold the work in between.",
+  "settings_appearance_condensedConversation_label": "Condensed conversation",
   "settings_appearance_menuBarAutoHide_description": "Hide the File, Edit and View menus until you press Alt.",
   "settings_appearance_menuBarAutoHide_label": "Auto-hide menu bar",
   "settings_appearance_pauseAnimationsWhenUnfocused_description": "Pause looping animations while another window is in front.",

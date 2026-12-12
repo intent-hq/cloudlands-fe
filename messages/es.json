@@ -5117,6 +5117,8 @@
   "settings_appearance_chatContentWidth_label": "Ancho completo",
   "settings_appearance_contextUsage_description": "Muestra el uso del contexto en el cuadro de entrada.",
   "settings_appearance_contextUsage_label": "Uso del contexto",
+  "settings_appearance_condensedConversation_description": "Muestra cada solicitud con su respuesta y pliega el trabajo intermedio.",
+  "settings_appearance_condensedConversation_label": "Conversación condensada",
   "settings_appearance_menuBarAutoHide_description": "Oculta los menús Archivo, Editar y Ver hasta que pulses Alt.",
   "settings_appearance_menuBarAutoHide_label": "Ocultar automáticamente la barra de menús",
   "settings_appearance_pauseAnimationsWhenUnfocused_description": "Pausa las animaciones en bucle mientras otra ventana está en primer plano.",

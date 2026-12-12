@@ -5117,6 +5117,8 @@
   "settings_appearance_chatContentWidth_label": "全寬",
   "settings_appearance_contextUsage_description": "在輸入框中顯示上下文用量。",
   "settings_appearance_contextUsage_label": "上下文用量",
+  "settings_appearance_condensedConversation_description": "將每個請求與其回答一起顯示，並摺疊中間的工作。",
+  "settings_appearance_condensedConversation_label": "精簡對話",
   "settings_appearance_menuBarAutoHide_description": "在按下 Alt 鍵之前隱藏「檔案」、「編輯」和「檢視」選單。",
   "settings_appearance_menuBarAutoHide_label": "自動隱藏選單列",
   "settings_appearance_pauseAnimationsWhenUnfocused_description": "當其他視窗位於前景時，暫停循環動畫。",
