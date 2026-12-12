@@ -8,7 +8,7 @@
  */
 import { m } from '$shared/paraglide/messages.js';
 import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
-import type { RemoteMachine, RemoteMachineState } from '$shared/types/remote-machines';
+import type { MachineRole, RemoteMachine, RemoteMachineState } from '$shared/types/remote-machines';
 import type { CloudProviderKind } from '$shared/types/cloud-machines';
 import { machinePlatformLabel } from './agent-location';
 
@@ -42,6 +42,8 @@ export interface StartOnOption {
   hint?: string;
   /** `cloud` for an E2B entry row. */
   kind?: 'machine' | 'cloud';
+  /** Placement role from `remoteMachines.order` (`machineRoles: 1`). */
+  role?: MachineRole;
 }
 
 /** One E2B entry row of Start On. */
@@ -188,7 +190,9 @@ export function startOnBackendLabel(options: readonly StartOnOption[], fallback 
  * row, so the picker shows why it can't start; no placement without rows.
  */
 export function startOnDefault(options: readonly StartOnOption[]): string {
-  return (options.find((option) => !option.disabled) ?? options[0])?.id ?? START_ON_BACKEND;
+  const usable = options.filter((option) => !option.disabled);
+  const autoEligible = usable.find((option) => option.role !== 'onRequest');
+  return (autoEligible ?? usable[0] ?? options[0])?.id ?? START_ON_BACKEND;
 }
 
 /**
@@ -207,13 +211,14 @@ export function startOnModelMachineId(
   if (effective !== START_ON_BACKEND)
     return startOnCloudMachineId(effective) ? undefined : effective;
   if (!orchestrator) return undefined;
-  return options.find(
+  const usableMachines = options.filter(
     (option) =>
       option.id !== START_ON_HOST &&
       option.id !== START_ON_BACKEND &&
       option.kind !== 'cloud' &&
       !option.disabled,
-  )?.id;
+  );
+  return (usableMachines.find((option) => option.role !== 'onRequest') ?? usableMachines[0])?.id;
 }
 
 /**

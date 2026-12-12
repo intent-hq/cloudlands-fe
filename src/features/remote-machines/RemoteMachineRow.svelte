@@ -30,6 +30,7 @@
   import MachineLoad from './MachineLoad.svelte';
   import DeviceIcon from '$lib/components/DeviceIcon.svelte';
   import { withOrderActions, type MachineOrderControls } from './machine-order-controls';
+  import MachineRoleSelect from './MachineRoleSelect.svelte';
   import MachineName from './MachineName.svelte';
   import MachineProviderAvailability from './MachineProviderAvailability.svelte';
   import {
@@ -159,6 +160,7 @@
       </span>
     {/snippet}
     {#snippet trailing()}
+      <MachineRoleSelect control={order?.role} />
       <RowActions
         alwaysVisible
         {actions}

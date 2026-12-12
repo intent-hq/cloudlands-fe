@@ -33,6 +33,8 @@
     selectMachineOrder,
     selectMachineOrderSaving,
     selectMachineOrderVisible,
+    selectMachineRoleSaving,
+    selectMachineRolesVisible,
     selectMachineStrategy,
     selectMachineStrategySaving,
     selectMachineTransferSupported,
@@ -193,6 +195,8 @@
   // `machineStrategy: 1`: the "Start new agents on" picker above the list.
   const strategy$ = selectMachineStrategy();
   const strategySaving$ = selectMachineStrategySaving();
+  const rolesVisible$ = selectMachineRolesVisible();
+  const roleSaving$ = selectMachineRoleSaving();
   const machineTransferSupported$ = selectMachineTransferSupported();
   const canAdminister$ = selectCanAdministerHost();
   const backendLabel$ = selectCurrentBackendLabel();
@@ -395,6 +399,8 @@
       saving={$orderSaving$}
       strategy={$strategy$}
       strategySaving={$strategySaving$}
+      rolesVisible={$rolesVisible$}
+      roleSaving={$roleSaving$}
     >
       {#snippet machineRow(entry, order)}
         {@render orderedRow(entry, order)}

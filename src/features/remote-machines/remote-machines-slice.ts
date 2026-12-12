@@ -4,6 +4,7 @@ import type {
   ExecutorBackend,
   MachineOrderKey,
   MachineOrderRow,
+  MachineRole,
   MachineStrategy,
   MachineTransferPreviewResult,
   MachineTransferRequest,
@@ -34,9 +35,11 @@ export const initialState: RemoteMachinesState = {
   order: null,
   orderSaving: null,
   machineStrategy: false,
+  machineRoles: false,
   machineTransfer: false,
   strategy: null,
   strategySaving: null,
+  roleSaving: {},
   machines: {},
   localFingerprint: null,
   executorBackends: null,
@@ -73,6 +76,8 @@ export const remoteMachinesLoaded = createAction<
       order?: MachineOrderRow[] | null;
       /** `machineStrategy: 1`; absent counts as unsupported. */
       machineStrategy?: boolean;
+      /** `machineRoles: 1`; absent counts as unsupported. */
+      machineRoles?: boolean;
       /** `machineTransfer: 1`; absent counts as unsupported. */
       machineTransfer?: boolean;
       /** The `strategy` of `remoteMachines.order`; null when unread or unsupported. */
@@ -114,6 +119,18 @@ export const machineStrategySaveStarted = createAction<[saveId: string, strategy
 export const machineStrategySaveSettled = createAction<
   [saveId: string, strategy?: MachineStrategy]
 >('remoteMachines/strategySaveSettled');
+/** Owner change of one runner's placement role (`remoteMachines.setRole`). */
+export const machineRoleSetRequested = createAction<[row: MachineOrderKey, role: MachineRole]>(
+  'remoteMachines/roleSetRequested',
+);
+/** Role save `saveId` for `rowId` started: optimistic `order` shows until it settles. */
+export const machineRoleSaveStarted = createAction<
+  [rowId: string, saveId: string, order: MachineOrderRow[]]
+>('remoteMachines/roleSaveStarted');
+/** Role save `saveId` for `rowId` settled, with the order to keep (none: leave as-is). */
+export const machineRoleSaveSettled = createAction<
+  [rowId: string, saveId: string, order?: MachineOrderRow[]]
+>('remoteMachines/roleSaveSettled');
 export const remoteMachineChanged = createAction<[machine: RemoteMachine]>(
   'remoteMachines/machineChanged',
 );
@@ -192,6 +209,7 @@ remoteMachinesReducer.with(backendReconnected, (state) => ({
 remoteMachinesReducer.with(remoteMachinesLoaded, (state, { payload: [snapshot] }) => {
   const machineOrder = snapshot.supported && snapshot.machineOrder === true;
   const machineStrategy = machineOrder && snapshot.machineStrategy === true;
+  const machineRoles = machineStrategy && snapshot.machineRoles === true;
   return {
     ...state,
     supported: snapshot.supported,
@@ -203,6 +221,7 @@ remoteMachinesReducer.with(remoteMachinesLoaded, (state, { payload: [snapshot] }
     localFingerprint: snapshot.localFingerprint,
     executorBackends: snapshot.executorBackends,
     machineStrategy,
+    machineRoles,
     machineTransfer: snapshot.supported && snapshot.machineTransfer === true,
     strategy: machineStrategy ? (snapshot.strategy ?? null) : null,
   };
@@ -236,6 +255,23 @@ remoteMachinesReducer.with(machineOrderSaveStarted, (state, { payload: [saveId, 
 remoteMachinesReducer.with(machineOrderSaveSettled, (state, { payload: [saveId, order] }) =>
   state.orderSaving === saveId
     ? { ...state, orderSaving: null, ...(order ? { order } : {}) }
+    : state,
+);
+remoteMachinesReducer.with(
+  machineRoleSaveStarted,
+  (state, { payload: [rowId, saveId, order] }) => ({
+    ...state,
+    roleSaving: { ...state.roleSaving, [rowId]: saveId },
+    order,
+  }),
+);
+remoteMachinesReducer.with(machineRoleSaveSettled, (state, { payload: [rowId, saveId, order] }) =>
+  state.roleSaving[rowId] === saveId
+    ? {
+        ...state,
+        roleSaving: omit(state.roleSaving, rowId),
+        ...(order ? { order } : {}),
+      }
     : state,
 );
 remoteMachinesReducer.with(remoteMachineChanged, (state, { payload: [machine] }) => ({

@@ -201,4 +201,36 @@ describe('Start On under First available in order', () => {
       'd-mac',
     ]);
   });
+
+  it('skips onRequest rows for the automatic Start On default while keeping them selectable', () => {
+    seed({
+      strategy: 'order',
+      order: [
+        { kind: 'machine', nodeId: 'd-mac', name: 'Mac Studio', role: 'onRequest' },
+        { kind: 'machine', nodeId: 'd-pc', name: 'Gaming PC', role: 'auto' },
+        { kind: 'local', name: 'Hub server', role: 'auto' },
+      ],
+    });
+    const rows = selectStartOnRows.select(store.state);
+    expect(rows.map((row) => row.id)).toEqual(['d-mac', 'd-pc', START_ON_HOST]);
+    expect(startOnDefault(rows)).toBe('d-pc');
+    expect(submittedPlacement('d-mac')).toEqual({
+      target: 'remote',
+      checkout: 'isolated',
+      nodeId: 'd-mac',
+    });
+  });
+
+  it('prefers non-onRequest machines for orchestrator Auto model lookup', () => {
+    seed({
+      daemonMode: 'orchestrator',
+      strategy: 'leastBusy',
+      order: [
+        { kind: 'machine', nodeId: 'd-mac', name: 'Mac Studio', role: 'onRequest' },
+        { kind: 'machine', nodeId: 'd-pc', name: 'Gaming PC', role: 'auto' },
+      ],
+    });
+    const rows = selectStartOnRows.select(store.state);
+    expect(startOnModelMachineId(START_ON_BACKEND, rows, true)).toBe('d-pc');
+  });
 });

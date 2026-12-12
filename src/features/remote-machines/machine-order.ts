@@ -8,6 +8,7 @@ import {
   machineOrderKey,
   type MachineOrderKey,
   type MachineOrderRow,
+  type MachineRole,
 } from '$shared/types/remote-machines';
 import type { DaemonMode } from '$shared/types/connections';
 import { START_ON_HOST, startOnCloudMachineId } from './start-on';
@@ -60,14 +61,18 @@ function startOnOrderId(optionId: string, kind: 'machine' | 'cloud' | undefined)
  * Start On rows in the stored order. Rows the list does not name yet keep
  * their relative place after the named ones.
  */
-export function sortByMachineOrder<T extends { id: string; kind?: 'machine' | 'cloud' }>(
-  options: readonly T[],
-  order: readonly MachineOrderRow[],
-): T[] {
-  const rank = new Map(order.map((row, index) => [machineOrderId(row), index]));
-  const rankOf = (option: T) => rank.get(startOnOrderId(option.id, option.kind)) ?? order.length;
+export function sortByMachineOrder<
+  T extends { id: string; kind?: 'machine' | 'cloud'; role?: MachineRole },
+>(options: readonly T[], order: readonly MachineOrderRow[]): T[] {
+  const byId = new Map(order.map((row, index) => [machineOrderId(row), { row, index }]));
+  const rankOf = (option: T) =>
+    byId.get(startOnOrderId(option.id, option.kind))?.index ?? order.length;
   return options
-    .map((option, index) => ({ option, index }))
+    .map((option, index) => {
+      const matched = byId.get(startOnOrderId(option.id, option.kind))?.row;
+      const withRole = matched?.role ? { ...option, role: matched.role } : option;
+      return { option: withRole, index };
+    })
     .sort((a, b) => rankOf(a.option) - rankOf(b.option) || a.index - b.index)
     .map(({ option }) => option);
 }

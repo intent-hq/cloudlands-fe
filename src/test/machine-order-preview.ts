@@ -106,11 +106,11 @@ const STUDIO_IDLE: RemoteMachine = {
 };
 
 const ORDER: MachineOrderRow[] = [
-  { kind: 'machine', nodeId: GARAGE.id, name: GARAGE.name },
-  { kind: 'local', name: 'build-box' },
-  { kind: 'cloud', cloudMachineId: 'e2b', name: 'E2B' },
-  { kind: 'machine', nodeId: STUDIO.id, name: STUDIO.name },
-  { kind: 'cloud', cloudMachineId: TEAM_ENTRY.id, name: TEAM_ENTRY.name },
+  { kind: 'machine', nodeId: GARAGE.id, name: GARAGE.name, role: 'auto' },
+  { kind: 'local', name: 'build-box', role: 'auto' },
+  { kind: 'cloud', cloudMachineId: 'e2b', name: 'E2B', role: 'overflow' },
+  { kind: 'machine', nodeId: STUDIO.id, name: STUDIO.name, role: 'onRequest' },
+  { kind: 'cloud', cloudMachineId: TEAM_ENTRY.id, name: TEAM_ENTRY.name, role: 'overflow' },
 ];
 
 /**
@@ -135,6 +135,7 @@ export function setupMachineOrderFixture(state: MachineOrderPreviewState) {
           ? [...order, { kind: 'machine', nodeId: CACHE_IDLE.id, name: CACHE_IDLE.name }]
           : order,
       machineStrategy: leastBusy || state === 'runner-order',
+      machineRoles: leastBusy || state === 'runner-order',
       strategy: leastBusy ? 'leastBusy' : state === 'runner-order' ? 'order' : null,
       machines: exceptions
         ? [

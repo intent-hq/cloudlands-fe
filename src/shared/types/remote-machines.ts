@@ -430,14 +430,30 @@ export function fingerprintKey(fingerprint: string | null | undefined): string |
 }
 
 /**
+ * How automatic placement treats one row of the ordered machine list
+ * (PROTOCOL `methods/nodes.md` → "Machine roles", `machineRoles: 1`).
+ */
+export type MachineRole = 'auto' | 'overflow' | 'onRequest';
+
+/** Narrow a wire `role`; null for a missing or unknown value. */
+export function parseMachineRole(value: unknown): MachineRole | null {
+  return value === 'auto' || value === 'overflow' || value === 'onRequest' ? value : null;
+}
+
+/** Default role when a row carries no explicit override. */
+export function defaultMachineRole(row: MachineOrderRow | MachineOrderKey): MachineRole {
+  return row.kind === 'cloud' ? 'overflow' : 'auto';
+}
+
+/**
  * One row of the backend's ordered machine list (PROTOCOL `methods/nodes.md` →
  * "Ordered machine list", `machineOrder: 1`): "This computer", an exposed
  * machine by `nodeId`, or a cloud entry by `cloudMachineId`. First = most preferred.
  */
 export type MachineOrderRow =
-  | { kind: 'local'; name: string }
-  | { kind: 'machine'; nodeId: string; name: string }
-  | { kind: 'cloud'; cloudMachineId: string; name: string };
+  | { kind: 'local'; name: string; role?: MachineRole }
+  | { kind: 'machine'; nodeId: string; name: string; role?: MachineRole }
+  | { kind: 'cloud'; cloudMachineId: string; name: string; role?: MachineRole };
 
 /** `remoteMachines.setOrder` names each row by its key alone. */
 export type MachineOrderKey =
@@ -449,11 +465,13 @@ export type MachineOrderKey =
 function parseMachineOrderRow(value: unknown): MachineOrderRow | null {
   if (!record(value) || typeof value.name !== 'string') return null;
   const name = value.name;
-  if (value.kind === 'local') return { kind: 'local', name };
+  const role = parseMachineRole(value.role) ?? undefined;
+  const withRole = role ? { role } : {};
+  if (value.kind === 'local') return { kind: 'local', name, ...withRole };
   if (value.kind === 'machine' && text(value.nodeId))
-    return { kind: 'machine', nodeId: value.nodeId, name };
+    return { kind: 'machine', nodeId: value.nodeId, name, ...withRole };
   if (value.kind === 'cloud' && text(value.cloudMachineId))
-    return { kind: 'cloud', cloudMachineId: value.cloudMachineId, name };
+    return { kind: 'cloud', cloudMachineId: value.cloudMachineId, name, ...withRole };
   return null;
 }
 

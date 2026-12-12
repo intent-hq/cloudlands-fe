@@ -15,15 +15,18 @@
   import { cn } from '$lib/utils';
   import { m } from '$shared/paraglide/messages.js';
   import {
+    defaultMachineRole,
     machineOrderId,
+    machineOrderKey,
     type MachineOrderKey,
     type MachineOrderRow,
+    type MachineRole,
     type MachineStrategy,
   } from '$shared/types/remote-machines';
   import { store as appStore } from '$store/renderer/store';
   import type { MachineOrderControls } from './machine-order-controls';
   import { moveMachineOrder, stepMachineOrder } from './machine-order';
-  import { machineOrderSetRequested } from './remote-machines-slice';
+  import { machineOrderSetRequested, machineRoleSetRequested } from './remote-machines-slice';
   import MachineStrategyPicker from './MachineStrategyPicker.svelte';
 
   const MOVE_UP = 'order:move-up';
@@ -36,6 +39,8 @@
     saving = false,
     strategy = null,
     strategySaving = false,
+    rolesVisible = false,
+    roleSaving = {},
     machineRow,
     footer,
   }: {
@@ -49,6 +54,10 @@
     strategy?: MachineStrategy | null;
     /** A strategy change is in flight. */
     strategySaving?: boolean;
+    /** Per-runner placement role controls (`machineRoles: 1`). */
+    rolesVisible?: boolean;
+    /** In-flight role saves keyed by `machineOrderId(row)`. */
+    roleSaving?: Record<string, string>;
     machineRow: Snippet<[MachineOrderRow, MachineOrderControls]>;
     /** Extra content after the rows (a new cloud entry's setup form). */
     footer?: Snippet;
@@ -84,6 +93,8 @@
 
   function controlsFor(entry: MachineOrderRow, index: number): MachineOrderControls {
     const id = machineOrderId(entry);
+    const key = machineOrderKey(entry);
+    const roleValue: MachineRole = entry.role ?? defaultMachineRole(entry);
     return {
       actions: canReorder
         ? [
@@ -106,6 +117,20 @@
         void step(id, action === MOVE_UP ? -1 : 1);
         return true;
       },
+      ...(rolesVisible
+        ? {
+            role: {
+              rowId: id,
+              name: entry.name,
+              value: roleValue,
+              owner,
+              saving: Boolean(roleSaving[id]),
+              onChange: (nextRole: MachineRole) => {
+                appStore.dispatch(machineRoleSetRequested(key, nextRole));
+              },
+            },
+          }
+        : {}),
     };
   }
 
