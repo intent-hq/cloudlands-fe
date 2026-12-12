@@ -43,4 +43,28 @@ export default async function checkBenchWidths({ app, page }) {
     await chat.click({ trial: true, timeout: 3000 });
     await editor.click({ trial: true, timeout: 3000 });
   }
+  const footer = sidebar.locator('footer');
+  for (const [id, name] of [
+    ['browser', 'New Browser'],
+    ['shell', 'New terminal'],
+  ]) {
+    const icon = rail.locator(`[data-sidebar-section-tab="${id}"]`);
+    const shortcut = footer.getByRole('button', { name, exact: true });
+    await shortcut.waitFor({ timeout: 5000 });
+    await icon.click({ button: 'right', timeout: 5000 });
+    await page.getByText('Hide from sidebar', { exact: true }).click({ timeout: 5000 });
+    await icon.waitFor({ state: 'detached', timeout: 5000 });
+    await shortcut.waitFor({ state: 'detached', timeout: 5000 });
+  }
+  await page.reload();
+  await chat.waitFor({ timeout: 15000 });
+  await rail.locator('[data-sidebar-section-tab="agents"]').waitFor({ timeout: 5000 });
+  assert.equal(
+    await rail
+      .locator('[data-sidebar-section-tab="browser"], [data-sidebar-section-tab="shell"]')
+      .count(),
+    0,
+  );
+  assert.equal(await footer.getByRole('button', { name: /^New (Browser|terminal)$/ }).count(), 0);
+  console.log('Hidden browser and shell icons stayed hidden in the rail and footer after reload');
 }
