@@ -1129,17 +1129,21 @@ export async function openOrFocusWindowsForBackend(backendId: string): Promise<v
 
 const benchFrames = new WeakSet<Electron.WebContents>();
 
-export async function openOrFocusBench(backendId: string): Promise<void> {
+export async function openOrFocusBench(backendId: string, workspaceId: string): Promise<void> {
   for (const frame of getAppWindows()) {
     if (frame.isDestroyed() || !getMachineRailSession(frame)?.machineIds.includes(backendId))
       continue;
     const contents = rendererFor(frame, backendId);
     if (!contents || contents.isDestroyed() || !benchFrames.has(contents)) continue;
     selectFrameMachine(frame, backendId);
+    queueDeepLinkForRenderer(contents, { type: 'open', params: { id: workspaceId } });
     bringToFront(frame);
     return;
   }
-  const opened = await openMachineFrame({ machineId: backendId, route: '/?bench=1' });
+  const opened = await openMachineFrame({
+    machineId: backendId,
+    route: `/workspace/${encodeURIComponent(workspaceId)}?bench=1`,
+  });
   bringToFront(opened.window);
 }
 

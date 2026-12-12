@@ -1310,7 +1310,7 @@ export const ConnectionsSetTunnelSchema = ConnectionsGetTunnelSchema.extend({
 });
 
 export const ConnectionsOpenSchema = z.object({
-  bench: z.literal(true).optional(),
+  bench: WorkspaceIdSchema.optional(),
   id: z.string().min(1, 'Connection ID is required'),
   /** Open this agent or tab in the backend's window once it shows (the recent-agent switcher). */
   agent: z

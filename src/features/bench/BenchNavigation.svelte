@@ -30,7 +30,12 @@
   import { createPanelTerminalRequested } from '$store/renderer/slices/terminals/terminals-slice';
   import { openWorkspaceBrowser } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { selectBenchRows } from './bench-selectors';
-  import BenchHostMenu from './BenchHostMenu.svelte';
+  import { remoteBenchRows } from './bench-remote';
+  import {
+    selectBackendConnections,
+    selectCurrentConnectionId,
+  } from '$store/renderer/slices/connections/connections-selectors';
+  import { openConnectionRequested } from '$store/renderer/slices/connections/connections-slice';
 
   let {
     workspaceId,
@@ -47,6 +52,19 @@
   } = $props();
   const id = untrack(() => workspaceId);
   const rows = selectBenchRows();
+  const remote = remoteBenchRows(selectBackendConnections(), selectCurrentConnectionId());
+  let openError = $state('');
+  async function openRemote(connection: string, workspace: string, label: string) {
+    openError = '';
+    try {
+      const result = await store.dispatch(
+        openConnectionRequested(connection, undefined, undefined, workspace),
+      );
+      if (result.status !== 'opened') openError = m.hud_backendMenu_openFailed_error({ label });
+    } catch {
+      openError = m.hud_backendMenu_openFailed_error({ label });
+    }
+  }
   const zoom = selectZoomFactor();
   const panels = selectPanelIds(id);
   const hidden = selectHiddenSidebarTabIds();
@@ -75,7 +93,9 @@
   const assistant = $derived(view !== 'workspace');
   const unread = $derived($rows.flatMap((row) => row.unread));
   const matches = $derived(
-    $rows.filter((row) => row.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())),
+    [...$rows.map((row) => ({ ...row, connection: '', host: '' })), ...$remote].filter((row) =>
+      row.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+    ),
   );
 </script>
 
@@ -167,7 +187,7 @@
       {#if unread.length}<span class="ml-auto tabular-nums">{unread.length}</span>{/if}
     </Button>
   </div>
-  <BenchHostMenu />
+  {#if openError}<p role="alert" class="text-destructive text-ui px-2">{openError}</p>{/if}
   <nav class="min-h-0 flex-1 overflow-y-auto" aria-label={m.home_tab_workspaces()}>
     {#each [true, false] as pinned}
       {@const section = matches.filter((row) => row.pinned === pinned)}
@@ -175,14 +195,18 @@
         <h2 class="text-muted-foreground text-ui px-2 pt-3 pb-1 font-medium">
           {pinned ? m.layout_activeCard_pinned_header() : m.home_tab_workspaces()}
         </h2>
-        {#each section as row (row.id)}
+        {#each section as row (JSON.stringify([row.connection, row.id]))}
+          {@const selected = !row.connection && !assistant && row.id === id}
           <Button
-            variant={!assistant && row.id === id ? 'secondary' : 'ghost'}
+            variant={selected ? 'secondary' : 'ghost'}
             size="sm"
             class="w-full justify-start gap-2"
-            title={row.title}
-            aria-current={!assistant && row.id === id ? 'page' : undefined}
+            title={row.host ? row.title + ' · ' + row.host : row.title}
+            data-host={row.host || undefined}
+            aria-current={selected ? 'page' : undefined}
             onclick={() => {
+              if (row.connection) return void openRemote(row.connection, row.id, row.host);
+              openError = '';
               onWorkspace();
               if (row.id !== id) void openAndShowWorkspace(row.id, { query: { bench: '1' } });
             }}

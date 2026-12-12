@@ -5,14 +5,24 @@ export default async function checkBenchHost({ app, page }) {
   const host = process.env.BENCH_HOST;
   assert(host, 'Set BENCH_HOST to a saved host with at least one workspace');
   const timeout = 45000;
-  const menu = (view) => view.locator('[data-bench] aside button[aria-haspopup="menu"]');
-  await menu(page).click({ timeout });
-  await page.getByRole('menuitem', { name: host, exact: true }).click({ timeout });
+  const sourceRows = page.locator(
+    '[data-bench] aside nav button[data-host=' + JSON.stringify(host) + ']',
+  );
+  const row = sourceRows.first();
+  await row.waitFor({ timeout });
+  const title = await row.innerText();
+  await row.click();
   const deadline = Date.now() + timeout;
   let remote;
   while (!remote && Date.now() < deadline) {
     for (const view of app.context().pages()) {
-      if (view !== page && (await menu(view).getByText(host, { exact: true }).isVisible())) {
+      if (
+        view !== page &&
+        (await view
+          .locator('[data-bench] nav button[aria-current="page"]')
+          .getByText(title, { exact: true })
+          .isVisible())
+      ) {
         remote = view;
         break;
       }
@@ -20,10 +30,10 @@ export default async function checkBenchHost({ app, page }) {
     if (!remote) await new Promise((resolve) => setTimeout(resolve, 250));
   }
   assert(remote, 'The remote Bench window did not open');
-  const rows = remote.locator('[data-bench] aside nav button');
+  const rows = remote.locator('[data-bench] aside nav button:not([data-host])');
   await rows.first().waitFor({ timeout });
-  assert(await menu(page).isVisible(), 'The original Bench window closed');
-  console.log('Remote workspace count:', await rows.count());
+  assert(await row.isVisible(), 'The original Bench window closed');
+  console.log('Remote workspace count in combined list:', await sourceRows.count());
   if (process.env.BENCH_SCREENSHOT) {
     await remote.locator('[data-bench] aside').screenshot({ path: process.env.BENCH_SCREENSHOT });
   }

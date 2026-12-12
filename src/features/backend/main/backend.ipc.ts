@@ -1436,7 +1436,7 @@ interface BackendWindowHooks {
   showAgent?(backendId: string, agent: ConnectionAgentTarget): void | Promise<void>;
   showHostsSettings?(backendId: string): void | Promise<void>;
   openOrFocus?(backendId: string): void | Promise<void>;
-  openBench?(backendId: string): void | Promise<void>;
+  openBench?(backendId: string, workspaceId: string): void | Promise<void>;
   ensureLocalWindowBeforeClose?(backendId: string): void | Promise<void>;
   closeForBackend?(backendId: string): void | Promise<void>;
   coalesceSelfBackend?(backendId: string): void | Promise<void>;
@@ -1458,9 +1458,9 @@ const defaultWindowHooks: BackendWindowHooks = {
     const { showHostsSettingsInBackendWindow } = await import('../../../main/window');
     showHostsSettingsInBackendWindow(backendId);
   },
-  async openBench(backendId) {
+  async openBench(backendId, workspaceId) {
     const { openOrFocusBench } = await import('../../../main/window');
-    await openOrFocusBench(backendId);
+    await openOrFocusBench(backendId, workspaceId);
   },
   async openOrFocus(backendId) {
     const mod = (await import('../../../main/window')) as unknown as {
@@ -4565,7 +4565,7 @@ export function openBackendWindow(
     agent?: ConnectionAgentTarget;
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
-    bench?: boolean;
+    bench?: string;
   },
 ): Promise<{ id: string }> {
   return enqueueConnectionOperation((owner) => performOpenBackendWindowOwned(id, options, owner));
@@ -4582,7 +4582,7 @@ function performOpenBackendWindowOwned(
     agent?: ConnectionAgentTarget;
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
-    bench?: boolean;
+    bench?: string;
   },
   parent?: PoolOwner,
 ): Promise<{ id: string }> {
@@ -4675,7 +4675,7 @@ async function performOpenBackendWindowOriginal(
     agent?: ConnectionAgentTarget;
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
-    bench?: boolean;
+    bench?: string;
   },
   owner?: PoolOwner,
 ): Promise<{ id: string }> {
@@ -4729,7 +4729,7 @@ async function performOpenBackendWindowOriginal(
       return { id };
     if (options?.mayOpen && !options.mayOpen()) throw new Error('Invitation is no longer current');
     if (options?.bench && windowHooks.openBench) {
-      await windowHooks.openBench(id);
+      await windowHooks.openBench(id, options.bench);
       return { id };
     }
     await windowHooks.openOrFocus?.(id);
@@ -5920,6 +5920,51 @@ function registerConnectionsHandlers(): void {
         }
       },
       CONNECTIONS.OPEN,
+    ),
+  );
+
+  ipcMain.handle(
+    CONNECTIONS.BENCH_WORKSPACES,
+    createValidatedHandler(
+      ConnectionsForgetSchema,
+      async (event, { id }) => {
+        const source = getBackendIdForWebContents(event.sender);
+        const saved = await connectionsStore.list();
+        if (
+          !source ||
+          source === id ||
+          !saved.some((c) => c.id === source) ||
+          !saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)
+        )
+          return [];
+        const held = getBackendClientForConnection(id);
+        const client = await assistantRelayDeps.clientFor(id);
+        try {
+          const result = await collectListPages(
+            (params) =>
+              client.request<Record<string, unknown>>('workspace.list', params, {
+                timeoutMs: 10000,
+              }),
+            undefined,
+            'workspaces',
+          );
+          const rows = result?.workspaces;
+          if (!Array.isArray(rows)) return [];
+          return (
+            extractWorkspaceRefs({ workspaces: rows.filter((row) => row?.status === 'Active') }) ??
+            []
+          );
+        } finally {
+          if (
+            !held &&
+            id !== LOCAL_CONNECTION_ID &&
+            !isMachineInUse(id) &&
+            getBackendClientForConnection(id) === client
+          )
+            disconnectBackendClient(id);
+        }
+      },
+      CONNECTIONS.BENCH_WORKSPACES,
     ),
   );
 
