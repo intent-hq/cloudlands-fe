@@ -9,6 +9,7 @@
   "bench_match": "標題包含",
   "bench_stale": "工作區已變更。請重新預覽。",
   "bench_follow": "關注更新",
+  "bench_inbox_changed": "收件匣已更新",
   "bench_inbox_done": "完成",
   "bench_inbox_snooze": "1 小時後提醒",
   "bench_inbox_resume": "還原",

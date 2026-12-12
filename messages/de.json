@@ -9,6 +9,7 @@
   "bench_match": "Titel enthält",
   "bench_stale": "Arbeitsbereiche geändert. Vorschau erneut öffnen.",
   "bench_follow": "Updates folgen",
+  "bench_inbox_changed": "Posteingang aktualisiert",
   "bench_inbox_done": "Fertig",
   "bench_inbox_snooze": "1 Stunde zurückstellen",
   "bench_inbox_resume": "Zurückholen",

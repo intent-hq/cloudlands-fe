@@ -9,6 +9,7 @@
   "bench_match": "タイトルに含む文字",
   "bench_stale": "変更がありました。再度プレビューしてください。",
   "bench_follow": "更新をフォロー",
+  "bench_inbox_changed": "受信トレイを更新しました",
   "bench_inbox_done": "完了",
   "bench_inbox_snooze": "1 時間後に再通知",
   "bench_inbox_resume": "元に戻す",

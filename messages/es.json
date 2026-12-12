@@ -9,6 +9,7 @@
   "bench_match": "El título contiene",
   "bench_stale": "Los espacios cambiaron. Revisa la vista previa.",
   "bench_follow": "Seguir actualizaciones",
+  "bench_inbox_changed": "Bandeja de entrada actualizada",
   "bench_inbox_done": "Listo",
   "bench_inbox_snooze": "Posponer 1 hora",
   "bench_inbox_resume": "Restaurar",

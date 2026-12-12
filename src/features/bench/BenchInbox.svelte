@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { notify } from '$lib/components/patterns/notify';
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
   import { store } from '$store/renderer/store';
@@ -21,6 +22,14 @@
   const inbox = selectBenchInbox();
   let selectedId = $state<string | null>(null);
   const scope = selectHomePersistenceScope();
+  function triage(id: string, until: number | null) {
+    if (!$scope) return;
+    const undo = changeInboxTriage($scope, id, until);
+    notify.undoable(m.bench_inbox_changed(), {
+      undoLabel: m.bench_section_undo(),
+      onUndo: () => undo(selectHomePersistenceScope.select(store.state)),
+    });
+  }
   const selected = $derived($inbox.find((item) => item.workspace.id === selectedId));
   const events = $derived(
     $inbox.flatMap((item) => item.events.map((event) => ({ ...event, workspace: item.workspace }))),
@@ -74,12 +83,7 @@
             </span>
           </Button>
           {#if item.kind !== 'approval' && !later}
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!$scope}
-              onclick={() => $scope && changeInboxTriage($scope, item.id, 0)}
-            >
+            <Button variant="ghost" size="sm" disabled={!$scope} onclick={() => triage(item.id, 0)}>
               {m.bench_inbox_done()}
             </Button>
           {/if}
@@ -87,8 +91,7 @@
             variant="ghost"
             size="sm"
             disabled={!$scope}
-            onclick={() =>
-              $scope && changeInboxTriage($scope, item.id, later ? null : Date.now() + 3_600_000)}
+            onclick={() => triage(item.id, later ? null : Date.now() + 3_600_000)}
           >
             {later ? m.bench_inbox_resume() : m.bench_inbox_snooze()}
           </Button>

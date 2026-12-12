@@ -9,6 +9,7 @@
   "bench_match": "Title contains",
   "bench_stale": "Workspaces changed. Preview again.",
   "bench_follow": "Follow updates",
+  "bench_inbox_changed": "Inbox updated",
   "bench_inbox_done": "Done",
   "bench_inbox_snooze": "Snooze 1 hour",
   "bench_inbox_resume": "Bring back",
