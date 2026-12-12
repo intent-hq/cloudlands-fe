@@ -41,7 +41,11 @@ export default async function checkBenchSectionActions({ page }) {
   };
   await snapshot('recent');
   await rows.first().hover();
-  await rows.first().locator('..').getByRole('button', { name: 'Section options' }).click();
+  await rows
+    .first()
+    .locator('xpath=ancestor::div[contains(@class,"group/row")]')
+    .getByRole('button', { name: 'Section options' })
+    .click();
   await page.getByText('Move down', { exact: true }).click();
   const moved = [before[1], before[0], ...before.slice(2)];
   assert.deepEqual(await titles(), moved);
