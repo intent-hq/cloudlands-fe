@@ -5,6 +5,7 @@
   import { afterNavigate, goto } from '$app/navigation';
   import { syncBenchRoute } from '$features/bench/bench-route';
   import { selectBenchView } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
+  import { workspaceToolShortcuts } from '$lib/components/workspace/workspace-tool-shortcuts';
   import BenchVoice from '$features/bench/BenchVoice.svelte';
   import { openPanel } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
   import { navigateToAppRoute } from '$lib/utils/show-workspace';
@@ -99,11 +100,9 @@
   import {
     toggleTerminalOverlay,
     openTerminalOverlay,
-    createPanelTerminalRequested,
   } from '$store/renderer/slices/terminals/terminals-slice';
   import { createNoteRequested } from '$store/renderer/slices/note-read-tracking/note-read-tracking-slice';
   import { createAgentRequested } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
-  import { openTabInRightmostColumnRequested } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import { resolveTerminalShortcutWorkspaceId } from '$features/terminal/terminal-shortcut-context';
   import {
     selectHidesAgentCreationActions,
@@ -554,21 +553,7 @@
         appStore.dispatch(createAgentRequested(workspaceId));
       },
       onCreateNote: (workspaceId) => appStore.dispatch(createNoteRequested(workspaceId)),
-      onCreateTerminal: (workspaceId) =>
-        appStore.dispatch(createPanelTerminalRequested(workspaceId)),
-      ...(hasCapability('browserPanel')
-        ? {
-            onCreateBrowser: (workspaceId: string) =>
-              appStore.dispatch(
-                openTabInRightmostColumnRequested(workspaceId, {
-                  type: 'browser',
-                  title: m.layout_tabTypes_browser_title(),
-                  browserUrl: 'about:blank',
-                  closable: true,
-                }),
-              ),
-          }
-        : {}),
+      ...workspaceToolShortcuts(isBench, hasCapability('browserPanel')),
       onWorkspaceTabMoved: (detail) => dispatchWindowEvent(WORKSPACE_TAB_MOVED_EVENT, detail),
       ...(hasCapability('windowChrome')
         ? { closeWindow: () => invoke(IPC_CHANNELS.WINDOW.CLOSE) }

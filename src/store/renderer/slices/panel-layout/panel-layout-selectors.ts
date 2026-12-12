@@ -131,6 +131,24 @@ export const selectFocusedPanelId = store.createSelector<[wsId: string], string 
   (state, wsId) => (state.panelLayout.byWorkspaceId[wsId] ?? emptyWorkspaceState).focusedPanelId,
 );
 
+export const selectConversationPanelId = store.createSelector<[wsId: string], string | undefined>(
+  (state, wsId) => {
+    const { panels, focusedPanelId } = state.panelLayout.byWorkspaceId[wsId] ?? emptyWorkspaceState;
+    return findConversationPanelId(panels, focusedPanelId);
+  },
+);
+
+export function findConversationPanelId(
+  panels: Record<string, PanelState>,
+  focusedPanelId: string | null,
+) {
+  const showsConversation = (panel: PanelState) =>
+    panel.tabs.some((tab) => tab.id === panel.activeTabId && tab.type === 'agent');
+  const focused = focusedPanelId ? panels[focusedPanelId] : undefined;
+  if (focused && showsConversation(focused)) return focused.id;
+  return Object.values(panels).find(showsConversation)?.id;
+}
+
 /** Select the focused panel state */
 export const selectFocusedPanel = store.createSelector<[wsId: string], PanelState | undefined>(
   (state, wsId) => {

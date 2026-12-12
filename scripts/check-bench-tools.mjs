@@ -43,7 +43,18 @@ async function checkTools(page, userDataDir, url) {
   await chat.waitFor({ timeout: 45000 });
   const shell = workspace.locator('[data-workspace-sidebar-shell]');
   const open = async (section, label) => {
+    if (process.env.BENCH_TOOLS_ENTRY === 'keyboard') {
+      await page.keyboard.press(
+        section === 'browser' ? 'ControlOrMeta+Alt+b' : 'ControlOrMeta+Alt+t',
+      );
+      return;
+    }
     if (process.env.BENCH_TOOLS_ENTRY === 'shortcut') {
+      const warning = page
+        .locator('[data-sonner-toast]')
+        .filter({ hasText: 'Connected to an external intentd daemon' });
+      if (await warning.isVisible())
+        await warning.locator('[data-close-button]').click({ timeout: 3000 });
       await workspace
         .locator('aside')
         .first()
@@ -55,6 +66,7 @@ async function checkTools(page, userDataDir, url) {
       return;
     }
     if (process.env.BENCH_TOOLS_ENTRY === 'palette') {
+      await chat.click();
       const command = section === 'browser' ? 'Open URL in Browser' : label;
       await page.keyboard.press('ControlOrMeta+Shift+p');
       await page.locator('[data-palette-results]').waitFor({ timeout: 5000 });

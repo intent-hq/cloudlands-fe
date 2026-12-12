@@ -17,6 +17,7 @@ import type { BrowserZoomAction } from '../../browser/browser-types';
 import { createNoteRequested } from '../../note-read-tracking/note-read-tracking-slice';
 import {
   selectActiveTabInPanel,
+  selectConversationPanelId,
   selectFocusedPanelId,
 } from '../../panel-layout/panel-layout-selectors';
 import {
@@ -27,7 +28,12 @@ import {
   selectPreviousTab,
 } from '../../panel-layout/panel-layout-slice';
 import { setShowCreateModal } from '../../sidebar-nav/sidebar-nav-slice';
-import { createTerminalRequested } from '../../terminals/terminals-slice';
+import {
+  createPanelTerminalRequested,
+  createTerminalRequested,
+} from '../../terminals/terminals-slice';
+import { selectBenchView } from '../../machine-rail/machine-rail-selectors';
+import { openWorkspaceBrowser } from '../../workspace-navigation/workspace-navigation-slice';
 import { createAgentRequested } from '../../workspace-agents/workspace-agents-slice';
 
 const logger = createLogger('MenuIpcSaga');
@@ -69,9 +75,19 @@ function* newAgent(data: WorkspaceCommandPayload | null): SagaGenerator<void> {
   yield* put(createAgentRequested(workspaceId));
 }
 
+function* benchConversation(workspaceId: string): SagaGenerator<string | undefined> {
+  if (!(yield* selectBenchView.effect())) return;
+  return yield* selectConversationPanelId.effect(workspaceId);
+}
+
 function* newBrowser(data: WorkspaceCommandPayload | null): SagaGenerator<void> {
   if (!isWorkspaceCommandPayload(data)) return;
   const workspaceId = data.workspaceId;
+  const source = yield* benchConversation(workspaceId);
+  if (source) {
+    yield* put(openWorkspaceBrowser(workspaceId, 'about:blank', source));
+    return;
+  }
   yield* put(
     openTabInRightmostColumnRequested(workspaceId, {
       type: 'browser',
@@ -116,7 +132,13 @@ export function* menuIpcSaga(): SagaGenerator<void> {
       yield* takeEveryFromElectronChannel<WorkspaceCommandPayload | null>(
         'menu:new-terminal',
         function* (data) {
-          yield* putForWorkspace(data, createTerminalRequested);
+          if (!isWorkspaceCommandPayload(data)) return;
+          const source = yield* benchConversation(data.workspaceId);
+          yield* put(
+            source
+              ? createPanelTerminalRequested(data.workspaceId, source, 'adjacent')
+              : createTerminalRequested(data.workspaceId),
+          );
         },
         options,
       ),
