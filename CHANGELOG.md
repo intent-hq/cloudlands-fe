@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.460.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.7...v2.460.8) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* **sidebar:** keep the revealed collapsed flyout focusable before its first frame ([#5747](https://github.com/intent-hq/cloudlands-fe/issues/5747)) ([27676b6](https://github.com/intent-hq/cloudlands-fe/commit/27676b63cee54ce2153c4d61ab040159bb6e0c36))
+
 ## [2.460.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.6...v2.460.7) (2026-12-12)
 
 
