@@ -204,33 +204,39 @@
 {/snippet}
 
 <!-- Counter-scale wrapper to maintain fixed position relative to macOS traffic lights -->
-<div
-  class="window-title-bar-wrapper"
-  style:height="{getCounterScaledTitlebarHeight($zoomFactor)}px"
-  aria-label={m.layout_titleBar_ariaLabel()}
->
-  <!-- app-drag-region scopes the layout rule in +layout.svelte that marks
-       interactive descendants as no-drag so they stay clickable. -->
+{#if bench}
+  {#if hasCapability('windowChrome') && (!routedWorkspaceId || routedWorkspaceId === 'creating')}
+    <div
+      class="app-drag-region shrink-0"
+      style:height="{getCounterScaledTitlebarHeight($zoomFactor)}px"
+      aria-hidden="true"
+    ></div>
+  {/if}
+{:else}
   <div
-    class={cn(
-      'window-title-bar app-drag-region',
-      hasTrafficLights ? 'window-title-bar-mac' : 'window-title-bar-windows',
-    )}
-    style:height="{WINDOW_TITLEBAR_HEIGHT_PX}px"
-    style:transform="scale({$counterScale})"
-    style:transform-origin="top left"
-    style:width="{100 * $zoomFactor}%"
+    class="window-title-bar-wrapper"
+    style:height="{getCounterScaledTitlebarHeight($zoomFactor)}px"
+    aria-label={m.layout_titleBar_ariaLabel()}
   >
-    <!-- Left column -->
-    <div class={TITLEBAR_LEFT_DRAG_SURFACE_CLASS} data-title-bar-navigation>
-      <div
-        class="titlebar-left-drag-handle shrink-0 self-stretch"
-        data-titlebar-left-drag-handle
-        aria-hidden="true"
-      ></div>
-      {#if bench}
-        <span class="text-ui min-w-0 truncate px-2 font-medium">{displayText}</span>
-      {:else}
+    <!-- app-drag-region scopes the layout rule in +layout.svelte that marks
+       interactive descendants as no-drag so they stay clickable. -->
+    <div
+      class={cn(
+        'window-title-bar app-drag-region',
+        hasTrafficLights ? 'window-title-bar-mac' : 'window-title-bar-windows',
+      )}
+      style:height="{WINDOW_TITLEBAR_HEIGHT_PX}px"
+      style:transform="scale({$counterScale})"
+      style:transform-origin="top left"
+      style:width="{100 * $zoomFactor}%"
+    >
+      <!-- Left column -->
+      <div class={TITLEBAR_LEFT_DRAG_SURFACE_CLASS} data-title-bar-navigation>
+        <div
+          class="titlebar-left-drag-handle shrink-0 self-stretch"
+          data-titlebar-left-drag-handle
+          aria-hidden="true"
+        ></div>
         <div
           class="titlebar-fixed-controls flex min-w-0 shrink-0 self-end items-end gap-1"
           bind:this={fixedControlsEl}
@@ -257,32 +263,32 @@
             <WorkspaceRepoLauncher />
           {/if}
         </div>
-      {/if}
-      <div
-        class="titlebar-drag-handle min-w-12 flex-1 self-stretch"
-        data-titlebar-drag-handle
-      ></div>
-    </div>
+        <div
+          class="titlebar-drag-handle min-w-12 flex-1 self-stretch"
+          data-titlebar-drag-handle
+        ></div>
+      </div>
 
-    <!-- Right column: global status and settings -->
-    <div class="app-no-drag flex items-center justify-end pr-4 gap-1">
-      {@render titlebarUtilities(true)}
+      <!-- Right column: global status and settings -->
+      <div class="app-no-drag flex items-center justify-end pr-4 gap-1">
+        {@render titlebarUtilities(true)}
+      </div>
+      {#if activeTabBounds}
+        <div
+          class="pointer-events-none absolute -bottom-0.5 z-[60] h-1 bg-sidebar motion-reduce:transition-none"
+          style:left={`${activeTabBounds.left}px`}
+          style:width={`${activeTabBounds.width}px`}
+          style:mask-image={getWorkspaceTabBorderMaskImage(activeTabBounds)}
+          style:transition={activeTabTracking || reducedMotion.current
+            ? 'none'
+            : `left ${WORKSPACE_TAB_MOTION_DURATION_MS}ms ${WORKSPACE_TAB_MOTION_EASING}, width ${WORKSPACE_TAB_MOTION_DURATION_MS}ms ${WORKSPACE_TAB_MOTION_EASING}`}
+          data-active-tab-border-mask
+          aria-hidden="true"
+        ></div>
+      {/if}
     </div>
-    {#if activeTabBounds}
-      <div
-        class="pointer-events-none absolute -bottom-0.5 z-[60] h-1 bg-sidebar motion-reduce:transition-none"
-        style:left={`${activeTabBounds.left}px`}
-        style:width={`${activeTabBounds.width}px`}
-        style:mask-image={getWorkspaceTabBorderMaskImage(activeTabBounds)}
-        style:transition={activeTabTracking || reducedMotion.current
-          ? 'none'
-          : `left ${WORKSPACE_TAB_MOTION_DURATION_MS}ms ${WORKSPACE_TAB_MOTION_EASING}, width ${WORKSPACE_TAB_MOTION_DURATION_MS}ms ${WORKSPACE_TAB_MOTION_EASING}`}
-        data-active-tab-border-mask
-        aria-hidden="true"
-      ></div>
-    {/if}
   </div>
-</div>
+{/if}
 
 <style>
   .window-title-bar-wrapper {

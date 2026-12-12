@@ -11,6 +11,11 @@
     faTableColumns,
   } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
+  import DaemonStatusIndicator from '$lib/components/layout/DaemonStatusIndicator.svelte';
+  import IntentNavigationIcon from '$lib/icons/IntentNavigationIcon.svelte';
+  import { navigateToSettings } from '$lib/utils/workspace-navigation';
+  import { selectZoomFactor } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import { getCounterScaledTitlebarHeight } from '$lib/components/layout/titlebar-geometry';
   import { Input } from '$lib/components/ui/input';
   import { hasCapability } from '$lib/utils/platform-capabilities';
   import { m } from '$shared/paraglide/messages.js';
@@ -39,6 +44,7 @@
   } = $props();
   const id = untrack(() => workspaceId);
   const rows = selectBenchRows();
+  const zoom = selectZoomFactor();
   const panels = selectPanelIds(id);
   const hidden = selectHiddenSidebarTabIds();
   const browser = selectCanUseWorkspaceBrowser(id);
@@ -53,9 +59,22 @@
   );
 </script>
 
-<aside class="flex min-h-0 w-60 max-w-[38%] shrink-0 flex-col gap-2 px-2 py-3">
-  <div class="flex items-center gap-1 pl-2">
-    <span class="text-ui min-w-0 flex-1 truncate font-semibold">{'Intent Bench'}</span>
+<aside class="flex min-h-0 w-60 max-w-[38%] shrink-0 flex-col gap-2 px-2 pb-2">
+  {#if hasCapability('windowChrome')}
+    <div
+      class="app-drag-region shrink-0"
+      style:height="{getCounterScaledTitlebarHeight($zoom)}px"
+      aria-hidden="true"
+    ></div>
+  {/if}
+  <div class="min-w-0" class:pt-3={!hasCapability('windowChrome')}>
+    <Input
+      bind:value={query}
+      aria-label={m.layout_sidebarPanel_searchWorkspaces_ariaLabel()}
+      placeholder={m.home_search_workspaces()}
+    />
+  </div>
+  {#snippet tools()}
     {#if !assistant && $panels.length > 1}
       <Button
         variant="ghost"
@@ -89,12 +108,7 @@
         <Fa icon={faTerminal} size="sm" />
       </Button>
     {/if}
-  </div>
-  <Input
-    bind:value={query}
-    aria-label={m.layout_sidebarPanel_searchWorkspaces_ariaLabel()}
-    placeholder={m.home_search_workspaces()}
-  />
+  {/snippet}
   <div class="flex flex-col gap-0.5">
     {#if onAssistant}
       <Button
@@ -151,4 +165,17 @@
       </p>
     {/if}
   </nav>
+  <footer class="flex shrink-0 flex-wrap items-center gap-1">
+    <DaemonStatusIndicator sidebar />
+    {@render tools()}
+    <Button
+      variant="ghost"
+      size="icon-compact"
+      aria-label={m.layout_sidebarNav_settings_label()}
+      title={m.layout_sidebarNav_settings_label()}
+      onclick={() => void navigateToSettings()}
+    >
+      <IntentNavigationIcon name="settings" size={16} />
+    </Button>
+  </footer>
 </aside>
