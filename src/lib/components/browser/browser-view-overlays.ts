@@ -53,6 +53,8 @@ function intersects(a: Box, b: Box): boolean {
  * listbox, say) sit beside a browser box, not over it.
  */
 function isFloating(element: Element): boolean {
+  // An explicit opt-in floats however it is positioned (the collapsed sidebar flyout is absolute).
+  if (element.hasAttribute('data-browser-view-overlay')) return true;
   if (element.closest('[data-bits-floating-content-wrapper]')) return true;
   for (let node: Element | null = element; node && node !== document.body;) {
     if (getComputedStyle(node).position === 'fixed') return true;
@@ -145,7 +147,14 @@ class OverlayTracker {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['data-state', 'open', 'hidden', 'class', 'style'],
+      attributeFilter: [
+        'data-state',
+        'open',
+        'hidden',
+        'class',
+        'style',
+        'data-browser-view-overlay',
+      ],
     });
     // An overlay that slides or grows (the peeking sidebar) reaches its final box
     // only after its transition, with no further mutation.
