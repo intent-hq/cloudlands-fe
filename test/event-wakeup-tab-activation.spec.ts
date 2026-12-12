@@ -145,7 +145,7 @@ async function mountWakeupLayout(page: Page, width: number) {
       { default: AgentTabType },
       workspaceActions,
       agentSessionActions,
-      { setClassicTranscript },
+      { setCondensedConversation },
       { default: PanelSiblingTab },
       { default: RootLifecyclePanelHost },
     ] = await Promise.all([
@@ -243,7 +243,7 @@ async function mountWakeupLayout(page: Page, width: number) {
           store.runSaga(watchRightmostColumnRequests),
         ],
         beforeLayoutMount: () => {
-          store.dispatch(setClassicTranscript(true));
+          store.dispatch(setCondensedConversation(false));
           store.dispatch(
             workspaceActions.setWorkspaceEntity({
               id: workspaceId,
