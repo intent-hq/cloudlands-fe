@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openMockBench } from './check-bench-drafts.mjs';
 
-export default async function checkBenchTools({ page, userDataDir }) {
+export default async function checkBenchTools({ app, page, userDataDir }) {
   await openMockBench(page);
-  await withBrowserFixture(page, (url) => checkTools(page, userDataDir, url));
+  await withBrowserFixture(page, (url) => checkTools(app, page, userDataDir, url));
 }
 
 export async function withBrowserFixture(page, check) {
@@ -33,7 +33,7 @@ export async function withBrowserFixture(page, check) {
   }
 }
 
-async function checkTools(page, userDataDir, url) {
+async function checkTools(app, page, userDataDir, url) {
   const workspace = page.locator('[data-retained-workspace-active="true"] [data-bench]');
   await workspace
     .getByRole('tab', { name: /Coordinator/ })
@@ -43,6 +43,27 @@ async function checkTools(page, userDataDir, url) {
   await chat.waitFor({ timeout: 45000 });
   const shell = workspace.locator('[data-workspace-sidebar-shell]');
   const open = async (section, label) => {
+    if (process.env.BENCH_TOOLS_ENTRY === 'menu') {
+      await app.evaluate(
+        ({ BrowserWindow, Menu }, { url, label }) => {
+          const frame = BrowserWindow.getFocusedWindow();
+          if (
+            !frame?.contentView.children.some(
+              (view) => view.getVisible() && view.webContents?.getURL() === url,
+            )
+          )
+            throw new Error('Bench must have focus before using the application menu');
+          const command = Menu.getApplicationMenu()
+            ?.items.flatMap((item) => item.submenu?.items ?? [])
+            .find((item) => item.label === label);
+          if (!command?.enabled || !command.visible)
+            throw new Error('Unavailable menu command: ' + label);
+          command.click(command, frame, {});
+        },
+        { url: page.url(), label },
+      );
+      return;
+    }
     if (process.env.BENCH_TOOLS_ENTRY === 'keyboard') {
       await page.keyboard.press(
         section === 'browser' ? 'ControlOrMeta+Alt+b' : 'ControlOrMeta+Alt+t',
