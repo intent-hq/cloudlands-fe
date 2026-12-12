@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import type { UsageStatsResult } from '$lib/client/app-client';
+import { windowScrimColors } from '$lib/utils/window-scrim';
 import { m } from '$shared/paraglide/messages.js';
 
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
+  open: true,
   data: null as UsageStatsResult | null,
   loading: false,
   mode: 'month' as 'month' | '24h',
@@ -23,7 +26,7 @@ vi.mock('$store/renderer/store', async () => {
     await import('$store/renderer/utils/test-helpers/store-mock');
   return createAppStoreMockModule({
     state: () => ({
-      sidebarNav: { statsOverlayOpen: true },
+      sidebarNav: { statsOverlayOpen: mocks.open },
       stats: {
         mode: mocks.mode,
         periodKey: mocks.mode === '24h' ? null : '2026-09',
@@ -38,9 +41,11 @@ vi.mock('$store/renderer/store', async () => {
 
 import StatsOverlay from './StatsOverlay.svelte';
 import { setStatsOverlayOpen } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
+import { store as appStore } from '$store/renderer/store';
 
 beforeEach(() => {
   mocks.dispatch.mockClear();
+  mocks.open = true;
   mocks.exportCardPng.mockReset().mockResolvedValue(undefined);
   mocks.notifyError.mockReset();
   mocks.loading = false;
@@ -299,5 +304,22 @@ describe('activity cards', () => {
       expect(note).not.toBe(m.stats_activity_needsUpgrade_label());
     }
     expect(document.querySelector('[data-stats-card="streak"] .note')).toBeNull();
+  });
+});
+
+describe('window scrim', () => {
+  it('is a window scrim while open, and stops as soon as it closes', async () => {
+    mocks.open = false;
+    render(StatsOverlay);
+    expect(windowScrimColors()).toHaveLength(0);
+
+    mocks.open = true;
+    (appStore as unknown as { emitState: () => void }).emitState();
+    await waitFor(() => expect(windowScrimColors()).toHaveLength(1));
+
+    mocks.open = false;
+    (appStore as unknown as { emitState: () => void }).emitState();
+    await tick();
+    expect(windowScrimColors()).toHaveLength(0);
   });
 });
