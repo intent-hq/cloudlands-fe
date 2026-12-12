@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import { WorkspaceStatus } from '$shared/types';
+import { windowScrimColors } from '$lib/utils/window-scrim';
 
 const {
   gotoMock,
@@ -854,6 +855,20 @@ describe('CommandPalette new actions', () => {
     await fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(context.getAttribute('aria-current')).toBe('true');
     expect(files.hasAttribute('aria-current')).toBe(false);
+  });
+});
+
+describe('CommandPalette window scrim', () => {
+  it('is a window scrim while open, and stops when it closes', async () => {
+    const props = { isOpen: false, onClose: vi.fn() };
+    const view = render(CommandPalette, { props });
+    expect(windowScrimColors()).toHaveLength(0);
+
+    await view.rerender({ ...props, isOpen: true });
+    await waitFor(() => expect(windowScrimColors()).toHaveLength(1));
+
+    await view.rerender({ ...props, isOpen: false });
+    expect(windowScrimColors()).toHaveLength(0);
   });
 });
 

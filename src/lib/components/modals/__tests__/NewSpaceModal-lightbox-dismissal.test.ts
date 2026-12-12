@@ -14,6 +14,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import NewSpaceModal from '../NewSpaceModal.svelte';
 import ImageLightbox from '$lib/components/ui/ImageLightbox.svelte';
+import { windowScrimColors } from '$lib/utils/window-scrim';
 
 // Stub the heavy initializer (Redux store, navigation, etc.) — irrelevant here
 vi.mock('$lib/components/workspace/CompactWorkspaceInitializer.svelte', async () => ({
@@ -130,5 +131,20 @@ describe('NewSpaceModal + ImageLightbox pointer dismissal', () => {
       expect(screen.queryByText('New Workspace')).toBeFalsy();
     });
     expect(modalOnClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('NewSpaceModal + ImageLightbox window scrims', () => {
+  it('dims the window once per layer, the modal under the lightbox', async () => {
+    const { backdrop } = await renderStackedOverlays();
+    const modalOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
+    // Colours here only tell the two layers apart.
+    modalOverlay.style.backgroundColor = 'red';
+    backdrop.style.backgroundColor = 'blue';
+
+    expect(windowScrimColors()).toEqual([
+      getComputedStyle(modalOverlay).backgroundColor,
+      getComputedStyle(backdrop).backgroundColor,
+    ]);
   });
 });

@@ -15,6 +15,7 @@
   import Portal from '$lib/components/ui/Portal.svelte';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { FocusTrap } from '$lib/utils/accessibility';
+  import { registerWindowScrim } from '$lib/utils/window-scrim';
   import type { InviteProgressShowPayload } from '$shared/ipc/invite-progress';
   import { m } from '$shared/paraglide/messages.js';
 
@@ -94,6 +95,7 @@
       role="presentation"
       onkeydown={handleKeydown}
       onclick={cancel}
+      {@attach registerWindowScrim}
     >
       <div
         bind:this={dialogEl}
