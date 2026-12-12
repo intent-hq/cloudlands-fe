@@ -53,6 +53,7 @@ export default async function checkBenchHost({ app, page: initial }) {
       has: page.getByText('Rule check', { exact: true }),
     });
     await header.getByRole('button', { name: 'Section options' }).click({ timeout });
+    assert.equal(await sidebar.locator('nav').evaluate((nav) => nav.scrollLeft), 0);
     await page.getByText('Title rule', { exact: true }).click({ timeout });
     await input.fill(target.toLowerCase());
     await input.press('Enter');

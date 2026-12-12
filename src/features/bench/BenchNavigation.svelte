@@ -485,11 +485,11 @@
   >
     {#each sections as section (section.key)}
       {@const expanded = Boolean(needle) || !collapsed.includes(section.key)}
-      <div class="flex items-center [&>:first-child]:min-w-0 [&>:first-child]:flex-1">
+      <div class="relative" class:pr-7={section.key.startsWith('custom:')}>
         <Button
           variant="ghost"
           size="sm"
-          class="mt-2 w-full justify-start gap-2 text-muted-foreground"
+          class="mt-2 min-w-0 w-full justify-start gap-2 text-muted-foreground"
           aria-expanded={expanded}
           disabled={!!needle}
           onclick={() => toggleSection(section.key)}
@@ -502,44 +502,52 @@
         </Button>
         {#if section.key.startsWith('custom:')}
           {@const sectionId = section.key.slice(7)}
-          <ActionMenu
-            ariaLabel={m.bench_section_menu()}
-            actions={[
-              { id: 'rename', kind: 'action', label: m.bench_section_rename() },
-              { id: 'once', kind: 'action', label: m.bench_once() },
-              { id: 'rule', kind: 'action', label: m.bench_rule() },
-              {
-                id: 'up',
-                kind: 'action',
-                label: m.bench_section_up(),
-                disabled: $personal.sections[0]?.id === sectionId,
-              },
-              {
-                id: 'down',
-                kind: 'action',
-                label: m.bench_section_down(),
-                disabled: $personal.sections.at(-1)?.id === sectionId,
-              },
-              { id: 'delete', kind: 'action', label: m.bench_section_delete(), destructive: true },
-            ]}
-            onAction={(action) => {
-              if (action === 'rename') void nameSection(sectionId);
-              else if (action === 'once' || action === 'rule')
-                void groupTitles(sectionId, action === 'once');
-              else if (action === 'delete')
-                changeSections(removeBenchSection($personal, sectionId));
-              else changeSections(moveBenchSection($personal, sectionId, action === 'up' ? -1 : 1));
-            }}
-          >
-            {#snippet trigger({ props })}
-              <Button
-                {...props}
-                variant="ghost"
-                size="icon-compact"
-                aria-label={m.bench_section_menu()}><Fa icon={faEllipsis} size="sm" /></Button
-              >
-            {/snippet}
-          </ActionMenu>
+          <div class="absolute right-0 bottom-0">
+            <ActionMenu
+              ariaLabel={m.bench_section_menu()}
+              actions={[
+                { id: 'rename', kind: 'action', label: m.bench_section_rename() },
+                { id: 'once', kind: 'action', label: m.bench_once() },
+                { id: 'rule', kind: 'action', label: m.bench_rule() },
+                {
+                  id: 'up',
+                  kind: 'action',
+                  label: m.bench_section_up(),
+                  disabled: $personal.sections[0]?.id === sectionId,
+                },
+                {
+                  id: 'down',
+                  kind: 'action',
+                  label: m.bench_section_down(),
+                  disabled: $personal.sections.at(-1)?.id === sectionId,
+                },
+                {
+                  id: 'delete',
+                  kind: 'action',
+                  label: m.bench_section_delete(),
+                  destructive: true,
+                },
+              ]}
+              onAction={(action) => {
+                if (action === 'rename') void nameSection(sectionId);
+                else if (action === 'once' || action === 'rule')
+                  void groupTitles(sectionId, action === 'once');
+                else if (action === 'delete')
+                  changeSections(removeBenchSection($personal, sectionId));
+                else
+                  changeSections(moveBenchSection($personal, sectionId, action === 'up' ? -1 : 1));
+              }}
+            >
+              {#snippet trigger({ props })}
+                <Button
+                  {...props}
+                  variant="ghost"
+                  size="icon-compact"
+                  aria-label={m.bench_section_menu()}><Fa icon={faEllipsis} size="sm" /></Button
+                >
+              {/snippet}
+            </ActionMenu>
+          </div>
         {/if}
       </div>
       {#if expanded}
