@@ -2,6 +2,9 @@
   import { getContext } from 'svelte';
   const benchWindow = getContext<boolean>('intent-bench-window');
   import BenchNavigation from '$features/bench/BenchNavigation.svelte';
+  import HomeAssistantPanels from '$features/home/HomeAssistantPanels.svelte';
+  import ChiefCard from '$lib/components/layout/sidebar-nav/cards/ChiefCard.svelte';
+  import { selectIsCollaboratorOnlyClient } from '$store/renderer/slices/workspace/workspace-selectors';
   import CompactWorkspaceInitializer from '$lib/components/workspace/CompactWorkspaceInitializer.svelte';
   import {
     selectHostRole,
@@ -119,6 +122,12 @@
   }
 
   let { workspaceId, active = true }: Props = $props();
+  const collaboratorOnly = selectIsCollaboratorOnlyClient();
+  let showAssistant = $state(false);
+  const assistant = $derived(benchWindow && active && !$collaboratorOnly && showAssistant);
+  $effect(() => {
+    if (!active || $collaboratorOnly) showAssistant = false;
+  });
 
   // Opening a workspace that is not retained mounts this whole surface. Stage
   // it so the switch commits the skeleton shell first and the panels, the
@@ -887,7 +896,8 @@
               <PanelLayout
                 workspaceId={$workspace?.id || workspaceId}
                 layoutId={panelLayoutId}
-                {active}
+                active={active && !assistant}
+                startWithChat={benchWindow}
                 onCreateAgent={hidesCreateActions
                   ? undefined
                   : (panelId) => handleCreateAgent(undefined, panelId)}
@@ -965,8 +975,18 @@
         {#snippet children()}
           {#if benchWindow && !isOnboarding && !isCreatingWorkspace}
             <div class="flex h-full min-w-0 bg-sidebar" data-bench>
-              <BenchNavigation {workspaceId} />
-              <div class="relative min-w-0 flex-1">
+              <BenchNavigation
+                {workspaceId}
+                {assistant}
+                onAssistant={$collaboratorOnly ? undefined : () => (showAssistant = !showAssistant)}
+                onWorkspace={() => (showAssistant = false)}
+              />
+              {#if assistant}
+                <div class="min-w-0 flex-1 py-2 pr-2">
+                  <HomeAssistantPanels><ChiefCard /></HomeAssistantPanels>
+                </div>
+              {/if}
+              <div class="relative min-w-0 flex-1" hidden={assistant} inert={assistant}>
                 {@render mainContent()}
                 {@render terminalOverlayContent()}
               </div>

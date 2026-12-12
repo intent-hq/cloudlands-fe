@@ -118,6 +118,7 @@
     layoutId?: string;
     active?: boolean;
     contained?: boolean;
+    startWithChat?: boolean;
     canvasSizing?: PanelCanvasSizing;
     hideEmptyLayout?: boolean;
     allowCloseLastPanel?: boolean;
@@ -136,6 +137,7 @@
     layoutId,
     active = true,
     contained = false,
+    startWithChat = false,
     canvasSizing = 'viewport',
     hideEmptyLayout = false,
     allowCloseLastPanel = false,
@@ -848,6 +850,25 @@
     () => panelViewportWidth,
     { onFocusAdjacentColumn: (direction) => focusAdjacentColumn(direction) },
   );
+
+  let initialFocusApplied = false;
+  $effect(() => {
+    if (!startWithChat || !active || initialFocusApplied || !$activeTab$ || $panelIds$.length < 2)
+      return;
+    const chat = $panelIds$.find((id) => {
+      const panel = $panels$[id];
+      return panel?.tabs.some((tab) => tab.id === panel.activeTabId && tab.type === 'agent');
+    });
+    if (!chat) return;
+    if ($activeTab$.type !== 'agent' && $activeTab$.noteId === 'spec') {
+      untrack(() => layoutManager.focusPanel(chat));
+      return;
+    }
+    initialFocusApplied = true;
+    if ($activeTab$.type === 'agent' && !keyboardShortcuts.isZoomed) {
+      untrack(() => keyboardShortcuts.executeAction('zoom-toggle'));
+    }
+  });
 
   // Zoom shows only the focused panel: it ends when focus moves to a panel it
   // hides (a tab opened or revealed there) or the zoomed panel is gone.

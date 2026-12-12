@@ -25,7 +25,8 @@
   import { directSelectorReadable } from '$store/renderer/utils/direct-selector';
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 
-  import { onMount } from 'svelte';
+  import { getContext, onMount } from 'svelte';
+  const bench = getContext<boolean>('intent-bench-window');
   import { writable } from 'svelte/store';
   import {
     selectZoomFactor,
@@ -159,7 +160,9 @@
   // Update the native window title when displayText changes
   $effect(() => {
     if (!$isMachineShown$) return;
-    const workspaceTitle = displayText || 'Intent';
+    const workspaceTitle = bench
+      ? [displayText, 'Intent Bench'].filter(Boolean).join(' — ')
+      : displayText || 'Intent';
     const title = $windowGuestSession$
       ? `${workspaceTitle} [${formatGuestSessionLabel($windowGuestSession$)}]`
       : workspaceTitle;
@@ -225,32 +228,36 @@
         data-titlebar-left-drag-handle
         aria-hidden="true"
       ></div>
-      <div
-        class="titlebar-fixed-controls flex min-w-0 shrink-0 self-end items-end gap-1"
-        bind:this={fixedControlsEl}
-        data-titlebar-fixed-controls
-      >
-        <SidebarNav />
-      </div>
-      <div
-        class="flex min-w-0 self-end items-center gap-1 transition-[margin-left] duration-spring-moderate ease-spring-moderate motion-reduce:transition-none"
-        style:margin-left={`${workspaceControlsOffset}px`}
-        data-titlebar-workspace-controls
-      >
-        <WorkspaceTabStrip
-          onActiveTabBoundsChange={handleActiveTabBoundsChange}
-          onActiveTabTrackingChange={handleActiveTabTrackingChange}
-          activeWorkspaceId={routedWorkspaceId}
-          leadingInsetPx={workspaceTabLeadingInsetPx}
-          scrollerMarginLeftPx={workspaceTabScrollerMarginLeftPx}
-          horizontalPositionTrackingKey={workspaceControlsOffset +
-            workspaceTabLeadingInsetPx +
-            workspaceTabScrollerMarginLeftPx}
-        />
-        {#if !$onboardingActive$}
-          <WorkspaceRepoLauncher />
-        {/if}
-      </div>
+      {#if bench}
+        <span class="text-ui min-w-0 truncate px-2 font-medium">{displayText}</span>
+      {:else}
+        <div
+          class="titlebar-fixed-controls flex min-w-0 shrink-0 self-end items-end gap-1"
+          bind:this={fixedControlsEl}
+          data-titlebar-fixed-controls
+        >
+          <SidebarNav />
+        </div>
+        <div
+          class="flex min-w-0 self-end items-center gap-1 transition-[margin-left] duration-spring-moderate ease-spring-moderate motion-reduce:transition-none"
+          style:margin-left={`${workspaceControlsOffset}px`}
+          data-titlebar-workspace-controls
+        >
+          <WorkspaceTabStrip
+            onActiveTabBoundsChange={handleActiveTabBoundsChange}
+            onActiveTabTrackingChange={handleActiveTabTrackingChange}
+            activeWorkspaceId={routedWorkspaceId}
+            leadingInsetPx={workspaceTabLeadingInsetPx}
+            scrollerMarginLeftPx={workspaceTabScrollerMarginLeftPx}
+            horizontalPositionTrackingKey={workspaceControlsOffset +
+              workspaceTabLeadingInsetPx +
+              workspaceTabScrollerMarginLeftPx}
+          />
+          {#if !$onboardingActive$}
+            <WorkspaceRepoLauncher />
+          {/if}
+        </div>
+      {/if}
       <div
         class="titlebar-drag-handle min-w-12 flex-1 self-stretch"
         data-titlebar-drag-handle

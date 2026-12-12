@@ -2,12 +2,21 @@
   import { openAndShowWorkspace } from '$lib/utils/show-workspace';
   import { untrack } from 'svelte';
   import Fa from 'svelte-fa';
-  import { faComment, faGlobe, faTerminal } from '@fortawesome/free-solid-svg-icons';
+  import {
+    faComment,
+    faGlobe,
+    faTerminal,
+    faWandMagicSparkles,
+    faEnvelope,
+    faTableColumns,
+  } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import { hasCapability } from '$lib/utils/platform-capabilities';
   import { m } from '$shared/paraglide/messages.js';
   import { store } from '$store/renderer/store';
+  import { getPanelKeyboardShortcuts } from '$features/layout/panel-keyboard-shortcuts.svelte';
+  import { selectPanelIds } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
   import { selectHiddenSidebarTabIds } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
   import {
     selectCanUseWorkspaceBrowser,
@@ -17,22 +26,48 @@
   import { openWorkspaceBrowser } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { selectBenchRows } from './bench-selectors';
 
-  let { workspaceId }: { workspaceId: string } = $props();
+  let {
+    workspaceId,
+    assistant,
+    onAssistant,
+    onWorkspace,
+  }: {
+    workspaceId: string;
+    assistant: boolean;
+    onAssistant?: () => void;
+    onWorkspace: () => void;
+  } = $props();
   const id = untrack(() => workspaceId);
   const rows = selectBenchRows();
+  const panels = selectPanelIds(id);
   const hidden = selectHiddenSidebarTabIds();
   const browser = selectCanUseWorkspaceBrowser(id);
   const guest = selectIsWorkspaceCollaborator(id);
   let query = $state('');
+  let unreadOnly = $state(false);
+  const unread = $derived($rows.filter((row) => row.unread));
   const matches = $derived(
-    $rows.filter((row) => row.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())),
+    (unreadOnly ? unread : $rows).filter((row) =>
+      row.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+    ),
   );
 </script>
 
 <aside class="flex min-h-0 w-60 max-w-[38%] shrink-0 flex-col gap-2 px-2 py-3">
   <div class="flex items-center gap-1 pl-2">
     <span class="text-ui min-w-0 flex-1 truncate font-semibold">{'Intent Bench'}</span>
-    {#if $browser && hasCapability('browserPanel') && !$hidden.includes('browser')}
+    {#if !assistant && $panels.length > 1}
+      <Button
+        variant="ghost"
+        size="icon-compact"
+        aria-label={m.layout_panelLayout_ariaLabel()}
+        title={m.layout_panelLayout_ariaLabel()}
+        onclick={() => getPanelKeyboardShortcuts(id)?.executeAction('zoom-toggle')}
+      >
+        <Fa icon={faTableColumns} size="sm" />
+      </Button>
+    {/if}
+    {#if !assistant && $browser && hasCapability('browserPanel') && !$hidden.includes('browser')}
       <Button
         variant="ghost"
         size="icon-compact"
@@ -43,7 +78,7 @@
         <Fa icon={faGlobe} size="sm" />
       </Button>
     {/if}
-    {#if !$guest && !$hidden.includes('shell')}
+    {#if !assistant && !$guest && !$hidden.includes('shell')}
       <Button
         variant="ghost"
         size="icon-compact"
@@ -60,6 +95,29 @@
     aria-label={m.layout_sidebarPanel_searchWorkspaces_ariaLabel()}
     placeholder={m.home_search_workspaces()}
   />
+  <div class="flex flex-col gap-0.5">
+    {#if onAssistant}
+      <Button
+        variant={assistant ? 'secondary' : 'ghost'}
+        size="sm"
+        class="justify-start gap-2"
+        aria-pressed={assistant}
+        onclick={onAssistant}
+      >
+        <Fa icon={faWandMagicSparkles} size="sm" />{m.home_assistant()}
+      </Button>
+    {/if}
+    <Button
+      variant={unreadOnly ? 'secondary' : 'ghost'}
+      size="sm"
+      class="justify-start gap-2"
+      aria-pressed={unreadOnly}
+      onclick={() => (unreadOnly = !unreadOnly)}
+    >
+      <Fa icon={faEnvelope} size="sm" />{m.home_filter_unread()}
+      {#if unread.length}<span class="ml-auto tabular-nums">{unread.length}</span>{/if}
+    </Button>
+  </div>
   <nav class="min-h-0 flex-1 overflow-y-auto" aria-label={m.home_tab_workspaces()}>
     {#each [true, false] as pinned}
       {@const section = matches.filter((row) => row.pinned === pinned)}
@@ -69,12 +127,15 @@
         </h2>
         {#each section as row (row.id)}
           <Button
-            variant={row.id === id ? 'secondary' : 'ghost'}
+            variant={!assistant && row.id === id ? 'secondary' : 'ghost'}
             size="sm"
             class="w-full justify-start gap-2"
             title={row.title}
-            aria-current={row.id === id ? 'page' : undefined}
-            onclick={() => openAndShowWorkspace(row.id, { query: { bench: '1' } })}
+            aria-current={!assistant && row.id === id ? 'page' : undefined}
+            onclick={() => {
+              onWorkspace();
+              if (row.id !== id) void openAndShowWorkspace(row.id, { query: { bench: '1' } });
+            }}
           >
             <Fa icon={faComment} size="sm" />
             <span class="truncate" class:font-bold={row.unread}
@@ -86,7 +147,7 @@
     {/each}
     {#if matches.length === 0}
       <p class="text-muted-foreground text-ui p-2">
-        {query ? m.chat_contextPicker_noResults_label() : m.home_board_empty_column()}
+        {query || unreadOnly ? m.chat_contextPicker_noResults_label() : m.home_board_empty_column()}
       </p>
     {/if}
   </nav>
