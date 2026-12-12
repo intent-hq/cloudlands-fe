@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { WorkspaceStatus } from '$shared/types';
+  import { validVoiceTarget } from './bench-voice-target';
   import AssistantVoice from '$features/voice/components/AssistantVoice.svelte';
   import { m } from '$shared/paraglide/messages.js';
   import { formatConnectionLabel } from '$lib/utils/connection-label';
@@ -77,22 +77,13 @@
     )
       return false;
     if (!context) return true;
-    const { workspaceId: id, panelId, tabId } = context;
-    if (
-      !id ||
-      context.connectionId !== selectCurrentConnectionId.select(store.state) ||
-      selectWorkspaceById.select(store.state, id)?.status !== WorkspaceStatus.Active ||
-      (context.agentId && selectAgentSession.select(store.state, context.agentId)?.retiredAt)
-    )
-      return false;
-    return (
-      !tabId ||
-      Boolean(
-        panelId &&
-        selectPanels
-          .select(store.state, id)
-          [panelId]?.tabs.some((tab) => tab.id === tabId && tab.agentId === context.agentId),
-      )
+    const { workspaceId: id, panelId, agentId } = context;
+    if (!id || context.connectionId !== connection) return false;
+    return validVoiceTarget(
+      context,
+      selectWorkspaceById.select(store.state, id)?.status,
+      selectAgentSession.select(store.state, agentId),
+      panelId ? selectPanels.select(store.state, id)[panelId]?.tabs : undefined,
     );
   }
   async function send(text: string, context: AssistantVoiceContext | null) {
