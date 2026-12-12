@@ -341,15 +341,17 @@
       const items = [];
       for (const row of ordered) {
         const key = benchMembershipKey(row.connection || $connectionId, row.id);
+        const previous = resolveBenchSection(before, key, row);
         if (
           once &&
           !row.pinned &&
           !before.memberships[key] &&
+          previous !== id &&
           row.title.toLowerCase().includes(match.toLowerCase())
         )
           next.memberships[key] = id;
         const destination = resolveBenchSection(next, key, row);
-        if (resolveBenchSection(before, key, row) === destination) continue;
+        if (previous === destination) continue;
         const name =
           next.sections.find((s) => s.id === destination)?.name ?? m.bench_section_default();
         items.push({ key, label: row.title, detail: [row.host, name].filter(Boolean).join(' → ') });
@@ -363,7 +365,7 @@
       items,
       confirmLabel: m.chat_shared_apply_label(),
     });
-    if (!accepted) return;
+    if (!accepted || (once && !items.length)) return;
     if (
       account !== storageKey ||
       before !== $personal ||
@@ -420,10 +422,10 @@
         ].some((name) => name?.toLocaleLowerCase().includes(needle))
       )
         continue;
-      const key = custom
-        ? 'custom:' + assigned
-        : row.pinned
-          ? 'pinned'
+      const key = row.pinned
+        ? 'pinned'
+        : custom
+          ? 'custom:' + assigned
           : grouped
             ? 'repo:' + row.repository
             : 'all';
@@ -697,8 +699,13 @@
         {#each section.rows as row (JSON.stringify([row.connection, row.id]))}
           {@const status = resolveWorkspaceStatusState(row.status)}
           {@const selected = !row.connection && !assistant && row.id === id}
-          {@const until =
-            $personal.snoozedUntil?.[benchMembershipKey(row.connection || $connectionId, row.id)]}
+          {@const membership = benchMembershipKey(row.connection || $connectionId, row.id)}
+          {@const manual = $personal.memberships[membership]}
+          {@const rule =
+            !manual && section.key.startsWith('custom:')
+              ? $personal.sections.find((s) => s.id === section.key.slice(7))?.match
+              : undefined}
+          {@const until = $personal.snoozedUntil?.[membership]}
           <div
             class="group/row relative flex items-center [&>:first-child]:min-w-0 [&>:first-child]:flex-1"
           >
@@ -708,7 +715,7 @@
               class="w-full min-w-0 justify-start gap-2"
               title={row.host ? row.title + ' · ' + row.host : row.title}
               data-host={row.connection ? row.host : undefined}
-              data-bench-workspace={benchMembershipKey(row.connection || $connectionId, row.id)}
+              data-bench-workspace={membership}
               onkeydown={handleSearchKey}
               aria-current={selected ? 'page' : undefined}
               onclick={() => {
@@ -756,10 +763,7 @@
                       id: 'follow',
                       kind: 'checkbox',
                       label: m.bench_follow(),
-                      checked:
-                        !!$personal.following?.[
-                          benchMembershipKey(row.connection || $connectionId, row.id)
-                        ],
+                      checked: !!$personal.following?.[membership],
                     },
                     {
                       id: 'mute',
@@ -772,23 +776,26 @@
                       kind: 'action',
                       label: until ? m.bench_inbox_resume() : m.bench_inbox_snooze(),
                     },
+                    ...(rule
+                      ? [
+                          {
+                            id: 'rule-source',
+                            kind: 'label' as const,
+                            label: m.bench_match() + ' · ' + rule,
+                          },
+                        ]
+                      : []),
                     {
                       id: '',
                       kind: 'checkbox',
                       label: m.bench_section_default(),
-                      checked:
-                        !$personal.memberships[
-                          benchMembershipKey(row.connection || $connectionId, row.id)
-                        ],
+                      checked: !manual,
                     },
                     ...$personal.sections.map((section) => ({
                       id: section.id,
                       kind: 'checkbox' as const,
                       label: section.name,
-                      checked:
-                        $personal.memberships[
-                          benchMembershipKey(row.connection || $connectionId, row.id)
-                        ] === section.id,
+                      checked: manual === section.id,
                     })),
                   ]}
                   onAction={(section) => assignSection(row.connection, row.id, section)}
