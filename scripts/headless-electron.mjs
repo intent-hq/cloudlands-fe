@@ -205,6 +205,7 @@ async function run(options) {
     });
   }
   try {
+    const launchStart = performance.now();
     app = await electron.launch({
       ...electronLaunchOptions({ appDir, userDataDir, socket }),
       timeout: options.timeoutMs,
@@ -226,6 +227,7 @@ async function run(options) {
         .first()
         .waitFor({ state: 'visible', timeout: options.timeoutMs });
     }
+    const readyMs = performance.now() - launchStart;
     if (options.settleMs > 0) await page.waitForTimeout(options.settleMs);
     fs.mkdirSync(path.dirname(out), { recursive: true });
     await page.screenshot({ path: out });
@@ -236,7 +238,7 @@ async function run(options) {
       if (typeof mod.default !== 'function') {
         throw new Error(`--check module must default-export a function: ${check}`);
       }
-      await mod.default({ app, page, route: options.route, userDataDir });
+      await mod.default({ app, page, route: options.route, userDataDir, readyMs });
       console.log(`check: passed (${check})`);
     }
   } catch (error) {
