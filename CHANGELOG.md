@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.461.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.13...v2.461.0) (2026-12-12)
+
+
+### 🚀 Features
+
+* **chat:** hydrate Usage limit reached card from persisted stopReasonErrorCode ([#5770](https://github.com/intent-hq/cloudlands-fe/issues/5770)) ([861aac7](https://github.com/intent-hq/cloudlands-fe/commit/861aac76ca1e0e80dc7ea82dc41ea7847e0dc9a2))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.441 ([#5778](https://github.com/intent-hq/cloudlands-fe/issues/5778)) ([69eb542](https://github.com/intent-hq/cloudlands-fe/commit/69eb542cc288b810ff9525a10c47b0d528f550a7))
+
 ## [2.460.13](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.12...v2.460.13) (2026-12-12)
 
 
