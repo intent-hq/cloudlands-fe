@@ -46,6 +46,62 @@ export interface LiveRequestLayoutSection {
   entries: LiveRequestTimelineEntry[];
 }
 
+export interface LiveRequestReplyMountHistory {
+  byEntryId: ReadonlyMap<string, string>;
+  pendingByInputId: ReadonlyMap<string, string>;
+}
+
+/**
+ * Assign a unique mount key to every entry across layout sections while
+ * keeping mounted replies stable across streaming hand-offs. A pending
+ * placeholder key only hands off from an actual synthetic pending reply and
+ * never collides with another reply sharing the same human input.
+ */
+export function resolveLiveRequestEntryMountKeys(
+  sections: readonly LiveRequestLayoutSection[],
+  previous?: LiveRequestReplyMountHistory,
+): Map<LiveRequestTimelineEntry, string> {
+  const allEntries = sections.flatMap((section) => section.entries);
+  const keys = new Map<LiveRequestTimelineEntry, string>();
+  const claimed = new Set<string>();
+  const assignUnique = (entry: LiveRequestTimelineEntry, base: string) => {
+    let key = base;
+    let suffix = 1;
+    while (claimed.has(key)) key = `${base}:dup-${suffix++}`;
+    keys.set(entry, key);
+    claimed.add(key);
+  };
+
+  for (const entry of allEntries) {
+    if (entry.kind === 'reply') continue;
+    assignUnique(entry, entry.id);
+  }
+
+  if (previous) {
+    for (const entry of [...allEntries].reverse()) {
+      if (entry.kind !== 'reply') continue;
+      const key = previous.byEntryId.get(entry.id);
+      if (key === undefined || claimed.has(key)) continue;
+      keys.set(entry, key);
+      claimed.add(key);
+    }
+    for (const entry of [...allEntries].reverse()) {
+      if (entry.kind !== 'reply' || keys.has(entry) || !entry.input || entry.surfacedFrom) continue;
+      const key = previous.pendingByInputId.get(entry.input.id);
+      if (key === undefined || claimed.has(key)) continue;
+      keys.set(entry, key);
+      claimed.add(key);
+    }
+  }
+
+  for (const entry of allEntries) {
+    if (keys.has(entry)) continue;
+    assignUnique(entry, entry.id);
+  }
+
+  return keys;
+}
+
 /**
  * Bound sticky prompts at the next human input without folding any entries.
  * This is chronological layout containment, not causal ownership or lifecycle.

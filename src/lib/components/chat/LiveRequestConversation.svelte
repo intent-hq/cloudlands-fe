@@ -44,6 +44,7 @@
   import RequestReply from './RequestReply.svelte';
   import {
     groupLiveRequestSections,
+    resolveLiveRequestEntryMountKeys,
     type LiveRequestTimelineEntry,
     type LiveRequestUpdateSection,
   } from './live-request-timeline';
@@ -128,17 +129,16 @@
     );
     return last?.kind === 'reply' ? last.id : undefined;
   });
-  const mountedReplyKeys = new Map<string, string>();
-  function entryMountKey(entry: LiveRequestTimelineEntry): string {
-    if (entry.kind !== 'reply') return entry.id;
-    return (
-      mountedReplyKeys.get(entry.id) ??
-      (entry.input ? mountedReplyKeys.get(`pending-reply-${entry.input.id}`) : undefined) ??
-      entry.id
-    );
-  }
+  const mountedReplyHistory = {
+    byEntryId: new Map<string, string>(),
+    pendingByInputId: new Map<string, string>(),
+  };
   const mountedSectionKeys = new Map<string, string>();
   const sections = $derived(groupLiveRequestSections(displayEntries, mountedSectionKeys));
+  const entryMountKeys = $derived(resolveLiveRequestEntryMountKeys(sections, mountedReplyHistory));
+  function entryMountKey(entry: LiveRequestTimelineEntry): string {
+    return entryMountKeys.get(entry) ?? entry.id;
+  }
 
   // While an update streams and earlier answers from its row have surfaced below
   // the row, its live peek follows them: the request stays in time order and the
@@ -164,19 +164,24 @@
     return { rowId: updates.id, afterKey: entryMountKey(after), section };
   });
   $effect(() => {
-    const replyKeys = new Map<string, string>();
+    const byEntryId = new Map<string, string>();
+    const pendingByInputId = new Map<string, string>();
     mountedSectionKeys.clear();
     for (const section of sections) {
       for (const entry of section.entries) {
         mountedSectionKeys.set(entry.id, section.id);
         if (entry.kind !== 'reply') continue;
-        const key = entryMountKey(entry);
-        replyKeys.set(entry.id, key);
-        if (entry.input) replyKeys.set(`pending-reply-${entry.input.id}`, key);
+        const key = entryMountKeys.get(entry) ?? entry.id;
+        byEntryId.set(entry.id, key);
+        if (entry.input && entry.id === `pending-reply-${entry.input.id}`) {
+          pendingByInputId.set(entry.input.id, key);
+        }
       }
     }
-    mountedReplyKeys.clear();
-    for (const [id, key] of replyKeys) mountedReplyKeys.set(id, key);
+    mountedReplyHistory.byEntryId.clear();
+    for (const [id, key] of byEntryId) mountedReplyHistory.byEntryId.set(id, key);
+    mountedReplyHistory.pendingByInputId.clear();
+    for (const [id, key] of pendingByInputId) mountedReplyHistory.pendingByInputId.set(id, key);
   });
 
   function anchor(node: HTMLDivElement, message: AgentMessage) {

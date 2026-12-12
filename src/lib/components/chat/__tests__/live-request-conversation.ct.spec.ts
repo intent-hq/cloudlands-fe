@@ -1993,3 +1993,131 @@ test('cross-workspace and Assistant updates stay named across provider_returned 
     contentType: 'image/png',
   });
 });
+
+test('mid-turn automatic wakes after tool-only work never trigger duplicate each keys', async ({
+  mount,
+  page,
+}, info) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  const human = message('dup-human', 'user', 'Redesign the Intent workspace view.', {
+    fromPrincipalId: 'local-user',
+  });
+  const workOnly: AgentMessage = {
+    ...message('dup-work', 'assistant', ''),
+    contentBlocks: [
+      { type: 'thinking', text: 'Inspecting the workspace layout before editing.' },
+      {
+        type: 'tool_use',
+        id: 'dup-tool-1',
+        name: 'Read',
+        input: { path: 'WorkspaceLayout.svelte' },
+      },
+    ],
+  };
+  const midTurnWake = message('dup-wake', 'user', 'Sub-agent finished layout audit.', {
+    type: 'hook_wake',
+    hookId: 'audit-hook',
+    hookName: 'Layout audit',
+    reason: 'dispatched',
+    hookStillActive: false,
+  });
+  const finalAnswer = message(
+    'dup-answer',
+    'assistant',
+    'The workspace view redesign is ready to review.',
+  );
+
+  // Path 1: pending placeholder -> tool-only reply -> mid-turn wake while streaming -> final answer.
+  const startedAt = Date.now();
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      liveMessages: [human],
+      condensed: true,
+      streamingStartedAt: startedAt,
+      streamingComplete: false,
+      height: 820,
+      focused: true,
+    },
+  });
+  await expect(component.locator('[data-request-reply="pending-reply-dup-human"]')).toBeVisible();
+
+  await component.update({
+    props: {
+      liveMessages: [human, workOnly],
+      streamingComplete: false,
+    },
+  });
+  await expect(component.locator('[data-request-reply="reply-dup-work"]')).toBeVisible();
+
+  await component.update({
+    props: {
+      liveMessages: [human, workOnly, midTurnWake],
+      streamingComplete: false,
+    },
+  });
+  await expect(component.locator('[data-request-reply="reply-dup-work"]')).toBeVisible();
+  await expect(component.locator('[data-request-reply="pending-reply-dup-human"]')).toBeVisible();
+
+  await component.update({
+    props: {
+      liveMessages: [human, workOnly, midTurnWake, finalAnswer],
+      streamingComplete: true,
+    },
+  });
+  await expect(
+    component.getByText('The workspace view redesign is ready to review.', { exact: true }),
+  ).toBeVisible();
+  await expect(component.locator('[data-request-reply="reply-dup-answer"]')).toBeVisible();
+
+  // Path 2: settled tool-only reply -> mid-turn wake + answer in one update (no streaming placeholder).
+  const secondHuman = message('dup2-human', 'user', 'Check the second turn too.', {
+    fromPrincipalId: 'local-user',
+  });
+  const secondWork: AgentMessage = {
+    ...message('dup2-work', 'assistant', ''),
+    contentBlocks: [{ type: 'thinking', text: 'Checking second turn.' }],
+  };
+  const secondWake = message('dup2-wake', 'user', 'Background build finished.', {
+    type: 'hook_wake',
+    hookId: 'build-hook',
+    hookName: 'Build check',
+    reason: 'dispatched',
+    hookStillActive: false,
+  });
+  const secondAnswer = message('dup2-answer', 'assistant', 'Second turn completed cleanly.');
+
+  await component.update({
+    props: {
+      liveMessages: [human, workOnly, midTurnWake, finalAnswer, secondHuman, secondWork],
+      streamingComplete: true,
+    },
+  });
+  await expect(component.locator('[data-request-reply="reply-dup2-work"]')).toBeVisible();
+
+  await component.update({
+    props: {
+      liveMessages: [
+        human,
+        workOnly,
+        midTurnWake,
+        finalAnswer,
+        secondHuman,
+        secondWork,
+        secondWake,
+        secondAnswer,
+      ],
+      streamingComplete: true,
+    },
+  });
+  await expect(
+    component.getByText('Second turn completed cleanly.', { exact: true }),
+  ).toBeVisible();
+  expect(pageErrors).toEqual([]);
+
+  await info.attach('mid-turn-wake-no-duplicate-key.png', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
+});

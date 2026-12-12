@@ -1,5 +1,6 @@
 <script lang="ts">
   import { CHAT_OPERATIONAL_ICON_CLASS } from './operational-disclosure-row';
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   /**
    * MonitoredPrsRow Component
    *
@@ -160,7 +161,13 @@
 
   // Only ACTIVE monitors get chips; completed rows live on the PR-list
   // surface, cancelled rows are excluded server-side.
-  const activeMonitors = $derived($monitors$.filter((mon) => mon.state === 'active'));
+  const activeMonitors = $derived(
+    uniqueByKey(
+      'MonitoredPrsRow.activeMonitors',
+      $monitors$.filter((mon) => mon.state === 'active'),
+      (mon) => mon.monitorId,
+    ),
+  );
 
   // A pending first read is not evidence of anything to show: staying hidden
   // keeps the footer from flashing "Loading" and vanishing on every chat open.
