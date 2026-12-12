@@ -853,8 +853,26 @@
 
   let initialFocusApplied = false;
   $effect(() => {
-    if (!startWithChat || !active || initialFocusApplied || !$activeTab$ || $panelIds$.length < 2)
+    if (!startWithChat || !active || initialFocusApplied || !$activeTab$) return;
+    if ($activeTab$.type !== 'agent') {
+      const query = new URLSearchParams(window.location.search);
+      if ([...query.keys()].some((key) => key !== 'bench')) {
+        initialFocusApplied = true;
+        return;
+      }
+      const current = $panels$[$focusedPanelId$ ?? ''];
+      const conversation = current?.tabs.find((tab) => tab.type === 'agent');
+      if (conversation && $focusedPanelId$) {
+        const panelId = $focusedPanelId$;
+        initialFocusApplied = true;
+        untrack(() => handleTabClick(panelId, conversation.id));
+        return;
+      }
+    }
+    if ($panelIds$.length < 2) {
+      initialFocusApplied = true;
       return;
+    }
     const chat = $panelIds$.find((id) => {
       const panel = $panels$[id];
       return panel?.tabs.some((tab) => tab.id === panel.activeTabId && tab.type === 'agent');

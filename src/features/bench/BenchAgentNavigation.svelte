@@ -6,7 +6,7 @@
   import { store } from '$store/renderer/store';
   import { selectForegroundWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
   import {
-    selectActiveTab,
+    selectAllTabs,
     selectFocusedPanelId,
   } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
   import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
@@ -15,8 +15,16 @@
   const workspace = writable(untrack(() => workspaceId));
   $effect(() => workspace.set(workspaceId));
   const agents = selectForegroundWorkspaceAgents(workspace);
-  const activeTab = selectActiveTab(workspace);
-  const directAgents = $derived($agents.filter((agent) => !agent.retiredAt));
+  const tabs = selectAllTabs(workspace);
+  const openIds = $derived(
+    new Set($tabs.filter((tab) => tab.type === 'agent').map((tab) => tab.agentId)),
+  );
+  const directAgents = $derived(
+    $agents.filter(
+      (agent) =>
+        !agent.retiredAt && !agent.parentAgentId && !agent.isBackground && !openIds.has(agent.id),
+    ),
+  );
 
   function openAgent(agentId: string) {
     store.dispatch(
@@ -29,17 +37,14 @@
   }
 </script>
 
-{#if directAgents.length > 1}
-  <nav
-    class="flex shrink-0 gap-1 overflow-x-auto border-b p-1"
-    aria-label={m.settings_sidebar_agents_label()}
-  >
+{#if directAgents.length}
+  <nav class="flex shrink-0 gap-1" aria-label={m.settings_sidebar_agents_label()}>
     {#each directAgents as agent (agent.id)}
       <Button
-        variant={$activeTab?.agentId === agent.id ? 'secondary' : 'ghost'}
+        variant="ghost"
         size="sm"
         class="max-w-48 shrink-0"
-        aria-current={$activeTab?.agentId === agent.id ? 'page' : undefined}
+        title={agent.name}
         onclick={() => openAgent(agent.id)}
       >
         <span class="truncate" class:font-semibold={agent.hasUnread}>{agent.name}</span>

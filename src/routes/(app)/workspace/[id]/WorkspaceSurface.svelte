@@ -2,7 +2,6 @@
   import { getContext } from 'svelte';
   const benchWindow = getContext<boolean>('intent-bench-window');
   import BenchShell from '$features/bench/BenchShell.svelte';
-  import BenchAgentNavigation from '$features/bench/BenchAgentNavigation.svelte';
   import CompactWorkspaceInitializer from '$lib/components/workspace/CompactWorkspaceInitializer.svelte';
   import {
     selectHostRole,
@@ -913,9 +912,6 @@
             <!-- Workspace homes (orchestrator only): the banner renders nothing
                  without a home, so the panels keep one stable parent. -->
             <div class="flex h-full w-full flex-col">
-              {#if benchWindow}
-                <BenchAgentNavigation {workspaceId} />
-              {/if}
               <WorkspaceHomeBannerHost workspaceId={$workspace?.id || workspaceId} />
               <div class="relative min-h-0 flex-1">{@render panels()}</div>
             </div>

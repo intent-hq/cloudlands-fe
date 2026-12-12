@@ -31,7 +31,8 @@
     updatePanelTabCache,
   } from './panel-tab-cache';
   import { selectIsDragging } from '$store/renderer/slices/tab-state/tab-state-selectors';
-  import { untrack, type Snippet } from 'svelte';
+  import { getContext, untrack, type Snippet } from 'svelte';
+  const benchWindow = getContext<boolean>('intent-bench-window');
   import {
     PANE_DRAG_MIME,
     clearDraggedPaneState,
@@ -511,6 +512,8 @@
     ondrop={handleHeaderFileDrop}
   >
     <PanelTabBar
+      showTabStrip={!!benchWindow && panel.tabs.length > 0}
+      benchTabs={!!benchWindow && panel.tabs.length > 0}
       tabs={panel.tabs}
       activeTabId={panel.activeTabId}
       attentionTabIds={panel.attentionTabIds}
@@ -540,7 +543,7 @@
       {onZoomToggle}
       {isZoomed}
       {onTabRename}
-      {onCreateAgent}
+      onCreateAgent={onCreateAgent ? () => onCreateAgent?.(panelId) : undefined}
       {onCreateAgentWithSpecialist}
       {onCreateNote}
       {onCreateTerminal}

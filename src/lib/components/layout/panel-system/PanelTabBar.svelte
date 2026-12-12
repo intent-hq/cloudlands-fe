@@ -134,6 +134,8 @@
   const PANEL_HEADER_INTERACTIVE_SELECTOR =
     'button, a, input, textarea, select, [role="button"], [role="tab"], [contenteditable="true"]';
 
+  import BenchAgentNavigation from '$features/bench/BenchAgentNavigation.svelte';
+  import { faPlus } from '@fortawesome/free-solid-svg-icons';
   interface Props {
     /** A removed panel can lose its data before tooltip descendants finish teardown. */
     tabs?: PanelTab[];
@@ -149,6 +151,7 @@
     contentActions?: PanelHeaderActions | null;
     /** Legacy tab strip; the tabless shell renders only the content header. */
     showTabStrip?: boolean;
+    benchTabs?: boolean;
     /** Callbacks for creating new items */
     onCreateAgent?: () => void;
     onCreateAgentWithSpecialist?: (specialistId: string | null) => void;
@@ -195,6 +198,8 @@
     isRightmostPanel: _isRightmostPanel = false,
     contentActions = null,
     showTabStrip = false,
+    benchTabs = false,
+    onCreateAgent,
     onTabClick,
     onTabClose,
     onTabReorder,
@@ -1941,7 +1946,10 @@
                 />
               {:else}
                 <span
-                  class="tab-title font-medium truncate max-w-24"
+                  class={cn(
+                    'tab-title font-medium truncate',
+                    benchTabs && tab.type === 'agent' ? 'max-w-48' : 'max-w-24',
+                  )}
                   use:observeOverflow={(overflow) => (tabTitleOverflow[tab.id] = overflow)}
                 >
                   {tabTitle}
@@ -2001,6 +2009,9 @@
         </Tooltip>
       {/each}
 
+      {#if benchTabs && isFocused && workspaceId === layoutId}
+        <BenchAgentNavigation {workspaceId} />
+      {/if}
       <!-- Drop zone indicator for end of tab bar -->
       {#if (draggedTabId || $isDragging) && dragOverContainer && !dragOverTabId}
         <div class="flex items-center h-full px-1">
@@ -2012,6 +2023,16 @@
     <!-- Panel Actions (on tab bar) -->
     <div class="shrink-0 h-full flex items-center">
       <div class="panel-actions flex items-center gap-0.5 px-1 z-20" data-panel-header-actions>
+        {#if benchTabs && onCreateAgent}
+          <Button
+            variant="ghost"
+            size="icon-compact"
+            aria-label={m.menu_new_agent()}
+            onclick={() => onCreateAgent?.()}
+          >
+            <Fa icon={faPlus} size="sm" />
+          </Button>
+        {/if}
         {@render panelActionsDropdown('tabBar')}
         {@render panelCloseButton(activeTab)}
       </div>
@@ -2019,7 +2040,7 @@
   </div>
 
   <!-- Compact header bar (breadcrumb style) -->
-  {#if activeTab}
+  {#if activeTab && !benchTabs}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class={cn(
@@ -2077,7 +2098,7 @@
         {@render panelCloseButton(activeTab)}
       </div>
     </div>
-  {:else}
+  {:else if !activeTab}
     <div
       class={cn(
         'panel-header group/header relative flex items-center pr-2.5',

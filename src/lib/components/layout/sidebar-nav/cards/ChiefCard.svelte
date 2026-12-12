@@ -4,7 +4,8 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy, type Snippet } from 'svelte';
+  import { getContext, onDestroy, type Snippet } from 'svelte';
+  const benchWindow = getContext<boolean>('intent-bench-window');
   import { faChevronDown, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
@@ -251,7 +252,7 @@
     data-chief-header-row
   >
     <div class="flex min-w-0 flex-1 items-center gap-1.5">
-      {#if activeThread && canRename}
+      {#if activeThread && canRename && !(benchWindow && threadPicker)}
         <h2
           class="min-w-0 truncate type-body font-medium"
           class:flex-1={rename.agentId === activeThread.agentId}
@@ -260,7 +261,38 @@
           <AssistantThreadTitle thread={activeThread} {rename} class="type-body font-medium" />
         </h2>
       {/if}
-      {#if threadPicker}
+      {#if benchWindow && threadPicker}
+        <nav
+          class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none"
+          aria-label={m.layout_chiefCard_threadPicker_ariaLabel()}
+          data-bench-threads
+        >
+          {#each $chiefThreads$ as thread (thread.agentId)}
+            {#if activeThread?.agentId === thread.agentId && canRename}
+              <div
+                class="max-w-56 shrink-0 truncate rounded-md bg-secondary px-2 py-1"
+                aria-current="page"
+              >
+                <AssistantThreadTitle {thread} {rename} class="type-body font-medium" />
+              </div>
+            {:else}
+              <Button
+                size="sm"
+                variant={thread.agentId === activeThread?.agentId ? 'secondary' : 'ghost'}
+                class="max-w-56 shrink-0"
+                title={thread.title}
+                aria-current={thread.agentId === activeThread?.agentId ? 'page' : undefined}
+                onclick={() => handleThreadChange(thread.agentId)}
+              >
+                {#if thread.isActive}<span class="size-1.5 rounded-full bg-primary"></span>{/if}
+                <span class="truncate">{thread.title}</span>
+              </Button>
+            {/if}
+          {:else}
+            <span class="truncate">{m.layout_chiefCard_startThread_label()}</span>
+          {/each}
+        </nav>
+      {:else if threadPicker}
         <Select.Root value={selectedAgentId ?? ''} onchange={handleThreadChange}>
           <Select.Trigger
             variant="ghost"

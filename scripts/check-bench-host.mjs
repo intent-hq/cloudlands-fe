@@ -135,6 +135,20 @@ export default async function checkBenchHost({ app, page: initial }) {
       .first()
       .waitFor({ timeout });
     await waitForPanel(page);
+    const activeSurface = page.locator('[data-retained-workspace-active="true"]');
+    await activeSurface
+      .locator('[data-panel-tab-bar]:visible [role=tab][aria-selected=true]')
+      .first()
+      .waitFor({ timeout });
+    assert.equal(
+      await activeSurface.locator('[data-pane-stack-selector-trigger]:visible').count(),
+      0,
+    );
+    if (process.env.BENCH_TABS_SCREENSHOT)
+      await page.screenshot({
+        path: process.env.BENCH_TABS_SCREENSHOT,
+        clip: { x: 0, y: 0, width: 1100, height: 135 },
+      });
     assert.equal(await frameId(page), original);
   }
 }
