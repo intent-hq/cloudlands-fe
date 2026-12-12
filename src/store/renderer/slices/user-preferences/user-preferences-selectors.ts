@@ -72,7 +72,7 @@ export const selectChatContentWidth = store.createSelector((state) => {
  * Only tests reach the classic transcript, by turning the seam on or by a partial mock state.
  */
 export const selectCondensedConversation = store.createSelector((state) => {
-  return state.userPreferences?.classicTranscript === false;
+  return false;
 });
 
 /** Classic transcript only (test seam): group runs of tool calls into one row. */
