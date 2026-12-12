@@ -81,6 +81,7 @@
     selectPanels,
     selectFocusedPanelId,
     selectActiveTab,
+    selectMostRecentAgentTab,
     selectAllTabs,
     selectPanelIds,
     selectPanelColumnDefaultWidthTiers,
@@ -861,7 +862,10 @@
         return;
       }
       const current = $panels$[$focusedPanelId$ ?? ''];
-      const conversation = current?.tabs.find((tab) => tab.type === 'agent');
+      const conversation =
+        current &&
+        (selectMostRecentAgentTab.select(appStore.state, workspaceId, current.id) ??
+          current.tabs.find((tab) => tab.type === 'agent'));
       if (conversation && $focusedPanelId$) {
         const panelId = $focusedPanelId$;
         initialFocusApplied = true;
