@@ -6,8 +6,17 @@
   import Fa from 'svelte-fa';
   import { faChevronDown } from '@fortawesome/free-solid-svg-icons';
   import { slide } from '$lib/motion';
+  import { untrack } from 'svelte';
   import DiagramPresentation from '$lib/components/diagrams/DiagramPresentation.svelte';
   import DiagramRenderer from '$lib/components/diagrams/DiagramRenderer.svelte';
+  import {
+    diagramHeightCacheKey,
+    estimateCustomDiagramHeight,
+    formatCustomDiagramPrintSummary,
+    getCachedDiagramHeight,
+    getNoteDiagramController,
+    recordDiagramHeight,
+  } from '$lib/components/diagrams/note-diagram-admission';
   import AgentAvatar from '$features/agent/components/agent-avatar/AgentAvatar.svelte';
   import { getWorkspaceRouteContext } from '$lib/utils/workspace-route-context';
 
@@ -23,10 +32,35 @@
   const workspaceId = getWorkspaceRouteContext()?.workspaceId;
 
   // TipTap NodeViewProps
-  let { node, selected, updateAttributes }: NodeViewProps = $props();
+  let { node, selected, updateAttributes, editor }: NodeViewProps = $props();
 
   // Extract primitive data
   let primitive = $derived<DiagramPrimitive | null>(node.attrs.data);
+
+  const admissionController = untrack(() => getNoteDiagramController(editor?.options?.element));
+  let admitted = $state(!admissionController || admissionController.isAdmitAllActive());
+  let settledForPrint = $state(false);
+  let hostElement = $state<HTMLElement>();
+  let contentHostElement = $state<HTMLDivElement>();
+
+  function admitNow() {
+    if (admitted) return;
+    if (admissionController && hostElement) {
+      admissionController.admitNow(hostElement);
+    }
+    admitted = true;
+  }
+
+  $effect(() => {
+    const target = hostElement;
+    if (!admissionController || admitted || !target) return;
+    return admissionController.register({
+      element: target,
+      admit: () => {
+        admitted = true;
+      },
+    });
+  });
 
   // Expanded state
   let expanded = $state(true);
@@ -36,6 +70,9 @@
 
   function toggleExpanded() {
     expanded = !expanded;
+    if (expanded && !admitted) {
+      admitNow();
+    }
   }
 
   // Handle diagram updates
@@ -60,6 +97,45 @@
         m.notes_diagramBlock_grammarDiagram_label({ grammar: primitive?.grammar ?? '' }),
     ),
   );
+
+  let heightCacheKey = $derived(
+    primitive ? diagramHeightCacheKey('custom', primitive.id || displayName) : '',
+  );
+  let estimatedHeight = $derived(
+    primitive
+      ? (getCachedDiagramHeight(heightCacheKey) ?? estimateCustomDiagramHeight(primitive))
+      : 200,
+  );
+
+  let printSummary = $derived(formatCustomDiagramPrintSummary(primitive));
+
+  $effect(() => {
+    const presentation = hostElement;
+    const container = contentHostElement;
+    const key = heightCacheKey;
+    if (!admitted || !expanded || !presentation || !container || !key) return;
+    let recorded = false;
+    const record = () => {
+      if (recorded) return;
+      if (presentation.dataset.diagramPresentationSettled !== 'true') return;
+      const renderer = container.querySelector<HTMLElement>('[data-diagram-settled="true"]');
+      if (!renderer) return;
+      settledForPrint = true;
+      const height = renderer.getBoundingClientRect().height;
+      if (height > 0) {
+        recorded = true;
+        recordDiagramHeight(key, height);
+        observer.disconnect();
+      }
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(presentation, {
+      attributes: true,
+      attributeFilter: ['data-diagram-presentation-settled'],
+    });
+    record();
+    return () => observer.disconnect();
+  });
 
   // Handle binding clicks - dispatch nav action directly
   function handleBindingClick(e: MouseEvent, binding: { type: string; target: string }) {
@@ -86,7 +162,13 @@
 <NodeViewWrapper>
   {#if primitive}
     {@const linkedAgentId = primitive.createdByAgentId}
-    <DiagramPresentation kind="custom" selected={Boolean(selected)} fileName={displayName}>
+    <DiagramPresentation
+      kind="custom"
+      selected={Boolean(selected)}
+      fileName={displayName}
+      deferred={!admitted}
+      bind:rootElement={hostElement}
+    >
       {#snippet header()}
         <div class="flex min-w-0 items-center gap-2">
           {#if linkedAgentId}
@@ -136,15 +218,47 @@
       {/snippet}
 
       <!-- Expanded content -->
-      <div id={regionId} role="region" aria-labelledby={disclosureId} aria-hidden={!expanded}>
+      <div
+        id={regionId}
+        role="region"
+        aria-labelledby={disclosureId}
+        aria-hidden={!expanded}
+        bind:this={contentHostElement}
+      >
         {#if expanded}
           <div transition:slide={{ axis: 'y', tier: 'moderate' }}>
-            <DiagramRenderer
-              diagram={primitive}
-              onUpdate={handleDiagramUpdate}
-              editable={false}
-              onBindingClick={handleBindingClick}
-            />
+            {#if admitted}
+              <DiagramRenderer
+                diagram={primitive}
+                onUpdate={handleDiagramUpdate}
+                editable={false}
+                onBindingClick={handleBindingClick}
+              />
+            {:else}
+              <div
+                class="diagram-deferred-placeholder"
+                data-diagram-deferred="true"
+                aria-busy="true"
+                style:min-height="{estimatedHeight}px"
+              ></div>
+            {/if}
+            {#if !admitted || !settledForPrint}
+              <div class="diagram-print-fallback" data-diagram-print-fallback="true">
+                <div class="diagram-print-fallback-title">{displayName}</div>
+                {#if printSummary.nodes.length > 0}
+                  <div class="diagram-print-fallback-nodes">{printSummary.nodes.join(' · ')}</div>
+                {/if}
+                {#if printSummary.groups.length > 0}
+                  <div class="diagram-print-fallback-lines">{printSummary.groups.join('\n')}</div>
+                {/if}
+                {#if printSummary.edges.length > 0}
+                  <div class="diagram-print-fallback-lines">{printSummary.edges.join('\n')}</div>
+                {/if}
+                {#if printSummary.states.length > 0}
+                  <div class="diagram-print-fallback-lines">{printSummary.states.join('\n')}</div>
+                {/if}
+              </div>
+            {/if}
           </div>
         {/if}
       </div>
@@ -155,3 +269,44 @@
     </DiagramPresentation>
   {/if}
 </NodeViewWrapper>
+
+<style>
+  .diagram-deferred-placeholder {
+    width: 100%;
+    border-radius: var(--radius-medium);
+    background: hsl(var(--muted) / 0.18);
+  }
+
+  .diagram-print-fallback {
+    display: none;
+  }
+
+  @media print {
+    .diagram-deferred-placeholder {
+      display: none;
+    }
+
+    .diagram-print-fallback {
+      display: block;
+      padding: var(--space-3);
+      border: 1px solid hsl(var(--border));
+      border-radius: var(--radius-medium);
+      font-family: var(--font-ui);
+      font-size: 0.75rem;
+      line-height: 1.5;
+    }
+
+    .diagram-print-fallback-title {
+      font-weight: 600;
+    }
+
+    .diagram-print-fallback-nodes {
+      margin-top: var(--space-1);
+    }
+
+    .diagram-print-fallback-lines {
+      margin-top: var(--space-1);
+      white-space: pre-wrap;
+    }
+  }
+</style>

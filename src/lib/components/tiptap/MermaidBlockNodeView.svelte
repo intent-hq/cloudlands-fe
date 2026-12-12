@@ -8,10 +8,17 @@
   import Fa from 'svelte-fa';
   import { faPencil, faExpand, faCode } from '@fortawesome/free-solid-svg-icons';
   import { slide } from '$lib/motion';
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { selectIsDarkTheme } from '$store/renderer/slices/theme/theme-selectors';
   import DiagramPresentation from '$lib/components/diagrams/DiagramPresentation.svelte';
   import { serializeDiagramSvg } from '$lib/components/diagrams/diagram-export';
+  import {
+    diagramHeightCacheKey,
+    estimateMermaidDiagramHeight,
+    getCachedDiagramHeight,
+    getNoteDiagramController,
+    recordDiagramHeight,
+  } from '$lib/components/diagrams/note-diagram-admission';
   import { toast } from '$lib/components/ui/toast';
   import MermaidRenderer, {
     type MermaidRenderState,
@@ -28,6 +35,36 @@
 
   // Extract mermaid code from node attributes
   let savedCode = $derived<string>(node?.attrs?.code || '');
+
+  const admissionController = untrack(() => getNoteDiagramController(editor?.options?.element));
+  let admitted = $state(
+    untrack(
+      () =>
+        !admissionController ||
+        admissionController.isAdmitAllActive() ||
+        !decodeBase64(savedCode).trim(),
+    ),
+  );
+  let hostElement = $state<HTMLElement>();
+
+  function admitNow() {
+    if (admitted) return;
+    if (admissionController && hostElement) {
+      admissionController.admitNow(hostElement);
+    }
+    admitted = true;
+  }
+
+  $effect(() => {
+    const target = hostElement;
+    if (!admissionController || admitted || !target) return;
+    return admissionController.register({
+      element: target,
+      admit: () => {
+        admitted = true;
+      },
+    });
+  });
 
   // Exposed on the wrapper so tiptap-editor.css can keep failed renders in
   // the prose column instead of the wide diagram lane.
@@ -84,6 +121,8 @@
     e.stopPropagation();
     e.preventDefault();
     cancelPendingFullscreen();
+    const wasDeferred = !admitted;
+    if (wasDeferred) admitNow();
     const opener = e.currentTarget as HTMLElement;
     const container = diagramContainerEl;
     const source = displayCode;
@@ -110,7 +149,7 @@
     };
 
     if (
-      renderState !== 'rendered' ||
+      (!wasDeferred && renderState !== 'rendered') ||
       presentation?.dataset.diagramPresentationSettled !== 'false'
     ) {
       open();
@@ -160,6 +199,7 @@
 
   function toggleSource(e: MouseEvent) {
     cancelPendingFullscreen();
+    admitNow();
     e.stopPropagation();
     e.preventDefault();
     showSource = !showSource;
@@ -173,6 +213,44 @@
 
   // Whether we have unsaved changes
   let hasChanges = $derived(editCode !== originalCode);
+
+  let decodedSavedCode = $derived(decodeBase64(savedCode));
+  let heightCacheKey = $derived(diagramHeightCacheKey('mermaid', decodedSavedCode));
+  let estimatedHeight = $derived(
+    getCachedDiagramHeight(heightCacheKey) ?? estimateMermaidDiagramHeight(decodedSavedCode),
+  );
+
+  $effect(() => {
+    if (!admitted && !decodedSavedCode.trim()) {
+      admitNow();
+    }
+  });
+
+  $effect(() => {
+    if (!admitted || (renderState !== 'rendered' && renderState !== 'error')) return;
+    const presentation = hostElement;
+    const container = diagramContainerEl;
+    const key = heightCacheKey;
+    if (!presentation || !container || !key) return;
+    let recorded = false;
+    const record = () => {
+      if (recorded) return;
+      if (presentation.dataset.diagramPresentationSettled !== 'true') return;
+      const height = container.getBoundingClientRect().height;
+      if (height > 0) {
+        recorded = true;
+        recordDiagramHeight(key, height);
+        observer.disconnect();
+      }
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(presentation, {
+      attributes: true,
+      attributeFilter: ['data-diagram-presentation-settled'],
+    });
+    record();
+    return () => observer.disconnect();
+  });
 
   // The code to render in the diagram
   let displayCode = $derived(
@@ -202,6 +280,7 @@
 
   async function openCodeView(e: MouseEvent) {
     cancelPendingFullscreen();
+    admitNow();
     // Prevent the click from selecting text or triggering bubble menu
     e.stopPropagation();
     e.preventDefault();
@@ -269,7 +348,13 @@
 </script>
 
 <NodeViewWrapper class="mermaid-block-wrapper" data-drag-handle data-render-state={renderState}>
-  <DiagramPresentation kind="mermaid" selected={Boolean(selected)} actionsInTopMargin>
+  <DiagramPresentation
+    kind="mermaid"
+    selected={Boolean(selected)}
+    actionsInTopMargin
+    deferred={!admitted}
+    bind:rootElement={hostElement}
+  >
     {#snippet actions()}
       {#if !showCode}
         {#if isEditable}
@@ -314,13 +399,27 @@
 
     <div class="mermaid-note-content" class:dark-mode={$isDarkTheme}>
       <div bind:this={diagramContainerEl}>
-        <MermaidRenderer
-          code={displayCode}
-          showExpandButton={false}
-          showSourceButton={false}
-          showSource={showSource && !isEditable}
-          onRenderStateChange={(state) => (renderState = state)}
-        />
+        {#if admitted}
+          <MermaidRenderer
+            code={displayCode}
+            showExpandButton={false}
+            showSourceButton={false}
+            showSource={showSource && !isEditable}
+            onRenderStateChange={(state) => (renderState = state)}
+          />
+        {:else}
+          <div
+            class="mermaid-deferred-placeholder"
+            data-diagram-deferred="true"
+            aria-busy="true"
+            style:min-height="{estimatedHeight}px"
+          ></div>
+        {/if}
+        {#if (!admitted || renderState === 'pending') && decodedSavedCode.trim()}
+          <pre class="mermaid-print-fallback" data-diagram-print-fallback="true"><code
+              >{decodedSavedCode}</code
+            ></pre>
+        {/if}
       </div>
 
       {#if showCode}
@@ -383,6 +482,12 @@
 <style>
   .mermaid-block-wrapper {
     display: block;
+  }
+
+  .mermaid-deferred-placeholder {
+    width: 100%;
+    border-radius: var(--radius-medium);
+    background: hsl(var(--muted) / 0.18);
   }
 
   .fullscreen-diagram {
@@ -562,5 +667,28 @@
   }
   .mermaid-note-content:not(.dark-mode) :global(.hljs-strong) {
     font-weight: bold;
+  }
+
+  .mermaid-print-fallback {
+    display: none;
+  }
+
+  @media print {
+    .mermaid-deferred-placeholder {
+      display: none;
+    }
+
+    .mermaid-print-fallback {
+      display: block;
+      margin: 0;
+      padding: var(--space-3);
+      border: 1px solid hsl(var(--border));
+      border-radius: var(--radius-medium);
+      font-family: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.75rem;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
   }
 </style>

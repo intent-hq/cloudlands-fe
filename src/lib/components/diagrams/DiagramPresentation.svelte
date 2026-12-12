@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { scheduleLayoutRead, scheduleLayoutWrite } from '$lib/utils/layout-phases';
   import DiagramActionsMenu from './DiagramActionsMenu.svelte';
 
@@ -14,6 +14,10 @@
     selected?: boolean;
     exportable?: boolean;
     fileName?: string;
+    /** True while an offscreen note diagram waits on progressive admission. */
+    deferred?: boolean;
+    /** Optional ref to the presentation root `<section>` for IntersectionObserver registration. */
+    rootElement?: HTMLElement;
   }
 
   let {
@@ -26,6 +30,8 @@
     selected = false,
     exportable = true,
     fileName,
+    deferred = false,
+    rootElement = $bindable(),
   }: Props = $props();
   let contentElement: HTMLDivElement | undefined = $state();
   let noteWidth = $state<number>();
@@ -34,95 +40,134 @@
   // presentation measurement and its Svelte style update to have completed.
   let presentationSettled = $state(false);
   let initializing = $state(false);
+  let wasDeferred = false;
 
-  onMount(() => {
-    const lane = contentElement?.closest<HTMLElement>('.node-mermaidBlock, .node-diagram_block');
-    const prose = lane?.parentElement;
-    if (!lane || !prose?.matches('.tiptap-editor.ProseMirror') || !contentElement) {
-      presentationSettled = true;
-      return;
-    }
+  $effect(() => {
     const content = contentElement;
-    initializing = true;
-    let intrinsic = 0;
-    let revision = 0;
-    let disposed = false;
-    let cancelRead: (() => void) | undefined;
-    let cancelWrite: (() => void) | undefined;
-    const measureWidth = () => {
-      cancelRead = undefined;
-      const measuredRevision = revision;
-      const custom = content.querySelector<HTMLElement>('[data-diagram-intrinsic-width]');
-      const svg = content.querySelector<SVGSVGElement>('.mermaid-svg > svg');
-      // Read authored/layout dimensions, never the fitted screen rectangle: fitting
-      // into this presentation must not feed back into its preferred width.
-      if (custom?.dataset.diagramSettled === 'true') {
-        intrinsic = Number(custom.dataset.diagramIntrinsicWidth);
-      } else if (svg?.dataset.layoutSettled === 'true') {
-        intrinsic = svg.viewBox.baseVal.width + 16;
-      } else if (!custom && !svg) {
-        intrinsic = 0;
-      }
-      const laneWidth = lane.clientWidth;
-      const proseWidth = prose.clientWidth;
-      const nextNoteWidth = Math.min(laneWidth, Math.max(proseWidth, intrinsic));
-      const nextControlsWidth = Math.min(laneWidth, proseWidth);
-      const childSettled = custom
-        ? custom.dataset.diagramSettled === 'true'
-        : svg
-          ? svg.dataset.layoutSettled === 'true'
-          : !content.querySelector('[data-render-settled="false"]');
-      cancelWrite = scheduleLayoutWrite(() => {
-        if (disposed || revision !== measuredRevision) return;
-        cancelWrite = undefined;
-        const widthChanged = noteWidth !== nextNoteWidth;
-        noteWidth = nextNoteWidth;
-        controlsWidth = nextControlsWidth;
-        // Publish the marker in the same Svelte DOM flush as these dimensions.
-        presentationSettled = childSettled;
-        if (initializing && childSettled && laneWidth > 0 && proseWidth > 0) {
-          // Let the fitted width reach the child before the first visible frame.
-          if (widthChanged) cancelRead ??= scheduleLayoutRead(measureWidth);
-          else initializing = false;
-        }
-      });
-    };
-    const updateWidth = () => {
-      revision += 1;
+    if (deferred) {
+      wasDeferred = true;
       presentationSettled = false;
-      cancelWrite?.();
-      cancelWrite = undefined;
-      // SVG mutations arrive throughout layout. Measure once with the other
-      // note diagrams, before any presentation writes dirty the document again.
-      cancelRead ??= scheduleLayoutRead(measureWidth);
-    };
-    const resize = new ResizeObserver(updateWidth);
-    resize.observe(lane);
-    resize.observe(prose);
-    const mutation = new MutationObserver(updateWidth);
-    mutation.observe(content, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: [
-        'data-diagram-settled',
-        'data-diagram-intrinsic-width',
-        'data-layout-settled',
-        'data-render-settled',
-      ],
+      initializing = false;
+      if (!content) return;
+      return untrack(() => {
+        const lane = content.closest<HTMLElement>('.node-mermaidBlock, .node-diagram_block');
+        const prose = lane?.parentElement;
+        if (!lane || !prose?.matches('.tiptap-editor.ProseMirror')) return;
+        let disposed = false;
+        let cancelWrite: (() => void) | undefined;
+        const cancelRead = scheduleLayoutRead(() => {
+          const laneWidth = lane.clientWidth;
+          const proseWidth = prose.clientWidth;
+          const nextWidth = Math.min(laneWidth, proseWidth);
+          if (nextWidth <= 0) return;
+          cancelWrite = scheduleLayoutWrite(() => {
+            if (disposed) return;
+            cancelWrite = undefined;
+            if (noteWidth === undefined) noteWidth = nextWidth;
+            controlsWidth = nextWidth;
+          });
+        });
+        return () => {
+          disposed = true;
+          cancelRead();
+          cancelWrite?.();
+        };
+      });
+    }
+    if (!content) return;
+    return untrack(() => {
+      const lane = content.closest<HTMLElement>('.node-mermaidBlock, .node-diagram_block');
+      const prose = lane?.parentElement;
+      if (!lane || !prose?.matches('.tiptap-editor.ProseMirror')) {
+        presentationSettled = true;
+        return;
+      }
+      // Only hide/inert on initial non-deferred mount; post-reveal admission of
+      // a deferred diagram must not flash opacity:0 or drop focus (e.g. Edit code).
+      if (!wasDeferred) {
+        initializing = true;
+      }
+      let intrinsic = 0;
+      let revision = 0;
+      let disposed = false;
+      let cancelRead: (() => void) | undefined;
+      let cancelWrite: (() => void) | undefined;
+      const measureWidth = () => {
+        cancelRead = undefined;
+        const measuredRevision = revision;
+        const custom = content.querySelector<HTMLElement>('[data-diagram-intrinsic-width]');
+        const svg = content.querySelector<SVGSVGElement>('.mermaid-svg > svg');
+        // Read authored/layout dimensions, never the fitted screen rectangle: fitting
+        // into this presentation must not feed back into its preferred width.
+        if (custom?.dataset.diagramSettled === 'true') {
+          intrinsic = Number(custom.dataset.diagramIntrinsicWidth);
+        } else if (svg?.dataset.layoutSettled === 'true') {
+          intrinsic = svg.viewBox.baseVal.width + 16;
+        } else if (!custom && !svg) {
+          intrinsic = 0;
+        }
+        const laneWidth = lane.clientWidth;
+        const proseWidth = prose.clientWidth;
+        const nextNoteWidth = Math.min(laneWidth, Math.max(proseWidth, intrinsic));
+        const nextControlsWidth = Math.min(laneWidth, proseWidth);
+        const childSettled = custom
+          ? custom.dataset.diagramSettled === 'true'
+          : svg
+            ? svg.dataset.layoutSettled === 'true'
+            : !content.querySelector('[data-render-settled="false"]');
+        cancelWrite = scheduleLayoutWrite(() => {
+          if (disposed || revision !== measuredRevision) return;
+          cancelWrite = undefined;
+          const widthChanged = noteWidth !== nextNoteWidth;
+          noteWidth = nextNoteWidth;
+          controlsWidth = nextControlsWidth;
+          // Publish the marker in the same Svelte DOM flush as these dimensions.
+          presentationSettled = childSettled;
+          if (initializing && childSettled && laneWidth > 0 && proseWidth > 0) {
+            // Let the fitted width reach the child before the first visible frame.
+            if (widthChanged) cancelRead ??= scheduleLayoutRead(measureWidth);
+            else initializing = false;
+          }
+        });
+      };
+      const updateWidth = () => {
+        revision += 1;
+        presentationSettled = false;
+        cancelWrite?.();
+        cancelWrite = undefined;
+        // SVG mutations arrive throughout layout. Measure once with the other
+        // note diagrams, before any presentation writes dirty the document again.
+        cancelRead ??= scheduleLayoutRead(measureWidth);
+      };
+      const resize = new ResizeObserver(updateWidth);
+      resize.observe(lane);
+      resize.observe(prose);
+      const mutation = new MutationObserver(updateWidth);
+      mutation.observe(content, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: [
+          'data-diagram-settled',
+          'data-diagram-intrinsic-width',
+          'data-layout-settled',
+          'data-render-settled',
+        ],
+      });
+      updateWidth();
+      return () => {
+        disposed = true;
+        resize.disconnect();
+        mutation.disconnect();
+        cancelRead?.();
+        cancelWrite?.();
+      };
     });
-    updateWidth();
-    return () => {
-      disposed = true;
-      resize.disconnect();
-      mutation.disconnect();
-      cancelRead?.();
-      cancelWrite?.();
-    };
   });
 </script>
 
 <section
+  bind:this={rootElement}
   class="diagram-presentation"
   class:selected
   class:initializing
@@ -131,6 +176,7 @@
   data-diagram-presentation
   data-diagram-presentation-settled={presentationSettled}
   data-diagram-presentation-initializing={initializing}
+  data-diagram-presentation-deferred={deferred ? 'true' : undefined}
   data-diagram-kind={kind}
   style:width={noteWidth === undefined ? undefined : `${noteWidth}px`}
   style:min-width={noteWidth === undefined ? undefined : '0'}
@@ -142,14 +188,14 @@
     </header>
   {/if}
 
-  {#if !rendererOwnsActions && (actions || exportable)}
+  {#if !rendererOwnsActions && (actions || (exportable && !deferred))}
     <div
       class="diagram-presentation-actions"
       class:actions-in-top-margin={actionsInTopMargin}
       data-diagram-presentation-actions
     >
       {@render actions?.()}
-      {#if exportable}
+      {#if exportable && !deferred}
         <DiagramActionsMenu
           container={contentElement}
           {fileName}
@@ -185,6 +231,10 @@
 
   .diagram-presentation.initializing {
     opacity: 0;
+  }
+
+  .diagram-presentation[data-diagram-presentation-deferred='true'] {
+    width: 100%;
   }
 
   :global([data-diagram-presentation] [data-diagram-presentation]) {
