@@ -211,6 +211,36 @@ async function checkTools(app, page, userDataDir, url) {
   }
   if (process.env.BENCH_NARROW_TOOL) {
     assert(process.env.BENCH_COLLAPSE_TOOL);
+    const editor = chatPanel
+      .locator('.tab-content-wrapper[aria-hidden=false] .tiptap[contenteditable=true]:visible')
+      .first();
+    await editor.click({ timeout: 5000 });
+    assert.equal((await editor.innerText()).trim(), '');
+    await page.keyboard.insertText('Unsent narrow chat draft');
+    try {
+      await resize(800, 600);
+      await terminal.waitFor({ state: 'hidden', timeout: 5000 });
+      assert(await editor.evaluate((node) => node === document.activeElement));
+      assert.equal((await editor.innerText()).trim(), 'Unsent narrow chat draft');
+      if (process.env.BENCH_TOOLS_SCREENSHOT)
+        await page.screenshot({
+          path: process.env.BENCH_TOOLS_SCREENSHOT + '.chat.png',
+          animations: 'disabled',
+        });
+      await resize(...originalSize);
+      await terminal.waitFor({ timeout: 5000 });
+      assert(await editor.evaluate((node) => node === document.activeElement));
+      assert.equal((await editor.innerText()).trim(), 'Unsent narrow chat draft');
+      console.log('Chat retained focus and unsent text through narrow and wide layouts.');
+    } finally {
+      if (
+        (await editor.isVisible()) &&
+        (await editor.innerText()).trim() === 'Unsent narrow chat draft'
+      )
+        await editor.fill('');
+    }
+    await terminal.focus();
+    await toolPanel.locator('[role=tab][aria-selected=true]').first().click({ timeout: 5000 });
     await resize(800, 600);
     await workspace.locator('[data-bench-tool-overlay]').waitFor({ timeout: 5000 });
     const box = await toolPanel.boundingBox();
