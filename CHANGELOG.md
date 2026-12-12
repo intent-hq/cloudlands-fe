@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.460.12](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.11...v2.460.12) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.440 ([#5774](https://github.com/intent-hq/cloudlands-fe/issues/5774)) ([cb68ce4](https://github.com/intent-hq/cloudlands-fe/commit/cb68ce49277ee4a5c2676caba3b028cf64a6fdd5))
+* **models:** retry empty warning catalogs and show Log in on auth-required ([#5763](https://github.com/intent-hq/cloudlands-fe/issues/5763)) ([7be7896](https://github.com/intent-hq/cloudlands-fe/commit/7be7896c37dc1cefa68ae37b551d304642f79d58))
+
 ## [2.460.11](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.10...v2.460.11) (2026-12-12)
 
 
