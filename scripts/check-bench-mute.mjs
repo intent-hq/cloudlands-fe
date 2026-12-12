@@ -43,17 +43,31 @@ export default async function checkBenchMute({ page }) {
   await openMenu();
   assert.equal(await follow.getAttribute('aria-checked'), 'true');
   assert.equal(await mute.getAttribute('aria-checked'), 'false');
-  await choose(page.getByRole('menuitem', { name: 'Snooze 1 hour', exact: true }));
+  const snooze = page.getByRole('menuitem', { name: 'Snooze 1 hour', exact: true });
+  const resume = page.getByRole('menuitem', { name: 'Bring back', exact: true });
+  const clock = current.getByTitle(/^Snooze 1 hour/);
+  await choose(snooze);
   await page.reload();
+  await clock.waitFor({ timeout: 20000 });
   await openMenu();
   assert.equal(await follow.getAttribute('aria-checked'), 'true');
   assert.equal(await mute.getAttribute('aria-checked'), 'false');
-  await choose(page.getByRole('menuitem', { name: 'Bring back', exact: true }));
+  await choose(resume);
+  await clock.waitFor({ state: 'detached', timeout: 5000 });
+  await page.clock.install();
   await openMenu();
-  await page
-    .getByRole('menuitem', { name: 'Snooze 1 hour', exact: true })
-    .waitFor({ timeout: 5000 });
+  await choose(snooze);
+  await clock.waitFor({ timeout: 5000 });
+  await page.clock.fastForward('59:00');
+  assert(await clock.isVisible());
+  await page.clock.fastForward('02:00');
+  await clock.waitFor({ state: 'detached', timeout: 5000 });
+  await openMenu();
+  await snooze.waitFor({ timeout: 5000 });
+  assert.equal(await follow.getAttribute('aria-checked'), 'true');
+  assert.equal(await mute.getAttribute('aria-checked'), 'false');
   await choose(follow);
+  console.log('Snooze was active after 59 minutes and expired automatically by minute 61.');
   console.log('Workspace snooze survived reload and resumed without changing mute or follow.');
   console.log('Mute survived reload on one workspace and unmute preserved its follow setting.');
 }
