@@ -1,4 +1,4 @@
-import { benchMembershipKey } from './bench-sections-slice';
+import { benchActivity, benchMembershipKey, type BenchSectionsState } from './bench-sections-slice';
 import type { RemoteRow } from './bench-remote';
 import type { BenchSummary } from '$shared/types/bench';
 import { store } from '$store/renderer/store';
@@ -17,14 +17,20 @@ function hasUpdate(status: BenchSummary) {
   );
 }
 
-export function remoteInbox(rows: RemoteRow[], following: Record<string, boolean> = {}) {
+export function remoteInbox(rows: RemoteRow[], preferences: BenchSectionsState) {
   return rows.flatMap((row) => {
     const status = row.status;
     const request =
       status.displayStatus === 'needs_attention' ||
       status.displayStatus === 'blocked' ||
       status.displayStatus === 'failed';
-    if (!request && !(hasUpdate(status) && following[benchMembershipKey(row.connection, row.id)]))
+    if (
+      !request &&
+      !(
+        hasUpdate(status) &&
+        benchActivity(preferences, benchMembershipKey(row.connection, row.id)).updates
+      )
+    )
       return [];
     return [{ row, update: !request }];
   });
@@ -72,9 +78,10 @@ export const selectBenchInbox = store.createSelector((state) => {
             })),
           ...(!count &&
           hasUpdate(workspace) &&
-          state.benchSections.following?.[
-            benchMembershipKey(state.connections.windowBackendId, workspace.id)
-          ]
+          benchActivity(
+            state.benchSections,
+            benchMembershipKey(state.connections.windowBackendId, workspace.id),
+          ).updates
             ? [
                 {
                   id: JSON.stringify([

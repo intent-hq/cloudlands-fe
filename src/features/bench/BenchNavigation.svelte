@@ -4,6 +4,7 @@
   import { notify } from '$lib/components/patterns/notify';
   import {
     resolveBenchSection,
+    benchActivity,
     benchMembershipKey,
     setBenchSections,
     removeBenchSection,
@@ -21,6 +22,7 @@
     faChevronRight,
     faLayerGroup,
     faBell,
+    faBellSlash,
     faClock,
     faThumbtack,
     faGlobe,
@@ -137,14 +139,25 @@
     searchRow?.querySelector('button')?.focus();
   }
   const assistant = $derived(view !== 'workspace');
-  const unread = $derived([...$rows, ...remote].filter((row) => row.waiting));
+  const personal = store.createSelector((state) => state.benchSections)();
+  const connectionId = selectCurrentConnectionId();
   const order = createBenchOrder();
   const ordered = $derived(
     order(
-      [...$rows.map((row) => ({ ...row, connection: '', host: currentLabel })), ...remote],
+      [...$rows.map((row) => ({ ...row, connection: '', host: currentLabel })), ...remote].map(
+        (row) => ({
+          ...row,
+          ...benchActivity(
+            $personal,
+            benchMembershipKey(row.connection || $connectionId, row.id),
+            row.waiting,
+          ),
+        }),
+      ),
       active ? workspaceId : 'inactive:' + workspaceId,
     ),
   );
+  const unread = $derived(ordered.filter((row) => row.waiting));
   const needle = $derived(query.trim().toLocaleLowerCase());
   const matches = $derived(
     ordered.filter(
@@ -155,9 +168,7 @@
         ),
     ),
   );
-  const personal = store.createSelector((state) => state.benchSections)();
   const principal = selectPrincipalSnapshot();
-  const connectionId = selectCurrentConnectionId();
   const storageKey = $derived($principal ? 'bench.sections:' + $principal.principal.id : null);
   $effect(() => {
     const key = storageKey;
@@ -276,11 +287,12 @@
   function assignSection(connection: string, workspace: string, section: string) {
     const memberships = { ...$personal.memberships };
     const key = benchMembershipKey(connection || $connectionId, workspace);
-    if (section === 'follow') {
-      const following = { ...$personal.following };
-      if (following[key]) delete following[key];
-      else following[key] = true;
-      changeSections({ ...$personal, following });
+    if (section === 'follow' || section === 'mute') {
+      const field = section === 'follow' ? 'following' : 'muted';
+      const preferences = { ...$personal[field] };
+      if (preferences[key]) delete preferences[key];
+      else preferences[key] = true;
+      changeSections({ ...$personal, [field]: preferences });
       return;
     }
     if (section) memberships[key] = section;
@@ -576,6 +588,11 @@
                 style:font-weight={row.waiting ? 700 : undefined}
                 >{row.title || m.layout_workspaceTabStrip_untitled_label()}</span
               >
+              {#if row.muted}
+                <span title={m.bench_mute()} class="text-muted-foreground"
+                  ><Fa icon={faBellSlash} size="xs" /></span
+                >
+              {/if}
               {#if row.host}
                 <span class="max-w-[38%] truncate text-xs text-muted-foreground">{row.host}</span>
               {/if}
@@ -600,6 +617,12 @@
                         !!$personal.following?.[
                           benchMembershipKey(row.connection || $connectionId, row.id)
                         ],
+                    },
+                    {
+                      id: 'mute',
+                      kind: 'checkbox',
+                      label: m.bench_mute(),
+                      checked: row.muted,
                     },
                     {
                       id: '',

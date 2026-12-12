@@ -1,4 +1,5 @@
 {
+  "bench_mute": "Mute in Bench",
   "bench_switch_view": "Switch view between Default and Bench",
   "bench_once": "Group by title once",
   "bench_rule": "Title rule",

@@ -20,6 +20,7 @@
     selectCurrentConnectionId,
   } from '$store/renderer/slices/connections/connections-selectors';
   import { compareBenchRows } from './bench-order';
+  import { benchActivity, benchMembershipKey } from './bench-sections-slice';
 
   let {
     workspaceId = '',
@@ -59,17 +60,25 @@
     );
     return () => clearTimeout(timer);
   });
+  const connectionId = selectCurrentConnectionId();
   const {
     rows: remote,
     unavailable,
     reconnect,
-  } = remoteBenchRows(selectBackendConnections(), selectCurrentConnectionId(), scope);
-  const following = store.createSelector((state) => state.benchSections.following)();
-  const remoteItems = $derived(active ? remoteInbox($remote, $following) : []);
+  } = remoteBenchRows(selectBackendConnections(), connectionId, scope);
+  const personal = store.createSelector((state) => state.benchSections)();
+  const remoteItems = $derived(active ? remoteInbox($remote, $personal) : []);
   let navigation: BenchNavigation;
   const unread = $derived(
     [...$rows.map((row) => ({ ...row, connection: '', host: '' })), ...(active ? $remote : [])]
-      .filter((row) => row.waiting)
+      .filter(
+        (row) =>
+          benchActivity(
+            $personal,
+            benchMembershipKey(row.connection || $connectionId, row.id),
+            row.waiting,
+          ).waiting,
+      )
       .sort(compareBenchRows),
   );
   let destination = $state<'assistant' | 'unread' | 'inbox' | 'later' | null>(null);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  benchActivity,
   resolveBenchSection,
   benchMembershipKey,
   moveBenchSection,
@@ -8,6 +9,23 @@ import {
 } from './bench-sections-slice';
 
 describe('personal Bench sections', () => {
+  it('temporarily suppresses unread and followed updates only on the muted host', () => {
+    const key = benchMembershipKey('remote', 'same');
+    const other = benchMembershipKey('local', 'same');
+    const prefs = { following: { [key]: true, [other]: true }, muted: { [key]: true } };
+    expect(benchActivity(prefs, key, true)).toEqual({
+      muted: true,
+      waiting: false,
+      updates: false,
+    });
+    expect(benchActivity(prefs, other, true)).toEqual({
+      muted: false,
+      waiting: true,
+      updates: true,
+    });
+    expect(benchActivity({ following: prefs.following }, key, true).updates).toBe(true);
+    expect(benchActivity({}, key, false)).toEqual({ muted: false, waiting: false, updates: false });
+  });
   const state: BenchSectionsState = {
     sections: [
       { id: 'a', name: 'Focus' },

@@ -1,4 +1,5 @@
 {
+  "bench_mute": "Mettre en sourdine dans Bench",
   "bench_switch_view": "Basculer entre les vues par défaut et Bench",
   "bench_once": "Regrouper une fois par titre",
   "bench_rule": "Règle de titre",
