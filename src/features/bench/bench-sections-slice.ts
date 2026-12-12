@@ -4,6 +4,7 @@ import { createReducer } from '@themislib/themis/utils/store/create-reducer';
 export interface BenchSectionsState {
   following?: Record<string, boolean>;
   muted?: Record<string, boolean>;
+  snoozedUntil?: Record<string, number>;
   sections: { id: string; name: string; match?: string }[];
   memberships: Record<string, string>;
 }
@@ -13,12 +14,13 @@ export const benchSectionsReducer = createReducer<BenchSectionsState>(initialBen
 benchSectionsReducer.with(setBenchSections, (_state, { payload: [value] }) => value);
 
 export function benchActivity(
-  preferences: Pick<BenchSectionsState, 'following' | 'muted'>,
+  preferences: Pick<BenchSectionsState, 'following' | 'muted' | 'snoozedUntil'>,
   key: string,
   unread = false,
 ) {
   const muted = !!preferences.muted?.[key];
-  return { muted, waiting: unread && !muted, updates: !!preferences.following?.[key] && !muted };
+  const quiet = muted || !!preferences.snoozedUntil?.[key];
+  return { muted, waiting: unread && !quiet, updates: !!preferences.following?.[key] && !quiet };
 }
 
 export function resolveBenchSection(

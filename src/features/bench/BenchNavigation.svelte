@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { toggleBenchPreference } from './bench-preferences';
+  import {
+    toggleBenchPreference,
+    toggleWorkspaceSnooze,
+    expireWorkspaceSnoozes,
+  } from './bench-preferences';
   import { ActionMenu } from '$lib/components/patterns/action-menu';
   import { confirm, prompt } from '$lib/components/patterns/confirm';
   import { notify } from '$lib/components/patterns/notify';
@@ -191,6 +195,26 @@
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
   });
+  $effect(() => {
+    if (!active || !storageKey) return;
+    const state = $personal;
+    const next = expireWorkspaceSnoozes(state, Date.now());
+    if (next !== state) {
+      store.dispatch(setBenchSections(next));
+      return;
+    }
+    const until = Math.min(...Object.values(state.snoozedUntil ?? {}));
+    if (!Number.isFinite(until)) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function schedule() {
+      const remaining = until - Date.now();
+      if (remaining > 0) timer = setTimeout(schedule, Math.min(3600000, remaining));
+      else if ($personal === state)
+        store.dispatch(setBenchSections(expireWorkspaceSnoozes(state, Date.now())));
+    }
+    schedule();
+    return () => clearTimeout(timer);
+  });
   function saveSections(value: BenchSectionsState) {
     if (storageKey) safeLocalStorage.setJSON(storageKey, value);
     store.dispatch(setBenchSections(value));
@@ -289,6 +313,10 @@
   function assignSection(connection: string, workspace: string, section: string) {
     const memberships = { ...$personal.memberships };
     const key = benchMembershipKey(connection || $connectionId, workspace);
+    if (section === 'snooze') {
+      changeSections(toggleWorkspaceSnooze($personal, key, Date.now()));
+      return;
+    }
     if (section === 'follow' || section === 'mute') {
       const field = section === 'follow' ? 'following' : 'muted';
       changeSections(toggleBenchPreference($personal, field, [key]));
@@ -591,6 +619,8 @@
         {#each section.rows as row (JSON.stringify([row.connection, row.id]))}
           {@const status = resolveWorkspaceStatusState(row.status)}
           {@const selected = !row.connection && !assistant && row.id === id}
+          {@const until =
+            $personal.snoozedUntil?.[benchMembershipKey(row.connection || $connectionId, row.id)]}
           <div
             class="group/row relative flex items-center [&>:first-child]:min-w-0 [&>:first-child]:flex-1"
           >
@@ -613,7 +643,14 @@
                 style:font-weight={row.waiting ? 700 : undefined}
                 >{row.title || m.layout_workspaceTabStrip_untitled_label()}</span
               >
-              {#if row.muted}
+              {#if until}
+                <span
+                  title={m.bench_inbox_snooze() + ' · ' + new Date(until).toLocaleTimeString()}
+                  class="text-muted-foreground"
+                >
+                  <Fa icon={faClock} size="xs" />
+                </span>
+              {:else if row.muted}
                 <span title={m.bench_mute()} class="text-muted-foreground"
                   ><Fa icon={faBellSlash} size="xs" /></span
                 >
@@ -648,6 +685,11 @@
                       kind: 'checkbox',
                       label: m.bench_mute(),
                       checked: row.muted,
+                    },
+                    {
+                      id: 'snooze',
+                      kind: 'action',
+                      label: until ? m.bench_inbox_resume() : m.bench_inbox_snooze(),
                     },
                     {
                       id: '',

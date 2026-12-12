@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { toggleBenchPreference } from './bench-preferences';
+import {
+  toggleBenchPreference,
+  toggleWorkspaceSnooze,
+  expireWorkspaceSnoozes,
+} from './bench-preferences';
 import {
   benchActivity,
   resolveBenchSection,
@@ -10,6 +14,25 @@ import {
 } from './bench-sections-slice';
 
 describe('personal Bench sections', () => {
+  it('resumes only expired workspaces and preserves manual mute and follow', () => {
+    const a = benchMembershipKey('local', 'same');
+    const b = benchMembershipKey('remote', 'same');
+    const before = {
+      sections: [],
+      memberships: {},
+      following: { [a]: true },
+      muted: { [b]: true },
+    };
+    const one = toggleWorkspaceSnooze(before, a, 100);
+    const both = toggleWorkspaceSnooze(one, b, 200);
+    expect(benchActivity(both, a, true)).toEqual({ waiting: false, updates: false, muted: false });
+    expect(expireWorkspaceSnoozes(both, 3600099)).toBe(both);
+    const resumed = expireWorkspaceSnoozes(both, 3600100);
+    expect(benchActivity(resumed, a, true)).toEqual({ waiting: true, updates: true, muted: false });
+    expect(resumed.snoozedUntil).toEqual({ [b]: 3600200 });
+    expect(benchActivity(toggleWorkspaceSnooze(resumed, b, 3600110), b, true).waiting).toBe(false);
+    expect(toggleWorkspaceSnooze(one, a, 500).snoozedUntil).toEqual({});
+  });
   it('applies a mixed section preference in one step without changing other hosts or follows', () => {
     const a = benchMembershipKey('remote', 'same');
     const b = benchMembershipKey('remote', 'another');

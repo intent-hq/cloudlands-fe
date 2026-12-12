@@ -43,6 +43,17 @@ export default async function checkBenchMute({ page }) {
   await openMenu();
   assert.equal(await follow.getAttribute('aria-checked'), 'true');
   assert.equal(await mute.getAttribute('aria-checked'), 'false');
+  await choose(page.getByRole('menuitem', { name: 'Snooze 1 hour', exact: true }));
+  await page.reload();
+  await openMenu();
+  assert.equal(await follow.getAttribute('aria-checked'), 'true');
+  assert.equal(await mute.getAttribute('aria-checked'), 'false');
+  await choose(page.getByRole('menuitem', { name: 'Bring back', exact: true }));
+  await openMenu();
+  await page
+    .getByRole('menuitem', { name: 'Snooze 1 hour', exact: true })
+    .waitFor({ timeout: 5000 });
   await choose(follow);
+  console.log('Workspace snooze survived reload and resumed without changing mute or follow.');
   console.log('Mute survived reload on one workspace and unmute preserved its follow setting.');
 }
