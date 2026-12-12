@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.459.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.459.0...v2.459.1) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** prevent duplicate each keys on mid-turn live request wakes ([#5735](https://github.com/intent-hq/cloudlands-fe/issues/5735)) ([733bbfd](https://github.com/intent-hq/cloudlands-fe/commit/733bbfd3e9baacc70f93ae7e5fef2cf87689d007))
+
 ## [2.459.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.458.2...v2.459.0) (2026-12-12)
 
 
