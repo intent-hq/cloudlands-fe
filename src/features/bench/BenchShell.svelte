@@ -17,9 +17,11 @@
   import { remoteBenchRows } from './bench-remote';
   import {
     selectBackendConnections,
+    selectCurrentConnection,
     selectCurrentConnectionId,
   } from '$store/renderer/slices/connections/connections-selectors';
-  import { compareBenchRows } from './bench-order';
+  import { createUnreadOrder } from './bench-order';
+  import { formatConnectionLabel } from '$lib/utils/connection-label';
   import { benchActivity, benchMembershipKey } from './bench-sections-slice';
 
   let {
@@ -69,17 +71,28 @@
   const personal = store.createSelector((state) => state.benchSections)();
   const remoteItems = $derived(active ? remoteInbox($remote, $personal) : []);
   let navigation: BenchNavigation;
+  const currentHost = selectCurrentConnection();
+  const currentLabel = $derived(
+    $currentHost && !$currentHost.isLocal
+      ? formatConnectionLabel($currentHost)
+      : m.layout_daemonStatus_localConnection_label(),
+  );
+  let orderUnread = $state.raw(createUnreadOrder());
   const unread = $derived(
-    [...$rows.map((row) => ({ ...row, connection: '', host: '' })), ...(active ? $remote : [])]
-      .filter(
+    orderUnread(
+      [
+        ...$rows.map((row) => ({ ...row, connection: '', host: currentLabel })),
+        ...(active ? $remote : []),
+      ].filter(
         (row) =>
           benchActivity(
             $personal,
             benchMembershipKey(row.connection || $connectionId, row.id),
             row.waiting,
           ).waiting,
-      )
-      .sort(compareBenchRows),
+      ),
+      active ? JSON.stringify([$scope, $connectionId, workspaceId]) : null,
+    ),
   );
   let destination = $state<'assistant' | 'unread' | 'inbox' | 'later' | null>(null);
   const view = $derived(
@@ -87,6 +100,7 @@
   );
   $effect(() => {
     showingWorkspace = view === 'workspace';
+    if (!active || view !== 'unread') orderUnread = createUnreadOrder();
     if (!active || ($collaboratorOnly && destination === 'assistant')) destination = null;
   });
 </script>
@@ -130,16 +144,26 @@
             variant="ghost"
             size="sm"
             class="w-full justify-start font-semibold"
-            title={row.host || row.title}
+            title={row.title + ' · ' + row.host}
             onclick={() => {
               if (row.connection)
                 return void navigation.openRemote(row.connection, row.id, row.host);
               destination = null;
               void openAndShowWorkspace(row.id, { query: { bench: '1' } });
-            }}>{row.title}</Button
+            }}
           >
+            <span class="truncate">{row.title}</span>
+            {#if row.connection || $remote.length}
+              <span class="ml-auto max-w-[38%] truncate text-xs font-normal text-muted-foreground"
+                >{row.host}</span
+              >
+            {/if}
+          </Button>
         {:else}
-          <h2 class="text-ui text-muted-foreground mt-3 mb-1">{row.title}</h2>
+          <h2 class="text-ui text-muted-foreground mt-3 mb-1 truncate">
+            {row.title}{#if $remote.length}
+              · {row.host}{/if}
+          </h2>
           {#each row.unread as agent (agent.id)}
             <Button
               variant="ghost"

@@ -1,5 +1,20 @@
 import { expect, it } from 'vitest';
-import { compareBenchRows, createBenchOrder } from './bench-order';
+import { compareBenchRows, createBenchOrder, createUnreadOrder } from './bench-order';
+
+it('appends unread arrivals until reopening and forgets rows that leave the list', () => {
+  const order = createUnreadOrder();
+  const a = { connection: 'a', id: 'one', sent: 3, waiting: true };
+  const b = { ...a, connection: 'b', sent: 1 };
+  const c = { ...a, id: 'two', sent: 6 };
+  expect(order([b, a], 'a')).toEqual([a, b]);
+  const updated = { ...b, sent: 5 };
+  expect(order([updated, c, a], 'a')).toEqual([a, updated, c]);
+  expect(order([c, a], 'a')).toEqual([a, c]);
+  expect(order([c, updated, a], 'a')).toEqual([a, c, updated]);
+  expect(order([a, updated, c], null)).toEqual([]);
+  expect(order([a, updated, c], 'a')).toEqual([c, updated, a]);
+  expect(order([a, b], 'b')).toEqual([a, b]);
+});
 
 it('keeps live changes in place until navigation, including identical ids on different hosts', () => {
   const order = createBenchOrder();
