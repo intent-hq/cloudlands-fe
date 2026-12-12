@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentMessage } from '$shared/types';
 import { composeTranscript } from '../chat-scrollback-composition';
-import { hideFailureEcho, isFailureEchoBlock, projectFailureTranscript } from '../failure-transcript';
+import {
+  hideFailureEcho,
+  isFailureEchoBlock,
+  projectFailureTranscript,
+} from '../failure-transcript';
 
 const notice = (id: string, seq: number, appMessageId?: string): AgentMessage => ({
   id,

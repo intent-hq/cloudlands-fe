@@ -9,7 +9,15 @@ export interface FailureRecord {
   timestamp: AgentMessage['timestamp'];
   /** The provider's copy of this failure saved as a reply just before the notice. */
   echoMessageId?: string;
+  /** The same copy as the last reply text of a turn that also did work. */
+  echoBlock?: { messageId: string; text: string };
 }
+
+/**
+ * The daemon's live `agent:failed` error is the bare adapter error. The saved
+ * stop reason and notice wrap the same error in this prefix.
+ */
+const PROMPT_FAILED_WRAPPER = 'internal error: session/prompt failed: ';
 
 interface FailureHistoryRun {
   key: string;
@@ -80,6 +88,22 @@ function isFailureEcho(message: AgentMessage, next: AgentMessage | undefined): b
 }
 
 /**
+ * The last reply text of a turn that also did work, when the next notice
+ * already says it. Work after that text means the turn went on: no echo.
+ */
+function trailingFailureEcho(message: AgentMessage, next: AgentMessage | undefined): string | null {
+  if (message.role !== 'assistant' || !next || next.seq !== (message.seq ?? NaN) + 1) return null;
+  if (next.agentId && message.agentId && next.agentId !== message.agentId) return null;
+  const notice = getAttentionNotice(next);
+  if (notice?.kind !== 'turn-failure') return null;
+  const last = message.contentBlocks?.findLast(
+    (block) => block.type !== 'text' || (block.text ?? '').trim(),
+  );
+  const text = last?.type === 'text' ? (last.text ?? '').trim() : '';
+  return text && notice.reason.includes(text) ? text : null;
+}
+
+/**
  * Pure display projection. Does not schedule retries, grant permissions, or change messages.
  * Persisted notices have no turn/submission ID. Keep history in place and separate from
  * current recovery: never infer request identity from text, proximity, or a nearby user row.
@@ -91,6 +115,7 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
   let previous: AgentMessage | undefined;
   let run: FailureHistoryRun | undefined;
   let echo: AgentMessage | undefined;
+  let echoBlock: FailureRecord['echoBlock'];
   const isContiguous = (before: AgentMessage | undefined, after: AgentMessage) =>
     before?.seq !== undefined &&
     after.seq !== undefined &&
@@ -133,8 +158,13 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
     }
     const echoMessageId = echo?.id;
     echo = undefined;
+    const noticeEchoBlock = echoBlock;
+    echoBlock = undefined;
     if (notice?.kind !== 'turn-failure') {
       run = undefined;
+      const text =
+        input.foldEchoes && !atSegmentEdge ? trailingFailureEcho(message, nextInSlice) : null;
+      if (text) echoBlock = { messageId: message.id, text };
     } else {
       // Missing rows may contain a request or partial work. Never bridge their gap.
       const contiguous = isContiguous(previous, message);
@@ -153,6 +183,7 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
         reason: notice.reason,
         timestamp: message.timestamp,
         ...(echoMessageId ? { echoMessageId } : {}),
+        ...(noticeEchoBlock ? { echoBlock: noticeEchoBlock } : {}),
       });
       run.recordedFailureCount += 1;
     }
@@ -180,19 +211,22 @@ export function deriveFailureSummary(input: FailureSummaryInput) {
   const queueRecovery = [...queueGroups.values()];
   const session = input.session?.id === input.agentId ? input.session : undefined;
   const sessionFailed = session?.status === AgentStatus.Error;
-  const error = input.transientError || (sessionFailed ? session.stopReason || null : null);
+  const stopReason = sessionFailed ? session.stopReason || null : null;
+  const error = input.transientError || stopReason;
   const needsFallbackReason = sessionFailed && !error;
-  const timestamp =
-    sessionFailed && (!input.transientError || input.transientError === session.stopReason)
-      ? session.stopReasonTimestamp
-      : undefined;
+  const errorIsStopReason =
+    !input.transientError ||
+    input.transientError === stopReason ||
+    PROMPT_FAILED_WRAPPER + input.transientError === stopReason;
+  const timestamp = sessionFailed && errorIsStopReason ? session.stopReasonTimestamp : undefined;
   const identity = timestamp ? timestampIdentity(timestamp) : null;
   const matching =
-    identity && error && error === session?.stopReason
+    identity && stopReason
       ? history
           .flatMap((entry) => entry.records)
           .filter(
-            (record) => record.reason === error && timestampIdentity(record.timestamp) === identity,
+            (record) =>
+              record.reason === stopReason && timestampIdentity(record.timestamp) === identity,
           )
       : [];
   // A single exact saved timestamp + reason is evidence of the same terminal event.

@@ -73,10 +73,10 @@
     usageLimit
       ? `internal error: session/prompt failed: ${usageLimitError}`
       : signIn
-      ? 'session/prompt: provider "claude-code" (Anthropic Claude Code) is not authenticated — run "claude auth login" in a terminal, then retry. Note: signing into the Claude desktop app does not carry over to the CLI — run "claude" in a terminal, then "/login".'
-      : longError
-        ? `Failed to load workspace requirements: ${'unbroken-provider-diagnostic-'.repeat(32)}\nOriginal backend diagnostic retained.`
-        : 'Failed to load workspace requirements: workspace service unavailable',
+        ? 'session/prompt: provider "claude-code" (Anthropic Claude Code) is not authenticated — run "claude auth login" in a terminal, then retry. Note: signing into the Claude desktop app does not carry over to the CLI — run "claude" in a terminal, then "/login".'
+        : longError
+          ? `Failed to load workspace requirements: ${'unbroken-provider-diagnostic-'.repeat(32)}\nOriginal backend diagnostic retained.`
+          : 'Failed to load workspace requirements: workspace service unavailable',
   );
   const messages = $derived.by(() => {
     // The latest failure carries the session's failure time; earlier rows are a minute apart.
@@ -117,7 +117,12 @@
           contentBlocks: [
             { type: 'text', text: 'I will check the changed files first.' },
             { type: 'tool_use', id: 'usage-read', name: 'view', input: { path: 'src/change.ts' } },
-            { type: 'tool_result', id: 'usage-read-result', tool_use_id: 'usage-read', output: 'Read.' },
+            {
+              type: 'tool_result',
+              id: 'usage-read-result',
+              tool_use_id: 'usage-read',
+              output: 'Read.',
+            },
             ...(turn.contentBlocks ?? []),
           ],
         } satisfies AgentMessage,

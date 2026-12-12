@@ -1,6 +1,7 @@
 import type { AgentMessage, ContentBlock } from '$shared/types';
 import type { RenderContentBlock } from '$lib/utils/messageParser';
 import { getAnswerBoundary, selectTurnAnswer } from './answer-selection';
+import { isFailureEchoBlock } from './failure-transcript';
 import { groupMessageBlocks } from './operational-run-collapse';
 import { prepareMessageBlocks } from './prepare-message-blocks';
 import { classifyToolResults } from './tool-result-pairing';
@@ -62,6 +63,7 @@ export function isVisibleResponseBlock(
   block: RenderContentBlock,
   visible: ReadonlySet<ContentBlock> | undefined,
 ): boolean {
+  if (block.type !== 'content_group' && isFailureEchoBlock(block)) return false;
   if (!visible) return true;
   return block.type === 'content_group'
     ? block.children.some((child) => isVisibleResponseBlock(child, visible))
