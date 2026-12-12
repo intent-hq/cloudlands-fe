@@ -213,6 +213,46 @@
     }
   });
 
+  function navigateThreads(node: HTMLElement) {
+    function keydown(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof HTMLButtonElement)
+      )
+        return;
+      const buttons = Array.from(node.querySelectorAll<HTMLButtonElement>('button:enabled'));
+      const index = buttons.indexOf(event.target);
+      if (index < 0) return;
+      let target: HTMLButtonElement;
+      switch (event.key) {
+        case 'Home':
+          target = buttons[0];
+          break;
+        case 'End':
+          target = buttons[buttons.length - 1];
+          break;
+        case 'ArrowLeft':
+          target = buttons[(index + buttons.length - 1) % buttons.length];
+          break;
+        case 'ArrowRight':
+          target = buttons[(index + 1) % buttons.length];
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      target.focus();
+    }
+    node.addEventListener('keydown', keydown);
+    return { destroy: () => node.removeEventListener('keydown', keydown) };
+  }
+
   function handleThreadChange(value: string | string[]) {
     if (typeof value === 'string') {
       selectedAgentId = value;
@@ -266,6 +306,7 @@
         <nav
           class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none"
           aria-label={m.layout_chiefCard_threadPicker_ariaLabel()}
+          use:navigateThreads
           data-bench-threads
         >
           {#each $chiefThreads$ as thread (thread.agentId)}

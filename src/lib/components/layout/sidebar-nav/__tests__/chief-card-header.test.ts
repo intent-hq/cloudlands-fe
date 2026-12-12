@@ -54,6 +54,39 @@ describe('ChiefCard header', () => {
     appStore.dispatch(removeSession(agentId));
   });
 
+  it('moves Bench thread focus without switching or intercepting rename input', async () => {
+    const other = { ...makeChiefSession(), id: AgentId('other-chief'), name: 'Other thread' };
+    appStore.dispatch(bulkUpsertSessions([other]));
+    try {
+      render(ChiefCard, { props: {}, context: new Map([['intent-bench-window', () => true]]) });
+      const nav = await screen.findByRole('navigation', {
+        name: m.layout_chiefCard_threadPicker_ariaLabel(),
+      });
+      const buttons = nav.querySelectorAll('button');
+      expect(buttons).toHaveLength(2);
+      const selected = nav.querySelector('[aria-current="page"]');
+      buttons[0].focus();
+      await fireEvent.keyDown(buttons[0], { key: 'ArrowLeft' });
+      expect(document.activeElement).toBe(buttons[1]);
+      await fireEvent.keyDown(buttons[1], { key: 'Home' });
+      expect(document.activeElement).toBe(buttons[0]);
+      await fireEvent.keyDown(buttons[0], { key: 'End' });
+      expect(document.activeElement).toBe(buttons[1]);
+      expect(nav.querySelector('[aria-current="page"]')).toBe(selected);
+      const title = selected?.querySelector('button');
+      if (!title) throw new Error('Missing editable thread title');
+      await fireEvent.click(title);
+      const input = await screen.findByRole('textbox', {
+        name: m.layout_chiefCard_threadName_label(),
+      });
+      input.focus();
+      await fireEvent.keyDown(input, { key: 'ArrowRight' });
+      expect(document.activeElement).toBe(input);
+    } finally {
+      appStore.dispatch(removeSession(other.id));
+    }
+  });
+
   it.each([false, true])(
     'defers chat mount until activation, then retains it across tab switches (late hydration: %s)',
     async (lateHydration) => {
