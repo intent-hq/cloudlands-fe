@@ -2117,14 +2117,10 @@
             {/if}
           </div>
         </Tooltip>
-        {#if benchTabs && tab.id === activeTab?.id && workspaceId === layoutId}
-          <BenchAgentNavigation {workspaceId} {panelId} />
-        {/if}
-      {:else}
-        {#if benchTabs && isFocused && workspaceId === layoutId}
-          <BenchAgentNavigation {workspaceId} {panelId} />
-        {/if}
       {/each}
+      {#if benchTabs && (activeTab || isFocused) && workspaceId === layoutId}
+        <BenchAgentNavigation {workspaceId} {panelId} />
+      {/if}
       <!-- Drop zone indicator for end of tab bar -->
       {#if (draggedTabId || $isDragging) && dragOverContainer && !dragOverTabId}
         <div class="flex items-center h-full px-1">
