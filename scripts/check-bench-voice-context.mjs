@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { openMockBench } from './check-bench-drafts.mjs';
 
-export default async function checkBenchVoiceContext({ app, page }) {
+export default async function checkBenchVoiceContext({ app, page, userDataDir }) {
   await openMockBench(page);
   await page.evaluate(() => {
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
@@ -59,6 +61,16 @@ export default async function checkBenchVoiceContext({ app, page }) {
   assert.equal(await draft.inputValue(), 'Keep this review');
   await review.getByText('Assistant shortcut', { exact: true }).click();
   const key = review.getByRole('textbox', { name: 'System shortcut' });
+  if (process.env.BENCH_INVALID_SHORTCUT) {
+    await review.getByText('Shortcut unavailable', { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await key.inputValue(), process.env.BENCH_INVALID_SHORTCUT);
+    await key.fill('');
+    await review.getByRole('button', { name: 'Save shortcut' }).click();
+    await review.getByRole('alert').waitFor({ state: 'detached', timeout: 5000 });
+    const prefs = JSON.parse(await readFile(join(userDataDir, 'local-prefs.json'), 'utf8'));
+    assert.equal(prefs.assistantVoiceShortcut, null);
+    console.log('Cleared unavailable startup shortcut from the temporary profile.');
+  }
   await key.fill('Control+Shift+F12');
   await app.evaluate(({ globalShortcut }) => {
     Object.defineProperty(globalShortcut, 'register', { configurable: true, value: () => false });
