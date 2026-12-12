@@ -1,4 +1,4 @@
-import { deepEqual, shallowEqual } from 'fast-equals';
+import { deepEqual } from 'fast-equals';
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
 import { m } from '$shared/paraglide/messages.js';
 import { getLocale } from '$shared/paraglide/runtime.js';
@@ -16,10 +16,7 @@ import {
   selectProviderCatalogDefaultRemoteLaunch,
   selectProviderCatalogProfiles,
 } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
-import {
-  selectEnabledProviders,
-  selectRemoteReadyProfilesSupported,
-} from '$store/renderer/slices/provider-settings/provider-settings-selectors';
+import { selectRemoteReadyProfilesSupported } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
 import { remoteModelSwitchSupport, type RemoteModelSwitchSupport } from './remote-model-picker';
 import { sortByMachineOrder } from './machine-order';
 import {
@@ -235,15 +232,16 @@ function backendHostPlatform(state: Parameters<typeof selectCurrentBackendLabel.
 
 let cachedStartOnRows: {
   orchestrator: boolean;
-  backendLabel: string;
-  backendOs: string | undefined;
-  backendArch: string | undefined;
+  connections: unknown;
   machines: unknown;
   remoteSupported: unknown;
   cloudMachines: unknown;
   providerSettings: unknown;
   providerCatalog: unknown;
-  enabledProviders: Record<string, boolean>;
+  hostExecution: unknown;
+  principal: unknown;
+  daemonHealth: unknown;
+  workspaceEvents: unknown;
   orderVisible: boolean;
   order: unknown;
   strategy: MachineStrategy | null;
@@ -259,14 +257,16 @@ let cachedStartOnRows: {
  */
 export const selectStartOnRows = store.createSelector((state): StartOnOption[] => {
   const orchestrator = selectIsOrchestratorBackend.select(state);
-  const backendLabel = selectCurrentBackendLabel.select(state);
-  const backendPlatform = backendHostPlatform(state);
+  const connections = state.connections;
   const machines = state.remoteMachines?.machines;
   const remoteSupported = state.remoteMachines?.supported;
   const cloudMachines = state.cloudMachines;
   const providerSettings = state.providerSettings;
   const providerCatalog = state.providerCatalog;
-  const enabledProviders = selectEnabledProviders.select(state);
+  const hostExecution = state.hostExecution;
+  const principal = state.principal;
+  const daemonHealth = state.daemonHealth;
+  const workspaceEvents = state.workspaceEvents;
   const orderVisible = selectMachineOrderVisible.select(state);
   const order = state.remoteMachines?.order;
   const strategy = selectMachineStrategy.select(state);
@@ -275,15 +275,16 @@ export const selectStartOnRows = store.createSelector((state): StartOnOption[] =
   if (
     cachedStartOnRows &&
     cachedStartOnRows.orchestrator === orchestrator &&
-    cachedStartOnRows.backendLabel === backendLabel &&
-    cachedStartOnRows.backendOs === backendPlatform?.os &&
-    cachedStartOnRows.backendArch === backendPlatform?.arch &&
+    cachedStartOnRows.connections === connections &&
     cachedStartOnRows.machines === machines &&
     cachedStartOnRows.remoteSupported === remoteSupported &&
     cachedStartOnRows.cloudMachines === cloudMachines &&
     cachedStartOnRows.providerSettings === providerSettings &&
     cachedStartOnRows.providerCatalog === providerCatalog &&
-    shallowEqual(cachedStartOnRows.enabledProviders, enabledProviders) &&
+    cachedStartOnRows.hostExecution === hostExecution &&
+    cachedStartOnRows.principal === principal &&
+    cachedStartOnRows.daemonHealth === daemonHealth &&
+    cachedStartOnRows.workspaceEvents === workspaceEvents &&
     cachedStartOnRows.orderVisible === orderVisible &&
     cachedStartOnRows.order === order &&
     cachedStartOnRows.strategy === strategy &&
@@ -292,6 +293,8 @@ export const selectStartOnRows = store.createSelector((state): StartOnOption[] =
     return cachedStartOnRows.result;
   }
 
+  const backendLabel = selectCurrentBackendLabel.select(state);
+  const backendPlatform = backendHostPlatform(state);
   const options = startOnOptions({
     backendLabel,
     backendPlatform,
@@ -312,15 +315,16 @@ export const selectStartOnRows = store.createSelector((state): StartOnOption[] =
       : next;
   cachedStartOnRows = {
     orchestrator,
-    backendLabel,
-    backendOs: backendPlatform?.os,
-    backendArch: backendPlatform?.arch,
+    connections,
     machines,
     remoteSupported,
     cloudMachines,
     providerSettings,
     providerCatalog,
-    enabledProviders,
+    hostExecution,
+    principal,
+    daemonHealth,
+    workspaceEvents,
     orderVisible,
     order,
     strategy,
