@@ -144,6 +144,22 @@ export default async function checkBenchHost({ app, page: initial }) {
       await activeSurface.locator('[data-pane-stack-selector-trigger]:visible').count(),
       0,
     );
+    const agentTitle = process.env.BENCH_AGENT_TITLE;
+    if (agentTitle) {
+      const agent = activeSurface
+        .locator('[data-panel-tab-bar]:visible [role=tab]')
+        .filter({ hasText: agentTitle });
+      await agent.click({ button: 'right', timeout });
+      const menuAction = page
+        .getByText('Retire Agent', { exact: true })
+        .and(page.locator(':not(dialog *, [role=dialog] *, [role=alertdialog] *)'));
+      await menuAction.click({ timeout });
+      const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+      await cancel.click({ timeout });
+      await cancel.waitFor({ state: 'hidden', timeout });
+      await agent.waitFor({ timeout });
+      console.log('Retirement cancelled and agent tab retained');
+    }
     if (process.env.BENCH_TABS_SCREENSHOT)
       await page.screenshot({
         path: process.env.BENCH_TABS_SCREENSHOT,
