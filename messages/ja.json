@@ -3802,6 +3802,7 @@
   "lib_commandPalette_newWorkspace_command": "新しいワークスペース",
   "lib_commandPalette_noResults_message": "「{query}」の結果が見つかりません",
   "lib_commandPalette_note_pill": "ノート",
+  "lib_commandPalette_openBench_command": "Intent Bench を開く",
   "lib_commandPalette_openHud_command": "HUDを開く",
   "lib_commandPalette_openUrl_command": "ブラウザーで URL を開く",
   "lib_commandPalette_openUsageStats_command": "使用状況を開く",

@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { getContext } from 'svelte';
+  const benchWindow = getContext<boolean>('intent-bench-window');
+  import BenchNavigation from '$features/bench/BenchNavigation.svelte';
   import CompactWorkspaceInitializer from '$lib/components/workspace/CompactWorkspaceInitializer.svelte';
   import {
     selectHostRole,
@@ -960,18 +963,29 @@
         onNavigateAway={() => void navigateToFirstWorkspace()}
       >
         {#snippet children()}
-          <WorkspaceLayout
-            {workspaceId}
-            {active}
-            sidebar={sidebarContent}
-            content={mainContent}
-            terminalOverlay={terminalOverlayContent}
-            modals={modalsContent}
-            sidebarSide={$sidebarSide$}
-            sidebarStorageKey={`workspace-left-panel-width:${workspaceId}`}
-            sidebarExpandedStorageKey={`workspace-left-panel-expanded-width:${workspaceId}`}
-            startCollapsed={isOnboarding}
-          />
+          {#if benchWindow && !isOnboarding && !isCreatingWorkspace}
+            <div class="flex h-full min-w-0 bg-sidebar" data-bench>
+              <BenchNavigation {workspaceId} />
+              <div class="relative min-w-0 flex-1">
+                {@render mainContent()}
+                {@render terminalOverlayContent()}
+              </div>
+              {@render modalsContent()}
+            </div>
+          {:else}
+            <WorkspaceLayout
+              {workspaceId}
+              {active}
+              sidebar={sidebarContent}
+              content={mainContent}
+              terminalOverlay={terminalOverlayContent}
+              modals={modalsContent}
+              sidebarSide={$sidebarSide$}
+              sidebarStorageKey={`workspace-left-panel-width:${workspaceId}`}
+              sidebarExpandedStorageKey={`workspace-left-panel-expanded-width:${workspaceId}`}
+              startCollapsed={isOnboarding}
+            />
+          {/if}
         {/snippet}
       </WorkspaceSurfaceLoadBoundary>
     </div>

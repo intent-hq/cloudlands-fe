@@ -3802,6 +3802,7 @@
   "lib_commandPalette_newWorkspace_command": "新建工作区",
   "lib_commandPalette_noResults_message": "没有与“{query}”相关的结果",
   "lib_commandPalette_note_pill": "笔记",
+  "lib_commandPalette_openBench_command": "打开 Intent Bench",
   "lib_commandPalette_openHud_command": "打开 HUD",
   "lib_commandPalette_openUrl_command": "在浏览器中打开 URL",
   "lib_commandPalette_openUsageStats_command": "打开使用统计",

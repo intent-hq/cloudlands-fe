@@ -130,6 +130,14 @@ export const COMMAND_PALETTE_COMMANDS = [
     shortcut: '',
   },
   {
+    id: 'open-bench',
+    get label() {
+      return m.lib_commandPalette_openBench_command();
+    },
+    icon: faCommentDots,
+    shortcut: '',
+  },
+  {
     id: 'open-hud',
     get label() {
       return m.lib_commandPalette_openHud_command();

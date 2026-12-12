@@ -144,7 +144,7 @@
   import { configureMonacoWorkers } from '$lib/utils/monaco-workers';
   import { hasCapability } from '$lib/utils/platform-capabilities';
   import { dismissSplashElement } from '$features/backend/splash-gate';
-  import { onDestroy, onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, setContext, untrack } from 'svelte';
 
   import { createLinkTooltipHandler } from '$features/navigation/link-handler';
   import {
@@ -198,6 +198,10 @@
   onDestroy(disposeAppStore);
 
   const routePathname = $derived($page.url.pathname);
+  setContext(
+    'intent-bench-window',
+    untrack(() => $page.url.searchParams.get('bench') === '1'),
+  );
   const routeWorkspaceId = $derived(($page.params?.id as string | undefined) ?? '');
   const workspaceId = $derived(workspaceIdFromRoute(routePathname, routeWorkspaceId) ?? undefined);
   const workspaceItems = selectWorkspaceItems();

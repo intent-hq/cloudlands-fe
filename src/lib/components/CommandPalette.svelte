@@ -172,6 +172,10 @@
       }),
     ].filter(
       (command) =>
+        !(
+          command.id === 'open-bench' &&
+          (!workspaceId || workspaceId === 'new' || workspaceId.startsWith('optimistic-'))
+        ) &&
         !($isCollaborator$ && WORKSPACE_OWNER_ONLY_COMMAND_IDS.has(command.id)) &&
         !(!$canUseBrowser$ && command.id === 'open-url') &&
         !($hidesAgentLifecycleActions$ && command.id === 'new-agent') &&

@@ -3802,6 +3802,7 @@
   "lib_commandPalette_newWorkspace_command": "Nuevo espacio de trabajo",
   "lib_commandPalette_noResults_message": "No se encontraron resultados para \"{query}\"",
   "lib_commandPalette_note_pill": "Nota",
+  "lib_commandPalette_openBench_command": "Abrir Intent Bench",
   "lib_commandPalette_openHud_command": "Abrir HUD",
   "lib_commandPalette_openUrl_command": "Abrir URL en el navegador",
   "lib_commandPalette_openUsageStats_command": "Abrir estadísticas de uso",

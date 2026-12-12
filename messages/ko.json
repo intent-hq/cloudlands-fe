@@ -3802,6 +3802,7 @@
   "lib_commandPalette_newWorkspace_command": "새 작업 공간",
   "lib_commandPalette_noResults_message": "\"{query}\"에 대한 결과를 찾을 수 없음",
   "lib_commandPalette_note_pill": "노트",
+  "lib_commandPalette_openBench_command": "Intent Bench 열기",
   "lib_commandPalette_openHud_command": "HUD 열기",
   "lib_commandPalette_openUrl_command": "브라우저에서 URL 열기",
   "lib_commandPalette_openUsageStats_command": "사용 통계 열기",
