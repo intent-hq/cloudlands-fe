@@ -32,6 +32,14 @@ export default async function checkBenchSectionActions({ page }) {
     rows.evaluateAll((buttons) => buttons.map((button) => button.dataset.benchWorkspace));
   const before = await titles();
   assert(before.length >= 2);
+  const snapshot = async (name) => {
+    if (process.env.BENCH_SECTION_PREFIX)
+      await sidebar.screenshot({
+        path: process.env.BENCH_SECTION_PREFIX + name + '.png',
+        animations: 'disabled',
+      });
+  };
+  await snapshot('recent');
   await rows.first().hover();
   await rows.first().locator('..').getByRole('button', { name: 'Section options' }).click();
   await page.getByText('Move down', { exact: true }).click();
@@ -41,6 +49,7 @@ export default async function checkBenchSectionActions({ page }) {
   await options.waitFor({ timeout: 15000 });
   await rows.nth(before.length - 1).waitFor({ timeout: 10000 });
   assert.deepEqual(await titles(), moved);
+  await snapshot('manual');
   await options.click();
   await page.getByText('Most recent first', { exact: true }).click();
   assert.deepEqual(await titles(), before);
