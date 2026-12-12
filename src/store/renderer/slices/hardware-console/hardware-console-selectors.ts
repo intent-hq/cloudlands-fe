@@ -186,10 +186,55 @@ export const selectVoiceTranscribing = store.createSelector(
   (state) => state.hardwareConsole.voiceTranscribing,
 );
 
+let cachedHardwareLedSnapshot: {
+  daemonHealth: unknown;
+  workspaces: unknown;
+  keyPins: unknown;
+  excludedWorkspaceIds: unknown;
+  pttRecording: unknown;
+  workspaceAgentsById: unknown;
+  agentSessionsById: unknown;
+  workspaceStacks: unknown;
+  result: ReturnType<typeof buildHardwareLedSnapshot>;
+} | null = null;
+
 /** Derived six-key and ambient LED state for hardware-console device wiring. */
-export const selectHardwareLedSnapshot = store.createSelector((state) =>
-  buildHardwareLedSnapshot(state),
-);
+export const selectHardwareLedSnapshot = store.createSelector((state) => {
+  const daemonHealth = state.daemonHealth?.health;
+  const workspaces = state.workspace?.workspaces;
+  const keyPins = state.hardwareConsole?.keyPins;
+  const excludedWorkspaceIds = state.hardwareConsole?.excludedWorkspaceIds;
+  const pttRecording = state.hardwareConsole?.pttRecording;
+  const workspaceAgentsById = state.workspaceAgents?.byWorkspaceId;
+  const agentSessionsById = state.agentSessions?.byAgentId;
+  const workspaceStacks = state.tabState?.workspaceStacks;
+  if (
+    cachedHardwareLedSnapshot &&
+    cachedHardwareLedSnapshot.daemonHealth === daemonHealth &&
+    cachedHardwareLedSnapshot.workspaces === workspaces &&
+    cachedHardwareLedSnapshot.keyPins === keyPins &&
+    cachedHardwareLedSnapshot.excludedWorkspaceIds === excludedWorkspaceIds &&
+    cachedHardwareLedSnapshot.pttRecording === pttRecording &&
+    cachedHardwareLedSnapshot.workspaceAgentsById === workspaceAgentsById &&
+    cachedHardwareLedSnapshot.agentSessionsById === agentSessionsById &&
+    cachedHardwareLedSnapshot.workspaceStacks === workspaceStacks
+  ) {
+    return cachedHardwareLedSnapshot.result;
+  }
+  const result = buildHardwareLedSnapshot(state);
+  cachedHardwareLedSnapshot = {
+    daemonHealth,
+    workspaces,
+    keyPins,
+    excludedWorkspaceIds,
+    pttRecording,
+    workspaceAgentsById,
+    agentSessionsById,
+    workspaceStacks,
+    result,
+  };
+  return result;
+});
 
 /** Identity for local reconciliation, independent of permission to send new writes. */
 export const selectEncoderAgentIdentity = store.createSelector(
