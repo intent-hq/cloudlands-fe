@@ -400,7 +400,7 @@ test.describe('Build Smoke — Editorial Workspace Shell', () => {
 
     await waitForAgentNotStreaming(page, workspaceId, 90_000);
     const assistantMessages = page.locator(
-      '.tab-content-wrapper:not(.hidden) [data-message-id][data-message-role="assistant"]',
+      '.tab-content-wrapper:not(.hidden) [data-message-id][data-message-role="assistant"]:visible',
     );
     const assistantCount = await assistantMessages.count();
     const streamingBehavior = setMockAgentBehavior({

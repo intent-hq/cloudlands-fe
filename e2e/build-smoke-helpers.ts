@@ -2225,10 +2225,11 @@ export async function waitForAssistantResponse(
 /**
  * Matches the active turn indicator in both condensed conversation mode
  * (`ResponseGroup`'s live "Working" disclosure) and the unconfirmed-pending
- * / classic `StreamingStatus` "Thinking" row.
+ * / classic `StreamingStatus` "Thinking" row, excluding fading-out typing rows
+ * and non-turn-activity disclosure groups.
  */
 export const ACTIVE_WORKING_INDICATOR_SELECTOR =
-  '[data-testid="streaming-status-thinking"], [data-testid="response-group-disclosure"][aria-label^="Working"]';
+  '[data-streaming-typing-row]:not([aria-hidden="true"]) [data-testid="streaming-status-thinking"], [data-testid="response-group-disclosure"][aria-controls^="conversation-response-"][aria-label^="Working"]';
 
 // ---------------------------------------------------------------------------
 // setMockAgentBehavior

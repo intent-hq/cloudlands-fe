@@ -125,14 +125,11 @@ test.describe('Build Smoke — Agent Chat UI', () => {
       console.log('✅ Assistant message rendered:', messageText?.substring(0, 50));
 
       // 8. Working/thinking/streaming indicators are gone
-      const streamingVisible = await page
-        .locator(
+      await expect(
+        page.locator(
           `[data-streaming="true"], [data-agent-status="streaming"], ${ACTIVE_WORKING_INDICATOR_SELECTOR}`,
-        )
-        .first()
-        .isVisible({ timeout: 2_000 })
-        .catch(() => false);
-      expect(streamingVisible).toBe(false);
+        ),
+      ).toHaveCount(0, { timeout: 10_000 });
       console.log('✅ All streaming/thinking indicators disappeared');
 
       await takeScreenshot(page, 'agent-lifecycle-complete');
