@@ -512,8 +512,8 @@
     ondrop={handleHeaderFileDrop}
   >
     <PanelTabBar
-      showTabStrip={!!benchWindow && panel.tabs.length > 0}
-      benchTabs={!!benchWindow && panel.tabs.length > 0}
+      showTabStrip={!!benchWindow}
+      benchTabs={!!benchWindow}
       tabs={panel.tabs}
       activeTabId={panel.activeTabId}
       attentionTabIds={panel.attentionTabIds}

@@ -16,6 +16,7 @@
   import { cn } from '$lib/utils';
   import KebabIcon from '$lib/components/icons/KebabIcon.svelte';
   import {
+    faBoxArchive,
     faXmark,
     faPen,
     faFile,
@@ -83,9 +84,14 @@
   import BrowserFavicon from './BrowserFavicon.svelte';
   import {
     selectIsWorkspaceHostLocal,
+    selectHidesAgentLifecycleActions,
     selectWorkspaceById,
   } from '$store/renderer/slices/workspace/workspace-selectors';
-  import { selectAllWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
+  import {
+    selectAgentRetirementSupported,
+    selectAllWorkspaceAgents,
+  } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
+  import RetireAgentModal from '$lib/components/modals/RetireAgentModal.svelte';
   import { writable } from 'svelte/store';
   import { tabTypeRegistry } from '$features/layout/tab-types/registry';
   import { stripWorkspacePrefix } from '$lib/utils/file-utils';
@@ -278,6 +284,22 @@
   // state, specialist, and delegation info all derive from this store so the
   // UI updates when agents rename or their session metadata changes.
   const workspaceAgents$ = selectAllWorkspaceAgents(workspaceIdStore);
+  const retirementSupported = selectAgentRetirementSupported();
+  const hidesLifecycle = selectHidesAgentLifecycleActions(workspaceIdStore);
+  let retirementId = $state<string | null>(null);
+  let retirementOpen = $state(false);
+  function eligibleAgent(id: string | null) {
+    if (!benchTabs || !id || !$retirementSupported || $hidesLifecycle) return;
+    return $workspaceAgents$.find(
+      (agent) =>
+        agent.id === id &&
+        !agent.retiredAt &&
+        !agent.pendingDeleteAt &&
+        !agent.parentAgentId &&
+        !agent.isBackground,
+    );
+  }
+  const retiring = $derived(eligibleAgent(retirementId));
   // Subscribing keeps note tab titles current when a note is renamed elsewhere.
   const workspaceNotes$ = selectAllNotes(workspaceIdStore);
 
@@ -435,6 +457,19 @@
       });
     }
     if (tab.type === 'agent' && tab.agentId) {
+      const agent = eligibleAgent(tab.agentId);
+      if (agent) {
+        items.push({
+          id: 'retire-agent',
+          label: m.modals_retireAgent_confirm_label(),
+          icon: faBoxArchive,
+          onClick: () => {
+            closeContextMenu();
+            retirementId = agent.id;
+            retirementOpen = true;
+          },
+        });
+      }
       items.push({
         id: 'copy-agent-link',
         label: m.layout_panelTabBar_copyLink_label(),
@@ -1872,7 +1907,15 @@
               draggedTabId === tab.id && 'opacity-50',
             )}
             onclick={() => handleTabClick(tab.id)}
-            onmousedown={() => handleTabClick(tab.id)}
+            onmousedown={(event) => {
+              if (
+                benchTabs &&
+                (event.button !== 0 ||
+                  (event.target instanceof Element && event.target.closest('button')))
+              )
+                return;
+              handleTabClick(tab.id);
+            }}
             ondblclick={(e) => handleTabDoubleClick(e, tab)}
             onkeydown={(e) => {
               if (e.key === 'Enter') handleTabClick(tab.id);
@@ -1904,7 +1947,9 @@
             <div
               class={cn('flex items-center gap-1.5 pl-2.5 pr-2 py-1 h-9 text-ui whitespace-nowrap')}
             >
-              {#if tab.type === 'agent'}
+              {#if benchTabs && tab.type === 'agent' && tab.agentId}
+                {#key tab.agentId}<PanelHeaderAgentAvatar agentId={tab.agentId} />{/key}
+              {:else if tab.type === 'agent'}
                 <Fa
                   icon={faComment}
                   size={16}
@@ -1972,6 +2017,12 @@
                 </span>
               {/if}
 
+              {#if benchTabs && !isActive && attentionPaneIds.has(tab.id)}
+                <span
+                  class="size-1.5 shrink-0 rounded-full bg-primary"
+                  aria-label={m.home_filter_unread()}
+                ></span>
+              {/if}
               {#if tab.hasUnsavedChanges}
                 <span class="unsaved-dot w-1.5 h-1.5 rounded-full bg-primary"></span>
               {/if}
@@ -2034,7 +2085,7 @@
           </Button>
         {/if}
         {@render panelActionsDropdown('tabBar')}
-        {@render panelCloseButton(activeTab)}
+        {#if !benchTabs || !activeTab}{@render panelCloseButton(activeTab)}{/if}
       </div>
     </div>
   </div>
@@ -2098,7 +2149,7 @@
         {@render panelCloseButton(activeTab)}
       </div>
     </div>
-  {:else if !activeTab}
+  {:else if !activeTab && !benchTabs}
     <div
       class={cn(
         'panel-header group/header relative flex items-center pr-2.5',
@@ -2119,6 +2170,14 @@
 </div>
 
 <!-- Context Menu -->
+{#if retirementOpen && retiring}
+  <RetireAgentModal
+    bind:open={retirementOpen}
+    {workspaceId}
+    agentId={retiring.id}
+    agentName={retiring.name ?? ''}
+  />
+{/if}
 {#if contextMenuTab && contextTab}
   <SidebarContextMenu
     x={contextMenuTab.x}
