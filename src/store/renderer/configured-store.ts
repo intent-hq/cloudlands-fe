@@ -54,8 +54,9 @@ class RendererStore extends Store<RendererStateMap, typeof reducers> {
    * Takes the selector arguments from the callback's own type. Themis types the callback
    * as `(state, ...args: ARGS)`, so a parameter with no annotation got the still-unknown
    * `ARGS[n]` and callers could pass any value for it (cloudlands-fe#5685). Here the extra
-   * parameters are `never` in context: one with a default takes the default's type, and
-   * one with neither stays `never`, so it needs an annotation.
+   * parameters are `never` in context: a named one with a default takes the default's type.
+   * One with no default stays `never`, and a destructured one fails to compile even with a
+   * default, so both need an annotation.
    */
   createSelector<F extends SelectorCallback, R = unknown>(
     selectorFunc: F & SelectorCallback<R>,

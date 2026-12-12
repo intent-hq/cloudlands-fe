@@ -13,6 +13,7 @@ type ArgsOf<S> = S extends { select: (state: never, ...args: infer ARGS) => unkn
   : never;
 
 const state = {} as StoreState;
+const LARGE = { size: 3 };
 
 /** Holds a call that must not compile; it is never run. */
 function rejected(call: () => unknown): void {
@@ -56,6 +57,18 @@ describe('store.createSelector argument types', () => {
     expectTypeOf<ArgsOf<typeof selectEcho>>().toEqualTypeOf<[id: never]>();
     // @ts-expect-error the parameter needs a type before a caller can pass a value
     rejected(() => selectEcho.select(state, 'x'));
+  });
+
+  it('needs an annotation on a destructured parameter, also with a default', () => {
+    // @ts-expect-error a destructured parameter does not take its default's type
+    rejected(() => store.createSelector((_state, { size } = { size: 1 }) => size));
+    const selectSize = store.createSelector(
+      (_state, { size }: { size: number } = { size: 1 }) => size,
+    );
+
+    expectTypeOf<ArgsOf<typeof selectSize>>().toEqualTypeOf<[options?: { size: number }]>();
+    expect(selectSize.select(state)).toBe(1);
+    expect(selectSize.select(state, LARGE)).toBe(3);
   });
 
   it('keeps annotated, optional and rest parameters as written', () => {
