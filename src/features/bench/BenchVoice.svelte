@@ -1,5 +1,8 @@
 <script lang="ts">
   import AssistantVoice from '$features/voice/components/AssistantVoice.svelte';
+  import { m } from '$shared/paraglide/messages.js';
+  import { formatConnectionLabel } from '$lib/utils/connection-label';
+  import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import type { AssistantVoiceContext } from '$features/voice/assistant-voice-context';
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
   import { store } from '$store/renderer/store';
@@ -10,7 +13,10 @@
   } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
   import { selectPrincipalActionContext } from '$store/renderer/slices/principal/principal-selectors';
   import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
-  import { selectCurrentConnectionId } from '$store/renderer/slices/connections/connections-selectors';
+  import {
+    selectCurrentConnection,
+    selectCurrentConnectionId,
+  } from '$store/renderer/slices/connections/connections-selectors';
   import {
     selectChiefActiveAgentId,
     selectChiefThreads,
@@ -41,16 +47,25 @@
     identity = selectPrincipalActionContext.select(store.state);
     target = currentThread();
     connection = selectCurrentConnectionId.select(store.state);
+    return currentContext();
+  }
+  function currentContext(): AssistantVoiceContext | null {
+    if (!workspaceId || !valid(null)) return null;
     const workspace = selectWorkspaceById.select(store.state, workspaceId);
     if (!workspace) return null;
     const tab = selectActiveTab.select(store.state, workspaceId);
+    const host = selectCurrentConnection.select(store.state);
+    const machine = host?.isLocal
+      ? m.layout_daemonStatus_localConnection_label()
+      : host && formatConnectionLabel(host);
+    const agent = tab?.agentId ? selectAgentSession.select(store.state, tab.agentId) : undefined;
     return {
       connectionId: selectCurrentConnectionId.select(store.state),
       workspaceId,
       panelId: selectFocusedPanelId.select(store.state, workspaceId) ?? undefined,
       tabId: tab?.id,
       agentId: tab?.agentId,
-      label: [workspace.title, tab?.type].filter(Boolean).join(' · '),
+      label: [machine, workspace.title, agent?.name || tab?.type].filter(Boolean).join(' · '),
     };
   }
   function valid(context: AssistantVoiceContext | null) {
@@ -98,6 +113,7 @@
 <AssistantVoice
   {shortcutOnly}
   {captureContext}
+  currentContext={workspaceId ? currentContext : undefined}
   validateContext={async (context) => valid(context)}
   {send}
   available={$provider}

@@ -1,4 +1,5 @@
 {
+  "bench_voice_retarget": "使用当前标签页",
   "bench_section_follow": "关注分区内的全部工作区",
   "bench_section_mute": "将分区内的全部工作区静音",
   "bench_mute": "在 Bench 中静音",

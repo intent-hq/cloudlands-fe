@@ -14,12 +14,14 @@
 
   let {
     captureContext,
+    currentContext,
     validateContext,
     send,
     available = true,
     shortcutOnly = false,
   }: {
     captureContext: () => AssistantVoiceContext | null;
+    currentContext?: () => AssistantVoiceContext | null;
     validateContext: (context: AssistantVoiceContext | null) => Promise<boolean>;
     send: (text: string, context: AssistantVoiceContext | null) => Promise<void>;
     available?: boolean;
@@ -115,11 +117,35 @@
 {/if}
 {#if open}
   <section aria-label={m.bench_voice_text9()} class="assistant-voice">
-    <p>
+    <p class="break-words" aria-live="polite">
       {context?.lastActive ? m.bench_voice_text4() : m.bench_voice_text5()}
       {context?.label ?? m.bench_voice_text6()}
     </p>
-    <Button onclick={() => (context = null)} disabled={sending}>{m.bench_voice_text10()}</Button>
+    <div class="flex flex-wrap gap-2">
+      {#if currentContext}
+        <Button
+          disabled={sending}
+          onclick={() => {
+            const next = currentContext?.();
+            if (!next) {
+              error = m.bench_voice_text2();
+              return;
+            }
+            context = next;
+            error = '';
+          }}>{m.bench_voice_retarget()}</Button
+        >
+      {/if}
+      {#if context}
+        <Button
+          onclick={() => {
+            context = null;
+            error = '';
+          }}
+          disabled={sending}>{m.bench_voice_text10()}</Button
+        >
+      {/if}
+    </div>
     {#if test.phase === 'recording'}
       <p role="status">
         {m.bench_voice_text11()}
