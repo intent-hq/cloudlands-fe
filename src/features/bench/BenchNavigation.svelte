@@ -128,6 +128,7 @@
   let searching = $state(false);
   let searchInput = $state<HTMLInputElement>();
   let searchRow: HTMLDivElement;
+  let workspaceList: HTMLElement;
 
   async function openSearch() {
     searching = true;
@@ -136,7 +137,37 @@
   }
 
   async function handleSearchKey(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || event.isComposing) return;
+    if (
+      !searching ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
+    if (event.key !== 'Escape') {
+      if (!needle || !['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
+      const input = event.currentTarget === searchInput;
+      if (event.key === 'Enter' && !input) return;
+      event.stopPropagation();
+      event.preventDefault();
+      const buttons = Array.from(
+        workspaceList.querySelectorAll<HTMLButtonElement>('button[data-bench-workspace]'),
+      );
+      if (event.key === 'Enter') {
+        buttons[0]?.click();
+        return;
+      }
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const index = input
+        ? step === 1
+          ? 0
+          : buttons.length - 1
+        : buttons.indexOf(event.currentTarget as HTMLButtonElement) + step;
+      (buttons[index] ?? searchInput)?.focus();
+      return;
+    }
     event.stopPropagation();
     event.preventDefault();
     query = '';
@@ -165,14 +196,8 @@
   );
   const unread = $derived(ordered.filter((row) => row.waiting));
   const needle = $derived(query.trim().toLocaleLowerCase());
-  const matches = $derived(
-    ordered.filter(
-      (row) =>
-        !needle ||
-        [row.title, row.host, row.repository, ...row.agents].some((name) =>
-          name?.toLocaleLowerCase().includes(needle),
-        ),
-    ),
+  const localSearchName = $derived(
+    !currentLabel ? m.layout_daemonStatus_localConnection_label() : '',
   );
   const principal = selectPrincipalSnapshot();
   const storageKey = $derived($principal ? 'bench.sections:' + $principal.principal.id : null);
@@ -333,16 +358,28 @@
     safeLocalStorage.setJSON('bench.collapsed', collapsed);
   }
   const sections = $derived.by(() => {
-    const groups = new Map<string, typeof matches>();
+    const groups = new Map<string, typeof ordered>();
     groups.set('pinned', []);
     for (const section of $personal.sections) groups.set('custom:' + section.id, []);
-    for (const row of matches) {
+    for (const row of ordered) {
       const assigned = resolveBenchSection(
         $personal,
         benchMembershipKey(row.connection || $connectionId, row.id),
         row,
       );
-      const custom = $personal.sections.some((section) => section.id === assigned);
+      const custom = $personal.sections.find((section) => section.id === assigned);
+      if (
+        needle &&
+        ![
+          row.title,
+          row.host,
+          row.repository,
+          custom?.name,
+          ...row.agents,
+          ...(row.connection ? [] : [localSearchName, $currentHost?.hostname, $currentHost?.label]),
+        ].some((name) => name?.toLocaleLowerCase().includes(needle))
+      )
+        continue;
       const key = custom
         ? 'custom:' + assigned
         : row.pinned
@@ -527,6 +564,7 @@
     <Fa icon={faPlus} size="xs" />{m.bench_section_new()}
   </Button>
   <nav
+    bind:this={workspaceList}
     class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
     aria-label={m.home_tab_workspaces()}
   >
@@ -630,6 +668,8 @@
               class="w-full min-w-0 justify-start gap-2"
               title={row.host ? row.title + ' · ' + row.host : row.title}
               data-host={row.connection ? row.host : undefined}
+              data-bench-workspace={row.id}
+              onkeydown={handleSearchKey}
               aria-current={selected ? 'page' : undefined}
               onclick={() => {
                 if (row.connection) return void openRemote(row.connection, row.id, row.host);
@@ -741,7 +781,7 @@
         {/each}
       {/if}
     {/each}
-    {#if matches.length === 0}
+    {#if !sections.some((section) => section.rows.length)}
       <p class="text-muted-foreground text-ui p-2">
         {query ? m.chat_contextPicker_noResults_label() : m.home_board_empty_column()}
       </p>
