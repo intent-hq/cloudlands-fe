@@ -14,11 +14,14 @@
   let {
     reason = '',
     records,
+    totalCount,
     condensed = false,
     class: className = '',
   }: {
     reason?: string;
     records?: readonly FailureRecord[];
+    /** True count when daemon truncated inline `failureRun.records` (capped at 20). */
+    totalCount?: number;
     /** The condensed view leads with what went wrong and folds repeats into a count. */
     condensed?: boolean;
     class?: string;
@@ -30,7 +33,10 @@
   const plainLine = $derived(
     condensed ? plainFailureLine(entries.at(-1)?.reason ?? '') || label : label,
   );
-  const repeatCount = $derived(condensed && entries.length > 1 ? entries.length : 0);
+  const effectiveCount = $derived(
+    totalCount !== undefined ? Math.max(totalCount, entries.length) : entries.length,
+  );
+  const repeatCount = $derived(condensed && effectiveCount > 1 ? effectiveCount : 0);
   const accessibleLabel = $derived(
     repeatCount
       ? `${plainLine} ${m.chat_turnFailure_countAccessible_label({ count: formatInteger(repeatCount) })}`

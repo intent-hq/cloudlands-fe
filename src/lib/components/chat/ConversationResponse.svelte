@@ -27,6 +27,9 @@
     traceContent,
     summaryContent,
     activityDetail,
+    hasOmittedActivity = false,
+    overrideDurationMs,
+    onExpandChange,
     onCollapse,
     children,
   }: {
@@ -48,6 +51,9 @@
     traceContent?: Snippet;
     summaryContent?: Snippet<[string]>;
     activityDetail?: string;
+    hasOmittedActivity?: boolean;
+    overrideDurationMs?: number;
+    onExpandChange?: (expanded: boolean) => void;
     onCollapse?: (header: HTMLElement) => void;
     children: Snippet<[ResponseActivityContext, AgentMessage[]]>;
   } = $props();
@@ -88,6 +94,9 @@
     {showLiveToolPreview}
     {peek}
     traceContent={segment === segments[0] ? traceContent : undefined}
+    hasOmittedActivity={segment === segments[0] ? hasOmittedActivity : false}
+    overrideDurationMs={segment === segments[0] ? overrideDurationMs : undefined}
+    onExpandChange={segment === segments[0] ? onExpandChange : undefined}
     {onCollapse}
     {summaryContent}
     {activityDetail}

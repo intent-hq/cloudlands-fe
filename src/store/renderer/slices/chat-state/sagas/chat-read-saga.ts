@@ -1,3 +1,4 @@
+import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { settleDockSendTiming } from '$store/renderer/utils/submission-timing';
 import { hasUnresolvedQueueProcessing } from '../../pending-submissions/pending-submissions-model';
 import { hydrateAgentQueue } from '$features/agent/agent-queue-read-service';
@@ -79,6 +80,7 @@ import {
   upsertSession,
 } from '../../agent-session/agent-session-slice';
 import { selectAgentMessages } from '../../agent-session/agent-session-selectors';
+import { selectCondensedTimelineAgentState } from '../../condensed-timeline/condensed-timeline-selectors';
 import { workspaceUnmounted } from '../../workspace-lifecycle/workspace-lifecycle-slice';
 import { cleanupDeletedAgentTabs } from '../../workspace-agents/sagas/deleted-agent-cleanup';
 import {
@@ -207,13 +209,17 @@ function* hydrateChatTranscriptSaga(request: ChatRequest): SagaGenerator<Hydrate
       let meta = yield* selectTranscriptSnapshotMeta.effect(agentId);
       const initialHistoryInProgress = meta?.initialHistory?.complete === false;
       const visible: AgentMessage[] = yield* selectAgentMessages.effect(agentId);
+      const condensed = yield* selectCondensedTimelineAgentState.effect(agentId);
       // Re-settle instantly only when the already-applied snapshot is still
       // reflected in the store (refresh with live meta); otherwise wait for
-      // a fresh application.
+      // a fresh application. A daemon-condensed wake-only transcript can carry
+      // non-zero `totalMessages` with only collapsed `updates` items resident.
       if (!(
         meta &&
         meta.initialHistory?.complete !== false &&
-        (meta.totalMessages === 0 || visible.length > 0)
+        (meta.totalMessages === 0 ||
+          visible.length > 0 ||
+          (condensed.active && getItems(condensed.items).length > 0))
       )) {
         meta = undefined;
         // Fast path (intent-hq/monorepo#2864 defense-in-depth): the standing

@@ -179,6 +179,15 @@
     pendingQuestionRecoveryCleared,
   } from '$store/renderer/slices/chat-state/chat-state-slice';
   import {
+    condensedGroupHeadersRequested,
+    condensedGroupMessagesRequested,
+    condensedTimelineNewerPageRequested,
+    condensedTimelineOlderPageRequested,
+    condensedTimelineReturnToTailRequested,
+  } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
+  import { selectCondensedTimelineAgentState } from '$store/renderer/slices/condensed-timeline/condensed-timeline-selectors';
+  import { adaptDaemonCondensedTimeline } from './condensed-timeline-adapter';
+  import {
     selectAwaitingSwitchBackSnapshot,
     selectChatError,
     selectChatIsInterrupting,
@@ -259,6 +268,7 @@
     isTimelineRequestMessage,
     projectLiveRequestTimeline,
     surfaceUpdateReplies,
+    type LiveRequestTimelineEntry,
   } from './live-request-timeline';
   import ScrollToBottomButton from './ScrollToBottomButton.svelte';
   import NewMessagesDivider from './NewMessagesDivider.svelte';
@@ -783,6 +793,8 @@
     ),
   );
   const historySegmentMeta$ = selectHistorySegmentMeta(agentIdStore);
+  const condensedTimeline$ = selectCondensedTimelineAgentState(agentIdStore);
+  const daemonCondensedActive = $derived($condensed$ && $condensedTimeline$.active);
   // FE-owned latch: the client cap dropped live tail rows, so older rows
   // exist even when the (stale) chat-init snapshot meta says otherwise.
   const agentTailCapPruned$ = selectAgentTailCapPruned(agentIdStore);
@@ -3223,20 +3235,24 @@
   });
   // A detached window renders alone: no rendered turn is the conversation's
   // last one, and the forward edge renders after the window.
-  const transcriptDetached = $derived(composedTranscript.detached);
+  const transcriptDetached = $derived(
+    daemonCondensedActive ? $condensedTimeline$.prevToken !== null : composedTranscript.detached,
+  );
   // True only when the conversation's TRUE START is resident — gates the
   // top-of-transcript workspace intro card so it never renders mid-history
   // (falsely signalling "you've reached the beginning" while older rows
   // still exist above the resident window).
   const conversationStartLoaded = $derived(
-    !$initialHistoryPending$ &&
-      isConversationStartLoaded({
-        exhausted: $historyExhausted$,
-        historyCount: $agentHistoryMessages$.length,
-        tailCount: $agentMessages$.length,
-        tailTruncated: $transcriptSnapshotMeta$?.truncated === true || $agentTailCapPruned$,
-        totalMessages: $transcriptSnapshotMeta$?.totalMessages ?? 0,
-      }),
+    daemonCondensedActive
+      ? !$condensedTimeline$.hasOlder
+      : !$initialHistoryPending$ &&
+          isConversationStartLoaded({
+            exhausted: $historyExhausted$,
+            historyCount: $agentHistoryMessages$.length,
+            tailCount: $agentMessages$.length,
+            tailTruncated: $transcriptSnapshotMeta$?.truncated === true || $agentTailCapPruned$,
+            totalMessages: $transcriptSnapshotMeta$?.totalMessages ?? 0,
+          }),
   );
   const previousUserMessageTargets = $derived(
     indexPreviousUserMessages(composedTranscript, conversationStartLoaded),
@@ -3255,6 +3271,22 @@
       !$transcriptSnapshotMeta$
     )
       return;
+    if (daemonCondensedActive) {
+      const condensedState = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+      if (
+        !condensedState.hasOlder ||
+        !condensedState.nextToken ||
+        condensedState.prevToken !== null ||
+        condensedState.fetchingOlder ||
+        condensedState.fetchingNewer ||
+        condensedState.fetchingSeek ||
+        condensedState.olderBlocked
+      ) {
+        return;
+      }
+      appStore.dispatch(condensedTimelineOlderPageRequested(workspace.id, agentId));
+      return;
+    }
     const chat = selectChatAgentState.select(appStore.state, agentId);
     const history = selectHistorySegmentMeta.select(appStore.state, agentId);
     if (
@@ -3301,6 +3333,25 @@
       $initialHistoryPending$
     )
       return;
+    if (daemonCondensedActive) {
+      const condensedState = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+      if (
+        shouldFollowBottom ||
+        historyScrollDirection !== 'older' ||
+        !condensedState.hasOlder ||
+        !condensedState.nextToken ||
+        condensedState.fetchingOlder ||
+        condensedState.fetchingNewer ||
+        condensedState.fetchingSeek ||
+        condensedState.olderBlocked
+      ) {
+        return;
+      }
+      if (container.scrollTop <= SCROLLBACK_TOP_THRESHOLD_PX) {
+        appStore.dispatch(condensedTimelineOlderPageRequested(workspace.id, agentId));
+      }
+      return;
+    }
     // A far-flick seek owns the transcript while in flight / landing: its
     // landing REPLACES the segment, so no serial page may race it.
     if ($fetchingHistorySeek$ || $fetchingGapFill$ || seekLandingPending) return;
@@ -3330,6 +3381,22 @@
 
   function requestOlderHistoryExplicit() {
     if (!isActive || !workspace?.id || !agentId || $initialHistoryPending$) return;
+    if (daemonCondensedActive) {
+      const condensedState = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+      if (
+        !condensedState.hasOlder ||
+        !condensedState.nextToken ||
+        condensedState.fetchingOlder ||
+        condensedState.fetchingNewer ||
+        condensedState.fetchingSeek
+      )
+        return;
+      scrollbackNavigationHold = false;
+      historyScrollDirection = 'older';
+      shouldFollowBottom = false;
+      appStore.dispatch(condensedTimelineOlderPageRequested(workspace.id, agentId));
+      return;
+    }
     if ($fetchingOlderHistory$ || $fetchingGapFill$ || $fetchingHistorySeek$ || seekLandingPending)
       return;
     scrollbackNavigationHold = false;
@@ -3366,20 +3433,33 @@
     // readable preserves those edges without rerendering on every action.
     let owner = untrack(() => agentId);
     let previous = selectChatAgentState.select(appStore.state, owner);
+    let previousCondensed = selectCondensedTimelineAgentState.select(appStore.state, owner);
     return appStore.getReadableState().subscribe((state) => {
       const currentOwner = untrack(() => agentId);
       const current = selectChatAgentState.select(state, currentOwner);
+      const currentCondensed = selectCondensedTimelineAgentState.select(state, currentOwner);
       if (currentOwner === owner) {
         untrack(() => {
-          if (previous.fetchingOlderHistory && !current.fetchingOlderHistory)
+          if (
+            (previous.fetchingOlderHistory && !current.fetchingOlderHistory) ||
+            (previousCondensed.fetchingOlder && !currentCondensed.fetchingOlder)
+          )
             scrollbackCompletions.older++;
-          if (previous.fetchingGapFill && !current.fetchingGapFill) scrollbackCompletions.gap++;
-          if (previous.fetchingHistorySeek && !current.fetchingHistorySeek)
+          if (
+            (previous.fetchingGapFill && !current.fetchingGapFill) ||
+            (previousCondensed.fetchingNewer && !currentCondensed.fetchingNewer)
+          )
+            scrollbackCompletions.gap++;
+          if (
+            (previous.fetchingHistorySeek && !current.fetchingHistorySeek) ||
+            (previousCondensed.fetchingSeek && !currentCondensed.fetchingSeek)
+          )
             scrollbackCompletions.seek++;
         });
       }
       owner = currentOwner;
       previous = current;
+      previousCondensed = currentCondensed;
     });
   });
 
@@ -3518,7 +3598,11 @@
     virtualSpacerBelowHeight = 0;
     scrollNavigationId++;
     shouldFollowBottom = true;
-    appStore.dispatch(clearHistorySegment(agentId));
+    if (daemonCondensedActive) {
+      appStore.dispatch(condensedTimelineReturnToTailRequested(workspace.id, agentId));
+    } else {
+      appStore.dispatch(clearHistorySegment(agentId));
+    }
     const container = scrollContainer;
     tick().then(() => {
       if (!isActive || isComponentDestroyed || !container || scrollContainer !== container) return;
@@ -4277,6 +4361,19 @@
     // responses. Its visibility must not reverse that walk automatically.
     if (trigger === 'automatic' && $condensed$ && historyScrollDirection === 'older') return;
     if (!isActive || !workspace?.id || !agentId) return;
+    if (daemonCondensedActive) {
+      const condensedState = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+      if (
+        !condensedState.prevToken ||
+        condensedState.fetchingNewer ||
+        condensedState.fetchingOlder ||
+        condensedState.fetchingSeek
+      )
+        return;
+      if (trigger === 'automatic' && condensedState.newerBlocked) return;
+      appStore.dispatch(condensedTimelineNewerPageRequested(workspace.id, agentId));
+      return;
+    }
     if ($fetchingGapFill$ || $fetchingOlderHistory$ || !$historySegmentMeta$.detachedFromTail)
       return;
     // A failed or stalled page stops the settle chain; the forward edge
@@ -4370,26 +4467,43 @@
   // it after — this composes with the LazyTurn height ledger, which only
   // compensates height CHANGES of existing turns, never new siblings.
   let anchoredHistoryMessages: AgentMessage[] | undefined;
+  let anchoredCondensedItems: unknown;
   let anchoredInitialReceived = 0;
   $effect.pre(() => {
     const historyMessages = $agentHistoryMessages$;
+    const condensedItems = daemonCondensedActive ? $condensedTimeline$.items : undefined;
     const initialReceived = $initialHistory$?.received ?? 0;
     if (!isActive) {
       anchoredInitialReceived = initialReceived;
       anchoredHistoryMessages = historyMessages;
+      anchoredCondensedItems = condensedItems;
       return;
     }
-    if (historyMessages === anchoredHistoryMessages && initialReceived === anchoredInitialReceived)
+    if (
+      historyMessages === anchoredHistoryMessages &&
+      condensedItems === anchoredCondensedItems &&
+      initialReceived === anchoredInitialReceived
+    )
       return;
     anchoredInitialReceived = initialReceived;
-    const isFirstRun = anchoredHistoryMessages === undefined;
+    const isFirstRun =
+      anchoredHistoryMessages === undefined && anchoredCondensedItems === undefined;
     anchoredHistoryMessages = historyMessages;
+    anchoredCondensedItems = condensedItems;
     const container = untrack(() => scrollContainer);
     if (isFirstRun || !container) return;
     // A seek landing replaces the segment wholesale — the settle handler
     // positions the viewport at the target; restoring the pre-landing
     // anchor would fight it.
-    if (untrack(() => seekLandingPending || $fetchingHistorySeek$)) return;
+    if (
+      untrack(
+        () =>
+          seekLandingPending ||
+          $fetchingHistorySeek$ ||
+          (daemonCondensedActive && $condensedTimeline$.fetchingSeek),
+      )
+    )
+      return;
     // Unread entry hold: every loaded row is unseen, so the prepend keeps the
     // top of the content in view instead of a row anchor (see the hold).
     if (untrack(() => unreadEntryHold !== null)) {
@@ -5280,12 +5394,60 @@
       ),
   );
   const trailingReplyTruncated = $derived(
-    transcriptDetached &&
-      !!trailingBoundaryMessage &&
-      (trailingBoundaryMessage.role === 'assistant' || trailingBoundaryMessage.role === 'tool') &&
-      !livePromotedMessageIds.has(trailingBoundaryMessage.id),
+    daemonCondensedActive
+      ? false
+      : transcriptDetached &&
+          !!trailingBoundaryMessage &&
+          (trailingBoundaryMessage.role === 'assistant' ||
+            trailingBoundaryMessage.role === 'tool') &&
+          !livePromotedMessageIds.has(trailingBoundaryMessage.id),
   );
-  const liveTimeline = $derived.by(() => {
+  const daemonCondensedProjection = $derived.by(() =>
+    daemonCondensedActive ? adaptDaemonCondensedTimeline($condensedTimeline$) : null,
+  );
+  const hasTranscriptContent = $derived(
+    $agentMessages$.length > 0 ||
+      (daemonCondensedActive && (daemonCondensedProjection?.entries.length ?? 0) > 0),
+  );
+  const liveTimeline = $derived.by((): LiveRequestTimelineEntry[] => {
+    if (daemonCondensedProjection) {
+      const visibleEntries =
+        failureTranscript.collapsedMessageIds.size === 0
+          ? daemonCondensedProjection.entries
+          : daemonCondensedProjection.entries.filter(
+              (entry) =>
+                entry.kind !== 'notice' ||
+                !failureTranscript.collapsedMessageIds.has(entry.message.id),
+            );
+      if (transcriptDetached || pendingConversationMessages.length === 0) {
+        return visibleEntries;
+      }
+      const residentIds = new Set<string>();
+      for (const entry of visibleEntries) {
+        if (entry.kind === 'request' || entry.kind === 'notice') {
+          residentIds.add(entry.message.id);
+          if (entry.message.appMessageId) residentIds.add(entry.message.appMessageId);
+        } else if (entry.kind === 'reply') {
+          for (const msg of entry.messages) {
+            residentIds.add(msg.id);
+            if (msg.appMessageId) residentIds.add(msg.appMessageId);
+          }
+        }
+      }
+      const extraPending = pendingConversationMessages.filter(
+        (msg) =>
+          !residentIds.has(msg.id) && !(msg.appMessageId && residentIds.has(msg.appMessageId)),
+      );
+      if (extraPending.length === 0) return visibleEntries;
+      return [
+        ...visibleEntries,
+        ...extraPending.map((message) => ({
+          kind: 'request' as const,
+          id: `request-${message.id}`,
+          message,
+        })),
+      ];
+    }
     const entries = projectLiveRequestTimeline(
       uniqueByKey(
         'ChatPanel.liveTimelineMessages',
@@ -8646,8 +8808,14 @@
           !$fetchingOlderHistory$ &&
           !$fetchingGapFill$ &&
           !$fetchingHistorySeek$ &&
+          !(
+            daemonCondensedActive &&
+            ($condensedTimeline$.fetchingOlder ||
+              $condensedTimeline$.fetchingNewer ||
+              $condensedTimeline$.fetchingSeek)
+          ) &&
           !seekLandingPending,
-        revision: `${agentId}:${$transcriptSnapshotMeta$?.seq}:${$agentHistoryMessages$.length}:${$agentMessages$.length}`,
+        revision: `${agentId}:${$transcriptSnapshotMeta$?.seq}:${$agentHistoryMessages$.length}:${$agentMessages$.length}:${daemonCondensedProjection?.entries.length ?? 0}`,
         hydrate: (id) => messageHydrationPolicy.setForced(id, true),
         requestOlder: requestViewportFill,
       }}
@@ -8665,7 +8833,7 @@
         follow:
           shouldFollowBottom &&
           !showSearch &&
-          ($agentMessages$.length > 0 || pendingConversationMessages.length > 0),
+          (hasTranscriptContent || pendingConversationMessages.length > 0),
         threshold: 100,
         layoutNeutralBottomAnchor: true,
         onFollowChange: (f) => {
@@ -8749,7 +8917,7 @@
           </a>
         {/if}
 
-        {#if transcriptHydrationFailed && $agentMessages$.length === 0 && pendingConversationMessages.length === 0}
+        {#if transcriptHydrationFailed && !hasTranscriptContent && pendingConversationMessages.length === 0}
           <div class="flex min-h-48 flex-col items-start justify-center gap-3 p-6 text-left">
             <p class="text-sm text-muted-foreground">{m.chat_shared_actionFailed_label()}</p>
             <Button variant="outline" onclick={handleRetryTranscriptHydration}>
@@ -8762,9 +8930,9 @@
                hold the indeterminate skeleton so the transcript reveals in one
                paint (snapshot applied, subscription closed, or bounded fallback). -->
           {@render transcriptSkeletonRows()}
-        {:else if isChiefWorkspace && !isInitialWorkspaceAgent && $agentMessages$.length === 0 && !$agentSessionIsStreaming$ && $agentSession$ && !pendingInitialPrompt && $transcriptHydration$ === 'settled' && !authoritativeConversationEvidence && pendingConversationMessages.length === 0}
+        {:else if isChiefWorkspace && !isInitialWorkspaceAgent && !hasTranscriptContent && !$agentSessionIsStreaming$ && $agentSession$ && !pendingInitialPrompt && $transcriptHydration$ === 'settled' && !authoritativeConversationEvidence && pendingConversationMessages.length === 0}
           <ChiefStarterPrompts onSelect={handleSelectSuggestedPrompt} compact={isCompactMode} />
-        {:else if !isInitialWorkspaceAgent && $agentMessages$.length === 0 && !$agentSessionIsStreaming$ && $agentSession$ && !pendingInitialPrompt && $transcriptHydration$ === 'settled' && !authoritativeConversationEvidence && pendingConversationMessages.length === 0}
+        {:else if !isInitialWorkspaceAgent && !hasTranscriptContent && !$agentSessionIsStreaming$ && $agentSession$ && !pendingInitialPrompt && $transcriptHydration$ === 'settled' && !authoritativeConversationEvidence && pendingConversationMessages.length === 0}
           <!-- Welcome page: settled hydration + zero messages + no durable conversation evidence. -->
           <div class="mt-16"></div>
           <RegularAgentWelcome
@@ -8772,7 +8940,7 @@
             onSpecialistChange={handleSpecialistChange}
             session={$agentSession$}
           />
-        {:else if onboardingContext && shouldShowSetupCardOnly( { isInitialWorkspaceAgent, hasOnboardingContext: true, hasOnboardingPrompt: Boolean(onboardingContext.prompt?.trim()), hasMessages: $agentMessages$.length > 0 || pendingConversationMessages.length > 0, isStreaming: $agentSessionIsStreaming$, hasPendingInitialPrompt: Boolean(pendingInitialPrompt), hydrationSettled: $transcriptHydration$ === 'settled' } )}
+        {:else if onboardingContext && shouldShowSetupCardOnly( { isInitialWorkspaceAgent, hasOnboardingContext: true, hasOnboardingPrompt: Boolean(onboardingContext.prompt?.trim()), hasMessages: hasTranscriptContent || pendingConversationMessages.length > 0, isStreaming: $agentSessionIsStreaming$, hasPendingInitialPrompt: Boolean(pendingInitialPrompt), hydrationSettled: $transcriptHydration$ === 'settled' } )}
           <!-- Initial workspace agent with no prompt, hydration settled — show setup card only, no skeletons (a loading transcript falls through to the skeleton branch below) -->
           <div class="workspace-setup-card-alignment pt-16 pb-6">
             <WorkspaceSetupCard
@@ -8799,7 +8967,7 @@
               plainFolder={onboardingContext.plainFolder}
             />
           </div>
-        {:else if shouldShowTranscriptSkeleton( { isFirstHydrationLoading, hasSession: Boolean($agentSession$), hydrationSettled: $transcriptHydration$ === 'settled', hasMessages: $agentMessages$.length > 0 || pendingConversationMessages.length > 0, isStreaming: $agentSessionIsStreaming$, hasPendingInitialPrompt: Boolean(pendingInitialPrompt) } )}
+        {:else if shouldShowTranscriptSkeleton( { isFirstHydrationLoading, hasSession: Boolean($agentSession$), hydrationSettled: $transcriptHydration$ === 'settled', hasMessages: hasTranscriptContent || pendingConversationMessages.length > 0, isStreaming: $agentSessionIsStreaming$, hasPendingInitialPrompt: Boolean(pendingInitialPrompt) } )}
           <!-- Skeleton: initial newest-window hydration is unresolved (session
                not yet initialized or transcript still loading). -->
           {@render transcriptSkeletonRows()}
@@ -8809,7 +8977,7 @@
           <!-- This prevents the flash where pendingMessage disappears but only assistant streaming content has arrived -->
           {@const hasUserMessage = transcriptStructure.hasUserMessage}
           {@const pendingCondition = pendingMessage && !hasUserMessage}
-          {@const messagesCondition = hasUserMessage || $agentMessages$.length > 0}
+          {@const messagesCondition = hasUserMessage || hasTranscriptContent}
           {#if pendingCondition}
             <!-- Get any streaming assistant messages to render alongside the pending user message -->
             {@const streamingAssistantMessageIds = transcriptStructure.assistantMessageIds}
@@ -9175,7 +9343,7 @@
                    per-fetch: it stays up across the settle-chain gaps between
                    pages and hides after a short quiet window once the walk
                    stops (see syncOlderHistoryIndicator). -->
-              {#if olderHistoryIndicatorVisible || ($initialHistoryPending$ && ($initialHistory$?.received ?? 0) > 0)}
+              {#if olderHistoryIndicatorVisible || (daemonCondensedActive && $condensedTimeline$.fetchingOlder) || ($initialHistoryPending$ && ($initialHistory$?.received ?? 0) > 0)}
                 <div
                   class="flex items-center justify-start gap-2 py-2 text-left text-xs text-muted-foreground"
                   data-testid="chat-older-history-loading"
@@ -9184,7 +9352,19 @@
                   <IntentMarkLoader size={12} />
                   <span>{m.chat_chatPanel_loadingOlderMessages_label()}</span>
                 </div>
-              {:else if $condensed$ && !$initialHistoryPending$ && !$fetchingOlderHistory$ && !conversationStartLoaded && $agentHistoryMessages$.length >= HISTORY_SEGMENT_MAX}
+              {:else if daemonCondensedActive && !$condensedTimeline$.fetchingOlder && $condensedTimeline$.hasOlder && $condensedTimeline$.olderBlocked}
+                <div class="flex items-center justify-start py-2 text-left">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="text-xs text-muted-foreground"
+                    data-testid="chat-older-history-load-button"
+                    onclick={requestOlderHistoryExplicit}
+                  >
+                    {m.chat_chatPanel_loadOlderMessages_label()}
+                  </Button>
+                </div>
+              {:else if $condensed$ && !daemonCondensedActive && !$initialHistoryPending$ && !$fetchingOlderHistory$ && !conversationStartLoaded && $agentHistoryMessages$.length >= HISTORY_SEGMENT_MAX}
                 <div class="flex items-center justify-start py-2 text-left">
                   <Button
                     variant="ghost"
@@ -9215,6 +9395,41 @@
                   visibleMessageIds={livePromotedMessageIds}
                   hiddenAppMessageIds={pendingSendMessageIds}
                   onCollapse={preserveCollapsedResponse}
+                  onRequestGroupHeaders={daemonCondensedActive
+                    ? (startSeq, endSeq) =>
+                        appStore.dispatch(
+                          condensedGroupHeadersRequested(
+                            resolvedWorkspaceId,
+                            agentId,
+                            startSeq,
+                            endSeq,
+                          ),
+                        )
+                    : undefined}
+                  onLoadMoreGroupHeaders={daemonCondensedActive
+                    ? (startSeq, endSeq) =>
+                        appStore.dispatch(
+                          condensedGroupHeadersRequested(
+                            resolvedWorkspaceId,
+                            agentId,
+                            startSeq,
+                            endSeq,
+                            { loadMore: true },
+                          ),
+                        )
+                    : undefined}
+                  onRequestGroupMessages={daemonCondensedActive
+                    ? (startSeq, endSeq, loadMore) =>
+                        appStore.dispatch(
+                          condensedGroupMessagesRequested(
+                            resolvedWorkspaceId,
+                            agentId,
+                            startSeq,
+                            endSeq,
+                            loadMore ? { loadMore: true } : undefined,
+                          ),
+                        )
+                    : undefined}
                 >
                   {#snippet messageContent(message, streaming, input)}
                     <LazyTurn
@@ -9228,10 +9443,15 @@
                         message.id === inlinePendingQuestionMessageId}
                     >
                       {#snippet children()}
-                        {#if failureTranscript.runsByAnchor.has(message.id)}
+                        {#if daemonCondensedProjection?.failureRunsByAnchor.has(message.id) || failureTranscript.runsByAnchor.has(message.id)}
+                          {@const daemonRun = daemonCondensedProjection?.failureRunsByAnchor.get(
+                            message.id,
+                          )}
                           <TurnFailureNotice
                             condensed
-                            records={failureTranscript.runsByAnchor.get(message.id)?.records}
+                            records={daemonRun?.records ??
+                              failureTranscript.runsByAnchor.get(message.id)?.records}
+                            totalCount={daemonRun?.recordedFailureCount}
                           />
                         {:else}
                           <div
@@ -9789,7 +10009,7 @@
                   class="flex min-h-8 items-center justify-start py-3 text-left"
                   data-testid="chat-history-forward-edge"
                 >
-                  {#if $fetchingGapFill$}
+                  {#if $fetchingGapFill$ || (daemonCondensedActive && $condensedTimeline$.fetchingNewer)}
                     <div
                       class="flex items-center gap-2 text-xs text-muted-foreground"
                       aria-live="polite"
@@ -9797,7 +10017,7 @@
                       <IntentMarkLoader size={12} />
                       <span>{m.chat_chatPanel_historyGapLoading_label()}</span>
                     </div>
-                  {:else if $scrollbackGapBlocked$}
+                  {:else if $scrollbackGapBlocked$ || (daemonCondensedActive && $condensedTimeline$.newerBlocked)}
                     <Button
                       variant="ghost"
                       size="sm"

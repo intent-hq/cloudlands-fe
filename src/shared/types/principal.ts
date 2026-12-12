@@ -63,6 +63,8 @@ interface HostCapabilities {
   localWhisper?: 1;
   /** Workspace guests open, sync and mirror browser tabs (`browser.tabs.*` admits collaborators). */
   guestBrowserTabs?: 1;
+  /** Daemon-side condensed timeline pagination (`agent.getCondensedTimeline`, `agent.getCondensedGroup`, `chat.subscribe { timeline: "condensed" }`). */
+  condensedTimeline?: 1;
   invitationAccountSearch?: boolean;
   workspaceGuestRoles?: boolean;
   hostMembership: boolean;
@@ -131,6 +133,7 @@ export function parsePrincipalSnapshot(hello: unknown, value: unknown): Principa
     ...(bag.lineageSenderVerified === 1 ? { lineageSenderVerified: 1 as const } : {}),
     ...(bag.localWhisper === 1 ? { localWhisper: 1 as const } : {}),
     ...(bag.guestBrowserTabs === 1 ? { guestBrowserTabs: 1 as const } : {}),
+    ...(bag.condensedTimeline === 1 ? { condensedTimeline: 1 as const } : {}),
     invitationAccountSearch: bag.invitationAccountSearch === 1,
     workspaceGuestRoles: bag.workspaceGuestRoles === 1,
     hostMembership: bag.hostMembership === 1,

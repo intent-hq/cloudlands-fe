@@ -29,6 +29,7 @@ import { CHAT_PAGE_SIZE } from '$shared/constants';
  *  -32602) or never lands in the store, the conversation stays open at the
  * tail and the failure is logged — no event is dispatched.
  */
+import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { Logger } from '$shared/logger';
 import type { AgentMessage } from '$shared/types';
 import { appClient } from '$lib/client';
@@ -49,6 +50,16 @@ import {
   scrollbackSeekSettled,
 } from '$store/renderer/slices/chat-state/chat-state-slice';
 import { selectChatAgentState } from '$store/renderer/slices/chat-state/chat-state-selectors';
+import { selectCondensedTimelineSupported } from '$store/renderer/slices/principal/principal-selectors';
+import { selectCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+import {
+  condensedGroupHeadersSettled,
+  condensedGroupMessagesSettled,
+  condensedTimelineSeekSettled,
+  condensedTimelineSeekStarted,
+} from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
+import { selectCondensedTimelineAgentState } from '$store/renderer/slices/condensed-timeline/condensed-timeline-selectors';
+import { condensedRangeKey } from '$store/renderer/slices/condensed-timeline/condensed-timeline-types';
 import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { dispatchWindowEvent } from './window-events';
 import { navigateToRoute } from './navigation.client';
@@ -88,6 +99,7 @@ const MIN_POLLS_BEFORE_SETTLED = 2;
 /** Retry ladder for the scroll hand-off event (ChatPanel may still be mounting). */
 const SCROLL_DISPATCH_DELAYS_MS = [150, 400, 800, 1500, 3000];
 const SEEK_PAGE_LIMIT = CHAT_PAGE_SIZE;
+const MAX_SEEK_GROUP_PAGES = 20;
 // A new explicit message destination supersedes the previous deep-open, even
 // if its history request or DOM hand-off has not finished yet.
 let pendingOpenMessage: AbortController | undefined;
@@ -111,6 +123,20 @@ type StoreStateView = {
 };
 
 function isMessageInStore(agentId: string, messageId: string): boolean {
+  const condensed = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+  if (condensed.active) {
+    for (const item of getItems(condensed.items)) {
+      if ((item.kind === 'request' || item.kind === 'notice') && item.message.id === messageId) {
+        return true;
+      }
+      if (item.kind === 'reply' && item.messages.some((m) => m.id === messageId)) return true;
+      if (item.kind === 'updates' && item.liveSection?.message.id === messageId) return true;
+    }
+    for (const entry of Object.values(condensed.messagesByRangeKey)) {
+      if (getItems(entry.messages).some((m) => m.id === messageId)) return true;
+    }
+    return false;
+  }
   const state = appStore.state as StoreStateView;
   const messages = state.agentSessions?.byAgentId[agentId]?.messages;
   const history = state.agentSessions?.historySegmentsByAgentId?.[agentId]?.messages;
@@ -118,6 +144,57 @@ function isMessageInStore(agentId: string, messageId: string): boolean {
     messages?.some((message) => message.id === messageId) ||
     history?.some((message) => message.id === messageId),
   );
+}
+
+async function loadCondensedRangeUntilMessageFound(
+  agentId: string,
+  workspaceId: string | undefined,
+  startSeq: number,
+  endSeq: number,
+  targetMessageId: string,
+  expectedEpoch: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const rangeKey = condensedRangeKey(startSeq, endSeq);
+  let nextToken: string | undefined;
+  for (let pageIndex = 0; pageIndex < MAX_SEEK_GROUP_PAGES; pageIndex++) {
+    if (signal?.aborted) return false;
+    if (
+      selectCondensedTimelineAgentState.select(appStore.state, agentId).discardEpoch !==
+      expectedEpoch
+    ) {
+      return false;
+    }
+    const messagesPage = await appClient.agents.getCondensedGroupMessages(
+      agentId,
+      startSeq,
+      endSeq,
+      { workspaceId, ...(nextToken ? { nextToken } : {}) },
+    );
+    if (signal?.aborted) return false;
+    if (
+      selectCondensedTimelineAgentState.select(appStore.state, agentId).discardEpoch !==
+      expectedEpoch
+    ) {
+      return false;
+    }
+    appStore.dispatch(
+      condensedGroupMessagesSettled(
+        agentId,
+        rangeKey,
+        messagesPage,
+        pageIndex > 0,
+        undefined,
+        expectedEpoch,
+      ),
+    );
+    if (messagesPage.messages.some((message) => message.id === targetMessageId)) {
+      return true;
+    }
+    if (!messagesPage.nextToken) return false;
+    nextToken = messagesPage.nextToken;
+  }
+  return isMessageInStore(agentId, targetMessageId);
 }
 
 /**
@@ -197,6 +274,114 @@ export async function seekConversationToMessage(
     return true;
   }
   workspaceId ??= session.workspaceId;
+  const useDaemonCondensed =
+    selectCondensedConversation.select(appStore.state) &&
+    selectCondensedTimelineSupported.select(appStore.state);
+  if (useDaemonCondensed) {
+    const condensedState = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+    const condensedEpoch = condensedState.discardEpoch;
+    appStore.dispatch(condensedTimelineSeekStarted(agentId));
+    try {
+      const page = await appClient.agents.getCondensedTimeline(agentId, {
+        workspaceId,
+        limit: 20,
+        aroundMessageId: messageId,
+      });
+      if (signal?.aborted) {
+        appStore.dispatch(condensedTimelineSeekSettled(agentId, null, condensedEpoch));
+        return false;
+      }
+      appStore.dispatch(condensedTimelineSeekSettled(agentId, page, condensedEpoch));
+      const settledEpoch = condensedEpoch + 1;
+      if (
+        selectCondensedTimelineAgentState.select(appStore.state, agentId).discardEpoch !==
+        settledEpoch
+      ) {
+        return false;
+      }
+      const seekTarget = page.seekTarget;
+      const resolvedMessageId = seekTarget?.foldedEchoOfMessageId ?? messageId;
+      if (seekTarget && seekTarget.itemKind === 'updates') {
+        const updatesItem = page.items.find((item) => item.id === seekTarget.itemId);
+        if (updatesItem && updatesItem.kind === 'updates') {
+          const groupKey = condensedRangeKey(updatesItem.startSeq, updatesItem.endSeq);
+          const headersPage = await appClient.agents.getCondensedGroupHeaders(
+            agentId,
+            updatesItem.startSeq,
+            updatesItem.endSeq,
+            { workspaceId, aroundMessageId: messageId },
+          );
+          if (
+            signal?.aborted ||
+            selectCondensedTimelineAgentState.select(appStore.state, agentId).discardEpoch !==
+              settledEpoch
+          ) {
+            return false;
+          }
+          appStore.dispatch(
+            condensedGroupHeadersSettled(
+              agentId,
+              groupKey,
+              headersPage,
+              false,
+              false,
+              undefined,
+              settledEpoch,
+            ),
+          );
+        }
+        if (seekTarget.sectionStartSeq !== undefined && seekTarget.sectionEndSeq !== undefined) {
+          await loadCondensedRangeUntilMessageFound(
+            agentId,
+            workspaceId,
+            seekTarget.sectionStartSeq,
+            seekTarget.sectionEndSeq,
+            resolvedMessageId,
+            settledEpoch,
+            signal,
+          );
+        }
+      } else if (seekTarget && seekTarget.itemKind === 'reply') {
+        const replyItem = page.items.find((item) => item.id === seekTarget.itemId);
+        if (
+          replyItem &&
+          replyItem.kind === 'reply' &&
+          !isMessageInStore(agentId, resolvedMessageId)
+        ) {
+          const omittedRange =
+            replyItem.omittedMessages &&
+            seekTarget.seq >= replyItem.omittedMessages.startSeq &&
+            seekTarget.seq <= replyItem.omittedMessages.endSeq
+              ? replyItem.omittedMessages
+              : replyItem.omittedActivity &&
+                  seekTarget.seq >= replyItem.omittedActivity.startSeq &&
+                  seekTarget.seq <= replyItem.omittedActivity.endSeq
+                ? replyItem.omittedActivity
+                : undefined;
+          if (omittedRange) {
+            await loadCondensedRangeUntilMessageFound(
+              agentId,
+              workspaceId,
+              omittedRange.startSeq,
+              omittedRange.endSeq,
+              resolvedMessageId,
+              settledEpoch,
+              signal,
+            );
+          }
+        }
+      }
+      return isMessageInStore(agentId, resolvedMessageId);
+    } catch (error) {
+      logger.warn('[seekConversationToMessage] Condensed seek failed', {
+        agentId,
+        messageId,
+        error,
+      });
+      appStore.dispatch(condensedTimelineSeekSettled(agentId, null, condensedEpoch));
+      return false;
+    }
+  }
   const previous = selectChatAgentState.select(appStore.state, agentId);
   let tokens = {
     nextToken: previous.scrollbackOlderToken,
@@ -310,10 +495,19 @@ export async function openMessage(options: OpenMessageOptions): Promise<void> {
     return;
   }
 
+  const condensedSeekTarget = selectCondensedTimelineAgentState.select(
+    appStore.state,
+    agentId,
+  ).seekTarget;
+  const resolvedMessageId =
+    condensedSeekTarget?.messageId === messageId && condensedSeekTarget.foldedEchoOfMessageId
+      ? condensedSeekTarget.foldedEchoOfMessageId
+      : messageId;
+
   const requestId = `open-message-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const detail: OpenMessageEventDetail = {
     agentId,
-    messageId,
+    messageId: resolvedMessageId,
     query,
     targetTabId,
     requestId,

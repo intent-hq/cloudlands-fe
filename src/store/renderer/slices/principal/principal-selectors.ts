@@ -213,6 +213,18 @@ export const selectGuestBrowserTabsSupported = store.createSelector(
 );
 
 /**
+ * The connected daemon serves daemon-side condensed timeline pagination
+ * (`server.capabilities.condensedTimeline === 1`, PROTOCOL §5.5 / §7.1):
+ * `agent.getCondensedTimeline`, `agent.getCondensedGroup`, and
+ * `chat.subscribe { timeline: "condensed" }`. False while the principal
+ * snapshot is not ready and on older daemons, which keep client-side
+ * condensed projection over `agent.getConversation`.
+ */
+export const selectCondensedTimelineSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.condensedTimeline === 1,
+);
+
+/**
  * The connected daemon retries a remote agent's failed setup
  * (`server.capabilities.remoteSetupRetry === 1`, `agent.retrySetup`). False
  * while the principal snapshot is not ready.

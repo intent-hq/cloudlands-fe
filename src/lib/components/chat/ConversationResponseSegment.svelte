@@ -34,6 +34,9 @@
     traceContent,
     summaryContent,
     activityDetail,
+    hasOmittedActivity = false,
+    overrideDurationMs,
+    onExpandChange,
     onCollapse,
     children,
   }: {
@@ -57,6 +60,11 @@
     traceContent?: Snippet;
     summaryContent?: Snippet<[string]>;
     activityDetail?: string;
+    /** Daemon folded intermediate tool-only rows into `omittedActivity` (lazy-hydrated on expand). */
+    hasOmittedActivity?: boolean;
+    /** Daemon-computed reply duration covering omitted rows. */
+    overrideDurationMs?: number;
+    onExpandChange?: (expanded: boolean) => void;
     onCollapse?: (header: HTMLElement) => void;
     children: Snippet<[ResponseActivityContext, AgentMessage[]]>;
   } = $props();
@@ -72,12 +80,19 @@
   $effect(() => {
     saved.expanded = expanded;
   });
+  // Pre-expanded replies (saved disclosure or flat inside an opened update)
+  // must still trigger lazy omitted-activity hydration on mount/arrival.
+  $effect(() => {
+    if (expanded && hasOmittedActivity) {
+      onExpandChange?.(true);
+    }
+  });
   let contentElement: HTMLElement | undefined = $state();
   let headerElement: HTMLDivElement | undefined = $state();
   const instanceId = $props.id();
   const detailsId = `conversation-response-${instanceId}`;
   const hasActivity = $derived(
-    activityBlocks.length > 0 || isStreaming || traceContent !== undefined,
+    activityBlocks.length > 0 || isStreaming || traceContent !== undefined || hasOmittedActivity,
   );
   // Collapsed live work rolls its real rows through the cylinder, as a streaming tool group does.
   // Live work is one surface: collapsed, it peeks at its newest rows; expanded, it opens in place.
@@ -306,7 +321,7 @@
         blocks={activityBlocks}
         {saved}
         {activityStartedAt}
-        activityDurationMs={completedDuration}
+        activityDurationMs={overrideDurationMs ?? completedDuration}
         searchPath={`response:${responseKey}`}
         externalContent
         externalDetailsId={detailsId}
@@ -319,6 +334,7 @@
             if (!liveSurface) animateResponseChange?.();
           }
           expanded = value;
+          onExpandChange?.(value);
         }}
       />
     </div>
