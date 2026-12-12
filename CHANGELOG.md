@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.460.13](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.12...v2.460.13) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* **machine-rail:** dim the rail under StatsOverlay and RadialPromptPickerOverlay ([#5767](https://github.com/intent-hq/cloudlands-fe/issues/5767)) ([d30facd](https://github.com/intent-hq/cloudlands-fe/commit/d30facd8ab1f30d52f9578be88dcf2a38534443b))
+
 ## [2.460.12](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.11...v2.460.12) (2026-12-12)
 
 
