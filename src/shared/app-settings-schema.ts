@@ -199,6 +199,18 @@ const APP_SETTING_DEFINITIONS: readonly AppSettingDefinition[] = [
     apply: { kind: 'redux-action', action: 'userPreferences/setChatAuroraEnabled' },
   },
   {
+    path: 'appearance.condensedConversation',
+    label: 'Condensed conversation',
+    description:
+      'Whether chat shows each request as a prompt, a Worked for row and its answer. Off shows the classic transcript with every step.',
+    category: 'theme',
+    type: 'boolean',
+    source: 'local-storage',
+    storageKey: 'chat:condensedConversation',
+    defaultValue: true,
+    apply: { kind: 'redux-action', action: 'userPreferences/setCondensedConversation' },
+  },
+  {
     path: 'appearance.shellTransparency',
     label: 'Shell transparency',
     description: 'Whether the app shell uses translucent backgrounds.',

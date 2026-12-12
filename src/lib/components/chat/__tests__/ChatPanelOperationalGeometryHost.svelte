@@ -45,7 +45,7 @@
   import { replaceAgentQueue } from '$store/renderer/slices/agent-queue/agent-queue-slice';
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
   import {
-    setClassicTranscript,
+    setCondensedConversation,
     setCollapseToolRuns,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { setAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
@@ -163,7 +163,7 @@
   const applyTranscriptMode = (condensed: boolean, groupToolRuns: boolean) => {
     // Like main, only opt in: the full transcript keeps the app's default tool-run grouping.
     if (groupToolRuns || condensed) store.dispatch(setCollapseToolRuns(true));
-    store.dispatch(setClassicTranscript(!condensed));
+    store.dispatch(setCondensedConversation(condensed));
   };
   untrack(() =>
     applyTranscriptMode(collapseIntermediateOutput || !fullTranscript, collapseToolRuns),

@@ -7,11 +7,20 @@ const selectTransientUiWorkspaceState = store.createSelector((state, workspaceId
   return state.transientUi.byWorkspaceId[workspaceId] ?? emptyWorkspaceTransientUiState;
 });
 
+const EMPTY_COMPOSER_CONTEXT_ITEMS: ComposerContextItem[] = [];
+const composerContextItemsByCollection = new WeakMap<object, ComposerContextItem[]>();
+
 export const selectComposerContextItems = store.createSelector(
   (state, workspaceId: string, agentId: string): ComposerContextItem[] => {
     const items = selectTransientUiWorkspaceState.select(state, workspaceId)
       .composerContextByAgentId?.[agentId];
-    return items ? getItems(items) : [];
+    if (!items || items.ids.length === 0) return EMPTY_COMPOSER_CONTEXT_ITEMS;
+    let cached = composerContextItemsByCollection.get(items);
+    if (!cached) {
+      cached = getItems(items);
+      composerContextItemsByCollection.set(items, cached);
+    }
+    return cached;
   },
 );
 

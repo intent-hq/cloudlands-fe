@@ -2,13 +2,11 @@
 
 Quick routing guide for AI agents. Start here, then open the smallest relevant doc.
 
-**Assistant app guide:** a user-facing change updates the affected section of
-[`packages/intentd/crates/intent-services/resources/assistant-app-guide.md`](../intentd/crates/intent-services/resources/assistant-app-guide.md)
+**Assistant app guide:** do not open a companion intentd guide PR for a frontend
+change unless a human asks. The guide
 ([on GitHub](https://github.com/intent-hq/intentd/blob/main/crates/intent-services/resources/assistant-app-guide.md))
-in the same change, coordinating the companion intentd change (also from standalone
-frontend checkouts; companion merges need not be simultaneous). Do not promote unfinished,
-Labs-only or unreleased features as normal options. Before opening a PR, record the
-affected guide section or explain why there is no user-help impact. Full rule:
+covers only major features and workflows; small UI, label, menu, default and Labs changes
+need no guide edit and no "no user-help impact" note. Full rule:
 [root `AGENTS.md`](https://github.com/intent-hq/intent/blob/main/AGENTS.md).
 
 > **Merge permission**: never merge a PR or arm auto-merge without explicit permission

@@ -180,6 +180,31 @@ const scenarios: Array<{ name: string; steps: Step[] }> = [
     ],
   },
   {
+    name: 'refresh with a requested forwardUrl sends it to the host without retargeting away from the new tunnel echo',
+    steps: [
+      ...opened('https://127.0.0.1:55481/wiki'),
+      [
+        { type: 'refresh', forwardUrl: 'https://localhost:4321/wiki' },
+        [load(2, 'https://127.0.0.1:55481/wiki'), forward(1, 'https://localhost:4321/wiki')],
+      ],
+      [followSettled(2), []],
+      [forwardSettled(1, true), []],
+      [canonical('https://127.0.0.1:56309/wiki'), [load(3, 'https://127.0.0.1:56309/wiki')]],
+    ],
+  },
+  {
+    name: 'forwardOnly refresh sends a retargeted script URL without reloading the stale port',
+    steps: [
+      ...opened('https://127.0.0.1:55481/wiki'),
+      [
+        { type: 'refresh', forwardUrl: 'https://localhost:4322/wiki', forwardOnly: true },
+        [forward(1, 'https://localhost:4322/wiki')],
+      ],
+      [forwardSettled(1, true), []],
+      [canonical('https://127.0.0.1:56400/wiki'), [load(2, 'https://127.0.0.1:56400/wiki')]],
+    ],
+  },
+  {
     name: 'a canonical change is deferred until the webview is ready, then loaded',
     steps: [
       [canonical('https://a/', false), []],

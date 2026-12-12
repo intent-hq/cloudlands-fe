@@ -14,7 +14,8 @@
   import { isTextEntryTarget } from '$lib/utils/text-entry';
   import { Button } from '$lib/components/ui/button';
   import { notify } from '$lib/components/patterns/notify';
-  import { ErrorState } from '$lib/components/patterns/screen';
+  import BrowserLoadErrorOverlay from './BrowserLoadErrorOverlay.svelte';
+  import { formatBrowserLoadError, type BrowserScriptRecovery } from './browser-script-recovery';
   import type { BrowserTabViewport } from '$shared/ipc/workspace-command-payloads';
   import { BROWSER_PANEL_PARTITION, BROWSER_PROTOCOLS } from '../../../shared/constants';
   import { writeTextToClipboard } from '$lib/utils/clipboard';
@@ -46,13 +47,7 @@
     normalizeBrowserAddressInput,
   } from './embedded-browser-url-validation';
   import Fa from 'svelte-fa';
-  import {
-    faArrowLeft,
-    faArrowRight,
-    faRefresh,
-    faLock,
-    faCircleExclamation,
-  } from '@fortawesome/free-solid-svg-icons';
+  import { faArrowLeft, faArrowRight, faRefresh, faLock } from '@fortawesome/free-solid-svg-icons';
   import Input from '../ui/input/input.svelte';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { store as appStore } from '$store/renderer/store';
@@ -92,6 +87,8 @@
 
   interface Props {
     url: string;
+    /** Pre-rewrite loopback URL for tunneled tabs, re-resolved on retry. */
+    requestedUrl?: string;
     workspaceId: string;
     /** Unique tab ID for CDP registration */
     tabId?: string;
@@ -117,10 +114,17 @@
     onViewportChange?: (viewport: BrowserTabViewport) => void;
     /** Intent OS: show the page alone in a full-screen window (replaces Open in external browser). */
     onFullScreen?: () => void;
+    /** Optional workspace script backing this tab, offered on load failures. */
+    scriptRecovery?: BrowserScriptRecovery;
+    /** Incremented when a restarted backing script becomes ready so the page retries. */
+    reloadToken?: number;
+    /** Updated target URL when a restarted backing script moved to a new port/origin. */
+    reloadTargetUrl?: string;
   }
 
   let {
     url,
+    requestedUrl,
     workspaceId: _workspaceId,
     tabId,
     onNavigate,
@@ -134,6 +138,9 @@
     viewport = { mode: 'fit' },
     onViewportChange,
     onFullScreen,
+    scriptRecovery,
+    reloadToken = 0,
+    reloadTargetUrl,
   }: Props = $props();
   // Intent OS has no external browser: its Open in external browser would only reopen the page here.
   const intentOs = isIntentOsRenderer();
@@ -796,22 +803,23 @@
             errorCode: e.errorCode,
             errorDescription: e.errorDescription,
           });
-        } else if (e.errorCode === -102 && isLocalhost) {
-          // ERR_CONNECTION_REFUSED on localhost - likely a dev server that isn't running
-          const port = failedUrl?.match(/:(\d+)/)?.[1];
-          errorMessage = port
-            ? m.browser_embedded_localhostRefusedPort_error({ port })
-            : m.browser_embedded_localhostRefused_error();
-          logger.warn('Localhost connection refused', {
-            url: failedUrl,
-            errorCode: e.errorCode,
-          });
         } else {
-          errorMessage = e.errorDescription || m.browser_embedded_loadFailed_error();
-          logger.error('Webview failed to load', {
-            errorCode: e.errorCode,
-            errorDescription: e.errorDescription,
-          });
+          errorMessage = formatBrowserLoadError(
+            e.errorCode,
+            e.errorDescription,
+            requestedUrl || failedUrl,
+          );
+          if (e.errorCode === -102 && isLocalhost) {
+            logger.warn('Localhost connection refused', {
+              url: failedUrl,
+              errorCode: e.errorCode,
+            });
+          } else {
+            logger.error('Webview failed to load', {
+              errorCode: e.errorCode,
+              errorDescription: e.errorDescription,
+            });
+          }
         }
       }
       isLoading = false;
@@ -1022,8 +1030,23 @@
     }
   }
 
-  function retryLoadError() {
+  let lastReloadToken = untrack(() => reloadToken);
+  $effect(() => {
+    if (reloadToken === lastReloadToken) return;
+    lastReloadToken = reloadToken;
+    const targetUrl = untrack(() => reloadTargetUrl);
+    if (untrack(() => errorMessage)) retryLoadError(targetUrl);
+  });
+
+  function retryLoadError(overrideTargetUrl?: string) {
     refreshButtonRef?.focus();
+    const targetRequested = overrideTargetUrl ?? requestedUrl;
+    if (targetRequested && isValidBrowserUrl(targetRequested)) {
+      void loadResolvedAliasUrl(targetRequested, {
+        persistTarget: Boolean(overrideTargetUrl && overrideTargetUrl !== requestedUrl),
+      });
+      return;
+    }
     if (webviewReady || isGuestDestroyed) {
       refresh();
       return;
@@ -1251,27 +1274,44 @@
    * with the committed URL in did-navigate) so the tab persists it instead of
    * the ephemeral tunnel forward.
    */
-  async function loadResolvedAliasUrl(requestedUrl: string) {
+  async function loadResolvedAliasUrl(
+    targetRequestedUrl: string,
+    options: { persistTarget?: boolean } = {},
+  ) {
     const generation = beginNavigation();
-    const resolved = await resolveBrowserLinkUrl(requestedUrl, invoke, _workspaceId || undefined);
+    const resolved = await resolveBrowserLinkUrl(
+      targetRequestedUrl,
+      invoke,
+      _workspaceId || undefined,
+    );
     if (generation !== navigationGeneration) {
       logger.info('Dropping superseded address-bar alias resolution', {
-        requestedUrl,
+        requestedUrl: targetRequestedUrl,
         url: resolved.url,
       });
       return;
     }
     logger.info('Resolved address-bar loopback alias', {
-      requestedUrl,
+      requestedUrl: targetRequestedUrl,
       url: resolved.url,
       rewritten: resolved.rewritten,
       tunneled: resolved.tunneled,
       reason: resolved.reason,
       error: resolved.error,
     });
+    if (options.persistTarget && isValidBrowserUrl(resolved.url)) {
+      displayUrl = resolved.url;
+      isSecure = resolved.url.startsWith('https://');
+      recordEmbeddedBrowserNavigation(navigationSync, resolved.url);
+      if (resolved.rewritten) {
+        onNavigate?.(resolved.url, targetRequestedUrl);
+      } else {
+        onNavigate?.(resolved.url);
+      }
+    }
     await loadUrl(resolved.url);
     if (resolved.rewritten) {
-      navigationRequestedUrl = requestedUrl;
+      navigationRequestedUrl = targetRequestedUrl;
       navigationResolvedUrl = resolved.url;
     }
     if (resolved.error && resolved.rewritten) {
@@ -1542,23 +1582,13 @@
       </div>
     {/if}
     {#if errorMessage}
-      <div
-        class="absolute inset-0 z-30 flex flex-col overflow-y-auto bg-background"
-        data-browser-load-error
-        data-browser-guest-destroyed={isGuestDestroyed || undefined}
-      >
-        <ErrorState
-          class="my-auto min-h-0 w-full shrink-0 py-6 [overflow-wrap:anywhere]"
-          severity="danger"
-          retryLabel={m.chat_shared_retry_label()}
-          onRetry={retryLoadError}
-        >
-          {#snippet icon()}<Fa icon={faCircleExclamation} size="lg" />{/snippet}
-          {#snippet message()}
-            <p id={loadErrorDescriptionId} class="text-foreground">{errorMessage}</p>
-          {/snippet}
-        </ErrorState>
-      </div>
+      <BrowserLoadErrorOverlay
+        {errorMessage}
+        descriptionId={loadErrorDescriptionId}
+        {isGuestDestroyed}
+        onRetry={() => retryLoadError()}
+        {scriptRecovery}
+      />
     {/if}
   </div>
 </div>

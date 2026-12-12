@@ -4,6 +4,20 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.460.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.0...v2.460.1) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* **browser:** remove unclaimed browser group, add row close, and offer script restart ([#5712](https://github.com/intent-hq/cloudlands-fe/issues/5712)) ([cd42947](https://github.com/intent-hq/cloudlands-fe/commit/cd42947e0bb6ba671421071ffaf44cf899dda2dc))
+
+## [2.460.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.459.2...v2.460.0) (2026-12-12)
+
+
+### 🚀 Features
+
+* **chat:** add a Condensed conversation switch to Settings → Appearance ([#5740](https://github.com/intent-hq/cloudlands-fe/issues/5740)) ([220a7a2](https://github.com/intent-hq/cloudlands-fe/commit/220a7a2e4a4882f15430c8c9228b58170ca46b26))
+
 ## [2.459.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.459.1...v2.459.2) (2026-12-12)
 
 

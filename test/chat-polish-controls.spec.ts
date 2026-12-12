@@ -32,13 +32,13 @@ async function openSandbox(page: Page) {
     { documentPath: 'sandbox/chat-polish' },
   );
   await expect(page.getByTestId('chat-polish-conversation')).toHaveCount(1);
-  // Exercise the classic transcript disclosure rows kept under the test seam (#5657).
+  // Exercise the classic transcript disclosure rows with condensed conversation off (#5657, #5740).
   await page.evaluate(async () => {
-    const [{ store }, { setClassicTranscript }] = await Promise.all([
+    const [{ store }, { setCondensedConversation }] = await Promise.all([
       import('/src/store/renderer/store.ts'),
       import('/src/store/renderer/slices/user-preferences/user-preferences-slice.ts'),
     ]);
-    store.dispatch(setClassicTranscript(true));
+    store.dispatch(setCondensedConversation(false));
   });
 }
 

@@ -178,7 +178,7 @@ function harness(condensed = false) {
       getState: () => ({
         agentSessions,
         chatState,
-        userPreferences: { classicTranscript: !condensed },
+        userPreferences: { condensedConversation: condensed },
       }),
     },
     chatScrollbackSaga,

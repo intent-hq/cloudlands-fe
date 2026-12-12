@@ -330,11 +330,11 @@ describe('sidebar section destinations', () => {
     );
   });
 
-  it('focuses the first grouped browser rather than an earlier unclaimed tab', () => {
+  it('focuses the first browser tab in list order regardless of agent ownership', () => {
     const run = start({
       conversationFocused: true,
       tabs: [
-        { id: 'unclaimed', type: 'browser', title: 'Unclaimed', browserUrl: 'https://example.org' },
+        { id: 'first-browser', type: 'browser', title: 'Docs', browserUrl: 'https://example.org' },
         {
           id: 'owned',
           type: 'browser',
@@ -346,7 +346,7 @@ describe('sidebar section destinations', () => {
     });
     run.activate('browser');
     expect(run.focusedPanelId()).toBe('main-panel');
-    expect(run.active()?.id).toBe('owned');
+    expect(run.active()?.id).toBe('first-browser');
     expect(run.tabs()).toHaveLength(3);
   });
 

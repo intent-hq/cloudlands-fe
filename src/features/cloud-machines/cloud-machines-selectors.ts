@@ -90,26 +90,42 @@ function sandboxAgentLink(state: State, machine: RemoteMachine): SandboxAgentLin
   return { workspaceId: cloud.workspaceId, agentId: cloud.agentId };
 }
 
+type SandboxListContext = {
+  workspaceNames: Record<string, string | null>;
+  agentLinks: Record<string, SandboxAgentLink | null>;
+};
+
+const EMPTY_WORKSPACES_KEY = {};
+const sandboxListContextCache = new WeakMap<
+  object,
+  WeakMap<readonly RemoteMachine[], SandboxListContext>
+>();
+
 /** Per sandbox list: each workspace's name (null when unknown) and each row's agent link. */
 export const selectSandboxListContext = store.createSelector(
-  (
-    state,
-    sandboxes: readonly RemoteMachine[],
-  ): {
-    workspaceNames: Record<string, string | null>;
-    agentLinks: Record<string, SandboxAgentLink | null>;
-  } => {
-    const workspaceNames: Record<string, string | null> = {};
-    const agentLinks: Record<string, SandboxAgentLink | null> = {};
-    for (const machine of sandboxes) {
-      const id = machine.cloud?.workspaceId;
-      if (id && !(id in workspaceNames)) {
-        const workspace = selectWorkspaceById.select(state, id);
-        workspaceNames[id] = workspace?.title || workspace?.name || null;
-      }
-      agentLinks[machine.id] = sandboxAgentLink(state, machine);
+  (state, sandboxes: readonly RemoteMachine[]): SandboxListContext => {
+    const workspacesKey = state.workspace?.workspaces ?? EMPTY_WORKSPACES_KEY;
+    let bySandboxes = sandboxListContextCache.get(workspacesKey);
+    if (!bySandboxes) {
+      bySandboxes = new WeakMap();
+      sandboxListContextCache.set(workspacesKey, bySandboxes);
     }
-    return { workspaceNames, agentLinks };
+    let cached = bySandboxes.get(sandboxes);
+    if (!cached) {
+      const workspaceNames: Record<string, string | null> = {};
+      const agentLinks: Record<string, SandboxAgentLink | null> = {};
+      for (const machine of sandboxes) {
+        const id = machine.cloud?.workspaceId;
+        if (id && !(id in workspaceNames)) {
+          const workspace = selectWorkspaceById.select(state, id);
+          workspaceNames[id] = workspace?.title || workspace?.name || null;
+        }
+        agentLinks[machine.id] = sandboxAgentLink(state, machine);
+      }
+      cached = { workspaceNames, agentLinks };
+      bySandboxes.set(sandboxes, cached);
+    }
+    return cached;
   },
 );
 

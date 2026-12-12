@@ -10,6 +10,7 @@
 
 import { store as appStore } from '$store/renderer/store';
 import { m } from '$shared/paraglide/messages.js';
+import { resolveBrowserLinkForOpen } from '$lib/utils/browser-link-open';
 import type { PanelCycleDirection } from './panel-cycle-navigation';
 import { resolvePaneColumnMove, resolvePaneVerticalMove } from './panel-pane-column-move';
 import {
@@ -150,18 +151,41 @@ export class PanelLayoutAdapter {
     contextItemId?: string,
     sourcePanelId?: string,
     requestedUrl?: string,
+    title?: string,
+    scriptId?: string,
   ): void {
     const tab: Omit<PanelTab, 'id'> = {
       type: 'browser',
-      title: m.layout_tabTypes_browser_title(),
+      title: title || m.layout_tabTypes_browser_title(),
       browserUrl: url ?? 'about:blank',
       // Pre-rewrite URL persisted with the tab so a restart can re-run the
       // loopback/tunnel rewrite (intent-hq/monorepo#2789).
       ...(requestedUrl === undefined ? {} : { browserRequestedUrl: requestedUrl }),
+      ...(scriptId === undefined ? {} : { browserScriptId: scriptId }),
       contextItemId,
       closable: true,
     };
     this.openTabInAdjacentOrSplit(tab, sourcePanelId);
+  }
+  async openResolvedBrowserPanel(
+    url: string,
+    options?: {
+      workspaceId?: string;
+      contextItemId?: string;
+      sourcePanelId?: string;
+      title?: string;
+      scriptId?: string;
+    },
+  ): Promise<void> {
+    const resolved = await resolveBrowserLinkForOpen(url, options?.workspaceId ?? this.workspaceId);
+    this.openBrowserPanel(
+      resolved.url,
+      options?.contextItemId,
+      options?.sourcePanelId,
+      resolved.requestedUrl,
+      options?.title,
+      options?.scriptId,
+    );
   }
   closeTab(tabId: string, panelId?: string) {
     this.dispatch(closeTab(this.workspaceId, tabId, panelId));

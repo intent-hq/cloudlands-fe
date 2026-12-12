@@ -68,11 +68,11 @@ export const selectChatContentWidth = store.createSelector((state) => {
 });
 
 /**
- * The condensed conversation, on for everyone: the store starts with `classicTranscript` false.
- * Only tests reach the classic transcript, by turning the seam on or by a partial mock state.
+ * Settings → Appearance → Condensed conversation; the store starts with it on. A partial
+ * test state without the field reads as the classic transcript.
  */
 export const selectCondensedConversation = store.createSelector((state) => {
-  return state.userPreferences?.classicTranscript === false;
+  return state.userPreferences?.condensedConversation === true;
 });
 
 /** Classic transcript only (test seam): group runs of tool calls into one row. */
@@ -187,27 +187,35 @@ export const selectCodeFontFamilyLabel = store.createSelector((state) => {
   return codeFontFamily;
 });
 
+const codeFontOptionsByFonts = new WeakMap<string[], FontOption[]>();
+
 export const selectCodeFontOptions = store.createSelector((state) => {
   const { systemFonts } = state.userPreferences;
-  const options: FontOption[] = [
-    {
-      value: 'system-default',
-      get label() {
-        return m.settings_fonts_systemDefault_label();
+  let cached = codeFontOptionsByFonts.get(systemFonts);
+  if (!cached) {
+    const options: FontOption[] = [
+      {
+        value: 'system-default',
+        get label() {
+          return m.settings_fonts_systemDefault_label();
+        },
+        fontFamily: SYSTEM_DEFAULT_FONT,
       },
-      fontFamily: SYSTEM_DEFAULT_FONT,
-    },
-  ];
+    ];
 
-  for (const font of systemFonts) {
-    options.push({
-      value: font,
-      label: font,
-      fontFamily: `'${font}', monospace`,
-    });
+    for (const font of systemFonts) {
+      options.push({
+        value: font,
+        label: font,
+        fontFamily: `'${font}', monospace`,
+      });
+    }
+
+    cached = options;
+    codeFontOptionsByFonts.set(systemFonts, cached);
   }
 
-  return options;
+  return cached;
 });
 
 export const selectNotificationEnabled = store.createSelector((state) => {
