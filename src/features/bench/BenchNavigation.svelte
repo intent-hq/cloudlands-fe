@@ -490,7 +490,8 @@
   );
   let footerHeight = $state(0);
   $effect(() => {
-    if (active) return registerFooter?.(() => footerHeight);
+    // Include the sidebar bottom padding and the workspace frame below it.
+    if (active) return registerFooter?.(() => footerHeight + 16);
   });
 </script>
 

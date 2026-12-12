@@ -61,7 +61,10 @@ export default async function checkBenchSectionActions({ page }) {
   await toggle();
   await muted.nth(1).waitFor({ timeout: 5000 });
   const footer = sidebar.locator('footer');
-  const notice = page.locator('[data-sonner-toast]').filter({ hasText: 'Undo' }).last();
+  const notice = page
+    .locator('[data-sonner-toast][data-front=true]')
+    .filter({ hasText: 'Undo' })
+    .last();
   await notice.waitFor({ timeout: 5000 });
   await notice.hover({ timeout: 3000 });
   const controls = await footer.boundingBox();
