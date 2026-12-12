@@ -34,13 +34,23 @@
   let error = $state('');
   let sending = $state(false);
   let shortcut = $state('');
+  let shortcutError = $state('');
+  let savingShortcut = $state(false);
   async function saveShortcut() {
+    if (savingShortcut) return;
+    savingShortcut = true;
     try {
       // eslint-disable-next-line intent/no-component-async-data-fetch -- transient native shortcut preference; no daemon domain data
       const result = await saveAssistantShortcut(shortcut.trim() || null);
-      error = result.error ?? (result.available ? '' : m.bench_voice_text0());
+      shortcutError = result.error
+        ? m.settings_keyboardShortcuts_dockUnavailable_error()
+        : result.available
+          ? ''
+          : m.bench_voice_text0();
     } catch {
-      error = m.bench_voice_text1();
+      shortcutError = m.bench_voice_text1();
+    } finally {
+      savingShortcut = false;
     }
   }
   let source: HTMLElement | null = null;
@@ -90,8 +100,10 @@
   }
   onMount(() =>
     // eslint-disable-next-line intent/no-component-async-data-fetch -- installs a transient native event listener, not domain data
-    installAssistantVoiceShortcut(start, (key) => {
-      if (!open) shortcut = key;
+    installAssistantVoiceShortcut(start, (key, unavailable) => {
+      if (open && shortcut) return;
+      shortcut = key;
+      if (unavailable) shortcutError = m.dock_shortcut_unavailable();
     }),
   );
   onDestroy(() => recording.dispose());
@@ -170,10 +182,12 @@
       <summary>{m.bench_voice_text15()}</summary><label
         >{m.bench_voice_text16()}<Input
           bind:value={shortcut}
+          disabled={savingShortcut}
           placeholder="CommandOrControl+Shift+Space"
         /></label
-      ><Button onclick={saveShortcut}>{m.bench_voice_text17()}</Button>
+      ><Button onclick={saveShortcut} disabled={savingShortcut}>{m.bench_voice_text17()}</Button>
       <p>{m.bench_voice_text18()}</p>
+      {#if shortcutError}<p role="alert">{shortcutError}</p>{/if}
     </details>
     <label>{m.bench_voice_text19()}<Textarea bind:value={text} disabled={sending} /></label>
     {#if error}<p role="alert">{error}</p>{/if}

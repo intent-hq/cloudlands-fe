@@ -11,6 +11,7 @@ export function registerAssistantGlobalShortcut(options: {
   persist: (accelerator: string | null) => Promise<void>;
 }) {
   let accelerator: string | null = null;
+  let saved = options.initial;
   let busy = false;
   function reserve(key: string) {
     try {
@@ -34,10 +35,11 @@ export function registerAssistantGlobalShortcut(options: {
         ) {
           throw new Error('Assistant voice requires a live app document');
         }
-        if (request.accelerator === undefined) return { available: true, accelerator };
+        if (request.accelerator === undefined)
+          return { available: true, accelerator: saved, unavailable: saved !== accelerator };
         if (busy) throw new Error('Shortcut settings are being saved');
         const next = request.accelerator;
-        if (next === accelerator) return { available: true, accelerator };
+        if (next === accelerator && next === saved) return { available: true, accelerator };
         busy = true;
         try {
           if (next && !reserve(next))
@@ -49,6 +51,7 @@ export function registerAssistantGlobalShortcut(options: {
             throw error;
           }
           if (accelerator) globalShortcut.unregister(accelerator);
+          saved = next;
           accelerator = next;
           return { available: true, accelerator };
         } finally {

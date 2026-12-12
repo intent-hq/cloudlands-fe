@@ -8,14 +8,17 @@ export function saveAssistantShortcut(accelerator: string | null) {
 }
 export function installAssistantVoiceShortcut(
   start: (lastActive: boolean) => void,
-  initial: (key: string) => void,
+  initial: (key: string, unavailable: boolean) => void,
 ) {
   const api = electronAPI();
   if (!api) return () => {};
   let live = true;
-  void invoke<{ accelerator?: string }>(IPC_CHANNELS.ASSISTANT_VOICE.SETTINGS, {})
+  void invoke<{ accelerator?: string | null; unavailable?: boolean }>(
+    IPC_CHANNELS.ASSISTANT_VOICE.SETTINGS,
+    {},
+  )
     .then((result) => {
-      if (live && result?.accelerator) initial(result.accelerator);
+      if (live && result?.accelerator) initial(result.accelerator, !!result.unavailable);
     })
     .catch(() => {});
   const id = api.on(IPC_CHANNELS.ASSISTANT_VOICE.START, (payload: unknown) => {

@@ -57,6 +57,22 @@ export default async function checkBenchVoiceContext({ app, page }) {
   );
   assert.equal(await review.count(), 1);
   assert.equal(await draft.inputValue(), 'Keep this review');
+  await review.getByText('Assistant shortcut', { exact: true }).click();
+  const key = review.getByRole('textbox', { name: 'System shortcut' });
+  await key.fill('Control+Shift+F12');
+  await app.evaluate(({ globalShortcut }) => {
+    Object.defineProperty(globalShortcut, 'register', { configurable: true, value: () => false });
+  });
+  try {
+    await review.getByRole('button', { name: 'Save shortcut' }).click();
+    await review
+      .getByText('This shortcut is unavailable. Your previous shortcut is unchanged.')
+      .waitFor({ timeout: 5000 });
+    assert.equal(await draft.inputValue(), 'Keep this review');
+    assert.equal(await key.inputValue(), 'Control+Shift+F12');
+  } finally {
+    await app.evaluate(({ globalShortcut }) => Reflect.deleteProperty(globalShortcut, 'register'));
+  }
   await page.keyboard.press('Escape');
   await review.waitFor({ state: 'detached', timeout: 5000 });
   assert.equal(await editor.innerText(), 'Unsent chat draft');
