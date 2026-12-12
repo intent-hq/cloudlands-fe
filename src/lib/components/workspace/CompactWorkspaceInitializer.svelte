@@ -43,13 +43,16 @@
   import { getLastUsedSetupScript } from '$features/setup-scripts/last-used';
   import {
     clearWorkspaceInitializationOutcome,
+    workspaceInitializationDetached,
     workspaceInitializerGitCheckRequested,
     setCompactWorkspaceInitializerFormState,
     clearWorkspaceInitializerPendingGitHubPrefill,
     setWorkspaceInitializerLastSelectedRepo,
+    workspaceInitializerDraftClearRequested,
     workspaceInitializerDraftFlushRequested,
     workspaceInitializerDraftOwnerReleased,
     workspaceInitializerDraftRestoreRequested,
+    workspaceInitializerDraftSaveCancelled,
     workspaceInitializerDraftSaveScheduled,
     clearWorkspaceInitializationResume,
     workspaceInitializationResumeRequested,
@@ -1385,7 +1388,25 @@
   });
   onDestroy(() => {
     draftRestoreCancelled = true;
-    flushDraftSave();
+    if (isDetachingInitialization()) {
+      if (!draftCleared) {
+        draftCleared = true;
+        const admission = selectPrincipalActionContext.select(appStore.state) ?? undefined;
+        appStore.dispatch(
+          workspaceInitializerDraftSaveCancelled(draftOwnerId, draftRestoreRequestId, admission),
+        );
+        appStore.dispatch(
+          workspaceInitializerDraftClearRequested(
+            draftOwnerId,
+            crypto.randomUUID(),
+            draftRestoreRequestId,
+            admission,
+          ),
+        );
+      }
+    } else {
+      flushDraftSave();
+    }
     appStore.dispatch(workspaceInitializerDraftOwnerReleased(draftOwnerId, draftRestoreRequestId));
   });
 
@@ -1932,6 +1953,18 @@
   } | null>(null);
   let consumedInitializationSeq: number | null = null;
 
+  function isDetachingInitialization(): boolean {
+    if (activeInitializationSeq === null || !isCreating) return false;
+    const outcome =
+      typeof selectWorkspaceInitializationOutcomeForConsumer.select === 'function'
+        ? selectWorkspaceInitializationOutcomeForConsumer.select(
+            appStore.state,
+            initializationConsumerId,
+          )
+        : $initializationOutcome$;
+    return outcome?.seq === activeInitializationSeq && outcome.status === 'pending';
+  }
+
   function releaseInitialization(seq: number) {
     appStore.dispatch(clearWorkspaceInitializationOutcome(initializationConsumerId, seq));
     if (activeInitializationSeq === seq) activeInitializationSeq = null;
@@ -2083,7 +2116,14 @@
   // once, branch-only changes re-probe debounced.
   const setupScriptProbeScheduler = createRepoConfigProbeScheduler();
   let previousSetupScriptProbeKey: string | null = null;
-  onDestroy(() => setupScriptProbeScheduler.dispose());
+  let disposeProbeAfterInitialization = false;
+  onDestroy(() => {
+    if (isDetachingInitialization() && releaseCompactPreparation !== null) {
+      disposeProbeAfterInitialization = true;
+      return;
+    }
+    setupScriptProbeScheduler.dispose();
+  });
   $effect(() => {
     const identity = setupScriptIdentity;
     const path = setupScriptRepoKey;
@@ -2537,6 +2577,14 @@
   let releaseCompactPreparation: (() => void) | null = null;
   onDestroy(() => {
     mounted = false;
+    if (isDetachingInitialization() && activeInitializationSeq !== null) {
+      appStore.dispatch(
+        workspaceInitializationDetached(initializationConsumerId, activeInitializationSeq),
+      );
+      activeInitializationSeq = null;
+      activeInitialization = null;
+      return;
+    }
     submissionGeneration++;
     if (activeInitializationSeq !== null) releaseInitialization(activeInitializationSeq);
     releaseCompactPreparation?.();
@@ -2638,6 +2686,23 @@
         }
       });
     const preparationCurrent = () => current() && setupScriptProbeKey === preparationRepoKey;
+    const preparationAdmitted = () => {
+      try {
+        return (
+          appStore.dispatch === dispatch &&
+          admission === selectPrincipalActionContext.select(appStore.state) &&
+          selectWorkspaceCreationVisible.select(appStore.state) &&
+          (!mounted ||
+            (generation === submissionGeneration &&
+              setupScriptProbeKey === preparationRepoKey &&
+              (!repositoryCheckout ||
+                JSON.stringify(repositoryCheckout) ===
+                  JSON.stringify(selectCheckoutSelection.select(appStore.state, checkoutFormId)))))
+        );
+      } catch {
+        return false;
+      }
+    };
     pullContinuation = null;
     // A create is under way: a match still in flight must not change the form.
     cancelImportSessionMatch();
@@ -2687,10 +2752,10 @@
               try {
                 const { terminalManager } =
                   await import('$features/terminal/terminal-manager.svelte');
-                if (!preparationCurrent()) return null;
+                if (!preparationAdmitted()) return null;
                 const wsId = (mention.meta?.workspaceId as string) || '';
                 const bufferContent = await terminalManager.getBufferContent(mention.id, wsId);
-                if (!preparationCurrent()) return null;
+                if (!preparationAdmitted()) return null;
                 if (bufferContent) {
                   const contextRef = {
                     type: 'terminal',
@@ -2710,10 +2775,10 @@
               try {
                 const { selectScriptById, selectScriptRuntime } =
                   await import('$store/renderer/slices/scripts/scripts-selectors');
-                if (!preparationCurrent()) return null;
+                if (!preparationAdmitted()) return null;
                 const { readScriptContextOutputLines } =
                   await import('$features/scripts/utils/script-context-output');
-                if (!current()) return null;
+                if (!preparationAdmitted()) return null;
                 const scriptId = mention.id;
                 const wsId = (mention.meta?.workspaceId as string) || null;
                 const outputLines = await readScriptContextOutputLines(
@@ -2721,7 +2786,7 @@
                   wsId,
                   scriptId,
                 );
-                if (!preparationCurrent()) return null;
+                if (!preparationAdmitted()) return null;
                 const state = appStore.state;
                 const script = selectScriptById.select(state, wsId, scriptId);
                 const runtime = selectScriptRuntime.select(state, wsId, scriptId);
@@ -2762,12 +2827,12 @@
             }
           }
 
-          if (!preparationCurrent()) return null;
+          if (!preparationAdmitted()) return null;
           // Await any in-flight repo-config probe (bounded, sub-second) so the
           // setup-script decision below sees the committed `.intent/config.json`
           // instead of racing the probe (monorepo#1862).
           await setupScriptProbeScheduler.settled();
-          if (!preparationCurrent()) return null;
+          if (!preparationAdmitted()) return null;
           return {
             runtimeReferences,
             setupScript,
@@ -2887,6 +2952,10 @@
       const releaseSettledPreparation = () => {
         releasePreparation();
         if (releaseCompactPreparation === releasePreparation) releaseCompactPreparation = null;
+        if (disposeProbeAfterInitialization) {
+          disposeProbeAfterInitialization = false;
+          setupScriptProbeScheduler.dispose();
+        }
       };
       void initialization.promise.then(releaseSettledPreparation, releaseSettledPreparation);
     } catch (err) {
@@ -2921,8 +2990,12 @@
       if (!active.current()) return;
       isPulling = false;
       if (outcome.status === 'success' && outcome.workspaceId) {
-        // Clear before navigation can unmount the form and flush its draft.
+        // Clear before navigation can unmount the form and flush its draft, and
+        // release before goto/oncreate so unmount never treats completion as a detach.
         draftCleared = true;
+        isCreating = false;
+        activeCreateProgressId = null;
+        releaseInitialization(active.seq);
         clearForm(true);
         if (!active.current()) return;
         // eslint-disable-next-line intent/no-raw-workspace-navigation -- the initialization saga's installWorkspace already opened this new workspace's tab.

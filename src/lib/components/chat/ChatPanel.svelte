@@ -420,6 +420,7 @@
   import { getSelectedTextWithinSurface, normalizeSelectedText } from '$lib/utils/selected-text';
   import { Skeleton } from '$lib/components/ui/skeleton';
   import AttentionRequestBanner from './AttentionRequestBanner.svelte';
+  import BackgroundFirstMessageNotice from './BackgroundFirstMessageNotice.svelte';
   import AgentPlacementNotice from '$features/remote-machines/AgentPlacementNotice.svelte';
   import AgentStatusBar from '$features/remote-machines/AgentStatusBar.svelte';
   import { selectHomeOpeningNodeId } from '$features/workspace-home/workspace-home-selectors';
@@ -10115,6 +10116,11 @@
             turnError={$chatError$}
           />
           <AttentionRequestBanner {agentId} />
+          <BackgroundFirstMessageNotice
+            workspaceId={workspace.id}
+            {agentId}
+            {isInitialWorkspaceAgent}
+          />
         {/if}
 
         <!-- Follow-up actions belong to the response and scroll with the transcript. -->

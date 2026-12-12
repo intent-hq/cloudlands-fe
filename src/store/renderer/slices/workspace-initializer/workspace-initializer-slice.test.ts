@@ -1,4 +1,5 @@
 import { hostExecutionConnectionChanged } from '../host-execution/host-execution-slice';
+import { removeWorkspaceEntity } from '../workspace/workspace-slice';
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
 import { describe, expect, it } from 'vitest';
 import {
@@ -23,6 +24,11 @@ import {
   setWorkspaceInitializerRemoteSetups,
   upsertWorkspaceInitializerRemoteSetup,
   clearWorkspaceInitializationOutcome,
+  workspaceBackgroundFirstMessageAttachmentRemoved,
+  workspaceBackgroundFirstMessageDeliveryCleared,
+  workspaceBackgroundFirstMessageDeliveryFailed,
+  workspaceBackgroundFirstMessageDeliveryStarted,
+  workspaceInitializationDetached,
   clearWorkspaceInitializationResume,
   workspaceInitializationFinished,
   workspaceInitializationPrepared,
@@ -591,6 +597,43 @@ describe('workspaceInitializerReducer', () => {
     ).toEqual([]);
   });
 
+  it('marks only a matching pending outcome detached and still cancels it on connection change', () => {
+    const consumer = { id: 'compact-detach', resourceId: 'attempt-1' };
+    const submitted = workspaceInitializationSubmitted(
+      { entrypoint: 'compact', admission: 'host/member' } as Parameters<
+        typeof workspaceInitializationSubmitted
+      >[0],
+      consumer,
+    );
+    const pending = workspaceInitializerReducer(initialState, submitted);
+    expect(
+      workspaceInitializerReducer(
+        pending,
+        workspaceInitializationDetached(consumer.id, submitted.seq + 1),
+      ),
+    ).toBe(pending);
+
+    const detached = workspaceInitializerReducer(
+      pending,
+      workspaceInitializationDetached(consumer.id, submitted.seq),
+    );
+    expect(getItem(detached.initializationOutcomes, consumer.id)).toMatchObject({
+      seq: submitted.seq,
+      status: 'pending',
+      detached: true,
+    });
+
+    const reset = workspaceInitializerReducer(
+      detached,
+      hostExecutionConnectionChanged('replacement'),
+    );
+    expect(getItem(reset.initializationOutcomes, consumer.id)).toMatchObject({
+      seq: submitted.seq,
+      status: 'cancelled',
+      error: 'initialization-cancelled',
+    });
+  });
+
   it('correlates submitted preparation and retained resume state', () => {
     const consumer = { id: 'compact-form', resourceId: 'attempt-3' };
     const retained = {
@@ -784,4 +827,108 @@ it('renews the Git check and cancels pending initialization on host execution re
     workspaceInitializerReducer(initialState, hostExecutionConnectionChanged('host-B'))
       .gitCheckRequest,
   ).toBe(0);
+});
+
+describe('backgroundFirstMessageDeliveries', () => {
+  const baseDelivery = {
+    workspaceId: 'ws-bg-1',
+    agentId: 'agent-bg-1',
+    admission: 'host-A/member',
+    status: 'sending' as const,
+    heldMessage: {
+      content: 'please inspect this file',
+      imageBlocks: [{ type: 'image' as const, data: 'abc', mimeType: 'image/png' }],
+      contextReferences: [],
+    },
+    stagedItems: [
+      {
+        id: 'file-1',
+        type: 'file' as const,
+        label: 'notes.txt',
+        sourcePath: '/tmp/notes.txt',
+        placementStatus: 'failed' as const,
+        placementIdempotencyKey: 'key-1',
+        placementError: 'file missing',
+      },
+    ],
+  };
+
+  it('tracks start, failure with retained placement identities, attachment removal, and clear', () => {
+    let state = workspaceInitializerReducer(
+      initialState,
+      workspaceBackgroundFirstMessageDeliveryStarted(baseDelivery),
+    );
+    expect(getItem(state.backgroundFirstMessageDeliveries, 'ws-bg-1')?.status).toBe('sending');
+
+    const retryImageBlocks = [
+      { type: 'image' as const, attachmentId: 'att-img-1', mimeType: 'image/png' },
+    ];
+    state = workspaceInitializerReducer(
+      state,
+      workspaceBackgroundFirstMessageDeliveryFailed({
+        workspaceId: 'ws-bg-1',
+        stage: 'first-message',
+        error: 'timeout',
+        stagedItems: baseDelivery.stagedItems,
+        retryImageBlocks,
+      }),
+    );
+    expect(getItem(state.backgroundFirstMessageDeliveries, 'ws-bg-1')).toMatchObject({
+      status: 'failed',
+      stage: 'first-message',
+      error: 'timeout',
+      retryImageBlocks,
+    });
+
+    // Removing the failed file keeps the record because prompt + image remain.
+    state = workspaceInitializerReducer(
+      state,
+      workspaceBackgroundFirstMessageAttachmentRemoved('ws-bg-1', 'file-1'),
+    );
+    expect(getItem(state.backgroundFirstMessageDeliveries, 'ws-bg-1')?.stagedItems).toEqual([]);
+
+    state = workspaceInitializerReducer(
+      state,
+      workspaceBackgroundFirstMessageDeliveryCleared('ws-bg-1'),
+    );
+    expect(getItem(state.backgroundFirstMessageDeliveries, 'ws-bg-1')).toBeUndefined();
+  });
+
+  it('drops the record when removing the last attachment leaves an empty payload', () => {
+    let state = workspaceInitializerReducer(
+      initialState,
+      workspaceBackgroundFirstMessageDeliveryStarted({
+        ...baseDelivery,
+        status: 'failed',
+        stage: 'attachments',
+        heldMessage: { content: '   ', imageBlocks: [], contextReferences: [] },
+      }),
+    );
+    state = workspaceInitializerReducer(
+      state,
+      workspaceBackgroundFirstMessageAttachmentRemoved('ws-bg-1', 'file-1'),
+    );
+    expect(getItem(state.backgroundFirstMessageDeliveries, 'ws-bg-1')).toBeUndefined();
+  });
+
+  it('clears background deliveries when the workspace is removed or the host connection changes', () => {
+    const started = workspaceInitializerReducer(
+      initialState,
+      workspaceBackgroundFirstMessageDeliveryStarted(baseDelivery),
+    );
+    expect(
+      getItem(
+        workspaceInitializerReducer(started, removeWorkspaceEntity('ws-bg-1'))
+          .backgroundFirstMessageDeliveries,
+        'ws-bg-1',
+      ),
+    ).toBeUndefined();
+    expect(
+      getItem(
+        workspaceInitializerReducer(started, hostExecutionConnectionChanged('host-B'))
+          .backgroundFirstMessageDeliveries,
+        'ws-bg-1',
+      ),
+    ).toBeUndefined();
+  });
 });

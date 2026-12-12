@@ -255,7 +255,7 @@ export interface WorkspaceInitializationConsumer {
   resourceId: string;
 }
 
-interface WorkspaceInitializationHeldMessage {
+export interface WorkspaceInitializationHeldMessage {
   content: string;
   imageBlocks: WorkspaceInitializationImageBlock[];
   contextReferences: WorkspaceInitializationJson[];
@@ -279,6 +279,13 @@ export interface WorkspaceInitializationRequest {
   agentTitle: string;
   stagedItems: WorkspaceInitializationStagedItem[];
   heldMessage?: WorkspaceInitializationHeldMessage;
+  /**
+   * Deliver `heldMessage` (staged attachment placement + first `agent.sendMessage`)
+   * in the background once the workspace is installed so the caller can dismiss
+   * and open the workspace immediately instead of waiting on uploads or remote
+   * home checkout setup.
+   */
+  deliverHeldMessageInBackground?: boolean;
   lastSubmittedAgent: WorkspaceInitializerAgentSettings;
   /** Repository (`agentSettingsRepoKey`) to remember `lastSubmittedAgent` for once created. */
   rememberAgentRepoKey?: string;
@@ -477,6 +484,23 @@ export interface WorkspaceInitializationResume {
   request: WorkspaceInitializationRequest;
 }
 
+/**
+ * Recoverable background first-message delivery owned by the created workspace.
+ * Stored before the initializer dialog clears its draft/composer so an attachment
+ * placement or send failure never loses the user's prompt or placement identities.
+ */
+export interface WorkspaceBackgroundFirstMessageDelivery {
+  workspaceId: string;
+  agentId?: string;
+  admission: string;
+  status: 'sending' | 'failed';
+  stage?: 'attachments' | 'first-message';
+  error?: string;
+  heldMessage: WorkspaceInitializationHeldMessage;
+  stagedItems: WorkspaceInitializationStagedItem[];
+  retryImageBlocks?: WorkspaceInitializationImageBlock[];
+}
+
 export interface WorkspaceInitializationResult {
   workspaceId: string;
   agentId?: string;
@@ -500,6 +524,8 @@ export interface WorkspaceInitializationOutcome extends WorkspaceInitializationC
   retryImageBlocks?: WorkspaceInitializationImageBlock[];
   /** Set on a failure whose request was retained for resume. */
   resumable?: boolean;
+  /** Set when the initiating dialog closed while the create stayed in flight. */
+  detached?: boolean;
   /** Published on the pending outcome once a submission is prepared. */
   prepared?: WorkspaceInitializationPrepared;
 }
@@ -536,6 +562,10 @@ export interface WorkspaceInitializerState {
   directoryStatusChecks: Collection<WorkspaceInitializerDirectoryStatusCheck, 'id'>;
   initializationOutcomes: Collection<WorkspaceInitializationOutcome, 'id'>;
   initializationResumes: Collection<WorkspaceInitializationResume, 'id'>;
+  backgroundFirstMessageDeliveries: Collection<
+    WorkspaceBackgroundFirstMessageDelivery,
+    'workspaceId'
+  >;
   draftRestores: Collection<WorkspaceInitializerDraftRestore, 'id'>;
   draftClears: Collection<WorkspaceInitializerDraftClear, 'id'>;
 }
