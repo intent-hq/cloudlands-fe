@@ -63,6 +63,30 @@ export default async function checkGlobalVoice({ app, page }) {
       (accelerator) => window.electronAPI.invoke('assistant-voice:settings', { accelerator }),
       accelerator,
     );
+  const fromShell = process.env.BENCH_VOICE_TERMINAL === '1';
+  const terminal = bench
+    .locator('.tab-content-wrapper[aria-hidden=false] .xterm-helper-textarea:visible')
+    .first();
+  if (fromShell) {
+    const shell = bench.locator('[data-workspace-sidebar-shell]');
+    await shell
+      .locator('[data-sidebar-section-tab="shell"]:visible')
+      .first()
+      .hover({ timeout: 8000 });
+    await shell
+      .getByRole('button', { name: 'New Terminal', exact: true })
+      .first()
+      .click({ timeout: 8000 });
+    await terminal.focus({ timeout: 15000 });
+    await terminal.evaluate((node) => {
+      if (document.activeElement !== node) throw new Error('Terminal did not receive focus');
+      for (const event of ['keydown', 'beforeinput', 'input']) {
+        node.addEventListener(event, () => {
+          node.dataset.voiceLeak = event;
+        });
+      }
+    });
+  }
   const original = 'Control+Shift+F8';
   assert.equal((await configure(original)).accelerator, original);
   // Optional on a private Xvfb with a window manager. Bare Xvfb ignores minimize.
@@ -116,10 +140,23 @@ export default async function checkGlobalVoice({ app, page }) {
       console.log('X11 shortcut restored and focused the same minimized Bench frame.');
     }
     assert.equal(await review.count(), 1);
-    assert(await review.getByText(/Coordinator/).isVisible());
+    assert(await review.getByText(fromShell ? /· terminal$/ : /Coordinator/).isVisible());
+    if (fromShell) {
+      const field = review.locator('textarea');
+      assert(await field.evaluate((node) => document.activeElement === node));
+      await page.keyboard.type('review only');
+      assert.equal(await field.inputValue(), 'review only');
+      assert.equal(await terminal.getAttribute('data-voice-leak'), null);
+    }
     await review.getByRole('button', { name: 'Cancel' }).click();
+    if (fromShell) {
+      assert(await terminal.evaluate((node) => document.activeElement === node));
+      console.log(
+        'X11 terminal review kept typing out of xterm and restored shell focus on Cancel.',
+      );
+    }
     console.log(
-      'X11 conflict preserved the previous shortcut, which opened one Coordinator review from another window.',
+      'X11 conflict preserved the previous shortcut and opened one review from another window.',
     );
   } finally {
     other.stdin.end();
