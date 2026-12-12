@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { WorkspaceStatus } from '$shared/types';
   import AssistantVoice from '$features/voice/components/AssistantVoice.svelte';
   import { m } from '$shared/paraglide/messages.js';
   import { formatConnectionLabel } from '$lib/utils/connection-label';
@@ -80,7 +81,8 @@
     if (
       !id ||
       context.connectionId !== selectCurrentConnectionId.select(store.state) ||
-      !selectWorkspaceById.select(store.state, id)
+      selectWorkspaceById.select(store.state, id)?.status !== WorkspaceStatus.Active ||
+      (context.agentId && selectAgentSession.select(store.state, context.agentId)?.retiredAt)
     )
       return false;
     return (

@@ -32,6 +32,18 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
   assert(await review.getByText(/Coordinator/).isVisible());
   await review.getByRole('button', { name: 'Use current tab' }).click();
   await review.getByText(/· Agent$/).waitFor({ timeout: 5000 });
+  const selected = bar.getByRole('tab', { name: /Agent/, selected: true });
+  await selected.getByRole('button', { name: 'Close tab' }).click({ timeout: 5000 });
+  const reopen = bar.getByRole('navigation').getByRole('button', { name: 'Agent', exact: true });
+  await reopen.waitFor({ timeout: 5000 });
+  await review.getByRole('button', { name: 'Send to Assistant' }).click({ timeout: 5000 });
+  await review.getByText(/This context is no longer available/).waitFor({ timeout: 5000 });
+  assert.equal(await draft.inputValue(), 'Unsent voice fallback');
+  await reopen.click();
+  await selected.waitFor({ timeout: 5000 });
+  await review.getByRole('button', { name: 'Use current tab' }).click();
+  assert.equal(await review.getByText(/This context is no longer available/).count(), 0);
+  console.log('Closed target blocked submission and preserved the review for retargeting.');
   await review.getByRole('button', { name: 'Clear context' }).click();
   await review.getByText(/No workspace context/).waitFor({ timeout: 5000 });
   assert.equal(await draft.inputValue(), 'Unsent voice fallback');
