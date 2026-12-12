@@ -411,6 +411,7 @@
             inert={!active || ($sidebarIsCollapsed && (!collapsed || !floatingOpen))}
             aria-hidden={!active || ($sidebarIsCollapsed && (!collapsed || !floatingOpen))}
             data-workspace-sidebar-flyout={collapsed ? floatingOpen : undefined}
+            data-browser-view-overlay={collapsed && floatingOpen ? '' : undefined}
           >
             {@render sidebar()}
           </div>
