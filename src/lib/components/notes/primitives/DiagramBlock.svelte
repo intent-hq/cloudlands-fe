@@ -12,6 +12,7 @@
   import {
     diagramHeightCacheKey,
     estimateCustomDiagramHeight,
+    formatCustomDiagramPrintSummary,
     getCachedDiagramHeight,
     getNoteDiagramController,
     recordDiagramHeight,
@@ -106,11 +107,7 @@
       : 200,
   );
 
-  let printSummaryNodes = $derived(
-    (primitive?.model?.nodes ?? [])
-      .map((item) => item.label?.trim())
-      .filter((label): label is string => Boolean(label)),
-  );
+  let printSummary = $derived(formatCustomDiagramPrintSummary(primitive));
 
   $effect(() => {
     const presentation = hostElement;
@@ -248,8 +245,29 @@
             {#if !admitted || !settledForPrint}
               <div class="diagram-print-fallback" data-diagram-print-fallback="true">
                 <div class="diagram-print-fallback-title">{displayName}</div>
-                {#if printSummaryNodes.length > 0}
-                  <div class="diagram-print-fallback-nodes">{printSummaryNodes.join(' · ')}</div>
+                {#if printSummary.nodes.length > 0}
+                  <div class="diagram-print-fallback-nodes">{printSummary.nodes.join(' · ')}</div>
+                {/if}
+                {#if printSummary.groups.length > 0}
+                  <ul class="diagram-print-fallback-list">
+                    {#each printSummary.groups as groupLine}
+                      <li>{groupLine}</li>
+                    {/each}
+                  </ul>
+                {/if}
+                {#if printSummary.edges.length > 0}
+                  <ul class="diagram-print-fallback-list">
+                    {#each printSummary.edges as edgeLine}
+                      <li>{edgeLine}</li>
+                    {/each}
+                  </ul>
+                {/if}
+                {#if printSummary.states.length > 0}
+                  <ul class="diagram-print-fallback-list">
+                    {#each printSummary.states as stateLine}
+                      <li>{stateLine}</li>
+                    {/each}
+                  </ul>
                 {/if}
               </div>
             {/if}
@@ -296,6 +314,11 @@
 
     .diagram-print-fallback-nodes {
       margin-top: var(--space-1);
+    }
+
+    .diagram-print-fallback-list {
+      margin: var(--space-1) 0 0;
+      padding-left: var(--space-4);
     }
   }
 </style>

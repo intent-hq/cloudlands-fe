@@ -114,11 +114,25 @@ test('beforeprint synchronously provides ready print content at the print bounda
         (fallback.textContent?.trim().length ?? 0) > 0;
       return settled || hasVisibleFallback;
     });
+    const flowchartBlock = root.querySelectorAll('.node-diagram_block')[4];
+    const flowchartText =
+      flowchartBlock?.querySelector<HTMLElement>('[data-diagram-print-fallback="true"]')
+        ?.textContent ??
+      flowchartBlock?.textContent ??
+      '';
+    const lastMermaidBlock = [...root.querySelectorAll('.node-mermaidBlock')].at(-1);
+    const lastMermaidText =
+      lastMermaidBlock?.querySelector<HTMLElement>('[data-diagram-print-fallback="true"]')
+        ?.textContent ??
+      lastMermaidBlock?.textContent ??
+      '';
     return {
       total: blocks.length,
       visiblePlaceholderCount: visiblePlaceholders.length,
       printableCount: printableBlocks.length,
       deferredRemaining: root.querySelectorAll('[data-diagram-deferred="true"]').length,
+      flowchartText,
+      lastMermaidText,
     };
   });
   await page.emulateMedia({ media: 'screen' });
@@ -127,6 +141,15 @@ test('beforeprint synchronously provides ready print content at the print bounda
   expect(printSnapshot.deferredRemaining).toBe(0);
   expect(printSnapshot.visiblePlaceholderCount).toBe(0);
   expect(printSnapshot.printableCount).toBe(24);
+  // Custom-diagram print representation preserves directed edges and branch labels
+  // (e.g. custom-flowchart's yes/no branches and return edge) synchronously at beforeprint.
+  expect(printSnapshot.flowchartText).toContain('Source valid? → Inspect diagram: yes');
+  expect(printSnapshot.flowchartText).toContain('Source valid? → Inspect error source: no');
+  expect(printSnapshot.flowchartText).toContain(
+    'Inspect error source → Select a named case: try another case',
+  );
+  // Deferred Mermaid block preserves its full graph source synchronously at beforeprint.
+  expect(printSnapshot.lastMermaidText).toContain('-->');
 });
 
 test('switching away from a 24-diagram note cancels offscreen diagram rendering', async ({

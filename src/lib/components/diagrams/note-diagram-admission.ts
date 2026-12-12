@@ -54,6 +54,54 @@ export function estimateMermaidDiagramHeight(code: string): number {
   return Math.min(440, Math.max(200, 160 + lines.length * 14));
 }
 
+interface DiagramPrintSummary {
+  nodes: string[];
+  edges: string[];
+  groups: string[];
+  states: string[];
+}
+
+export function formatCustomDiagramPrintSummary(
+  diagram: DiagramPrimitive | null | undefined,
+): DiagramPrintSummary {
+  if (!diagram) return { nodes: [], edges: [], groups: [], states: [] };
+  const nodeLabelById = new Map<string, string>();
+  const nodes: string[] = [];
+  for (const node of diagram.model?.nodes ?? []) {
+    const label = node.label?.trim() || node.id;
+    nodeLabelById.set(node.id, label);
+    if (label) nodes.push(label);
+  }
+  const edges: string[] = [];
+  for (const edge of diagram.model?.edges ?? []) {
+    const from = nodeLabelById.get(edge.from) ?? edge.from;
+    const to = nodeLabelById.get(edge.to) ?? edge.to;
+    const arrow =
+      edge.flowDirection === 'bidirectional' ? '↔' : edge.flowDirection === 'backward' ? '←' : '→';
+    const edgeLabel = edge.label?.trim();
+    edges.push(edgeLabel ? `${from} ${arrow} ${to}: ${edgeLabel}` : `${from} ${arrow} ${to}`);
+  }
+  const groups: string[] = [];
+  for (const group of diagram.model?.groups ?? []) {
+    const label = group.label?.trim() || group.id;
+    const members = (group.nodeIds ?? []).map((id) => nodeLabelById.get(id) ?? id).filter(Boolean);
+    groups.push(members.length > 0 ? `${label}: ${members.join(', ')}` : label);
+  }
+  const states: string[] = [];
+  for (const state of diagram.states ?? []) {
+    const parts: string[] = [];
+    if (state.label?.trim()) parts.push(state.label.trim());
+    if (typeof state.narrative === 'string') {
+      if (state.narrative.trim()) parts.push(state.narrative.trim());
+    } else if (state.narrative) {
+      if (state.narrative.title?.trim()) parts.push(state.narrative.title.trim());
+      if (state.narrative.text?.trim()) parts.push(state.narrative.text.trim());
+    }
+    if (parts.length > 0) states.push(parts.join(' — '));
+  }
+  return { nodes, edges, groups, states };
+}
+
 interface DiagramAdmissionRegistration {
   element: HTMLElement;
   admit: () => void;

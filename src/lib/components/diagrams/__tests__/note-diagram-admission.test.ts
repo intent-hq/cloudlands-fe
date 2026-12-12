@@ -7,6 +7,7 @@ import {
   diagramHeightCacheKey,
   estimateCustomDiagramHeight,
   estimateMermaidDiagramHeight,
+  formatCustomDiagramPrintSummary,
   getCachedDiagramHeight,
   getNoteDiagramController,
   recordDiagramHeight,
@@ -631,6 +632,50 @@ describe('note-diagram-admission', () => {
     expect(getCachedDiagramHeight(key)).toBeUndefined();
     recordDiagramHeight(key, 312.6);
     expect(getCachedDiagramHeight(key)).toBe(313);
+  });
+
+  it('formats custom diagram print summaries with nodes, directed edges/labels, groups, and states', () => {
+    const diagram: DiagramPrimitive = {
+      id: 'd-flow',
+      type: 'diagram',
+      version: 1,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      createdBy: 'agent',
+      grammar: 'flowchart',
+      model: {
+        nodes: [
+          { id: 'valid', label: 'Source valid?' },
+          { id: 'inspect', label: 'Inspect diagram' },
+          { id: 'repair', label: 'Inspect error source' },
+        ],
+        edges: [
+          { id: 'e1', from: 'valid', to: 'inspect', label: 'yes' },
+          { id: 'e2', from: 'valid', to: 'repair', label: 'no' },
+          { id: 'e3', from: 'repair', to: 'valid', label: 'retry', flowDirection: 'backward' },
+          { id: 'e4', from: 'inspect', to: 'repair', flowDirection: 'bidirectional' },
+        ],
+        groups: [{ id: 'g1', label: 'Review loop', nodeIds: ['valid', 'repair'] }],
+      },
+      baseView: { layout: { type: 'layered', direction: 'TB' } },
+      states: [
+        {
+          id: 's1',
+          label: 'Step 1',
+          narrative: { title: 'Validate', text: 'Check diagram syntax first.' },
+        },
+      ],
+    };
+
+    const summary = formatCustomDiagramPrintSummary(diagram);
+    expect(summary.nodes).toEqual(['Source valid?', 'Inspect diagram', 'Inspect error source']);
+    expect(summary.edges).toEqual([
+      'Source valid? → Inspect diagram: yes',
+      'Source valid? → Inspect error source: no',
+      'Inspect error source ← Source valid?: retry',
+      'Inspect diagram ↔ Inspect error source',
+    ]);
+    expect(summary.groups).toEqual(['Review loop: Source valid?, Inspect error source']);
+    expect(summary.states).toEqual(['Step 1 — Validate — Check diagram syntax first.']);
   });
 
   it('registers and unregisters controllers by editor element', () => {
