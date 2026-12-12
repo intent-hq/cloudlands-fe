@@ -5,7 +5,8 @@
 
 <script lang="ts">
   import { getContext, onDestroy, type Snippet } from 'svelte';
-  const benchWindow = getContext<boolean>('intent-bench-window');
+  const readBenchView = getContext<() => boolean>('intent-bench-window');
+  const benchWindow = $derived(readBenchView?.() ?? false);
   import { faChevronDown, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';

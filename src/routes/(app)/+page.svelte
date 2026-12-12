@@ -1,7 +1,8 @@
 <script lang="ts">
   import { getContext } from 'svelte';
   import BenchShell from '$features/bench/BenchShell.svelte';
-  const bench = getContext<boolean>('intent-bench-window');
+  const readBenchView = getContext<() => boolean>('intent-bench-window');
+  const bench = $derived(readBenchView?.() ?? false);
   import HomeNewLabelHost from '$features/home/HomeNewLabelHost.svelte';
   import HomePage from '$features/home/HomePage.svelte';
   import { m } from '$shared/paraglide/messages.js';

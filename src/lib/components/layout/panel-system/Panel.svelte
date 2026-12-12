@@ -32,7 +32,8 @@
   } from './panel-tab-cache';
   import { selectIsDragging } from '$store/renderer/slices/tab-state/tab-state-selectors';
   import { getContext, untrack, type Snippet } from 'svelte';
-  const benchWindow = getContext<boolean>('intent-bench-window');
+  const readBenchView = getContext<() => boolean>('intent-bench-window');
+  const benchWindow = $derived(readBenchView?.() ?? false);
   import {
     PANE_DRAG_MIME,
     clearDraggedPaneState,

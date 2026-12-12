@@ -3,6 +3,8 @@
   import './app-layout.css';
   import { m } from '$shared/paraglide/messages.js';
   import { afterNavigate, goto } from '$app/navigation';
+  import { syncBenchRoute } from '$features/bench/bench-route';
+  import { selectBenchView } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
   import BenchVoice from '$features/bench/BenchVoice.svelte';
   import { openPanel } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
   import { navigateToAppRoute } from '$lib/utils/show-workspace';
@@ -200,8 +202,10 @@
   onDestroy(disposeAppStore);
 
   const routePathname = $derived($page.url.pathname);
-  const benchWindow = untrack(() => $page.url.searchParams.get('bench') === '1');
-  setContext('intent-bench-window', benchWindow);
+  const initialBench = untrack(() => $page.url.searchParams.get('bench') === '1');
+  const frameBench = selectBenchView();
+  const isBench = setContext('intent-bench-window', () => $frameBench ?? initialBench);
+  $effect(() => syncBenchRoute($page, $frameBench));
   const routeWorkspaceId = $derived(($page.params?.id as string | undefined) ?? '');
   const workspaceId = $derived(workspaceIdFromRoute(routePathname, routeWorkspaceId) ?? undefined);
   const workspaceItems = selectWorkspaceItems();
@@ -353,7 +357,7 @@
       onboardingSkipped,
     });
     if (decision.kind !== 'resolve') return;
-    if (benchWindow && window.location.pathname === '/') {
+    if (isBench() && window.location.pathname === '/') {
       appStore.dispatch(bootRouteGateResolved());
       return;
     }
@@ -1179,7 +1183,7 @@
   <InviteNoticeHost bind:open={showInviteNotice} />
   <InviteProgressHost bind:open={showInviteProgress} />
   <PasskeyDialogHost />
-  {#if !benchWindow && !$isCollaboratorOnlyClient$}
+  {#if !isBench() && !$isCollaboratorOnlyClient$}
     <BenchVoice
       shortcutOnly
       workspaceId={workspaceId ?? ''}

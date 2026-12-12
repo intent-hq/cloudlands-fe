@@ -20,6 +20,7 @@ import {
   requestResizablePanelGroupLayout,
   requestResizablePanelSize,
   setCollapsed,
+  setSidebarPreferenceContext,
   setCollapsiblePanelCollapsed,
   setDiffIndicators,
   setDiffSideBySide,
@@ -236,14 +237,31 @@ function* persistPanelCollapsed(
 }
 
 export function* uiLayoutPersistenceSaga(): SagaGenerator<void> {
-  const collapsedPreference: SharedPreferenceSagaOptions<boolean> =
+  let key =
     new URLSearchParams(globalThis.location?.search).get('bench') === '1'
-      ? {
-          ...sidebarCollapsedPreference,
-          key: 'bench-tools-collapsed',
-          hydrate: (collapsed) => setCollapsed(collapsed ?? true),
-        }
-      : sidebarCollapsedPreference;
+      ? 'bench-tools-collapsed'
+      : WORKSPACE_LEFT_PANEL_COLLAPSED_KEY;
+  const collapsedPreference: SharedPreferenceSagaOptions<boolean> = {
+    ...sidebarCollapsedPreference,
+    *key() {
+      return key;
+    },
+    hydrate: (collapsed, source) =>
+      key === WORKSPACE_LEFT_PANEL_COLLAPSED_KEY
+        ? sidebarCollapsedPreference.hydrate(collapsed, source)
+        : setCollapsed(collapsed ?? true),
+  };
+  yield* takeEvery(setSidebarPreferenceContext, function* ({ payload: [context] }) {
+    const next = context
+      ? 'bench-tools-collapsed:' + JSON.stringify(context)
+      : WORKSPACE_LEFT_PANEL_COLLAPSED_KEY;
+    if (next === key) return;
+    key = next;
+    yield* hydrateSharedPreference({
+      ...collapsedPreference,
+      hydrate: (collapsed) => setCollapsed(collapsed ?? context !== null),
+    });
+  });
   yield* hydrateSharedPreference(sidebarSidePreference);
   yield* hydrateSharedPreference(editorSettingsPreference);
   yield* hydrateSharedPreference(collapsedPreference);

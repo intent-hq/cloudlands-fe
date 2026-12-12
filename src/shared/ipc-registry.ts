@@ -1435,6 +1435,7 @@ export const IPC_CHANNELS = {
   },
   MACHINE_RAIL: {
     GET_STATE: forwarded('machine-rail:get-state', machineRailOff),
+    TOGGLE_BENCH: forwarded('machine-rail:toggle-bench', machineRailOff),
     SELECT: forwarded('machine-rail:select', machineRailOff),
     ADD: forwarded('machine-rail:add', machineRailOff),
     REMOVE: forwarded('machine-rail:remove', machineRailOff),

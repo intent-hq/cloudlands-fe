@@ -130,6 +130,14 @@ export const COMMAND_PALETTE_COMMANDS = [
     shortcut: '',
   },
   {
+    id: 'toggle-bench',
+    get label() {
+      return m.bench_switch_view();
+    },
+    icon: faCommentDots,
+    shortcut: '',
+  },
+  {
     id: 'open-bench',
     get label() {
       return m.lib_commandPalette_openBench_command();

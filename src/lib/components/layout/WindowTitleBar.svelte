@@ -26,7 +26,8 @@
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 
   import { getContext, onMount } from 'svelte';
-  const bench = getContext<boolean>('intent-bench-window');
+  const readBenchView = getContext<() => boolean>('intent-bench-window');
+  const bench = $derived(readBenchView?.() ?? false);
   import { writable } from 'svelte/store';
   import {
     selectZoomFactor,

@@ -1,4 +1,5 @@
 {
+  "bench_switch_view": "Switch view between Default and Bench",
   "bench_once": "Group by title once",
   "bench_rule": "Title rule",
   "bench_match": "Title contains",

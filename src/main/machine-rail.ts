@@ -204,6 +204,7 @@ function stateOf(window: BrowserWindowType): MachineRailState {
   const listed = (id: string | undefined): id is string => !!id && rail.machineIds.includes(id);
   return {
     enabled: !benchWindows.has(window) && isMachineRailEnabled(),
+    bench: benchWindows.has(window),
     machineIds: [...rail.machineIds],
     selectedId: rail.selectedId,
     shownId: listed(transition?.shownId) ? transition.shownId : rail.selectedId,
@@ -1373,6 +1374,23 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
     select: selectMachineInFrame,
     add: (window, id) => openInvitedMachineInWindow(window, id),
   });
+  ipcMain.handle(
+    MACHINE_RAIL.TOGGLE_BENCH,
+    createValidatedHandler(
+      EmptySchema,
+      async (event) => {
+        const window = windowOf(event.sender);
+        if (getShownRendererWebContents(window) !== event.sender || stateOf(window).pendingId)
+          return stateOf(window);
+        if (benchWindows.has(window)) benchWindows.delete(window);
+        else benchWindows.add(window);
+        layoutViews(window);
+        broadcastState(window);
+        return stateOf(window);
+      },
+      MACHINE_RAIL.TOGGLE_BENCH,
+    ),
+  );
   ipcMain.handle(
     MACHINE_RAIL.GET_STATE,
     createValidatedHandler(

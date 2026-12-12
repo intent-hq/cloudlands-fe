@@ -45,6 +45,8 @@ function isRailUpdateRunning(
 }
 
 /** Whether the machine rail setting is on: the window keeps one view per machine. */
+export const selectBenchView = store.createSelector((state) => state.machineRail?.bench);
+
 export const selectMachineRailEnabled = store.createSelector(
   // Optional chaining: partial test stores mount shell components without this slice.
   (state): boolean => state.machineRail?.enabled ?? false,

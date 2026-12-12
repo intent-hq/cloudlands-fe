@@ -1,4 +1,5 @@
 {
+  "bench_switch_view": "기본 보기와 Bench 간 전환",
   "bench_once": "제목으로 한 번 그룹화",
   "bench_rule": "제목 규칙",
   "bench_match": "제목에 포함",

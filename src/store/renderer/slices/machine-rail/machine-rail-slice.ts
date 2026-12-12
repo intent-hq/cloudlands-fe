@@ -56,6 +56,7 @@ export const machineRailReducer = createReducer<MachineRailSliceState>(initialSt
 machineRailReducer.with(machineRailStateReceived, (state, { payload: [next] }) => ({
   ...state,
   enabled: next.enabled,
+  bench: next.bench,
   machineIds: [...next.machineIds],
   selectedId: next.selectedId,
   shownId: next.shownId,

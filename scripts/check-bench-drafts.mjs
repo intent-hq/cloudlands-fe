@@ -3,12 +3,16 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-export default async function checkBenchDrafts({ page }) {
+export async function requireMockStack() {
   const stack = JSON.parse(
     await readFile(new URL('../../../.dev/sandbox/stack.json', import.meta.url), 'utf8'),
   );
   const socket = process.argv.indexOf('--socket');
   assert(stack.mockAgent && socket > 0 && resolve(process.argv[socket + 1]) === stack.socket);
+}
+
+export default async function checkBenchDrafts({ page }) {
+  await requireMockStack();
   const workspace = page.locator('[data-retained-workspace-active="true"] [data-bench]');
   const first = workspace.getByRole('tab', { name: /Coordinator/ }).first();
   await first.waitFor({ timeout: 45000 });

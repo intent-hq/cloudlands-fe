@@ -109,6 +109,9 @@ export function runPaletteCommand(commandId: string, context: PaletteCommandCont
     case 'open-dev-console':
       void openDevConsole();
       return true;
+    case 'toggle-bench':
+      void invoke(IPC_CHANNELS.MACHINE_RAIL.TOGGLE_BENCH, {});
+      return true;
     case 'open-bench':
       void invoke(IPC_CHANNELS.WINDOW.OPEN_NEW, {
         route: workspaceId ? `/workspace/${encodeURIComponent(workspaceId)}?bench=1` : '/?bench=1',

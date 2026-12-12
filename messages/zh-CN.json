@@ -1,4 +1,5 @@
 {
+  "bench_switch_view": "切换默认视图和 Bench",
   "bench_once": "按标题分组一次",
   "bench_rule": "标题规则",
   "bench_match": "标题包含",

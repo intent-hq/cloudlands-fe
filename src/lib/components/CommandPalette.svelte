@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { selectBenchView } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
+  const frameBench = selectBenchView();
   import { getSettingsPaletteCommands } from '$features/settings/settings-palette-commands';
   import {
     selectPrincipalConnectionContext,
@@ -173,9 +175,10 @@
     ].filter(
       (command) =>
         !(
-          command.id === 'open-bench' &&
+          (command.id === 'open-bench' || command.id === 'toggle-bench') &&
           (workspaceId === 'new' || workspaceId?.startsWith('optimistic-'))
         ) &&
+        !(command.id === 'toggle-bench' && $frameBench === undefined) &&
         !($isCollaborator$ && WORKSPACE_OWNER_ONLY_COMMAND_IDS.has(command.id)) &&
         !(!$canUseBrowser$ && command.id === 'open-url') &&
         !($hidesAgentLifecycleActions$ && command.id === 'new-agent') &&

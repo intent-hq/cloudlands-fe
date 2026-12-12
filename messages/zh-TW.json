@@ -1,4 +1,5 @@
 {
+  "bench_switch_view": "切換預設檢視與 Bench",
   "bench_once": "依標題分組一次",
   "bench_rule": "標題規則",
   "bench_match": "標題包含",

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { getContext } from 'svelte';
-  const benchWindow = getContext<boolean>('intent-bench-window');
+  const readBenchView = getContext<() => boolean>('intent-bench-window');
+  const benchWindow = $derived(readBenchView?.() ?? false);
   import BenchShell from '$features/bench/BenchShell.svelte';
+  import { selectCurrentConnectionId } from '$store/renderer/slices/connections/connections-selectors';
   import CompactWorkspaceInitializer from '$lib/components/workspace/CompactWorkspaceInitializer.svelte';
   import {
     selectHostRole,
@@ -61,6 +63,7 @@
   import { ensureWorkspacesLoaded } from '$store/renderer/slices/workspace/workspace-slice';
   import {
     setCollapsed,
+    setSidebarPreferenceContext,
     setPanelVisibility,
     type PanelVisibilityState,
   } from '$store/renderer/slices/ui-layout/ui-layout-slice';
@@ -119,6 +122,13 @@
   }
 
   let { workspaceId, active = true }: Props = $props();
+  const benchConnection = selectCurrentConnectionId();
+  $effect(() => {
+    if (!active || (benchWindow && !$benchConnection)) return;
+    appStore.dispatch(
+      setSidebarPreferenceContext(benchWindow ? [$benchConnection, workspaceId] : null),
+    );
+  });
   let showingWorkspace = $state(true);
 
   // Opening a workspace that is not retained mounts this whole surface. Stage

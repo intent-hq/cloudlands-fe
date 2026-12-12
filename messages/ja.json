@@ -1,4 +1,5 @@
 {
+  "bench_switch_view": "標準表示と Bench を切り替える",
   "bench_once": "タイトルで一度だけ分類",
   "bench_rule": "タイトルのルール",
   "bench_match": "タイトルに含む文字",

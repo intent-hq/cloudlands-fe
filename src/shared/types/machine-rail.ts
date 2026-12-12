@@ -123,6 +123,7 @@ export const MACHINE_RAIL_MAX_MACHINES = 9;
 
 /** `machine-rail:get-state` result and `machine-rail:changed` payload. */
 export interface MachineRailState {
+  bench?: boolean;
   /** The Machine rail setting (Settings › Appearance). While off, a window holds and shows one machine. */
   enabled: boolean;
   /** The machines this window holds, in rail order. Never empty while the window is open. */
