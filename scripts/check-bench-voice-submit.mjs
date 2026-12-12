@@ -37,24 +37,28 @@ try {
         .getEntriesByType('resource')
         .find((entry) => new URL(entry.name).pathname === path)?.name ?? path;
     const { store } = await import(loaded('/src/store/renderer/store.ts'));
-    const { selectActiveTab } = await import(
+    const { selectActiveTab, selectFocusedPanelId } = await import(
       loaded('/src/store/renderer/slices/panel-layout/panel-layout-selectors.ts')
     );
     const { selectChiefThreads } = await import(
       loaded('/src/store/renderer/slices/sidebar-nav/sidebar-nav-selectors.ts')
     );
-    const tab = selectActiveTab.select(store.state, window.location.pathname.split('/').at(-1));
+    const id = window.location.pathname.split('/').at(-1);
+    const tab = selectActiveTab.select(store.state, id);
+    const panel = selectFocusedPanelId.select(store.state, id);
+    if (!panel) throw new Error('Expected focused panel');
     if (!tab?.agentId) throw new Error('Expected active agent');
 
     // The isolated stack has no Assistant provider. Supply only the thread resolver.
     let target = 'mock-assistant';
     selectChiefThreads.select = () => [{ agentId: target, isActive: true, messageCount: 0 }];
-    window.switchVoiceThread = () => {
-      target = 'other-assistant';
+    window.switchVoiceThread = (next) => {
+      target = next;
     };
     const sends = [];
     window.voiceTrace = () => ({
       sends,
+      panel,
       agent: tab.agentId,
       tab: tab.id,
       threads: selectChiefThreads.select(store.state).map((t) => t.agentId),
@@ -66,29 +70,27 @@ try {
   await review.getByText(/Coordinator/).waitFor();
   await review.locator('textarea').fill('Bench submission check');
   const send = review.getByRole('button', { name: 'Send to Assistant' });
-  await page.evaluate(() => window.switchVoiceThread());
+  await page.evaluate(() => window.switchVoiceThread('other-assistant'));
   await send.click();
   await review.getByText(/Could not send to Assistant/).waitFor({ timeout: 6000 });
   assert.equal(await page.evaluate(() => window.voiceTrace().sends.length), 0);
   assert.equal(await review.locator('textarea').inputValue(), 'Bench submission check');
-  await review.getByRole('button', { name: 'Cancel' }).click();
   assert.equal(await chat.getAttribute('aria-selected'), 'true');
-  await chat.click();
-  await bench.getByRole('button', { name: 'Talk to Assistant' }).click();
-  await review.locator('textarea').fill('Bench submission check');
+  // Retry the same review, without recreating its text or capturing new context.
+  await page.evaluate(() => window.switchVoiceThread('mock-assistant'));
   await send.evaluate((button) => {
     button.click();
     button.click();
   });
   await review.waitFor({ state: 'detached', timeout: 5000 });
-  const { sends, agent, tab, threads } = await page.evaluate(() => window.voiceTrace());
+  const { sends, agent, tab, panel, threads } = await page.evaluate(() => window.voiceTrace());
   assert.equal(
     sends.length,
     1,
     'Expected one dispatch with ' + threads.length + ' Assistant threads',
   );
   const [{ agentId, payload }] = sends;
-  assert(threads.includes(agentId));
+  assert.equal(agentId, 'mock-assistant');
   assert.equal(payload.wsId, '__chief__');
   const [text, context] = payload.text.split('\n\nIntent context: ');
   assert.equal(text, 'Bench submission check');
@@ -96,10 +98,9 @@ try {
   assert.equal(refs.workspaceId, workspace);
   assert.equal(refs.agentId, agent);
   assert.equal(refs.tabId, tab);
-  assert(refs.panelId);
-  await review.waitFor({ state: 'detached' });
+  assert.equal(refs.panelId, panel);
   console.log(
-    'Double activation dispatched once to Assistant with original workspace, panel, tab and agent.',
+    'Retry after thread restoration dispatched once on double activation to Assistant with original workspace, panel, tab and agent.',
   );
 } finally {
   await browser.close();
