@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { XVFB_MARKER } from './headless-electron-lib.mjs';
 import { withBrowserFixture, loadBrowserDraft } from './check-bench-tools.mjs';
+import checkRestore from './check-bench-restore.mjs';
 import { openMockBench } from './check-bench-drafts.mjs';
 
 // A separate X11 client holds Ctrl+Shift+F9 and sends Ctrl+Shift+F8 from its own window.
@@ -44,21 +45,67 @@ if sys.stdin.readline().strip() == 'press':
 x.XCloseDisplay(d)
 `;
 
-export default async function checkGlobalVoice({ app, page }) {
+export default async function checkGlobalVoice({ app, page, route }) {
   assert.equal(process.env[XVFB_MARKER], '1');
+  if (process.env.BENCH_VOICE_DUAL === '1') {
+    await checkRestore({ app, page, route });
+    const second = app
+      .context()
+      .pages()
+      .find(
+        (candidate) =>
+          candidate !== page &&
+          new URL(candidate.url()).pathname === route &&
+          new URL(candidate.url()).searchParams.get('bench') === '1',
+      );
+    assert(second);
+    for (const view of [page, second]) await denyMicrophone(view);
+    for (const [view, other] of [
+      [second, page],
+      [page, second],
+    ]) {
+      await app.evaluate(async ({ BrowserWindow }, url) => {
+        const frame = BrowserWindow.getAllWindows().find((win) =>
+          win.contentView.children.some(
+            (child) => child.getVisible() && child.webContents?.getURL() === url,
+          ),
+        );
+        if (!frame) throw new Error('Missing workspace frame');
+        if (frame.isFocused()) return;
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Frame focus timeout')), 5000);
+          frame.once('focus', () => {
+            clearTimeout(timer);
+            resolve();
+          });
+          frame.focus();
+        });
+      }, view.url());
+      const workspace = view.locator('[data-retained-workspace-active=true]');
+      if (view === page) {
+        await view.keyboard.press('ControlOrMeta+Alt+b');
+        await workspace
+          .locator('[data-browser-address-surface]:visible')
+          .first()
+          .waitFor({ timeout: 8000 });
+      } else
+        await workspace
+          .getByRole('tab', { name: /Coordinator/ })
+          .first()
+          .click({ timeout: 8000 });
+      await checkShortcut(app, view, view.locator('body'), view === page);
+      assert.equal(await other.getByRole('region', { name: 'Talk to Assistant' }).count(), 0);
+      console.log('Dual voice targeted only', view === page ? 'Default' : 'Bench');
+    }
+    return;
+  }
   await openMockBench(page);
   const bench = page.locator('[data-retained-workspace-active=true] [data-bench]');
   await bench
     .getByRole('tab', { name: /Coordinator/ })
     .first()
     .click({ timeout: 15000 });
-  await page.evaluate(() => {
-    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-      value: async () => {
-        throw new window.DOMException('Mock denial', 'NotAllowedError');
-      },
-    });
-  });
+  await denyMicrophone(page);
   if (process.env.BENCH_VOICE_BROWSER === '1') {
     return withBrowserFixture(page, async (url) => {
       await page.keyboard.press('ControlOrMeta+Alt+b');
@@ -225,4 +272,14 @@ async function checkShortcut(app, page, bench, fromBrowser) {
     other.stdin.end();
     await configure(null);
   }
+}
+
+async function denyMicrophone(page) {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+      value: async () => {
+        throw new window.DOMException('Mock denial', 'NotAllowedError');
+      },
+    });
+  });
 }
