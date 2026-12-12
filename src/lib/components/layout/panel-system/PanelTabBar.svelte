@@ -1,5 +1,7 @@
 <script lang="ts">
   import { observeOverflow } from '$lib/actions/observe-overflow';
+  import { resolveWorkspaceTabKeyAction } from '../workspace-tab-strip-keys';
+  import { prefersReducedMotion } from '$lib/utils/reduced-motion';
 
   let selectorTitleOverflow = $state(false);
   let tabTitleOverflow = $state<Record<string, boolean>>({});
@@ -375,6 +377,30 @@
     }
 
     return path;
+  }
+
+  function handleBenchTabKey(event: KeyboardEvent, tabId: string) {
+    if (event.target !== event.currentTarget || event.defaultPrevented || event.isComposing) return;
+    handleTabContextMenu(event, tabId);
+    if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey)
+      return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      event.stopPropagation();
+      handleTabClick(tabId);
+      return;
+    }
+    const action = resolveWorkspaceTabKeyAction(
+      event,
+      tabs.map((tab) => tab.id),
+      tabId,
+    );
+    if (action?.kind !== 'select') return;
+    event.preventDefault();
+    event.stopPropagation();
+    tabsContainerRef
+      ?.querySelector<HTMLElement>(`[role="tab"][data-tab-id="${CSS.escape(action.targetId)}"]`)
+      ?.focus();
   }
 
   function handleTabClick(tabId: string) {
@@ -988,7 +1014,7 @@
 
     if (activeTabElement) {
       activeTabElement.scrollIntoView({
-        behavior: 'smooth',
+        behavior: prefersReducedMotion() ? 'instant' : 'smooth',
         block: 'nearest',
         inline: 'nearest',
       });
@@ -1888,7 +1914,7 @@
       {#each tabs as tab, index (tab.id)}
         {@const isActive = tab.id === activeTabId}
         <!-- i18n-ignore (scanner false positive on the < comparison) -->
-        {@const shortcutKey = index < 9 ? `⌘${index + 1}` : null}
+        {@const shortcutKey = !benchTabs && index < 9 ? `⌘${index + 1}` : null}
         {@const isDragOver = dragOverTabId === tab.id}
         {@const tabTitle = getTabTitle(tab)}
         {@const resourceKind = getResourceIconKind(tab.type)}
@@ -1920,6 +1946,7 @@
             }}
             ondblclick={(e) => handleTabDoubleClick(e, tab)}
             onkeydown={(e) => {
+              if (benchTabs) return handleBenchTabKey(e, tab.id);
               if (e.key === 'Enter') handleTabClick(tab.id);
               else handleTabContextMenu(e, tab.id);
             }}
