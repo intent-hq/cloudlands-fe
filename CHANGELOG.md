@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.460.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.2...v2.460.3) (2026-12-12)
+
+
+### ⚡ Performance
+
+* **notes:** admit note diagrams progressively via IntersectionObserver ([#5743](https://github.com/intent-hq/cloudlands-fe/issues/5743)) ([99a0851](https://github.com/intent-hq/cloudlands-fe/commit/99a0851b46f34398b0e907555ae22c29e35604a2))
+
 ## [2.460.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.1...v2.460.2) (2026-12-12)
 
 
