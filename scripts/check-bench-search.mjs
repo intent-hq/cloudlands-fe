@@ -14,13 +14,23 @@ export default async function checkBenchSearch({ page }) {
     .first()
     .click();
   const launcher = sidebar.getByRole('button', { name: 'New Workspace', exact: true });
-  const dialog = page.getByRole('dialog');
+  const dialog = page.getByRole('dialog', { name: 'New Workspace', exact: true });
+  const editor = bench
+    .locator('.tab-content-wrapper[aria-hidden=false] .tiptap[contenteditable=true]:visible')
+    .first();
+  await editor.waitFor({ timeout: 5000 });
+  assert.equal((await editor.innerText()).trim(), '');
+  const draft = 'Keep this agent draft when canceling workspace creation';
+  await editor.fill(draft);
   const initialUrl = page.url();
   await launcher.click({ timeout: 5000 });
   await dialog.waitFor({ timeout: 5000 });
+  assert(!(await dialog.innerText()).includes(draft));
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached', timeout: 5000 });
   assert.equal(page.url(), initialUrl);
+  assert.equal((await editor.innerText()).trim(), draft);
+  await editor.fill('');
   assert(
     await bench
       .getByRole('tab', { name: /Coordinator/, selected: true })
