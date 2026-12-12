@@ -129,6 +129,14 @@
   let searchInput = $state<HTMLInputElement>();
   let searchRow: HTMLDivElement;
   let workspaceList: HTMLElement;
+  function clearSearch() {
+    query = '';
+    searching = false;
+  }
+
+  $effect(() => {
+    if (!active) clearSearch();
+  });
 
   async function openSearch() {
     searching = true;
@@ -170,8 +178,7 @@
     }
     event.stopPropagation();
     event.preventDefault();
-    query = '';
-    searching = false;
+    clearSearch();
     await tick();
     searchRow?.querySelector('button')?.focus();
   }
@@ -196,6 +203,39 @@
   );
   const unread = $derived(ordered.filter((row) => row.waiting));
   const needle = $derived(query.trim().toLocaleLowerCase());
+  let beforeSearch: { top: number; key?: string; offset: number } | undefined;
+  $effect.pre(() => {
+    const filtering = Boolean(needle);
+    if (!active || !workspaceList) return;
+    if (filtering && !beforeSearch) {
+      const top = workspaceList.getBoundingClientRect().top;
+      const row = Array.from(
+        workspaceList.querySelectorAll<HTMLButtonElement>('button[data-bench-workspace]'),
+      ).find((button) => button.getBoundingClientRect().bottom > top);
+      beforeSearch = {
+        top: workspaceList.scrollTop,
+        key: row?.dataset.benchWorkspace,
+        offset: row ? row.getBoundingClientRect().top - top : 0,
+      };
+    } else if (!filtering && beforeSearch) {
+      const previous = beforeSearch;
+      beforeSearch = undefined;
+      void tick().then(() => {
+        if (!active || !workspaceList?.isConnected || needle) return;
+        const anchor =
+          previous.key &&
+          workspaceList.querySelector<HTMLButtonElement>(
+            `button[data-bench-workspace="${CSS.escape(previous.key)}"]`,
+          );
+        workspaceList.scrollTop = anchor
+          ? workspaceList.scrollTop +
+            anchor.getBoundingClientRect().top -
+            workspaceList.getBoundingClientRect().top -
+            previous.offset
+          : previous.top;
+      });
+    }
+  });
   const localSearchName = $derived(
     !currentLabel ? m.layout_daemonStatus_localConnection_label() : '',
   );
@@ -668,14 +708,15 @@
               class="w-full min-w-0 justify-start gap-2"
               title={row.host ? row.title + ' · ' + row.host : row.title}
               data-host={row.connection ? row.host : undefined}
-              data-bench-workspace={row.id}
+              data-bench-workspace={benchMembershipKey(row.connection || $connectionId, row.id)}
               onkeydown={handleSearchKey}
               aria-current={selected ? 'page' : undefined}
               onclick={() => {
                 if (row.connection) return void openRemote(row.connection, row.id, row.host);
                 openError = '';
                 onWorkspace();
-                if (row.id !== id) void openAndShowWorkspace(row.id, { query: { bench: '1' } });
+                if (row.id === id) clearSearch();
+                else void openAndShowWorkspace(row.id, { query: { bench: '1' } });
               }}
             >
               <span
