@@ -101,7 +101,16 @@ async function checkShortcut(app, page, bench, fromBrowser) {
       (accelerator) => window.electronAPI.invoke('assistant-voice:settings', { accelerator }),
       accelerator,
     );
-  const fromShell = !fromBrowser && process.env.BENCH_VOICE_TERMINAL === '1';
+  const fromInbox = !fromBrowser && process.env.BENCH_VOICE_INBOX === '1';
+  const inbox = bench
+    .locator('aside')
+    .first()
+    .getByRole('button', { name: /^Inbox\b/ });
+  if (fromInbox) {
+    await inbox.click({ timeout: 5000 });
+    assert.equal(await inbox.getAttribute('aria-current'), 'page');
+  }
+  const fromShell = !fromInbox && !fromBrowser && process.env.BENCH_VOICE_TERMINAL === '1';
   const terminal = bench
     .locator('.tab-content-wrapper[aria-hidden=false] .xterm-helper-textarea:visible')
     .first();
@@ -167,7 +176,9 @@ async function checkShortcut(app, page, bench, fromBrowser) {
       );
     other.stdin.write('press\n');
     const review = bench.getByRole('region', { name: 'Talk to Assistant' });
-    await review.getByText(/Last active context/).waitFor({ timeout: 8000 });
+    await review
+      .getByText(fromInbox ? /No workspace context/ : /Last active context/)
+      .waitFor({ timeout: 8000 });
     if (minimized) {
       assert(
         await app.evaluate(({ BrowserWindow }, id) => {
@@ -178,12 +189,16 @@ async function checkShortcut(app, page, bench, fromBrowser) {
       console.log('X11 shortcut restored and focused the same minimized Bench frame.');
     }
     assert.equal(await review.count(), 1);
-    assert(
-      await review
-        .getByText(fromBrowser ? /· browser$/ : fromShell ? /· terminal$/ : /Coordinator/)
-        .isVisible(),
-    );
-    if (fromShell || fromBrowser) {
+    if (fromInbox) {
+      assert.equal(await review.getByText(/Coordinator/).count(), 0);
+      assert.equal(await review.getByRole('button', { name: 'Use current tab' }).count(), 0);
+    } else
+      assert(
+        await review
+          .getByText(fromBrowser ? /· browser$/ : fromShell ? /· terminal$/ : /Coordinator/)
+          .isVisible(),
+      );
+    if (fromShell || fromBrowser || fromInbox) {
       const field = review.locator('textarea');
       assert(await field.evaluate((node) => document.activeElement === node));
       await page.keyboard.type('review only');
@@ -191,6 +206,12 @@ async function checkShortcut(app, page, bench, fromBrowser) {
       if (fromShell) assert.equal(await terminal.getAttribute('data-voice-leak'), null);
     }
     await review.getByRole('button', { name: 'Cancel' }).click();
+    if (fromInbox) {
+      assert.equal(await inbox.getAttribute('aria-current'), 'page');
+      console.log(
+        'X11 Inbox review excluded hidden workspace context and Cancel kept Inbox selected.',
+      );
+    }
     if (fromShell) {
       assert(await terminal.evaluate((node) => document.activeElement === node));
       console.log(
