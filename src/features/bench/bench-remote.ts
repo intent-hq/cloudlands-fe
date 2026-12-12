@@ -80,16 +80,21 @@ export function remoteBenchRows(
       }
       retry = () => refresh(true);
       refresh();
+      let missedPoll = false;
+      const poll = () => {
+        missedPoll = document.hidden;
+        if (missedPoll) return;
+        for (const id of groups.keys()) if (!pending.has(id)) reads.delete(id);
+        refresh();
+      };
       const resume = () => {
-        if (!document.hidden && failures.size) refresh(true);
+        if (document.hidden) return;
+        if (missedPoll) poll();
+        else if (failures.size) refresh(true);
       };
       document.addEventListener('visibilitychange', resume);
       window.addEventListener('online', resume);
-      const timer = setInterval(() => {
-        if (document.hidden) return;
-        for (const id of groups.keys()) if (!pending.has(id)) reads.delete(id);
-        refresh();
-      }, 60000);
+      const timer = setInterval(poll, 60000);
       return () => {
         live = false;
         retry = undefined;

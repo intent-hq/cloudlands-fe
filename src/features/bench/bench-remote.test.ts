@@ -51,3 +51,29 @@ it('keeps healthy hosts visible, coalesces slow reads and drops results from an 
     vi.useRealTimers();
   }
 });
+
+it('refreshes missed polls on return without repeating healthy requests on every focus', async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const requests: ReturnType<typeof benchWorkspacesRequested>[] = [];
+  dispatch.mockImplementation((action) => requests.push(action));
+  const hosts = writable([{ id: 'mac' } as ConnectionRecord]);
+  const remote = remoteBenchRows(hosts, writable('local'), writable('account'));
+  const stop = remote.rows.subscribe(() => {});
+  try {
+    requests[0].success([]);
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(requests).toHaveLength(1);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(requests).toHaveLength(2);
+    requests[1].success([]);
+    await vi.advanceTimersByTimeAsync(0);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(requests).toHaveLength(2);
+  } finally {
+    stop();
+    hidden.mockRestore();
+    vi.useRealTimers();
+  }
+});
