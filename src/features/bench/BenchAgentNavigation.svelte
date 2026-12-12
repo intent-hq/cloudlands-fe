@@ -6,18 +6,29 @@
   import { store } from '$store/renderer/store';
   import { selectForegroundWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
   import {
-    selectAllTabs,
+    selectPanels,
     selectFocusedPanelId,
   } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
   import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 
-  let { workspaceId }: { workspaceId: string } = $props();
+  let { workspaceId, panelId }: { workspaceId: string; panelId: string } = $props();
   const workspace = writable(untrack(() => workspaceId));
   $effect(() => workspace.set(workspaceId));
   const agents = selectForegroundWorkspaceAgents(workspace);
-  const tabs = selectAllTabs(workspace);
+  const panels = selectPanels(workspace);
+  const focused = selectFocusedPanelId(workspace);
+  const host = $derived.by(() => {
+    const chats = Object.values($panels).filter((panel) =>
+      panel.tabs.some((tab) => tab.id === panel.activeTabId && tab.type === 'agent'),
+    );
+    return chats.find((panel) => panel.id === $focused)?.id ?? chats[0]?.id ?? $focused;
+  });
   const openIds = $derived(
-    new Set($tabs.filter((tab) => tab.type === 'agent').map((tab) => tab.agentId)),
+    new Set(
+      Object.values($panels).flatMap((panel) =>
+        panel.tabs.filter((tab) => tab.type === 'agent').map((tab) => tab.agentId),
+      ),
+    ),
   );
   const directAgents = $derived(
     $agents.filter(
@@ -31,13 +42,13 @@
       openAgentTabRequested(workspaceId, {
         agentId,
         panelLayoutId: workspaceId,
-        sourcePanelId: selectFocusedPanelId.select(store.state, workspaceId) ?? undefined,
+        sourcePanelId: panelId,
       }),
     );
   }
 </script>
 
-{#if directAgents.length}
+{#if host === panelId && directAgents.length}
   <nav class="flex shrink-0 gap-1" aria-label={m.settings_sidebar_agents_label()}>
     {#each directAgents as agent (agent.id)}
       <Button
