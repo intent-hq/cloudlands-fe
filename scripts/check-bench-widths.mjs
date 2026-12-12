@@ -49,7 +49,8 @@ export default async function checkBenchWidths({ app, page }) {
         toast && controls && toast.y + toast.height <= controls.y,
         JSON.stringify({ toast, controls }),
       );
-      console.log('Notification cleared the footer at', width);
+      assert(toast.x + toast.width <= nav.x + nav.width, JSON.stringify({ toast, nav }));
+      console.log('Notification cleared the footer and composer at', width);
     }
     for (const name of ['Talk to Assistant', 'Settings']) {
       await footer.getByRole('button', { name, exact: true }).click({ trial: true, timeout: 3000 });

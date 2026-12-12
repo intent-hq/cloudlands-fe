@@ -19,6 +19,7 @@
     regionId?: string;
     toasterId?: string;
     position?: ToasterProps['position'];
+    maxWidth?: number;
     bottomInset?: number;
     staticPosition?: boolean;
     staticToastCount?: number;
@@ -30,6 +31,7 @@
     regionId = 'app-toast-region',
     toasterId,
     position = 'bottom-left',
+    maxWidth,
     bottomInset = 0,
     staticPosition = false,
     staticToastCount,
@@ -247,7 +249,9 @@
     id={toasterId}
     theme={$isDarkTheme ? 'dark' : 'light'}
     class="toaster group"
-    style="--app-toast-width: min(22rem, calc(100vw - clamp(2rem, 8vw, 4rem)))"
+    style="--app-toast-width: min(22rem, {maxWidth
+      ? `${maxWidth}px`
+      : '100vw'}, calc(100vw - clamp(2rem, 8vw, 4rem)))"
     {offset}
     {mobileOffset}
     {containerAriaLabel}

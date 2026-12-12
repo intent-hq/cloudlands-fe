@@ -204,11 +204,12 @@
   const initialBench = untrack(() => $page.url.searchParams.get('bench') === '1');
   const frameBench = selectBenchView();
   // Only the visible workspace owns the footer, even when other tabs stay mounted.
-  let benchFooter = $state<(() => number) | undefined>();
-  setContext('bench-footer-height', (height: () => number) => {
-    benchFooter = height;
+  type FooterBounds = () => { height: number; width: number };
+  let benchFooter = $state<FooterBounds | undefined>();
+  setContext('bench-footer-bounds', (bounds: FooterBounds) => {
+    benchFooter = bounds;
     return () => {
-      if (benchFooter === height) benchFooter = undefined;
+      if (benchFooter === bounds) benchFooter = undefined;
     };
   });
   const isBench = setContext('intent-bench-window', () => $frameBench ?? initialBench);
@@ -1045,7 +1046,10 @@
 
   <AuggieSetupGate />
 
-  <Toast bottomInset={isBench() ? benchFooter?.() : undefined} />
+  <Toast
+    bottomInset={isBench() ? benchFooter?.().height : undefined}
+    maxWidth={isBench() ? benchFooter?.().width : undefined}
+  />
   <AppDialogHosts />
   <!-- Web build only: experimental notice at each start (intent-web). -->
   <WebExperimentalNoticeHost />

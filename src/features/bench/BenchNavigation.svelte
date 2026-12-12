@@ -485,13 +485,14 @@
     })).filter((group) => group.rows.length || (!needle && group.key.startsWith('custom:')));
   });
 
-  const registerFooter = getContext<((height: () => number) => () => void) | undefined>(
-    'bench-footer-height',
-  );
+  const registerFooter = getContext<
+    ((bounds: () => { height: number; width: number }) => () => void) | undefined
+  >('bench-footer-bounds');
+  let footerWidth = $state(0);
   let footerHeight = $state(0);
   $effect(() => {
     // Include the sidebar bottom padding and the workspace frame below it.
-    if (active) return registerFooter?.(() => footerHeight + 16);
+    if (active) return registerFooter?.(() => ({ height: footerHeight + 16, width: footerWidth }));
   });
 </script>
 
@@ -902,7 +903,11 @@
       </p>
     {/if}
   </nav>
-  <footer bind:clientHeight={footerHeight} class="flex shrink-0 flex-wrap items-center gap-1">
+  <footer
+    bind:clientWidth={footerWidth}
+    bind:clientHeight={footerHeight}
+    class="flex shrink-0 flex-wrap items-center gap-1"
+  >
     {#if active && onAssistant}
       <BenchVoice workspaceId={assistant ? '' : id} {onAssistant} />
     {/if}
