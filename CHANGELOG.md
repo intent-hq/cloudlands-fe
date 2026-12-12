@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.462.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.461.0...v2.462.0) (2026-12-12)
+
+
+### 🚀 Features
+
+* **chat:** adopt daemon-side condensed timeline pagination in desktop client ([#5775](https://github.com/intent-hq/cloudlands-fe/issues/5775)) ([50944cb](https://github.com/intent-hq/cloudlands-fe/commit/50944cb8dd0383ad70ab51039f1e3a29223539d4))
+
 ## [2.461.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.460.13...v2.461.0) (2026-12-12)
 
 
