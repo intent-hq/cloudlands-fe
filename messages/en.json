@@ -3662,6 +3662,7 @@
   "layout_panelTabBar_revealFailed_error": "Failed to reveal in {fileManager}",
   "layout_panelTabBar_revealInSidebar_label": "Reveal in Sidebar",
   "layout_panelTabBar_revealIn_label": "Reveal in {fileManager}",
+  "bench_move_tool_right": "Move tab to new right column",
   "layout_panelTabBar_splitRight_label": "Create column to right",
   "layout_panelTabBar_tabSection_label": "Tab",
   "layout_panelTabBar_unzoomPanel_label": "Unzoom Panel",

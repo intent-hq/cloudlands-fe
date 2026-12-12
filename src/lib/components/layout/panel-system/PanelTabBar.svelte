@@ -58,7 +58,10 @@
   import { Button } from '$lib/components/ui/button';
   import { selectIsDragging } from '$store/renderer/slices/tab-state/tab-state-selectors';
   import { startDrag, endDrag } from '$store/renderer/slices/tab-state/tab-state-slice';
-  import { toggleExpandPanel } from '$store/renderer/slices/panel-layout/panel-layout-slice';
+  import {
+    moveTabToSplit,
+    toggleExpandPanel,
+  } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import { openTabInOwnWindowRequested } from '$store/renderer/slices/tab-window/tab-window-slice';
   import { pageFullScreenFor } from '$lib/components/browser/page-full-screen';
   import { tabWindowsAvailable } from '$lib/tab-window/tab-window-availability';
@@ -142,6 +145,7 @@
   const PANEL_HEADER_INTERACTIVE_SELECTOR =
     'button, a, input, textarea, select, [role="button"], [role="tab"], [contenteditable="true"]';
 
+  import { selectMostRecentAgentTab } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
   import BenchAgentNavigation from '$features/bench/BenchAgentNavigation.svelte';
   import { faPlus } from '@fortawesome/free-solid-svg-icons';
   interface Props {
@@ -621,6 +625,28 @@
         label: m.layout_panelTabBar_copyTerminalName_label(),
         icon: faCopy,
         onClick: () => void copyTabTitle(tab),
+      });
+    }
+    if (
+      benchTabs &&
+      layoutId === workspaceId &&
+      onSplitHorizontal &&
+      (tab.type === 'browser' || tab.type === 'terminal') &&
+      tabs.some((t) => t.type === 'agent')
+    ) {
+      items.push({
+        id: 'bench-move-tool-right',
+        label: m.bench_move_tool_right(),
+        icon: faArrowRight,
+        onClick: () => {
+          const chat =
+            selectMostRecentAgentTab.select(appStore.state, workspaceId, panelId) ??
+            tabs.find((t) => t.type === 'agent');
+          if (!chat || !tabs.some((t) => t.id === tab.id)) return;
+          if (isZoomed) onZoomToggle?.();
+          if (activeTabId !== chat.id) onTabClick?.(chat.id);
+          appStore.dispatch(moveTabToSplit(workspaceId, tab.id, panelId, panelId, 'right'));
+        },
       });
     }
     if (canOpenTabWindows) {

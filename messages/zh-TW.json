@@ -3663,6 +3663,7 @@
   "layout_panelTabBar_revealFailed_error": "在{fileManager}中顯示失敗",
   "layout_panelTabBar_revealInSidebar_label": "在側邊欄中顯示",
   "layout_panelTabBar_revealIn_label": "在{fileManager}中顯示",
+  "bench_move_tool_right": "將分頁移至右側新欄",
   "layout_panelTabBar_splitRight_label": "在右側建立欄",
   "layout_panelTabBar_tabSection_label": "分頁",
   "layout_panelTabBar_unzoomPanel_label": "取消放大面板",

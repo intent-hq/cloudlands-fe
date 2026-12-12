@@ -3663,6 +3663,7 @@
   "layout_panelTabBar_revealFailed_error": "Anzeigen in {fileManager} fehlgeschlagen",
   "layout_panelTabBar_revealInSidebar_label": "In Seitenleiste anzeigen",
   "layout_panelTabBar_revealIn_label": "In {fileManager} anzeigen",
+  "bench_move_tool_right": "Tab in neue rechte Spalte verschieben",
   "layout_panelTabBar_splitRight_label": "Spalte rechts erstellen",
   "layout_panelTabBar_tabSection_label": "Registerkarte",
   "layout_panelTabBar_unzoomPanel_label": "Panel-Zoom aufheben",

@@ -3663,6 +3663,7 @@
   "layout_panelTabBar_revealFailed_error": "Impossible d'afficher dans {fileManager}",
   "layout_panelTabBar_revealInSidebar_label": "Afficher dans la barre latérale",
   "layout_panelTabBar_revealIn_label": "Afficher dans {fileManager}",
+  "bench_move_tool_right": "Déplacer l’onglet dans une nouvelle colonne à droite",
   "layout_panelTabBar_splitRight_label": "Créer une colonne à droite",
   "layout_panelTabBar_tabSection_label": "Onglet",
   "layout_panelTabBar_unzoomPanel_label": "Dézoomer le panneau",

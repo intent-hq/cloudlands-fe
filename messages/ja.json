@@ -3663,6 +3663,7 @@
   "layout_panelTabBar_revealFailed_error": "{fileManager} で表示できませんでした",
   "layout_panelTabBar_revealInSidebar_label": "サイドバーで表示",
   "layout_panelTabBar_revealIn_label": "{fileManager} で表示",
+  "bench_move_tool_right": "タブを右の新しい列に移動",
   "layout_panelTabBar_splitRight_label": "右に列を作成",
   "layout_panelTabBar_tabSection_label": "タブ",
   "layout_panelTabBar_unzoomPanel_label": "パネルのズームを解除",
