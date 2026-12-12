@@ -224,6 +224,6 @@ describe('collectUsedMessageKeys', () => {
       new Set(Object.keys(repositoryCatalog)),
     );
     expect(used).toContain('settings_providerProfileKinds_removeFolder_description');
-    expect(used).toContain('layout_daemonStatus_updateRequested_toast');
+    expect(used).toContain('layout_daemonStatus_updateRequested_title');
   }, 120_000);
 });

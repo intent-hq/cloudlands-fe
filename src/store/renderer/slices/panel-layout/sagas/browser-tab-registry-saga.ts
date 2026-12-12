@@ -140,8 +140,10 @@ import { connectionStatusChanged } from '../../daemon-health/daemon-health-slice
 import {
   selectWorkspaceItems,
   selectWorkspaceListLoadedForBackend,
+  selectIsWorkspaceCollaborator,
 } from '../../workspace/workspace-selectors';
 import { setWorkspaceHasLoaded } from '../../workspace/workspace-slice';
+import { selectGuestBrowserTabsSupported } from '../../principal/principal-selectors';
 import {
   collectBrowserTabs,
   selectPanelLayoutWorkspace,
@@ -239,6 +241,30 @@ let syncedConnectionGeneration: number | null = null;
  * reported); the next connection starts clean.
  */
 let registryForbidden = false;
+/**
+ * With `guestBrowserTabs: 1` a refusal is no longer the connection's answer:
+ * a workspace guest may list, report and sync its own tabs in member
+ * workspaces and act on tabs its client hosts, but not list hosted tabs
+ * across workspaces nor close another client's tab. Such a refusal is
+ * scoped to the call; only the cross-workspace hosted listing is remembered
+ * for the connection, so the connect sync loads each workspace instead of
+ * asking again.
+ */
+let hostedListingRefused = false;
+/**
+ * Mirrors a workspace guest closed here (`guestBrowserTabs: 1`): a guest
+ * may not close a tab another client hosts, so its close only hides the
+ * mirror on this client — it is kept out of the layout until the host closes
+ * the row (`browser:tab-closed`) or the backend changes. Tab id → workspace.
+ */
+const guestHiddenMirrors = new Map<string, string>();
+
+/**
+ * A guest's `browser.closeTab` on a tab another client hosts is refused
+ * (`guestBrowserTabs: 1`): there is nothing to retry, so the close settles
+ * and the tab stays open on its host.
+ */
+const REFUSED_CLOSE = Symbol('refused-close');
 
 /** What a refused `browser.*` call reads as: no rows to apply, no reply to act on. */
 function forbiddenReply(method: WireMethod): BrowserTab[] | null {
@@ -328,7 +354,11 @@ function* wire<M extends WireMethod>(
   try {
     result = yield* call([appClient.browser, fn], ...args);
   } catch (error) {
-    if (isForbiddenErrorResponse(error)) {
+    if (isForbiddenErrorResponse(error) && (yield* selectGuestBrowserTabsSupported.effect())) {
+      if (method === 'listHostedTabs') hostedListingRefused = true;
+      logger.debug(`browser.${method} is outside this caller's guest scope`);
+      result = method === 'closeTab' ? REFUSED_CLOSE : null;
+    } else if (isForbiddenErrorResponse(error)) {
       registryForbidden = true;
       logger.debug(`browser.${method} is owner-only on this connection; treating as empty`);
       result = forbiddenReply(method);
@@ -612,6 +642,7 @@ function* applyRows(
     const mine = row.hostClientId === ownClientId;
     if (!existing) {
       if (row.tabId in closing || row.tabId in remoteClosing) continue;
+      if (guestHiddenMirrors.has(row.tabId) && !mine) continue;
       yield* call(materialiseRow, fence, row);
       materialised.push(row.tabId);
       if (mine) applied(row);
@@ -905,6 +936,13 @@ function* closeMirrors(
     .filter((tab) => !hostedHere(tab, ownClientId) && !remaining.has(tab.id))
     .map((tab) => ({ tabId: tab.id, wsId, hostClientId: tab.hostClientId ?? '' }));
   if (closes.length === 0) return;
+  if (
+    (yield* selectGuestBrowserTabsSupported.effect()) &&
+    (yield* selectIsWorkspaceCollaborator.effect(wsId))
+  ) {
+    for (const close of closes) guestHiddenMirrors.set(close.tabId, wsId);
+    return;
+  }
   const { generation } = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
   yield* fenced(effect(workspaceFence(wsId, generation), registryRemoteClosesPending(closes)));
 }
@@ -1107,6 +1145,7 @@ function* applyRow(
     // An echo for a tab being closed here: the daemon is being told.
     if (row.tabId in (yield* selectBrowserTabsClosing.effect())) return;
     if (row.tabId in (yield* selectBrowserTabsRemoteClosing.effect())) return;
+    if (guestHiddenMirrors.has(row.tabId) && !mine) return;
     yield* call(materialiseRow, fence, row);
     if (mine) yield* call(applied);
     return;
@@ -1139,6 +1178,7 @@ function* applyRow(
  */
 function* onRegistryClose(action: ReturnType<typeof browserTabClosed>): SagaGenerator<void> {
   const [wsId, tabId] = action.payload;
+  guestHiddenMirrors.delete(tabId);
   const layout = yield* selectPanelLayoutWorkspace.effect(wsId);
   if (!collectBrowserTabs(layout).some((h) => h.tab.id === tabId)) return;
   const { generation } = yield* selectBrowserTabRegistryWorkspace.effect(wsId);
@@ -1214,6 +1254,7 @@ function* listHostedRows(
       revision: yield* selectWorkspaceBrowserTabsRevision.effect(wsId),
     });
   }
+  if (hostedListingRefused) return null;
   const rows = yield* wire(connection, 'listHostedTabs');
   if (rows === null) return null;
   for (const row of rows) listings.get(row.workspaceId)?.rows.push(row);
@@ -1408,12 +1449,14 @@ function* syncOnConnect(): SagaGenerator<void> {
   if (syncedBackendId !== backendId) {
     syncedBackendId = backendId;
     syncedConnectionGeneration = null;
+    guestHiddenMirrors.clear();
     yield* put(registryReset());
   }
   const generation = yield* selectDaemonConnectionGeneration.effect();
   if (syncedConnectionGeneration === generation) return;
   syncedConnectionGeneration = generation;
   registryForbidden = false;
+  hostedListingRefused = false;
 
   // An empty Home session has no registry work that needs an identity probe.
   // A restored workspace or an actual browser consumer will request it.
@@ -1453,6 +1496,8 @@ export function* browserTabRegistrySaga(): SagaGenerator<void> {
   syncedBackendId = null;
   syncedConnectionGeneration = null;
   registryForbidden = false;
+  hostedListingRefused = false;
+  guestHiddenMirrors.clear();
   removalsInFlight.clear();
   remoteClosesInFlight.clear();
   seenLayouts = yield* selectPanelLayoutWorkspaces.effect();

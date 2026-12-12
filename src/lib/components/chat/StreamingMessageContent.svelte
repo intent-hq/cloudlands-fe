@@ -42,7 +42,8 @@
   import ToolCall from './ToolCall.svelte';
   import MarkdownViewer from '$lib/components/markdown/MarkdownViewer.svelte';
   import ProviderErrorReply from './ProviderErrorReply.svelte';
-  import { parseProviderErrorText } from './failure-text';
+  import { parseProviderErrorText, parseQuotaReset } from './failure-text';
+  import QuotaReset from './QuotaReset.svelte';
   import CodeBlock from '$lib/components/editor/CodeBlock.svelte';
   import InlineHtmlBlock from '$features/inline-html/InlineHtmlBlock.svelte';
   import AugmentCodeSnippet from '$lib/components/editor/AugmentCodeSnippet.svelte';
@@ -138,6 +139,7 @@
     isLastConversationMessage?: boolean;
     /** Row metadata: the turn window and stop state drive the "Worked for" fold. */
     metadata?: MessageMetadata;
+    messageTimestamp?: string | number | Date;
     /** False in the condensed transcript, whose Worked row already summarizes the work. */
     foldTurn?: boolean;
     onSetupScriptGenerated?: (script: {
@@ -157,6 +159,7 @@
     role = 'assistant',
     agentId,
     messageId,
+    messageTimestamp,
     isLastConversationMessage = false,
     metadata,
     foldTurn = true,
@@ -275,8 +278,8 @@
 
   const isVisibleInResponse = (block: RenderContentBlock) =>
     isVisibleResponseBlock(block, responseLeaves);
-  const providerErrorIn = (text: string) =>
-    role === 'assistant' && !isStreaming ? parseProviderErrorText(text) : null;
+  const completedReply = $derived(role === 'assistant' && !isStreaming);
+  const receivedAt = $derived(metadata?.turnEndedAt ?? messageTimestamp);
 
   const turnFold = $derived(
     deriveTurnFold(groupedBlocks, {
@@ -733,8 +736,11 @@
       blocks: [],
       setupScript: null,
     }}
-    {@const providerError = providerErrorIn(textContent)}
-    {#if providerError}
+    {@const providerError = completedReply && parseProviderErrorText(textContent)}
+    {@const quota = completedReply && parseQuotaReset(textContent, receivedAt)}
+    {#if quota}
+      <QuotaReset {...quota} inset={nested || !proseInset ? '' : proseInsetClass} />
+    {:else if providerError}
       <ProviderErrorReply
         error={providerError}
         {workspaceId}

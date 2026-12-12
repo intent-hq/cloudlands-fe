@@ -5,7 +5,7 @@ import type { PanelTabType } from '$store/renderer/slices/panel-layout/panel-lay
 import PanelHeaderActionsHost from './mocks/PanelHeaderActionsHost.svelte';
 import PanelHeaderPreview from '../panel-header-actions.preview.svelte';
 
-test('changes the font and runs a core action with keyboard focus restored', async ({
+test('toggles an agent setting and runs a core action with keyboard focus restored', async ({
   mount,
   page,
 }, testInfo) => {
@@ -16,37 +16,30 @@ test('changes the font and runs a core action with keyboard focus restored', asy
   await trigger.press('Enter');
   const menu = page.locator('[data-slot="menu-content"]');
   await waitForMenuFocusReady(menu);
-  const fontTrigger = menu.getByRole('menuitem', { name: /^Font/ });
-  await fontTrigger.focus();
-  await fontTrigger.press('ArrowRight');
-  const fontMenu = page.getByRole('menu', { name: 'Font', exact: true });
-  await expect(fontMenu).toBeVisible();
-  await waitForMenuFocusReady(fontMenu);
-  const mono = fontMenu.getByRole('menuitemradio', { name: 'Mono', exact: true });
-  await mono.focus();
-  await mono.press('Enter');
-  await expect(mono).toHaveAttribute('aria-checked', 'true');
-  await expect(fontMenu.getByRole('menuitemradio', { name: 'Sans-serif' })).toHaveAttribute(
-    'aria-checked',
-    'false',
-  );
+  await expect(menu.getByRole('menuitem', { name: /^Font/ })).toHaveCount(0);
+  await expect(menu.getByRole('menuitemcheckbox', { name: 'Full width' })).toHaveCount(0);
+  await expect(menu.getByRole('menuitemcheckbox', { name: 'Chat aurora' })).toHaveCount(0);
+  await expect(
+    menu.getByRole('menuitemcheckbox', { name: 'Ask before using tools' }),
+  ).toBeVisible();
+  await expect(menu.getByRole('menuitemcheckbox', { name: 'Desktop control' })).toBeVisible();
+  const notifications = menu.getByRole('menuitemcheckbox', { name: 'Notifications' });
+  await expect(notifications).toHaveAttribute('aria-checked', 'true');
+  await notifications.focus();
+  await notifications.press('Enter');
+  await expect(notifications).toHaveAttribute('aria-checked', 'false');
   await testInfo.attach('panel-core-actions', {
     body: await page.screenshot(),
     contentType: 'image/png',
   });
-  await page.keyboard.press('ArrowLeft');
-  await expect(fontTrigger).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
   await trigger.press('Enter');
   await waitForMenuFocusReady(menu);
-  await fontTrigger.focus();
-  await fontTrigger.press('ArrowRight');
-  await expect(fontMenu.getByRole('menuitemradio', { name: 'Mono', exact: true })).toHaveAttribute(
+  await expect(menu.getByRole('menuitemcheckbox', { name: 'Notifications' })).toHaveAttribute(
     'aria-checked',
-    'true',
+    'false',
   );
-  await page.keyboard.press('ArrowLeft');
   await menu.getByRole('menuitem', { name: 'Copy conversation', exact: true }).press('Enter');
   await expect(component).toHaveAttribute('data-last-action', 'copy');
   await expect(menu).toBeHidden();

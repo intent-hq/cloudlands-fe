@@ -28,12 +28,13 @@
   import type { PanelTab } from '$store/renderer/slices/panel-layout/panel-layout-types';
   import AgentViewSettingsDropdown from '$features/layout/tab-types/AgentViewSettingsDropdown.svelte';
   import * as Menu from '$lib/components/ui/menu';
-  import { faCopy, faTrash, faCircleInfo } from '$lib/icons/phosphor-icons';
+  import { faBell, faCopy, faTrash, faCircleInfo } from '$lib/icons/phosphor-icons';
   import PanelTabBar from './PanelTabBar.svelte';
 
   let { menuIcons = false }: Props = $props();
   let closeCount = $state(0);
   let lastMenuAction = $state('');
+  let notifications = $state(true);
   const workspaceId = 'agent-header-icons-preview';
   const agentId = 'agent-header-icons-agent';
   const columnCount$ = selectPanelColumnCount(workspaceId);
@@ -63,7 +64,15 @@
 </script>
 
 {#snippet displayActions()}
-  <AgentViewSettingsDropdown embedded />
+  <AgentViewSettingsDropdown embedded {workspaceId} {agentId} />
+  <Menu.CheckboxItem
+    indicator="switch"
+    icon={faBell}
+    bind:checked={notifications}
+    closeOnSelect={false}
+  >
+    Notifications
+  </Menu.CheckboxItem>
 {/snippet}
 
 {#snippet menuActions()}

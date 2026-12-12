@@ -68,6 +68,7 @@ async function mountWakeupLayout(page: Page, width: number) {
     '/src/features/layout/tab-types/AgentTabType.svelte',
     '/src/store/renderer/slices/workspace/workspace-slice.ts',
     '/src/store/renderer/slices/agent-session/agent-session-slice.ts',
+    '/src/store/renderer/slices/user-preferences/user-preferences-slice.ts',
     '/test/fixtures/PanelSiblingTab.svelte',
     '/test/fixtures/RootLifecyclePanelHost.svelte',
   ]);
@@ -144,6 +145,7 @@ async function mountWakeupLayout(page: Page, width: number) {
       { default: AgentTabType },
       workspaceActions,
       agentSessionActions,
+      { setClassicTranscript },
       { default: PanelSiblingTab },
       { default: RootLifecyclePanelHost },
     ] = await Promise.all([
@@ -156,6 +158,7 @@ async function mountWakeupLayout(page: Page, width: number) {
       import('/src/features/layout/tab-types/AgentTabType.svelte'),
       import('/src/store/renderer/slices/workspace/workspace-slice.ts'),
       import('/src/store/renderer/slices/agent-session/agent-session-slice.ts'),
+      import('/src/store/renderer/slices/user-preferences/user-preferences-slice.ts'),
       import('/test/fixtures/PanelSiblingTab.svelte'),
       import('/test/fixtures/RootLifecyclePanelHost.svelte'),
     ]);
@@ -240,6 +243,7 @@ async function mountWakeupLayout(page: Page, width: number) {
           store.runSaga(watchRightmostColumnRequests),
         ],
         beforeLayoutMount: () => {
+          store.dispatch(setClassicTranscript(true));
           store.dispatch(
             workspaceActions.setWorkspaceEntity({
               id: workspaceId,

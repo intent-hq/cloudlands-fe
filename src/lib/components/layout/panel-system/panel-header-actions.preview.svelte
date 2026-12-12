@@ -154,6 +154,8 @@
           status: agent.status,
           turnInFlight: agent.status === AgentStatus.Active,
           isResponding: agent.status === AgentStatus.Active,
+          permissionPolicy: null,
+          effectivePermissionPolicy: 'allow',
           messages: [],
           createdAt: '2026-09-25T00:00:00.000Z',
           updatedAt: '2026-09-25T00:00:00.000Z',

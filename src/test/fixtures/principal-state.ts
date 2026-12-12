@@ -47,6 +47,7 @@ export function admitLegacyPrincipal(
     workspaceLineage?: 1;
     lineageSenderVerified?: 1;
     localWhisper?: 1;
+    guestBrowserTabs?: 1;
   } = {},
   daemonMode?: DaemonMode,
 ): void {

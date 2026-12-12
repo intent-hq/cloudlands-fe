@@ -4,6 +4,55 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.458.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.458.1...v2.458.2) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.432 ([#5729](https://github.com/intent-hq/cloudlands-fe/issues/5729)) ([96de707](https://github.com/intent-hq/cloudlands-fe/commit/96de707bbc0171f2e569f6591b7eb840d31a0b61))
+
+## [2.458.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.458.0...v2.458.1) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.431 ([#5727](https://github.com/intent-hq/cloudlands-fe/issues/5727)) ([584cad6](https://github.com/intent-hq/cloudlands-fe/commit/584cad635368975e092cbd7d3682353e734cfc51))
+
+## [2.458.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.15...v2.458.0) (2026-12-11)
+
+
+### 🚀 Features
+
+* **intent-apps:** sync the Labs switch to the daemon's labs.intentApps ([#5715](https://github.com/intent-hq/cloudlands-fe/issues/5715)) ([bce5f70](https://github.com/intent-hq/cloudlands-fe/commit/bce5f703d54c8ebd7c23fefdbb7b9b659e1c54c6))
+* show a live reset countdown in quota warnings ([#5721](https://github.com/intent-hq/cloudlands-fe/issues/5721)) ([5a9e965](https://github.com/intent-hq/cloudlands-fe/commit/5a9e9653ad699c893a3a6e56578377a78a5eb41c))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.430 ([#5726](https://github.com/intent-hq/cloudlands-fe/issues/5726)) ([bac475e](https://github.com/intent-hq/cloudlands-fe/commit/bac475e4fd64977ad9dde03d8d9aa9a62fa4078d))
+* **connections:** accept staged newer daemon and show full update error toast ([#5710](https://github.com/intent-hq/cloudlands-fe/issues/5710)) ([0aefb65](https://github.com/intent-hq/cloudlands-fe/commit/0aefb65b08a47d06a75812596b8d6cd531eac5f0))
+
+## [2.457.15](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.14...v2.457.15) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* **settings:** move Default actions to the profile row when visible ([#5720](https://github.com/intent-hq/cloudlands-fe/issues/5720)) ([e2f5f18](https://github.com/intent-hq/cloudlands-fe/commit/e2f5f18b608bbe7ff29ed39764631742fd74a7ad))
+
+## [2.457.14](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.13...v2.457.14) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.429 ([#5717](https://github.com/intent-hq/cloudlands-fe/issues/5717)) ([018697b](https://github.com/intent-hq/cloudlands-fe/commit/018697bfbb8580fea870b7d9a369acd9749065b5))
+
+## [2.457.13](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.12...v2.457.13) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.428 ([#5713](https://github.com/intent-hq/cloudlands-fe/issues/5713)) ([4198067](https://github.com/intent-hq/cloudlands-fe/commit/4198067732cbf7454fbfa7dbe4f321b448954c75))
+
 ## [2.457.12](https://github.com/intent-hq/cloudlands-fe/compare/v2.457.11...v2.457.12) (2026-12-11)
 
 

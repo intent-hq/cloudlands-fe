@@ -73,16 +73,15 @@ for (const { width, theme } of [
     await page.keyboard.press('Enter');
     const menu = page.locator('[data-slot="menu-content"]');
     await expect(menu).toBeVisible();
-    const fontTrigger = menu.getByRole('menuitem', { name: /^Font/ });
-    await fontTrigger.focus();
-    await fontTrigger.press('ArrowRight');
-    const fontMenu = page.getByRole('menu', { name: 'Font', exact: true });
-    const font = fontMenu.getByRole('menuitemradio', { name: 'Mono' });
-    await font.click();
-    await expect(font).toHaveAttribute('aria-checked', 'true');
+    await expect(menu.getByRole('menuitem', { name: /^Font/ })).toHaveCount(0);
+    await expect(menu.getByRole('menuitemcheckbox', { name: 'Full width' })).toHaveCount(0);
+    await expect(menu.getByRole('menuitemcheckbox', { name: 'Chat aurora' })).toHaveCount(0);
+    const notifications = menu.getByRole('menuitemcheckbox', { name: 'Notifications' });
+    await notifications.focus();
+    await notifications.press('Enter');
+    await expect(notifications).toHaveAttribute('aria-checked', 'false');
     await expect(menu).toBeVisible();
-    await page.keyboard.press('ArrowLeft');
-    await expect(fontTrigger).toBeFocused();
+    await expect(notifications).toBeFocused();
     await expect(menu.getByRole('menuitem', { name: 'Move panel up', exact: true })).toBeDisabled();
     await expect(
       menu.getByRole('menuitem', { name: 'Move panel down', exact: true }),

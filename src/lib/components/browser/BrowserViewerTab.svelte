@@ -14,6 +14,8 @@
   import BrowserLoadErrorOverlay from './BrowserLoadErrorOverlay.svelte';
   import BrowserViewerTabHeader from './BrowserViewerTabHeader.svelte';
   import { formatBrowserLoadError, type BrowserScriptRecovery } from './browser-script-recovery';
+  import BrowserGuestNavigationRefused from './BrowserGuestNavigationRefused.svelte';
+  import { isGuestNavigationRefused } from '$lib/utils/browser-guest-navigation';
   import type { BrowserTabHost } from './browser-tab-host';
   import type { EmbeddedBrowserWebview } from './embedded-browser-webview';
   import { isForwardableBrowserUrl, isValidBrowserUrl } from './embedded-browser-url-validation';
@@ -42,7 +44,8 @@
     /**
      * Forward a navigation to the host (`browser.navigateTab`). A returned
      * promise that rejects means the host stayed put; the mirror then
-     * reloads the canonical URL.
+     * reloads the canonical URL. A `GuestNavigationRefusedError` is a guest
+     * navigation outside what guests may open (`guestBrowserTabs: 1`), shown inline.
      */
     onNavigate?: (url: string) => Promise<unknown> | void;
     /** Close on the host, or force-close the daemon row while it is offline. */
@@ -82,6 +85,8 @@
   let canGoBack = $state(false);
   let canGoForward = $state(false);
   let errorMessage = $state('');
+  /** The daemon refused the guest's last navigation (-32003). */
+  let guestNavigationRefused = $state(false);
   let listeners: Array<{ event: string; handler: (e: any) => void }> = [];
 
   function runCommand(command: ViewerNavigationCommand) {
@@ -107,7 +112,10 @@
     try {
       Promise.resolve(onNavigate?.(command.url)).then(
         () => settle(true),
-        () => settle(false),
+        (error: unknown) => {
+          if (isGuestNavigationRefused(error)) guestNavigationRefused = true;
+          settle(false);
+        },
       );
     } catch {
       settle(false);
@@ -169,6 +177,7 @@
   function navigateFromAddressBar(nextUrl: string) {
     if (!host.connected) return;
     errorMessage = '';
+    guestNavigationRefused = false;
     dispatch({ type: 'address', url: nextUrl });
   }
 
@@ -178,6 +187,7 @@
 
   function refreshViewer(overrideTargetUrl?: string) {
     errorMessage = '';
+    guestNavigationRefused = false;
     const effectiveForwardUrl =
       overrideTargetUrl && isForwardableBrowserUrl(overrideTargetUrl)
         ? overrideTargetUrl
@@ -197,7 +207,11 @@
     } else {
       if (host.connected) {
         const forwardTarget = effectiveForwardUrl ?? (isForwardableBrowserUrl(url) ? url : null);
-        if (forwardTarget) void Promise.resolve(onNavigate?.(forwardTarget)).catch(() => {});
+        if (forwardTarget) {
+          void Promise.resolve(onNavigate?.(forwardTarget)).catch((error: unknown) => {
+            if (isGuestNavigationRefused(error)) guestNavigationRefused = true;
+          });
+        }
       }
       if (!retargeted && webviewRef && isValidBrowserUrl(url)) {
         try {
@@ -296,12 +310,14 @@
       bind:this={webviewRef}
       class="h-full w-full border-none"
       class:pointer-events-none={!host.connected}
-      inert={!!errorMessage}
+      inert={!!errorMessage || guestNavigationRefused}
       src={initialUrl}
       partition={BROWSER_PANEL_PARTITION}
       allowpopups
     ></webview>
-    {#if errorMessage}
+    {#if guestNavigationRefused}
+      <BrowserGuestNavigationRefused onDismiss={() => (guestNavigationRefused = false)} />
+    {:else if errorMessage}
       <BrowserLoadErrorOverlay {errorMessage} onRetry={() => refreshViewer()} {scriptRecovery} />
     {/if}
   </div>

@@ -9,6 +9,8 @@
     showDetails?: boolean;
     /** Owner agent and whether this computer only mirrors the tab. */
     notices?: { agentId?: string; agentName?: string; mirrored: boolean };
+    /** A workspace guest's navigation was refused (`guestBrowserTabs: 1`, -32003). */
+    guestNavigationRefused?: boolean;
   }
 
   export const ONLINE_HOST: BrowserTabHost = { name: 'office-linux', connected: true };
@@ -82,6 +84,18 @@
           },
         },
       },
+      'guest-navigation-refused': {
+        props: {
+          width: 640,
+          mirror: {
+            url: 'http://localhost:5173/',
+            title: 'Dev server · localhost:5173',
+            host: { name: 'sam-desktop', connected: true },
+          },
+          notices: { agentId: 'docs-agent', agentName: 'Docs agent', mirrored: true },
+          guestNavigationRefused: true,
+        },
+      },
       'host-offline': {
         props: {
           width: 640,
@@ -121,10 +135,19 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import BrowserViewerTabHeader from './BrowserViewerTabHeader.svelte';
+  import BrowserGuestNavigationRefused from './BrowserGuestNavigationRefused.svelte';
   import PanelTabBar from '$lib/components/layout/panel-system/PanelTabBar.svelte';
   import { PREVIEW_FIXTURE_IDS } from '$lib/component-catalog/preview-fixtures';
 
-  let { mirror, width, notices, showDetails = false }: BrowserViewerTabPreviewProps = $props();
+  let {
+    mirror,
+    width,
+    notices,
+    showDetails = false,
+    guestNavigationRefused = false,
+  }: BrowserViewerTabPreviewProps = $props();
+  // svelte-ignore state_referenced_locally - the preview state seeds the notice once
+  let refused = $state(guestNavigationRefused);
 
   let lastAction = $state('');
   let root: HTMLElement;
@@ -176,10 +199,13 @@
       onClose={({ force }) => (lastAction = force ? 'force-close' : 'close')}
     />
     <div
-      class="flex flex-1 items-center justify-center bg-muted/20 text-xs text-muted-foreground"
+      class="relative flex flex-1 items-center justify-center bg-muted/20 text-xs text-muted-foreground"
       data-preview-mirror-surface
     >
       <span class="max-w-md truncate px-4">{mirror.url}</span>
+      {#if refused}
+        <BrowserGuestNavigationRefused onDismiss={() => (refused = false)} />
+      {/if}
     </div>
   </div>
   {#if lastAction}
