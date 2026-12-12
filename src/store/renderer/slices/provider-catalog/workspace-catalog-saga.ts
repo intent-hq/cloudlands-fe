@@ -313,7 +313,12 @@ function* onEvent(
           resources.add('settings');
         // MCP config is an entirely redacted secret in settings pushes (§5.12).
         if (changes.some((change) => change.path === 'mcp.servers')) resources.add('mcp');
-        if (changes.some((change) => change.path.startsWith('providers.paths.')))
+        if (
+          changes.some(
+            (change) =>
+              change.path === 'providers.paths' || change.path.startsWith('providers.paths.'),
+          )
+        )
           resources.add('readiness');
         if (changes.some((change) => change.path === 'specialists.dir'))
           resources.add('specialists');
