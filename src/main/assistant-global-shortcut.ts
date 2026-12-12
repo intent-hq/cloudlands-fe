@@ -67,21 +67,16 @@ export function registerAssistantGlobalShortcut(options: {
 /** Register after app readiness. Track Intent frames, never inspect other apps. */
 export async function initializeAssistantGlobalShortcut() {
   const { app, BrowserWindow } = await import('electron');
-  const { isFrame } = await import('./frames');
+  const { mostRecentFrame } = await import('./frames');
   const { getShownRendererWebContents } = await import('./window-backend');
   const { getLocalPref, setLocalPref } = await import('./local-prefs');
-  let last: Electron.BrowserWindow | null = null;
-  const focused = (_event: Electron.Event, window: Electron.BrowserWindow) => {
-    if (isFrame(window)) last = window;
-  };
-  app.on('browser-window-focus', focused);
   const saved = await getLocalPref<unknown>('assistantVoiceShortcut');
   const cleanup = registerAssistantGlobalShortcut({
     initial: typeof saved === 'string' ? saved : null,
     persist: (key) => setLocalPref('assistantVoiceShortcut', key),
     activate() {
       const current = BrowserWindow.getFocusedWindow();
-      const target = isFrame(current) ? current : last;
+      const target = mostRecentFrame();
       if (!target || target.isDestroyed()) return;
       const renderer = getShownRendererWebContents(target);
       if (renderer.isDestroyed()) return;
@@ -91,8 +86,5 @@ export async function initializeAssistantGlobalShortcut() {
       target.focus();
     },
   });
-  app.once('will-quit', () => {
-    cleanup();
-    app.removeListener('browser-window-focus', focused);
-  });
+  app.once('will-quit', cleanup);
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { openMockBench } from './check-bench-drafts.mjs';
 
-export default async function checkBenchVoiceContext({ page }) {
+export default async function checkBenchVoiceContext({ app, page }) {
   await openMockBench(page);
   await page.evaluate(() => {
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
@@ -36,6 +36,35 @@ export default async function checkBenchVoiceContext({ page }) {
   await review.getByRole('button', { name: 'Cancel' }).click();
   await review.waitFor({ state: 'detached', timeout: 5000 });
   await bar.getByText('Coordinator', { exact: true }).click();
+  const editor = bench
+    .locator('.tab-content-wrapper[aria-hidden=false] .tiptap[contenteditable=true]:visible')
+    .first();
+  await editor.fill('Unsent chat draft');
+  const trigger = () =>
+    app.evaluate(({ BrowserWindow }, url) => {
+      const renderer = BrowserWindow.getAllWindows()
+        .flatMap((frame) => frame.contentView.children)
+        .find((child) => child.getVisible() && child.webContents?.getURL() === url)?.webContents;
+      if (!renderer) throw new Error('Missing visible Bench renderer');
+      renderer.send('assistant-voice:start', { lastActive: true });
+    }, page.url());
+  await trigger();
+  await review.getByText(/Last active context/).waitFor({ timeout: 5000 });
+  await draft.fill('Keep this review');
+  await trigger();
+  await page.evaluate(
+    () => new Promise((resolve) => window.requestAnimationFrame(() => resolve())),
+  );
+  assert.equal(await review.count(), 1);
+  assert.equal(await draft.inputValue(), 'Keep this review');
+  await page.keyboard.press('Escape');
+  await review.waitFor({ state: 'detached', timeout: 5000 });
+  assert.equal(await editor.innerText(), 'Unsent chat draft');
+  assert(await editor.evaluate((el) => el === document.activeElement));
+  await editor.fill('');
+  console.log(
+    'Repeated shortcut delivery preserved review and chat drafts. Escape restored focus.',
+  );
   console.log(
     'Voice context stayed fixed until retargeted. Clear preserved typed text. Cancel closed review.',
   );
