@@ -14,7 +14,21 @@ export default async function checkBenchWidths({ app, page }) {
     .first();
   await editor.waitFor({ timeout: 10000 });
   const footer = sidebar.locator('footer');
-  for (const width of [800, 1100, 1440]) {
+  const zoom = async (label) => {
+    await app.evaluate(({ Menu }, label) => {
+      const action = Menu.getApplicationMenu()
+        ?.items.flatMap((item) => item.submenu?.items ?? [])
+        .find((item) => item.label === label);
+      if (!action?.enabled) throw new Error('Unavailable menu action ' + label);
+      action.click();
+    }, label);
+  };
+  for (const [width, zoomed] of [
+    [800, false],
+    [1100, false],
+    [1100, true],
+    [1440, false],
+  ]) {
     await app.evaluate(
       ({ BrowserWindow }, { url, width }) => {
         const frame = BrowserWindow.getAllWindows().find((window) =>
@@ -27,19 +41,32 @@ export default async function checkBenchWidths({ app, page }) {
       { url: page.url(), width },
     );
     await page.waitForFunction((target) => window.innerWidth === target, width, { timeout: 5000 });
+    if (zoomed) {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await editor.click();
+      await zoom('Zoom In');
+      await zoom('Zoom In');
+      await page.waitForFunction(
+        () =>
+          window.innerWidth < 930 && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        undefined,
+        { timeout: 5000 },
+      );
+    }
+    const viewport = await page.evaluate(() => window.innerWidth);
     await page.screenshot({
       path: process.env.BENCH_WIDTH_PREFIX
-        ? process.env.BENCH_WIDTH_PREFIX + width + '.png'
+        ? process.env.BENCH_WIDTH_PREFIX + width + (zoomed ? '-zoom-reduce' : '') + '.png'
         : undefined,
       animations: 'disabled',
     });
     const [nav, composer, tools] = await Promise.all(
       [sidebar, editor, rail].map((item) => item.boundingBox()),
     );
-    console.log(JSON.stringify({ width, nav, composer, tools }));
+    console.log(JSON.stringify({ width, viewport, nav, composer, tools }));
     assert(nav.x + nav.width <= composer.x);
     assert(composer.x + composer.width <= tools.x + 1);
-    assert(tools.x + tools.width <= width + 1);
+    assert(tools.x + tools.width <= viewport + 1);
     assert(composer.y + composer.height <= (await page.evaluate(() => window.innerHeight)));
     const warning = page.locator('[data-sonner-toast][data-visible=true]').first();
     if (await warning.isVisible()) {
@@ -57,6 +84,15 @@ export default async function checkBenchWidths({ app, page }) {
     }
     await chat.click({ trial: true, timeout: 3000 });
     await editor.click({ trial: true, timeout: 3000 });
+    if (zoomed) {
+      assert(await editor.evaluate((node) => node.contains(document.activeElement)));
+      await zoom('Zoom Out');
+      await zoom('Zoom Out');
+      await page.waitForFunction((target) => window.innerWidth === target, width, {
+        timeout: 5000,
+      });
+      await page.emulateMedia({ reducedMotion: null });
+    }
   }
   for (const [id, name] of [
     ['browser', 'New Browser'],
