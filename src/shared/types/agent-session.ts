@@ -622,6 +622,23 @@ export interface AgentSession extends AgentNodeFields {
   stopReasonTimestamp?: string | null;
 
   /**
+   * Persisted machine-readable failure code accompanying `stopReason`
+   * (currently `"quota-exceeded"`), populated on terminal failures and
+   * cleared when `stopReason` clears or is overwritten by an unclassified
+   * failure. Exposed top-level on both `AgentSession` and `AgentLite`
+   * (PROTOCOL §5.5).
+   */
+  stopReasonErrorCode?: string | null;
+
+  /**
+   * Persisted provider identifier attributed to `stopReasonErrorCode`
+   * (never present without `stopReasonErrorCode`). Lets clients rehydrate
+   * the "Usage limit reached" card and alternate-provider retry actions
+   * after an app or daemon restart.
+   */
+  stopReasonProviderId?: string | null;
+
+  /**
    * Derived corrupted/poisoned-session flag (monorepo#940). Present (`true`)
    * only when the session is parked in `error` and the failure classifies as
    * session-fatal — `agent.retry` will recreate the provider session instead

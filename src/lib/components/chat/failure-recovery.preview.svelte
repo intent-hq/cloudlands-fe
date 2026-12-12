@@ -8,6 +8,8 @@
     history?: boolean;
     signIn?: boolean;
     usageLimit?: boolean;
+    /** Rehydrate the usage-limit card from persisted session fields (no live agent:failed). */
+    rehydrated?: boolean;
     width?: number;
   }
   export const preview = definePreview<Props>({
@@ -48,6 +50,7 @@
     history = false,
     signIn = false,
     usageLimit = false,
+    rehydrated = false,
     width,
   }: Props = $props();
   const previousGetQueue = appClient.agents.getQueue;
@@ -217,7 +220,15 @@
     failureRecovery={{
       state: recoveryState,
       error,
-      ...(usageLimit ? { liveError: usageLimitError, quotaProviderId: 'codex' } : {}),
+      ...(usageLimit
+        ? rehydrated
+          ? {
+              stopReasonErrorCode: 'quota-exceeded',
+              stopReasonProviderId: 'codex',
+              catalogProviderIds: ['codex', 'claude-code'],
+            }
+          : { liveError: usageLimitError, quotaProviderId: 'codex' }
+        : {}),
     }}
   />
 </div>

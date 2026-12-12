@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { navigateToSettings as NavigateToSettings } from '$lib/utils/workspace-navigation';
 import { overwriteGetLocale } from '$shared/paraglide/runtime.js';
+import { AgentStatus } from '$shared/types/agent.types';
 
 vi.mock('$lib/components/ui/button', async () => ({
   Button: (await import('./mocks/Button.svelte')).default,
@@ -36,6 +37,7 @@ import {
   formatElapsed,
   computeCompletedEvents,
   deriveErrorDisplay,
+  resolveEffectiveQuotaExceeded,
   getActiveStalledEvent,
   getLatestThinkingStatusEvent,
   latestMeaningfulStatusMessage,
@@ -1075,6 +1077,97 @@ describe('StreamingStatus utilities', () => {
         message: SESSION_CORRUPTED.message,
         detail: 'JSON-RPC error -32603: invalid argument',
       });
+    });
+  });
+
+  describe('resolveEffectiveQuotaExceeded', () => {
+    it('prefers live quotaExceeded over persisted session fields', () => {
+      expect(
+        resolveEffectiveQuotaExceeded({
+          liveQuotaExceeded: { providerId: 'claude-code' },
+          liveError: '429 rate limit',
+          session: {
+            status: AgentStatus.Error,
+            stopReasonErrorCode: 'quota-exceeded',
+            stopReasonProviderId: 'codex',
+          },
+        }),
+      ).toEqual({ providerId: 'claude-code' });
+    });
+
+    it('rehydrates from persisted session fields when no live error is active', () => {
+      expect(
+        resolveEffectiveQuotaExceeded({
+          liveQuotaExceeded: null,
+          liveError: null,
+          session: {
+            status: AgentStatus.Error,
+            stopReasonErrorCode: 'quota-exceeded',
+            stopReasonProviderId: 'codex',
+          },
+        }),
+      ).toEqual({ providerId: 'codex' });
+    });
+
+    it('does not misclassify a live ordinary error using older persisted quota fields', () => {
+      expect(
+        resolveEffectiveQuotaExceeded({
+          liveQuotaExceeded: null,
+          liveError: 'Spawn timeout',
+          session: {
+            status: AgentStatus.Error,
+            stopReasonErrorCode: 'quota-exceeded',
+            stopReasonProviderId: 'codex',
+          },
+        }),
+      ).toBeNull();
+    });
+
+    it('returns null unless status is Error, code is quota-exceeded, and providerId is non-empty', () => {
+      expect(
+        resolveEffectiveQuotaExceeded({
+          liveQuotaExceeded: null,
+          liveError: null,
+          session: {
+            status: AgentStatus.RuntimeIdle,
+            stopReasonErrorCode: 'quota-exceeded',
+            stopReasonProviderId: 'codex',
+          },
+        }),
+      ).toBeNull();
+      expect(
+        resolveEffectiveQuotaExceeded({
+          liveQuotaExceeded: null,
+          liveError: null,
+          session: {
+            status: AgentStatus.Error,
+            stopReasonErrorCode: 'other-error',
+            stopReasonProviderId: 'codex',
+          },
+        }),
+      ).toBeNull();
+      expect(
+        resolveEffectiveQuotaExceeded({
+          liveQuotaExceeded: null,
+          liveError: null,
+          session: {
+            status: AgentStatus.Error,
+            stopReasonErrorCode: 'quota-exceeded',
+            stopReasonProviderId: '',
+          },
+        }),
+      ).toBeNull();
+      expect(
+        resolveEffectiveQuotaExceeded({
+          liveQuotaExceeded: null,
+          liveError: null,
+          session: {
+            status: AgentStatus.Error,
+            stopReasonErrorCode: 'quota-exceeded',
+            stopReasonProviderId: null,
+          },
+        }),
+      ).toBeNull();
     });
   });
 

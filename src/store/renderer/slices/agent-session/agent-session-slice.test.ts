@@ -2590,6 +2590,163 @@ describe('agent-session-slice reducer', () => {
       expect(state.byAgentId['a1'].status).toBe('pending');
       expect(state.byAgentId['a1'].sessionCorrupted).toBe(false);
     });
+
+    it('applies, preserves, overwrites, and clears stopReasonErrorCode and stopReasonProviderId across events', () => {
+      let state = agentSessionReducer(initialState, upsertSession(makeSession('a1')));
+
+      // 1. Live agent:failed stamps errorCode + providerId immediately.
+      state = agentSessionReducer(
+        state,
+        eventReceived('ws-1', {
+          id: 'evt-failed-quota',
+          type: 'agent:failed',
+          timestamp: '2024-01-01T00:00:01.000Z',
+          workspaceId: 'ws-1',
+          data: {
+            agentId: 'a1',
+            error: 'Usage limit reached',
+            errorCode: 'quota-exceeded',
+            providerId: 'codex',
+          },
+        } as any),
+      );
+      expect(state.byAgentId['a1'].stopReasonErrorCode).toBe('quota-exceeded');
+      expect(state.byAgentId['a1'].stopReasonProviderId).toBe('codex');
+
+      // 2. Follow-up agent:status-changed carries canonical persisted fields.
+      state = agentSessionReducer(
+        state,
+        eventReceived('ws-1', {
+          id: 'evt-status-quota',
+          type: 'agent:status-changed',
+          timestamp: '2024-01-01T00:00:02.000Z',
+          workspaceId: 'ws-1',
+          data: {
+            agentId: 'a1',
+            status: 'error',
+            isActive: false,
+            stopReason: 'Usage limit reached',
+            stopReasonTimestamp: '2024-01-01T00:00:02.000Z',
+            stopReasonErrorCode: 'quota-exceeded',
+            stopReasonProviderId: 'codex',
+          },
+        } as any),
+      );
+      expect(state.byAgentId['a1'].stopReasonErrorCode).toBe('quota-exceeded');
+      expect(state.byAgentId['a1'].stopReasonProviderId).toBe('codex');
+
+      // 3. Unrelated agent:status-changed without stopReason preserves classification.
+      state = agentSessionReducer(
+        state,
+        eventReceived('ws-1', {
+          id: 'evt-status-refresh',
+          type: 'agent:status-changed',
+          timestamp: '2024-01-01T00:00:03.000Z',
+          workspaceId: 'ws-1',
+          data: {
+            agentId: 'a1',
+            status: 'error',
+            isActive: false,
+          },
+        } as any),
+      );
+      expect(state.byAgentId['a1'].stopReasonErrorCode).toBe('quota-exceeded');
+      expect(state.byAgentId['a1'].stopReasonProviderId).toBe('codex');
+
+      // 4. Unclassified error overwriting stopReason clears stale classification.
+      state = agentSessionReducer(
+        state,
+        eventReceived('ws-1', {
+          id: 'evt-status-ordinary-error',
+          type: 'agent:status-changed',
+          timestamp: '2024-01-01T00:00:04.000Z',
+          workspaceId: 'ws-1',
+          data: {
+            agentId: 'a1',
+            status: 'error',
+            isActive: false,
+            stopReason: 'Spawn timeout',
+            stopReasonTimestamp: '2024-01-01T00:00:04.000Z',
+          },
+        } as any),
+      );
+      expect(state.byAgentId['a1'].stopReasonErrorCode).toBeNull();
+      expect(state.byAgentId['a1'].stopReasonProviderId).toBeNull();
+
+      // 5. Re-apply quota error then clear explicitly on turn begin / retry.
+      state = agentSessionReducer(
+        state,
+        eventReceived('ws-1', {
+          id: 'evt-status-quota-2',
+          type: 'agent:status-changed',
+          timestamp: '2024-01-01T00:00:05.000Z',
+          workspaceId: 'ws-1',
+          data: {
+            agentId: 'a1',
+            status: 'error',
+            isActive: false,
+            stopReason: 'Usage limit reached',
+            stopReasonTimestamp: '2024-01-01T00:00:05.000Z',
+            stopReasonErrorCode: 'quota-exceeded',
+            stopReasonProviderId: 'codex',
+          },
+        } as any),
+      );
+      state = agentSessionReducer(
+        state,
+        eventReceived('ws-1', {
+          id: 'evt-status-retry',
+          type: 'agent:status-changed',
+          timestamp: '2024-01-01T00:00:06.000Z',
+          workspaceId: 'ws-1',
+          data: {
+            agentId: 'a1',
+            status: 'active',
+            isActive: true,
+            stopReason: null,
+            stopReasonTimestamp: null,
+            stopReasonErrorCode: null,
+            stopReasonProviderId: null,
+          },
+        } as any),
+      );
+      expect(state.byAgentId['a1'].stopReasonErrorCode).toBeNull();
+      expect(state.byAgentId['a1'].stopReasonProviderId).toBeNull();
+
+      // 6. agent:idle clears any prior classification.
+      state = agentSessionReducer(
+        state,
+        eventReceived('ws-1', {
+          id: 'evt-status-quota-3',
+          type: 'agent:status-changed',
+          timestamp: '2024-01-01T00:00:07.000Z',
+          workspaceId: 'ws-1',
+          data: {
+            agentId: 'a1',
+            status: 'error',
+            isActive: false,
+            stopReason: 'Usage limit reached',
+            stopReasonErrorCode: 'quota-exceeded',
+            stopReasonProviderId: 'codex',
+          },
+        } as any),
+      );
+      state = agentSessionReducer(
+        state,
+        eventReceived('ws-1', {
+          id: 'evt-idle',
+          type: 'agent:idle',
+          timestamp: '2024-01-01T00:00:08.000Z',
+          workspaceId: 'ws-1',
+          data: {
+            agentId: 'a1',
+            finishReason: 'end_turn',
+          },
+        } as any),
+      );
+      expect(state.byAgentId['a1'].stopReasonErrorCode).toBeNull();
+      expect(state.byAgentId['a1'].stopReasonProviderId).toBeNull();
+    });
   });
 
   describe('updateAgentDigest', () => {
@@ -3484,8 +3641,30 @@ describe('agent-session-slice reducer', () => {
       expect(state.byAgentId['a1'].status).toBe('active');
       expect(state.byAgentId['a1'].stopReason).toBeNull();
       expect(state.byAgentId['a1'].stopReasonTimestamp).toBeNull();
+      expect(state.byAgentId['a1'].stopReasonErrorCode).toBeNull();
+      expect(state.byAgentId['a1'].stopReasonProviderId).toBeNull();
       expect(state.byAgentId['a1'].isActive).toBe(true);
       expect(state.byAgentId['a1'].liveTurnOpen).toBe(true);
+    });
+
+    it('does not leak persisted quota classification from a stale error snapshot onto a recovered active turn', () => {
+      let state = replayCrashRecovery();
+      const staleQuotaSnapshot = makeSession('a1', 'ws-1', {
+        status: 'error' as any,
+        activationState: 'error' as any,
+        isActive: false,
+        stopReason: 'Usage limit reached',
+        stopReasonTimestamp: '2026-08-09T13:33:09.763Z',
+        stopReasonErrorCode: 'quota-exceeded',
+        stopReasonProviderId: 'codex',
+      });
+
+      state = agentSessionReducer(state, bulkUpsertSessions([staleQuotaSnapshot]));
+
+      expect(state.byAgentId['a1'].status).toBe('active');
+      expect(state.byAgentId['a1'].stopReason).toBeNull();
+      expect(state.byAgentId['a1'].stopReasonErrorCode).toBeNull();
+      expect(state.byAgentId['a1'].stopReasonProviderId).toBeNull();
     });
 
     it('still applies a failure snapshot when no live turn is open (fresh error on load)', () => {
@@ -6691,6 +6870,50 @@ describe('stopReason hydration', () => {
     expect(state.byAgentId['a1'].status).toBe('error');
     expect(state.byAgentId['a1'].stopReason).toBe('JSON-RPC error -32603: invalid argument');
     expect(state.byAgentId['a1'].sessionCorrupted).toBe(true);
+  });
+
+  it('hydrates and clears stopReasonErrorCode and stopReasonProviderId via bulkUpsertSessions', () => {
+    const quotaSession = makeSession('a1', 'ws-1', {
+      status: AgentStatus.Error,
+      activationState: AgentActivationState.ERROR,
+      isActive: false,
+      isStreaming: false,
+      isProcessing: false,
+      stopReason: 'Usage limit reached',
+      stopReasonTimestamp: '2026-08-17T12:00:00.000Z',
+      stopReasonErrorCode: 'quota-exceeded',
+      stopReasonProviderId: 'codex',
+    });
+
+    let state = agentSessionReducer(initialState, bulkUpsertSessions([quotaSession]));
+    expect(state.byAgentId['a1'].stopReasonErrorCode).toBe('quota-exceeded');
+    expect(state.byAgentId['a1'].stopReasonProviderId).toBe('codex');
+
+    // A fresh unclassified error snapshot (omitting classification keys) clears them.
+    const ordinaryError = makeSession('a1', 'ws-1', {
+      status: AgentStatus.Error,
+      activationState: AgentActivationState.ERROR,
+      isActive: false,
+      isStreaming: false,
+      isProcessing: false,
+      stopReason: 'Spawn timeout',
+      stopReasonTimestamp: '2026-08-17T12:05:00.000Z',
+    });
+    state = agentSessionReducer(state, bulkUpsertSessions([ordinaryError]));
+    expect(state.byAgentId['a1'].stopReasonErrorCode).toBeUndefined();
+    expect(state.byAgentId['a1'].stopReasonProviderId).toBeUndefined();
+
+    // Re-hydrate quota error, then a non-error snapshot without stopReason clears classification.
+    state = agentSessionReducer(state, bulkUpsertSessions([quotaSession]));
+    const recovered = makeSession('a1', 'ws-1', {
+      status: AgentStatus.RuntimeIdle,
+      isActive: false,
+      isStreaming: false,
+      isProcessing: false,
+    });
+    state = agentSessionReducer(state, bulkUpsertSessions([recovered]));
+    expect(state.byAgentId['a1'].stopReasonErrorCode).toBeUndefined();
+    expect(state.byAgentId['a1'].stopReasonProviderId).toBeUndefined();
   });
 });
 
