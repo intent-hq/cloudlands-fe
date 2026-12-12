@@ -105,12 +105,24 @@
 
   const prepareOpen =
     getContext<() => ((id: string) => void) | undefined>('bench-workspace-created');
-  let pendingOpen = $state<{ key: string; open: (id: string) => void }>();
+  let pendingOpen = $state.raw<{
+    key: string;
+    previous: typeof lifecycleEntry;
+    open: (id: string) => void;
+  }>();
   $effect(() => {
     if (!pendingOpen) return;
     const { key, open } = pendingOpen;
     const entry = $lifecycleMap$[key];
-    if (key !== localProposalId || isDismissed || entry?.status === 'failed') {
+    // A retry may render once before the saga replaces the previous failure.
+    if (key === localProposalId && entry === pendingOpen.previous && !isDismissed) return;
+    if (
+      key !== localProposalId ||
+      isDismissed ||
+      entry?.status === 'failed' ||
+      entry?.status === 'dismissed' ||
+      (entry?.status === 'idle' && entry.completedAt != null)
+    ) {
       pendingOpen = undefined;
       return;
     }
@@ -120,7 +132,9 @@
     if (
       !result?.workspaceId ||
       result.launchError ||
-      (result.proposalOrigin && result.proposalOrigin.outcome !== 'applied')
+      (result.proposalOrigin &&
+        (result.proposalOrigin.outcome !== 'applied' ||
+          result.proposalOrigin.proposalId !== proposalId))
     )
       return;
     const id = result.workspaceId;
@@ -222,7 +236,12 @@
                 detail.proposal.kind === 'workspace-create'
               ) {
                 const open = prepareOpen?.();
-                if (open) pendingOpen = { key: localProposalId, open };
+                if (open)
+                  pendingOpen = {
+                    key: localProposalId,
+                    previous: $lifecycleMap$[localProposalId],
+                    open,
+                  };
               }
               applyProposal(agentId, detail, messageId);
             }}
