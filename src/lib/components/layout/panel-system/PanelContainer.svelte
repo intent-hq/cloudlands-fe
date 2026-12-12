@@ -7,7 +7,6 @@
    */
 
   import { getContext, onDestroy } from 'svelte';
-  import { MIN_PANEL_CANVAS_WIDTH, PANEL_SPLIT_GUTTER_WIDTH } from '$shared/panel-layout-sizing';
   import type {
     PanelLayoutNode,
     PanelState,
@@ -33,6 +32,7 @@
   import { getDraggedPane, type PaneDropPlacement } from './panel-drag';
   import { resize } from '$lib/components/layout/size-transition';
   import {
+    MIN_PANEL_CANVAS_WIDTH,
     PANEL_SPLIT_GUTTER_WIDTH,
     resizePanelWidthsAtDivider,
   } from '$shared/panel-layout-sizing';
