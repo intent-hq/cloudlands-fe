@@ -217,6 +217,112 @@ describe('failure presentation evidence', () => {
   });
 });
 
+describe('provider usage limit as the daemon reports it', () => {
+  // codex-acp streams its error as reply text, then fails the prompt. The live
+  // `agent:failed` error is the bare adapter error; the stop reason and the
+  // saved notice carry the daemon's `session/prompt failed` wrapper.
+  const sentence =
+    "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 5:00 PM.";
+  const liveError = `JSON-RPC error -32603: Internal error: ${JSON.stringify({
+    message: sentence,
+    codexErrorInfo: 'usageLimitExceeded',
+  })}`;
+  const stopReason = `internal error: session/prompt failed: ${liveError}`;
+  const session = {
+    id: 'agent-a',
+    status: AgentStatus.Error,
+    stopReason,
+    stopReasonTimestamp: timestamp,
+  };
+  const worked = (id: string, seq: number, reply: string): AgentMessage => ({
+    id,
+    seq,
+    role: 'assistant',
+    timestamp,
+    contentBlocks: [
+      { type: 'text', text: 'Checking the failing test first.' },
+      { type: 'tool_use', id: 'tool-1', name: 'shell', input: { command: 'pnpm test' } },
+      { type: 'tool_result', tool_use_id: 'tool-1', content: 'ok' },
+      { type: 'text', text: reply },
+    ],
+  });
+
+  it('pairs the live error with the saved notice of the same terminal failure', () => {
+    const result = project({
+      messages: [failure('notice', 1, stopReason)],
+      transientError: liveError,
+      session,
+    });
+    expect(result.current).toMatchObject({
+      error: liveError,
+      timestamp,
+      noticeId: 'notice',
+    });
+  });
+
+  it('does not pair a live error that only resembles the stop reason', () => {
+    const result = project({
+      messages: [failure('notice', 1, stopReason)],
+      transientError: sentence,
+      session,
+    });
+    expect(result.current.noticeId).toBeUndefined();
+    expect(result.current.timestamp).toBeUndefined();
+  });
+
+  it('finds the reply text that repeats the failure after real work, and keeps the message', () => {
+    const result = project({
+      messages: [worked('turn', 1, sentence), failure('notice', 2, stopReason)],
+      foldEchoes: true,
+    });
+    expect(result.history[0].records).toEqual([
+      {
+        messageId: 'notice',
+        reason: stopReason,
+        timestamp,
+        echoBlock: { messageId: 'turn', text: sentence },
+      },
+    ]);
+  });
+
+  it.each([
+    ['a different final reply', (): AgentMessage[] => [worked('turn', 1, 'The test passes now.')]],
+    [
+      'work after the repeated text',
+      (): AgentMessage[] => [
+        {
+          ...worked('turn', 1, sentence),
+          contentBlocks: [
+            { type: 'text', text: sentence },
+            { type: 'tool_use', id: 'tool-1', name: 'shell', input: {} },
+          ],
+        },
+      ],
+    ],
+    [
+      'a message that is not directly before the notice',
+      (): AgentMessage[] => [
+        worked('turn', 1, sentence),
+        { id: 'user', seq: 2, role: 'user', timestamp, contentBlocks: [] },
+      ],
+    ],
+  ])('keeps %s', (_name, before) => {
+    const messages = before();
+    const result = project({
+      messages: [...messages, failure('notice', messages.length + 1, stopReason)],
+      foldEchoes: true,
+    });
+    expect(result.history[0].records[0].echoBlock).toBeUndefined();
+  });
+
+  it('leaves the reply alone outside the condensed view', () => {
+    const result = project({
+      messages: [worked('turn', 1, sentence), failure('notice', 2, stopReason)],
+    });
+    expect(result.history[0].records[0].echoBlock).toBeUndefined();
+  });
+});
+
 describe('queue recovery presentation', () => {
   it('terminal status wins over stale runtime flags', () => {
     expect(

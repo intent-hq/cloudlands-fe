@@ -7,6 +7,7 @@
     details?: boolean;
     history?: boolean;
     signIn?: boolean;
+    usageLimit?: boolean;
     width?: number;
   }
   export const preview = definePreview<Props>({
@@ -25,6 +26,7 @@
       'partial-output': { props: { state: 'failed', partial: true } },
       'read-only': { props: { state: 'retired' } },
       recovered: { props: { state: 'recovered', partial: true } },
+      'usage-limit': { props: { state: 'failed', usageLimit: true } },
     },
   });
 </script>
@@ -45,6 +47,7 @@
     details = false,
     history = false,
     signIn = false,
+    usageLimit = false,
     width,
   }: Props = $props();
   const previousGetQueue = appClient.agents.getQueue;
@@ -58,8 +61,18 @@
   let root: HTMLDivElement;
   let measuredWidth = $state(720);
   const signInReply = 'Failed to authenticate: OAuth session expired and could not be refreshed';
+  // What codex-acp sends for a spent usage limit: the sentence streams as
+  // reply text, then the prompt fails with the same sentence as JSON-RPC data.
+  const usageLimitReply =
+    "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 5:00 PM.";
+  const usageLimitError = `JSON-RPC error -32603: Internal error: ${JSON.stringify({
+    message: usageLimitReply,
+    codexErrorInfo: 'usageLimitExceeded',
+  })}`;
   const error = $derived(
-    signIn
+    usageLimit
+      ? `internal error: session/prompt failed: ${usageLimitError}`
+      : signIn
       ? 'session/prompt: provider "claude-code" (Anthropic Claude Code) is not authenticated — run "claude auth login" in a terminal, then retry. Note: signing into the Claude desktop app does not carry over to the CLI — run "claude" in a terminal, then "/login".'
       : longError
         ? `Failed to load workspace requirements: ${'unbroken-provider-diagnostic-'.repeat(32)}\nOriginal backend diagnostic retained.`
@@ -67,7 +80,7 @@
   );
   const messages = $derived.by(() => {
     // The latest failure carries the session's failure time; earlier rows are a minute apart.
-    const latestFailure = signIn ? 7 : partial ? 5 : 4;
+    const latestFailure = usageLimit ? 3 : signIn ? 7 : partial ? 5 : 4;
     const message = (
       id: string,
       seq: number,
@@ -91,6 +104,26 @@
       'user',
       'Review the changes and tell me what still needs attention.',
     );
+    if (usageLimit) {
+      const turn = message('usage-limit-turn', 2, 'assistant', usageLimitReply);
+      return [
+        request,
+        {
+          ...turn,
+          metadata: {
+            turnStartedAt: new Date(Date.parse(String(turn.timestamp)) - 8 * 60_000).toISOString(),
+            turnEndedAt: String(turn.timestamp),
+          },
+          contentBlocks: [
+            { type: 'text', text: 'I will check the changed files first.' },
+            { type: 'tool_use', id: 'usage-read', name: 'view', input: { path: 'src/change.ts' } },
+            { type: 'tool_result', id: 'usage-read-result', tool_use_id: 'usage-read', output: 'Read.' },
+            ...(turn.contentBlocks ?? []),
+          ],
+        } satisfies AgentMessage,
+        message('usage-limit-failure', 3, 'system', error, true),
+      ];
+    }
     if (signIn)
       return [
         request,
@@ -128,8 +161,12 @@
   });
   // Claude Code on this host: its sign-in failure offers Log in.
   $effect(() => {
-    if (signIn)
-      store.dispatch(updateSession('chat-panel-operational-agent', { provider: 'claude-code' }));
+    if (signIn || usageLimit)
+      store.dispatch(
+        updateSession('chat-panel-operational-agent', {
+          provider: usageLimit ? 'codex' : 'claude-code',
+        }),
+      );
   });
   onMount(() => {
     if (!details && !history) return;
@@ -171,6 +208,11 @@
     height={820}
     liveMessages={messages}
     liveStreaming={false}
-    failureRecovery={{ state: recoveryState, error }}
+    fullTranscript={!usageLimit}
+    failureRecovery={{
+      state: recoveryState,
+      error,
+      ...(usageLimit ? { liveError: usageLimitError, quotaProviderId: 'codex' } : {}),
+    }}
   />
 </div>

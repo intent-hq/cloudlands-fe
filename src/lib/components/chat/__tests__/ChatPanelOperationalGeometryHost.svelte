@@ -126,6 +126,10 @@
     failureRecovery?: {
       state: 'failed' | 'queued' | 'attempting' | 'recovered' | 'retired';
       error: string;
+      /** The live `agent:failed` error, when it differs from the saved stop reason. */
+      liveError?: string;
+      /** Provider the live failure reported as out of quota. */
+      quotaProviderId?: string;
     };
   } = $props();
   const setupCardFixture = untrack(() => setupCardOnly);
@@ -899,7 +903,7 @@
 
   $effect(() => {
     if (!failureRecovery) return;
-    const { state, error } = failureRecovery;
+    const { state, error, liveError, quotaProviderId } = failureRecovery;
     untrack(() => {
       admitLegacyPrincipal();
       const active = state === 'attempting';
@@ -921,6 +925,17 @@
         }),
       );
       store.dispatch(chatErrorCleared(agentId));
+      if (liveError) {
+        store.dispatch(
+          chatSendFailed(
+            agentId,
+            liveError,
+            undefined,
+            undefined,
+            quotaProviderId ? { providerId: quotaProviderId } : undefined,
+          ),
+        );
+      }
       store.dispatch(
         replaceAgentQueue(
           agentId,

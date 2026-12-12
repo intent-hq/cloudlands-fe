@@ -53,3 +53,24 @@ test('queued recovery retains terminal Retry and retired sessions remain read-on
   await expect(component.getByRole('button', { name: 'Send immediately' })).toHaveCount(0);
   await expect(component.getByRole('button', { name: 'Details', exact: true })).toBeVisible();
 });
+
+test('a usage limit after real work shows one recovery card and no copy of the error', async ({
+  mount,
+}, testInfo) => {
+  const component = await mount(Preview, { props: { state: 'failed', usageLimit: true } });
+  const card = component.getByTestId('failure-recovery-card');
+  await expect(card).toHaveCount(1);
+  await expect(card.getByTestId('error-quota-exceeded')).toBeVisible();
+  // The provider's sentence is neither a reply nor a saved failure row.
+  await expect(component.getByText(/hit your usage limit/)).toHaveCount(0);
+  await expect(component.getByTestId('turn-failure-notice')).toHaveCount(0);
+  // The turn's work stays reachable, and the full error stays behind Details.
+  await component.getByRole('button', { name: /Worked for/ }).click();
+  await expect(component.getByText('I will check the changed files first.')).toBeVisible();
+  await card.getByRole('button', { name: 'Details', exact: true }).click();
+  await expect(component.getByText(/usageLimitExceeded/)).toBeVisible();
+  await testInfo.attach('usage-limit-single-card', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
+});
