@@ -8,7 +8,7 @@ export interface StreamLifecycleDiagnostic {
   correlationBasis?: 'assistant-message' | 'turn' | 'unjoinable';
   subscriptionGeneration?: number;
   transportGeneration?: number;
-  pushKind?: 'snapshot' | 'delta' | 'history';
+  pushKind?: 'snapshot' | 'delta' | 'history' | 'timeline_delta';
   pushSeq?: number;
   reconcilerResult?: 'applied' | 'duplicate' | 'stale' | 'gap' | 'reset';
   callbackResult?:

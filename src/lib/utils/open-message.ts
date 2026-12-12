@@ -29,6 +29,7 @@ import { CHAT_PAGE_SIZE } from '$shared/constants';
  *  -32602) or never lands in the store, the conversation stays open at the
  * tail and the failure is logged — no event is dispatched.
  */
+import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { Logger } from '$shared/logger';
 import type { AgentMessage } from '$shared/types';
 import { appClient } from '$lib/client';
@@ -49,6 +50,16 @@ import {
   scrollbackSeekSettled,
 } from '$store/renderer/slices/chat-state/chat-state-slice';
 import { selectChatAgentState } from '$store/renderer/slices/chat-state/chat-state-selectors';
+import { selectCondensedTimelineSupported } from '$store/renderer/slices/principal/principal-selectors';
+import { selectCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+import {
+  condensedGroupHeadersSettled,
+  condensedGroupMessagesSettled,
+  condensedTimelineSeekSettled,
+  condensedTimelineSeekStarted,
+} from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
+import { selectCondensedTimelineAgentState } from '$store/renderer/slices/condensed-timeline/condensed-timeline-selectors';
+import { condensedRangeKey } from '$store/renderer/slices/condensed-timeline/condensed-timeline-types';
 import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { dispatchWindowEvent } from './window-events';
 import { navigateToRoute } from './navigation.client';
@@ -114,10 +125,25 @@ function isMessageInStore(agentId: string, messageId: string): boolean {
   const state = appStore.state as StoreStateView;
   const messages = state.agentSessions?.byAgentId[agentId]?.messages;
   const history = state.agentSessions?.historySegmentsByAgentId?.[agentId]?.messages;
-  return Boolean(
+  if (
     messages?.some((message) => message.id === messageId) ||
-    history?.some((message) => message.id === messageId),
-  );
+    history?.some((message) => message.id === messageId)
+  ) {
+    return true;
+  }
+  const condensed = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+  if (!condensed.active) return false;
+  for (const item of getItems(condensed.items)) {
+    if ((item.kind === 'request' || item.kind === 'notice') && item.message.id === messageId) {
+      return true;
+    }
+    if (item.kind === 'reply' && item.messages.some((m) => m.id === messageId)) return true;
+    if (item.kind === 'updates' && item.liveSection?.message.id === messageId) return true;
+  }
+  for (const entry of Object.values(condensed.messagesByRangeKey)) {
+    if (getItems(entry.messages).some((m) => m.id === messageId)) return true;
+  }
+  return false;
 }
 
 /**
@@ -197,6 +223,70 @@ export async function seekConversationToMessage(
     return true;
   }
   workspaceId ??= session.workspaceId;
+  const useDaemonCondensed =
+    selectCondensedConversation.select(appStore.state) &&
+    selectCondensedTimelineSupported.select(appStore.state);
+  if (useDaemonCondensed) {
+    const condensedState = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+    const condensedEpoch = condensedState.discardEpoch;
+    appStore.dispatch(condensedTimelineSeekStarted(agentId));
+    try {
+      const page = await appClient.agents.getCondensedTimeline(agentId, {
+        workspaceId,
+        limit: 20,
+        aroundMessageId: messageId,
+      });
+      if (signal?.aborted) {
+        appStore.dispatch(condensedTimelineSeekSettled(agentId, null, condensedEpoch));
+        return false;
+      }
+      appStore.dispatch(condensedTimelineSeekSettled(agentId, page, condensedEpoch));
+      const seekTarget = page.seekTarget;
+      if (seekTarget && seekTarget.itemKind === 'updates') {
+        const updatesItem = page.items.find((item) => item.id === seekTarget.itemId);
+        if (updatesItem && updatesItem.kind === 'updates') {
+          const groupKey = condensedRangeKey(updatesItem.startSeq, updatesItem.endSeq);
+          const headersPage = await appClient.agents.getCondensedGroupHeaders(
+            agentId,
+            updatesItem.startSeq,
+            updatesItem.endSeq,
+            { workspaceId, aroundMessageId: messageId },
+          );
+          if (!signal?.aborted) {
+            appStore.dispatch(
+              condensedGroupHeadersSettled(agentId, groupKey, headersPage, false, false),
+            );
+          }
+        }
+        if (seekTarget.sectionStartSeq !== undefined && seekTarget.sectionEndSeq !== undefined) {
+          const sectionKey = condensedRangeKey(
+            seekTarget.sectionStartSeq,
+            seekTarget.sectionEndSeq,
+          );
+          const messagesPage = await appClient.agents.getCondensedGroupMessages(
+            agentId,
+            seekTarget.sectionStartSeq,
+            seekTarget.sectionEndSeq,
+            { workspaceId },
+          );
+          if (!signal?.aborted) {
+            appStore.dispatch(
+              condensedGroupMessagesSettled(agentId, sectionKey, messagesPage, false),
+            );
+          }
+        }
+      }
+      return isMessageInStore(agentId, messageId);
+    } catch (error) {
+      logger.warn('[seekConversationToMessage] Condensed seek failed', {
+        agentId,
+        messageId,
+        error,
+      });
+      appStore.dispatch(condensedTimelineSeekSettled(agentId, null, condensedEpoch));
+      return false;
+    }
+  }
   const previous = selectChatAgentState.select(appStore.state, agentId);
   let tokens = {
     nextToken: previous.scrollbackOlderToken,

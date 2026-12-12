@@ -7,6 +7,15 @@ import type {
 } from '$features/conversation-goal/utils/goal-command';
 import type { MoveHomeTarget, WorkspaceHome } from '$shared/types/workspace-home';
 import type { MessageBlockImageReference } from '$shared/types/wire-image-block';
+import type {
+  CondensedGroupHeadersOptions,
+  CondensedGroupHeadersPage,
+  CondensedGroupMessagesOptions,
+  CondensedGroupMessagesPage,
+  CondensedTimelinePage,
+  CondensedTimelineRequestOptions,
+  CondensedTimelineStreamEvent,
+} from '$shared/types/condensed-timeline';
 import type { MergeQueueEntry } from '$lib/utils/merge-queue';
 import type { SubmissionCorrelation } from '$shared/types/agent-message';
 import type { AgentPlacement } from '$shared/types/agent-node';
@@ -820,6 +829,35 @@ export interface AgentsClient {
     prevToken: string | null;
   }>;
   /**
+   * Daemon-projected condensed timeline page (`agent.getCondensedTimeline`, §5.5;
+   * gated by `server.capabilities.condensedTimeline === 1`).
+   */
+  getCondensedTimeline(
+    agentId: string,
+    options?: CondensedTimelineRequestOptions,
+  ): Promise<CondensedTimelinePage>;
+  /**
+   * Level-1 headers for a collapsed `updates` stub (`agent.getCondensedGroup`,
+   * `detail: "headers"`, §5.5; gated by `condensedTimeline === 1`).
+   */
+  getCondensedGroupHeaders(
+    agentId: string,
+    startSeq: number,
+    endSeq: number,
+    options?: CondensedGroupHeadersOptions,
+  ): Promise<CondensedGroupHeadersPage>;
+  /**
+   * Level-2 messages for an update section, `omittedActivity`, or `omittedMessages`
+   * range (`agent.getCondensedGroup`, `detail: "messages"`, §5.5; gated by
+   * `condensedTimeline === 1`).
+   */
+  getCondensedGroupMessages(
+    agentId: string,
+    startSeq: number,
+    endSeq: number,
+    options?: CondensedGroupMessagesOptions,
+  ): Promise<CondensedGroupMessagesPage>;
+  /**
    * One FULL content block of one persisted message, by block id
    * (`agent.getMessageBlock`, §5.5) — the on-demand counterpart of the
    * slim conversation projection: a client holding a `*Truncated` slim block
@@ -1343,6 +1381,11 @@ export interface ChatTranscript {
    * saga signals transcript hydration from it.
    */
   fromSnapshot?: boolean;
+  /**
+   * Present when the subscription is running in daemon-side condensed mode
+   * (`timeline: "condensed"`, echoed by the daemon when `condensedTimeline: 1`).
+   */
+  condensedTimeline?: CondensedTimelineStreamEvent;
 }
 
 /**
@@ -1382,7 +1425,7 @@ export interface ChatClient {
   ): Unsubscribe;
 }
 
-/** Options for `ChatClient.subscribe` (PROTOCOL §7.1 resume). */
+/** Options for `ChatClient.subscribe` (PROTOCOL §7.1 resume & condensed timeline). */
 export interface ChatSubscribeOptions {
   workspaceId?: string;
   /**
@@ -1391,6 +1434,12 @@ export interface ChatSubscribeOptions {
    * or the full newest page (`resumed: false`) when it does not.
    */
   sinceMessageId?: string;
+  /** Opt into daemon-side condensed timeline streaming (gated by `condensedTimeline: 1`). */
+  timeline?: 'raw' | 'condensed';
+  /** Condensed-mode resume anchor (newest settled seq); mutually exclusive with `sinceMessageId`. */
+  sinceSeq?: number;
+  /** Optional item/message page limit (1..=100 in condensed mode, 1..=200 in raw mode). */
+  limit?: number;
 }
 
 /** Parameters for `terminal.create` (PROTOCOL §5.13). `command` omitted ⇒ default shell. */

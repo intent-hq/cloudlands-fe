@@ -110,6 +110,7 @@ import { unreadTrackingReducer } from './slices/unread-tracking/unread-tracking-
 import { prStatusReducer } from './slices/pr-status/pr-status-slice';
 import { backgroundAgentExecutorReducer } from './slices/background-agent-executor/background-agent-executor-slice';
 import { chatStateReducer } from './slices/chat-state/chat-state-slice';
+import { condensedTimelineReducer } from './slices/condensed-timeline/condensed-timeline-slice';
 import { chatChangesReducer } from './slices/chat-changes/chat-changes-slice';
 import { fileExplorerReducer } from './slices/file-explorer/file-explorer-slice';
 import { pdfPreviewReducer } from './slices/pdf-preview/pdf-preview-slice';
@@ -251,6 +252,7 @@ export const reducers = {
   prStatus: prStatusReducer,
   bgExecutor: backgroundAgentExecutorReducer,
   chatState: chatStateReducer,
+  condensedTimeline: condensedTimelineReducer,
   chatChanges: chatChangesReducer,
   fileExplorer: fileExplorerReducer,
   files: filesReducer,

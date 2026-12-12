@@ -1,4 +1,16 @@
+import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { observeSubmissionTranscript } from '$features/agent/submission-evidence';
+import { selectCondensedTimelineSupported } from '../../principal/principal-selectors';
+import { selectCondensedConversation } from '../../user-preferences/user-preferences-selectors';
+import {
+  setCondensedConversation,
+  toggleCondensedConversation,
+} from '../../user-preferences/user-preferences-slice';
+import {
+  condensedTimelineCleared,
+  condensedTimelineStreamEventApplied,
+} from '../../condensed-timeline/condensed-timeline-slice';
+import { selectCondensedTimelineAgentState } from '../../condensed-timeline/condensed-timeline-selectors';
 /**
  * Chat subscribe saga — feeds the STANDING `chat.subscribe` transcript
  * (PROTOCOL §7.1) into the agent-session slice so ChatPanel renders from the
@@ -335,7 +347,12 @@ function createSubscriptionAcquisition(
   agentId: string,
   onTranscript: (transcript: ChatTranscript) => void,
   onPhase: (phase: ChatLiveStreamPhase) => void,
-  options?: { sinceMessageId?: string; workspaceId?: string },
+  options?: {
+    sinceMessageId?: string;
+    sinceSeq?: number;
+    timeline?: 'raw' | 'condensed';
+    workspaceId?: string;
+  },
 ): SubscriptionAcquisition {
   let unsubscribe: AsyncUnsubscribe | undefined;
   let disposeRequested = false;
@@ -362,7 +379,12 @@ function createSubscriptionAcquisition(
     agentId: string,
     handler: (transcript: ChatTranscript) => void,
     onPhase: (phase: ChatLiveStreamPhase) => void,
-    options?: { sinceMessageId?: string; workspaceId?: string },
+    options?: {
+      sinceMessageId?: string;
+      sinceSeq?: number;
+      timeline?: 'raw' | 'condensed';
+      workspaceId?: string;
+    },
   ) => MaybePromise<AsyncUnsubscribe>;
   const raw = options
     ? subscribe(agentId, onTranscript, onPhase, options)
@@ -902,6 +924,16 @@ function* handleSubscriptionEvent(
       discardStoreOnly,
       event.replayed === true,
     );
+    if (event.transcript.condensedTimeline) {
+      yield* put(
+        condensedTimelineStreamEventApplied(event.agentId, event.transcript.condensedTimeline),
+      );
+    } else if (
+      event.transcript.fromSnapshot === true &&
+      (yield* selectCondensedTimelineAgentState.effect(event.agentId)).active
+    ) {
+      yield* put(condensedTimelineCleared(event.agentId));
+    }
     // Seq-0 snapshot applied (single-transfer hydration): seed the firehose
     // stream accumulator with the snapshot's in-flight assistant message so
     // subsequent agent:stream:chunk dispatches carry the full block prefix,
@@ -970,6 +1002,21 @@ function* handleSubscriptionEvent(
  * Redux; dropped on session teardown and root-saga cancel.
  */
 const resumeAnchors = new Map<string, string>();
+const condensedResumeSeqs = new Map<string, number>();
+
+function* resolveCondensedResumeSeq(agentId: string): SagaGenerator<number | undefined> {
+  const hydration = yield* selectTranscriptHydration.effect(agentId);
+  if (hydration !== 'settled') return undefined;
+  const condensed = yield* selectCondensedTimelineAgentState.effect(agentId);
+  if (!condensed.active || condensed.prevToken !== null || condensed.turnInFlight) {
+    return undefined;
+  }
+  const captured = condensedResumeSeqs.get(agentId);
+  if (captured !== undefined) return captured;
+  const last = getItems(condensed.items).at(-1);
+  if (!last || (last.kind === 'reply' && last.isStreaming)) return undefined;
+  return last.endSeq;
+}
 
 /**
  * The newest fully-persisted message id, or undefined when none exists.
@@ -1057,7 +1104,11 @@ function* openSubscription(
   let acquisition: SubscriptionAcquisition | undefined;
   let installed = false;
   try {
-    const sinceMessageId = yield* resolveResumeAnchor(agentId);
+    const wantCondensed =
+      (yield* selectCondensedConversation.effect()) &&
+      (yield* selectCondensedTimelineSupported.effect());
+    const sinceMessageId = wantCondensed ? undefined : yield* resolveResumeAnchor(agentId);
+    const sinceSeq = wantCondensed ? yield* resolveCondensedResumeSeq(agentId) : undefined;
     acquisition = yield* call(
       createSubscriptionAcquisition,
       agentId,
@@ -1066,7 +1117,9 @@ function* openSubscription(
       (phase: ChatLiveStreamPhase) =>
         emit({ kind: 'phase', agentId, token: transition.token, phase }),
       {
+        ...(wantCondensed ? { timeline: 'condensed' as const } : {}),
         ...(sinceMessageId !== undefined ? { sinceMessageId } : {}),
+        ...(sinceSeq !== undefined ? { sinceSeq } : {}),
         ...(transition.wsId !== undefined ? { workspaceId: transition.wsId } : {}),
       },
     );
@@ -1126,7 +1179,10 @@ function* closeSubscription(
   // authoritative. Transport reconnects do not call this function and keep
   // their in-registration exemption intact.
   coordinator.locallyStartedTurns.delete(agentId);
-  if (clearResumeAnchor) resumeAnchors.delete(agentId);
+  if (clearResumeAnchor) {
+    resumeAnchors.delete(agentId);
+    condensedResumeSeqs.delete(agentId);
+  }
   const entry = coordinator.subscriptions.get(agentId);
   if (!entry) {
     // A close can land while the subscription is still being acquired (the
@@ -1159,6 +1215,19 @@ function* closeSubscription(
       const messages = (yield* selectAgentSession.effect(agentId))?.messages ?? [];
       const incomplete = yield* selectInitialChatHistoryPending.effect(agentId);
       resumeAnchors.set(agentId, incomplete ? '' : (newestPersistedMessageId(messages) ?? ''));
+      const condensed = yield* selectCondensedTimelineAgentState.effect(agentId);
+      const lastItem = getItems(condensed.items).at(-1);
+      if (
+        condensed.active &&
+        condensed.prevToken === null &&
+        !condensed.turnInFlight &&
+        lastItem &&
+        !(lastItem.kind === 'reply' && lastItem.isStreaming)
+      ) {
+        condensedResumeSeqs.set(agentId, lastItem.endSeq);
+      } else {
+        condensedResumeSeqs.delete(agentId);
+      }
     }
   } catch (error) {
     logger.error('Failed to capture chat resume anchor', error);
@@ -1701,7 +1770,9 @@ type ChatSubscribeAction =
   | ReturnType<typeof removeSession>
   | ReturnType<typeof removeWorkspaceSessions>
   | ReturnType<typeof workspaceDeleted>
-  | ReturnType<typeof clearAllSessions>;
+  | ReturnType<typeof clearAllSessions>
+  | ReturnType<typeof setCondensedConversation>
+  | ReturnType<typeof toggleCondensedConversation>;
 
 function* routeLifecycleAction(
   coordinator: SubscriptionCoordinator,
@@ -1860,12 +1931,31 @@ function* routeLifecycleAction(
   } else if (action.type === workspaceDeleted.type) {
     const [wsId, agentIds] = action.payload as ReturnType<typeof workspaceDeleted>['payload'];
     removeRetainedWorkspace(coordinator, wsId);
-    for (const agentId of agentIds) resumeAnchors.delete(agentId);
+    for (const agentId of agentIds) {
+      resumeAnchors.delete(agentId);
+      condensedResumeSeqs.delete(agentId);
+    }
     closeMatchingSlots(
       coordinator,
       (agentId, slot) => slot.wsId === wsId || agentIds.includes(agentId),
       true,
     );
+  } else if (
+    action.type === setCondensedConversation.type ||
+    action.type === toggleCondensedConversation.type
+  ) {
+    if (!(yield* selectCondensedTimelineSupported.effect())) return;
+    const activeSlots = [...coordinator.slots.entries()].filter(
+      ([, slot]) => slot.desiredToken !== undefined,
+    );
+    for (const [agentId, slot] of activeSlots) {
+      const wsId =
+        slot.wsId ??
+        coordinator.subscriptions.get(agentId)?.wsId ??
+        (yield* selectAgentSession.effect(agentId))?.workspaceId;
+      const close = enqueueClose(coordinator, agentId, true);
+      yield* enqueueOpen(coordinator, agentId, wsId, [close]);
+    }
   } else {
     coordinator.retainedTranscriptOwners.clear();
     coordinator.retainedTranscriptAgents.clear();
@@ -1954,6 +2044,8 @@ export function* chatSubscribeSaga(): SagaGenerator<void> {
       removeWorkspaceSessions,
       workspaceDeleted,
       clearAllSessions,
+      setCondensedConversation,
+      toggleCondensedConversation,
     ],
     buffers.expanding<ChatSubscribeAction>(),
   );
@@ -1978,6 +2070,7 @@ export function* chatSubscribeSaga(): SagaGenerator<void> {
       yield* clearStaleStreamingMessageFlags(agentId);
     }
     resumeAnchors.clear();
+    condensedResumeSeqs.clear();
     coordinator.locallyStartedTurns.clear();
   }
 }

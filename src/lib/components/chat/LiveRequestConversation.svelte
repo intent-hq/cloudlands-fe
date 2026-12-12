@@ -39,6 +39,7 @@
     getScriptMonitorWakeSummary,
   } from './automated-wake-presentation';
   import RequestBackgroundGroup from './RequestBackgroundGroup.svelte';
+  import DaemonUpdatesGroup from './DaemonUpdatesGroup.svelte';
   import { safeDisclosureTransition } from './disclosure-motion';
   import { useOperationalPanel } from './operational-panel.svelte';
   import RequestReply from './RequestReply.svelte';
@@ -66,6 +67,9 @@
     turnNumber,
     visibleMessageIds,
     hiddenAppMessageIds,
+    onRequestGroupHeaders,
+    onLoadMoreGroupHeaders,
+    onRequestGroupMessages,
   }: {
     entries: readonly LiveRequestTimelineEntry[];
     agentId: string;
@@ -84,6 +88,9 @@
     turnNumber?: (messageId: string) => number;
     visibleMessageIds?: ReadonlySet<string>;
     hiddenAppMessageIds?: ReadonlySet<string>;
+    onRequestGroupHeaders?: (startSeq: number, endSeq: number) => void;
+    onLoadMoreGroupHeaders?: (startSeq: number, endSeq: number) => void;
+    onRequestGroupMessages?: (startSeq: number, endSeq: number, loadMore?: boolean) => void;
   } = $props();
 
   const lineageSenderVerified$ = selectLineageSenderVerified();
@@ -391,6 +398,27 @@
         replyId={entry.id}
         messages={entry.messages}
         input={entry.input}
+        workSummary={entry.workSummary}
+        omittedActivity={entry.omittedActivity}
+        omittedActivityState={entry.omittedActivityState}
+        omittedMessages={entry.omittedMessages}
+        omittedMessagesState={entry.omittedMessagesState}
+        onLoadOmittedActivity={entry.omittedActivity && onRequestGroupMessages
+          ? (loadMore) =>
+              onRequestGroupMessages(
+                entry.omittedActivity!.startSeq,
+                entry.omittedActivity!.endSeq,
+                loadMore,
+              )
+          : undefined}
+        onLoadOmittedMessages={entry.omittedMessages && onRequestGroupMessages
+          ? (loadMore) =>
+              onRequestGroupMessages(
+                entry.omittedMessages!.startSeq,
+                entry.omittedMessages!.endSeq,
+                loadMore,
+              )
+          : undefined}
         {agentId}
         {workspaceId}
         {messageContent}
@@ -407,6 +435,27 @@
       replyId={entry.id}
       messages={entry.messages}
       input={entry.input}
+      workSummary={entry.workSummary}
+      omittedActivity={entry.omittedActivity}
+      omittedActivityState={entry.omittedActivityState}
+      omittedMessages={entry.omittedMessages}
+      omittedMessagesState={entry.omittedMessagesState}
+      onLoadOmittedActivity={entry.omittedActivity && onRequestGroupMessages
+        ? (loadMore) =>
+            onRequestGroupMessages(
+              entry.omittedActivity!.startSeq,
+              entry.omittedActivity!.endSeq,
+              loadMore,
+            )
+        : undefined}
+      onLoadOmittedMessages={entry.omittedMessages && onRequestGroupMessages
+        ? (loadMore) =>
+            onRequestGroupMessages(
+              entry.omittedMessages!.startSeq,
+              entry.omittedMessages!.endSeq,
+              loadMore,
+            )
+        : undefined}
       truncatedAtEnd={trailingReplyTruncated && entry === displayEntries.at(-1)}
       isStreaming={entry.id === liveReplyId &&
         (entry.isStreaming ||
@@ -423,6 +472,77 @@
       {turnNumber}
       {visibleMessageIds}
     />
+  {:else if entry.kind === 'updates' && entry.daemonGroup}
+    {@const daemonGroup = entry.daemonGroup}
+    <DaemonUpdatesGroup
+      item={daemonGroup.item}
+      headers={daemonGroup.headers}
+      sectionMessagesByKey={daemonGroup.sectionMessagesByKey}
+      autoExpandSectionId={daemonGroup.autoExpandSectionId}
+      onOpenChange={(value) => (openUpdateRows[entry.id] = value)}
+      onRequestHeaders={() =>
+        onRequestGroupHeaders?.(daemonGroup.item.startSeq, daemonGroup.item.endSeq)}
+      onLoadMoreHeaders={() =>
+        onLoadMoreGroupHeaders?.(daemonGroup.item.startSeq, daemonGroup.item.endSeq)}
+      onRequestSectionMessages={(startSeq, endSeq, loadMore) =>
+        onRequestGroupMessages?.(startSeq, endSeq, loadMore)}
+    >
+      {#snippet renderSectionMessages(section, sectionMessages)}
+        {@const inputMsg = sectionMessages.find((msg) => msg.role === 'user') ?? null}
+        {@const replyMsgs = sectionMessages.filter((msg) => msg !== inputMsg)}
+        {#if replyMsgs.length === 0 && inputMsg}
+          {@render messageContent(inputMsg, false, null)}
+        {:else}
+          <RequestReply
+            {reasoningAsText}
+            replyId={section.id}
+            activitySticky={false}
+            hideTraceOnlyControl
+            messages={replyMsgs}
+            input={inputMsg}
+            {agentId}
+            {workspaceId}
+            {messageContent}
+            {afterMessage}
+            {onCollapse}
+            {messageIndex}
+            {turnNumber}
+            {visibleMessageIds}
+          >
+            {#snippet updateMeta()}
+              <span class="type-body text-muted-foreground"
+                >{m.chat_toolCall_technicalDetails_label()}</span
+              >
+            {/snippet}
+            {#snippet triggerContent()}
+              {#if inputMsg}{@render messageContent(inputMsg, false, null)}{/if}
+            {/snippet}
+          </RequestReply>
+        {/if}
+      {/snippet}
+      {#snippet renderLivePreview(liveMessage, senderLabel)}
+        <RequestReply
+          {reasoningAsText}
+          replyId={'live-' + daemonGroup.item.id}
+          activitySticky={false}
+          hideTraceOnlyControl
+          messages={[liveMessage]}
+          input={null}
+          isStreaming
+          peek
+          {streamingStartedAt}
+          activityDetail={senderLabel}
+          {agentId}
+          {workspaceId}
+          {messageContent}
+          {afterMessage}
+          {onCollapse}
+          {messageIndex}
+          {turnNumber}
+          {visibleMessageIds}
+        />
+      {/snippet}
+    </DaemonUpdatesGroup>
   {:else if entry.kind === 'updates'}
     {@const sections = entry.sections}
     {@const summaries = sections.map(summary)}

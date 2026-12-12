@@ -1,0 +1,733 @@
+import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createCollection, getItems } from '@themislib/themis/utils/collections/collection-utils';
+import type { AgentMessage } from '$shared/types';
+import type {
+  CondensedTimelineItem,
+  CondensedTimelinePage,
+} from '$shared/types/condensed-timeline';
+import {
+  applyCondensedNewerPageToWindow,
+  applyCondensedOlderPageToWindow,
+  applyLiveMessageToCondensedItems,
+  flattenCondensedTimelineMessages,
+  normalizeCondensedTimelineDelta,
+  normalizeCondensedTimelineItem,
+  normalizeCondensedTimelineSnapshot,
+  spliceCondensedTimelineWindow,
+} from './condensed-timeline-reconciler';
+import { ChatTranscriptReconciler } from './live-chat-client';
+import {
+  condensedGroupHeadersSettled,
+  condensedGroupMessagesSettled,
+  condensedTimelineOlderFetchStarted,
+  condensedTimelineOlderPageSettled,
+  condensedTimelineReducer,
+  condensedTimelineSeekSettled,
+  condensedTimelineSeekStarted,
+  condensedTimelineStreamEventApplied,
+  initialState,
+} from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
+import { condensedRangeKey } from '$store/renderer/slices/condensed-timeline/condensed-timeline-types';
+import { adaptDaemonCondensedTimeline } from '$lib/components/chat/condensed-timeline-adapter';
+
+interface ContractCase {
+  id: string;
+  origin: string;
+  input: {
+    session: {
+      agentId: string;
+      parentAgentId?: string | null;
+      provider?: string | null;
+      promotedMessageIds?: string[];
+      streaming?: boolean;
+    };
+    messages: AgentMessage[];
+    budget?: {
+      maxBytes: number;
+      mode: 'page' | 'timeline_delta';
+      replaceFromSeq?: number;
+      initialPageLimit?: number;
+      initialEndSeq?: number;
+      simulatedMessageBytes?: Record<string, number>;
+    };
+  };
+  expect: {
+    items: Array<Record<string, unknown>>;
+    delivery?: {
+      frameKind: 'timeline_delta' | 'snapshot';
+      resumed?: false;
+      replaceFromSeq?: number;
+      hasOlder: boolean;
+      nextCursorBeforeSeq?: number;
+    };
+    olderPageItems?: Array<Record<string, unknown>>;
+  };
+}
+
+const FIXTURE_PATH = resolve(process.cwd(), 'tests/fixtures/condensed-timeline/v1/cases.json');
+const FIXTURE = JSON.parse(readFileSync(FIXTURE_PATH, 'utf8')) as {
+  fixtureFormatVersion: number;
+  consumers: string[];
+  cases: ContractCase[];
+};
+
+function makeMsg(
+  id: string,
+  seq: number,
+  role: AgentMessage['role'],
+  text: string,
+  extra: Partial<AgentMessage> = {},
+): AgentMessage {
+  return {
+    id,
+    seq,
+    role,
+    timestamp: `2026-12-11T00:00:${String(seq % 60).padStart(2, '0')}Z`,
+    contentBlocks: [{ id: `${id}:0`, type: 'text', text }],
+    ...extra,
+  } as AgentMessage;
+}
+
+describe('locked condensed-timeline v1 contract fixture', () => {
+  it('loads all 16 locked v1 contract cases', () => {
+    expect(FIXTURE.fixtureFormatVersion).toBe(1);
+    expect(FIXTURE.consumers).toContain('cloudlands-fe');
+    expect(FIXTURE.cases).toHaveLength(16);
+    const ids = FIXTURE.cases.map((c) => c.id);
+    expect(ids).toContain('oversized-authored-reply-omits-prefix');
+    expect(ids).toContain('oversized-timeline-delta-resets-tail-window');
+    expect(ids).toContain('partial-initial-page-fitting-delta-reconciles-cursor');
+  });
+
+  it('case 14 (oversized-authored-reply-omits-prefix): hydrates omittedMessages inline via adapter', () => {
+    const c = FIXTURE.cases.find((item) => item.id === 'oversized-authored-reply-omits-prefix')!;
+    const expectedReply = c.expect.items.find((item) => item.kind === 'reply')!;
+    const omitted = expectedReply.omittedMessages as {
+      startSeq: number;
+      endSeq: number;
+      messageCount: number;
+    };
+    expect(omitted.messageCount).toBeGreaterThan(0);
+
+    const closingMsg = c.input.messages.at(-1)!;
+    const omittedMsgs = c.input.messages.filter(
+      (m) => (m.seq ?? -1) >= omitted.startSeq && (m.seq ?? -1) <= omitted.endSeq,
+    );
+    const wireReply = normalizeCondensedTimelineItem({
+      kind: 'reply',
+      id: expectedReply.id,
+      startSeq: expectedReply.startSeq,
+      endSeq: expectedReply.endSeq,
+      messages: [closingMsg],
+      omittedMessages: omitted,
+    });
+    expect(wireReply).not.toBeNull();
+    expect(wireReply?.kind).toBe('reply');
+
+    // Before hydration: only closing message is present; omittedMessages range is preserved.
+    const before = adaptDaemonCondensedTimeline({
+      items: createCollection('id', [wireReply!]),
+      groupsByKey: {},
+      messagesByRangeKey: {},
+      seekTarget: null,
+    });
+    expect(before.entries[0].kind).toBe('reply');
+    if (before.entries[0].kind === 'reply') {
+      expect(before.entries[0].messages.map((m) => m.id)).toEqual([closingMsg.id]);
+      expect(before.entries[0].omittedMessages).toEqual(omitted);
+    }
+
+    // After hydrating omittedMessages via getCondensedGroup(detail: "messages"): merged in seq order.
+    const rangeKey = condensedRangeKey(omitted.startSeq, omitted.endSeq);
+    const after = adaptDaemonCondensedTimeline({
+      items: createCollection('id', [wireReply!]),
+      groupsByKey: {},
+      messagesByRangeKey: {
+        [rangeKey]: {
+          status: 'loaded',
+          messages: createCollection('id', omittedMsgs),
+          nextToken: null,
+          truncated: false,
+          seq: 1,
+        },
+      },
+      seekTarget: null,
+    });
+    if (after.entries[0].kind === 'reply') {
+      expect(after.entries[0].messages.map((m) => m.seq)).toEqual(
+        [...omittedMsgs, closingMsg].map((m) => m.seq),
+      );
+    }
+  });
+
+  it('case 15 (oversized-timeline-delta-resets-tail-window): resumed:false snapshot resets window and invalidates stale older fetch', () => {
+    const c = FIXTURE.cases.find(
+      (item) => item.id === 'oversized-timeline-delta-resets-tail-window',
+    )!;
+    expect(c.expect.delivery?.frameKind).toBe('snapshot');
+    expect(c.expect.delivery?.resumed).toBe(false);
+    expect(c.expect.delivery?.hasOlder).toBe(true);
+
+    const agentId = c.input.session.agentId;
+    const req0: CondensedTimelineItem = {
+      kind: 'request',
+      id: 'request-u0',
+      startSeq: 0,
+      endSeq: 0,
+      message: makeMsg('u0', 0, 'user', 'Initial request'),
+    };
+    let state = condensedTimelineReducer(
+      initialState,
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [req0],
+        hasOlder: true,
+        nextToken: 'tok-stale',
+        totalMessages: 5,
+        turnInFlight: false,
+      }),
+    );
+    const epochBeforeReset = state.byAgentId[agentId].discardEpoch;
+    state = condensedTimelineReducer(state, condensedTimelineOlderFetchStarted(agentId));
+
+    // Oversized tail reset arrives (`resumed: false`) while older fetch is in flight.
+    const newestItem: CondensedTimelineItem = {
+      kind: 'reply',
+      id: 'reply-tail',
+      startSeq: 10,
+      endSeq: 12,
+      messages: [makeMsg('a12', 12, 'assistant', 'Final reply')],
+    };
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [newestItem],
+        hasOlder: true,
+        nextToken: 'tok-fresh-before-10',
+        totalMessages: 13,
+        turnInFlight: false,
+        resumed: false,
+      }),
+    );
+    expect(getItems(state.byAgentId[agentId].items).map((i) => i.id)).toEqual(['reply-tail']);
+    expect(state.byAgentId[agentId].nextToken).toBe('tok-fresh-before-10');
+    expect(state.byAgentId[agentId].discardEpoch).toBe(epochBeforeReset + 1);
+
+    // Stale in-flight older fetch settles against the old epoch and MUST be discarded.
+    const stalePage: CondensedTimelinePage = {
+      agentId,
+      classifierVersion: 1,
+      items: [req0],
+      totalMessages: 5,
+      hasOlder: false,
+      nextToken: null,
+      prevToken: null,
+      turnInFlight: false,
+      lastStreamActivityAt: null,
+    };
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineOlderPageSettled(agentId, stalePage, 'tok-stale', epochBeforeReset, false),
+    );
+    expect(getItems(state.byAgentId[agentId].items).map((i) => i.id)).toEqual(['reply-tail']);
+    expect(state.byAgentId[agentId].nextToken).toBe('tok-fresh-before-10');
+  });
+
+  it('case 16 (partial-initial-page-fitting-delta-reconciles-cursor): adopts reconciled cursor, drops stale older fetch, and pages cleanly', () => {
+    const c = FIXTURE.cases.find(
+      (item) => item.id === 'partial-initial-page-fitting-delta-reconciles-cursor',
+    )!;
+    expect(c.expect.delivery?.frameKind).toBe('timeline_delta');
+    expect(c.expect.delivery?.hasOlder).toBe(true);
+    const replaceFromSeq = c.expect.delivery!.replaceFromSeq!;
+    const nextCursorBeforeSeq = c.expect.delivery!.nextCursorBeforeSeq!;
+    expect(nextCursorBeforeSeq).toBe(replaceFromSeq);
+
+    const agentId = c.input.session.agentId;
+    // Initial count-limited snapshot (`limit: 1`) starts inside the current request scope (> replaceFromSeq).
+    const initialTailItem: CondensedTimelineItem = {
+      kind: 'reply',
+      id: 'reply-mid',
+      startSeq: replaceFromSeq + 2,
+      endSeq: replaceFromSeq + 2,
+      messages: [makeMsg('mid', replaceFromSeq + 2, 'assistant', 'Partial')],
+    };
+    const oldToken = `before:${replaceFromSeq + 2}`;
+    let state = condensedTimelineReducer(
+      initialState,
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [initialTailItem],
+        hasOlder: true,
+        nextToken: oldToken,
+        totalMessages: 8,
+        turnInFlight: false,
+      }),
+    );
+    const epoch = state.byAgentId[agentId].discardEpoch;
+    state = condensedTimelineReducer(state, condensedTimelineOlderFetchStarted(agentId));
+
+    // Fitting `timeline_delta` expands the resident window back to `replaceFromSeq` (<= oldestResidentSeq).
+    const deltaRequest: CondensedTimelineItem = {
+      kind: 'request',
+      id: 'request-scope',
+      startSeq: replaceFromSeq,
+      endSeq: replaceFromSeq,
+      message: makeMsg('req', replaceFromSeq, 'user', 'Scope request'),
+    };
+    const deltaReply: CondensedTimelineItem = {
+      kind: 'reply',
+      id: 'reply-settled',
+      startSeq: replaceFromSeq + 1,
+      endSeq: replaceFromSeq + 3,
+      messages: [makeMsg('settled', replaceFromSeq + 3, 'assistant', 'Settled')],
+    };
+    const reconciledToken = `before:${nextCursorBeforeSeq}`;
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'timeline_delta',
+        classifierVersion: 1,
+        replaceFromSeq,
+        items: [deltaRequest, deltaReply],
+        hasOlder: true,
+        nextToken: reconciledToken,
+        totalMessages: 9,
+        turnInFlight: false,
+      }),
+    );
+    expect(getItems(state.byAgentId[agentId].items).map((i) => i.id)).toEqual([
+      'request-scope',
+      'reply-settled',
+    ]);
+    expect(state.byAgentId[agentId].hasOlder).toBe(true);
+    expect(state.byAgentId[agentId].nextToken).toBe(reconciledToken);
+
+    // Stale older fetch (minted against `oldToken`) returns mid-flight: MUST be dropped!
+    const staleOlderPage: CondensedTimelinePage = {
+      agentId,
+      classifierVersion: 1,
+      items: [deltaRequest],
+      totalMessages: 8,
+      hasOlder: true,
+      nextToken: reconciledToken,
+      prevToken: null,
+      turnInFlight: false,
+      lastStreamActivityAt: null,
+    };
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineOlderPageSettled(agentId, staleOlderPage, oldToken, epoch, false),
+    );
+    expect(getItems(state.byAgentId[agentId].items).map((i) => i.id)).toEqual([
+      'request-scope',
+      'reply-settled',
+    ]);
+
+    // Subsequent older page using `reconciledToken` returns items strictly before `replaceFromSeq`.
+    const olderReq: CondensedTimelineItem = {
+      kind: 'request',
+      id: 'request-older',
+      startSeq: 0,
+      endSeq: 0,
+      message: makeMsg('older-req', 0, 'user', 'Older request'),
+    };
+    const olderPage: CondensedTimelinePage = {
+      agentId,
+      classifierVersion: 1,
+      items: [olderReq],
+      totalMessages: 9,
+      hasOlder: false,
+      nextToken: null,
+      prevToken: null,
+      turnInFlight: false,
+      lastStreamActivityAt: null,
+    };
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineOlderPageSettled(agentId, olderPage, reconciledToken, epoch, false),
+    );
+    expect(getItems(state.byAgentId[agentId].items).map((i) => i.id)).toEqual([
+      'request-older',
+      'request-scope',
+      'reply-settled',
+    ]);
+    expect(state.byAgentId[agentId].hasOlder).toBe(false);
+    expect(state.byAgentId[agentId].nextToken).toBeNull();
+  });
+});
+
+describe('condensed timeline reconciler & ChatTranscriptReconciler', () => {
+  it('preserves older resident items and cursor when timeline_delta replaceFromSeq > oldestResidentSeq', () => {
+    const result = spliceCondensedTimelineWindow(
+      {
+        items: [
+          {
+            kind: 'request',
+            id: 'request-0',
+            startSeq: 0,
+            endSeq: 0,
+            message: makeMsg('u0', 0, 'user', 'Old'),
+          },
+          {
+            kind: 'request',
+            id: 'request-5',
+            startSeq: 5,
+            endSeq: 5,
+            message: makeMsg('u5', 5, 'user', 'New'),
+          },
+        ],
+        hasOlder: true,
+        nextToken: 'tok-before-0',
+        prevToken: null,
+        totalMessages: 6,
+        turnInFlight: true,
+        discardEpoch: 1,
+      },
+      {
+        replaceFromSeq: 5,
+        items: [
+          {
+            kind: 'request',
+            id: 'request-5',
+            startSeq: 5,
+            endSeq: 5,
+            message: makeMsg('u5', 5, 'user', 'New'),
+          },
+          {
+            kind: 'reply',
+            id: 'reply-6',
+            startSeq: 6,
+            endSeq: 6,
+            messages: [makeMsg('a6', 6, 'assistant', 'Done')],
+          },
+        ],
+        hasOlder: true,
+        nextToken: 'tok-before-5',
+        totalMessages: 7,
+        turnInFlight: false,
+      },
+    );
+    expect(result.items.map((i) => i.id)).toEqual(['request-0', 'request-5', 'reply-6']);
+    expect(result.nextToken).toBe('tok-before-0');
+    expect(result.hasOlder).toBe(true);
+  });
+
+  it('does not splice live-tail timeline_delta into a seeked historical slice (prevToken != null)', () => {
+    const initial = {
+      items: [
+        {
+          kind: 'request' as const,
+          id: 'request-10',
+          startSeq: 10,
+          endSeq: 10,
+          message: makeMsg('u10', 10, 'user', 'Historical'),
+        },
+      ],
+      hasOlder: true,
+      nextToken: 'tok-before-10',
+      prevToken: 'tok-after-10',
+      totalMessages: 50,
+      turnInFlight: false,
+      discardEpoch: 2,
+    };
+    const next = spliceCondensedTimelineWindow(initial, {
+      replaceFromSeq: 48,
+      items: [
+        {
+          kind: 'reply',
+          id: 'reply-50',
+          startSeq: 50,
+          endSeq: 50,
+          messages: [makeMsg('a50', 50, 'assistant', 'Live tail')],
+        },
+      ],
+      hasOlder: true,
+      nextToken: 'tok-before-48',
+      totalMessages: 51,
+      turnInFlight: false,
+    });
+    expect(next.items.map((i) => i.id)).toEqual(['request-10']);
+    expect(next.prevToken).toBe('tok-after-10');
+    expect(next.totalMessages).toBe(51);
+  });
+
+  it('reduces condensed snapshot -> incremental textDelta live frames -> atomic timeline_delta settlement in ChatTranscriptReconciler', () => {
+    const reconciler = new ChatTranscriptReconciler('agent-1');
+    const applied = reconciler.applySnapshot(0, {
+      timeline: 'condensed',
+      classifierVersion: 1,
+      deltaEncoding: 'incremental',
+      agentId: 'agent-1',
+      items: [
+        {
+          kind: 'request',
+          id: 'request-u1',
+          startSeq: 0,
+          endSeq: 0,
+          message: makeMsg('u1', 0, 'user', 'Hello'),
+        },
+      ],
+      hasOlder: false,
+      nextToken: null,
+      totalMessages: 1,
+      turnInFlight: true,
+    });
+    expect(applied).toBe(true);
+    expect(reconciler.transcript().condensedTimeline?.kind).toBe('snapshot');
+
+    // Incremental textDelta frames while streaming.
+    expect(
+      reconciler.applyDelta(1, {
+        added: [
+          {
+            messageId: 'a1',
+            role: 'assistant',
+            block: { id: 'a1:0', type: 'text', textDelta: 'Hel' },
+          },
+        ],
+        updated: [],
+        removedIds: [],
+      }),
+    ).toBe('applied');
+    expect(
+      reconciler.applyDelta(2, {
+        added: [],
+        updated: [
+          {
+            messageId: 'a1',
+            role: 'assistant',
+            block: { id: 'a1:0', type: 'text', textDelta: 'lo!' },
+          },
+        ],
+        removedIds: [],
+      }),
+    ).toBe('applied');
+    const liveTranscript = reconciler.transcript();
+    expect(liveTranscript.condensedTimeline?.kind).toBe('live_delta');
+    const liveReply = liveTranscript.condensedTimeline?.items.at(-1);
+    expect(liveReply?.kind).toBe('reply');
+    if (liveReply?.kind === 'reply') {
+      expect(liveReply.messages[0].contentBlocks?.[0]).toMatchObject({
+        type: 'text',
+        text: 'Hello!',
+      });
+    }
+
+    // Atomic timeline_delta settlement replaces the provisional streaming overlay cleanly.
+    expect(
+      reconciler.applyTimelineDelta(3, {
+        replaceFromSeq: 0,
+        items: [
+          {
+            kind: 'request',
+            id: 'request-u1',
+            startSeq: 0,
+            endSeq: 0,
+            message: makeMsg('u1', 0, 'user', 'Hello'),
+          },
+          {
+            kind: 'reply',
+            id: 'reply-a1',
+            startSeq: 1,
+            endSeq: 1,
+            inputMessageId: 'u1',
+            inputSeq: 0,
+            messages: [makeMsg('a1', 1, 'assistant', 'Hello!')],
+          },
+        ],
+        hasOlder: false,
+        nextToken: null,
+        totalMessages: 2,
+        turnInFlight: false,
+      }),
+    ).toBe('applied');
+    const settled = reconciler.transcript();
+    expect(settled.condensedTimeline?.kind).toBe('timeline_delta');
+    expect(settled.isStreaming).toBe(false);
+    expect(settled.messages.map((m) => m.id)).toEqual(['u1', 'a1']);
+  });
+
+  it('tracks forward walk from a seeked slice back to live tail cleanly', () => {
+    const base = {
+      items: [
+        {
+          kind: 'request' as const,
+          id: 'request-10',
+          startSeq: 10,
+          endSeq: 10,
+          message: makeMsg('u10', 10, 'user', 'Seeked'),
+        },
+      ],
+      hasOlder: true,
+      nextToken: 'before:10',
+      prevToken: 'after:10',
+      totalMessages: 20,
+      turnInFlight: false,
+      discardEpoch: 3,
+    };
+    const forward = applyCondensedNewerPageToWindow(
+      base,
+      {
+        items: [
+          {
+            kind: 'reply',
+            id: 'reply-11',
+            startSeq: 11,
+            endSeq: 11,
+            messages: [makeMsg('a11', 11, 'assistant', 'Tail reply')],
+          },
+        ],
+        prevToken: null,
+        totalMessages: 20,
+        turnInFlight: false,
+      },
+      'after:10',
+      3,
+    );
+    expect(forward.applied).toBe(true);
+    expect(forward.window.prevToken).toBeNull();
+    expect(forward.window.items.map((i) => i.id)).toEqual(['request-10', 'reply-11']);
+  });
+
+  it('normalizes group headers and messages through reducer and adapter', () => {
+    const agentId = 'agent-2';
+    let state = condensedTimelineReducer(initialState, condensedTimelineSeekStarted(agentId));
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            {
+              kind: 'updates',
+              id: 'updates-w1',
+              startSeq: 1,
+              endSeq: 200,
+              totalSectionCount: 100,
+              visibleUpdateCount: 100,
+              failureCount: 2,
+              recentSenders: [{ kind: 'hook', label: 'CI Watch', count: 100 }],
+              otherSenderCount: 0,
+              firstTimestamp: '2026-12-11T00:00:01Z',
+              lastTimestamp: '2026-12-11T00:05:00Z',
+            },
+          ],
+          totalMessages: 201,
+          hasOlder: false,
+          nextToken: null,
+          prevToken: null,
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+          seekTarget: {
+            messageId: 'w50',
+            seq: 100,
+            itemId: 'updates-w1',
+            itemKind: 'updates',
+            sectionId: 'update-w50',
+            sectionStartSeq: 99,
+            sectionEndSeq: 100,
+          },
+        },
+        0,
+      ),
+    );
+    state = condensedTimelineReducer(
+      state,
+      condensedGroupHeadersSettled(
+        agentId,
+        condensedRangeKey(1, 200),
+        {
+          agentId,
+          startSeq: 1,
+          endSeq: 200,
+          sections: [
+            {
+              id: 'update-w50',
+              inputMessageId: 'w50',
+              startSeq: 99,
+              endSeq: 100,
+              kind: 'hook',
+              sender: { kind: 'hook', label: 'CI Watch' },
+              preview: 'Check green',
+              timestamp: '2026-12-11T00:02:00Z',
+              hasFailure: false,
+              hasReply: true,
+              replySurfaced: false,
+              isBookkeeping: false,
+              messageCount: 2,
+            },
+          ],
+          totalSections: 100,
+          nextToken: 'headers-page-2',
+          prevToken: null,
+        },
+        false,
+        false,
+      ),
+    );
+    state = condensedTimelineReducer(
+      state,
+      condensedGroupMessagesSettled(
+        agentId,
+        condensedRangeKey(99, 100),
+        {
+          agentId,
+          startSeq: 99,
+          endSeq: 100,
+          messages: [
+            makeMsg('w50', 99, 'user', 'Hook fired'),
+            makeMsg('w50-reply', 100, 'assistant', 'All good'),
+          ],
+          nextToken: null,
+          truncated: false,
+        },
+        false,
+      ),
+    );
+    const adapted = adaptDaemonCondensedTimeline(state.byAgentId[agentId]);
+    expect(adapted.entries).toHaveLength(1);
+    const updates = adapted.entries[0];
+    expect(updates.kind).toBe('updates');
+    if (updates.kind === 'updates') {
+      expect(updates.daemonGroup?.autoExpandSectionId).toBe('update-w50');
+      expect(updates.daemonGroup?.headers?.sections).toHaveLength(1);
+      expect(updates.daemonGroup?.sectionMessagesByKey['99:100']?.messages).toHaveLength(2);
+    }
+    expect(flattenCondensedTimelineMessages(getItems(state.byAgentId[agentId].items))).toEqual([]);
+    expect(normalizeCondensedTimelineSnapshot({ timeline: 'raw' })).toBeNull();
+    expect(normalizeCondensedTimelineDelta({ replaceFromSeq: -1, items: [] })).toBeNull();
+    expect(
+      applyLiveMessageToCondensedItems(
+        [],
+        makeMsg('stream-1', 0, 'assistant', 'Streaming...', { isStreaming: true }),
+        true,
+      ),
+    ).toHaveLength(1);
+    expect(
+      applyCondensedOlderPageToWindow(
+        {
+          items: [],
+          hasOlder: true,
+          nextToken: 'tok-b',
+          prevToken: null,
+          totalMessages: 1,
+          turnInFlight: false,
+          discardEpoch: 1,
+        },
+        { items: [], hasOlder: false, nextToken: null, totalMessages: 1 },
+        'tok-a',
+        1,
+      ).applied,
+    ).toBe(false);
+    vi.restoreAllMocks();
+  });
+});
