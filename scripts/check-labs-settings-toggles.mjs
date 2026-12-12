@@ -40,6 +40,8 @@ export const SHOWN_SWITCH_GATES = Object.freeze(['desktop']);
 // Labs switches that deliberately have no labs schema entry: switch `id` → one-line
 // reason. Stale entries (no such switch, or one that now has an entry) fail the check.
 export const UNLISTED_LABS_SWITCHES = Object.freeze({
+  'labs-custom-views':
+    'saved by Electron main before window restoration, outside the settings proposal store',
   'labs-browser-pages-in-main':
     'saved by the Electron main process and applied after a restart, so settings proposals cannot read or change it (cloudlands-fe#4828)',
   'labs-intent-apps':

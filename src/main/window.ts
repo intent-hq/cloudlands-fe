@@ -63,6 +63,7 @@ import {
   getMachineRailSession,
   isFrameEmptied,
   benchWindows,
+  customViewsEnabled,
   isMachineRailEnabled,
   openFrameMachines,
   selectFrameMachine,
@@ -72,7 +73,7 @@ import type {
   FrameSession,
   WindowFramesFile,
 } from '../shared/types/machine-rail';
-import { startupFrames, type StartupView } from './bench-startup';
+import { startupFrames, visibleFrameMachines, type StartupView } from './bench-startup';
 import {
   frameHolds,
   keepFrameMachines,
@@ -830,11 +831,12 @@ async function createFrameWindow(opts: {
   if (opts.isFullScreen) window.setFullScreen(true);
   else if (opts.maximize) window.maximize();
   // The rail owner loads the frame page itself, once the shown machine has loaded.
-  const selectedRoute = opts.machines.find((machine) => machine.id === opts.selectedId)?.route;
+  const machines = visibleFrameMachines(opts.machines, customViewsEnabled());
+  const selectedRoute = machines.find((machine) => machine.id === opts.selectedId)?.route;
   if (selectedRoute && new URLSearchParams(selectedRoute.split('?')[1]).get('bench') === '1') {
     benchWindows.add(window);
   }
-  const contents = openFrameMachines(window, opts.machines, opts.selectedId);
+  const contents = openFrameMachines(window, machines, opts.selectedId);
   return { window, contents };
 }
 

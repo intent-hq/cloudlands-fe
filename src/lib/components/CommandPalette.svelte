@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { selectBenchView } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
+  import {
+    selectBenchView,
+    selectCustomViews,
+  } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
+  const customViews = selectCustomViews();
   const frameBench = selectBenchView();
   import { conversationPanelId } from './workspace/conversation-panel';
   import { getSettingsPaletteCommands } from '$features/settings/settings-palette-commands';
@@ -177,7 +181,7 @@
       (command) =>
         !(
           (command.id === 'open-bench' || command.id === 'toggle-bench') &&
-          (workspaceId === 'new' || workspaceId?.startsWith('optimistic-'))
+          (!$customViews || workspaceId === 'new' || workspaceId?.startsWith('optimistic-'))
         ) &&
         !(command.id === 'toggle-bench' && $frameBench === undefined) &&
         !($isCollaborator$ && WORKSPACE_OWNER_ONLY_COMMAND_IDS.has(command.id)) &&

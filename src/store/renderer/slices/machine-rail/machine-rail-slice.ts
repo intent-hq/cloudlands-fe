@@ -48,6 +48,9 @@ export const removeRailMachineRequested = createAction<[id: string]>('machineRai
 export const reorderRailMachinesRequested = createAction<[machineIds: string[]]>(
   'machineRail/reorderRequested',
 );
+export const setCustomViewsRequested = createAction<[enabled: boolean]>(
+  'machineRail/setCustomViewsRequested',
+);
 export const setMachineRailEnabledRequested = createAction<[enabled: boolean]>(
   'machineRail/setEnabledRequested',
 );
@@ -56,6 +59,7 @@ export const machineRailReducer = createReducer<MachineRailSliceState>(initialSt
 machineRailReducer.with(machineRailStateReceived, (state, { payload: [next] }) => ({
   ...state,
   enabled: next.enabled,
+  customViews: next.customViews,
   bench: next.bench,
   machineIds: [...next.machineIds],
   selectedId: next.selectedId,

@@ -45,6 +45,9 @@ function isRailUpdateRunning(
 }
 
 /** Whether the machine rail setting is on: the window keeps one view per machine. */
+export const selectCustomViews = store.createSelector(
+  (state) => state.machineRail?.customViews === true,
+);
 export const selectBenchView = store.createSelector((state) => state.machineRail?.bench);
 
 export const selectMachineRailEnabled = store.createSelector(

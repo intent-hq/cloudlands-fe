@@ -43,6 +43,7 @@ export const LOCAL_PREF_KEYS = [
   'dockMediaLastSavedChoice',
   'dockBackendId',
   'machineRailEnabled',
+  'labsCustomViews',
   'benchStartupView',
   // Recent-agent switcher
   'recentAgents',

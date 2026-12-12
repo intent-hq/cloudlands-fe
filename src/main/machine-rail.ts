@@ -57,6 +57,8 @@ import {
   getFrameMachinesAside,
   setFrameMachinesAside,
   benchWindows,
+  customViewsEnabled,
+  setCustomViewsEnabled,
   isMachineRailEnabled,
   readWindowRail,
   setMachineRailEnabledFlag,
@@ -112,6 +114,7 @@ export interface MachineRailDirectory {
 }
 
 export interface MachineRailDeps {
+  refreshViewMenu?: () => void;
   /** Ids of the machines a window may show: saved machines (no nodes) and guest hosts. */
   listMachineIds(): Promise<string[]>;
   /** Connect (or reuse) the pooled client of a saved machine. */
@@ -204,6 +207,7 @@ function stateOf(window: BrowserWindowType): MachineRailState {
   const listed = (id: string | undefined): id is string => !!id && rail.machineIds.includes(id);
   return {
     enabled: !benchWindows.has(window) && isMachineRailEnabled(),
+    customViews: customViewsEnabled(),
     bench: benchWindows.has(window),
     machineIds: [...rail.machineIds],
     selectedId: rail.selectedId,
@@ -1375,6 +1379,25 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
     add: (window, id) => openInvitedMachineInWindow(window, id),
   });
   ipcMain.handle(
+    MACHINE_RAIL.SET_CUSTOM_VIEWS,
+    createValidatedHandler(
+      MachineRailSetEnabledSchema,
+      async (event, { enabled }) => {
+        const sender = windowOf(event.sender);
+        await setLocalPref('labsCustomViews', enabled);
+        setCustomViewsEnabled(enabled);
+        for (const frame of getAppWindows()) {
+          if (frame.isDestroyed() || !isFrameWindow(frame)) continue;
+          if (!enabled && benchWindows.delete(frame)) layoutViews(frame);
+          broadcastState(frame);
+        }
+        railDeps.refreshViewMenu?.();
+        return stateOf(sender);
+      },
+      MACHINE_RAIL.SET_CUSTOM_VIEWS,
+    ),
+  );
+  ipcMain.handle(
     MACHINE_RAIL.TOGGLE_BENCH,
     createValidatedHandler(
       EmptySchema,
@@ -1382,6 +1405,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         const window = windowOf(event.sender);
         if (getShownRendererWebContents(window) !== event.sender || stateOf(window).pendingId)
           return stateOf(window);
+        if (!customViewsEnabled()) return stateOf(window);
         if (benchWindows.has(window)) benchWindows.delete(window);
         else benchWindows.add(window);
         layoutViews(window);

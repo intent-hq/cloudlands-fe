@@ -17,6 +17,7 @@ import {
   removeRailMachineRequested,
   reorderRailMachinesRequested,
   selectRailMachineRequested,
+  setCustomViewsRequested,
   setMachineRailEnabledRequested,
 } from '../machine-rail-slice';
 import { MACHINE_HIDDEN_ATTRIBUTE, MACHINE_RAIL_MAX_SCRIMS } from '$shared/types/machine-rail';
@@ -135,6 +136,12 @@ describe('machineRailSaga', () => {
   });
 
   it.each([
+    [
+      'custom views',
+      setCustomViewsRequested(true),
+      'machine-rail:set-custom-views',
+      { enabled: true },
+    ],
     ['select', selectRailMachineRequested('b'), 'machine-rail:select', { id: 'b' }],
     ['add', addRailMachineRequested('b'), 'machine-rail:add', { id: 'b' }],
     ['remove', removeRailMachineRequested('b'), 'machine-rail:remove', { id: 'b' }],

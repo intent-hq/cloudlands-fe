@@ -187,6 +187,12 @@ async function run(options) {
   const { _electron: electron } = await import('@playwright/test');
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'intent-headless-electron-'));
   if (seed) fs.cpSync(seed, userDataDir, { recursive: true });
+  // Explicit Bench previews opt the throwaway profile into the desktop lab.
+  if (new URL(options.route, 'app://workspaces').searchParams.get('bench') === '1') {
+    const file = path.join(userDataDir, 'local-prefs.json');
+    const prefs = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    fs.writeFileSync(file, JSON.stringify({ ...prefs, labsCustomViews: true }));
+  }
   const consoleErrors = [];
   let app;
   let failure;

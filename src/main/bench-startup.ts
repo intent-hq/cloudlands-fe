@@ -1,4 +1,4 @@
-import type { FrameSession } from '../shared/types/machine-rail';
+import type { FrameMachineSession, FrameSession } from '../shared/types/machine-rail';
 import { routeForFrameMode } from './frame-sessions';
 
 export type StartupView = 'restore' | 'default' | 'bench' | 'both';
@@ -42,4 +42,11 @@ export function startupFrames(frames: FrameSession[], view: StartupView): FrameS
     });
   }
   return result;
+}
+
+export function visibleFrameMachines(machines: FrameMachineSession[], enabled = false) {
+  if (enabled) return machines;
+  return machines.map((machine) =>
+    machine.route ? { ...machine, route: routeForFrameMode(machine.route, false) } : machine,
+  );
 }

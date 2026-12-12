@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { startupFrames, startupView } from '../bench-startup';
+import { customViewsEnabled } from '../machine-rail-state';
+import { startupFrames, startupView, visibleFrameMachines } from '../bench-startup';
 const frame = (route: string, id = 'local') => ({
   bounds: { x: 0, y: 0, width: 1200, height: 800 },
   selectedId: id,
@@ -28,4 +29,14 @@ it('adds only a missing companion and preserves the original layout', () => {
   expect(startupFrames(both, 'both')).toEqual(both);
   expect(startupFrames([bench], 'both')[1].machines).toEqual(regular.machines);
   expect(startupFrames([], 'both')).toEqual([]);
+});
+
+it('hides custom views by default across all restored machines without losing other route state', () => {
+  expect(customViewsEnabled()).toBe(false);
+  const machines = [...bench.machines, { id: 'other', route: '/workspace/b?bench=1&x=2#note' }];
+  expect(visibleFrameMachines(machines, customViewsEnabled())).toEqual([
+    ...regular.machines,
+    { id: 'other', route: '/workspace/b?x=2#note' },
+  ]);
+  expect(visibleFrameMachines(machines, true)[0].route).toBe('/workspace/a?bench=1');
 });

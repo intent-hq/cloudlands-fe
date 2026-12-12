@@ -15,6 +15,12 @@ import {
   type MachineRailSession,
 } from '../shared/types/machine-rail';
 
+let customViews = false;
+export const customViewsEnabled = () => customViews;
+export function setCustomViewsEnabled(enabled: boolean): void {
+  customViews = enabled;
+}
+
 export const benchWindows = new WeakSet<BrowserWindowType>();
 
 export interface WindowRail {
