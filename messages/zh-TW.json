@@ -1,4 +1,9 @@
 {
+  "bench_startup_menu": "啟動檢視（實驗性）",
+  "bench_startup_restore": "還原上次的檢視",
+  "bench_startup_default": "預設",
+  "bench_startup_bench": "Bench",
+  "bench_startup_both": "兩者",
   "bench_voice_retarget": "使用目前的分頁",
   "bench_section_follow": "追蹤區段內的所有工作區",
   "bench_section_mute": "將區段內的所有工作區靜音",

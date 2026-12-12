@@ -1,4 +1,9 @@
 {
+  "bench_startup_menu": "起動時の表示（試験的機能）",
+  "bench_startup_restore": "前回の表示を復元",
+  "bench_startup_default": "デフォルト",
+  "bench_startup_bench": "Bench",
+  "bench_startup_both": "両方",
   "bench_voice_retarget": "現在のタブを使用",
   "bench_section_follow": "セクション内のすべてをフォロー",
   "bench_section_mute": "セクション内のすべてをミュート",

@@ -1,4 +1,9 @@
 {
+  "bench_startup_menu": "Startansicht (experimentell)",
+  "bench_startup_restore": "Letzte Ansichten wiederherstellen",
+  "bench_startup_default": "Standard",
+  "bench_startup_bench": "Bench",
+  "bench_startup_both": "Beide",
   "bench_voice_retarget": "Aktuellen Tab verwenden",
   "bench_section_follow": "Allen im Abschnitt folgen",
   "bench_section_mute": "Alle im Abschnitt stummschalten",

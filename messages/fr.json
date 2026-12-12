@@ -1,4 +1,9 @@
 {
+  "bench_startup_menu": "Vue au démarrage (expérimental)",
+  "bench_startup_restore": "Restaurer les dernières vues",
+  "bench_startup_default": "Par défaut",
+  "bench_startup_bench": "Bench",
+  "bench_startup_both": "Les deux",
   "bench_voice_retarget": "Utiliser l’onglet actif",
   "bench_section_follow": "Suivre toute la section",
   "bench_section_mute": "Mettre toute la section en sourdine",

@@ -1,4 +1,9 @@
 {
+  "bench_startup_menu": "Startup view (Experimental)",
+  "bench_startup_restore": "Restore last views",
+  "bench_startup_default": "Default",
+  "bench_startup_bench": "Bench",
+  "bench_startup_both": "Both",
   "bench_voice_retarget": "Use current tab",
   "bench_section_follow": "Follow all in section",
   "bench_section_mute": "Mute all in section",

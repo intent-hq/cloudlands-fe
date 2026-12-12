@@ -361,6 +361,8 @@ import { createDockMenuController } from './dock-menu-controller';
 import { dockWindowMenuItems } from './dock-window-menu';
 import { registerDockActivateAppHandler } from './dock-placement-ipc';
 import {
+  getLocalPref,
+  setLocalPref,
   deleteRetiredLocalPrefs,
   getDockEnabledLocalPref,
   setDockEnabledLocalPref,
@@ -512,6 +514,7 @@ import { isHudWindow, isTrackedHudWindow } from './hud-window.js';
 import { getRendererTargets, getShownRendererWebContents } from './window-backend.js';
 import { shownMachine, trackFrameFocus } from './frames.js';
 import { buildWindowMenuEntries } from './window-menu-entries.js';
+import { startupView, type StartupView } from './bench-startup';
 import { buildNativeEditMenu, buildNativeViewMenu } from './native-menu-model.js';
 import { setupMetaClipboardShortcuts } from './meta-clipboard-shortcuts.js';
 import { buildAboutDialogOptions, formatThirdPartyCredits } from './about-dialog.js';
@@ -1130,6 +1133,7 @@ const bootFlow = app.whenReady().then(async () => {
 
   // Function to rebuild and set the application menu. Callers fire-and-forget
   // (`void rebuildMenu()`): the only await, in buildFileMenu, catches internally.
+  let startup = startupView(await getLocalPref('benchStartupView'));
   const rebuildMenu = async () => {
     // Check if focused window is in a workspace (for enabling/disabling tab menu items)
     const inWorkspace = isFocusedWindowInWorkspace();
@@ -1139,6 +1143,26 @@ const bootFlow = app.whenReady().then(async () => {
     const windowMenuItems: Electron.MenuItemConstructorOptions[] = [
       { role: 'minimize', label: m.menu_minimize(), accelerator: 'CmdOrCtrl+M' },
       { role: 'zoom', label: m.menu_window_fill() },
+      { type: 'separator' },
+      {
+        label: m.bench_startup_menu(),
+        submenu: (
+          [
+            ['restore', m.bench_startup_restore()],
+            ['default', m.bench_startup_default()],
+            ['bench', m.bench_startup_bench()],
+            ['both', m.bench_startup_both()],
+          ] satisfies [StartupView, string][]
+        ).map(([mode, label]) => ({
+          type: 'radio' as const,
+          label,
+          checked: startup === mode,
+          click: () => {
+            startup = mode;
+            void setLocalPref('benchStartupView', mode);
+          },
+        })),
+      },
       { type: 'separator' },
       // Show Intent Dock is the Notch dock setting (present wherever the dock is
       // available); the dock commands exist only while it is on.
@@ -1996,7 +2020,7 @@ const bootFlow = app.whenReady().then(async () => {
     const restored =
       intentUrlArg && !isPairLinkArg
         ? false
-        : await restoreAllBackendWindowSessions(bootBackendId, connectBackendClient);
+        : await restoreAllBackendWindowSessions(bootBackendId, connectBackendClient, startup);
     if (!restored) {
       // Nothing saved (or a deep link): one frame on the persisted active
       // machine, or the local one for an `open` link (the `intent` CLI's
@@ -2016,7 +2040,7 @@ const bootFlow = app.whenReady().then(async () => {
           });
         },
       });
-      await createWindow(windowBackendId);
+      await createWindow(windowBackendId, intentUrlArg ? 'restore' : startup);
     }
 
     startupMetrics.end('createWindow');

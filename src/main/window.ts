@@ -72,6 +72,7 @@ import type {
   FrameSession,
   WindowFramesFile,
 } from '../shared/types/machine-rail';
+import { startupFrames, type StartupView } from './bench-startup';
 import {
   frameHolds,
   keepFrameMachines,
@@ -1090,8 +1091,9 @@ export async function restoreWindowsForBackend(toBackendId: string): Promise<voi
 export async function restoreAllBackendWindowSessions(
   activeBackendId: string,
   connectBackend: (backendId: string) => Promise<unknown>,
+  startup: StartupView = 'restore',
 ): Promise<boolean> {
-  const frames = orderFramesForRestore(takeParkedFrames(), activeBackendId);
+  const frames = startupFrames(orderFramesForRestore(takeParkedFrames(), activeBackendId), startup);
   parkedFrames = [];
   // Saved tab windows count as open from the start: a source window whose
   // layout restores before its tab window reopens must not take the tab back.
@@ -1320,7 +1322,10 @@ export function __resetColdStartDeepLinkForTesting(): void {
   coldStartDeepLinkTaken = false;
 }
 
-export async function createWindow(backendId: string = LOCAL_CONNECTION_ID): Promise<void> {
+export async function createWindow(
+  backendId: string = LOCAL_CONNECTION_ID,
+  startup: StartupView = 'restore',
+): Promise<void> {
   const { workArea } = screen.getPrimaryDisplay();
 
   // Try to restore saved window bounds, falling back to full workArea
@@ -1374,11 +1379,13 @@ export async function createWindow(backendId: string = LOCAL_CONNECTION_ID): Pro
 
   const { window, contents } = await createFrameWindow({
     bounds: windowBounds,
-    machines: [{ id: backendId }],
+    machines: [startup === 'bench' ? { id: backendId, route: '/?bench=1' } : { id: backendId }],
     selectedId: backendId,
     setAsMain: true,
     setDockIcon: true,
   });
+
+  if (startup === 'both') await openMachineFrame({ machineId: backendId, route: '/?bench=1' });
 
   window.once('show', () => {
     logger.info('Window shown with bounds:', window.getBounds());

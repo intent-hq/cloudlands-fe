@@ -1,4 +1,9 @@
 {
+  "bench_startup_menu": "Vista de inicio (experimental)",
+  "bench_startup_restore": "Restaurar las últimas vistas",
+  "bench_startup_default": "Predeterminada",
+  "bench_startup_bench": "Bench",
+  "bench_startup_both": "Ambas",
   "bench_voice_retarget": "Usar pestaña actual",
   "bench_section_follow": "Seguir toda la sección",
   "bench_section_mute": "Silenciar toda la sección",

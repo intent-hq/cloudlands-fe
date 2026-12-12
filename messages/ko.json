@@ -1,4 +1,9 @@
 {
+  "bench_startup_menu": "시작 화면(실험적 기능)",
+  "bench_startup_restore": "이전 화면 복원",
+  "bench_startup_default": "기본값",
+  "bench_startup_bench": "Bench",
+  "bench_startup_both": "둘 다",
   "bench_voice_retarget": "현재 탭 사용",
   "bench_section_follow": "섹션 전체 팔로우",
   "bench_section_mute": "섹션 전체 음소거",

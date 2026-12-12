@@ -1,4 +1,9 @@
 {
+  "bench_startup_menu": "启动视图（实验性）",
+  "bench_startup_restore": "恢复上次的视图",
+  "bench_startup_default": "默认",
+  "bench_startup_bench": "Bench",
+  "bench_startup_both": "两者",
   "bench_voice_retarget": "使用当前标签页",
   "bench_section_follow": "关注分区内的全部工作区",
   "bench_section_mute": "将分区内的全部工作区静音",
