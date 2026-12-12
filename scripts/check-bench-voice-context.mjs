@@ -66,7 +66,9 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
     assert.equal(await key.inputValue(), process.env.BENCH_INVALID_SHORTCUT);
     await key.fill('');
     await review.getByRole('button', { name: 'Save shortcut' }).click();
-    await review.getByRole('alert').waitFor({ state: 'detached', timeout: 5000 });
+    await review
+      .getByText('Shortcut unavailable', { exact: true })
+      .waitFor({ state: 'detached', timeout: 5000 });
     const prefs = JSON.parse(await readFile(join(userDataDir, 'local-prefs.json'), 'utf8'));
     assert.equal(prefs.assistantVoiceShortcut, null);
     console.log('Cleared unavailable startup shortcut from the temporary profile.');
