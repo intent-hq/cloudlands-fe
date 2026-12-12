@@ -701,6 +701,9 @@ function* dockRouteLifetime(): SagaGenerator<void> {
 
 /** Each route activation has one owner; teardown cancels its attached work. */
 export function* hudSaga(): SagaGenerator<void> {
+  if (new URLSearchParams(globalThis.location?.search).get('bench') === '1') {
+    yield* fork(dockRecencySaga, true);
+  }
   yield* all([
     takeLeading(hudActivated, hudRouteLifetime),
     takeLeading(dockActivated, dockRouteLifetime),

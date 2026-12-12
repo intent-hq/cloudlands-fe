@@ -2,26 +2,44 @@ import { WorkspaceStatus } from '$shared/types';
 import { store } from '$store/renderer/store';
 import { selectPinnedWorkspaceIds } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
 import { selectForegroundWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
-import {
-  selectWorkspaceItems,
-  selectWorkspacesSortedByRecency,
-} from '$store/renderer/slices/workspace/workspace-selectors';
+import { selectWorkspaceItems } from '$store/renderer/slices/workspace/workspace-selectors';
+import { compareBenchRows } from './bench-order';
+import { isAutomatedChatMessage } from '$lib/utils/previous-user-message';
 
 export const selectBenchRows = store.createSelector((state) => {
   const pinned = new Set(selectPinnedWorkspaceIds.select(state));
+  const principalId = state.principal.snapshot?.principal.id;
   const workspaces = selectWorkspaceItems
     .select(state)
     .filter((workspace) => workspace.status === WorkspaceStatus.Active);
-  return selectWorkspacesSortedByRecency
-    .select(state, workspaces)
-    .map(({ id, title }) => ({
-      id,
-      title,
-      pinned: pinned.has(id),
-      unread: selectForegroundWorkspaceAgents
+  return workspaces
+    .map(({ id, title, attention }) => {
+      const agents = selectForegroundWorkspaceAgents
         .select(state, id)
-        .filter((agent) => !agent.retiredAt && agent.hasUnread)
-        .map((agent) => ({ id: agent.id, name: agent.name })),
-    }))
-    .sort((a, b) => Number(b.unread.length > 0) - Number(a.unread.length > 0));
+        .filter((agent) => !agent.retiredAt);
+      const unread = agents
+        .filter((agent) => agent.hasUnread)
+        .map((agent) => ({ id: agent.id, name: agent.name }));
+      let sent = state.hud.dockConversationAtByWorkspaceId[id] ?? 0;
+      for (const agent of agents) {
+        const last = agent.messages.findLast((message) => {
+          const author = message.metadata?.fromPrincipalId;
+          return (
+            message.role === 'user' &&
+            (!principalId || !author || author === principalId) &&
+            !isAutomatedChatMessage(message)
+          );
+        });
+        if (last) sent = Math.max(sent, new Date(last.timestamp).getTime() || 0);
+      }
+      return {
+        id,
+        title,
+        pinned: pinned.has(id),
+        unread,
+        sent,
+        waiting: unread.length > 0 || attention === 'unread',
+      };
+    })
+    .sort(compareBenchRows);
 });

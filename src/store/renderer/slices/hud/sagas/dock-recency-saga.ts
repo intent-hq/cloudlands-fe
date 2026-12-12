@@ -6,6 +6,7 @@ import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { WorkspaceStatus, type AgentSession, type Workspace } from '$shared/types';
 import { selectActiveBackendId } from '../../../utils/backend-storage-namespace';
 import { selectHudWorkspaceEntities } from '../hud-selectors';
+import { selectPrincipalSnapshot } from '../../principal/principal-selectors';
 import { dockConversationsLoaded } from '../hud-slice';
 
 const REFRESH_MS = 30_000;
@@ -19,8 +20,7 @@ interface CachedConversation extends DockHumanScan {
   signature: string;
 }
 
-/** A dock-only lifetime: HUD routes do not fan out message-index reads. */
-export function* dockRecencySaga(): SagaGenerator<never> {
+export function* dockRecencySaga(bench = false): SagaGenerator<never> {
   const rosters = new Map<string, CachedRoster>();
   const conversations = new Map<string, CachedConversation>();
   const retryAfter = new Map<string, number>();
@@ -29,7 +29,10 @@ export function* dockRecencySaga(): SagaGenerator<never> {
   let stopped = false;
   try {
     while (true) {
-      const activeBackendId = yield* selectActiveBackendId();
+      const principalId = bench
+        ? (yield* selectPrincipalSnapshot.effect())?.principal.id
+        : undefined;
+      const activeBackendId = JSON.stringify([yield* selectActiveBackendId(), principalId]);
       if (backendId !== activeBackendId) {
         rosters.clear();
         conversations.clear();
@@ -41,6 +44,7 @@ export function* dockRecencySaga(): SagaGenerator<never> {
       const workspaces = (yield* selectHudWorkspaceEntities.effect()).filter(
         (workspace) =>
           workspace.id !== CHIEF_WORKSPACE_ID &&
+          (!bench || workspace.status === WorkspaceStatus.Active) &&
           workspace.status !== WorkspaceStatus.Archived &&
           workspace.status !== WorkspaceStatus.Deleted,
       );
@@ -59,7 +63,9 @@ export function* dockRecencySaga(): SagaGenerator<never> {
             // A human can speak directly to any bin. Read bins separately to avoid
             // the unscoped all-agent response exceeding the transport frame budget.
             const byId = new Map<string, AgentSession>();
-            for (const scope of ['topLevel', 'delegated', 'background'] as const) {
+            for (const scope of bench
+              ? (['topLevel'] as const)
+              : (['topLevel', 'delegated', 'background'] as const)) {
               if (stopped) return;
               const rows = await appClient.agents.list(workspaceId, { scope });
               for (const agent of rows) byId.set(String(agent.id), agent);
@@ -90,6 +96,7 @@ export function* dockRecencySaga(): SagaGenerator<never> {
               const scan = await scanDockHumanMessages(
                 (page) => appClient.agents.listUserMessages(agentId, 80, workspaceId, page),
                 cached,
+                principalId,
               );
               if (scan) {
                 retryAfter.delete(key);

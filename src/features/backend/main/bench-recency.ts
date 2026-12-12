@@ -1,0 +1,82 @@
+import { scanDockHumanMessages, type DockHumanScan } from '../../hud/utils/dock-recency';
+import type { JsonRpcClient } from './json-rpc-client';
+import type { UserMessageIndexItem } from '$shared/types/user-message-index';
+
+type Summary = {
+  id: string;
+  title: string;
+  attention?: string;
+  agentSummary?: {
+    agents?: {
+      id: string;
+      parentAgentId?: string;
+      isBackground?: boolean;
+      lastActivity?: string;
+    }[];
+  };
+};
+type Entry = DockHumanScan & { activity?: string };
+const cache = new WeakMap<Electron.WebContents, Map<string, Entry>>();
+
+export async function rankBenchWorkspaces(
+  sender: Electron.WebContents,
+  host: string,
+  client: JsonRpcClient,
+  workspaces: Summary[],
+) {
+  const scans = cache.get(sender) ?? new Map<string, Entry>();
+  cache.set(sender, scans);
+  const identity = await client
+    .request<{ principal?: { id: string } }>('principal.me', {}, { timeoutMs: 5000 })
+    .catch(() => null);
+  const principalId = identity?.principal?.id;
+  const rows = workspaces.map(({ id, title, attention }) => ({
+    id,
+    title,
+    waiting: attention === 'unread',
+    sent: 0,
+  }));
+  const jobs = workspaces.flatMap((workspace, index) =>
+    (workspace.agentSummary?.agents ?? [])
+      .filter((agent) => !agent.parentAgentId && !agent.isBackground)
+      .map((agent) => ({ agent, row: rows[index] })),
+  );
+  let cursor = 0;
+  async function worker() {
+    while (cursor < jobs.length && !sender.isDestroyed()) {
+      const { agent, row } = jobs[cursor++];
+      const key = JSON.stringify([host, principalId, row.id, agent.id]);
+      let entry = scans.get(key);
+      if (!entry || !agent.lastActivity || entry.activity !== agent.lastActivity) {
+        const scan = await scanDockHumanMessages(
+          async (page) => {
+            const result = await client.request<{
+              items: UserMessageIndexItem[];
+              total: number;
+              nextToken?: string | null;
+            }>(
+              'agent.listUserMessages',
+              {
+                workspaceId: row.id,
+                agentId: agent.id,
+                previewChars: 80,
+                ...page,
+              },
+              { timeoutMs: 10000 },
+            );
+            return { ok: true, ...result };
+          },
+          entry,
+          principalId,
+        ).catch(() => null);
+        if (scan) {
+          entry = { ...scan, activity: agent.lastActivity };
+          scans.set(key, entry);
+        }
+      }
+      row.sent = Math.max(row.sent, entry?.latest ?? 0);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, worker));
+  return rows;
+}

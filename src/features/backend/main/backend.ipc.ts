@@ -8,6 +8,7 @@ import { createChatDraftBroker } from '../../../shared/chat-draft-broker';
 import { DRAFT_SYNC_METHOD, DRAFT_SYNC_CHANGED } from '../../../shared/types/chat-draft-sync';
 import { buildConfigForRecord, ConnectionSecretUnavailableError } from './connection-config';
 import { collectListPages } from '$shared/paged-list';
+import { rankBenchWorkspaces } from './bench-recency';
 import {
   invalidateSharedProviderDiscovery,
   isProviderDiscoveryInvalidatingEvent,
@@ -5950,10 +5951,9 @@ function registerConnectionsHandlers(): void {
           );
           const rows = result?.workspaces;
           if (!Array.isArray(rows)) return [];
-          return (
-            extractWorkspaceRefs({ workspaces: rows.filter((row) => row?.status === 'Active') }) ??
-            []
-          );
+          const active = rows.filter((row) => row?.status === 'Active');
+          if (!extractWorkspaceRefs({ workspaces: active })) return [];
+          return await rankBenchWorkspaces(event.sender, id, client, active);
         } finally {
           if (
             !held &&

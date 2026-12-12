@@ -30,6 +30,7 @@
   import { createPanelTerminalRequested } from '$store/renderer/slices/terminals/terminals-slice';
   import { openWorkspaceBrowser } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { selectBenchRows } from './bench-selectors';
+  import { compareBenchRows } from './bench-order';
   import { remoteBenchRows } from './bench-remote';
   import {
     selectBackendConnections,
@@ -93,9 +94,9 @@
   const assistant = $derived(view !== 'workspace');
   const unread = $derived($rows.flatMap((row) => row.unread));
   const matches = $derived(
-    [...$rows.map((row) => ({ ...row, connection: '', host: '' })), ...$remote].filter((row) =>
-      row.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
-    ),
+    [...$rows.map((row) => ({ ...row, connection: '', host: '' })), ...$remote]
+      .sort(compareBenchRows)
+      .filter((row) => row.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())),
   );
 </script>
 
@@ -212,7 +213,7 @@
             }}
           >
             <Fa icon={faComment} size="sm" />
-            <span class="truncate" class:font-bold={row.unread.length > 0}
+            <span class="truncate" style:font-weight={row.waiting ? 700 : undefined}
               >{row.title || m.layout_workspaceTabStrip_untitled_label()}</span
             >
           </Button>

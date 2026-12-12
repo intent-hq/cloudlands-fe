@@ -2,15 +2,20 @@ import type {
   UserMessageIndexItem,
   UserMessageIndexPageOptions,
   UserMessageIndexResult,
-} from '$lib/client';
+} from '$shared/types/user-message-index';
 import { isAutomatedChatMessage } from '$lib/utils/previous-user-message';
 
 const DOCK_CONVERSATION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Only persisted human messages can admit an entry; activity is not evidence. */
-export function latestDockHumanMessage(items: readonly UserMessageIndexItem[]): number | null {
+export function latestDockHumanMessage(
+  items: readonly UserMessageIndexItem[],
+  principalId?: string,
+): number | null {
   let latest: number | null = null;
   for (const item of items) {
+    const author = item.metadata?.fromPrincipalId;
+    if (principalId && author && author !== principalId) continue;
     if (
       isAutomatedChatMessage({
         id: item.id,
@@ -68,6 +73,7 @@ export type DockIndexPageReader = (
 export async function scanDockHumanMessages(
   readPage: DockIndexPageReader,
   previous?: DockHumanScan,
+  principalId?: string,
 ): Promise<DockHumanScan | null> {
   let nextToken: string | undefined;
   let newestId: string | null = null;
@@ -78,7 +84,7 @@ export async function scanDockHumanMessages(
     if (newestId === null && items.length > 0) newestId = items[items.length - 1].id;
     const seen =
       previous?.newestId != null ? items.findIndex((item) => item.id === previous.newestId) : -1;
-    const latest = latestDockHumanMessage(seen >= 0 ? items.slice(seen + 1) : items);
+    const latest = latestDockHumanMessage(seen >= 0 ? items.slice(seen + 1) : items, principalId);
     // Rows the previous scan read still stand, so its result can only be
     // superseded by a newer timestamp, never by a backdated new row.
     if (seen >= 0) return { latest: newer(latest, previous?.latest ?? null), newestId };
