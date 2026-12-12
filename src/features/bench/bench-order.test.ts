@@ -54,3 +54,17 @@ it('sorts unread first, then by human send time across hosts, with unknown times
   ];
   expect(rows.sort(compareBenchRows).map((row) => row.sent)).toEqual([2, 1, 4, 3, 0]);
 });
+
+it('keeps manual positions within frozen unread groups and restores recency on reset', () => {
+  const order = createBenchOrder();
+  const a = { connection: 'a', id: 'same', sent: 1, waiting: false, manualPosition: 0 };
+  const b = { ...a, connection: 'b', sent: 5, manualPosition: 1 };
+  const c = { connection: 'b', id: 'new', sent: 10, waiting: false };
+  expect(order([b, c, a], 'one')).toEqual([a, b, c]);
+  const incoming = { ...b, waiting: true };
+  expect(order([incoming, c, a], 'one')).toEqual([a, incoming, c]);
+  expect(order([incoming, c, a], 'two')).toEqual([incoming, a, c]);
+  expect(order([a, b, c], 'three')).toEqual([a, b, c]);
+  const reset = [a, b, c].map((row) => ({ ...row, manualPosition: undefined }));
+  expect(order(reset, 'three')).toEqual([reset[2], reset[1], reset[0]]);
+});

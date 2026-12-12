@@ -27,6 +27,24 @@ export default async function checkBenchSectionActions({ page }) {
   await field.fill('e');
   await field.press('Enter');
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  const rows = sidebar.locator('button[data-bench-workspace]');
+  const titles = () =>
+    rows.evaluateAll((buttons) => buttons.map((button) => button.dataset.benchWorkspace));
+  const before = await titles();
+  assert(before.length >= 2);
+  await rows.first().hover();
+  await rows.first().locator('..').getByRole('button', { name: 'Section options' }).click();
+  await page.getByText('Move down', { exact: true }).click();
+  const moved = [before[1], before[0], ...before.slice(2)];
+  assert.deepEqual(await titles(), moved);
+  await page.reload();
+  await options.waitFor({ timeout: 15000 });
+  await rows.nth(before.length - 1).waitFor({ timeout: 10000 });
+  assert.deepEqual(await titles(), moved);
+  await options.click();
+  await page.getByText('Most recent first', { exact: true }).click();
+  assert.deepEqual(await titles(), before);
+  console.log('Manual workspace order survived reload and reset to recency.');
   await toggle();
   await muted.nth(1).waitFor({ timeout: 5000 });
   const count = await muted.count();

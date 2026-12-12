@@ -29,7 +29,7 @@ export function createUnreadOrder() {
 export function createBenchOrder() {
   let workspace: string | undefined;
   const ranks = new Map<string, Rank & { index: number }>();
-  return function order<T extends Rank & { connection: string; id: string }>(
+  function order<T extends Rank & { connection: string; id: string; manualPosition?: number }>(
     rows: T[],
     current: string,
   ) {
@@ -50,7 +50,19 @@ export function createBenchOrder() {
         ranks.set(key, rank);
         return { row, rank };
       })
-      .sort((a, b) => compareBenchRows(a.rank, b.rank) || a.rank.index - b.rank.index)
+      .sort(
+        (a, b) =>
+          Number(b.rank.waiting) - Number(a.rank.waiting) ||
+          (a.row.manualPosition ?? Number.MAX_SAFE_INTEGER) -
+            (b.row.manualPosition ?? Number.MAX_SAFE_INTEGER) ||
+          compareBenchRows(a.rank, b.rank) ||
+          a.rank.index - b.rank.index,
+      )
       .map((item) => item.row);
-  };
+  }
+  return Object.assign(order, {
+    waitingGroup(row: { connection: string; id: string }) {
+      return ranks.get(JSON.stringify([row.connection, row.id]))?.waiting;
+    },
+  });
 }

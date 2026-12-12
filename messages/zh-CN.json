@@ -23,6 +23,7 @@
   "bench_section_rename": "重命名分组",
   "bench_section_new": "新建分组",
   "bench_section_menu": "分组选项",
+  "bench_recent_order": "最新优先",
   "bench_section_up": "上移",
   "bench_section_down": "下移",
   "bench_section_delete": "删除分组",

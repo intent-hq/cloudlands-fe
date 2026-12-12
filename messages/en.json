@@ -23,6 +23,7 @@
   "bench_section_rename": "Rename section",
   "bench_section_new": "New section",
   "bench_section_menu": "Section options",
+  "bench_recent_order": "Most recent first",
   "bench_section_up": "Move up",
   "bench_section_down": "Move down",
   "bench_section_delete": "Delete section",

@@ -186,17 +186,30 @@
   const personal = store.createSelector((state) => state.benchSections)();
   const connectionId = selectCurrentConnectionId();
   const order = createBenchOrder();
+  const positions = $derived(
+    new Map(
+      $personal.sections.map(
+        (section) =>
+          [section.id, new Map(section.order?.map((key, index) => [key, index]))] as const,
+      ),
+    ),
+  );
   const ordered = $derived(
     order(
       [...$rows.map((row) => ({ ...row, connection: '', host: currentLabel })), ...remote].map(
-        (row) => ({
-          ...row,
-          ...benchActivity(
-            $personal,
-            benchMembershipKey(row.connection || $connectionId, row.id),
-            row.waiting,
-          ),
-        }),
+        (row) => {
+          const key = benchMembershipKey(row.connection || $connectionId, row.id);
+          const group = row.pinned ? undefined : resolveBenchSection($personal, key, row);
+          return {
+            ...row,
+            manualPosition: group ? positions.get(group)?.get(key) : undefined,
+            ...benchActivity(
+              $personal,
+              benchMembershipKey(row.connection || $connectionId, row.id),
+              row.waiting,
+            ),
+          };
+        },
       ),
       active ? workspaceId : 'inactive:' + workspaceId,
     ),
@@ -377,6 +390,32 @@
     changeSections(next);
   }
 
+  function setWorkspaceOrder(sectionId: string, order?: string[]) {
+    changeSections({
+      ...$personal,
+      sections: $personal.sections.map((s) => (s.id === sectionId ? { ...s, order } : s)),
+    });
+  }
+  async function moveWorkspace(group: (typeof sections)[number], index: number, step: number) {
+    if (needle || !storageKey || !group.key.startsWith('custom:')) return;
+    const neighbor = group.rows[index + step];
+    if (!neighbor || order.waitingGroup(neighbor) !== order.waitingGroup(group.rows[index])) return;
+    const sectionId = group.key.slice(7);
+    const keys = group.rows.map((r) => benchMembershipKey(r.connection || $connectionId, r.id));
+    const previous = $personal.sections.find((s) => s.id === sectionId)?.order ?? [];
+    const next = [...new Set([...previous, ...keys])];
+    const key = keys[index];
+    const a = next.indexOf(key);
+    const b = next.indexOf(keys[index + step]);
+    [next[a], next[b]] = [next[b], next[a]];
+    setWorkspaceOrder(sectionId, next);
+    await tick();
+    const button = workspaceList?.querySelector<HTMLButtonElement>(
+      `button[data-bench-workspace="${CSS.escape(key)}"]`,
+    );
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: 'nearest' });
+  }
   function assignSection(connection: string, workspace: string, section: string) {
     const memberships = { ...$personal.memberships };
     const key = benchMembershipKey(connection || $connectionId, workspace);
@@ -651,6 +690,9 @@
                 { id: 'once', kind: 'action', label: m.bench_once() },
                 { id: 'rule', kind: 'action', label: m.bench_rule() },
                 ...(!needle && keys.length && storageKey ? bulk : []),
+                ...(!needle && positions.get(sectionId)?.size
+                  ? [{ id: 'recent', kind: 'action' as const, label: m.bench_recent_order() }]
+                  : []),
                 {
                   id: 'up',
                   kind: 'action',
@@ -671,7 +713,8 @@
                 },
               ]}
               onAction={(action) => {
-                if (action === 'rename') void nameSection(sectionId);
+                if (action === 'recent') setWorkspaceOrder(sectionId);
+                else if (action === 'rename') void nameSection(sectionId);
                 else if (action === 'following' || action === 'muted') {
                   if (!needle && storageKey)
                     changeSections(toggleBenchPreference($personal, action, keys));
@@ -696,7 +739,7 @@
         {/if}
       </div>
       {#if expanded}
-        {#each section.rows as row (JSON.stringify([row.connection, row.id]))}
+        {#each section.rows as row, index (JSON.stringify([row.connection, row.id]))}
           {@const status = resolveWorkspaceStatusState(row.status)}
           {@const selected = !row.connection && !assistant && row.id === id}
           {@const membership = benchMembershipKey(row.connection || $connectionId, row.id)}
@@ -759,6 +802,17 @@
                 <ActionMenu
                   ariaLabel={m.bench_section_menu()}
                   actions={[
+                    ...(!needle && section.key.startsWith('custom:') && section.rows.length > 1
+                      ? [-1, 1].map((step) => ({
+                          id: step === -1 ? 'move-up' : 'move-down',
+                          kind: 'action' as const,
+                          label: step === -1 ? m.bench_section_up() : m.bench_section_down(),
+                          disabled:
+                            !section.rows[index + step] ||
+                            order.waitingGroup(section.rows[index + step]) !==
+                              order.waitingGroup(row),
+                        }))
+                      : []),
                     {
                       id: 'follow',
                       kind: 'checkbox',
@@ -798,7 +852,11 @@
                       checked: manual === section.id,
                     })),
                   ]}
-                  onAction={(section) => assignSection(row.connection, row.id, section)}
+                  onAction={(action) => {
+                    if (action === 'move-up' || action === 'move-down')
+                      void moveWorkspace(section, index, action === 'move-up' ? -1 : 1);
+                    else assignSection(row.connection, row.id, action);
+                  }}
                 >
                   {#snippet trigger({ props })}
                     <Button

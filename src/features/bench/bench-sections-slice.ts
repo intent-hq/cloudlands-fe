@@ -5,7 +5,7 @@ export interface BenchSectionsState {
   following?: Record<string, boolean>;
   muted?: Record<string, boolean>;
   snoozedUntil?: Record<string, number>;
-  sections: { id: string; name: string; match?: string }[];
+  sections: { id: string; name: string; match?: string; order?: string[] }[];
   memberships: Record<string, string>;
 }
 export const initialBenchSectionsState: BenchSectionsState = { sections: [], memberships: {} };
