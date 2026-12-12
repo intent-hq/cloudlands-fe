@@ -111,6 +111,15 @@ describe('Home workspace preview agent choice', () => {
     expect(onOpenConversation).toHaveBeenCalledExactlyOnceWith('ws-1', 'initial');
   });
 
+  it('names a delegated preview without creating an empty tab list', () => {
+    agents$.set([agent('child', { parentAgentId: 'initial' })]);
+    render(HomeWorkspaceDetail, { workspace, onclose: vi.fn(), onOpenConversation: vi.fn() });
+    expect(shownAgent()).toBe('child');
+    expect(screen.getByText('Agent child')).toBeTruthy();
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+  });
+
   it('shows the most recently active top-level agent instead of the initial agent', async () => {
     renderDetail();
     await tick();

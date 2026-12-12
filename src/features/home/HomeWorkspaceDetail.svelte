@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { classifyAgentScope } from '$shared/utils/agent-scope';
   import * as Tabs from '$lib/components/ui/tabs';
   import { observeOverflow } from '$lib/actions/observe-overflow';
   import * as Tooltip from '$lib/components/ui/tooltip';
@@ -66,6 +67,7 @@
   const openedAtRevision = untrack(() => $readRevision$);
   const pickedId$ = selectHomePreviewAgentId(workspaceId);
   const agents = $derived(homePreviewEligibleAgents($agents$));
+  const directAgents = $derived(agents.filter((agent) => classifyAgentScope(agent) === 'topLevel'));
   // The preview opens on the most recently active top-level agent and keeps it while
   // open; an agent the user picks here wins.
   const resolveDefaultAgent = createHomePreviewDefault();
@@ -194,25 +196,30 @@
       data-home-agent-switcher
     >
       {#if onOpenConversation}
-        <Tabs.Root
-          class="min-w-0 overflow-x-auto"
-          variant="subtle"
-          activationMode="manual"
-          value={activeAgent?.id ?? ''}
-          onValueChange={pickAgent}
-        >
-          <Tabs.List aria-label={m.home_agents()} class="w-max">
-            {#each agents.filter((agent) => !agent.parentAgentId && !agent.isBackground) as agent (agent.id)}
-              <Tabs.Trigger value={agent.id}>
-                <span
-                  class="max-w-48 truncate"
-                  class:font-semibold={agent.hasUnread}
-                  title={agent.name}>{agent.name}</span
-                >
-              </Tabs.Trigger>
-            {/each}
-          </Tabs.List>
-        </Tabs.Root>
+        {#if activeAgent && classifyAgentScope(activeAgent) !== 'topLevel'}
+          <span class="min-w-0 truncate" title={activeAgent.name}>{activeAgent.name}</span>
+        {/if}
+        {#if directAgents.length}
+          <Tabs.Root
+            class="min-w-0 overflow-x-auto"
+            variant="subtle"
+            activationMode="manual"
+            value={activeAgent?.id ?? ''}
+            onValueChange={pickAgent}
+          >
+            <Tabs.List aria-label={m.home_agents()} class="w-max">
+              {#each directAgents as agent (agent.id)}
+                <Tabs.Trigger value={agent.id}>
+                  <span
+                    class="max-w-48 truncate"
+                    class:font-semibold={agent.hasUnread}
+                    title={agent.name}>{agent.name}</span
+                  >
+                </Tabs.Trigger>
+              {/each}
+            </Tabs.List>
+          </Tabs.Root>
+        {/if}
       {:else}
         <Select.Root
           value={activeAgent?.id ?? ''}
