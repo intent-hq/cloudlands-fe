@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { selectGuestBrowserTabsSupported } from '$store/renderer/slices/principal/principal-selectors';
   import { isCmdClickModifier } from '$shared/utils/link-helpers';
   import WorkspaceHomePanelGate from '$features/workspace-home/components/WorkspaceHomePanelGate.svelte';
   import './multi-select-sidebar-transitions.css';
@@ -297,6 +298,7 @@
   const backgroundAgentsLoaded$ = selectBackgroundAgentsLoaded(workspaceIdStore);
   const loadingBackground$ = selectIsLoadingBackgroundAgents(workspaceIdStore);
   const scriptContext$ = selectWorkspaceSavedScriptContext(workspaceIdStore);
+  const guestBrowserTabs$ = selectGuestBrowserTabsSupported();
   const isCollaborator$ = selectIsWorkspaceCollaborator(workspaceIdStore);
   const isCollaborator = $derived($isCollaborator$);
   const plainFolder = $derived(isPlainFolderWorkspace($workspace));
@@ -331,6 +333,7 @@
   const tabAvailability = $derived({
     collaborator: isCollaborator,
     canOperateScripts: !!$scriptContext$,
+    guestBrowserTabs: $guestBrowserTabs$,
     plainFolder,
     people: showPeople,
     related: showRelated,
@@ -598,7 +601,8 @@
         !(
           isCollaborator &&
           OWNER_ONLY_TAB_IDS.has(targetTab) &&
-          !(targetTab === 'shell' && $scriptContext$ && scriptId)
+          !(targetTab === 'shell' && $scriptContext$ && scriptId) &&
+          !(targetTab === 'browser' && $guestBrowserTabs$)
         );
       if (!targetTab || !allowed) {
         appStore.dispatch(locateItemInSidebarConsumed(workspaceId));

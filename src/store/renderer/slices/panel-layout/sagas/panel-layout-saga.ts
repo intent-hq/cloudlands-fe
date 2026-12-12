@@ -59,11 +59,13 @@ import {
 } from '../../workspace-agents/workspace-agents-selectors';
 import { setAgents, setInitialAgentId } from '../../workspace-agents/workspace-agents-slice';
 import {
+  selectCanUseWorkspaceBrowser,
   selectIsWorkspaceCollaborator,
   selectWorkspaceEntities,
   selectWorkspaceSavedScriptContext,
   selectWorkspaceManagementDenied,
 } from '../../workspace/workspace-selectors';
+import { selectGuestBrowserTabsSupported } from '../../principal/principal-selectors';
 import {
   setWorkspaceEntities,
   setWorkspaceEntity,
@@ -370,12 +372,13 @@ function* routeTabToRightmostColumn(
   const { wsId, tab, force, allowDuplicate, newTabId, timestamp, agentDriven } = action.payload;
   // Every "new browser" / "new terminal" entry point that does not go through
   // its owning saga (application menu, global shortcut) lands here, so this is
-  // where a collaborator's owner-only open is dropped (multiplayer w3).
+  // where a collaborator's owner-only open is dropped (multiplayer w3). A
+  // browser is owner-only unless the daemon advertises `guestBrowserTabs: 1`.
+  if (tab.type === 'browser' && !(yield* selectCanUseWorkspaceBrowser.effect(wsId))) return;
   if (
-    OWNER_ONLY_TAB_TYPES.includes(tab.type) &&
+    tab.type === 'terminal' &&
     (yield* selectIsWorkspaceCollaborator.effect(wsId)) &&
     !(
-      tab.type === 'terminal' &&
       tab.scriptId &&
       (yield* selectWorkspaceSavedScriptContext.effect(wsId)) &&
       (yield* selectCanReadScriptDefinition.effect(
@@ -826,20 +829,25 @@ function isSettledRestoreStatus(status: PanelLayoutRestoreStatus): boolean {
   return status === 'restored' || status === 'empty' || status === 'invalid';
 }
 
-/** Panel tab types a collaborator (multiplayer w3) is refused on by the daemon. */
-const OWNER_ONLY_TAB_TYPES: readonly PanelTabType[] = ['terminal', 'browser'];
+/**
+ * Panel tab types a collaborator (multiplayer w3) is refused on by the daemon.
+ * Browser tabs join them only on daemons without `guestBrowserTabs: 1`.
+ */
+function* ownerOnlyTabTypes(): SagaGenerator<readonly PanelTabType[]> {
+  return (yield* selectGuestBrowserTabsSupported.effect()) ? ['terminal'] : ['terminal', 'browser'];
+}
 
 /**
  * A persisted layout may still hold terminal / browser tabs (saved as an
- * owner, or before the role changed). Collaborators cannot drive either, so
- * the restore destroys them before the layout settles instead of mounting
+ * owner, or before the role changed). Collaborators cannot drive raw
+ * terminals (nor browsers without `guestBrowserTabs: 1`), so the restore destroys them before the layout settles instead of mounting
  * panes whose every daemon call is refused. A destroy, not a user close:
  * nothing may linger in `hiddenTabs`, `recentlyClosed` or the undo history
  * for `reopenClosedTab` / `restoreHiddenTab` to bring back.
  */
 function* stripOwnerOnlyTabsForCollaborator(wsId: string): SagaGenerator<void> {
   if (!(yield* selectWorkspaceManagementDenied.effect(wsId))) return;
-  for (const tabType of OWNER_ONLY_TAB_TYPES) {
+  for (const tabType of yield* ownerOnlyTabTypes()) {
     yield* put(
       destroyTabsByType(
         wsId,

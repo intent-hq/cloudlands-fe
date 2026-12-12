@@ -143,6 +143,7 @@ const {
     collaboratorState: {
       workspace: false,
       client: false,
+      guestBrowserTabs: false,
       subscribers: new Set<(value: boolean) => void>(),
     },
     multiplayerState: { enabled: false },
@@ -244,6 +245,11 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   }),
   selectIsWorkspaceCollaborator: (workspaceIdArg: any) =>
     createSelectorReadable(workspaceIdArg, () => collaboratorState.workspace),
+  selectCanUseWorkspaceBrowser: (workspaceIdArg: any) =>
+    createSelectorReadable(
+      workspaceIdArg,
+      () => !collaboratorState.workspace || collaboratorState.guestBrowserTabs,
+    ),
   selectHidesAgentLifecycleActions: (workspaceIdArg: any) =>
     createSelectorReadable(workspaceIdArg, () => collaboratorState.workspace),
   selectHidesAgentCreationActions: (workspaceIdArg: any) =>
@@ -449,6 +455,7 @@ describe('CommandPalette new actions', () => {
     paletteFileMru.value = {};
     collaboratorState.workspace = false;
     collaboratorState.client = false;
+    collaboratorState.guestBrowserTabs = false;
     multiplayerState.enabled = false;
   });
 
@@ -659,35 +666,45 @@ describe('CommandPalette new actions', () => {
     },
   );
 
-  it('withholds agent-creation, terminal, browser, and workspace-creation commands and results for collaborators', async () => {
-    collaboratorState.workspace = true;
-    collaboratorState.client = true;
-    vi.mocked(terminalManager.loadTerminalMetadata).mockReturnValue([
-      { terminalId: 'term-1', title: 'Owner Shell', createdAt: new Date().toISOString() },
-    ] as any);
-    browserRecentUrls.value = [
-      { url: 'https://example.com', title: 'Example', lastVisited: new Date().toISOString() },
-    ];
+  it.each([
+    { guestBrowserTabs: false, browsers: 'withheld' },
+    { guestBrowserTabs: true, browsers: 'kept' },
+  ])(
+    'withholds agent-creation, terminal, and workspace-creation commands from collaborators; browsers $browsers when guestBrowserTabs is $guestBrowserTabs',
+    async ({ guestBrowserTabs }) => {
+      collaboratorState.workspace = true;
+      collaboratorState.client = true;
+      collaboratorState.guestBrowserTabs = guestBrowserTabs;
+      vi.mocked(terminalManager.loadTerminalMetadata).mockReturnValue([
+        { terminalId: 'term-1', title: 'Owner Shell', createdAt: new Date().toISOString() },
+      ] as any);
+      browserRecentUrls.value = [
+        { url: 'https://example.com', title: 'Example', lastVisited: new Date().toISOString() },
+      ];
 
-    render(CommandPalette, { props: { isOpen: true, workspaceId: 'ws-1', onClose: vi.fn() } });
+      render(CommandPalette, { props: { isOpen: true, workspaceId: 'ws-1', onClose: vi.fn() } });
 
-    await screen.findByRole('button', { name: 'New Note' });
-    expect(screen.queryByRole('button', { name: 'New Agent Chat' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'New Terminal' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Open URL in Browser/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /New Workspace/i })).toBeNull();
+      await screen.findByRole('button', { name: 'New Note' });
+      expect(screen.queryByRole('button', { name: 'New Agent Chat' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'New Terminal' })).toBeNull();
+      expect(screen.queryByRole('button', { name: /New Workspace/i })).toBeNull();
 
-    const input = screen.getByRole('textbox');
-    await fireEvent.input(input, { target: { value: 'Owner Shell' } });
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /Owner Shell/ })).toBeNull();
-    });
-    await fireEvent.input(input, { target: { value: 'Example' } });
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /example\.com/ })).toBeNull();
-    });
-    expect(reduxDispatchMock).not.toHaveBeenCalledWith(createTerminalRequested('ws-1'));
-  });
+      const input = screen.getByRole('textbox');
+      await fireEvent.input(input, { target: { value: 'Owner Shell' } });
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: /Owner Shell/ })).toBeNull();
+      });
+      await fireEvent.input(input, { target: { value: 'Example' } });
+      if (guestBrowserTabs) {
+        expect(await screen.findByRole('button', { name: /example\.com/ })).toBeTruthy();
+      } else {
+        await waitFor(() => {
+          expect(screen.queryByRole('button', { name: /example\.com/ })).toBeNull();
+        });
+      }
+      expect(reduxDispatchMock).not.toHaveBeenCalledWith(createTerminalRequested('ws-1'));
+    },
+  );
 
   it('dispatches Redux actions for agent, terminal, note, and file from keyboard', async () => {
     const onClose = vi.fn();

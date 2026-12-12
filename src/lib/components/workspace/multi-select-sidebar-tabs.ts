@@ -105,7 +105,8 @@ function isValidTabId(value: string): value is TabId {
   return TAB_DEFINITIONS.some((tab) => tab.id === value);
 }
 
-// Managers can use Shells for saved scripts; raw terminals and browsers stay owner-only.
+// Managers can use Shells for saved scripts; raw terminals stay owner-only.
+// Guests get Browsers on daemons with `guestBrowserTabs: 1`.
 export const OWNER_ONLY_TAB_IDS: ReadonlySet<TabId> = new Set<TabId>(['browser', 'shell']);
 
 // Sections the user can hide from the rail. Agents always stays; People shows only with people.
@@ -128,6 +129,8 @@ const GIT_ONLY_TAB_IDS: ReadonlySet<TabId> = new Set<TabId>(['changes']);
 export interface SidebarTabAvailability {
   collaborator?: boolean;
   canOperateScripts?: boolean;
+  /** The daemon advertises `guestBrowserTabs: 1`: collaborators get Browsers. */
+  guestBrowserTabs?: boolean;
   plainFolder?: boolean;
   people?: boolean;
   related?: boolean;
@@ -145,7 +148,8 @@ export function isSidebarTabAvailable(tabId: TabId, availability: SidebarTabAvai
   return !(
     availability.collaborator &&
     OWNER_ONLY_TAB_IDS.has(tabId) &&
-    !(tabId === 'shell' && availability.canOperateScripts)
+    !(tabId === 'shell' && availability.canOperateScripts) &&
+    !(tabId === 'browser' && availability.guestBrowserTabs)
   );
 }
 

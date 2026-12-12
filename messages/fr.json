@@ -296,6 +296,8 @@
   "browser_viewer_forceClose_label": "Fermer quand même",
   "browser_viewer_hostOffline_description": "{host} est déconnecté. Cet onglet affiche sa dernière adresse connue ; la navigation reprendra lorsque {host} se reconnectera.",
   "browser_viewer_navigateFailed_error": "La navigation n'a pas pu être transmise au client hôte",
+  "browser_viewer_guestNavigateRefused_error": "Les invités peuvent ouvrir des sites web et les services en cours d’exécution de cet espace de travail dans les onglets partagés.",
+  "browser_viewer_guestNavigateRefused_backLabel": "Revenir à la page partagée",
   "browser_viewer_navigationPaused_tooltip": "La navigation est en pause tant que {host} est hors ligne",
   "browser_viewport_apply_label": "Appliquer",
   "browser_viewport_custom_label": "Personnalisé…",

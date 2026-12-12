@@ -33,6 +33,11 @@
     plainFolder?: boolean;
     /** Seeds a browser tab, which marks Browsers in use. */
     browserTab?: boolean;
+    /**
+     * The daemon advertises `guestBrowserTabs: 1`. With `collaborator`, the
+     * guest sees the owner's agent tab as a mirror next to its own tab.
+     */
+    guestBrowserTabs?: boolean;
   }
 
   export const preview = definePreview<Props>({
@@ -59,6 +64,9 @@
       empty: { props: { items: 0 } },
       loading: { props: { items: 0, loading: true } },
       collaborator: { props: { collaborator: true, collapsed: true } },
+      'guest-browsers': {
+        props: { collaborator: true, guestBrowserTabs: true, initialSections: ['browser'] },
+      },
       manager: { props: { manager: true, terminals: 1, collapsed: true } },
       'files-error': { props: { filesError: true } },
       'last-section': { props: { initialSection: 'shell' } },
@@ -167,6 +175,7 @@
     extraFiles = 0,
     scriptsState = 'ready',
     browserTab = true,
+    guestBrowserTabs = false,
     navigationEnabled = false,
     plainFolder = false,
   }: Props = $props();
@@ -188,7 +197,10 @@
   let draft = $state('Keep the navigation quiet and give the work room to breathe.');
 
   untrack(() => {
-    admitLegacyPrincipal(collaborator || manager ? 'guest' : 'owner');
+    admitLegacyPrincipal(
+      collaborator || manager ? 'guest' : 'owner',
+      guestBrowserTabs ? { guestBrowserTabs: 1 } : {},
+    );
     if (manager) {
       store.dispatch(setLabsMultiplayerEnabled(true));
       const { context, snapshot, invalidation, presentationVersion } = store.state.principal;
@@ -346,6 +358,22 @@
                 noteId: 'spec',
                 closable: true,
               },
+              ...(guestBrowserTabs
+                ? [
+                    {
+                      // The owner's agent tab, hosted on the owner's desktop: a mirror here.
+                      id: 'sidebar-preview-owner-browser',
+                      type: 'browser' as const,
+                      title: 'Dev server · localhost:5173',
+                      workspaceId,
+                      browserUrl: 'http://localhost:5173/',
+                      hostClientId: 'owner-desktop',
+                      ownerAgentId: 'sidebar-preview-agent-0',
+                      ownerAgentName: 'Workspace navigation',
+                      closable: true,
+                    },
+                  ]
+                : []),
               ...(browserTab
                 ? [
                     {

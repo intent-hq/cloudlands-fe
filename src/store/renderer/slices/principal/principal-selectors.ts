@@ -203,6 +203,16 @@ export const selectLocalWhisperSupported = store.createSelector(
 );
 
 /**
+ * The connected daemon lets workspace guests open, sync and mirror browser
+ * tabs (exact `server.capabilities.guestBrowserTabs === 1`). False while the
+ * principal snapshot is not ready and on older daemons, where browser tabs
+ * stay owner-only.
+ */
+export const selectGuestBrowserTabsSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.guestBrowserTabs === 1,
+);
+
+/**
  * The connected daemon retries a remote agent's failed setup
  * (`server.capabilities.remoteSetupRetry === 1`, `agent.retrySetup`). False
  * while the principal snapshot is not ready.

@@ -12,6 +12,8 @@
   import { onDestroy } from 'svelte';
   import { BROWSER_PANEL_PARTITION } from '$shared/constants';
   import BrowserViewerTabHeader from './BrowserViewerTabHeader.svelte';
+  import BrowserGuestNavigationRefused from './BrowserGuestNavigationRefused.svelte';
+  import { isGuestNavigationRefused } from '$lib/utils/browser-guest-navigation';
   import type { BrowserTabHost } from './browser-tab-host';
   import type { EmbeddedBrowserWebview } from './embedded-browser-webview';
   import { isForwardableBrowserUrl, isValidBrowserUrl } from './embedded-browser-url-validation';
@@ -32,7 +34,8 @@
     /**
      * Forward a navigation to the host (`browser.navigateTab`). A returned
      * promise that rejects means the host stayed put; the mirror then
-     * reloads the canonical URL.
+     * reloads the canonical URL. A `GuestNavigationRefusedError` is a guest
+     * navigation outside what guests may open (`guestBrowserTabs: 1`), shown inline.
      */
     onNavigate?: (url: string) => Promise<unknown> | void;
     /** Close on the host, or force-close the daemon row while it is offline. */
@@ -67,6 +70,8 @@
   let webviewReady = $state(false);
   let canGoBack = $state(false);
   let canGoForward = $state(false);
+  /** The daemon refused the guest's last navigation (-32003). */
+  let guestNavigationRefused = $state(false);
   let listeners: Array<{ event: string; handler: (e: any) => void }> = [];
 
   function runCommand(command: ViewerNavigationCommand) {
@@ -92,7 +97,10 @@
     try {
       Promise.resolve(onNavigate?.(command.url)).then(
         () => settle(true),
-        () => settle(false),
+        (error: unknown) => {
+          if (isGuestNavigationRefused(error)) guestNavigationRefused = true;
+          settle(false);
+        },
       );
     } catch {
       settle(false);
@@ -152,6 +160,7 @@
    */
   function navigateFromAddressBar(nextUrl: string) {
     if (!host.connected) return;
+    guestNavigationRefused = false;
     dispatch({ type: 'address', url: nextUrl });
   }
 
@@ -230,5 +239,8 @@
       partition={BROWSER_PANEL_PARTITION}
       allowpopups
     ></webview>
+    {#if guestNavigationRefused}
+      <BrowserGuestNavigationRefused onDismiss={() => (guestNavigationRefused = false)} />
+    {/if}
   </div>
 </div>

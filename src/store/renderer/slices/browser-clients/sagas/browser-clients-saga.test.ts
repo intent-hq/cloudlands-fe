@@ -36,6 +36,7 @@ vi.mock('$lib/components/patterns/notify', () => ({ notify: { error: mocks.toast
 
 import type { LiveClient } from '$shared/types/browser-clients';
 import { resolveDrivingClientSwitch } from '$lib/components/workspace/driving-indicator';
+import { GuestNavigationRefusedError } from '$lib/utils/browser-guest-navigation';
 import type { StoreAction } from '@themislib/themis/types';
 import type { StoreState } from '../../../types';
 import { removeWorkspaceEntity } from '../../workspace/workspace-slice';
@@ -813,6 +814,19 @@ describe('browserClientsSaga', () => {
       expect(mocks.toastError.mock.calls[0]?.[1]).toEqual({
         description: 'host client is not connected',
       });
+    });
+
+    it('rejects a guest navigation the daemon refused (-32003) with that error and no toast', async () => {
+      const forbidden = Object.assign(new Error('Forbidden'), { rpcCode: -32003 });
+      mocks.navigateTab.mockRejectedValue(forbidden);
+      const { channel, task } = start();
+      const action = navigateBrowserTabRequested('tab-1', 'http://10.0.0.5:8080/');
+      channel.put(action);
+      await expect(action.promise).rejects.toBeInstanceOf(GuestNavigationRefusedError);
+      task.cancel();
+
+      expect(mocks.navigateTab.mock.calls).toEqual([['tab-1', 'http://10.0.0.5:8080/']]);
+      expect(mocks.toastError).not.toHaveBeenCalled();
     });
 
     it('closes through browser.closeTab { tabId } and only sends force when asked', async () => {
