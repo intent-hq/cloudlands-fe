@@ -318,21 +318,25 @@ export function parseArgs(args) {
   const argv = scriptArgs(args);
   const result = {
     base: null,
+    ctFull: false,
     dryRun: false,
     help: false,
     keepGoing: false,
     paths: [],
     resume: false,
-    skipCtFull: false,
     static: false,
   };
+  // The full component suite is deferred unless --ct-full asks for it.
+  // --skip-ct-full names that default; older monorepo Makefiles pass it.
+  let skipCtFull = false;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--dry-run') result.dryRun = true;
     else if (arg === '--resolved-plan') result.resolvedPlan = true;
     else if (arg === '--resume') result.resume = true;
     else if (arg === '--keep-going') result.keepGoing = true;
-    else if (arg === '--skip-ct-full') result.skipCtFull = true;
+    else if (arg === '--ct-full') result.ctFull = true;
+    else if (arg === '--skip-ct-full') skipCtFull = true;
     else if (arg === '--static') result.static = true;
     else if (arg === '--max-unit-files' || arg.startsWith('--max-unit-files=')) {
       const value =
@@ -354,8 +358,14 @@ export function parseArgs(args) {
     throw new Error(
       '--static runs only the fixed UI invariant suites; drop --resolved-plan and --max-unit-files',
     );
-  if (result.static && result.skipCtFull)
-    throw new Error('--static selects no component tests; drop --skip-ct-full');
+  if (result.ctFull && skipCtFull)
+    throw new Error(
+      '--ct-full runs the full component suite and --skip-ct-full defers it; pass one',
+    );
+  if (result.static && (result.ctFull || skipCtFull))
+    throw new Error(
+      `--static selects no component tests; drop ${result.ctFull ? '--ct-full' : '--skip-ct-full'}`,
+    );
   if (result.dryRun && result.resume)
     throw new Error('Use --resolved-plan --resume instead of --dry-run to preview a continuation');
   return result;
@@ -519,8 +529,8 @@ function importTargets(source, file, root, sourceFileCheck) {
   return targets;
 }
 
-// Above this many selected specs the full suite runs instead, which
-// --skip-ct-full defers; specs are never dropped to fit. Of 465 specs, most
+// Above this many selected specs the full suite is selected instead, which the
+// command line defers unless --ct-full; specs are never dropped to fit. Of 465 specs, most
 // components reach 0-40 (about 10 minutes locally) and the rest jump past 100:
 // McpIcon.svelte reached 162 through AgentPreviewToolLabel.svelte, 42 minutes
 // that the old 200-spec cap could not defer (cloudlands-fe#5414).
@@ -1469,6 +1479,10 @@ export function verificationLockKey(check, env = process.env) {
   return null;
 }
 
+function ctFullDeferredHint(skipped) {
+  return `Run it separately with: ${skipped.command}, or inline by adding --ct-full`;
+}
+
 function shellQuote(value) {
   return /^[A-Za-z0-9_./:=+-]+$/.test(value) ? value : JSON.stringify(value);
 }
@@ -1490,12 +1504,12 @@ export function printPlan(plan, dryRun, log = console.log) {
   const ctFullBy = plan.fullCtReasons?.join(', ');
   if (plan.checks.some((check) => check.id === 'ct-full')) {
     log(
-      `verify:changed: full component suite selected by ${ctFullBy}; expect ${CT_FULL_EXPECTED_DURATION} for it alone. --skip-ct-full defers it to a separate run (the nightly run covers it too)`,
+      `verify:changed: --ct-full: running the full component suite selected by ${ctFullBy}; expect ${CT_FULL_EXPECTED_DURATION} for it alone. Leave out --ct-full to defer it to a separate run (the nightly run covers it too)`,
     );
   }
   for (const skipped of plan.skipped ?? []) {
     log(
-      `verify:changed: --skip-ct-full: skipping the full component suite selected by ${skipped.reasons.join(', ')}; run it separately with: ${skipped.command}`,
+      `verify:changed: full component suite deferred, not run here: selected by ${skipped.reasons.join(', ')}, it takes ${CT_FULL_EXPECTED_DURATION} (the nightly run covers it too). ${ctFullDeferredHint(skipped)}`,
     );
   }
   printCtFanOut(plan.ctFanOut ?? [], log);
@@ -2042,11 +2056,11 @@ export async function runVerificationPlan(plan, root, options = {}) {
         credits,
         results: readResults(attempt.resultsPath) ?? [],
       }),
-      // Skipped on request, so not an obligation of this attempt; a later run
-      // without the flag selects (and --resume reruns) the suite again.
+      // Deferred, so not an obligation of this attempt; a later run with
+      // --ct-full selects (and --resume reruns) the suite again.
       skipped: skipped.map(({ id, reasons, command }) => ({
         id,
-        reason: '--skip-ct-full',
+        reason: 'deferred: --ct-full not given',
         selectedBy: reasons,
         command,
       })),
@@ -2096,7 +2110,7 @@ export async function runVerificationPlan(plan, root, options = {}) {
       }
       if (check.id === 'ct-full')
         log(
-          `\n[verify:changed] ${check.label}: expect ${CT_FULL_EXPECTED_DURATION}; to defer it, stop here and rerun with --resume --skip-ct-full`,
+          `\n[verify:changed] ${check.label}: expect ${CT_FULL_EXPECTED_DURATION}; to defer it, stop here and rerun with --resume and without --ct-full`,
         );
       const command = commandIdentity(check);
       executed += 1;
@@ -2208,9 +2222,7 @@ export async function runVerificationPlan(plan, root, options = {}) {
     );
   }
   for (const entry of skipped)
-    log(
-      `verify:changed: ${entry.label} skipped (--skip-ct-full); run it separately with: ${entry.command}`,
-    );
+    log(`verify:changed: ${entry.label} deferred, not run here. ${ctFullDeferredHint(entry)}`);
 }
 
 export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, options = {}) {
@@ -2222,7 +2234,7 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
   const args = parseArgs(argv);
   if (args.help) {
     log(
-      'Usage: pnpm run verify:changed -- [--static] [--dry-run | --resolved-plan] [--resume] [--keep-going] [--skip-ct-full] [--max-unit-files N] [--base <ref>] [paths...]',
+      'Usage: pnpm run verify:changed -- [--static] [--dry-run | --resolved-plan] [--resume] [--keep-going] [--ct-full] [--max-unit-files N] [--base <ref>] [paths...]',
     );
     log(
       "  --static: what CI's Type Check & Lint job runs: Prettier and ESLint on the changed files (and every type-aware main and preload file, as in a full run, when a source file changes), then the lint scans, knip, the accessibility and architecture gates, svelte-check and every type check repo-wide, and the UI invariant suites; STATIC_CI_PARITY names each skipped step. Runs even with nothing changed. Like a full run, fails first when a changed vitest suite reads the tree without a trigger header.",
@@ -2234,7 +2246,7 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
       '  --keep-going: after a failed check, still run (and record) every remaining check, then fail listing all failed checks; prerequisites still stop the run.',
     );
     log(
-      `  --skip-ct-full: leave out the full Playwright component suite (${CT_FULL_EXPECTED_DURATION}) that CT-contract paths such as src/app.css, or changes reaching more than ${CT_RELATED_CAP} component specs, select; changed specs still run. coverage.json records the skip. Run the suite separately with ${CT_FULL_SEPARATE_COMMAND}, the sharded full run, which like CI leaves out @quarantine tests and fails on flaky ones.`,
+      `  --ct-full: run inline the full Playwright component suite (${CT_FULL_EXPECTED_DURATION}) that CT-contract paths such as src/app.css, or changes reaching more than ${CT_RELATED_CAP} component specs, select. Without it the suite is deferred: changed specs still run, the plan names what selected it and coverage.json records the skip. Run the deferred suite separately with ${CT_FULL_SEPARATE_COMMAND}, the sharded full run, which like CI leaves out @quarantine tests and fails on flaky ones. --skip-ct-full is accepted and names this default.`,
     );
     log(
       "  Each check's output is saved to <record>/logs/<check id>.log; a failure prints its log path and last lines.",
@@ -2283,7 +2295,7 @@ export async function runCli(argv = process.argv.slice(2), root = REPO_ROOT, opt
   const plan = createVerificationPlan(files, {
     root,
     static: args.static,
-    skipCtFull: args.skipCtFull,
+    skipCtFull: !args.ctFull,
     packageJsonChange:
       !args.static && files.includes('package.json')
         ? packageJsonChangeFor(root, {
