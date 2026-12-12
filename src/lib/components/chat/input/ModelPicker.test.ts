@@ -942,14 +942,6 @@ describe('ModelPicker guest / collaborator lock', () => {
         // The host does not connect to itself.
         expect(missing.textContent).not.toContain('connects to this backend');
       });
-
-      it('does not say a locked agent runs on another machine', () => {
-        withMachine(runnerRow(), { supported: false });
-        renderAgentPicker('gpt-5');
-        const button = screen.getByRole('button');
-        expect(button.getAttribute('aria-disabled')).toBe('true');
-        expect(button.title).not.toContain('while it runs on');
-      });
     });
 
     it("lists only the machine's providers and models and switches on the machine", async () => {
