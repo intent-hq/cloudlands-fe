@@ -4,6 +4,20 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.459.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.458.2...v2.459.0) (2026-12-12)
+
+
+### 🚀 Features
+
+* let workspace guests open browsers ([#5711](https://github.com/intent-hq/cloudlands-fe/issues/5711)) ([6122abb](https://github.com/intent-hq/cloudlands-fe/commit/6122abb1ed26977a2473f900164a86179924a791))
+* **remote-machines:** show agents on the local runner as running on the host ([#5698](https://github.com/intent-hq/cloudlands-fe/issues/5698)) ([6dfe7d5](https://github.com/intent-hq/cloudlands-fe/commit/6dfe7d5af2829151228d780baaad635db689c2ee))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.433 ([#5736](https://github.com/intent-hq/cloudlands-fe/issues/5736)) ([96518e2](https://github.com/intent-hq/cloudlands-fe/commit/96518e2ae059ae80ac2664ad555995f74f638794))
+* **machine-rail:** dim the rail under a modal scrim ([#5676](https://github.com/intent-hq/cloudlands-fe/issues/5676)) ([8a44f70](https://github.com/intent-hq/cloudlands-fe/commit/8a44f7045650c8568c715a93cb68c864033fba3c))
+
 ## [2.458.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.458.1...v2.458.2) (2026-12-12)
 
 
