@@ -76,4 +76,14 @@ export default async function checkBenchDrafts({ page }) {
     await page.keyboard.press('Backspace');
   }
   console.log('Both agent drafts survived tab switches');
+  const agentTab = bar.getByRole('tab').filter({ has: page.getByText('Agent', { exact: true }) });
+  const shortcut = bar.getByRole('navigation').getByRole('button', { name: 'Agent', exact: true });
+  await agentTab.getByRole('button', { name: 'Close tab' }).click({ timeout: 5000 });
+  await agentTab.waitFor({ state: 'detached', timeout: 5000 });
+  await shortcut.click({ timeout: 5000 });
+  await agentTab.waitFor({ timeout: 5000 });
+  await shortcut.waitFor({ state: 'detached', timeout: 5000 });
+  assert.equal(await agentTab.getAttribute('aria-selected'), 'true');
+  assert.equal(await first.getAttribute('aria-selected'), 'false');
+  console.log('Closed agent reopened as the active tab without a duplicate shortcut');
 }
