@@ -90,6 +90,22 @@ export default async function checkBenchDrafts({ page }) {
   await editor.waitFor({ timeout: 5000 });
   assert.equal(await first.getAttribute('aria-selected'), 'true');
   console.log('Arrow keys wrapped without switching chat until Space');
+  const tabOrder = () => tabs.evaluateAll((nodes) => nodes.map((node) => node.dataset.tabId));
+  const original = await tabOrder();
+  const moved = [original[1], original[0], ...original.slice(2)];
+  await first.focus();
+  for (const [direction, expected] of [
+    ['Left', original],
+    ['Right', moved],
+    ['Left', original],
+  ]) {
+    await page.keyboard.press('Alt+Shift+Arrow' + direction);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(true))));
+    assert.deepEqual(await tabOrder(), expected);
+    assert.equal(await first.getAttribute('aria-selected'), 'true');
+    assert(await first.evaluate((node) => node === document.activeElement));
+  }
+  console.log('Keyboard reordering preserved tab focus, selection and the first-tab boundary');
   const agentTab = bar.getByRole('tab').filter({ has: page.getByText('Agent', { exact: true }) });
   const shortcut = bar.getByRole('navigation').getByRole('button', { name: 'Agent', exact: true });
   await agentTab.getByRole('button', { name: 'Close tab' }).click({ timeout: 5000 });

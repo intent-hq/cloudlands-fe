@@ -379,11 +379,35 @@
     return path;
   }
 
+  let reorderAnnouncement = $state('');
+
   function handleBenchTabKey(event: KeyboardEvent, tabId: string) {
     if (event.target !== event.currentTarget || event.defaultPrevented || event.isComposing) return;
     handleTabContextMenu(event, tabId);
-    if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey)
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey) return;
+    if (event.altKey || event.shiftKey) {
+      if (!onTabReorder || !event.altKey || !event.shiftKey) return;
+      const order = tabs.map((tab) => tab.id);
+      const move = resolveWorkspaceTabKeyAction(event, order, tabId);
+      if (move?.kind !== 'move') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!move.targetId) return;
+      const from = order.indexOf(tabId);
+      const name = getTabTitle(tabs[from]);
+      const button = event.currentTarget;
+      onTabReorder(from, move.position - 1);
+      reorderAnnouncement = m.layout_workspaceTabStrip_reorderAnnouncement({
+        name,
+        position: move.position,
+      });
+      void tick().then(() => {
+        if (!(button instanceof HTMLElement) || !button.isConnected) return;
+        button.focus({ preventScroll: true });
+        button.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      });
       return;
+    }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       event.stopPropagation();
@@ -1900,6 +1924,9 @@
     data-panel-tab-bar
     ondblclick={handlePanelHeaderDoubleClick}
   >
+    {#if benchTabs}
+      <span class="sr-only" aria-live="polite">{reorderAnnouncement}</span>
+    {/if}
     <div class="absolute inset-x-0 bottom-0 z-0"></div>
 
     <!-- Tabs (scrollable container) -->
