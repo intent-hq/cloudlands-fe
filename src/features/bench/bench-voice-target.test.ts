@@ -1,16 +1,17 @@
 import { expect, it } from 'vitest';
-import { WorkspaceStatus } from '$shared/types';
+import { AgentStatus, WorkspaceStatus } from '$shared/types';
+import { WorkspaceId } from '$shared/types/branded-ids';
 import { validVoiceTarget } from './bench-voice-target';
 
 const context = {
   connectionId: 'mac',
-  workspaceId: 'workspace',
+  workspaceId: WorkspaceId('workspace'),
   panelId: 'panel',
   tabId: 'chat',
   agentId: 'agent',
   label: 'Chat',
 };
-const agent = { workspaceId: 'workspace' };
+const agent = { workspaceId: WorkspaceId('workspace'), status: AgentStatus.Active };
 const tabs = [{ id: 'chat', agentId: 'agent' }];
 
 it.each([
@@ -24,12 +25,14 @@ it.each([
 });
 
 it('requires the original live agent in the original workspace and tab', () => {
-  const check = (session?: { workspaceId: string; retiredAt?: string }, currentTabs = tabs) =>
+  const check = (session?: Parameters<typeof validVoiceTarget>[2], currentTabs = tabs) =>
     validVoiceTarget(context, WorkspaceStatus.Active, session, currentTabs);
   expect(check(agent)).toBe(true);
   expect(check()).toBe(false);
   expect(check({ ...agent, retiredAt: '2026-12-12' })).toBe(false);
-  expect(check({ workspaceId: 'other' })).toBe(false);
+  expect(check({ ...agent, pendingDeleteAt: '2026-12-12' })).toBe(false);
+  expect(check({ ...agent, status: AgentStatus.Deleted })).toBe(false);
+  expect(check({ ...agent, workspaceId: WorkspaceId('other') })).toBe(false);
   expect(check(agent, [])).toBe(false);
   expect(check(agent, [{ id: 'chat', agentId: 'replacement' }])).toBe(false);
 });
