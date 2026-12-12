@@ -61,6 +61,14 @@ describe('renderer Content Security Policy', () => {
     expect(cspDirective(appHtml, 'font-src')).toBe("font-src 'self' data:");
   });
 
+  it('limits frames to the app origin, so a scripted HTML preview cannot navigate away', () => {
+    for (const html of [appHtml, hardenProductionScriptCsp(appHtml)]) {
+      expect(cspDirective(html, 'frame-src')).toBeUndefined();
+      expect(cspDirective(html, 'child-src')).toBeUndefined();
+      expect(cspDirective(html, 'default-src')).toBe("default-src 'self'");
+    }
+  });
+
   it('keeps font-src in the production-hardened CSP while still dropping unsafe-eval', () => {
     const hardened = hardenProductionScriptCsp(appHtml);
     expect(cspDirective(hardened, 'font-src')).toBe("font-src 'self' data:");
