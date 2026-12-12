@@ -9,7 +9,7 @@
 
 import { takeLatestFromSelector, type SelectorChannelPayload } from '@themislib/themis/saga';
 import { buffers, eventChannel, type EventChannel } from 'redux-saga';
-import { call, fork, put, select, take, takeEvery } from 'typed-redux-saga';
+import { call, fork, put, select, take, takeEvery, takeLatest } from 'typed-redux-saga';
 
 import { startSplashGate } from '$features/backend/splash-gate';
 import { notify } from '$lib/components/patterns/notify';
@@ -19,6 +19,7 @@ import { m } from '$shared/paraglide/messages.js';
 import { getLocale } from '$shared/paraglide/runtime.js';
 import {
   MACHINE_HIDDEN_ATTRIBUTE,
+  MACHINE_RAIL_MAX_SCRIMS,
   MACHINE_RAIL_CHANGED_EVENT,
   MACHINE_RAIL_POPUP_COMMAND_EVENT,
   MACHINE_RAIL_TOAST_EVENT,
@@ -30,6 +31,7 @@ import {
 } from '$shared/types/machine-rail';
 import { formatConnectionLabel, formatLocalMachineLabel } from '$lib/utils/connection-label';
 import { prefersReducedMotion } from '$lib/utils/reduced-motion';
+import { onWindowScrimChange, windowScrimColors } from '$lib/utils/window-scrim';
 import { selectConnectionRecoveryTarget } from '../../connections/connections-selectors';
 import { selectDaemonHealth } from '../../daemon-health/daemon-health-selectors';
 import type { DaemonHealth } from '../../daemon-health/daemon-health-types';
@@ -186,6 +188,7 @@ async function resolveBackdrop(inputs: RailBackdropInputs): Promise<MachineRailB
   document.body.append(probe);
   const background = getComputedStyle(probe).backgroundColor;
   probe.remove();
+  const scrims = windowScrimColors().filter(Boolean).slice(-MACHINE_RAIL_MAX_SCRIMS);
   const themeMode = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
   const themeCssVars = readInlineThemeCssVars();
   let locale: string | undefined;
@@ -198,6 +201,7 @@ async function resolveBackdrop(inputs: RailBackdropInputs): Promise<MachineRailB
     background,
     tint: inputs.tint,
     reducedMotion: prefersReducedMotion(),
+    ...(scrims.length > 0 ? { scrims } : {}),
     themeMode,
     ...(Object.keys(themeCssVars).length > 0 ? { themeCssVars } : {}),
     ...(locale ? { locale } : {}),
@@ -209,7 +213,7 @@ async function resolveBackdrop(inputs: RailBackdropInputs): Promise<MachineRailB
  * machine's view while it is shown (the rail strips each page's own shell
  * background so the tint can cross-fade between machines).
  */
-function* backdropWorker({ payload: inputs }: SelectorChannelPayload<RailBackdropInputs>) {
+function* reportBackdrop(inputs: RailBackdropInputs) {
   if (!inputs.enabled) return;
   const backdrop = yield* call(resolveBackdrop, inputs);
   if (!backdrop) return;
@@ -218,6 +222,25 @@ function* backdropWorker({ payload: inputs }: SelectorChannelPayload<RailBackdro
       .invoke(MACHINE_RAIL.BACKDROP, backdrop)
       .catch(() => {}),
   );
+}
+
+function* backdropWorker({ payload: inputs }: SelectorChannelPayload<RailBackdropInputs>) {
+  yield* reportBackdrop(inputs);
+}
+
+function createScrimChannel(): EventChannel<true> {
+  return eventChannel<true>(
+    (emit) => onWindowScrimChange(() => emit(true)),
+    buffers.sliding<true>(1),
+  );
+}
+
+/**
+ * Report the backdrop again each time a modal scrim opens or closes over this
+ * page, so the frame page dims the rail with the rest of the window.
+ */
+function* scrimWorker() {
+  yield* reportBackdrop(yield* select(selectRailBackdropInputs.select));
 }
 
 /** Report this renderer's machine health, so every rail can mark a degraded machine. */
@@ -378,6 +401,7 @@ export function* machineRailSaga() {
 
   yield* takeLatestFromSelector(selectIsRailMachineShown, shownWorker);
   yield* takeLatestFromSelector(selectRailBackdropInputs, backdropWorker);
+  yield* takeLatest(createScrimChannel(), scrimWorker);
   yield* takeLatestFromSelector(selectMachineRailEnabled, enabledWorker);
   yield* takeLatestFromSelector(selectMachineRailShown, railShownWorker);
   yield* takeLatestFromSelector(selectDaemonHealth, healthWorker);

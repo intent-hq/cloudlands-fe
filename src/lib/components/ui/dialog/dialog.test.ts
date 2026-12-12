@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import DialogHarness from './DialogHarness.svelte';
 import { dialogMetadata } from './dialog.meta';
 import { overlayMotion } from './overlay-motion.svelte';
+import { windowScrimColors } from '$lib/utils/window-scrim';
 
 afterEach(cleanup);
 
@@ -44,6 +45,27 @@ describe('Dialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
     expect(dialog.isConnected).toBe(true);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('is a window scrim while open, and stops as soon as it starts closing', async () => {
+    render(DialogHarness);
+    expect(windowScrimColors()).toHaveLength(0);
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Open dialog' }));
+    const dialog = screen.getByRole('dialog');
+    await waitFor(() => expect(windowScrimColors()).toHaveLength(1));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+    // Still leaving the page: what follows the scrim fades out with it.
+    expect(dialog.isConnected).toBe(true);
+    expect(windowScrimColors()).toHaveLength(0);
+  });
+
+  it('is not a window scrim when it only covers a container', async () => {
+    render(DialogHarness, { props: { contained: true } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Open dialog' }));
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy());
+    expect(windowScrimColors()).toHaveLength(0);
   });
 
   it('traps focus, keeps nested interactions open, and restores focus after Escape', async () => {

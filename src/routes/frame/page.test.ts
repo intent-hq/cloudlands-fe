@@ -125,6 +125,40 @@ it('hydrates rail and backdrop, applies theme and locale, and updates labels whe
   });
 });
 
+it('lays the modal scrim of the shown machine over the rail, and lifts it when the modal closes', async () => {
+  const backdrop: MachineRailBackdrop = {
+    background: 'rgb(10, 10, 10)',
+    tint: 'transparent',
+    reducedMotion: false,
+  };
+  const { bridge, pushBackdrop } = makeBridge(SAMPLE_RAIL, {
+    ...backdrop,
+    scrims: ['rgba(0, 0, 0, 0.8)'],
+  });
+  (window as Window & { frameBridge?: FrameBridge }).frameBridge = bridge;
+  const painted = () =>
+    screen
+      .getAllByTestId('frame-rail-scrim')
+      .map((layer) => layer.style.backgroundColor)
+      .filter((color) => color !== 'transparent');
+
+  render(FramePage);
+  const host = await screen.findByTestId('frame-rail-host');
+  // A modal already open when the frame page starts.
+  await waitFor(() => expect(painted()).toEqual(['rgba(0, 0, 0, 0.8)']));
+  expect(host.contains(screen.getAllByTestId('frame-rail-scrim')[0])).toBe(true);
+
+  pushBackdrop(backdrop);
+  await waitFor(() => expect(painted()).toEqual([]));
+
+  // A dialog stacked on a modal dims the page twice, so the rail gets both layers.
+  pushBackdrop({ ...backdrop, scrims: ['rgba(0, 0, 0, 0.4)', 'rgba(0, 0, 0, 0.3)'] });
+  await waitFor(() => expect(painted()).toEqual(['rgba(0, 0, 0, 0.4)', 'rgba(0, 0, 0, 0.3)']));
+
+  pushBackdrop({ ...backdrop, scrims: ['rgba(0, 0, 0, 0.4)'] });
+  await waitFor(() => expect(painted()).toEqual(['rgba(0, 0, 0, 0.4)']));
+});
+
 it('relays hover tooltips, closes popups on empty-rail click and Escape, and ignores Ctrl+click drag', async () => {
   vi.useFakeTimers();
   const { bridge } = makeBridge(SAMPLE_RAIL, null);

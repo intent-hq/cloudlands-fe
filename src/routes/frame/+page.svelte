@@ -4,7 +4,8 @@
    * main/frames.ts). It paints the shell backdrop with the shown machine's
    * tint (so the tint cross-fades between machines) and hosts the standalone
    * machine rail strip on the left edge (fixed 1x 56px width) when the window
-   * holds more than one machine.
+   * holds more than one machine. The modal scrims over the shown machine's
+   * page are repeated over the rail, which stays usable under them.
    *
    * Boots without the app store or a backend connection: main pushes both the
    * backdrop/theme tokens and the token-free `FrameRailSnapshot` over
@@ -17,6 +18,7 @@
   import { Screen } from '$lib/components/patterns/screen';
   import type { FrameBridge } from '$shared/frame-route';
   import {
+    MACHINE_RAIL_MAX_SCRIMS,
     MACHINE_RAIL_WIDTH_PX,
     type FrameRailItem,
     type FrameRailSnapshot,
@@ -208,6 +210,37 @@
           />
         {/key}
       </div>
+      <!-- One layer per stacked scrim, always mounted so each fades in and out. -->
+      {#each Array.from({ length: MACHINE_RAIL_MAX_SCRIMS }) as _, index (index)}
+        {@const scrim = backdrop?.scrims?.[index]}
+        <div
+          class="frame-rail-scrim"
+          style:background-color={scrim ?? 'transparent'}
+          data-open={scrim ? '' : undefined}
+          data-reduced-motion={backdrop?.reducedMotion || undefined}
+          data-testid="frame-rail-scrim"
+          aria-hidden="true"
+        ></div>
+      {/each}
     </div>
   {/if}
 </Screen>
+
+<style>
+  /* Fades like the dialog backdrop it repeats (overlayMotion.backdrop). */
+  .frame-rail-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: var(--layer-modal);
+    pointer-events: none;
+    transition: background-color var(--spring-moderate-exit) var(--spring-exit-ease);
+  }
+
+  .frame-rail-scrim[data-open] {
+    transition: background-color var(--spring-moderate) var(--spring-moderate-ease);
+  }
+
+  .frame-rail-scrim[data-reduced-motion] {
+    transition: none;
+  }
+</style>

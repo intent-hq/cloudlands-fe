@@ -20,6 +20,9 @@ export const MACHINE_RAIL_POPUP_COMMAND_EVENT = 'machine-rail:popup-command';
 /** Fixed 1x width (px) reserved on the left of a frame when the rail is shown (8 + 40 + 8). */
 export const MACHINE_RAIL_WIDTH_PX = 56;
 
+/** The most stacked modal scrims a backdrop carries; deeper stacks keep the topmost. */
+export const MACHINE_RAIL_MAX_SCRIMS = 4;
+
 /**
  * The shell backdrop and theme tokens a machine's renderer resolves while the
  * rail is on: `machine-rail:backdrop` params, and (for the machine a frame
@@ -33,6 +36,11 @@ export interface MachineRailBackdrop {
   tint: string;
   /** Switch the tint without a cross-fade (reduced motion). */
   reducedMotion: boolean;
+  /**
+   * The colours of the modal scrims over the machine's page, bottom first,
+   * which the frame page lays over the rail; missing while none is up.
+   */
+  scrims?: string[];
   /** Active theme mode for the frame page's rail chrome (`.dark` / `.light`). */
   themeMode?: 'dark' | 'light';
   /** Active custom theme CSS variable overrides on `:root` (`--name` -> value). */

@@ -6,14 +6,17 @@
   let {
     closeDisabled = false,
     longContent = false,
-  }: { closeDisabled?: boolean; longContent?: boolean } = $props();
+    contained = false,
+  }: { closeDisabled?: boolean; longContent?: boolean; contained?: boolean } = $props();
   let open = $state(false);
   let destructiveCount = $state(0);
+  let frame = $state<HTMLElement | null>(null);
 </script>
 
+<div bind:this={frame}></div>
 <Dialog.Root bind:open>
   <Dialog.Trigger>Open dialog</Dialog.Trigger>
-  <Dialog.Content {closeDisabled}>
+  <Dialog.Content {closeDisabled} container={contained ? frame : null}>
     <Dialog.Header>
       <Dialog.Title>Canonical dialog</Dialog.Title>
       <Dialog.Description>Dialog behavior fixture</Dialog.Description>

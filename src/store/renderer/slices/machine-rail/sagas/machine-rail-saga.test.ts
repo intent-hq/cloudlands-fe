@@ -19,7 +19,8 @@ import {
   selectRailMachineRequested,
   setMachineRailEnabledRequested,
 } from '../machine-rail-slice';
-import { MACHINE_HIDDEN_ATTRIBUTE } from '$shared/types/machine-rail';
+import { MACHINE_HIDDEN_ATTRIBUTE, MACHINE_RAIL_MAX_SCRIMS } from '$shared/types/machine-rail';
+import { registerWindowScrim } from '$lib/utils/window-scrim';
 import { machineRailSaga } from './machine-rail-saga';
 
 // The root attributes app.css keys the frame backdrop and the rail inset on.
@@ -252,8 +253,68 @@ describe('machineRailSaga', () => {
       const main = installMain(railState({ enabled: false }));
       const { task } = createHarness('b');
       await settle();
+      const release = registerWindowScrim(document.body);
       await new Promise((resolve) => setTimeout(resolve, 5));
+      release();
       expect(backdropCalls(main)).toHaveLength(0);
+      task.cancel();
+    });
+
+    const openScrim = (color: string) => {
+      const overlay = document.createElement('div');
+      overlay.style.backgroundColor = color;
+      document.body.append(overlay);
+      const release = registerWindowScrim(overlay);
+      return () => {
+        release();
+        overlay.remove();
+      };
+    };
+
+    it('reports the colours of the modal scrims over its page, and drops them as the modals close', async () => {
+      const main = installMain(railState({ machineIds: ['local', 'b'] }));
+      const { task } = createHarness('local');
+      await vi.waitFor(() => expect(backdropCalls(main)).toHaveLength(1));
+      expect(backdropCalls(main)[0][1]).not.toHaveProperty('scrims');
+
+      const closeModal = openScrim('rgba(0, 0, 0, 0.4)');
+      await vi.waitFor(() => expect(backdropCalls(main)).toHaveLength(2));
+      expect(backdropCalls(main)[1][1]).toMatchObject({
+        scrims: ['rgba(0, 0, 0, 0.4)'],
+        tint: 'transparent',
+      });
+
+      // A dialog stacked on the modal dims the page a second time.
+      const closeStacked = openScrim('rgba(0, 0, 0, 0.8)');
+      await vi.waitFor(() => expect(backdropCalls(main)).toHaveLength(3));
+      expect(backdropCalls(main)[2][1]).toMatchObject({
+        scrims: ['rgba(0, 0, 0, 0.4)', 'rgba(0, 0, 0, 0.8)'],
+      });
+
+      closeStacked();
+      await vi.waitFor(() => expect(backdropCalls(main)).toHaveLength(4));
+      expect(backdropCalls(main)[3][1]).toMatchObject({ scrims: ['rgba(0, 0, 0, 0.4)'] });
+
+      closeModal();
+      await vi.waitFor(() => expect(backdropCalls(main)).toHaveLength(5));
+      expect(backdropCalls(main)[4][1]).not.toHaveProperty('scrims');
+      task.cancel();
+    });
+
+    it('reports no more scrims than the frame page paints, keeping the topmost', async () => {
+      const main = installMain(railState({ machineIds: ['local', 'b'] }));
+      const { task } = createHarness('local');
+      await vi.waitFor(() => expect(backdropCalls(main)).toHaveLength(1));
+
+      const colors = Array.from(
+        { length: MACHINE_RAIL_MAX_SCRIMS + 1 },
+        (_, index) => `rgba(0, 0, 0, 0.${index + 1})`,
+      );
+      const closers = colors.map(openScrim);
+      await vi.waitFor(() =>
+        expect(backdropCalls(main).at(-1)?.[1]).toMatchObject({ scrims: colors.slice(1) }),
+      );
+      for (const close of closers) close();
       task.cancel();
     });
   });
