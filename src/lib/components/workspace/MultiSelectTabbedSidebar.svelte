@@ -384,8 +384,20 @@
 
   function createBrowser() {
     const source = isBench?.() ? conversationPanelId(panelLayoutId) : undefined;
-    if (source) panelLayoutManager.openBrowserPanel(undefined, undefined, source);
-    else panelLayoutManager.openBrowserPanel();
+    if (!source) {
+      panelLayoutManager.openBrowserPanel();
+      return;
+    }
+    panelLayoutManager.openTabInAdjacentOrSplit(
+      {
+        type: 'browser',
+        title: m.layout_tabTypes_browser_title(),
+        browserUrl: 'about:blank',
+        closable: true,
+      },
+      source,
+      { allowDuplicate: true, force: true },
+    );
   }
 
   function createTerminal() {
