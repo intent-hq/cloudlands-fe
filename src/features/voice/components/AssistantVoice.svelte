@@ -43,6 +43,7 @@
   }
   let source: HTMLElement | null = null;
   const recording = createDictationTest({
+    source: 'assistant',
     deviceId: loadVoiceInputDevicePreference,
     onState(next) {
       test = next;
@@ -66,7 +67,8 @@
     source?.focus({ preventScroll: true });
   }
   async function submit() {
-    if (sending || !text.trim()) return;
+    if (sending || !text.trim() || ['starting', 'recording', 'transcribing'].includes(test.phase))
+      return;
     sending = true;
     error = '';
     try {
@@ -128,10 +130,15 @@
       <p role="status">
         {test.phase === 'starting' ? m.bench_voice_text7() : m.bench_voice_text8()}
       </p>
-    {:else if test.phase === 'error' || !available}
+    {:else if test.phase === 'error'}
+      <p role="alert">{m.bench_voice_recording_error()}</p>
+    {:else if !available}
       <p role="status">{m.bench_voice_text13()}</p>
     {:else if test.phase === 'empty'}
       <p role="status">{m.bench_voice_text14()}</p>
+    {/if}
+    {#if available && !['starting', 'recording', 'transcribing'].includes(test.phase)}
+      <Button onclick={() => recording.start()} disabled={sending}>{m.bench_voice_retry()}</Button>
     {/if}
     <details>
       <summary>{m.bench_voice_text15()}</summary><label

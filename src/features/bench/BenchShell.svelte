@@ -8,6 +8,10 @@
   import { selectIsCollaboratorOnlyClient } from '$store/renderer/slices/workspace/workspace-selectors';
   import BenchNavigation from './BenchNavigation.svelte';
   import BenchInbox from './BenchInbox.svelte';
+  import { store } from '$store/renderer/store';
+  import { selectHomePersistenceScope } from '$features/home/home-workspaces-selectors';
+  import { setBenchInboxTriage } from './bench-inbox-slice';
+  import { readInboxTriage } from './bench-inbox-triage';
   import { selectBenchInbox } from './bench-inbox';
   import { selectBenchRows } from './bench-selectors';
   import { remoteBenchRows } from './bench-remote';
@@ -31,6 +35,30 @@
   const collaboratorOnly = selectIsCollaboratorOnlyClient();
   const rows = selectBenchRows();
   const inbox = selectBenchInbox();
+  const scope = selectHomePersistenceScope();
+  const triage = store.createSelector((state) => state.benchInbox)();
+  $effect(() => {
+    const key = $scope;
+    if (!active || !key) return;
+    const refresh = () => store.dispatch(setBenchInboxTriage(key, readInboxTriage(key)));
+    refresh();
+    const sync = (event: StorageEvent) => {
+      if (event.key === 'bench-inbox:' + key) refresh();
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  });
+  $effect(() => {
+    const key = $scope;
+    if (!active || !key || key !== $triage.scope) return;
+    const next = Math.min(...Object.values($triage.records).filter((at) => at > 0));
+    if (!Number.isFinite(next)) return;
+    const timer = setTimeout(
+      () => store.dispatch(setBenchInboxTriage(key, readInboxTriage(key))),
+      Math.min(3600000, Math.max(0, next - Date.now())),
+    );
+    return () => clearTimeout(timer);
+  });
   const remote = remoteBenchRows(selectBackendConnections(), selectCurrentConnectionId());
   let navigation: BenchNavigation;
   const unread = $derived(
@@ -59,7 +87,10 @@
     onUnread={() => (destination = 'unread')}
     onInbox={() => (destination = 'inbox')}
     onLater={() => (destination = 'later')}
-    inboxCount={$inbox.filter((item) => !item.aside).reduce((total, item) => total + item.count, 0)}
+    inboxCount={$inbox.reduce(
+      (total, item) => total + item.events.filter((event) => !event.snoozed).length,
+      0,
+    )}
     onWorkspace={() => (destination = null)}
   />
   {#if active && view === 'assistant' && !$collaboratorOnly}

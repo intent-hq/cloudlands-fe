@@ -4,28 +4,25 @@
   import { store } from '$store/renderer/store';
   import HomeWorkspaceDetail from '$features/home/HomeWorkspaceDetail.svelte';
   import { setHomePreviewAgent } from '$features/home/home-workspaces-slice';
-  import {
-    setHomeWorkspaceAsideWithUndo,
-    bringBackHomeWorkspaceNow,
-  } from '$features/home/home-set-aside';
+  import { selectHomePersistenceScope } from '$features/home/home-workspaces-selectors';
+  import { changeInboxTriage } from './bench-inbox-triage';
   import { selectBenchInbox } from './bench-inbox';
 
   let { later = false }: { later?: boolean } = $props();
   const inbox = selectBenchInbox();
   let selectedId = $state<string | null>(null);
+  const scope = selectHomePersistenceScope();
   const selected = $derived($inbox.find((item) => item.workspace.id === selectedId));
+  const events = $derived(
+    $inbox.flatMap((item) => item.events.map((event) => ({ ...event, workspace: item.workspace }))),
+  );
+  const visible = $derived(events.filter((event) => event.snoozed === later));
   const groups = $derived(
     later
-      ? [{ label: m.bench_later(), items: $inbox.filter((item) => item.aside) }]
+      ? [{ label: m.bench_later(), items: visible }]
       : [
-          {
-            label: m.bench_needsMe(),
-            items: $inbox.filter((item) => !item.aside && item.count > 0),
-          },
-          {
-            label: m.bench_updates(),
-            items: $inbox.filter((item) => !item.aside && !item.count && item.update),
-          },
+          { label: m.bench_needsMe(), items: visible.filter((event) => event.kind !== 'update') },
+          { label: m.bench_updates(), items: visible.filter((event) => event.kind === 'update') },
         ],
   );
 </script>
@@ -34,7 +31,7 @@
   <div class="min-w-0 flex-1 overflow-y-auto p-4">
     {#each groups as group (group.label)}
       <h2 class="mb-2 font-semibold">{group.label}</h2>
-      {#each group.items as item (item.workspace.id)}
+      {#each group.items as item (item.id)}
         <div class="mb-2 flex items-center gap-1">
           <Button
             variant="ghost"
@@ -45,18 +42,35 @@
               selectedId = item.workspace.id;
             }}
           >
-            <span class="truncate">{item.workspace.title}</span>
-            {#if item.count}<span class="text-muted-foreground">{item.count}</span>{/if}
+            <span class="min-w-0 text-left">
+              <span class="block truncate">{item.workspace.title}</span>
+              <span class="block truncate text-muted-foreground"
+                >{item.kind === 'approval'
+                  ? m.bench_inbox_approval()
+                  : item.kind === 'failed'
+                    ? `${m.bench_inbox_failed()}: ${item.reason ?? ''}`
+                    : item.reason || m.bench_inbox_update()}</span
+              >
+            </span>
           </Button>
+          {#if item.kind !== 'approval' && !later}
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!$scope}
+              onclick={() => $scope && changeInboxTriage($scope, item.id, 0)}
+            >
+              {m.bench_inbox_done()}
+            </Button>
+          {/if}
           <Button
             variant="ghost"
             size="sm"
+            disabled={!$scope}
             onclick={() =>
-              item.aside
-                ? bringBackHomeWorkspaceNow(item.workspace.id)
-                : setHomeWorkspaceAsideWithUndo(item.workspace)}
+              $scope && changeInboxTriage($scope, item.id, later ? null : Date.now() + 3_600_000)}
           >
-            {item.aside ? m.home_setAside_bringBack_label() : m.home_setAside_action_label()}
+            {later ? m.bench_inbox_resume() : m.bench_inbox_snooze()}
           </Button>
         </div>
       {:else}

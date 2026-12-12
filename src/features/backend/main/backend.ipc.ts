@@ -1437,7 +1437,11 @@ interface BackendWindowHooks {
   showAgent?(backendId: string, agent: ConnectionAgentTarget): void | Promise<void>;
   showHostsSettings?(backendId: string): void | Promise<void>;
   openOrFocus?(backendId: string): void | Promise<void>;
-  openBench?(backendId: string, workspaceId: string): void | Promise<void>;
+  openBench?(
+    backendId: string,
+    workspaceId: string,
+    source?: Electron.WebContents,
+  ): void | Promise<void>;
   ensureLocalWindowBeforeClose?(backendId: string): void | Promise<void>;
   closeForBackend?(backendId: string): void | Promise<void>;
   coalesceSelfBackend?(backendId: string): void | Promise<void>;
@@ -1459,7 +1463,13 @@ const defaultWindowHooks: BackendWindowHooks = {
     const { showHostsSettingsInBackendWindow } = await import('../../../main/window');
     showHostsSettingsInBackendWindow(backendId);
   },
-  async openBench(backendId, workspaceId) {
+  async openBench(backendId, workspaceId, source) {
+    if (source) {
+      const { openBenchWorkspaceInFrame } = await import('../../../main/machine-rail');
+      if (source.isDestroyed()) return;
+      const parent = getWindowForWebContents(source);
+      if (!parent || openBenchWorkspaceInFrame(parent, backendId, workspaceId, source)) return;
+    }
     const { openOrFocusBench } = await import('../../../main/window');
     await openOrFocusBench(backendId, workspaceId);
   },
@@ -4567,6 +4577,7 @@ export function openBackendWindow(
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
     bench?: string;
+    benchSource?: Electron.WebContents;
   },
 ): Promise<{ id: string }> {
   return enqueueConnectionOperation((owner) => performOpenBackendWindowOwned(id, options, owner));
@@ -4584,6 +4595,7 @@ function performOpenBackendWindowOwned(
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
     bench?: string;
+    benchSource?: Electron.WebContents;
   },
   parent?: PoolOwner,
 ): Promise<{ id: string }> {
@@ -4677,6 +4689,7 @@ async function performOpenBackendWindowOriginal(
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
     bench?: string;
+    benchSource?: Electron.WebContents;
   },
   owner?: PoolOwner,
 ): Promise<{ id: string }> {
@@ -4730,7 +4743,7 @@ async function performOpenBackendWindowOriginal(
       return { id };
     if (options?.mayOpen && !options.mayOpen()) throw new Error('Invitation is no longer current');
     if (options?.bench && windowHooks.openBench) {
-      await windowHooks.openBench(id, options.bench);
+      await windowHooks.openBench(id, options.bench, options.benchSource);
       return { id };
     }
     await windowHooks.openOrFocus?.(id);
@@ -5907,7 +5920,7 @@ function registerConnectionsHandlers(): void {
             ...(invited ? { mayOpen } : {}),
             ...(agent ? { agent } : {}),
             ...(switchTo ? { switchTo } : {}),
-            ...(bench && !agent && !switchTo ? { bench } : {}),
+            ...(bench && !agent && !switchTo ? { bench, benchSource: event.sender } : {}),
           });
           return { status: 'opened', id: opened.id } satisfies OpenConnectionResult;
         } catch (error) {

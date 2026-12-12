@@ -56,6 +56,7 @@ import {
   emptyFrameForClose,
   getFrameMachinesAside,
   setFrameMachinesAside,
+  benchWindows,
   isMachineRailEnabled,
   readWindowRail,
   setMachineRailEnabledFlag,
@@ -202,7 +203,7 @@ function stateOf(window: BrowserWindowType): MachineRailState {
   const transition = transitions.get(window);
   const listed = (id: string | undefined): id is string => !!id && rail.machineIds.includes(id);
   return {
-    enabled: isMachineRailEnabled(),
+    enabled: !benchWindows.has(window) && isMachineRailEnabled(),
     machineIds: [...rail.machineIds],
     selectedId: rail.selectedId,
     shownId: listed(transition?.shownId) ? transition.shownId : rail.selectedId,
@@ -213,7 +214,7 @@ function stateOf(window: BrowserWindowType): MachineRailState {
 
 function isRailShown(window: BrowserWindowType): boolean {
   const rail = readWindowRail(window);
-  return isMachineRailEnabled() && rail.machineIds.length > 1;
+  return !benchWindows.has(window) && isMachineRailEnabled() && rail.machineIds.length > 1;
 }
 
 function isRecordUpdatable(
@@ -659,7 +660,10 @@ function markReady(window: BrowserWindowType, sender: Electron.WebContents): voi
   sender.send('window:focus', window.isFocused());
   readyViews.add(sender);
   settleReadyWaiters(sender);
-  if (isMachineRailEnabled() && transitions.get(window)?.pendingId === entry[0]) {
+  if (
+    (benchWindows.has(window) || isMachineRailEnabled()) &&
+    transitions.get(window)?.pendingId === entry[0]
+  ) {
     showMachine(window, entry[0]);
   }
 }
@@ -848,6 +852,32 @@ async function connectQuietly(id: string): Promise<void> {
       error: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+export function openBenchWorkspaceInFrame(
+  window: BrowserWindowType,
+  id: string,
+  workspaceId: string,
+  source: Electron.WebContents,
+): boolean {
+  if (!benchWindows.has(window)) return false;
+  if (window.isDestroyed() || getShownRendererWebContents(window) !== source) return true;
+  const rail = readWindowRail(window);
+  const machineIds = addRailMachine(rail.machineIds, id);
+  if (!machineIds.includes(id)) return false;
+  const existing = viewsOf(window).get(id)?.webContents;
+  if (!existing || existing.isDestroyed()) {
+    const routes = restoredRoutes.get(window) ?? new Map<string, string>();
+    routes.set(id, '/workspace/' + encodeURIComponent(workspaceId) + '?bench=1');
+    restoredRoutes.set(window, routes);
+  }
+  writeWindowRail(window, { machineIds, selectedId: rail.selectedId });
+  const view = ensureView(window, id).webContents;
+  if (view === existing)
+    queueDeepLinkForRenderer(view, { type: 'open', params: { id: workspaceId } });
+  if (isMachineReady(window, id)) showMachine(window, id);
+  else awaitMachine(window, id);
+  return true;
 }
 
 class MachineRailFullError extends Error {
@@ -1074,13 +1104,13 @@ function openFrame(
   }
   if (ids.length === 0) return null;
   const selected = ids.includes(selectedId) ? selectedId : ids[0];
-  const machineIds = isMachineRailEnabled() ? ids : [selected];
+  const machineIds = !benchWindows.has(window) && isMachineRailEnabled() ? ids : [selected];
   observeWindow(window);
   clearTransition(window);
   restoredRoutes.set(window, routes);
   writeWindowRail(window, { machineIds, selectedId: selected });
   // With the rail off the frame still saves its other machines.
-  setFrameMachinesAside(window, isMachineRailEnabled() ? null : ids);
+  setFrameMachinesAside(window, benchWindows.has(window) || isMachineRailEnabled() ? null : ids);
   applySelection(window);
   broadcastState(window);
   ensureFramePage(window);
@@ -1129,7 +1159,7 @@ async function setEnabled(next: boolean): Promise<void> {
   await setLocalPref(ENABLED_PREF, next);
   setMachineRailEnabledFlag(next);
   for (const window of getAppWindows()) {
-    if (window.isDestroyed()) continue;
+    if (window.isDestroyed() || benchWindows.has(window)) continue;
     if (!next) resetWindow(window);
     else {
       restoreMachinesAside(window);

@@ -509,8 +509,9 @@ describe('openBackendWindow connect-before-open', () => {
     const { mod, openOrFocus } = await loadModule();
     const openBench = vi.fn();
     mod.__setBackendWindowHooksForTesting({ openOrFocus, openBench });
-    await mod.openBackendWindow('remote-1', { bench: 'amber-forest' });
-    expect(openBench).toHaveBeenCalledWith('remote-1', 'amber-forest');
+    const benchSource = {} as Electron.WebContents;
+    await mod.openBackendWindow('remote-1', { bench: 'amber-forest', benchSource });
+    expect(openBench).toHaveBeenCalledWith('remote-1', 'amber-forest', benchSource);
     expect(openOrFocus).not.toHaveBeenCalled();
   });
 

@@ -1,4 +1,17 @@
 <script lang="ts">
+  import { ActionMenu } from '$lib/components/patterns/action-menu';
+  import { prompt } from '$lib/components/patterns/confirm';
+  import { notify } from '$lib/components/patterns/notify';
+  import {
+    benchMembershipKey,
+    setBenchSections,
+    removeBenchSection,
+    moveBenchSection,
+    type BenchSectionsState,
+    initialBenchSectionsState,
+  } from './bench-sections-slice';
+  import { selectPrincipalSnapshot } from '$store/renderer/slices/principal/principal-selectors';
+  import { selectCurrentConnectionId } from '$store/renderer/slices/connections/connections-selectors';
   import { openAndShowWorkspace } from '$lib/utils/show-workspace';
   import { tick, untrack } from 'svelte';
   import Fa from 'svelte-fa';
@@ -14,6 +27,7 @@
     faWandMagicSparkles,
     faEnvelope,
     faTableColumns,
+    faPlus,
   } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
   import IntentNavigationIcon from '$lib/icons/IntentNavigationIcon.svelte';
@@ -127,6 +141,69 @@
         ),
     ),
   );
+  const personal = store.createSelector((state) => state.benchSections)();
+  const principal = selectPrincipalSnapshot();
+  const connectionId = selectCurrentConnectionId();
+  const storageKey = $derived($principal ? 'bench.sections:' + $principal.principal.id : null);
+  $effect(() => {
+    const key = storageKey;
+    function load() {
+      const saved = key ? safeLocalStorage.getJSON<BenchSectionsState>(key) : null;
+      store.dispatch(
+        setBenchSections(
+          saved && Array.isArray(saved.sections) && saved.memberships
+            ? saved
+            : initialBenchSectionsState,
+        ),
+      );
+    }
+    load();
+    const sync = (event: StorageEvent) => {
+      if (event.key === key) load();
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  });
+  function saveSections(value: BenchSectionsState) {
+    if (storageKey) safeLocalStorage.setJSON(storageKey, value);
+    store.dispatch(setBenchSections(value));
+  }
+  function changeSections(next: BenchSectionsState) {
+    const previous = $personal;
+    const key = storageKey;
+    saveSections(next);
+    notify.undoable(m.bench_section_changed(), {
+      undoLabel: m.bench_section_undo(),
+      onUndo: () => {
+        if (key === storageKey && $personal === next) saveSections(previous);
+      },
+    });
+  }
+  async function nameSection(sectionId?: string) {
+    const key = storageKey;
+    if (!key) return;
+    const current = $personal.sections.find((section) => section.id === sectionId);
+    const name = await prompt({
+      title: current ? m.bench_section_rename() : m.bench_section_new(),
+      field: { required: true, initialValue: current?.name ?? '' },
+    });
+    if (!name?.trim() || key !== storageKey) return;
+    changeSections({
+      ...$personal,
+      sections: current
+        ? $personal.sections.map((section) =>
+            section.id === sectionId ? { ...section, name: name.trim() } : section,
+          )
+        : [...$personal.sections, { id: crypto.randomUUID(), name: name.trim() }],
+    });
+  }
+  function assignSection(connection: string, workspace: string, section: string) {
+    const memberships = { ...$personal.memberships };
+    const key = benchMembershipKey(connection || $connectionId, workspace);
+    if (section) memberships[key] = section;
+    else delete memberships[key];
+    changeSections({ ...$personal, memberships });
+  }
   let grouped = $state(safeLocalStorage.getItem('bench.groupByRepo') === 'true');
   let collapsed = $state<string[]>(safeLocalStorage.getJSON<string[]>('bench.collapsed') ?? []);
   function toggleSection(key: string) {
@@ -136,8 +213,18 @@
   const sections = $derived.by(() => {
     const groups = new Map<string, typeof matches>();
     groups.set('pinned', []);
+    for (const section of $personal.sections) groups.set('custom:' + section.id, []);
     for (const row of matches) {
-      const key = row.pinned ? 'pinned' : grouped ? 'repo:' + row.repository : 'all';
+      const assigned =
+        $personal.memberships[benchMembershipKey(row.connection || $connectionId, row.id)];
+      const custom = $personal.sections.some((section) => section.id === assigned);
+      const key = custom
+        ? 'custom:' + assigned
+        : row.pinned
+          ? 'pinned'
+          : grouped
+            ? 'repo:' + row.repository
+            : 'all';
       const list = groups.get(key) ?? [];
       list.push(row);
       groups.set(key, list);
@@ -145,13 +232,14 @@
     return Array.from(groups, ([key, rows]) => ({
       key,
       rows,
-      label:
-        key === 'pinned'
+      label: key.startsWith('custom:')
+        ? $personal.sections.find((section) => section.id === key.slice(7))!.name
+        : key === 'pinned'
           ? m.layout_activeCard_pinned_header()
           : key === 'all'
             ? m.home_tab_workspaces()
             : key.slice(5) || m.layout_allCard_noRepository_label(),
-    })).filter((group) => group.rows.length);
+    })).filter((group) => group.rows.length || (!needle && group.key.startsWith('custom:')));
   });
 </script>
 
@@ -280,23 +368,62 @@
     </Button>
   </div>
   {#if openError}<p role="alert" class="text-destructive text-ui px-2">{openError}</p>{/if}
+  <Button
+    variant="ghost"
+    size="sm"
+    class="justify-start gap-2"
+    disabled={!storageKey}
+    onclick={() => void nameSection()}
+  >
+    <Fa icon={faPlus} size="xs" />{m.bench_section_new()}
+  </Button>
   <nav class="min-h-0 flex-1 overflow-y-auto" aria-label={m.home_tab_workspaces()}>
     {#each sections as section (section.key)}
       {@const expanded = Boolean(needle) || !collapsed.includes(section.key)}
-      <Button
-        variant="ghost"
-        size="sm"
-        class="mt-2 w-full justify-start gap-2 text-muted-foreground"
-        aria-expanded={expanded}
-        disabled={!!needle}
-        onclick={() => toggleSection(section.key)}
-      >
-        <Fa icon={faChevronRight} size="xs" class={expanded ? 'rotate-90' : ''} />
-        <span class="truncate">{section.label}</span>
-        {#if !expanded && section.rows.some((row) => row.waiting)}<span
-            class="ml-auto size-1.5 rounded-full bg-foreground"
-          ></span>{/if}
-      </Button>
+      <div class="flex items-center">
+        <Button
+          variant="ghost"
+          size="sm"
+          class="mt-2 w-full justify-start gap-2 text-muted-foreground"
+          aria-expanded={expanded}
+          disabled={!!needle}
+          onclick={() => toggleSection(section.key)}
+        >
+          <Fa icon={faChevronRight} size="xs" class={expanded ? 'rotate-90' : ''} />
+          <span class="truncate">{section.label}</span>
+          {#if !expanded && section.rows.some((row) => row.waiting)}<span
+              class="ml-auto size-1.5 rounded-full bg-foreground"
+            ></span>{/if}
+        </Button>
+        {#if section.key.startsWith('custom:')}
+          {@const sectionId = section.key.slice(7)}
+          <ActionMenu
+            ariaLabel={m.bench_section_menu()}
+            actions={[
+              { id: 'rename', kind: 'action', label: m.bench_section_rename() },
+              {
+                id: 'up',
+                kind: 'action',
+                label: m.bench_section_up(),
+                disabled: $personal.sections[0]?.id === sectionId,
+              },
+              {
+                id: 'down',
+                kind: 'action',
+                label: m.bench_section_down(),
+                disabled: $personal.sections.at(-1)?.id === sectionId,
+              },
+              { id: 'delete', kind: 'action', label: m.bench_section_delete(), destructive: true },
+            ]}
+            onAction={(action) => {
+              if (action === 'rename') void nameSection(sectionId);
+              else if (action === 'delete')
+                changeSections(removeBenchSection($personal, sectionId));
+              else changeSections(moveBenchSection($personal, sectionId, action === 'up' ? -1 : 1));
+            }}
+          />
+        {/if}
+      </div>
       {#if expanded}
         {#each section.rows as row (JSON.stringify([row.connection, row.id]))}
           {@const status = resolveWorkspaceStatusState(row.status)}
@@ -327,6 +454,32 @@
                 ><WorkspaceStatusIcon {status} size={14} /></span
               >
             </Button>
+            {#if $personal.sections.length}
+              <ActionMenu
+                ariaLabel={m.bench_section_move()}
+                actions={[
+                  {
+                    id: '',
+                    kind: 'checkbox',
+                    label: m.bench_section_default(),
+                    checked:
+                      !$personal.memberships[
+                        benchMembershipKey(row.connection || $connectionId, row.id)
+                      ],
+                  },
+                  ...$personal.sections.map((section) => ({
+                    id: section.id,
+                    kind: 'checkbox' as const,
+                    label: section.name,
+                    checked:
+                      $personal.memberships[
+                        benchMembershipKey(row.connection || $connectionId, row.id)
+                      ] === section.id,
+                  })),
+                ]}
+                onAction={(section) => assignSection(row.connection, row.id, section)}
+              />
+            {/if}
             {#if !row.connection}
               {@const pinLabel = row.pinned
                 ? m.workspace_card_unpin_ariaLabel()
@@ -336,7 +489,7 @@
                 size="icon-compact"
                 title={pinLabel}
                 aria-label={pinLabel}
-                class="absolute right-1 bg-sidebar opacity-0 pointer-events-none group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:opacity-100"
+                class="bg-sidebar opacity-0 pointer-events-none group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:opacity-100"
                 onclick={() => store.dispatch(togglePinWorkspace(row.id))}
               >
                 <Fa icon={faThumbtack} size="xs" />

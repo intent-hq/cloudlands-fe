@@ -15,6 +15,8 @@ import {
   type MachineRailSession,
 } from '../shared/types/machine-rail';
 
+export const benchWindows = new WeakSet<BrowserWindowType>();
+
 export interface WindowRail {
   /** The frame's machines in rail order; empty only before it opens or once it closed. */
   machineIds: string[];
@@ -49,7 +51,9 @@ export function setMachineRailEnabledFlag(next: boolean): void {
  * while the standalone frame rail is shown (`enabled` and 2+ machines).
  */
 export function getWindowMachineInsetPx(window: BrowserWindowType): number {
-  return enabled && readWindowRail(window).machineIds.length > 1 ? MACHINE_RAIL_WIDTH_PX : 0;
+  return enabled && !benchWindows.has(window) && readWindowRail(window).machineIds.length > 1
+    ? MACHINE_RAIL_WIDTH_PX
+    : 0;
 }
 
 /** The frame's machines and the one it shows; empty for a window that is not an open frame. */

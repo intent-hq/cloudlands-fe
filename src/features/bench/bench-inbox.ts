@@ -3,11 +3,12 @@ import { WorkspaceStatus } from '$shared/types';
 import { selectWorkspaceItems } from '$store/renderer/slices/workspace/workspace-selectors';
 import { selectAllWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
 import { selectPermissionRequests } from '$store/renderer/slices/permission/permission-selectors';
-import { selectHomeSetAsideWorkspaceIds } from '$features/home/home-workspaces-selectors';
+import { selectHomePersistenceScope } from '$features/home/home-workspaces-selectors';
 import { getHomeAttentionRequests } from '$features/home/home-attention';
 
 export const selectBenchInbox = store.createSelector((state) => {
-  const aside = new Set(selectHomeSetAsideWorkspaceIds.select(state));
+  const triage = state.benchInbox;
+  const records = triage.scope === selectHomePersistenceScope.select(state) ? triage.records : {};
   const permissions = selectPermissionRequests.select(state);
   return selectWorkspaceItems
     .select(state)
@@ -21,13 +22,51 @@ export const selectBenchInbox = store.createSelector((state) => {
       const count = requests.length + approvals.length;
       return {
         workspace,
-        count,
-        aside: aside.has(workspace.id),
-        agentId: approvals[0]?.sessionId ?? requests[0]?.agentId,
-        update:
-          workspace.attention === 'review_required' ||
-          workspace.displayStatus === 'complete' ||
-          workspace.displayStatus === 'pr_ready',
+        events: [
+          ...approvals.map((approval) => ({
+            id: JSON.stringify([workspace.id, 'approval', approval.requestId]),
+            kind: 'approval',
+            agentId: approval.sessionId,
+            reason: approval.title,
+          })),
+          ...requests
+            .filter(
+              (request) => !approvals.some((approval) => approval.sessionId === request.agentId),
+            )
+            .map((request) => ({
+              id: JSON.stringify([
+                workspace.id,
+                request.agentId,
+                request.kind,
+                request.questionMessageId,
+                request.timestamp,
+                request.reason,
+              ]),
+              kind: request.kind,
+              agentId: request.agentId,
+              reason: request.reason ?? request.agentName,
+            })),
+          ...(!count &&
+          (workspace.attention === 'review_required' ||
+            workspace.displayStatus === 'complete' ||
+            workspace.displayStatus === 'pr_ready')
+            ? [
+                {
+                  id: JSON.stringify([
+                    workspace.id,
+                    workspace.attention,
+                    workspace.displayStatus,
+                    workspace.statusMessage,
+                  ]),
+                  kind: 'update',
+                  agentId: undefined,
+                  reason: workspace.statusMessage,
+                },
+              ]
+            : []),
+        ]
+          .filter((event) => event.kind === 'approval' || records[event.id] !== 0)
+          .map((event) => ({ ...event, snoozed: (records[event.id] ?? 0) > 0 })),
       };
     });
 });

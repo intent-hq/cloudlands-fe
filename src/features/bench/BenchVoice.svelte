@@ -26,6 +26,7 @@
   const provider = selectHasResolvableProvider();
   let identity: string | null = null;
   let target: string | undefined;
+  let connection: string | null = null;
   function currentThread() {
     const threads = selectChiefThreads.select(store.state);
     const selected = selectChiefActiveAgentId.select(store.state);
@@ -39,6 +40,7 @@
   function captureContext(): AssistantVoiceContext | null {
     identity = selectPrincipalActionContext.select(store.state);
     target = currentThread();
+    connection = selectCurrentConnectionId.select(store.state);
     const workspace = selectWorkspaceById.select(store.state, workspaceId);
     if (!workspace) return null;
     const tab = selectActiveTab.select(store.state, workspaceId);
@@ -52,7 +54,12 @@
     };
   }
   function valid(context: AssistantVoiceContext | null) {
-    if (!identity || identity !== selectPrincipalActionContext.select(store.state)) return false;
+    if (
+      !identity ||
+      identity !== selectPrincipalActionContext.select(store.state) ||
+      connection !== selectCurrentConnectionId.select(store.state)
+    )
+      return false;
     if (!context) return true;
     const { workspaceId: id, panelId, tabId } = context;
     if (
@@ -72,8 +79,9 @@
     );
   }
   async function send(text: string, context: AssistantVoiceContext | null) {
+    if (!valid(context)) throw new Error('Assistant context changed');
     onAssistant();
-    for (let i = 0; i < 50 && !currentThread(); i++)
+    for (let i = 0; i < 50 && !currentThread() && valid(context); i++)
       await new Promise((resolve) => setTimeout(resolve, 100));
     const thread = currentThread();
     if (!thread || (target && target !== thread) || !valid(context))

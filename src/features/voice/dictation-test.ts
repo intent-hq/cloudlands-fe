@@ -64,6 +64,8 @@ export interface DictationTestDeps {
   /** Selected input device; read at start so a new selection applies to the next test. */
   deviceId: () => string | null;
   onState: (state: DictationTestState) => void;
+  /** Calling surface; Assistant capture is not a settings diagnostic test. */
+  source?: 'settings-test' | 'assistant';
   transcribe?: typeof transcribeWithSelectedEngine;
   createRecorder?: (
     options: VoiceRecorderOptions,
@@ -108,7 +110,7 @@ export function createDictationTest(deps: DictationTestDeps) {
     if (result.durationMs < PTT_MIN_RECORDING_MS) {
       logDictationEvent('capture.discarded', {
         requestId,
-        source: 'settings-test',
+        source: deps.source ?? 'settings-test',
         reason: 'too-short',
         durationMs: result.durationMs,
       });
@@ -154,7 +156,13 @@ export function createDictationTest(deps: DictationTestDeps) {
   }
 
   function start() {
-    if (state.phase === 'starting' || state.phase === 'recording') return;
+    if (
+      disposed ||
+      state.phase === 'starting' ||
+      state.phase === 'recording' ||
+      state.phase === 'transcribing'
+    )
+      return;
     if (!(deps.isSupported ?? isVoiceRecordingSupported)()) {
       set({ phase: 'error', kind: 'unsupported' });
       return;
@@ -165,7 +173,7 @@ export function createDictationTest(deps: DictationTestDeps) {
     let startedAt = 0;
     const next = createRecorder({
       deviceId: deps.deviceId(),
-      source: 'settings-test',
+      source: deps.source ?? 'settings-test',
       maxDurationMs: DICTATION_TEST_MAX_RECORDING_MS,
       onLevels: (levels) => {
         if (attempt !== generation || state.phase !== 'recording') return;
@@ -227,7 +235,7 @@ export function createDictationTest(deps: DictationTestDeps) {
     if (state.phase === 'transcribing') {
       logDictationEvent('transcribe.cancelled', {
         requestId: state.requestId,
-        source: 'settings-test',
+        source: deps.source ?? 'settings-test',
         outcome: 'user-cancelled',
       });
     }

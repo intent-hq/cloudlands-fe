@@ -62,6 +62,7 @@ import {
   addMachineToFrame,
   getMachineRailSession,
   isFrameEmptied,
+  benchWindows,
   isMachineRailEnabled,
   openFrameMachines,
   selectFrameMachine,
@@ -622,7 +623,7 @@ function frameFromWindow(window: BrowserWindowType): FrameSession | null {
         : null) ?? restoredRoute(id);
     if (!route || !isRestorableRoute(route)) return { id };
     // In-app navigation can omit the query without changing the window's mode.
-    if (renderer && benchFrames.has(renderer)) {
+    if (benchWindows.has(window)) {
       const target = new URL(route, 'app://workspaces');
       target.searchParams.set('bench', '1');
       return { id, route: `${target.pathname}${target.search}` };
@@ -833,15 +834,11 @@ async function createFrameWindow(opts: {
   if (opts.isFullScreen) window.setFullScreen(true);
   else if (opts.maximize) window.maximize();
   // The rail owner loads the frame page itself, once the shown machine has loaded.
-  const contents = openFrameMachines(window, opts.machines, opts.selectedId);
   const selectedRoute = opts.machines.find((machine) => machine.id === opts.selectedId)?.route;
-  if (
-    contents &&
-    selectedRoute &&
-    new URLSearchParams(selectedRoute.split('?')[1]).get('bench') === '1'
-  ) {
-    benchFrames.add(contents);
+  if (selectedRoute && new URLSearchParams(selectedRoute.split('?')[1]).get('bench') === '1') {
+    benchWindows.add(window);
   }
+  const contents = openFrameMachines(window, opts.machines, opts.selectedId);
   return { window, contents };
 }
 
@@ -863,7 +860,7 @@ export async function openMachineFrame(opts: {
   for (const window of getAppWindows()) {
     if (window.isDestroyed()) continue;
     const contents = rendererFor(window, opts.machineId);
-    if (!contents || contents.isDestroyed() || !benchFrames.has(contents)) continue;
+    if (!contents || contents.isDestroyed() || !benchWindows.has(window)) continue;
     opened = { window, contents };
     break;
   }
@@ -1176,8 +1173,6 @@ function showInFrame(
 export async function openOrFocusWindowsForBackend(backendId: string): Promise<void> {
   await openOrFocusMachine(backendId, true);
 }
-
-const benchFrames = new WeakSet<Electron.WebContents>();
 
 export async function openOrFocusBench(backendId: string, workspaceId: string): Promise<void> {
   const opened = await openMachineFrame({
