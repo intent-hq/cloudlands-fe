@@ -37,6 +37,7 @@ import {
   providerOrderHydrationStarted,
   providerOrderSupportReceived,
 } from '../../provider-settings/provider-settings-slice';
+import { workspaceCatalogSettingsHydrated } from '../../provider-catalog/provider-catalog-slice';
 
 const logger = createLogger('SettingsHydrationSaga');
 
@@ -75,6 +76,7 @@ function* readSettingsSnapshotSaga() {
         // The shared apply seam emits hydration actions only. It never calls
         // settings.update, so the boot snapshot cannot echo back into persistence.
         return {
+          settings,
           changes,
           revision: snapshot.revision,
           fastModeSupported: settings.some(
@@ -111,6 +113,7 @@ export function* hydrateSettingsOnceSaga() {
   const snapshot = yield* call(readSettingsSnapshotSaga);
   if (snapshot) {
     yield* call(applySettingsChanges, snapshot.changes, snapshot.revision);
+    yield* put(workspaceCatalogSettingsHydrated(snapshot.settings));
     if (!snapshot.changes.some(({ path }) => path === SETUP_SCRIPT_BANNER_SETTINGS_PATH)) {
       yield* put(setupScriptBannerHydrationSettled());
     }

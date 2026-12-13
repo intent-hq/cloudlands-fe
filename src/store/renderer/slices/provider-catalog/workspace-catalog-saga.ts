@@ -23,6 +23,8 @@ import {
   ensureWorkspaceCatalogRequested,
   workspaceCatalogReceived,
   workspaceCatalogInvalidated,
+  workspaceCatalogSettingsHydrated,
+  workspaceCatalogSpecialistsInvalidated,
   workspaceCatalogUpdated,
   workspaceCatalogEventReceived,
 } from './provider-catalog-slice';
@@ -38,7 +40,12 @@ import type {
   WorkspaceCatalogSnapshot,
   WorkspaceCatalogUpdate,
 } from './provider-catalog-types';
-import type { AppliedSettingChange } from '$lib/client/app-client';
+import type {
+  AppliedSettingChange,
+  SettingDefinitionWithValue,
+  SpecialistDef,
+  SpecialistImportDiagnostic,
+} from '$lib/client/app-client';
 import { applyWorkspaceCatalogUpdate } from './workspace-catalog-updates';
 import { selectProviderStatusMap } from '../agent-availability/agent-availability-selectors';
 import { removeWorkspaceEntity } from '../workspace/workspace-slice';
@@ -65,10 +72,68 @@ const ALL_RESOURCES: WorkspaceCatalogResource[] = [
   'readiness',
   'mcp',
 ];
+const SPECIALIST_INVALIDATING_SETTING_PATHS = new Set([
+  'specialists.dir',
+  'model.defaultProvider',
+  'model.providerDefaults',
+  'model.default',
+  'model.defaultReasoningEffort',
+]);
+type CachedSettings = {
+  epoch: number;
+  settings: SettingDefinitionWithValue[];
+};
+type CachedSpecialists = {
+  epoch: number;
+  specialists: SpecialistDef[];
+  importDiagnostics?: SpecialistImportDiagnostic[];
+};
 type Reads = {
   queued: Map<string, Set<WorkspaceCatalogResource>>;
   pending: Map<string, WorkspaceCatalogUpdate[]>;
+  fromEnsure: Set<string>;
+  explicit: Set<string>;
+  cachedSettings: CachedSettings | null;
+  cachedSpecialists: Map<string, CachedSpecialists>;
+  settingsVersion: number;
+  specialistsVersion: number;
 };
+
+function patchCachedSettings(reads: Reads, changes: readonly AppliedSettingChange[]): void {
+  reads.settingsVersion += 1;
+  if (!reads.cachedSettings) return;
+  if (changes.length === 0) {
+    reads.cachedSettings = null;
+    return;
+  }
+  const byPath = new Map(changes.map((change) => [change.path, change]));
+  const known = new Set(reads.cachedSettings.settings.map((setting) => setting.path));
+  for (const path of byPath.keys()) {
+    if (!known.has(path)) {
+      reads.cachedSettings = null;
+      return;
+    }
+  }
+  reads.cachedSettings = {
+    epoch: reads.cachedSettings.epoch,
+    settings: reads.cachedSettings.settings.map((setting) => {
+      const change = byPath.get(setting.path);
+      return change
+        ? {
+            ...setting,
+            value: change.value,
+            ...(change.origin ? { origin: change.origin } : {}),
+          }
+        : setting;
+    }),
+  };
+}
+
+function invalidateCachedSpecialists(reads: Reads, workspaceId?: string): void {
+  reads.specialistsVersion += 1;
+  if (workspaceId) reads.cachedSpecialists.delete(workspaceId);
+  else reads.cachedSpecialists.clear();
+}
 type CatalogAction =
   | ReturnType<typeof workspaceCatalogRequested>
   | ReturnType<typeof workspaceUnmounted>
@@ -93,10 +158,17 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
   const [workspaceId] = action.payload;
   const epoch = yield* selectWorkspaceCatalogEpoch.effect();
   const previous = yield* selectWorkspaceCatalog.effect(workspaceId);
+  const forceRefresh = Boolean(previous) || reads.explicit.delete(workspaceId);
   const resources = previous
     ? (reads.queued.get(workspaceId) ?? new Set(ALL_RESOURCES))
     : new Set(ALL_RESOURCES);
   reads.queued.delete(workspaceId);
+  const cachedSettings =
+    !forceRefresh && reads.cachedSettings?.epoch === epoch ? reads.cachedSettings.settings : null;
+  const cachedSpecEntry = !forceRefresh ? reads.cachedSpecialists.get(workspaceId) : undefined;
+  const cachedSpecialists = cachedSpecEntry?.epoch === epoch ? cachedSpecEntry : null;
+  const settingsVersionAtStart = reads.settingsVersion;
+  const specialistsVersionAtStart = reads.specialistsVersion;
   const updates: WorkspaceCatalogUpdate[] = [];
   reads.pending.set(workspaceId, updates);
   let active = true;
@@ -112,7 +184,10 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
               result.catalog = catalog;
             }),
           resources.has('settings') &&
-            appClient.settings.list(workspaceId).then((settings) => {
+            (cachedSettings
+              ? Promise.resolve([...cachedSettings])
+              : appClient.settings.list(workspaceId)
+            ).then((settings) => {
               result.settings = settings;
             }),
           resources.has('settings') &&
@@ -125,11 +200,20 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
               },
             ),
           resources.has('specialists') &&
-            (appClient.specialists.listCatalog
-              ? appClient.specialists.listCatalog(undefined, workspaceId, { includeProject: true })
-              : appClient.specialists
-                  .list(undefined, workspaceId)
-                  .then((specialists) => ({ specialists, importDiagnostics: undefined }))
+            (cachedSpecialists
+              ? Promise.resolve({
+                  specialists: [...cachedSpecialists.specialists],
+                  importDiagnostics: cachedSpecialists.importDiagnostics
+                    ? [...cachedSpecialists.importDiagnostics]
+                    : undefined,
+                })
+              : appClient.specialists.listCatalog
+                ? appClient.specialists.listCatalog(undefined, workspaceId, {
+                    includeProject: true,
+                  })
+                : appClient.specialists
+                    .list(undefined, workspaceId)
+                    .then((specialists) => ({ specialists, importDiagnostics: undefined }))
             ).then(({ specialists, importDiagnostics }) => {
               result.specialists = specialists;
               result.importDiagnostics = importDiagnostics;
@@ -195,8 +279,32 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
     let snapshot = { ...current, ...patch } as WorkspaceCatalogSnapshot;
     for (const update of updates) snapshot = applyWorkspaceCatalogUpdate(snapshot, update);
     yield* put(workspaceCatalogReceived(workspaceId, snapshot, epoch));
-    if (epoch === (yield* selectWorkspaceCatalogEpoch.effect()) && resources.has('mcp')) {
-      yield* publishDisabled(workspaceId, snapshot);
+    const currentEpoch = yield* selectWorkspaceCatalogEpoch.effect();
+    if (epoch === currentEpoch) {
+      if (
+        resources.has('settings') &&
+        !cachedSettings &&
+        snapshot.settings.length > 0 &&
+        reads.settingsVersion === settingsVersionAtStart
+      ) {
+        reads.cachedSettings = { epoch, settings: [...snapshot.settings] };
+      }
+      if (
+        resources.has('specialists') &&
+        !cachedSpecialists &&
+        reads.specialistsVersion === specialistsVersionAtStart
+      ) {
+        reads.cachedSpecialists.set(workspaceId, {
+          epoch,
+          specialists: [...snapshot.specialists],
+          importDiagnostics: snapshot.importDiagnostics
+            ? [...snapshot.importDiagnostics]
+            : undefined,
+        });
+      }
+      if (resources.has('mcp')) {
+        yield* publishDisabled(workspaceId, snapshot);
+      }
     }
   } catch (error) {
     const queued = reads.queued.get(workspaceId) ?? new Set<WorkspaceCatalogResource>();
@@ -217,6 +325,7 @@ function* ensureCatalog(reads: Reads, action: ReturnType<typeof ensureWorkspaceC
   const [workspaceId] = action.payload;
   if (!workspaceId || reads.pending.has(workspaceId)) return;
   if (yield* selectWorkspaceCatalogFresh.effect(workspaceId)) return;
+  reads.fromEnsure.add(workspaceId);
   yield* put(workspaceCatalogRequested(workspaceId));
 }
 function* refreshMountedCatalogs(resources?: WorkspaceCatalogResource[]) {
@@ -278,24 +387,41 @@ function* onEvent(
   ];
   const scope =
     event.workspaceId || (typeof data?.workspaceId === 'string' ? data.workspaceId : undefined);
+  const eventType = event.type as string;
+  const settingsChanges =
+    eventType === 'settings:changed' && Array.isArray(data?.changes)
+      ? data.changes.filter(
+          (change): change is AppliedSettingChange =>
+            !!change &&
+            typeof change === 'object' &&
+            typeof change.path === 'string' &&
+            'value' in change,
+        )
+      : [];
+  if (eventType === 'settings:changed') {
+    patchCachedSettings(reads, settingsChanges);
+    if (
+      settingsChanges.length === 0 ||
+      settingsChanges.some((change) => SPECIALIST_INVALIDATING_SETTING_PATHS.has(change.path))
+    ) {
+      invalidateCachedSpecialists(reads);
+    }
+  } else if (
+    (eventType === 'specialists:changed' || eventType === 'skills:changed') &&
+    typeof data?.agentId !== 'string'
+  ) {
+    invalidateCachedSpecialists(reads, scope);
+  }
   const targets = scope ? mounted.filter((id) => id === scope) : mounted;
   // A remote agent's machine reported a different catalog (§5.34).
-  if ((event.type as string) === 'skills:changed' && scope && typeof data?.agentId === 'string') {
+  if (eventType === 'skills:changed' && scope && typeof data?.agentId === 'string') {
     yield* put(agentSkillsChanged(scope, data.agentId));
   }
   for (const workspaceId of targets) {
     // WorkspaceEventType covers timeline events; daemon catalog events have additional names.
-    switch (event.type as string) {
+    switch (eventType) {
       case 'settings:changed': {
-        const changes = Array.isArray(data?.changes)
-          ? data.changes.filter(
-              (change): change is AppliedSettingChange =>
-                !!change &&
-                typeof change === 'object' &&
-                typeof change.path === 'string' &&
-                'value' in change,
-            )
-          : [];
+        const changes = settingsChanges;
         if (!changes.length) {
           // Missing deltas cannot update definitions, but do not invalidate unrelated resources.
           yield* put(workspaceCatalogRequested(workspaceId, ['settings']));
@@ -400,7 +526,7 @@ function* onConfirmedToggle(
     });
 }
 
-function* watchReconnects(seen: Set<string>) {
+function* watchReconnects(reads: Reads, seen: Set<string>) {
   const channel = eventChannel<true>(
     (emit) => onBackendReconnected(() => emit(true)),
     buffers.sliding(1),
@@ -409,6 +535,9 @@ function* watchReconnects(seen: Set<string>) {
     while (true) {
       yield* take(channel);
       seen.clear();
+      reads.cachedSettings = null;
+      reads.settingsVersion += 1;
+      invalidateCachedSpecialists(reads);
       invalidateProviderDiscovery();
       yield* put(workspaceCatalogInvalidated(true));
       yield* refreshMountedCatalogs();
@@ -419,7 +548,16 @@ function* watchReconnects(seen: Set<string>) {
 }
 
 export function* workspaceCatalogSaga() {
-  const reads: Reads = { queued: new Map(), pending: new Map() };
+  const reads: Reads = {
+    queued: new Map(),
+    pending: new Map(),
+    fromEnsure: new Set(),
+    explicit: new Set(),
+    cachedSettings: null,
+    cachedSpecialists: new Map(),
+    settingsVersion: 0,
+    specialistsVersion: 0,
+  };
   const seen = new Set<string>();
   yield* takeSingleFlightInContext(
     [workspaceCatalogRequested, workspaceUnmounted, workspaceDeleted, removeWorkspaceEntity],
@@ -427,7 +565,15 @@ export function* workspaceCatalogSaga() {
       const [workspaceId] = action.payload;
       if (action.type !== workspaceCatalogRequested.type) {
         reads.queued.delete(workspaceId);
+        reads.fromEnsure.delete(workspaceId);
+        reads.explicit.delete(workspaceId);
+        if (action.type !== workspaceUnmounted.type) {
+          reads.cachedSpecialists.delete(workspaceId);
+        }
         return { context: workspaceId, cancel: true as const };
+      }
+      if (!reads.fromEnsure.delete(workspaceId)) {
+        reads.explicit.add(workspaceId);
       }
       const resources = reads.queued.get(workspaceId) ?? new Set<WorkspaceCatalogResource>();
       const [, requested] = (action as ReturnType<typeof workspaceCatalogRequested>).payload;
@@ -440,13 +586,26 @@ export function* workspaceCatalogSaga() {
   );
   yield* takeEvery(ensureWorkspaceCatalogRequested, ensureCatalog, reads);
   yield* takeEvery(workspaceMounted, onMount);
+  yield* takeEvery(workspaceCatalogSettingsHydrated, function* (action) {
+    const [settings] = action.payload;
+    if (!settings.length) return;
+    const epoch = yield* selectWorkspaceCatalogEpoch.effect();
+    reads.settingsVersion += 1;
+    reads.cachedSettings = { epoch, settings: [...settings] };
+  });
+  yield* takeEvery(workspaceCatalogSpecialistsInvalidated, function* (action) {
+    invalidateCachedSpecialists(reads, action.payload[0]);
+  });
   yield* takeEvery(hostExecutionConnectionChanged, function* () {
+    reads.cachedSettings = null;
+    reads.settingsVersion += 1;
+    invalidateCachedSpecialists(reads);
     invalidateProviderDiscovery();
     const mounted = yield* selectMountedWorkspaceIds.effect();
     for (const workspaceId of mounted) yield* put(workspaceCatalogRequested(workspaceId));
   });
   yield* takeEvery(workspaceCatalogEventReceived, onEvent, reads, seen);
   yield* takeEvery(setWorkspaceMcpServerDisabled, onConfirmedToggle, reads);
-  yield* fork(watchReconnects, seen);
+  yield* fork(watchReconnects, reads, seen);
   yield* fork(watchProviderReadiness);
 }

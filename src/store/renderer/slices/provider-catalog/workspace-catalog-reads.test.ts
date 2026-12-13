@@ -41,6 +41,8 @@ import {
 import {
   workspaceCatalogRequested,
   ensureWorkspaceCatalogRequested,
+  workspaceCatalogSettingsHydrated,
+  workspaceCatalogSpecialistsInvalidated,
 } from './provider-catalog-slice';
 
 const WS = 'catalog-probes';
@@ -820,5 +822,120 @@ describe('workspace catalog host probes through live clients', () => {
     store.dispatch(workspaceMounted(WS));
     await settle();
     expect(probes()).toHaveLength(4);
+  });
+
+  it('reuses cached settings.list across workspaces and cached specialist.list across remounts until invalidated', async () => {
+    const settingsCalls = () => backend.requests.filter((r) => r.method === 'settings.list');
+    const specialistCalls = () => backend.requests.filter((r) => r.method === 'specialist.list');
+
+    backend.onRequest('settings.list', () => ({
+      settings: [
+        { path: 'model.defaultProvider', value: 'codex', origin: 'default' },
+        { path: 'providers.order', value: ['codex'], origin: 'default' },
+      ],
+      revision: 1,
+    }));
+    backend.onRequest('specialist.list', (params: unknown) => {
+      const workspaceId = (params as { workspaceId?: string } | undefined)?.workspaceId;
+      return {
+        specialists: [
+          {
+            id: `spec-${workspaceId ?? 'global'}`,
+            name: 'Spec',
+            description: '',
+            source: 'project',
+          },
+        ],
+      };
+    });
+
+    store.dispatch(workspaceMounted('ws-a'));
+    await settle();
+    expect(settingsCalls()).toHaveLength(1);
+    expect(specialistCalls()).toHaveLength(1);
+
+    // Switching to another workspace reuses settings.list (0 extra calls) and reads ws-b's project specialists once.
+    store.dispatch(workspaceMounted('ws-b'));
+    await settle();
+    expect(settingsCalls()).toHaveLength(1);
+    expect(specialistCalls()).toHaveLength(2);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-b'].settings[0].value).toBe('codex');
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-b'].specialists[0].id).toBe('spec-ws-b');
+
+    // Unmounting and remounting ws-a reuses both cached settings.list (patched in place) and ws-a's cached specialist.list.
+    store.dispatch(workspaceUnmounted('ws-a'));
+    backend.pushEvent({
+      type: 'settings:changed',
+      workspaceId: '',
+      data: {
+        changes: [{ path: 'providers.order', value: ['claude-code', 'codex'], origin: 'file' }],
+        revision: 2,
+      },
+    });
+    await settle();
+    store.dispatch(workspaceMounted('ws-a'));
+    await settle();
+    expect(settingsCalls()).toHaveLength(1);
+    expect(specialistCalls()).toHaveLength(2);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-a'].settings[1]).toMatchObject({
+      value: ['claude-code', 'codex'],
+      origin: 'file',
+    });
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-a'].specialists[0].id).toBe('spec-ws-a');
+
+    // A specialists:changed event while ws-a is unmounted invalidates ws-a's cache for the next mount.
+    store.dispatch(workspaceUnmounted('ws-a'));
+    backend.onRequest('specialist.list', () => ({
+      specialists: [{ id: 'spec-ws-a-v2', name: 'Spec v2', description: '', source: 'project' }],
+    }));
+    backend.pushEvent({
+      type: 'specialists:changed',
+      workspaceId: 'ws-a',
+      data: { workspaceId: 'ws-a' },
+    });
+    await settle();
+    store.dispatch(workspaceMounted('ws-a'));
+    await settle();
+    expect(settingsCalls()).toHaveLength(1);
+    expect(specialistCalls()).toHaveLength(3);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-a'].specialists[0].id).toBe(
+      'spec-ws-a-v2',
+    );
+
+    // User-tier specialist invalidation clears unmounted workspace specialist caches too.
+    store.dispatch(workspaceUnmounted('ws-b'));
+    store.dispatch(workspaceCatalogSpecialistsInvalidated());
+    await settle();
+    store.dispatch(workspaceMounted('ws-b'));
+    await settle();
+    expect(settingsCalls()).toHaveLength(1);
+    expect(specialistCalls()).toHaveLength(4);
+  });
+
+  it('seeds settings cache from boot hydration so first workspace mount sends zero settings.list calls', async () => {
+    const settingsCalls = () => backend.requests.filter((r) => r.method === 'settings.list');
+
+    store.dispatch(
+      workspaceCatalogSettingsHydrated([
+        {
+          path: 'model.defaultProvider',
+          value: 'claude-code',
+          origin: 'file',
+          type: 'string',
+          label: 'Provider',
+          category: 'Providers',
+          description: '',
+          defaultValue: '',
+        },
+      ]),
+    );
+    await settle();
+
+    store.dispatch(workspaceMounted('ws-boot'));
+    await settle();
+    expect(settingsCalls()).toHaveLength(0);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-boot'].settings[0].value).toBe(
+      'claude-code',
+    );
   });
 });
