@@ -55,7 +55,8 @@
 
   const inbox = selectBenchInbox();
   const scope = selectHomePersistenceScope();
-  let selectedId = $state<string | null>(null);
+  let selection = $state.raw<{ id: string; unreadWorkspaceId?: string; owner: string | null } | null>(null);
+  const selectedId = $derived(selection?.id);
   let filter = $state<InboxFilter>('all');
   let trigger: HTMLElement | undefined;
   let preview = $state<HTMLDivElement>();
@@ -83,6 +84,7 @@
 
   function triage(id: string, until: number | null) {
     if (!$scope) return;
+    if (selectedId === id) selection = null;
     const undo = changeInboxTriage($scope, id, until);
     notify.undoable(m.bench_inbox_changed(), {
       undoLabel: m.bench_section_undo(),
@@ -91,7 +93,7 @@
   }
 
   async function closePreview() {
-    selectedId = null;
+    selection = null;
     await tick();
     trigger?.focus();
   }
@@ -99,7 +101,11 @@
   async function selectLocal(item: LocalInboxRow, source?: EventTarget | null) {
     trigger = source instanceof HTMLElement ? source : undefined;
     if (item.agentId) store.dispatch(setHomePreviewAgent(item.workspace.id, item.agentId));
-    selectedId = item.id;
+    selection = {
+      id: item.id,
+      unreadWorkspaceId: item.kind === 'unread' ? item.workspace.id : undefined,
+      owner: $scope,
+    };
     await tick();
     if (!trigger?.getClientRects().length) preview?.querySelector('button')?.focus();
   }
@@ -224,8 +230,15 @@
   const filteredRemote = $derived(visibleRemote.filter((item) => matchesFilter(item.kind)));
 
   const selected = $derived(allLocal.find((item) => item.id === selectedId));
+  // Viewing a reply clears its unread event while the conversation is still open.
+  const previewWorkspace = $derived(
+    selection && selection.owner === $scope
+      ? selected?.workspace ??
+        $inbox.find((item) => item.workspace.id === selection?.unreadWorkspaceId)?.workspace
+      : undefined,
+  );
   $effect(() => {
-    if (selectedId && !selected) selectedId = null;
+    if (selection && !previewWorkspace) selection = null;
   });
 
   const sections = $derived.by(() => {
@@ -289,6 +302,11 @@
     ) {
       return;
     }
+    if (event.key === 'Escape' && previewWorkspace) {
+      event.preventDefault();
+      void closePreview();
+      return;
+    }
     if (!orderedLocal.length) return;
     const currentIndex = selectedId ? orderedLocal.findIndex((item) => item.id === selectedId) : -1;
     if (event.key === 'j' || event.key === 'ArrowDown') {
@@ -305,9 +323,6 @@
     } else if (event.key === 'h' && selected) {
       event.preventDefault();
       triage(selected.id, later ? null : Date.now() + 3_600_000);
-    } else if (event.key === 'Escape' && selected) {
-      event.preventDefault();
-      void closePreview();
     }
   }
 </script>
@@ -335,10 +350,10 @@
 >
   <div
     bind:this={listPane}
-    class="flex min-h-0 min-w-0 flex-col border-border {selected
+    class="flex min-h-0 min-w-0 flex-col border-border {previewWorkspace
       ? 'w-96 shrink-0 border-r'
       : 'flex-1'}"
-    class:previewing={!!selected}
+    class:previewing={!!previewWorkspace}
   >
     <header class="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-2.5">
       <div class="flex items-center gap-2">
@@ -572,12 +587,12 @@
     </div>
   </div>
 
-  {#if selected}
+  {#if previewWorkspace}
     <div bind:this={preview} class="min-w-0 flex-1 bg-background">
-      {#key selected.workspace.id}
+      {#key previewWorkspace.id}
         <HomeWorkspaceDetail
           {onOpenConversation}
-          workspace={selected.workspace}
+          workspace={previewWorkspace}
           onclose={closePreview}
         />
       {/key}
