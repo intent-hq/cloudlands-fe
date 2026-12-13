@@ -266,6 +266,7 @@ type KeychainClientResult<T> =
  * remove only the legacy copy.
  */
 export interface KeychainClient {
+  readonly readOnly?: boolean;
   list(): Promise<KeychainClientResult<{ items: KeychainItem[]; sharedGroup?: string }>>;
   upsert(account: string, payload: string): Promise<KeychainClientResult<object>>;
   /** Create only, atomically in the helper. A duplicate returns the original bytes unchanged. */
@@ -293,7 +294,7 @@ function helperPathCandidates(): string[] {
     return [path.join(process.resourcesPath, 'keychain-helper', bundleBin)];
   }
   const devDir = process.env.INTENT_DEV_SYNC_DIR;
-  if (process.env.NODE_ENV === 'development' && devDir) {
+  if (isReadOnlyDevSync() && devDir) {
     if (!/^intent-dev-sync-[a-zA-Z0-9]{6}$/.test(devDir) || !safeStorage.isEncryptionAvailable()) {
       return [];
     }
@@ -433,6 +434,12 @@ export interface HelperClientOptions {
   service?: string;
 }
 
+export function isReadOnlyDevSync(): boolean {
+  return (
+    !app.isPackaged && process.env.NODE_ENV === 'development' && !!process.env.INTENT_DEV_SYNC_DIR
+  );
+}
+
 /** The real helper-backed client. Never throws — every failure is a result. */
 export function createHelperKeychainClient(options: HelperClientOptions = {}): KeychainClient {
   const platform = options.platform ?? process.platform;
@@ -480,6 +487,7 @@ export function createHelperKeychainClient(options: HelperClientOptions = {}): K
   }
 
   return {
+    readOnly: isReadOnlyDevSync(),
     async list() {
       const result = await invoke(['list']);
       if (!result.ok) return result;
@@ -727,6 +735,11 @@ export async function migrateLegacyGroupItems(
       winner = entry.shared;
     }
 
+    if (client.readOnly) {
+      outcome.items.push(winner);
+      continue;
+    }
+
     let upsertSucceeded = false;
     if (winner !== entry.shared) {
       // Legacy copy is authoritative: write it into the shared group first.
@@ -915,6 +928,7 @@ export async function reconcile(
   }
 
   async function push(account: string, record: KeychainSyncRecord): Promise<void> {
+    if (client.readOnly) return;
     // Pre-sync records carry the epoch-old clock 0 (see listSyncRecords).
     // Stamp them at push time so the keychain never holds a zero-clock item:
     // otherwise two machines that both hold differing zero-clock copies of
@@ -932,6 +946,7 @@ export async function reconcile(
   }
 
   async function purge(account: string): Promise<void> {
+    if (client.readOnly) return;
     const deleted = await client.delete(account);
     if (deleted.ok || deleted.code === 'not-found') {
       result.purged.push(account);

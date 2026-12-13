@@ -1133,6 +1133,33 @@ describe('reconcile with access-group migration', () => {
   const SHARED = 'TEAM12345X.dev.intentapp.backends';
   const LEGACY = 'TEAM12345X.dev.intentapp.cloudlands-fe.keychain-helper';
 
+  it('pulls the newest copy without migration, publishing local changes or purging expired records in read-only mode', async () => {
+    const newest = rec({ updatedAt: NOW });
+    const expired = tombstone({
+      host: 'old.local',
+      fingerprint: '01:02',
+      updatedAt: NOW - TOMBSTONE_TTL_MS - 1,
+    });
+    const { client, upserts, deletes } = fakeClient(
+      [
+        { ...item(rec()), group: SHARED },
+        { ...item(newest), group: LEGACY },
+        { ...item(expired), group: SHARED },
+      ],
+      { sharedGroup: SHARED },
+    );
+    const { adapter, applied } = fakeAdapter([
+      rec({ host: 'dev.local', fingerprint: '03:04' }),
+      tombstone({ host: 'forgotten.local', fingerprint: '05:06' }),
+    ]);
+    const result = await reconcile(adapter, { client: { ...client, readOnly: true }, now: NOW });
+    expect(result.status).toEqual({ state: 'active' });
+    expect(result.migrated).toEqual([]);
+    expect(applied).toEqual([{ account: ACCOUNT, record: newest }]);
+    expect(upserts).toEqual([]);
+    expect(deletes).toEqual([]);
+  });
+
   it('migrates legacy items before reconciling and reports them in the result', async () => {
     const record = rec();
     const { client, upserts, scopedDeletes } = fakeClient([{ ...item(record), group: LEGACY }], {

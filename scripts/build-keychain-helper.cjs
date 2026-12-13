@@ -29,10 +29,10 @@ const { binaryMatchesArchitecture } = require('./macos-native.cjs');
 const FE_DIR = path.resolve(__dirname, '..');
 const sourceFile = path.join(FE_DIR, 'resources/keychain/sync-helper.swift');
 const infoPlist = path.join(FE_DIR, 'resources/keychain/helper-info.plist');
-const destDir =
-  process.argv[2] === '--dev-output'
-    ? path.resolve(process.argv[3])
-    : path.join(FE_DIR, 'resources/keychain-helper');
+const readOnly = process.argv[2] === '--dev-output';
+const destDir = readOnly
+  ? path.resolve(process.argv[3])
+  : path.join(FE_DIR, 'resources/keychain-helper');
 const bundleDir = path.join(destDir, 'intent-keychain-helper.app');
 const bundlePlist = path.join(bundleDir, 'Contents', 'Info.plist');
 const destBin = path.join(bundleDir, 'Contents', 'MacOS', 'intent-keychain-helper');
@@ -52,6 +52,7 @@ try {
 }
 
 if (
+  !readOnly &&
   fs.existsSync(destBin) &&
   binaryMatchesArchitecture(destBin, process.arch) &&
   fs.existsSync(bundlePlist) &&
@@ -65,7 +66,8 @@ if (
 
 fs.mkdirSync(path.dirname(destBin), { recursive: true });
 console.log(`Compiling ${sourceFile} -> ${destBin}`);
-execFileSync('xcrun', ['swiftc', '-O', '-o', destBin, sourceFile], { stdio: 'inherit' });
+const flags = readOnly ? ['-D', 'INTENT_DEV_READ_ONLY'] : [];
+execFileSync('xcrun', ['swiftc', ...flags, '-O', '-o', destBin, sourceFile], { stdio: 'inherit' });
 fs.copyFileSync(infoPlist, bundlePlist);
 // Ad-hoc sign the bundle so it runs locally in dev. Without the restricted
 // entitlements the data-protection keychain rejects it and the helper reports

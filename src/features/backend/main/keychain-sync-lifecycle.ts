@@ -25,6 +25,7 @@ import { isIsolatedTestBuild } from '../../../main/isolated-test-profile';
 import { Logger } from '../../../shared/logger';
 import { getLocalPref } from '../../../main/local-prefs';
 import {
+  isReadOnlyDevSync,
   reconcile,
   type KeychainSyncStatus,
   type LocalSyncAdapter,
@@ -198,7 +199,7 @@ export function initKeychainSyncLifecycle(
       if (result.pulled.length > 0 || result.deletedLocally.length > 0) {
         await options.onRemoteApplied?.();
       }
-      if (options.guestAdapter && !disposed && (await isEnabled())) {
+      if (options.guestAdapter && !isReadOnlyDevSync() && !disposed && (await isEnabled())) {
         try {
           const guest = await runGuestReconcile(options.guestAdapter, {
             shouldAbort: async () => disposed || !(await isEnabled()),

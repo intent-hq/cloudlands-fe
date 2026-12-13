@@ -177,6 +177,12 @@ func runList() -> Never {
     emit(listEnvelope(items: items), exitCode: 0)
 }
 
+#if INTENT_DEV_READ_ONLY
+guard Array(CommandLine.arguments.dropFirst()) == ["list"] else {
+    fail("bad-arguments", "Development sync only supports listing saved hosts.")
+}
+runList()
+#else
 func readStdinPayload() -> Data {
     let input = FileHandle.standardInput.readDataToEndOfFile()
     guard let object = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
@@ -288,3 +294,4 @@ case "delete":
 default:
     fail("bad-arguments", "unknown subcommand \"\(command)\" (expected list, upsert, or delete)")
 }
+#endif

@@ -5,7 +5,7 @@
  * Usage:
  *   node scripts/dev-launcher.mjs                     # Regular dev mode
  *   node scripts/dev-launcher.mjs --cdp               # CDP debug mode
- *   node scripts/dev-launcher.mjs --keychain-sync     # Two-way macOS sync with CSC_NAME and KEYCHAIN_HELPER_PROVISIONING_PROFILE
+ *   node scripts/dev-launcher.mjs --keychain-sync     # Read-only host sync with CSC_NAME and KEYCHAIN_HELPER_PROVISIONING_PROFILE
  *   node scripts/dev-launcher.mjs --name "Frontend"   # Named instance (shows in title bar)
  */
 
@@ -311,6 +311,7 @@ async function prepareDevSync() {
   process.env.REQUIRE_SHARED_KEYCHAIN_GROUP = '1';
   await signKeychainHelper(join(dir, 'intent-keychain-helper.app'), identity);
   process.env.INTENT_DEV_SYNC_DIR = basename(dir);
+  console.log('Development Keychain sync is read-only for saved hosts. Guest sync is off.');
   delete process.env.REQUIRE_SHARED_KEYCHAIN_GROUP;
   delete process.env.KEYCHAIN_HELPER_PROVISIONING_PROFILE;
   delete process.env.CSC_NAME;
