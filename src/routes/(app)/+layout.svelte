@@ -966,7 +966,7 @@
 <TooltipProvider>
   <!-- Main Layout with Title Bar -->
   <div
-    class="panel-layout-container relative h-screen w-screen overflow-hidden bg-transparent text-foreground flex flex-col"
+    class="panel-layout-container relative h-screen w-screen overflow-clip bg-transparent text-foreground flex flex-col"
     style:background-image={applicationShellTint}
     data-shell-opaque={!$shellTransparencyEnabled$ || undefined}
     aria-label={m.layout_appShell_shell_ariaLabel()}
@@ -983,10 +983,10 @@
         <!-- Workspace content area -->
         <div class="workspace-frame relative mr-2 flex min-h-0 min-w-0 flex-1 bg-transparent">
           <main
-            class="workspace-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-sidebar border border-border shadow-sm"
+            class="workspace-main flex min-h-0 min-w-0 flex-1 flex-col overflow-clip rounded-xl bg-sidebar border border-border shadow-sm"
             aria-label={m.layout_appShell_mainContent_ariaLabel()}
           >
-            <div class="flex-1 min-h-0 overflow-hidden">
+            <div class="flex-1 min-h-0 overflow-clip">
               <!-- intent-web with no machine yet: Settings stays reachable to add one. -->
               {#if showsNoBackendScreen($noBackendBound$, $page.url.pathname)}
                 <NoBackendScreen />

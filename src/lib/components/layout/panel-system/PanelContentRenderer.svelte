@@ -121,7 +121,7 @@
   }
 </script>
 
-<div class="panel-content-renderer h-full w-full overflow-hidden">
+<div class="panel-content-renderer h-full w-full overflow-clip">
   {#if !mountGate.ready}
     <!-- Staged first mount: the panel chrome is already painted. -->
   {:else if tabTypeDef}

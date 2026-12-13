@@ -15,7 +15,7 @@
 </script>
 
 {#if loadError}
-  <div class="h-full min-h-0 w-full overflow-hidden" data-workspace-terminal-state={loadError.kind}>
+  <div class="h-full min-h-0 w-full overflow-clip" data-workspace-terminal-state={loadError.kind}>
     <ResourceNotFound
       kind={loadError.kind}
       {resourceLabel}

@@ -800,7 +800,7 @@
 <div
   bind:this={sidebarElement}
   class={cn(
-    'flex h-full min-w-0 flex-col overflow-hidden',
+    'flex h-full min-w-0 flex-col overflow-clip',
     panelOnly ? 'bg-transparent' : 'bg-sidebar',
     className,
   )}
@@ -819,8 +819,10 @@
   </div>
   <div
     class={cn(
-      'relative flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden',
-      !panelOnly && visibleTabIds.length > 1 ? 'overflow-y-auto' : 'overflow-y-hidden',
+      'relative flex min-h-0 flex-1 flex-col gap-2',
+      !panelOnly && visibleTabIds.length > 1
+        ? 'overflow-x-hidden overflow-y-auto'
+        : 'overflow-clip',
       !panelOnly && 'mx-3 mt-2 mb-3',
     )}
     data-sidebar-panels
