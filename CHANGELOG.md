@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.464.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.5...v2.464.6) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** restrict selection comments to agent and user text ([#5813](https://github.com/intent-hq/cloudlands-fe/issues/5813)) ([7ce7d5f](https://github.com/intent-hq/cloudlands-fe/commit/7ce7d5f367162a5537569ef52a1fcb3450418ca8))
+
 ## [2.464.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.4...v2.464.5) (2026-12-13)
 
 
