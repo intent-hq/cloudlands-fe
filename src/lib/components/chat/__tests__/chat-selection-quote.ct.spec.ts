@@ -461,3 +461,93 @@ test('ignores UI chrome selections ("Worked for", "2 updates", collapsed tool ro
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
 });
+
+test('allows commenting on suggested prompts and agent attention reasons without accidentally sending on drag-select', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(ChatPanelComposerGeometryHost, {
+    hooksConfig,
+    props: {
+      width: 660,
+      height: 700,
+      suggestions: true,
+      submissionSupport: true,
+    },
+  });
+  await page.evaluate(() => document.fonts.ready);
+
+  const popover = page.getByTestId('chat-selection-quote-popover');
+  const quotePreview = page.getByTestId('chat-selection-quote-preview');
+  const promptText = component.locator('[data-suggested-prompt-text]').first();
+  await expect(promptText).toBeVisible();
+  await expect(promptText).toContainText('Review the layout.');
+
+  // Drag-selecting text on a suggested prompt opens the comment popover without sending the prompt.
+  const box = await promptText.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + 4, box!.y + box!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + Math.min(box!.width - 4, 95), box!.y + box!.height / 2, {
+    steps: 6,
+  });
+  await page.mouse.up();
+
+  await expect(popover).toBeVisible();
+  await expect(quotePreview).toContainText('Review');
+  await expect(component.locator('[data-message-role="user"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+
+  // Selecting only a shortcut hint (<kbd>) does NOT open the comment popover.
+  const hint = component.locator('[data-suggested-prompt-hint]').first();
+  if ((await hint.count()) > 0) {
+    await hint.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+    await expect(popover).toHaveCount(0);
+  }
+});
+
+test('allows commenting on agent discussion-request reason text while ignoring its notice title', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(ChatPanelComposerGeometryHost, {
+    hooksConfig,
+    props: {
+      width: 660,
+      height: 700,
+      historyNotice: 'discussion-request',
+      submissionSupport: true,
+    },
+  });
+  await page.evaluate(() => document.fonts.ready);
+
+  const popover = page.getByTestId('chat-selection-quote-popover');
+  const quotePreview = page.getByTestId('chat-selection-quote-preview');
+  const noticeLabel = component.locator('[data-chat-notice-label]').first();
+  const noticeReason = component.locator('[data-chat-notice-reason]').first();
+  await expect(noticeReason).toBeVisible();
+
+  await noticeLabel.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
+  await expect(popover).toHaveCount(0);
+
+  await selectSubstring(noticeReason, 'Native accessibility checks');
+  await expect(popover).toBeVisible();
+  await expect(quotePreview).toContainText('Native accessibility checks');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+});
