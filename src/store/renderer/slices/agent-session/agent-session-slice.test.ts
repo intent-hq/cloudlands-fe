@@ -1,5 +1,6 @@
 import { principalContextChanged, principalIdentityChanged } from '../principal/principal-slice';
 import { connectionStatusChanged } from '../daemon-health/daemon-health-slice';
+import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
 import { describe, expect, it } from 'vitest';
 import {
   AgentStatus,
@@ -4935,6 +4936,114 @@ describe('agent-session selectors', () => {
       // Tail rows still win, and unknown ids still miss.
       expect(selectAgentMessageById.select(state, 'a1', 'm-tail')).toEqual(tailRow);
       expect(selectAgentMessageById.select(state, 'a1', 'nope')).toBeUndefined();
+    });
+
+    it('falls back to active daemon-condensed timeline items and hydrated range messages', () => {
+      const tailRow = makeMessage('m-tail');
+      const olderRequest = makeUniqueMessage('m-cond-req', 'user', '2024-01-01T00:00:00.000Z');
+      const olderReply = makeUniqueMessage('m-cond-reply', 'assistant', '2024-01-01T00:00:01.000Z');
+      const liveUpdate = makeUniqueMessage('m-cond-live', 'assistant', '2024-01-01T00:00:02.000Z');
+      const noticeRow = makeUniqueMessage('m-cond-notice', 'system', '2024-01-01T00:00:03.000Z');
+      const groupMsg = makeUniqueMessage('m-cond-group', 'assistant', '2024-01-01T00:00:04.000Z');
+      const session = makeSession('a1', 'ws-1', { messages: [tailRow] });
+      const base = storeWith({ byAgentId: { a1: session } });
+      const activeState = {
+        ...base,
+        condensedTimeline: {
+          byAgentId: {
+            a1: {
+              active: true,
+              classifierVersion: 1,
+              items: createCollection('id', [
+                {
+                  kind: 'request',
+                  id: 'req-1',
+                  startSeq: 0,
+                  endSeq: 0,
+                  message: olderRequest,
+                },
+                {
+                  kind: 'reply',
+                  id: 'rep-1',
+                  startSeq: 1,
+                  endSeq: 1,
+                  messages: [olderReply],
+                },
+                {
+                  kind: 'updates',
+                  id: 'upd-1',
+                  startSeq: 2,
+                  endSeq: 3,
+                  totalSectionCount: 1,
+                  visibleUpdateCount: 1,
+                  failureCount: 0,
+                  recentSenders: [],
+                  otherSenderCount: 0,
+                  firstTimestamp: '2024-01-01T00:00:02.000Z',
+                  lastTimestamp: '2024-01-01T00:00:02.000Z',
+                  liveSection: {
+                    id: 'sec-live',
+                    startSeq: 2,
+                    endSeq: 2,
+                    kind: 'hook',
+                    sender: { kind: 'hook', label: 'Watch' },
+                    message: liveUpdate,
+                  },
+                },
+                {
+                  kind: 'notice',
+                  id: 'not-1',
+                  startSeq: 4,
+                  endSeq: 4,
+                  noticeKind: 'turn-failure',
+                  message: noticeRow,
+                },
+              ]),
+              totalMessages: 5,
+              hasOlder: false,
+              nextToken: null,
+              prevToken: null,
+              turnInFlight: false,
+              fetchingOlder: false,
+              fetchingNewer: false,
+              fetchingSeek: false,
+              olderBlocked: false,
+              newerBlocked: false,
+              discardEpoch: 0,
+              seekTarget: null,
+              groupsByKey: {},
+              messagesByRangeKey: {
+                '2:3': {
+                  status: 'loaded',
+                  messages: createCollection('id', [groupMsg]),
+                  nextToken: null,
+                  truncated: false,
+                  seq: 1,
+                },
+              },
+            },
+          },
+        },
+      } as unknown as StoreState;
+
+      expect(selectAgentMessageById.select(activeState, 'a1', 'm-cond-req')).toEqual(olderRequest);
+      expect(selectAgentMessageById.select(activeState, 'a1', 'm-cond-reply')).toEqual(olderReply);
+      expect(selectAgentMessageById.select(activeState, 'a1', 'm-cond-live')).toEqual(liveUpdate);
+      expect(selectAgentMessageById.select(activeState, 'a1', 'm-cond-notice')).toEqual(noticeRow);
+      expect(selectAgentMessageById.select(activeState, 'a1', 'm-cond-group')).toEqual(groupMsg);
+
+      const inactiveState = {
+        ...activeState,
+        condensedTimeline: {
+          byAgentId: {
+            a1: {
+              ...activeState.condensedTimeline.byAgentId.a1,
+              active: false,
+            },
+          },
+        },
+      } as unknown as StoreState;
+      expect(selectAgentMessageById.select(inactiveState, 'a1', 'm-cond-reply')).toBeUndefined();
     });
   });
 });

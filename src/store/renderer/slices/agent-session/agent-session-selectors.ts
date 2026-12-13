@@ -20,6 +20,7 @@ import { getLastMeaningfulLine, stripUserMessagePrefixes } from '$lib/utils/text
 import type { StoredAgentSession } from './agent-session-types';
 import { selectAgentQueueMessages } from '../agent-queue/agent-queue-selectors';
 import { selectChatReceivedFirstChunk } from '../chat-state/chat-state-selectors';
+import { selectCondensedTimelineMessageById } from '../condensed-timeline/condensed-timeline-selectors';
 import {
   selectEffectiveDefaultProviderId,
   selectNormalizedProviderId,
@@ -292,19 +293,21 @@ export const selectHistorySegmentMeta = store.createSelector(
  * of depending on a possibly-stale prop.
  *
  * Bounded lookup over the stored ordered message list; falls back to the
- * scrollback history segment so paged-in history rows resolve too (they
- * live in `historySegmentsByAgentId`, not the tail — without the fallback
- * every history row renders as the "Loading..." placeholder).
+ * scrollback history segment and active daemon-condensed timeline slice
+ * (`items` and lazy-hydrated `messagesByRangeKey`) so paged-in history,
+ * older condensed pages, and expanded update sections resolve too (without
+ * these fallbacks, `ChatMessage` renders the "Loading..." placeholder).
  */
 export const selectAgentMessageById = store.createSelector(
   (state, agentId: string, messageId: string): AgentMessage | undefined => {
     if (!agentId || !messageId) return undefined;
     const stored = state.agentSessions?.byAgentId[agentId];
-    if (!stored) return undefined;
-    const tailMatch = stored.messages.find((message) => message.id === messageId);
+    const tailMatch = stored?.messages.find((message) => message.id === messageId);
     if (tailMatch) return tailMatch;
     const segment = state.agentSessions?.historySegmentsByAgentId?.[agentId];
-    return segment?.messages.find((message) => message.id === messageId);
+    const historyMatch = segment?.messages.find((message) => message.id === messageId);
+    if (historyMatch) return historyMatch;
+    return selectCondensedTimelineMessageById.select(state, agentId, messageId);
   },
 );
 

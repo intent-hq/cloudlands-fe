@@ -84,9 +84,7 @@
     !!omittedActivity &&
       (omittedActivityState?.status !== 'loaded' || omittedActivityState.nextToken !== null),
   );
-  function isLoadedOmittedMessage(messageId: string): boolean {
-    return omittedMessagesState?.messages.some((msg) => msg.id === messageId) ?? false;
-  }
+  const hasLoadedOmittedMessages = $derived((omittedMessagesState?.messages.length ?? 0) > 0);
 </script>
 
 <div data-request-reply={replyId} class="min-w-0">
@@ -145,6 +143,7 @@
     summaryContent={updateMeta}
     {activityDetail}
     hasOmittedActivity={!!omittedActivity}
+    forceExpanded={hasLoadedOmittedMessages}
     overrideDurationMs={workSummary?.durationMs}
     onExpandChange={(value) => {
       if (
@@ -195,9 +194,7 @@
           data-message-index={messageIndex?.(message.id)}
           data-turn-number={turnNumber?.(message.id)}
           data-response-answer-message={message.id === view.answerMessageId ? '' : undefined}
-          hidden={!visibleMessageIds?.has(message.id) &&
-            !isLoadedOmittedMessage(message.id) &&
-            !view.isMessageVisible(message.id)}
+          hidden={!visibleMessageIds?.has(message.id) && !view.isMessageVisible(message.id)}
           class="min-w-0"
         >
           {#if messageContent && message.role !== 'tool'}

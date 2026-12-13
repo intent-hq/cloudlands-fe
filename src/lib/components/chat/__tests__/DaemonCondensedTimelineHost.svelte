@@ -12,10 +12,12 @@
     condensedGroupHeadersRequested,
     condensedGroupMessagesRequested,
     condensedTimelineCleared,
+    condensedTimelineOlderPageSettled,
     condensedTimelineStreamEventApplied,
   } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
   import { selectCondensedTimelineAgentState } from '$store/renderer/slices/condensed-timeline/condensed-timeline-selectors';
   import { appClient } from '$lib/client';
+  import ChatMessage from '../ChatMessage.svelte';
   import LiveRequestConversation from '../LiveRequestConversation.svelte';
   import TurnFailureNotice from '../TurnFailureNotice.svelte';
   import { adaptDaemonCondensedTimeline } from '../condensed-timeline-adapter';
@@ -260,11 +262,43 @@
         kind: 'snapshot',
         classifierVersion: 1,
         items: initialItems,
-        hasOlder: false,
-        nextToken: null,
-        totalMessages: 2031,
+        hasOlder: true,
+        nextToken: 'before-0',
+        totalMessages: 2033,
         turnInFlight: false,
       }),
+    );
+    // Simulate an older condensed page prepended into `condensedTimeline` without
+    // mirroring it into `agentSessions` (regression guard against "Loading...").
+    const epoch = selectCondensedTimelineAgentState.select(store.state, agentId).discardEpoch;
+    store.dispatch(
+      condensedTimelineOlderPageSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            {
+              kind: 'reply',
+              id: 'reply-older-page',
+              startSeq: -1,
+              endSeq: -1,
+              messages: [
+                msg('a-older', -1, 'assistant', 'Older condensed page reply renders cleanly.'),
+              ],
+            },
+          ],
+          totalMessages: 2033,
+          hasOlder: false,
+          nextToken: null,
+          prevToken: null,
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        'before-0',
+        epoch,
+        false,
+      ),
     );
   });
 
@@ -304,15 +338,15 @@
         {@const run = adapted.failureRunsByAnchor.get(message.id)!}
         <TurnFailureNotice condensed records={run.records} totalCount={run.recordedFailureCount} />
       {:else}
-        <div class="type-body" data-rendered-message={message.id}>
-          {#each message.contentBlocks ?? [] as block, i (block.id ?? i)}
-            {#if block.type === 'text'}
-              <p>{block.text}</p>
-            {:else if block.type === 'tool_use'}
-              <p data-testid="hydrated-tool-block">Tool: {block.name}</p>
-            {/if}
-          {/each}
-        </div>
+        <ChatMessage
+          {message}
+          {agentId}
+          messageId={message.id}
+          ownsMessageIdentity={false}
+          proseInset="message"
+          requestLayout
+          readOnly
+        />
       {/if}
     {/snippet}
   </LiveRequestConversation>
