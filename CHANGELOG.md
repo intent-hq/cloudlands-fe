@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.465.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.465.0...v2.465.1) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* **workspace:** stop workspace tabs from scrolling vertically ([#5821](https://github.com/intent-hq/cloudlands-fe/issues/5821)) ([66e189a](https://github.com/intent-hq/cloudlands-fe/commit/66e189a8aaf30b2d260e8edcfcb918d941766f41))
+
 ## [2.465.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.7...v2.465.0) (2026-12-13)
 
 
