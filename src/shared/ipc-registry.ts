@@ -1472,6 +1472,13 @@ export const IPC_CHANNELS = {
     CLOSE_POPUPS: forwarded('machine-rail:close-popups', ok),
     FOCUS_SHOWN: forwarded('machine-rail:focus-shown', ok),
     POPUP_COMMAND: 'machine-rail:popup-command',
+    // Frame-hosted Bench left sidebar: main merges the shown machine's live rows
+    // with cached remote machine rows and pushes FrameBenchSnapshot to the frame page.
+    GET_FRAME_BENCH: forwarded('machine-rail:get-frame-bench', () => null),
+    FRAME_BENCH_CHANGED: 'machine-rail:frame-bench-changed',
+    BENCH_REPORT: forwarded('machine-rail:bench-report', ok),
+    BENCH_ACTION: forwarded('machine-rail:bench-action', ok),
+    BENCH_COMMAND: 'machine-rail:bench-command',
   },
 
   // Workspace presence (multiplayer w5). The daemon connection is pooled per
@@ -1600,7 +1607,9 @@ export const EVENT_CHANNELS = [
   'machine-rail:toast',
   'machine-rail:backdrop-changed',
   'machine-rail:frame-rail-changed',
+  'machine-rail:frame-bench-changed',
   'machine-rail:popup-command',
+  'machine-rail:bench-command',
   'window:dock-backend-switch-failed',
   'workspace:created',
   'workspace:updated',

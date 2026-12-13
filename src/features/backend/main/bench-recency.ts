@@ -12,6 +12,7 @@ type Summary = BenchSummary & {
   createdAt?: string;
   id: string;
   title: string;
+  label?: string | null;
   repositoryOwner?: string;
   repositoryName?: string;
   agentSummary?: {
@@ -37,6 +38,7 @@ export async function rankBenchWorkspaces(
   const rows = workspaces.map((workspace): BenchWorkspace => ({
     id: workspace.id,
     title: workspace.title,
+    label: workspace.label ?? null,
     waiting: workspace.attention === 'unread',
     status: {
       displayStatus: workspace.displayStatus,

@@ -16,7 +16,7 @@ export const selectBenchRows = store.createSelector((state) => {
     .filter((workspace) => workspace.status === WorkspaceStatus.Active);
   return workspaces
     .map((workspace) => {
-      const { id, title, attention } = workspace;
+      const { id, title, attention, label } = workspace;
       const agents = selectForegroundWorkspaceAgents.select(state, id).filter(isBenchDirectAgent);
       const unread = agents
         .filter((agent) => agent.hasUnread)
@@ -36,6 +36,7 @@ export const selectBenchRows = store.createSelector((state) => {
       return {
         id,
         title,
+        label: label ?? null,
         repository: benchRepository(workspace),
         directAgents: agents.map(({ id, name }) => ({ id, name })),
         agents: agents.map((agent) => agent.name),

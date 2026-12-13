@@ -17,6 +17,9 @@ const OPEN_ITEM_MENU = 'machine-rail:open-item-menu';
 const SET_TOOLTIP = 'machine-rail:set-tooltip';
 const CLOSE_POPUPS = 'machine-rail:close-popups';
 const FOCUS_SHOWN = 'machine-rail:focus-shown';
+const GET_FRAME_BENCH = 'machine-rail:get-frame-bench';
+const FRAME_BENCH_CHANGED = 'machine-rail:frame-bench-changed';
+const BENCH_ACTION = 'machine-rail:bench-action';
 
 const bridge: FrameBridge = {
   getBackdrop: () => ipcRenderer.invoke(GET_BACKDROP, {}),
@@ -52,6 +55,15 @@ const bridge: FrameBridge = {
   },
   focusShown: async () => {
     await ipcRenderer.invoke(FOCUS_SHOWN, {});
+  },
+  getBench: () => ipcRenderer.invoke(GET_FRAME_BENCH, {}),
+  onBench: (callback) => {
+    const listener = (_event: unknown, bench: Parameters<typeof callback>[0]) => callback(bench);
+    ipcRenderer.on(FRAME_BENCH_CHANGED, listener);
+    return () => ipcRenderer.removeListener(FRAME_BENCH_CHANGED, listener);
+  },
+  benchAction: async (action) => {
+    await ipcRenderer.invoke(BENCH_ACTION, action);
   },
 };
 contextBridge.exposeInMainWorld('frameBridge', bridge);

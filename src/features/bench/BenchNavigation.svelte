@@ -2,6 +2,13 @@
   import WorkspaceRepoLauncher from '$lib/components/layout/WorkspaceRepoLauncher.svelte';
   import { selectOnboardingActive } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
   import {
+    BENCH_SIDEBAR_DEFAULT_WIDTH,
+    BENCH_SIDEBAR_MAX_WIDTH,
+    BENCH_SIDEBAR_MIN_WIDTH,
+    benchCollapsedPreference,
+    benchGroupByRepoPreference,
+    benchSidebarWidthPreference,
+    clampBenchSidebarWidth,
     toggleBenchPreference,
     toggleWorkspaceSnooze,
     expireWorkspaceSnoozes,
@@ -36,7 +43,6 @@
     faMagnifyingGlass,
     faTerminal,
     faWandMagicSparkles,
-    faEnvelope,
     faTableColumns,
     faPlus,
   } from '@fortawesome/free-solid-svg-icons';
@@ -68,6 +74,10 @@
   } from '$lib/components/workspace/utils/workspace-status-presentation';
   import { safeLocalStorage } from '$lib/utils/safe-storage';
   import { togglePinWorkspace } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
+  import {
+    collectCustomWorkspaceLabels,
+    isPinnedWorkspaceLabel,
+  } from '$store/renderer/slices/sidebar-nav/workspace-labels';
   import type { RemoteRow } from './bench-remote';
   import BenchVoice from './BenchVoice.svelte';
   import { openConnectionRequested } from '$store/renderer/slices/connections/connections-slice';
@@ -87,7 +97,6 @@
     reconnect,
     workspaceId,
     view,
-    onUnread,
     onInbox,
     onLater,
     inboxCount,
@@ -100,11 +109,10 @@
     unavailable: string[];
     reconnect: () => void;
     workspaceId: string;
-    view: 'loading' | 'assistant' | 'unread' | 'workspace' | 'inbox' | 'later';
+    view: 'loading' | 'assistant' | 'workspace' | 'inbox' | 'later';
     onInbox: () => void;
     onLater: () => void;
     inboxCount: number;
-    onUnread: () => void;
     onAssistant?: () => void;
     onRemoteStart: () => () => void;
     onWorkspace: (id: string, agent?: string) => void;
@@ -222,7 +230,6 @@
       active ? workspaceId : 'inactive:' + workspaceId,
     ),
   );
-  const unread = $derived(ordered.filter((row) => row.waiting));
   const needle = $derived(query.trim().toLocaleLowerCase());
   let beforeSearch: { top: number; key?: string; offset: number } | undefined;
   $effect.pre(() => {
@@ -440,11 +447,13 @@
     else delete memberships[key];
     changeSections({ ...$personal, memberships });
   }
-  let grouped = $state(safeLocalStorage.getItem('bench.groupByRepo') === 'true');
-  let collapsed = $state<string[]>(safeLocalStorage.getJSON<string[]>('bench.collapsed') ?? []);
+  let grouped = $state(benchGroupByRepoPreference.read() ?? false);
+  let collapsed = $state<string[]>(benchCollapsedPreference.read() ?? []);
+  $effect(() => benchGroupByRepoPreference.subscribe((next) => (grouped = next ?? false)));
+  $effect(() => benchCollapsedPreference.subscribe((next) => (collapsed = next ?? [])));
   function toggleSection(key: string) {
     collapsed = collapsed.includes(key) ? collapsed.filter((k) => k !== key) : [...collapsed, key];
-    safeLocalStorage.setJSON('bench.collapsed', collapsed);
+    benchCollapsedPreference.write(collapsed);
   }
   // A parked pointer or a focused row must not block startup results.
   let navigatingList = $state(false);
@@ -467,8 +476,14 @@
   const sections = $derived.by(() => {
     type Result = (typeof ordered)[number] & { matchAgent?: { id: string; name: string } };
     const groups = new Map<string, Result[]>();
+    const labelDisplayNames = new Map<string, string>();
     groups.set('pinned', []);
     for (const section of $personal.sections) groups.set('custom:' + section.id, []);
+    for (const label of collectCustomWorkspaceLabels(visibleRows.map((row) => row.label))) {
+      const key = 'label:' + label.trim().toLocaleLowerCase();
+      labelDisplayNames.set(key, label);
+      groups.set(key, []);
+    }
     for (const row of visibleRows) {
       const assigned = resolveBenchSection(
         $personal,
@@ -476,6 +491,8 @@
         row,
       );
       const custom = $personal.sections.find((section) => section.id === assigned);
+      const daemonLabel =
+        row.label && !isPinnedWorkspaceLabel(row.label) ? row.label.trim() : '';
       let matchAgent: Result['matchAgent'];
       if (needle) {
         const matches = (name?: string | null) => name?.toLocaleLowerCase().includes(needle);
@@ -483,6 +500,7 @@
           row.title,
           row.host,
           row.repository,
+          daemonLabel,
           custom?.name,
           ...(row.connection ? [] : [localSearchName, $currentHost?.hostname, $currentHost?.label]),
         ].some(matches);
@@ -498,9 +516,11 @@
         ? 'pinned'
         : custom
           ? 'custom:' + assigned
-          : grouped
-            ? 'repo:' + row.repository
-            : 'all';
+          : daemonLabel
+            ? 'label:' + daemonLabel.toLocaleLowerCase()
+            : grouped
+              ? 'repo:' + row.repository
+              : 'all';
       const list = groups.get(key) ?? [];
       list.push(matchAgent ? { ...row, matchAgent } : row);
       groups.set(key, list);
@@ -510,13 +530,109 @@
       rows,
       label: key.startsWith('custom:')
         ? $personal.sections.find((section) => section.id === key.slice(7))!.name
-        : key === 'pinned'
-          ? m.layout_activeCard_pinned_header()
-          : key === 'all'
-            ? m.home_tab_workspaces()
-            : key.slice(5) || m.layout_allCard_noRepository_label(),
+        : key.startsWith('label:')
+          ? (labelDisplayNames.get(key) ?? key.slice(6))
+          : key === 'pinned'
+            ? m.layout_activeCard_pinned_header()
+            : key === 'all'
+              ? m.home_tab_workspaces()
+              : key.slice(5) || m.layout_allCard_noRepository_label(),
     })).filter((group) => group.rows.length || (!needle && group.key.startsWith('custom:')));
   });
+
+  let sidebarElement: HTMLElement;
+  let sidebarWidth = $state(benchSidebarWidthPreference.read() ?? BENCH_SIDEBAR_DEFAULT_WIDTH);
+  let resizing = $state(false);
+  let stopResize: (() => void) | undefined;
+
+  $effect(() =>
+    benchSidebarWidthPreference.subscribe((stored) => {
+      if (!resizing) sidebarWidth = stored ?? BENCH_SIDEBAR_DEFAULT_WIDTH;
+    }),
+  );
+
+  $effect(() => () => stopResize?.());
+
+  function commitSidebarWidth(width: number) {
+    const next = clampBenchSidebarWidth(
+      width,
+      typeof window !== 'undefined' ? window.innerWidth : undefined,
+    );
+    sidebarWidth = next;
+    benchSidebarWidthPreference.write(next);
+  }
+
+  function startSidebarResize(event: PointerEvent) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    stopResize?.();
+    const startX = event.clientX;
+    const startWidth = sidebarElement?.getBoundingClientRect().width || sidebarWidth;
+    const handle = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    try {
+      handle?.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable.
+    }
+    resizing = true;
+    const previousCursor = document.body.style.cursor;
+    const previousUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (moveEvent: PointerEvent) => {
+      sidebarWidth = clampBenchSidebarWidth(
+        startWidth + (moveEvent.clientX - startX),
+        window.innerWidth,
+      );
+    };
+
+    const finish = (commit: boolean) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousUserSelect;
+      resizing = false;
+      stopResize = undefined;
+      try {
+        if (handle?.hasPointerCapture(event.pointerId)) {
+          handle.releasePointerCapture(event.pointerId);
+        }
+      } catch {
+        // Ignore if pointer capture was already released.
+      }
+      if (commit) benchSidebarWidthPreference.write(sidebarWidth);
+    };
+
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
+
+    stopResize = () => finish(false);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+  }
+
+  function handleSidebarResizeKeydown(event: KeyboardEvent) {
+    const step = event.shiftKey ? 48 : 16;
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      commitSidebarWidth(sidebarWidth - step);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      commitSidebarWidth(sidebarWidth + step);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      commitSidebarWidth(BENCH_SIDEBAR_MIN_WIDTH);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      commitSidebarWidth(BENCH_SIDEBAR_MAX_WIDTH);
+    } else if (event.key === 'Enter' || event.key === '0') {
+      event.preventDefault();
+      commitSidebarWidth(BENCH_SIDEBAR_DEFAULT_WIDTH);
+    }
+  }
 
   const registerFooter = getContext<
     ((bounds: () => { height: number; width: number }) => () => void) | undefined
@@ -529,7 +645,11 @@
   });
 </script>
 
-<aside class="flex min-h-0 w-60 max-w-[38%] shrink-0 flex-col gap-2 px-2 pb-2">
+<aside
+  bind:this={sidebarElement}
+  class="relative flex min-h-0 max-w-[50%] shrink-0 flex-col gap-2 px-2 pb-2"
+  style:width="{sidebarWidth}px"
+>
   {#if hasCapability('windowChrome')}
     <div
       class="app-drag-region shrink-0"
@@ -569,7 +689,7 @@
         aria-label={m.layout_workspaceTabGroup_groupByProject_label()}
         onclick={() => {
           grouped = !grouped;
-          safeLocalStorage.setItem('bench.groupByRepo', String(grouped));
+          benchGroupByRepoPreference.write(grouped);
         }}
       >
         <Fa icon={faLayerGroup} size="sm" />
@@ -643,16 +763,6 @@
     >
       <Fa icon={faBell} size="sm" />{m.bench_inbox()}
       {#if inboxCount}<span class="ml-auto tabular-nums">{inboxCount}</span>{/if}
-    </Button>
-    <Button
-      variant={view === 'unread' ? 'secondary' : 'ghost'}
-      size="sm"
-      class="justify-start gap-2"
-      aria-current={view === 'unread' ? 'page' : undefined}
-      onclick={onUnread}
-    >
-      <Fa icon={faEnvelope} size="sm" />{m.home_filter_unread()}
-      {#if unread.length}<span class="ml-auto tabular-nums">{unread.length}</span>{/if}
     </Button>
     <Button
       variant={view === 'later' ? 'secondary' : 'ghost'}
@@ -968,4 +1078,26 @@
       <IntentNavigationIcon name="settings" size={16} />
     </Button>
   </footer>
+  <Button
+    variant="ghost"
+    type="button"
+    class="app-resize-handle bench-sidebar-resize-handle absolute top-0 -right-2 z-30 h-full w-4"
+    data-resize-axis="x"
+    data-resizing={resizing}
+    aria-label={m.layout_resizable_resizePanel_ariaLabel()}
+    tooltip={m.layout_resizable_dragToResize_tooltip()}
+    onpointerdown={startSidebarResize}
+    ondblclick={() => commitSidebarWidth(BENCH_SIDEBAR_DEFAULT_WIDTH)}
+    onkeydown={handleSidebarResizeKeydown}
+  ></Button>
 </aside>
+
+<style>
+  :global(.bench-sidebar-resize-handle[data-resize-axis='x']) {
+    clip-path: inset(0 0 0 8px);
+  }
+
+  :global(.bench-sidebar-resize-handle.app-resize-handle[data-resize-axis='x'])::before {
+    left: calc(50% + 1px);
+  }
+</style>

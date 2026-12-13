@@ -8,6 +8,7 @@ import { createChatDraftBroker } from '../../../shared/chat-draft-broker';
 import { DRAFT_SYNC_METHOD, DRAFT_SYNC_CHANGED } from '../../../shared/types/chat-draft-sync';
 import { buildConfigForRecord, ConnectionSecretUnavailableError } from './connection-config';
 import { collectListPages } from '$shared/paged-list';
+import type { BenchWorkspace } from '../../../shared/types/bench';
 import { rankBenchWorkspaces } from './bench-recency';
 import {
   invalidateSharedProviderDiscovery,
@@ -5081,6 +5082,19 @@ export function triggerMachineRailBackendUpdate(id: string): Promise<UpdateBacke
   return requestBackendUpdate(id);
 }
 
+let benchWorkspacesFetcher:
+  | ((sender: Electron.WebContents, id: string, summaryOnly?: boolean) => Promise<BenchWorkspace[]>)
+  | null = null;
+
+export async function fetchBenchWorkspacesForMachine(
+  sender: Electron.WebContents,
+  id: string,
+  summaryOnly = false,
+): Promise<BenchWorkspace[]> {
+  if (!benchWorkspacesFetcher) return [];
+  return benchWorkspacesFetcher(sender, id, summaryOnly);
+}
+
 export async function listMachineRailCandidateIds(): Promise<string[]> {
   // Eligibility must use the actual store, never the presentation snapshots
   // retained for live renderers. Self records remain unavailable for new rails.
@@ -5938,6 +5952,41 @@ function registerConnectionsHandlers(): void {
     ),
   );
 
+  const loadBenchWorkspaces = async (
+    sender: Electron.WebContents,
+    id: string,
+    summaryOnly = false,
+  ): Promise<BenchWorkspace[]> => {
+    const saved = await connectionsStore.list();
+    if (!saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)) return [];
+    const held = getBackendClientForConnection(id);
+    const client = await assistantRelayDeps.clientFor(id);
+    try {
+      const result = await collectListPages(
+        (params) =>
+          client.request<Record<string, unknown>>('workspace.list', params, {
+            timeoutMs: 10000,
+          }),
+        undefined,
+        'workspaces',
+      );
+      const rows = result?.workspaces;
+      if (!Array.isArray(rows)) return [];
+      const active = rows.filter((row) => row?.status === 'Active');
+      if (!extractWorkspaceRefs({ workspaces: active })) return [];
+      return await rankBenchWorkspaces(sender, id, client, active, summaryOnly);
+    } finally {
+      if (
+        !held &&
+        id !== LOCAL_CONNECTION_ID &&
+        !isMachineInUse(id) &&
+        getBackendClientForConnection(id) === client
+      )
+        disconnectBackendClient(id);
+    }
+  };
+  benchWorkspacesFetcher = loadBenchWorkspaces;
+
   ipcMain.handle(
     CONNECTIONS.BENCH_WORKSPACES,
     createValidatedHandler(
@@ -5945,38 +5994,8 @@ function registerConnectionsHandlers(): void {
       async (event, { id, summaryOnly }) => {
         const source = getBackendIdForWebContents(event.sender);
         const saved = await connectionsStore.list();
-        if (
-          !source ||
-          source === id ||
-          !saved.some((c) => c.id === source) ||
-          !saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)
-        )
-          return [];
-        const held = getBackendClientForConnection(id);
-        const client = await assistantRelayDeps.clientFor(id);
-        try {
-          const result = await collectListPages(
-            (params) =>
-              client.request<Record<string, unknown>>('workspace.list', params, {
-                timeoutMs: 10000,
-              }),
-            undefined,
-            'workspaces',
-          );
-          const rows = result?.workspaces;
-          if (!Array.isArray(rows)) return [];
-          const active = rows.filter((row) => row?.status === 'Active');
-          if (!extractWorkspaceRefs({ workspaces: active })) return [];
-          return await rankBenchWorkspaces(event.sender, id, client, active, summaryOnly);
-        } finally {
-          if (
-            !held &&
-            id !== LOCAL_CONNECTION_ID &&
-            !isMachineInUse(id) &&
-            getBackendClientForConnection(id) === client
-          )
-            disconnectBackendClient(id);
-        }
+        if (!source || source === id || !saved.some((c) => c.id === source)) return [];
+        return loadBenchWorkspaces(event.sender, id, summaryOnly);
       },
       CONNECTIONS.BENCH_WORKSPACES,
     ),

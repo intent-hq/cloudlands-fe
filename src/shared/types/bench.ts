@@ -1,9 +1,46 @@
-import type { Workspace } from '../types';
+export const BENCH_SIDEBAR_DEFAULT_WIDTH = 240;
+export const BENCH_SIDEBAR_MIN_WIDTH = 180;
+export const BENCH_SIDEBAR_MAX_WIDTH = 520;
 
-export type BenchSummary = Pick<Workspace, 'displayStatus' | 'activity' | 'attention' | 'waiting'>;
+export function clampBenchSidebarWidth(width: number, viewportWidth?: number): number {
+  const maxWidth =
+    viewportWidth && Number.isFinite(viewportWidth) && viewportWidth > 0
+      ? Math.max(
+          BENCH_SIDEBAR_MIN_WIDTH,
+          Math.min(BENCH_SIDEBAR_MAX_WIDTH, Math.floor(viewportWidth * 0.5)),
+        )
+      : BENCH_SIDEBAR_MAX_WIDTH;
+  return Math.round(Math.max(BENCH_SIDEBAR_MIN_WIDTH, Math.min(maxWidth, width)));
+}
+
+export type BenchViewMode = 'assistant' | 'workspace' | 'inbox' | 'later';
+
+export type BenchDisplayStatus =
+  | 'failed'
+  | 'blocked'
+  | 'needs_attention'
+  | 'not_started'
+  | 'in_progress'
+  | 'idle'
+  | 'complete'
+  | 'pr_queued'
+  | 'pr_ready'
+  | 'pr_open'
+  | 'pr_merged';
+
+export type BenchAttention = 'none' | 'unread' | 'review_required';
+
+export interface BenchSummary {
+  displayStatus?: BenchDisplayStatus;
+  activity?: 'idle' | 'agent_running';
+  attention?: BenchAttention;
+  waiting?: boolean;
+}
+
 export interface BenchWorkspace {
   id: string;
   title: string;
+  label?: string | null;
   waiting: boolean;
   sent: number;
   created?: number;
@@ -12,7 +49,102 @@ export interface BenchWorkspace {
   agents: string[];
 }
 
-export function benchRepository(workspace: Pick<Workspace, 'repositoryOwner' | 'repositoryName'>) {
+export interface BenchSidebarRow extends BenchWorkspace {
+  /** Backend connection id (`'local'` or remote connection id). */
+  connection: string;
+  /** Display label of the machine hosting this workspace. */
+  host: string;
+  /** True when the workspace belongs to the window's currently shown machine. */
+  isShownMachine?: boolean;
+  pinned: boolean;
+  directAgents?: { id: string; name: string }[];
+}
+
+export interface BenchRendererReport {
+  connectionId: string;
+  hostLabel: string;
+  isLocalHost: boolean;
+  principalId: string | null;
+  workspaceId: string;
+  view: BenchViewMode;
+  inboxCount: number;
+  collaboratorOnly: boolean;
+  onboarding: boolean;
+  health: 'healthy' | 'degraded' | 'down';
+  canZoomToggle: boolean;
+  canNewBrowser: boolean;
+  canNewTerminal: boolean;
+  rows: BenchSidebarRow[];
+}
+
+export interface FrameBenchSnapshot {
+  shown: boolean;
+  sidebarWidth: number;
+  shownConnectionId: string;
+  hostLabel: string;
+  isLocalHost: boolean;
+  principalId: string | null;
+  workspaceId: string;
+  view: BenchViewMode;
+  inboxCount: number;
+  collaboratorOnly: boolean;
+  onboarding: boolean;
+  health: 'healthy' | 'degraded' | 'down';
+  canZoomToggle: boolean;
+  canNewBrowser: boolean;
+  canNewTerminal: boolean;
+  rows: BenchSidebarRow[];
+  unavailable: string[];
+  multiMachine: boolean;
+}
+
+export type FrameBenchAction =
+  | { type: 'openWorkspace'; connection: string; workspaceId: string; agentId?: string }
+  | { type: 'setView'; view: 'assistant' | 'inbox' | 'later' }
+  | { type: 'setSidebarWidth'; width: number }
+  | { type: 'newWorkspace' }
+  | { type: 'openSettings' }
+  | { type: 'zoomToggle' }
+  | { type: 'newBrowser' }
+  | { type: 'newTerminal' }
+  | { type: 'toggleVoice' }
+  | { type: 'reconnectRemote' }
+  | { type: 'togglePin'; connection: string; workspaceId: string }
+  | { type: 'newSection' }
+  | {
+      type: 'openWorkspaceMenu';
+      connection: string;
+      workspaceId: string;
+      x: number;
+      y: number;
+      items: { id: string; label: string; checked?: boolean; enabled?: boolean; separator?: boolean }[];
+    }
+  | {
+      type: 'openSectionMenu';
+      sectionId: string;
+      x: number;
+      y: number;
+      items: { id: string; label: string; checked?: boolean; enabled?: boolean; separator?: boolean }[];
+    };
+
+export type BenchFrameCommand =
+  | { type: 'openWorkspace'; workspaceId: string; agentId?: string }
+  | { type: 'setView'; view: 'assistant' | 'inbox' | 'later' }
+  | { type: 'newWorkspace' }
+  | { type: 'openSettings' }
+  | { type: 'zoomToggle' }
+  | { type: 'newBrowser' }
+  | { type: 'newTerminal' }
+  | { type: 'toggleVoice' }
+  | { type: 'togglePin'; workspaceId: string }
+  | { type: 'newSection' }
+  | { type: 'workspaceMenuAction'; connection: string; workspaceId: string; action: string }
+  | { type: 'sectionMenuAction'; sectionId: string; action: string };
+
+export function benchRepository(workspace: {
+  repositoryOwner?: string | null;
+  repositoryName?: string | null;
+}) {
   return workspace.repositoryName
     ? [workspace.repositoryOwner, workspace.repositoryName].filter(Boolean).join('/')
     : '';

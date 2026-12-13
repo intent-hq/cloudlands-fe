@@ -419,6 +419,7 @@ import {
   listSelfMachineIds,
   onAnyBackendStatus,
   readMachineRailDirectory,
+  fetchBenchWorkspacesForMachine,
   retryBackendConnection,
   triggerMachineRailBackendUpdate,
   disposeAllBackendClients,
@@ -1842,6 +1843,7 @@ const bootFlow = app.whenReady().then(async () => {
       if (!isShuttingDown) disconnectBackendClient(backendId);
     },
     readDirectory: readMachineRailDirectory,
+    fetchBenchWorkspaces: fetchBenchWorkspacesForMachine,
     updateBackend: triggerMachineRailBackendUpdate,
   });
   await initializeAssistantGlobalShortcut();

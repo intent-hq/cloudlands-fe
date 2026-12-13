@@ -37,7 +37,18 @@ import {
   type MachineRailState,
   type MachineRailToastEvent,
 } from '../shared/types/machine-rail';
+import type {
+  BenchFrameCommand,
+  BenchRendererReport,
+  BenchSidebarRow,
+  BenchViewMode,
+  BenchWorkspace,
+  FrameBenchAction,
+  FrameBenchSnapshot,
+} from '../shared/types/bench';
 import {
+  BenchActionSchema,
+  BenchReportSchema,
   EmptySchema,
   MachineRailBackdropSchema,
   MachineRailForwardToastSchema,
@@ -58,6 +69,9 @@ import {
   setFrameMachinesAside,
   benchWindows,
   customViewsEnabled,
+  getBenchSidebarWidthPx,
+  getWindowMachineInsetPx,
+  setBenchSidebarWidthPx,
   setCustomViewsEnabled,
   isMachineRailEnabled,
   readWindowRail,
@@ -129,6 +143,12 @@ export interface MachineRailDeps {
   disconnect(id: string): void;
   /** Token-free connections + guest sessions snapshot for the standalone frame rail. */
   readDirectory?(): Promise<MachineRailDirectory>;
+  /** Fetch active ranked workspaces for another machine in Bench. */
+  fetchBenchWorkspaces?(
+    sender: Electron.WebContents,
+    id: string,
+    summaryOnly?: boolean,
+  ): Promise<BenchWorkspace[]>;
   /** Request a daemon update (used by the native fallback menu when the shown view is unready). */
   updateBackend?(id: string): Promise<unknown>;
 }
@@ -149,6 +169,21 @@ const viewsByWindow = new WeakMap<BrowserWindowType, Map<string, WebContentsView
 const observedWindows = new WeakSet<BrowserWindowType>();
 /** Per-window sequence for async frame-rail snapshot pushes, dropping stale results. */
 const frameRailSeq = new WeakMap<BrowserWindowType, number>();
+const frameBenchSeq = new WeakMap<BrowserWindowType, number>();
+const benchReports = new WeakMap<Electron.WebContents, BenchRendererReport>();
+const benchOptimisticSelection = new WeakMap<
+  BrowserWindowType,
+  { connectionId: string; workspaceId: string; view: BenchViewMode; setAt: number }
+>();
+const benchRemoteCache = new Map<
+  string,
+  { rows: BenchSidebarRow[]; host: string; updatedAt: number; retryAfter: number }
+>();
+const benchRemotePending = new Set<string>();
+const benchRemoteUnavailable = new Map<string, string>();
+const benchPollTimers = new WeakMap<BrowserWindowType, ReturnType<typeof setInterval>>();
+const BENCH_REMOTE_TTL_MS = 60_000;
+const BENCH_REMOTE_BACKOFF_MS = 60_000;
 let directoryListenersDisposer: (() => void) | null = null;
 
 function viewsOf(window: BrowserWindowType): Map<string, WebContentsView> {
@@ -350,6 +385,7 @@ function broadcastState(window: BrowserWindowType): void {
   const state = stateOf(window);
   mainEvents.emit('frame-layout-changed', window);
   pushFrameRail(window);
+  pushFrameBench(window);
   for (const renderer of getRendererWebContents(window)) {
     try {
       renderer.send(MACHINE_RAIL.CHANGED, state);
@@ -362,12 +398,261 @@ function broadcastState(window: BrowserWindowType): void {
   }
 }
 
+function connectionDisplayLabel(record: ConnectionRecord): string {
+  if (record.isLocal) return record.label || 'This computer';
+  return record.label || record.hostname || record.host || record.id;
+}
+
+function sendBenchCommand(
+  window: BrowserWindowType,
+  command: BenchFrameCommand,
+  target?: Electron.WebContents,
+): boolean {
+  if (window.isDestroyed() || !isFrameWindow(window)) return false;
+  const contents = target ?? getShownRendererWebContents(window);
+  if (contents === window.webContents || contents.isDestroyed()) return false;
+  try {
+    contents.send(MACHINE_RAIL.BENCH_COMMAND, command);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildFrameBenchSnapshot(
+  window: BrowserWindowType,
+  directory: MachineRailDirectory,
+): FrameBenchSnapshot {
+  const shown = benchWindows.has(window);
+  const sidebarWidth = getBenchSidebarWidthPx(window);
+  if (!shown) {
+    return {
+      shown: false,
+      sidebarWidth,
+      shownConnectionId: '',
+      hostLabel: '',
+      isLocalHost: true,
+      principalId: null,
+      workspaceId: '',
+      view: 'assistant',
+      inboxCount: 0,
+      collaboratorOnly: false,
+      onboarding: false,
+      health: 'healthy',
+      canZoomToggle: false,
+      canNewBrowser: false,
+      canNewTerminal: false,
+      rows: [],
+      unavailable: [],
+      multiMachine: false,
+    };
+  }
+  const rail = readWindowRail(window);
+  const shownView = getShownRendererWebContents(window);
+  const shownReport = shownView !== window.webContents ? benchReports.get(shownView) : undefined;
+  const rawOptimistic = benchOptimisticSelection.get(window);
+  const optimistic =
+    rawOptimistic && Date.now() - rawOptimistic.setAt < 4000 ? rawOptimistic : undefined;
+  if (
+    optimistic &&
+    shownReport &&
+    shownReport.connectionId === optimistic.connectionId &&
+    (optimistic.view !== 'workspace'
+      ? shownReport.view === optimistic.view
+      : shownReport.workspaceId === optimistic.workspaceId)
+  ) {
+    benchOptimisticSelection.delete(window);
+  }
+
+  const shownConnectionId =
+    optimistic?.connectionId ||
+    rail.selectedId ||
+    shownReport?.connectionId ||
+    LOCAL_CONNECTION_ID;
+  const eligible = directory.connections.filter(
+    (c) => c.daemonMode !== 'node' && !c.displayOnly,
+  );
+  const liveByConnection = new Map<string, BenchRendererReport>();
+  for (const [id, view] of viewsOf(window)) {
+    if (view.webContents.isDestroyed()) continue;
+    const report = benchReports.get(view.webContents);
+    if (report) liveByConnection.set(id, report);
+  }
+  const activeReport = liveByConnection.get(shownConnectionId) ?? shownReport;
+  const hostMap = new Map(eligible.map((c) => [c.id, c]));
+  const shownRecord = hostMap.get(shownConnectionId);
+  const hostLabel =
+    activeReport?.hostLabel ||
+    (shownRecord ? connectionDisplayLabel(shownRecord) : 'This computer');
+  const isLocalHost = activeReport?.isLocalHost ?? shownRecord?.isLocal ?? true;
+
+  const seenConnections = new Set<string>();
+  const mergedRows: BenchSidebarRow[] = [];
+  const pushRows = (connectionId: string, rows: BenchSidebarRow[], hostName: string) => {
+    seenConnections.add(connectionId);
+    const isShown = connectionId === shownConnectionId;
+    for (const row of rows) {
+      mergedRows.push({
+        ...row,
+        connection: connectionId,
+        host: row.host || hostName,
+        isShownMachine: isShown,
+      });
+    }
+  };
+
+  if (activeReport) {
+    pushRows(shownConnectionId, activeReport.rows, hostLabel);
+  } else {
+    const cachedShown = benchRemoteCache.get(shownConnectionId);
+    if (cachedShown) pushRows(shownConnectionId, cachedShown.rows, cachedShown.host);
+  }
+
+  for (const connection of eligible) {
+    if (seenConnections.has(connection.id)) continue;
+    const label = connectionDisplayLabel(connection);
+    const live = liveByConnection.get(connection.id);
+    if (live) {
+      pushRows(connection.id, live.rows, live.hostLabel || label);
+      continue;
+    }
+    const cached = benchRemoteCache.get(connection.id);
+    if (cached) pushRows(connection.id, cached.rows, cached.host || label);
+  }
+
+  const unavailable: string[] = [];
+  for (const connection of eligible) {
+    if (connection.id === shownConnectionId) continue;
+    const failedLabel = benchRemoteUnavailable.get(connection.id);
+    if (failedLabel) unavailable.push(failedLabel);
+  }
+
+  return {
+    shown: true,
+    sidebarWidth,
+    shownConnectionId,
+    hostLabel,
+    isLocalHost,
+    principalId: activeReport?.principalId ?? shownReport?.principalId ?? null,
+    workspaceId: optimistic?.workspaceId ?? activeReport?.workspaceId ?? '',
+    view: optimistic?.view ?? activeReport?.view ?? 'assistant',
+    inboxCount: activeReport?.inboxCount ?? 0,
+    collaboratorOnly: activeReport?.collaboratorOnly ?? false,
+    onboarding: activeReport?.onboarding ?? false,
+    health: activeReport?.health ?? 'healthy',
+    canZoomToggle: activeReport?.canZoomToggle ?? false,
+    canNewBrowser: activeReport?.canNewBrowser ?? false,
+    canNewTerminal: activeReport?.canNewTerminal ?? false,
+    rows: mergedRows,
+    unavailable,
+    multiMachine: eligible.length > 1 || seenConnections.size > 1,
+  };
+}
+
+function pushFrameBench(window: BrowserWindowType): void {
+  if (window.isDestroyed() || !isFrameWindow(window) || window.webContents.isDestroyed()) return;
+  const seq = (frameBenchSeq.get(window) ?? 0) + 1;
+  frameBenchSeq.set(window, seq);
+  void readDirectorySafe().then((directory) => {
+    if (
+      window.isDestroyed() ||
+      window.webContents.isDestroyed() ||
+      frameBenchSeq.get(window) !== seq
+    ) {
+      return;
+    }
+    window.webContents.send(
+      MACHINE_RAIL.FRAME_BENCH_CHANGED,
+      buildFrameBenchSnapshot(window, directory),
+    );
+  });
+}
+
+function refreshBenchRemoteHosts(window: BrowserWindowType, force = false): void {
+  if (!benchWindows.has(window) || window.isDestroyed() || !deps?.fetchBenchWorkspaces) return;
+  const fetchWorkspaces = deps.fetchBenchWorkspaces;
+  void readDirectorySafe().then((directory) => {
+    if (!benchWindows.has(window) || window.isDestroyed()) return;
+    const shownId = readWindowRail(window).selectedId;
+    const sender = window.webContents;
+    const now = Date.now();
+    const eligible = directory.connections.filter(
+      (c) => c.id !== shownId && c.daemonMode !== 'node' && !c.displayOnly,
+    );
+    for (const connection of eligible) {
+      if (benchRemotePending.has(connection.id)) continue;
+      const existing = benchRemoteCache.get(connection.id);
+      if (!force) {
+        if (existing && now - existing.updatedAt < BENCH_REMOTE_TTL_MS) continue;
+        if (existing && existing.retryAfter > now) continue;
+      }
+      benchRemotePending.add(connection.id);
+      const label = connectionDisplayLabel(connection);
+      const summaryOnly = !existing?.rows.length;
+      void fetchWorkspaces(sender, connection.id, summaryOnly)
+        .then((rawRows) => {
+          benchRemoteUnavailable.delete(connection.id);
+          const rows: BenchSidebarRow[] = rawRows.map((row) => ({
+            ...row,
+            connection: connection.id,
+            host: label,
+            pinned: row.label === 'pinned',
+          }));
+          benchRemoteCache.set(connection.id, {
+            rows,
+            host: label,
+            updatedAt: Date.now(),
+            retryAfter: 0,
+          });
+          for (const frame of getAppWindows()) {
+            if (!frame.isDestroyed() && benchWindows.has(frame)) pushFrameBench(frame);
+          }
+        })
+        .catch(() => {
+          benchRemoteUnavailable.set(connection.id, label);
+          const prev = benchRemoteCache.get(connection.id);
+          benchRemoteCache.set(connection.id, {
+            rows: prev?.rows ?? [],
+            host: label,
+            updatedAt: prev?.updatedAt ?? 0,
+            retryAfter: Date.now() + BENCH_REMOTE_BACKOFF_MS,
+          });
+          for (const frame of getAppWindows()) {
+            if (!frame.isDestroyed() && benchWindows.has(frame)) pushFrameBench(frame);
+          }
+        })
+        .finally(() => {
+          benchRemotePending.delete(connection.id);
+        });
+    }
+  });
+}
+
+function ensureBenchPolling(window: BrowserWindowType): void {
+  if (!benchWindows.has(window) || window.isDestroyed()) return;
+  refreshBenchRemoteHosts(window, false);
+  if (benchPollTimers.has(window)) return;
+  const timer = setInterval(() => {
+    if (window.isDestroyed() || !benchWindows.has(window)) {
+      clearInterval(timer);
+      benchPollTimers.delete(window);
+      return;
+    }
+    refreshBenchRemoteHosts(window, false);
+  }, BENCH_REMOTE_TTL_MS);
+  benchPollTimers.set(window, timer);
+  window.once('closed', () => {
+    clearInterval(timer);
+    benchPollTimers.delete(window);
+  });
+}
+
 /** The backdrop each machine view last reported for its machine. */
 const backdrops = new WeakMap<Electron.WebContents, MachineRailBackdrop>();
 
-/** What the frame page paints: the shown machine's backdrop while the rail is on. */
+/** What the frame page paints: the shown machine's backdrop while the rail or Bench is on. */
 function frameBackdrop(window: BrowserWindowType): MachineRailBackdrop | null {
-  if (!isMachineRailEnabled() || window.isDestroyed()) return null;
+  if ((!isMachineRailEnabled() && !benchWindows.has(window)) || window.isDestroyed()) return null;
   const shown = getShownRendererWebContents(window);
   return shown === window.webContents ? null : (backdrops.get(shown) ?? null);
 }
@@ -379,17 +664,15 @@ function pushBackdrop(window: BrowserWindowType): void {
 
 /**
  * Load the frame page under `window`'s views once it has something to paint:
- * only while the rail lab is on (with it off every machine paints its own
- * shell), and only after the shown machine's view has loaded, so the two
- * renderers do not boot at the same time.
+ * while the rail lab is on or this window is in Bench mode.
  */
 function ensureFramePage(window: BrowserWindowType): void {
-  if (!isMachineRailEnabled() || window.isDestroyed() || !isFrameWindow(window)) return;
+  if ((!isMachineRailEnabled() && !benchWindows.has(window)) || window.isDestroyed() || !isFrameWindow(window)) return;
   const page = window.webContents;
   if (page.isDestroyed() || page.getURL() !== '' || framePageState.get(window) === 'loaded') return;
   const load = (): void => {
     if (
-      !isMachineRailEnabled() ||
+      (!isMachineRailEnabled() && !benchWindows.has(window)) ||
       window.isDestroyed() ||
       page.isDestroyed() ||
       framePageState.get(window) === 'loaded'
@@ -401,9 +684,9 @@ function ensureFramePage(window: BrowserWindowType): void {
       .loadURL(buildLoadUrl(FRAME_ROUTE))
       .catch((error: unknown) => logger.error('Failed to load the frame page', error as Error));
   };
-  // Multi-machine frames show the standalone rail immediately on the left edge,
+  // Multi-machine frames and Bench windows show frame chrome immediately on the left edge,
   // so boot the lightweight frame page right away (upgrading any deferred load).
-  if (isRailShown(window)) {
+  if (isRailShown(window) || benchWindows.has(window)) {
     load();
     return;
   }
@@ -419,7 +702,7 @@ const framePageState = new WeakMap<BrowserWindowType, 'deferred' | 'loaded'>();
 function layoutViews(window: BrowserWindowType): void {
   if (window.isDestroyed()) return;
   const [width, height] = window.getContentSize();
-  const inset = isRailShown(window) ? MACHINE_RAIL_WIDTH_PX : 0;
+  const inset = getWindowMachineInsetPx(window);
   const viewWidth = Math.max(0, width - inset);
   for (const view of viewsOf(window).values()) {
     view.setBounds({ x: inset, y: 0, width: viewWidth, height });
@@ -469,7 +752,10 @@ function forgetHealthWithoutRenderer(id: string): void {
 function observeWindow(window: BrowserWindowType): void {
   if (observedWindows.has(window)) return;
   observedWindows.add(window);
-  const relayout = (): void => layoutViews(window);
+  const relayout = (): void => {
+    layoutViews(window);
+    if (benchWindows.has(window)) pushFrameBench(window);
+  };
   window.on('resize', relayout);
   window.on('enter-full-screen', relayout);
   window.on('leave-full-screen', relayout);
@@ -1122,6 +1408,7 @@ function openFrame(
   applySelection(window);
   broadcastState(window);
   ensureFramePage(window);
+  if (benchWindows.has(window)) ensureBenchPolling(window);
   const others = machineIds.filter((id) => id !== selected);
   if (others.length > 0) {
     void startOthers(window, selected, others).catch((error: unknown) =>
@@ -1411,7 +1698,12 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         if (!customViewsEnabled()) return stateOf(window);
         if (benchWindows.has(window)) benchWindows.delete(window);
         else benchWindows.add(window);
+        if (benchWindows.has(window)) {
+          ensureFramePage(window);
+          ensureBenchPolling(window);
+        }
         layoutViews(window);
+        pushBackdrop(window);
         broadcastState(window);
         return stateOf(window);
       },
@@ -1650,6 +1942,188 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
       EmptySchema,
       async (event) => frameBackdrop(windowOf(event.sender)),
       MACHINE_RAIL.GET_BACKDROP,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.GET_FRAME_BENCH,
+    createValidatedHandler(
+      EmptySchema,
+      async (event) => {
+        const window = framePageWindowOf(event.sender);
+        if (benchWindows.has(window)) ensureBenchPolling(window);
+        const directory = await readDirectorySafe();
+        return buildFrameBenchSnapshot(window, directory);
+      },
+      MACHINE_RAIL.GET_FRAME_BENCH,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.BENCH_REPORT,
+    createValidatedHandler(
+      BenchReportSchema,
+      async (event, report) => {
+        const window = viewWindowOf(event.sender);
+        const normalized: BenchRendererReport = {
+          ...report,
+          rows: report.rows.map((row) => ({
+            ...row,
+            status: row.status as BenchSidebarRow['status'],
+          })),
+        };
+        benchReports.set(event.sender, normalized);
+        if (normalized.connectionId) {
+          benchRemoteCache.set(normalized.connectionId, {
+            rows: normalized.rows.map((row) => ({
+              ...row,
+              connection: normalized.connectionId,
+              host: normalized.hostLabel,
+            })),
+            host: normalized.hostLabel,
+            updatedAt: Date.now(),
+            retryAfter: 0,
+          });
+          benchRemoteUnavailable.delete(normalized.connectionId);
+        }
+        if (benchWindows.has(window)) {
+          ensureBenchPolling(window);
+          pushFrameBench(window);
+        }
+        return { ok: true };
+      },
+      MACHINE_RAIL.BENCH_REPORT,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.BENCH_ACTION,
+    createValidatedHandler(
+      BenchActionSchema,
+      async (event, action: FrameBenchAction) => {
+        const window = framePageWindowOf(event.sender);
+        if (!benchWindows.has(window) || window.isDestroyed()) return { ok: true };
+        const shown = getShownRendererWebContents(window);
+        const shownId = readWindowRail(window).selectedId;
+        switch (action.type) {
+          case 'setSidebarWidth': {
+            setBenchSidebarWidthPx(window, action.width);
+            layoutViews(window);
+            pushFrameBench(window);
+            return { ok: true };
+          }
+          case 'openWorkspace': {
+            const targetConnection = action.connection || shownId;
+            benchOptimisticSelection.set(window, {
+              connectionId: targetConnection,
+              workspaceId: action.workspaceId,
+              view: 'workspace',
+              setAt: Date.now(),
+            });
+            pushFrameBench(window);
+            if (!targetConnection || targetConnection === shownId) {
+              sendBenchCommand(
+                window,
+                {
+                  type: 'openWorkspace',
+                  workspaceId: action.workspaceId,
+                  ...(action.agentId ? { agentId: action.agentId } : {}),
+                },
+                shown,
+              );
+            } else {
+              void connectQuietly(targetConnection);
+              openBenchWorkspaceInFrame(window, targetConnection, action.workspaceId, shown);
+            }
+            return { ok: true };
+          }
+          case 'setView': {
+            const current = benchReports.get(shown);
+            benchOptimisticSelection.set(window, {
+              connectionId: shownId,
+              workspaceId: current?.workspaceId ?? '',
+              view: action.view,
+              setAt: Date.now(),
+            });
+            pushFrameBench(window);
+            sendBenchCommand(window, { type: 'setView', view: action.view }, shown);
+            return { ok: true };
+          }
+          case 'newWorkspace':
+          case 'openSettings':
+          case 'zoomToggle':
+          case 'newBrowser':
+          case 'newTerminal':
+          case 'toggleVoice':
+          case 'newSection': {
+            sendBenchCommand(window, { type: action.type }, shown);
+            return { ok: true };
+          }
+          case 'togglePin': {
+            if (!action.connection || action.connection === shownId) {
+              sendBenchCommand(
+                window,
+                { type: 'togglePin', workspaceId: action.workspaceId },
+                shown,
+              );
+            }
+            return { ok: true };
+          }
+          case 'reconnectRemote': {
+            refreshBenchRemoteHosts(window, true);
+            return { ok: true };
+          }
+          case 'openWorkspaceMenu': {
+            const template: MenuItemConstructorOptions[] = action.items.map((item) =>
+              item.separator
+                ? { type: 'separator' }
+                : {
+                    label: item.label,
+                    type: item.checked !== undefined ? 'checkbox' : 'normal',
+                    checked: item.checked,
+                    enabled: item.enabled ?? true,
+                    click: () => {
+                      sendBenchCommand(window, {
+                        type: 'workspaceMenuAction',
+                        connection: action.connection,
+                        workspaceId: action.workspaceId,
+                        action: item.id,
+                      });
+                    },
+                  },
+            );
+            Menu.buildFromTemplate(template).popup({
+              window,
+              x: Math.round(action.x),
+              y: Math.round(action.y),
+            });
+            return { ok: true };
+          }
+          case 'openSectionMenu': {
+            const template: MenuItemConstructorOptions[] = action.items.map((item) =>
+              item.separator
+                ? { type: 'separator' }
+                : {
+                    label: item.label,
+                    type: item.checked !== undefined ? 'checkbox' : 'normal',
+                    checked: item.checked,
+                    enabled: item.enabled ?? true,
+                    click: () => {
+                      sendBenchCommand(window, {
+                        type: 'sectionMenuAction',
+                        sectionId: action.sectionId,
+                        action: item.id,
+                      });
+                    },
+                  },
+            );
+            Menu.buildFromTemplate(template).popup({
+              window,
+              x: Math.round(action.x),
+              y: Math.round(action.y),
+            });
+            return { ok: true };
+          }
+        }
+      },
+      MACHINE_RAIL.BENCH_ACTION,
     ),
   );
   ipcMain.handle(

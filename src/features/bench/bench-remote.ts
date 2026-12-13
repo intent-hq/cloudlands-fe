@@ -7,7 +7,8 @@ import { formatConnectionLabel } from '$lib/utils/connection-label';
 import { m } from '$shared/paraglide/messages.js';
 
 import type { BenchWorkspace as Ref } from '$shared/types/bench';
-export type RemoteRow = Ref & { connection: string; host: string; pinned: false; unread: never[] };
+import { isPinnedWorkspaceLabel } from '$store/renderer/slices/sidebar-nav/workspace-labels';
+export type RemoteRow = Ref & { connection: string; host: string; pinned: boolean; unread: never[] };
 
 export function remoteBenchRows(
   backends: Readable<ConnectionRecord[]>,
@@ -64,7 +65,7 @@ export function remoteBenchRows(
                   ...row,
                   connection: host.id,
                   host: label,
-                  pinned: false,
+                  pinned: isPinnedWorkspaceLabel(row.label),
                   unread: [],
                 })),
               );
@@ -111,7 +112,6 @@ export function remoteBenchRows(
         clearInterval(timer);
       };
     },
-    [] as RemoteRow[],
   );
   return { rows, unavailable, reconnect: () => retry?.() };
 }

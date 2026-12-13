@@ -1,4 +1,44 @@
+import { sharedPreference } from '$lib/utils/shared-preference';
+import {
+  BENCH_SIDEBAR_DEFAULT_WIDTH,
+  BENCH_SIDEBAR_MAX_WIDTH,
+  BENCH_SIDEBAR_MIN_WIDTH,
+  clampBenchSidebarWidth,
+} from '$shared/types/bench';
 import type { BenchSectionsState } from './bench-sections-slice';
+
+export {
+  BENCH_SIDEBAR_DEFAULT_WIDTH,
+  BENCH_SIDEBAR_MAX_WIDTH,
+  BENCH_SIDEBAR_MIN_WIDTH,
+  clampBenchSidebarWidth,
+};
+
+export const benchSidebarWidthPreference = sharedPreference<number>({
+  key: 'bench.sidebarWidth',
+  scope: 'app',
+  parse: (stored) =>
+    typeof stored === 'number' && Number.isFinite(stored)
+      ? clampBenchSidebarWidth(stored)
+      : undefined,
+});
+
+export const benchGroupByRepoPreference = sharedPreference<boolean>({
+  key: 'bench.groupByRepo',
+  scope: 'app',
+  format: 'text',
+  serialize: (value) => String(value),
+  parse: (stored) => (stored === 'true' ? true : stored === 'false' ? false : undefined),
+});
+
+export const benchCollapsedPreference = sharedPreference<string[]>({
+  key: 'bench.collapsed',
+  scope: 'app',
+  parse: (stored) =>
+    Array.isArray(stored) && stored.every((entry) => typeof entry === 'string')
+      ? stored
+      : undefined,
+});
 
 export function toggleWorkspaceSnooze(state: BenchSectionsState, key: string, now: number) {
   const snoozedUntil = { ...state.snoozedUntil };
