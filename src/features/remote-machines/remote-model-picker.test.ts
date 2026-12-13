@@ -187,16 +187,53 @@ describe('orchestratorCatalogModels', () => {
     },
   });
 
+  const ids = (options: { value: string }[]) => options.map((option) => option.value);
+
   it("lists every machine's models for a provider once, in machine order", () => {
-    expect(orchestratorCatalogModels([intent1, mac], 'claude-code', now)).toEqual([
+    expect(ids(orchestratorCatalogModels([intent1, mac], 'claude-code', now))).toEqual([
       'opus',
       'sonnet',
       'haiku',
     ]);
     // A profile reads its base provider's models.
-    expect(orchestratorCatalogModels([intent1], 'claude-code@p-work', now)).toEqual([
+    expect(ids(orchestratorCatalogModels([intent1], 'claude-code@p-work', now))).toEqual([
       'opus',
       'sonnet',
+    ]);
+  });
+
+  it("labels each model with the first machine's display name, else its id", () => {
+    const named = machine({
+      capabilities: {
+        providers: [
+          {
+            id: 'antigravity',
+            status: 'signed-in',
+            models: ['gemini-4-neon', 'gemini-4-carbon'],
+            modelLabels: { 'gemini-4-neon': 'Gemini 4 Neon' },
+          },
+        ],
+      },
+    });
+    const later = machine({
+      capabilities: {
+        providers: [
+          {
+            id: 'antigravity',
+            status: 'signed-in',
+            models: ['gemini-4-neon', 'gemini-4-carbon'],
+            modelLabels: { 'gemini-4-neon': 'Other', 'gemini-4-carbon': 'Gemini 4 Carbon' },
+          },
+        ],
+      },
+    });
+    expect(orchestratorCatalogModels([named, later], 'antigravity', now)).toEqual([
+      { value: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+      { value: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+    ]);
+    expect(orchestratorCatalogModels([intent1], 'claude-code', now)).toEqual([
+      { value: 'opus', label: 'opus' },
+      { value: 'sonnet', label: 'sonnet' },
     ]);
   });
 

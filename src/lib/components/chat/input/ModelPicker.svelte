@@ -786,10 +786,7 @@
       // stand in, but only for a picker not tied to one machine (a machine's
       // picker lists that machine's models only).
       if (entry.models.length === 0 && $orchestratorBackend$ && !remoteScoped)
-        models[pid] = orchestratorCatalogModels($remoteMachines$, pid, now).map((value) => ({
-          value,
-          label: value,
-        }));
+        models[pid] = orchestratorCatalogModels($remoteMachines$, pid, now);
     }
     return models;
   });
