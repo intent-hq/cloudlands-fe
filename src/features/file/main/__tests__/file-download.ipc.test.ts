@@ -580,6 +580,50 @@ describe('file:download-attachment IPC handler', () => {
     expect(mocks.copyFile).not.toHaveBeenCalled();
   });
 
+  it('streams a workspace asset download via a transfer connection when shouldUseTransferConnection allows note.readAssetChunk (including local UDS)', async () => {
+    const udsConfig = { transport: 'uds' as const, socketPath: '/tmp/intentd.sock' };
+    mocks.getConfig.mockReturnValue(udsConfig);
+    mocks.shouldUseTransferConnection.mockImplementation(
+      (method: string) => method === 'note.readAssetChunk',
+    );
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/clip.mp4', canceled: false });
+    const bytes = Buffer.from('video-bytes');
+    const transferRequest = vi.fn().mockResolvedValue({
+      assetId: 'clip-1.mp4',
+      mimeType: 'video/mp4',
+      content: bytes.toString('base64'),
+      bytesRead: bytes.length,
+      size: bytes.length,
+    });
+    mocks.withTransferConnection.mockImplementation(async (_config, fn) =>
+      fn({ request: transferRequest, release: vi.fn() }),
+    );
+    const write = vi.fn().mockResolvedValue({ bytesWritten: bytes.length });
+    const close = vi.fn().mockResolvedValue(undefined);
+    mocks.open.mockResolvedValue({ write, close });
+
+    const result = await getDownloadAttachmentHandler()(
+      {},
+      { workspaceId: 'ws-1', assetId: 'clip-1.mp4', fileName: 'clip.mp4' },
+    );
+
+    expect(result).toEqual({ success: true, data: { filePath: '/dest/clip.mp4' } });
+    expect(mocks.shouldUseTransferConnection).toHaveBeenCalledWith(
+      'note.readAssetChunk',
+      udsConfig,
+    );
+    expect(mocks.withTransferConnection).toHaveBeenCalledOnce();
+    expect(transferRequest).toHaveBeenCalledWith('note.readAssetChunk', {
+      workspaceId: 'ws-1',
+      asset: 'clip-1.mp4',
+      offset: 0,
+      length: 16 * 1024 * 1024,
+    });
+    expect(mocks.backendRequest).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledWith(bytes, 0);
+    expect(close).toHaveBeenCalled();
+  });
+
   it.each(['.', '..'])(
     'rejects dot-segment assetId %s in download schema validation',
     async (badId) => {

@@ -19,8 +19,12 @@
  * FIFO for a free slot. A settling transfer (success, failure, or abort)
  * disposes its socket and releases its slot.
  *
- * Only remote transports route here (`backend.ipc.ts` gates on
- * `transport !== 'uds'`); the local sidecar keeps the single UDS socket.
+ * Remote transports route every method in `TRANSFER_METHODS` here, while
+ * `LOCAL_UDS_TRANSFER_METHODS` (`note.readAssetChunk`) also ride per-transfer
+ * connections on local UDS so parallel bursts of large note asset reads never
+ * head-of-line-block the main local socket (intent-hq/intent#11371). Other
+ * local UDS transfers keep the single UDS socket (and local disk-copy fast
+ * paths such as `file.ipc.ts`).
  */
 import { isScopedFileRead } from '$shared/root-file-read-support';
 import { Logger } from '$shared/logger';
@@ -266,22 +270,32 @@ const TRANSFER_METHODS = new Set([
   'app.fs.read',
 ]);
 
+/**
+ * Bulk methods that also ride per-transfer connections over local UDS/named
+ * pipes. Unlike `file.placeAttachment` and `file.readChunk` (which have
+ * same-host filesystem fast paths on local UDS), `note.readAssetChunk` always
+ * crosses the daemon socket and can fire in parallel bursts (e.g. embedded
+ * note videos, intent-hq/intent#11371).
+ */
+const LOCAL_UDS_TRANSFER_METHODS = new Set(['note.readAssetChunk']);
+
 /** Whether `method` is a bulk-transfer call that should route here. */
 export function isTransferMethod(method: string): boolean {
   return TRANSFER_METHODS.has(method);
 }
 
 /**
- * Whether a call should ride a per-transfer connection: a bulk-transfer
- * method on a remote transport. The local UDS sidecar keeps the single
- * socket — no uplink to saturate, same-host bandwidth — which is the same
- * condition that picks the remote chunked upload path today.
+ * Whether a call should ride a per-transfer connection: any bulk-transfer
+ * method on a remote transport, plus `LOCAL_UDS_TRANSFER_METHODS` on local
+ * UDS. Other local UDS methods keep the single socket and local disk fast
+ * paths.
  */
 export function shouldUseTransferConnection(
   method: string,
   config: BackendConnectionConfig,
 ): boolean {
-  return isTransferMethod(method) && config.transport !== 'uds';
+  if (!isTransferMethod(method)) return false;
+  return config.transport !== 'uds' || LOCAL_UDS_TRANSFER_METHODS.has(method);
 }
 
 /**
