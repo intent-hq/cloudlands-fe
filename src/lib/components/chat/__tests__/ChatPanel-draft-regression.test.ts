@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  *
  * Mounted regressions for the ChatPanel composer draft restore/save lifecycle
- * (chat-panel-draft.svelte.ts + ChatDraftLoadingGate), reproducing the draft
+ * (chat-panel-draft.svelte.ts), reproducing the draft
  * erasure defects: a stale hydration callback clobbering active typing, and
  * the mount-time empty save racing the in-flight restore.
  */
@@ -69,7 +69,7 @@ describe('ChatPanel draft restore/save (mounted)', () => {
     vi.restoreAllMocks();
   });
 
-  it('locks the composer immediately but withholds the loading gate for 500ms', async () => {
+  it('locks the composer immediately and never shows a loading status indicator', async () => {
     const pending = deferred<Draft | null>();
     const drafts = makeDrafts(() => pending.promise);
     render(ChatDraftHarness, { props: { drafts, workspaceId: WS, agentId: AGENT } });
@@ -78,8 +78,8 @@ describe('ChatPanel draft restore/save (mounted)', () => {
     flushSync();
 
     expect(drafts.get).toHaveBeenCalledExactlyOnceWith(WS, AGENT);
-    // Locked right away, but no spinner yet — and the placeholder survives
-    // because the lock never routes through `disabled`.
+    // Locked right away, silently — and the placeholder survives because the
+    // lock never routes through `disabled`.
     expect(composer().readOnly).toBe(true);
     expect(composer().disabled).toBe(false);
     expect(composer().placeholder).toBe('Type a message');
@@ -88,11 +88,12 @@ describe('ChatPanel draft restore/save (mounted)', () => {
     await vi.advanceTimersByTimeAsync(500);
     flushSync();
 
-    expect(screen.getByRole('status').textContent).toContain('Loading draft message');
-    expect(screen.getByRole('status').querySelector('svg')).toBeNull();
+    expect(composer().readOnly).toBe(true);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText(/Loading draft message/i)).toBeNull();
   });
 
-  it('never shows the loading gate when the restore settles under 500ms', async () => {
+  it('silently settles a restore under 500ms without rendering a status indicator', async () => {
     const pending = deferred<Draft | null>();
     const drafts = makeDrafts(() => pending.promise);
     render(ChatDraftHarness, { props: { drafts, workspaceId: WS, agentId: AGENT } });
@@ -108,7 +109,6 @@ describe('ChatPanel draft restore/save (mounted)', () => {
     await flushMicrotasks();
     flushSync();
 
-    // The delay timer must be cancelled on release, not merely ignored.
     await vi.advanceTimersByTimeAsync(600);
     flushSync();
     expect(screen.queryByRole('status')).toBeNull();
@@ -149,7 +149,8 @@ describe('ChatPanel draft restore/save (mounted)', () => {
     flushSync();
     await vi.advanceTimersByTimeAsync(500);
     flushSync();
-    expect(screen.getByRole('status')).toBeTruthy();
+    expect(composer().readOnly).toBe(true);
+    expect(screen.queryByRole('status')).toBeNull();
 
     pending.reject(new Error('daemon unavailable'));
     await flushMicrotasks();
@@ -167,7 +168,8 @@ describe('ChatPanel draft restore/save (mounted)', () => {
     flushSync();
     await vi.advanceTimersByTimeAsync(500);
     flushSync();
-    expect(screen.getByRole('status')).toBeTruthy();
+    expect(composer().readOnly).toBe(true);
+    expect(screen.queryByRole('status')).toBeNull();
 
     await vi.advanceTimersByTimeAsync(5100);
     flushSync();
@@ -579,7 +581,7 @@ describe('ChatPanel draft restore/save (mounted)', () => {
     flushSync();
     await vi.advanceTimersByTimeAsync(500);
     flushSync();
-    expect(screen.getByRole('status')).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
     expect(composer().readOnly).toBe(true);
 
     view.component.simulateSendCleanup();

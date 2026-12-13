@@ -1,9 +1,8 @@
 import { expect, test } from '../../../../test/ct-test';
 import ChatDraftDefaultHost from './ChatDraftDefaultHost.svelte';
 
-// A chat host that never starts the draft saga left the composer behind the
-// draft loading gate until its 5 s fallback; removing the gate shrank the
-// composer and moved every message row by about 30 px (cloudlands-fe#4160).
+// A chat host that never starts the draft saga left the composer locked behind
+// the draft restore gate until its 5 s fallback (cloudlands-fe#4160).
 // The CT bootstrap answers draft restores for every host, so a bare host
 // restores a saved draft without opting in.
 for (const ownsStoreLifecycle of [false, true]) {

@@ -67,7 +67,6 @@
     captureDraft: captureNow,
     updateAttachmentScreen: () => null,
     restorePending: false,
-    gateVisible: false,
     invalidatePendingRestore: () => {},
     gateActive: false,
     isCurrentDraft: (value: PreparedChatDraftCapture) => value.text === draftText,

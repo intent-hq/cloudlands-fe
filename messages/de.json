@@ -603,7 +603,6 @@
   "chat_diffViewer_rejected_toast": "Diff abgelehnt",
   "chat_diffViewer_suggestedChanges_fallback": "Vorgeschlagene Änderungen",
   "chat_discussionRequestNotice_title_label": "Diskussion angefragt",
-  "chat_draftGate_loading_label": "Nachrichtenentwurf wird geladen",
   "chat_editRegenerate_confirm_button": "Bearbeiten & neu generieren",
   "chat_editRegenerate_confirm_description": "Alle späteren Nachrichten in dieser Konversation werden dauerhaft entfernt und können nicht wiederhergestellt werden. Der Agent generiert seine Antwort ab dieser Nachricht neu.",
   "chat_editRegenerate_confirm_title": "Nachricht bearbeiten und von hier neu starten?",

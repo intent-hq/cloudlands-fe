@@ -601,7 +601,6 @@
   "chat_diffViewer_rejected_toast": "Diff rejected",
   "chat_diffViewer_suggestedChanges_fallback": "Suggested Changes",
   "chat_discussionRequestNotice_title_label": "Discussion requested",
-  "chat_draftGate_loading_label": "Loading draft message",
   "chat_editRegenerate_confirm_button": "Edit & regenerate",
   "chat_editRegenerate_confirm_description": "All later messages in this conversation will be permanently removed and cannot be recovered. The agent will regenerate its response from this message.",
   "chat_editRegenerate_confirm_title": "Edit message and restart from here?",
