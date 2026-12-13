@@ -67,6 +67,8 @@
     fullScrollbackSaga = false,
     condensed = false,
     daemonCondensedDetached = false,
+    daemonCondensedReturnDelayMs = 40,
+    daemonCondensedFailOnce = false,
     withWatchTray = false,
   }: {
     theme?: 'light' | 'dark';
@@ -84,6 +86,8 @@
     fullScrollbackSaga?: boolean;
     condensed?: boolean;
     daemonCondensedDetached?: boolean;
+    daemonCondensedReturnDelayMs?: number;
+    daemonCondensedFailOnce?: boolean;
     withWatchTray?: boolean;
   } = $props();
   const disposeStore = startRootStoreLifecycle(store, {
@@ -395,10 +399,17 @@
         0,
       ),
     );
+    let remainingTailFailures = daemonCondensedFailOnce ? 1 : 0;
     appClient.agents.getCondensedTimeline = async (_requestedAgentId, options) => {
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      if (daemonCondensedReturnDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, daemonCondensedReturnDelayMs));
+      }
       if (!options?.nextToken && !options?.aroundMessageId && !options?.aroundSeq) {
         condensedTailRequests += 1;
+        if (remainingTailFailures > 0) {
+          remainingTailFailures -= 1;
+          throw new Error('Transient tail fetch failure');
+        }
         return {
           agentId,
           classifierVersion: 1,

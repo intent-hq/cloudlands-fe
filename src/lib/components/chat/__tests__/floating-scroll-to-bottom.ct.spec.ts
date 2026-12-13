@@ -193,7 +193,36 @@ for (const scenario of [
   });
 }
 
-test('daemon-condensed detached window: clicking floating scroll-to-bottom loads live tail and scrolls all the way to the end', async ({
+for (const delayMs of [0, 40]) {
+  test(`daemon-condensed detached window (${delayMs}ms RPC): clicking floating scroll-to-bottom loads live tail and scrolls all the way to the end`, async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 760 });
+    const component = await mount(ChatMessageNavigatorIntegrationHost, {
+      props: {
+        theme: 'light',
+        condensed: true,
+        daemonCondensedDetached: true,
+        daemonCondensedReturnDelayMs: delayMs,
+      },
+    });
+    const viewport = page.getByTestId('chat-transcript-scroll-viewport');
+    const button = page.getByTestId('chat-floating-scroll-to-bottom-button');
+    const gap = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+
+    await expect(page.getByText('Detached 10.', { exact: false })).toBeVisible();
+    await expect(button).toBeVisible();
+
+    await button.click();
+    await expect(component.getByTestId('condensed-tail-requests')).toHaveText('1');
+    await expect(page.getByText('Tail reply 99.', { exact: false })).toBeVisible();
+    await expect.poll(gap).toBeLessThanOrEqual(2);
+    await expect(button).toHaveCount(0);
+  });
+}
+
+test('daemon-condensed detached window: pressing End returns to live tail without locking onto detached bottom', async ({
   mount,
   page,
 }) => {
@@ -203,6 +232,7 @@ test('daemon-condensed detached window: clicking floating scroll-to-bottom loads
       theme: 'light',
       condensed: true,
       daemonCondensedDetached: true,
+      daemonCondensedReturnDelayMs: 60,
     },
   });
   const viewport = page.getByTestId('chat-transcript-scroll-viewport');
@@ -211,10 +241,78 @@ test('daemon-condensed detached window: clicking floating scroll-to-bottom loads
 
   await expect(page.getByText('Detached 10.', { exact: false })).toBeVisible();
   await expect(button).toBeVisible();
-
-  await button.click();
+  await viewport.evaluate((el) => {
+    el.tabIndex = 0;
+    el.focus();
+  });
+  await page.keyboard.press('End');
   await expect(component.getByTestId('condensed-tail-requests')).toHaveText('1');
   await expect(page.getByText('Tail reply 99.', { exact: false })).toBeVisible();
   await expect.poll(gap).toBeLessThanOrEqual(2);
   await expect(button).toHaveCount(0);
+});
+
+test('daemon-condensed detached window: failed return-to-tail stays detached and retry lands at bottom', async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 760 });
+  const component = await mount(ChatMessageNavigatorIntegrationHost, {
+    props: {
+      theme: 'light',
+      condensed: true,
+      daemonCondensedDetached: true,
+      daemonCondensedReturnDelayMs: 0,
+      daemonCondensedFailOnce: true,
+    },
+  });
+  const viewport = page.getByTestId('chat-transcript-scroll-viewport');
+  const button = page.getByTestId('chat-floating-scroll-to-bottom-button');
+  const gap = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+
+  await expect(page.getByText('Detached 10.', { exact: false })).toBeVisible();
+  await button.click();
+  await expect(component.getByTestId('condensed-tail-requests')).toHaveText('1');
+  await expect(page.getByText('Detached 10.', { exact: false })).toBeVisible();
+  await expect(button).toBeVisible();
+
+  await button.click();
+  await expect(component.getByTestId('condensed-tail-requests')).toHaveText('2');
+  await expect(page.getByText('Tail reply 99.', { exact: false })).toBeVisible();
+  await expect.poll(gap).toBeLessThanOrEqual(2);
+  await expect(button).toHaveCount(0);
+});
+
+test('daemon-condensed detached window: scrolling up mid-flight cancels return-to-tail auto-scroll', async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 760 });
+  const component = await mount(ChatMessageNavigatorIntegrationHost, {
+    props: {
+      theme: 'light',
+      condensed: true,
+      daemonCondensedDetached: true,
+      daemonCondensedReturnDelayMs: 400,
+    },
+  });
+  const viewport = page.getByTestId('chat-transcript-scroll-viewport');
+  const button = page.getByTestId('chat-floating-scroll-to-bottom-button');
+  const gap = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+
+  await expect(page.getByText('Detached 10.', { exact: false })).toBeVisible();
+  await viewport.evaluate((el) => {
+    el.scrollTop = 300;
+  });
+  await button.click();
+  // Scroll up while the 400ms tail fetch is in flight.
+  await wheelUntilScrolled(viewport, { deltaY: -120 });
+
+  await expect(component.getByTestId('condensed-tail-requests')).toHaveText('1');
+  await expect(page.getByText('Tail reply 80.', { exact: false })).toBeVisible();
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  expect(await gap()).toBeGreaterThan(100);
+  await expect(button).toBeVisible();
 });

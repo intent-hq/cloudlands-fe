@@ -4899,7 +4899,11 @@ describe('ChatPanel mounted lifecycle', () => {
     expect(animateScrollToUtil).toHaveBeenCalledOnce();
     const [getContainer, target, duration, onComplete] = mocks.animateScrollTo.mock.calls[0];
     expect(getContainer()).toBe(scrollContainer);
-    expect(target).toBe(600);
+    expect(typeof target).toBe('function');
+    const resolveTarget = target as (el: HTMLElement) => number;
+    expect(resolveTarget(scrollContainer)).toBe(600);
+    Object.defineProperty(scrollContainer, 'scrollHeight', { configurable: true, value: 1250 });
+    expect(resolveTarget(scrollContainer)).toBe(850);
     expect(duration).toBeGreaterThan(0);
     expect(scrollToBottomUtil).not.toHaveBeenCalled();
 
