@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.464.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.4...v2.464.5) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.452 ([#5816](https://github.com/intent-hq/cloudlands-fe/issues/5816)) ([68341ea](https://github.com/intent-hq/cloudlands-fe/commit/68341ea994ff91507b93c87f326ee64fafb8ec53))
+* route note.readAssetChunk over secondary RPC transfer channel on local UDS and web ([#5793](https://github.com/intent-hq/cloudlands-fe/issues/5793)) ([44fff8e](https://github.com/intent-hq/cloudlands-fe/commit/44fff8eb5627ff6a62372592252384a811721118))
+
 ## [2.464.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.3...v2.464.4) (2026-12-13)
 
 
