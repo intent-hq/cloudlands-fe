@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.463.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.463.2...v2.463.3) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* **model-picker:** keep machine model labels on an orchestrator ([#5792](https://github.com/intent-hq/cloudlands-fe/issues/5792)) ([05e00ea](https://github.com/intent-hq/cloudlands-fe/commit/05e00ea2d4bd871188d59141c2e852ef58393512))
+
 ## [2.463.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.463.1...v2.463.2) (2026-12-13)
 
 
