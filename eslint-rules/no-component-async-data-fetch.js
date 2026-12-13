@@ -35,6 +35,7 @@ const MODULE_ASYNC_SIGNAL_PATTERN =
   /\b(?:async|await|Promise|XMLHttpRequest|WebSocket|EventSource)\b|\.then\s*\(|(?:^|[^\w$.])import\s*\(/;
 const STATIC_MODULE_SPECIFIER_PATTERN =
   /(?:^|[;\n}])\s*(?:import|export)\s+(?:([^'";]*?)\s+from\s+)?['"]([^'"\n]+)['"]/g;
+const EXPLICIT_CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.mjs', '.cjs', '.jsx']);
 const MODULE_FILE_EXTENSIONS = ['.ts', '.js', '.svelte.ts', '.svelte.js', '.svelte'];
 const INDEX_FILE_EXTENSIONS = ['.ts', '.js'];
 const MAX_SYNCHRONOUS_MODULE_DEPTH = 8;
@@ -163,7 +164,7 @@ function getImportCandidates(basePath) {
     return [basePath, `${basePath.slice(0, -extension.length)}.ts`];
   }
 
-  if (extension && extension !== '.svelte') {
+  if (EXPLICIT_CODE_EXTENSIONS.has(extension)) {
     return [basePath];
   }
 
@@ -172,6 +173,7 @@ function getImportCandidates(basePath) {
   }
 
   return [
+    ...(extension ? [basePath] : []),
     ...MODULE_FILE_EXTENSIONS.map((moduleExtension) => `${basePath}${moduleExtension}`),
     ...INDEX_FILE_EXTENSIONS.map((indexExtension) => path.join(basePath, `index${indexExtension}`)),
   ];

@@ -466,6 +466,177 @@ describe('no-component-async-data-fetch ESLint rule', () => {
 
       expect(messages).toHaveLength(2);
     });
+
+    it('allows synchronous dotted-stem domain modules across TypeScript, JavaScript, rune, and index files', async () => {
+      const messages = await lintSvelteWithModules(
+        `
+          <script lang="ts">
+            import { MOCK_PROVIDER_CATALOG } from './provider-catalog.fixture';
+            import { formatClientLabel } from './client.utils';
+            import { providerBadge } from './provider.helpers';
+            import { repositorySlug } from './repository.helpers';
+            import { catalogIds } from './provider-catalog.v2';
+            import { visibleProviderIds } from './provider-catalog.utils';
+
+            const visible = MOCK_PROVIDER_CATALOG.providers.filter((provider) => provider.visible);
+            const summary = [
+              formatClientLabel('desktop'),
+              providerBadge('codex'),
+              repositorySlug('intent'),
+              catalogIds().join(','),
+              visibleProviderIds().join(','),
+              visible.length,
+            ];
+          </script>
+
+          <span>{summary.length}</span>
+        `,
+        {
+          'provider-catalog.fixture.ts': `
+            export const MOCK_PROVIDER_CATALOG = {
+              providers: [
+                { id: 'codex', visible: true },
+                { id: 'mock', visible: false },
+              ],
+            };
+          `,
+          'client.utils.js': `export const formatClientLabel = (name) => name.trim();`,
+          'provider.helpers.svelte.ts': `export const providerBadge = (id: string) => id.toUpperCase();`,
+          'repository.helpers.svelte.js': `export const repositorySlug = (name) => name.toLowerCase();`,
+          'provider-catalog.v2/index.ts': `export const catalogIds = () => ['codex'];`,
+          'provider-catalog.utils.ts': `
+            import { MOCK_PROVIDER_CATALOG } from './provider-catalog.fixture';
+
+            export const visibleProviderIds = () =>
+              MOCK_PROVIDER_CATALOG.providers.filter((p) => p.visible).map((p) => p.id);
+          `,
+        },
+      );
+
+      expect(messages).toEqual([]);
+    });
+
+    it('allows direct array calls on the real provider-catalog.fixture module', async () => {
+      const filePath = path.resolve(
+        process.cwd(),
+        'src/lib/components/chat/__tests__/ProviderCatalogFixtureProbe.svelte',
+      );
+      const messages = await lintSvelte(
+        `
+          <script lang="ts">
+            import { MOCK_PROVIDER_CATALOG } from '../../../../test/fixtures/provider-catalog.fixture';
+
+            const visible = MOCK_PROVIDER_CATALOG.providers.filter((provider) => provider.visible);
+          </script>
+
+          <span>{visible.length}</span>
+        `,
+        { filePath },
+      );
+
+      expect(messages).toEqual([]);
+    });
+
+    it('still reports async, transitively async, and missing dotted-stem domain modules', async () => {
+      const messages = await lintSvelteWithModules(
+        `
+          <script lang="ts">
+            import { fetchProviderCatalog } from './provider-catalog.fixture';
+            import { loadClientProfile } from './client.utils';
+            import { fetchMissingProviders } from './missing-provider.fixture';
+
+            function refresh() {
+              fetchProviderCatalog();
+              loadClientProfile();
+              fetchMissingProviders();
+            }
+          </script>
+
+          <button onclick={refresh}>Refresh</button>
+        `,
+        {
+          'provider-catalog.fixture.ts': `
+            export async function fetchProviderCatalog() {
+              return fetch('/api/providers');
+            }
+          `,
+          'client.utils.ts': `
+            import { requestProfile } from './remote-client.helpers';
+
+            export function loadClientProfile() {
+              return requestProfile();
+            }
+          `,
+          'remote-client.helpers.ts': `
+            export async function requestProfile() {
+              return Promise.resolve({ id: 'profile' });
+            }
+          `,
+        },
+      );
+
+      expect(messages.map((message) => message.ruleId)).toEqual([
+        'intent/no-component-async-data-fetch',
+        'intent/no-component-async-data-fetch',
+        'intent/no-component-async-data-fetch',
+      ]);
+    });
+
+    it('reports non-domain dotted-stem helpers that wrap fetch or IPC invoke', async () => {
+      const messages = await lintSvelteWithModules(
+        `
+          <script lang="ts">
+            import { loadPanel } from './panel.utils';
+            import { fetchSummary } from './preview.helpers';
+
+            function refresh() {
+              loadPanel();
+              fetchSummary();
+            }
+          </script>
+
+          <button onclick={refresh}>Refresh</button>
+        `,
+        {
+          'panel.utils.ts': `export const loadPanel = () => window.electronAPI.invoke('panel:load');`,
+          'preview.helpers.svelte.ts': `export const fetchSummary = () => fetch('/api/summary');`,
+        },
+      );
+
+      expect(messages.map((message) => message.ruleId)).toEqual([
+        'intent/no-component-async-data-fetch',
+        'intent/no-component-async-data-fetch',
+      ]);
+    });
+
+    it('supports explicit .ts and .js specifiers on dotted-stem domain modules', async () => {
+      const messages = await lintSvelteWithModules(
+        `
+          <script lang="ts">
+            import { MOCK_PROVIDER_CATALOG } from './provider-catalog.fixture.ts';
+            import { providerNames } from './provider-names.fixture.js';
+            import { fetchRemoteCatalog } from './remote-provider.fixture.ts';
+
+            const count = MOCK_PROVIDER_CATALOG.providers.filter((p) => p.visible).length;
+            const names = providerNames();
+            fetchRemoteCatalog();
+          </script>
+
+          <span>{count + names.length}</span>
+        `,
+        {
+          'provider-catalog.fixture.ts': `
+            export const MOCK_PROVIDER_CATALOG = { providers: [{ id: 'codex', visible: true }] };
+          `,
+          'provider-names.fixture.ts': `export const providerNames = () => ['codex'];`,
+          'remote-provider.fixture.ts': `export const fetchRemoteCatalog = async () => fetch('/api/catalog');`,
+        },
+      );
+
+      expect(messages.map((message) => message.ruleId)).toEqual([
+        'intent/no-component-async-data-fetch',
+      ]);
+    });
   });
 
   describe('test transport fixtures', () => {
