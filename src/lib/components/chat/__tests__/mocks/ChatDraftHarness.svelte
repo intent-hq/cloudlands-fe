@@ -2,12 +2,10 @@
   /**
    * Mounted harness wiring createChatDraftManager to a mock composer exactly
    * the way ChatPanel wires the real SimpleRichInput: value binding, deferred
-   * editor hydration via setContent, the gate-driven input lock, and the
-   * delayed ChatDraftLoadingGate indicator.
+   * editor hydration via setContent, and the silent gate-driven input lock.
    */
   import type { DraftsClient } from '$lib/client/app-client';
   import { chatDraftClearRequested } from '$store/renderer/slices/chat-drafts/chat-drafts-slice';
-  import ChatDraftLoadingGate from '../../ChatDraftLoadingGate.svelte';
   import { createChatDraftManager } from '../../chat-panel-draft.svelte';
   import type { ContextItem } from '../../input/context-api';
   import { createChatDraftStoreDriver } from './chat-draft-store-driver';
@@ -64,9 +62,6 @@
   }
 </script>
 
-{#if manager.gateVisible}
-  <ChatDraftLoadingGate />
-{/if}
 {#if showComposer}
   <MockComposerInput
     bind:this={composer}

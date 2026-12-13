@@ -250,7 +250,6 @@
   import ChatRecordingAttachments from './ChatRecordingAttachments.svelte';
   import { chatRecordingEvidence } from './chat-recording-attachments';
   import { createChatRecordingWarm } from './chat-recording-warm.svelte';
-  import ChatDraftLoadingGate from './ChatDraftLoadingGate.svelte';
   import SimpleRichInput from './input/SimpleRichInput.svelte';
   import ChatSelectionQuotePopover from './ChatSelectionQuotePopover.svelte';
   import {
@@ -2604,10 +2603,9 @@
 
   // Draft restore/save lifecycle (gated restore + debounced save); see
   // chat-panel-draft.svelte.ts. While gateActive the composer rejects focus
-  // and typing; the ChatDraftLoadingGate indicator only appears once the
-  // restore is slow enough for gateVisible to flip. The Redux transient-ui
-  // draft (initial inputValue + setChatDraft on value change) stays alongside
-  // it as the synchronous same-process remount cache.
+  // and typing silently while the draft loads in the background. The Redux
+  // transient-ui draft (initial inputValue + setChatDraft on value change)
+  // stays alongside it as the synchronous same-process remount cache.
   const draftManager = createChatDraftManager({
     active: () => isActive,
     workspaceId: () => workspace?.id,
@@ -3063,7 +3061,7 @@
         ownerId: agentId,
         prompts: suggestedPrompts,
         send: (prompt) => handleSelectSuggestedPrompt(prompt),
-        insert: (text) => !draftManager.gateVisible && (inputComponent?.insertText(text) ?? false),
+        insert: (text) => !draftManager.gateActive && (inputComponent?.insertText(text) ?? false),
         available: () => isReachablePromptTarget(panelElement),
       },
       { fallback: !isChatFocused },
@@ -8069,7 +8067,7 @@
       questionMessageId: pendingQuestions?.messageId ?? null,
       collapsed: questionWizardCollapsed,
       questionReady: !!questionWizard,
-      promptReady: !!inputComponent && !draftManager.gateVisible,
+      promptReady: !!inputComponent && !draftManager.gateActive,
     });
     if (!request || !action) return;
     if (action === 'expand-question' || action === 'collapse-question') {
@@ -10449,9 +10447,6 @@
                 {#if !inlinePendingQuestionMessageId}{@render pendingQuestionContent()}{/if}
               {/snippet}
               {#if !pendingQuestionRecoveryLoading || pendingQuestions || questionWizardCollapsed}
-                {#if draftManager.gateVisible}
-                  <ChatDraftLoadingGate />
-                {/if}
                 <div class="relative min-w-0">
                   <!-- A detached transcript never holds the live end, so the way back
                        to it stays available even at the bottom of the window. It shares

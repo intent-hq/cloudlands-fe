@@ -603,7 +603,6 @@
   "chat_diffViewer_rejected_toast": "已拒絕差異",
   "chat_diffViewer_suggestedChanges_fallback": "建議的更改",
   "chat_discussionRequestNotice_title_label": "請求討論",
-  "chat_draftGate_loading_label": "正在載入草稿訊息",
   "chat_editRegenerate_confirm_button": "編輯並重新產生",
   "chat_editRegenerate_confirm_description": "此對話中之後的所有訊息將被永久刪除且無法恢復。智慧體將從此訊息開始重新產生回覆。",
   "chat_editRegenerate_confirm_title": "編輯訊息並從此處重新開始？",
