@@ -16,6 +16,7 @@
   "bench_follow": "关注更新",
   "bench_inbox_changed": "收件箱已更新",
   "bench_inbox_done": "完成",
+  "bench_mark_workspace_read": "将工作区标为已读",
   "bench_inbox_snooze": "1 小时后提醒",
   "bench_inbox_resume": "恢复",
   "bench_inbox_approval": "需要批准",

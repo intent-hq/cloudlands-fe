@@ -1408,8 +1408,11 @@ export const ConnectionsForgetSchema = z.object({
   id: z.string().min(1, 'Connection ID is required'),
 });
 
-export const BenchSetLabelSchema = ConnectionsForgetSchema.extend({
+export const BenchMarkReadSchema = ConnectionsForgetSchema.extend({
   workspaceId: z.string().min(1).max(256),
+}).strict();
+
+export const BenchSetLabelSchema = BenchMarkReadSchema.extend({
   label: z.string().trim().min(1).max(128).nullable(),
 }).strict();
 

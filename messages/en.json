@@ -18,6 +18,7 @@
   "bench_follow": "Follow updates",
   "bench_inbox_changed": "Inbox updated",
   "bench_inbox_done": "Done",
+  "bench_mark_workspace_read": "Mark workspace as read",
   "bench_inbox_snooze": "Snooze 1 hour",
   "bench_inbox_resume": "Bring back",
   "bench_inbox_approval": "Approval needed",

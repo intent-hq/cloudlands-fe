@@ -26,6 +26,7 @@ export interface BenchInboxEvent {
   id: string;
   kind: BenchInboxKind;
   agentId?: string;
+  messageId?: string;
   agentName?: string;
   reason?: string;
   subject?: string;
@@ -231,6 +232,7 @@ export const selectBenchInbox = store.createSelector((state) => {
             id: JSON.stringify([workspace.id, 'unread', agent.id, lastMsg?.id ?? ts]),
             kind: 'unread',
             agentId: agent.id,
+            messageId: agent.lastMessageId ?? lastMsg?.id,
             agentName: agent.name,
             reason: workspace.statusMessage || snippet || agent.name,
             subject: workspace.statusMessage?.trim() || undefined,

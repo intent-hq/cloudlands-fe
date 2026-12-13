@@ -225,6 +225,7 @@ import {
 import {
   ConnectionsAddSchema,
   ConnectionsCaptureFingerprintSchema,
+  BenchMarkReadSchema,
   BenchSetLabelSchema,
   BenchWorkspacesSchema,
   ConnectionsForgetSchema,
@@ -5988,47 +5989,76 @@ function registerConnectionsHandlers(): void {
     }
   };
   benchWorkspacesFetcher = loadBenchWorkspaces;
+  const mutateBenchWorkspace = async (
+    event: Electron.IpcMainInvokeEvent,
+    id: string,
+    workspaceId: string,
+    change: { type: 'read' } | { type: 'label'; label: string | null },
+  ) => {
+    const source = getBackendIdForWebContents(event.sender);
+    const saved = await connectionsStore.list();
+    if (
+      !source ||
+      source === id ||
+      !saved.some((c) => c.id === source) ||
+      !saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)
+    )
+      throw new Error('Unknown Bench machine');
+    const held = getBackendClientForConnection(id);
+    const client = await assistantRelayDeps.clientFor(id);
+    try {
+      if (change.type === 'read') {
+        const { workspace } = await client.request<{
+          workspace: { id: string; attention?: string };
+        }>('workspace.markSeen', { workspaceId }, { timeoutMs: 10000 });
+        if (workspace.id !== workspaceId || workspace.attention === 'unread') return false;
+        const { updateBenchRemoteRow } = await import('../../../main/machine-rail');
+        updateBenchRemoteRow(id, workspaceId, (row) => ({
+          ...row, waiting: false, status: { ...row.status, attention: 'none' },
+        }));
+        return true;
+      }
+      const { label } = change;
+      const caps = await client.request<{ workspaceLabels?: number }>(
+        'system.capabilities',
+        {},
+        { timeoutMs: 10000 },
+      );
+      if (caps.workspaceLabels !== 1) throw new Error('Workspace labels unavailable');
+      const { workspace } = await client.request<{
+        workspace: { id: string; label?: string | null };
+      }>('workspace.update', { workspaceId, label }, { timeoutMs: 10000 });
+      if (workspace.id !== workspaceId || (workspace.label ?? null) !== label)
+        throw new Error('Workspace label was not saved');
+      const { updateBenchRemoteRow } = await import('../../../main/machine-rail');
+      updateBenchRemoteRow(id, workspaceId, (row) => ({
+        ...row, label, pinned: label === 'pinned',
+      }));
+      return true;
+    } finally {
+      if (
+        !held &&
+        id !== LOCAL_CONNECTION_ID &&
+        !isMachineInUse(id) &&
+        getBackendClientForConnection(id) === client
+      )
+        disconnectBackendClient(id);
+    }
+  };
+  ipcMain.handle(
+    CONNECTIONS.BENCH_MARK_READ,
+    createValidatedHandler(
+      BenchMarkReadSchema,
+      (event, { id, workspaceId }) => mutateBenchWorkspace(event, id, workspaceId, { type: 'read' }),
+      CONNECTIONS.BENCH_MARK_READ,
+    ),
+  );
   ipcMain.handle(
     CONNECTIONS.BENCH_SET_LABEL,
     createValidatedHandler(
       BenchSetLabelSchema,
-      async (event, { id, workspaceId, label }) => {
-        const source = getBackendIdForWebContents(event.sender);
-        const saved = await connectionsStore.list();
-        if (
-          !source ||
-          source === id ||
-          !saved.some((c) => c.id === source) ||
-          !saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)
-        )
-          throw new Error('Unknown Bench machine');
-        const held = getBackendClientForConnection(id);
-        const client = await assistantRelayDeps.clientFor(id);
-        try {
-          const caps = await client.request<{ workspaceLabels?: number }>(
-            'system.capabilities',
-            {},
-            { timeoutMs: 10000 },
-          );
-          if (caps.workspaceLabels !== 1) throw new Error('Workspace labels unavailable');
-          const { workspace } = await client.request<{
-            workspace: { id: string; label?: string | null };
-          }>('workspace.update', { workspaceId, label }, { timeoutMs: 10000 });
-          if (workspace.id !== workspaceId || (workspace.label ?? null) !== label)
-            throw new Error('Workspace label was not saved');
-          const { updateBenchRemoteLabel } = await import('../../../main/machine-rail');
-          updateBenchRemoteLabel(id, workspaceId, label);
-          return true;
-        } finally {
-          if (
-            !held &&
-            id !== LOCAL_CONNECTION_ID &&
-            !isMachineInUse(id) &&
-            getBackendClientForConnection(id) === client
-          )
-            disconnectBackendClient(id);
-        }
-      },
+      (event, { id, workspaceId, label }) =>
+        mutateBenchWorkspace(event, id, workspaceId, { type: 'label', label }),
       CONNECTIONS.BENCH_SET_LABEL,
     ),
   );

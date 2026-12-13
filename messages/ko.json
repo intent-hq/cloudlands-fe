@@ -16,6 +16,7 @@
   "bench_follow": "업데이트 팔로우",
   "bench_inbox_changed": "받은편지함 업데이트됨",
   "bench_inbox_done": "완료",
+  "bench_mark_workspace_read": "워크스페이스를 읽음으로 표시",
   "bench_inbox_snooze": "1시간 후 다시 알림",
   "bench_inbox_resume": "복원",
   "bench_inbox_approval": "승인 필요",

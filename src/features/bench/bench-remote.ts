@@ -17,6 +17,7 @@ export function remoteBenchRows(
 ) {
   const unavailable = writable<string[]>([]);
   let retry: (() => void) | undefined;
+  let publish: (() => void) | undefined;
   const reads = new Map<string, Promise<Ref[]>>();
   let owner: string | null = null;
   let sourceId = '';
@@ -39,7 +40,8 @@ export function remoteBenchRows(
       // Connection status updates can arrive faster than workspace replies.
       // Keep the last successful rows for hosts still in this account.
       for (const id of groups.keys()) if (!hosts.some((host) => host.id === id)) groups.delete(id);
-      set(hosts.flatMap((h) => groups.get(h.id) ?? []));
+      publish = () => set(hosts.flatMap((h) => groups.get(h.id) ?? []));
+      publish();
       const pending = new Set<string>();
       function refresh(failedOnly = false) {
         for (const host of hosts) {
@@ -54,7 +56,7 @@ export function remoteBenchRows(
           }
           void read
             .then((rows) => {
-              if (!live) return;
+              if (!live || reads.get(host.id) !== read) return;
               if (failures.delete(host.id)) unavailable.set([...failures.values()]);
               const label = host.isLocal
                 ? m.layout_daemonStatus_localConnection_label()
@@ -72,7 +74,8 @@ export function remoteBenchRows(
               set(hosts.flatMap((h) => groups.get(h.id) ?? []));
             })
             .catch(() => {
-              if (reads.get(host.id) === read) reads.delete(host.id);
+              if (reads.get(host.id) !== read) return;
+              reads.delete(host.id);
               if (!live) return;
               groups.delete(host.id);
               failures.set(
@@ -107,11 +110,21 @@ export function remoteBenchRows(
       return () => {
         live = false;
         retry = undefined;
+        publish = undefined;
         document.removeEventListener('visibilitychange', resume);
         window.removeEventListener('online', resume);
         clearInterval(timer);
       };
     },
   );
-  return { rows, unavailable, reconnect: () => retry?.() };
+  function markRead(connection: string, workspaceId: string) {
+    const group = groups.get(connection);
+    if (!group) return;
+    reads.delete(connection);
+    groups.set(connection, group.map((row) => row.id === workspaceId
+      ? { ...row, waiting: false, status: { ...row.status, attention: 'none' } }
+      : row));
+    publish?.();
+  }
+  return { rows, unavailable, reconnect: () => retry?.(), markRead };
 }

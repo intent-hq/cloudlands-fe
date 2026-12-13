@@ -179,11 +179,13 @@ const benchRemoteCache = new Map<
   string,
   { rows: BenchSidebarRow[]; host: string; updatedAt: number; retryAfter: number }
 >();
-export function updateBenchRemoteLabel(id: string, workspaceId: string, label: string | null) {
+export function updateBenchRemoteRow(
+  id: string,
+  workspaceId: string,
+  update: (row: BenchSidebarRow) => BenchSidebarRow,
+) {
   const apply = (rows: BenchSidebarRow[]) =>
-    rows.map((row) =>
-      row.id === workspaceId ? { ...row, label, pinned: label === 'pinned' } : row,
-    );
+    rows.map((row) => row.id === workspaceId ? update(row) : row);
   const cached = benchRemoteCache.get(id);
   if (cached) cached.rows = apply(cached.rows);
   for (const frame of getAppWindows()) {

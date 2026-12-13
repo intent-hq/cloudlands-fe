@@ -16,6 +16,7 @@
   "bench_follow": "Suivre les mises à jour",
   "bench_inbox_changed": "Boîte de réception mise à jour",
   "bench_inbox_done": "Terminé",
+  "bench_mark_workspace_read": "Marquer l’espace de travail comme lu",
   "bench_inbox_snooze": "Reporter de 1 h",
   "bench_inbox_resume": "Rétablir",
   "bench_inbox_approval": "Approbation requise",

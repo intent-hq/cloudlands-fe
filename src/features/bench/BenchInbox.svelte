@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { benchMarkReadRequested } from '$store/renderer/slices/connections/connections-slice';
   import Fa from 'svelte-fa';
   import {
     faArrowUpRightFromSquare,
@@ -37,11 +39,13 @@
   let {
     later = false,
     remoteItems,
+    markRemoteRead,
     openRemote,
     onOpenConversation,
   }: {
     later?: boolean;
     remoteItems: BenchRemoteInboxItem[];
+    markRemoteRead: (connection: string, workspaceId: string) => void;
     openRemote: (row: RemoteRow) => void;
     onOpenConversation: (workspaceId: string, agentId?: string) => void;
   } = $props();
@@ -53,6 +57,26 @@
   let trigger: HTMLElement | undefined;
   let preview = $state<HTMLDivElement>();
   let listPane = $state<HTMLDivElement>();
+
+  const marking = new SvelteSet<string>();
+
+  async function markRead(item: LocalInboxRow | RemoteRow, key: string) {
+    if (marking.has(key)) return;
+    const owner = $scope;
+    marking.add(key);
+    try {
+      const target = 'connection' in item
+        ? { connection: item.connection, workspaceId: item.id }
+        : { workspaceId: item.workspace.id, agentId: item.agentId, messageId: item.messageId };
+      const saved = await store.dispatch(benchMarkReadRequested(target));
+      if (!saved) throw new Error('Mark read failed');
+      if (owner === $scope && 'connection' in item) markRemoteRead(item.connection, item.id);
+    } catch {
+      notify.error(m.workspace_client_updateFailed_error());
+    } finally {
+      marking.delete(key);
+    }
+  }
 
   function triage(id: string, until: number | null) {
     if (!$scope) return;
@@ -351,10 +375,11 @@
 
           <div class="divide-y divide-border/50">
             {#each section.remote as item (JSON.stringify([item.row.connection, item.row.id]))}
+              {@const key = JSON.stringify([item.row.connection, item.row.id])}
               <div class="group relative flex items-stretch hover:bg-muted/40">
                 <Button
                   variant="ghost"
-                  class="h-auto w-full min-w-0 items-start justify-start gap-3 rounded-none px-4 py-3 text-left font-normal hover:bg-transparent"
+                  class="h-auto min-w-0 flex-1 items-start justify-start gap-3 rounded-none px-4 py-3 text-left font-normal hover:bg-transparent"
                   onclick={() => openRemote(item.row)}
                 >
                   <span class="mt-1 shrink-0 {kindTone(item.kind)}">
@@ -387,6 +412,19 @@
                     {/if}
                   </span>
                 </Button>
+                {#if item.kind === 'unread'}
+                  <Button
+                    variant="ghost"
+                    size="icon-compact"
+                    class="mr-2 shrink-0 self-center text-muted-foreground"
+                    aria-label={m.bench_mark_workspace_read()}
+                    title={m.bench_mark_workspace_read()}
+                    disabled={marking.has(key)}
+                    onclick={() => void markRead(item.row, key)}
+                  >
+                    <Fa icon={faCheck} size="xs" />
+                  </Button>
+                {/if}
               </div>
             {/each}
 
@@ -454,9 +492,22 @@
                 </Button>
 
                 <div
-                  class="flex shrink-0 items-center gap-0.5 pr-2 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                  class="flex shrink-0 items-center gap-0.5 pr-2 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                  class:opacity-0={item.kind !== 'unread'}
                 >
-                  {#if item.kind !== 'approval' && !later}
+                  {#if item.kind === 'unread'}
+                    {@const label = item.messageId ? m.workspace_card_markAsRead_label() : m.bench_mark_workspace_read()}
+                    <Button
+                      variant="ghost"
+                      size="icon-compact"
+                      disabled={marking.has(item.id)}
+                      aria-label={label}
+                      title={label}
+                      onclick={() => void markRead(item, item.id)}
+                    >
+                      <Fa icon={faCheck} size="xs" />
+                    </Button>
+                  {:else if item.kind !== 'approval' && !later}
                     <Button
                       variant="ghost"
                       size="icon-compact"

@@ -16,6 +16,33 @@ vi.mock('$lib/utils/connection-label', () => ({
   formatConnectionLabel: (host: ConnectionRecord) => host.id,
 }));
 
+it('clears only the matching machine and accepts new unread activity on refresh', async () => {
+  vi.useFakeTimers();
+  const requests: ReturnType<typeof benchWorkspacesRequested>[] = [];
+  dispatch.mockImplementation((action) => requests.push(action));
+  const hosts = writable(['a', 'b'].map((id) => ({ id }) as ConnectionRecord));
+  const remote = remoteBenchRows(hosts, writable('local'), writable('account'));
+  let unread: string[] = [];
+  const stop = remote.rows.subscribe((rows) => {
+    unread = rows.filter((row) => row.waiting).map((row) => row.connection);
+  });
+  const result = [{ id: 'shared', waiting: true, status: { attention: 'unread' } } as BenchWorkspace];
+  try {
+    requests[0].success(result);
+    requests[1].success(result);
+    await vi.advanceTimersByTimeAsync(0);
+    remote.markRead('a', 'shared');
+    expect(unread).toEqual(['b']);
+    await vi.advanceTimersByTimeAsync(60000);
+    requests[2].success(result);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(unread).toEqual(['a', 'b']);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
 it('keeps healthy hosts visible, coalesces slow reads and drops results from an old account', async () => {
   vi.useFakeTimers();
   const requests: ReturnType<typeof benchWorkspacesRequested>[] = [];

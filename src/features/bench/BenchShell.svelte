@@ -165,6 +165,7 @@
 
   const {
     rows: remote,
+    markRead: markRemoteRead,
     unavailable,
     reconnect,
   } = (sharedRemote ??= remoteBenchRows(selectBackendConnections(), connectionId, scope));
@@ -467,6 +468,7 @@
       <BenchInbox
         later={view === 'later'}
         {remoteItems}
+        {markRemoteRead}
         onOpenConversation={openWorkspace}
         openRemote={(row) => void openRemoteRow(row.connection, row.id, row.host)}
       />
