@@ -8778,7 +8778,7 @@
   "remoteMachines_strategy_order_description": "新しいエージェントは、このリストで受け入れ可能な最初のランナーで起動します。",
   "remoteMachines_strategy_leastBusy_description": "新しいエージェントは、空き容量が最も多いランナーで起動します。クラウドマシンは混雑しているランナーより先に試されます。",
   "remoteMachines_strategy_saveFailed_error": "新しいエージェントの起動先を変更できませんでした。もう一度お試しください。",
-  "remoteMachines_role_ariaLabel": "{name} の配置ロール",
+  "remoteMachines_role_menu_label": "ランナーのロール",
   "remoteMachines_role_auto_label": "自動",
   "remoteMachines_role_auto_description": "一般的なエージェントに使用",
   "remoteMachines_role_overflow_label": "オーバーフロー",

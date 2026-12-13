@@ -8778,7 +8778,7 @@
   "remoteMachines_strategy_order_description": "Los agentes nuevos se inician en el primer runner de esta lista que pueda aceptarlos.",
   "remoteMachines_strategy_leastBusy_description": "Los agentes nuevos se inician en el runner con más capacidad libre. Las máquinas en la nube se prueban antes que los runners ocupados.",
   "remoteMachines_strategy_saveFailed_error": "No se pudo cambiar dónde se inician los agentes nuevos. Inténtalo de nuevo.",
-  "remoteMachines_role_ariaLabel": "Rol de ubicación para {name}",
+  "remoteMachines_role_menu_label": "Rol del runner",
   "remoteMachines_role_auto_label": "Automático",
   "remoteMachines_role_auto_description": "Se usa para agentes generales",
   "remoteMachines_role_overflow_label": "Desbordamiento",

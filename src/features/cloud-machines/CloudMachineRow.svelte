@@ -61,7 +61,6 @@
     withOrderActions,
     type MachineOrderControls,
   } from '$features/remote-machines/machine-order-controls';
-  import MachineRoleSelect from '$features/remote-machines/MachineRoleSelect.svelte';
 
   interface Props {
     /** The saved entry; null while a new one is set up. */
@@ -305,9 +304,6 @@
       </span>
     {/snippet}
     {#snippet trailing()}
-      {#if entry && !editing}
-        <MachineRoleSelect control={order?.role} />
-      {/if}
       {#if expandable}
         <Button
           variant="ghost"

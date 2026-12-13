@@ -12,7 +12,6 @@
   import DeviceIconPicker from '$lib/components/DeviceIconPicker.svelte';
   import RemoteTunnelSettings from '$features/devices/RemoteTunnelSettings.svelte';
   import type { MachineOrderControls } from '$features/remote-machines/machine-order-controls';
-  import MachineRoleSelect from '$features/remote-machines/MachineRoleSelect.svelte';
   import TailcatUnavailableNote from '$features/devices/TailcatUnavailableNote.svelte';
   import { cn } from '$lib/utils';
   import {
@@ -802,7 +801,6 @@
           >{m.settings_devices_current_label()}</span
         >
       {/if}
-      <MachineRoleSelect control={order?.role} />
       <RowActions
         alwaysVisible
         actions={rowActions}

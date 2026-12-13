@@ -10,7 +10,7 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
   import { Fa } from 'svelte-fa';
-  import { ListView } from '$lib/components/patterns/collection';
+  import { ListView, type ActionDefinition } from '$lib/components/patterns/collection';
   import { faArrowDown, faArrowUp, faGripLines } from '$lib/icons/phosphor-icons';
   import { cn } from '$lib/utils';
   import { m } from '$shared/paraglide/messages.js';
@@ -18,6 +18,7 @@
     defaultMachineRole,
     machineOrderId,
     machineOrderKey,
+    parseMachineRole,
     type MachineOrderKey,
     type MachineOrderRow,
     type MachineRole,
@@ -31,6 +32,7 @@
 
   const MOVE_UP = 'order:move-up';
   const MOVE_DOWN = 'order:move-down';
+  const ROLE_PREFIX = 'order:role:';
 
   let {
     rows,
@@ -95,42 +97,71 @@
     const id = machineOrderId(entry);
     const key = machineOrderKey(entry);
     const roleValue: MachineRole = entry.role ?? defaultMachineRole(entry);
+    const actions: ActionDefinition[] = [];
+    if (canReorder) {
+      actions.push(
+        {
+          id: MOVE_UP,
+          label: m.remoteMachines_order_moveUp_label(),
+          icon: faArrowUp,
+          disabled: saving || index === 0,
+        },
+        {
+          id: MOVE_DOWN,
+          label: m.remoteMachines_order_moveDown_label(),
+          icon: faArrowDown,
+          disabled: saving || index === rows.length - 1,
+        },
+      );
+    }
+    if (rolesVisible) {
+      actions.push({
+        kind: 'radio-group',
+        id: 'order:role',
+        label: m.remoteMachines_role_menu_label(),
+        value: roleValue,
+        disabled: !owner || Boolean(roleSaving[id]),
+        children: [
+          {
+            kind: 'radio',
+            id: `${ROLE_PREFIX}auto`,
+            value: 'auto',
+            label: m.remoteMachines_role_auto_label(),
+            description: m.remoteMachines_role_auto_description(),
+          },
+          {
+            kind: 'radio',
+            id: `${ROLE_PREFIX}overflow`,
+            value: 'overflow',
+            label: m.remoteMachines_role_overflow_label(),
+            description: m.remoteMachines_role_overflow_description(),
+          },
+          {
+            kind: 'radio',
+            id: `${ROLE_PREFIX}onRequest`,
+            value: 'onRequest',
+            label: m.remoteMachines_role_onRequest_label(),
+            description: m.remoteMachines_role_onRequest_description(),
+          },
+        ],
+      });
+    }
     return {
-      actions: canReorder
-        ? [
-            {
-              id: MOVE_UP,
-              label: m.remoteMachines_order_moveUp_label(),
-              icon: faArrowUp,
-              disabled: saving || index === 0,
-            },
-            {
-              id: MOVE_DOWN,
-              label: m.remoteMachines_order_moveDown_label(),
-              icon: faArrowDown,
-              disabled: saving || index === rows.length - 1,
-            },
-          ]
-        : [],
+      actions,
       onAction: (action) => {
-        if (action !== MOVE_UP && action !== MOVE_DOWN) return false;
-        void step(id, action === MOVE_UP ? -1 : 1);
-        return true;
-      },
-      ...(rolesVisible
-        ? {
-            role: {
-              rowId: id,
-              name: entry.name,
-              value: roleValue,
-              owner,
-              saving: Boolean(roleSaving[id]),
-              onChange: (nextRole: MachineRole) => {
-                appStore.dispatch(machineRoleSetRequested(key, nextRole));
-              },
-            },
+        if (action === MOVE_UP || action === MOVE_DOWN) {
+          void step(id, action === MOVE_UP ? -1 : 1);
+          return true;
+        }
+        if (action.startsWith(ROLE_PREFIX)) {
+          const nextRole = parseMachineRole(action.slice(ROLE_PREFIX.length));
+          if (nextRole && owner && !roleSaving[id] && nextRole !== roleValue) {
+            appStore.dispatch(machineRoleSetRequested(key, nextRole));
           }
-        : {}),
+          return true;
+        }
+        return false;
+      },
     };
   }
 

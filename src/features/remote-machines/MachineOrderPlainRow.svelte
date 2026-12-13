@@ -10,7 +10,6 @@
   import { m } from '$shared/paraglide/messages.js';
   import type { MachineOrderRow } from '$shared/types/remote-machines';
   import type { MachineOrderControls } from './machine-order-controls';
-  import MachineRoleSelect from './MachineRoleSelect.svelte';
 
   let {
     row,
@@ -35,7 +34,6 @@
       {#if detail}<span>{detail}</span>{/if}
     {/snippet}
     {#snippet trailing()}
-      <MachineRoleSelect control={order.role} />
       {#if order.actions.length > 0}
         <RowActions
           alwaysVisible

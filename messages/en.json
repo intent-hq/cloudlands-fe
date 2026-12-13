@@ -8779,7 +8779,7 @@
   "remoteMachines_strategy_order_description": "New agents start on the first runner in this list that can take them.",
   "remoteMachines_strategy_leastBusy_description": "New agents start on the runner with the most free capacity. Cloud machines are tried before busy runners.",
   "remoteMachines_strategy_saveFailed_error": "Couldn't change where new agents start. Try again.",
-  "remoteMachines_role_ariaLabel": "Placement role for {name}",
+  "remoteMachines_role_menu_label": "Runner role",
   "remoteMachines_role_auto_label": "Automatic",
   "remoteMachines_role_auto_description": "Used for general agents",
   "remoteMachines_role_overflow_label": "Overflow",
