@@ -60,9 +60,15 @@
 
   interface Props {
     workspaceId?: string;
+    windowsOverlay?: boolean;
   }
 
-  let { workspaceId }: Props = $props();
+  let {
+    workspaceId,
+    windowsOverlay = typeof navigator !== 'undefined' &&
+      hasCapability('windowChrome') &&
+      navigator.userAgent.includes('Windows NT'),
+  }: Props = $props();
   let activeTabBounds = $state<WorkspaceTabBorderMaskBounds | null>(null);
   let activeTabTracking = $state(false);
   const reducedMotion = watchReducedMotion();
@@ -214,6 +220,7 @@
       hasTrafficLights ? 'window-title-bar-mac' : 'window-title-bar-windows',
     )}
     style:height="{WINDOW_TITLEBAR_HEIGHT_PX}px"
+    style:padding-right={windowsOverlay ? '144px' : undefined}
     style:transform="scale({$counterScale})"
     style:transform-origin="top left"
     style:width="{100 * $zoomFactor}%"

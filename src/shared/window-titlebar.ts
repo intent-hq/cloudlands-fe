@@ -1,0 +1,1 @@
+export const WINDOW_TITLEBAR_HEIGHT_PX = 35;

@@ -9,6 +9,7 @@
     interactive?: boolean;
     zoomFactor?: number;
     fullTitlebar?: boolean;
+    windowsOverlay?: boolean;
     /** Extra tabs appended after the default geometry tabs. */
     extraWorkspaces?: Array<
       { id: string; title: string } & Partial<
@@ -27,6 +28,9 @@
     defaultState: 'first-tab',
     states: {
       default: { props: {} },
+      'windows-overlay': {
+        props: { fullTitlebar: true, windowsOverlay: true, activeWorkspaceId: ids[0] },
+      },
       'first-tab': { props: { activeWorkspaceId: ids[0] } },
       'zoom-110': { props: { activeWorkspaceId: ids[0], zoomFactor: 1.1 } },
       'zoom-125': { props: { activeWorkspaceId: ids[0], zoomFactor: 1.25 } },
@@ -71,6 +75,7 @@
     interactive = false,
     zoomFactor = 1,
     fullTitlebar = false,
+    windowsOverlay,
     extraWorkspaces = [],
     tabGroups,
     widthPx = 360,
@@ -120,7 +125,17 @@
 </script>
 
 {#if fullTitlebar}
-  <WindowTitleBar />
+  <div class="relative">
+    <WindowTitleBar {windowsOverlay} />
+    {#if windowsOverlay}
+      <div
+        aria-hidden="true"
+        class="absolute top-0 right-0 grid h-[35px] w-[138px] grid-cols-3 place-items-center text-foreground"
+      >
+        <span>−</span><span>□</span><span>×</span>
+      </div>
+    {/if}
+  </div>
 {:else}
   <div
     class="window-title-bar-wrapper"
