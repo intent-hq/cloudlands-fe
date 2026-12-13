@@ -1746,6 +1746,41 @@ export interface WorkspaceCreateProposalOutcome {
   outcome: 'applied' | 'dismissed' | 'notResolved';
 }
 
+/** One attachment carried inside `workspace.create` (`workspaceCreateAtomic: 1`). */
+export interface WorkspaceCreateAttachment {
+  kind?: 'file' | 'image';
+  fileName: string;
+  mimeType?: string;
+  data?: string;
+  sourcePath?: string;
+  uploadId?: string;
+}
+
+/** `workspace.create { importSession }` payload (`workspaceCreateAtomic: 1`). */
+export interface WorkspaceCreateImportSession {
+  provider: string;
+  sessionId: string;
+  name?: string;
+  prompt?: string;
+  contextReferences?: any[];
+  imageBlocks?: Array<{ type: 'image'; data?: string; mimeType?: string; attachmentId?: string }>;
+  fileBlocks?: Array<{
+    type: 'file';
+    attachmentId: string;
+    fileName: string;
+    mimeType?: string;
+    size?: number;
+  }>;
+  attachments?: WorkspaceCreateAttachment[];
+}
+
+/** `workspace.create` result `importedSession` summary (`workspaceCreateAtomic: 1`). */
+export interface WorkspaceCreateImportedSession {
+  sessionId: string;
+  forked: boolean;
+  messageCount: number;
+}
+
 export interface CreateWorkspaceRequest {
   repositoryCheckout?: import('./types/repository-checkout').CheckoutSelection;
   idempotencyKey?: string;
@@ -1785,6 +1820,12 @@ export interface CreateWorkspaceRequest {
   origin?: WorkspaceCreateOrigin;
   /** The parent workspace (workspace lineage); sent only with `workspaceLineage: 1`. */
   parentWorkspaceId?: string;
+  /** Persisted PR number (`workspaceCreateAtomic: 1`); omitted on plain folders. */
+  prNumber?: number;
+  /** Pull local in-place source branch before create (`workspaceCreateAtomic: 1`). */
+  pullSourceBranch?: boolean;
+  /** Import an existing provider session as the initial agent (`workspaceCreateAtomic: 1`). */
+  importSession?: WorkspaceCreateImportSession;
   initialAgent?: {
     /** A remote or cloud placement, or `{ target: "local" }` for the host chosen explicitly. */
     placement?: AgentPlacement | AgentPlacementRequest;
@@ -1811,6 +1852,8 @@ export interface CreateWorkspaceRequest {
     provider?: string; // ACP provider ID (auggie, claude-code, codex)
     contextReferences?: any[];
     imageBlocks?: Array<{ type: 'image'; data?: string; mimeType?: string; attachmentId?: string }>;
+    /** Creation-time attachments placed by the daemon before the first turn (`workspaceCreateAtomic: 1`). */
+    attachments?: WorkspaceCreateAttachment[];
     metadata?: Record<string, any>;
   };
   /** Linear issue to link to this workspace */

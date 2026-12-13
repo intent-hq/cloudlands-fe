@@ -1078,11 +1078,12 @@ async function readKeptWorkspace(workspaceId: string): Promise<Workspace | null>
 
 function* applyLaunchFailedProposal(
   proposalId: string,
-  launch: { workspaceId: string; cause?: string } | undefined,
+  launch: { workspaceId: string; cause?: string; workspace?: Workspace } | undefined,
   error: string,
 ): SagaGenerator<void> {
   const workspaceId = launch?.workspaceId as WorkspaceId | undefined;
-  const workspace = workspaceId ? yield* call(readKeptWorkspace, workspaceId) : null;
+  const workspace =
+    launch?.workspace ?? (workspaceId ? yield* call(readKeptWorkspace, workspaceId) : null);
   if (workspace && workspaceId) {
     yield* put(setWorkspaceEntity(workspace));
     yield* put(restoreWorkspaceTab(workspaceId));

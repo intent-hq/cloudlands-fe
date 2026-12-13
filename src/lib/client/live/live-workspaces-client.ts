@@ -189,15 +189,31 @@ function extractLaunchFailure(error: unknown): WorkspaceCreateLaunchFailure | un
     workspaceId?: unknown;
     launch?: { agentId?: unknown } | null;
     cause?: { message?: unknown } | null;
+    workspace?: unknown;
+    initialAgent?: unknown;
   };
   if (record.code !== 'launch-failed') return undefined;
   if (typeof record.workspaceId !== 'string' || record.workspaceId.length === 0) return undefined;
   const agentId = record.launch?.agentId;
   const cause = record.cause?.message;
+  const workspace =
+    record.workspace && typeof record.workspace === 'object'
+      ? normalizeWorkspace(record.workspace as Record<string, unknown>)
+      : undefined;
+  const rawAgent = record.initialAgent;
+  const initialAgent =
+    rawAgent &&
+    typeof rawAgent === 'object' &&
+    typeof (rawAgent as { id?: unknown }).id === 'string' &&
+    (rawAgent as { id: string }).id.length > 0
+      ? (rawAgent as { id: string } & Record<string, unknown>)
+      : undefined;
   return {
     workspaceId: record.workspaceId,
     ...(typeof agentId === 'string' && agentId.length > 0 ? { agentId } : {}),
     ...(typeof cause === 'string' && cause.length > 0 ? { cause } : {}),
+    ...(workspace ? { workspace } : {}),
+    ...(initialAgent ? { initialAgent } : {}),
   };
 }
 
@@ -254,6 +270,21 @@ function parseProposalOrigin(value: unknown): WorkspaceCreateProposalOutcome | u
   if (typeof proposalId !== 'string' || typeof outcome !== 'string') return undefined;
   if (!PROPOSAL_ORIGIN_OUTCOMES.includes(outcome)) return undefined;
   return { proposalId, outcome: outcome as WorkspaceCreateProposalOutcome['outcome'] };
+}
+
+function parseImportedSession(
+  value: unknown,
+): import('$shared/types').WorkspaceCreateImportedSession | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { sessionId, forked, messageCount } = value as Record<string, unknown>;
+  if (
+    typeof sessionId !== 'string' ||
+    typeof forked !== 'boolean' ||
+    typeof messageCount !== 'number'
+  ) {
+    return undefined;
+  }
+  return { sessionId, forked, messageCount };
 }
 
 export class LiveWorkspacesClient implements WorkspacesClient {
@@ -381,6 +412,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
       const result = await backendRequest<{
         workspace?: unknown;
         initialAgent?: unknown;
+        importedSession?: unknown;
         proposalOrigin?: unknown;
       }>(
         'workspace.create',
@@ -392,6 +424,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
       );
       const raw = result?.workspace;
       const rawAgent = result?.initialAgent;
+      const importedSession = parseImportedSession(result?.importedSession);
       const proposalOrigin = parseProposalOrigin(result?.proposalOrigin);
       let initialAgent: ({ id: string } & Record<string, unknown>) | undefined;
       if (rawAgent !== undefined && rawAgent !== null) {
@@ -416,6 +449,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
             success: true,
             workspace: normalizeWorkspace(raw as Record<string, unknown>),
             ...(initialAgent ? { initialAgent } : {}),
+            ...(importedSession ? { importedSession } : {}),
             ...(proposalOrigin ? { proposalOrigin } : {}),
           }
         : { success: true };
