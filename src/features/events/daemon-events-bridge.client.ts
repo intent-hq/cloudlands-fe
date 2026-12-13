@@ -4143,6 +4143,7 @@ export function routeDaemonEventsNotification(
     ].includes(type)
   ) {
     appStore.dispatch(workspaceCatalogEventReceived(event));
+    if (type === 'specialists:changed' || type === 'skills:changed') return;
   }
 
   // `settings:changed` (§6.5) is global — no `workspaceId` envelope is
@@ -5098,6 +5099,9 @@ export const DAEMON_EVENTS_SUBSCRIBE_TYPES = [
   // this bridge currently handles (handleTerminalExitEvent below).
   'terminal:exit',
   'settings:changed',
+  // Catalog invalidation for disk/user specialist and skill edits (§6.5).
+  'specialists:changed',
+  'skills:changed',
   // Named provider profile mutations (§5.54); global, revision-only refetch trigger.
   'providers:profiles-changed',
   // Guided provider sign-in flow transitions (§5.62); global, owner-only.

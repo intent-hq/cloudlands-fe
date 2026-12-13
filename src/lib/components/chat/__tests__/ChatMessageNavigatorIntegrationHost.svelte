@@ -43,6 +43,12 @@
   import { prMonitorsUpdated } from '$store/renderer/slices/pr-monitor/pr-monitor-slice';
   import { scriptMonitorsUpdated } from '$store/renderer/slices/script-monitor/script-monitor-slice';
   import { setSubscriptionSnapshot } from '$store/renderer/slices/agent-subscription-ui/agent-subscription-ui-slice';
+  import { condensedTimelineSaga } from '$store/renderer/slices/condensed-timeline/sagas/condensed-timeline-saga';
+  import {
+    condensedTimelineCleared,
+    condensedTimelineSeekSettled,
+  } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
+  import type { CondensedTimelineItem } from '$shared/types/condensed-timeline';
 
   const workspaceId = 'message-navigator-integration';
   const agentId = 'message-navigator-agent';
@@ -60,6 +66,9 @@
     retired = false,
     fullScrollbackSaga = false,
     condensed = false,
+    daemonCondensedDetached = false,
+    daemonCondensedReturnDelayMs = 40,
+    daemonCondensedFailOnce = false,
     withWatchTray = false,
   }: {
     theme?: 'light' | 'dark';
@@ -76,11 +85,15 @@
     retired?: boolean;
     fullScrollbackSaga?: boolean;
     condensed?: boolean;
+    daemonCondensedDetached?: boolean;
+    daemonCondensedReturnDelayMs?: number;
+    daemonCondensedFailOnce?: boolean;
     withWatchTray?: boolean;
   } = $props();
   const disposeStore = startRootStoreLifecycle(store, {
     startSagas: (target) => [
       target.runSaga(fullScrollbackSaga ? chatScrollbackSaga : previousUserMessageLoadSaga),
+      ...(daemonCondensedDetached ? [target.runSaga(condensedTimelineSaga)] : []),
       ...startChatFixtureSagas(target),
     ],
   });
@@ -340,6 +353,88 @@
   let pageBudgets = $state<number[]>([]);
   const pendingPages: (() => void)[] = [];
   const originalGetConversation = appClient.agents.getConversation;
+  const originalGetCondensedTimeline = appClient.agents.getCondensedTimeline;
+  let condensedTailRequests = $state(0);
+  if (daemonCondensedDetached) {
+    const makeCondensedSlice = (
+      startSeq: number,
+      count: number,
+      label: string,
+    ): CondensedTimelineItem[] =>
+      Array.from({ length: count }, (_, idx) => {
+        const seq = startSeq + idx;
+        const isUser = idx % 2 === 0;
+        const message = textMessage(
+          `${label}-${seq}`,
+          isUser ? 'user' : 'assistant',
+          `${label} ${seq}. ${'Detailed transcript line for scrollable viewport height. '.repeat(8)}`,
+          seq % 60,
+        );
+        message.seq = seq;
+        return isUser
+          ? { kind: 'request', id: `req-${label}-${seq}`, startSeq: seq, endSeq: seq, message }
+          : {
+              kind: 'reply',
+              id: `rep-${label}-${seq}`,
+              startSeq: seq,
+              endSeq: seq,
+              messages: [message],
+            };
+      });
+
+    store.dispatch(
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: makeCondensedSlice(10, 12, 'Detached'),
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-10',
+          prevToken: 'after-21',
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        0,
+      ),
+    );
+    let remainingTailFailures = daemonCondensedFailOnce ? 1 : 0;
+    appClient.agents.getCondensedTimeline = async (_requestedAgentId, options) => {
+      if (daemonCondensedReturnDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, daemonCondensedReturnDelayMs));
+      }
+      if (!options?.nextToken && !options?.aroundMessageId && !options?.aroundSeq) {
+        condensedTailRequests += 1;
+        if (remainingTailFailures > 0) {
+          remainingTailFailures -= 1;
+          throw new Error('Transient tail fetch failure');
+        }
+        return {
+          agentId,
+          classifierVersion: 1,
+          items: makeCondensedSlice(80, 20, 'Tail reply'),
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-80',
+          prevToken: null,
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        };
+      }
+      return {
+        agentId,
+        classifierVersion: 1,
+        items: makeCondensedSlice(22, 10, 'Forward'),
+        totalMessages: 100,
+        hasOlder: true,
+        nextToken: 'before-22',
+        prevToken: 'after-31',
+        turnInFlight: false,
+        lastStreamActivityAt: null,
+      };
+    };
+  }
   if (conversationPages.length > 0) {
     appClient.agents.getConversation = async (
       requestedAgentId,
@@ -378,6 +473,8 @@
   }
   onDestroy(() => {
     appClient.agents.getConversation = originalGetConversation;
+    appClient.agents.getCondensedTimeline = originalGetCondensedTimeline;
+    if (daemonCondensedDetached) store.dispatch(condensedTimelineCleared(agentId));
     for (const release of pendingPages) release();
     disposeStore();
   });
@@ -391,6 +488,7 @@
   <Toast />
   <span class="sr-only" data-testid="navigation-state">{JSON.stringify($navigationState$)}</span>
   <span class="sr-only" data-testid="page-responses">{pageResponses}</span>
+  <span class="sr-only" data-testid="condensed-tail-requests">{condensedTailRequests}</span>
   <span class="sr-only" data-testid="page-requests">{JSON.stringify(pageRequests)}</span>
   <span class="sr-only" data-testid="page-budgets">{JSON.stringify(pageBudgets)}</span>
   <button class="sr-only" data-testid="release-page" onclick={() => pendingPages.shift()?.()}

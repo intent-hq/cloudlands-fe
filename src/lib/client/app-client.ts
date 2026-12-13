@@ -431,6 +431,8 @@ export interface WorkspaceUpdateResult extends MutationResult {
 export interface WorkspaceCreateResult extends MutationResult {
   workspace?: Workspace;
   initialAgent?: { id: string } & Record<string, unknown>;
+  /** Summary of an imported initial session (`workspaceCreateAtomic: 1`). */
+  importedSession?: import('$shared/types').WorkspaceCreateImportedSession;
   /** The daemon's handling of the request's `origin` (PROTOCOL §5.1). */
   proposalOrigin?: WorkspaceCreateProposalOutcome;
   /**
@@ -459,6 +461,10 @@ export interface WorkspaceCreateLaunchFailure {
   workspaceId: string;
   agentId?: string;
   cause?: string;
+  /** Kept workspace returned directly by daemons with `workspaceCreateAtomic: 1`. */
+  workspace?: Workspace;
+  /** Kept initial agent projection returned directly by daemons with `workspaceCreateAtomic: 1`. */
+  initialAgent?: { id: string } & Record<string, unknown>;
 }
 
 /**

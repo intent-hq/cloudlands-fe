@@ -30,7 +30,10 @@ import {
   initialState,
 } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
 import { condensedRangeKey } from '$store/renderer/slices/condensed-timeline/condensed-timeline-types';
-import { adaptDaemonCondensedTimeline } from '$lib/components/chat/condensed-timeline-adapter';
+import {
+  adaptDaemonCondensedTimeline,
+  isCondensedTimelinePrepend,
+} from '$lib/components/chat/condensed-timeline-adapter';
 import { selectAgentMessageById } from '$store/renderer/slices/agent-session/agent-session-selectors';
 import type { StoreState } from '$store/renderer/types';
 
@@ -1027,5 +1030,45 @@ describe('condensed timeline reconciler & ChatTranscriptReconciler', () => {
       },
     } as unknown as StoreState;
     expect(selectAgentMessageById.select(inactive, agentId, 'm-reply')).toBeUndefined();
+  });
+
+  it('detects genuine older-page prepends vs tail appends and return-to-tail replacements', () => {
+    expect(isCondensedTimelinePrepend(undefined, { id: 'a', startSeq: 10 })).toBe(false);
+    expect(isCondensedTimelinePrepend({ id: 'a', startSeq: 10 }, null)).toBe(false);
+    // Older page prepended (startSeq moved strictly earlier) -> true
+    expect(isCondensedTimelinePrepend({ id: 'a', startSeq: 10 }, { id: 'b', startSeq: 2 })).toBe(
+      true,
+    );
+    // Streaming live_delta / tail append / forward newer page (same head startSeq) -> false
+    expect(isCondensedTimelinePrepend({ id: 'a', startSeq: 10 }, { id: 'a', startSeq: 10 })).toBe(
+      false,
+    );
+    // Return-to-tail replacement (newer head startSeq) -> false
+    expect(isCondensedTimelinePrepend({ id: 'a', startSeq: 10 }, { id: 'c', startSeq: 80 })).toBe(
+      false,
+    );
+
+    const adapted = adaptDaemonCondensedTimeline({
+      items: createCollection('id', [
+        {
+          kind: 'request',
+          id: 'req-12',
+          startSeq: 12,
+          endSeq: 12,
+          message: makeMsg('u12', 12, 'user', 'Head prompt'),
+        },
+        {
+          kind: 'reply',
+          id: 'rep-13',
+          startSeq: 13,
+          endSeq: 14,
+          messages: [makeMsg('a14', 14, 'assistant', 'Tail reply')],
+        },
+      ]),
+      groupsByKey: {},
+      messagesByRangeKey: {},
+      seekTarget: null,
+    });
+    expect(adapted.oldestItem).toEqual({ id: 'req-12', startSeq: 12 });
   });
 });

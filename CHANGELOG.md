@@ -4,6 +4,49 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.464.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.6...v2.464.7) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** settle condensed return-to-tail at bottom and restrict prepend anchoring ([#5819](https://github.com/intent-hq/cloudlands-fe/issues/5819)) ([0b0c504](https://github.com/intent-hq/cloudlands-fe/commit/0b0c504e3d15d288d8ec01a6aa0efb22af8cb1ef))
+
+
+### ⚡ Performance
+
+* **catalog:** cache settings.list and specialist.list across workspace switches ([#5820](https://github.com/intent-hq/cloudlands-fe/issues/5820)) ([4e27e21](https://github.com/intent-hq/cloudlands-fe/commit/4e27e2140727f76dff03d021b958ff0814ca51b4))
+
+## [2.464.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.5...v2.464.6) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** restrict selection comments to agent and user text ([#5813](https://github.com/intent-hq/cloudlands-fe/issues/5813)) ([7ce7d5f](https://github.com/intent-hq/cloudlands-fe/commit/7ce7d5f367162a5537569ef52a1fcb3450418ca8))
+
+## [2.464.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.4...v2.464.5) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.452 ([#5816](https://github.com/intent-hq/cloudlands-fe/issues/5816)) ([68341ea](https://github.com/intent-hq/cloudlands-fe/commit/68341ea994ff91507b93c87f326ee64fafb8ec53))
+* route note.readAssetChunk over secondary RPC transfer channel on local UDS and web ([#5793](https://github.com/intent-hq/cloudlands-fe/issues/5793)) ([44fff8e](https://github.com/intent-hq/cloudlands-fe/commit/44fff8eb5627ff6a62372592252384a811721118))
+
+## [2.464.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.3...v2.464.4) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** remove "Loading draft message" text during draft restore ([#5810](https://github.com/intent-hq/cloudlands-fe/issues/5810)) ([82e0450](https://github.com/intent-hq/cloudlands-fe/commit/82e045094b0a7ff6e42dd1c157f67b1a0aecbf14))
+* **chat:** stop duplicating pending user messages in daemon-condensed mode ([#5802](https://github.com/intent-hq/cloudlands-fe/issues/5802)) ([e99e7ac](https://github.com/intent-hq/cloudlands-fe/commit/e99e7acd6e5bdf24479c6f61718422a3d9b54bb5))
+* **diagrams:** settle print boundary and defer hidden-panel initial scan ([#5805](https://github.com/intent-hq/cloudlands-fe/issues/5805)) ([3f9c458](https://github.com/intent-hq/cloudlands-fe/commit/3f9c4584e9ec4542ff5a16e7ce38e5b528452b77))
+
+## [2.464.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.2...v2.464.3) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* **lint:** resolve dotted file stems in no-component-async-data-fetch ([#5804](https://github.com/intent-hq/cloudlands-fe/issues/5804)) ([8ad7d96](https://github.com/intent-hq/cloudlands-fe/commit/8ad7d9672330d0fc846b8dc5c151656a6405a6a9))
+
 ## [2.464.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.1...v2.464.2) (2026-12-13)
 
 

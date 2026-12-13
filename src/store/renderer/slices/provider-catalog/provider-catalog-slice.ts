@@ -19,6 +19,7 @@ import { createReducer } from '@themislib/themis/utils/store/create-reducer';
 import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
 import type { ProviderCatalogResult, ProviderProfileSummary } from '$shared/provider-catalog';
 import type { WorkspaceEvent } from '$features/events/types';
+import type { SettingDefinitionWithValue } from '$lib/client/app-client';
 import { applyWorkspaceCatalogUpdate } from './workspace-catalog-updates';
 import type {
   ProviderCatalogEntry,
@@ -98,6 +99,14 @@ export const workspaceCatalogReceived = createAction<
 >('providerCatalog/workspaceCatalogReceived');
 export const workspaceCatalogInvalidated = createAction<[connectionChanged?: boolean]>(
   'providerCatalog/workspaceCatalogInvalidated',
+);
+/** Seeds (or clears with `null`) the workspace catalog saga's connection-level settings cache. */
+export const workspaceCatalogSettingsHydrated = createAction<
+  [settings: SettingDefinitionWithValue[] | null, revision?: number, epoch?: number]
+>('providerCatalog/workspaceCatalogSettingsHydrated');
+/** Drops cached per-workspace specialist catalogs after user-tier specialist mutations. */
+export const workspaceCatalogSpecialistsInvalidated = createAction<[workspaceId?: string]>(
+  'providerCatalog/workspaceCatalogSpecialistsInvalidated',
 );
 providerCatalogReducer.with(workspaceCatalogReadStarted, (state, { payload: [workspaceId] }) => {
   const { [workspaceId]: _removed, ...workspaceSnapshotEpochs } =

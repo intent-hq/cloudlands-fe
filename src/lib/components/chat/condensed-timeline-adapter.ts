@@ -35,8 +35,21 @@ function toMessagesView(entry: CondensedGroupMessagesEntry): CondensedGroupMessa
   };
 }
 
+export function collectDaemonCondensedMessages(state: CondensedTimelineAgentState): AgentMessage[] {
+  const messages: AgentMessage[] = [];
+  for (const item of getItems(state.items)) {
+    if (item.kind === 'request' || item.kind === 'notice') {
+      messages.push(item.message);
+    } else if (item.kind === 'reply') {
+      messages.push(...item.messages);
+    }
+  }
+  return messages;
+}
+
 export interface DaemonCondensedProjection {
   entries: LiveRequestTimelineEntry[];
+  oldestItem: { id: string; startSeq: number } | null;
   failureRunsByAnchor: Map<
     string,
     {
@@ -45,6 +58,20 @@ export interface DaemonCondensedProjection {
       recordsTruncated: boolean;
     }
   >;
+}
+
+/**
+ * True only when the oldest resident condensed item moved strictly earlier
+ * (older-page prepend or scope-expanding `timeline_delta`), so prepend scroll
+ * anchoring never fires on streaming tokens, tail appends, forward paging, or
+ * return-to-tail replacements.
+ */
+export function isCondensedTimelinePrepend(
+  previousHead: { id: string; startSeq: number } | null | undefined,
+  nextHead: { id: string; startSeq: number } | null | undefined,
+): boolean {
+  if (!previousHead || !nextHead) return false;
+  return nextHead.startSeq < previousHead.startSeq;
 }
 
 function mergeHydratedMessages(
@@ -204,5 +231,6 @@ export function adaptDaemonCondensedTimeline(
     }
   }
 
-  return { entries, failureRunsByAnchor };
+  const oldestItem = items.length > 0 ? { id: items[0].id, startSeq: items[0].startSeq } : null;
+  return { entries, oldestItem, failureRunsByAnchor };
 }

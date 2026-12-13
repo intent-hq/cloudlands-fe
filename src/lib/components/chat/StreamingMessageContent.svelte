@@ -593,7 +593,7 @@
     <ChatDiffViewer diff={parsedBlock.content} filePath={parsedBlock.metadata?.path} />
   {:else if parsedBlock.type === 'commit_message'}
     <div class="commit-message-block p-3 my-2 rounded-md bg-background border border-border">
-      <div class="type-caption mb-1.5 font-medium text-subtle">
+      <div class="type-caption mb-1.5 font-medium text-subtle" data-chat-commentable="false">
         {m.chat_messageContent_generatedCommitMessage_label()}
       </div>
       <div class="type-code whitespace-pre-wrap text-foreground">
@@ -722,7 +722,7 @@
       <InlineProposal {agentId} {workspaceId} {messageId} {proposal} />
     {/if}
   {:else if isNavLinkBlock(block)}
-    <div class="w-full">
+    <div class="w-full" data-chat-commentable="assistant">
       <NavLink
         canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
         target={block.target}
@@ -747,7 +747,7 @@
         class={nested || !proseInset ? '' : proseInsetClass}
       />
     {:else}
-      <div class="w-full">
+      <div class="w-full" data-chat-commentable="assistant">
         <!-- Show setup script card if present (unless hidden) -->
         {#if parsedResult.setupScript && !hideSetupScripts}
           <SetupScriptCard
@@ -831,8 +831,8 @@
     </div>
   {:else if block.type === 'tool_result' && isStandaloneToolResult(toolResultClassification, block)}
     {@const resultPresentation = getStandaloneToolResultPresentation(block)}
-    <div class="border border-border rounded-md">
-      <div class="px-3 py-2 bg-muted/50 border-b border-border">
+    <div class="border border-border rounded-md" data-chat-commentable="assistant">
+      <div class="px-3 py-2 bg-muted/50 border-b border-border" data-chat-commentable="false">
         <span class="type-caption text-subtle">{m.chat_messageContent_toolResult_label()}</span>
       </div>
       <div class="p-3" data-tool-result-payload data-chat-search-block-path={searchPath}>

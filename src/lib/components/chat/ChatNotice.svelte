@@ -9,6 +9,7 @@
     timestamp?: string;
     tone: 'danger' | 'warning';
     announce?: boolean;
+    commentableReason?: boolean;
     testIdPrefix?: string;
     class?: string;
   }
@@ -19,6 +20,7 @@
     timestamp,
     tone,
     announce = true,
+    commentableReason = false,
     testIdPrefix = 'chat-notice',
     class: className = '',
   }: Props = $props();
@@ -52,6 +54,7 @@
       <span
         class="break-words whitespace-pre-wrap text-muted-foreground"
         data-chat-notice-reason
+        data-chat-commentable={commentableReason ? 'assistant' : undefined}
         data-testid="{testIdPrefix}-reason">{reason}</span
       >
     {/if}
