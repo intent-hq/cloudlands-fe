@@ -91,7 +91,7 @@ describe('BackgroundAgentSettings (quick-action settings pane)', () => {
     payload: [payload],
   });
 
-  it.each(['auggie', 'droid', 'opencode', ''])(
+  it.each(['auggie', 'auggie@p-work', ''])(
     'never presents saved effort as applied for unsupported quick-action route %s',
     async (provider) => {
       mocks.effectiveProviderId.value = provider;
@@ -106,7 +106,7 @@ describe('BackgroundAgentSettings (quick-action settings pane)', () => {
       expect(mocks.dispatched).toEqual([]);
     },
   );
-  it.each(['codex', 'claude-code', 'pi'])(
+  it.each(['codex', 'claude-code', 'pi', 'droid', 'opencode', 'antigravity', 'codex@p-work'])(
     'keeps supported quick-action effort editable for %s',
     (provider) => {
       mocks.effectiveProviderId.value = provider;
