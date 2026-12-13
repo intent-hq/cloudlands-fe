@@ -198,6 +198,32 @@ for (const [name, width, source] of [
 test('a note opened from a hidden panel finishes loading when shown', async ({ page }) => {
   await mountNote(page, 712, [mermaid(flow)], { hidden: true });
   const host = page.locator('#diagram-loading-note');
+  // While hidden (display: none), progressive admission defers rendering and
+  // keeps the note busy instead of revealing blank placeholders early.
+  await expect(host.locator('[data-diagram-deferred="true"]')).toHaveCount(1);
+  await expect(host.locator('.mermaid-renderer')).toHaveCount(0);
+  await expect(host.locator('.tiptap-editor-wrapper')).toHaveAttribute('aria-busy', 'true');
+  await host.evaluate((host) => host.style.removeProperty('display'));
+  await expect(host.locator('.mermaid-renderer')).toHaveAttribute('data-render-settled', 'true', {
+    timeout: 30_000,
+  });
+  await expectNoteLoaded(page);
+});
+
+test('a diagram that finishes rendering while its panel is hidden settles when shown', async ({
+  page,
+}) => {
+  await mountNote(page, 712, [mermaid(MERMAID_WORKBENCH_CASES['mermaid-sequence-note'].source)], {
+    holdFont: true,
+  });
+  await expect
+    .poll(() => page.evaluate(() => (window as LoadingWindow).diagramFontHeld))
+    .toBe(true);
+  const host = page.locator('#diagram-loading-note');
+  await host.evaluate((host) => {
+    host.style.display = 'none';
+  });
+  await page.evaluate(() => (window as LoadingWindow).releaseDiagramFont());
   await expect(host.locator('.mermaid-renderer')).toHaveAttribute('data-render-settled', 'true', {
     timeout: 30_000,
   });
