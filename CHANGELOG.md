@@ -4,6 +4,15 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.464.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.3...v2.464.4) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** remove "Loading draft message" text during draft restore ([#5810](https://github.com/intent-hq/cloudlands-fe/issues/5810)) ([82e0450](https://github.com/intent-hq/cloudlands-fe/commit/82e045094b0a7ff6e42dd1c157f67b1a0aecbf14))
+* **chat:** stop duplicating pending user messages in daemon-condensed mode ([#5802](https://github.com/intent-hq/cloudlands-fe/issues/5802)) ([e99e7ac](https://github.com/intent-hq/cloudlands-fe/commit/e99e7acd6e5bdf24479c6f61718422a3d9b54bb5))
+* **diagrams:** settle print boundary and defer hidden-panel initial scan ([#5805](https://github.com/intent-hq/cloudlands-fe/issues/5805)) ([3f9c458](https://github.com/intent-hq/cloudlands-fe/commit/3f9c4584e9ec4542ff5a16e7ce38e5b528452b77))
+
 ## [2.464.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.2...v2.464.3) (2026-12-13)
 
 
