@@ -28,6 +28,7 @@
     summaryContent,
     activityDetail,
     hasOmittedActivity = false,
+    expandRequest = 0,
     overrideDurationMs,
     onExpandChange,
     onCollapse,
@@ -52,6 +53,7 @@
     summaryContent?: Snippet<[string]>;
     activityDetail?: string;
     hasOmittedActivity?: boolean;
+    expandRequest?: number;
     overrideDurationMs?: number;
     onExpandChange?: (expanded: boolean) => void;
     onCollapse?: (header: HTMLElement) => void;
@@ -95,6 +97,7 @@
     {peek}
     traceContent={segment === segments[0] ? traceContent : undefined}
     hasOmittedActivity={segment === segments[0] ? hasOmittedActivity : false}
+    expandRequest={segment === segments[0] ? expandRequest : 0}
     overrideDurationMs={segment === segments[0] ? overrideDurationMs : undefined}
     onExpandChange={segment === segments[0] ? onExpandChange : undefined}
     {onCollapse}
