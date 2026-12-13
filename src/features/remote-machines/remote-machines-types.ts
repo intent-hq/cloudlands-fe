@@ -76,4 +76,6 @@ export interface RemoteMachinesState {
   dismissedSetupFailures: Record<string, true>;
   /** Copy-only machine transfer modal state. */
   transfer: MachineTransferSliceState;
+  /** Monotonic counter bumped on each `backendReconnected` to fence queued mutations. */
+  reconnectGeneration: number;
 }

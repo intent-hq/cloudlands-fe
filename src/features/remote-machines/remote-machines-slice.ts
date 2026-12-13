@@ -47,6 +47,7 @@ export const initialState: RemoteMachinesState = {
   failures: {},
   dismissedSetupFailures: {},
   transfer: initialTransferState,
+  reconnectGeneration: 0,
 };
 
 export const remoteMachinesRefreshRequested = createAction('remoteMachines/refreshRequested');
@@ -205,6 +206,7 @@ export const remoteMachinesReducer = createReducer<RemoteMachinesState>(initialS
 remoteMachinesReducer.with(backendReconnected, (state) => ({
   ...initialState,
   dismissedSetupFailures: state.dismissedSetupFailures,
+  reconnectGeneration: state.reconnectGeneration + 1,
 }));
 remoteMachinesReducer.with(remoteMachinesLoaded, (state, { payload: [snapshot] }) => {
   const machineOrder = snapshot.supported && snapshot.machineOrder === true;

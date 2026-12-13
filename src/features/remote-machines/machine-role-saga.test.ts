@@ -27,10 +27,15 @@ import {
 } from '../../test/mocks/backend-transport.mock';
 import type { MachineOrderRow } from '$shared/types/remote-machines';
 import { store } from '$store/renderer/store';
+import { connectionStatusChanged } from '$store/renderer/slices/daemon-health/daemon-health-slice';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import { routeDaemonEventsNotification } from '$features/events/daemon-events-bridge.client';
 import { remoteMachinesSaga } from './remote-machines-saga';
-import { machineRoleSetRequested, remoteMachinesRefreshRequested } from './remote-machines-slice';
+import {
+  machineRoleSetRequested,
+  machineStrategySetRequested,
+  remoteMachinesRefreshRequested,
+} from './remote-machines-slice';
 import { selectMachineRolesVisible } from './remote-machines-selectors';
 
 const ORDER: MachineOrderRow[] = [
@@ -249,6 +254,74 @@ describe('machine roles saga', () => {
       'onRequest',
       'auto',
     ]);
+  });
+
+  it('discards buffered mutations after backendReconnected loads another host', async () => {
+    const mock = await loaded(ALL);
+    const pending: Array<{ resolve: (reply: unknown) => void }> = [];
+    mock.onRequest(
+      'remoteMachines.setRole',
+      () =>
+        new Promise((resolve) => {
+          pending.push({ resolve });
+        }),
+    );
+    mock.onRequest('remoteMachines.setStrategy', () => ({ order: ORDER, strategy: 'order' }));
+
+    // First edit is in flight; local role and strategy edits are buffered behind it.
+    dispatch(machineRoleSetRequested({ kind: 'machine', nodeId: 'd-mac' }, 'onRequest'));
+    dispatch(machineRoleSetRequested({ kind: 'local' }, 'onRequest'));
+    dispatch(machineStrategySetRequested('order'));
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+
+    // Switch to another backend while the first write has not settled yet.
+    const hostBOrder: MachineOrderRow[] = [{ kind: 'local', name: 'host-b', role: 'auto' }];
+    mock.onRequest('remoteMachines.order', () => ({ order: hostBOrder, strategy: 'leastBusy' }));
+    dispatch(backendReconnected());
+    await vi.waitFor(() => expect(store.state.remoteMachines.order).toEqual(hostBOrder));
+
+    // Even after the old RPC settles, none of Host A's buffered edits run against Host B.
+    pending[0].resolve({ order: ORDER, strategy: 'leastBusy' });
+    await Promise.resolve();
+    expect(mock.requests.filter((r) => r.method === 'remoteMachines.setRole')).toHaveLength(1);
+    expect(mock.requests.filter((r) => r.method === 'remoteMachines.setStrategy')).toHaveLength(0);
+    expect(store.state.remoteMachines.order).toEqual(hostBOrder);
+    expect(store.state.remoteMachines.strategy).toBe('leastBusy');
+
+    // A fresh edit on Host B executes normally.
+    const hostBUpdated: MachineOrderRow[] = [{ kind: 'local', name: 'host-b', role: 'onRequest' }];
+    mock.onRequest('remoteMachines.setRole', () => ({
+      order: hostBUpdated,
+      strategy: 'leastBusy',
+    }));
+    dispatch(machineRoleSetRequested({ kind: 'local' }, 'onRequest'));
+    await vi.waitFor(() => expect(store.state.remoteMachines.order).toEqual(hostBUpdated));
+  });
+
+  it('discards buffered mutations when connection generation changes mid-save', async () => {
+    const mock = await loaded(ALL);
+    const pending: Array<{ resolve: (reply: unknown) => void }> = [];
+    mock.onRequest(
+      'remoteMachines.setRole',
+      () =>
+        new Promise((resolve) => {
+          pending.push({ resolve });
+        }),
+    );
+    mock.onRequest('remoteMachines.setStrategy', () => ({ order: ORDER, strategy: 'order' }));
+
+    dispatch(machineRoleSetRequested({ kind: 'machine', nodeId: 'd-mac' }, 'onRequest'));
+    dispatch(machineRoleSetRequested({ kind: 'local' }, 'onRequest'));
+    dispatch(machineStrategySetRequested('order'));
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+
+    store.dispatch(connectionStatusChanged('disconnected'));
+    store.dispatch(connectionStatusChanged('connected'));
+    pending[0].resolve({ order: ORDER, strategy: 'leastBusy' });
+
+    await vi.waitFor(() => expect(store.state.remoteMachines.roleSaving).toEqual({}));
+    expect(mock.requests.filter((r) => r.method === 'remoteMachines.setRole')).toHaveLength(1);
+    expect(mock.requests.filter((r) => r.method === 'remoteMachines.setStrategy')).toHaveLength(0);
   });
 
   it('updates row roles from live remoteMachine:changed events', async () => {
