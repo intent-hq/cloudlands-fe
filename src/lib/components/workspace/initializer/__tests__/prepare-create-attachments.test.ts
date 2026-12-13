@@ -182,7 +182,7 @@ describe('prepareWorkspaceCreateAttachments', () => {
   });
 
   it('abortPreparedCreateAttachments aborts every uploadId and ignores inline/sourcePath entries', async () => {
-    const abortUpload = vi.fn(async () => {});
+    const abortUpload = vi.fn(async (uploadId: string) => ({ uploadId, aborted: true }));
     await abortPreparedCreateAttachments(
       [
         { kind: 'file', fileName: 'a.txt', sourcePath: '/a.txt' },
