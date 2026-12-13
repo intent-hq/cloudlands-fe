@@ -1,5 +1,5 @@
 import { registerChatWindow } from './chat-window-identity';
-import { WINDOW_TITLEBAR_HEIGHT_PX } from '../shared/window-titlebar';
+import { windowsTitleBarOverlay } from '../shared/window-titlebar';
 import { isDevConsoleRoute } from '../shared/dev-console-route';
 import { isDesktopOverlayRoute } from '../shared/desktop-overlay';
 import { isCaptureRegionRoute } from '../shared/capture-region';
@@ -216,7 +216,7 @@ function buildWindowOptions(opts: {
     ...(opts.workspaceTabs && process.platform === 'win32'
       ? {
           titleBarStyle: 'hidden' as const,
-          titleBarOverlay: { height: WINDOW_TITLEBAR_HEIGHT_PX, color: '#00000000' },
+          titleBarOverlay: windowsTitleBarOverlay(isDarkMode),
         }
       : {}),
     title: opts.title,

@@ -45,6 +45,7 @@
   import { onMount } from 'svelte';
   import { watchReducedMotion } from '$lib/utils/reduced-motion.svelte';
   import { WorkspaceId } from '$shared/types/branded-ids';
+  import { windowsTitleBarOverlay } from '$shared/window-titlebar';
   import { Button } from '$lib/components/ui/button';
   import IntentNavigationIcon from '$lib/icons/IntentNavigationIcon.svelte';
   import { store } from '$store/renderer/configured-store';
@@ -130,7 +131,9 @@
     {#if windowsOverlay}
       <div
         aria-hidden="true"
-        class="absolute top-0 right-0 grid h-[35px] w-[138px] grid-cols-3 place-items-center text-foreground"
+        class="absolute top-0 right-0 grid h-[35px] w-[138px] grid-cols-3 place-items-center text-[color:var(--light-symbol)] dark:text-[color:var(--dark-symbol)]"
+        style:--light-symbol={windowsTitleBarOverlay(false).symbolColor}
+        style:--dark-symbol={windowsTitleBarOverlay(true).symbolColor}
       >
         <span>−</span><span>□</span><span>×</span>
       </div>

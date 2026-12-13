@@ -33,9 +33,12 @@ import {
   getRendererWebContents,
   getShownRendererWebContents,
   getWindowForWebContents,
+  isFrameWindow,
   isMachineViewOf,
   isShownRenderer,
 } from '../../../main/window-backend';
+import { isTabWindow } from '../../../main/tab-window-identity';
+import { windowsTitleBarOverlay } from '../../../shared/window-titlebar';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
 import {
   clearWindowBrowserFocusOwner,
@@ -150,11 +153,15 @@ type WindowOpenRequestEntry = {
 };
 
 function refreshNativeWindowBackgrounds(): void {
-  const backgroundColor = getWindowBackgroundColor(nativeTheme.shouldUseDarkColors);
+  const dark = nativeTheme.shouldUseDarkColors;
+  const backgroundColor = getWindowBackgroundColor(dark);
   for (const window of BrowserWindow.getAllWindows()) {
     if (isDockWindow(window) || isDockAnnotationWindow(window) || isDesktopOverlayWindow(window))
       continue;
     window.setBackgroundColor(backgroundColor);
+    if (process.platform === 'win32' && isFrameWindow(window) && !isTabWindow(window)) {
+      window.setTitleBarOverlay(windowsTitleBarOverlay(dark));
+    }
   }
 }
 
