@@ -354,6 +354,44 @@ describe('captureTranscriptSelection', () => {
     selection.removeAllRanges();
     transcript.remove();
   });
+
+  it('handles direct Text children of a ShadowRoot for commentable and editable checks', () => {
+    const transcript = document.createElement('div');
+    const host = document.createElement('div');
+    host.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
+    const shadow = host.attachShadow({ mode: 'open' });
+    const shadowText = document.createTextNode('Direct shadow text output');
+    shadow.append(shadowText);
+    transcript.append(host);
+    document.body.append(transcript);
+
+    const range = withRects(document.createRange(), new DOMRect(20, 40, 160, 20));
+    range.setStart(shadowText, 0);
+    range.setEnd(shadowText, shadowText.length);
+    // jsdom's Selection.addRange ignores ranges rooted in a ShadowRoot, so provide
+    // a Selection-shaped facade over the real ShadowRoot Range.
+    const shadowSelection = {
+      isCollapsed: false,
+      rangeCount: 1,
+      anchorNode: shadowText,
+      focusNode: shadowText,
+      getRangeAt: () => range,
+      toString: () => shadowText.data,
+    } as unknown as Selection;
+    const shadowDoc = {
+      getSelection: () => shadowSelection,
+      createTreeWalker: document.createTreeWalker.bind(document),
+    } as unknown as Document;
+
+    expect(captureTranscriptSelection(transcript, shadowDoc)?.text).toBe(
+      'Direct shadow text output',
+    );
+
+    host.setAttribute('contenteditable', 'true');
+    expect(captureTranscriptSelection(transcript, shadowDoc)).toBeNull();
+
+    transcript.remove();
+  });
 });
 
 describe('computeQuotePopoverPosition', () => {

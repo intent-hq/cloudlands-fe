@@ -409,25 +409,23 @@
         {m.chat_toolCall_technicalDetails_label()}
       </Button>
       {#if showImageTechnicalDetails}
-        <div id={`${detailsId}-technical`} data-chat-commentable="assistant">
+        <div id={`${detailsId}-technical`}>
           <ToolDetails {agentId} input={toolUse.input} {result} {workspaceId} />
         </div>
       {/if}
     </div>
   {:else}
-    <div class="contents" data-chat-commentable="assistant">
-      <ToolDetails
-        {agentId}
-        input={toolUse.input}
-        {result}
-        {parsedResult}
-        isError={toolState === 'error'}
-        pending={toolState === 'running'}
-        isTerminal={toolDisplay.category === 'terminal'}
-        {workspaceId}
-        suppressOkOnlyResult={displayModel.isOkOnlyWorkspaceResult}
-      />
-    </div>
+    <ToolDetails
+      {agentId}
+      input={toolUse.input}
+      {result}
+      {parsedResult}
+      isError={toolState === 'error'}
+      pending={toolState === 'running'}
+      isTerminal={toolDisplay.category === 'terminal'}
+      {workspaceId}
+      suppressOkOnlyResult={displayModel.isOkOnlyWorkspaceResult}
+    />
   {/if}
 {/snippet}
 

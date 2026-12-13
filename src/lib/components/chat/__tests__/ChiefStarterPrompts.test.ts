@@ -4,6 +4,7 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import ChiefStarterPrompts from '../ChiefStarterPrompts.svelte';
+import { captureTranscriptSelection } from '../chat-selection-quote';
 
 vi.mock('svelte-fa', async () => ({
   default: (await import('./mocks/SlotOnly.svelte')).default,
@@ -29,5 +30,23 @@ describe('ChiefStarterPrompts', () => {
 
     expect(onSelect).toHaveBeenCalledWith(expect.stringContaining('Give me a concise daily brief'));
     expect(onSelect).toHaveBeenCalledWith(expect.not.stringContaining('Chief of Staff'));
+  });
+
+  it('keeps static starter prompt labels outside selection-commentable scope', () => {
+    const { container } = render(ChiefStarterPrompts, { props: { onSelect: vi.fn() } });
+    const starter = container.querySelector('[data-suggested-prompt-text]');
+    expect(starter).not.toBeNull();
+
+    const range = document.createRange();
+    range.selectNodeContents(starter!);
+    const rect = new DOMRect(10, 10, 120, 20);
+    range.getClientRects = () => [rect] as unknown as DOMRectList;
+    range.getBoundingClientRect = () => rect;
+
+    const selection = document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(captureTranscriptSelection(container, document)).toBeNull();
+    selection.removeAllRanges();
   });
 });

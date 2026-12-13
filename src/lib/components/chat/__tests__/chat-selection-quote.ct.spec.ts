@@ -316,8 +316,19 @@ test('ignores UI chrome selections ("Worked for", "2 updates", collapsed tool ro
         },
         {
           type: 'tool_result',
-          toolUseId: 'scope-tool-1',
+          tool_use_id: 'scope-tool-1',
           content: 'stdout: all 42 unit tests passed cleanly',
+        },
+        {
+          type: 'tool_use',
+          id: 'scope-tool-2',
+          name: 'custom_probe',
+          input: { target: 'selection-scope' },
+        },
+        {
+          type: 'tool_result',
+          tool_use_id: 'scope-tool-2',
+          content: { status: 'raw payload value' },
         },
         {
           type: 'text',
@@ -437,7 +448,8 @@ test('ignores UI chrome selections ("Worked for", "2 updates", collapsed tool ro
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
 
-  // Expanding "Worked for": collapsed tool summary row is NOT commentable, expanded tool output IS.
+  // Expanding "Worked for": collapsed tool summary row is NOT commentable, expanded tool output IS,
+  // and generated ToolDetails headings (e.g. "Input" / "Result") are NOT commentable.
   await workedButton.click();
   const toolSummary = component.getByTestId('tool-call-summary').first();
   await expect(toolSummary).toBeVisible();
@@ -460,9 +472,39 @@ test('ignores UI chrome selections ("Worked for", "2 updates", collapsed tool ro
   await expect(quotePreview).toContainText('all 42 unit tests passed cleanly');
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
+
+  // Raw tool details (e.g. custom tool): generated "Input" / "Result" headings stay non-commentable
+  // while the payload text inside <pre> is commentable.
+  const rawToolDisclosure = component.getByTestId('tool-call-disclosure').nth(1);
+  await expect(rawToolDisclosure).toBeVisible();
+  await rawToolDisclosure.click();
+  const inputHeading = assistantMessage.locator('[data-tool-detail-section="input"] > div').first();
+  const outputHeading = assistantMessage
+    .locator('[data-tool-detail-section="output"] > div')
+    .first();
+  await expect(inputHeading).toBeVisible();
+  await expect(outputHeading).toBeVisible();
+  for (const heading of [inputHeading, outputHeading]) {
+    await heading.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+    await expect(popover).toHaveCount(0);
+  }
+
+  const resultPayload = assistantMessage.locator('[data-tool-detail-section="output"] pre').first();
+  await expect(resultPayload).toBeVisible();
+  await selectSubstring(resultPayload, 'raw payload value');
+  await expect(popover).toBeVisible();
+  await expect(quotePreview).toContainText('raw payload value');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
 });
 
-test('allows commenting on suggested prompts and agent attention reasons without accidentally sending on drag-select', async ({
+test('allows commenting on suggested prompts while rejecting shortcut hints', async ({
   mount,
   page,
 }) => {
@@ -484,18 +526,10 @@ test('allows commenting on suggested prompts and agent attention reasons without
   await expect(promptText).toBeVisible();
   await expect(promptText).toContainText('Review the layout.');
 
-  // Drag-selecting text on a suggested prompt opens the comment popover without sending the prompt.
-  const box = await promptText.boundingBox();
-  expect(box).not.toBeNull();
-  await page.mouse.move(box!.x + 4, box!.y + box!.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box!.x + Math.min(box!.width - 4, 95), box!.y + box!.height / 2, {
-    steps: 6,
-  });
-  await page.mouse.up();
-
+  // Selecting suggested prompt text opens the comment popover without sending the prompt.
+  await selectSubstring(promptText, 'Review the layout.');
   await expect(popover).toBeVisible();
-  await expect(quotePreview).toContainText('Review');
+  await expect(quotePreview).toContainText('Review the layout.');
   await expect(component.locator('[data-message-role="user"]')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);

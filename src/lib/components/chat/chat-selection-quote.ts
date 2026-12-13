@@ -119,8 +119,7 @@ export function isSelectionQuoteTriggerKey(
 }
 
 function isSelectionNodeEditable(node: Node | null): boolean {
-  if (!node) return false;
-  const element = node instanceof Element ? node : node.parentElement;
+  const element = closestElement(node);
   return isTextEntryTarget(element);
 }
 
@@ -179,7 +178,8 @@ function containsComposedNode(root: ParentNode, node: Node | null): boolean {
 function closestElement(node: Node | null): Element | null {
   if (!node) return null;
   if (node instanceof Element) return node;
-  return node.parentElement;
+  if (node.parentElement) return node.parentElement;
+  return node.parentNode instanceof ShadowRoot ? node.parentNode.host : null;
 }
 
 function parentElementComposed(element: Element): Element | null {

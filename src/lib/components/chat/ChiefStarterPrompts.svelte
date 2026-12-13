@@ -43,5 +43,5 @@
   <p class="type-body mb-5 max-w-[36rem] px-1.5 text-pretty text-muted-foreground">
     {m.chat_chiefEmptyState_intro_label()}
   </p>
-  <SuggestedPrompts prompts={labels} onSelect={handleSelect} {compact} />
+  <SuggestedPrompts prompts={labels} onSelect={handleSelect} {compact} commentable={false} />
 </section>
