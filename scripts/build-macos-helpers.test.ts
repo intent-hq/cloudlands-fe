@@ -1,7 +1,8 @@
 // @vitest-environment node
 // @verify-changed-triggers: scripts/build-speech-helper.cjs, scripts/build-keychain-helper.cjs,
-//   scripts/ensure-native-deps.cjs
+//   scripts/ensure-native-deps.cjs, scripts/dev-launcher.mjs
 
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +14,16 @@ import native from './macos-native.cjs';
 const realRequire = createRequire(import.meta.url);
 
 describe('native Mac helper staging', () => {
+  it('refuses to start development sync without signing inputs', () => {
+    const run = spawnSync(process.execPath, ['scripts/dev-launcher.mjs', '--keychain-sync'], {
+      env: { PATH: process.env.PATH },
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('KEYCHAIN_HELPER_PROVISIONING_PROFILE');
+  });
+
   for (const helper of ['speech', 'keychain']) {
     for (const hostArch of ['x64', 'arm64']) {
       it.each([true, false])(
@@ -60,6 +71,7 @@ describe('native Mac helper staging', () => {
                 __dirname: join(root, 'scripts'),
                 __filename: join(root, 'scripts', script),
                 process: {
+                  argv: [],
                   platform: 'darwin',
                   arch: hostArch,
                   exit: () => {

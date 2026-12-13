@@ -5,14 +5,16 @@
  * Usage:
  *   node scripts/dev-launcher.mjs                     # Regular dev mode
  *   node scripts/dev-launcher.mjs --cdp               # CDP debug mode
+ *   node scripts/dev-launcher.mjs --keychain-sync     # Two-way macOS sync with CSC_NAME and KEYCHAIN_HELPER_PROVISIONING_PROFILE
  *   node scripts/dev-launcher.mjs --name "Frontend"   # Named instance (shows in title bar)
  */
 
 import { createServer } from 'net';
-import { spawn, spawnSync } from 'child_process';
+import { execFileSync, spawn, spawnSync } from 'child_process';
+import { tmpdir } from 'os';
 import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
-import { existsSync, readdirSync, statSync, rmSync } from 'fs';
+import { basename, dirname, join } from 'path';
+import { existsSync, mkdtempSync, readdirSync, statSync, rmSync } from 'fs';
 import { pnpmInvocation } from './pnpm-launcher.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -288,12 +290,40 @@ function pruneStaleDevInstances(currentDevPort, maxAgeDays = 7) {
   }
 }
 
-// Main
+async function prepareDevSync() {
+  const profile = process.env.KEYCHAIN_HELPER_PROVISIONING_PROFILE;
+  const identity = process.env.CSC_NAME?.trim();
+  if (process.platform !== 'darwin' || !identity || !profile || !existsSync(profile)) {
+    throw new Error(
+      'Development sync requires macOS, CSC_NAME and KEYCHAIN_HELPER_PROVISIONING_PROFILE.',
+    );
+  }
+  const { signKeychainHelper } = await import('./sign-sidecar.js');
+  const dir = mkdtempSync(join(tmpdir(), 'intent-dev-sync-'));
+  process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
+  execFileSync(
+    process.execPath,
+    [join(__dirname, 'build-keychain-helper.cjs'), '--dev-output', dir],
+    {
+      stdio: 'inherit',
+    },
+  );
+  process.env.REQUIRE_SHARED_KEYCHAIN_GROUP = '1';
+  await signKeychainHelper(join(dir, 'intent-keychain-helper.app'), identity);
+  process.env.INTENT_DEV_SYNC_DIR = basename(dir);
+  delete process.env.REQUIRE_SHARED_KEYCHAIN_GROUP;
+  delete process.env.KEYCHAIN_HELPER_PROVISIONING_PROFILE;
+  delete process.env.CSC_NAME;
+}
+
 const args = process.argv.slice(2);
 const cdpMode = args.includes('--cdp') || args.includes('-c');
 const devName = parseNameArg(args) || getCurrentGitBranch();
 
-findAvailablePorts(cdpMode)
+delete process.env.INTENT_DEV_SYNC_DIR;
+const prepare = args.includes('--keychain-sync') ? prepareDevSync() : Promise.resolve();
+prepare
+  .then(() => findAvailablePorts(cdpMode))
   .then((ports) => {
     pruneStaleDevInstances(ports.devPort);
     runDev(ports, cdpMode, devName);

@@ -455,7 +455,7 @@ async function extractProfileKeychainGroups(decodedProfile) {
  * @param {string} bundlePath - Absolute path to intent-keychain-helper.app
  * @param {string} identity - Code signing identity
  */
-async function signKeychainHelper(bundlePath, identity) {
+export async function signKeychainHelper(bundlePath, identity) {
   const profilePath = process.env.KEYCHAIN_HELPER_PROVISIONING_PROFILE;
   if (!profilePath || !fs.existsSync(profilePath)) {
     if (profilePath) {

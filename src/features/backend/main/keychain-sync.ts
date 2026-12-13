@@ -36,8 +36,9 @@ export { TOMBSTONE_TTL_MS, accountKeyFor } from './connection-sync-identity';
 import { spawn } from 'child_process';
 import { isIsolatedTestBuild } from '../../../main/isolated-test-profile';
 import { promises as fs } from 'fs';
+import { tmpdir } from 'node:os';
 import * as path from 'path';
-import { app } from 'electron';
+import { app, safeStorage } from 'electron';
 import { Logger } from '../../../shared/logger';
 import { m } from '../../../shared/paraglide/messages.js';
 import {
@@ -290,6 +291,13 @@ function helperPathCandidates(): string[] {
   );
   if (app.isPackaged) {
     return [path.join(process.resourcesPath, 'keychain-helper', bundleBin)];
+  }
+  const devDir = process.env.INTENT_DEV_SYNC_DIR;
+  if (process.env.NODE_ENV === 'development' && devDir) {
+    if (!/^intent-dev-sync-[a-zA-Z0-9]{6}$/.test(devDir) || !safeStorage.isEncryptionAvailable()) {
+      return [];
+    }
+    return [path.join(tmpdir(), devDir, bundleBin)];
   }
   return [
     path.join(app.getAppPath(), '..', '..', 'resources', 'keychain-helper', bundleBin),

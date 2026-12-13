@@ -29,7 +29,10 @@ const { binaryMatchesArchitecture } = require('./macos-native.cjs');
 const FE_DIR = path.resolve(__dirname, '..');
 const sourceFile = path.join(FE_DIR, 'resources/keychain/sync-helper.swift');
 const infoPlist = path.join(FE_DIR, 'resources/keychain/helper-info.plist');
-const destDir = path.join(FE_DIR, 'resources/keychain-helper');
+const destDir =
+  process.argv[2] === '--dev-output'
+    ? path.resolve(process.argv[3])
+    : path.join(FE_DIR, 'resources/keychain-helper');
 const bundleDir = path.join(destDir, 'intent-keychain-helper.app');
 const bundlePlist = path.join(bundleDir, 'Contents', 'Info.plist');
 const destBin = path.join(bundleDir, 'Contents', 'MacOS', 'intent-keychain-helper');
