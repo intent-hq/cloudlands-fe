@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.465.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.7...v2.465.0) (2026-12-13)
+
+
+### 🚀 Features
+
+* **workspace:** use single-RPC workspace.create when daemon supports workspaceCreateAtomic ([#5817](https://github.com/intent-hq/cloudlands-fe/issues/5817)) ([bc5d9dc](https://github.com/intent-hq/cloudlands-fe/commit/bc5d9dc3ff5ecd46ee5547f4b2f469c32d9f6d27))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.453 ([#5824](https://github.com/intent-hq/cloudlands-fe/issues/5824)) ([5705bc1](https://github.com/intent-hq/cloudlands-fe/commit/5705bc1706e4fec02fde2c2f517410237b8f6bc6))
+
 ## [2.464.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.6...v2.464.7) (2026-12-13)
 
 
