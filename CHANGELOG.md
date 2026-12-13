@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.466.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.465.1...v2.466.0) (2026-12-13)
+
+
+### 🚀 Features
+
+* **remote-machines:** add per-runner placement role selector ([#5812](https://github.com/intent-hq/cloudlands-fe/issues/5812)) ([644c91b](https://github.com/intent-hq/cloudlands-fe/commit/644c91b6fe8fd4e20e0e678e86e7371eb89349f8))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.454 ([#5827](https://github.com/intent-hq/cloudlands-fe/issues/5827)) ([a5e8df3](https://github.com/intent-hq/cloudlands-fe/commit/a5e8df3a3eea597783044aa41844cd9089c2e69e))
+
 ## [2.465.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.465.0...v2.465.1) (2026-12-13)
 
 
