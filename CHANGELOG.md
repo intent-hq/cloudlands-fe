@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.464.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.463.3...v2.464.0) (2026-12-13)
+
+
+### 🚀 Features
+
+* **providers:** allow reordering enabled providers in settings and model pickers ([#5800](https://github.com/intent-hq/cloudlands-fe/issues/5800)) ([c8c1453](https://github.com/intent-hq/cloudlands-fe/commit/c8c14538d7cbb2f3da68365dce0b58ee864dcd46))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.450 ([#5806](https://github.com/intent-hq/cloudlands-fe/issues/5806)) ([479f846](https://github.com/intent-hq/cloudlands-fe/commit/479f846e43f50e8d099629589bd7084dea7090fb))
+* **machine-rail:** block rail interaction while a window scrim is open ([#5796](https://github.com/intent-hq/cloudlands-fe/issues/5796)) ([e781f3e](https://github.com/intent-hq/cloudlands-fe/commit/e781f3eeaafe3970a9cf453ed2f48b3b9fba8ab4))
+
 ## [2.463.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.463.2...v2.463.3) (2026-12-13)
 
 
