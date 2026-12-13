@@ -95,3 +95,66 @@ test('closing the terminal drawer and scrolling a descendant into view does not 
   expect(afterScroll.titleTop).toBeCloseTo(initialGeometry.titleTop, 0);
   expect(afterScroll.panelTop).toBeCloseTo(initialGeometry.panelTop, 0);
 });
+
+test('keeps panel content constrained inside a short panel so inner scroll containers still scroll', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1200, height: 340 });
+
+  await mount(WorkspaceSurfaceVerticalShiftHarness);
+
+  const panel = page.locator('[data-panel-id="p1"]');
+  const emptyState = panel.locator('.empty-state');
+  await expect(panel).toBeVisible();
+  await expect(emptyState).toBeVisible();
+
+  const metrics = await page.evaluate(() => {
+    const panelEl = document.querySelector<HTMLElement>('[data-panel-id="p1"]')!;
+    const contentEl = panelEl.querySelector<HTMLElement>('.panel-content')!;
+    const scroller = panelEl.querySelector<HTMLElement>('.empty-state')!;
+    const tallBlock = document.createElement('div');
+    tallBlock.style.height = '600px';
+    tallBlock.style.flexShrink = '0';
+    scroller.appendChild(tallBlock);
+
+    const contentStyle = getComputedStyle(contentEl);
+    const panelRect = panelEl.getBoundingClientRect();
+    const contentRect = contentEl.getBoundingClientRect();
+    const scrollerRect = scroller.getBoundingClientRect();
+    const maxScrollTop = scroller.scrollHeight - scroller.clientHeight;
+    scroller.scrollTop = maxScrollTop;
+    const reachedScrollTop = scroller.scrollTop;
+    tallBlock.remove();
+
+    // Also verify a direct tall block inside .panel-content cannot push it
+    // taller than the panel (which min-height: auto under overflow-clip would).
+    const directTall = document.createElement('div');
+    directTall.style.height = '600px';
+    contentEl.appendChild(directTall);
+    const contentBottomWithDirectTall = contentEl.getBoundingClientRect().bottom;
+    directTall.remove();
+
+    return {
+      minHeight: contentStyle.minHeight,
+      minWidth: contentStyle.minWidth,
+      panelBottom: panelRect.bottom,
+      contentBottom: contentRect.bottom,
+      contentBottomWithDirectTall,
+      scrollerBottom: scrollerRect.bottom,
+      maxScrollTop,
+      reachedScrollTop,
+      contentScrollTop: contentEl.scrollTop,
+    };
+  });
+
+  expect(metrics.minHeight).toBe('0px');
+  expect(metrics.minWidth).toBe('0px');
+  expect(metrics.contentBottom).toBeLessThanOrEqual(metrics.panelBottom + 0.5);
+  expect(metrics.contentBottomWithDirectTall).toBeLessThanOrEqual(metrics.panelBottom + 0.5);
+  expect(metrics.scrollerBottom).toBeLessThanOrEqual(metrics.panelBottom + 0.5);
+  expect(metrics.maxScrollTop).toBeGreaterThan(200);
+  expect(metrics.reachedScrollTop).toBeGreaterThan(200);
+  expect(metrics.contentScrollTop).toBe(0);
+});

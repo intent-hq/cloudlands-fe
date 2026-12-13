@@ -473,7 +473,7 @@
 <div
   bind:this={panelRef}
   class={cn(
-    'panel group/panel relative flex flex-col h-full overflow-clip rounded-(--panel-shell-radius) text-foreground',
+    'panel group/panel relative flex flex-col h-full min-h-0 overflow-clip rounded-(--panel-shell-radius) text-foreground',
   )}
   class:bg-sidebar={panel.tabs.length === 0}
   class:bg-background={panel.tabs.length > 0}
@@ -562,7 +562,12 @@
     - Editors from showing paste cursors
     - Content from interfering with drop zones
   -->
-  <div class={cn('panel-content flex-1 overflow-clip', $isDragging && 'pointer-events-none')}>
+  <div
+    class={cn(
+      'panel-content min-h-0 min-w-0 flex-1 overflow-clip',
+      $isDragging && 'pointer-events-none',
+    )}
+  >
     {#if panel.tabs.length > 0 && activeTab}
       <!-- Render all cached tabs, showing only the active one -->
       {#each tabsToRender as tab (tab.id)}
