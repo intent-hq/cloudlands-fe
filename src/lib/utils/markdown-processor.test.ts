@@ -182,6 +182,7 @@ describe('markdown-processor inline workspace file videos', () => {
       const src = `workspace-asset://ws-abc/mfr7-1234abcd.${extension}?backend=remote-1&v=render-1`;
       const markdown = `![saved demo](${src})`;
       const html = await processMarkdownToHTML(markdown, { workspaceId: 'ws-abc' });
+      expect(html).toContain('preload="none"');
       const element = document.createElement('div');
       const editor = new Editor(
         createEditorConfig({
@@ -197,6 +198,8 @@ describe('markdown-processor inline workspace file videos', () => {
       await tick();
       try {
         expect(editor.getJSON().content?.some((node) => node.type === 'video')).toBe(true);
+        expect(element.querySelector('video')?.preload).toBe('none');
+        expect(editor.getHTML()).toContain('preload="none"');
         expect(editor.getHTML()).not.toContain('workspace-file://');
         expect(processHTMLToMarkdown(editor.getHTML())).toBe(markdown);
         const reloaded = document.createElement('div');

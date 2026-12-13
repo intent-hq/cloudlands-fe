@@ -10,6 +10,7 @@
   import MediaUnavailable from '$lib/components/ui/MediaUnavailable.svelte';
   import { Button } from '$lib/components/ui/button';
   import { parseWorkspaceFileImageUrl } from '$lib/utils/image-actions';
+  import { videoPreload } from '$lib/utils/workspace-file-image';
   import { isInCondensedTranscript } from '$lib/utils/condensed-transcript';
   import { isElectronPlatform } from '$lib/utils/platform-capabilities';
   import { getResponseActivityContext } from './response-activity-context';
@@ -169,7 +170,7 @@
           <video
             src={videoUrl}
             poster={safePoster}
-            preload="metadata"
+            preload={videoPreload(videoUrl)}
             muted
             playsinline
             tabindex="-1"

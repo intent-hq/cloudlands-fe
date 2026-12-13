@@ -245,6 +245,7 @@ describe('MarkdownViewer static rendering', () => {
         },
       });
       const trigger = await screen.findByRole('button', { name: /play saved demo/i });
+      expect(container.querySelector('video')?.preload).toBe('none');
       expect(container.querySelector('img')).toBeNull();
       await fireEvent.click(trigger);
       const player = screen.getByTestId('chat-video-player') as HTMLVideoElement;
