@@ -1,5 +1,8 @@
 import { isTextEntryTarget } from '$lib/utils/text-entry';
 
+/** @internal */
+export const CHAT_COMMENTABLE_ATTR = 'data-chat-commentable';
+
 export interface SelectionAnchorRect {
   left: number;
   top: number;
@@ -173,6 +176,121 @@ function containsComposedNode(root: ParentNode, node: Node | null): boolean {
   return nodeRoot instanceof ShadowRoot && rootNode.contains(nodeRoot.host);
 }
 
+function closestElement(node: Node | null): Element | null {
+  if (!node) return null;
+  if (node instanceof Element) return node;
+  return node.parentElement;
+}
+
+function parentElementComposed(element: Element): Element | null {
+  if (element.parentElement) return element.parentElement;
+  const root = element.getRootNode();
+  return root instanceof ShadowRoot ? root.host : null;
+}
+
+function isNodeInCommentableRegion(node: Node | null, transcriptRoot: ParentNode): boolean {
+  let current = closestElement(node);
+  while (current) {
+    if (current.hasAttribute(CHAT_COMMENTABLE_ATTR)) {
+      return current.getAttribute(CHAT_COMMENTABLE_ATTR) !== 'false';
+    }
+    if (current === transcriptRoot) return false;
+    current = parentElementComposed(current);
+  }
+  return false;
+}
+
+function isNodeHidden(node: Node, transcriptRoot: ParentNode): boolean {
+  let current = closestElement(node);
+  const view = node.ownerDocument?.defaultView;
+  while (current) {
+    if (current.hasAttribute('hidden')) return true;
+    if (current instanceof HTMLElement && (current.hidden || current.style.display === 'none')) {
+      return true;
+    }
+    if (view?.getComputedStyle) {
+      const style = view.getComputedStyle(current);
+      if (style.display === 'none' || style.visibility === 'hidden') return true;
+    }
+    if (current === transcriptRoot) break;
+    current = parentElementComposed(current);
+  }
+  return false;
+}
+
+function getSelectedTextSlice(range: Range, textNode: Text): string {
+  const length = textNode.length;
+  if (length === 0) return '';
+
+  if (textNode === range.startContainer && textNode === range.endContainer) {
+    return range.endOffset > range.startOffset
+      ? textNode.data.slice(range.startOffset, range.endOffset)
+      : '';
+  }
+  if (textNode === range.startContainer) {
+    return range.startOffset < length ? textNode.data.slice(range.startOffset) : '';
+  }
+  if (textNode === range.endContainer) {
+    return range.endOffset > 0 ? textNode.data.slice(0, range.endOffset) : '';
+  }
+
+  try {
+    if (range.comparePoint(textNode, 0) === 0) {
+      return textNode.data;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function hasNonWhitespaceText(value: string): boolean {
+  return value.replace(/\u00a0/g, ' ').trim().length > 0;
+}
+
+function rangeHasCommentableText(range: Range, transcriptRoot: ParentNode, doc: Document): boolean {
+  if (range.collapsed) return false;
+
+  const isEligibleTextNode = (textNode: Text): boolean => {
+    const slice = getSelectedTextSlice(range, textNode);
+    if (!hasNonWhitespaceText(slice)) return false;
+    if (!isNodeInCommentableRegion(textNode, transcriptRoot)) return false;
+    if (isSelectionNodeEditable(textNode)) return false;
+    if (isNodeHidden(textNode, transcriptRoot)) return false;
+    return true;
+  };
+
+  const ancestor = range.commonAncestorContainer;
+  if (ancestor.nodeType === Node.TEXT_NODE) {
+    return isEligibleTextNode(ancestor as Text);
+  }
+
+  const walker = doc.createTreeWalker(ancestor, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        const el = node as Element;
+        if (
+          el.hasAttribute('hidden') ||
+          (el instanceof HTMLElement && el.style.display === 'none')
+        ) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_SKIP;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  let current = walker.nextNode();
+  while (current) {
+    if (current.nodeType === Node.TEXT_NODE && isEligibleTextNode(current as Text)) {
+      return true;
+    }
+    current = walker.nextNode();
+  }
+  return false;
+}
+
 function rectFromDOMRect(rect: DOMRect): SelectionAnchorRect {
   return {
     left: rect.left,
@@ -232,6 +350,7 @@ export function captureTranscriptSelection(
 
   const liveRanges: Range[] = [];
   const ranges: Range[] = [];
+  let hasCommentableText = false;
   for (let i = 0; i < selection.rangeCount; i += 1) {
     const range = selection.getRangeAt(i);
     if (
@@ -242,9 +361,14 @@ export function captureTranscriptSelection(
     ) {
       return null;
     }
+    if (!hasCommentableText && rangeHasCommentableText(range, transcriptRoot, doc)) {
+      hasCommentableText = true;
+    }
     liveRanges.push(range);
     ranges.push(range.cloneRange());
   }
+
+  if (!hasCommentableText) return null;
 
   const rawText = selection.toString();
   const text = normalizeQuotedSnippet(rawText);
