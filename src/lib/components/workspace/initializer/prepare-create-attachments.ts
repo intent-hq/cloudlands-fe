@@ -32,6 +32,8 @@ import {
 } from '$lib/components/chat/input/context-api';
 import { imageAttachmentName } from '$lib/components/chat/input/image-attachment-format';
 import { base64DecodedBytes } from '$lib/components/chat/input/image-attachment-placement';
+import { store as appStore } from '$store/renderer/store';
+import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
 
 /**
  * Total decoded byte budget carried inline across all `data` attachments in a
@@ -127,8 +129,12 @@ export interface PrepareCreateAttachmentsDeps {
   hashFileSha256: typeof hashFileSha256;
 }
 
+function mustUploadAttachmentBytes(): boolean {
+  return isRemoteBackend() || selectIsOrchestratorBackend.select(appStore.state);
+}
+
 const defaultDeps: PrepareCreateAttachmentsDeps = {
-  isRemote: isRemoteBackend,
+  isRemote: mustUploadAttachmentBytes,
   beginUpload: beginWorkspaceCreateAttachmentUpload,
   sendChunk: sendAttachmentUploadChunk,
   abortUpload: abortAttachmentUpload,
@@ -136,6 +142,18 @@ const defaultDeps: PrepareCreateAttachmentsDeps = {
   readFileChunkBase64,
   hashFileSha256,
 };
+
+export async function abortPreparedCreateAttachments(
+  attachments: WorkspaceCreateAttachment[] | undefined,
+  abortUpload: typeof abortAttachmentUpload = abortAttachmentUpload,
+): Promise<void> {
+  if (!attachments?.length) return;
+  for (const att of attachments) {
+    if (att.uploadId) {
+      await abortUpload(att.uploadId).catch(() => {});
+    }
+  }
+}
 
 async function uploadFilePreCreate(
   sourcePath: string,
@@ -207,8 +225,11 @@ async function uploadImagePreCreate(
 export async function prepareWorkspaceCreateAttachments(
   items: readonly ContextItem[],
   current: () => boolean = () => true,
-  deps: PrepareCreateAttachmentsDeps = defaultDeps,
+  depsOverride?: Partial<PrepareCreateAttachmentsDeps>,
 ): Promise<WorkspaceCreateAttachment[]> {
+  const deps: PrepareCreateAttachmentsDeps = depsOverride
+    ? { ...defaultDeps, ...depsOverride }
+    : defaultDeps;
   const attachments: WorkspaceCreateAttachment[] = [];
   const openedUploads: string[] = [];
   let inlineBytesRemaining = MAX_CREATE_INLINE_BYTES;

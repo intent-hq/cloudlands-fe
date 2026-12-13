@@ -2352,5 +2352,32 @@ describe('background held-message delivery and detached modal exit', () => {
       await expect(action.promise).rejects.toThrow('merge conflict on main');
       expect(outcome()).toMatchObject({ status: 'failure', stage: 'pull' });
     });
+
+    it('still persists recentGitHubRepository for path-less GitHub picks when workspaceCreateAtomic is enabled', async () => {
+      const invokeSpy = vi
+        .spyOn(await import('$lib/electron-bridge'), 'invoke')
+        .mockResolvedValue(undefined);
+      const action = workspaceInitializationSubmitted(
+        compactSubmission({
+          repoType: 'github',
+          repoPath: '',
+          githubUrl: 'https://github.com/acme/widget',
+          remoteSetup: null,
+          branch: 'main',
+          stagedItems: [],
+        }),
+        consumer,
+      );
+      appStore.dispatch(action);
+
+      await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
+      expect(invokeSpy).toHaveBeenCalledWith(
+        'workspace:add-recent-repository',
+        expect.objectContaining({
+          repository: 'acme/widget',
+          githubUrl: 'https://github.com/acme/widget',
+        }),
+      );
+    });
   });
 });

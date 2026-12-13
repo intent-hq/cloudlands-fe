@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ContextItem } from '$lib/components/chat/input/context-api';
+import { store as appStore } from '$store/renderer/store';
+import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
+import { admitLegacyPrincipal } from '../../../../../test/fixtures/principal-state';
 import {
+  abortPreparedCreateAttachments,
   MAX_CREATE_INLINE_BYTES,
   prepareWorkspaceCreateAttachments,
   type PrepareCreateAttachmentsDeps,
@@ -147,4 +151,52 @@ describe('prepareWorkspaceCreateAttachments', () => {
 
     expect(deps.abortUpload).toHaveBeenCalledWith('upload-1');
   });
+
+  it('never sends sourcePath to a locally running orchestrator backend', async () => {
+    const dispose = startRootStoreLifecycle(appStore, { startSagas: () => [] });
+    try {
+      admitLegacyPrincipal('owner', { workspaceCreateAtomic: 1 }, 'orchestrator');
+      const readFileChunkBase64 = vi.fn(async () => ({
+        content: 'aGVsbG8=',
+        bytesRead: 5,
+        size: 5,
+      }));
+      const readFileBase64 = vi.fn(async () => 'aGVsbG8=');
+      const result = await prepareWorkspaceCreateAttachments([fileItem()], () => true, {
+        readFileChunkBase64,
+        readFileBase64,
+      });
+
+      expect(result).toEqual([
+        {
+          kind: 'file',
+          fileName: 'notes.txt',
+          mimeType: 'text/plain',
+          data: 'aGVsbG8=',
+        },
+      ]);
+      expect(readFileBase64).toHaveBeenCalledWith('/Users/dev/notes.txt');
+    } finally {
+      dispose();
+    }
+  });
+
+  it('abortPreparedCreateAttachments aborts every uploadId and ignores inline/sourcePath entries', async () => {
+    const abortUpload = vi.fn(async () => {});
+    await abortPreparedCreateAttachments(
+      [
+        { kind: 'file', fileName: 'a.txt', sourcePath: '/a.txt' },
+        { kind: 'file', fileName: 'b.bin', uploadId: 'up-1' },
+        { kind: 'image', fileName: 'c.png', uploadId: 'up-2' },
+      ],
+      abortUpload,
+    );
+    expect(abortUpload).toHaveBeenCalledTimes(2);
+    expect(abortUpload).toHaveBeenNthCalledWith(1, 'up-1');
+    expect(abortUpload).toHaveBeenNthCalledWith(2, 'up-2');
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });

@@ -7,7 +7,10 @@ import {
   hasStagedFileItems,
   heldImageBlocks,
 } from '$lib/components/workspace/initializer/staged-attachments';
-import { prepareWorkspaceCreateAttachments } from '$lib/components/workspace/initializer/prepare-create-attachments';
+import {
+  abortPreparedCreateAttachments,
+  prepareWorkspaceCreateAttachments,
+} from '$lib/components/workspace/initializer/prepare-create-attachments';
 import { shouldPullSourceRepositoryBeforeCreate } from '$lib/components/workspace/initializer/workspace-create-pull-policy';
 import { buildPlainFolderCreateRequest } from '$lib/components/workspace/initializer/plain-folder-create';
 import { resolveSubmitModelAndProvider } from '$lib/utils/effective-model-resolution';
@@ -316,11 +319,16 @@ export function* prepareCompactWorkspaceInitialization(
     modelWasOverridden && selectedModel ? selectedModel : undefined,
     s.agent.selectedProvider ?? '',
   );
+  if (s.repoConfigUnavailable && !plainFolder)
+    throw new Error(m.workspace_setupScript_configUnavailable_description());
   const atomicCreate = selectWorkspaceCreateAtomicSupported.select(state);
   const createAttachments = atomicCreate
     ? yield* call(prepareWorkspaceCreateAttachments, s.stagedItems as ContextItem[], isCurrent)
     : [];
-  if (atomicCreate && !isCurrent()) return null;
+  if (atomicCreate && !isCurrent()) {
+    yield* call(abortPreparedCreateAttachments, createAttachments);
+    return null;
+  }
 
   // On older daemons without `workspaceCreateAtomic: 1`, staged files and images
   // hold the first message until post-create placement (create → place → send).
@@ -389,8 +397,6 @@ export function* prepareCompactWorkspaceInitialization(
   const selectedPrNumber =
     !plainFolder && !repositoryCheckout && s.selectedPrNumber ? s.selectedPrNumber : undefined;
   const isGithubPick = s.repoType === 'github' && !!s.githubUrl;
-  if (s.repoConfigUnavailable && !plainFolder)
-    throw new Error(m.workspace_setupScript_configUnavailable_description());
   // The shown script runs as-is, except the unedited repo-config script (PROTOCOL §5.1).
   const setupScriptParam = resolveSetupScriptParam({
     setupScript: s.setupScript,
@@ -510,15 +516,14 @@ export function* prepareCompactWorkspaceInitialization(
         : undefined,
     // A plain folder never carries PR context, even one picked before switching.
     selectedPrNumber: !atomicCreate ? selectedPrNumber : undefined,
-    recentGitHubRepository:
-      !atomicCreate && ghInfo
-        ? {
-            repository: `${ghInfo.owner}/${ghInfo.repo}`,
-            name: ghInfo.repo,
-            owner: ghInfo.owner,
-            githubUrl: `https://github.com/${ghInfo.owner}/${ghInfo.repo}`,
-          }
-        : undefined,
+    recentGitHubRepository: ghInfo
+      ? {
+          repository: `${ghInfo.owner}/${ghInfo.repo}`,
+          name: ghInfo.repo,
+          owner: ghInfo.owner,
+          githubUrl: `https://github.com/${ghInfo.owner}/${ghInfo.repo}`,
+        }
+      : undefined,
     setupScriptRecord: plainFolder
       ? undefined
       : setupScriptRecord(
@@ -595,11 +600,26 @@ export function* prepareOnboardingWorkspaceInitialization(
     repoConfigScriptRepo: s.repoConfigScriptRepo,
   });
   const isGithubPick = project.type === 'github' && !!project.githubUrl;
+  // A plain folder (Labs) never comes from the GitHub tab and never carries git options.
+  const plainFolder = project.type !== 'github' ? (s.plainFolder ?? null) : null;
+  if (plainFolder) {
+    const repoValidation = yield* call(
+      validateRepoPath,
+      project.repoPath,
+      plainFolder === 'new',
+      plainFolder === 'existing',
+    );
+    if (!isCurrent()) return null;
+    if (!repoValidation.valid) throw new Error(repoValidation.error);
+  }
   const atomicCreate = selectWorkspaceCreateAtomicSupported.select(reduxState);
   const createAttachments = atomicCreate
     ? yield* call(prepareWorkspaceCreateAttachments, s.stagedItems as ContextItem[], isCurrent)
     : [];
-  if (atomicCreate && !isCurrent()) return null;
+  if (atomicCreate && !isCurrent()) {
+    yield* call(abortPreparedCreateAttachments, createAttachments);
+    return null;
+  }
   const hasStagedFiles =
     !atomicCreate && (hasStagedFileItems(fileItems as ContextItem[]) || imageBlocks.length > 0);
   // Import a session (Sessions tab): with `workspaceCreateAtomic: 1` the daemon
@@ -620,18 +640,6 @@ export function* prepareOnboardingWorkspaceInitialization(
           ...(createAttachments.length > 0 ? { attachments: createAttachments } : {}),
         }
       : undefined;
-  // A plain folder (Labs) never comes from the GitHub tab and never carries git options.
-  const plainFolder = project.type !== 'github' ? (s.plainFolder ?? null) : null;
-  if (plainFolder) {
-    const repoValidation = yield* call(
-      validateRepoPath,
-      project.repoPath,
-      plainFolder === 'new',
-      plainFolder === 'existing',
-    );
-    if (!isCurrent()) return null;
-    if (!repoValidation.valid) throw new Error(repoValidation.error);
-  }
   const wantPullBeforeCreate =
     !plainFolder &&
     shouldPullSourceRepositoryBeforeCreate({

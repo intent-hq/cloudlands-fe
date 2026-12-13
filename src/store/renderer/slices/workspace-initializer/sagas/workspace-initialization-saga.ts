@@ -478,6 +478,7 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
   let installPending = request.resume?.install === true;
   const dispatch = appStore.dispatch;
   if (!current(action, dispatch)) {
+    yield* call(abortPreCreateUploads, request.createRequest);
     const failure = new Error('initialization-cancelled');
     yield* finish(action, { status: 'cancelled', stage, error: failure.message });
     yield* put(action.failure(failure));
@@ -487,20 +488,32 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
   try {
     if (request.pull && !request.resume) {
       stage = 'pull';
-      if (!current(action, dispatch)) throw new Error('initialization-cancelled');
+      if (!current(action, dispatch)) {
+        yield* call(abortPreCreateUploads, request.createRequest);
+        throw new Error('initialization-cancelled');
+      }
       const pull = yield* call(
         [appClient.git, appClient.git.pull],
         request.pull.repositoryPath,
         request.pull.branch,
       );
-      if (!current(action, dispatch)) throw new Error('initialization-cancelled');
-      if (!pull.success) throw new Error(pull.error || 'pull-failed');
+      if (!current(action, dispatch)) {
+        yield* call(abortPreCreateUploads, request.createRequest);
+        throw new Error('initialization-cancelled');
+      }
+      if (!pull.success) {
+        yield* call(abortPreCreateUploads, request.createRequest);
+        throw new Error(pull.error || 'pull-failed');
+      }
       pullCompleted = true;
     }
     if (!request.resume) {
       stage = 'create';
       if (!request.createRequest) throw new Error('missing-create-request');
-      if (!current(action, dispatch)) throw new Error('initialization-cancelled');
+      if (!current(action, dispatch)) {
+        yield* call(abortPreCreateUploads, request.createRequest);
+        throw new Error('initialization-cancelled');
+      }
       const result = yield* call(
         createWorkspaceWithLayout,
         {
@@ -509,7 +522,10 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
         },
         { agentTitle: request.agentTitle },
       );
-      if (!current(action, dispatch)) throw new Error('initialization-cancelled');
+      if (!current(action, dispatch)) {
+        if (!result.ok) yield* call(abortPreCreateUploads, request.createRequest);
+        throw new Error('initialization-cancelled');
+      }
       const startOnNodeId = startOnPlacementNodeId(request.createRequest);
       let workspace: Workspace;
       let resolveInitialAgent = false;
@@ -799,6 +815,7 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
   } finally {
     if (!request.resume) yield* put(clearWorkspaceCreateProgress(progressId));
     if (!settled && (yield* cancelled())) {
+      if (!workspaceId) yield* call(abortPreCreateUploads, request.createRequest);
       const failure = new Error('initialization-cancelled');
       yield* finish(action, { status: 'cancelled', stage, error: failure.message });
       yield* put(action.failure(failure));
@@ -858,6 +875,9 @@ function* submit(action: SubmittedAction): SagaGenerator<void> {
     yield* put(workspaceInitializationPrepared(consumer.id, action.seq, prepared.prepared));
     preparationSettled = true;
   } catch (error) {
+    if (prepared?.request.createRequest) {
+      yield* call(abortPreCreateUploads, prepared.request.createRequest);
+    }
     const cancelledAttempt = !isCurrent() || errorMessage(error) === 'initialization-cancelled';
     const detached = !cancelledAttempt && isAttemptDetached(action.seq, consumer);
     if (!cancelledAttempt)
@@ -880,6 +900,9 @@ function* submit(action: SubmittedAction): SagaGenerator<void> {
     if (submission.preparationId)
       yield* call(releaseWorkspaceInitializationPreparation, submission.preparationId);
     if (!preparationSettled && (yield* cancelled())) {
+      if (prepared?.request.createRequest) {
+        yield* call(abortPreCreateUploads, prepared.request.createRequest);
+      }
       const failure = new Error('initialization-cancelled');
       yield* finishAttempt(action.seq, consumer, submission.entrypoint, {
         status: 'cancelled',
