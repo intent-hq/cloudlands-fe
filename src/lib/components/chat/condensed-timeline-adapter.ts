@@ -35,6 +35,18 @@ function toMessagesView(entry: CondensedGroupMessagesEntry): CondensedGroupMessa
   };
 }
 
+export function collectDaemonCondensedMessages(state: CondensedTimelineAgentState): AgentMessage[] {
+  const messages: AgentMessage[] = [];
+  for (const item of getItems(state.items)) {
+    if (item.kind === 'request' || item.kind === 'notice') {
+      messages.push(item.message);
+    } else if (item.kind === 'reply') {
+      messages.push(...item.messages);
+    }
+  }
+  return messages;
+}
+
 export interface DaemonCondensedProjection {
   entries: LiveRequestTimelineEntry[];
   failureRunsByAnchor: Map<

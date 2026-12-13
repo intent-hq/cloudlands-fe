@@ -260,3 +260,66 @@ test('keeps a turn gap between a drained row without working status and the queu
   expect(await bottomMargin(drained)).toBe(await bottomMargin(confirmed));
   expect(await gap(drained, queue)).toBeGreaterThanOrEqual(0);
 });
+
+test('renders a pending user message only once in daemon-condensed mode before and after confirmation', async ({
+  mount,
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const condensedProps = {
+    ...props,
+    fullTranscript: false,
+    daemonCondensed: true,
+  };
+  const component = await mount(ChatPanelComposerGeometryHost, { props: condensedProps });
+  await page.evaluate(() => document.fonts.ready);
+
+  const editor = component.getByTestId('message-input').locator('.tiptap-editor');
+  const promptText = 'Check why my message flashes twice';
+  await editor.fill(promptText);
+  await editor.press('Enter');
+
+  const userTextMatches = component.getByText(promptText, { exact: true });
+  const userRows = component.locator('[data-message-role="user"]').filter({ hasText: promptText });
+  const requestPrompts = component.locator('[data-request-prompt]').filter({ hasText: promptText });
+  const pendingRows = component
+    .locator('[data-message-role="user"]:not([data-request-prompt])')
+    .filter({ hasText: promptText });
+  await expect(userTextMatches).toHaveCount(1);
+  await expect(userRows).toHaveCount(1);
+  await expect(requestPrompts).toHaveCount(0);
+  await expect(pendingRows).toHaveCount(1);
+
+  await component.update({
+    props: { ...condensedProps, submissionStage: 'started', streaming: true },
+  });
+  await expect(userTextMatches).toHaveCount(1);
+  await expect(userRows).toHaveCount(1);
+  await expect(requestPrompts).toHaveCount(0);
+  await expect(pendingRows).toHaveCount(1);
+  await expect(component.locator('[data-streaming-typing-row]')).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath('daemon-condensed-pending-single.png') });
+
+  // Confirm in the condensed timeline before agentSessions / history evidence catches up:
+  // confirmedPendingIdentities must suppress the pending row immediately with no duplicate flash.
+  await component.update({
+    props: { ...condensedProps, streaming: true, settleSubmission: 'condensed' },
+  });
+  await expect(userTextMatches).toHaveCount(1);
+  await expect(userRows).toHaveCount(1);
+  await expect(requestPrompts).toHaveCount(1);
+  await expect(pendingRows).toHaveCount(0);
+
+  // Full history settlement completes cleanly and leaves the single confirmed request row.
+  await component.update({
+    props: { ...condensedProps, streaming: false, settleSubmission: 'history' },
+  });
+  await expect(
+    component.locator('[data-send-app-message-id]:not([data-message-index])'),
+  ).toHaveCount(0);
+  await expect(userTextMatches).toHaveCount(1);
+  await expect(userRows).toHaveCount(1);
+  await expect(requestPrompts).toHaveCount(1);
+  await expect(pendingRows).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('daemon-condensed-confirmed-single.png') });
+});

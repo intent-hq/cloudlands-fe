@@ -186,7 +186,10 @@
     condensedTimelineReturnToTailRequested,
   } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
   import { selectCondensedTimelineAgentState } from '$store/renderer/slices/condensed-timeline/condensed-timeline-selectors';
-  import { adaptDaemonCondensedTimeline } from './condensed-timeline-adapter';
+  import {
+    adaptDaemonCondensedTimeline,
+    collectDaemonCondensedMessages,
+  } from './condensed-timeline-adapter';
   import {
     selectAwaitingSwitchBackSnapshot,
     selectChatError,
@@ -746,10 +749,12 @@
             ),
         ),
   );
+  const condensedTimeline$ = selectCondensedTimelineAgentState(agentIdStore);
+  const daemonCondensedActive = $derived($condensed$ && $condensedTimeline$.active);
   const confirmedPendingIdentities = $derived.by(() => {
     const ids = new Set<string>();
     const principalId = queuePrincipalId;
-    for (const confirmed of [...$agentHistoryMessages$, ...$agentMessages$]) {
+    const addConfirmed = (confirmed: AgentMessage) => {
       ids.add(confirmed.id);
       if (confirmed.appMessageId) ids.add(confirmed.appMessageId);
       const queuedId = getQueuedMessageId(confirmed.metadata);
@@ -766,6 +771,14 @@
         )) {
           ids.add(id);
         }
+      }
+    };
+    for (const confirmed of [...$agentHistoryMessages$, ...$agentMessages$]) {
+      addConfirmed(confirmed);
+    }
+    if (daemonCondensedActive) {
+      for (const confirmed of collectDaemonCondensedMessages($condensedTimeline$)) {
+        addConfirmed(confirmed);
       }
     }
     return ids;
@@ -794,8 +807,6 @@
     ),
   );
   const historySegmentMeta$ = selectHistorySegmentMeta(agentIdStore);
-  const condensedTimeline$ = selectCondensedTimelineAgentState(agentIdStore);
-  const daemonCondensedActive = $derived($condensed$ && $condensedTimeline$.active);
   // FE-owned latch: the client cap dropped live tail rows, so older rows
   // exist even when the (stale) chat-init snapshot meta says otherwise.
   const agentTailCapPruned$ = selectAgentTailCapPruned(agentIdStore);
@@ -5412,42 +5423,13 @@
   );
   const liveTimeline = $derived.by((): LiveRequestTimelineEntry[] => {
     if (daemonCondensedProjection) {
-      const visibleEntries =
-        failureTranscript.collapsedMessageIds.size === 0
-          ? daemonCondensedProjection.entries
-          : daemonCondensedProjection.entries.filter(
-              (entry) =>
-                entry.kind !== 'notice' ||
-                !failureTranscript.collapsedMessageIds.has(entry.message.id),
-            );
-      if (transcriptDetached || pendingConversationMessages.length === 0) {
-        return visibleEntries;
-      }
-      const residentIds = new Set<string>();
-      for (const entry of visibleEntries) {
-        if (entry.kind === 'request' || entry.kind === 'notice') {
-          residentIds.add(entry.message.id);
-          if (entry.message.appMessageId) residentIds.add(entry.message.appMessageId);
-        } else if (entry.kind === 'reply') {
-          for (const msg of entry.messages) {
-            residentIds.add(msg.id);
-            if (msg.appMessageId) residentIds.add(msg.appMessageId);
-          }
-        }
-      }
-      const extraPending = pendingConversationMessages.filter(
-        (msg) =>
-          !residentIds.has(msg.id) && !(msg.appMessageId && residentIds.has(msg.appMessageId)),
-      );
-      if (extraPending.length === 0) return visibleEntries;
-      return [
-        ...visibleEntries,
-        ...extraPending.map((message) => ({
-          kind: 'request' as const,
-          id: `request-${message.id}`,
-          message,
-        })),
-      ];
+      return failureTranscript.collapsedMessageIds.size === 0
+        ? daemonCondensedProjection.entries
+        : daemonCondensedProjection.entries.filter(
+            (entry) =>
+              entry.kind !== 'notice' ||
+              !failureTranscript.collapsedMessageIds.has(entry.message.id),
+          );
     }
     const entries = projectLiveRequestTimeline(
       uniqueByKey(
@@ -10141,7 +10123,7 @@
         {#if pendingConversationMessages.length > 0}
           <!-- Use the same turn boundaries as confirmed messages. These rows
                remain display-only until authoritative transcript evidence arrives. -->
-          <div class="w-full" class:mt-auto={$agentMessages$.length === 0}>
+          <div class="w-full" class:mt-auto={!hasTranscriptContent}>
             {#each pendingConversationMessages as message, index (message.appMessageId ?? message.id)}
               {@const ownsStatus =
                 message.id === pendingStatusMessageId &&
@@ -10151,7 +10133,7 @@
                   error: turnFailureError,
                   modelUnavailable: $chatModelUnavailable$,
                 })}
-              {#if index > 0 || lastConversationTurn}
+              {#if index > 0 || lastConversationTurn || hasTranscriptContent}
                 <ConversationTurnGap
                   currentIsEventNotification={index === 0 &&
                     isEventWakeMessage(lastConversationTurn?.userMessage ?? undefined)}
@@ -10250,7 +10232,7 @@
              stack bottom-aligned independently for empty/loading entry states. -->
         <div
           class:mt-auto={pendingConversationMessages.length === 0 &&
-            ($agentMessages$.length === 0 ||
+            (!hasTranscriptContent ||
               deferTranscriptReveal ||
               isFirstHydrationLoading ||
               (!!pendingMessage && !transcriptStructure.hasUserMessage))}
