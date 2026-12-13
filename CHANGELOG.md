@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.464.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.6...v2.464.7) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** settle condensed return-to-tail at bottom and restrict prepend anchoring ([#5819](https://github.com/intent-hq/cloudlands-fe/issues/5819)) ([0b0c504](https://github.com/intent-hq/cloudlands-fe/commit/0b0c504e3d15d288d8ec01a6aa0efb22af8cb1ef))
+
+
+### ⚡ Performance
+
+* **catalog:** cache settings.list and specialist.list across workspace switches ([#5820](https://github.com/intent-hq/cloudlands-fe/issues/5820)) ([4e27e21](https://github.com/intent-hq/cloudlands-fe/commit/4e27e2140727f76dff03d021b958ff0814ca51b4))
+
 ## [2.464.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.5...v2.464.6) (2026-12-13)
 
 
