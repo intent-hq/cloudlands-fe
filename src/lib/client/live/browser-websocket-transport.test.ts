@@ -67,6 +67,7 @@ class FakeWebSocket implements BrowserWebSocketLike {
 function createHarness(options?: {
   reviewMonitoring?: number;
   requestTimeoutMs?: number;
+  transferRequestTimeoutMs?: number;
   reconnectDelayMs?: number;
   maxReconnectDelayMs?: number;
   connectTimeoutMs?: number;
@@ -2122,5 +2123,272 @@ describe('daemon startup readiness (docs/protocol/startup-readiness.md)', () => 
     expect(harness.transport.getConnectionStatus()).toBe('connected');
     expect(harness.transport.getStartupState()).toBeNull();
     harness.transport.dispose();
+  });
+
+  it('refuses note.readAssetChunk without opening a transfer socket while the daemon is starting', async () => {
+    vi.useFakeTimers();
+    const harness = createHarness({ reconnectDelayMs: 100 });
+    await helloAnswered(harness, notReady);
+    const socketsBefore = harness.sockets.length;
+
+    await expect(
+      harness.transport.request('note.readAssetChunk', {
+        workspaceId: 'ws-1',
+        asset: 'clip.mp4',
+        offset: 0,
+        length: 1024,
+      }),
+    ).rejects.toMatchObject({ rpcCode: -32012, data: { code: 'daemon-not-ready' } });
+
+    expect(harness.sockets).toHaveLength(socketsBefore);
+    harness.transport.dispose();
+  });
+});
+
+describe('BrowserWebSocketTransport secondary transfer channel for note.readAssetChunk', () => {
+  it('routes note.readAssetChunk over a dedicated WebSocket without blocking the main connection', async () => {
+    const { transport, sockets } = createHarness();
+
+    // Establish the main connection first.
+    const warmup = transport.request('workspace.list');
+    await connect(sockets[0]);
+    const mainSocket = sockets[0];
+    expect(mainSocket.lastFrame()).toMatchObject({ method: 'workspace.list' });
+    mainSocket.receive({
+      jsonrpc: '2.0',
+      id: mainSocket.lastFrame().id,
+      result: { workspaces: [] },
+    });
+    await expect(warmup).resolves.toEqual({ workspaces: [] });
+    const mainSentBefore = mainSocket.sent.length;
+
+    // Issue note.readAssetChunk: opens a second WebSocket directly without client.hello.
+    const chunkPromise = transport.request('note.readAssetChunk', {
+      workspaceId: 'ws-1',
+      asset: 'video.mp4',
+      offset: 0,
+      length: 1024,
+    });
+    await flush();
+    expect(sockets).toHaveLength(2);
+    const transferSocket = sockets[1];
+    expect(transferSocket.url).toBe(mainSocket.url);
+    expect(mainSocket.sent).toHaveLength(mainSentBefore);
+
+    transferSocket.open();
+    await flush();
+    expect(transferSocket.sent).toHaveLength(1);
+    const frame = transferSocket.lastFrame();
+    expect(frame).toMatchObject({
+      jsonrpc: '2.0',
+      method: 'note.readAssetChunk',
+      params: { workspaceId: 'ws-1', asset: 'video.mp4', offset: 0, length: 1024 },
+    });
+
+    // While the transfer is in flight, main-channel control RPCs still complete immediately.
+    const controlPromise = transport.request('models.list');
+    await flush();
+    expect(mainSocket.lastFrame()).toMatchObject({ method: 'models.list' });
+    mainSocket.receive({ jsonrpc: '2.0', id: mainSocket.lastFrame().id, result: { models: [] } });
+    await expect(controlPromise).resolves.toEqual({ models: [] });
+
+    // Transfer completes and closes its short-lived socket.
+    transferSocket.receive({
+      jsonrpc: '2.0',
+      id: frame.id,
+      result: {
+        assetId: 'video.mp4',
+        mimeType: 'video/mp4',
+        content: 'AA==',
+        bytesRead: 1,
+        size: 1,
+      },
+    });
+    await expect(chunkPromise).resolves.toEqual({
+      assetId: 'video.mp4',
+      mimeType: 'video/mp4',
+      content: 'AA==',
+      bytesRead: 1,
+      size: 1,
+    });
+    expect(transferSocket.closed).toBe(true);
+    expect(mainSocket.closed).toBe(false);
+    transport.dispose();
+  });
+
+  it('caps concurrent transfer WebSockets at 4 and starts queued reads FIFO as earlier transfers settle', async () => {
+    const { transport, sockets } = createHarness();
+
+    const requests = Array.from({ length: 6 }, (_, index) =>
+      transport.request('note.readAssetChunk', {
+        workspaceId: 'ws-1',
+        asset: `video-${index}.mp4`,
+        offset: 0,
+        length: 1024,
+      }),
+    );
+    await flush();
+    expect(sockets).toHaveLength(4);
+
+    for (let i = 0; i < 4; i++) sockets[i].open();
+    await flush();
+    expect(sockets.map((s) => (s.lastFrame().params as { asset: string }).asset)).toEqual([
+      'video-0.mp4',
+      'video-1.mp4',
+      'video-2.mp4',
+      'video-3.mp4',
+    ]);
+
+    // First transfer completes -> 5th starts.
+    sockets[0].receive({ jsonrpc: '2.0', id: sockets[0].lastFrame().id, result: { bytesRead: 0 } });
+    await expect(requests[0]).resolves.toEqual({ bytesRead: 0 });
+    await flush();
+    expect(sockets).toHaveLength(5);
+    sockets[4].open();
+    await flush();
+    expect((sockets[4].lastFrame().params as { asset: string }).asset).toBe('video-4.mp4');
+
+    // Second transfer fails -> 6th still gets its slot.
+    sockets[1].drop();
+    await expect(requests[1]).rejects.toMatchObject({ code: 'TRANSPORT_ERROR' });
+    await flush();
+    expect(sockets).toHaveLength(6);
+    sockets[5].open();
+    await flush();
+    expect((sockets[5].lastFrame().params as { asset: string }).asset).toBe('video-5.mp4');
+
+    for (const index of [2, 3, 4, 5]) {
+      sockets[index].receive({
+        jsonrpc: '2.0',
+        id: sockets[index].lastFrame().id,
+        result: { bytesRead: index },
+      });
+      await expect(requests[index]).resolves.toEqual({ bytesRead: index });
+      expect(sockets[index].closed).toBe(true);
+    }
+    transport.dispose();
+  });
+
+  it('maps daemon JSON-RPC errors, connect timeouts, request timeouts (in-flight and queued), and declines reverse requests', async () => {
+    vi.useFakeTimers();
+    const { transport, sockets } = createHarness({
+      connectTimeoutMs: 50,
+      transferRequestTimeoutMs: 200,
+    });
+
+    // 1. Daemon JSON-RPC error + reverse request decline on a transfer socket.
+    const rpcErr = transport.request('note.readAssetChunk', {
+      workspaceId: 'ws-1',
+      asset: 'missing.mp4',
+      offset: 0,
+      length: 1024,
+    });
+    await flush();
+    sockets[0].open();
+    await flush();
+    const reqId = sockets[0].lastFrame().id;
+    sockets[0].receive({ jsonrpc: '2.0', id: 99, method: 'reverse.ping', params: {} });
+    expect(sockets[0].lastFrame()).toEqual({
+      jsonrpc: '2.0',
+      id: 99,
+      error: { code: -32601, message: 'Method not found: reverse.ping' },
+    });
+    sockets[0].receive({
+      jsonrpc: '2.0',
+      id: reqId,
+      error: { code: -32602, message: 'asset not found', data: { code: 'NOT_FOUND' } },
+    });
+    await expect(rpcErr).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      rpcCode: -32602,
+      message: 'asset not found',
+    });
+    expect(sockets[0].closed).toBe(true);
+
+    // 2. Connect timeout closes socket and frees slot.
+    const connectHang = transport.request('note.readAssetChunk', {
+      workspaceId: 'ws-1',
+      asset: 'hang-connect.mp4',
+      offset: 0,
+      length: 1024,
+    });
+    const connectHangExpect = expect(connectHang).rejects.toMatchObject({
+      code: 'TRANSPORT_ERROR',
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    await connectHangExpect;
+    expect(sockets[1].closed).toBe(true);
+
+    // 3. In-flight request timeout + queued waiter timeout without leaking slots.
+    const blockers = Array.from({ length: 4 }, (_, index) =>
+      transport.request('note.readAssetChunk', {
+        workspaceId: 'ws-1',
+        asset: `blocker-${index}.mp4`,
+        offset: 0,
+        length: 1024,
+      }),
+    );
+    await flush();
+    for (let i = 2; i < 6; i++) sockets[i].open();
+    await flush();
+
+    const shortQueued = transport.request(
+      'note.readAssetChunk',
+      { workspaceId: 'ws-1', asset: 'queued-short.mp4', offset: 0, length: 1024 },
+      { timeoutMs: 30 },
+    );
+    const shortQueuedExpect = expect(shortQueued).rejects.toMatchObject({ code: 'TIMEOUT' });
+    await vi.advanceTimersByTimeAsync(30);
+    await shortQueuedExpect;
+    // The timed-out waiter never opened a socket.
+    expect(sockets).toHaveLength(6);
+
+    const blockerExpects = blockers.map((p) =>
+      expect(p).rejects.toMatchObject({ code: 'TIMEOUT' }),
+    );
+    await vi.advanceTimersByTimeAsync(200);
+    await Promise.all(blockerExpects);
+    for (let i = 2; i < 6; i++) expect(sockets[i].closed).toBe(true);
+
+    transport.dispose();
+  });
+
+  it('dispose closes active transfer sockets, fails queued waiters, and prevents post-dispose handoff connects', async () => {
+    const { transport, sockets } = createHarness();
+
+    const active = Array.from({ length: 4 }, (_, index) =>
+      transport.request('note.readAssetChunk', {
+        workspaceId: 'ws-1',
+        asset: `active-${index}.mp4`,
+        offset: 0,
+        length: 1024,
+      }),
+    );
+    const queued = transport.request('note.readAssetChunk', {
+      workspaceId: 'ws-1',
+      asset: 'queued.mp4',
+      offset: 0,
+      length: 1024,
+    });
+    await flush();
+    for (const s of sockets) s.open();
+    await flush();
+    expect(sockets).toHaveLength(4);
+
+    // Settle one transfer and dispose in the same tick to test the handoff race.
+    const activeExpects = [
+      expect(active[0]).resolves.toEqual({ bytesRead: 0 }),
+      expect(active[1]).rejects.toMatchObject({ code: 'UNAVAILABLE' }),
+      expect(active[2]).rejects.toMatchObject({ code: 'UNAVAILABLE' }),
+      expect(active[3]).rejects.toMatchObject({ code: 'UNAVAILABLE' }),
+    ];
+    const queuedExpect = expect(queued).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+
+    sockets[0].receive({ jsonrpc: '2.0', id: sockets[0].lastFrame().id, result: { bytesRead: 0 } });
+    transport.dispose();
+
+    await Promise.all([...activeExpects, queuedExpect]);
+    expect(sockets).toHaveLength(4);
+    for (const s of sockets) expect(s.closed).toBe(true);
   });
 });

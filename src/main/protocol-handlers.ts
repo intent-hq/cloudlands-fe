@@ -21,7 +21,11 @@ import { ANY_HOST } from '../features/system/main/window-workspace-tracking';
 import { LOCAL_CONNECTION_ID } from '../shared/types/connections';
 import { JsonRpcError } from '../features/backend/main/json-rpc-errors';
 import type { JsonRpcClient } from '../features/backend/main/json-rpc-client';
-import { requestRouted } from '../features/backend/main/transfer-connections';
+import {
+  requestRouted,
+  shouldUseTransferConnection,
+  withTransferConnection,
+} from '../features/backend/main/transfer-connections';
 import { createVideoPreview } from './utils/video-preview';
 
 /**
@@ -632,28 +636,51 @@ async function readAssetChunks(
   assetId: string,
   backendId: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const parts: Buffer[] = [];
-  let offset = 0;
-  for (;;) {
-    const chunk = await requestRouted<WorkspaceFileChunk>(
-      client,
-      'note.readAssetChunk',
-      { workspaceId, asset: assetId, offset, length: WORKSPACE_FILE_CHUNK_BYTES },
-      undefined,
+  const readAll = async (
+    requestChunk: (offset: number) => Promise<WorkspaceFileChunk>,
+  ): Promise<Uint8Array<ArrayBuffer>> => {
+    const parts: Buffer[] = [];
+    let offset = 0;
+    for (;;) {
+      const chunk = await requestChunk(offset);
+      const buffer = Buffer.from(chunk.content, 'base64');
+      if (buffer.length !== chunk.bytesRead) {
+        throw new Error(
+          `note.readAssetChunk content/bytesRead mismatch (${buffer.length} vs ${chunk.bytesRead})`,
+        );
+      }
+      if (chunk.size > WORKSPACE_FILE_MAX_BYTES) throw new Error('Asset too large');
+      parts.push(buffer);
+      offset += buffer.length;
+      if (buffer.length < WORKSPACE_FILE_CHUNK_BYTES || offset >= chunk.size) break;
+    }
+    return new Uint8Array(Buffer.concat(parts));
+  };
+
+  const config = client.getConfig();
+  if (shouldUseTransferConnection('note.readAssetChunk', config)) {
+    return withTransferConnection(
+      config,
+      (connection) =>
+        readAll((offset) =>
+          connection.request<WorkspaceFileChunk>('note.readAssetChunk', {
+            workspaceId,
+            asset: assetId,
+            offset,
+            length: WORKSPACE_FILE_CHUNK_BYTES,
+          }),
+        ),
       backendId,
     );
-    const buffer = Buffer.from(chunk.content, 'base64');
-    if (buffer.length !== chunk.bytesRead) {
-      throw new Error(
-        `note.readAssetChunk content/bytesRead mismatch (${buffer.length} vs ${chunk.bytesRead})`,
-      );
-    }
-    if (chunk.size > WORKSPACE_FILE_MAX_BYTES) throw new Error('Asset too large');
-    parts.push(buffer);
-    offset += buffer.length;
-    if (buffer.length < WORKSPACE_FILE_CHUNK_BYTES || offset >= chunk.size) break;
   }
-  return new Uint8Array(Buffer.concat(parts));
+  return readAll((offset) =>
+    client.request<WorkspaceFileChunk>('note.readAssetChunk', {
+      workspaceId,
+      asset: assetId,
+      offset,
+      length: WORKSPACE_FILE_CHUNK_BYTES,
+    }),
+  );
 }
 
 /** Refuse workspace media beyond this size, including ranged video requests. */

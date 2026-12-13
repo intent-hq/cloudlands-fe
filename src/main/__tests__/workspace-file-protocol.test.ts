@@ -53,6 +53,7 @@ const {
   pooledConfigs: new Map<string, unknown>(),
   /** Transfer-connection stand-in: requests routed off the main connection. */
   transfer: {
+    connections: 0,
     calls: [] as Array<{ method: string; params: unknown; backendId?: string }>,
     reply: null as ((params: unknown) => unknown) | null,
   },
@@ -91,27 +92,56 @@ vi.mock('../../features/system/main/system.ipc', () => ({
   getBackendIdForRendererKey: (key: number) => windowBackends.get(key) ?? null,
 }));
 
-// Remote-backend transfer calls land in `transfer` instead of a real socket;
-// everything else uses the real routing (local configs stay on the client).
+// Transfer calls land in `transfer` instead of a real socket when `transfer.reply`
+// is installed; everything else uses the real routing.
 vi.mock('../../features/backend/main/transfer-connections', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../features/backend/main/transfer-connections')>();
   return {
     ...actual,
+    withTransferConnection: async (
+      config: { transport: string },
+      fn: (connection: {
+        readonly backendId: string;
+        request: <T>(method: string, params?: unknown) => Promise<T>;
+        release: () => void;
+      }) => Promise<unknown>,
+      backendId = 'local',
+    ) => {
+      if (transfer.reply) {
+        transfer.connections += 1;
+        const connection = {
+          backendId,
+          request: <T>(method: string, params?: unknown) => {
+            transfer.calls.push({ method, params, backendId });
+            return Promise.resolve(transfer.reply!(params) as T);
+          },
+          release: () => {},
+        };
+        return fn(connection);
+      }
+      return actual.withTransferConnection(config as never, fn as never, backendId);
+    },
     requestRouted: (
-      client: { getConfig(): { transport: string } },
+      client: {
+        getConfig(): { transport: string };
+        request: (
+          method: string,
+          params?: unknown,
+          options?: { timeoutMs?: number },
+        ) => Promise<unknown>;
+      },
       method: string,
       params?: unknown,
       options?: { timeoutMs?: number },
       backendId?: string,
     ) => {
-      if (
-        client.getConfig().transport !== 'uds' &&
-        actual.isTransferMethod(method) &&
-        transfer.reply
-      ) {
+      if (actual.shouldUseTransferConnection(method, client.getConfig() as never)) {
         transfer.calls.push({ method, params, backendId });
-        return Promise.resolve(transfer.reply(params));
+        if (transfer.reply) return Promise.resolve(transfer.reply(params));
+        return options === undefined
+          ? client.request(method, params)
+          : client.request(method, params, options);
       }
       return actual.requestRouted(client as never, method, params, options, backendId);
     },
@@ -1591,6 +1621,7 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
   }
 
   it('streams a distant seek on demand and stops on cancellation', async () => {
+    transfer.calls = [];
     mockRequest.mockImplementation(videoChunks(5_000_000_000));
     const res = await getAssetHandler()(
       appRequest('workspace-asset://ws-1/movie.mp4', { Range: 'bytes=4000000000-' }),
@@ -1601,6 +1632,10 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
     expect((await reader.read()).value?.length).toBe(524288);
     await reader.cancel();
     expect(mockRequest).toHaveBeenCalledTimes(2);
+    expect(transfer.calls.map((c) => c.method)).toEqual([
+      'note.readAssetChunk',
+      'note.readAssetChunk',
+    ]);
     expect(mockRequest).toHaveBeenLastCalledWith('note.readAssetChunk', {
       workspaceId: 'ws-1',
       asset: 'movie.mp4',
@@ -1743,36 +1778,73 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
     expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
   });
 
-  it('reads an asset over the bounded reply cap whole with note.readAssetChunk', async () => {
-    // PROTOCOL §5.9 "Bounded object reads": the capped reply carries no bytes.
-    const bytes = Buffer.from('a large saved image');
-    mockRequest
-      .mockResolvedValueOnce({
-        assetId: 'asset-1',
-        mimeType: 'image/png',
-        data: '',
-        sizeKb: 1,
-        truncated: true,
-        totalBytes: bytes.length,
-      })
-      .mockResolvedValueOnce({
-        assetId: 'asset-1',
-        mimeType: 'image/png',
-        content: bytes.toString('base64'),
-        bytesRead: bytes.length,
-        size: bytes.length,
-      });
-
-    const res = await getAssetHandler()(new Request('workspace-asset://ws-1/asset-1'));
-
-    expect(mockRequest).toHaveBeenNthCalledWith(2, 'note.readAssetChunk', {
-      workspaceId: 'ws-1',
-      asset: 'asset-1',
-      offset: 0,
-      length: 16 * 1024 * 1024,
+  it('reads a truncated local UDS asset whole over one reused transfer connection', async () => {
+    // PROTOCOL §5.9 "Bounded object reads": the capped reply carries no bytes;
+    // note.readAssetChunk rides a secondary transfer connection even on local UDS.
+    const firstChunk = Buffer.alloc(16 * 1024 * 1024, 0x61);
+    const secondChunk = Buffer.from('tail-bytes');
+    const totalSize = firstChunk.length + secondChunk.length;
+    mockRequest.mockResolvedValueOnce({
+      assetId: 'asset-1',
+      mimeType: 'video/mp4',
+      data: '',
+      sizeKb: Math.ceil(totalSize / 1024),
+      truncated: true,
+      totalBytes: totalSize,
     });
-    expect(res.status).toBe(200);
-    expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
+    transfer.connections = 0;
+    transfer.calls = [];
+    transfer.reply = (params) => {
+      const { offset } = params as { offset: number };
+      const slice = offset === 0 ? firstChunk : secondChunk;
+      return {
+        assetId: 'asset-1',
+        mimeType: 'video/mp4',
+        content: slice.toString('base64'),
+        bytesRead: slice.length,
+        size: totalSize,
+      };
+    };
+
+    try {
+      const res = await getAssetHandler()(new Request('workspace-asset://ws-1/asset-1'));
+
+      expect(mockRequest).toHaveBeenCalledTimes(1);
+      expect(mockRequest).toHaveBeenCalledWith('note.readAsset', {
+        workspaceId: 'ws-1',
+        asset: 'asset-1',
+        maxBytes: 480_000,
+      });
+      expect(transfer.connections).toBe(1);
+      expect(transfer.calls).toEqual([
+        {
+          method: 'note.readAssetChunk',
+          params: {
+            workspaceId: 'ws-1',
+            asset: 'asset-1',
+            offset: 0,
+            length: 16 * 1024 * 1024,
+          },
+          backendId: 'local',
+        },
+        {
+          method: 'note.readAssetChunk',
+          params: {
+            workspaceId: 'ws-1',
+            asset: 'asset-1',
+            offset: 16 * 1024 * 1024,
+            length: 16 * 1024 * 1024,
+          },
+          backendId: 'local',
+        },
+      ]);
+      expect(res.status).toBe(200);
+      const body = Buffer.from(await res.arrayBuffer());
+      expect(body.length).toBe(totalSize);
+      expect(body.subarray(firstChunk.length)).toEqual(secondChunk);
+    } finally {
+      transfer.reply = null;
+    }
   });
 
   it('retries resolution then serves via the primary client when no window ever hosts the workspace', async () => {
