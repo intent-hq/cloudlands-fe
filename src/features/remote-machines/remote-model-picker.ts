@@ -92,7 +92,8 @@ export function machineReportedModels(
 
 /**
  * The models an orchestrator's machines report for `providerRef` (its base
- * provider), each once, in machine order. An orchestrator runs no provider
+ * provider), each once, in machine order, labelled with the first display
+ * name a machine reports (else the id). An orchestrator runs no provider
  * CLI, so its own catalog is empty (PROTOCOL `models-providers.md`); its
  * pickers that aren't tied to one machine list these instead. Revoked
  * machines, old or missing reports and providers not installed there count
@@ -102,16 +103,17 @@ export function orchestratorCatalogModels(
   machines: readonly RemoteMachine[],
   providerRef: string,
   now: number,
-): string[] {
+): { value: string; label: string }[] {
   const base = providerRefBaseId(providerRef);
-  const models = new Set<string>();
+  const labels = new Map<string, string | undefined>();
   for (const machine of machines) {
     if (machine.state === 'revoked' || machineReportFreshness(machine, now) !== 'fresh') continue;
     const reported = machine.capabilities?.providers.find((provider) => provider.id === base);
     if (!reported || !isMachineProviderOffered(reported)) continue;
-    for (const model of reported.models) models.add(model);
+    for (const model of reported.models)
+      if (!labels.get(model)) labels.set(model, reported.modelLabels?.[model]);
   }
-  return [...models];
+  return [...labels].map(([value, label]) => ({ value, label: label ?? value }));
 }
 
 /** Placement treats these as not installed. */

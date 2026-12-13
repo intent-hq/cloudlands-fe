@@ -786,10 +786,7 @@
       // stand in, but only for a picker not tied to one machine (a machine's
       // picker lists that machine's models only).
       if (entry.models.length === 0 && $orchestratorBackend$ && !remoteScoped)
-        models[pid] = orchestratorCatalogModels($remoteMachines$, pid, now).map((value) => ({
-          value,
-          label: value,
-        }));
+        models[pid] = orchestratorCatalogModels($remoteMachines$, pid, now);
     }
     return models;
   });
@@ -1290,8 +1287,15 @@
     void $learnedModelNames$;
     const learned = (id: string) =>
       selectLearnedModelDisplayName.select(appStore.state, provider, id);
-    const machineLabel = (id: string) =>
-      remoteScoped ? machineReportedModelLabel($remoteMachine$, provider, id) : undefined;
+    // On an orchestrator, a provider outside the loaded catalogs still gets its machines' names.
+    const machineLabel = (id: string) => {
+      if (remoteScoped) return machineReportedModelLabel($remoteMachine$, provider, id);
+      if (!$orchestratorBackend$) return undefined;
+      const label = orchestratorCatalogModels($remoteMachines$, provider, Date.now()).find(
+        (row) => row.value === id,
+      )?.label;
+      return label !== id ? label : undefined;
+    };
     return (
       resolveModelDisplayName(modelId, lookup) ??
       (bareId !== modelId ? resolveModelDisplayName(bareId, lookup) : undefined) ??
