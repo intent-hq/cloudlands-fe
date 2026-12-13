@@ -97,12 +97,20 @@
     };
 
     if (!dataUrl) {
-      // eslint-disable-next-line intent/no-component-async-data-fetch -- reads rendered media bytes for its info row
-      void fetch(videoUrl, { signal: controller.signal })
-        .then((response) => (response.ok ? response.blob() : null))
-        .then((blob) => {
-          if (blob && !controller.signal.aborted && infoLoadedFor === loadedFor) {
-            byteSize = blob.size;
+      const saved = videoUrl.startsWith('workspace-asset://');
+      // eslint-disable-next-line intent/no-component-async-data-fetch -- reads media size for its info row
+      void fetch(videoUrl, { signal: controller.signal, method: saved ? 'HEAD' : 'GET' })
+        .then(async (response) => {
+          if (!response.ok) return;
+          const size = saved
+            ? Number(response.headers.get('content-length') ?? NaN)
+            : (await response.blob()).size;
+          if (
+            Number.isSafeInteger(size) &&
+            !controller.signal.aborted &&
+            infoLoadedFor === loadedFor
+          ) {
+            byteSize = size;
           }
         })
         .catch(() => {});

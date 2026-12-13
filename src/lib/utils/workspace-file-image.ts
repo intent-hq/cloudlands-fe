@@ -109,7 +109,11 @@ function parseWorkspaceAssetId(value: string, currentWorkspaceId?: string): stri
   return assetId;
 }
 
-/** Saved assets stay on note.readAsset routing, never workspace file paths. */
+export function videoPreload(url: string): 'none' | 'metadata' {
+  return url.startsWith('workspace-asset://') ? 'none' : 'metadata';
+}
+
+/** Saved assets stay on note asset routing, never workspace file paths. */
 export function workspaceAssetVideoSource(
   value: string,
   currentWorkspaceId?: string,
@@ -522,7 +526,7 @@ export function rewriteIntentFileImageSrcs(
     const assetVideo = workspaceAssetVideoSource(src, currentWorkspaceId);
     if (assetVideo) {
       const name = /\salt="([^"]*)"/i.exec(match)?.[1] ?? '';
-      return `<video src="${escapeAttr(assetVideo.url)}" controls preload="metadata" playsinline class="markdown-video" data-name="${name}"></video>`;
+      return `<video src="${escapeAttr(assetVideo.url)}" controls preload="none" playsinline class="markdown-video" data-name="${name}"></video>`;
     }
     if (!src.startsWith('intent://')) return match;
     const target = parseIntentFileTarget(src, currentWorkspaceId, options);

@@ -1581,21 +1581,70 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
     sizeKb: Math.ceil(data.length / 1024),
   });
 
+  function videoChunks(size: number, mimeType = 'video/mp4') {
+    return (_method: string, { offset, length }: { offset: number; length: number }) => {
+      const bytesRead = Math.min(length, size - offset);
+      const bytes = Buffer.alloc(bytesRead);
+      for (let i = 0; i < bytesRead; i++) bytes[i] = 48 + ((offset + i) % 10);
+      return { mimeType, content: bytes.toString('base64'), bytesRead, size };
+    };
+  }
+
+  it('streams a distant seek on demand and stops on cancellation', async () => {
+    mockRequest.mockImplementation(videoChunks(5_000_000_000));
+    const res = await getAssetHandler()(
+      appRequest('workspace-asset://ws-1/movie.mp4', { Range: 'bytes=4000000000-' }),
+    );
+    expect(res.headers.get('Content-Range')).toBe('bytes 4000000000-4999999999/5000000000');
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    const reader = res.body!.getReader();
+    expect((await reader.read()).value?.length).toBe(524288);
+    await reader.cancel();
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+    expect(mockRequest).toHaveBeenLastCalledWith('note.readAssetChunk', {
+      workspaceId: 'ws-1',
+      asset: 'movie.mp4',
+      offset: 4000000000,
+      length: 524288,
+    });
+  });
+
+  it('joins successive chunks through the exact end of a download', async () => {
+    mockRequest.mockImplementation(videoChunks(524291));
+    const res = await getAssetHandler()(appRequest('workspace-asset://ws-1/movie.mp4'));
+    const bytes = await res.text();
+    expect(bytes.length).toBe(524291);
+    expect(bytes.slice(-4)).toBe('7890');
+    expect(mockRequest).toHaveBeenCalledTimes(3);
+  });
+
+  it('fails a short chunk without retrying the entire video', async () => {
+    mockRequest.mockImplementationOnce(videoChunks(20)).mockResolvedValueOnce({
+      content: '',
+      size: 20,
+      bytesRead: 0,
+    });
+    const res = await getAssetHandler()(appRequest('workspace-asset://ws-1/movie.mp4'));
+    await expect(res.text()).rejects.toThrow();
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['video/webm', 'video/mp4'])(
-    'serves seekable saved %s bytes without changing the asset RPC',
+    'serves seekable saved %s bytes on the selected backend',
     async (mimeType) => {
       const bytes = Buffer.from('0123456789');
       const remoteRequest = bindWorkspaceToBackend('ws-1', 'conn-video');
-      remoteRequest.mockResolvedValueOnce(asset(bytes, mimeType));
+      remoteRequest.mockImplementation(videoChunks(bytes.length, mimeType));
 
       const res = await getAssetHandler()(
         appRequest('workspace-asset://ws-1/movie.mp4?backend=conn-video'),
       );
 
-      expect(remoteRequest).toHaveBeenCalledExactlyOnceWith('note.readAsset', {
+      expect(remoteRequest).toHaveBeenCalledExactlyOnceWith('note.readAssetChunk', {
         workspaceId: 'ws-1',
         asset: 'movie.mp4',
-        maxBytes: 480_000,
+        offset: 0,
+        length: 1,
       });
       expect(mockRequest).not.toHaveBeenCalled();
       expect(res.status).toBe(200);
@@ -1613,7 +1662,7 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
     ['bytes=8-99', '89', 'bytes 8-9/10'],
     ['bytes=-99', '0123456789', 'bytes 0-9/10'],
   ])('serves the requested saved-video range %s', async (range, expected, contentRange) => {
-    mockRequest.mockResolvedValueOnce(asset(Buffer.from('0123456789'), 'video/mp4'));
+    mockRequest.mockImplementation(videoChunks(10));
     const res = await getAssetHandler()(
       appRequest('workspace-asset://ws-1/movie.mp4', { Range: range }),
     );
@@ -1631,7 +1680,7 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
     'bytes=9007199254740992-',
     'items=0-1',
   ])('rejects invalid or unsatisfiable saved-video ranges (%s)', async (range) => {
-    mockRequest.mockResolvedValueOnce(asset(Buffer.from('0123456789'), 'video/webm'));
+    mockRequest.mockImplementation(videoChunks(10, 'video/webm'));
     const res = await getAssetHandler()(
       appRequest('workspace-asset://ws-1/movie.webm', { Range: range }),
     );
@@ -1640,7 +1689,7 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
   });
 
   it('rejects a range into an empty saved video', async () => {
-    mockRequest.mockResolvedValueOnce(asset(Buffer.alloc(0), 'video/mp4'));
+    mockRequest.mockImplementation(videoChunks(0));
     const res = await getAssetHandler()(
       appRequest('workspace-asset://ws-1/movie.mp4', { Range: 'bytes=0-' }),
     );
@@ -1660,7 +1709,9 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
   });
 
   it('allows existing download actions to fetch asset bytes from the trusted renderer', async () => {
-    mockRequest.mockResolvedValueOnce(asset(Buffer.from('movie'), 'video/webm'));
+    mockRequest
+      .mockRejectedValueOnce(new JsonRpcError({ code: -32601, message: 'Method not found' }))
+      .mockResolvedValueOnce(asset(Buffer.from('movie'), 'video/webm'));
     const res = await getAssetHandler()(appRequest('workspace-asset://ws-1/movie.webm'));
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('app://workspaces');
     expect(res.headers.get('Vary')).toBe('Origin');
