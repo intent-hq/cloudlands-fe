@@ -26,6 +26,7 @@
   let ready = $state(false);
   let calls = $state<ConversationWireCall[]>([]);
   onMount(() => {
+    // eslint-disable-next-line intent/no-component-async-data-fetch -- CT harness installs the synthetic conversation wire mock bridge
     const fixture = setupConversationWire((call) => (calls = [...calls, call]), {
       providerChoice,
     });

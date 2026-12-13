@@ -31,6 +31,7 @@
   let { scene = 'reused', member = false, baseRef }: Props = $props();
   let fixture: ReturnType<typeof installNativeFixture>;
   onMount(() => {
+    // eslint-disable-next-line intent/no-component-async-data-fetch -- preview fixture wires mock IPC handlers for the native review catalog scene
     fixture = installNativeFixture({ scene, role: member ? 'member' : 'owner', baseRef });
     return () => fixture.dispose();
   });

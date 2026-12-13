@@ -61,6 +61,7 @@
   onMount(() => {
     // Before the pair opens: the native-session saga reads the factory on open.
     const native = syntheticNative ? installSyntheticNative() : null;
+    // eslint-disable-next-line intent/no-component-async-data-fetch -- CT harness installs the synthetic conversation wire mock bridge
     fixture = setupConversationWire(
       (call) => {
         calls = [...calls, call];

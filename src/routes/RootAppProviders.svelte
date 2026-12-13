@@ -80,7 +80,6 @@
     const stopSplashGate = wireSplashGate(document.getElementById('splash'));
     document.getElementById('app-drag-region')?.remove();
 
-    // eslint-disable-next-line intent/no-component-async-data-fetch -- upstream global input listener registration
     const cleanupMouseHistoryNavigation = attachMouseHistoryNavigation(window);
     // eslint-disable-next-line intent/no-component-async-data-fetch -- upstream main-process navigation bridge
     const historyNavigateListenerId = window.electronAPI?.on?.(
