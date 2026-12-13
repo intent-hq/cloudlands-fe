@@ -100,9 +100,9 @@ export const workspaceCatalogReceived = createAction<
 export const workspaceCatalogInvalidated = createAction<[connectionChanged?: boolean]>(
   'providerCatalog/workspaceCatalogInvalidated',
 );
-/** Seeds the workspace catalog saga's connection-level settings cache from boot hydration. */
+/** Seeds (or clears with `null`) the workspace catalog saga's connection-level settings cache. */
 export const workspaceCatalogSettingsHydrated = createAction<
-  [settings: SettingDefinitionWithValue[]]
+  [settings: SettingDefinitionWithValue[] | null, revision?: number, epoch?: number]
 >('providerCatalog/workspaceCatalogSettingsHydrated');
 /** Drops cached per-workspace specialist catalogs after user-tier specialist mutations. */
 export const workspaceCatalogSpecialistsInvalidated = createAction<[workspaceId?: string]>(

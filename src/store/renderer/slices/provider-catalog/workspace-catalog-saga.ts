@@ -81,6 +81,7 @@ const SPECIALIST_INVALIDATING_SETTING_PATHS = new Set([
 ]);
 type CachedSettings = {
   epoch: number;
+  revision?: number;
   settings: SettingDefinitionWithValue[];
 };
 type CachedSpecialists = {
@@ -96,12 +97,37 @@ type Reads = {
   cachedSettings: CachedSettings | null;
   cachedSpecialists: Map<string, CachedSpecialists>;
   settingsVersion: number;
+  maxSettingsRevision: number | null;
+  sawUnversionedSettingsEvent: boolean;
   specialistsVersion: number;
 };
 
-function patchCachedSettings(reads: Reads, changes: readonly AppliedSettingChange[]): void {
+function resetSettingsCache(reads: Reads): void {
+  reads.cachedSettings = null;
   reads.settingsVersion += 1;
+  reads.maxSettingsRevision = null;
+  reads.sawUnversionedSettingsEvent = false;
+}
+
+function patchCachedSettings(
+  reads: Reads,
+  changes: readonly AppliedSettingChange[],
+  revision?: number,
+): void {
+  reads.settingsVersion += 1;
+  if (revision !== undefined) {
+    reads.maxSettingsRevision = Math.max(reads.maxSettingsRevision ?? -Infinity, revision);
+  } else {
+    reads.sawUnversionedSettingsEvent = true;
+  }
   if (!reads.cachedSettings) return;
+  if (
+    revision !== undefined &&
+    reads.cachedSettings.revision !== undefined &&
+    revision < reads.cachedSettings.revision
+  ) {
+    return;
+  }
   if (changes.length === 0) {
     reads.cachedSettings = null;
     return;
@@ -116,6 +142,10 @@ function patchCachedSettings(reads: Reads, changes: readonly AppliedSettingChang
   }
   reads.cachedSettings = {
     epoch: reads.cachedSettings.epoch,
+    revision:
+      revision !== undefined
+        ? Math.max(reads.cachedSettings.revision ?? -Infinity, revision)
+        : reads.cachedSettings.revision,
     settings: reads.cachedSettings.settings.map((setting) => {
       const change = byPath.get(setting.path);
       return change
@@ -158,7 +188,8 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
   const [workspaceId] = action.payload;
   const epoch = yield* selectWorkspaceCatalogEpoch.effect();
   const previous = yield* selectWorkspaceCatalog.effect(workspaceId);
-  const forceRefresh = Boolean(previous) || reads.explicit.delete(workspaceId);
+  const wasExplicit = reads.explicit.delete(workspaceId);
+  const forceRefresh = Boolean(previous) || wasExplicit;
   const resources = previous
     ? (reads.queued.get(workspaceId) ?? new Set(ALL_RESOURCES))
     : new Set(ALL_RESOURCES);
@@ -310,6 +341,7 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
     const queued = reads.queued.get(workspaceId) ?? new Set<WorkspaceCatalogResource>();
     for (const resource of resources) queued.add(resource);
     reads.queued.set(workspaceId, queued);
+    if (wasExplicit && !previous) reads.explicit.add(workspaceId);
     logger.warn('Workspace catalog read failed', { workspaceId, error });
     yield* put(workspaceCatalogReadFailed(workspaceId));
   } finally {
@@ -399,7 +431,8 @@ function* onEvent(
         )
       : [];
   if (eventType === 'settings:changed') {
-    patchCachedSettings(reads, settingsChanges);
+    const eventRevision = typeof data?.revision === 'number' ? data.revision : undefined;
+    patchCachedSettings(reads, settingsChanges, eventRevision);
     if (
       settingsChanges.length === 0 ||
       settingsChanges.some((change) => SPECIALIST_INVALIDATING_SETTING_PATHS.has(change.path))
@@ -535,8 +568,9 @@ function* watchReconnects(reads: Reads, seen: Set<string>) {
     while (true) {
       yield* take(channel);
       seen.clear();
-      reads.cachedSettings = null;
-      reads.settingsVersion += 1;
+      reads.fromEnsure.clear();
+      reads.explicit.clear();
+      resetSettingsCache(reads);
       invalidateCachedSpecialists(reads);
       invalidateProviderDiscovery();
       yield* put(workspaceCatalogInvalidated(true));
@@ -556,6 +590,8 @@ export function* workspaceCatalogSaga() {
     cachedSettings: null,
     cachedSpecialists: new Map(),
     settingsVersion: 0,
+    maxSettingsRevision: null,
+    sawUnversionedSettingsEvent: false,
     specialistsVersion: 0,
   };
   const seen = new Set<string>();
@@ -587,18 +623,35 @@ export function* workspaceCatalogSaga() {
   yield* takeEvery(ensureWorkspaceCatalogRequested, ensureCatalog, reads);
   yield* takeEvery(workspaceMounted, onMount);
   yield* takeEvery(workspaceCatalogSettingsHydrated, function* (action) {
-    const [settings] = action.payload;
+    const [settings, revision, seededEpoch] = action.payload;
+    if (settings === null) {
+      resetSettingsCache(reads);
+      return;
+    }
     if (!settings.length) return;
     const epoch = yield* selectWorkspaceCatalogEpoch.effect();
+    if (seededEpoch !== undefined && seededEpoch !== epoch) return;
+    if (reads.cachedSettings?.epoch === epoch) return;
+    if (reads.sawUnversionedSettingsEvent) return;
+    if (
+      reads.maxSettingsRevision !== null &&
+      (revision === undefined || revision < reads.maxSettingsRevision)
+    ) {
+      return;
+    }
     reads.settingsVersion += 1;
-    reads.cachedSettings = { epoch, settings: [...settings] };
+    if (revision !== undefined) {
+      reads.maxSettingsRevision = Math.max(reads.maxSettingsRevision ?? -Infinity, revision);
+    }
+    reads.cachedSettings = { epoch, revision, settings: [...settings] };
   });
   yield* takeEvery(workspaceCatalogSpecialistsInvalidated, function* (action) {
     invalidateCachedSpecialists(reads, action.payload[0]);
   });
   yield* takeEvery(hostExecutionConnectionChanged, function* () {
-    reads.cachedSettings = null;
-    reads.settingsVersion += 1;
+    reads.fromEnsure.clear();
+    reads.explicit.clear();
+    resetSettingsCache(reads);
     invalidateCachedSpecialists(reads);
     invalidateProviderDiscovery();
     const mounted = yield* selectMountedWorkspaceIds.effect();

@@ -1258,6 +1258,7 @@ describe.each(['list', 'listCatalog'] as const)('specialist creation via %s', (r
     const action = createSpecialistFromDraft('user');
     h.dispatch(action);
     await expect(action.promise).resolves.toBe('pr-reviewer-2');
+    expect(h.dispatch).toHaveBeenCalledWith(workspaceCatalogSpecialistsInvalidated());
     expect(selectSpecialists.select(h.state() as StoreState).map((entry) => entry.id)).toContain(
       'pr-reviewer-2',
     );

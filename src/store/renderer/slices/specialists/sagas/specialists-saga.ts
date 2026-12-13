@@ -585,6 +585,7 @@ function* handleCreateFromDraft(
         setSpecialistCreation(draftContext, { draft, specialistId: id, status: 'refreshing' }),
       );
     }
+    yield* put(workspaceCatalogSpecialistsInvalidated());
     const available = yield* call(confirmGlobalSpecialist, context, id, admission);
     if (workspaceId) yield* call(confirmWorkspaceSpecialist, workspaceId, id, admission);
     yield* call(requireOwner, admission);

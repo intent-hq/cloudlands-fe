@@ -34,6 +34,8 @@ import { workspaceCatalogEventReceived } from './provider-catalog-slice';
 import type { WorkspaceEvent } from '$features/events/types';
 import { hostExecutionConnectionChanged } from '../host-execution/host-execution-slice';
 import { workspaceCatalogSaga } from './workspace-catalog-saga';
+import { settingsHydrationSaga } from '../settings-events/sagas/settings-hydration-saga';
+import { admitLegacyPrincipal } from '../../../../test/fixtures/principal-state';
 import {
   workspaceMounted,
   workspaceUnmounted,
@@ -912,11 +914,10 @@ describe('workspace catalog host probes through live clients', () => {
     expect(specialistCalls()).toHaveLength(4);
   });
 
-  it('seeds settings cache from boot hydration so first workspace mount sends zero settings.list calls', async () => {
+  it('seeds settings cache from production settingsHydrationSaga so first workspace mount sends zero extra settings.list calls', async () => {
     const settingsCalls = () => backend.requests.filter((r) => r.method === 'settings.list');
-
-    store.dispatch(
-      workspaceCatalogSettingsHydrated([
+    backend.onRequest('settings.list', () => ({
+      settings: [
         {
           path: 'model.defaultProvider',
           value: 'claude-code',
@@ -927,15 +928,142 @@ describe('workspace catalog host probes through live clients', () => {
           description: '',
           defaultValue: '',
         },
-      ]),
-    );
-    await settle();
+      ],
+      revision: 5,
+    }));
 
-    store.dispatch(workspaceMounted('ws-boot'));
+    const cancelHydration = store.runSaga(settingsHydrationSaga);
+    try {
+      admitLegacyPrincipal('owner');
+      await settle();
+      const callsAfterBoot = settingsCalls().length;
+      expect(callsAfterBoot).toBeGreaterThanOrEqual(1);
+
+      store.dispatch(workspaceMounted('ws-boot'));
+      await settle();
+      expect(settingsCalls()).toHaveLength(callsAfterBoot);
+      expect(store.state.providerCatalog.byWorkspaceId?.['ws-boot'].settings[0].value).toBe(
+        'claude-code',
+      );
+    } finally {
+      cancelHydration();
+    }
+  });
+
+  it('ignores stale boot hydration seeds after newer settings:changed, reconnect epoch bump, or faster workspace reads', async () => {
+    const settingsCalls = () => backend.requests.filter((r) => r.method === 'settings.list');
+    const makeSetting = (value: string) => ({
+      path: 'model.defaultProvider',
+      value,
+      origin: 'file' as const,
+      type: 'string' as const,
+      label: 'Provider',
+      category: 'Providers',
+      description: '',
+      defaultValue: '',
+    });
+
+    // 1. A settings:changed event at revision 6 prevents a stale revision-5 seed from being cached.
+    backend.onRequest('settings.list', () => ({ settings: [makeSetting('from-ws')], revision: 6 }));
+    backend.pushEvent({
+      type: 'settings:changed',
+      workspaceId: '',
+      data: { changes: [{ path: 'model.defaultProvider', value: 'v6' }], revision: 6 },
+    });
     await settle();
-    expect(settingsCalls()).toHaveLength(0);
-    expect(store.state.providerCatalog.byWorkspaceId?.['ws-boot'].settings[0].value).toBe(
-      'claude-code',
+    store.dispatch(workspaceCatalogSettingsHydrated([makeSetting('stale-v5')], 5, 0));
+    await settle();
+    store.dispatch(workspaceMounted('ws-stale'));
+    await settle();
+    expect(settingsCalls()).toHaveLength(1);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-stale'].settings[0].value).toBe(
+      'from-ws',
     );
+
+    // 2. A slower boot seed does not clobber the already-populated cache from ws-stale.
+    store.dispatch(workspaceCatalogSettingsHydrated([makeSetting('slow-boot')], 7, 0));
+    await settle();
+    store.dispatch(workspaceMounted('ws-second'));
+    await settle();
+    expect(settingsCalls()).toHaveLength(1);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-second'].settings[0].value).toBe(
+      'from-ws',
+    );
+
+    // 3. After reconnect bumps workspaceEpoch with no mounted workspaces, a pre-reconnect epoch-0 seed is dropped.
+    store.dispatch(workspaceUnmounted('ws-stale'));
+    store.dispatch(workspaceUnmounted('ws-second'));
+    await settle();
+    backend.onRequest('settings.list', () => ({
+      settings: [makeSetting('post-reconnect')],
+      revision: 1,
+    }));
+    backend.triggerReconnect();
+    await settle();
+    const callsAfterReconnect = settingsCalls().length;
+    store.dispatch(workspaceCatalogSettingsHydrated([makeSetting('pre-reconnect')], 10, 0));
+    await settle();
+    store.dispatch(workspaceMounted('ws-post'));
+    await settle();
+    expect(settingsCalls().length).toBe(callsAfterReconnect + 1);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-post'].settings[0].value).toBe(
+      'post-reconnect',
+    );
+  });
+
+  it('does not leak explicit refresh intent across reads and preserves it after an initial failure', async () => {
+    const settingsCalls = () => backend.requests.filter((r) => r.method === 'settings.list');
+    let failCatalogOnce = true;
+    backend.onRequest('providers.catalog', () => {
+      if (failCatalogOnce) {
+        failCatalogOnce = false;
+        throw new Error('transient');
+      }
+      return { providers: [] };
+    });
+    backend.onRequest('settings.list', () => ({
+      settings: [{ path: 'model.defaultProvider', value: 'fresh', origin: 'file' }],
+      revision: 2,
+    }));
+
+    // Seed cache, then trigger an explicit refresh on an unmounted workspace that fails on first attempt.
+    store.dispatch(
+      workspaceCatalogSettingsHydrated(
+        [
+          {
+            path: 'model.defaultProvider',
+            value: 'cached',
+            origin: 'default',
+            type: 'string',
+            label: 'Provider',
+            category: 'Providers',
+            description: '',
+            defaultValue: '',
+          },
+        ],
+        1,
+        0,
+      ),
+    );
+    await settle();
+    store.dispatch(workspaceCatalogRequested('ws-retry'));
+    await settle();
+    expect(settingsCalls()).toHaveLength(1);
+
+    // A follow-up mount demand retries the failed explicit refresh instead of serving the stale cache.
+    store.dispatch(ensureWorkspaceCatalogRequested('ws-retry'));
+    await settle();
+    expect(settingsCalls()).toHaveLength(2);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-retry'].settings[0].value).toBe('fresh');
+
+    // Explicit refresh when previous is already present must not leak into a later unmount+remount.
+    store.dispatch(workspaceCatalogRequested('ws-retry'));
+    await settle();
+    expect(settingsCalls()).toHaveLength(3);
+    store.dispatch(workspaceUnmounted('ws-retry'));
+    await settle();
+    store.dispatch(workspaceMounted('ws-retry'));
+    await settle();
+    expect(settingsCalls()).toHaveLength(3);
   });
 });

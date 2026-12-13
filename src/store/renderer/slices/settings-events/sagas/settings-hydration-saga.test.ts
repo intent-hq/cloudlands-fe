@@ -58,6 +58,7 @@ import {
   workspaceReducer,
 } from '../../workspace/workspace-slice';
 import { settingsChangesReceived } from '../settings-events-slice';
+import { workspaceCatalogSettingsHydrated } from '../../provider-catalog/provider-catalog-slice';
 import { backendReconnected } from '../../workspace-lifecycle/workspace-lifecycle-slice';
 import {
   SETTINGS_HYDRATION_RETRY_DELAYS_MS,
@@ -577,6 +578,87 @@ describe('settingsHydrationSaga', () => {
       [[{ path: 'newer', value: 8 }], 8],
     ]);
 
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('seeds workspaceCatalogSettingsHydrated from settingsSnapshotLoop with buffered mid-flight deltas applied', async () => {
+    let resolveSnapshot!: (value: unknown) => void;
+    mocks.listSnapshot = vi.fn().mockReturnValue(
+      new Promise((resolve) => {
+        resolveSnapshot = resolve;
+      }),
+    );
+    const input = stdChannel();
+    const task = runSaga({ ...sagaIO, channel: input }, settingsHydrationSaga);
+    await settle();
+
+    input.put(
+      settingsChangesReceived([{ path: 'model.defaultProvider', value: 'claude-code' }], 6),
+    );
+    input.put(settingsChangesReceived([{ path: 'model.defaultProvider', value: 'stale' }], 4));
+    resolveSnapshot({
+      settings: [
+        {
+          path: 'model.defaultProvider',
+          value: 'codex',
+          origin: 'default',
+          type: 'string',
+          label: '',
+          category: '',
+          description: '',
+          defaultValue: '',
+        },
+      ],
+      revision: 5,
+    });
+    await settle();
+
+    expect(sagaIO.dispatch).toHaveBeenCalledWith(
+      workspaceCatalogSettingsHydrated(
+        [
+          {
+            path: 'model.defaultProvider',
+            value: 'claude-code',
+            origin: 'default',
+            type: 'string',
+            label: '',
+            category: '',
+            description: '',
+            defaultValue: '',
+          },
+        ],
+        6,
+        0,
+      ),
+    );
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('skips seeding workspaceCatalogSettingsHydrated if a buffered mid-flight delta names an unknown path', async () => {
+    let resolveSnapshot!: (value: unknown) => void;
+    mocks.listSnapshot = vi.fn().mockReturnValue(
+      new Promise((resolve) => {
+        resolveSnapshot = resolve;
+      }),
+    );
+    const input = stdChannel();
+    const task = runSaga({ ...sagaIO, channel: input }, settingsHydrationSaga);
+    await settle();
+
+    input.put(settingsChangesReceived([{ path: 'unknown.setting', value: 1 }], 6));
+    resolveSnapshot({
+      settings: [{ path: 'model.defaultProvider', value: 'codex' }],
+      revision: 5,
+    });
+    await settle();
+
+    const nonNullSeeds = sagaIO.dispatch.mock.calls.filter(
+      ([action]) =>
+        action.type === workspaceCatalogSettingsHydrated.type && action.payload[0] !== null,
+    );
+    expect(nonNullSeeds).toHaveLength(0);
     task.cancel();
     await task.toPromise();
   });
