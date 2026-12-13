@@ -10,6 +10,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  Menu,
   nativeTheme,
   shell,
   webContents as electronWebContents,
@@ -38,7 +39,7 @@ import {
   isShownRenderer,
 } from '../../../main/window-backend';
 import { isTabWindow } from '../../../main/tab-window-identity';
-import { windowsTitleBarOverlay } from '../../../shared/window-titlebar';
+import { WINDOW_TITLEBAR_HEIGHT_PX, windowsTitleBarOverlay } from '../../../shared/window-titlebar';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
 import {
   clearWindowBrowserFocusOwner,
@@ -71,6 +72,7 @@ import {
   WindowSetThemeSchema,
   WindowSetTranslucencySchema,
   WindowSetMenuBarAutoHideSchema,
+  WindowShowWorkspaceMenuSchema,
   WindowSetTitleSchema,
   WindowSetInWorkspaceSchema,
   WindowSetOpenWorkspaceTabsSchema,
@@ -1298,6 +1300,31 @@ export function setupSystemIPC() {
         return { success: true };
       },
       WINDOW_CHANNELS.SET_TRANSLUCENCY,
+    ),
+  );
+
+  ipcMain.handle(
+    WINDOW_CHANNELS.SHOW_WORKSPACE_MENU,
+    createValidatedHandler(
+      WindowShowWorkspaceMenuSchema,
+      async (event, { index, x }) => {
+        const window = getWindowForWebContents(event.sender);
+        if (
+          process.platform !== 'win32' ||
+          !window ||
+          !window.isFocused() ||
+          !isFrameWindow(window) ||
+          isTabWindow(window) ||
+          !isShownRenderer(window, event.sender)
+        )
+          return;
+        const menu = Menu.getApplicationMenu()?.items[index]?.submenu;
+        if (!menu || x >= window.getContentBounds().width) return;
+        await new Promise<void>((resolve) => {
+          menu.popup({ window, x, y: WINDOW_TITLEBAR_HEIGHT_PX, callback: resolve });
+        });
+      },
+      WINDOW_CHANNELS.SHOW_WORKSPACE_MENU,
     ),
   );
 

@@ -10,6 +10,7 @@
     zoomFactor?: number;
     fullTitlebar?: boolean;
     windowsOverlay?: boolean;
+    menuInitiallyOpen?: boolean;
     /** Extra tabs appended after the default geometry tabs. */
     extraWorkspaces?: Array<
       { id: string; title: string } & Partial<
@@ -28,6 +29,9 @@
     defaultState: 'first-tab',
     states: {
       default: { props: {} },
+      'windows-menu': {
+        props: { fullTitlebar: true, windowsOverlay: true, menuInitiallyOpen: true },
+      },
       'windows-overlay': {
         props: { fullTitlebar: true, windowsOverlay: true, activeWorkspaceId: ids[0] },
       },
@@ -77,6 +81,7 @@
     zoomFactor = 1,
     fullTitlebar = false,
     windowsOverlay,
+    menuInitiallyOpen,
     extraWorkspaces = [],
     tabGroups,
     widthPx = 360,
@@ -127,7 +132,7 @@
 
 {#if fullTitlebar}
   <div class="relative">
-    <WindowTitleBar {windowsOverlay} />
+    <WindowTitleBar {windowsOverlay} {menuInitiallyOpen} />
     {#if windowsOverlay}
       <div
         aria-hidden="true"
