@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.463.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.462.4...v2.463.0) (2026-12-13)
+
+
+### 🚀 Features
+
+* **verify-changed:** defer the full component suite by default ([#5760](https://github.com/intent-hq/cloudlands-fe/issues/5760)) ([cc74e0b](https://github.com/intent-hq/cloudlands-fe/commit/cc74e0b48970dd811a1b72a3fafab455b6722d39))
+
 ## [2.462.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.462.3...v2.462.4) (2026-12-12)
 
 
