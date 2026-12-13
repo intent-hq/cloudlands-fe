@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.464.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.0...v2.464.1) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* **settings:** offer quick-action effort for every provider but Auggie ([#5794](https://github.com/intent-hq/cloudlands-fe/issues/5794)) ([c26273f](https://github.com/intent-hq/cloudlands-fe/commit/c26273f3bd24fe553caee557fd48bcc70a798b16))
+
 ## [2.464.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.463.3...v2.464.0) (2026-12-13)
 
 
