@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack, type Snippet } from 'svelte';
+  import { flushSync, untrack, type Snippet } from 'svelte';
   import { scheduleLayoutRead, scheduleLayoutWrite } from '$lib/utils/layout-phases';
   import DiagramActionsMenu from './DiagramActionsMenu.svelte';
 
@@ -16,6 +16,8 @@
     fileName?: string;
     /** True while an offscreen note diagram waits on progressive admission. */
     deferred?: boolean;
+    /** True once both child rendering and presentation width measurement have settled. */
+    settled?: boolean;
     /** Optional ref to the presentation root `<section>` for IntersectionObserver registration. */
     rootElement?: HTMLElement;
   }
@@ -31,6 +33,7 @@
     exportable = true,
     fileName,
     deferred = false,
+    settled = $bindable(false),
     rootElement = $bindable(),
   }: Props = $props();
   let contentElement: HTMLDivElement | undefined = $state();
@@ -38,15 +41,33 @@
   let controlsWidth = $state<number>();
   // Renderer settlement covers its scene. Note consumers also need the queued
   // presentation measurement and its Svelte style update to have completed.
-  let presentationSettled = $state(false);
   let initializing = $state(false);
   let wasDeferred = false;
+
+  function isPrintFallbackOnlyMutation(records: MutationRecord[]): boolean {
+    return (
+      records.length > 0 &&
+      records.every((record) => {
+        if (record.type !== 'childList') return false;
+        const nodes = [...record.addedNodes, ...record.removedNodes];
+        const elements = nodes.filter((node): node is Element => node instanceof Element);
+        return (
+          elements.length > 0 &&
+          nodes.every(
+            (node) =>
+              node.nodeType === Node.COMMENT_NODE ||
+              (node instanceof Element && node.matches('[data-diagram-print-fallback]')),
+          )
+        );
+      })
+    );
+  }
 
   $effect(() => {
     const content = contentElement;
     if (deferred) {
       wasDeferred = true;
-      presentationSettled = false;
+      settled = false;
       initializing = false;
       if (!content) return;
       return untrack(() => {
@@ -79,7 +100,7 @@
       const lane = content.closest<HTMLElement>('.node-mermaidBlock, .node-diagram_block');
       const prose = lane?.parentElement;
       if (!lane || !prose?.matches('.tiptap-editor.ProseMirror')) {
-        presentationSettled = true;
+        settled = true;
         return;
       }
       // Only hide/inert on initial non-deferred mount; post-reveal admission of
@@ -92,9 +113,7 @@
       let disposed = false;
       let cancelRead: (() => void) | undefined;
       let cancelWrite: (() => void) | undefined;
-      const measureWidth = () => {
-        cancelRead = undefined;
-        const measuredRevision = revision;
+      const computeMeasurement = () => {
         const custom = content.querySelector<HTMLElement>('[data-diagram-intrinsic-width]');
         const svg = content.querySelector<SVGSVGElement>('.mermaid-svg > svg');
         // Read authored/layout dimensions, never the fitted screen rectangle: fitting
@@ -115,6 +134,13 @@
           : svg
             ? svg.dataset.layoutSettled === 'true'
             : !content.querySelector('[data-render-settled="false"]');
+        return { laneWidth, proseWidth, nextNoteWidth, nextControlsWidth, childSettled };
+      };
+      const measureWidth = () => {
+        cancelRead = undefined;
+        const measuredRevision = revision;
+        const { laneWidth, proseWidth, nextNoteWidth, nextControlsWidth, childSettled } =
+          computeMeasurement();
         cancelWrite = scheduleLayoutWrite(() => {
           if (disposed || revision !== measuredRevision) return;
           cancelWrite = undefined;
@@ -122,7 +148,7 @@
           noteWidth = nextNoteWidth;
           controlsWidth = nextControlsWidth;
           // Publish the marker in the same Svelte DOM flush as these dimensions.
-          presentationSettled = childSettled;
+          settled = childSettled;
           if (initializing && childSettled && laneWidth > 0 && proseWidth > 0) {
             // Let the fitted width reach the child before the first visible frame.
             if (widthChanged) cancelRead ??= scheduleLayoutRead(measureWidth);
@@ -132,17 +158,42 @@
       };
       const updateWidth = () => {
         revision += 1;
-        presentationSettled = false;
+        settled = false;
         cancelWrite?.();
         cancelWrite = undefined;
         // SVG mutations arrive throughout layout. Measure once with the other
         // note diagrams, before any presentation writes dirty the document again.
         cancelRead ??= scheduleLayoutRead(measureWidth);
       };
+      // Synchronously settle already-rendered diagrams at the print boundary
+      // so a print-media resize or pending animation frame never leaves them
+      // unsettled without a print fallback.
+      const flushBeforePrint = () => {
+        if (disposed) return;
+        cancelRead?.();
+        cancelRead = undefined;
+        cancelWrite?.();
+        cancelWrite = undefined;
+        revision += 1;
+        const { laneWidth, proseWidth, nextNoteWidth, nextControlsWidth, childSettled } =
+          computeMeasurement();
+        if (laneWidth > 0 && proseWidth > 0) {
+          noteWidth = nextNoteWidth;
+          controlsWidth = nextControlsWidth;
+        }
+        settled = childSettled;
+        if (initializing && childSettled && laneWidth > 0 && proseWidth > 0) {
+          initializing = false;
+        }
+        flushSync();
+      };
       const resize = new ResizeObserver(updateWidth);
       resize.observe(lane);
       resize.observe(prose);
-      const mutation = new MutationObserver(updateWidth);
+      const mutation = new MutationObserver((records) => {
+        if (isPrintFallbackOnlyMutation(records)) return;
+        updateWidth();
+      });
       mutation.observe(content, {
         childList: true,
         subtree: true,
@@ -154,9 +205,11 @@
           'data-render-settled',
         ],
       });
+      window.addEventListener('beforeprint', flushBeforePrint);
       updateWidth();
       return () => {
         disposed = true;
+        window.removeEventListener('beforeprint', flushBeforePrint);
         resize.disconnect();
         mutation.disconnect();
         cancelRead?.();
@@ -174,7 +227,7 @@
   class:renderer-owns-actions={rendererOwnsActions}
   inert={initializing}
   data-diagram-presentation
-  data-diagram-presentation-settled={presentationSettled}
+  data-diagram-presentation-settled={settled}
   data-diagram-presentation-initializing={initializing}
   data-diagram-presentation-deferred={deferred ? 'true' : undefined}
   data-diagram-kind={kind}
@@ -231,6 +284,12 @@
 
   .diagram-presentation.initializing {
     opacity: 0;
+  }
+
+  @media print {
+    .diagram-presentation.initializing {
+      opacity: 1;
+    }
   }
 
   .diagram-presentation[data-diagram-presentation-deferred='true'] {

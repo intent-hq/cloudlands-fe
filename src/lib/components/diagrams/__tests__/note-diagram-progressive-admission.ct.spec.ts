@@ -93,15 +93,26 @@ test('beforeprint synchronously provides ready print content at the print bounda
   await expect(editorWrapper).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
   expect(await component.locator('[data-diagram-deferred="true"]').count()).toBeGreaterThan(0);
 
-  // Emulate the synchronous print snapshot boundary: dispatch beforeprint and
-  // switch to print media with zero wait for async Mermaid completion.
+  // Emulate the synchronous print snapshot boundary right after a print-media
+  // layout/width change (which triggers ResizeObserver on already-admitted
+  // DiagramPresentations): dispatch beforeprint with zero wait for async RAFs
+  // or Mermaid completion.
   await page.emulateMedia({ media: 'print' });
+  await page.setViewportSize({ width: 920, height: 820 });
   const printSnapshot = await component.evaluate((root) => {
     window.dispatchEvent(new Event('beforeprint'));
     const blocks = [...root.querySelectorAll('.node-mermaidBlock, .node-diagram_block')];
     const visiblePlaceholders = [...root.querySelectorAll('[data-diagram-deferred="true"]')].filter(
       (el) => getComputedStyle(el).display !== 'none',
     );
+    const duplicatedSettledFallbacks = blocks.filter((block) => {
+      const settled =
+        block
+          .querySelector('[data-diagram-presentation]')
+          ?.getAttribute('data-diagram-presentation-settled') === 'true';
+      const fallback = block.querySelector<HTMLElement>('[data-diagram-print-fallback="true"]');
+      return settled && fallback !== null;
+    });
     const printableBlocks = blocks.filter((block) => {
       const settled =
         block
@@ -129,6 +140,7 @@ test('beforeprint synchronously provides ready print content at the print bounda
     return {
       total: blocks.length,
       visiblePlaceholderCount: visiblePlaceholders.length,
+      duplicatedSettledFallbackCount: duplicatedSettledFallbacks.length,
       printableCount: printableBlocks.length,
       deferredRemaining: root.querySelectorAll('[data-diagram-deferred="true"]').length,
       flowchartText,
@@ -140,6 +152,7 @@ test('beforeprint synchronously provides ready print content at the print bounda
   expect(printSnapshot.total).toBe(24);
   expect(printSnapshot.deferredRemaining).toBe(0);
   expect(printSnapshot.visiblePlaceholderCount).toBe(0);
+  expect(printSnapshot.duplicatedSettledFallbackCount).toBe(0);
   expect(printSnapshot.printableCount).toBe(24);
   // Custom-diagram print representation preserves directed edges and branch labels
   // (e.g. custom-flowchart's yes/no branches and return edge) synchronously at beforeprint.

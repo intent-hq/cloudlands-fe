@@ -529,8 +529,17 @@ export function createNoteDiagramAdmissionController(
           const nextHeight = scrollRoot.clientHeight;
           const becameVisible = lastScrollRootHeight === 0 && nextHeight > 0;
           lastScrollRootHeight = nextHeight;
+          if (!becameVisible) return;
+          if (!initialScanComplete && hasDeferredEntries()) {
+            for (const entry of entriesByElement.values()) {
+              if (entry.admitted) continue;
+              entry.visible = false;
+              observer?.unobserve(entry.element);
+              observeEntryWhenConnected(entry);
+            }
+            armInitialScanFallback();
+          }
           if (
-            becameVisible &&
             idleEnabled &&
             !admitAllActive &&
             visibleDrainTimer === null &&
@@ -544,10 +553,18 @@ export function createNoteDiagramAdmissionController(
     scrollRootResizeObserver?.observe(scrollRoot);
   }
 
+  function isScrollRootHidden(): boolean {
+    return Boolean(scrollRoot && scrollRootResizeObserver && scrollRoot.clientHeight === 0);
+  }
+
   const observer = hasIntersectionObserver
     ? new IntersectionObserver(
         (ioEntries) => {
           if (disposed) return;
+          if (isScrollRootHidden()) {
+            clearInitialScanTimer();
+            return;
+          }
           const newlyVisible: Array<{ entry: InternalEntry; top: number }> = [];
 
           for (const ioEntry of ioEntries) {
@@ -589,10 +606,16 @@ export function createNoteDiagramAdmissionController(
     : null;
 
   function armInitialScanFallback() {
-    if (!hasIntersectionObserver || initialScanComplete || initialScanTimer !== null) return;
+    if (
+      !hasIntersectionObserver ||
+      initialScanComplete ||
+      initialScanTimer !== null ||
+      isScrollRootHidden()
+    )
+      return;
     initialScanTimer = setTimeout(() => {
       initialScanTimer = null;
-      if (disposed || initialScanComplete) return;
+      if (disposed || initialScanComplete || isScrollRootHidden()) return;
       if (scrollRoot && scrollRoot.clientHeight > 0) {
         const rootRect = scrollRoot.getBoundingClientRect();
         const margin = parseVerticalRootMarginPx(rootMargin, 250);
@@ -764,6 +787,7 @@ export function createNoteDiagramAdmissionController(
       admitAllActive = false;
       idleEnabled = initialIdleEnabled;
       initialScanComplete = !hasIntersectionObserver;
+      lastScrollRootHeight = scrollRoot?.clientHeight ?? 0;
       visibleQueue.length = 0;
       clearScheduledVisibleDrain();
       clearScheduledIdle();
