@@ -216,4 +216,62 @@ describe('groupProviderEntries', () => {
     expect(result.discovered).toEqual([]);
     expect(result.supported).toEqual([]);
   });
+
+  it('orders enabled providers by explicit providerOrder without re-pinning activeProviderId', () => {
+    const result = groupProviderEntries(
+      [
+        entry('auggie', 'Augment Auggie'),
+        entry('claude-code', 'Anthropic Claude Code'),
+        entry('codex', 'OpenAI Codex'),
+        entry('opencode', 'OpenCode'),
+        entry('grok', 'Grok CLI'),
+      ],
+      {
+        isProviderEnabled: (id) => id !== 'grok',
+        availabilityByProviderId: {
+          auggie: { available: true },
+          'claude-code': { available: true },
+          codex: { available: true },
+          opencode: { available: true },
+          grok: { available: true },
+        },
+        activeProviderId: 'claude-code',
+        providerOrder: ['opencode', 'codex'],
+      },
+    );
+
+    // Explicit order first (even though activeProviderId is claude-code),
+    // then unlisted enabled providers alphabetically by displayName.
+    expect(result.enabled.map((provider) => provider.id)).toEqual([
+      'opencode',
+      'codex',
+      'claude-code',
+      'auggie',
+    ]);
+    expect(result.discovered.map((provider) => provider.id)).toEqual(['grok']);
+  });
+
+  it('ignores unknown or disabled ids in providerOrder while keeping discovered and supported alphabetical', () => {
+    const result = groupProviderEntries(
+      [
+        entry('zulu-d', 'Zulu Discovered'),
+        entry('alpha-d', 'Alpha Discovered'),
+        entry('claude-code', 'Anthropic Claude Code'),
+        entry('codex', 'OpenAI Codex'),
+      ],
+      {
+        isProviderEnabled: (id) => id === 'claude-code' || id === 'codex',
+        availabilityByProviderId: {
+          'zulu-d': { available: true },
+          'alpha-d': { available: true },
+          'claude-code': { available: true },
+          codex: { available: true },
+        },
+        providerOrder: ['zulu-d', 'missing', 'codex', 'claude-code'],
+      },
+    );
+
+    expect(result.enabled.map((provider) => provider.id)).toEqual(['codex', 'claude-code']);
+    expect(result.discovered.map((provider) => provider.id)).toEqual(['alpha-d', 'zulu-d']);
+  });
 });
