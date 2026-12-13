@@ -98,6 +98,26 @@ for (const action of ['commit', 'pr']) {
   });
 }
 
+test('quick actions offer effort for any provider whose models advertise it', async ({
+  mount,
+  page,
+}) => {
+  const root = await mount(Preview, {
+    props: {
+      quickActionProvider: 'antigravity',
+      quickActionDefaultModel: 'antigravity-preview-balanced',
+      commitModel: '',
+    },
+  });
+  for (const action of ['commit', 'pr']) {
+    const trigger = root.locator(`#background-agent-${action} button[aria-haspopup="listbox"]`);
+    await trigger.click();
+    await expect(page.getByTestId('effort-picker-trigger')).toBeVisible();
+    await page.keyboard.press('Escape');
+  }
+  await expect(root.getByTestId('quick-action-effort-route-note')).toHaveCount(0);
+});
+
 test('Auggie catalog effort remains available for ordinary agents but not quick actions', async ({
   mount,
   page,
