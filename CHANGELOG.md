@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.463.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.463.1...v2.463.2) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** resolve condensed timeline messages in selectAgentMessageById and ChatMessage ([#5795](https://github.com/intent-hq/cloudlands-fe/issues/5795)) ([e4f78e3](https://github.com/intent-hq/cloudlands-fe/commit/e4f78e32bc88b1c2ffa71a7e8af82c0a17e17a4a))
+
 ## [2.463.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.463.0...v2.463.1) (2026-12-13)
 
 
