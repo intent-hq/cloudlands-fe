@@ -123,18 +123,25 @@ vi.mock('../../features/backend/main/transfer-connections', async (importOrigina
       return actual.withTransferConnection(config as never, fn as never, backendId);
     },
     requestRouted: (
-      client: { getConfig(): { transport: string } },
+      client: {
+        getConfig(): { transport: string };
+        request: (
+          method: string,
+          params?: unknown,
+          options?: { timeoutMs?: number },
+        ) => Promise<unknown>;
+      },
       method: string,
       params?: unknown,
       options?: { timeoutMs?: number },
       backendId?: string,
     ) => {
-      if (
-        actual.shouldUseTransferConnection(method, client.getConfig() as never) &&
-        transfer.reply
-      ) {
+      if (actual.shouldUseTransferConnection(method, client.getConfig() as never)) {
         transfer.calls.push({ method, params, backendId });
-        return Promise.resolve(transfer.reply(params));
+        if (transfer.reply) return Promise.resolve(transfer.reply(params));
+        return options === undefined
+          ? client.request(method, params)
+          : client.request(method, params, options);
       }
       return actual.requestRouted(client as never, method, params, options, backendId);
     },
@@ -1614,6 +1621,7 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
   }
 
   it('streams a distant seek on demand and stops on cancellation', async () => {
+    transfer.calls = [];
     mockRequest.mockImplementation(videoChunks(5_000_000_000));
     const res = await getAssetHandler()(
       appRequest('workspace-asset://ws-1/movie.mp4', { Range: 'bytes=4000000000-' }),
@@ -1624,6 +1632,10 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
     expect((await reader.read()).value?.length).toBe(524288);
     await reader.cancel();
     expect(mockRequest).toHaveBeenCalledTimes(2);
+    expect(transfer.calls.map((c) => c.method)).toEqual([
+      'note.readAssetChunk',
+      'note.readAssetChunk',
+    ]);
     expect(mockRequest).toHaveBeenLastCalledWith('note.readAssetChunk', {
       workspaceId: 'ws-1',
       asset: 'movie.mp4',
