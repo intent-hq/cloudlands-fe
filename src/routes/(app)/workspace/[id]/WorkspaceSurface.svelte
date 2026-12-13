@@ -976,7 +976,12 @@
       >
         {#snippet children()}
           {#if benchWindow && !isOnboarding && !isCreatingWorkspace}
-            <BenchShell {workspaceId} {active} bind:showingWorkspace>
+            <BenchShell
+              {workspaceId}
+              {active}
+              loading={!$workspace && !$workspaceLoadState.error}
+              bind:showingWorkspace
+            >
               <WorkspaceLayout
                 {workspaceId}
                 active={active && showingWorkspace}

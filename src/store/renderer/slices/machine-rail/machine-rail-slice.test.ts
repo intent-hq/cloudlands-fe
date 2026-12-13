@@ -239,6 +239,9 @@ describe('machine rail selectors', () => {
   });
 
   it('keeps a renderer shown while the lab is off or before main answered', () => {
+    const bench = { ...rail, enabled: false, bench: true };
+    expect(selectIsRailMachineShown.select(stateWith(bench, [], 'local'))).toBe(false);
+    expect(selectIsRailMachineShown.select(stateWith(bench, [], 'b'))).toBe(true);
     expect(selectIsRailMachineShown.select(stateWith({ ...rail, enabled: false }, []))).toBe(true);
     expect(selectIsRailMachineShown.select(stateWith({}, []))).toBe(true);
   });

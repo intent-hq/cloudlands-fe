@@ -36,6 +36,7 @@ import { selectConnectionRecoveryTarget } from '../../connections/connections-se
 import { selectDaemonHealth } from '../../daemon-health/daemon-health-selectors';
 import type { DaemonHealth } from '../../daemon-health/daemon-health-types';
 import {
+  selectBenchView,
   selectIsRailMachineShown,
   selectMachineRailEnabled,
   selectMachineRailShown,
@@ -144,7 +145,11 @@ async function reportPainted(): Promise<void> {
 
 function* shownWorker({ payload: shown }: SelectorChannelPayload<boolean>) {
   yield* call(toggleRootAttribute, MACHINE_HIDDEN_ATTRIBUTE, !shown);
-  if (!shown || !(yield* select(selectMachineRailEnabled.select))) return;
+  if (
+    !shown ||
+    (!(yield* select(selectMachineRailEnabled.select)) && !(yield* select(selectBenchView.select)))
+  )
+    return;
   yield* call(reportShownWorkspace);
   yield* call(reportPainted);
 }

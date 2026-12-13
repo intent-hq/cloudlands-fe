@@ -21,7 +21,7 @@
   } from './bench-sections-slice';
   import { selectPrincipalSnapshot } from '$store/renderer/slices/principal/principal-selectors';
   import { selectCurrentConnectionId } from '$store/renderer/slices/connections/connections-selectors';
-  import { openAndShowWorkspace } from '$lib/utils/show-workspace';
+
   import { getContext, tick, untrack } from 'svelte';
   import Fa from 'svelte-fa';
   import {
@@ -93,19 +93,21 @@
     inboxCount,
     onAssistant,
     onWorkspace,
+    onRemoteStart,
   }: {
     active: boolean;
     remote: RemoteRow[];
     unavailable: string[];
     reconnect: () => void;
     workspaceId: string;
-    view: 'assistant' | 'unread' | 'workspace' | 'inbox' | 'later';
+    view: 'loading' | 'assistant' | 'unread' | 'workspace' | 'inbox' | 'later';
     onInbox: () => void;
     onLater: () => void;
     inboxCount: number;
     onUnread: () => void;
     onAssistant?: () => void;
-    onWorkspace: () => void;
+    onRemoteStart: () => () => void;
+    onWorkspace: (id: string, agent?: string) => void;
   } = $props();
   const id = untrack(() => workspaceId);
   const onboarding = selectOnboardingActive();
@@ -113,6 +115,7 @@
   let openError = $state('');
   export async function openRemote(connection: string, workspace: string, label: string) {
     openError = '';
+    const finish = onRemoteStart();
     try {
       const result = await store.dispatch(
         openConnectionRequested(connection, undefined, undefined, workspace),
@@ -120,6 +123,8 @@
       if (result.status !== 'opened') openError = m.hud_backendMenu_openFailed_error({ label });
     } catch {
       openError = m.hud_backendMenu_openFailed_error({ label });
+    } finally {
+      finish();
     }
   }
   const zoom = selectZoomFactor();
@@ -781,7 +786,7 @@
       {#if expanded}
         {#each section.rows as row, index (JSON.stringify([row.connection, row.id]))}
           {@const status = resolveWorkspaceStatusState(row.status)}
-          {@const selected = !row.connection && !assistant && row.id === id}
+          {@const selected = !row.connection && view === 'workspace' && row.id === workspaceId}
           {@const membership = benchMembershipKey(row.connection || $connectionId, row.id)}
           {@const manual = $personal.memberships[membership]}
           {@const rule =
@@ -804,12 +809,8 @@
               onclick={() => {
                 if (row.connection) return void openRemote(row.connection, row.id, row.host);
                 openError = '';
-                onWorkspace();
-                const agent = row.matchAgent?.id;
-                if (row.id === id) clearSearch();
-                if (agent) void openAndShowWorkspace(row.id, { query: { bench: '1', agent } });
-                else if (row.id !== id)
-                  void openAndShowWorkspace(row.id, { query: { bench: '1' } });
+                if (row.id === workspaceId) clearSearch();
+                onWorkspace(row.id, row.matchAgent?.id);
               }}
             >
               <span

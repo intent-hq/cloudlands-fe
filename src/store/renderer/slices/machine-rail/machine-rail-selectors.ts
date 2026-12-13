@@ -168,8 +168,11 @@ export const selectMachineRailGuestCandidates = store.createSelector(
 
 /** Whether this renderer's machine is the one the window shows (or is switching to). */
 export const selectIsRailMachineShown = store.createSelector((state): boolean => {
-  const { enabled, selectedId } = state.machineRail;
-  return !enabled || selectedId === '' || selectedId === state.connections.windowBackendId;
+  // Bench hides the rail controls but still switches native machine views.
+  const { enabled, bench, selectedId } = state.machineRail;
+  return (
+    (!enabled && !bench) || selectedId === '' || selectedId === state.connections.windowBackendId
+  );
 });
 
 /** What this renderer's machine paints under it as the frame's backdrop while it is shown. */

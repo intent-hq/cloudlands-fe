@@ -881,7 +881,10 @@ export function openBenchWorkspaceInFrame(
   if (view === existing)
     queueDeepLinkForRenderer(view, { type: 'open', params: { id: workspaceId } });
   if (isMachineReady(window, id)) showMachine(window, id);
-  else awaitMachine(window, id);
+  else {
+    awaitMachine(window, id);
+    broadcastState(window);
+  }
   return true;
 }
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { setContext, type Snippet } from 'svelte';
+  import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
   import { claimNavigation, openAndShowWorkspace } from '$lib/utils/show-workspace';
@@ -8,6 +9,7 @@
   import { selectIsCollaboratorOnlyClient } from '$store/renderer/slices/workspace/workspace-selectors';
   import BenchNavigation from './BenchNavigation.svelte';
   import BenchInbox from './BenchInbox.svelte';
+  import { selectIsRailMachineShown } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
   import { store } from '$store/renderer/store';
   import { selectHomePersistenceScope } from '$features/home/home-workspaces-selectors';
   import { setBenchInboxTriage } from './bench-inbox-slice';
@@ -27,11 +29,13 @@
   let {
     workspaceId = '',
     active = true,
+    loading = false,
     children,
     showingWorkspace = $bindable(true),
   }: {
     workspaceId?: string;
     active?: boolean;
+    loading?: boolean;
     children?: Snippet;
     showingWorkspace?: boolean;
   } = $props();
@@ -95,9 +99,46 @@
     ),
   );
   let destination = $state<'assistant' | 'unread' | 'inbox' | 'later' | null>(null);
+  const machineShown = selectIsRailMachineShown();
+  const pendingMachine = store.createSelector((state) => state.machineRail.pendingId)();
+  let pending = $state<symbol | null>(null);
+  let failed = $state('');
+  function beginSwitch() {
+    const token = Symbol();
+    pending = token;
+    failed = '';
+    return () => {
+      if (pending === token) pending = null;
+    };
+  }
+  function selectDestination(next: typeof destination) {
+    pending = null;
+    failed = '';
+    destination = next;
+  }
+  async function openWorkspace(id: string, agent?: string) {
+    if (id === workspaceId && !agent) return selectDestination(null);
+    const finish = beginSwitch();
+    const token = pending;
+    try {
+      const opened = await openAndShowWorkspace(id, {
+        query: agent ? { bench: '1', agent } : { bench: '1' },
+      });
+      if (pending === token && opened) destination = null;
+    } catch {
+      if (pending === token) failed = m.workspace_loader_errorLoading_title();
+    } finally {
+      finish();
+    }
+  }
   const view = $derived(
-    destination ?? (workspaceId ? 'workspace' : $collaboratorOnly ? 'unread' : 'assistant'),
+    pending || $pendingMachine
+      ? 'loading'
+      : (destination ?? (workspaceId ? 'workspace' : $collaboratorOnly ? 'unread' : 'assistant')),
   );
+  $effect(() => {
+    if (!active || !$machineShown) selectDestination(null);
+  });
   setContext('bench-workspace-created', () => {
     if (!active || view !== 'assistant' || $collaboratorOnly || !$scope) return;
     const owner = $scope;
@@ -113,13 +154,11 @@
         !ownsNavigation()
       )
         return;
-      void openAndShowWorkspace(id, { query: { bench: '1' } }).then((opened) => {
-        if (opened && view === 'assistant') destination = null;
-      });
+      void openWorkspace(id);
     };
   });
   $effect(() => {
-    showingWorkspace = view === 'workspace';
+    showingWorkspace = view === 'workspace' && !loading && $machineShown;
     if (!active || view !== 'unread') orderUnread = createUnreadOrder();
     if (!active || ($collaboratorOnly && destination === 'assistant')) destination = null;
   });
@@ -134,18 +173,29 @@
     {active}
     {workspaceId}
     {view}
-    onAssistant={$collaboratorOnly ? undefined : () => (destination = 'assistant')}
-    onUnread={() => (destination = 'unread')}
-    onInbox={() => (destination = 'inbox')}
-    onLater={() => (destination = 'later')}
+    onAssistant={$collaboratorOnly ? undefined : () => selectDestination('assistant')}
+    onUnread={() => selectDestination('unread')}
+    onInbox={() => selectDestination('inbox')}
+    onLater={() => selectDestination('later')}
     inboxCount={$inbox.reduce(
       (total, item) =>
         total + item.events.filter((event) => !event.snoozed && event.kind !== 'update').length,
       remoteItems.filter((item) => !item.update).length,
     )}
-    onWorkspace={() => (destination = null)}
+    onWorkspace={openWorkspace}
+    onRemoteStart={beginSwitch}
   />
-  {#if active && view === 'assistant' && !$collaboratorOnly}
+  {#if failed}<p role="alert">{failed}</p>{/if}
+  {#if view === 'loading' || (view === 'workspace' && loading)}
+    <div
+      role="status"
+      aria-label={m.hud_system_workspacesLoading_label()}
+      class="flex min-w-0 flex-1 items-center justify-center rounded-xl bg-background"
+      data-bench-loading
+    >
+      <IntentMarkLoader size={32} />
+    </div>
+  {:else if active && view === 'assistant' && !$collaboratorOnly}
     <div class="min-w-0 flex-1 py-2 pr-2">
       <HomeAssistantPanels><ChiefCard /></HomeAssistantPanels>
     </div>
@@ -153,10 +203,7 @@
     {#key view}<BenchInbox
         later={view === 'later'}
         {remoteItems}
-        onOpenConversation={(id, agent) => {
-          destination = null;
-          void openAndShowWorkspace(id, { query: agent ? { bench: '1', agent } : { bench: '1' } });
-        }}
+        onOpenConversation={openWorkspace}
         openRemote={(row) => navigation.openRemote(row.connection, row.id, row.host)}
       />{/key}
   {:else if view === 'unread'}
@@ -172,8 +219,7 @@
             onclick={() => {
               if (row.connection)
                 return void navigation.openRemote(row.connection, row.id, row.host);
-              destination = null;
-              void openAndShowWorkspace(row.id, { query: { bench: '1' } });
+              void openWorkspace(row.id);
             }}
           >
             <span class="truncate">{row.title}</span>
@@ -194,8 +240,7 @@
               size="sm"
               class="w-full justify-start font-semibold"
               onclick={() => {
-                destination = null;
-                void openAndShowWorkspace(row.id, { query: { bench: '1', agent: agent.id } });
+                void openWorkspace(row.id, agent.id);
               }}
             >
               <span class="truncate">{agent.name}</span>
@@ -210,7 +255,11 @@
     </section>
   {/if}
   {#if children}
-    <div class="relative min-w-0 flex-1" hidden={view !== 'workspace'} inert={view !== 'workspace'}>
+    <div
+      class="relative min-w-0 flex-1"
+      hidden={view !== 'workspace' || loading}
+      inert={view !== 'workspace' || loading}
+    >
       {@render children()}
     </div>
   {/if}
