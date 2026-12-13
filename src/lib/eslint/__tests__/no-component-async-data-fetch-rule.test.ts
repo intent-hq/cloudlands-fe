@@ -637,6 +637,39 @@ describe('no-component-async-data-fetch ESLint rule', () => {
         'intent/no-component-async-data-fetch',
       ]);
     });
+
+    it('ignores fetch and IPC tokens that only appear in comments of local helpers', async () => {
+      const messages = await lintSvelteWithModules(
+        `
+          <script lang="ts">
+            import { preview } from './model-picker.preview';
+            import { formatProvider } from './provider.utils';
+
+            const cleanup = preview.setup();
+            const label = formatProvider('codex');
+          </script>
+
+          <span>{label}{Boolean(cleanup)}</span>
+        `,
+        {
+          'model-picker.preview.ts': `
+            // electronAPI.invoke takes precedence over the router in the UI-preview build.
+            /* IPC_CHANNELS.BACKEND.REQUEST is not used here. */
+            export const preview = { setup: () => () => {} };
+          `,
+          'provider.utils.ts': `
+            import { preview } from './model-picker.preview';
+
+            export const formatProvider = (id: string) => {
+              preview.setup();
+              return id.toUpperCase();
+            };
+          `,
+        },
+      );
+
+      expect(messages).toEqual([]);
+    });
   });
 
   describe('test transport fixtures', () => {

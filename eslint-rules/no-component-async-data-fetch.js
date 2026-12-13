@@ -273,7 +273,7 @@ function isSafeNestedImport(fromFilename, source, state) {
   const module = readImportedModule(fromFilename, source);
 
   if (!isDomainImportSource(source)) {
-    return !module || !ASYNC_WRAPPER_SOURCE_TEXT_PATTERN.test(module.text);
+    return !module || !ASYNC_WRAPPER_SOURCE_TEXT_PATTERN.test(stripComments(module.text));
   }
 
   return Boolean(module && isSynchronousModule(module, state));
@@ -469,7 +469,7 @@ function isAsyncWrapperImportSource(context, source) {
   }
 
   const sourceText = readImportSourceText(context, source);
-  return Boolean(sourceText && ASYNC_WRAPPER_SOURCE_TEXT_PATTERN.test(sourceText));
+  return Boolean(sourceText && ASYNC_WRAPPER_SOURCE_TEXT_PATTERN.test(stripComments(sourceText)));
 }
 
 export default {
