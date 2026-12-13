@@ -5,7 +5,7 @@
    * tint (so the tint cross-fades between machines) and hosts the standalone
    * machine rail strip on the left edge (fixed 1x 56px width) when the window
    * holds more than one machine. The modal scrims over the shown machine's
-   * page are repeated over the rail, which stays usable under them.
+   * page are repeated over the rail and block rail interaction while open.
    *
    * Boots without the app store or a backend connection: main pushes both the
    * backdrop/theme tokens and the token-free `FrameRailSnapshot` over
@@ -29,9 +29,21 @@
   let backdrop = $state<MachineRailBackdrop | null>(null);
   let rail = $state<FrameRailSnapshot | null>(null);
   let activeLocale = $state(getActiveLocale());
+  let strip: { resetPointerState(): void } | undefined = $state();
   let backdropPushed = false;
   let railPushed = false;
   let appliedThemeVarKeys: string[] = [];
+
+  const hasScrim = $derived((backdrop?.scrims?.length ?? 0) > 0);
+
+  $effect(() => {
+    if (!hasScrim) return;
+    strip?.resetPointerState();
+    const bridge = getBridge();
+    if (!bridge) return;
+    void bridge.setTooltip(null).catch(() => {});
+    void bridge.closePopups().catch(() => {});
+  });
 
   function applyFrameTheme(next: MachineRailBackdrop | null) {
     if (typeof document === 'undefined') return;
@@ -110,6 +122,13 @@
   });
 
   function handleFramePointerDown(event: PointerEvent) {
+    if (hasScrim) {
+      event.preventDefault();
+      const bridge = getBridge();
+      void bridge?.closePopups().catch(() => {});
+      void bridge?.focusShown().catch(() => {});
+      return;
+    }
     const target = event.target instanceof Element ? event.target : null;
     // Let the + button toggle its own menu and let right-click / macOS Ctrl+click
     // retarget an item menu without pre-dismissing it.
@@ -132,6 +151,7 @@
   }
 
   function handleSelect(id: string) {
+    if (hasScrim) return;
     const bridge = getBridge();
     if (!bridge) return;
     void bridge.closePopups().catch(() => {});
@@ -139,12 +159,14 @@
   }
 
   function handleReorder(machineIds: string[]) {
+    if (hasScrim) return;
     void getBridge()
       ?.reorderMachines(machineIds)
       .catch(() => {});
   }
 
   function handleOpenAddMenu(anchor: HTMLElement) {
+    if (hasScrim) return;
     const rect = anchor.getBoundingClientRect();
     void getBridge()
       ?.openAddMenu(rect.top)
@@ -152,6 +174,7 @@
   }
 
   function handleOpenItemMenu(_event: MouseEvent, item: FrameRailItem, anchor: HTMLElement) {
+    if (hasScrim) return;
     const rect = anchor.getBoundingClientRect();
     void getBridge()
       ?.openItemMenu(item.id, rect.top)
@@ -159,6 +182,7 @@
   }
 
   function handleHoverTooltip(tooltip: FrameRailTooltipPayload | null) {
+    if (hasScrim && tooltip !== null) return;
     void getBridge()
       ?.setTooltip(tooltip)
       .catch(() => {});
@@ -195,11 +219,13 @@
         style="height: {WINDOW_TITLEBAR_HEIGHT_PX}px; -webkit-app-region: drag;"
         aria-hidden="true"
       ></div>
-      <div class="flex min-h-0 flex-1 bg-transparent pb-2 pl-2">
+      <div class="flex min-h-0 flex-1 bg-transparent pb-2 pl-2" inert={hasScrim}>
         {#key activeLocale}
           <MachineRailStrip
+            bind:this={strip}
             shown={rail.shown}
             items={rail.items}
+            quietAllTooltips={hasScrim}
             onSelect={handleSelect}
             onReorder={handleReorder}
             onOpenAddMenu={handleOpenAddMenu}
@@ -237,6 +263,7 @@
   }
 
   .frame-rail-scrim[data-open] {
+    pointer-events: auto;
     transition: background-color var(--spring-moderate) var(--spring-moderate-ease);
   }
 
