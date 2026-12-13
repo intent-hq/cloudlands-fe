@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { orderProviderIds, parseProviderOrder } from './provider-order';
+import { mergeReorderedProviderIds, orderProviderIds, parseProviderOrder } from './provider-order';
 
 describe('parseProviderOrder', () => {
   it('returns valid unique trimmed base provider ids in order', () => {
@@ -66,5 +66,29 @@ describe('orderProviderIds', () => {
     orderProviderIds(ids, order);
     expect(ids).toEqual(['a', 'b', 'c']);
     expect(order).toEqual(['c', 'a']);
+  });
+});
+
+describe('mergeReorderedProviderIds', () => {
+  it('preserves disabled and unknown provider slots when reordering enabled providers', () => {
+    expect(
+      mergeReorderedProviderIds(
+        ['opencode', 'codex', 'future-provider', 'claude-code'],
+        ['claude-code', 'codex'],
+      ),
+    ).toEqual(['opencode', 'claude-code', 'future-provider', 'codex']);
+  });
+
+  it('appends newly ordered enabled providers that were previously unlisted', () => {
+    expect(
+      mergeReorderedProviderIds(['future-provider', 'codex'], ['claude-code', 'codex', 'opencode']),
+    ).toEqual(['future-provider', 'claude-code', 'codex', 'opencode']);
+  });
+
+  it('returns the reordered list directly when no prior order exists', () => {
+    expect(mergeReorderedProviderIds([], ['codex', 'claude-code'])).toEqual([
+      'codex',
+      'claude-code',
+    ]);
   });
 });

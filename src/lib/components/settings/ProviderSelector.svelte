@@ -47,6 +47,7 @@
     selectProviderProfilesLoadStatus,
   } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
   import { CLAUDE_CODE_NPX_MISSING_WARNING } from '$shared/constants/claude-code';
+  import { mergeReorderedProviderIds } from '$shared/provider-order';
   import { groupProviderEntries, orderProviderEntries } from '$lib/utils/provider-list-order';
   import { displayCliVersion } from '$features/providers/utils/cli-version';
   import {
@@ -236,7 +237,7 @@
     if (sourceIndex < insertionIndex) insertionIndex -= 1;
     if (insertionIndex === sourceIndex) return;
     ids.splice(insertionIndex, 0, providerId);
-    appStore.dispatch(setProviderOrder(ids));
+    appStore.dispatch(setProviderOrder(mergeReorderedProviderIds($providerOrder$, ids)));
     const provider = groupedProviderOptions.enabled.find(({ id }) => id === providerId);
     if (provider) {
       reorderAnnouncement = m.settings_providers_reorderAnnouncement({

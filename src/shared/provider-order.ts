@@ -41,3 +41,41 @@ export function orderProviderIds(
     .sort((a, b) => a.order - b.order || a.index - b.index)
     .map((entry) => entry.id);
 }
+
+/**
+ * Merge a reordered subset of visible/enabled provider ids back into the saved
+ * `providers.order` list so disabled or unknown provider ids keep their slots.
+ */
+export function mergeReorderedProviderIds(
+  existingOrder: readonly string[],
+  reorderedVisibleIds: readonly string[],
+): string[] {
+  const uniqueVisible = parseProviderOrder(reorderedVisibleIds);
+  const visibleSet = new Set(uniqueVisible);
+  const merged: string[] = [];
+  const emitted = new Set<string>();
+  let nextVisibleIndex = 0;
+
+  for (const id of parseProviderOrder(existingOrder)) {
+    if (visibleSet.has(id)) {
+      if (nextVisibleIndex < uniqueVisible.length) {
+        const nextId = uniqueVisible[nextVisibleIndex++];
+        merged.push(nextId);
+        emitted.add(nextId);
+      }
+    } else if (!emitted.has(id)) {
+      merged.push(id);
+      emitted.add(id);
+    }
+  }
+
+  while (nextVisibleIndex < uniqueVisible.length) {
+    const nextId = uniqueVisible[nextVisibleIndex++];
+    if (!emitted.has(nextId)) {
+      merged.push(nextId);
+      emitted.add(nextId);
+    }
+  }
+
+  return merged;
+}

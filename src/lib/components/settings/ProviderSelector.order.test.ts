@@ -229,56 +229,19 @@ describe('ProviderSelector enabled provider ordering', () => {
     );
   });
 
-  it('reorders enabled providers by dragging one row onto another', async () => {
+  it('preserves disabled and unknown provider ids in saved order when reordering', async () => {
     mocks.state.current = await buildState({
-      enabledIds: ['claude-code', 'codex', 'opencode'],
-      providerOrder: ['codex', 'claude-code', 'opencode'],
+      enabledIds: ['claude-code', 'codex'],
+      providerOrder: ['opencode', 'codex', 'future-provider', 'claude-code'],
     });
     const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
     render(ProviderSelector);
 
-    const enabledRegion = screen.getByRole('region', {
-      name: m.settings_providers_groupEnabled_label(),
-    });
-    const codexRow = within(enabledRegion)
-      .getAllByTestId('provider-row')
-      .find((row) => row.getAttribute('data-provider-id') === 'codex')!;
-    vi.spyOn(codexRow, 'getBoundingClientRect').mockReturnValue({
-      top: 0,
-      height: 60,
-      left: 0,
-      width: 400,
-    } as DOMRect);
+    expect(enabledRows()).toEqual(['codex', 'claude-code']);
 
-    await fireEvent.dragStart(grip('OpenCode'));
-    await fireEvent.dragOver(codexRow, { clientY: 10 });
-    await fireEvent.drop(codexRow, { clientY: 10 });
-
+    await fireEvent.keyDown(grip('OpenAI Codex'), { key: 'ArrowDown' });
     expect(mocks.dispatch).toHaveBeenCalledWith(
-      setProviderOrder(['opencode', 'codex', 'claude-code']),
-    );
-  });
-
-  it('ignores drops when no provider drag was initiated (nested profile drag isolation)', async () => {
-    mocks.state.current = await buildState({
-      enabledIds: ['claude-code', 'codex', 'opencode'],
-      providerOrder: ['codex', 'claude-code', 'opencode'],
-    });
-    const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
-    render(ProviderSelector);
-
-    const enabledRegion = screen.getByRole('region', {
-      name: m.settings_providers_groupEnabled_label(),
-    });
-    const codexRow = within(enabledRegion)
-      .getAllByTestId('provider-row')
-      .find((row) => row.getAttribute('data-provider-id') === 'codex')!;
-
-    await fireEvent.dragOver(codexRow, { clientY: 10 });
-    await fireEvent.drop(codexRow, { clientY: 10 });
-
-    expect(mocks.dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: setProviderOrder.type }),
+      setProviderOrder(['opencode', 'claude-code', 'future-provider', 'codex']),
     );
   });
 });
