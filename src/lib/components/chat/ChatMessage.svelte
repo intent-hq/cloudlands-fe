@@ -295,9 +295,10 @@
   interface Props {
     /**
      * Fallback message object. Used when `agentId` + `messageId` are not both
-     * provided (e.g. pending/optimistic messages). When both ids
-     * are supplied, the component subscribes to Redux via `selectAgentMessageById`
-     * and the selector result drives rendering instead of this prop.
+     * provided (e.g. pending/optimistic messages), or if `selectAgentMessageById`
+     * returns `undefined` for a message supplied directly outside Redux. When
+     * both ids are supplied and present in Redux, the live selector result takes
+     * precedence over this prop.
      */
     message?: AgentMessage;
     /** Agent session id; when paired with `messageId`, enables per-message Redux subscription. */
@@ -434,11 +435,11 @@
   const hydratedBlocks$ = selectHydratedBlocks(agentId ?? '');
 
   // Looked-up message drives ALL downstream $derived values, the optional identity
-  // attributes, and the `{#if !message}` guard. When both ids are provided we use
-  // the selector result (live reference from Redux); otherwise we fall back to
-  // the `message` prop to preserve today's behavior for pending/optimistic
-  // messages where ids may not be Redux-backed.
-  let message = $derived(agentId && messageId ? $storeMessage$ : messageProp);
+  // attributes, and the `{#if !message}` guard. When both ids are provided we
+  // prefer the live Redux reference and fall back to `messageProp` if the row
+  // is supplied directly outside `agentSessions` (e.g. optimistic or condensed
+  // rows), avoiding a spurious "Loading..." placeholder.
+  let message = $derived(agentId && messageId ? ($storeMessage$ ?? messageProp) : messageProp);
   let messageCreatedAt = $derived.by(() => {
     if (!message || !('createdAt' in message)) return undefined;
     const value = message.createdAt;

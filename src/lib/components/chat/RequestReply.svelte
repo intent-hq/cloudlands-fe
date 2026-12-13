@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import type { AgentMessage } from '$shared/types';
   import type {
     CondensedOmittedRange,
@@ -84,9 +84,15 @@
     !!omittedActivity &&
       (omittedActivityState?.status !== 'loaded' || omittedActivityState.nextToken !== null),
   );
-  function isLoadedOmittedMessage(messageId: string): boolean {
-    return omittedMessagesState?.messages.some((msg) => msg.id === messageId) ?? false;
-  }
+  let omittedExpandRequest = $state(0);
+  let previousOmittedCount = untrack(() => omittedMessagesState?.messages.length ?? 0);
+  $effect(() => {
+    const count = omittedMessagesState?.messages.length ?? 0;
+    if (count > previousOmittedCount) {
+      omittedExpandRequest += 1;
+    }
+    previousOmittedCount = count;
+  });
 </script>
 
 <div data-request-reply={replyId} class="min-w-0">
@@ -145,6 +151,7 @@
     summaryContent={updateMeta}
     {activityDetail}
     hasOmittedActivity={!!omittedActivity}
+    expandRequest={omittedExpandRequest}
     overrideDurationMs={workSummary?.durationMs}
     onExpandChange={(value) => {
       if (
@@ -195,9 +202,7 @@
           data-message-index={messageIndex?.(message.id)}
           data-turn-number={turnNumber?.(message.id)}
           data-response-answer-message={message.id === view.answerMessageId ? '' : undefined}
-          hidden={!visibleMessageIds?.has(message.id) &&
-            !isLoadedOmittedMessage(message.id) &&
-            !view.isMessageVisible(message.id)}
+          hidden={!visibleMessageIds?.has(message.id) && !view.isMessageVisible(message.id)}
           class="min-w-0"
         >
           {#if messageContent && message.role !== 'tool'}

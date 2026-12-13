@@ -28,6 +28,8 @@ export interface GroupProviderEntriesOptions {
   >;
   hiddenProviderIds?: readonly string[];
   activeProviderId?: string | null;
+  /** Explicit display order for Enabled providers (`providers.order`, §5.12). */
+  providerOrder?: readonly string[];
 }
 
 /** Strict alphabetical comparator by display name. */
@@ -58,7 +60,11 @@ export function orderProviderEntries<T extends OrderableProviderEntry>(
     .sort(compareProvidersByDisplayName);
 }
 
-/** Partition settings providers by state, with the active provider first in Enabled. */
+/**
+ * Partition settings providers by state. Enabled uses `providerOrder` when
+ * configured (unlisted providers follow alphabetically); otherwise pins the
+ * active provider first followed by alphabetical display name.
+ */
 export function groupProviderEntries<T extends OrderableProviderEntry>(
   entries: readonly T[],
   {
@@ -66,6 +72,7 @@ export function groupProviderEntries<T extends OrderableProviderEntry>(
     availabilityByProviderId,
     hiddenProviderIds,
     activeProviderId,
+    providerOrder,
   }: GroupProviderEntriesOptions,
 ): ProviderEntryGroups<T> {
   const groups: ProviderEntryGroups<T> = {
@@ -86,7 +93,17 @@ export function groupProviderEntries<T extends OrderableProviderEntry>(
     }
   }
 
-  if (activeProviderId) {
+  if (providerOrder && providerOrder.length > 0) {
+    const rank = new Map<string, number>();
+    for (const id of providerOrder) {
+      if (!rank.has(id)) rank.set(id, rank.size);
+    }
+    groups.enabled.sort(
+      (a, b) =>
+        (rank.get(a.id) ?? Number.POSITIVE_INFINITY) -
+          (rank.get(b.id) ?? Number.POSITIVE_INFINITY) || compareProvidersByDisplayName(a, b),
+    );
+  } else if (activeProviderId) {
     const activeIndex = groups.enabled.findIndex((entry) => entry.id === activeProviderId);
     if (activeIndex > 0) {
       groups.enabled.unshift(...groups.enabled.splice(activeIndex, 1));

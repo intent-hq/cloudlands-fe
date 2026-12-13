@@ -53,6 +53,7 @@ import {
 import { providerProfilesSaga } from './provider-profiles-saga';
 import { providerProfileSetupSaga } from './provider-profile-setup-saga';
 import { providerFastModeSaga } from './provider-fast-mode-saga';
+import { providerOrderSaga } from './provider-order-saga';
 
 const logger = createLogger('ProviderSettingsSaga');
 
@@ -400,6 +401,7 @@ export function* providerSettingsSaga() {
     yield* all([
       call(persistProviderSettingsQueue, updates),
       call(providerFastModeSaga),
+      call(providerOrderSaga),
       call(providerProfilesSaga),
       call(providerProfileSetupSaga),
       takeEvery([setAtomicDefaultModel, setSelectedModel], queueModelWorker, updates),

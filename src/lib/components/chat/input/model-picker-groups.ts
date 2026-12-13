@@ -6,8 +6,10 @@ import {
   selectProviderCatalogProfilesLoaded,
   selectProviderDisplayName,
 } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
+import { selectContextProviderOrder } from '$store/renderer/slices/provider-catalog/workspace-catalog-selectors';
 import { store as appStore } from '$store/renderer/store';
 import { m } from '$shared/paraglide/messages.js';
+import { orderProviderIds } from '$shared/provider-order';
 import {
   expandProviderIdsWithProfiles,
   isProviderProfileRef,
@@ -73,6 +75,8 @@ interface BuildGroupedModelOptionsParams {
    * profiles its original configuration is labelled `<Provider> · Default`.
    */
   profiles?: readonly ProviderProfileRefInfo[];
+  /** Explicit display order for enabled base providers (`providers.order`, §5.12). */
+  providerOrder?: readonly string[];
 }
 
 export function buildGroupedModelOptions({
@@ -90,6 +94,7 @@ export function buildGroupedModelOptions({
   allProviderWarnings,
   allProviderWarningKinds,
   profiles = [],
+  providerOrder,
 }: BuildGroupedModelOptionsParams): DropdownGroup[] {
   const groups: DropdownGroup[] = [];
 
@@ -136,8 +141,9 @@ export function buildGroupedModelOptions({
       profilesLoaded,
     );
 
+  const effectiveOrder = providerOrder ?? selectContextProviderOrder.select(state, workspaceId);
   for (const pid of expandProviderIdsWithProfiles(
-    selectAllCatalogProviderIds.select(state, workspaceId),
+    orderProviderIds(selectAllCatalogProviderIds.select(state, workspaceId), effectiveOrder),
     profiles,
   )) {
     const isDisabledEffectiveProvider =

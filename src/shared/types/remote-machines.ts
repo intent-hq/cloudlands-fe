@@ -296,8 +296,8 @@ const count = (value: unknown): number =>
 
 function parseModelLabels(value: unknown): { modelLabels?: Record<string, string> } {
   if (!record(value)) return {};
-  const entries = Object.entries(value).filter((entry): entry is [string, string] =>
-    text(entry[1]),
+  const entries = Object.entries(value).flatMap(([model, label]) =>
+    typeof label === 'string' && label.trim() ? [[model, label.trim()] as const] : [],
   );
   return entries.length > 0 ? { modelLabels: Object.fromEntries(entries) } : {};
 }

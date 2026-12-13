@@ -18,6 +18,7 @@ import type {
   ProviderProfilesState,
 } from './provider-settings-types';
 import { initialProfilesState } from './provider-profiles-state';
+import { NO_PROVIDER_ORDER, orderProviderIds } from '$shared/provider-order';
 import { projectEnabledProviders } from '$shared/provider-catalog';
 import { isProviderAuthenticationReady } from '$shared/types/provider-availability';
 import { store } from '../../store';
@@ -118,9 +119,12 @@ export const selectIsProviderEnabled = store.createSelector(
 );
 
 export const selectEnabledProviderIds = store.createSelector((state): string[] =>
-  Object.entries(selectEnabledProviders.select(state))
-    .filter(([, enabled]) => enabled)
-    .map(([id]) => id),
+  orderProviderIds(
+    Object.entries(selectEnabledProviders.select(state))
+      .filter(([, enabled]) => enabled)
+      .map(([id]) => id),
+    selectProviderOrder.select(state),
+  ),
 );
 
 /**
@@ -186,6 +190,19 @@ export const selectIsActiveProviderAvailable = store.createSelector((state): boo
 export const selectProviderFastModeState = store.createSelector(
   (state) => state.providerSettings.fastMode,
 );
+
+export const selectProviderOrderState = store.createSelector(
+  (state) => state.providerSettings?.providerOrder,
+);
+
+export const selectProviderOrderSupported = store.createSelector(
+  (state): boolean => state.providerSettings?.providerOrder?.supported === true,
+);
+
+export const selectProviderOrder = store.createSelector((state): readonly string[] => {
+  const providerOrder = state.providerSettings?.providerOrder;
+  return providerOrder?.pending?.order ?? providerOrder?.confirmed ?? NO_PROVIDER_ORDER;
+});
 
 export const selectProviderFastModeValues = store.createSelector(
   (state): Record<string, boolean> => {

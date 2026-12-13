@@ -88,6 +88,7 @@
     selectContextAvailableProviderIds,
     selectContextListedProviderIds,
     selectContextEnabledProviders,
+    selectContextProviderOrder,
     selectWorkspaceCatalogEpoch,
   } from '$store/renderer/slices/provider-catalog/workspace-catalog-selectors';
   import { ensureWorkspaceCatalogRequested } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
@@ -105,6 +106,7 @@
     providerRefBaseId,
     providerRefLabelParts,
   } from '$shared/provider-profiles';
+  import { orderProviderIds } from '$shared/provider-order';
   import { formatProviderRefLabel, providerRefProfileName } from '$shared/provider-ref-label';
   import {
     providerModelsObserved,
@@ -490,6 +492,7 @@
   const providerDefaultNames$ = selectProviderCatalogDefaultNames(workspaceIdStore);
   const baseModelFetchProviderIds$ = selectContextModelProviderIds(workspaceIdStore);
   const baseAvailableEnabledProviderIds$ = selectContextAvailableProviderIds(workspaceIdStore);
+  const providerOrder$ = selectContextProviderOrder(workspaceIdStore);
   // A signed-out profile stays selectable but is flagged (§5.54 status mapping:
   // `error` = signed out). Each listed profile is probed once, not forced.
   const profileSignInStatuses$ = selectProfileSignInStatuses();
@@ -509,14 +512,14 @@
   const keepAllowed = (ids: string[], allowed: string[] | undefined) =>
     allowed ? ids.filter((id) => allowed.includes(id)) : ids;
   const modelFetchProviderIds$ = derived(
-    [baseModelFetchProviderIds$, providerProfiles$, allowedProviderIds$],
-    ([ids, profiles, allowed]) =>
-      keepAllowed(expandProviderIdsWithProfiles(ids, profiles), allowed),
+    [baseModelFetchProviderIds$, providerProfiles$, allowedProviderIds$, providerOrder$],
+    ([ids, profiles, allowed, order]) =>
+      keepAllowed(expandProviderIdsWithProfiles(orderProviderIds(ids, order), profiles), allowed),
   );
   const availableEnabledProviderIds$ = derived(
-    [baseAvailableEnabledProviderIds$, providerProfiles$, allowedProviderIds$],
-    ([ids, profiles, allowed]) =>
-      keepAllowed(expandProviderIdsWithProfiles(ids, profiles), allowed),
+    [baseAvailableEnabledProviderIds$, providerProfiles$, allowedProviderIds$, providerOrder$],
+    ([ids, profiles, allowed, order]) =>
+      keepAllowed(expandProviderIdsWithProfiles(orderProviderIds(ids, order), profiles), allowed),
   );
   const enabledProviders$ = selectContextEnabledProviders(workspaceIdStore);
   const selectedModel$ = selectContextSelectedModel(workspaceIdStore);
@@ -786,10 +789,7 @@
       // stand in, but only for a picker not tied to one machine (a machine's
       // picker lists that machine's models only).
       if (entry.models.length === 0 && $orchestratorBackend$ && !remoteScoped)
-        models[pid] = orchestratorCatalogModels($remoteMachines$, pid, now).map((value) => ({
-          value,
-          label: value,
-        }));
+        models[pid] = orchestratorCatalogModels($remoteMachines$, pid, now);
     }
     return models;
   });
@@ -1290,8 +1290,15 @@
     void $learnedModelNames$;
     const learned = (id: string) =>
       selectLearnedModelDisplayName.select(appStore.state, provider, id);
-    const machineLabel = (id: string) =>
-      remoteScoped ? machineReportedModelLabel($remoteMachine$, provider, id) : undefined;
+    // On an orchestrator, a provider outside the loaded catalogs still gets its machines' names.
+    const machineLabel = (id: string) => {
+      if (remoteScoped) return machineReportedModelLabel($remoteMachine$, provider, id);
+      if (!$orchestratorBackend$) return undefined;
+      const label = orchestratorCatalogModels($remoteMachines$, provider, Date.now()).find(
+        (row) => row.value === id,
+      )?.label;
+      return label !== id ? label : undefined;
+    };
     return (
       resolveModelDisplayName(modelId, lookup) ??
       (bareId !== modelId ? resolveModelDisplayName(bareId, lookup) : undefined) ??
@@ -1685,6 +1692,7 @@
     void $providerCatalogEntries$;
     // Group labels read the renamed Default (catalog `defaultNames`).
     void $providerDefaultNames$;
+    const providerOrder = $providerOrder$;
     if (remoteScoped) {
       // Only the machine's providers and models; the backend's own
       // availability does not matter there, but only providers the backend
@@ -1694,7 +1702,10 @@
       return buildMachineModelGroups({
         machine,
         providerRefs: expandProviderIdsWithProfiles(
-          $providerCatalogEntries$.map((entry) => entry.id),
+          orderProviderIds(
+            $providerCatalogEntries$.map((entry) => entry.id),
+            providerOrder,
+          ),
           $providerProfiles$,
         ).filter(
           (ref) =>
@@ -1727,6 +1738,7 @@
       allProviderWarnings: $allProviderWarnings$,
       allProviderWarningKinds: $allProviderWarningKinds$,
       profiles: $providerProfiles$,
+      providerOrder,
     }).filter(
       (group) =>
         group.key === 'default' ||

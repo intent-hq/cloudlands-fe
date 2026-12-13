@@ -420,6 +420,7 @@ const mockAgentSession$ = writable<
 // unknown), so existing tests that only manipulate the enabled/available
 // lists keep working unchanged.
 const enabledProvidersMap$ = writable<Record<string, boolean>>({});
+const providerOrder$ = writable<string[]>([]);
 vi.mock(
   '$store/renderer/slices/provider-settings/provider-settings-selectors',
   async (importOriginal) => {
@@ -431,6 +432,7 @@ vi.mock(
       >()),
       selectActiveProviderId: createMockSelector(() => activeProviderId$),
       selectEnabledProviders: createMockSelector(() => enabledProvidersMap$),
+      selectProviderOrder: createMockSelector(() => providerOrder$),
       selectModelFetchProviderIds: createMockSelector(() =>
         derived(
           [hasCheckedOnce$, enabledProviderIds$, availableEnabledProviderIds$],
@@ -532,6 +534,7 @@ afterEach(() => {
   Object.assign(mockProviderModelsState, providerModelsInitialState);
   availableProviderOverride$.set(null);
   enabledProvidersMap$.set({});
+  providerOrder$.set([]);
   mockModelState.availableModelsProviderId = 'auggie';
   mockModelState.defaultProviderId = 'auggie';
   daemonHealth$.set('healthy');
@@ -6818,6 +6821,8 @@ vi.mock(
       >();
     const { selectProviderCatalogEntries } =
       await import('$store/renderer/slices/provider-catalog/provider-catalog-selectors');
+    const { createMockSelector } =
+      await import('$store/renderer/utils/test-helpers/selector-runtime');
     return {
       ...(await importOriginal<
         typeof import('$store/renderer/slices/provider-catalog/workspace-catalog-selectors')
@@ -6831,6 +6836,7 @@ vi.mock(
       selectContextDefaultProvider: () => readable(mockModelState.defaultProviderId),
       selectContextSelectedModel: () => readable(mockModelState.selectedModel),
       selectContextEnabledProviders: () => enabledProvidersMap$,
+      selectContextProviderOrder: createMockSelector(() => providerOrder$),
       selectContextAvailableProviderIds: () => availableEnabledProviderIds$,
       selectContextListedProviderIds: () =>
         derived(
@@ -7317,6 +7323,38 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
         'ws-1',
         WORK.providerRef,
       ),
+    );
+  });
+});
+
+describe('ModelPicker provider ordering', () => {
+  it('orders provider rail tabs according to providers.order and reacts to updates', async () => {
+    hasCheckedOnce$.set(true);
+    availableProviderOverride$.set(['auggie', 'claude-code', 'codex']);
+    enabledProvidersMap$.set({ auggie: true, 'claude-code': true, codex: true });
+    providerOrder$.set(['codex', 'claude-code', 'auggie']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'gpt-5',
+        providerId: 'codex',
+        portal: false,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    const tabLabels = () =>
+      within(screen.getByTestId('model-provider-tabs'))
+        .getAllByRole('tab')
+        .map((tab) => tab.getAttribute('aria-label'));
+
+    await waitFor(() =>
+      expect(tabLabels()).toEqual(['OpenAI Codex', 'Anthropic Claude Code', 'Augment Auggie']),
+    );
+
+    providerOrder$.set(['claude-code', 'auggie', 'codex']);
+    await waitFor(() =>
+      expect(tabLabels()).toEqual(['Anthropic Claude Code', 'Augment Auggie', 'OpenAI Codex']),
     );
   });
 });

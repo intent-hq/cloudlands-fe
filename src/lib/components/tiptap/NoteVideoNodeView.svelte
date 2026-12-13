@@ -9,6 +9,7 @@
   import { parseWorkspaceFileImageUrl } from '$lib/utils/image-actions';
   import {
     parseIntentFileTarget,
+    videoPreload,
     workspaceAssetVideoSource,
   } from '$lib/utils/workspace-file-image';
   import { m } from '$shared/paraglide/messages.js';
@@ -93,7 +94,7 @@
         <!-- svelte-ignore a11y_media_has_caption (a muted still preview; the lightbox plays it) -->
         <video
           src={videoUrl}
-          preload="metadata"
+          preload={videoPreload(videoUrl)}
           muted
           playsinline
           tabindex="-1"

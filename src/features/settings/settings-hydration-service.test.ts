@@ -145,6 +145,17 @@ describe('settings-hydration-service (boot read + applySettingsChanges)', () => 
     expect(state.model.defaultProviderId).toBe('auggie');
   });
 
+  it('hydrates provider order from providers.order and clears on null', () => {
+    applySettingsChanges([{ path: 'providers.order', value: ['codex', 'claude-code'] }], 2);
+    expect(appStore.state.providerSettings.providerOrder.confirmed).toEqual([
+      'codex',
+      'claude-code',
+    ]);
+
+    applySettingsChanges([{ path: 'providers.order', value: null }], 3);
+    expect(appStore.state.providerSettings.providerOrder.confirmed).toEqual([]);
+  });
+
   it('applies daemon default-provider changes without selection intent overlays', () => {
     const state = () => appStore.state;
     applySettingsChanges([{ path: 'model.defaultProvider', value: 'auggie' }]);

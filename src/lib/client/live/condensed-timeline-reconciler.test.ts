@@ -31,6 +31,8 @@ import {
 } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
 import { condensedRangeKey } from '$store/renderer/slices/condensed-timeline/condensed-timeline-types';
 import { adaptDaemonCondensedTimeline } from '$lib/components/chat/condensed-timeline-adapter';
+import { selectAgentMessageById } from '$store/renderer/slices/agent-session/agent-session-selectors';
+import type { StoreState } from '$store/renderer/types';
 
 interface ContractCase {
   id: string;
@@ -904,5 +906,126 @@ describe('condensed timeline reconciler & ChatTranscriptReconciler', () => {
     if (adapted.entries[0]?.kind === 'reply') {
       expect(adapted.entries[0].messages.map((m) => m.id)).toEqual(['m1', 'm2']);
     }
+  });
+
+  it('resolves condensed timeline items and hydrated ranges through selectAgentMessageById', () => {
+    const agentId = 'agent-lookup';
+    const tailRow = makeMsg('m-tail', 20, 'assistant', 'Live tail');
+    const staleCondensedTail = makeMsg('m-tail', 20, 'assistant', 'Stale condensed tail');
+    const olderRequest = makeMsg('m-req', 0, 'user', 'Older prompt');
+    const olderReply = makeMsg('m-reply', 1, 'assistant', 'Older reply');
+    const liveUpdate = makeMsg('m-live', 2, 'assistant', 'Live update stream');
+    const noticeRow = makeMsg('m-notice', 4, 'system', 'Failure notice');
+    const groupMsg = makeMsg('m-group', 3, 'assistant', 'Hydrated group body');
+
+    let condensedSlice = condensedTimelineReducer(
+      initialState,
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            { kind: 'request', id: 'req-0', startSeq: 0, endSeq: 0, message: olderRequest },
+            {
+              kind: 'reply',
+              id: 'rep-1',
+              startSeq: 1,
+              endSeq: 1,
+              messages: [olderReply, staleCondensedTail],
+            },
+            {
+              kind: 'updates',
+              id: 'upd-2',
+              startSeq: 2,
+              endSeq: 3,
+              totalSectionCount: 1,
+              visibleUpdateCount: 1,
+              failureCount: 0,
+              recentSenders: [],
+              otherSenderCount: 0,
+              firstTimestamp: '2026-12-11T00:00:02Z',
+              lastTimestamp: '2026-12-11T00:00:03Z',
+              liveSection: {
+                id: 'sec-live',
+                inputMessageId: 'w-live',
+                startSeq: 2,
+                endSeq: 2,
+                sender: { kind: 'hook', label: 'Watch' },
+                message: liveUpdate,
+              },
+            },
+            {
+              kind: 'notice',
+              id: 'not-4',
+              startSeq: 4,
+              endSeq: 4,
+              noticeKind: 'turn-failure',
+              message: noticeRow,
+            },
+          ],
+          totalMessages: 25,
+          hasOlder: true,
+          nextToken: 'before-0',
+          prevToken: 'after-4',
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        0,
+      ),
+    );
+    const epoch = condensedSlice.byAgentId[agentId].discardEpoch;
+    condensedSlice = condensedTimelineReducer(
+      condensedSlice,
+      condensedGroupMessagesSettled(
+        agentId,
+        condensedRangeKey(2, 3),
+        {
+          agentId,
+          startSeq: 2,
+          endSeq: 3,
+          messages: [groupMsg],
+          nextToken: null,
+          truncated: false,
+        },
+        false,
+        undefined,
+        epoch,
+      ),
+    );
+
+    // Works when detached seek window is active and agentSessions has a live tail:
+    // live tail takes precedence for shared IDs, while condensed rows resolve cleanly.
+    const withSession = {
+      agentSessions: {
+        byAgentId: { [agentId]: { messages: [tailRow] } },
+        historySegmentsByAgentId: {},
+      },
+      condensedTimeline: condensedSlice,
+    } as unknown as StoreState;
+    expect(selectAgentMessageById.select(withSession, agentId, 'm-tail')).toEqual(tailRow);
+    expect(selectAgentMessageById.select(withSession, agentId, 'm-req')).toEqual(olderRequest);
+    expect(selectAgentMessageById.select(withSession, agentId, 'm-reply')).toEqual(olderReply);
+    expect(selectAgentMessageById.select(withSession, agentId, 'm-live')).toEqual(liveUpdate);
+    expect(selectAgentMessageById.select(withSession, agentId, 'm-notice')).toEqual(noticeRow);
+    expect(selectAgentMessageById.select(withSession, agentId, 'm-group')).toEqual(groupMsg);
+
+    // Still resolves when agentSessions has no entry for the agent yet.
+    const withoutSession = {
+      agentSessions: { byAgentId: {}, historySegmentsByAgentId: {} },
+      condensedTimeline: condensedSlice,
+    } as unknown as StoreState;
+    expect(selectAgentMessageById.select(withoutSession, agentId, 'm-reply')).toEqual(olderReply);
+
+    // Returns undefined when condensedTimeline is inactive for the agent.
+    const inactive = {
+      ...withoutSession,
+      condensedTimeline: {
+        byAgentId: {
+          [agentId]: { ...condensedSlice.byAgentId[agentId], active: false },
+        },
+      },
+    } as unknown as StoreState;
+    expect(selectAgentMessageById.select(inactive, agentId, 'm-reply')).toBeUndefined();
   });
 });
