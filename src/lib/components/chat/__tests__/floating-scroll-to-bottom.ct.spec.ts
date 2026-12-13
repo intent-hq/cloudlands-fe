@@ -192,3 +192,29 @@ for (const scenario of [
     await testInfo.attach('at-latest', { body: await page.screenshot(), contentType: 'image/png' });
   });
 }
+
+test('daemon-condensed detached window: clicking floating scroll-to-bottom loads live tail and scrolls all the way to the end', async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 760 });
+  const component = await mount(ChatMessageNavigatorIntegrationHost, {
+    props: {
+      theme: 'light',
+      condensed: true,
+      daemonCondensedDetached: true,
+    },
+  });
+  const viewport = page.getByTestId('chat-transcript-scroll-viewport');
+  const button = page.getByTestId('chat-floating-scroll-to-bottom-button');
+  const gap = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+
+  await expect(page.getByText('Detached 10.', { exact: false })).toBeVisible();
+  await expect(button).toBeVisible();
+
+  await button.click();
+  await expect(component.getByTestId('condensed-tail-requests')).toHaveText('1');
+  await expect(page.getByText('Tail reply 99.', { exact: false })).toBeVisible();
+  await expect.poll(gap).toBeLessThanOrEqual(2);
+  await expect(button).toHaveCount(0);
+});
