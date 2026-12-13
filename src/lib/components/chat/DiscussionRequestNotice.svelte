@@ -23,5 +23,6 @@
   title={m.chat_discussionRequestNotice_title_label()}
   tone="warning"
   {reason}
+  commentableReason
   class="discussion-request-notice {className}"
 />

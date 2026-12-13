@@ -45,6 +45,8 @@
     reserveShortcutHintSpace?: boolean;
     /** Workspace the prompts belong to; routes markdown-link clicks like chat links. */
     workspaceId?: WorkspaceId;
+    /** Whether prompt text is agent-authored output eligible for selection comments. */
+    commentable?: boolean;
   }
 
   let {
@@ -55,6 +57,7 @@
     showShortcutHints = false,
     reserveShortcutHintSpace = false,
     workspaceId,
+    commentable = true,
   }: Props = $props();
 
   const isMac =
@@ -132,7 +135,10 @@
           >
             <Fa icon={faArrowRight} size={16} class={CHAT_OPERATIONAL_ICON_CLASS} />
           </span>
-          <span class="min-w-0 flex-1 text-pretty" data-suggested-prompt-label
+          <span
+            class="min-w-0 flex-1 text-pretty"
+            data-suggested-prompt-label
+            data-chat-commentable={commentable ? 'assistant' : undefined}
             ><span
               role="button"
               tabindex="0"

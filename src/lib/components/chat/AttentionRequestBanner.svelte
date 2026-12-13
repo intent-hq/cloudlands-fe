@@ -83,6 +83,7 @@
       : m.chat_agentCard_attentionDiscussion_label()}
     tone={isBlocker ? 'danger' : 'warning'}
     reason={displayReason}
+    commentableReason
     timestamp={$attentionRequest$.timestamp}
     announce={false}
     testIdPrefix="attention-request"

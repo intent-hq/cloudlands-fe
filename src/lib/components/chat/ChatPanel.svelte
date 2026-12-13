@@ -8154,8 +8154,8 @@
     }
   }
 
-  function openSelectionQuoteFromSelection() {
-    if (untrack(() => activeSelectionQuote) !== null) return;
+  function openSelectionQuoteFromSelection(): boolean {
+    if (untrack(() => activeSelectionQuote) !== null) return false;
 
     if (
       !canStartSelectionQuote() ||
@@ -8163,11 +8163,11 @@
       isIndependentTextControl(document.activeElement) ||
       isFocusInTerminal(document.activeElement as HTMLElement | null)
     ) {
-      return;
+      return false;
     }
 
     const captured = captureTranscriptSelection(scrollContainer);
-    if (!captured) return;
+    if (!captured) return false;
 
     setSelectionQuoteHighlight(captured.ranges);
     window.getSelection()?.removeAllRanges();
@@ -8179,6 +8179,7 @@
       anchorRect: captured.anchorRect,
       bounds: measureQuotePopoverBounds(),
     };
+    return true;
   }
 
   function commitSelectionQuote(comment: string) {
@@ -8277,15 +8278,39 @@
     const container = scrollContainer;
     if (!isActive || !container) return;
 
+    let suppressNextClick = false;
+    let suppressClickTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearSuppressClick = () => {
+      suppressNextClick = false;
+      if (suppressClickTimer !== null) {
+        clearTimeout(suppressClickTimer);
+        suppressClickTimer = null;
+      }
+    };
+
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
+      clearSuppressClick();
       isPointerSelectingTranscript = true;
     };
 
     const onPointerUp = () => {
       if (!isPointerSelectingTranscript) return;
       isPointerSelectingTranscript = false;
-      openSelectionQuoteFromSelection();
+      if (openSelectionQuoteFromSelection()) {
+        // Suppress the synthetic click that follows a pointer drag-select so
+        // clickable commentable rows (e.g. suggested prompts) do not activate.
+        suppressNextClick = true;
+        suppressClickTimer = setTimeout(clearSuppressClick, 0);
+      }
+    };
+
+    const onClickCapture = (event: MouseEvent) => {
+      if (!suppressNextClick) return;
+      clearSuppressClick();
+      event.preventDefault();
+      event.stopPropagation();
     };
 
     const onSelectionChange = () => {
@@ -8294,12 +8319,15 @@
     };
 
     container.addEventListener('pointerdown', onPointerDown);
+    container.addEventListener('click', onClickCapture, true);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
     document.addEventListener('selectionchange', onSelectionChange);
     return () => {
       isPointerSelectingTranscript = false;
+      clearSuppressClick();
       container.removeEventListener('pointerdown', onPointerDown);
+      container.removeEventListener('click', onClickCapture, true);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
       document.removeEventListener('selectionchange', onSelectionChange);

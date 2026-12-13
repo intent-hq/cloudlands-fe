@@ -75,7 +75,7 @@
             class:opacity-65={entry.status !== 'in_progress'}
           >
             <span class="sr-only">{statusLabel(entry.status)}: </span>
-            {entry.content}
+            <span data-chat-commentable="assistant">{entry.content}</span>
           </span>
         </li>
       {/each}

@@ -219,11 +219,8 @@
             {m.chat_toolDetails_input_label()}
           </div>
           <pre
-            class="m-0 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-subtle">{JSON.stringify(
-              sanitizedInput,
-              null,
-              2,
-            )}</pre>
+            class="m-0 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-subtle"
+            data-chat-commentable="assistant">{JSON.stringify(sanitizedInput, null, 2)}</pre>
         </section>
       {/if}
       {#if result != null}
@@ -232,8 +229,8 @@
             {m.chat_toolDetails_result_label()}
           </div>
           <pre
-            class="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-subtle">{typeof sanitizedResult ===
-            'string'
+            class="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-subtle"
+            data-chat-commentable="assistant">{typeof sanitizedResult === 'string'
               ? sanitizedResult
               : JSON.stringify(sanitizedResult, null, 2)}</pre>
         </section>
@@ -255,7 +252,8 @@
         <div class="flex min-w-0 items-start gap-2">
           <Fa icon={faExclamationTriangle} size="xs" class="text-danger mt-0.5 shrink-0" />
           <pre
-            class="m-0 min-w-0 whitespace-pre-wrap break-words font-mono text-xs text-danger">{errorText}</pre>
+            class="m-0 min-w-0 whitespace-pre-wrap break-words font-mono text-xs text-danger"
+            data-chat-commentable="assistant">{errorText}</pre>
         </div>
       {:else}
         <div class="flex min-w-0 items-start gap-2">
@@ -275,24 +273,22 @@
         <div class="flex items-start gap-2 p-2">
           <span class="text-[#7aa2f7] font-mono text-xs mt-px shrink-0">$</span>
           <pre
-            class="m-0 flex-1 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words max-h-72 overflow-y-auto text-[#a9b1d6]/90">{pendingCommand}</pre>
+            class="m-0 flex-1 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words max-h-72 overflow-y-auto text-[#a9b1d6]/90"
+            data-chat-commentable="assistant">{pendingCommand}</pre>
         </div>
       </div>
     {:else}
       <div class="flex flex-col gap-2 rounded bg-muted/30 p-2">
         {#if featuredInput}
-          <div class="text-subtle italic">"{featuredInput}"</div>
+          <div class="text-subtle italic" data-chat-commentable="assistant">"{featuredInput}"</div>
         {/if}
         <div>
           <div class="type-caption mb-1 text-subtle">
             {m.chat_toolDetails_input_label()}
           </div>
           <pre
-            class="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-subtle">{JSON.stringify(
-              sanitizedInput,
-              null,
-              2,
-            )}</pre>
+            class="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-subtle"
+            data-chat-commentable="assistant">{JSON.stringify(sanitizedInput, null, 2)}</pre>
         </div>
       </div>
     {/if}
@@ -304,7 +300,10 @@
       <div class="relative min-w-0 group/details">
         <!-- Featured input (query/request) shown at top with border below -->
         {#if featuredInput}
-          <div class="pb-2 mb-2 border-b border-border text-subtle italic">
+          <div
+            class="pb-2 mb-2 border-b border-border text-subtle italic"
+            data-chat-commentable="assistant"
+          >
             "{featuredInput}"
           </div>
         {/if}
@@ -328,21 +327,23 @@
         {#if parsedResult && parsedResult.type !== 'unknown'}
           {#if (parsedResult.type === 'file-edit' || parsedResult.type === 'note-edit') && parsedResult.oldContent && parsedResult.newContent}
             <!-- Diff view using DiffViewer component -->
-            <DiffViewer
-              oldContent={parsedResult.oldContent}
-              newContent={parsedResult.newContent}
-              fileName={parsedResult.fileName || m.chat_toolClassifier_file_subject()}
-              viewMode="unified"
-              showHeader
-              showStats
-              maxHeight="250px"
-            />
+            <div class="contents" data-chat-commentable="assistant">
+              <DiffViewer
+                oldContent={parsedResult.oldContent}
+                newContent={parsedResult.newContent}
+                fileName={parsedResult.fileName || m.chat_toolClassifier_file_subject()}
+                viewMode="unified"
+                showHeader
+                showStats
+                maxHeight="250px"
+              />
+            </div>
           {:else if parsedResult.type === 'note-edit' && (parsedResult.newContent || parsedResult.content)}
             <!-- Note edit without diff - render markdown -->
             <div
               class="overflow-hidden rounded border border-border bg-muted/20 max-h-72 overflow-y-auto"
             >
-              <div class="p-3">
+              <div class="p-3" data-chat-commentable="assistant">
                 <MarkdownRenderer
                   content={parsedResult.newContent || parsedResult.content || ''}
                   className="text-sm"
@@ -390,15 +391,17 @@
                   {/if}
                 </Button>
               {/if}
-              <CodeBlock
-                code={parsedResult.newContent}
-                language={parsedResult.language || 'plaintext'}
-                showLineNumbers={true}
-                startLineNumber={parsedResult.lineRange?.[0] || 1}
-                maxHeight={288}
-                noBorder
-                noMargin
-              />
+              <div class="contents" data-chat-commentable="assistant">
+                <CodeBlock
+                  code={parsedResult.newContent}
+                  language={parsedResult.language || 'plaintext'}
+                  showLineNumbers={true}
+                  startLineNumber={parsedResult.lineRange?.[0] || 1}
+                  maxHeight={288}
+                  noBorder
+                  noMargin
+                />
+              </div>
             </div>
           {:else if parsedResult.type === 'file-edit' && parsedResult.filePath}
             <!-- File edit fallback - show file name header with result summary -->
@@ -434,14 +437,16 @@
               </Button>
               {#if parsedResult.content}
                 <!-- Use plaintext since this fallback content is status messages, not source code -->
-                <CodeBlock
-                  code={parsedResult.content}
-                  language="plaintext"
-                  showLineNumbers={false}
-                  maxHeight={288}
-                  noBorder
-                  noMargin
-                />
+                <div class="contents" data-chat-commentable="assistant">
+                  <CodeBlock
+                    code={parsedResult.content}
+                    language="plaintext"
+                    showLineNumbers={false}
+                    maxHeight={288}
+                    noBorder
+                    noMargin
+                  />
+                </div>
               {/if}
             </div>
           {:else if parsedResult.type === 'code-search' && parsedResult.snippets?.length}
@@ -452,6 +457,7 @@
                 {@const dirPath = snippet.path.split('/').slice(0, -1).join('/')}
                 <div
                   class="group/snippet rounded-md overflow-hidden border border-border hover:border-border transition-colors"
+                  data-chat-commentable="assistant"
                 >
                   <!-- File header with icon-like styling -->
                   <div
@@ -488,7 +494,10 @@
               {/if}
               {#if parsedResult.content}
                 <!-- Tool-reported truncation note (e.g. rtk "+N more in <file>") -->
-                <div class="text-xs text-subtle py-1 whitespace-pre-wrap">
+                <div
+                  class="text-xs text-subtle py-1 whitespace-pre-wrap"
+                  data-chat-commentable="assistant"
+                >
                   {parsedResult.content}
                 </div>
               {/if}
@@ -502,14 +511,16 @@
               </div>
             {/if}
             {#if parsedResult.content}
-              <CodeBlock
-                code={parsedResult.content}
-                language="plaintext"
-                showLineNumbers={false}
-                maxHeight={288}
-                noBorder
-                noMargin
-              />
+              <div class="contents" data-chat-commentable="assistant">
+                <CodeBlock
+                  code={parsedResult.content}
+                  language="plaintext"
+                  showLineNumbers={false}
+                  maxHeight={288}
+                  noBorder
+                  noMargin
+                />
+              </div>
             {/if}
           {:else if parsedResult.type === 'terminal'}
             <!-- Terminal output with dark theme -->
@@ -517,8 +528,9 @@
               {#if parsedResult.command}
                 <div class="flex items-center gap-2 px-2 pt-2 pb-1 border-b border-[#a9b1d6]/10">
                   <span class="text-[#7aa2f7] font-mono text-xs">$</span>
-                  <span class="font-mono text-xs text-[#a9b1d6]/90 truncate flex-1"
-                    >{parsedResult.command}</span
+                  <span
+                    class="font-mono text-xs text-[#a9b1d6]/90 truncate flex-1"
+                    data-chat-commentable="assistant">{parsedResult.command}</span
                   >
                   {#if parsedResult.exitCode !== undefined}
                     <span
@@ -535,9 +547,8 @@
               {/if}
               {#if parsedResult.content}
                 <pre
-                  class="m-0 p-2 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words max-h-72 overflow-y-auto text-[#a9b1d6]"><AnsiText
-                    text={parsedResult.content}
-                  /></pre>
+                  class="m-0 p-2 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words max-h-72 overflow-y-auto text-[#a9b1d6]"
+                  data-chat-commentable="assistant"><AnsiText text={parsedResult.content} /></pre>
               {:else}
                 <pre
                   class="m-0 p-2 font-mono text-sm leading-relaxed text-[#a9b1d6]/50">{m.chat_toolDetails_noOutput_label()}</pre>
@@ -582,22 +593,24 @@
                   {/if}
                 </Button>
               {/if}
-              <CodeBlock
-                code={parsedResult.content}
-                language={parsedResult.language || 'plaintext'}
-                showLineNumbers={true}
-                startLineNumber={parsedResult.lineRange?.[0] || 1}
-                maxHeight={288}
-                noBorder
-                noMargin
-              />
+              <div class="contents" data-chat-commentable="assistant">
+                <CodeBlock
+                  code={parsedResult.content}
+                  language={parsedResult.language || 'plaintext'}
+                  showLineNumbers={true}
+                  startLineNumber={parsedResult.lineRange?.[0] || 1}
+                  maxHeight={288}
+                  noBorder
+                  noMargin
+                />
+              </div>
             </div>
           {:else if parsedResult.type === 'note-view' && parsedResult.content}
             <!-- Note view - rendered markdown -->
             <div
               class="overflow-hidden rounded border border-border bg-muted/20 max-h-72 overflow-y-auto"
             >
-              <div class="p-3">
+              <div class="p-3" data-chat-commentable="assistant">
                 <MarkdownRenderer content={parsedResult.content} className="text-sm" />
               </div>
             </div>
@@ -618,7 +631,8 @@
                 {#if parsedResult.delegatedTaskName}
                   <div class="text-sm text-subtle">
                     {m.chat_toolDetails_task_label()}
-                    <span class="text-foreground font-medium">{parsedResult.delegatedTaskName}</span
+                    <span class="text-foreground font-medium" data-chat-commentable="assistant"
+                      >{parsedResult.delegatedTaskName}</span
                     >
                   </div>
                 {/if}
@@ -696,7 +710,10 @@
                     size="xs"
                     class={isDirectory ? 'text-warning-ink' : 'text-subtle'}
                   />
-                  <span class={isDirectory ? 'text-foreground' : 'text-subtle'}>
+                  <span
+                    class={isDirectory ? 'text-foreground' : 'text-subtle'}
+                    data-chat-commentable="assistant"
+                  >
                     {file}
                   </span>
                 </div>
@@ -707,7 +724,9 @@
             <div class="flex flex-col gap-2">
               {#if parsedResult.taskTitle}
                 <div class="flex items-center gap-2">
-                  <span class="font-medium text-foreground">{parsedResult.taskTitle}</span>
+                  <span class="font-medium text-foreground" data-chat-commentable="assistant"
+                    >{parsedResult.taskTitle}</span
+                  >
                   {#if parsedResult.taskStatus}
                     <span class="px-1.5 py-0.5 text-xs rounded bg-muted text-subtle"
                       >{parsedResult.taskStatus}</span
@@ -718,6 +737,7 @@
               {#if parsedResult.taskContent}
                 <div
                   class="overflow-hidden rounded border border-border bg-muted/20 p-3 max-h-48 overflow-y-auto"
+                  data-chat-commentable="assistant"
                 >
                   <MarkdownRenderer content={parsedResult.taskContent} className="text-sm" />
                 </div>
@@ -728,7 +748,9 @@
             <div class="flex flex-wrap items-center gap-1.5 p-2 text-sm text-muted-foreground">
               {#if parsedResult.taskTitle && parsedResult.taskStatus}
                 <span>{m.chat_toolDetails_marked_before()}</span>
-                <span class="font-medium text-foreground">{parsedResult.taskTitle}</span>
+                <span class="font-medium text-foreground" data-chat-commentable="assistant"
+                  >{parsedResult.taskTitle}</span
+                >
                 <span>{m.chat_toolDetails_marked_middle()}</span>
                 <span class="px-1.5 py-0.5 text-xs rounded bg-primary/10 text-primary font-medium">
                   {parsedResult.taskStatus}
@@ -740,7 +762,9 @@
                 </span>
               {:else if parsedResult.taskTitle}
                 <span>{m.chat_toolDetails_updated_label()}</span>
-                <span class="font-medium text-foreground">{parsedResult.taskTitle}</span>
+                <span class="font-medium text-foreground" data-chat-commentable="assistant"
+                  >{parsedResult.taskTitle}</span
+                >
               {:else}
                 <span class="text-subtle">{m.chat_toolDetails_taskUpdated_label()}</span>
               {/if}
@@ -749,7 +773,9 @@
             <!-- Agent report - show the report message in sans-serif -->
             <div class="p-3 text-sm text-foreground max-h-48 overflow-y-auto">
               {#if parsedResult.reportMessage}
-                <p class="m-0 leading-relaxed">{parsedResult.reportMessage}</p>
+                <p class="m-0 leading-relaxed" data-chat-commentable="assistant">
+                  {parsedResult.reportMessage}
+                </p>
               {:else}
                 <span class="text-subtle">{m.chat_toolDetails_reportSent_label()}</span>
               {/if}
@@ -798,7 +824,10 @@
                 {/if}
               </div>
               <!-- Message content -->
-              <p class="m-0 leading-relaxed whitespace-pre-wrap text-subtle">
+              <p
+                class="m-0 leading-relaxed whitespace-pre-wrap text-subtle"
+                data-chat-commentable="assistant"
+              >
                 {parsedResult.messageContent}
               </p>
               {#if parsedResult.messagePriority === 'high'}
@@ -813,10 +842,12 @@
             <!-- Comment add result - show success message -->
             <div class="flex flex-wrap items-center gap-1.5 p-2 text-sm text-muted-foreground">
               {#if parsedResult.commentMessage}
-                <span>{parsedResult.commentMessage}</span>
+                <span data-chat-commentable="assistant">{parsedResult.commentMessage}</span>
               {:else if parsedResult.commentAnchorText}
                 <span>{m.chat_toolDetails_commentAddedOn_label()}</span>
-                <span class="font-medium text-foreground">"{parsedResult.commentAnchorText}"</span>
+                <span class="font-medium text-foreground" data-chat-commentable="assistant"
+                  >"{parsedResult.commentAnchorText}"</span
+                >
               {:else}
                 <span class="text-subtle">{m.chat_toolDetails_commentAdded_label()}</span>
               {/if}
@@ -953,14 +984,16 @@
               {/if}
               {#if parsedResult.figmaCode}
                 <!-- Code snippet from design context -->
-                <CodeBlock
-                  code={parsedResult.figmaCode}
-                  language="typescript"
-                  showLineNumbers={false}
-                  maxHeight={200}
-                  noBorder
-                  noMargin
-                />
+                <div class="contents" data-chat-commentable="assistant">
+                  <CodeBlock
+                    code={parsedResult.figmaCode}
+                    language="typescript"
+                    showLineNumbers={false}
+                    maxHeight={200}
+                    noBorder
+                    noMargin
+                  />
+                </div>
               {/if}
               {#if parsedResult.figmaAssets && parsedResult.figmaAssets.length > 0}
                 <!-- Asset download URLs -->
@@ -982,7 +1015,8 @@
                 <!-- Fallback: show raw content when no screenshot or code -->
                 <div class="overflow-hidden rounded">
                   <pre
-                    class="m-0 p-2 font-mono text-sm leading-relaxed overflow-x-auto max-h-72 overflow-y-auto text-muted-foreground whitespace-pre-wrap">{parsedResult.content}</pre>
+                    class="m-0 p-2 font-mono text-sm leading-relaxed overflow-x-auto max-h-72 overflow-y-auto text-muted-foreground whitespace-pre-wrap"
+                    data-chat-commentable="assistant">{parsedResult.content}</pre>
                 </div>
               {/if}
             </div>
@@ -1054,14 +1088,16 @@
                         <div class="flex items-start gap-2">
                           <span class="text-[#7aa2f7] font-mono text-xs shrink-0 mt-px">›</span>
                           <pre
-                            class="m-0 font-mono text-xs text-[#a9b1d6]/90 whitespace-pre-wrap break-all">{expr}</pre>
+                            class="m-0 font-mono text-xs text-[#a9b1d6]/90 whitespace-pre-wrap break-all"
+                            data-chat-commentable="assistant">{expr}</pre>
                         </div>
                       {/each}
                     </div>
                   {/if}
                   {#if parsedResult.evaluateResult !== undefined}
                     <pre
-                      class="m-0 p-2 font-mono text-sm leading-relaxed overflow-x-auto max-h-48 overflow-y-auto text-[#a9b1d6]">{parsedResult.evaluateResult}</pre>
+                      class="m-0 p-2 font-mono text-sm leading-relaxed overflow-x-auto max-h-48 overflow-y-auto text-[#a9b1d6]"
+                      data-chat-commentable="assistant">{parsedResult.evaluateResult}</pre>
                   {/if}
                 </div>
               {/if}
@@ -1074,7 +1110,8 @@
                     >
                   </div>
                   <pre
-                    class="m-0 p-2 font-mono text-xs leading-relaxed overflow-x-auto max-h-64 overflow-y-auto text-[#a9b1d6]/80">{parsedResult.accessibilityTree}</pre>
+                    class="m-0 p-2 font-mono text-xs leading-relaxed overflow-x-auto max-h-64 overflow-y-auto text-[#a9b1d6]/80"
+                    data-chat-commentable="assistant">{parsedResult.accessibilityTree}</pre>
                 </div>
               {/if}
               {#if parsedResult.error}
@@ -1082,14 +1119,16 @@
                 <div class="flex items-start gap-2 p-2">
                   <Fa icon={faExclamationTriangle} size="xs" class="text-danger mt-0.5 shrink-0" />
                   <pre
-                    class="m-0 whitespace-pre-wrap font-mono text-xs text-danger">{parsedResult.error}</pre>
+                    class="m-0 whitespace-pre-wrap font-mono text-xs text-danger"
+                    data-chat-commentable="assistant">{parsedResult.error}</pre>
                 </div>
               {/if}
               {#if parsedResult.content && !parsedResult.screenshotBase64 && !parsedResult.screenshotUrl && !parsedResult.browserTabs?.length && !parsedResult.evaluateResult && !parsedResult.accessibilityTree && !parsedResult.error}
                 <!-- Fallback content for other browser actions -->
                 <div class="overflow-hidden rounded">
                   <pre
-                    class="m-0 p-2 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words max-h-48 overflow-y-auto text-muted-foreground">{parsedResult.content}</pre>
+                    class="m-0 p-2 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words max-h-48 overflow-y-auto text-muted-foreground"
+                    data-chat-commentable="assistant">{parsedResult.content}</pre>
                 </div>
               {/if}
             </div>
@@ -1116,7 +1155,7 @@
               <!-- Header with title and badges -->
               <div class="px-3 py-2.5 flex flex-col gap-1.5">
                 <div class="flex items-start gap-2">
-                  <div class="flex-1 min-w-0">
+                  <div class="flex-1 min-w-0" data-chat-commentable="assistant">
                     {#if issue.shortId}
                       <span class="text-xs text-subtle font-mono mr-1.5">{issue.shortId}</span>
                     {/if}
@@ -1158,7 +1197,8 @@
               {#if issue.stacktraceSummary}
                 <div class="px-3 py-2 border-t border-border bg-muted/10">
                   <pre
-                    class="m-0 font-mono text-ui leading-relaxed text-subtle overflow-x-auto">{issue.stacktraceSummary}</pre>
+                    class="m-0 font-mono text-ui leading-relaxed text-subtle overflow-x-auto"
+                    data-chat-commentable="assistant">{issue.stacktraceSummary}</pre>
                 </div>
               {/if}
               <!-- Link to Sentry -->
@@ -1199,7 +1239,10 @@
                   class="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-muted/30 transition-colors"
                 >
                   <span class="w-2 h-2 rounded-full shrink-0 {levelDot}"></span>
-                  <div class="flex-1 min-w-0 flex items-center gap-1.5">
+                  <div
+                    class="flex-1 min-w-0 flex items-center gap-1.5"
+                    data-chat-commentable="assistant"
+                  >
                     {#if issue.shortId}
                       <span class="text-ui text-subtle font-mono shrink-0">{issue.shortId}</span>
                     {/if}
@@ -1248,16 +1291,23 @@
                   >
                   <div class="flex flex-col gap-0.5 min-w-0 flex-1">
                     <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="text-subtle text-xs font-mono shrink-0">#{issue.number}</span>
+                      <span
+                        class="text-subtle text-xs font-mono shrink-0"
+                        data-chat-commentable="assistant">#{issue.number}</span
+                      >
                       {#if issue.url}
                         <a
                           href={issue.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          class="text-sm text-foreground hover:underline truncate">{issue.title}</a
+                          class="text-sm text-foreground hover:underline truncate"
+                          data-chat-commentable="assistant">{issue.title}</a
                         >
                       {:else}
-                        <span class="text-sm text-foreground truncate">{issue.title}</span>
+                        <span
+                          class="text-sm text-foreground truncate"
+                          data-chat-commentable="assistant">{issue.title}</span
+                        >
                       {/if}
                       {#if issue.isPR}
                         <span
@@ -1315,8 +1365,9 @@
                   <span class="shrink-0 text-xs font-mono w-3 text-center {statusColor}"
                     >{statusIcon}</span
                   >
-                  <span class="text-sm text-foreground truncate flex-1 font-mono"
-                    >{file.filename}</span
+                  <span
+                    class="text-sm text-foreground truncate flex-1 font-mono"
+                    data-chat-commentable="assistant">{file.filename}</span
                   >
                   <div class="flex items-center gap-1.5 shrink-0 text-xs font-mono">
                     {#if file.additions > 0}
@@ -1405,7 +1456,10 @@
                   class="flex items-center gap-2 px-2 py-1 rounded hover:bg-muted/30 transition-colors"
                 >
                   <span class="shrink-0 text-sm {checkColor}">{checkIcon}</span>
-                  <span class="text-sm text-foreground truncate flex-1">{check.name}</span>
+                  <span
+                    class="text-sm text-foreground truncate flex-1"
+                    data-chat-commentable="assistant">{check.name}</span
+                  >
                   {#if check.conclusion && check.conclusion !== check.status}
                     <span class="text-xs text-subtle shrink-0">{check.conclusion}</span>
                   {/if}
@@ -1447,13 +1501,15 @@
             <!-- Confirmation/info result - clean text display -->
             <div class="overflow-hidden rounded">
               <pre
-                class="m-0 p-2 text-sm leading-relaxed max-h-72 overflow-y-auto text-muted-foreground whitespace-pre-wrap break-words">{parsedResult.content}</pre>
+                class="m-0 p-2 text-sm leading-relaxed max-h-72 overflow-y-auto text-muted-foreground whitespace-pre-wrap break-words"
+                data-chat-commentable="assistant">{parsedResult.content}</pre>
             </div>
           {:else if parsedResult.content}
             <!-- Plain text preview (no syntax highlighting for cleaner light/dark mode support) -->
             <div class="overflow-hidden rounded">
               <pre
-                class="m-0 p-2 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words max-h-72 overflow-y-auto text-muted-foreground">{parsedResult.content}</pre>
+                class="m-0 p-2 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words max-h-72 overflow-y-auto text-muted-foreground"
+                data-chat-commentable="assistant">{parsedResult.content}</pre>
             </div>
           {:else}
             <!-- Rich-typed result with nothing renderable — never leave the container empty -->

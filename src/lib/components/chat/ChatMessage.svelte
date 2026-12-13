@@ -2406,6 +2406,7 @@
               {/snippet}
               {#if parsedMessage.editedCaptures}{@render messageImagePreviews()}{/if}
               <div
+                data-chat-commentable="user"
                 class="type-body select-text text-pretty {(requestLayout || bodyOnly) &&
                 subtleAutomatic
                   ? 'font-normal text-muted-foreground'
@@ -2462,7 +2463,7 @@
                 {#if automatedWakePresentation?.kind === 'script'}
                   <span class="whitespace-pre-wrap">{automatedWakePresentation.bodyText}</span>
                   {#if automatedWakePresentation.attribution.matchedLine !== undefined}
-                    <p class="type-caption text-muted-foreground">
+                    <p class="type-caption text-muted-foreground" data-chat-commentable="false">
                       {m.chat_scriptMonitor_untrusted_description()}
                     </p>
                     <pre class="whitespace-pre-wrap break-all font-mono">{automatedWakePresentation

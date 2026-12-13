@@ -52,7 +52,8 @@
           <span
             id={titleId}
             class="min-w-0 truncate whitespace-nowrap font-normal"
-            data-reasoning-section-title>{item.title}</span
+            data-reasoning-section-title
+            data-chat-commentable="assistant">{item.title}</span
           >
         {/snippet}
         <ChatOperationalRow
@@ -69,6 +70,7 @@
         <div
           class="reasoning-history-body {OPERATIONAL_EXPANDED_CONTENT_CLASS} pb-2 type-body text-muted-foreground [&_.markdown-content]:[font-size:inherit] [&_.markdown-content]:leading-relaxed [&_.markdown-content]:text-muted-foreground"
           data-reasoning-history-body
+          data-chat-commentable="assistant"
         >
           <MarkdownViewer
             {canOpenFile}
