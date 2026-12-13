@@ -62,6 +62,7 @@
   import {
     selectActiveProviderId,
     selectEnabledProviders,
+    selectProviderOrder,
   } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
   import { createLogger } from '$lib/utils/client-logger';
   import { selectGitHubAuthIsAuthenticated } from '$store/renderer/slices/github-auth/github-auth-selectors';
@@ -80,6 +81,7 @@
   import { writable } from 'svelte/store';
   import { buildMachineModelGroups } from '$lib/components/chat/input/model-picker-groups';
   import { expandProviderIdsWithProfiles } from '$shared/provider-profiles';
+  import { orderProviderIds } from '$shared/provider-order';
   import {
     selectProviderCatalogDefaultRemoteIncompatibility,
     selectProviderCatalogDefaultRemoteLaunch,
@@ -135,6 +137,7 @@
   const recentSpecialistIds$ = selectWorkspaceInitializerRecentSpecialistIds();
   const activeProviderId$ = selectActiveProviderId();
   const enabledProviders$ = selectEnabledProviders();
+  const providerOrder$ = selectProviderOrder();
   const selectedModel$ = selectSelectedModel();
   const configuredModels$ = selectProviderModels();
   const defaultReasoningEffort$ = selectDefaultReasoningEffort();
@@ -279,7 +282,10 @@
     const groups = buildMachineModelGroups({
       machine,
       providerRefs: expandProviderIdsWithProfiles(
-        $catalogEntries$.map((entry) => entry.id),
+        orderProviderIds(
+          $catalogEntries$.map((entry) => entry.id),
+          $providerOrder$,
+        ),
         $providerProfiles$,
       ).filter((ref) => isProviderTurnedOn($enabledProviders$, ref)),
       groupLabel: (ref) => ref,

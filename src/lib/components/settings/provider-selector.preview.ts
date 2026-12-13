@@ -29,7 +29,10 @@ import {
 } from '$store/renderer/slices/agent-availability/agent-availability-slice';
 import { selectSavedEnabledProviders } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
 import { setHostEnabledProviders } from '../../../test/fixtures/host-enabled-providers';
-import { loadEnabledProvidersFromStorage } from '$store/renderer/slices/provider-settings/provider-settings-slice';
+import {
+  loadEnabledProvidersFromStorage,
+  providerOrderSupportReceived,
+} from '$store/renderer/slices/provider-settings/provider-settings-slice';
 import ProviderSelector from './ProviderSelector.svelte';
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { setFileSpecialists } from '$store/renderer/slices/specialists/specialists-slice';
@@ -85,11 +88,13 @@ export function setupPreviewProviders() {
   const statuses = selectProviderStatusMap.select(appStore.state);
   const loading = selectProviderLoadingMap.select(appStore.state);
   const saved = selectSavedEnabledProviders.select(appStore.state);
+  const providerOrderSupported = appStore.state.providerSettings.providerOrder.supported;
   appStore.dispatch(providerCatalogLoaded({ providers: previewProviders }));
   appStore.dispatch(hydrateDefaultProvider('codex'));
   appStore.dispatch(
     loadEnabledProvidersFromStorage({ codex: true, 'claude-code': true, opencode: false }),
   );
+  appStore.dispatch(providerOrderSupportReceived(true));
   for (const { id } of previewProviders) {
     appStore.dispatch(
       checkSingleProviderSuccess(id, {
@@ -104,6 +109,7 @@ export function setupPreviewProviders() {
     appStore.dispatch(providerCatalogLoaded({ providers: catalog }));
     appStore.dispatch(hydrateDefaultProvider(defaultProvider));
     appStore.dispatch(loadEnabledProvidersFromStorage(saved));
+    appStore.dispatch(providerOrderSupportReceived(providerOrderSupported));
     setHostEnabledProviders(hostEnabled);
     for (const { id } of previewProviders) {
       appStore.dispatch(checkSingleProviderSuccess(id, statuses[id] ?? { available: false }));

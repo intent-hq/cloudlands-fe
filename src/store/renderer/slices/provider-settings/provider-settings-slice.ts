@@ -30,6 +30,7 @@ import type {
 import type { ProviderProfileSetup, ProviderProfileStatus } from './provider-settings-types';
 import type {
   ProviderFastModeState,
+  ProviderOrderState,
   ProviderPaths,
   ProviderSettingsRequest,
   ProviderSettingsRequestContext,
@@ -45,6 +46,30 @@ const emptyFastMode: ProviderFastModeState = {
   nextEditId: 0,
   revision: -1,
 };
+
+const emptyProviderOrder: ProviderOrderState = {
+  supported: false,
+  confirmed: [],
+  pending: null,
+  nextEditId: 0,
+  revision: -1,
+};
+
+export const providerOrderHydrationStarted = createAction(
+  'providerSettings/providerOrderHydrationStarted',
+);
+export const providerOrderSupportReceived = createAction<[supported: boolean]>(
+  'providerSettings/providerOrderSupportReceived',
+);
+export const hydrateProviderOrder = createAction<[order: string[], revision?: number]>(
+  'providerSettings/hydrateProviderOrder',
+);
+export const setProviderOrder = createAction<[order: string[]]>(
+  'providerSettings/setProviderOrder',
+);
+export const providerOrderWriteSettled = createAction<[editId: number]>(
+  'providerSettings/providerOrderWriteSettled',
+);
 
 export const fastModeHydrationStarted = createAction('providerSettings/fastModeHydrationStarted');
 export const fastModeSupportReceived = createAction<[supported: boolean]>(
@@ -63,6 +88,7 @@ export const fastModeWriteSettled = createAction<[providerId: string, editId: nu
 export const initialState: ProviderSettingsState = {
   profiles: initialProfilesState,
   fastMode: emptyFastMode,
+  providerOrder: emptyProviderOrder,
   enabledProviders: {},
   nonDisableableProviderIds: [],
   pendingEnablementOverrides: {},
@@ -356,6 +382,43 @@ providerSettingsReducer.with(fastModeWriteSettled, (state, { payload: [providerI
   const pending = { ...state.fastMode.pending };
   delete pending[providerId];
   return { ...state, fastMode: { ...state.fastMode, pending } };
+});
+providerSettingsReducer.with(providerOrderHydrationStarted, (state) => ({
+  ...state,
+  providerOrder: emptyProviderOrder,
+}));
+providerSettingsReducer.with(providerOrderSupportReceived, (state, { payload: [supported] }) => ({
+  ...state,
+  providerOrder: { ...state.providerOrder, supported },
+}));
+providerSettingsReducer.with(hydrateProviderOrder, (state, { payload: [confirmed, revision] }) => {
+  const providerOrder = state.providerOrder;
+  if (revision === undefined ? providerOrder.revision > 0 : revision < providerOrder.revision)
+    return state;
+  return {
+    ...state,
+    providerOrder: { ...providerOrder, confirmed, revision: revision ?? providerOrder.revision },
+  };
+});
+providerSettingsReducer.with(setProviderOrder, (state, { payload: [order] }) => {
+  const providerOrder = state.providerOrder;
+  if (!providerOrder.supported) return state;
+  const editId = providerOrder.nextEditId + 1;
+  return {
+    ...state,
+    providerOrder: {
+      ...providerOrder,
+      nextEditId: editId,
+      pending: { order: [...order], editId },
+    },
+  };
+});
+providerSettingsReducer.with(providerOrderWriteSettled, (state, { payload: [editId] }) => {
+  if (state.providerOrder.pending?.editId !== editId) return state;
+  return {
+    ...state,
+    providerOrder: { ...state.providerOrder, pending: null },
+  };
 });
 
 // ---------------------------------------------------------------------------

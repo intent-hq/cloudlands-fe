@@ -34,6 +34,8 @@ import {
 import {
   fastModeHydrationStarted,
   fastModeSupportReceived,
+  providerOrderHydrationStarted,
+  providerOrderSupportReceived,
 } from '../../provider-settings/provider-settings-slice';
 
 const logger = createLogger('SettingsHydrationSaga');
@@ -78,6 +80,9 @@ function* readSettingsSnapshotSaga() {
           fastModeSupported: settings.some(
             (s) => s.path === 'providers.fastMode' && s.type === 'object',
           ),
+          providerOrderSupported: settings.some(
+            (s) => s.path === 'providers.order' && s.type === 'object',
+          ),
         };
       }
       logger.error('settings hydration returned an empty snapshot, retrying');
@@ -101,6 +106,7 @@ export function* hydrateSettingsOnceSaga() {
   yield* put(autoArchiveIdleAfterDaysCleared());
   yield* put(notificationVolumeHydrationStarted());
   yield* put(fastModeHydrationStarted());
+  yield* put(providerOrderHydrationStarted());
   yield* put(setupScriptBannerHydrationStarted());
   const snapshot = yield* call(readSettingsSnapshotSaga);
   if (snapshot) {
@@ -109,6 +115,7 @@ export function* hydrateSettingsOnceSaga() {
       yield* put(setupScriptBannerHydrationSettled());
     }
     yield* put(fastModeSupportReceived(snapshot.fastModeSupported));
+    yield* put(providerOrderSupportReceived(snapshot.providerOrderSupported));
   } else {
     yield* put(setupScriptBannerHydrationSettled());
   }
@@ -119,6 +126,7 @@ function* settingsSnapshotLoop() {
   try {
     yield* put(notificationVolumeHydrationStarted());
     yield* put(fastModeHydrationStarted());
+    yield* put(providerOrderHydrationStarted());
     yield* put(setupScriptBannerHydrationStarted());
     const snapshot = yield* call(readSettingsSnapshotSaga);
     const revisions = new Map<string, number>();
@@ -129,6 +137,7 @@ function* settingsSnapshotLoop() {
       }
       for (const { path } of snapshot.changes) revisions.set(path, snapshot.revision);
       yield* put(fastModeSupportReceived(snapshot.fastModeSupported));
+      yield* put(providerOrderSupportReceived(snapshot.providerOrderSupported));
     } else {
       yield* put(setupScriptBannerHydrationSettled());
     }
