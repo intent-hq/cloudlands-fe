@@ -189,6 +189,7 @@
   import {
     adaptDaemonCondensedTimeline,
     collectDaemonCondensedMessages,
+    isCondensedTimelinePrepend,
   } from './condensed-timeline-adapter';
   import {
     selectAwaitingSwitchBackSnapshot,
@@ -750,6 +751,13 @@
   );
   const condensedTimeline$ = selectCondensedTimelineAgentState(agentIdStore);
   const daemonCondensedActive = $derived($condensed$ && $condensedTimeline$.active);
+  const daemonCondensedProjection = $derived.by(() =>
+    daemonCondensedActive ? adaptDaemonCondensedTimeline($condensedTimeline$) : null,
+  );
+  const hasTranscriptContent = $derived(
+    $agentMessages$.length > 0 ||
+      (daemonCondensedActive && (daemonCondensedProjection?.entries.length ?? 0) > 0),
+  );
   const confirmedPendingIdentities = $derived.by(() => {
     const ids = new Set<string>();
     const principalId = queuePrincipalId;
@@ -1176,7 +1184,7 @@
       workspace?.id &&
       agentId &&
       scrollContainer &&
-      $agentMessages$.length > 0 &&
+      hasTranscriptContent &&
       canRecordChatScroll(state.isFollowing)
     ) {
       setCachedChatScroll(workspace.id, agentId, {
@@ -3282,6 +3290,7 @@
     )
       return;
     if (daemonCondensedActive) {
+      if (pendingCondensedReturnToTail) return;
       const condensedState = selectCondensedTimelineAgentState.select(appStore.state, agentId);
       if (
         !condensedState.hasOlder ||
@@ -3344,6 +3353,7 @@
     )
       return;
     if (daemonCondensedActive) {
+      if (pendingCondensedReturnToTail) return;
       const condensedState = selectCondensedTimelineAgentState.select(appStore.state, agentId);
       if (
         shouldFollowBottom ||
@@ -3477,6 +3487,19 @@
     return $agentHistoryMessages$ === selectAgentHistoryMessages.select(appStore.state, agentId);
   }
 
+  function condensedTimelineViewIsCurrent(): boolean {
+    const selected = $condensedTimeline$;
+    const store = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+    return (
+      selected.fetchingSeek === store.fetchingSeek &&
+      selected.fetchingNewer === store.fetchingNewer &&
+      selected.fetchingOlder === store.fetchingOlder &&
+      selected.prevToken === store.prevToken &&
+      selected.discardEpoch === store.discardEpoch &&
+      selected.items === store.items
+    );
+  }
+
   // Estimated unloaded-row split for the current segment (above vs below).
   function currentUnloadedSplit(): { above: number; below: number } {
     return splitUnloadedRows({
@@ -3592,6 +3615,21 @@
     return container.scrollTop >= edgeBottom;
   }
 
+  let pendingCondensedReturnToTail = $state<{
+    agentId: string;
+    navigationId: number;
+    seekCompletionAtStart: number;
+  } | null>(null);
+  let scrollToBottomNavigationId: number | null = null;
+
+  function cancelScrollToBottomNavigation() {
+    const hadActive =
+      pendingCondensedReturnToTail !== null || scrollToBottomNavigationId === scrollNavigationId;
+    pendingCondensedReturnToTail = null;
+    scrollToBottomNavigationId = null;
+    if (hadActive) scrollNavigationId++;
+  }
+
   /**
    * Return to the end: drop the detached window and show the live tail at
    * the bottom. The window is abandoned (`clearHistorySegment`; the saga
@@ -3606,13 +3644,37 @@
     pendingSeek = null;
     virtualSpacerHeight = 0;
     virtualSpacerBelowHeight = 0;
-    scrollNavigationId++;
-    shouldFollowBottom = true;
+    historyScrollDirection = null;
     if (daemonCondensedActive) {
+      const storeCondensed = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+      if (pendingCondensedReturnToTail?.agentId === agentId && storeCondensed.fetchingSeek) {
+        shouldFollowBottom = false;
+        return true;
+      }
+      const navigationId = ++scrollNavigationId;
+      const seekCompletionAtStart = scrollbackCompletions.seek;
+      scrollToBottomNavigationId = null;
+      shouldFollowBottom = false;
+      pendingCondensedReturnToTail = {
+        agentId,
+        navigationId,
+        seekCompletionAtStart,
+      };
       appStore.dispatch(condensedTimelineReturnToTailRequested(workspace.id, agentId));
-    } else {
-      appStore.dispatch(clearHistorySegment(agentId));
+      const after = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+      if (
+        !after.fetchingSeek &&
+        after.prevToken !== null &&
+        scrollbackCompletions.seek === seekCompletionAtStart
+      ) {
+        pendingCondensedReturnToTail = null;
+      }
+      return true;
     }
+    scrollNavigationId++;
+    scrollToBottomNavigationId = null;
+    shouldFollowBottom = true;
+    appStore.dispatch(clearHistorySegment(agentId));
     const container = scrollContainer;
     tick().then(() => {
       if (!isActive || isComponentDestroyed || !container || scrollContainer !== container) return;
@@ -3620,6 +3682,56 @@
     });
     return true;
   }
+
+  // Async daemon-condensed return-to-tail settle: `condensedTimelineReturnToTailRequested`
+  // fetches the live tail page asynchronously, so `followToBottom` must wait until
+  // `condensedTimelineSeekSettled` lands the live tail (`!fetchingSeek && !transcriptDetached`).
+  $effect(() => {
+    const pending = pendingCondensedReturnToTail;
+    const seekCompletion = scrollbackCompletions.seek;
+    const fetchingSeek = $condensedTimeline$.fetchingSeek;
+    const detached = transcriptDetached;
+    const viewIsCurrent = condensedTimelineViewIsCurrent();
+    if (!pending) return;
+    if (!isActive || agentId !== pending.agentId || scrollNavigationId !== pending.navigationId) {
+      pendingCondensedReturnToTail = null;
+      return;
+    }
+    if (!viewIsCurrent || fetchingSeek) return;
+    if (detached) {
+      if (seekCompletion === pending.seekCompletionAtStart) return;
+      pendingCondensedReturnToTail = null;
+      shouldFollowBottom = false;
+      return;
+    }
+    pendingCondensedReturnToTail = null;
+    const container = scrollContainer;
+    if (!container) return;
+    shouldFollowBottom = true;
+    const targetNavigationId = pending.navigationId;
+    tick().then(() => {
+      if (
+        !isActive ||
+        isComponentDestroyed ||
+        scrollContainer !== container ||
+        scrollNavigationId !== targetNavigationId ||
+        !shouldFollowBottom
+      )
+        return;
+      followToBottom(container);
+      requestAnimationFrame(() => {
+        if (
+          !isActive ||
+          isComponentDestroyed ||
+          scrollContainer !== container ||
+          scrollNavigationId !== targetNavigationId ||
+          !shouldFollowBottom
+        )
+          return;
+        followToBottom(container);
+      });
+    });
+  });
 
   // The bottom of a detached transcript is not the live end: following it
   // would pin the viewport under the unloaded rows and read as a return to
@@ -4372,6 +4484,7 @@
     if (trigger === 'automatic' && $condensed$ && historyScrollDirection === 'older') return;
     if (!isActive || !workspace?.id || !agentId) return;
     if (daemonCondensedActive) {
+      if (pendingCondensedReturnToTail) return;
       const condensedState = selectCondensedTimelineAgentState.select(appStore.state, agentId);
       if (
         !condensedState.prevToken ||
@@ -4419,17 +4532,19 @@
   let handledGapCompletion = 0;
   $effect(() => {
     const completion = scrollbackCompletions.gap;
-    const fetching = $fetchingGapFill$;
+    const fetching = daemonCondensedActive ? $condensedTimeline$.fetchingNewer : $fetchingGapFill$;
     if (!isActive) {
       wasFetchingGapFill = fetching;
       handledGapCompletion = completion;
       return;
     }
-    if (
-      fetching !== selectChatAgentState.select(appStore.state, agentId).fetchingGapFill ||
-      !scrollbackHistoryViewIsCurrent()
-    )
-      return;
+    const storeFetching = daemonCondensedActive
+      ? selectCondensedTimelineAgentState.select(appStore.state, agentId).fetchingNewer
+      : selectChatAgentState.select(appStore.state, agentId).fetchingGapFill;
+    const viewIsCurrent = daemonCondensedActive
+      ? condensedTimelineViewIsCurrent()
+      : scrollbackHistoryViewIsCurrent();
+    if (fetching !== storeFetching || !viewIsCurrent) return;
     const settled = !fetching && (wasFetchingGapFill || completion !== handledGapCompletion);
     wasFetchingGapFill = fetching;
     handledGapCompletion = completion;
@@ -4476,30 +4591,32 @@
   // absorb them). Capture an element anchor BEFORE the DOM updates and restore
   // it after — this composes with the LazyTurn height ledger, which only
   // compensates height CHANGES of existing turns, never new siblings.
+  let anchoredAgentId: string | undefined;
   let anchoredHistoryMessages: AgentMessage[] | undefined;
-  let anchoredCondensedItems: unknown;
+  let anchoredCondensedHead: { id: string; startSeq: number } | null | undefined;
   let anchoredInitialReceived = 0;
   $effect.pre(() => {
+    const currentAgentId = agentId;
     const historyMessages = $agentHistoryMessages$;
-    const condensedItems = daemonCondensedActive ? $condensedTimeline$.items : undefined;
+    const condensedHead = daemonCondensedActive
+      ? (daemonCondensedProjection?.oldestItem ?? null)
+      : undefined;
     const initialReceived = $initialHistory$?.received ?? 0;
-    if (!isActive) {
+    if (!isActive || currentAgentId !== anchoredAgentId) {
+      anchoredAgentId = currentAgentId;
       anchoredInitialReceived = initialReceived;
       anchoredHistoryMessages = historyMessages;
-      anchoredCondensedItems = condensedItems;
+      anchoredCondensedHead = condensedHead;
       return;
     }
-    if (
-      historyMessages === anchoredHistoryMessages &&
-      condensedItems === anchoredCondensedItems &&
-      initialReceived === anchoredInitialReceived
-    )
-      return;
+    const historyChanged =
+      historyMessages !== anchoredHistoryMessages || initialReceived !== anchoredInitialReceived;
+    const condensedPrepended = isCondensedTimelinePrepend(anchoredCondensedHead, condensedHead);
+    const isFirstRun = anchoredHistoryMessages === undefined && anchoredCondensedHead === undefined;
     anchoredInitialReceived = initialReceived;
-    const isFirstRun =
-      anchoredHistoryMessages === undefined && anchoredCondensedItems === undefined;
     anchoredHistoryMessages = historyMessages;
-    anchoredCondensedItems = condensedItems;
+    anchoredCondensedHead = condensedHead;
+    if (!historyChanged && !condensedPrepended) return;
     const container = untrack(() => scrollContainer);
     if (isFirstRun || !container) return;
     // A seek landing replaces the segment wholesale — the settle handler
@@ -4509,6 +4626,8 @@
       untrack(
         () =>
           seekLandingPending ||
+          scrollToBottomNavigationId === scrollNavigationId ||
+          pendingCondensedReturnToTail !== null ||
           $fetchingHistorySeek$ ||
           (daemonCondensedActive && $condensedTimeline$.fetchingSeek),
       )
@@ -5412,13 +5531,6 @@
             trailingBoundaryMessage.role === 'tool') &&
           !livePromotedMessageIds.has(trailingBoundaryMessage.id),
   );
-  const daemonCondensedProjection = $derived.by(() =>
-    daemonCondensedActive ? adaptDaemonCondensedTimeline($condensedTimeline$) : null,
-  );
-  const hasTranscriptContent = $derived(
-    $agentMessages$.length > 0 ||
-      (daemonCondensedActive && (daemonCondensedProjection?.entries.length ?? 0) > 0),
-  );
   const liveTimeline = $derived.by((): LiveRequestTimelineEntry[] => {
     if (daemonCondensedProjection) {
       return failureTranscript.collapsedMessageIds.size === 0
@@ -6027,12 +6139,18 @@
   $effect(() => {
     void agentId;
     void $condensed$;
+    pendingCondensedReturnToTail = null;
+    scrollToBottomNavigationId = null;
     historyScrollDirection = null;
     scrollbarDragLastTop = null;
   });
   let previousMessageLoadingId = $state<string | null>(null);
   let cancelPreviousMessageLoad: (() => void) | null = null;
   $effect(() => {
+    if (!isActive) {
+      pendingCondensedReturnToTail = null;
+      scrollToBottomNavigationId = null;
+    }
     if (!isActive || shouldFollowBottom) {
       scrollbackNavigationHold = false;
       historyScrollDirection = null;
@@ -6043,6 +6161,8 @@
     searchHighlightRequest++;
     const navigationId = ++scrollNavigationId;
     const container = scrollContainer ?? null;
+    pendingCondensedReturnToTail = null;
+    scrollToBottomNavigationId = null;
     shouldFollowBottom = false;
     scrollbackNavigationHold = false;
     historyScrollDirection = null;
@@ -6954,9 +7074,9 @@
       cancelPreviousMessageLoad?.();
     };
     const directHistoryScroll = (up: boolean, target: EventTarget | null, allowChain = true) => {
-      if (!$condensed$) return;
       // A nested transcript control can consume this input without moving
-      // the outer viewport. Do not turn that into an outer history walk.
+      // the outer viewport. Do not turn that into an outer history walk or
+      // cancel an outer scroll-to-bottom navigation.
       for (
         let node = target instanceof Element ? target : null;
         node && node !== container;
@@ -6972,9 +7092,13 @@
         )
           return;
       }
+      if (up) {
+        cancelScrollToBottomNavigation();
+        shouldFollowBottom = false;
+      }
+      if (!$condensed$) return;
       historyScrollDirection = up ? 'older' : 'newer';
       if (up) {
-        shouldFollowBottom = false;
         maybeRequestOlderHistory();
       } else if (viewportNearHistoryGap()) requestHistoryGapFill();
     };
@@ -6992,9 +7116,28 @@
       if (next !== touchY) directHistoryScroll(next > touchY, event.target);
       touchY = next;
     };
+    // Capture phase runs before `use:followBottom`'s bubble-phase keydown handler so
+    // pressing End on a detached transcript returns to the live tail instead of
+    // letting followBottom lock onto the bottom of the stale detached window.
+    const onDetachedEndKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== 'End' || !transcriptDetached) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (
+        isFocusInEditableElement(target) ||
+        target?.closest(
+          'button, a[href], [role="button"], [role="link"], [role="slider"], [role="spinbutton"]',
+        )
+      )
+        return;
+      event.preventDefault();
+      unreadEntryHold = null;
+      cancel();
+      collapseDetachedWindow();
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         cancel();
+        cancelScrollToBottomNavigation();
         return;
       }
       // Match followBottom's scroll keys, while leaving editing and control
@@ -7030,6 +7173,7 @@
           : event.clientX >= rect.right - visualGutterWidth;
       if (inGutter) {
         cancel();
+        cancelScrollToBottomNavigation();
         historyScrollDirection = null;
         scrollbarDragLastTop = container.scrollTop;
       }
@@ -7040,6 +7184,7 @@
     container.addEventListener('wheel', onWheel, { passive: true });
     container.addEventListener('touchstart', onTouchStart, { passive: true });
     container.addEventListener('touchmove', onTouchMove, { passive: true });
+    container.addEventListener('keydown', onDetachedEndKeyDown, true);
     container.addEventListener('keydown', onKeyDown);
     container.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointerup', onPointerUp);
@@ -7048,6 +7193,7 @@
       container.removeEventListener('wheel', onWheel);
       container.removeEventListener('touchstart', onTouchStart);
       container.removeEventListener('touchmove', onTouchMove);
+      container.removeEventListener('keydown', onDetachedEndKeyDown, true);
       container.removeEventListener('keydown', onKeyDown);
       container.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointerup', onPointerUp);
@@ -7176,7 +7322,7 @@
       workspace?.id &&
       agentId &&
       scrollContainer &&
-      $agentMessages$.length > 0 &&
+      hasTranscriptContent &&
       canRecordChatScroll(shouldFollowBottom)
     ) {
       setCachedChatScroll(workspace.id, agentId, {
@@ -8422,11 +8568,14 @@
       return;
     }
     shouldFollowBottom = false;
+    const navigationId = scrollNavigationId;
+    scrollToBottomNavigationId = navigationId;
     animateScrollTo(
       getContainer,
-      Math.max(0, container.scrollHeight - container.clientHeight),
+      (current) => Math.max(0, current.scrollHeight - current.clientHeight),
       spring.moderate.settleMs,
       () => {
+        if (scrollToBottomNavigationId === navigationId) scrollToBottomNavigationId = null;
         if (!getContainer()) return;
         shouldFollowBottom = true;
         followToBottom(container);
