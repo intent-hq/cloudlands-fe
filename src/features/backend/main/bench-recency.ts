@@ -32,13 +32,8 @@ export async function rankBenchWorkspaces(
   host: string,
   client: JsonRpcClient,
   workspaces: Summary[],
+  summaryOnly = false,
 ) {
-  const scans = cache.get(sender) ?? new Map<string, Entry>();
-  cache.set(sender, scans);
-  const identity = await client
-    .request<{ id: string }>('principal.me', {}, { timeoutMs: 5000 })
-    .catch(() => null);
-  const principalId = identity?.id;
   const rows = workspaces.map((workspace): BenchWorkspace => ({
     id: workspace.id,
     title: workspace.title,
@@ -56,6 +51,13 @@ export async function rankBenchWorkspaces(
     sent: 0,
     created: Date.parse(workspace.createdAt ?? '') || 0,
   }));
+  if (summaryOnly) return rows;
+  const scans = cache.get(sender) ?? new Map<string, Entry>();
+  cache.set(sender, scans);
+  const identity = await client
+    .request<{ id: string }>('principal.me', {}, { timeoutMs: 5000 })
+    .catch(() => null);
+  const principalId = identity?.id;
   if (typeof principalId !== 'string' || !principalId.trim()) return rows;
   const jobs = workspaces.flatMap((workspace, index) =>
     (workspace.agentSummary?.agents ?? [])

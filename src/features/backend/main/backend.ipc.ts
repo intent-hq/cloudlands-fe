@@ -224,6 +224,7 @@ import {
 import {
   ConnectionsAddSchema,
   ConnectionsCaptureFingerprintSchema,
+  BenchWorkspacesSchema,
   ConnectionsForgetSchema,
   ConnectionsGetTunnelSchema,
   ConnectionsSetTunnelSchema,
@@ -5940,8 +5941,8 @@ function registerConnectionsHandlers(): void {
   ipcMain.handle(
     CONNECTIONS.BENCH_WORKSPACES,
     createValidatedHandler(
-      ConnectionsForgetSchema,
-      async (event, { id }) => {
+      BenchWorkspacesSchema,
+      async (event, { id, summaryOnly }) => {
         const source = getBackendIdForWebContents(event.sender);
         const saved = await connectionsStore.list();
         if (
@@ -5966,7 +5967,7 @@ function registerConnectionsHandlers(): void {
           if (!Array.isArray(rows)) return [];
           const active = rows.filter((row) => row?.status === 'Active');
           if (!extractWorkspaceRefs({ workspaces: active })) return [];
-          return await rankBenchWorkspaces(event.sender, id, client, active);
+          return await rankBenchWorkspaces(event.sender, id, client, active, summaryOnly);
         } finally {
           if (
             !held &&

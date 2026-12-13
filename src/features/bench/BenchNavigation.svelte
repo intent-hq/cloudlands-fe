@@ -22,7 +22,7 @@
   import { selectPrincipalSnapshot } from '$store/renderer/slices/principal/principal-selectors';
   import { selectCurrentConnectionId } from '$store/renderer/slices/connections/connections-selectors';
 
-  import { getContext, tick, untrack } from 'svelte';
+  import { getContext, onDestroy, tick, untrack } from 'svelte';
   import Fa from 'svelte-fa';
   import {
     faEllipsis,
@@ -446,17 +446,24 @@
     collapsed = collapsed.includes(key) ? collapsed.filter((k) => k !== key) : [...collapsed, key];
     safeLocalStorage.setJSON('bench.collapsed', collapsed);
   }
-  let pointerInside = $state(false);
-  let keyboardInside = $state(false);
+  // A parked pointer or a focused row must not block startup results.
+  let navigatingList = $state(false);
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  function holdList() {
+    navigatingList = true;
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => {
+      navigatingList = false;
+    }, 750);
+  }
+  onDestroy(() => clearTimeout(settleTimer));
   const guard = $derived.by(() => {
     // Explicit grouping and manual moves must take effect immediately.
     void $personal.sections;
     void grouped;
     return createBenchListGuard();
   });
-  const visibleRows = $derived(
-    guard(ordered, active && !needle && (pointerInside || keyboardInside)),
-  );
+  const visibleRows = $derived(guard(ordered, active && !needle && navigatingList));
   const sections = $derived.by(() => {
     type Result = (typeof ordered)[number] & { matchAgent?: { id: string; name: string } };
     const groups = new Map<string, Result[]>();
@@ -685,12 +692,11 @@
   </Button>
   <nav
     bind:this={workspaceList}
-    onpointerenter={() => (pointerInside = true)}
-    onpointerleave={() => (pointerInside = false)}
-    onfocusin={() => (keyboardInside = true)}
-    onfocusout={(event) =>
-      (keyboardInside =
-        event.relatedTarget instanceof Node && workspaceList.contains(event.relatedTarget))}
+    onpointermove={holdList}
+    onpointerdown={holdList}
+    onfocusin={holdList}
+    onkeydown={holdList}
+    onwheel={holdList}
     class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
     aria-label={m.home_tab_workspaces()}
   >

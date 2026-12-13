@@ -27,6 +27,7 @@ it('keeps healthy hosts visible, coalesces slow reads and drops results from an 
   const stop = remote.rows.subscribe((rows) => snapshots.push(rows.map((row) => row.id)));
   const result = (id: string) => [{ id } as BenchWorkspace];
   try {
+    expect(requests[0].payload).toEqual(['a', true]);
     requests[0].success(result('healthy'));
     requests[1].failure(new Error('offline'));
     await vi.advanceTimersByTimeAsync(0);
@@ -38,6 +39,7 @@ it('keeps healthy hosts visible, coalesces slow reads and drops results from an 
     requests[2].success(result('back'));
     await vi.advanceTimersByTimeAsync(120000);
     expect(requests).toHaveLength(5);
+    expect(requests[3].payload).toEqual(['a', false]);
     expect(snapshots.at(-1)).toEqual(['healthy', 'back']);
     scope.set('two');
     expect(snapshots.at(-1)).toEqual([]);
@@ -75,5 +77,29 @@ it('refreshes missed polls on return without repeating healthy requests on every
     stop();
     hidden.mockRestore();
     vi.useRealTimers();
+  }
+});
+
+it('keeps groups during connection updates and shares reads between retained shells', async () => {
+  const requests: ReturnType<typeof benchWorkspacesRequested>[] = [];
+  dispatch.mockImplementation((action) => requests.push(action));
+  const hosts = writable([{ id: 'mac' } as ConnectionRecord]);
+  const scope = writable('account');
+  const remote = remoteBenchRows(hosts, writable('local'), scope);
+  const snapshots: string[][] = [];
+  const stop = remote.rows.subscribe((rows) => snapshots.push(rows.map((row) => row.id)));
+  const second = remote.rows.subscribe(() => {});
+  try {
+    requests[0].success([{ id: 'work' } as BenchWorkspace]);
+    await vi.waitFor(() => expect(snapshots.at(-1)).toEqual(['work']));
+    hosts.set([{ id: 'mac' } as ConnectionRecord]);
+    expect(snapshots.at(-1)).toEqual(['work']);
+    expect(requests).toHaveLength(1);
+    scope.set('another');
+    expect(snapshots.at(-1)).toEqual([]);
+    requests[1].success([]);
+  } finally {
+    second();
+    stop();
   }
 });

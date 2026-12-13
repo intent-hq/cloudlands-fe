@@ -1,3 +1,9 @@
+<script module lang="ts">
+  // Retained workspace shells share one poller per renderer. The derived
+  // store releases its listeners and timer when the last subscriber leaves.
+  let sharedRemote: ReturnType<typeof import('./bench-remote').remoteBenchRows> | undefined;
+</script>
+
 <script lang="ts">
   import { setContext, type Snippet } from 'svelte';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
@@ -71,7 +77,7 @@
     rows: remote,
     unavailable,
     reconnect,
-  } = remoteBenchRows(selectBackendConnections(), connectionId, scope);
+  } = (sharedRemote ??= remoteBenchRows(selectBackendConnections(), connectionId, scope));
   const personal = store.createSelector((state) => state.benchSections)();
   const remoteItems = $derived(active ? remoteInbox($remote, $personal) : []);
   let navigation: BenchNavigation;
@@ -112,6 +118,7 @@
     };
   }
   function selectDestination(next: typeof destination) {
+    claimNavigation();
     pending = null;
     failed = '';
     destination = next;
@@ -132,12 +139,16 @@
     }
   }
   const view = $derived(
-    pending || $pendingMachine
+    pending || ($pendingMachine && !destination)
       ? 'loading'
       : (destination ?? (workspaceId ? 'workspace' : $collaboratorOnly ? 'unread' : 'assistant')),
   );
   $effect(() => {
-    if (!active || !$machineShown) selectDestination(null);
+    if (!active || !$machineShown) {
+      pending = null;
+      failed = '';
+      destination = null;
+    }
   });
   setContext('bench-workspace-created', () => {
     if (!active || view !== 'assistant' || $collaboratorOnly || !$scope) return;
@@ -165,26 +176,28 @@
 </script>
 
 <div class="flex h-full min-w-0 bg-sidebar" data-bench>
-  <BenchNavigation
-    bind:this={navigation}
-    remote={active ? $remote : []}
-    unavailable={$unavailable}
-    {reconnect}
-    {active}
-    {workspaceId}
-    {view}
-    onAssistant={$collaboratorOnly ? undefined : () => selectDestination('assistant')}
-    onUnread={() => selectDestination('unread')}
-    onInbox={() => selectDestination('inbox')}
-    onLater={() => selectDestination('later')}
-    inboxCount={$inbox.reduce(
-      (total, item) =>
-        total + item.events.filter((event) => !event.snoozed && event.kind !== 'update').length,
-      remoteItems.filter((item) => !item.update).length,
-    )}
-    onWorkspace={openWorkspace}
-    onRemoteStart={beginSwitch}
-  />
+  {#if active}
+    <BenchNavigation
+      bind:this={navigation}
+      remote={$remote}
+      unavailable={$unavailable}
+      {reconnect}
+      {active}
+      {workspaceId}
+      {view}
+      onAssistant={$collaboratorOnly ? undefined : () => selectDestination('assistant')}
+      onUnread={() => selectDestination('unread')}
+      onInbox={() => selectDestination('inbox')}
+      onLater={() => selectDestination('later')}
+      inboxCount={$inbox.reduce(
+        (total, item) =>
+          total + item.events.filter((event) => !event.snoozed && event.kind !== 'update').length,
+        remoteItems.filter((item) => !item.update).length,
+      )}
+      onWorkspace={openWorkspace}
+      onRemoteStart={beginSwitch}
+    />
+  {/if}
   {#if failed}<p role="alert">{failed}</p>{/if}
   {#if view === 'loading' || (view === 'workspace' && loading)}
     <div

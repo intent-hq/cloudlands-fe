@@ -18,10 +18,14 @@ export function remoteBenchRows(
   let retry: (() => void) | undefined;
   const reads = new Map<string, Promise<Ref[]>>();
   let owner: string | null = null;
+  let sourceId = '';
+  const groups = new Map<string, RemoteRow[]>();
   const rows = derived(
     [backends, source, scope],
     ([connections, current, key], set: (rows: RemoteRow[]) => void) => {
-      if (owner !== key) {
+      if (owner !== key || current !== sourceId) {
+        sourceId = current;
+        groups.clear();
         reads.clear();
         owner = key;
       }
@@ -31,8 +35,10 @@ export function remoteBenchRows(
       const hosts = connections.filter((c) => c.id !== current);
       for (const id of reads.keys()) if (!hosts.some((host) => host.id === id)) reads.delete(id);
       const failures = new Map<string, string>();
-      const groups = new Map<string, RemoteRow[]>();
-      set([]);
+      // Connection status updates can arrive faster than workspace replies.
+      // Keep the last successful rows for hosts still in this account.
+      for (const id of groups.keys()) if (!hosts.some((host) => host.id === id)) groups.delete(id);
+      set(hosts.flatMap((h) => groups.get(h.id) ?? []));
       const pending = new Set<string>();
       function refresh(failedOnly = false) {
         for (const host of hosts) {
@@ -40,7 +46,9 @@ export function remoteBenchRows(
           pending.add(host.id);
           let read = reads.get(host.id);
           if (!read) {
-            read = store.dispatch(benchWorkspacesRequested(host.id));
+            // First paint needs only workspace.list. Enrich recency on the
+            // next poll while the existing groups remain interactive.
+            read = store.dispatch(benchWorkspacesRequested(host.id, !groups.has(host.id)));
             reads.set(host.id, read);
           }
           void read

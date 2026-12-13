@@ -68,10 +68,12 @@ try {
   await page.mouse.move(0, 0);
   assert.deepEqual(await snapshot(), before);
   assert.equal(await incoming.count(), 0);
+  // Leaving focus on the list must not hide incoming groups indefinitely.
+  await incoming.waitFor({ state: 'attached', timeout: 3000 });
+  assert.equal(await target.evaluate((node) => document.activeElement === node), true);
   await chat.focus();
-  await incoming.waitFor({ state: 'attached' });
   assert.equal(await chat.getAttribute('aria-selected'), 'true');
-  console.log('Arrival deferred through pointer exit and keyboard focus, then displayed', before);
+  console.log('Arrival displayed after navigation settled with focus retained', before);
 } finally {
   await browser.close();
 }

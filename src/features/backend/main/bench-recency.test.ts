@@ -36,3 +36,23 @@ it('ranks by the connected principal and skips message reads when identity is un
     2,
   );
 });
+
+it('returns startup groups without waiting for principal or message reads', async () => {
+  const request = vi.fn();
+  const rows = await rankBenchWorkspaces(
+    {} as Electron.WebContents,
+    'host',
+    { request } as unknown as JsonRpcClient,
+    [
+      {
+        id: 'w',
+        title: 'Work',
+        repositoryName: 'repo',
+        agentSummary: { agents: [{ id: 'chat' }] },
+      },
+    ],
+    true,
+  );
+  expect(rows).toMatchObject([{ id: 'w', repository: 'repo', sent: 0 }]);
+  expect(request).not.toHaveBeenCalled();
+});

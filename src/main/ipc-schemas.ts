@@ -1301,6 +1301,10 @@ export const ConnectionsForgetSchema = z.object({
   id: z.string().min(1, 'Connection ID is required'),
 });
 
+export const BenchWorkspacesSchema = ConnectionsForgetSchema.extend({
+  summaryOnly: z.boolean().optional(),
+});
+
 export const ConnectionsGetTunnelSchema = z.object({
   id: z.string().min(1, 'Connection ID is required'),
 });

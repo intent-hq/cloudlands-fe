@@ -1312,11 +1312,12 @@ function* pumpUpdateActions(updateActions: Channel<UpdateBackendAction>): SagaGe
   }
 }
 
-async function readBenchWorkspaces(id: string) {
+async function readBenchWorkspaces(id: string, summaryOnly = false) {
   const api = getApi();
   if (!api) return [];
   return (await api.invoke(CONNECTIONS.BENCH_WORKSPACES, {
     id,
+    summaryOnly,
   })) as import('$shared/types/bench').BenchWorkspace[];
 }
 
@@ -1324,7 +1325,7 @@ function* loadBenchWorkspaces(
   action: ReturnType<typeof benchWorkspacesRequested>,
 ): SagaGenerator<void> {
   try {
-    const rows = yield* call(readBenchWorkspaces, action.payload[0]);
+    const rows = yield* call(readBenchWorkspaces, action.payload[0], action.payload[1]);
     yield* put(action.success(rows));
   } catch (error) {
     yield* put(action.failure(toError(error)));
