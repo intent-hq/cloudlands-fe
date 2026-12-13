@@ -99,6 +99,16 @@ export const selectMachineStrategySaving = store.createSelector(
   (state) => state.remoteMachines.strategySaving !== null,
 );
 
+/** Per-runner role controls show: ordered list shows and backend advertises `machineRoles: 1`. */
+export const selectMachineRolesVisible = store.createSelector(
+  (state) => selectMachineOrderVisible.select(state) && state.remoteMachines.machineRoles === true,
+);
+
+/** In-flight `remoteMachines.setRole` saves, keyed by `machineOrderId(row)`. */
+export const selectMachineRoleSaving = store.createSelector(
+  (state) => state.remoteMachines.roleSaving,
+);
+
 /** A reorder is in flight. */
 export const selectMachineOrderSaving = store.createSelector(
   (state) => state.remoteMachines.orderSaving !== null,

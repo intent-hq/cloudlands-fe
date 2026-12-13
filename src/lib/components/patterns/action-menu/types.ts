@@ -3,6 +3,7 @@ import type { IconDefinition } from '$lib/icons/phosphor-icons';
 interface ActionBase {
   id: string;
   label: string;
+  description?: string;
   icon?: IconDefinition;
   shortcut?: string;
   disabled?: boolean;

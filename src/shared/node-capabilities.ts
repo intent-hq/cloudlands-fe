@@ -34,6 +34,9 @@ export const NODE_CAPABILITY_KEYS = [
   // `remoteMachines.setStrategy` (only with `machineOrder`): gates the
   // Settings → Machines "Start new agents on" picker.
   'machineStrategy',
+  // `remoteMachines.setRole` (only with `machineStrategy` and `machineOrder`):
+  // gates per-runner role controls (`auto`, `overflow`, `onRequest`).
+  'machineRoles',
   // Copy-only machine transfer (`remoteMachines.transferExport`/`transferImport` and `savedHosts.*`).
   'machineTransfer',
   // Owner-only daemon-link traffic capture: gates the Dev Console "Daemon links" view.

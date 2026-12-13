@@ -215,6 +215,10 @@
     <span class="block truncate">{action.label}</span>
     {#if action.disabledReason}
       <span class="block text-muted-foreground" aria-hidden="true">{action.disabledReason}</span>
+    {:else if action.description}
+      <span class="block font-normal whitespace-normal text-muted-foreground" aria-hidden="true"
+        >{action.description}</span
+      >
     {/if}
   </span>
   {#if action.shortcut}
@@ -232,7 +236,8 @@
 
 {#snippet actionItem(action: ResolvedAction)}
   {@const disabled = action.disabled || action.disabledReason !== undefined}
-  {@const descriptionId = action.disabledReason ? `${uid}-${action.id}-reason` : undefined}
+  {@const note = action.disabledReason ?? action.description}
+  {@const descriptionId = note ? `${uid}-${action.id}-reason` : undefined}
   {#snippet leading()}
     {#if action.icon}
       <Fa
@@ -320,8 +325,8 @@
       {@render itemContent(action)}
     </Menu.Item>
   {/if}
-  {#if action.disabledReason}
-    <span id={descriptionId} class="sr-only">{action.disabledReason}</span>
+  {#if note}
+    <span id={descriptionId} class="sr-only">{note}</span>
   {/if}
 {/snippet}
 
