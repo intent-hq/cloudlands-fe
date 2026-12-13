@@ -84,6 +84,7 @@ import {
   workspaceCatalogReceived,
   workspaceCatalogReadFailed,
   workspaceCatalogRequested,
+  workspaceCatalogSpecialistsInvalidated,
 } from '../../provider-catalog/provider-catalog-slice';
 import type { StoreAction } from '../../../types';
 
@@ -370,8 +371,10 @@ describe('specialistsSaga', () => {
     expect(mocks.list.mock.calls).toEqual([[], []]);
     expect(dispatch.mock.calls.map(([dispatched]) => dispatched)).toEqual([
       successAction(action),
+      workspaceCatalogSpecialistsInvalidated(),
       ...expectedListActions(['builtin']),
       successAction(action),
+      workspaceCatalogSpecialistsInvalidated(),
       ...expectedListActions(['builtin']),
     ]);
     await expect(action.promise).resolves.toBeUndefined();
@@ -499,6 +502,7 @@ describe('specialistsSaga', () => {
     expect(mocks.list.mock.calls).toEqual([[]]);
     expect(dispatch.mock.calls.map(([dispatched]) => dispatched)).toEqual([
       successAction(action),
+      workspaceCatalogSpecialistsInvalidated(),
       ...expectedListActions(['edited']),
     ]);
     await expect(action.promise).resolves.toBeUndefined();
@@ -588,6 +592,7 @@ describe('specialistsSaga', () => {
     expect(mocks.list.mock.calls).toEqual([[]]);
     expect(dispatch.mock.calls.map(([dispatched]) => dispatched)).toEqual([
       successAction(action),
+      workspaceCatalogSpecialistsInvalidated(),
       ...expectedListActions(['remaining']),
     ]);
     await expect(action.promise).resolves.toBeUndefined();
@@ -1253,6 +1258,7 @@ describe.each(['list', 'listCatalog'] as const)('specialist creation via %s', (r
     const action = createSpecialistFromDraft('user');
     h.dispatch(action);
     await expect(action.promise).resolves.toBe('pr-reviewer-2');
+    expect(h.dispatch).toHaveBeenCalledWith(workspaceCatalogSpecialistsInvalidated());
     expect(selectSpecialists.select(h.state() as StoreState).map((entry) => entry.id)).toContain(
       'pr-reviewer-2',
     );
