@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { createListInteraction } from './bench-list-interaction.svelte';
+  import { benchLabelItems } from './bench-labels';
   import WorkspaceRepoLauncher from '$lib/components/layout/WorkspaceRepoLauncher.svelte';
   import { selectOnboardingActive } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
   import {
@@ -14,22 +16,18 @@
     expireWorkspaceSnoozes,
   } from './bench-preferences';
   import { ActionMenu } from '$lib/components/patterns/action-menu';
-  import { confirm, prompt } from '$lib/components/patterns/confirm';
   import { notify } from '$lib/components/patterns/notify';
   import {
-    resolveBenchSection,
     benchActivity,
     benchMembershipKey,
     setBenchSections,
-    removeBenchSection,
-    moveBenchSection,
     type BenchSectionsState,
     initialBenchSectionsState,
   } from './bench-sections-slice';
   import { selectPrincipalSnapshot } from '$store/renderer/slices/principal/principal-selectors';
   import { selectCurrentConnectionId } from '$store/renderer/slices/connections/connections-selectors';
 
-  import { getContext, onDestroy, tick, untrack } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import Fa from 'svelte-fa';
   import {
     faEllipsis,
@@ -44,7 +42,6 @@
     faTerminal,
     faWandMagicSparkles,
     faTableColumns,
-    faPlus,
   } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
   import IntentNavigationIcon from '$lib/icons/IntentNavigationIcon.svelte';
@@ -102,6 +99,7 @@
     inboxCount,
     onAssistant,
     onWorkspace,
+    onLabel,
     onRemoteStart,
   }: {
     active: boolean;
@@ -114,6 +112,7 @@
     onLater: () => void;
     inboxCount: number;
     onAssistant?: () => void;
+    onLabel: (connection: string, id: string, action: string) => void;
     onRemoteStart: () => () => void;
     onWorkspace: (id: string, agent?: string) => void;
   } = $props();
@@ -202,23 +201,12 @@
   const personal = store.createSelector((state) => state.benchSections)();
   const connectionId = selectCurrentConnectionId();
   const order = createBenchOrder();
-  const positions = $derived(
-    new Map(
-      $personal.sections.map(
-        (section) =>
-          [section.id, new Map(section.order?.map((key, index) => [key, index]))] as const,
-      ),
-    ),
-  );
   const ordered = $derived(
     order(
       [...$rows.map((row) => ({ ...row, connection: '', host: currentLabel })), ...remote].map(
         (row) => {
-          const key = benchMembershipKey(row.connection || $connectionId, row.id);
-          const group = row.pinned ? undefined : resolveBenchSection($personal, key, row);
           return {
             ...row,
-            manualPosition: group ? positions.get(group)?.get(key) : undefined,
             ...benchActivity(
               $personal,
               benchMembershipKey(row.connection || $connectionId, row.id),
@@ -323,116 +311,7 @@
       },
     });
   }
-  async function nameSection(sectionId?: string) {
-    const key = storageKey;
-    if (!key) return;
-    const current = $personal.sections.find((section) => section.id === sectionId);
-    const name = await prompt({
-      title: current ? m.bench_section_rename() : m.bench_section_new(),
-      field: { required: true, initialValue: current?.name ?? '' },
-    });
-    if (!name?.trim() || key !== storageKey) return;
-    changeSections({
-      ...$personal,
-      sections: current
-        ? $personal.sections.map((section) =>
-            section.id === sectionId ? { ...section, name: name.trim() } : section,
-          )
-        : [...$personal.sections, { id: crypto.randomUUID(), name: name.trim() }],
-    });
-  }
-  async function groupTitles(id: string, once: boolean) {
-    const before = $personal;
-    const current = before.sections.find((s) => s.id === id);
-    const account = storageKey;
-    if (!current || !account) return;
-    const title = once ? m.bench_once() : m.bench_rule();
-    const input = await prompt({
-      title,
-      field: {
-        label: m.bench_match(),
-        initialValue: current.match ?? '',
-        required: once || !current.match,
-      },
-    });
-    if (input === null || $personal !== before || account !== storageKey) return;
-    const match = input.trim();
-    if (once && !match) return;
-    const plan = () => {
-      const next = {
-        ...before,
-        memberships: { ...before.memberships },
-        sections: before.sections.map((s) =>
-          !once && s.id === id ? { ...s, match: match || undefined } : s,
-        ),
-      };
-      const items = [];
-      for (const row of ordered) {
-        const key = benchMembershipKey(row.connection || $connectionId, row.id);
-        const previous = resolveBenchSection(before, key, row);
-        if (
-          once &&
-          !row.pinned &&
-          !before.memberships[key] &&
-          previous !== id &&
-          row.title.toLowerCase().includes(match.toLowerCase())
-        )
-          next.memberships[key] = id;
-        const destination = resolveBenchSection(next, key, row);
-        if (previous === destination) continue;
-        const name =
-          next.sections.find((s) => s.id === destination)?.name ?? m.bench_section_default();
-        items.push({ key, label: row.title, detail: [row.host, name].filter(Boolean).join(' → ') });
-      }
-      return { next, items };
-    };
-    const { next, items } = plan();
-    const accepted = await confirm({
-      title: current.name + ' · ' + title,
-      description: match || m.bench_section_default(),
-      items,
-      confirmLabel: m.chat_shared_apply_label(),
-    });
-    if (!accepted || (once && !items.length)) return;
-    if (
-      account !== storageKey ||
-      before !== $personal ||
-      JSON.stringify(items) !== JSON.stringify(plan().items)
-    ) {
-      notify.error(m.bench_stale());
-      return;
-    }
-    changeSections(next);
-  }
-
-  function setWorkspaceOrder(sectionId: string, order?: string[]) {
-    changeSections({
-      ...$personal,
-      sections: $personal.sections.map((s) => (s.id === sectionId ? { ...s, order } : s)),
-    });
-  }
-  async function moveWorkspace(group: (typeof sections)[number], index: number, step: number) {
-    if (needle || !storageKey || !group.key.startsWith('custom:')) return;
-    const neighbor = group.rows[index + step];
-    if (!neighbor || order.waitingGroup(neighbor) !== order.waitingGroup(group.rows[index])) return;
-    const sectionId = group.key.slice(7);
-    const keys = group.rows.map((r) => benchMembershipKey(r.connection || $connectionId, r.id));
-    const previous = $personal.sections.find((s) => s.id === sectionId)?.order ?? [];
-    const next = [...new Set([...previous, ...keys])];
-    const key = keys[index];
-    const a = next.indexOf(key);
-    const b = next.indexOf(keys[index + step]);
-    [next[a], next[b]] = [next[b], next[a]];
-    setWorkspaceOrder(sectionId, next);
-    await tick();
-    const button = workspaceList?.querySelector<HTMLButtonElement>(
-      `button[data-bench-workspace="${CSS.escape(key)}"]`,
-    );
-    button?.focus({ preventScroll: true });
-    button?.scrollIntoView({ block: 'nearest' });
-  }
-  function assignSection(connection: string, workspace: string, section: string) {
-    const memberships = { ...$personal.memberships };
+  function handleRowAction(connection: string, workspace: string, section: string) {
     const key = benchMembershipKey(connection || $connectionId, workspace);
     if (section === 'snooze') {
       changeSections(toggleWorkspaceSnooze($personal, key, Date.now()));
@@ -443,9 +322,7 @@
       changeSections(toggleBenchPreference($personal, field, [key]));
       return;
     }
-    if (section) memberships[key] = section;
-    else delete memberships[key];
-    changeSections({ ...$personal, memberships });
+    onLabel(connection, workspace, section);
   }
   let grouped = $state(benchGroupByRepoPreference.read() ?? false);
   let collapsed = $state<string[]>(benchCollapsedPreference.read() ?? []);
@@ -455,44 +332,27 @@
     collapsed = collapsed.includes(key) ? collapsed.filter((k) => k !== key) : [...collapsed, key];
     benchCollapsedPreference.write(collapsed);
   }
-  // A parked pointer or a focused row must not block startup results.
-  let navigatingList = $state(false);
-  let settleTimer: ReturnType<typeof setTimeout> | undefined;
-  function holdList() {
-    navigatingList = true;
-    clearTimeout(settleTimer);
-    settleTimer = setTimeout(() => {
-      navigatingList = false;
-    }, 750);
-  }
-  onDestroy(() => clearTimeout(settleTimer));
+  const interaction = createListInteraction();
+  const { holdList } = interaction;
   const guard = $derived.by(() => {
-    // Explicit grouping and manual moves must take effect immediately.
-    void $personal.sections;
     void grouped;
     return createBenchListGuard();
   });
-  const visibleRows = $derived(guard(ordered, active && !needle && navigatingList));
+  const visibleRows = $derived(guard(ordered, active && !needle && interaction.active));
+  const labels = $derived(collectCustomWorkspaceLabels(visibleRows.map((row) => row.label)));
   const sections = $derived.by(() => {
     type Result = (typeof ordered)[number] & { matchAgent?: { id: string; name: string } };
     const groups = new Map<string, Result[]>();
     const labelDisplayNames = new Map<string, string>();
     groups.set('pinned', []);
-    for (const section of $personal.sections) groups.set('custom:' + section.id, []);
-    for (const label of collectCustomWorkspaceLabels(visibleRows.map((row) => row.label))) {
+
+    for (const label of labels) {
       const key = 'label:' + label.trim().toLocaleLowerCase();
       labelDisplayNames.set(key, label);
       groups.set(key, []);
     }
     for (const row of visibleRows) {
-      const assigned = resolveBenchSection(
-        $personal,
-        benchMembershipKey(row.connection || $connectionId, row.id),
-        row,
-      );
-      const custom = $personal.sections.find((section) => section.id === assigned);
-      const daemonLabel =
-        row.label && !isPinnedWorkspaceLabel(row.label) ? row.label.trim() : '';
+      const daemonLabel = row.label && !isPinnedWorkspaceLabel(row.label) ? row.label.trim() : '';
       let matchAgent: Result['matchAgent'];
       if (needle) {
         const matches = (name?: string | null) => name?.toLocaleLowerCase().includes(needle);
@@ -501,7 +361,7 @@
           row.host,
           row.repository,
           daemonLabel,
-          custom?.name,
+
           ...(row.connection ? [] : [localSearchName, $currentHost?.hostname, $currentHost?.label]),
         ].some(matches);
         if (!workspaceMatch) {
@@ -514,13 +374,11 @@
       }
       const key = row.pinned
         ? 'pinned'
-        : custom
-          ? 'custom:' + assigned
-          : daemonLabel
-            ? 'label:' + daemonLabel.toLocaleLowerCase()
-            : grouped
-              ? 'repo:' + row.repository
-              : 'all';
+        : daemonLabel
+          ? 'label:' + daemonLabel.toLocaleLowerCase()
+          : grouped
+            ? 'repo:' + row.repository
+            : 'all';
       const list = groups.get(key) ?? [];
       list.push(matchAgent ? { ...row, matchAgent } : row);
       groups.set(key, list);
@@ -528,16 +386,14 @@
     return Array.from(groups, ([key, rows]) => ({
       key,
       rows,
-      label: key.startsWith('custom:')
-        ? $personal.sections.find((section) => section.id === key.slice(7))!.name
-        : key.startsWith('label:')
-          ? (labelDisplayNames.get(key) ?? key.slice(6))
-          : key === 'pinned'
-            ? m.layout_activeCard_pinned_header()
-            : key === 'all'
-              ? m.home_tab_workspaces()
-              : key.slice(5) || m.layout_allCard_noRepository_label(),
-    })).filter((group) => group.rows.length || (!needle && group.key.startsWith('custom:')));
+      label: key.startsWith('label:')
+        ? (labelDisplayNames.get(key) ?? key.slice(6))
+        : key === 'pinned'
+          ? m.layout_activeCard_pinned_header()
+          : key === 'all'
+            ? m.home_tab_workspaces()
+            : key.slice(5) || m.layout_allCard_noRepository_label(),
+    })).filter((group) => group.rows.length);
   });
 
   let sidebarElement: HTMLElement;
@@ -791,15 +647,6 @@
       <span class="truncate">{unavailable.join(', ')}</span> · {m.devConsole_disconnected_label()}
     </Button>
   {/if}
-  <Button
-    variant="ghost"
-    size="sm"
-    class="justify-start gap-2"
-    disabled={!storageKey}
-    onclick={() => void nameSection()}
-  >
-    <Fa icon={faPlus} size="xs" />{m.bench_section_new()}
-  </Button>
   <nav
     bind:this={workspaceList}
     onpointermove={holdList}
@@ -812,7 +659,7 @@
   >
     {#each sections as section (section.key)}
       {@const expanded = Boolean(needle) || !collapsed.includes(section.key)}
-      <div class="relative" class:pr-7={section.key.startsWith('custom:')}>
+      <div class="relative">
         <Button
           variant="ghost"
           size="sm"
@@ -827,88 +674,12 @@
               class="ml-auto size-1.5 rounded-full bg-foreground"
             ></span>{/if}
         </Button>
-        {#if section.key.startsWith('custom:')}
-          {@const sectionId = section.key.slice(7)}
-          {@const keys = section.rows.map((row) =>
-            benchMembershipKey(row.connection || $connectionId, row.id),
-          )}
-          {@const bulk = (['following', 'muted'] as const).map((field) => {
-            const count = keys.filter((key) => $personal[field]?.[key]).length;
-            return {
-              id: field,
-              kind: 'checkbox' as const,
-              label: field === 'following' ? m.bench_section_follow() : m.bench_section_mute(),
-              checked: count === keys.length,
-              indeterminate: count > 0 && count < keys.length,
-              closeOnSelect: true,
-            };
-          })}
-          <div class="absolute right-0 bottom-0">
-            <ActionMenu
-              ariaLabel={m.bench_section_menu()}
-              actions={[
-                { id: 'rename', kind: 'action', label: m.bench_section_rename() },
-                { id: 'once', kind: 'action', label: m.bench_once() },
-                { id: 'rule', kind: 'action', label: m.bench_rule() },
-                ...(!needle && keys.length && storageKey ? bulk : []),
-                ...(!needle && positions.get(sectionId)?.size
-                  ? [{ id: 'recent', kind: 'action' as const, label: m.bench_recent_order() }]
-                  : []),
-                {
-                  id: 'up',
-                  kind: 'action',
-                  label: m.bench_section_up(),
-                  disabled: $personal.sections[0]?.id === sectionId,
-                },
-                {
-                  id: 'down',
-                  kind: 'action',
-                  label: m.bench_section_down(),
-                  disabled: $personal.sections.at(-1)?.id === sectionId,
-                },
-                {
-                  id: 'delete',
-                  kind: 'action',
-                  label: m.bench_section_delete(),
-                  destructive: true,
-                },
-              ]}
-              onAction={(action) => {
-                if (action === 'recent') setWorkspaceOrder(sectionId);
-                else if (action === 'rename') void nameSection(sectionId);
-                else if (action === 'following' || action === 'muted') {
-                  if (!needle && storageKey)
-                    changeSections(toggleBenchPreference($personal, action, keys));
-                } else if (action === 'once' || action === 'rule')
-                  void groupTitles(sectionId, action === 'once');
-                else if (action === 'delete')
-                  changeSections(removeBenchSection($personal, sectionId));
-                else
-                  changeSections(moveBenchSection($personal, sectionId, action === 'up' ? -1 : 1));
-              }}
-            >
-              {#snippet trigger({ props })}
-                <Button
-                  {...props}
-                  variant="ghost"
-                  size="icon-compact"
-                  aria-label={m.bench_section_menu()}><Fa icon={faEllipsis} size="sm" /></Button
-                >
-              {/snippet}
-            </ActionMenu>
-          </div>
-        {/if}
       </div>
       {#if expanded}
-        {#each section.rows as row, index (JSON.stringify([row.connection, row.id]))}
+        {#each section.rows as row (JSON.stringify([row.connection, row.id]))}
           {@const status = resolveWorkspaceStatusState(row.status)}
           {@const selected = !row.connection && view === 'workspace' && row.id === workspaceId}
           {@const membership = benchMembershipKey(row.connection || $connectionId, row.id)}
-          {@const manual = $personal.memberships[membership]}
-          {@const rule =
-            !manual && section.key.startsWith('custom:')
-              ? $personal.sections.find((s) => s.id === section.key.slice(7))?.match
-              : undefined}
           {@const until = $personal.snoozedUntil?.[membership]}
           <div
             class="group/row relative flex items-center [&>:first-child]:min-w-0 [&>:first-child]:flex-1"
@@ -966,19 +737,8 @@
             >
               {#if storageKey}
                 <ActionMenu
-                  ariaLabel={m.bench_section_menu()}
+                  ariaLabel={m.home_workspaceLabel_menu_label()}
                   actions={[
-                    ...(!needle && section.key.startsWith('custom:') && section.rows.length > 1
-                      ? [-1, 1].map((step) => ({
-                          id: step === -1 ? 'move-up' : 'move-down',
-                          kind: 'action' as const,
-                          label: step === -1 ? m.bench_section_up() : m.bench_section_down(),
-                          disabled:
-                            !section.rows[index + step] ||
-                            order.waitingGroup(section.rows[index + step]) !==
-                              order.waitingGroup(row),
-                        }))
-                      : []),
                     {
                       id: 'follow',
                       kind: 'checkbox',
@@ -996,32 +756,14 @@
                       kind: 'action',
                       label: until ? m.bench_inbox_resume() : m.bench_inbox_snooze(),
                     },
-                    ...(rule
-                      ? [
-                          {
-                            id: 'rule-source',
-                            kind: 'label' as const,
-                            label: m.bench_match() + ' · ' + rule,
-                          },
-                        ]
-                      : []),
-                    {
-                      id: '',
-                      kind: 'checkbox',
-                      label: m.bench_section_default(),
-                      checked: !manual,
-                    },
-                    ...$personal.sections.map((section) => ({
-                      id: section.id,
-                      kind: 'checkbox' as const,
-                      label: section.name,
-                      checked: manual === section.id,
-                    })),
+                    ...benchLabelItems(labels, row.label).map((item) =>
+                      'checked' in item
+                        ? { ...item, kind: 'checkbox' as const }
+                        : { ...item, kind: 'action' as const },
+                    ),
                   ]}
                   onAction={(action) => {
-                    if (action === 'move-up' || action === 'move-down')
-                      void moveWorkspace(section, index, action === 'move-up' ? -1 : 1);
-                    else assignSection(row.connection, row.id, action);
+                    handleRowAction(row.connection, row.id, action);
                   }}
                 >
                   {#snippet trigger({ props })}
@@ -1029,7 +771,8 @@
                       {...props}
                       variant="ghost"
                       size="icon-compact"
-                      aria-label={m.bench_section_menu()}><Fa icon={faEllipsis} size="sm" /></Button
+                      aria-label={m.home_workspaceLabel_menu_label()}
+                      ><Fa icon={faEllipsis} size="sm" /></Button
                     >
                   {/snippet}
                 </ActionMenu>

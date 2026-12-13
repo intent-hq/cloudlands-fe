@@ -962,7 +962,9 @@ export const BenchActionSchema = z.discriminatedUnion('type', [
     })
     .strict(),
   z.object({ type: z.literal('setView'), view: z.enum(['assistant', 'inbox', 'later']) }).strict(),
-  z.object({ type: z.literal('setSidebarWidth'), width: z.number().finite().min(100).max(1200) }).strict(),
+  z
+    .object({ type: z.literal('setSidebarWidth'), width: z.number().finite().min(100).max(1200) })
+    .strict(),
   z.object({ type: z.literal('newWorkspace') }).strict(),
   z.object({ type: z.literal('openSettings') }).strict(),
   z.object({ type: z.literal('zoomToggle') }).strict(),
@@ -977,7 +979,6 @@ export const BenchActionSchema = z.discriminatedUnion('type', [
       workspaceId: z.string().min(1).max(256),
     })
     .strict(),
-  z.object({ type: z.literal('newSection') }).strict(),
   z
     .object({
       type: z.literal('openWorkspaceMenu'),
@@ -985,16 +986,7 @@ export const BenchActionSchema = z.discriminatedUnion('type', [
       workspaceId: z.string().min(1).max(256),
       x: z.number().finite(),
       y: z.number().finite(),
-      items: z.array(BenchNativeMenuItemSchema).max(100),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('openSectionMenu'),
-      sectionId: z.string().min(1).max(256),
-      x: z.number().finite(),
-      y: z.number().finite(),
-      items: z.array(BenchNativeMenuItemSchema).max(100),
+      items: z.array(BenchNativeMenuItemSchema).max(2010),
     })
     .strict(),
 ]);
@@ -1407,6 +1399,11 @@ export const ConnectionsRotateSecretSchema = z.object({
 export const ConnectionsForgetSchema = z.object({
   id: z.string().min(1, 'Connection ID is required'),
 });
+
+export const BenchSetLabelSchema = ConnectionsForgetSchema.extend({
+  workspaceId: z.string().min(1).max(256),
+  label: z.string().trim().min(1).max(128).nullable(),
+}).strict();
 
 export const BenchWorkspacesSchema = ConnectionsForgetSchema.extend({
   summaryOnly: z.boolean().optional(),

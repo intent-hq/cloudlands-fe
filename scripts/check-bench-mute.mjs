@@ -15,7 +15,7 @@ export default async function checkBenchMute({ page }) {
     await current.hover({ timeout: 12000 });
     await current
       .locator('xpath=ancestor::div[contains(@class,"group/row")]')
-      .getByRole('button', { name: 'Section options' })
+      .getByRole('button', { name: 'Label' })
       .click({ timeout: 5000 });
     await mute.waitFor({ timeout: 5000 });
   };

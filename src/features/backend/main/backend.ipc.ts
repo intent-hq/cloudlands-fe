@@ -225,6 +225,7 @@ import {
 import {
   ConnectionsAddSchema,
   ConnectionsCaptureFingerprintSchema,
+  BenchSetLabelSchema,
   BenchWorkspacesSchema,
   ConnectionsForgetSchema,
   ConnectionsGetTunnelSchema,
@@ -5986,6 +5987,50 @@ function registerConnectionsHandlers(): void {
     }
   };
   benchWorkspacesFetcher = loadBenchWorkspaces;
+  ipcMain.handle(
+    CONNECTIONS.BENCH_SET_LABEL,
+    createValidatedHandler(
+      BenchSetLabelSchema,
+      async (event, { id, workspaceId, label }) => {
+        const source = getBackendIdForWebContents(event.sender);
+        const saved = await connectionsStore.list();
+        if (
+          !source ||
+          source === id ||
+          !saved.some((c) => c.id === source) ||
+          !saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)
+        )
+          throw new Error('Unknown Bench machine');
+        const held = getBackendClientForConnection(id);
+        const client = await assistantRelayDeps.clientFor(id);
+        try {
+          const caps = await client.request<{ workspaceLabels?: number }>(
+            'system.capabilities',
+            {},
+            { timeoutMs: 10000 },
+          );
+          if (caps.workspaceLabels !== 1) throw new Error('Workspace labels unavailable');
+          const { workspace } = await client.request<{
+            workspace: { id: string; label?: string | null };
+          }>('workspace.update', { workspaceId, label }, { timeoutMs: 10000 });
+          if (workspace.id !== workspaceId || (workspace.label ?? null) !== label)
+            throw new Error('Workspace label was not saved');
+          const { updateBenchRemoteLabel } = await import('../../../main/machine-rail');
+          updateBenchRemoteLabel(id, workspaceId, label);
+          return true;
+        } finally {
+          if (
+            !held &&
+            id !== LOCAL_CONNECTION_ID &&
+            !isMachineInUse(id) &&
+            getBackendClientForConnection(id) === client
+          )
+            disconnectBackendClient(id);
+        }
+      },
+      CONNECTIONS.BENCH_SET_LABEL,
+    ),
+  );
 
   ipcMain.handle(
     CONNECTIONS.BENCH_WORKSPACES,

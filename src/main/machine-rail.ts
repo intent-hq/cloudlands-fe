@@ -179,6 +179,21 @@ const benchRemoteCache = new Map<
   string,
   { rows: BenchSidebarRow[]; host: string; updatedAt: number; retryAfter: number }
 >();
+export function updateBenchRemoteLabel(id: string, workspaceId: string, label: string | null) {
+  const apply = (rows: BenchSidebarRow[]) =>
+    rows.map((row) =>
+      row.id === workspaceId ? { ...row, label, pinned: label === 'pinned' } : row,
+    );
+  const cached = benchRemoteCache.get(id);
+  if (cached) cached.rows = apply(cached.rows);
+  for (const frame of getAppWindows()) {
+    if (frame.isDestroyed() || !benchWindows.has(frame)) continue;
+    const view = viewsOf(frame).get(id)?.webContents;
+    const report = view && benchReports.get(view);
+    if (view && report) benchReports.set(view, { ...report, rows: apply(report.rows) });
+    pushFrameBench(frame);
+  }
+}
 const benchRemotePending = new Set<string>();
 const benchRemoteUnavailable = new Map<string, string>();
 const benchPollTimers = new WeakMap<BrowserWindowType, ReturnType<typeof setInterval>>();
@@ -465,13 +480,8 @@ function buildFrameBenchSnapshot(
   }
 
   const shownConnectionId =
-    optimistic?.connectionId ||
-    rail.selectedId ||
-    shownReport?.connectionId ||
-    LOCAL_CONNECTION_ID;
-  const eligible = directory.connections.filter(
-    (c) => c.daemonMode !== 'node' && !c.displayOnly,
-  );
+    optimistic?.connectionId || rail.selectedId || shownReport?.connectionId || LOCAL_CONNECTION_ID;
+  const eligible = directory.connections.filter((c) => c.daemonMode !== 'node' && !c.displayOnly);
   const liveByConnection = new Map<string, BenchRendererReport>();
   for (const [id, view] of viewsOf(window)) {
     if (view.webContents.isDestroyed()) continue;
@@ -667,7 +677,12 @@ function pushBackdrop(window: BrowserWindowType): void {
  * while the rail lab is on or this window is in Bench mode.
  */
 function ensureFramePage(window: BrowserWindowType): void {
-  if ((!isMachineRailEnabled() && !benchWindows.has(window)) || window.isDestroyed() || !isFrameWindow(window)) return;
+  if (
+    (!isMachineRailEnabled() && !benchWindows.has(window)) ||
+    window.isDestroyed() ||
+    !isFrameWindow(window)
+  )
+    return;
   const page = window.webContents;
   if (page.isDestroyed() || page.getURL() !== '' || framePageState.get(window) === 'loaded') return;
   const load = (): void => {
@@ -2051,8 +2066,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
           case 'zoomToggle':
           case 'newBrowser':
           case 'newTerminal':
-          case 'toggleVoice':
-          case 'newSection': {
+          case 'toggleVoice': {
             sendBenchCommand(window, { type: action.type }, shown);
             return { ok: true };
           }
@@ -2084,31 +2098,6 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
                         type: 'workspaceMenuAction',
                         connection: action.connection,
                         workspaceId: action.workspaceId,
-                        action: item.id,
-                      });
-                    },
-                  },
-            );
-            Menu.buildFromTemplate(template).popup({
-              window,
-              x: Math.round(action.x),
-              y: Math.round(action.y),
-            });
-            return { ok: true };
-          }
-          case 'openSectionMenu': {
-            const template: MenuItemConstructorOptions[] = action.items.map((item) =>
-              item.separator
-                ? { type: 'separator' }
-                : {
-                    label: item.label,
-                    type: item.checked !== undefined ? 'checkbox' : 'normal',
-                    checked: item.checked,
-                    enabled: item.enabled ?? true,
-                    click: () => {
-                      sendBenchCommand(window, {
-                        type: 'sectionMenuAction',
-                        sectionId: action.sectionId,
                         action: item.id,
                       });
                     },

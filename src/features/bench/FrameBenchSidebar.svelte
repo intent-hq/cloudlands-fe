@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { createListInteraction } from './bench-list-interaction.svelte';
+  import { benchLabelItems } from './bench-labels';
   import { onMount, tick } from 'svelte';
   import Fa from 'svelte-fa';
   import {
@@ -44,7 +46,6 @@
     benchActivity,
     benchMembershipKey,
     initialBenchSectionsState,
-    resolveBenchSection,
     type BenchSectionsState,
   } from './bench-sections-slice';
   import {
@@ -76,9 +77,6 @@
   let sidebarWidth = $state(benchSidebarWidthPreference.read() ?? BENCH_SIDEBAR_DEFAULT_WIDTH);
   let resizing = $state(false);
   let stopResize: (() => void) | undefined;
-
-  let pointerInside = $state(false);
-  let keyboardInside = $state(false);
 
   const storageKey = $derived(
     snapshot.principalId ? 'bench.sections:' + snapshot.principalId : null,
@@ -251,23 +249,13 @@
   }
 
   const order = createBenchOrder();
-  const positions = $derived(
-    new Map(
-      personal.sections.map(
-        (section) =>
-          [section.id, new Map(section.order?.map((key, index) => [key, index]))] as const,
-      ),
-    ),
-  );
   const ordered = $derived(
     order(
       snapshot.rows.map((row) => {
         const key = benchMembershipKey(row.connection, row.id);
-        const group = row.pinned ? undefined : resolveBenchSection(personal, key, row);
         return {
           ...row,
           created: row.created ?? 0,
-          manualPosition: group ? positions.get(group)?.get(key) : undefined,
           ...benchActivity(personal, key, row.waiting),
         };
       }),
@@ -276,43 +264,31 @@
   );
 
   const needle = $derived(query.trim().toLocaleLowerCase());
+  const interaction = createListInteraction();
+  const { holdList } = interaction;
   const guard = $derived.by(() => {
-    void personal.sections;
     void grouped;
     return createBenchListGuard();
   });
-  const visibleRows = $derived(guard(ordered, !needle && (pointerInside || keyboardInside)));
+  const visibleRows = $derived(guard(ordered, !needle && interaction.active));
 
+  const labels = $derived(collectCustomWorkspaceLabels(visibleRows.map((row) => row.label)));
   const sections = $derived.by(() => {
     type Result = (typeof ordered)[number] & { matchAgent?: { id: string; name: string } };
     const groups = new Map<string, Result[]>();
     const labelDisplayNames = new Map<string, string>();
     groups.set('pinned', []);
-    for (const section of personal.sections) groups.set('custom:' + section.id, []);
-    for (const label of collectCustomWorkspaceLabels(visibleRows.map((row) => row.label))) {
+    for (const label of labels) {
       const key = 'label:' + label.trim().toLocaleLowerCase();
       labelDisplayNames.set(key, label);
       groups.set(key, []);
     }
     for (const row of visibleRows) {
-      const assigned = resolveBenchSection(
-        personal,
-        benchMembershipKey(row.connection, row.id),
-        row,
-      );
-      const custom = personal.sections.find((section) => section.id === assigned);
-      const daemonLabel =
-        row.label && !isPinnedWorkspaceLabel(row.label) ? row.label.trim() : '';
+      const daemonLabel = row.label && !isPinnedWorkspaceLabel(row.label) ? row.label.trim() : '';
       let matchAgent: Result['matchAgent'];
       if (needle) {
         const matches = (name?: string | null) => name?.toLocaleLowerCase().includes(needle);
-        const workspaceMatch = [
-          row.title,
-          row.host,
-          row.repository,
-          daemonLabel,
-          custom?.name,
-        ].some(matches);
+        const workspaceMatch = [row.title, row.host, row.repository, daemonLabel].some(matches);
         if (!workspaceMatch) {
           if (!row.agents.some(matches)) continue;
           if (row.directAgents) {
@@ -323,13 +299,11 @@
       }
       const key = row.pinned
         ? 'pinned'
-        : custom
-          ? 'custom:' + assigned
-          : daemonLabel
-            ? 'label:' + daemonLabel.toLocaleLowerCase()
-            : grouped
-              ? 'repo:' + row.repository
-              : 'all';
+        : daemonLabel
+          ? 'label:' + daemonLabel.toLocaleLowerCase()
+          : grouped
+            ? 'repo:' + row.repository
+            : 'all';
       const list = groups.get(key) ?? [];
       list.push(matchAgent ? { ...row, matchAgent } : row);
       groups.set(key, list);
@@ -337,16 +311,14 @@
     return Array.from(groups, ([key, rows]) => ({
       key,
       rows,
-      label: key.startsWith('custom:')
-        ? personal.sections.find((section) => section.id === key.slice(7))!.name
-        : key.startsWith('label:')
-          ? (labelDisplayNames.get(key) ?? key.slice(6))
-          : key === 'pinned'
-            ? m.layout_activeCard_pinned_header()
-            : key === 'all'
-              ? m.home_tab_workspaces()
-              : key.slice(5) || m.layout_allCard_noRepository_label(),
-    })).filter((group) => group.rows.length || (!needle && group.key.startsWith('custom:')));
+      label: key.startsWith('label:')
+        ? (labelDisplayNames.get(key) ?? key.slice(6))
+        : key === 'pinned'
+          ? m.layout_activeCard_pinned_header()
+          : key === 'all'
+            ? m.home_tab_workspaces()
+            : key.slice(5) || m.layout_allCard_noRepository_label(),
+    })).filter((group) => group.rows.length);
   });
 
   async function handleSearchKey(event: KeyboardEvent) {
@@ -388,94 +360,23 @@
     searchRow?.querySelector('button')?.focus();
   }
 
-  function openWorkspaceMenu(
-    event: MouseEvent,
-    section: (typeof sections)[number],
-    row: (typeof sections)[number]['rows'][number],
-    index: number,
-  ) {
+  function openWorkspaceMenu(event: MouseEvent, row: (typeof sections)[number]['rows'][number]) {
     event.stopPropagation();
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const membership = benchMembershipKey(row.connection, row.id);
-    const manual = personal.memberships[membership];
+
     const until = personal.snoozedUntil?.[membership];
     const items: Extract<FrameBenchAction, { type: 'openWorkspaceMenu' }>['items'] = [
-      ...(!needle && section.key.startsWith('custom:') && section.rows.length > 1
-        ? [-1, 1].map((step) => ({
-            id: step === -1 ? 'move-up' : 'move-down',
-            label: step === -1 ? m.bench_section_up() : m.bench_section_down(),
-            enabled:
-              Boolean(section.rows[index + step]) &&
-              order.waitingGroup(section.rows[index + step]) === order.waitingGroup(row),
-          }))
-        : []),
       { id: 'follow', label: m.bench_follow(), checked: !!personal.following?.[membership] },
       { id: 'mute', label: m.bench_mute(), checked: row.muted },
       { id: 'snooze', label: until ? m.bench_inbox_resume() : m.bench_inbox_snooze() },
-      ...(personal.sections.length
-        ? [
-            { id: 'sep-sections', label: '', separator: true },
-            { id: '', label: m.bench_section_default(), checked: !manual },
-            ...personal.sections.map((s) => ({
-              id: s.id,
-              label: s.name,
-              checked: manual === s.id,
-            })),
-          ]
-        : []),
+      { id: 'sep-labels', label: '', separator: true },
+      ...benchLabelItems(labels, row.label).slice(0, 2002),
     ];
     onAction({
       type: 'openWorkspaceMenu',
       connection: row.connection,
       workspaceId: row.id,
-      x: rect.right,
-      y: rect.bottom,
-      items,
-    });
-  }
-
-  function openSectionMenu(event: MouseEvent, section: (typeof sections)[number]) {
-    event.stopPropagation();
-    const sectionId = section.key.slice(7);
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const keys = section.rows.map((r) => benchMembershipKey(r.connection, r.id));
-    const items: Extract<FrameBenchAction, { type: 'openSectionMenu' }>['items'] = [
-      { id: 'rename', label: m.bench_section_rename() },
-      { id: 'once', label: m.bench_once() },
-      { id: 'rule', label: m.bench_rule() },
-      ...(!needle && keys.length && storageKey
-        ? [
-            {
-              id: 'following',
-              label: m.bench_section_follow(),
-              checked: keys.every((k) => personal.following?.[k]),
-            },
-            {
-              id: 'muted',
-              label: m.bench_section_mute(),
-              checked: keys.every((k) => personal.muted?.[k]),
-            },
-          ]
-        : []),
-      ...(!needle && positions.get(sectionId)?.size
-        ? [{ id: 'recent', label: m.bench_recent_order() }]
-        : []),
-      { id: 'sep-order', label: '', separator: true },
-      {
-        id: 'up',
-        label: m.bench_section_up(),
-        enabled: personal.sections[0]?.id !== sectionId,
-      },
-      {
-        id: 'down',
-        label: m.bench_section_down(),
-        enabled: personal.sections.at(-1)?.id !== sectionId,
-      },
-      { id: 'delete', label: m.bench_section_delete() },
-    ];
-    onAction({
-      type: 'openSectionMenu',
-      sectionId,
       x: rect.right,
       y: rect.bottom,
       items,
@@ -591,30 +492,19 @@
     </Button>
   {/if}
 
-  <Button
-    variant="ghost"
-    size="sm"
-    class="justify-start gap-2"
-    disabled={!storageKey}
-    onclick={() => onAction({ type: 'newSection' })}
-  >
-    <Fa icon={faPlus} size="xs" />{m.bench_section_new()}
-  </Button>
-
   <nav
     bind:this={workspaceList}
-    onpointerenter={() => (pointerInside = true)}
-    onpointerleave={() => (pointerInside = false)}
-    onfocusin={() => (keyboardInside = true)}
-    onfocusout={(event) =>
-      (keyboardInside =
-        event.relatedTarget instanceof Node && workspaceList.contains(event.relatedTarget))}
+    onpointermove={holdList}
+    onpointerdown={holdList}
+    onfocusin={holdList}
+    onkeydown={holdList}
+    onwheel={holdList}
     class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
     aria-label={m.home_tab_workspaces()}
   >
     {#each sections as section (section.key)}
       {@const expanded = Boolean(needle) || !collapsed.includes(section.key)}
-      <div class="relative" class:pr-7={section.key.startsWith('custom:')}>
+      <div class="relative">
         <Button
           variant="ghost"
           size="sm"
@@ -629,21 +519,9 @@
             <span class="ml-auto size-1.5 rounded-full bg-foreground"></span>
           {/if}
         </Button>
-        {#if section.key.startsWith('custom:')}
-          <div class="absolute right-0 bottom-0">
-            <Button
-              variant="ghost"
-              size="icon-compact"
-              aria-label={m.bench_section_menu()}
-              onclick={(event) => openSectionMenu(event, section)}
-            >
-              <Fa icon={faEllipsis} size="sm" />
-            </Button>
-          </div>
-        {/if}
       </div>
       {#if expanded}
-        {#each section.rows as row, index (JSON.stringify([row.connection, row.id]))}
+        {#each section.rows as row (JSON.stringify([row.connection, row.id]))}
           {@const current =
             snapshot.view === 'workspace' &&
             row.connection === snapshot.shownConnectionId &&
@@ -682,16 +560,26 @@
                 {/if}
               </span>
               {#if snapshot.multiMachine && row.host}
-                <span class="ml-auto max-w-[36%] shrink-0 truncate text-xs font-normal text-muted-foreground">
+                <span
+                  class="ml-auto max-w-[36%] shrink-0 truncate text-xs font-normal text-muted-foreground"
+                >
                   {row.host}
                 </span>
               {/if}
               {#if row.muted}
-                <span class="shrink-0 text-muted-foreground {snapshot.multiMachine && row.host ? '' : 'ml-auto'}">
+                <span
+                  class="shrink-0 text-muted-foreground {snapshot.multiMachine && row.host
+                    ? ''
+                    : 'ml-auto'}"
+                >
                   <Fa icon={faBellSlash} size="xs" />
                 </span>
               {:else if until}
-                <span class="shrink-0 text-muted-foreground {snapshot.multiMachine && row.host ? '' : 'ml-auto'}">
+                <span
+                  class="shrink-0 text-muted-foreground {snapshot.multiMachine && row.host
+                    ? ''
+                    : 'ml-auto'}"
+                >
                   <Fa icon={faClock} size="xs" />
                 </span>
               {:else}
@@ -710,8 +598,8 @@
                 <Button
                   variant="ghost"
                   size="icon-compact"
-                  aria-label={m.bench_section_menu()}
-                  onclick={(event) => openWorkspaceMenu(event, section, row, index)}
+                  aria-label={m.home_workspaceLabel_menu_label()}
+                  onclick={(event) => openWorkspaceMenu(event, row)}
                 >
                   <Fa icon={faEllipsis} size="sm" />
                 </Button>

@@ -110,21 +110,19 @@ export type FrameBenchAction =
   | { type: 'toggleVoice' }
   | { type: 'reconnectRemote' }
   | { type: 'togglePin'; connection: string; workspaceId: string }
-  | { type: 'newSection' }
   | {
       type: 'openWorkspaceMenu';
       connection: string;
       workspaceId: string;
       x: number;
       y: number;
-      items: { id: string; label: string; checked?: boolean; enabled?: boolean; separator?: boolean }[];
-    }
-  | {
-      type: 'openSectionMenu';
-      sectionId: string;
-      x: number;
-      y: number;
-      items: { id: string; label: string; checked?: boolean; enabled?: boolean; separator?: boolean }[];
+      items: {
+        id: string;
+        label: string;
+        checked?: boolean;
+        enabled?: boolean;
+        separator?: boolean;
+      }[];
     };
 
 export type BenchFrameCommand =
@@ -137,9 +135,7 @@ export type BenchFrameCommand =
   | { type: 'newTerminal' }
   | { type: 'toggleVoice' }
   | { type: 'togglePin'; workspaceId: string }
-  | { type: 'newSection' }
-  | { type: 'workspaceMenuAction'; connection: string; workspaceId: string; action: string }
-  | { type: 'sectionMenuAction'; sectionId: string; action: string };
+  | { type: 'workspaceMenuAction'; connection: string; workspaceId: string; action: string };
 
 export function benchRepository(workspace: {
   repositoryOwner?: string | null;

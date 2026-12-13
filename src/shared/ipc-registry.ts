@@ -1313,6 +1313,7 @@ export const IPC_CHANNELS = {
     ),
     // Assistant workspace cards that name another machine: read the
     // workspaces, and open one (adding the machine to the window's rail).
+    BENCH_SET_LABEL: 'connections:bench-set-label',
     BENCH_WORKSPACES: forwarded('connections:bench-workspaces', () => []),
     WORKSPACE_CARDS: forwarded('connections:workspace-cards', unknownBackend),
     OPEN_WORKSPACE: forwarded('connections:open-workspace', unknownBackend),

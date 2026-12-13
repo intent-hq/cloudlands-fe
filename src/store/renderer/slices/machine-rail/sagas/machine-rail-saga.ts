@@ -11,6 +11,9 @@ import { takeLatestFromSelector, type SelectorChannelPayload } from '@themislib/
 import { buffers, eventChannel, type EventChannel } from 'redux-saga';
 import { call, fork, put, select, take, takeEvery, takeLatest } from 'typed-redux-saga';
 
+import { benchReportRequested, benchLabelRequested } from '../machine-rail-slice';
+import { deliverBenchCommand } from '$features/bench/bench-bridge';
+import type { BenchFrameCommand } from '$shared/types/bench';
 import { startSplashGate } from '$features/backend/splash-gate';
 import { notify } from '$lib/components/patterns/notify';
 import { createLogger } from '$lib/utils/client-logger';
@@ -407,6 +410,37 @@ export function* machineRailSaga() {
   // The rail needs main-owned views: it exists in the desktop app only.
   if (!getApi()?.on) return;
 
+  const commands = eventChannel<BenchFrameCommand>((emit) => {
+    const api = getApi();
+    if (!api?.on) return () => {};
+    const channel = IPC_CHANNELS.MACHINE_RAIL.BENCH_COMMAND;
+    const id = api.on(channel, (command: BenchFrameCommand) => emit(command));
+    return () => api.offById(channel, id);
+  }, buffers.expanding<BenchFrameCommand>());
+  yield* fork(function* () {
+    try {
+      while (true) deliverBenchCommand(yield* take(commands));
+    } finally {
+      commands.close();
+    }
+  });
+  yield* takeEvery(benchReportRequested, function* ({ payload: [report] }) {
+    try {
+      yield* call(async () => getApi()?.invoke(IPC_CHANNELS.MACHINE_RAIL.BENCH_REPORT, report));
+    } catch {
+      /* The frame may have closed. */
+    }
+  });
+  yield* takeEvery(benchLabelRequested, function* ({ payload: [id, workspaceId, label] }) {
+    try {
+      const saved = yield* call(async () =>
+        getApi()?.invoke(IPC_CHANNELS.CONNECTIONS.BENCH_SET_LABEL, { id, workspaceId, label }),
+      );
+      if (!saved) throw new Error('Label update failed');
+    } catch {
+      notify.error(m.workspace_client_updateFailed_error());
+    }
+  });
   yield* takeLatestFromSelector(selectIsRailMachineShown, shownWorker);
   yield* takeLatestFromSelector(selectRailBackdropInputs, backdropWorker);
   yield* takeLatest(createScrimChannel(), scrimWorker);

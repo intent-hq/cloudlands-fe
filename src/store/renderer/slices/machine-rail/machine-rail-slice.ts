@@ -71,3 +71,10 @@ machineRailReducer.with(machineRailPopupCommandReceived, (state, { payload: [com
   ...state,
   popupEvent: { seq: (state.popupEvent?.seq ?? 0) + 1, command },
 }));
+
+export const benchReportRequested = createAction<
+  [report: import('$shared/types/bench').BenchRendererReport]
+>('machineRail/benchReportRequested');
+export const benchLabelRequested = createAction<
+  [id: string, workspaceId: string, label: string | null]
+>('machineRail/benchLabelRequested');

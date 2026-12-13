@@ -83,26 +83,23 @@ export default async function checkBenchSearch({ page }) {
     .waitFor({ timeout: 10000 });
   console.log('Local search, result focus, Escape, no matches and workspace opening passed');
   assert.equal(await field.count(), 0);
-  const sectionName = 'Search fixture';
-  await sidebar.getByRole('button', { name: 'New section', exact: true }).click();
-  const prompt = page.locator('[role=dialog] input');
-  await prompt.fill(sectionName);
-  await prompt.press('Enter');
-  const heading = sidebar.getByRole('button', { name: sectionName, exact: true });
-  await heading.waitFor({ timeout: 5000 });
+  const labelName = 'Search fixture';
   const current = sidebar.locator('nav [aria-current=page]');
   await current.hover();
   await current
     .locator('xpath=ancestor::div[contains(@class,"group/row")]')
-    .getByRole('button', { name: 'Section options' })
+    .getByRole('button', { name: 'Label' })
     .click();
-  const assign = page.getByRole('menuitemcheckbox', { name: sectionName });
-  await assign.click();
-  if (await assign.isVisible()) await page.keyboard.press('Escape');
+  await page.getByRole('menuitem', { name: 'New label…', exact: true }).click();
+  const prompt = page.locator('[role=dialog] input');
+  await prompt.fill(labelName);
+  await prompt.press('Enter');
+  const heading = sidebar.getByRole('button', { name: labelName, exact: true });
+  await heading.waitFor({ timeout: 5000 });
   await heading.click();
   await current.waitFor({ state: 'detached', timeout: 5000 });
   await search.click();
-  await field.fill(sectionName.toLowerCase());
+  await field.fill(labelName.toLowerCase());
   await current.waitFor({ timeout: 5000 });
   assert.equal(await rows.count(), 1);
   assert.equal(await current.getAttribute('title'), original);
@@ -111,7 +108,7 @@ export default async function checkBenchSearch({ page }) {
   assert.equal(await heading.getAttribute('aria-expanded'), 'false');
   await heading.click();
   await current.waitFor({ timeout: 5000 });
-  console.log('Section search revealed its workspace and Escape restored the collapsed section');
+  console.log('Label search revealed its workspace and Escape restored the collapsed section');
   const nav = sidebar.locator('nav');
   const limit = await page.addStyleTag({
     content: '[data-bench] aside nav:has([data-bench-workspace]) { max-height: 70px; }',

@@ -3,7 +3,12 @@ import { isBenchDirectAgent } from './bench-direct-agent';
 import type { RemoteRow } from './bench-remote';
 import { benchRepository, type BenchSummary } from '$shared/types/bench';
 import { store } from '$store/renderer/store';
-import { WorkspaceStatus, type AgentMessage, type AgentSession, type Workspace } from '$shared/types';
+import {
+  WorkspaceStatus,
+  type AgentMessage,
+  type AgentSession,
+  type Workspace,
+} from '$shared/types';
 import { selectWorkspaceItems } from '$store/renderer/slices/workspace/workspace-selectors';
 import {
   selectAllWorkspaceAgents,
@@ -15,13 +20,7 @@ import { getHomeAttentionRequests } from '$features/home/home-attention';
 import { isPinnedWorkspaceLabel } from '$store/renderer/slices/sidebar-nav/workspace-labels';
 
 export type BenchInboxKind =
-  | 'approval'
-  | 'question'
-  | 'discussion'
-  | 'blocker'
-  | 'failed'
-  | 'unread'
-  | 'update';
+  'approval' | 'question' | 'discussion' | 'blocker' | 'failed' | 'unread' | 'update';
 
 export interface BenchInboxEvent {
   id: string;
@@ -161,7 +160,9 @@ export const selectBenchInbox = store.createSelector((state) => {
       const directAgents = selectForegroundWorkspaceAgents
         .select(state, workspace.id)
         .filter(isBenchDirectAgent);
-      const agentById = new Map(agents.map((agent) => [agent.id, agent]));
+      const agentById = new Map<string, (typeof agents)[number]>(
+        agents.map((agent) => [agent.id, agent]),
+      );
       const requests = getHomeAttentionRequests(workspace.id, agents);
       const approvals = permissions.filter((request) =>
         agents.some((agent) => agent.id === request.sessionId),

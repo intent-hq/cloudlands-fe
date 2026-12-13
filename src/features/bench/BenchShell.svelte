@@ -10,14 +10,12 @@
   import { m } from '$shared/paraglide/messages.js';
   import { claimNavigation, openAndShowWorkspace } from '$lib/utils/show-workspace';
   import { hasCapability } from '$lib/utils/platform-capabilities';
-  import { invoke } from '$lib/electron-bridge';
-  import { IPC_CHANNELS } from '$shared/ipc-registry';
-  import type {
-    BenchFrameCommand,
-    BenchRendererReport,
-    BenchSidebarRow,
-    BenchViewMode,
-  } from '$shared/types/bench';
+  import {
+    benchReportRequested,
+    benchLabelRequested,
+  } from '$store/renderer/slices/machine-rail/machine-rail-slice';
+  import { listenForBenchCommands } from './bench-bridge';
+  import type { BenchRendererReport, BenchSidebarRow, BenchViewMode } from '$shared/types/bench';
   import HomeAssistantPanels from '$features/home/HomeAssistantPanels.svelte';
   import ChiefCard from '$lib/components/layout/sidebar-nav/cards/ChiefCard.svelte';
   import {
@@ -37,6 +35,7 @@
   } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
   import {
     setShowCreateModal,
+    setWorkspaceLabel,
     togglePinWorkspace,
   } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
   import { selectPanelIds } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
@@ -46,7 +45,7 @@
   import { conversationPanelId } from '$lib/components/workspace/conversation-panel';
   import { getPanelKeyboardShortcuts } from '$features/layout/panel-keyboard-shortcuts.svelte';
   import { navigateToSettings } from '$lib/utils/workspace-navigation';
-  import { confirm, prompt } from '$lib/components/patterns/confirm';
+  import { prompt } from '$lib/components/patterns/confirm';
   import { notify } from '$lib/components/patterns/notify';
   import { safeLocalStorage } from '$lib/utils/safe-storage';
   import BenchNavigation from './BenchNavigation.svelte';
@@ -68,9 +67,6 @@
   import {
     benchMembershipKey,
     initialBenchSectionsState,
-    moveBenchSection,
-    removeBenchSection,
-    resolveBenchSection,
     setBenchSections,
     type BenchSectionsState,
   } from './bench-sections-slice';
@@ -251,72 +247,30 @@
     });
   }
 
-  async function nameSection(sectionId?: string) {
-    const key = storageKey;
-    if (!key) return;
-    const current = $personal.sections.find((section) => section.id === sectionId);
-    const name = await prompt({
-      title: current ? m.bench_section_rename() : m.bench_section_new(),
-      field: { required: true, initialValue: current?.name ?? '' },
-    });
-    if (!name?.trim() || key !== storageKey) return;
-    changeSections({
-      ...$personal,
-      sections: current
-        ? $personal.sections.map((section) =>
-            section.id === sectionId ? { ...section, name: name.trim() } : section,
-          )
-        : [...$personal.sections, { id: crypto.randomUUID(), name: name.trim() }],
-    });
-  }
-
-  async function groupTitles(sectionId: string, once: boolean) {
-    const before = $personal;
-    const current = before.sections.find((s) => s.id === sectionId);
-    const account = storageKey;
-    if (!current || !account) return;
-    const title = once ? m.bench_once() : m.bench_rule();
-    const input = await prompt({
-      title,
-      field: {
-        label: m.bench_match(),
-        initialValue: current.match ?? '',
-        required: once || !current.match,
-      },
-    });
-    if (input === null || $personal !== before || account !== storageKey) return;
-    const match = input.trim();
-    if (once && !match) return;
-    const needleText = match.toLowerCase();
-    const memberships = { ...before.memberships };
-    if (once) {
-      for (const row of $rows) {
-        if (row.pinned || !row.title.toLowerCase().includes(needleText)) continue;
-        const rowKey = benchMembershipKey($connectionId, row.id);
-        if (!memberships[rowKey]) memberships[rowKey] = sectionId;
-      }
-      changeSections({ ...before, memberships });
+  async function changeLabel(connection: string, workspaceId: string, action: string) {
+    const owner = storageKey;
+    const source = $connectionId;
+    if (!owner || !source) return;
+    let label: string | null;
+    if (action === 'label-clear') label = null;
+    else if (action === 'label-new') {
+      const value = await prompt({
+        title: m.home_workspaceLabel_dialog_title(),
+        field: { required: true, initialValue: '' },
+      });
+      if (!value?.trim() || owner !== storageKey || source !== $connectionId) return;
+      label = value.trim();
+      if (label.toLowerCase() === 'pinned')
+        return notify.error(m.home_workspaceLabel_error_reserved());
+      if ([...label].length > 64)
+        return notify.error(m.home_workspaceLabel_error_tooLong({ max: '64' }));
+    } else if (action.startsWith('label:')) label = action.slice(6);
+    else return;
+    if (!connection || connection === source) {
+      store.dispatch(setWorkspaceLabel(workspaceId, label));
       return;
     }
-    changeSections({
-      ...before,
-      sections: before.sections.map((s) =>
-        s.id === sectionId ? { ...s, match: match || undefined } : s,
-      ),
-    });
-  }
-
-  async function deleteSection(sectionId: string) {
-    const current = $personal.sections.find((s) => s.id === sectionId);
-    if (!current) return;
-    const accepted = await confirm({
-      title: m.bench_section_delete(),
-      description: current.name,
-      confirmLabel: m.bench_section_delete(),
-      variant: 'destructive',
-    });
-    if (!accepted) return;
-    changeSections(removeBenchSection($personal, sectionId));
+    store.dispatch(benchLabelRequested(connection, workspaceId, label));
   }
 
   function handleWorkspaceMenuAction(connection: string, wsId: string, action: string) {
@@ -330,53 +284,7 @@
       changeSections(toggleBenchPreference($personal, field, [key]));
       return;
     }
-    if (action === 'move-up' || action === 'move-down') {
-      const sectionId = resolveBenchSection($personal, key, { title: '', pinned: false });
-      if (!sectionId) return;
-      const section = $personal.sections.find((s) => s.id === sectionId);
-      if (!section) return;
-      const list = [...(section.order ?? [])];
-      if (!list.includes(key)) list.push(key);
-      const index = list.indexOf(key);
-      const target = index + (action === 'move-up' ? -1 : 1);
-      if (target < 0 || target >= list.length) return;
-      [list[index], list[target]] = [list[target], list[index]];
-      changeSections({
-        ...$personal,
-        sections: $personal.sections.map((s) => (s.id === sectionId ? { ...s, order: list } : s)),
-      });
-      return;
-    }
-    const memberships = { ...$personal.memberships };
-    if (action) memberships[key] = action;
-    else delete memberships[key];
-    changeSections({ ...$personal, memberships });
-  }
-
-  function handleSectionMenuAction(sectionId: string, action: string) {
-    if (action === 'rename') void nameSection(sectionId);
-    else if (action === 'once') void groupTitles(sectionId, true);
-    else if (action === 'rule') void groupTitles(sectionId, false);
-    else if (action === 'up') changeSections(moveBenchSection($personal, sectionId, -1));
-    else if (action === 'down') changeSections(moveBenchSection($personal, sectionId, 1));
-    else if (action === 'delete') void deleteSection(sectionId);
-    else if (action === 'recent') {
-      changeSections({
-        ...$personal,
-        sections: $personal.sections.map((s) =>
-          s.id === sectionId ? { ...s, order: undefined } : s,
-        ),
-      });
-    } else if (action === 'following' || action === 'muted') {
-      const keys = $rows
-        .filter(
-          (row) =>
-            resolveBenchSection($personal, benchMembershipKey($connectionId, row.id), row) ===
-            sectionId,
-        )
-        .map((row) => benchMembershipKey($connectionId, row.id));
-      changeSections(toggleBenchPreference($personal, action, keys));
-    }
+    void changeLabel(connection, wsId, action);
   }
 
   async function openRemoteRow(connection: string, wsId: string, hostLabel: string) {
@@ -438,22 +346,12 @@
   $effect(() => {
     const payload = reportPayload;
     if (!payload) return;
-    void invoke(IPC_CHANNELS.MACHINE_RAIL.BENCH_REPORT, payload).catch(() => {});
+    store.dispatch(benchReportRequested(payload));
   });
 
   $effect(() => {
     if (!frameHosted || !active) return;
-    const api = (
-      window as Window & {
-        electronAPI?: {
-          on?: (channel: string, cb: (payload: unknown) => void) => string;
-          offById?: (channel: string, id: string) => void;
-        };
-      }
-    ).electronAPI;
-    if (!api?.on) return;
-    const listenerId = api.on(IPC_CHANNELS.MACHINE_RAIL.BENCH_COMMAND, (raw: unknown) => {
-      const command = raw as BenchFrameCommand;
+    return listenForBenchCommands((command) => {
       if (!command || typeof command !== 'object' || !('type' in command)) return;
       switch (command.type) {
         case 'openWorkspace':
@@ -490,18 +388,11 @@
         case 'togglePin':
           store.dispatch(togglePinWorkspace(command.workspaceId));
           break;
-        case 'newSection':
-          void nameSection();
-          break;
         case 'workspaceMenuAction':
           handleWorkspaceMenuAction(command.connection, command.workspaceId, command.action);
           break;
-        case 'sectionMenuAction':
-          handleSectionMenuAction(command.sectionId, command.action);
-          break;
       }
     });
-    return () => api.offById?.(IPC_CHANNELS.MACHINE_RAIL.BENCH_COMMAND, listenerId);
   });
 
   setContext('bench-workspace-created', () => {
@@ -544,6 +435,7 @@
       onLater={() => selectDestination('later')}
       {inboxCount}
       onWorkspace={openWorkspace}
+      onLabel={changeLabel}
       onRemoteStart={beginSwitch}
     />
   {:else if frameHosted && active && !$collaboratorOnly}

@@ -42,37 +42,6 @@ export default async function checkBenchHost({ app, page: initial }) {
   );
   const row = sourceRows.first();
   await row.waitFor({ timeout });
-  const target = process.env.BENCH_RULE_TITLE;
-  if (target) {
-    const sidebar = page.locator('[data-bench] aside').first();
-    const input = page.locator('[role=dialog] input');
-    await sidebar.getByText('New section', { exact: true }).click({ timeout });
-    await input.fill('Rule check');
-    await input.press('Enter');
-    const header = sidebar.locator('nav > div').filter({
-      has: page.getByText('Rule check', { exact: true }),
-    });
-    await header.getByRole('button', { name: 'Section options' }).click({ timeout });
-    assert.equal(await sidebar.locator('nav').evaluate((nav) => nav.scrollLeft), 0);
-    await page.getByText('Title rule', { exact: true }).click({ timeout });
-    await input.fill(target.toLowerCase());
-    await input.press('Enter');
-    await page
-      .locator('[role=dialog], [role=alertdialog]')
-      .getByText(target, { exact: true })
-      .first()
-      .waitFor({ timeout });
-    if (process.env.BENCH_RULE_SCREENSHOT)
-      await page.screenshot({ path: process.env.BENCH_RULE_SCREENSHOT });
-    await page.getByRole('button', { name: 'Apply', exact: true }).click({ timeout });
-    const member = header
-      .locator('xpath=following-sibling::div[1]')
-      .getByText(target, { exact: true });
-    await member.waitFor({ timeout });
-    await page.reload();
-    await member.waitFor({ timeout });
-    console.log('Matched workspace survived reload');
-  }
   const followed = process.env.BENCH_FOLLOW_TITLE;
   if (followed) {
     const sidebar = page.locator('[data-bench] aside').first();
@@ -80,7 +49,7 @@ export default async function checkBenchHost({ app, page: initial }) {
     await workspace.hover({ timeout });
     await workspace
       .locator('xpath=ancestor::div[contains(@class,"group/row")]')
-      .getByRole('button', { name: 'Section options' })
+      .getByRole('button', { name: 'Label' })
       .click({ timeout });
     await page.getByText('Follow updates', { exact: true }).click({ timeout });
     await page.keyboard.press('Escape');
