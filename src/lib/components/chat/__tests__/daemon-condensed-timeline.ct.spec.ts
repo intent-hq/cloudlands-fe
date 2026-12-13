@@ -29,7 +29,7 @@ test('daemon-condensed 1,000-wake stub renders with 0 upfront group RPCs and laz
   await expect(component.getByText('Clippy failed on target')).toBeVisible();
 
   const afterHeaders = JSON.parse(await component.getByTestId('rpc-log').innerText());
-  expect(afterHeaders.headerCalls).toEqual([{ startSeq: 1, endSeq: 2000 }]);
+  expect(afterHeaders.headerCalls).toEqual([{ startSeq: 2, endSeq: 2001 }]);
   expect(afterHeaders.messageCalls).toHaveLength(0);
 
   // Header pagination ("Show more") fetches page 2.
@@ -44,13 +44,19 @@ test('daemon-condensed 1,000-wake stub renders with 0 upfront group RPCs and laz
   await expect(component.getByText('Monitoring PR #4390 checks.')).toBeVisible();
   await expect(component.getByText('Loading...')).toHaveCount(0);
   const afterSectionBody = JSON.parse(await component.getByTestId('rpc-log').innerText());
-  expect(afterSectionBody.messageCalls).toEqual([{ startSeq: 1, endSeq: 2 }]);
+  expect(afterSectionBody.messageCalls).toEqual([{ startSeq: 2, endSeq: 3 }]);
 
-  // 4. omittedMessages button hydrates earlier messages of oversized reply inline.
+  // 4. omittedMessages button hydrates earlier messages of oversized reply inline and can collapse cleanly.
   await component.getByTestId('reply-load-omitted-messages').click();
   await expect(component.getByText('Earlier omitted reply body.')).toBeVisible();
   await expect(component.getByText('Closing summary of the oversized reply.')).toBeVisible();
   await expect(component.getByText('Loading...')).toHaveCount(0);
+  const oversizedToggle = component
+    .locator('[data-request-reply="reply-oversized"] button[aria-expanded]')
+    .first();
+  await expect(oversizedToggle).toHaveAttribute('aria-expanded', 'true');
+  await oversizedToggle.click();
+  await expect(oversizedToggle).toHaveAttribute('aria-expanded', 'false');
 
   // 5. omittedActivity hydrates when expanding "Worked for ..." on the surfaced reply.
   const workedButton = component

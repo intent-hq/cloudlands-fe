@@ -35,7 +35,7 @@
     summaryContent,
     activityDetail,
     hasOmittedActivity = false,
-    forceExpanded = false,
+    expandRequest = 0,
     overrideDurationMs,
     onExpandChange,
     onCollapse,
@@ -63,8 +63,8 @@
     activityDetail?: string;
     /** Daemon folded intermediate tool-only rows into `omittedActivity` (lazy-hydrated on expand). */
     hasOmittedActivity?: boolean;
-    /** Request expansion when the reader explicitly hydrates omitted reply rows. */
-    forceExpanded?: boolean;
+    /** Monotonic counter requesting one-shot expansion when omitted reply rows hydrate. */
+    expandRequest?: number;
     /** Daemon-computed reply duration covering omitted rows. */
     overrideDurationMs?: number;
     onExpandChange?: (expanded: boolean) => void;
@@ -74,11 +74,34 @@
 
   const panel = useOperationalPanel();
   const saved = $derived(
-    panel.state<{ expanded?: boolean }>(`response:${responseKey}`, () => ({})),
+    panel.state<{
+      expanded?: boolean;
+      searchOwnsExpansion?: boolean;
+      override?: 'automatic' | 'expanded-live' | 'expanded-completed' | 'collapsed';
+    }>(`response:${responseKey}`, () => ({})),
   );
   // Inside an opened update card the card is the disclosure: show the work with no second one.
   const flatInUpdate = untrack(() => isInsideOpenedUpdateBody());
-  let expanded = $state(untrack(() => flatInUpdate || forceExpanded || (saved.expanded ?? false)));
+  let expanded = $state(
+    untrack(() =>
+      flatInUpdate
+        ? true
+        : saved.override === 'collapsed' && !saved.searchOwnsExpansion
+          ? false
+          : (saved.expanded ?? false),
+    ),
+  );
+  let lastExpandRequest = untrack(() => expandRequest);
+  $effect(() => {
+    if (expandRequest > lastExpandRequest) {
+      lastExpandRequest = expandRequest;
+      if (!expanded) {
+        expanded = true;
+        saved.expanded = true;
+        onExpandChange?.(true);
+      }
+    }
+  });
   // A pending reply receives its canonical source key without remounting.
   $effect(() => {
     saved.expanded = expanded;
@@ -323,7 +346,7 @@
         {isStreaming}
         blocks={activityBlocks}
         {saved}
-        {forceExpanded}
+        {expandRequest}
         {activityStartedAt}
         activityDurationMs={overrideDurationMs ?? completedDuration}
         searchPath={`response:${responseKey}`}

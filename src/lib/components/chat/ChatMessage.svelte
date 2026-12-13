@@ -295,9 +295,10 @@
   interface Props {
     /**
      * Fallback message object. Used when `agentId` + `messageId` are not both
-     * provided (e.g. pending/optimistic messages). When both ids
-     * are supplied, the component subscribes to Redux via `selectAgentMessageById`
-     * and the selector result drives rendering instead of this prop.
+     * provided (e.g. pending/optimistic messages), or if `selectAgentMessageById`
+     * returns `undefined` for a message supplied directly outside Redux. When
+     * both ids are supplied and present in Redux, the live selector result takes
+     * precedence over this prop.
      */
     message?: AgentMessage;
     /** Agent session id; when paired with `messageId`, enables per-message Redux subscription. */

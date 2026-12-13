@@ -42,15 +42,15 @@
     {
       kind: 'request',
       id: 'request-u0',
-      startSeq: 0,
-      endSeq: 0,
-      message: msg('u0', 0, 'user', 'Monitor the release train and report back.'),
+      startSeq: 1,
+      endSeq: 1,
+      message: msg('u0', 1, 'user', 'Monitor the release train and report back.'),
     },
     {
       kind: 'updates',
       id: 'updates-w1',
-      startSeq: 1,
-      endSeq: 2000,
+      startSeq: 2,
+      endSeq: 2001,
       totalSectionCount: 1000,
       visibleUpdateCount: 1000,
       failureCount: 3,
@@ -59,38 +59,38 @@
         { kind: 'script', label: 'CI Gate', count: 400 },
       ],
       otherSenderCount: 0,
-      firstTimestamp: '2026-12-11T00:00:01Z',
+      firstTimestamp: '2026-12-11T00:00:02Z',
       lastTimestamp: '2026-12-11T01:00:00Z',
       surfacedSectionIds: ['update-w1000'],
     },
     {
       kind: 'reply',
       id: 'surfaced-update-w1000',
-      startSeq: 1999,
-      endSeq: 2000,
+      startSeq: 2000,
+      endSeq: 2001,
       surfacedFrom: 'update-w1000',
       surfacedReason: 'closing',
       messages: [
-        msg('a2000', 2000, 'assistant', 'All 1,000 checks completed and release is green.'),
+        msg('a2000', 2001, 'assistant', 'All 1,000 checks completed and release is green.'),
       ],
       workSummary: { durationMs: 42_000, toolCount: 14, thinkingCount: 2, messageCount: 6 },
-      omittedActivity: { startSeq: 1995, endSeq: 1998, messageCount: 4 },
+      omittedActivity: { startSeq: 1996, endSeq: 1999, messageCount: 4 },
     },
     {
       kind: 'reply',
       id: 'reply-oversized',
-      startSeq: 2001,
-      endSeq: 2004,
-      messages: [msg('a2004', 2004, 'assistant', 'Closing summary of the oversized reply.')],
-      omittedMessages: { startSeq: 2001, endSeq: 2003, messageCount: 3 },
+      startSeq: 2002,
+      endSeq: 2005,
+      messages: [msg('a2004', 2005, 'assistant', 'Closing summary of the oversized reply.')],
+      omittedMessages: { startSeq: 2002, endSeq: 2004, messageCount: 3 },
     },
     {
       kind: 'notice',
       id: 'notice-fail-1',
-      startSeq: 2005,
-      endSeq: 2030,
+      startSeq: 2006,
+      endSeq: 2031,
       noticeKind: 'turn-failure',
-      message: msg('f1', 2005, 'system', 'Rate limit exceeded'),
+      message: msg('f1', 2006, 'system', 'Rate limit exceeded'),
       failureRun: {
         recordedFailureCount: 25,
         foldedEchoCount: 5,
@@ -98,7 +98,7 @@
         latestTimestamp: '2026-12-11T01:05:00Z',
         records: Array.from({ length: 20 }, (_, i) => ({
           messageId: `f-${i + 6}`,
-          seq: 2010 + i,
+          seq: 2011 + i,
           reason: 'Rate limit exceeded',
           timestamp: `2026-12-11T01:04:${String(i).padStart(2, '0')}Z`,
         })),
@@ -131,8 +131,8 @@
             {
               id: 'update-w3',
               inputMessageId: 'w3',
-              startSeq: 5,
-              endSeq: 6,
+              startSeq: 6,
+              endSeq: 7,
               kind: 'script',
               sender: { kind: 'script', label: 'CI Gate' },
               preview: 'Unit test suite passed',
@@ -157,12 +157,12 @@
           {
             id: 'update-w1',
             inputMessageId: 'w1',
-            startSeq: 1,
-            endSeq: 2,
+            startSeq: 2,
+            endSeq: 3,
             kind: 'pr',
             sender: { kind: 'pr', label: 'PR #4390' },
             preview: 'Checks started on commit 2874fd89',
-            timestamp: '2026-12-11T00:00:01Z',
+            timestamp: '2026-12-11T00:00:02Z',
             hasFailure: false,
             hasReply: true,
             replySurfaced: false,
@@ -172,8 +172,8 @@
           {
             id: 'update-w2',
             inputMessageId: 'w2',
-            startSeq: 3,
-            endSeq: 4,
+            startSeq: 4,
+            endSeq: 5,
             kind: 'script',
             sender: { kind: 'script', label: 'CI Gate' },
             preview: 'Clippy failed on target',
@@ -198,20 +198,20 @@
       options,
     ): Promise<CondensedGroupMessagesPage> => {
       messageCalls = [...messageCalls, { startSeq, endSeq, nextToken: options?.nextToken }];
-      if (startSeq === 1 && endSeq === 2) {
+      if (startSeq === 2 && endSeq === 3) {
         return {
           agentId,
           startSeq,
           endSeq,
           messages: [
-            msg('w1', 1, 'user', 'PR #4390 checks started'),
-            msg('w1-reply', 2, 'assistant', 'Monitoring PR #4390 checks.'),
+            msg('w1', 2, 'user', 'PR #4390 checks started'),
+            msg('w1-reply', 3, 'assistant', 'Monitoring PR #4390 checks.'),
           ],
           nextToken: null,
           truncated: false,
         };
       }
-      if (startSeq === 1995 && endSeq === 1998) {
+      if (startSeq === 1996 && endSeq === 1999) {
         return {
           agentId,
           startSeq,
@@ -219,7 +219,7 @@
           messages: [
             {
               id: 'tool-1995',
-              seq: 1995,
+              seq: 1996,
               role: 'assistant',
               timestamp: '2026-12-11T00:59:00Z',
               contentBlocks: [
@@ -243,12 +243,12 @@
           truncated: false,
         };
       }
-      if (startSeq === 2001 && endSeq === 2003) {
+      if (startSeq === 2002 && endSeq === 2004) {
         return {
           agentId,
           startSeq,
           endSeq,
-          messages: [msg('a2001', 2001, 'assistant', 'Earlier omitted reply body.')],
+          messages: [msg('a2001', 2002, 'assistant', 'Earlier omitted reply body.')],
           nextToken: null,
           truncated: false,
         };
@@ -281,10 +281,10 @@
             {
               kind: 'reply',
               id: 'reply-older-page',
-              startSeq: -1,
-              endSeq: -1,
+              startSeq: 0,
+              endSeq: 0,
               messages: [
-                msg('a-older', -1, 'assistant', 'Older condensed page reply renders cleanly.'),
+                msg('a-older', 0, 'assistant', 'Older condensed page reply renders cleanly.'),
               ],
             },
           ],
@@ -339,7 +339,7 @@
         <TurnFailureNotice condensed records={run.records} totalCount={run.recordedFailureCount} />
       {:else}
         <ChatMessage
-          {message}
+          message={message.id === 'a-older' ? undefined : message}
           {agentId}
           messageId={message.id}
           ownsMessageIdentity={false}

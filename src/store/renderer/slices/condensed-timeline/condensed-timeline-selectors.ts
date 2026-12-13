@@ -1,4 +1,4 @@
-import { getItems } from '@themislib/themis/utils/collections/collection-utils';
+import { getItem } from '@themislib/themis/utils/collections/collection-utils';
 import type { AgentMessage } from '$shared/types';
 import { store } from '../../store';
 import { emptyCondensedTimelineAgentState } from './condensed-timeline-slice';
@@ -14,7 +14,9 @@ export const selectCondensedTimelineMessageById = store.createSelector(
     if (!agentId || !messageId) return undefined;
     const condensed = state.condensedTimeline?.byAgentId[agentId];
     if (!condensed || !condensed.active) return undefined;
-    for (const item of getItems(condensed.items)) {
+    for (const itemId of condensed.items.ids) {
+      const item = getItem(condensed.items, itemId);
+      if (!item) continue;
       if ((item.kind === 'request' || item.kind === 'notice') && item.message.id === messageId) {
         return item.message;
       }
@@ -26,8 +28,8 @@ export const selectCondensedTimelineMessageById = store.createSelector(
         return item.liveSection.message;
       }
     }
-    for (const entry of Object.values(condensed.messagesByRangeKey)) {
-      const match = getItems(entry.messages).find((message) => message.id === messageId);
+    for (const rangeKey in condensed.messagesByRangeKey) {
+      const match = getItem(condensed.messagesByRangeKey[rangeKey].messages, messageId);
       if (match) return match;
     }
     return undefined;
