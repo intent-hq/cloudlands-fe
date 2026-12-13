@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createListInteraction } from './bench-list-interaction.svelte';
   import { benchLabelItems } from './bench-labels';
+  import { createBenchLabelDrag } from './bench-label-drag.svelte';
   import { onMount, tick } from 'svelte';
   import Fa from 'svelte-fa';
   import {
@@ -266,11 +267,15 @@
   const needle = $derived(query.trim().toLocaleLowerCase());
   const interaction = createListInteraction();
   const { holdList } = interaction;
+  const drag = createBenchLabelDrag((row, label) =>
+    onAction({ type: 'setWorkspaceLabel', connection: row.connection, workspaceId: row.id, label }),
+  );
+  const { labelDrop } = drag;
   const guard = $derived.by(() => {
     void grouped;
     return createBenchListGuard();
   });
-  const visibleRows = $derived(guard(ordered, !needle && interaction.active));
+  const visibleRows = $derived(guard(ordered, drag.active || (!needle && interaction.active)));
 
   const labels = $derived(collectCustomWorkspaceLabels(visibleRows.map((row) => row.label)));
   const sections = $derived.by(() => {
@@ -504,7 +509,11 @@
   >
     {#each sections as section (section.key)}
       {@const expanded = Boolean(needle) || !collapsed.includes(section.key)}
-      <div class="relative">
+      <div
+        class="relative rounded-md"
+        use:labelDrop={section}
+        class:bg-accent={drag.target === section.key}
+      >
         <Button
           variant="ghost"
           size="sm"
@@ -530,8 +539,15 @@
           {@const until = personal.snoozedUntil?.[membership]}
           {@const state = resolveWorkspaceStatusState(row.status)}
           {@const status = getWorkspaceStatusPresentation(state)}
-          <div class="group relative flex min-w-0 items-center">
+          <div
+            use:labelDrop={section}
+            class:bg-accent={drag.target === section.key}
+            class="rounded-md group relative flex min-w-0 items-center"
+          >
             <Button
+              draggable={true}
+              ondragstart={(event) => drag.start(event, row, section.key)}
+              ondragend={drag.end}
               variant={current ? 'secondary' : 'ghost'}
               size="sm"
               class="min-w-0 flex-1 justify-start gap-2 pr-2"
@@ -587,7 +603,7 @@
                   class="shrink-0 {snapshot.multiMachine && row.host ? '' : 'ml-auto'}"
                   title={status.label}
                 >
-                  <WorkspaceStatusIcon {state} size={13} />
+                  <WorkspaceStatusIcon status={state} size={13} />
                 </span>
               {/if}
             </Button>

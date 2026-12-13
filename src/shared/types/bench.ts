@@ -110,6 +110,7 @@ export type FrameBenchAction =
   | { type: 'toggleVoice' }
   | { type: 'reconnectRemote' }
   | { type: 'togglePin'; connection: string; workspaceId: string }
+  | { type: 'setWorkspaceLabel'; connection: string; workspaceId: string; label: string | null }
   | {
       type: 'openWorkspaceMenu';
       connection: string;

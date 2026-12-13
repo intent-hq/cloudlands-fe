@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createListInteraction } from './bench-list-interaction.svelte';
   import { benchLabelItems } from './bench-labels';
+  import { createBenchLabelDrag } from './bench-label-drag.svelte';
   import WorkspaceRepoLauncher from '$lib/components/layout/WorkspaceRepoLauncher.svelte';
   import { selectOnboardingActive } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
   import {
@@ -334,11 +335,17 @@
   }
   const interaction = createListInteraction();
   const { holdList } = interaction;
+  const drag = createBenchLabelDrag((row, label) =>
+    onLabel(row.connection, row.id, label === null ? 'label-clear' : 'label:' + label),
+  );
+  const { labelDrop } = drag;
   const guard = $derived.by(() => {
     void grouped;
     return createBenchListGuard();
   });
-  const visibleRows = $derived(guard(ordered, active && !needle && interaction.active));
+  const visibleRows = $derived(
+    guard(ordered, drag.active || (active && !needle && interaction.active)),
+  );
   const labels = $derived(collectCustomWorkspaceLabels(visibleRows.map((row) => row.label)));
   const sections = $derived.by(() => {
     type Result = (typeof ordered)[number] & { matchAgent?: { id: string; name: string } };
@@ -659,7 +666,11 @@
   >
     {#each sections as section (section.key)}
       {@const expanded = Boolean(needle) || !collapsed.includes(section.key)}
-      <div class="relative">
+      <div
+        class="relative rounded-md"
+        use:labelDrop={section}
+        class:bg-accent={drag.target === section.key}
+      >
         <Button
           variant="ghost"
           size="sm"
@@ -682,9 +693,14 @@
           {@const membership = benchMembershipKey(row.connection || $connectionId, row.id)}
           {@const until = $personal.snoozedUntil?.[membership]}
           <div
-            class="group/row relative flex items-center [&>:first-child]:min-w-0 [&>:first-child]:flex-1"
+            use:labelDrop={section}
+            class:bg-accent={drag.target === section.key}
+            class="rounded-md group/row relative flex items-center [&>:first-child]:min-w-0 [&>:first-child]:flex-1"
           >
             <Button
+              draggable={true}
+              ondragstart={(event) => drag.start(event, row, section.key)}
+              ondragend={drag.end}
               variant={selected ? 'secondary' : 'ghost'}
               size="sm"
               class="w-full min-w-0 justify-start gap-2"

@@ -981,6 +981,14 @@ export const BenchActionSchema = z.discriminatedUnion('type', [
     .strict(),
   z
     .object({
+      type: z.literal('setWorkspaceLabel'),
+      connection: z.string().min(1).max(256),
+      workspaceId: z.string().min(1).max(256),
+      label: z.string().trim().min(1).max(128).nullable(),
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal('openWorkspaceMenu'),
       connection: z.string().max(256),
       workspaceId: z.string().min(1).max(256),

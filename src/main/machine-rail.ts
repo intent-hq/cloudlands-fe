@@ -2084,6 +2084,15 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
             refreshBenchRemoteHosts(window, true);
             return { ok: true };
           }
+          case 'setWorkspaceLabel': {
+            sendBenchCommand(window, {
+              type: 'workspaceMenuAction',
+              connection: action.connection,
+              workspaceId: action.workspaceId,
+              action: action.label === null ? 'label-clear' : 'label:' + action.label,
+            });
+            return { ok: true };
+          }
           case 'openWorkspaceMenu': {
             const template: MenuItemConstructorOptions[] = action.items.map((item) =>
               item.separator
