@@ -7,6 +7,7 @@ import {
   hasStagedFileItems,
   heldImageBlocks,
 } from '$lib/components/workspace/initializer/staged-attachments';
+import { prepareWorkspaceCreateAttachments } from '$lib/components/workspace/initializer/prepare-create-attachments';
 import { shouldPullSourceRepositoryBeforeCreate } from '$lib/components/workspace/initializer/workspace-create-pull-policy';
 import { buildPlainFolderCreateRequest } from '$lib/components/workspace/initializer/plain-folder-create';
 import { resolveSubmitModelAndProvider } from '$lib/utils/effective-model-resolution';
@@ -33,7 +34,10 @@ import { createAgentTypeId } from '$shared/types/agent.types';
 import { m } from '$shared/paraglide/messages.js';
 import { store as appStore } from '../../../store';
 import { selectActiveProviderId } from '../../provider-settings/provider-settings-selectors';
-import { selectWorkspaceLineageSupported } from '../../principal/principal-selectors';
+import {
+  selectWorkspaceCreateAtomicSupported,
+  selectWorkspaceLineageSupported,
+} from '../../principal/principal-selectors';
 import {
   selectEffectiveBehaviorPrompt,
   selectSpecialists,
@@ -312,9 +316,16 @@ export function* prepareCompactWorkspaceInitialization(
     modelWasOverridden && selectedModel ? selectedModel : undefined,
     s.agent.selectedProvider ?? '',
   );
-  // Staged files and images hold the first message until placement (create → place → send).
+  const atomicCreate = selectWorkspaceCreateAtomicSupported.select(state);
+  const createAttachments = atomicCreate
+    ? yield* call(prepareWorkspaceCreateAttachments, s.stagedItems as ContextItem[], isCurrent)
+    : [];
+  if (atomicCreate && !isCurrent()) return null;
+
+  // On older daemons without `workspaceCreateAtomic: 1`, staged files and images
+  // hold the first message until post-create placement (create → place → send).
   const hasStagedFiles =
-    hasStagedFileItems(s.stagedItems as ContextItem[]) || imageBlocks.length > 0;
+    !atomicCreate && (hasStagedFileItems(s.stagedItems as ContextItem[]) || imageBlocks.length > 0);
   const prompt = s.prompt.trim();
   const startOnPlacement = initialAgentPlacement(s.agent.startOnMachineId, {
     cloudEntries: state.cloudMachines?.entries === true,
@@ -336,7 +347,9 @@ export function* prepareCompactWorkspaceInitialization(
     ...(startOnPlacement ? { placement: startOnPlacement } : {}),
     contextReferences:
       !hasStagedFiles && contextReferences.length > 0 ? contextReferences : undefined,
-    imageBlocks: !hasStagedFiles && imageBlocks.length > 0 ? imageBlocks : undefined,
+    imageBlocks:
+      !atomicCreate && !hasStagedFiles && imageBlocks.length > 0 ? imageBlocks : undefined,
+    ...(atomicCreate && createAttachments.length > 0 ? { attachments: createAttachments } : {}),
     metadata: {
       source: 'compact-initializer',
       isInitialAgent: true,
@@ -347,11 +360,34 @@ export function* prepareCompactWorkspaceInitialization(
     },
   };
 
-  // Import a session: the daemon creates no initial agent; the saga imports
-  // the session once the workspace exists, then sends any typed prompt to it.
+  // Import a session: with `workspaceCreateAtomic: 1` the daemon imports the
+  // session, places attachments and sends the first prompt inside `workspace.create`;
+  // on older daemons the saga imports after create and sends any held message.
   const importSession = s.importSession ?? null;
+  const atomicImportSession =
+    atomicCreate && importSession
+      ? {
+          provider: importSession.provider,
+          sessionId: importSession.sessionId,
+          ...(importSession.title.trim() ? { name: importSession.title.trim() } : {}),
+          ...(prompt ? { prompt } : {}),
+          ...(contextReferences.length > 0 ? { contextReferences } : {}),
+          ...(createAttachments.length > 0 ? { attachments: createAttachments } : {}),
+        }
+      : undefined;
   const importHeldMessage =
-    importSession && (prompt || hasStagedFiles || contextReferences.length > 0);
+    !atomicCreate && importSession && (prompt || hasStagedFiles || contextReferences.length > 0);
+  const wantPullBeforeCreate =
+    !plainFolder &&
+    shouldPullSourceRepositoryBeforeCreate({
+      branchBehind: s.branchBehind,
+      isLocalRepository: s.repoType === 'local',
+      isNewRepository: s.isNewRepo,
+      skipIsolation: s.skipIsolation,
+      pullEnabled: s.pullEnabled,
+    });
+  const selectedPrNumber =
+    !plainFolder && !repositoryCheckout && s.selectedPrNumber ? s.selectedPrNumber : undefined;
   const isGithubPick = s.repoType === 'github' && !!s.githubUrl;
   if (s.repoConfigUnavailable && !plainFolder)
     throw new Error(m.workspace_setupScript_configUnavailable_description());
@@ -385,7 +421,11 @@ export function* prepareCompactWorkspaceInitialization(
         title: s.prefillTitle || '',
         repositoryPath: s.repoPath,
         contextLinks: requestContextLinks,
-        ...(importSession ? {} : { initialAgent }),
+        ...(atomicImportSession
+          ? { importSession: atomicImportSession }
+          : importSession
+            ? {}
+            : { initialAgent }),
       })
     : {
         title: s.prefillTitle || '',
@@ -411,11 +451,17 @@ export function* prepareCompactWorkspaceInitialization(
               environmentConfig,
               isNewRepo: Boolean(s.isNewRepo),
               skipIsolation: s.skipIsolation || undefined,
+              ...(atomicCreate && wantPullBeforeCreate ? { pullSourceBranch: true } : {}),
             }),
+        ...(atomicCreate && selectedPrNumber ? { prNumber: selectedPrNumber } : {}),
         contextLinks: requestContextLinks,
         setupScript: setupScriptParam,
         scope: s.scope || undefined,
-        ...(importSession ? {} : { initialAgent }),
+        ...(atomicImportSession
+          ? { importSession: atomicImportSession }
+          : importSession
+            ? {}
+            : { initialAgent }),
       };
   const createRequest = parentWorkspaceId
     ? { ...baseCreateRequest, parentWorkspaceId }
@@ -426,14 +472,7 @@ export function* prepareCompactWorkspaceInitialization(
     admission: s.admission,
     createRequest: createRequest as WorkspaceInitializationRequest['createRequest'],
     pull:
-      !plainFolder &&
-      shouldPullSourceRepositoryBeforeCreate({
-        branchBehind: s.branchBehind,
-        isLocalRepository: s.repoType === 'local',
-        isNewRepository: s.isNewRepo,
-        skipIsolation: s.skipIsolation,
-        pullEnabled: s.pullEnabled,
-      })
+      !atomicCreate && wantPullBeforeCreate
         ? { repositoryPath: s.repoPath, branch: s.branch }
         : undefined,
     agentTitle: importSession?.title.trim() || agentName,
@@ -443,7 +482,7 @@ export function* prepareCompactWorkspaceInitialization(
         ? { content: prompt, imageBlocks, contextReferences }
         : undefined,
     deliverHeldMessageInBackground: true,
-    ...(importSession
+    ...(!atomicCreate && importSession
       ? {
           importSession: {
             provider: importSession.provider,
@@ -451,6 +490,9 @@ export function* prepareCompactWorkspaceInitialization(
             ...(importSession.title.trim() ? { name: importSession.title.trim() } : {}),
           },
         }
+      : {}),
+    ...(atomicImportSession && importSession
+      ? { importSessionProvider: importSession.provider }
       : {}),
     lastSubmittedAgent:
       s.rememberStartOn === undefined
@@ -467,16 +509,16 @@ export function* prepareCompactWorkspaceInitialization(
         ? { repoPath: s.repoPath, branch: baseBranch }
         : undefined,
     // A plain folder never carries PR context, even one picked before switching.
-    selectedPrNumber:
-      !plainFolder && !repositoryCheckout && s.selectedPrNumber ? s.selectedPrNumber : undefined,
-    recentGitHubRepository: ghInfo
-      ? {
-          repository: `${ghInfo.owner}/${ghInfo.repo}`,
-          name: ghInfo.repo,
-          owner: ghInfo.owner,
-          githubUrl: `https://github.com/${ghInfo.owner}/${ghInfo.repo}`,
-        }
-      : undefined,
+    selectedPrNumber: !atomicCreate ? selectedPrNumber : undefined,
+    recentGitHubRepository:
+      !atomicCreate && ghInfo
+        ? {
+            repository: `${ghInfo.owner}/${ghInfo.repo}`,
+            name: ghInfo.repo,
+            owner: ghInfo.owner,
+            githubUrl: `https://github.com/${ghInfo.owner}/${ghInfo.repo}`,
+          }
+        : undefined,
     setupScriptRecord: plainFolder
       ? undefined
       : setupScriptRecord(
@@ -553,11 +595,31 @@ export function* prepareOnboardingWorkspaceInitialization(
     repoConfigScriptRepo: s.repoConfigScriptRepo,
   });
   const isGithubPick = project.type === 'github' && !!project.githubUrl;
-  const hasStagedFiles = hasStagedFileItems(fileItems as ContextItem[]) || imageBlocks.length > 0;
-  // Import a session (Sessions tab): no initial agent; the saga imports the
-  // session once the workspace exists, then sends the prompt to it.
+  const atomicCreate = selectWorkspaceCreateAtomicSupported.select(reduxState);
+  const createAttachments = atomicCreate
+    ? yield* call(prepareWorkspaceCreateAttachments, s.stagedItems as ContextItem[], isCurrent)
+    : [];
+  if (atomicCreate && !isCurrent()) return null;
+  const hasStagedFiles =
+    !atomicCreate && (hasStagedFileItems(fileItems as ContextItem[]) || imageBlocks.length > 0);
+  // Import a session (Sessions tab): with `workspaceCreateAtomic: 1` the daemon
+  // imports the session and sends the prompt inside `workspace.create`; on older
+  // daemons the saga imports after create.
   const importSession = project.type === 'local' ? (s.importSession ?? null) : null;
   const importTitle = importSession?.title.trim() ?? '';
+  const atomicImportSession =
+    atomicCreate && importSession
+      ? {
+          provider: importSession.provider,
+          sessionId: importSession.sessionId,
+          ...(importTitle ? { name: importTitle } : {}),
+          ...(prompt ? { prompt } : {}),
+          ...(contextReferences.length > 0
+            ? { contextReferences: contextReferences as unknown as Json[] }
+            : {}),
+          ...(createAttachments.length > 0 ? { attachments: createAttachments } : {}),
+        }
+      : undefined;
   // A plain folder (Labs) never comes from the GitHub tab and never carries git options.
   const plainFolder = project.type !== 'github' ? (s.plainFolder ?? null) : null;
   if (plainFolder) {
@@ -570,6 +632,16 @@ export function* prepareOnboardingWorkspaceInitialization(
     if (!isCurrent()) return null;
     if (!repoValidation.valid) throw new Error(repoValidation.error);
   }
+  const wantPullBeforeCreate =
+    !plainFolder &&
+    shouldPullSourceRepositoryBeforeCreate({
+      branchBehind: s.branchBehind,
+      isLocalRepository: project.type === 'local',
+      isNewRepository: treatAsNewRepo,
+      skipIsolation: s.skipIsolation,
+      pullEnabled: s.pullEnabled,
+    });
+  const selectedPrNumber = plainFolder ? undefined : (s.selectedPrNumber ?? undefined);
   const initialAgent: NonNullable<WorkspaceInitializationRequest['createRequest']>['initialAgent'] =
     {
       // A placeholder like the new-workspace form's, so the agent names itself;
@@ -584,7 +656,9 @@ export function* prepareOnboardingWorkspaceInitialization(
       provider,
       contextReferences:
         !hasStagedFiles && contextReferences.length > 0 ? contextReferences : undefined,
-      imageBlocks: !hasStagedFiles && imageBlocks.length > 0 ? imageBlocks : undefined,
+      imageBlocks:
+        !atomicCreate && !hasStagedFiles && imageBlocks.length > 0 ? imageBlocks : undefined,
+      ...(atomicCreate && createAttachments.length > 0 ? { attachments: createAttachments } : {}),
       metadata: {
         source: 'onboarding',
         isInitialAgent: true,
@@ -595,14 +669,7 @@ export function* prepareOnboardingWorkspaceInitialization(
     entrypoint: 'onboarding',
     admission: s.admission,
     pull:
-      !plainFolder &&
-      shouldPullSourceRepositoryBeforeCreate({
-        branchBehind: s.branchBehind,
-        isLocalRepository: project.type === 'local',
-        isNewRepository: treatAsNewRepo,
-        skipIsolation: s.skipIsolation,
-        pullEnabled: s.pullEnabled,
-      })
+      !atomicCreate && wantPullBeforeCreate
         ? { repositoryPath: project.repoPath, branch: project.branch }
         : undefined,
     createRequest: plainFolder
@@ -612,7 +679,11 @@ export function* prepareOnboardingWorkspaceInitialization(
           contextLinks: buildContextLinks(s.contextMentions),
           linearIssue: extractLinearIssue(contextReferences),
           sentryIssue: extractSentryIssue(contextReferences),
-          ...(importSession ? {} : { initialAgent }),
+          ...(atomicImportSession
+            ? { importSession: atomicImportSession }
+            : importSession
+              ? {}
+              : { initialAgent }),
         })
       : ({
           title: '',
@@ -625,24 +696,30 @@ export function* prepareOnboardingWorkspaceInitialization(
             : {}),
           isNewRepo: treatAsNewRepo,
           skipIsolation: s.skipIsolation || undefined,
+          ...(atomicCreate && wantPullBeforeCreate ? { pullSourceBranch: true } : {}),
+          ...(atomicCreate && selectedPrNumber ? { prNumber: selectedPrNumber } : {}),
           scope: project.scope || undefined,
           setupScript: setupScriptParam,
           contextLinks: buildContextLinks(s.contextMentions),
           linearIssue: extractLinearIssue(contextReferences),
           sentryIssue: extractSentryIssue(contextReferences),
-          ...(importSession ? {} : { initialAgent }),
+          ...(atomicImportSession
+            ? { importSession: atomicImportSession }
+            : importSession
+              ? {}
+              : { initialAgent }),
         } as WorkspaceInitializationRequest['createRequest']),
     agentTitle: importTitle || agentName,
     stagedItems: s.stagedItems,
     heldMessage:
-      hasStagedFiles || (importSession && (prompt || contextReferences.length > 0))
+      hasStagedFiles || (!atomicCreate && importSession && (prompt || contextReferences.length > 0))
         ? {
             content: prompt,
             imageBlocks,
             contextReferences: contextReferences as unknown as Json[],
           }
         : undefined,
-    ...(importSession
+    ...(!atomicCreate && importSession
       ? {
           importSession: {
             provider: importSession.provider,
@@ -650,6 +727,9 @@ export function* prepareOnboardingWorkspaceInitialization(
             ...(importTitle ? { name: importTitle } : {}),
           },
         }
+      : {}),
+    ...(atomicImportSession && importSession
+      ? { importSessionProvider: importSession.provider }
       : {}),
     lastSubmittedAgent: {
       selectedSpecialist: specialistId,
@@ -663,7 +743,7 @@ export function* prepareOnboardingWorkspaceInitialization(
       !plainFolder && !treatAsNewRepo && project.repoPath && effectiveBranch.trim()
         ? { repoPath: project.repoPath, branch: effectiveBranch }
         : undefined,
-    selectedPrNumber: plainFolder ? undefined : (s.selectedPrNumber ?? undefined),
+    selectedPrNumber: !atomicCreate ? selectedPrNumber : undefined,
     setupScriptRecord: plainFolder
       ? undefined
       : setupScriptRecord(

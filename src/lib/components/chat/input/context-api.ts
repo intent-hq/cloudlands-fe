@@ -256,6 +256,29 @@ export async function beginAttachmentUpload(
 }
 
 /**
+ * Open a pre-workspace staged upload session (`file.attachmentUpload.begin {
+ * purpose: "workspace-create" }`, PROTOCOL §5.1 / §5.9) for attachments too
+ * large to ride inline in `workspace.create`. Runs before `workspace.create`;
+ * consumed via `uploadId` inside `workspace.create`.
+ */
+export async function beginWorkspaceCreateAttachmentUpload(
+  fileName: string,
+  sizeBytes: number,
+  sha256: string,
+  options: { mimeType?: string } = {},
+): Promise<BeginAttachmentUploadResult> {
+  return await backendRequest<BeginAttachmentUploadResult>('file.attachmentUpload.begin', {
+    purpose: 'workspace-create',
+    fileName,
+    sizeBytes,
+    sha256,
+    ...(options.mimeType !== undefined && options.mimeType !== ''
+      ? { mimeType: options.mimeType }
+      : {}),
+  });
+}
+
+/**
  * Per-call timeout for chunk sends and commit. A 16 MiB chunk is ~21.3 MiB
  * of base64 on the wire, which blows the transport's flat 30s default on
  * connections below ~6 Mbit/s; 5 minutes tolerates ~0.6 Mbit/s. Commit gets

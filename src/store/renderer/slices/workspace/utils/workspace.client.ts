@@ -341,6 +341,7 @@ export class WorkspaceClient {
         data: {
           workspace: Workspace;
           initialAgent?: { id: string };
+          importedSession?: import('$shared/types').WorkspaceCreateImportedSession;
           proposalOrigin?: WorkspaceCreateProposalOutcome;
         };
       }
@@ -392,17 +393,26 @@ export class WorkspaceClient {
         data: {
           workspace: normalizeWorkspacePaths(result.workspace),
           initialAgent: result.initialAgent,
+          ...(result.importedSession ? { importedSession: result.importedSession } : {}),
           ...(result.proposalOrigin ? { proposalOrigin: result.proposalOrigin } : {}),
         },
       };
     }
     const createError = result.error || m.workspace_client_createFailed_error();
+    const launchFailure = result.launchFailure
+      ? {
+          ...result.launchFailure,
+          ...(result.launchFailure.workspace
+            ? { workspace: normalizeWorkspacePaths(result.launchFailure.workspace) }
+            : {}),
+        }
+      : undefined;
     return result.errorCode
       ? {
           ok: false,
           error: createError,
           errorCode: result.errorCode,
-          ...(result.launchFailure ? { launchFailure: result.launchFailure } : {}),
+          ...(launchFailure ? { launchFailure } : {}),
           ...(result.baseRefreshFailure ? { baseRefreshFailure: result.baseRefreshFailure } : {}),
         }
       : { ok: false, error: createError };

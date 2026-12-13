@@ -57,6 +57,15 @@ export const selectWorkspaceLineageSupported = store.createSelector(
 );
 
 /**
+ * The connected daemon supports single-RPC workspace creation
+ * (`server.capabilities.workspaceCreateAtomic === 1`): `initialAgent.attachments`,
+ * `importSession`, `prNumber`, `pullSourceBranch`, and `launch-failed` inline `workspace`.
+ */
+export const selectWorkspaceCreateAtomicSupported = store.createSelector(
+  (state) => selectPrincipalSnapshot.select(state)?.capabilities.workspaceCreateAtomic === 1,
+);
+
+/**
  * Only the connected daemon can stamp `lineage_message` sender metadata
  * (`server.capabilities.lineageSenderVerified === 1`). Without it the chat shows such rows
  * as plain agent messages, with no sender workspace or cross-workspace link.

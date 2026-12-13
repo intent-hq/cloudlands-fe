@@ -304,6 +304,12 @@ export interface WorkspaceInitializationRequest {
    * once the workspace exists, instead of creating an initial agent.
    */
   importSession?: WorkspaceInitializationImportSession;
+  /**
+   * Provider of an inline `workspace.create { importSession }` (`workspaceCreateAtomic: 1`)
+   * so the saga can show the non-forked info toast from the create result without
+   * any follow-up RPC.
+   */
+  importSessionProvider?: string;
 }
 
 interface WorkspaceInitializationImportSession {

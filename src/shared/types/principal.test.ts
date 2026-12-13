@@ -173,6 +173,16 @@ describe('principal discovery wire contract', () => {
       expect(snapshot?.capabilities.workspaceLineage).toBe(flag === 1 ? 1 : undefined);
     },
   );
+  it.each([undefined, false, true, 0, 2, '1', null, {}, 1])(
+    'reads the workspaceCreateAtomic server capability only as exact integer 1 (%j)',
+    (flag) => {
+      const snapshot = parsePrincipalSnapshot(
+        { server: { capabilities: { workspaceCreateAtomic: flag } } },
+        principal,
+      );
+      expect(snapshot?.capabilities.workspaceCreateAtomic).toBe(flag === 1 ? 1 : undefined);
+    },
+  );
   it.each([1, 0, 2, true, '1', undefined])(
     'reads the verified lineage sender capability only as exact integer 1 (%j)',
     (flag) => {

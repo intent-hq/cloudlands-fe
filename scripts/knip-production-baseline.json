@@ -856,7 +856,6 @@
       "isSkippedMutation"
     ],
     "src/lib/components/chat/input/attachment-placement.ts": [
-      "MAX_REMOTE_ATTACHMENT_TOTAL_BYTES",
       "supportsIdempotentPlacementProtocol"
     ],
     "src/lib/components/chat/input/context-api.ts": [
@@ -864,8 +863,7 @@
       "searchSymbols"
     ],
     "src/lib/components/chat/input/image-attachment-placement.ts": [
-      "ImagePlacementError",
-      "base64DecodedBytes"
+      "ImagePlacementError"
     ],
     "src/lib/components/chat/input/model-picker-utils.ts": [
       "collapseCodexEffortModels"

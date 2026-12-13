@@ -12,7 +12,7 @@ import {
 import { appClient } from '$lib/client';
 import { notify } from '$lib/components/patterns/notify';
 import { m } from '$shared/paraglide/messages.js';
-import type { ContextItem } from '$lib/components/chat/input/context-api';
+import { abortAttachmentUpload, type ContextItem } from '$lib/components/chat/input/context-api';
 import {
   redeemStagedAttachments,
   retainImagePlacementIdentity,
@@ -514,6 +514,13 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
       let workspace: Workspace;
       let resolveInitialAgent = false;
       if (!result.ok) {
+        if (result.errorCode === 'pull-failed') {
+          stage = 'pull';
+          yield* call(abortPreCreateUploads, request.createRequest);
+          throw Object.assign(new Error(result.error || 'pull-failed'), {
+            errorCode: result.errorCode,
+          });
+        }
         // A remote start failure after the workspace committed (PROTOCOL
         // nodes.md "Placement subset"): the workspace and its agent exist, so
         // open it and warn rather than offer a Create that would duplicate it.
@@ -529,26 +536,34 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
             })
           : result.error;
         const launch = launchNodeId ? result.launchFailure : undefined;
-        if (!launch)
+        if (!launch) {
+          yield* call(abortPreCreateUploads, request.createRequest);
           throw Object.assign(new Error(message), {
             errorCode: result.errorCode,
             baseRefreshFailure: result.baseRefreshFailure,
           });
+        }
         // Keep its identity first: if the read below fails, the failure is
         // resumable and a retry installs this workspace instead of creating.
         workspaceId = launch.workspaceId;
         agentId = launch.agentId;
         resolveInitialAgent = true;
-        installPending = true;
-        stage = 'post-create';
-        const kept = yield* call(fetchCreatedWorkspace, launch.workspaceId);
-        if (!current(action, dispatch)) throw new Error('initialization-cancelled');
-        if (!kept.workspace) {
-          throw Object.assign(new Error(message), { errorCode: result.errorCode });
+        if (launch.workspace) {
+          yield* call(notify.warning, message);
+          workspace = launch.workspace;
+        } else {
+          installPending = true;
+          stage = 'post-create';
+          const kept = yield* call(fetchCreatedWorkspace, launch.workspaceId);
+          if (!current(action, dispatch)) throw new Error('initialization-cancelled');
+          if (!kept.workspace) {
+            throw Object.assign(new Error(message), { errorCode: result.errorCode });
+          }
+          yield* call(notify.warning, message);
+          workspace = kept.workspace;
         }
-        yield* call(notify.warning, message);
-        workspace = kept.workspace;
       } else {
+        if (request.createRequest.pullSourceBranch) pullCompleted = true;
         if (startOnNodeId && !isOnMachine(result.data.initialAgent, startOnNodeId))
           yield* call(
             notify.warning,
@@ -556,6 +571,21 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
               machine: startOnMachineName(startOnNodeId),
             }),
           );
+        if (
+          result.data.importedSession &&
+          !result.data.importedSession.forked &&
+          request.importSessionProvider
+        ) {
+          yield* call(
+            notify.info,
+            m.sessionImport_create_notForked_info({
+              provider: selectProviderDisplayName.select(
+                appStore.state,
+                request.importSessionProvider,
+              ),
+            }),
+          );
+        }
         workspace = result.data.workspace;
         agentId = result.data.initialAgent?.id;
       }
@@ -896,6 +926,21 @@ function* resume(action: ResumeAction): SagaGenerator<void> {
     success: (result: WorkspaceInitializationResult) => action.success(result),
     failure: (error: Error) => action.failure(error),
   });
+}
+
+/** Best-effort abort of any pre-uploaded `workspace-create` sessions after a failed create. */
+async function abortPreCreateUploads(
+  createRequest: WorkspaceInitializationRequest['createRequest'],
+): Promise<void> {
+  const attachments = [
+    ...(createRequest?.initialAgent?.attachments ?? []),
+    ...(createRequest?.importSession?.attachments ?? []),
+  ];
+  for (const att of attachments) {
+    if (att.uploadId) {
+      await abortAttachmentUpload(att.uploadId).catch(() => {});
+    }
+  }
 }
 
 /** Read the workspace a `launch-failed` create committed; `error` says why it can't be read. */
