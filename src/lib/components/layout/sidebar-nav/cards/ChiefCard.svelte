@@ -7,7 +7,8 @@
   import { getContext, onDestroy, type Snippet } from 'svelte';
   const readBenchView = getContext<() => boolean>('intent-bench-window');
   const benchWindow = $derived(readBenchView?.() ?? false);
-  import { faChevronDown, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
+  import { faChevronDown, faPlus, faTrash, faXmark } from '@fortawesome/free-solid-svg-icons';
+  import { SvelteSet } from 'svelte/reactivity';
   import Fa from 'svelte-fa';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { m } from '$shared/paraglide/messages.js';
@@ -132,6 +133,21 @@
   // ChatPanel prop/key expressions re-evaluate lazily, so they must never
   // dereference a possibly-null activeThread (it can empty while mounted).
   const activeAgentId = $derived(activeThread?.agentId ?? null);
+  const benchTabs = $derived(benchWindow && threadPicker);
+  const closedTabs = new SvelteSet<string>();
+  const openThreads = $derived($chiefThreads$.filter((thread) => !closedTabs.has(thread.agentId)));
+  const tabClosed = $derived(benchTabs && !!activeAgentId && closedTabs.has(activeAgentId));
+
+  $effect(() => {
+    if (activeAgentId) closedTabs.delete(activeAgentId);
+  });
+
+  function closeTab(id: string) {
+    const index = openThreads.findIndex((thread) => thread.agentId === id);
+    const next = openThreads[index + 1] ?? openThreads[index - 1];
+    closedTabs.add(id);
+    if (id === activeAgentId && next) handleThreadChange(next.agentId);
+  }
   let contextUsageMenu = $state<Snippet>();
   const canRename = $derived(
     !!activeThread && !activeThread.retired && !$hidesAgentLifecycleActions$,
@@ -249,7 +265,9 @@
         !(event.target instanceof HTMLButtonElement)
       )
         return;
-      const buttons = Array.from(node.querySelectorAll<HTMLButtonElement>('button:enabled'));
+      const buttons = Array.from(
+        node.querySelectorAll<HTMLButtonElement>('button:enabled:not(.tab-close)'),
+      );
       const index = buttons.indexOf(event.target);
       if (index < 0) return;
       let target: HTMLButtonElement;
@@ -279,6 +297,7 @@
 
   function handleThreadChange(value: string | string[]) {
     if (typeof value === 'string') {
+      closedTabs.delete(value);
       selectedAgentId = value;
       appStore.dispatch(setChiefActiveAgentId(value));
       appStore.dispatch(setActiveAgentId(CHIEF_WORKSPACE_ID, value));
@@ -301,7 +320,10 @@
     if (isCreatingThread) return;
     ensureChiefWorkspaceRegistered();
     const reusedAgentId = threadStarter.start();
-    if (reusedAgentId) selectedAgentId = reusedAgentId;
+    if (reusedAgentId) {
+      closedTabs.delete(reusedAgentId);
+      selectedAgentId = reusedAgentId;
+    }
   }
 </script>
 
@@ -317,7 +339,7 @@
     data-chief-header-row
   >
     <div class="flex min-w-0 flex-1 items-center gap-1.5">
-      {#if activeThread && canRename && !(benchWindow && threadPicker)}
+      {#if activeThread && canRename && !benchTabs}
         <h2
           class="min-w-0 truncate type-body font-medium"
           class:flex-1={rename.agentId === activeThread.agentId}
@@ -326,46 +348,69 @@
           <AssistantThreadTitle thread={activeThread} {rename} class="type-body font-medium" />
         </h2>
       {/if}
-      {#if benchWindow && threadPicker}
+      {#if benchTabs}
         <nav
           class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none"
           aria-label={m.layout_chiefCard_threadPicker_ariaLabel()}
           use:navigateThreads
           data-bench-threads
         >
-          {#each $chiefThreads$ as thread (thread.agentId)}
-            {#if activeThread?.agentId === thread.agentId && canRename}
-              <div
-                class="max-w-56 shrink-0 truncate rounded-md bg-secondary px-2 py-1"
-                aria-current="page"
-              >
-                <AssistantThreadTitle {thread} {rename} class="type-body font-medium" />
-              </div>
-            {:else}
+          {#each openThreads as thread (thread.agentId)}
+            {@const current = thread.agentId === activeAgentId}
+            <div
+              class="panel-tab group relative flex max-w-56 shrink-0 items-center px-2 py-1 {current
+                ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-ring'
+                : 'text-muted-foreground hover:text-foreground'}"
+              aria-current={current ? 'page' : undefined}
+            >
+              {#if current && canRename}
+                <AssistantThreadTitle
+                  {thread}
+                  {rename}
+                  class="type-body min-w-0 shrink truncate font-medium"
+                />
+              {:else}
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  class="h-auto! min-w-0 shrink cursor-pointer gap-1.5 px-0 py-0 type-body text-inherit"
+                  title={thread.title}
+                  onclick={(event) => activateBenchThread(event, thread.agentId)}
+                >
+                  {#if thread.isActive}<span class="size-1.5 shrink-0 rounded-full bg-primary"
+                    ></span>{/if}
+                  <span class="truncate">{thread.title}</span>
+                </Button>
+              {/if}
               <Button
-                size="sm"
-                variant={thread.agentId === activeThread?.agentId ? 'secondary' : 'ghost'}
-                class="max-w-56 shrink-0"
-                title={thread.title}
-                aria-current={thread.agentId === activeThread?.agentId ? 'page' : undefined}
-                onclick={(event) => activateBenchThread(event, thread.agentId)}
+                variant="ghost-light"
+                size="icon-compact"
+                iconOnly
+                class="tab-close ml-1 cursor-pointer transition-opacity {current
+                  ? 'opacity-60 hover:opacity-100 focus-visible:opacity-100'
+                  : 'opacity-0 group-hover:opacity-60 group-focus-within:opacity-60'}"
+                aria-label={m.layout_panelTabBar_closeTab_ariaLabel() + ' — ' + thread.title}
+                onclick={() => closeTab(thread.agentId)}
               >
-                {#if thread.isActive}<span class="size-1.5 rounded-full bg-primary"></span>{/if}
-                <span class="truncate">{thread.title}</span>
+                <Fa icon={faXmark} size="xs" />
               </Button>
-            {/if}
+            </div>
           {:else}
-            <span class="truncate">{m.layout_chiefCard_startThread_label()}</span>
+            {#if !tabClosed}<span class="truncate">{m.layout_chiefCard_startThread_label()}</span
+              >{/if}
           {/each}
         </nav>
-      {:else if threadPicker}
-        <Select.Root value={selectedAgentId ?? ''} onchange={handleThreadChange}>
+      {/if}
+      {#if threadPicker && (!benchTabs || openThreads.length < $chiefThreads$.length)}
+        <Select.Root value={tabClosed ? '' : (activeAgentId ?? '')} onchange={handleThreadChange}>
           <Select.Trigger
             variant="ghost"
             aria-label={m.layout_chiefCard_threadPicker_ariaLabel()}
             class="h-7! max-w-full min-w-0 justify-start gap-1.5 px-1.5! text-foreground hover:bg-muted/50"
           >
-            {#if !canRename}
+            {#if tabClosed}
+              <span class="truncate">{m.layout_chiefCard_threadPicker_ariaLabel()}</span>
+            {:else if !benchTabs && !canRename}
               <span class="type-body min-w-0 flex-1 truncate text-left font-medium">
                 {activeThread?.title ?? m.layout_chiefCard_startThread_label()}
               </span>
@@ -392,16 +437,16 @@
             {/each}
           </Select.Content>
         </Select.Root>
-      {:else if !canRename}
+      {:else if !threadPicker && !canRename}
         <h2 class="min-w-0 truncate type-body font-medium" title={activeThread?.title}>
           {activeThread?.title ?? m.layout_chiefCard_startThread_label()}
         </h2>
       {/if}
     </div>
-    {#if contextUsageMenu}
+    {#if contextUsageMenu && !tabClosed}
       <ContextUsageMenuButton content={contextUsageMenu} />
     {/if}
-    {#if activeThread && !$hidesAgentLifecycleActions$}
+    {#if !benchTabs && activeThread && !$hidesAgentLifecycleActions$}
       <Button
         variant="ghost"
         size="icon-xs"
@@ -441,7 +486,7 @@
 
   <div class="min-h-0 flex-1 overflow-clip px-6 pt-4 pb-5 [overflow-clip-margin:0.5rem]">
     <section class="flex h-full min-h-0 flex-col">
-      {#if hasActivatedChat && activeAgentId}
+      {#if hasActivatedChat && activeAgentId && !tabClosed}
         {#key activeAgentId}
           <div class="min-h-0 flex-1">
             <ChatPanel
