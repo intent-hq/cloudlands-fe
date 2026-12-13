@@ -469,6 +469,8 @@
         later={view === 'later'}
         {remoteItems}
         {markRemoteRead}
+        onMute={(workspaceId, connection = $connectionId) =>
+          handleWorkspaceMenuAction(connection, workspaceId, 'mute')}
         onOpenConversation={openWorkspace}
         openRemote={(row) => void openRemoteRow(row.connection, row.id, row.host)}
       />

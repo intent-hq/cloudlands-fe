@@ -5,6 +5,7 @@
   import Fa from 'svelte-fa';
   import {
     faArrowUpRightFromSquare,
+    faBellSlash,
     faCheck,
     faCircleCheck,
     faCircleExclamation,
@@ -40,12 +41,14 @@
     later = false,
     remoteItems,
     markRemoteRead,
+    onMute,
     openRemote,
     onOpenConversation,
   }: {
     later?: boolean;
     remoteItems: BenchRemoteInboxItem[];
     markRemoteRead: (connection: string, workspaceId: string) => void;
+    onMute: (workspaceId: string, connection?: string) => void;
     openRemote: (row: RemoteRow) => void;
     onOpenConversation: (workspaceId: string, agentId?: string) => void;
   } = $props();
@@ -309,6 +312,20 @@
   }
 </script>
 
+{#snippet muteButton(workspaceId: string, connection?: string)}
+  <Button
+    variant="ghost"
+    size="icon-compact"
+    class="shrink-0 self-center text-muted-foreground"
+    disabled={!$scope}
+    aria-label={m.bench_mute()}
+    title={m.bench_mute()}
+    onclick={() => onMute(workspaceId, connection)}
+  >
+    <Fa icon={faBellSlash} size="xs" />
+  </Button>
+{/snippet}
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
   class="flex h-full min-h-0 min-w-0 flex-1 bg-background"
@@ -413,6 +430,7 @@
                   </span>
                 </Button>
                 {#if item.kind === 'unread'}
+                  {@render muteButton(item.row.id, item.row.connection)}
                   <Button
                     variant="ghost"
                     size="icon-compact"
@@ -497,6 +515,7 @@
                 >
                   {#if item.kind === 'unread'}
                     {@const label = item.messageId ? m.workspace_card_markAsRead_label() : m.bench_mark_workspace_read()}
+                    {@render muteButton(item.workspace.id)}
                     <Button
                       variant="ghost"
                       size="icon-compact"
