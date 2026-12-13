@@ -133,8 +133,6 @@
         return m.home_filter_attention();
       case 'discussion':
         return m.home_attention_reply();
-      case 'unread':
-        return m.home_filter_unread();
       default:
         return m.bench_inbox_update();
     }
@@ -148,6 +146,7 @@
       const detail = item.subject || item.reason;
       return detail ? `${m.bench_inbox_failed()}: ${detail}` : m.bench_inbox_failed();
     }
+    if (item.kind === 'unread' && item.snippet) return item.snippet;
     if (item.subject) return item.subject;
     if (item.reason && item.reason !== item.agentName) return item.reason;
     if (item.kind === 'question') return m.home_attention_question();
@@ -161,7 +160,7 @@
     if (item.kind === 'failed') return m.home_status_failed();
     if (item.kind === 'blocker') return m.home_status_blocked();
     if (item.kind === 'question') return m.home_attention_title();
-    if (item.kind === 'unread') return m.home_filter_unread();
+    if (item.kind === 'unread') return item.row.preview || m.home_filter_unread();
     if (item.row.status.displayStatus === 'pr_ready') return m.home_status_pull_request();
     if (item.row.status.displayStatus === 'complete') return m.home_status_complete();
     return m.bench_inbox_update();
@@ -373,7 +372,7 @@
                         </span>
                       {/if}
                     </span>
-                    <span class="truncate text-sm text-foreground/90">
+                    <span class="line-clamp-2 whitespace-normal break-words text-sm text-foreground/90">
                       {remoteSubject(item)}
                     </span>
                     {#if item.row.repository || item.row.label}
@@ -429,10 +428,12 @@
                       {/if}
                     </span>
                     <span class="flex min-w-0 items-baseline gap-1.5 text-sm">
-                      <span class="shrink-0 text-xs font-medium {kindTone(item.kind)}">
-                        {kindLabel(item.kind)}
-                      </span>
-                      <span class="truncate text-foreground/90">{rowSubject(item)}</span>
+                      {#if item.kind !== 'unread'}
+                        <span class="shrink-0 text-xs font-medium {kindTone(item.kind)}">
+                          {kindLabel(item.kind)}
+                        </span>
+                      {/if}
+                      <span class="line-clamp-2 min-w-0 whitespace-normal break-words text-foreground/90">{rowSubject(item)}</span>
                     </span>
                     {#if item.snippet && item.snippet !== rowSubject(item)}
                       <span class="line-clamp-1 text-xs text-muted-foreground">

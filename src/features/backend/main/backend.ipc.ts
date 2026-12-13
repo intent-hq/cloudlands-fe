@@ -5957,6 +5957,7 @@ function registerConnectionsHandlers(): void {
     sender: Electron.WebContents,
     id: string,
     summaryOnly = false,
+    includePreviews = false,
   ): Promise<BenchWorkspace[]> => {
     const saved = await connectionsStore.list();
     if (!saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)) return [];
@@ -5975,7 +5976,7 @@ function registerConnectionsHandlers(): void {
       if (!Array.isArray(rows)) return [];
       const active = rows.filter((row) => row?.status === 'Active');
       if (!extractWorkspaceRefs({ workspaces: active })) return [];
-      return await rankBenchWorkspaces(sender, id, client, active, summaryOnly);
+      return await rankBenchWorkspaces(sender, id, client, active, summaryOnly, includePreviews);
     } finally {
       if (
         !held &&
@@ -6040,7 +6041,7 @@ function registerConnectionsHandlers(): void {
         const source = getBackendIdForWebContents(event.sender);
         const saved = await connectionsStore.list();
         if (!source || source === id || !saved.some((c) => c.id === source)) return [];
-        return loadBenchWorkspaces(event.sender, id, summaryOnly);
+        return loadBenchWorkspaces(event.sender, id, summaryOnly, true);
       },
       CONNECTIONS.BENCH_WORKSPACES,
     ),

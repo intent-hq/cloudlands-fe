@@ -1,7 +1,7 @@
 import { benchActivity, benchMembershipKey, type BenchSectionsState } from './bench-sections-slice';
 import { isBenchDirectAgent } from './bench-direct-agent';
 import type { RemoteRow } from './bench-remote';
-import { benchRepository, type BenchSummary } from '$shared/types/bench';
+import { benchRepository, cleanPreviewText, type BenchSummary } from '$shared/types/bench';
 import { store } from '$store/renderer/store';
 import {
   WorkspaceStatus,
@@ -57,21 +57,6 @@ function parseTimestamp(value?: string | Date | null): number {
   if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : 0;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function cleanPreviewText(raw: string, maxLength = 160): string {
-  const withoutGroups = raw.replace(/<group:[^>]*>[\s\S]*?<\/group(?::[^>]*)?>/gi, ' ');
-  const plain = withoutGroups
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/^[#>\-*+]\s+/gm, '')
-    .replace(/[*_~]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!plain) return '';
-  return plain.length > maxLength ? `${plain.slice(0, maxLength - 1).trimEnd()}…` : plain;
 }
 
 function extractMessageText(message: AgentMessage | undefined): string {
@@ -237,7 +222,7 @@ export const selectBenchInbox = store.createSelector((state) => {
         for (const agent of unreadAgents) {
           coveredAgentIds.add(agent.id);
           const lastMsg = latestAssistantMessage(agent);
-          const snippet = extractMessageText(lastMsg);
+          const snippet = extractMessageText(lastMsg) || cleanPreviewText(agent.lastAgentResponse ?? '');
           const ts =
             parseTimestamp(lastMsg?.timestamp) ||
             parseTimestamp(agent.lastActivity) ||
@@ -262,7 +247,7 @@ export const selectBenchInbox = store.createSelector((state) => {
         ) {
           const primaryAgent = directAgents[0];
           const lastMsg = latestAssistantMessage(primaryAgent);
-          const snippet = extractMessageText(lastMsg);
+          const snippet = extractMessageText(lastMsg) || cleanPreviewText(primaryAgent?.lastAgentResponse ?? '');
           rawEvents.push({
             id: JSON.stringify([
               workspace.id,

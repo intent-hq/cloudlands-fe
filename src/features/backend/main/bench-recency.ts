@@ -1,14 +1,19 @@
 import { scanDockHumanMessages, type DockHumanScan } from '../../hud/utils/dock-recency';
 import type { JsonRpcClient } from './json-rpc-client';
+import { collectListPages } from '../../../shared/paged-list';
+import { deriveAgentHasUnread } from '../../../shared/utils/agent-unread';
+import { classifyAgentScope } from '../../../shared/utils/agent-scope';
 import type { UserMessageIndexItem } from '$shared/types/user-message-index';
 
 import {
   benchRepository,
+  cleanPreviewText,
   type BenchSummary,
   type BenchWorkspace,
 } from '../../../shared/types/bench';
 
 type Summary = BenchSummary & {
+  statusMessage?: string;
   createdAt?: string;
   id: string;
   title: string;
@@ -28,18 +33,46 @@ type Summary = BenchSummary & {
 type Entry = DockHumanScan & { activity?: string };
 const cache = new WeakMap<Electron.WebContents, Map<string, Entry>>();
 
+type Reply = Parameters<typeof deriveAgentHasUnread>[0] & {
+  lastAgentResponse?: string;
+  digest?: string;
+  lastActivity?: string;
+};
+
+async function unreadPreview(client: JsonRpcClient, workspaceId: string) {
+  const page = await collectListPages(
+    (params) => client.request<{ agents: Reply[] }>('agent.list', params, { timeoutMs: 3000 }),
+    { workspaceId, scope: 'topLevel' },
+    'agents',
+  );
+  const replies = (page?.agents ?? [])
+    .filter((agent) => !agent.notificationsMuted && classifyAgentScope(agent) === 'topLevel')
+    .sort((a, b) =>
+      Number(deriveAgentHasUnread(b)) - Number(deriveAgentHasUnread(a)) ||
+      (Date.parse(b.lastActivity ?? '') || 0) - (Date.parse(a.lastActivity ?? '') || 0),
+    );
+  for (const reply of replies) {
+    const text = cleanPreviewText(reply.lastAgentResponse ?? '') || cleanPreviewText(reply.digest ?? '');
+    if (text) return text;
+  }
+}
+
 export async function rankBenchWorkspaces(
   sender: Electron.WebContents,
   host: string,
   client: JsonRpcClient,
   workspaces: Summary[],
   summaryOnly = false,
+  includePreviews = false,
 ) {
   const rows = workspaces.map((workspace): BenchWorkspace => ({
     id: workspace.id,
     title: workspace.title,
     label: workspace.label ?? null,
     waiting: workspace.attention === 'unread',
+    preview: includePreviews && workspace.attention === 'unread'
+      ? cleanPreviewText(workspace.statusMessage ?? '') || undefined
+      : undefined,
     status: {
       displayStatus: workspace.displayStatus,
       activity: workspace.activity,
@@ -53,6 +86,18 @@ export async function rankBenchWorkspaces(
     sent: 0,
     created: Date.parse(workspace.createdAt ?? '') || 0,
   }));
+  if (includePreviews) {
+    const unread = rows.filter((row) => row.waiting);
+    let next = 0;
+    async function previewWorker() {
+      while (next < unread.length && !sender.isDestroyed()) {
+        const row = unread[next++];
+        const preview = await unreadPreview(client, row.id).catch(() => undefined);
+        if (preview) row.preview = preview;
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, unread.length) }, previewWorker));
+  }
   if (summaryOnly) return rows;
   const scans = cache.get(sender) ?? new Map<string, Entry>();
   cache.set(sender, scans);

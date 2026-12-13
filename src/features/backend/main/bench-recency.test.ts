@@ -2,6 +2,38 @@ import { expect, it, vi } from 'vitest';
 import { rankBenchWorkspaces } from './bench-recency';
 import type { JsonRpcClient } from './json-rpc-client';
 
+it('previews only the newest unread direct reply and keeps status on a failed read', async () => {
+  const reply = {
+    lastMessageRole: 'assistant',
+    lastMessageId: 'new',
+    lastAgentResponse: 'Try the **desktop** build.',
+    lastActivity: '2026-12-13T10:00:00Z',
+  };
+  const request = vi.fn(async (_method: string, params: { workspaceId: string }) => {
+    if (params.workspaceId !== 'ready') throw new Error('offline');
+    return {
+      agents: [
+        { ...reply, lastAgentResponse: 'old', lastActivity: '2026-12-12T10:00:00Z' },
+        reply,
+        { ...reply, notificationsMuted: true, lastActivity: '2026-12-14T10:00:00Z' },
+        { ...reply, metadata: { lastSeenMessageId: 'new' }, lastActivity: '2026-12-15T10:00:00Z' },
+      ],
+    };
+  });
+  const rows = await rankBenchWorkspaces(
+    { isDestroyed: () => false } as Electron.WebContents,
+    'host',
+    { request } as unknown as JsonRpcClient,
+    ['ready', 'offline', 'read'].map((id) => ({
+      id, title: id, attention: id === 'read' ? 'none' : 'unread', statusMessage: 'Checking',
+    })),
+    true,
+    true,
+  );
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(rows.map((row) => row.preview)).toEqual(['Try the desktop build.', 'Checking', undefined]);
+});
+
 it('ranks by the connected principal and skips message reads when identity is unavailable', async () => {
   const sender = { isDestroyed: () => false } as Electron.WebContents;
   let principal = 'alice';

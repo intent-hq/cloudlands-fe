@@ -37,7 +37,23 @@ export interface BenchSummary {
   waiting?: boolean;
 }
 
+export function cleanPreviewText(raw: string, maxLength = 160): string {
+  const withoutGroups = raw.replace(/<group:[^>]*>[\s\S]*?<\/group(?::[^>]*)?>/gi, ' ');
+  const plain = withoutGroups
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^[#>\-*+]\s+/gm, '')
+    .replace(/[*_~]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!plain) return '';
+  return plain.length > maxLength ? `${plain.slice(0, maxLength - 1).trimEnd()}…` : plain;
+}
+
 export interface BenchWorkspace {
+  preview?: string;
   id: string;
   title: string;
   label?: string | null;
