@@ -202,8 +202,8 @@ describe('workspace frame outer inset', () => {
     const contentSlot = screen.getByTestId('frame-inset-children').parentElement!;
 
     expect(contentSlot.parentElement).toBe(main);
-    expect(main.classList.contains('overflow-hidden')).toBe(true);
-    for (const scrollClass of ['flex-1', 'min-h-0', 'overflow-hidden']) {
+    expect(main.classList.contains('overflow-clip')).toBe(true);
+    for (const scrollClass of ['flex-1', 'min-h-0', 'overflow-clip']) {
       expect(contentSlot.classList.contains(scrollClass), scrollClass).toBe(true);
     }
   });

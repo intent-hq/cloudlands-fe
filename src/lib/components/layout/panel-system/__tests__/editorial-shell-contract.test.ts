@@ -39,7 +39,7 @@ describe('editorial workspace shell presentation contract', () => {
     const panel = source('../Panel.svelte');
     const container = source('../PanelContainer.svelte');
 
-    expect(panel).toContain('overflow-hidden rounded-(--panel-shell-radius) text-foreground');
+    expect(panel).toContain('overflow-clip rounded-(--panel-shell-radius) text-foreground');
     expect(panel).not.toContain('rounded-lg border border-border');
     expect(panel).toContain('class:bg-sidebar={panel.tabs.length === 0}');
     expect(panel).toContain('class:bg-background={panel.tabs.length > 0}');
@@ -200,7 +200,7 @@ describe('editorial workspace shell presentation contract', () => {
     expect(appCss).toMatch(/#app\s*{[^}]*background-color:\s*transparent;/s);
     expect(appHtml).toMatch(/html,\s*body,\s*#app\s*{\s*background:\s*transparent;/s);
     expect(appHtml).toMatch(/#splash\s*{[^}]*background:\s*transparent;/s);
-    expect(appLayout).toContain('overflow-hidden bg-transparent text-foreground');
+    expect(appLayout).toContain('overflow-clip bg-transparent text-foreground');
     expect(appLayout.match(/panel-layout-container/g)).toHaveLength(1);
     expect(appLayout).not.toContain('background-color: hsl(var(--background) /');
     expect(appLayoutCss).toMatch(
