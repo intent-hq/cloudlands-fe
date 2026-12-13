@@ -69,11 +69,13 @@ function seed({
   strategy,
   machineStrategy = true,
   order = daemonMode === 'orchestrator' ? ORCHESTRATOR_ORDER : FULL_ORDER,
+  machines = [machine('d-mac', 'Mac Studio'), machine('d-pc', 'Gaming PC')],
 }: {
   daemonMode?: DaemonMode;
   strategy: MachineStrategy;
   machineStrategy?: boolean;
   order?: MachineOrderRow[];
+  machines?: RemoteMachine[];
 }) {
   store.dispatch(
     connectionsListReceived({
@@ -93,7 +95,7 @@ function seed({
       order,
       localFingerprint: null,
       executorBackends: null,
-      machines: [machine('d-mac', 'Mac Studio'), machine('d-pc', 'Gaming PC')],
+      machines,
     }),
   );
 }
@@ -232,5 +234,81 @@ describe('Start On under First available in order', () => {
     });
     const rows = selectStartOnRows.select(store.state);
     expect(startOnModelMachineId(START_ON_BACKEND, rows, true)).toBe('d-pc');
+  });
+
+  it('does not auto-preselect an onRequest runner when no automatic or overflow runner is usable', () => {
+    seed({
+      daemonMode: 'orchestrator',
+      strategy: 'order',
+      order: [{ kind: 'machine', nodeId: 'd-mac', name: 'Mac Studio', role: 'onRequest' }],
+      machines: [machine('d-mac', 'Mac Studio')],
+    });
+    const rows = selectStartOnRows.select(store.state);
+    expect(startOnDefault(rows)).toBe(START_ON_BACKEND);
+    expect(selectEffectiveStartOn.select(store.state, undefined)).toBe(START_ON_BACKEND);
+    expect(submittedPlacement(undefined)).toBeUndefined();
+    // Explicit selection of the onRequest runner still submits that runner.
+    expect(submittedPlacement('d-mac')).toEqual({
+      target: 'remote',
+      checkout: 'isolated',
+      nodeId: 'd-mac',
+    });
+  });
+
+  it('does not fall back to an onRequest runner when an automatic runner is unavailable', () => {
+    seed({
+      daemonMode: 'orchestrator',
+      strategy: 'order',
+      order: [
+        { kind: 'machine', nodeId: 'd-pc', name: 'Gaming PC', role: 'auto' },
+        { kind: 'machine', nodeId: 'd-mac', name: 'Mac Studio', role: 'onRequest' },
+      ],
+      machines: [
+        machine('d-pc', 'Gaming PC', 'unreachable'),
+        machine('d-mac', 'Mac Studio', 'connected'),
+      ],
+    });
+    const rows = selectStartOnRows.select(store.state);
+    expect(startOnDefault(rows)).toBe(START_ON_BACKEND);
+    expect(submittedPlacement(undefined)).toBeUndefined();
+  });
+
+  it('does not auto-preselect the host row when all usable rows including host are onRequest', () => {
+    seed({
+      strategy: 'order',
+      order: [
+        { kind: 'local', name: 'Hub server', role: 'onRequest' },
+        { kind: 'machine', nodeId: 'd-mac', name: 'Mac Studio', role: 'onRequest' },
+      ],
+      machines: [machine('d-mac', 'Mac Studio')],
+    });
+    const rows = selectStartOnRows.select(store.state);
+    expect(startOnDefault(rows)).toBe(START_ON_BACKEND);
+    expect(submittedPlacement(undefined)).toBeUndefined();
+    expect(submittedPlacement(START_ON_HOST)).toEqual({ target: 'local' });
+  });
+
+  it('prefers an available automatic runner over an earlier overflow runner under order strategy', () => {
+    seed({
+      daemonMode: 'orchestrator',
+      strategy: 'order',
+      order: [
+        { kind: 'machine', nodeId: 'd-mac', name: 'Mac Studio', role: 'overflow' },
+        { kind: 'machine', nodeId: 'd-pc', name: 'Gaming PC', role: 'auto' },
+      ],
+    });
+    const rows = selectStartOnRows.select(store.state);
+    expect(startOnDefault(rows)).toBe('d-pc');
+    expect(submittedPlacement(undefined)).toEqual({
+      target: 'remote',
+      checkout: 'isolated',
+      nodeId: 'd-pc',
+    });
+    // Explicit pick of the overflow runner is still honored.
+    expect(submittedPlacement('d-mac')).toEqual({
+      target: 'remote',
+      checkout: 'isolated',
+      nodeId: 'd-mac',
+    });
   });
 });

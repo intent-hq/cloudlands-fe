@@ -180,6 +180,77 @@ describe('machine roles saga', () => {
     expect(store.state.remoteMachines.roleSaving['machine:d-mac']).toBeUndefined();
   });
 
+  it('rolls back both rows cleanly when overlapping two-row saves both fail', async () => {
+    const mock = await loaded(ALL);
+    const pending: Array<{ reject: (err: Error) => void }> = [];
+    mock.onRequest(
+      'remoteMachines.setRole',
+      () =>
+        new Promise((_, reject) => {
+          pending.push({ reject });
+        }),
+    );
+    // Simulate order reload also failing so per-row local fallback is exercised.
+    mock.onRequest('remoteMachines.order', () => {
+      throw new BackendError({ code: 'UNAVAILABLE', message: 'offline', rpcCode: -32000 });
+    });
+
+    dispatch(machineRoleSetRequested({ kind: 'machine', nodeId: 'd-mac' }, 'onRequest'));
+    dispatch(machineRoleSetRequested({ kind: 'cloud', cloudMachineId: 'e2b' }, 'auto'));
+
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    expect(store.state.remoteMachines.order?.[1].role).toBe('onRequest');
+
+    pending[0].reject(new BackendError({ code: 'INTERNAL', message: 'fail A', rpcCode: -32000 }));
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    // Row A was already rolled back before Row B started.
+    expect(store.state.remoteMachines.order?.[1].role).toBe('auto');
+    expect(store.state.remoteMachines.order?.[2].role).toBe('auto');
+
+    pending[1].reject(new BackendError({ code: 'INTERNAL', message: 'fail B', rpcCode: -32000 }));
+    await vi.waitFor(() => expect(ui.error).toHaveBeenCalledTimes(2));
+    expect(store.state.remoteMachines.order?.map((r) => r.role)).toEqual([
+      'auto',
+      'auto',
+      'overflow',
+    ]);
+    expect(store.state.remoteMachines.roleSaving).toEqual({});
+  });
+
+  it('serializes overlapping two-row saves so neither clobbers the other on success', async () => {
+    const mock = await loaded(ALL);
+    const pending: Array<{ resolve: (reply: unknown) => void }> = [];
+    mock.onRequest(
+      'remoteMachines.setRole',
+      () =>
+        new Promise((resolve) => {
+          pending.push({ resolve });
+        }),
+    );
+
+    dispatch(machineRoleSetRequested({ kind: 'machine', nodeId: 'd-mac' }, 'onRequest'));
+    dispatch(machineRoleSetRequested({ kind: 'cloud', cloudMachineId: 'e2b' }, 'auto'));
+
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    const afterA: MachineOrderRow[] = [ORDER[0], { ...ORDER[1], role: 'onRequest' }, ORDER[2]];
+    pending[0].resolve({ order: afterA, strategy: 'leastBusy' });
+
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    const afterB: MachineOrderRow[] = [
+      ORDER[0],
+      { ...ORDER[1], role: 'onRequest' },
+      { ...ORDER[2], role: 'auto' },
+    ];
+    pending[1].resolve({ order: afterB, strategy: 'leastBusy' });
+
+    await vi.waitFor(() => expect(store.state.remoteMachines.roleSaving).toEqual({}));
+    expect(store.state.remoteMachines.order?.map((r) => r.role)).toEqual([
+      'auto',
+      'onRequest',
+      'auto',
+    ]);
+  });
+
   it('updates row roles from live remoteMachine:changed events', async () => {
     await loaded(ALL);
     const next: MachineOrderRow[] = [

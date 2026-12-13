@@ -5,7 +5,18 @@
  * machine rows and failure codes, never an executor token.
  */
 
-import { call, delay, put, takeEvery, takeLatest, type SagaGenerator } from 'typed-redux-saga';
+import { buffers } from 'redux-saga';
+import {
+  actionChannel,
+  call,
+  delay,
+  fork,
+  put,
+  take,
+  takeEvery,
+  takeLatest,
+  type SagaGenerator,
+} from 'typed-redux-saga';
 import { m } from '$shared/paraglide/messages.js';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import {
@@ -568,7 +579,8 @@ function* setStrategy(action: ReturnType<typeof machineStrategySetRequested>): S
 /**
  * Owner change of one runner's placement role (`remoteMachines.setRole`): show
  * the new role optimistically, keep the backend's answer (or reload on
- * `order-stale`), and restore the previous order on failure.
+ * `order-stale`), and on failure reload authoritative state from the backend
+ * (falling back to restoring only this row's previous role when unreadable).
  */
 function* setRole(action: ReturnType<typeof machineRoleSetRequested>): SagaGenerator<void> {
   const state = store.state.remoteMachines;
@@ -579,6 +591,7 @@ function* setRole(action: ReturnType<typeof machineRoleSetRequested>): SagaGener
   const previous = state.order;
   const target = previous.find((entry) => machineOrderId(entry) === rowId);
   if (!target || target.role === role) return;
+  const previousRole = target.role;
   const shown = previous.map((entry) =>
     machineOrderId(entry) === rowId ? { ...entry, role } : entry,
   );
@@ -610,9 +623,55 @@ function* setRole(action: ReturnType<typeof machineRoleSetRequested>): SagaGener
     if (stale) yield* call(notify.info, m.remoteMachines_order_stale_info());
     return;
   }
-  const current = store.state.remoteMachines.order;
-  yield* put(machineRoleSaveSettled(rowId, saveId, current === shown ? previous : undefined));
+  const fresh = yield* call(readMachineOrder);
+  if (started !== generation() || store.state.remoteMachines.roleSaving[rowId] !== saveId) {
+    yield* put(machineRoleSaveSettled(rowId, saveId));
+    return;
+  }
+  if (fresh.order) {
+    yield* put(machineRoleSaveSettled(rowId, saveId, fresh.order));
+    if (fresh.strategy) yield* put(machineOrderLoaded(fresh.order, fresh.strategy));
+  } else {
+    const current = store.state.remoteMachines.order;
+    const restored = current?.map((entry) =>
+      machineOrderId(entry) === rowId
+        ? previousRole !== undefined
+          ? { ...entry, role: previousRole }
+          : (({ role: _omitted, ...rest }) => rest)(entry)
+        : entry,
+    );
+    yield* put(machineRoleSaveSettled(rowId, saveId, restored));
+  }
   yield* call(notify.error, m.remoteMachines_role_saveFailed_error());
+}
+
+/**
+ * Serialize order, role, and strategy writes so concurrent mutations never
+ * snapshot another row's unsaved optimistic state or clobber each other out of
+ * order.
+ */
+function* watchOrderMutations(): SagaGenerator<void> {
+  const channel = yield* actionChannel(
+    [machineOrderSetRequested, machineRoleSetRequested, machineStrategySetRequested],
+    buffers.expanding(),
+  );
+  try {
+    while (true) {
+      const action = (yield* take(channel)) as
+        | ReturnType<typeof machineOrderSetRequested>
+        | ReturnType<typeof machineRoleSetRequested>
+        | ReturnType<typeof machineStrategySetRequested>;
+      if (action.type === machineOrderSetRequested.type) {
+        yield* call(setOrder, action as ReturnType<typeof machineOrderSetRequested>);
+      } else if (action.type === machineRoleSetRequested.type) {
+        yield* call(setRole, action as ReturnType<typeof machineRoleSetRequested>);
+      } else if (action.type === machineStrategySetRequested.type) {
+        yield* call(setStrategy, action as ReturnType<typeof machineStrategySetRequested>);
+      }
+    }
+  } finally {
+    channel.close();
+  }
 }
 
 /** A runner the backend removed because it is now an orchestrator: say so once. */
@@ -663,9 +722,7 @@ export function* remoteMachinesSaga(): SagaGenerator<void> {
   yield* takeEvery(executorRevokeRequested, revokeExecutor);
   yield* takeEvery(remoteMachineRefreshRequested, refreshMachine);
   yield* takeEvery(remoteMachineRemoved, announceRemoval);
-  yield* takeEvery(machineOrderSetRequested, setOrder);
-  yield* takeEvery(machineRoleSetRequested, setRole);
-  yield* takeEvery(machineStrategySetRequested, setStrategy);
+  yield* fork(watchOrderMutations);
   yield* takeLatest(machineTransferPreviewRequested, previewTransfer);
   yield* takeLatest(machineTransferRunRequested, runTransfer);
 }
