@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.464.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.2...v2.464.3) (2026-12-13)
+
+
+### 🐛 Bug Fixes
+
+* **lint:** resolve dotted file stems in no-component-async-data-fetch ([#5804](https://github.com/intent-hq/cloudlands-fe/issues/5804)) ([8ad7d96](https://github.com/intent-hq/cloudlands-fe/commit/8ad7d9672330d0fc846b8dc5c151656a6405a6a9))
+
 ## [2.464.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.464.1...v2.464.2) (2026-12-13)
 
 
