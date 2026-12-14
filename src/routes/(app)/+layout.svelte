@@ -3,6 +3,7 @@
   import './app-layout.css';
   import { m } from '$shared/paraglide/messages.js';
   import { afterNavigate, goto } from '$app/navigation';
+  import { provideFooterBounds } from '$features/desktop-views/footer-bounds.svelte';
   import { provideDesktopView } from '$features/desktop-views/context';
   import { syncDesktopViewRoute } from '$features/desktop-views/route';
   import { rendererView } from '$features/desktop-views/renderer-views';
@@ -150,7 +151,7 @@
   import { configureMonacoWorkers } from '$lib/utils/monaco-workers';
   import { hasCapability } from '$lib/utils/platform-capabilities';
   import { dismissSplashElement } from '$features/backend/splash-gate';
-  import { onDestroy, onMount, setContext, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
 
   import { createLinkTooltipHandler } from '$features/navigation/link-handler';
   import {
@@ -208,15 +209,7 @@
   const frameView = selectDesktopViewId();
   const view = $derived(rendererView($frameView ?? initialView));
   provideDesktopView(() => view);
-  // Only the visible workspace owns the footer, even when other tabs stay mounted.
-  type FooterBounds = () => { height: number; width: number };
-  let benchFooter = $state<FooterBounds | undefined>();
-  setContext('bench-footer-bounds', (bounds: FooterBounds) => {
-    benchFooter = bounds;
-    return () => {
-      if (benchFooter === bounds) benchFooter = undefined;
-    };
-  });
+  const benchFooter = provideFooterBounds();
   $effect(() => syncDesktopViewRoute($page, $frameView));
   const routeWorkspaceId = $derived(($page.params?.id as string | undefined) ?? '');
   const workspaceId = $derived(workspaceIdFromRoute(routePathname, routeWorkspaceId) ?? undefined);
@@ -1053,8 +1046,8 @@
   <ProviderSetupHost />
 
   <Toast
-    bottomInset={view.workspaceSidebar ? benchFooter?.().height : undefined}
-    maxWidth={view.workspaceSidebar ? benchFooter?.().width : undefined}
+    bottomInset={view.workspaceSidebar ? benchFooter()?.height : undefined}
+    maxWidth={view.workspaceSidebar ? benchFooter()?.width : undefined}
   />
   <AppDialogHosts />
   <!-- Web build only: experimental notice at each start (intent-web). -->
