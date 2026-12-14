@@ -480,6 +480,7 @@
       sectionMessagesByKey={daemonGroup.sectionMessagesByKey}
       autoExpandSectionId={daemonGroup.autoExpandSectionId}
       onOpenChange={(value) => (openUpdateRows[entry.id] = value)}
+      {onCollapse}
       onRequestHeaders={() =>
         onRequestGroupHeaders?.(daemonGroup.item.startSeq, daemonGroup.item.endSeq)}
       onLoadMoreHeaders={() =>
@@ -589,6 +590,7 @@
       previewElsewhere={livePeekTail?.rowId === entry.id}
       presentationContext={updatePresentationContext}
       onOpenChange={(value) => (openUpdateRows[entry.id] = value)}
+      {onCollapse}
     >
       {#snippet streamingPreview(wake)}
         {@const section = sections.find((candidate) => candidate.id === wake.id)!}

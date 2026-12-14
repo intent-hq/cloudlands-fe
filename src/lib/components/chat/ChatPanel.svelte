@@ -113,6 +113,7 @@
     selectAgentIsRunning,
     selectAgentSessionIsStreaming,
     selectAgentSessionStreamingContent,
+    selectAgentMessageById,
     selectAgentMessages,
     selectAgentHistoryMessages,
     selectHistorySegmentMeta,
@@ -186,9 +187,13 @@
     condensedTimelineReturnToTailRequested,
   } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
   import { selectCondensedTimelineAgentState } from '$store/renderer/slices/condensed-timeline/condensed-timeline-selectors';
+  import { condensedRangeKey } from '$store/renderer/slices/condensed-timeline/condensed-timeline-types';
   import {
     adaptDaemonCondensedTimeline,
     collectDaemonCondensedMessages,
+    findDaemonCondensedMessageSeq,
+    findLastDaemonCondensedHumanRequestBeforeSeq,
+    indexDaemonCondensedPreviousUserMessages,
     isCondensedTimelinePrepend,
   } from './condensed-timeline-adapter';
   import {
@@ -2146,9 +2151,11 @@
     searchOwned = false,
   ) {
     if (!$condensed$ || !current()) return;
-    const message = [...$agentHistoryMessages$, ...$agentMessages$].find(
-      (message) => message.id === messageId,
-    );
+    const message = daemonCondensedActive
+      ? selectAgentMessageById.select(appStore.state, agentId, messageId)
+      : [...$agentHistoryMessages$, ...$agentMessages$].find(
+          (candidate) => candidate.id === messageId,
+        );
     const keys = messageIdToResponseKey.get(messageId);
     if (!message || !keys) return;
     for (const path of [
@@ -3274,7 +3281,9 @@
           }),
   );
   const previousUserMessageTargets = $derived(
-    indexPreviousUserMessages(composedTranscript, conversationStartLoaded),
+    daemonCondensedActive
+      ? indexDaemonCondensedPreviousUserMessages($condensedTimeline$)
+      : indexPreviousUserMessages(composedTranscript, conversationStartLoaded),
   );
 
   // ── Infinite scrollback triggers + no-jump prepend anchoring ──────────
@@ -3498,7 +3507,10 @@
       selected.fetchingOlder === store.fetchingOlder &&
       selected.prevToken === store.prevToken &&
       selected.discardEpoch === store.discardEpoch &&
-      selected.items === store.items
+      selected.items === store.items &&
+      selected.groupsByKey === store.groupsByKey &&
+      selected.messagesByRangeKey === store.messagesByRangeKey &&
+      selected.seekTarget === store.seekTarget
     );
   }
 
@@ -5725,6 +5737,12 @@
   // Map each messageId to its enclosing turnKey. Used by allSearchMatches so that
   // matches in virtualized message placeholders can be force-rendered during search.
   const messageIdToTurnKey = $derived(conversationTurnIndex.turnKeyByMessageId);
+  function isMessageRenderedInCurrentWindow(messageId: string): boolean {
+    if (daemonCondensedActive) {
+      return daemonCondensedProjection?.renderedMessageIds.has(messageId) ?? false;
+    }
+    return messageIdToTurnKey.has(messageId);
+  }
   const messageIdToResponseKey = $derived.by(() => {
     const keys = new Map<string, { activity: string; events?: string; history?: string }>();
     if ($condensed$) {
@@ -5736,6 +5754,23 @@
         if (entry.kind === 'reply') {
           for (const message of entry.messages)
             keys.set(message.id, { activity: `response:${entry.id}`, history });
+        } else if (entry.kind === 'updates' && entry.daemonGroup) {
+          const { item, headers, sectionMessagesByKey } = entry.daemonGroup;
+          const sections =
+            item.visibleUpdateCount === 1 && item.singleSection
+              ? [item.singleSection]
+              : (headers?.sections ?? []);
+          for (const section of sections) {
+            const rangeKey = condensedRangeKey(section.startSeq, section.endSeq);
+            const sectionMessages = sectionMessagesByKey[rangeKey]?.messages ?? [];
+            for (const message of sectionMessages) {
+              keys.set(message.id, {
+                activity: `response:${section.id}`,
+                events: `request-background:${item.id}:${section.id}`,
+                history,
+              });
+            }
+          }
         } else if (entry.kind === 'updates') {
           for (const section of entry.sections)
             for (const message of [section.input, ...section.messages])
@@ -6640,11 +6675,21 @@
     ref: PendingProposalRef,
     getContainer: () => HTMLElement | null,
   ): Promise<PendingProposalReveal> {
-    if (!messageIdToTurnKey.has(ref.messageId)) {
+    if (!isMessageRenderedInCurrentWindow(ref.messageId)) {
       const found = await seekConversationToMessage(agentId, ref.messageId, workspace?.id);
       if (!getContainer()) return 'cancelled';
       if (!found) return 'seek-failed';
+      if (daemonCondensedActive) {
+        while (getContainer() && !condensedTimelineViewIsCurrent()) {
+          if (!(await waitForActiveFrame())) return 'cancelled';
+        }
+        if (!getContainer()) return 'cancelled';
+      }
       await tick();
+      if (!getContainer()) return 'cancelled';
+    }
+    if (daemonCondensedActive) {
+      await revealResponseActivity(ref.messageId, () => Boolean(getContainer()));
       if (!getContainer()) return 'cancelled';
     }
     const message = await forceRenderAndFindMessage(ref.messageId, getContainer);
@@ -6846,6 +6891,12 @@
       // still enter through the panel-wide admission budget.
       deepOpenTurnKey = messageIdToTurnKey.get(detail.messageId) ?? detail.messageId;
       shouldFollowBottom = false;
+      if (daemonCondensedActive) {
+        while (current() && !condensedTimelineViewIsCurrent()) {
+          if (!(await waitForActiveFrame())) return;
+        }
+        if (!current()) return;
+      }
       await tick();
       if (!current() || !(await waitForActiveFrame()) || !current()) return;
       await revealResponseActivity(detail.messageId, current);
@@ -6863,17 +6914,21 @@
         if (!current()) return;
       }
       handledOpenMessageRequestIds.add(detail.requestId);
-      const match = detail.query
-        ? findChatSearchMatches(
-            [...$agentHistoryMessages$, ...$agentMessages$].filter(
-              (message) => message.id === detail.messageId,
-            ),
-            detail.query,
-            messageIdToTurnKey,
-            workspace?.ownerPrincipalId,
-            chatSearchOptions,
-          )[0]
-        : undefined;
+      const targetMessage = daemonCondensedActive
+        ? selectAgentMessageById.select(appStore.state, agentId, detail.messageId)
+        : [...$agentHistoryMessages$, ...$agentMessages$].find(
+            (message) => message.id === detail.messageId,
+          );
+      const match =
+        detail.query && targetMessage
+          ? findChatSearchMatches(
+              [targetMessage],
+              detail.query,
+              messageIdToTurnKey,
+              workspace?.ownerPrincipalId,
+              chatSearchOptions,
+            )[0]
+          : undefined;
       if (match) await revealSearchMatch(match, panelElement ?? undefined, current, detail.query);
       if (!current()) return;
       if (!match?.blockPath)
@@ -7018,6 +7073,10 @@
     const getContainer = beginScrollNavigation();
     const originAgentId = agentId;
     const originWorkspaceId = workspace.id;
+    const originDaemonCondensed = daemonCondensedActive;
+    const originCondensedEpoch = originDaemonCondensed
+      ? selectCondensedTimelineAgentState.select(appStore.state, originAgentId).discardEpoch
+      : 0;
     let epoch = selectChatAgentState.select(appStore.state, originAgentId).scrollbackDiscardEpoch;
     let cancelled = false;
     let requestId: string | null = null;
@@ -7030,7 +7089,12 @@
       agentId === originAgentId &&
       workspace.id === originWorkspaceId &&
       !!selectAgentSession.select(appStore.state, originAgentId) &&
-      selectChatAgentState.select(appStore.state, originAgentId).scrollbackDiscardEpoch === epoch &&
+      (originDaemonCondensed
+        ? daemonCondensedActive &&
+          selectCondensedTimelineAgentState.select(appStore.state, originAgentId).discardEpoch ===
+            originCondensedEpoch
+        : selectChatAgentState.select(appStore.state, originAgentId).scrollbackDiscardEpoch ===
+          epoch) &&
       ownsRequest();
     const finish = () => {
       cancelled = true;
@@ -7052,7 +7116,68 @@
     };
     cancelPreviousMessageLoad = finish;
     try {
-      if (previousMessage === undefined) {
+      if (previousMessage === undefined && originDaemonCondensed) {
+        previousMessageLoadingId = currentMessageId;
+        const MAX_CONDENSED_PREVIOUS_WALK_PAGES = 25;
+        let walkedPages = 0;
+        const startState = selectCondensedTimelineAgentState.select(appStore.state, originAgentId);
+        const originMessageSeq = findDaemonCondensedMessageSeq(startState, currentMessageId);
+        while (current() && previousMessage === undefined) {
+          let storeState = selectCondensedTimelineAgentState.select(appStore.state, originAgentId);
+          while (
+            current() &&
+            (storeState.fetchingOlder || storeState.fetchingNewer || storeState.fetchingSeek)
+          ) {
+            if (!(await waitForActiveFrame())) return;
+            storeState = selectCondensedTimelineAgentState.select(appStore.state, originAgentId);
+          }
+          if (!current()) return;
+          const targets = indexDaemonCondensedPreviousUserMessages(storeState);
+          previousMessage = targets.get(currentMessageId);
+          if (previousMessage === undefined && originMessageSeq !== null) {
+            const fallback = findLastDaemonCondensedHumanRequestBeforeSeq(
+              storeState,
+              originMessageSeq,
+            );
+            if (fallback) previousMessage = fallback;
+          }
+          if (previousMessage !== undefined) break;
+          if (!storeState.hasOlder || !storeState.nextToken) {
+            previousMessage = null;
+            break;
+          }
+          if (walkedPages >= MAX_CONDENSED_PREVIOUS_WALK_PAGES) {
+            throw new Error('Previous user message walk exceeded page limit');
+          }
+          walkedPages++;
+          const tokenBefore = storeState.nextToken;
+          const itemsBefore = storeState.items;
+          appStore.dispatch(condensedTimelineOlderPageRequested(originWorkspaceId, originAgentId));
+          let settledState = selectCondensedTimelineAgentState.select(
+            appStore.state,
+            originAgentId,
+          );
+          while (current() && settledState.fetchingOlder) {
+            if (!(await waitForActiveFrame())) return;
+            settledState = selectCondensedTimelineAgentState.select(appStore.state, originAgentId);
+          }
+          if (!current()) return;
+          if (
+            settledState.olderBlocked ||
+            (settledState.hasOlder &&
+              settledState.nextToken === tokenBefore &&
+              settledState.items === itemsBefore)
+          ) {
+            throw new Error('Previous user message walk failed');
+          }
+        }
+        if (!current()) return;
+        while (current() && !condensedTimelineViewIsCurrent()) {
+          if (!(await waitForActiveFrame())) return;
+        }
+        if (!current()) return;
+        await tick();
+      } else if (previousMessage === undefined) {
         previousMessageLoadingId = currentMessageId;
         // Let any already-running page settle before reserving the shared
         // seek slot, which excludes serial/gap/ordinal paging in every panel.
@@ -8690,8 +8815,16 @@
     // history segment, same as the deep-open helper; on failure (message deleted
     // / seek rejected) the helper logs and we bail, leaving the conversation
     // where it is. Resident rows scroll directly, keeping the tail intact.
-    if (agentId && !messageIdToTurnKey.has(messageId)) {
+    if (agentId && !isMessageRenderedInCurrentWindow(messageId)) {
       if (!(await seekConversationToMessage(agentId, messageId, workspace?.id))) return false;
+      if (!getContainer()) return false;
+      if (daemonCondensedActive) {
+        while (getContainer() && !condensedTimelineViewIsCurrent()) {
+          if (!(await waitForActiveFrame())) return false;
+        }
+        if (!getContainer()) return false;
+      }
+      await tick();
     }
     if (!getContainer()) return false;
     const targetElement = await forceRenderAndFindMessage(messageId, getContainer);

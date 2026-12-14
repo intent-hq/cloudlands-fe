@@ -63,6 +63,7 @@
     previewElsewhere = false,
     presentationContext,
     onOpenChange,
+    onCollapse,
   }: {
     group: { id: string; wakes: readonly BackgroundUpdate[]; latestStatus: string };
     triggerContent?: Snippet<[BackgroundUpdate]>;
@@ -77,6 +78,7 @@
     previewElsewhere?: boolean;
     presentationContext?: UpdateRowPresentationContext;
     onOpenChange?: (open: boolean) => void;
+    onCollapse?: (header: HTMLElement) => void;
   } = $props();
   const panel = useOperationalPanel();
   const key = 'request-background:' + untrack(() => group.id);
@@ -177,18 +179,26 @@
     return null;
   }
 
+  function preserveStickyCollapse(header: HTMLElement | null) {
+    if (!header) return;
+    if (onCollapse) {
+      onCollapse(header);
+      return;
+    }
+    const container = header.parentElement;
+    if (!container) return;
+    const lift = header.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    const scroller = lift > 1 ? scrollParent(container) : null;
+    if (scroller) scroller.scrollTop -= lift;
+  }
+
   function toggleList() {
     const list = document.getElementById(listId);
     const hadFocus = !!list?.contains(document.activeElement);
     // Folding from deep in the list keeps the stuck row where the reader clicked it:
     // the group scrolls back so the row's own place lands there, then the list folds below.
-    const row = summaryRef?.closest<HTMLElement>('[data-request-updates-summary]');
-    const root = row?.closest<HTMLElement>('[data-request-background-group]');
-    if (open && row && root) {
-      const lift = row.getBoundingClientRect().top - root.getBoundingClientRect().top;
-      const scroller = lift > 1 ? scrollParent(root) : null;
-      if (scroller) scroller.scrollTop -= lift;
-    }
+    const row = summaryRef?.closest<HTMLElement>('[data-request-updates-summary]') ?? null;
+    if (open) preserveStickyCollapse(row);
     open = !open;
     searchOwnsList = false;
     // A lone revealed bookkeeping update has no row of its own to fold; closing the
@@ -203,7 +213,8 @@
     if (hadFocus) void tick().then(() => summaryRef?.focus({ preventScroll: true }));
   }
 
-  function toggleRow(wakeId: string, next: boolean) {
+  function toggleRow(wakeId: string, next: boolean, header: HTMLElement | null = null) {
+    if (!next) preserveStickyCollapse(header);
     searchOpenedIds.delete(wakeId);
     // A row the reader toggles makes the list theirs; clearing search no longer closes it.
     searchOwnsList = false;
@@ -418,7 +429,12 @@
                       ].filter(Boolean),
                     ),
                   ].join(', ')}
-                  onclick={() => toggleRow(wake.id, !expanded)}
+                  onclick={(event) =>
+                    toggleRow(
+                      wake.id,
+                      !expanded,
+                      (event.currentTarget as HTMLElement).closest<HTMLElement>('header'),
+                    )}
                   data-testid="request-background-toggle"
                 >
                   <span

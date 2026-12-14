@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import type { AgentMessage } from '$shared/types';
   import type {
     CondensedUpdateHeader,
@@ -26,6 +26,7 @@
   import { formatInteger, formatTime } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
   import { safeDisclosureTransition } from './disclosure-motion';
+  import { searchDisclosureEvents } from './chat-search-disclosure';
   import { useOperationalPanel } from './operational-panel.svelte';
   import { formatUpdateSenders } from './event-wake-summary';
   import {
@@ -43,6 +44,8 @@
   interface DisclosureState {
     open?: boolean;
     expandedIds?: string[];
+    searchOpenedIds?: string[];
+    searchOwnsList?: boolean;
   }
 
   let {
@@ -52,6 +55,7 @@
     autoExpandSectionId,
     previewElsewhere = false,
     onOpenChange,
+    onCollapse,
     onRequestHeaders,
     onLoadMoreHeaders,
     onRequestSectionMessages,
@@ -64,6 +68,7 @@
     autoExpandSectionId?: string;
     previewElsewhere?: boolean;
     onOpenChange?: (open: boolean) => void;
+    onCollapse?: (header: HTMLElement) => void;
     onRequestHeaders: () => void;
     onLoadMoreHeaders: () => void;
     onRequestSectionMessages: (startSeq: number, endSeq: number, loadMore?: boolean) => void;
@@ -81,18 +86,33 @@
   let open = $state(untrack(() => saved.open ?? false));
   let expandedIds = $state<string[]>(untrack(() => saved.expandedIds ?? []));
   $effect(() => onOpenChange?.(open));
+  const searchOpenedIds = new Set<string>(untrack(() => saved.searchOpenedIds ?? []));
+  let searchOwnsList = untrack(() => saved.searchOwnsList ?? false);
+  let summaryRef = $state<HTMLElement | null>(null);
+
+  function persist() {
+    saved.open = open;
+    saved.expandedIds = [...expandedIds];
+    saved.searchOpenedIds = [...searchOpenedIds];
+    saved.searchOwnsList = searchOwnsList;
+  }
 
   // Auto-open when a seek/deep-open lands inside this collapsed updates stub.
   $effect(() => {
-    if (!autoExpandSectionId) return;
-    if (!open) {
-      open = true;
-      saved.open = true;
-    }
-    if (!expandedIds.includes(autoExpandSectionId)) {
-      expandedIds = [...expandedIds, autoExpandSectionId];
-      saved.expandedIds = [...expandedIds];
-    }
+    const targetSectionId = autoExpandSectionId;
+    if (!targetSectionId) return;
+    untrack(() => {
+      let changed = false;
+      if (!open) {
+        open = true;
+        changed = true;
+      }
+      if (!expandedIds.includes(targetSectionId)) {
+        expandedIds = [...expandedIds, targetSectionId];
+        changed = true;
+      }
+      if (changed) persist();
+    });
   });
 
   const single = $derived(item.visibleUpdateCount === 1 && !!item.singleSection);
@@ -167,9 +187,70 @@
     return faBell;
   }
 
+  function measureSummary(node: HTMLElement) {
+    const root = node.closest<HTMLElement>('[data-request-background-group]');
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() =>
+      root.style.setProperty('--request-updates-summary-height', `${node.offsetHeight}px`),
+    );
+    observer.observe(node);
+    return { destroy: () => observer.disconnect() };
+  }
+
+  function scrollParent(node: HTMLElement): HTMLElement | null {
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) return parent;
+    }
+    return null;
+  }
+
+  function preserveStickyCollapse(header: HTMLElement | null) {
+    if (!header) return;
+    if (onCollapse) {
+      onCollapse(header);
+      return;
+    }
+    const container = header.parentElement;
+    if (!container) return;
+    const lift = header.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    const scroller = lift > 1 ? scrollParent(container) : null;
+    if (scroller) scroller.scrollTop -= lift;
+  }
+
+  function disclosureId(sectionId: string) {
+    return `group:${key}:${sectionId}`;
+  }
+
+  function expandForSearch(sectionId: string) {
+    if (!expandedIds.includes(sectionId)) {
+      searchOpenedIds.add(sectionId);
+      expandedIds = [...expandedIds, sectionId];
+    }
+    if (!open) {
+      searchOwnsList = true;
+      open = true;
+    }
+    persist();
+  }
+
+  function restoreSearch(sectionId: string) {
+    if (!searchOpenedIds.delete(sectionId)) return;
+    expandedIds = expandedIds.filter((candidate) => candidate !== sectionId);
+    if (searchOwnsList && expandedIds.length === 0) {
+      open = false;
+      searchOwnsList = false;
+    }
+    persist();
+  }
+
   function toggleList() {
+    const list = document.getElementById(listId);
+    const hadFocus = !!list?.contains(document.activeElement);
+    const row = summaryRef?.closest<HTMLElement>('[data-request-updates-summary]') ?? null;
+    if (open) preserveStickyCollapse(row);
     open = !open;
-    saved.open = open;
+    searchOwnsList = false;
+    persist();
     if (open) {
       if (single && item.singleSection) {
         onRequestSectionMessages(item.singleSection.startSeq, item.singleSection.endSeq);
@@ -177,14 +258,18 @@
         onRequestHeaders();
       }
     }
+    if (hadFocus) void tick().then(() => summaryRef?.focus({ preventScroll: true }));
   }
 
-  function toggleRow(section: CondensedUpdateHeader) {
+  function toggleRow(section: CondensedUpdateHeader, header: HTMLElement | null) {
     const next = !expandedIds.includes(section.id);
+    if (!next) preserveStickyCollapse(header);
+    searchOpenedIds.delete(section.id);
+    searchOwnsList = false;
     expandedIds = next
       ? [...expandedIds, section.id]
       : expandedIds.filter((candidate) => candidate !== section.id);
-    saved.expandedIds = [...expandedIds];
+    persist();
     if (next) {
       onRequestSectionMessages(section.startSeq, section.endSeq);
     }
@@ -209,17 +294,50 @@
   hidden={item.visibleUpdateCount === 0 && !hasLiveSection}
   data-request-background-group={item.id}
   data-daemon-updates-group=""
+  data-chat-search-disclosure-id={'group:' + key}
+  data-chat-search-expanded={open &&
+    listedHeaders.length > 0 &&
+    listedHeaders.every((section) => single || expandedIds.includes(section.id))}
+  use:searchDisclosureEvents={{
+    onExpand: () => {
+      if (listedHeaders.length === 0) {
+        if (!open) {
+          searchOwnsList = true;
+          open = true;
+          persist();
+        }
+        return;
+      }
+      for (const section of listedHeaders) expandForSearch(section.id);
+    },
+    onRestore: () => {
+      for (const section of listedHeaders) restoreSearch(section.id);
+    },
+  }}
 >
+  {#each listedHeaders.filter(() => !open) as section (section.id)}
+    <div
+      hidden
+      data-chat-search-disclosure-id={disclosureId(section.id)}
+      data-chat-search-expanded={false}
+      use:searchDisclosureEvents={{
+        onExpand: () => expandForSearch(section.id),
+        onRestore: () => restoreSearch(section.id),
+      }}
+    ></div>
+  {/each}
   <div
     class={cn(
       'flex h-7 min-w-0 items-center px-3',
       open && `sticky z-30 ${PINNED_PROMPT_BAND_CLASS} ${STUCK_BAND_GAP_CLASS}`,
     )}
     style:top={open ? PINNED_OFFSET : undefined}
+    use:measureSummary
     data-request-updates-summary
     data-request-updates-summary-sticky={open ? '' : undefined}
   >
     <Button
+      bind:ref={summaryRef}
       variant="plain"
       wrapContent={false}
       class="type-body h-7 min-w-7 max-w-full justify-start text-left font-normal focus-visible:underline focus-visible:underline-offset-2"
@@ -305,6 +423,12 @@
           class="relative min-w-0"
           data-request-background-update={section.id}
           data-request-background-item={expanded ? '' : undefined}
+          data-chat-search-disclosure-id={disclosureId(section.id)}
+          data-chat-search-expanded={expanded}
+          use:searchDisclosureEvents={{
+            onExpand: () => expandForSearch(section.id),
+            onRestore: () => restoreSearch(section.id),
+          }}
         >
           {#if !single}
             <header
@@ -325,7 +449,11 @@
                   wrapContent={false}
                   aria-expanded={expanded}
                   aria-busy={isLive || msgState?.status === 'loading' || undefined}
-                  onclick={() => toggleRow(section)}
+                  onclick={(event) =>
+                    toggleRow(
+                      section,
+                      (event.currentTarget as HTMLElement).closest<HTMLElement>('header'),
+                    )}
                   data-testid="request-background-toggle"
                 >
                   <span

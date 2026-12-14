@@ -129,11 +129,32 @@ function isMessageInStore(agentId: string, messageId: string): boolean {
       if ((item.kind === 'request' || item.kind === 'notice') && item.message.id === messageId) {
         return true;
       }
-      if (item.kind === 'reply' && item.messages.some((m) => m.id === messageId)) return true;
-      if (item.kind === 'updates' && item.liveSection?.message.id === messageId) return true;
-    }
-    for (const entry of Object.values(condensed.messagesByRangeKey)) {
-      if (getItems(entry.messages).some((m) => m.id === messageId)) return true;
+      if (item.kind === 'reply') {
+        if (item.messages.some((m) => m.id === messageId)) return true;
+        for (const range of [item.omittedMessages, item.omittedActivity]) {
+          if (!range) continue;
+          const entry =
+            condensed.messagesByRangeKey[condensedRangeKey(range.startSeq, range.endSeq)];
+          if (entry && getItems(entry.messages).some((m) => m.id === messageId)) return true;
+        }
+        continue;
+      }
+      if (item.kind === 'updates') {
+        if (item.liveSection?.message.id === messageId) return true;
+        const sections =
+          item.visibleUpdateCount === 1 && item.singleSection
+            ? [item.singleSection]
+            : (() => {
+                const headers =
+                  condensed.groupsByKey[condensedRangeKey(item.startSeq, item.endSeq)];
+                return headers ? getItems(headers.sections) : [];
+              })();
+        for (const section of sections) {
+          const entry =
+            condensed.messagesByRangeKey[condensedRangeKey(section.startSeq, section.endSeq)];
+          if (entry && getItems(entry.messages).some((m) => m.id === messageId)) return true;
+        }
+      }
     }
     return false;
   }
@@ -274,11 +295,11 @@ export async function seekConversationToMessage(
     return true;
   }
   workspaceId ??= session.workspaceId;
+  const condensedState = selectCondensedTimelineAgentState.select(appStore.state, agentId);
   const useDaemonCondensed =
     selectCondensedConversation.select(appStore.state) &&
-    selectCondensedTimelineSupported.select(appStore.state);
+    (selectCondensedTimelineSupported.select(appStore.state) || condensedState.active);
   if (useDaemonCondensed) {
-    const condensedState = selectCondensedTimelineAgentState.select(appStore.state, agentId);
     const condensedEpoch = condensedState.discardEpoch;
     const seekRequestId = `seek:${crypto.randomUUID()}`;
     appStore.dispatch(condensedTimelineSeekStarted(agentId, seekRequestId));
