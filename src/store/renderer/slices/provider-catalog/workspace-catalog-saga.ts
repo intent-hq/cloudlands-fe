@@ -638,7 +638,10 @@ function* onEvent(
           resources.add('readiness');
         if (changes.some((change) => change.path === 'specialists.dir'))
           resources.add('specialists');
-        if (resources.size) yield* put(workspaceCatalogRequested(workspaceId, [...resources]));
+        if (resources.size) {
+          if (resources.has('specialists')) reads.sharedRefresh.add(workspaceId);
+          yield* put(workspaceCatalogRequested(workspaceId, [...resources]));
+        }
         break;
       }
       case 'host:execution-context-changed': {

@@ -344,5 +344,50 @@ describe('mergeSpecialistCatalogs', () => {
         ],
       }),
     ).toBe(true);
+
+    // Truncated diagnostics (scan-limit) hide whether a user import was shadowed -> treat as unknown.
+    const globalWithScanLimit = {
+      specialists: [
+        makeDef({
+          id: 'developer',
+          source: 'user',
+          aliases: ['reviewer'],
+          path: '/home/u/.intent/specialists/developer.md',
+        }),
+      ],
+      importDiagnostics: [
+        {
+          path: '/home/u/.claude/agents/reviewer.md',
+          source: 'user' as const,
+          isDirectory: false,
+          code: 'scan-limit' as const,
+          message: 'Further import problems were omitted. Fix the listed files and refresh.',
+        },
+      ],
+    };
+    expect(
+      needsFullWorkspaceCatalogFallback(globalWithScanLimit, {
+        specialists: [
+          makeDef({
+            id: 'developer',
+            source: 'project',
+            aliases: ['reviewer'],
+            path: '/proj/.intent/specialists/developer.md',
+          }),
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      needsFullWorkspaceCatalogFallback(globalWithScanLimit, {
+        specialists: [
+          makeDef({
+            id: 'developer',
+            source: 'project',
+            aliases: [],
+            path: '/proj/.intent/specialists/developer.md',
+          }),
+        ],
+      }),
+    ).toBe(true);
   });
 });

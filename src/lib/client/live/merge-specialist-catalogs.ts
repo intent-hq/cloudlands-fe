@@ -56,7 +56,8 @@ export function hasGlobalMissingSkills(globalCatalog: SpecialistCatalog): boolea
  * True when merging an unscoped global catalog with a `projectOnly` slice could
  * diverge from a full `includeProject: true` workspace read:
  * 1. A global specialist reports `missingSkills` that project-tier skills may satisfy.
- * 2. The global response shadowed a user Claude import and a project native override
+ * 2. The global response shadowed a user Claude import (or truncated diagnostics at
+ *    `scan-limit`, leaving shadowing state unknown) and a project native override
  *    removed at least one alias from a global native specialist (potentially unshadowing
  *    the user import that the unscoped response already discarded).
  */
@@ -65,10 +66,12 @@ export function needsFullWorkspaceCatalogFallback(
   projectCatalog: SpecialistCatalog,
 ): boolean {
   if (hasGlobalMissingSkills(globalCatalog)) return true;
-  const hasGlobalShadowed = Boolean(
-    globalCatalog.importDiagnostics?.some((diagnostic) => diagnostic.code === 'shadowed'),
+  const mayHaveShadowedGlobalImport = Boolean(
+    globalCatalog.importDiagnostics?.some(
+      (diagnostic) => diagnostic.code === 'shadowed' || diagnostic.code === 'scan-limit',
+    ),
   );
-  if (!hasGlobalShadowed || projectCatalog.specialists.length === 0) return false;
+  if (!mayHaveShadowedGlobalImport || projectCatalog.specialists.length === 0) return false;
 
   const globalNativeById = new Map<string, SpecialistDef>();
   for (const def of globalCatalog.specialists) {
