@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { presenceMembershipChanged } from '$store/renderer/slices/presence/presence-slice';
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { request as desktopPermissionRequest } from '$features/desktop/renderer/desktop-test-fixtures';
@@ -228,10 +232,17 @@ import {
 import { setHostEnabledProviders } from '../../test/fixtures/host-enabled-providers';
 import {
   DAEMON_EVENTS_SUBSCRIBE_TYPES,
+  WORKSPACE_CATALOG_EVENT_TYPES,
   __resetDaemonEventsBridgeForTests,
   refreshDaemonEventsAfterReconnect,
   routeDaemonEventsNotification,
 } from '$features/events/daemon-events-bridge.client';
+import {
+  FILE_EVENTS_SUBSCRIBE_TYPES,
+  SCRIPT_OUTPUT_SUBSCRIBE_TYPES,
+} from '$store/renderer/slices/workspace-events/sagas/daemon-events-saga';
+import { PROVIDER_PROFILES_CHANGED_EVENT } from '$shared/provider-profiles';
+import { PROVIDER_AUTH_FLOW_CHANGED_EVENT } from '$shared/provider-auth-flow';
 import { selectContextItems } from '$store/renderer/slices/context/context-selectors';
 import { selectChiefThreads } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
 import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
@@ -4663,29 +4674,29 @@ describe('daemonEventsBridge (fan-out scope gate — subscriptionId-aware delive
     expect(readAssistantMessages()).toHaveLength(0);
   });
 
-  it.each([
-    'settings:changed',
-    'specialists:changed',
-    'skills:changed',
-    'mcp.servers:status-changed',
-    'workspace:updated',
-    'host:execution-context-changed',
-  ])('forwards only admitted %s events to the catalog owner', async (type) => {
-    const { workspaceCatalogEventReceived } =
-      await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
-    await primeBridge();
-    const handler = capturedHandlers[0]!;
-    const dispatch = vi.spyOn(appStore, 'dispatch');
-    handler(notificationWithSub(type, {}, 'sub-foreign'));
-    expect(
-      dispatch.mock.calls.filter(([action]) => action.type === workspaceCatalogEventReceived.type),
-    ).toHaveLength(0);
-    handler(notificationWithSub(type, {}, 'sub-1'));
-    expect(
-      dispatch.mock.calls.filter(([action]) => action.type === workspaceCatalogEventReceived.type),
-    ).toHaveLength(1);
-    dispatch.mockRestore();
-  });
+  it.each(WORKSPACE_CATALOG_EVENT_TYPES)(
+    'forwards only admitted %s events to the catalog owner',
+    async (type) => {
+      const { workspaceCatalogEventReceived } =
+        await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
+      await primeBridge();
+      const handler = capturedHandlers[0]!;
+      const dispatch = vi.spyOn(appStore, 'dispatch');
+      handler(notificationWithSub(type, {}, 'sub-foreign'));
+      expect(
+        dispatch.mock.calls.filter(
+          ([action]) => action.type === workspaceCatalogEventReceived.type,
+        ),
+      ).toHaveLength(0);
+      handler(notificationWithSub(type, {}, 'sub-1'));
+      expect(
+        dispatch.mock.calls.filter(
+          ([action]) => action.type === workspaceCatalogEventReceived.type,
+        ),
+      ).toHaveLength(1);
+      dispatch.mockRestore();
+    },
+  );
 
   it('still applies legacy/flat envelopes with no subscriptionId (back-compat)', async () => {
     await primeBridge();
@@ -15446,3 +15457,440 @@ it.each([
     }
   },
 );
+
+describe('daemonEventsBridge (subscription coverage contract)', () => {
+  const EVENTS_DIR = path.dirname(fileURLToPath(import.meta.url));
+  const BRIDGE_SOURCE_PATH = path.join(EVENTS_DIR, 'daemon-events-bridge.client.ts');
+  const ACCEPT_CHANGES_SOURCE_PATH = path.join(EVENTS_DIR, 'accept-changes-status-events.ts');
+
+  const ALL_SUBSCRIBED_EVENT_PATTERNS: readonly string[] = [
+    ...DAEMON_EVENTS_SUBSCRIBE_TYPES,
+    ...FILE_EVENTS_SUBSCRIBE_TYPES,
+    ...SCRIPT_OUTPUT_SUBSCRIBE_TYPES,
+  ];
+
+  // Mirrors daemon `event_type_matches` (intentd events/filter.rs): a `prefix:*`
+  // pattern matches any event starting with `prefix:`; everything else is exact.
+  function matchesSubscriptionPattern(eventType: string, pattern: string): boolean {
+    if (pattern.endsWith(':*')) return eventType.startsWith(pattern.slice(0, -1));
+    return eventType === pattern;
+  }
+
+  function findUncoveredEventTypes(
+    routedTypes: Iterable<string>,
+    subscribedPatterns: readonly string[],
+  ): string[] {
+    return [...new Set(routedTypes)]
+      .filter(
+        (eventType) =>
+          !subscribedPatterns.some((pattern) => matchesSubscriptionPattern(eventType, pattern)),
+      )
+      .sort();
+  }
+
+  function unwrapExpression(node: ts.Expression): ts.Expression {
+    let current = node;
+    while (
+      ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isNonNullExpression(current) ||
+      ts.isTypeAssertionExpression(current)
+    ) {
+      current = current.expression;
+    }
+    return current;
+  }
+
+  interface FileBindings {
+    fileName: string;
+    sourceFile: ts.SourceFile;
+    stringValues: Map<string, string>;
+    stringLists: Map<string, string[]>;
+    functions: Map<string, ts.FunctionLikeDeclaration>;
+  }
+
+  function resolveStringExpression(
+    expr: ts.Expression,
+    stringValues: Map<string, string>,
+  ): string | undefined {
+    const unwrapped = unwrapExpression(expr);
+    if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
+      return unwrapped.text;
+    }
+    if (ts.isIdentifier(unwrapped)) return stringValues.get(unwrapped.text);
+    return undefined;
+  }
+
+  function resolveStringArrayLiteral(
+    node: ts.ArrayLiteralExpression,
+    stringValues: Map<string, string>,
+  ): string[] | undefined {
+    const values: string[] = [];
+    for (const element of node.elements) {
+      if (ts.isSpreadElement(element)) return undefined;
+      const value = resolveStringExpression(element, stringValues);
+      if (value === undefined) return undefined;
+      values.push(value);
+    }
+    return values;
+  }
+
+  function collectFileBindings(
+    filePath: string,
+    importedStrings: Readonly<Record<string, string>> = {},
+    sourceOverride?: string,
+  ): FileBindings {
+    const sourceText = sourceOverride ?? fs.readFileSync(filePath, 'utf8');
+    const sourceFile = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true);
+    const stringValues = new Map<string, string>(Object.entries(importedStrings));
+    const stringLists = new Map<string, string[]>();
+    const functions = new Map<string, ts.FunctionLikeDeclaration>();
+
+    for (const stmt of sourceFile.statements) {
+      if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+        functions.set(stmt.name.text, stmt);
+        continue;
+      }
+      if (!ts.isVariableStatement(stmt)) continue;
+      for (const decl of stmt.declarationList.declarations) {
+        if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
+        const init = unwrapExpression(decl.initializer);
+        if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
+          functions.set(decl.name.text, init);
+          continue;
+        }
+        const asString = resolveStringExpression(init, stringValues);
+        if (asString !== undefined) {
+          stringValues.set(decl.name.text, asString);
+          continue;
+        }
+        if (ts.isArrayLiteralExpression(init)) {
+          const items = resolveStringArrayLiteral(init, stringValues);
+          if (items) stringLists.set(decl.name.text, items);
+          continue;
+        }
+        if (
+          ts.isNewExpression(init) &&
+          ts.isIdentifier(init.expression) &&
+          init.expression.text === 'Set' &&
+          init.arguments?.length === 1
+        ) {
+          const arg = unwrapExpression(init.arguments[0]!);
+          if (ts.isArrayLiteralExpression(arg)) {
+            const items = resolveStringArrayLiteral(arg, stringValues);
+            if (items) stringLists.set(decl.name.text, items);
+          }
+          continue;
+        }
+        if (ts.isObjectLiteralExpression(init)) {
+          const keys: string[] = [];
+          let allStatic = true;
+          for (const prop of init.properties) {
+            if (
+              (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) &&
+              (ts.isStringLiteral(prop.name) || ts.isIdentifier(prop.name))
+            ) {
+              keys.push(prop.name.text);
+            } else {
+              allStatic = false;
+              break;
+            }
+          }
+          if (allStatic && keys.length > 0) stringLists.set(decl.name.text, keys);
+        }
+      }
+    }
+
+    return {
+      fileName: path.basename(filePath),
+      sourceFile,
+      stringValues,
+      stringLists,
+      functions,
+    };
+  }
+
+  // Action creators that receive the already-routed event type purely as payload data.
+  const NON_ROUTING_TYPE_SINKS = new Set(['changesEventReceived', 'noteEventReceived']);
+
+  function extractRoutedEventTypes(bridgeSourceOverride?: string): {
+    routed: Set<string>;
+    unresolved: string[];
+  } {
+    const bridgeBindings = collectFileBindings(
+      BRIDGE_SOURCE_PATH,
+      {
+        PROVIDER_PROFILES_CHANGED_EVENT,
+        PROVIDER_AUTH_FLOW_CHANGED_EVENT,
+      },
+      bridgeSourceOverride,
+    );
+    const acceptChangesBindings = collectFileBindings(ACCEPT_CHANGES_SOURCE_PATH);
+    const importedHelpers = new Map<string, FileBindings>([
+      ['isAcceptChangesStatusEvent', acceptChangesBindings],
+    ]);
+
+    const routed = new Set<string>();
+    const unresolved: string[] = [];
+    const visited = new Set<string>();
+
+    function recordUnresolved(bindings: FileBindings, node: ts.Node, reason: string): void {
+      const { line } = bindings.sourceFile.getLineAndCharacterOfPosition(node.getStart());
+      unresolved.push(`${bindings.fileName}:${line + 1} (${reason}): ${node.getText()}`);
+    }
+
+    function walkFunction(bindings: FileBindings, fnName: string, typeVar: string): void {
+      const visitKey = `${bindings.fileName}:${fnName}:${typeVar}`;
+      if (visited.has(visitKey)) return;
+      visited.add(visitKey);
+      const fn = bindings.functions.get(fnName);
+      if (!fn?.body) {
+        unresolved.push(`Missing function declaration ${bindings.fileName}:${fnName}`);
+        return;
+      }
+
+      const isTypeIdent = (expr: ts.Expression): boolean => {
+        const unwrapped = unwrapExpression(expr);
+        return ts.isIdentifier(unwrapped) && unwrapped.text === typeVar;
+      };
+
+      const visit = (node: ts.Node): void => {
+        if (
+          ts.isBinaryExpression(node) &&
+          (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+            node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+            node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken ||
+            node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken)
+        ) {
+          const leftIsType = isTypeIdent(node.left);
+          const rightIsType = isTypeIdent(node.right);
+          if (leftIsType || rightIsType) {
+            const other = leftIsType ? node.right : node.left;
+            const resolved = resolveStringExpression(other, bindings.stringValues);
+            if (resolved !== undefined) routed.add(resolved);
+            else recordUnresolved(bindings, node, 'dynamic equality comparison');
+            return;
+          }
+        }
+
+        if (ts.isSwitchStatement(node) && isTypeIdent(node.expression)) {
+          for (const clause of node.caseBlock.clauses) {
+            if (ts.isCaseClause(clause)) {
+              const resolved = resolveStringExpression(clause.expression, bindings.stringValues);
+              if (resolved !== undefined) routed.add(resolved);
+              else recordUnresolved(bindings, clause, 'dynamic switch case');
+            }
+          }
+        }
+
+        if (ts.isCallExpression(node)) {
+          const callee = unwrapExpression(node.expression);
+
+          if (ts.isPropertyAccessExpression(callee)) {
+            const target = unwrapExpression(callee.expression);
+            const method = callee.name.text;
+
+            if (method === 'startsWith' && isTypeIdent(target) && node.arguments.length >= 1) {
+              const prefix = resolveStringExpression(node.arguments[0]!, bindings.stringValues);
+              if (prefix !== undefined && prefix.endsWith(':')) routed.add(`${prefix}*`);
+              else recordUnresolved(bindings, node, 'unsupported startsWith prefix');
+              return;
+            }
+
+            if (
+              (method === 'includes' || method === 'has') &&
+              node.arguments.length >= 1 &&
+              isTypeIdent(node.arguments[0]!)
+            ) {
+              const items = ts.isArrayLiteralExpression(target)
+                ? resolveStringArrayLiteral(target, bindings.stringValues)
+                : ts.isIdentifier(target)
+                  ? bindings.stringLists.get(target.text)
+                  : undefined;
+              if (items) {
+                for (const item of items) routed.add(item);
+              } else {
+                recordUnresolved(bindings, node, `unresolved ${method}(${typeVar}) collection`);
+              }
+              return;
+            }
+
+            if (
+              method === 'hasOwn' &&
+              ts.isIdentifier(target) &&
+              target.text === 'Object' &&
+              node.arguments.length >= 2 &&
+              isTypeIdent(node.arguments[1]!)
+            ) {
+              const objArg = unwrapExpression(node.arguments[0]!);
+              const keys = ts.isIdentifier(objArg)
+                ? bindings.stringLists.get(objArg.text)
+                : undefined;
+              if (keys) {
+                for (const key of keys) routed.add(key);
+              } else {
+                recordUnresolved(bindings, node, 'unresolved Object.hasOwn target');
+              }
+              return;
+            }
+
+            if (method === 'some' && ts.isIdentifier(target) && node.arguments.length === 1) {
+              const callback = unwrapExpression(node.arguments[0]!);
+              if (
+                ts.isArrowFunction(callback) &&
+                callback.parameters.length === 1 &&
+                ts.isIdentifier(callback.parameters[0]!.name) &&
+                ts.isCallExpression(callback.body) &&
+                ts.isPropertyAccessExpression(callback.body.expression) &&
+                callback.body.expression.name.text === 'startsWith' &&
+                isTypeIdent(callback.body.expression.expression) &&
+                callback.body.arguments.length === 1 &&
+                ts.isIdentifier(callback.body.arguments[0]!) &&
+                callback.body.arguments[0]!.text === callback.parameters[0]!.name.text
+              ) {
+                const prefixes = bindings.stringLists.get(target.text);
+                if (prefixes && prefixes.every((prefix) => prefix.endsWith(':'))) {
+                  for (const prefix of prefixes) routed.add(`${prefix}*`);
+                } else {
+                  recordUnresolved(bindings, node, 'unresolved startsWith family list');
+                }
+                return;
+              }
+            }
+          }
+
+          const typeArgIndexes: number[] = [];
+          node.arguments.forEach((arg, index) => {
+            if (isTypeIdent(arg)) typeArgIndexes.push(index);
+          });
+
+          if (typeArgIndexes.length > 0) {
+            if (ts.isIdentifier(callee)) {
+              const helperName = callee.text;
+              if (!NON_ROUTING_TYPE_SINKS.has(helperName)) {
+                const helperBindings = bindings.functions.has(helperName)
+                  ? bindings
+                  : importedHelpers.get(helperName);
+                const helperFn = helperBindings?.functions.get(helperName);
+                if (helperBindings && helperFn) {
+                  for (const index of typeArgIndexes) {
+                    const param = helperFn.parameters[index];
+                    if (param && !param.dotDotDotToken && ts.isIdentifier(param.name)) {
+                      walkFunction(helperBindings, helperName, param.name.text);
+                    } else {
+                      recordUnresolved(
+                        bindings,
+                        node,
+                        `non-identifier parameter at index ${index} of ${helperName}`,
+                      );
+                    }
+                  }
+                } else {
+                  recordUnresolved(bindings, node, `unresolved helper receiving ${typeVar}`);
+                }
+              }
+            } else {
+              recordUnresolved(bindings, node, `unresolved call receiving ${typeVar}`);
+            }
+          }
+        }
+
+        ts.forEachChild(node, visit);
+      };
+
+      visit(fn.body);
+    }
+
+    walkFunction(bridgeBindings, 'routeDaemonEventsNotification', 'type');
+    return { routed, unresolved };
+  }
+
+  it('follows local arrow helpers and fails closed on unknown helpers receiving type', () => {
+    const syntheticSource = `
+      const isArrowRouted = (eventType: string) => eventType === 'custom:arrow-event';
+      export function routeDaemonEventsNotification(type: string) {
+        if (isArrowRouted(type)) return;
+        if (isImportedUnknown(type)) return;
+        if (otherObj.check(type)) return;
+      }
+    `;
+    const { routed, unresolved } = extractRoutedEventTypes(syntheticSource);
+    expect([...routed]).toEqual(['custom:arrow-event']);
+    expect(unresolved).toEqual([
+      expect.stringContaining('unresolved helper receiving type): isImportedUnknown(type)'),
+      expect.stringContaining('unresolved call receiving type): otherObj.check(type)'),
+    ]);
+  });
+
+  it('matches exact event names and trailing prefix:* wildcards like daemon filter.rs', () => {
+    expect(matchesSubscriptionPattern('specialists:changed', 'specialists:changed')).toBe(true);
+    expect(matchesSubscriptionPattern('specialists:changed', 'skills:changed')).toBe(false);
+    expect(matchesSubscriptionPattern('agent:idle', 'agent:*')).toBe(true);
+    expect(matchesSubscriptionPattern('agent:stream:start', 'agent:*')).toBe(true);
+    expect(matchesSubscriptionPattern('agent:idle', 'agent*')).toBe(false);
+    expect(matchesSubscriptionPattern('desktop:*', 'desktop:*')).toBe(true);
+    expect(matchesSubscriptionPattern('desktop:*', 'desktop:session-changed')).toBe(false);
+    expect(matchesSubscriptionPattern('file:changed', 'file:*')).toBe(true);
+    expect(matchesSubscriptionPattern('script:output', 'script:output')).toBe(true);
+
+    // Removing a routed event type from the subscription list must surface it as uncovered.
+    const withoutSpecialists = ALL_SUBSCRIBED_EVENT_PATTERNS.filter(
+      (pattern) => pattern !== 'specialists:changed',
+    );
+    expect(findUncoveredEventTypes(WORKSPACE_CATALOG_EVENT_TYPES, withoutSpecialists)).toEqual([
+      'specialists:changed',
+    ]);
+
+    const withoutScriptOutput = ALL_SUBSCRIBED_EVENT_PATTERNS.filter(
+      (pattern) => pattern !== 'script:output',
+    );
+    expect(findUncoveredEventTypes(['script:output', 'agent:idle'], withoutScriptOutput)).toEqual([
+      'script:output',
+    ]);
+
+    const withoutAgentWildcard = ALL_SUBSCRIBED_EVENT_PATTERNS.filter(
+      (pattern) => pattern !== 'agent:*',
+    );
+    expect(
+      findUncoveredEventTypes(['agent:idle', 'agent:stream:start'], withoutAgentWildcard),
+    ).toEqual(['agent:idle', 'agent:stream:start']);
+  });
+
+  it('extracts routed event types from routeDaemonEventsNotification cleanly', () => {
+    const { routed, unresolved } = extractRoutedEventTypes();
+    expect(unresolved).toEqual([]);
+    for (const catalogEvent of WORKSPACE_CATALOG_EVENT_TYPES) {
+      expect(routed.has(catalogEvent)).toBe(true);
+    }
+    for (const expected of [
+      'desktop:*',
+      'git:*',
+      'pr:*',
+      'note:*',
+      'script:output',
+      'providers:auth-flow-changed',
+      'workspace:scriptsRunning-changed',
+      'workspace:backgroundTasksRunning-changed',
+      'task:ready-tasks-changed',
+      'agent:subscriptions-changed',
+      'changes:agent-locks',
+      'changes:git-status',
+      'changes:tracked',
+    ]) {
+      expect(routed.has(expected)).toBe(true);
+    }
+  });
+
+  it('subscribes to every catalog event type routed to workspaceCatalogEventReceived', () => {
+    expect(
+      findUncoveredEventTypes(WORKSPACE_CATALOG_EVENT_TYPES, DAEMON_EVENTS_SUBSCRIBE_TYPES),
+    ).toEqual([]);
+  });
+
+  it('covers every routed event type across firehose and scoped subscriptions', () => {
+    const { routed, unresolved } = extractRoutedEventTypes();
+    expect(unresolved).toEqual([]);
+    expect(findUncoveredEventTypes(routed, ALL_SUBSCRIBED_EVENT_PATTERNS)).toEqual([]);
+  });
+});
