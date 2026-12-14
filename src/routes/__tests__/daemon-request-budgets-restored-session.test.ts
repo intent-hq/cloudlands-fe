@@ -111,7 +111,8 @@ const STARTUP_BUDGETS: DaemonRequestBudgets = {
   'settings.get': 19, // Includes the fal.ai model and redacted key presence.
   'settings.list': 4,
   'settings.update': 1,
-  'specialist.list': 3,
+  // Global catalog + projectOnly per workspace catalog read (shared with specialistsSaga).
+  'specialist.list': 4,
   'system.capabilities': 2,
   // Runners and cloud entries: one snapshot per connection (New Workspace's Runner row).
   'remoteMachines.list': 1,

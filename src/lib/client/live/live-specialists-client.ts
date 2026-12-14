@@ -28,6 +28,7 @@ import {
   backendUnsubscribe,
   onBackendNotification,
   onBackendReconnected,
+  readBackendHello,
 } from './backend-transport';
 
 const logger = createLogger('LiveSpecialistsClient');
@@ -49,7 +50,75 @@ const MAX_CATALOG_PAGES = 100;
 /** One `specialist.list` page: the catalog plus its continuation token. */
 type PagedSpecialistCatalog = SpecialistCatalog & { nextToken?: string | null };
 
+function cloneCatalog(catalog: SpecialistCatalog): SpecialistCatalog {
+  return {
+    specialists: [...catalog.specialists],
+    importDiagnostics: catalog.importDiagnostics ? [...catalog.importDiagnostics] : undefined,
+  };
+}
+
+function notificationEventType(notification: { method: string; params?: unknown }): string {
+  if (notification.method !== 'events.event' || !notification.params) return notification.method;
+  const params = notification.params as { event?: unknown; type?: unknown };
+  const event = params.event && typeof params.event === 'object' ? params.event : params;
+  return typeof (event as { type?: unknown }).type === 'string'
+    ? (event as { type: string }).type
+    : notification.method;
+}
+
+function isTransientHelloError(error: unknown): boolean {
+  return Boolean(
+    error && typeof error === 'object' && (error as { code?: unknown }).code === 'UNAVAILABLE',
+  );
+}
+
 export class LiveSpecialistsClient implements SpecialistsClient {
+  private cachedGlobalCatalog: SpecialistCatalog | null = null;
+  private inFlightGlobalCatalog: Promise<SpecialistCatalog> | null = null;
+  private globalCatalogGeneration = 0;
+  private lifecycleInstalled = false;
+
+  private ensureLifecycle(): void {
+    if (this.lifecycleInstalled) return;
+    this.lifecycleInstalled = true;
+    if (typeof onBackendNotification === 'function') {
+      onBackendNotification((notification) => {
+        const type = notificationEventType(notification);
+        if (
+          type === 'specialists:changed' ||
+          type === 'skills:changed' ||
+          type === 'settings:changed'
+        ) {
+          this.invalidateGlobalCatalog();
+        }
+      });
+    }
+    if (typeof onBackendReconnected === 'function') {
+      onBackendReconnected(() => {
+        this.invalidateGlobalCatalog();
+      });
+    }
+  }
+
+  invalidateGlobalCatalog(): void {
+    this.globalCatalogGeneration += 1;
+    this.cachedGlobalCatalog = null;
+    this.inFlightGlobalCatalog = null;
+  }
+
+  async supportsProjectOnly(): Promise<boolean | undefined> {
+    try {
+      const hello = await readBackendHello<{
+        server?: { capabilities?: { specialistProjectOnly?: unknown } };
+      }>();
+      if (!hello || typeof hello !== 'object') return false;
+      return hello.server?.capabilities?.specialistProjectOnly === 1;
+    } catch (error) {
+      if (isTransientHelloError(error)) return undefined;
+      return false;
+    }
+  }
+
   /**
    * Raw `specialist.list` fetch — throws on transport/daemon failure. The
    * public `list()` folds errors to an empty list (picker falls back to the
@@ -60,14 +129,51 @@ export class LiveSpecialistsClient implements SpecialistsClient {
   async listCatalog(
     provider?: string,
     workspaceId?: string,
-    options?: { includeProject?: boolean },
+    options?: { includeProject?: boolean; projectOnly?: boolean },
   ): Promise<SpecialistCatalog> {
+    const isUnscopedGlobal =
+      !provider && !workspaceId && !options?.includeProject && !options?.projectOnly;
+    if (isUnscopedGlobal) {
+      this.ensureLifecycle();
+      if (this.cachedGlobalCatalog) {
+        return cloneCatalog(this.cachedGlobalCatalog);
+      }
+      if (this.inFlightGlobalCatalog) {
+        return this.inFlightGlobalCatalog.then(cloneCatalog);
+      }
+    }
+    const generation = this.globalCatalogGeneration;
+    const read = this.fetchCatalog(provider, workspaceId, options);
+    if (!isUnscopedGlobal) return read.then(({ catalog }) => catalog);
+    const tracked = read.then(({ catalog, cacheable }) => {
+      if (this.globalCatalogGeneration === generation && cacheable) {
+        this.cachedGlobalCatalog = cloneCatalog(catalog);
+      }
+      return catalog;
+    });
+    this.inFlightGlobalCatalog = tracked;
+    const clear = () => {
+      if (this.inFlightGlobalCatalog === tracked) this.inFlightGlobalCatalog = null;
+    };
+    tracked.then(clear, clear);
+    return tracked.then(cloneCatalog);
+  }
+
+  private async fetchCatalog(
+    provider?: string,
+    workspaceId?: string,
+    options?: { includeProject?: boolean; projectOnly?: boolean },
+  ): Promise<{ catalog: SpecialistCatalog; cacheable: boolean }> {
     // Preview context belongs to this request; global subscriptions keep
     // using the daemon's default context rather than the last picker choice.
     const scope = {
       ...(provider ? { provider } : {}),
       ...(workspaceId ? { workspaceId } : {}),
-      ...(options?.includeProject ? { includeProject: true } : {}),
+      ...(options?.projectOnly
+        ? { projectOnly: true }
+        : options?.includeProject
+          ? { includeProject: true }
+          : {}),
     };
     // Daemons with `boundedReads` page the catalog (PROTOCOL §5.11 "Catalog
     // list pages"); follow `nextToken` to assemble all of it. Older daemons
@@ -76,12 +182,16 @@ export class LiveSpecialistsClient implements SpecialistsClient {
     const seen = new Set<string>();
     let importDiagnostics: SpecialistCatalog['importDiagnostics'];
     let nextToken: string | undefined;
+    let wellFormed = true;
     for (let page = 0; page < MAX_CATALOG_PAGES; page++) {
       const result = await backendRequest<PagedSpecialistCatalog>('specialist.list', {
         ...scope,
         limit: SPECIALIST_PAGE_LIMIT,
         ...(nextToken ? { nextToken } : {}),
       });
+      if (!Array.isArray(result?.specialists)) {
+        wellFormed = false;
+      }
       // Offset tokens can repeat a row when the catalog changes mid-drain;
       // keep the first copy so keyed lists never see duplicate ids.
       for (const def of Array.isArray(result?.specialists) ? result.specialists : []) {
@@ -99,7 +209,9 @@ export class LiveSpecialistsClient implements SpecialistsClient {
         def.behaviorPromptOmitted ? this.hydrateOmittedPrompt(def, provider, workspaceId) : def,
       ),
     );
-    return { specialists: hydrated, importDiagnostics };
+    const cacheable =
+      wellFormed && !nextToken && !hydrated.some((def) => Boolean(def.behaviorPromptOmitted));
+    return { catalog: { specialists: hydrated, importDiagnostics }, cacheable };
   }
 
   /**
@@ -214,6 +326,7 @@ export class LiveSpecialistsClient implements SpecialistsClient {
     // coalescing bursts into one `specialist.list` call.
     const removeNotificationListener = onBackendNotification((n) => {
       if ((n.method === 'specialists:changed' || n.method === 'skills:changed') && !disposed) {
+        this.invalidateGlobalCatalog();
         if (debounceTimer !== undefined) clearTimeout(debounceTimer);
         debounceTimer = setTimeout(() => {
           debounceTimer = undefined;
@@ -228,6 +341,7 @@ export class LiveSpecialistsClient implements SpecialistsClient {
     // the outage (#609). Mirrors `live-git-client.ts`.
     const offReconnect = onBackendReconnected(() => {
       if (disposed) return;
+      this.invalidateGlobalCatalog();
       subscriptionId = undefined;
       void doSubscribe();
       // Cancel any pending debounced refetch so the reconnect refetch is the
@@ -242,6 +356,7 @@ export class LiveSpecialistsClient implements SpecialistsClient {
 
     return () => {
       disposed = true;
+      this.invalidateGlobalCatalog();
       if (debounceTimer !== undefined) {
         clearTimeout(debounceTimer);
         debounceTimer = undefined;
@@ -274,6 +389,7 @@ export class LiveSpecialistsClient implements SpecialistsClient {
     if (scope === 'project' && workspaceId) params.workspaceId = workspaceId;
 
     const result = await backendRequest<{ specialist: SpecialistDef }>('specialist.create', params);
+    if (scope !== 'project') this.invalidateGlobalCatalog();
     return result.specialist;
   }
 
@@ -299,6 +415,7 @@ export class LiveSpecialistsClient implements SpecialistsClient {
     if (scope === 'project' && workspaceId) params.workspaceId = workspaceId;
 
     const result = await backendRequest<{ specialist: SpecialistDef }>('specialist.edit', params);
+    if (scope !== 'project') this.invalidateGlobalCatalog();
     return result.specialist;
   }
 
@@ -315,7 +432,9 @@ export class LiveSpecialistsClient implements SpecialistsClient {
     if (workspacePath) params.workspacePath = workspacePath;
     if (scope === 'project' && workspaceId) params.workspaceId = workspaceId;
 
-    return await backendRequest<{ success: true }>('specialist.delete', params);
+    const result = await backendRequest<{ success: true }>('specialist.delete', params);
+    if (scope !== 'project') this.invalidateGlobalCatalog();
+    return result;
   }
 }
 

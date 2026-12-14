@@ -2374,6 +2374,8 @@ export interface SpecialistDef {
    * Advisory/render-only; omitted when not declared.
    */
   teamAgents?: string[];
+  /** Alternative ids that resolve to this specialist (PROTOCOL §5.11). */
+  aliases?: string[];
   /**
    * Built-in avatar design id (additive, PROTOCOL §5.11). Free string on the
    * wire; unknown/absent values degrade to the client's fallback design.
@@ -2432,8 +2434,16 @@ export interface SpecialistsClient {
   listCatalog?(
     provider?: string,
     workspaceId?: string,
-    options?: { includeProject?: boolean },
+    options?: { includeProject?: boolean; projectOnly?: boolean },
   ): Promise<SpecialistCatalog>;
+  /**
+   * Whether the daemon advertises `server.capabilities.specialistProjectOnly: 1` (PROTOCOL §5.11).
+   * Returns `undefined` when the hello snapshot is transiently unavailable so callers do not pin
+   * a pre-handshake fallback for the rest of the connection epoch.
+   */
+  supportsProjectOnly?(): Promise<boolean | undefined>;
+  /** Drop any cached or in-flight unscoped global catalog read so the next caller starts fresh. */
+  invalidateGlobalCatalog?(): void;
   subscribeCatalog?(handler: SubscriptionHandler<SpecialistCatalog>): Unsubscribe;
   /**
    * Merged bundled + user definitions (`specialist.list`, PROTOCOL
