@@ -34,6 +34,7 @@ import {
   lockTimeout,
   parseArgs,
   printPlan,
+  RENDERER_TSC_HEAP_MB,
   runCli,
   runVerificationPlan as runPlanWithDiscovery,
   STATIC_CI_PARITY,
@@ -2418,6 +2419,64 @@ describe('verification planning', () => {
       KEEP: '1',
       GIT_TERMINAL_PROMPT: '0',
     });
+  });
+
+  it('assigns the 8192 MB default heap floor only to tsc-renderer in normal and static plans', () => {
+    const root = fixtureRoot({
+      'src/shared/protocol.ts': '',
+      'src/lib/Widget.svelte': '<p />',
+    });
+    for (const isStatic of [false, true]) {
+      const plan = createVerificationPlan(['src/shared/protocol.ts', 'src/lib/Widget.svelte'], {
+        root,
+        ctTests: [],
+        static: isStatic,
+      });
+      const byId = new Map(plan.checks.map((check) => [check.id, check]));
+      expect(byId.get('tsc-renderer')?.defaultHeapMb).toBe(RENDERER_TSC_HEAP_MB);
+      expect(byId.get('tsc-main')?.defaultHeapMb).toBeUndefined();
+      expect(byId.get('tsc-preload')?.defaultHeapMb).toBeUndefined();
+      expect(byId.get('svelte-check')?.defaultHeapMb).toBeUndefined();
+    }
+  });
+
+  it('applies the renderer tsc heap floor when NODE_OPTIONS has no heap flag and preserves unrelated options', () => {
+    const root = fixtureRoot({ 'src/lib/app.ts': '' });
+    const plan = createVerificationPlan(['src/lib/app.ts'], { root, ctTests: [] });
+    const tscRenderer = plan.checks.find((check) => check.id === 'tsc-renderer');
+    expect(tscRenderer).toBeDefined();
+
+    expect(checkEnvironment(tscRenderer, { baseEnv: {} }).NODE_OPTIONS).toBe(
+      `--max-old-space-size=${RENDERER_TSC_HEAP_MB}`,
+    );
+    expect(checkEnvironment(tscRenderer, { baseEnv: { NODE_OPTIONS: '   ' } }).NODE_OPTIONS).toBe(
+      `--max-old-space-size=${RENDERER_TSC_HEAP_MB}`,
+    );
+    expect(
+      checkEnvironment(tscRenderer, {
+        baseEnv: { NODE_OPTIONS: '--require "/tmp/preload with spaces.cjs"' },
+      }).NODE_OPTIONS,
+    ).toBe(`--require "/tmp/preload with spaces.cjs" --max-old-space-size=${RENDERER_TSC_HEAP_MB}`);
+  });
+
+  it.each([
+    '--max-old-space-size=4096',
+    '--max-old-space-size=12288',
+    '--max_old_space_size=2048',
+    '"--max-old-space-size=2048"',
+    '--max-old-space-size-percentage=25',
+    '"--max-old-space-size-percentage" "25"',
+    '--require "/tmp/preload with spaces.cjs" --max-old-space-size=2048',
+    '--max-old-space-size=invalid',
+    '--max-old-space-size 192',
+  ])('preserves an explicit caller heap flag for tsc-renderer: %s', (nodeOptions) => {
+    const root = fixtureRoot({ 'src/lib/app.ts': '' });
+    const plan = createVerificationPlan(['src/lib/app.ts'], { root, ctTests: [] });
+    const tscRenderer = plan.checks.find((check) => check.id === 'tsc-renderer');
+    expect(tscRenderer).toBeDefined();
+    expect(
+      checkEnvironment(tscRenderer, { baseEnv: { NODE_OPTIONS: nodeOptions } }).NODE_OPTIONS,
+    ).toBe(nodeOptions);
   });
 
   it('never serves the root Playwright HTML report', async () => {
