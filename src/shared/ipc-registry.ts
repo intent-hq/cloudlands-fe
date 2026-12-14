@@ -1313,9 +1313,9 @@ export const IPC_CHANNELS = {
     ),
     // Assistant workspace cards that name another machine: read the
     // workspaces, and open one (adding the machine to the window's rail).
-    BENCH_MARK_READ: 'connections:bench-mark-read',
-    BENCH_RENAME: 'connections:bench-rename',
-    BENCH_SET_LABEL: 'connections:bench-set-label',
+    BENCH_MARK_READ: forwarded('connections:bench-mark-read', () => false),
+    BENCH_RENAME: forwarded('connections:bench-rename', () => false),
+    BENCH_SET_LABEL: forwarded('connections:bench-set-label', () => false),
     BENCH_WORKSPACES: forwarded('connections:bench-workspaces', () => []),
     WORKSPACE_CARDS: forwarded('connections:workspace-cards', unknownBackend),
     OPEN_WORKSPACE: forwarded('connections:open-workspace', unknownBackend),
@@ -1437,9 +1437,7 @@ export const IPC_CHANNELS = {
     CHROME_STATE: 'intent-app-chrome:state',
   },
   MACHINE_RAIL: {
-    TRUSTED_SHELL: forwarded('machine-rail:trusted-shell', () => {
-      throw new Error('Trusted shells require Electron');
-    }),
+    TRUSTED_SHELL: forwarded('machine-rail:trusted-shell', () => ({ digest: '', css: '' })),
     INSTALLED_VIEWS: forwarded('machine-rail:installed-views', () => ({ views: [] })),
     GET_STATE: forwarded('machine-rail:get-state', machineRailOff),
     SET_CUSTOM_VIEWS: forwarded('machine-rail:set-custom-views', machineRailOff),

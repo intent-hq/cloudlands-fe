@@ -921,7 +921,7 @@
     inset-inline-start: min(var(--space-4), 4%);
     z-index: 1;
     background: var(--color-sidebar);
-    box-shadow: var(--shadow-lg);
+    box-shadow: var(--surface-shadow-4);
   }
 
   .panel-split-container.contained {

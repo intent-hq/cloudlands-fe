@@ -323,7 +323,7 @@ describe('a frame open on the local machine', () => {
     await invoke(RAIL.SHOWN, local());
   });
 
-  it('only serves installed views to the shown trusted main frame with Labs enabled', async () => {
+  it('allows retained trusted frames to reload views but restricts mutations to the shown frame', async () => {
     const handler = fakes.handlers.get(RAIL.INSTALLED_VIEWS)!;
     const mainFrame = { url: 'app://workspaces/' };
     const sender = Object.assign(local(), { mainFrame });
@@ -340,6 +340,13 @@ describe('a frame open on the local machine', () => {
       mainFrame.url = 'app://workspaces/';
       fakes.shown.current = null;
       await expect(list()).rejects.toThrow('shown app renderer');
+      const event = { sender, senderFrame: mainFrame };
+      await expect(handler(event, { action: 'load', id: 'team-board' })).rejects.toThrow(
+        'View not installed',
+      );
+      await expect(handler(event, { action: 'remove', id: 'team-board' })).rejects.toThrow(
+        'shown app renderer',
+      );
     } finally {
       setCustomViewsEnabled(false);
     }

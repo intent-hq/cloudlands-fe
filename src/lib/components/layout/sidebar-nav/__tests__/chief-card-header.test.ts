@@ -1,3 +1,5 @@
+import { setInstalledViews } from '$shared/desktop-views';
+import { benchInstallation } from '$shared/bench-installation.fixture';
 import { desktopViewContext } from '$features/desktop-views/context';
 import { desktopView } from '$shared/desktop-views';
 import { admitLegacyPrincipal } from '../../../../../test/fixtures/principal-state';
@@ -40,6 +42,9 @@ function makeChiefSession(): AgentSession {
     },
   } as AgentSession;
 }
+
+beforeEach(() => setInstalledViews([benchInstallation]));
+afterEach(() => setInstalledViews([]));
 
 describe('ChiefCard header', () => {
   beforeEach(() => {

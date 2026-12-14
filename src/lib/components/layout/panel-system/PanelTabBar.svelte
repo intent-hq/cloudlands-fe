@@ -662,12 +662,14 @@
         icon: faArrowRight,
         onClick: () => {
           const chat =
-            selectMostRecentAgentTab.select(appStore.state, workspaceId, panelId) ??
+            selectMostRecentAgentTab.select(appStore.state, workspaceId, stablePanelId) ??
             tabs.find((t) => t.type === 'agent');
           if (!chat || !tabs.some((t) => t.id === tab.id)) return;
           if (isZoomed) onZoomToggle?.();
           if (activeTabId !== chat.id) onTabClick?.(chat.id);
-          appStore.dispatch(moveTabToSplit(workspaceId, tab.id, panelId, panelId, 'right'));
+          appStore.dispatch(
+            moveTabToSplit(workspaceId, tab.id, stablePanelId, stablePanelId, 'right'),
+          );
         },
       });
     }
@@ -2170,7 +2172,7 @@
         </Tooltip>
       {/each}
       {#if benchTabs && (activeTab || isFocused) && workspaceId === layoutId}
-        <BenchAgentNavigation {workspaceId} {panelId} />
+        <BenchAgentNavigation {workspaceId} panelId={stablePanelId} />
       {/if}
       <!-- Drop zone indicator for end of tab bar -->
       {#if (draggedTabId || $isDragging) && dragOverContainer && !dragOverTabId}

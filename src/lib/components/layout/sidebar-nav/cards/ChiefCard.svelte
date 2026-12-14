@@ -387,7 +387,7 @@
             <div
               class="panel-tab group relative flex max-w-56 shrink-0 items-center px-2 py-1 {current
                 ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-ring'
-                : 'text-muted-foreground hover:text-foreground'}"
+                : 'text-muted-foreground'}"
               aria-current={current ? 'page' : undefined}
             >
               {#if current && canRename}
@@ -400,7 +400,7 @@
                 <Button
                   variant="ghost"
                   size="compact"
-                  class="h-auto! min-w-0 shrink cursor-pointer gap-1.5 px-0 py-0 type-body text-inherit"
+                  class="h-auto! min-w-0 shrink cursor-pointer gap-1.5 px-0 py-0 type-body text-inherit hover:text-foreground"
                   title={thread.title}
                   onclick={(event) => activateBenchThread(event, thread.agentId)}
                 >

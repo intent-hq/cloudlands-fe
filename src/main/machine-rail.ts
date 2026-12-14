@@ -2169,7 +2169,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
           !installedViewService ||
           event.senderFrame !== event.sender.mainFrame ||
           !isTrustedRendererUrl(event.senderFrame.url) ||
-          getShownRendererWebContents(window) !== event.sender
+          (request.action !== 'load' && getShownRendererWebContents(window) !== event.sender)
         )
           throw new Error(
             'Installed views require the shown app renderer and enabled Labs setting',
