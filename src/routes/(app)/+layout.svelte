@@ -983,7 +983,10 @@
 
     <!-- Main Content Area -->
     <ErrorBoundary componentName="MainLayout">
-      <div class="workspace-frame-row flex flex-1 min-h-0 bg-transparent pb-2 pl-2">
+      <div
+        class="workspace-frame-row flex flex-1 min-h-0 bg-transparent pb-2 pl-2"
+        class:pt-2={isBench()}
+      >
         <MachineRailPopups />
         <IntentAppLauncherHost />
         <!-- Workspace content area -->
