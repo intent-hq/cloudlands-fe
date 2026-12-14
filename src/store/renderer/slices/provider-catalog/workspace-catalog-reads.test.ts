@@ -23,6 +23,7 @@ import {
   selectContextQuotaRetryProviderIds,
 } from './workspace-catalog-selectors';
 import {
+  BackendError,
   installMockBackend,
   resetMockBackend,
   type MockBackendHandle,
@@ -1324,5 +1325,249 @@ describe('workspace catalog host probes through live clients', () => {
     // All 3 mounted workspaces share 1 global fetch on the new connection.
     expect(globalCalls().length).toBe(globalBeforeSwitch + 1);
     expect(store.state.providerCatalog.byWorkspaceId?.['ws-1'].specialists[0].id).toBe('dev-v7');
+  });
+
+  it('falls back to includeProject: true when a project override drops a shadowing alias or a global specialist has missingSkills', async () => {
+    backend.onRequest('client.hello', () => ({
+      server: { capabilities: { specialistProjectOnly: 1 } },
+    }));
+
+    // Case 1: Daemon-shaped unscoped response where user native `developer` with alias `reviewer`
+    // shadowed user Claude `reviewer`, and workspace ws-unshadow overrides `developer` with aliases: [].
+    let projectSkillInstalled = true;
+    let scenario: 'alias-unshadow' | 'missing-skills' = 'alias-unshadow';
+    backend.onRequest('specialist.list', (params: unknown) => {
+      const p = (params ?? {}) as {
+        workspaceId?: string;
+        projectOnly?: boolean;
+        includeProject?: boolean;
+      };
+      if (scenario === 'alias-unshadow') {
+        if (!p.projectOnly && !p.includeProject) {
+          return {
+            specialists: [
+              {
+                id: 'developer',
+                name: 'User Dev',
+                description: '',
+                source: 'user',
+                aliases: ['reviewer'],
+                path: '/home/u/.intent/specialists/developer.md',
+              },
+            ],
+            importDiagnostics: [
+              {
+                path: '/home/u/.claude/agents/reviewer.md',
+                source: 'user',
+                code: 'shadowed',
+                message: 'Another definition with this name takes precedence.',
+                specialistId: 'reviewer',
+                winnerPath: '/home/u/.intent/specialists/developer.md',
+              },
+            ],
+          };
+        }
+        if (p.projectOnly) {
+          return {
+            specialists: [
+              {
+                id: 'developer',
+                name: 'Project Dev',
+                description: '',
+                source: 'project',
+                aliases: [],
+                path: '/proj/.intent/specialists/developer.md',
+              },
+            ],
+          };
+        }
+        // Full includeProject: true response preserves the unshadowed user Claude specialist and drops the obsolete diagnostic.
+        return {
+          specialists: [
+            {
+              id: 'developer',
+              name: 'Project Dev',
+              description: '',
+              source: 'project',
+              aliases: [],
+              path: '/proj/.intent/specialists/developer.md',
+            },
+            {
+              id: 'reviewer',
+              name: 'User Claude Reviewer',
+              description: '',
+              source: 'user',
+              importedFrom: 'claude-code',
+              path: '/home/u/.claude/agents/reviewer.md',
+            },
+          ],
+        };
+      }
+
+      // Case 2: Global user Claude import requires a skill supplied only by the workspace's .claude/skills.
+      if (!p.projectOnly && !p.includeProject) {
+        return {
+          specialists: [
+            {
+              id: 'user-skilled',
+              name: 'User Skilled',
+              description: '',
+              source: 'user',
+              importedFrom: 'claude-code',
+              missingSkills: ['project-only-skill'],
+              path: '/home/u/.claude/agents/user-skilled.md',
+            },
+          ],
+        };
+      }
+      if (p.projectOnly) return { specialists: [] };
+      return {
+        specialists: [
+          {
+            id: 'user-skilled',
+            name: 'User Skilled',
+            description: '',
+            source: 'user',
+            importedFrom: 'claude-code',
+            ...(projectSkillInstalled ? {} : { missingSkills: ['project-only-skill'] }),
+            path: '/home/u/.claude/agents/user-skilled.md',
+          },
+        ],
+      };
+    });
+
+    store.dispatch(workspaceMounted('ws-unshadow'));
+    await settle();
+    const unshadowSnap = store.state.providerCatalog.byWorkspaceId?.['ws-unshadow'];
+    expect(unshadowSnap?.specialists.map((s) => s.id)).toEqual(['developer', 'reviewer']);
+    expect(unshadowSnap?.importDiagnostics).toBeUndefined();
+
+    // Switch to Case 2 and refresh via skills:changed.
+    scenario = 'missing-skills';
+    backend.pushEvent({
+      type: 'skills:changed',
+      workspaceId: 'ws-unshadow',
+      data: { workspaceId: 'ws-unshadow' },
+    });
+    await settle();
+    expect(
+      store.state.providerCatalog.byWorkspaceId?.['ws-unshadow'].specialists[0].missingSkills,
+    ).toBeUndefined();
+
+    // Warm global cache with missingSkills skips projectOnly entirely for a second workspace mount.
+    projectSkillInstalled = false;
+    const beforeWs2 = backend.requests.filter((r) => r.method === 'specialist.list').length;
+    store.dispatch(workspaceMounted('ws-no-skill'));
+    await settle();
+    const ws2Calls = backend.requests
+      .filter((r) => r.method === 'specialist.list')
+      .slice(beforeWs2);
+    expect(
+      ws2Calls.some((r) => (r.params as { projectOnly?: boolean } | undefined)?.projectOnly),
+    ).toBe(false);
+    expect(
+      ws2Calls.some((r) => (r.params as { includeProject?: boolean } | undefined)?.includeProject),
+    ).toBe(true);
+    expect(
+      store.state.providerCatalog.byWorkspaceId?.['ws-no-skill'].specialists[0].missingSkills,
+    ).toEqual(['project-only-skill']);
+  });
+
+  it('handles global read failure, in-flight forceRefresh, and transient hello unavailability without poisoning cache', async () => {
+    let helloAttempt = 0;
+    backend.onRequest('client.hello', () => {
+      helloAttempt += 1;
+      if (helloAttempt === 1) {
+        throw new BackendError({ code: 'UNAVAILABLE', message: 'hello not ready' });
+      }
+      return { server: { capabilities: { specialistProjectOnly: 1 } } };
+    });
+
+    // 1. Transient UNAVAILABLE hello falls back for ws-hello-1 without pinning false for the epoch.
+    backend.onRequest('specialist.list', (params: unknown) => {
+      const p = (params ?? {}) as { projectOnly?: boolean; includeProject?: boolean };
+      if (p.projectOnly) return { specialists: [] };
+      return {
+        specialists: [{ id: 'dev', name: 'Dev', description: '', source: 'bundled' }],
+      };
+    });
+    store.dispatch(workspaceMounted('ws-hello-1'));
+    await settle();
+    store.dispatch(workspaceMounted('ws-hello-2'));
+    await settle();
+    expect(
+      backend.requests.some(
+        (r) =>
+          r.method === 'specialist.list' &&
+          (r.params as { workspaceId?: string; projectOnly?: boolean } | undefined)?.workspaceId ===
+            'ws-hello-2' &&
+          (r.params as { projectOnly?: boolean } | undefined)?.projectOnly === true,
+      ),
+    ).toBe(true);
+
+    // Unmount prior workspaces before switching epochs so retry-epoch starts cleanly.
+    store.dispatch(workspaceUnmounted('ws-hello-1'));
+    store.dispatch(workspaceUnmounted('ws-hello-2'));
+    await settle();
+
+    // 2. Global specialist.list rejection clears cleanly and retries on next request (no unhandled rejection).
+    store.dispatch(hostExecutionConnectionChanged('retry-epoch'));
+    await settle();
+    let failFirstGlobal = true;
+    const firstInFlight: {
+      release:
+        | ((value: {
+            specialists: Array<{
+              id: string;
+              name: string;
+              description: string;
+              source: 'bundled';
+            }>;
+          }) => void)
+        | null;
+    } = { release: null };
+    let globalAttempts = 0;
+    backend.onRequest('specialist.list', (params: unknown) => {
+      const p = (params ?? {}) as { projectOnly?: boolean; includeProject?: boolean };
+      if (p.projectOnly) return { specialists: [] };
+      globalAttempts += 1;
+      if (failFirstGlobal) {
+        failFirstGlobal = false;
+        throw new Error('global failed');
+      }
+      if (globalAttempts === 2) {
+        return new Promise((resolve) => {
+          firstInFlight.release = resolve;
+        });
+      }
+      return {
+        specialists: [{ id: 'fresh-dev', name: 'Fresh Dev', description: '', source: 'bundled' }],
+      };
+    });
+
+    store.dispatch(workspaceMounted('ws-fail'));
+    await settle();
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-fail']).toBeUndefined();
+
+    // 3. Explicit forceRefresh while a global read is in flight starts a fresh read instead of joining the stale promise.
+    store.dispatch(workspaceMounted('ws-inflight-a'));
+    await settle();
+    expect(firstInFlight.release).not.toBeNull();
+    store.dispatch(workspaceCatalogRequested('ws-inflight-b'));
+    await settle();
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-inflight-b'].specialists[0].id).toBe(
+      'fresh-dev',
+    );
+
+    // Resolving the older in-flight global promise must not clobber the fresher global cache.
+    firstInFlight.release?.({
+      specialists: [{ id: 'stale-dev', name: 'Stale Dev', description: '', source: 'bundled' }],
+    });
+    await settle();
+    store.dispatch(workspaceMounted('ws-after-stale'));
+    await settle();
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-after-stale'].specialists[0].id).toBe(
+      'fresh-dev',
+    );
   });
 });

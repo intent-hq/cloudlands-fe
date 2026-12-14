@@ -296,10 +296,14 @@ describe('LiveSpecialistsClient (fake transport)', () => {
     await expect(client.supportsProjectOnly()).resolves.toBe(expected);
   });
 
-  it('supportsProjectOnly falls back to false when client.hello fails', async () => {
-    mockedRequest.mockRejectedValueOnce(new Error('hello unavailable'));
+  it('supportsProjectOnly returns undefined on UNAVAILABLE hello and false on non-transient errors', async () => {
     const client = new LiveSpecialistsClient();
+    mockedRequest.mockRejectedValueOnce(
+      Object.assign(new Error('hello unavailable'), { code: 'UNAVAILABLE' }),
+    );
+    await expect(client.supportsProjectOnly()).resolves.toBeUndefined();
 
+    mockedRequest.mockRejectedValueOnce(new Error('method not found'));
     await expect(client.supportsProjectOnly()).resolves.toBe(false);
   });
 
@@ -317,10 +321,10 @@ describe('LiveSpecialistsClient (fake transport)', () => {
     const second = client.listCatalog();
     release({ specialists: [COORDINATOR_DEF], nextToken: null });
 
-    await expect(Promise.all([first, second])).resolves.toEqual([
-      { specialists: [COORDINATOR_DEF], importDiagnostics: undefined },
-      { specialists: [COORDINATOR_DEF], importDiagnostics: undefined },
-    ]);
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toEqual({ specialists: [COORDINATOR_DEF], importDiagnostics: undefined });
+    expect(b).toEqual({ specialists: [COORDINATOR_DEF], importDiagnostics: undefined });
+    expect(a.specialists).not.toBe(b.specialists);
     expect(mockedRequest).toHaveBeenCalledTimes(1);
 
     // Subsequent unscoped global read hits cache (0 extra wire calls).
@@ -330,6 +334,15 @@ describe('LiveSpecialistsClient (fake transport)', () => {
     });
     expect(mockedRequest).toHaveBeenCalledTimes(1);
 
+    // Project-scoped mutations do not invalidate the global cache.
+    mockedRequest.mockResolvedValueOnce({ specialist: USER_DEF });
+    await client.edit('reviewer', USER_DEF, 'project', '/ws/path', 'ws-1');
+    await expect(client.listCatalog()).resolves.toEqual({
+      specialists: [COORDINATOR_DEF],
+      importDiagnostics: undefined,
+    });
+    expect(mockedRequest).toHaveBeenCalledTimes(2);
+
     // Explicit invalidation forces a fresh wire read.
     client.invalidateGlobalCatalog();
     mockedRequest.mockResolvedValueOnce({ specialists: [USER_DEF], nextToken: null });
@@ -337,7 +350,101 @@ describe('LiveSpecialistsClient (fake transport)', () => {
       specialists: [USER_DEF],
       importDiagnostics: undefined,
     });
+    expect(mockedRequest).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not populate cache after in-flight invalidation, clears rejected in-flight reads, and invalidates on reconnect/events without a subscriber', async () => {
+    let notify: NotificationCallback | undefined;
+    let reconnect: (() => void) | undefined;
+    mockedOnNotification.mockImplementation((cb) => {
+      notify = cb;
+      return vi.fn();
+    });
+    mockedOnReconnected.mockImplementation((cb) => {
+      reconnect = cb;
+      return vi.fn();
+    });
+
+    const client = new LiveSpecialistsClient();
+
+    // 1. Invalidating while an unscoped read is in flight discards its cache write.
+    let resolveStale!: (value: { specialists: SpecialistDef[]; nextToken: null }) => void;
+    mockedRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        }),
+    );
+    const stalePromise = client.listCatalog();
+    client.invalidateGlobalCatalog();
+    resolveStale({ specialists: [COORDINATOR_DEF], nextToken: null });
+    await stalePromise;
+
+    mockedRequest.mockResolvedValueOnce({ specialists: [USER_DEF], nextToken: null });
+    await expect(client.listCatalog()).resolves.toEqual({
+      specialists: [USER_DEF],
+      importDiagnostics: undefined,
+    });
     expect(mockedRequest).toHaveBeenCalledTimes(2);
+
+    // 2. Reconnect without an active subscriber clears the cache.
+    reconnect?.();
+    mockedRequest.mockResolvedValueOnce({ specialists: [COORDINATOR_DEF], nextToken: null });
+    await expect(client.listCatalog()).resolves.toEqual({
+      specialists: [COORDINATOR_DEF],
+      importDiagnostics: undefined,
+    });
+    expect(mockedRequest).toHaveBeenCalledTimes(3);
+
+    // 3. Wrapped events.event specialists:changed without a subscriber clears the cache.
+    notify?.({
+      method: 'events.event',
+      params: { event: { type: 'specialists:changed', workspaceId: '' } },
+    });
+    mockedRequest.mockRejectedValueOnce(new Error('transient error'));
+    await expect(client.listCatalog()).rejects.toThrow('transient error');
+
+    // 4. A rejected in-flight read clears cleanly so the next caller retries.
+    mockedRequest.mockResolvedValueOnce({ specialists: [USER_DEF], nextToken: null });
+    await expect(client.listCatalog()).resolves.toEqual({
+      specialists: [USER_DEF],
+      importDiagnostics: undefined,
+    });
+    expect(mockedRequest).toHaveBeenCalledTimes(5);
+  });
+
+  it('does not cache malformed or unhydrated global specialist catalogs', async () => {
+    const client = new LiveSpecialistsClient();
+
+    // Malformed response (missing specialists array) is not cached.
+    mockedRequest.mockResolvedValueOnce({});
+    expect(await client.listCatalog()).toEqual({ specialists: [], importDiagnostics: undefined });
+    mockedRequest.mockResolvedValueOnce({ specialists: [COORDINATOR_DEF], nextToken: null });
+    expect(await client.listCatalog()).toEqual({
+      specialists: [COORDINATOR_DEF],
+      importDiagnostics: undefined,
+    });
+    expect(mockedRequest).toHaveBeenCalledTimes(2);
+
+    // Unhydrated prompt (specialist.get failed) is not cached.
+    client.invalidateGlobalCatalog();
+    const omitted: SpecialistDef = {
+      ...USER_DEF,
+      prompt: undefined,
+      behaviorPrompt: undefined,
+      behaviorPromptOmitted: true,
+    };
+    mockedRequest
+      .mockResolvedValueOnce({ specialists: [omitted], nextToken: null })
+      .mockRejectedValueOnce(new Error('get failed'));
+    const degraded = await client.listCatalog();
+    expect(degraded.specialists[0].behaviorPromptOmitted).toBe(true);
+
+    mockedRequest.mockResolvedValueOnce({ specialists: [USER_DEF], nextToken: null });
+    expect(await client.listCatalog()).toEqual({
+      specialists: [USER_DEF],
+      importDiagnostics: undefined,
+    });
   });
 
   it('list folds a malformed result (no specialists array) to an empty list', async () => {

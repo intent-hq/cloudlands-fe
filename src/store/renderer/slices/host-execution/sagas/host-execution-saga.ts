@@ -6,6 +6,7 @@ import { isDaemonErrorResponse } from '$lib/client/live/backend-transport-types'
 import { hostExecutionContextSchema } from '$shared/types/host-execution';
 import { invalidateProviderAuthStatus } from '$features/providers/provider-auth-status.client';
 import { resetSettingsConnectionCache } from '$lib/client/live/live-settings-client';
+import { appClient } from '$lib/client';
 import {
   selectHostRole,
   selectPrincipalConnectionContext,
@@ -27,6 +28,7 @@ import { checkAllProvidersRequested } from '../../agent-availability/agent-avail
 
 function* bindConnection({ payload: connection }: SelectorChannelPayload<string | null>) {
   yield* call(resetSettingsConnectionCache);
+  yield* call(() => appClient.specialists?.invalidateGlobalCatalog?.());
   yield* put(hostExecutionConnectionChanged(connection));
   yield* call(invalidateProviderAuthStatus);
   if (connection) {

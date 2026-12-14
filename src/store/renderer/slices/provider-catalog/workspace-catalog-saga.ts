@@ -47,7 +47,11 @@ import type {
   SpecialistDef,
   SpecialistImportDiagnostic,
 } from '$lib/client/app-client';
-import { mergeSpecialistCatalogs } from '$lib/client/live/merge-specialist-catalogs';
+import {
+  hasGlobalMissingSkills,
+  mergeSpecialistCatalogs,
+  needsFullWorkspaceCatalogFallback,
+} from '$lib/client/live/merge-specialist-catalogs';
 import { applyWorkspaceCatalogUpdate } from './workspace-catalog-updates';
 import { selectProviderStatusMap } from '../agent-availability/agent-availability-selectors';
 import { removeWorkspaceEntity } from '../workspace/workspace-slice';
@@ -101,6 +105,7 @@ type Reads = {
   pending: Map<string, WorkspaceCatalogUpdate[]>;
   fromEnsure: Set<string>;
   explicit: Set<string>;
+  sharedRefresh: Set<string>;
   cachedSettings: CachedSettings | null;
   cachedSpecialists: Map<string, CachedSpecialists>;
   cachedGlobalSpecialists: CachedSpecialists | null;
@@ -188,11 +193,30 @@ function readSupportsProjectOnly(reads: Reads, epoch: number): Promise<boolean> 
   if (reads.cachedSupportsProjectOnly?.epoch === epoch) {
     return reads.cachedSupportsProjectOnly.promise;
   }
-  const promise = appClient.specialists.supportsProjectOnly
-    ? appClient.specialists.supportsProjectOnly().catch(() => false)
-    : Promise.resolve(false);
-  reads.cachedSupportsProjectOnly = { epoch, promise };
-  return promise;
+  const supportsProjectOnly = appClient.specialists.supportsProjectOnly;
+  if (!supportsProjectOnly) {
+    const entry = { epoch, promise: Promise.resolve(false) };
+    reads.cachedSupportsProjectOnly = entry;
+    return entry.promise;
+  }
+  const entry = {
+    epoch,
+    promise: supportsProjectOnly.call(appClient.specialists).then(
+      (supported) => {
+        if (supported === undefined) {
+          if (reads.cachedSupportsProjectOnly === entry) reads.cachedSupportsProjectOnly = null;
+          return false;
+        }
+        return supported;
+      },
+      () => {
+        if (reads.cachedSupportsProjectOnly === entry) reads.cachedSupportsProjectOnly = null;
+        return false;
+      },
+    ),
+  };
+  reads.cachedSupportsProjectOnly = entry;
+  return entry.promise;
 }
 
 function readGlobalSpecialists(
@@ -200,37 +224,41 @@ function readGlobalSpecialists(
   epoch: number,
   forceRefresh: boolean,
   listCatalog: NonNullable<typeof appClient.specialists.listCatalog>,
-): { promise: Promise<SpecialistCatalog>; fromCache: boolean } {
-  const cached =
-    !forceRefresh && reads.cachedGlobalSpecialists?.epoch === epoch
-      ? reads.cachedGlobalSpecialists
-      : null;
-  if (cached) {
-    return {
-      fromCache: true,
-      promise: Promise.resolve({
-        specialists: [...cached.specialists],
-        importDiagnostics: cached.importDiagnostics ? [...cached.importDiagnostics] : undefined,
-      }),
-    };
+): { promise: Promise<SpecialistCatalog>; fromCache: boolean; version: number } {
+  if (forceRefresh) {
+    invalidateGlobalSpecialists(reads);
+  } else {
+    const cached =
+      reads.cachedGlobalSpecialists?.epoch === epoch ? reads.cachedGlobalSpecialists : null;
+    if (cached) {
+      return {
+        fromCache: true,
+        version: reads.globalSpecialistsVersion,
+        promise: Promise.resolve({
+          specialists: [...cached.specialists],
+          importDiagnostics: cached.importDiagnostics ? [...cached.importDiagnostics] : undefined,
+        }),
+      };
+    }
   }
   const version = reads.globalSpecialistsVersion;
   if (
+    !forceRefresh &&
     reads.globalSpecialistsInFlight?.epoch === epoch &&
     reads.globalSpecialistsInFlight.version === version
   ) {
-    return { fromCache: false, promise: reads.globalSpecialistsInFlight.promise };
+    return { fromCache: false, version, promise: reads.globalSpecialistsInFlight.promise };
   }
-  if (forceRefresh) appClient.specialists.invalidateGlobalCatalog?.();
   const promise = listCatalog.call(appClient.specialists);
   const entry: GlobalSpecialistsInFlight = { epoch, version, promise };
   reads.globalSpecialistsInFlight = entry;
-  void promise.finally(() => {
+  const clear = () => {
     if (reads.globalSpecialistsInFlight === entry) {
       reads.globalSpecialistsInFlight = null;
     }
-  });
-  return { fromCache: false, promise };
+  };
+  void promise.then(clear, clear);
+  return { fromCache: false, version, promise };
 }
 type CatalogAction =
   | ReturnType<typeof workspaceCatalogRequested>
@@ -257,7 +285,9 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
   const epoch = yield* selectWorkspaceCatalogEpoch.effect();
   const previous = yield* selectWorkspaceCatalog.effect(workspaceId);
   const wasExplicit = reads.explicit.delete(workspaceId);
+  const isSharedRefresh = reads.sharedRefresh.delete(workspaceId);
   const forceRefresh = Boolean(previous) || wasExplicit;
+  const forceGlobalRefresh = wasExplicit && !isSharedRefresh;
   const resources = previous
     ? (reads.queued.get(workspaceId) ?? new Set(ALL_RESOURCES))
     : new Set(ALL_RESOURCES);
@@ -268,8 +298,10 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
   const cachedSpecialists = cachedSpecEntry?.epoch === epoch ? cachedSpecEntry : null;
   const settingsVersionAtStart = reads.settingsVersion;
   const specialistsVersionAtStart = reads.specialistsVersion;
-  const globalSpecialistsVersionAtStart = reads.globalSpecialistsVersion;
-  let fetchedGlobalSpecialists: SpecialistCatalog | null = null;
+  const fetchedGlobal: { entry: { catalog: SpecialistCatalog; version: number } | null } = {
+    entry: null,
+  };
+  const listCatalog = appClient.specialists.listCatalog;
   const updates: WorkspaceCatalogUpdate[] = [];
   reads.pending.set(workspaceId, updates);
   let active = true;
@@ -308,17 +340,19 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
                     ? [...cachedSpecialists.importDiagnostics]
                     : undefined,
                 })
-              : appClient.specialists.listCatalog
+              : listCatalog
                 ? (async () => {
-                    const listCatalog = appClient.specialists.listCatalog;
-                    if (!listCatalog) {
-                      return {
-                        specialists: await appClient.specialists.list(undefined, workspaceId),
-                        importDiagnostics: undefined,
-                      };
-                    }
                     const canProjectOnly = await readSupportsProjectOnly(reads, epoch);
                     if (!canProjectOnly) {
+                      return listCatalog.call(appClient.specialists, undefined, workspaceId, {
+                        includeProject: true,
+                      });
+                    }
+                    if (
+                      !forceGlobalRefresh &&
+                      reads.cachedGlobalSpecialists?.epoch === epoch &&
+                      hasGlobalMissingSkills(reads.cachedGlobalSpecialists)
+                    ) {
                       return listCatalog.call(appClient.specialists, undefined, workspaceId, {
                         includeProject: true,
                       });
@@ -326,7 +360,7 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
                     const globalRead = readGlobalSpecialists(
                       reads,
                       epoch,
-                      forceRefresh,
+                      forceGlobalRefresh,
                       listCatalog,
                     );
                     const [globalCatalog, projectCatalog] = await Promise.all([
@@ -335,7 +369,17 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
                         projectOnly: true,
                       }),
                     ]);
-                    if (!globalRead.fromCache) fetchedGlobalSpecialists = globalCatalog;
+                    if (!globalRead.fromCache) {
+                      fetchedGlobal.entry = {
+                        catalog: globalCatalog,
+                        version: globalRead.version,
+                      };
+                    }
+                    if (needsFullWorkspaceCatalogFallback(globalCatalog, projectCatalog)) {
+                      return listCatalog.call(appClient.specialists, undefined, workspaceId, {
+                        includeProject: true,
+                      });
+                    }
                     return mergeSpecialistCatalogs(globalCatalog, projectCatalog);
                   })()
                 : appClient.specialists
@@ -418,10 +462,10 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
       }
       if (
         resources.has('specialists') &&
-        fetchedGlobalSpecialists &&
-        reads.globalSpecialistsVersion === globalSpecialistsVersionAtStart
+        fetchedGlobal.entry !== null &&
+        reads.globalSpecialistsVersion === fetchedGlobal.entry.version
       ) {
-        const globalCatalog = fetchedGlobalSpecialists as SpecialistCatalog;
+        const globalCatalog = fetchedGlobal.entry.catalog;
         reads.cachedGlobalSpecialists = {
           epoch,
           specialists: [...globalCatalog.specialists],
@@ -470,18 +514,21 @@ function* ensureCatalog(reads: Reads, action: ReturnType<typeof ensureWorkspaceC
   reads.fromEnsure.add(workspaceId);
   yield* put(workspaceCatalogRequested(workspaceId));
 }
-function* refreshMountedCatalogs(resources?: WorkspaceCatalogResource[]) {
+function* refreshMountedCatalogs(reads: Reads, resources?: WorkspaceCatalogResource[]) {
   const mounted = [
     ...new Set([
       ...(yield* selectMountedWorkspaceIds.effect()),
       ...(yield* selectWorkspaceCatalogIds.effect()),
     ]),
   ];
-  for (const workspaceId of mounted) yield* put(workspaceCatalogRequested(workspaceId, resources));
+  for (const workspaceId of mounted) {
+    reads.sharedRefresh.add(workspaceId);
+    yield* put(workspaceCatalogRequested(workspaceId, resources));
+  }
 }
 
 /** Settings rechecks can observe external CLI installation without a daemon event. */
-function* watchProviderReadiness() {
+function* watchProviderReadiness(reads: Reads) {
   const channel = yield* createChannelFromSelector(selectSettledProviderReadiness);
   let previous = yield* selectProviderStatusMap.effect();
   try {
@@ -489,7 +536,7 @@ function* watchProviderReadiness() {
       const { payload } = yield* take(channel);
       if (payload === null || payload === previous) continue;
       previous = payload;
-      yield* refreshMountedCatalogs(['readiness']);
+      yield* refreshMountedCatalogs(reads, ['readiness']);
     }
   } finally {
     channel.close();
@@ -611,7 +658,10 @@ function* onEvent(
         // A remote agent's catalog (agentId) is not the workspace's.
         if (typeof data?.agentId === 'string') break;
         // Both supported events name the affected workspace, including user-tier changes.
-        if (scope) yield* put(workspaceCatalogRequested(workspaceId, ['specialists']));
+        if (scope) {
+          reads.sharedRefresh.add(workspaceId);
+          yield* put(workspaceCatalogRequested(workspaceId, ['specialists']));
+        }
         break;
       case 'mcp.servers:status-changed': {
         const status = data?.status as { state?: unknown; lastError?: unknown } | undefined;
@@ -680,12 +730,13 @@ function* watchReconnects(reads: Reads, seen: Set<string>) {
       seen.clear();
       reads.fromEnsure.clear();
       reads.explicit.clear();
+      reads.sharedRefresh.clear();
       resetSettingsCache(reads);
       reads.cachedSupportsProjectOnly = null;
       invalidateCachedSpecialists(reads);
       invalidateProviderDiscovery();
       yield* put(workspaceCatalogInvalidated(true));
-      yield* refreshMountedCatalogs();
+      yield* refreshMountedCatalogs(reads);
     }
   } finally {
     channel.close();
@@ -699,6 +750,7 @@ export function* workspaceCatalogSaga() {
     pending: new Map(),
     fromEnsure: new Set(),
     explicit: new Set(),
+    sharedRefresh: new Set(),
     cachedSettings: null,
     cachedSpecialists: new Map(),
     cachedGlobalSpecialists: null,
@@ -719,6 +771,7 @@ export function* workspaceCatalogSaga() {
         reads.queued.delete(workspaceId);
         reads.fromEnsure.delete(workspaceId);
         reads.explicit.delete(workspaceId);
+        reads.sharedRefresh.delete(workspaceId);
         if (action.type !== workspaceUnmounted.type) {
           reads.cachedSpecialists.delete(workspaceId);
         }
@@ -767,15 +820,19 @@ export function* workspaceCatalogSaga() {
   yield* takeEvery(hostExecutionConnectionChanged, function* () {
     reads.fromEnsure.clear();
     reads.explicit.clear();
+    reads.sharedRefresh.clear();
     resetSettingsCache(reads);
     reads.cachedSupportsProjectOnly = null;
     invalidateCachedSpecialists(reads);
     invalidateProviderDiscovery();
     const mounted = yield* selectMountedWorkspaceIds.effect();
-    for (const workspaceId of mounted) yield* put(workspaceCatalogRequested(workspaceId));
+    for (const workspaceId of mounted) {
+      reads.sharedRefresh.add(workspaceId);
+      yield* put(workspaceCatalogRequested(workspaceId));
+    }
   });
   yield* takeEvery(workspaceCatalogEventReceived, onEvent, reads, seen);
   yield* takeEvery(setWorkspaceMcpServerDisabled, onConfirmedToggle, reads);
   yield* fork(watchReconnects, reads, seen);
-  yield* fork(watchProviderReadiness);
+  yield* fork(watchProviderReadiness, reads);
 }

@@ -2436,8 +2436,12 @@ export interface SpecialistsClient {
     workspaceId?: string,
     options?: { includeProject?: boolean; projectOnly?: boolean },
   ): Promise<SpecialistCatalog>;
-  /** Whether the daemon advertises `server.capabilities.specialistProjectOnly: 1` (PROTOCOL §5.11). */
-  supportsProjectOnly?(): Promise<boolean>;
+  /**
+   * Whether the daemon advertises `server.capabilities.specialistProjectOnly: 1` (PROTOCOL §5.11).
+   * Returns `undefined` when the hello snapshot is transiently unavailable so callers do not pin
+   * a pre-handshake fallback for the rest of the connection epoch.
+   */
+  supportsProjectOnly?(): Promise<boolean | undefined>;
   /** Drop any cached or in-flight unscoped global catalog read so the next caller starts fresh. */
   invalidateGlobalCatalog?(): void;
   subscribeCatalog?(handler: SubscriptionHandler<SpecialistCatalog>): Unsubscribe;

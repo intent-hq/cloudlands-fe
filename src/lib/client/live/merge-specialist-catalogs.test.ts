@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { SpecialistCatalog, SpecialistDef } from '../app-client';
-import { mergeSpecialistCatalogs } from './merge-specialist-catalogs';
+import {
+  hasGlobalMissingSkills,
+  mergeSpecialistCatalogs,
+  needsFullWorkspaceCatalogFallback,
+} from './merge-specialist-catalogs';
 
 const makeDef = (overrides: Partial<SpecialistDef> & { id: string }): SpecialistDef => ({
   name: overrides.id,
@@ -172,5 +176,173 @@ describe('mergeSpecialistCatalogs', () => {
         winnerPath: '/proj/.claude/agents/shared-import.md',
       },
     ]);
+  });
+
+  it('omits empty importDiagnostics on the fast path', () => {
+    const merged = mergeSpecialistCatalogs(
+      { specialists: [makeDef({ id: 'developer', source: 'bundled' })], importDiagnostics: [] },
+      { specialists: [] },
+    );
+    expect(merged.importDiagnostics).toBeUndefined();
+  });
+
+  it('breaks shared native alias ties by lexicographically smallest canonical id and omits empty winnerPath for bundled winners', () => {
+    const merged = mergeSpecialistCatalogs(
+      {
+        specialists: [
+          makeDef({
+            id: 'shared-alias',
+            source: 'user',
+            importedFrom: 'claude-code',
+            path: '/home/u/.claude/agents/shared-alias.md',
+          }),
+          makeDef({
+            id: 'bundled-shadow',
+            source: 'user',
+            importedFrom: 'claude-code',
+            path: '/home/u/.claude/agents/bundled-shadow.md',
+          }),
+          makeDef({
+            id: 'bundled-native',
+            source: 'bundled',
+            aliases: ['bundled-shadow'],
+          }),
+        ],
+      },
+      {
+        specialists: [
+          makeDef({
+            id: 'zeta',
+            source: 'project',
+            aliases: ['shared-alias'],
+            path: '/proj/.intent/specialists/zeta.md',
+          }),
+          makeDef({
+            id: 'alpha',
+            source: 'project',
+            aliases: ['shared-alias'],
+            path: '/proj/.intent/specialists/alpha.md',
+          }),
+        ],
+      },
+    );
+
+    expect(merged.importDiagnostics).toEqual([
+      {
+        path: '/home/u/.claude/agents/shared-alias.md',
+        source: 'user',
+        code: 'shadowed',
+        message: 'Another definition with this name takes precedence.',
+        specialistId: 'shared-alias',
+        winnerPath: '/proj/.intent/specialists/alpha.md',
+      },
+      {
+        path: '/home/u/.claude/agents/bundled-shadow.md',
+        source: 'user',
+        code: 'shadowed',
+        message: 'Another definition with this name takes precedence.',
+        specialistId: 'bundled-shadow',
+      },
+    ]);
+  });
+
+  it('caps combined importDiagnostics at 128 entries with a scan-limit sentinel', () => {
+    const globalDiags = Array.from({ length: 127 }, (_, index) => ({
+      path: `/home/u/.claude/agents/bad-${index}.md`,
+      source: 'user' as const,
+      code: 'invalid' as const,
+      message: 'bad',
+    }));
+    const projectDiags = [
+      {
+        path: '/proj/.claude/agents/p1.md',
+        source: 'project' as const,
+        code: 'invalid' as const,
+        message: 'bad project 1',
+      },
+      {
+        path: '/proj/.claude/agents/p2.md',
+        source: 'project' as const,
+        code: 'invalid' as const,
+        message: 'bad project 2',
+      },
+    ];
+    const merged = mergeSpecialistCatalogs(
+      { specialists: [], importDiagnostics: globalDiags },
+      { specialists: [], importDiagnostics: projectDiags },
+    );
+
+    expect(merged.importDiagnostics).toHaveLength(128);
+    expect(merged.importDiagnostics?.[127]).toEqual({
+      path: '/proj/.claude/agents/p1.md',
+      source: 'project',
+      isDirectory: false,
+      code: 'scan-limit',
+      message: 'Further import problems were omitted. Fix the listed files and refresh.',
+    });
+  });
+
+  it('flags full workspace fallback when a global specialist has missingSkills or a project override drops an alias that shadowed a user import', () => {
+    const globalWithMissing = {
+      specialists: [
+        makeDef({
+          id: 'user-claude',
+          source: 'user',
+          importedFrom: 'claude-code',
+          missingSkills: ['project-skill'],
+        }),
+      ],
+    };
+    expect(hasGlobalMissingSkills(globalWithMissing)).toBe(true);
+    expect(needsFullWorkspaceCatalogFallback(globalWithMissing, { specialists: [] })).toBe(true);
+
+    // Daemon-shaped unscoped response where user native `developer` with alias `reviewer`
+    // shadowed user Claude `reviewer` (so `reviewer` is omitted and appears only in importDiagnostics).
+    const globalWithShadowedAlias = {
+      specialists: [
+        makeDef({
+          id: 'developer',
+          source: 'user',
+          aliases: ['reviewer'],
+          path: '/home/u/.intent/specialists/developer.md',
+        }),
+      ],
+      importDiagnostics: [
+        {
+          path: '/home/u/.claude/agents/reviewer.md',
+          source: 'user' as const,
+          code: 'shadowed' as const,
+          message: 'Another definition with this name takes precedence.',
+          specialistId: 'reviewer',
+          winnerPath: '/home/u/.intent/specialists/developer.md',
+        },
+      ],
+    };
+    // Inheriting the alias does NOT require a full fallback.
+    expect(
+      needsFullWorkspaceCatalogFallback(globalWithShadowedAlias, {
+        specialists: [
+          makeDef({
+            id: 'developer',
+            source: 'project',
+            aliases: ['reviewer'],
+            path: '/proj/.intent/specialists/developer.md',
+          }),
+        ],
+      }),
+    ).toBe(false);
+    // Clearing or removing the alias CAN unshadow the discarded user Claude import -> fallback.
+    expect(
+      needsFullWorkspaceCatalogFallback(globalWithShadowedAlias, {
+        specialists: [
+          makeDef({
+            id: 'developer',
+            source: 'project',
+            aliases: [],
+            path: '/proj/.intent/specialists/developer.md',
+          }),
+        ],
+      }),
+    ).toBe(true);
   });
 });
