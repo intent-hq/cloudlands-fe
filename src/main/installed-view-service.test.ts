@@ -18,7 +18,7 @@ it('persists installs, rejects permission increases, rolls back and disables upd
     name: 'Example',
     version: '1.0.0',
     sdkVersion: 1 as const,
-    permissions: [] as 'workspaces.read'[],
+    permissions: ['workspaces.open'] as ('workspaces.read' | 'workspaces.open')[],
   };
   let extra: Record<string, Uint8Array> = {};
   vi.stubGlobal(
@@ -59,23 +59,49 @@ it('persists installs, rejects permission increases, rolls back and disables upd
   await expect(
     service.request({ action: 'install', repository, manifest: { ...manifest, version: '0.9.0' } }),
   ).rejects.toThrow('preview again');
+  await expect(
+    service.request({ action: 'install', repository, manifest, grants: ['workspaces.remote'] }),
+  ).rejects.toThrow('not requested');
   await service.request({
     action: 'install',
     repository: 'https://github.com/example/view',
     manifest,
   });
-  manifest = { ...manifest, version: '2.0.0', permissions: ['workspaces.read'] };
+  const grant = {
+    action: 'grant' as const,
+    repository,
+    id: manifest.id,
+    version: manifest.version,
+    permission: 'workspaces.open' as const,
+    enabled: false,
+  };
+  await expect(service.request({ ...grant, version: '1.0.1' })).rejects.toThrow('Review');
+  await expect(
+    service.request({ ...grant, permission: 'workspaces.remote', enabled: true }),
+  ).rejects.toThrow('Review');
+  await service.request(grant);
+  const load = async () =>
+    (await new InstalledViewService(root).request({ action: 'load', id: manifest.id })).bundle
+      ?.manifest.permissions;
+  expect(await load()).toEqual([]);
+  await service.request({ ...grant, enabled: true });
+  expect(await load()).toEqual(['workspaces.open']);
+  await service.request(grant);
+  manifest = { ...manifest, version: '2.0.0', permissions: ['workspaces.read', 'workspaces.open'] };
   await expect(service.request({ action: 'update', id: 'example' })).rejects.toThrow('permissions');
-  manifest = { ...manifest, permissions: [] };
+  await service.request({ action: 'install', repository, manifest });
+  expect(await load()).toEqual(['workspaces.read']);
+  manifest = { ...manifest, version: '3.0.0', permissions: [] };
   extra = { '../escape': strToU8('blocked') };
   expect(await service.checkUpdates()).toBe(false);
   const cached = await new InstalledViewService(root).request({ action: 'load', id: 'example' });
-  expect(cached.bundle?.manifest.version).toBe('1.0.0');
+  expect(cached.bundle?.manifest.version).toBe('2.0.0');
   extra = {};
   expect(await service.checkUpdates()).toBe(true);
   const result = await service.request({ action: 'rollback', id: 'example' });
+  expect(await load()).toEqual([]);
   expect(result.views[0]).toMatchObject({
-    version: '1.0.0',
+    version: '2.0.0',
     autoUpdate: false,
     canRollback: false,
   });

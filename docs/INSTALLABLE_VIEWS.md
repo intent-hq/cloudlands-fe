@@ -7,7 +7,7 @@ Ordinary packages keep the native workspace layout and machine selector.
 The official https://github.com/intent-hq/intent-bench package has two entries.
 **Bench** selects the host's full cross-machine shell, including the sidebar,
 Inbox, Assistant, workspace tabs and voice controls. **Bench Navigator**
-opens the sandboxed single-machine Home view. Removing the package removes
+opens the sandboxed Home view with optional cross-machine access. Removing the package removes
 both entries. The reserved manifest field `desktopShell: "bench"` requires
 that exact repository and the ID `intent-bench`. No downloaded code executes
 in the native shell. Navigator assets update through GitHub releases, while
@@ -36,7 +36,11 @@ build dependencies. GitHub's automatic source archive is unsuitable.
 ```
 
 Use the SDK injected into the sandbox. Render workspace data as text.
-The list is a snapshot of the current machine. Provide a refresh button
+The list defaults to the current machine. Add `workspaces.remote` alongside
+`workspaces.read` to include other saved machines. Remote entries have a
+`host` label and an opaque ID scoped to this frame. Listen for the
+`intent-workspaces-changed` window event and request a fresh list.
+Opening any row requires `workspaces.open` and host confirmation. Provide a refresh button
 because the initial list may still be loading. Opening requires host confirmation.
 
 ```js
@@ -64,5 +68,7 @@ Enabling automatic updates trusts future releases from that repository.
 Intent checks periodically while custom views are enabled. A newer package
 must keep the ID and cannot add permissions. Failed downloads or validation
 leave the installed copy intact. Restore the previous version in Labs to
-pause automatic updates after a bad release. Remove and review a fresh
-install if a new release requires more permissions.
+pause automatic updates after a bad release. Choose permissions before installation or toggle them later in Labs. Cross-machine access starts off. Revocation reloads the frame and
+survives restarts, updates and rollback. For a release requesting more access,
+preview the same repository again and approve the new release. Existing
+disabled permissions stay disabled.

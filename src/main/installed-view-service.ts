@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { unzipSync } from 'fflate';
 import {
+  permission,
   isBenchPackage,
   viewManifestSchema,
   viewRepositorySchema,
@@ -23,10 +24,17 @@ const storedEntries = z.array(
   z.object({
     current: storedBundle,
     previous: storedBundle.optional(),
+    grants: z.array(permission).optional(),
     autoUpdate: z.boolean(),
   }),
 );
 type Entry = z.infer<typeof storedEntries>[number];
+// Migrate earlier installs with only the capabilities accepted at installation.
+function granted(entry: Entry) {
+  return entry.current.manifest.permissions.filter((p) =>
+    entry.grants ? entry.grants.includes(p) : p !== 'workspaces.remote',
+  );
+}
 const LIMIT = 4 * 1024 * 1024;
 const canonical = (repository: string) => repository.replace(/\/$/, '').toLowerCase();
 const newer = (a: string, b: string) => {
@@ -163,6 +171,7 @@ export class InstalledViewService {
       throw new Error('Layout changed. Review a fresh install.');
     if (next.manifest.permissions.some((p) => !entry.current.manifest.permissions.includes(p)))
       throw new Error('Update requires new permissions');
+    entry.grants = granted(entry).filter((p) => next.manifest.permissions.includes(p));
     entry.previous = entry.current;
     entry.current = next;
     return true;
@@ -177,15 +186,35 @@ export class InstalledViewService {
         const next = await bundle(request.repository);
         if (JSON.stringify(next.manifest) !== JSON.stringify(request.manifest))
           throw new Error('Release changed; preview again');
+        const approved =
+          request.grants ?? next.manifest.permissions.filter((p) => p !== 'workspaces.remote');
+        if (approved.some((p) => !next.manifest.permissions.includes(p)))
+          throw new Error('Permission not requested');
         if (
           entries.some(
             (e) =>
               e.current.manifest.id === next.manifest.id ||
               e.current.repository === next.repository,
           )
-        )
-          throw new Error('View already installed');
-        entries.push({ current: next, autoUpdate: true });
+        ) {
+          const existing = entries.find(
+            (e) =>
+              e.current.manifest.id === next.manifest.id &&
+              e.current.repository === next.repository,
+          );
+          if (
+            !existing ||
+            !newer(next.manifest.version, existing.current.manifest.version) ||
+            next.manifest.desktopShell !== existing.current.manifest.desktopShell
+          )
+            throw new Error('View already installed');
+          const before = granted(existing);
+          existing.grants = approved.filter(
+            (p) => before.includes(p) || !existing.current.manifest.permissions.includes(p),
+          );
+          existing.previous = existing.current;
+          existing.current = next;
+        } else entries.push({ current: next, grants: approved, autoUpdate: true });
         await this.save(entries);
       } else if (request.action !== 'list') {
         const index = entries.findIndex((e) => e.current.manifest.id === request.id);
@@ -193,7 +222,25 @@ export class InstalledViewService {
         const entry = entries[index];
         switch (request.action) {
           case 'load':
-            loaded = entry.current;
+            loaded = {
+              ...entry.current,
+              manifest: { ...entry.current.manifest, permissions: granted(entry) },
+            };
+            break;
+          case 'grant':
+            {
+              const { repository, manifest } = entry.current;
+              if (
+                request.repository !== repository ||
+                request.version !== manifest.version ||
+                !manifest.permissions.includes(request.permission)
+              )
+                throw new Error('Review the current view permissions');
+              const grants = new Set(granted(entry));
+              if (request.enabled) grants.add(request.permission);
+              else grants.delete(request.permission);
+              entry.grants = [...grants];
+            }
             break;
           case 'remove':
             entries.splice(index, 1);
@@ -206,6 +253,9 @@ export class InstalledViewService {
             break;
           case 'rollback':
             if (!entry.previous) throw new Error('No rollback available');
+            entry.grants = granted(entry).filter((p) =>
+              entry.previous?.manifest.permissions.includes(p),
+            );
             entry.current = entry.previous;
             delete entry.previous;
             entry.autoUpdate = false;
@@ -217,6 +267,7 @@ export class InstalledViewService {
         views: entries.map((e) => ({
           ...e.current.manifest,
           repository: e.current.repository,
+          grants: granted(e),
           autoUpdate: e.autoUpdate,
           canRollback: !!e.previous,
         })),

@@ -13,7 +13,7 @@ export const viewRepositorySchema = z
   .string()
   .max(256)
   .regex(/^https:\/\/github\.com\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/?$/i);
-const permission = z.enum(['workspaces.read', 'workspaces.open']);
+export const permission = z.enum(['workspaces.read', 'workspaces.open', 'workspaces.remote']);
 export type ViewPermission = z.infer<typeof permission>;
 
 export const viewManifestSchema = z
@@ -30,7 +30,7 @@ export const viewManifestSchema = z
     desktopShell: z.literal('bench').optional(),
     permissions: z
       .array(permission)
-      .max(2)
+      .max(3)
       .refine((values) => new Set(values).size === values.length),
   })
   .strict();
@@ -47,6 +47,7 @@ export function isBenchPackage(
 export type ViewBundle = { manifest: ViewManifest; js: string; css: string; repository: string };
 export type InstalledView = ViewManifest & {
   repository: string;
+  grants?: ViewPermission[];
   autoUpdate: boolean;
   canRollback: boolean;
 };
@@ -59,6 +60,17 @@ export const viewRequestSchema = z.discriminatedUnion('action', [
       action: z.literal('install'),
       repository: viewRepositorySchema,
       manifest: viewManifestSchema,
+      grants: viewManifestSchema.shape.permissions.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('grant'),
+      id,
+      repository: viewRepositorySchema,
+      version: viewManifestSchema.shape.version,
+      permission,
+      enabled: z.boolean(),
     })
     .strict(),
   z.object({ action: z.literal('load'), id }).strict(),

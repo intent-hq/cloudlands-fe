@@ -42,6 +42,7 @@ const request = (method, workspaceId) => new Promise((resolve, reject) => {
  parent.postMessage({channel:'intent-view', id, method, ...(workspaceId === undefined ? {} : {workspaceId})}, '*');
 });
 addEventListener('message', event => {
+ if(event.source===parent && event.data?.channel==='intent-view-changed')window.dispatchEvent(new Event('intent-workspaces-changed'));
  if (event.source !== parent || event.data?.channel !== 'intent-view-result') return;
  const item = pending.get(event.data.id); if (!item) return;
  pending.delete(event.data.id); clearTimeout(item.timer);

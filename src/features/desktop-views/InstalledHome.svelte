@@ -16,12 +16,23 @@
   import { loadViewFrame } from './view-loader';
   import { parseViewMessage, viewDocument } from './view-sandbox';
   import type { ViewBundle } from '$shared/installed-views';
+  import { remoteDirectory } from './remote-workspaces';
+  import type { RemoteRow } from '../../views/intent-bench/bench-remote';
+  import { selectHomePersistenceScope } from './sdk/home';
+  const scope = selectHomePersistenceScope();
+  let directory: ReturnType<typeof remoteDirectory> | undefined;
   const view = useDesktopView();
   let revision = $state(0);
   let frame = $state<HTMLIFrameElement>();
   let bundle = $state<ViewBundle>();
   let error = $state('');
-  let pending = $state<{ id: number; workspaceId: string; title: string; backend: string }>();
+  let pending = $state<{
+    id: number;
+    workspaceId: string;
+    title: string;
+    backend: string;
+    remote?: RemoteRow;
+  }>();
   const source = $derived(bundle ? viewDocument(bundle) : '');
   const rows = () =>
     selectWindowBackendListedWorkspaces.select(store.state)
@@ -36,6 +47,7 @@
   $effect(() => {
     const id = view().id;
     revision;
+    $scope;
     bundle = undefined;
     pending = undefined;
     error = '';
@@ -52,6 +64,12 @@
   $effect(() => {
     const loaded = bundle;
     if (!loaded) return;
+    const permissions = loaded.manifest.permissions;
+    if (permissions.includes('workspaces.read') && permissions.includes('workspaces.remote')) {
+      directory = remoteDirectory(() =>
+        frame?.contentWindow?.postMessage({ channel: 'intent-view-changed' }, '*'),
+      );
+    }
     let budget = 60;
     const timer = setInterval(() => {
       budget = 60;
@@ -65,9 +83,8 @@
       if (!loaded.manifest.permissions.includes(permission))
         return reply(message.id, undefined, 'Permission denied');
       if (message.method === 'listWorkspaces')
-        return reply(
-          message.id,
-          rows().map((w) => ({
+        return reply(message.id, [
+          ...rows().map((w) => ({
             id: w.id,
             title: w.title.slice(0, 500),
             label: (selectWorkspaceLabel.select(store.state, w.id) ?? '').slice(0, 200),
@@ -79,18 +96,23 @@
                   !agent.retiredAt && !agent.notificationsMuted && agent.hasUnread === true,
               ),
           })),
-        );
-      const workspace = rows().find((w) => w.id === message.workspaceId);
+          ...(directory?.list() ?? []),
+        ]);
+      const remote = directory?.target(message.workspaceId!);
+      const workspace = remote ?? rows().find((w) => w.id === message.workspaceId);
       if (!workspace || pending) return reply(message.id, undefined, 'Workspace unavailable');
       pending = {
         id: message.id,
         workspaceId: workspace.id,
-        title: workspace.title,
+        remote,
+        title: remote ? remote.host + ' · ' + remote.title : workspace.title,
         backend: store.state.connections.windowBackendId,
       };
     };
     window.addEventListener('message', receive);
     return () => {
+      directory?.stop();
+      directory = undefined;
       clearInterval(timer);
       window.removeEventListener('message', receive);
     };
@@ -101,11 +123,14 @@
     if (!request) return;
     if (
       request.backend !== store.state.connections.windowBackendId ||
-      !rows().some((w) => w.id === request.workspaceId)
+      !bundle?.manifest.permissions.includes('workspaces.open') ||
+      (!request.remote && !rows().some((w) => w.id === request.workspaceId))
     )
       return reply(request.id, undefined, 'Workspace unavailable');
     try {
-      const opened = await openAndShowWorkspace(request.workspaceId);
+      const opened = request.remote
+        ? await directory?.open(request.remote)
+        : await openAndShowWorkspace(request.workspaceId);
       reply(request.id, undefined, opened ? undefined : 'Unable to open workspace');
     } catch {
       reply(request.id, undefined, 'Unable to open workspace');

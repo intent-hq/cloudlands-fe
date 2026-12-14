@@ -1,12 +1,28 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { createViewManagement } from '$features/desktop-views/view-management.svelte';
   import { selectInstalledViews } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
   import { SettingsForm, defineSettings } from '$lib/components/patterns/settings';
   import { m } from '$shared/paraglide/messages.js';
+  import type { ViewPermission } from '$shared/installed-views';
+  const labels: Record<ViewPermission, () => string> = {
+    'workspaces.read': m.settings_views_read,
+    'workspaces.open': m.settings_views_open,
+    'workspaces.remote': m.settings_views_remote,
+  };
   const manager = createViewManagement();
   const views = selectInstalledViews();
   let repositoryUrl = $state('');
   const { preview, previewRepository, busy, error } = $derived(manager);
+  let selected: ViewPermission[] = $derived.by(() => {
+    if (!preview) return [];
+    // A rail refresh must not reset choices while the permission dialog is open.
+    const id = preview.id;
+    const existing = untrack(() => $views.find((view) => view.id === id));
+    return preview.permissions.filter((p) =>
+      existing?.permissions.includes(p) ? existing.grants?.includes(p) : p !== 'workspaces.remote',
+    );
+  });
   const schema = $derived(
     defineSettings({
       sections: [
@@ -40,21 +56,29 @@
             },
             ...(preview
               ? [
+                  ...preview.permissions.map((permission) => ({
+                    kind: 'switch' as const,
+                    id: 'allow-' + permission,
+                    label: labels[permission](),
+                    get: () => selected.includes(permission),
+                    disabled: busy,
+                    set: (enable: boolean) => {
+                      selected = enable
+                        ? [...selected, permission]
+                        : selected.filter((p) => p !== permission);
+                    },
+                  })),
                   {
                     kind: 'action' as const,
                     id: 'view-install',
                     label: `${preview.name} · ${preview.version}`,
-                    description: preview.desktopShell
-                      ? m.settings_views_fullBench()
-                      : preview.permissions.length
-                        ? preview.permissions
-                            .map((permission) =>
-                              permission === 'workspaces.read'
-                                ? m.settings_views_read()
-                                : m.settings_views_open(),
-                            )
-                            .join(' · ')
-                        : m.settings_views_noPermissions(),
+                    description:
+                      [
+                        preview.desktopShell && m.settings_views_fullBench(),
+                        ...selected.map((p) => labels[p]()),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || m.settings_views_noPermissions(),
                     actionLabel: m.settings_views_confirm(),
                     disabled: busy,
                     action: () =>
@@ -63,6 +87,7 @@
                             action: 'install',
                             repository: previewRepository,
                             manifest: $state.snapshot(preview),
+                            grants: [...selected],
                           })
                         : Promise.resolve(),
                   },
@@ -75,6 +100,22 @@
           title: `${view.name} · ${view.version}`,
           description: view.repository,
           entries: [
+            ...view.permissions.map((permission) => ({
+              kind: 'switch' as const,
+              id: 'grant-' + view.id + '-' + permission,
+              label: labels[permission](),
+              disabled: busy,
+              get: () => view.grants?.includes(permission) ?? false,
+              set: (enabled: boolean) =>
+                manager.submit({
+                  action: 'grant',
+                  id: view.id,
+                  repository: view.repository,
+                  version: view.version,
+                  permission,
+                  enabled,
+                }),
+            })),
             {
               kind: 'switch' as const,
               id: `auto-${view.id}`,
