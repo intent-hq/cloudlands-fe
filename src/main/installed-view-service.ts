@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { open, realpath, lstat, mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { unzipSync } from 'fflate';
@@ -7,7 +8,7 @@ import {
   permission,
   isBenchPackage,
   viewManifestSchema,
-  viewRepositorySchema,
+  installedSource,
   viewRequestSchema,
   type ViewManifest,
   type TrustedShell,
@@ -23,10 +24,11 @@ const digestShell = (js: string, css: string) =>
     .digest('hex');
 const storedBundle = z.object({
   manifest: viewManifestSchema,
-  repository: viewRepositorySchema,
+  repository: installedSource,
   js: z.string(),
   css: z.string(),
   shell: shellSchema.optional(),
+  developmentRevision: z.string().optional(),
   approvedDigest: z.string().optional(),
 });
 const storedEntries = z.array(
@@ -118,6 +120,9 @@ async function bundle(repository: string): Promise<z.infer<typeof storedBundle>>
   )
     throw new Error('Invalid asset redirect');
   const zip = await download(target.href, LIMIT);
+  return decodeBundle(repository, zip);
+}
+function decodeBundle(repository: string, zip: Uint8Array): Entry['current'] {
   const names = new Set<string>();
   let total = 0;
   const files = unzipSync(zip, {
@@ -158,6 +163,25 @@ async function bundle(repository: string): Promise<z.infer<typeof storedBundle>>
     css: hasShell ? '' : decoder.decode(files['view.css']),
     repository,
   };
+}
+
+async function developmentBuild(repository: string, revision?: string) {
+  const directory = fileURLToPath(repository);
+  if ((await realpath(directory)) !== directory) throw new Error('Development directory changed');
+  const path = join(directory, 'intent-view.zip');
+  const info = await lstat(path);
+  if (!info.isFile() || info.size > LIMIT) throw new Error('Invalid local view archive');
+  const stamp = [info.ino, info.size, info.mtimeMs, info.ctimeMs].join('-');
+  if (revision === stamp) return;
+  const handle = await open(path, 'r');
+  try {
+    const data = Buffer.alloc(info.size);
+    const { bytesRead } = await handle.read(data);
+    if (bytesRead !== info.size) throw new Error('Incomplete build');
+    return { ...decodeBundle(repository, data), developmentRevision: stamp };
+  } finally {
+    await handle.close();
+  }
 }
 
 /** Stores executable assets as inert data; privileged code requires separate native approval. */
@@ -246,8 +270,68 @@ export class InstalledViewService {
     entry.current = next;
     return true;
   }
+  installDevelopment(directory: string, approve: (build: ViewBundle) => Promise<boolean>) {
+    return this.serial(async () => {
+      const repository = pathToFileURL(await realpath(directory)).href;
+      const current = await developmentBuild(repository);
+      if (!current) throw new Error('Missing build');
+      const entries = await this.read();
+      const existing = entries.find((e) => e.current.manifest.id === current.manifest.id);
+      if (existing && existing.current.repository !== repository)
+        throw new Error('Remove the existing view before switching sources');
+      if (!(await approve(current))) return;
+      if (current.shell) current.approvedDigest = current.shell.digest;
+      const entry = {
+        current,
+        autoUpdate: false,
+        grants: existing
+          ? granted(existing).filter((p) => current.manifest.permissions.includes(p))
+          : [],
+      };
+      if (existing) entries.splice(entries.indexOf(existing), 1, entry);
+      else entries.push(entry);
+      await this.save(entries);
+    });
+  }
+  refreshDevelopment(sources: { repository: string; developmentRevision?: string }[]) {
+    return this.serial(async () => {
+      let changed = false;
+      for (const source of sources) {
+        if (!source.developmentRevision) continue;
+        const next = await developmentBuild(source.repository, source.developmentRevision).catch(
+          () => undefined,
+        );
+        if (!next) continue;
+        const entries = await this.read();
+        const entry = entries.find(
+          (e) =>
+            e.current.repository === source.repository &&
+            e.current.developmentRevision === source.developmentRevision,
+        );
+        if (!entry) continue;
+        const old = entry.current.manifest;
+        if (
+          next.manifest.id !== old.id ||
+          next.manifest.shellApi !== old.shellApi ||
+          next.manifest.desktopShell !== old.desktopShell ||
+          next.manifest.permissions.some((p) => !old.permissions.includes(p))
+        )
+          continue;
+        if (next.shell) {
+          if (!this.trusted(entry.current)) continue;
+          next.approvedDigest = next.shell.digest;
+        }
+        entry.grants = granted(entry).filter((p) => next.manifest.permissions.includes(p));
+        entry.current = next;
+        await this.save(entries);
+        changed = true;
+      }
+      return changed;
+    });
+  }
   async request(input: ViewRequest): Promise<ViewResponse> {
     const request = viewRequestSchema.parse(input);
+    if (request.action === 'development') throw new Error('Native directory picker required');
     const execute = async () => {
       const entries = await this.read();
       let preview: ViewResponse['preview'], loaded: ViewBundle | undefined;
@@ -294,6 +378,11 @@ export class InstalledViewService {
         const index = entries.findIndex((e) => e.current.manifest.id === request.id);
         if (index < 0) throw new Error('View not installed');
         const entry = entries[index];
+        if (
+          entry.current.developmentRevision &&
+          ['update', 'autoUpdate', 'rollback'].includes(request.action)
+        )
+          throw new Error('Development views follow local builds');
         switch (request.action) {
           case 'load':
             if (entry.current.manifest.shellApi) throw new Error('Use trusted shell channel');
@@ -346,6 +435,7 @@ export class InstalledViewService {
         views: entries.map((e) => ({
           ...e.current.manifest,
           repository: e.current.repository,
+          developmentRevision: e.current.developmentRevision,
           grants: granted(e),
           shellDigest: this.trusted(e.current)?.digest,
           autoUpdate: e.autoUpdate,

@@ -63,7 +63,15 @@ export const selectInstalledViews = store.createSelector(
 export const selectInstalledViewVersion = store.createSelector((state) => {
   const rail = state.machineRail;
   const installed = rail?.installedViews?.find((view) => view.id === rail.viewId);
-  return installed && JSON.stringify([installed.repository, installed.version, installed.grants]);
+  return (
+    installed &&
+    JSON.stringify([
+      installed.repository,
+      installed.version,
+      installed.grants,
+      installed.developmentRevision,
+    ])
+  );
 });
 export const selectBenchView = store.createSelector((state) => {
   const id = currentView(state.machineRail);

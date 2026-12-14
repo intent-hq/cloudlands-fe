@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
@@ -172,4 +172,45 @@ it('requires approval for a separately installed shell and keeps it out of sandb
   expect((await service.trustedShell(digest)).js).toBe('1.0.0');
   await service.request({ action: 'remove', id: manifest.id });
   await expect(service.trustedShell(digest)).rejects.toThrow();
+});
+
+it('watches approved folders across restarts and keeps the last compatible build', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'view-dev-'));
+  roots.push(dir);
+  const path = join(dir, 'intent-view.zip');
+  const build = (js: string, permissions: string[] = []) =>
+    writeFile(
+      path,
+      zipSync({
+        'intent-view.json': strToU8(
+          JSON.stringify({
+            name: 'Local',
+            id: 'local-view',
+            version: '1.0.0',
+            sdkVersion: 1,
+            permissions,
+          }),
+        ),
+        'view.js': strToU8(js),
+        'view.css': strToU8(''),
+      }),
+    );
+  const service = new InstalledViewService(dir);
+  await build('first');
+  await service.installDevelopment(dir, async () => false);
+  expect((await service.request({ action: 'list' })).views).toEqual([]);
+  await service.installDevelopment(dir, async () => true);
+  const restored = new InstalledViewService(dir);
+  const list = async () => (await restored.request({ action: 'list' })).views;
+  expect((await list())[0].autoUpdate).toBe(false);
+  await expect(
+    restored.request({ action: 'autoUpdate', id: 'local-view', enabled: true }),
+  ).rejects.toThrow();
+  await writeFile(path, 'partial');
+  expect(await restored.refreshDevelopment(await list())).toBe(false);
+  await build('second');
+  expect(await restored.refreshDevelopment(await list())).toBe(true);
+  await build('more', ['workspaces.read']);
+  expect(await restored.refreshDevelopment(await list())).toBe(false);
+  expect((await restored.request({ action: 'load', id: 'local-view' })).bundle?.js).toBe('second');
 });

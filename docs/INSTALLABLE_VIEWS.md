@@ -78,3 +78,15 @@ pause automatic updates after a bad release. Choose permissions before installat
 survives restarts, updates and rollback. For a release requesting more access,
 preview the same repository again and approve the new release. Existing
 disabled permissions stay disabled.
+
+## Local development
+
+Build the release archive and choose **Install from local directory** in Labs.
+Select the folder containing `intent-view.zip`. Remove an existing installation
+with the same ID from a different source first. Development views follow local
+rebuilds, including same-version changes, instead of checking GitHub. Sandbox
+permissions start off. Enable them in Labs. Invalid builds keep the previous
+version. Select the folder again to review expanded permissions.
+Only trust private build folders. Anyone who can write to an approved Bench
+folder can run code with full app access. Restart Intent after removal to unload
+any remaining callbacks.

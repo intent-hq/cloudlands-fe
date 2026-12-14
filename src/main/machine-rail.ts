@@ -9,7 +9,7 @@ let installedViewService: InstalledViewService | undefined;
 let installedViews: InstalledView[] = [];
 // Unmounting cannot revoke callbacks already registered by privileged code.
 const activatedShells = new Set<string>();
-function refreshInstalledViews(views: InstalledView[]): void {
+function refreshInstalledViews(views: InstalledView[], rebuilding = false): void {
   const previous = trustedShellDigest(installedViews);
   installedViews = views;
   setInstalledViews(views);
@@ -22,7 +22,12 @@ function refreshInstalledViews(views: InstalledView[]): void {
     broadcastState(frame);
   }
   deps?.refreshViewMenu?.();
-  if (previous && previous !== trustedShellDigest(views) && activatedShells.delete(previous)) {
+  if (
+    previous &&
+    previous !== trustedShellDigest(views) &&
+    activatedShells.delete(previous) &&
+    !rebuilding
+  ) {
     // A forced reload can discard unsaved work in any connected machine.
     void dialog.showMessageBox({ type: 'warning', message: m.settings_views_shellRestart() });
   }
@@ -59,6 +64,26 @@ export async function initializeInstalledViews(root: string): Promise<void> {
       logger.warn('Installed view update failed', { error });
     }
   };
+  let refreshing = false;
+  const service = installedViewService;
+  const watcher = setInterval(async () => {
+    if (service !== installedViewService) {
+      clearInterval(watcher);
+      return;
+    }
+    if (refreshing || !customViewsEnabled() || !installedViews.some((v) => v.developmentRevision))
+      return;
+    refreshing = true;
+    try {
+      if (await service.refreshDevelopment(installedViews))
+        refreshInstalledViews((await service.request({ action: 'list' })).views, true);
+    } catch (error) {
+      logger.warn('Development view refresh failed', { error });
+    } finally {
+      refreshing = false;
+    }
+  }, 1000);
+  watcher.unref();
   void check();
   const timer = setInterval(
     () => {
@@ -2174,6 +2199,45 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
           throw new Error(
             'Installed views require the shown app renderer and enabled Labs setting',
           );
+        if (request.action === 'development') {
+          const selected = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
+          if (!selected.canceled && selected.filePaths[0]) {
+            await installedViewService.installDevelopment(
+              selected.filePaths[0],
+              async ({ repository, manifest }) => {
+                const answer = await dialog.showMessageBox(window, {
+                  type: 'warning',
+                  message: m.settings_views_developmentTrust(),
+                  detail: [
+                    repository,
+                    manifest.name,
+                    manifest.shellApi
+                      ? m.settings_views_developmentFull()
+                      : manifest.permissions.join(', '),
+                  ].join('\n'),
+                  buttons: [
+                    m.settings_views_shellTrustCancel(),
+                    m.settings_views_shellTrustApprove(),
+                  ],
+                  defaultId: 0,
+                  cancelId: 0,
+                  noLink: true,
+                });
+                return (
+                  answer.response === 1 &&
+                  customViewsEnabled() &&
+                  !window.isDestroyed() &&
+                  getShownRendererWebContents(window) === event.sender &&
+                  event.senderFrame === event.sender.mainFrame &&
+                  isTrustedRendererUrl(event.senderFrame.url)
+                );
+              },
+            );
+          }
+          const result = await installedViewService.request({ action: 'list' });
+          refreshInstalledViews(result.views);
+          return result;
+        }
         const response = await installedViewService.request(request);
         if (request.action !== 'list' && request.action !== 'load' && request.action !== 'preview')
           refreshInstalledViews(response.views);

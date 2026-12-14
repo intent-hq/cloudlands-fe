@@ -13,6 +13,7 @@ export const viewRepositorySchema = z
   .string()
   .max(256)
   .regex(/^https:\/\/github\.com\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/?$/i);
+export const installedSource = z.union([viewRepositorySchema, z.string().startsWith('file:///')]);
 export const permission = z.enum(['workspaces.read', 'workspaces.open', 'workspaces.remote']);
 export type ViewPermission = z.infer<typeof permission>;
 
@@ -42,7 +43,8 @@ export function isBenchPackage(
   return (
     view.desktopShell === 'bench' &&
     view.id === 'intent-bench' &&
-    view.repository === 'https://github.com/intent-hq/intent-bench'
+    (view.repository === 'https://github.com/intent-hq/intent-bench' ||
+      view.repository.startsWith('file:///'))
   );
 }
 export type TrustedShell = { js: string; css: string; digest: string };
@@ -50,12 +52,14 @@ export type ViewBundle = { manifest: ViewManifest; js: string; css: string; repo
 export type InstalledView = ViewManifest & {
   repository: string;
   grants?: ViewPermission[];
+  developmentRevision?: string;
   shellDigest?: string;
   autoUpdate: boolean;
   canRollback: boolean;
 };
 
 export const viewRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('development') }).strict(),
   z.object({ action: z.literal('list') }).strict(),
   z.object({ action: z.literal('preview'), repository: viewRepositorySchema }).strict(),
   z
@@ -70,7 +74,7 @@ export const viewRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('grant'),
       id,
-      repository: viewRepositorySchema,
+      repository: installedSource,
       version: viewManifestSchema.shape.version,
       permission,
       enabled: z.boolean(),

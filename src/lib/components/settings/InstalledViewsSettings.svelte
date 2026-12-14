@@ -54,6 +54,14 @@
               error,
               action: () => manager.submit({ action: 'preview', repository: repositoryUrl.trim() }),
             },
+            {
+              kind: 'action',
+              id: 'view-development',
+              label: m.settings_views_development(),
+              actionLabel: m.settings_views_chooseDirectory(),
+              disabled: busy,
+              action: () => manager.submit({ action: 'development' }),
+            },
             ...(preview
               ? [
                   ...preview.permissions.map((permission) => ({
@@ -97,7 +105,7 @@
         },
         ...$views.map((view) => ({
           id: `installed-${view.id}`,
-          title: `${view.name} · ${view.version}`,
+          title: `${view.name} · ${view.version}${view.developmentRevision ? ' · ' + m.settings_views_development() : ''}`,
           description: view.repository,
           entries: [
             ...view.permissions.map((permission) => ({
@@ -116,31 +124,35 @@
                   enabled,
                 }),
             })),
-            {
-              kind: 'switch' as const,
-              id: `auto-${view.id}`,
-              label: m.settings_views_auto(),
-              get: () => view.autoUpdate,
-              disabled: busy,
-              set: (enabled: boolean) =>
-                manager.submit({ action: 'autoUpdate', id: view.id, enabled }),
-            },
-            {
-              kind: 'action' as const,
-              id: `update-${view.id}`,
-              label: m.settings_views_update(),
-              actionLabel: m.settings_views_update(),
-              disabled: busy,
-              action: () => manager.submit({ action: 'update', id: view.id }),
-            },
-            {
-              kind: 'action' as const,
-              id: `rollback-${view.id}`,
-              label: m.settings_views_rollback(),
-              actionLabel: m.settings_views_rollback(),
-              disabled: busy || !view.canRollback,
-              action: () => manager.submit({ action: 'rollback', id: view.id }),
-            },
+            ...(view.developmentRevision
+              ? []
+              : [
+                  {
+                    kind: 'switch' as const,
+                    id: `auto-${view.id}`,
+                    label: m.settings_views_auto(),
+                    get: () => view.autoUpdate,
+                    disabled: busy,
+                    set: (enabled: boolean) =>
+                      manager.submit({ action: 'autoUpdate', id: view.id, enabled }),
+                  },
+                  {
+                    kind: 'action' as const,
+                    id: `update-${view.id}`,
+                    label: m.settings_views_update(),
+                    actionLabel: m.settings_views_update(),
+                    disabled: busy,
+                    action: () => manager.submit({ action: 'update', id: view.id }),
+                  },
+                  {
+                    kind: 'action' as const,
+                    id: `rollback-${view.id}`,
+                    label: m.settings_views_rollback(),
+                    actionLabel: m.settings_views_rollback(),
+                    disabled: busy || !view.canRollback,
+                    action: () => manager.submit({ action: 'rollback', id: view.id }),
+                  },
+                ]),
             {
               kind: 'action' as const,
               id: `remove-${view.id}`,
