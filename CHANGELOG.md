@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.466.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.466.0...v2.466.1) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* **remote-machines:** show unselected state in StartOnPicker when all runners are onRequest ([#5829](https://github.com/intent-hq/cloudlands-fe/issues/5829)) ([1b3a1ec](https://github.com/intent-hq/cloudlands-fe/commit/1b3a1ec4668ada1bcda641dd6c3bee311d5c0378))
+
 ## [2.466.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.465.1...v2.466.0) (2026-12-13)
 
 
