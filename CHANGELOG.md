@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.467.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.467.0...v2.467.1) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.457 ([#5841](https://github.com/intent-hq/cloudlands-fe/issues/5841)) ([2e340b4](https://github.com/intent-hq/cloudlands-fe/commit/2e340b405833c82478d301774243e7f98f05b64a))
+* **chat:** bound block hydration concurrency, fix cache eviction, and skip collapsed work in condensed mode ([#5832](https://github.com/intent-hq/cloudlands-fe/issues/5832)) ([19790c4](https://github.com/intent-hq/cloudlands-fe/commit/19790c4a164bc9aa857468673c1998e828ae12ae))
+
 ## [2.467.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.466.2...v2.467.0) (2026-12-14)
 
 
