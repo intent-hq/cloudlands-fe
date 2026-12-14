@@ -1,4 +1,4 @@
-import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
+import { activateHoverAction, expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
 import ChatMessageNavigatorIntegrationHost from './ChatMessageNavigatorIntegrationHost.svelte';
 
 function alphaOf(color: string): number {
@@ -343,4 +343,214 @@ test('daemon-condensed detached window: return-to-tail supersedes an in-flight a
   await expect(page.getByText('Tail reply 99.', { exact: false })).toBeVisible();
   await expect.poll(gap).toBeLessThanOrEqual(2);
   await expect(button).toHaveCount(0);
+});
+
+test('daemon-condensed detached window: navigator jump to live-tail user prompt seeks and scrolls to it', async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 760 });
+  const component = await mount(ChatMessageNavigatorIntegrationHost, {
+    props: {
+      theme: 'light',
+      condensed: true,
+      daemonCondensedDetached: true,
+      daemonCondensedReturnDelayMs: 0,
+    },
+  });
+
+  await expect(page.getByText('Detached 10.', { exact: false })).toBeVisible();
+  // Open the message navigator and pick a live-tail prompt that is in $agentMessages$
+  // (and therefore in messageIdToTurnKey) but absent from the detached condensed window.
+  await component
+    .locator('[data-panel-content-header]')
+    .getByTestId('panel-actions-trigger')
+    .click();
+  await page.getByTestId('chat-message-navigator-trigger').click();
+  const picker = page.locator('[data-chat-message-navigator-content]');
+  await expect(picker).toBeVisible();
+  const search = picker.getByRole('combobox', { name: 'Filter user messages' });
+  await search.fill('Duplicate prefix — short sibling');
+  await search.press('Enter');
+
+  await expect(component.getByTestId('condensed-seek-targets')).toHaveText('["user-4"]');
+  await expect(page.locator('[data-message-id="user-4"]')).toBeVisible();
+});
+
+test('daemon-condensed detached window: previous-user navigation scrolls resident requests and walks older condensed pages', async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 760 });
+  const component = await mount(ChatMessageNavigatorIntegrationHost, {
+    props: {
+      theme: 'light',
+      condensed: true,
+      daemonCondensedDetached: true,
+      daemonCondensedReturnDelayMs: 0,
+    },
+  });
+  const viewport = page.getByTestId('chat-transcript-scroll-viewport');
+
+  await expect(page.locator('[data-message-id="Detached-12"]')).toBeVisible();
+  // 1. From Detached-12 -> scrolls directly to resident Detached-10 without fetching.
+  await activateHoverAction(
+    page.locator('[data-message-id="Detached-12"]').getByRole('button', {
+      name: 'Scroll to previous message',
+    }),
+    viewport,
+    { requireChange: false },
+  );
+  await expect(component.getByTestId('condensed-older-requests')).toHaveText('0');
+  await expect
+    .poll(async () => {
+      const box = await page.locator('[data-message-id="Detached-10"]').boundingBox();
+      const vpBox = await viewport.boundingBox();
+      return box && vpBox ? Math.abs(box.y - vpBox.y) : 999;
+    })
+    .toBeLessThan(80);
+
+  // 2. From Detached-10 (head of detached window with hasOlder: true) -> walks older condensed page
+  // without triggering spurious forward paging.
+  const newerBeforeWalk = await component.getByTestId('condensed-newer-requests').textContent();
+  await activateHoverAction(
+    page.locator('[data-message-id="Detached-10"]').getByRole('button', {
+      name: 'Scroll to previous message',
+    }),
+    viewport,
+    { requireChange: false },
+  );
+  await expect(component.getByTestId('condensed-older-requests')).toHaveText('1');
+  await expect(page.locator('[data-message-id="Older-8"]')).toBeVisible();
+  await expect
+    .poll(async () => {
+      const box = await page.locator('[data-message-id="Older-8"]').boundingBox();
+      const vpBox = await viewport.boundingBox();
+      return box && vpBox ? Math.abs(box.y - vpBox.y) : 999;
+    })
+    .toBeLessThan(80);
+  await expect(component.getByTestId('condensed-newer-requests')).toHaveText(
+    newerBeforeWalk ?? '0',
+  );
+});
+
+test('daemon-condensed detached window: deep-open expands collapsed DaemonUpdatesGroup and sticky collapse preserves scroll', async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 760 });
+  const component = await mount(ChatMessageNavigatorIntegrationHost, {
+    props: {
+      theme: 'light',
+      condensed: true,
+      daemonCondensedDetached: true,
+      daemonCondensedReturnDelayMs: 0,
+      daemonCondensedWithUpdatesGroup: true,
+    },
+  });
+  const viewport = page.getByTestId('chat-transcript-scroll-viewport');
+  const updatesGroup = page.locator('[data-request-background-group="upd-detached-group"]');
+  await expect(updatesGroup).toBeVisible();
+  // Group starts collapsed; nested message is not in DOM yet.
+  await expect(page.locator('[data-message-id="upd-msg-1"]')).toHaveCount(0);
+
+  // 1. Deep-open via chat:open-message expands the collapsed DaemonUpdatesGroup and reveals the target message.
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent('chat:open-message', {
+        detail: {
+          agentId: 'message-navigator-agent',
+          messageId: 'upd-msg-1',
+          query: 'Special needle payload',
+          requestId: 'ct-deep-open-daemon-group',
+        },
+      }),
+    );
+  });
+  await expect(page.locator('[data-message-id="upd-msg-1"]')).toBeVisible();
+
+  // 2. Scroll deep into the expanded section so its sticky nested header sticks well below the
+  // section's top, collapse the nested section, and confirm scroll position is preserved.
+  const section = updatesGroup.locator('[data-request-background-update="sec-upd-1"]');
+  await viewport.evaluate((el) => {
+    const sec = el.querySelector<HTMLElement>('[data-request-background-update="sec-upd-1"]');
+    if (!sec) return;
+    el.scrollTop = sec.offsetTop + 360;
+  });
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  const sectionHeaderTopBefore = await section
+    .locator('header')
+    .evaluate((el) => el.getBoundingClientRect().top);
+  const sectionTopBefore = await section.evaluate((el) => el.getBoundingClientRect().top);
+  expect(sectionHeaderTopBefore - sectionTopBefore).toBeGreaterThan(20);
+
+  const sectionScrollBefore = await viewport.evaluate((el) => el.scrollTop);
+  const newerBeforeSectionCollapse = await component
+    .getByTestId('condensed-newer-requests')
+    .textContent();
+  await section.getByTestId('request-background-toggle').click();
+  await expect(page.locator('[data-message-id="upd-msg-1"]')).toHaveCount(0);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  expect(await viewport.evaluate((el) => el.scrollTop)).toBeLessThan(sectionScrollBefore - 15);
+  await expect(component.getByTestId('condensed-newer-requests')).toHaveText(
+    newerBeforeSectionCollapse ?? '0',
+  );
+
+  // 3. Re-expand the section, scroll deep so the outer sticky summary sticks well below the
+  // group's top, then click the sticky summary to collapse it and confirm scroll is preserved.
+  await section.getByTestId('request-background-toggle').click();
+  await expect(page.locator('[data-message-id="upd-msg-1"]')).toBeVisible();
+  await viewport.evaluate((el) => {
+    const group = el.querySelector<HTMLElement>(
+      '[data-request-background-group="upd-detached-group"]',
+    );
+    if (!group) return;
+    el.scrollTop = group.offsetTop + 360;
+  });
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  const summaryTopBefore = await updatesGroup
+    .locator('[data-request-updates-summary]')
+    .evaluate((el) => el.getBoundingClientRect().top);
+  const groupTopBefore = await updatesGroup.evaluate((el) => el.getBoundingClientRect().top);
+  expect(summaryTopBefore - groupTopBefore).toBeGreaterThan(20);
+
+  const scrollTopBefore = await viewport.evaluate((el) => el.scrollTop);
+  const newerBeforeCollapse = await component.getByTestId('condensed-newer-requests').textContent();
+  await updatesGroup.getByTestId('request-background-more-toggle').click();
+  await expect(page.locator('[data-message-id="upd-msg-1"]')).toHaveCount(0);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  const scrollTopAfter = await viewport.evaluate((el) => el.scrollTop);
+  expect(scrollTopAfter).toBeLessThan(scrollTopBefore - 15);
+  await expect(component.getByTestId('condensed-newer-requests')).toHaveText(
+    newerBeforeCollapse ?? '0',
+  );
+
+  // 4. Verify search-owned expand + restore closes the group cleanly even when another section
+  // was previously expanded before the user closed the group.
+  await page.evaluate(() => {
+    const target = document.querySelector(
+      '[data-chat-search-disclosure-id="group:request-background:upd-detached-group:sec-upd-2"]',
+    );
+    target?.dispatchEvent(new CustomEvent('chatsearchexpand'));
+  });
+  await expect(page.locator('[data-message-id="upd-msg-2"]')).toBeVisible();
+  await page.evaluate(() => {
+    const target = document.querySelector(
+      '[data-chat-search-disclosure-id="group:request-background:upd-detached-group:sec-upd-2"]',
+    );
+    target?.dispatchEvent(new CustomEvent('chatsearchrestore'));
+  });
+  await expect(page.locator('[data-message-id="upd-msg-2"]')).toHaveCount(0);
+  await expect(updatesGroup.getByTestId('request-background-more-toggle')).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
 });

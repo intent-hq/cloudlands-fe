@@ -32,6 +32,9 @@ import {
 import { condensedRangeKey } from '$store/renderer/slices/condensed-timeline/condensed-timeline-types';
 import {
   adaptDaemonCondensedTimeline,
+  findDaemonCondensedMessageSeq,
+  findLastDaemonCondensedHumanRequestBeforeSeq,
+  indexDaemonCondensedPreviousUserMessages,
   isCondensedTimelinePrepend,
 } from '$lib/components/chat/condensed-timeline-adapter';
 import { selectAgentMessageById } from '$store/renderer/slices/agent-session/agent-session-selectors';
@@ -1439,5 +1442,149 @@ describe('condensed timeline reconciler & ChatTranscriptReconciler', () => {
       'rep-surfaced-9',
       'req-11',
     ]);
+  });
+
+  it('tracks renderedMessageIds for resident items and indexes previous human requests in condensed windows', () => {
+    const reqHuman1 = makeMsg('u-10', 10, 'user', 'First human prompt');
+    const reply1 = makeMsg('a-11', 11, 'assistant', 'First reply');
+    const omittedMsg = makeMsg('a-12', 12, 'assistant', 'Hydrated omitted activity');
+    const reqAgent = makeMsg('u-13', 13, 'user', 'Delegated agent request');
+    const liveUpdateMsg = makeMsg('a-14', 14, 'assistant', 'Live update');
+    const cachedSectionMsg = makeMsg('a-15', 15, 'assistant', 'Collapsed group section');
+    const reqHuman2 = makeMsg('u-20', 20, 'user', 'Second human prompt');
+    const noticeMsg = makeMsg('n-21', 21, 'system', 'Turn failure notice');
+
+    const items: CondensedTimelineItem[] = [
+      { kind: 'request', id: 'req-10', startSeq: 10, endSeq: 10, message: reqHuman1 },
+      {
+        kind: 'reply',
+        id: 'rep-11',
+        startSeq: 11,
+        endSeq: 12,
+        messages: [reply1],
+        omittedActivity: { startSeq: 12, endSeq: 12, messageCount: 1 },
+      },
+      {
+        kind: 'request',
+        id: 'req-13',
+        startSeq: 13,
+        endSeq: 13,
+        message: reqAgent,
+        fromAgent: true,
+      },
+      {
+        kind: 'updates',
+        id: 'upd-14',
+        startSeq: 14,
+        endSeq: 15,
+        totalSectionCount: 2,
+        visibleUpdateCount: 2,
+        recentSenders: [{ kind: 'agent', label: 'Worker', count: 2 }],
+        otherSenderCount: 0,
+        failureCount: 0,
+        firstTimestamp: '2026-08-16T04:00:14.000Z',
+        lastTimestamp: '2026-08-16T04:00:15.000Z',
+        liveSection: {
+          id: 'sec-live',
+          inputMessageId: 'u-13',
+          startSeq: 14,
+          endSeq: 14,
+          sender: { kind: 'agent', label: 'Worker' },
+          message: liveUpdateMsg,
+        },
+      },
+      { kind: 'request', id: 'req-20', startSeq: 20, endSeq: 20, message: reqHuman2 },
+      {
+        kind: 'notice',
+        id: 'notice-21',
+        startSeq: 21,
+        endSeq: 21,
+        noticeKind: 'turn-failure',
+        message: noticeMsg,
+      },
+    ];
+    const condensedState = {
+      items: createCollection('id', items),
+      hasOlder: true,
+      groupsByKey: {
+        [condensedRangeKey(14, 15)]: {
+          status: 'loaded' as const,
+          sections: createCollection('id', [
+            {
+              id: 'sec-15',
+              inputMessageId: 'u-15',
+              startSeq: 15,
+              endSeq: 15,
+              kind: 'agent' as const,
+              sender: { kind: 'agent' as const, label: 'Worker' },
+              preview: 'Collapsed group section',
+              timestamp: '2026-08-16T04:00:15.000Z',
+              hasFailure: false,
+              hasReply: true,
+              replySurfaced: false,
+              isBookkeeping: false,
+              messageCount: 1,
+            },
+          ]),
+          totalSections: 2,
+          nextToken: null,
+          includeBookkeeping: false,
+          seq: 1,
+        },
+      },
+      messagesByRangeKey: {
+        [condensedRangeKey(12, 12)]: {
+          status: 'loaded' as const,
+          messages: createCollection('id', [omittedMsg]),
+          nextToken: null,
+          truncated: false,
+          seq: 1,
+        },
+        [condensedRangeKey(15, 15)]: {
+          status: 'loaded' as const,
+          messages: createCollection('id', [cachedSectionMsg]),
+          nextToken: null,
+          truncated: false,
+          seq: 2,
+        },
+      },
+      seekTarget: null,
+    };
+
+    const projection = adaptDaemonCondensedTimeline(condensedState);
+    expect(projection.renderedMessageIds.has('u-10')).toBe(true);
+    expect(projection.renderedMessageIds.has('a-11')).toBe(true);
+    expect(projection.renderedMessageIds.has('a-12')).toBe(true);
+    expect(projection.renderedMessageIds.has('u-13')).toBe(true);
+    expect(projection.renderedMessageIds.has('a-14')).toBe(true);
+    expect(projection.renderedMessageIds.has('u-20')).toBe(true);
+    expect(projection.renderedMessageIds.has('n-21')).toBe(true);
+    // Collapsed section messages and live-tail messages outside `items` are not top-level rendered.
+    expect(projection.renderedMessageIds.has('a-15')).toBe(false);
+    expect(projection.renderedMessageIds.has('live-tail-99')).toBe(false);
+
+    const targetsWithOlder = indexDaemonCondensedPreviousUserMessages(condensedState);
+    // First human request has unknown predecessor while hasOlder is true.
+    expect(targetsWithOlder.get('u-10')).toBeUndefined();
+    expect(targetsWithOlder.get('a-11')?.id).toBe('u-10');
+    expect(targetsWithOlder.get('a-12')?.id).toBe('u-10');
+    // Agent-authored requests do not become human-prompt targets.
+    expect(targetsWithOlder.get('u-13')?.id).toBe('u-10');
+    expect(targetsWithOlder.get('a-14')?.id).toBe('u-10');
+    expect(targetsWithOlder.get('a-15')?.id).toBe('u-10');
+    expect(targetsWithOlder.get('u-20')?.id).toBe('u-10');
+    expect(targetsWithOlder.get('n-21')?.id).toBe('u-20');
+
+    const targetsAtStart = indexDaemonCondensedPreviousUserMessages({
+      ...condensedState,
+      hasOlder: false,
+    });
+    expect(targetsAtStart.get('u-10')).toBeNull();
+    expect(targetsAtStart.get('u-20')?.id).toBe('u-10');
+
+    expect(findDaemonCondensedMessageSeq(condensedState, 'u-20')).toBe(20);
+    expect(findDaemonCondensedMessageSeq(condensedState, 'a-15')).toBe(15);
+    expect(findLastDaemonCondensedHumanRequestBeforeSeq(condensedState, 20)?.id).toBe('u-10');
+    expect(findLastDaemonCondensedHumanRequestBeforeSeq(condensedState, 10)).toBeNull();
   });
 });
