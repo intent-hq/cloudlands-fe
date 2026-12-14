@@ -18,7 +18,7 @@ import {
   deriveMarkedQuestionRecoveryState,
   deriveWizardPendingQuestions,
 } from '../wizard-gate';
-import { QUESTION_RESOURCE_MIME_TYPE, type Question } from '$shared/types/question-resource';
+import { QUESTION_RESOURCE_MIME_TYPE } from '$shared/types/question-resource';
 import type { AgentMessage, AgentSession, ContentBlock, QueuedMessage } from '$shared/types';
 import { createCollection, addItem } from '@themislib/themis/utils/collections/collection-utils';
 import type { StoreState } from '$store/renderer/types';
@@ -1464,11 +1464,14 @@ describe('indicator predicate stays marker-driven for out-of-view agents', () =>
   });
 
   it('holds the wizard until all omitted resource blocks resolve, including when one fails', () => {
-    const secondQuestion: Question = {
+    const secondQuestion = {
       attachmentId: 'tar-fedcba987654',
       header: 'Scope',
       question: 'Include backend hardening?',
-      options: [{ label: 'Yes' }, { label: 'No' }],
+      options: [
+        { label: 'Yes', description: 'Include intentd' },
+        { label: 'No', description: 'FE only' },
+      ],
       multiSelect: false,
     };
     const twoOmitted = assistantMessage(
