@@ -9760,6 +9760,7 @@
                         >
                           {#snippet children()}
                             <ChatMessage
+                              {message}
                               {agentId}
                               messageId={message.id}
                               ownsMessageIdentity={false}
@@ -9877,6 +9878,7 @@
                                 />
                               {:else}
                                 <ChatMessage
+                                  {message}
                                   {agentId}
                                   messageId={message.id}
                                   ownsMessageIdentity={false}

@@ -293,12 +293,7 @@
     | { type: 'screen-ref'; kind: 'mark' | 'clip-start' | 'clip-end'; n: number };
 
   interface Props {
-    /**
-     * Fallback message object. Used when `agentId` + `messageId` are not both
-     * provided (e.g. pending/optimistic messages). When both ids
-     * are supplied, the component subscribes to Redux via `selectAgentMessageById`
-     * and the selector result drives rendering instead of this prop.
-     */
+    /** Transcript row or pending message. Live updates take precedence. */
     message?: AgentMessage;
     /** Agent session id; when paired with `messageId`, enables per-message Redux subscription. */
     agentId?: string;
@@ -433,12 +428,10 @@
   // svelte-ignore state_referenced_locally -- intentional initial snapshot; keyed component identity is fixed.
   const hydratedBlocks$ = selectHydratedBlocks(agentId ?? '');
 
-  // Looked-up message drives ALL downstream $derived values, the optional identity
-  // attributes, and the `{#if !message}` guard. When both ids are provided we use
-  // the selector result (live reference from Redux); otherwise we fall back to
-  // the `message` prop to preserve today's behavior for pending/optimistic
-  // messages where ids may not be Redux-backed.
-  let message = $derived(agentId && messageId ? $storeMessage$ : messageProp);
+  const message = $derived.by(() => {
+    if (!agentId || !messageId) return messageProp;
+    return $storeMessage$ ?? (messageProp?.id === messageId ? messageProp : undefined);
+  });
   let messageCreatedAt = $derived.by(() => {
     if (!message || !('createdAt' in message)) return undefined;
     const value = message.createdAt;
