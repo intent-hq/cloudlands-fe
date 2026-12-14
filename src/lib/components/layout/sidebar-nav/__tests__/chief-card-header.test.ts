@@ -54,6 +54,16 @@ describe('ChiefCard header', () => {
     appStore.dispatch(removeSession(agentId));
   });
 
+  it('closes and restores the last Bench chat without switching to a picker', async () => {
+    render(ChiefCard, { props: {}, context: new Map([['intent-bench-window', () => true]]) });
+    const nav = await screen.findByRole('navigation');
+    await fireEvent.click(nav.querySelector('button.tab-close')!);
+    expect(nav.querySelector('.panel-tab')).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: m.layout_panelEmptyState_reopenClosed_label() }));
+    expect(nav.querySelector('[aria-current="page"]')?.textContent).toContain(threadTitle);
+  });
+
   it('moves Bench thread focus without switching or intercepting rename input', async () => {
     const other = { ...makeChiefSession(), id: AgentId('other-chief'), name: 'Other thread' };
     appStore.dispatch(bulkUpsertSessions([other]));
@@ -62,7 +72,7 @@ describe('ChiefCard header', () => {
       const nav = await screen.findByRole('navigation', {
         name: m.layout_chiefCard_threadPicker_ariaLabel(),
       });
-      const buttons = nav.querySelectorAll('button');
+      const buttons = nav.querySelectorAll<HTMLButtonElement>('button:not(.tab-close)');
       expect(buttons).toHaveLength(2);
       const selected = nav.querySelector('[aria-current="page"]');
       buttons[0].focus();

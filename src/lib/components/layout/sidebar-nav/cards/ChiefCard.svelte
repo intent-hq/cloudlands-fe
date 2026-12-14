@@ -7,7 +7,7 @@
   import { getContext, onDestroy, type Snippet } from 'svelte';
   const readBenchView = getContext<() => boolean>('intent-bench-window');
   const benchWindow = $derived(readBenchView?.() ?? false);
-  import { faChevronDown, faPlus, faTrash, faXmark } from '@fortawesome/free-solid-svg-icons';
+  import { faChevronDown, faPlus, faRotateLeft, faTrash, faXmark } from '@fortawesome/free-solid-svg-icons';
   import { SvelteSet } from 'svelte/reactivity';
   import Fa from 'svelte-fa';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
@@ -135,6 +135,9 @@
   const activeAgentId = $derived(activeThread?.agentId ?? null);
   const benchTabs = $derived(benchWindow && threadPicker);
   const closedTabs = new SvelteSet<string>();
+  const lastClosed = $derived(
+    Array.from(closedTabs).findLast((id) => $chiefThreads$.some((thread) => thread.agentId === id)),
+  );
   const openThreads = $derived($chiefThreads$.filter((thread) => !closedTabs.has(thread.agentId)));
   const tabClosed = $derived(benchTabs && !!activeAgentId && closedTabs.has(activeAgentId));
 
@@ -401,16 +404,27 @@
           {/each}
         </nav>
       {/if}
-      {#if threadPicker && (!benchTabs || openThreads.length < $chiefThreads$.length)}
-        <Select.Root value={tabClosed ? '' : (activeAgentId ?? '')} onchange={handleThreadChange}>
+      {#if benchTabs && lastClosed}
+        {@const restoreId = lastClosed}
+        <Button
+          variant="ghost"
+          size="compact"
+          class="shrink-0 text-muted-foreground"
+          aria-label={m.layout_panelEmptyState_reopenClosed_label()}
+          title={m.layout_panelEmptyState_reopenClosed_label()}
+          onclick={() => handleThreadChange(restoreId)}
+        >
+          <Fa icon={faRotateLeft} size="xs" />
+          {#if tabClosed}{m.layout_panelEmptyState_reopenClosed_label()}{/if}
+        </Button>
+      {:else if threadPicker && !benchTabs}
+        <Select.Root value={activeAgentId ?? ''} onchange={handleThreadChange}>
           <Select.Trigger
             variant="ghost"
             aria-label={m.layout_chiefCard_threadPicker_ariaLabel()}
             class="h-7! max-w-full min-w-0 justify-start gap-1.5 px-1.5! text-foreground hover:bg-muted/50"
           >
-            {#if tabClosed}
-              <span class="truncate">{m.layout_chiefCard_threadPicker_ariaLabel()}</span>
-            {:else if !benchTabs && !canRename}
+            {#if !canRename}
               <span class="type-body min-w-0 flex-1 truncate text-left font-medium">
                 {activeThread?.title ?? m.layout_chiefCard_startThread_label()}
               </span>
