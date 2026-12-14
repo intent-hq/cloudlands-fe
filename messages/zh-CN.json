@@ -9662,6 +9662,7 @@
   "settings_devices_switchTo_label": "切换到",
   "remoteMachines_order_thisHost_label": "此主机",
   "remoteMachines_startOn_anyRunner_label": "第一个可用的运行器",
+  "remoteMachines_startOn_chooseRunner_label": "选择运行器",
   "settings_section_autocomplete": "自动补全",
   "settings_autocomplete_enabled_label": "输入时提供建议",
   "settings_autocomplete_enabled_description": "输入 5 个字符后，快速模型会根据最近的对话补全你的句子，按 Tab 接受。",

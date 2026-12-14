@@ -9662,6 +9662,7 @@
   "settings_devices_switchTo_label": "전환",
   "remoteMachines_order_thisHost_label": "이 호스트",
   "remoteMachines_startOn_anyRunner_label": "처음 사용 가능한 러너",
+  "remoteMachines_startOn_chooseRunner_label": "러너 선택",
   "settings_section_autocomplete": "자동 완성",
   "settings_autocomplete_enabled_label": "입력 중 제안",
   "settings_autocomplete_enabled_description": "5자를 입력하면 빠른 모델이 최근 대화를 바탕으로 문장의 나머지를 제안하고, Tab 키로 수락합니다.",

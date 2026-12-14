@@ -9662,6 +9662,7 @@
   "settings_devices_switchTo_label": "切換至",
   "remoteMachines_order_thisHost_label": "此主機",
   "remoteMachines_startOn_anyRunner_label": "第一個可用的執行器",
+  "remoteMachines_startOn_chooseRunner_label": "選擇執行器",
   "settings_section_autocomplete": "自動完成",
   "settings_autocomplete_enabled_label": "輸入時提供建議",
   "settings_autocomplete_enabled_description": "輸入 5 個字元後，快速模型會依據最近的對話補完你的句子，按 Tab 接受。",

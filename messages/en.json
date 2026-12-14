@@ -9663,6 +9663,7 @@
   "settings_devices_switchTo_label": "Switch to",
   "remoteMachines_order_thisHost_label": "This host",
   "remoteMachines_startOn_anyRunner_label": "the first available runner",
+  "remoteMachines_startOn_chooseRunner_label": "Choose a runner",
   "settings_section_autocomplete": "Autocomplete",
   "settings_autocomplete_enabled_label": "Suggest as you type",
   "settings_autocomplete_enabled_description": "After 5 characters, a fast model suggests the rest of your sentence from the recent conversation, and Tab accepts it.",

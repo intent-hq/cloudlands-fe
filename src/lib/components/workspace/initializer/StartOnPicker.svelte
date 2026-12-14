@@ -54,13 +54,25 @@
   let menuBelow = $state(false);
   let trigger = $state<HTMLButtonElement | HTMLAnchorElement | null>(null);
   let searchInput = $state<HTMLInputElement | null>(null);
+  const matched = $derived(options.find((option) => option.id === value));
+  // When every usable row is `onRequest` under `strategy: "order"` (no
+  // `START_ON_BACKEND` option), `startOnDefault` leaves `value` unset so no
+  // on-request runner is implicitly picked.
+  const unselectedOnRequest = $derived(
+    !lockedReason &&
+      !matched &&
+      value === START_ON_BACKEND &&
+      options.some((option) => option.role === 'onRequest') &&
+      !options.some((option) => !option.disabled && option.role !== 'onRequest'),
+  );
   // No placement ('', a form locked to the host) shows the host's own row when it has one.
   const selected = $derived(
-    options.find((option) => option.id === value) ??
-      (value === START_ON_BACKEND
-        ? options.find((option) => option.id === START_ON_HOST)
-        : undefined) ??
-      options[0],
+    matched ??
+      (unselectedOnRequest
+        ? undefined
+        : ((value === START_ON_BACKEND
+            ? options.find((option) => option.id === START_ON_HOST)
+            : undefined) ?? options[0])),
   );
   const machineOptions = $derived<ComboboxOption[]>(
     options.map((option) => ({
@@ -121,7 +133,10 @@
               : 'min-w-0 flex-1 text-left'}
             id={valueId}
           >
-            <span class="block truncate">{selected?.label}</span>
+            <span class="block truncate" class:text-muted-foreground={unselectedOnRequest}
+              >{selected?.label ??
+                (unselectedOnRequest ? m.remoteMachines_startOn_chooseRunner_label() : '')}</span
+            >
             {#if lockedReason}
               <span class="block truncate text-xs text-subtle" data-testid="start-on-locked-reason"
                 >{lockedReason}</span

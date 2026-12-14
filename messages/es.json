@@ -9662,6 +9662,7 @@
   "settings_devices_switchTo_label": "Cambiar",
   "remoteMachines_order_thisHost_label": "Este host",
   "remoteMachines_startOn_anyRunner_label": "el primer runner disponible",
+  "remoteMachines_startOn_chooseRunner_label": "Elegir un runner",
   "settings_section_autocomplete": "Autocompletado",
   "settings_autocomplete_enabled_label": "Sugerir mientras escribes",
   "settings_autocomplete_enabled_description": "A partir de 5 caracteres, un modelo rápido sugiere el resto de tu frase según la conversación reciente, y Tab la acepta.",

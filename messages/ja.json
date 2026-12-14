@@ -9662,6 +9662,7 @@
   "settings_devices_switchTo_label": "切り替え",
   "remoteMachines_order_thisHost_label": "このホスト",
   "remoteMachines_startOn_anyRunner_label": "最初に利用可能なランナー",
+  "remoteMachines_startOn_chooseRunner_label": "ランナーを選択",
   "settings_section_autocomplete": "オートコンプリート",
   "settings_autocomplete_enabled_label": "入力中に候補を表示",
   "settings_autocomplete_enabled_description": "5文字入力すると、高速なモデルが直近の会話から文の続きを提案し、Tab で確定します。",
