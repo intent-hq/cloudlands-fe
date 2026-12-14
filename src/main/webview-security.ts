@@ -391,6 +391,23 @@ export function setupWebviewSecurity(): void {
 
   // Handler for webview attachment - enforce security settings
   app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-frame-navigate', (event) => {
+      if (!isTrustedRendererUrl(contents.getURL())) return;
+      const installedFrame = (frame: Electron.WebFrameMain | null | undefined): boolean => {
+        for (let current = frame; current; current = current.parent) {
+          // srcdoc also catches a view that changes its own window.name.
+          if (current.name === 'intent-installed-view' || current.url === 'about:srcdoc')
+            return true;
+        }
+        return false;
+      };
+      if (
+        installedFrame(event.initiator) ||
+        (installedFrame(event.frame) && event.url !== 'about:srcdoc')
+      ) {
+        event.preventDefault();
+      }
+    });
     // Handle webview attachment
     contents.on('will-attach-webview', (_event, webPreferences, params) => {
       const partition = params.partition || 'default';

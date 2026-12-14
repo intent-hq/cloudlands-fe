@@ -71,7 +71,7 @@
       return;
     }
     terminal.setVisible(isVisible);
-    if (isVisible) requestAnimationFrame(() => terminal?.focus());
+    if (isVisible) requestAnimationFrame(() => terminal?.focusOnReveal());
   });
 
   // Forward code-font preference changes to the mounted adapter without
@@ -135,7 +135,7 @@
           onReady: () => {
             isConnected = true;
             // Auto-focus the terminal when it's ready
-            if (visible) requestAnimationFrame(() => terminal?.focus());
+            if (visible) requestAnimationFrame(() => terminal?.focusOnReveal());
           },
           onCommandStart: () => {
             isExecuting = true;

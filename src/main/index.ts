@@ -1,4 +1,5 @@
 import { desktopViews } from '../shared/desktop-views';
+import { initializeAssistantGlobalShortcut } from './assistant-global-shortcut';
 import { setupChatMediaIPC } from '../features/hud/main/chat-media.ipc';
 import { setupChatScreenshotIPC } from '../features/hud/main/chat-screenshot.ipc';
 /**
@@ -378,6 +379,7 @@ import {
 import { registerDockMediaClipboardIPC } from '../features/hud/main/dock-media-clipboard';
 import {
   loadMachineRailEnabled,
+  initializeInstalledViews,
   registerMachineRailHandlers,
   windowViewOptions,
 } from './machine-rail';
@@ -423,6 +425,7 @@ import {
   listSelfMachineIds,
   onAnyBackendStatus,
   readMachineRailDirectory,
+  fetchBenchWorkspacesForMachine,
   retryBackendConnection,
   triggerMachineRailBackendUpdate,
   disposeAllBackendClients,
@@ -1139,7 +1142,14 @@ const bootFlow = app.whenReady().then(async () => {
   // Function to rebuild and set the application menu. Callers fire-and-forget
   // (`void rebuildMenu()`): the only await, in buildFileMenu, catches internally.
   setCustomViewsEnabled((await getLocalPref('labsCustomViews')) === true);
-  let startup = startupView(await getLocalPref('desktopStartupView'));
+  try {
+    await initializeInstalledViews(path.join(app.getPath('userData'), 'installed-views'));
+  } catch (error) {
+    logger.warn('Could not restore installed views. Continuing with Default.', error);
+  }
+  let startup = startupView(
+    (await getLocalPref('desktopStartupView')) ?? (await getLocalPref('benchStartupView')),
+  );
   const rebuildMenu = async () => {
     // Check if focused window is in a workspace (for enabling/disabling tab menu items)
     const inWorkspace = isFocusedWindowInWorkspace();
@@ -1158,6 +1168,9 @@ const bootFlow = app.whenReady().then(async () => {
                 [
                   ['restore', m.desktop_startup_restore()],
                   ...desktopViews.map((view): [StartupView, string] => [view.id, view.label()]),
+                  ...desktopViews
+                    .filter((view) => view.shell === 'bench')
+                    .map((): [StartupView, string] => ['both', m.bench_startup_both()]),
                 ] satisfies [StartupView, string][]
               ).map(([mode, label]) => ({
                 type: 'radio' as const,
@@ -1845,8 +1858,10 @@ const bootFlow = app.whenReady().then(async () => {
       if (!isShuttingDown) disconnectBackendClient(backendId);
     },
     readDirectory: readMachineRailDirectory,
+    fetchBenchWorkspaces: fetchBenchWorkspacesForMachine,
     updateBackend: triggerMachineRailBackendUpdate,
   });
+  await initializeAssistantGlobalShortcut();
   markRendererWindowsAllowed();
   await startDockLab();
   syncDockGlobalShortcuts(isDockLabEnabled() && getDockWindow() !== null);

@@ -187,6 +187,12 @@ async function run(options) {
   const { _electron: electron } = await import('@playwright/test');
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'intent-headless-electron-'));
   if (seed) fs.cpSync(seed, userDataDir, { recursive: true });
+  // Explicit Bench previews opt the throwaway profile into the desktop lab.
+  if (new URL(options.route, 'app://workspaces').searchParams.get('bench') === '1') {
+    const file = path.join(userDataDir, 'local-prefs.json');
+    const prefs = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    fs.writeFileSync(file, JSON.stringify({ ...prefs, labsCustomViews: true }));
+  }
   const consoleErrors = [];
   let app;
   let failure;
@@ -205,6 +211,7 @@ async function run(options) {
     });
   }
   try {
+    const launchStart = performance.now();
     app = await electron.launch({
       ...electronLaunchOptions({ appDir, userDataDir, socket }),
       timeout: options.timeoutMs,
@@ -226,6 +233,7 @@ async function run(options) {
         .first()
         .waitFor({ state: 'visible', timeout: options.timeoutMs });
     }
+    const readyMs = performance.now() - launchStart;
     if (options.settleMs > 0) await page.waitForTimeout(options.settleMs);
     fs.mkdirSync(path.dirname(out), { recursive: true });
     await page.screenshot({ path: out });
@@ -236,7 +244,7 @@ async function run(options) {
       if (typeof mod.default !== 'function') {
         throw new Error(`--check module must default-export a function: ${check}`);
       }
-      await mod.default({ app, page, route: options.route, userDataDir });
+      await mod.default({ app, page, route: options.route, userDataDir, readyMs });
       console.log(`check: passed (${check})`);
     }
   } catch (error) {

@@ -1,3 +1,5 @@
+import { benchSectionsReducer } from '$features/bench/bench-sections-slice';
+import { benchInboxReducer } from '$features/bench/bench-inbox-slice';
 import { dockConversationReducer } from './slices/dock-conversation/dock-conversation-slice';
 import { desktopControlReducer } from './slices/desktop-control/desktop-control-slice';
 import { homeWorkspacesReducer } from '$features/home/home-workspaces-slice';
@@ -153,6 +155,8 @@ export const reducers = {
   desktopControl: desktopControlReducer,
   homeIntegrations: homeIntegrationsReducer,
   homeWorkspaces: homeWorkspacesReducer,
+  benchSections: benchSectionsReducer,
+  benchInbox: benchInboxReducer,
   workspaceHome: workspaceHomeReducer,
   repositoryContext: repositoryContextReducer,
   repositoryCheckout: repositoryCheckoutReducer,

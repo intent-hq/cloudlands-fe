@@ -108,6 +108,13 @@ const saveMarkdownUnavailable = () => ({
 });
 
 export const IPC_CHANNELS = {
+  ASSISTANT_VOICE: {
+    START: 'assistant-voice:start',
+    SETTINGS: forwarded('assistant-voice:settings', () => ({
+      available: false,
+      accelerator: null,
+    })),
+  },
   DEV_CONSOLE: {
     OPEN: 'dev-console:open',
     CONNECT: 'dev-console:connect',
@@ -1306,6 +1313,10 @@ export const IPC_CHANNELS = {
     ),
     // Assistant workspace cards that name another machine: read the
     // workspaces, and open one (adding the machine to the window's rail).
+    BENCH_MARK_READ: forwarded('connections:bench-mark-read', () => false),
+    BENCH_RENAME: forwarded('connections:bench-rename', () => false),
+    BENCH_SET_LABEL: forwarded('connections:bench-set-label', () => false),
+    BENCH_WORKSPACES: forwarded('connections:bench-workspaces', () => []),
     WORKSPACE_CARDS: forwarded('connections:workspace-cards', unknownBackend),
     OPEN_WORKSPACE: forwarded('connections:open-workspace', unknownBackend),
     FORGET: 'connections:forget',
@@ -1426,6 +1437,8 @@ export const IPC_CHANNELS = {
     CHROME_STATE: 'intent-app-chrome:state',
   },
   MACHINE_RAIL: {
+    TRUSTED_SHELL: forwarded('machine-rail:trusted-shell', () => ({ digest: '', css: '' })),
+    INSTALLED_VIEWS: forwarded('machine-rail:installed-views', () => ({ views: [] })),
     GET_STATE: forwarded('machine-rail:get-state', machineRailOff),
     SET_CUSTOM_VIEWS: forwarded('machine-rail:set-custom-views', machineRailOff),
     SET_DESKTOP_VIEW: forwarded('machine-rail:set-desktop-view', machineRailOff),
@@ -1464,6 +1477,13 @@ export const IPC_CHANNELS = {
     CLOSE_POPUPS: forwarded('machine-rail:close-popups', ok),
     FOCUS_SHOWN: forwarded('machine-rail:focus-shown', ok),
     POPUP_COMMAND: 'machine-rail:popup-command',
+    // Frame-hosted Bench left sidebar: main merges the shown machine's live rows
+    // with cached remote machine rows and pushes FrameBenchSnapshot to the frame page.
+    GET_FRAME_BENCH: forwarded('machine-rail:get-frame-bench', () => null),
+    FRAME_BENCH_CHANGED: 'machine-rail:frame-bench-changed',
+    BENCH_REPORT: forwarded('machine-rail:bench-report', ok),
+    BENCH_ACTION: forwarded('machine-rail:bench-action', ok),
+    BENCH_COMMAND: 'machine-rail:bench-command',
   },
 
   // Workspace presence (multiplayer w5). The daemon connection is pooled per
@@ -1592,7 +1612,9 @@ export const EVENT_CHANNELS = [
   'machine-rail:toast',
   'machine-rail:backdrop-changed',
   'machine-rail:frame-rail-changed',
+  'machine-rail:frame-bench-changed',
   'machine-rail:popup-command',
+  'machine-rail:bench-command',
   'window:dock-backend-switch-failed',
   'workspace:created',
   'workspace:updated',

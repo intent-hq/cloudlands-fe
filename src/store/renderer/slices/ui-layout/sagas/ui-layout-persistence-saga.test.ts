@@ -82,7 +82,7 @@ function sidebarHarness() {
 describe('uiLayoutPersistenceSaga', () => {
   beforeEach(() => vi.resetAllMocks());
 
-  it('isolates tools by host and workspace and restores the Default sidebar', () => {
+  it('isolates Bench tools by host and workspace and restores the Default sidebar', () => {
     const saved = new Map<string, string>();
     storage.getItem.mockImplementation((key: string) => saved.get(key));
     storage.setItem.mockImplementation((key: string, value: string) => saved.set(key, value));

@@ -31,7 +31,10 @@
     updatePanelTabCache,
   } from './panel-tab-cache';
   import { selectIsDragging } from '$store/renderer/slices/tab-state/tab-state-selectors';
+  import { useDesktopView } from '$features/desktop-views/context';
   import { untrack, type Snippet } from 'svelte';
+  const readView = useDesktopView();
+  const benchWindow = $derived(readView().shell === 'bench');
   import {
     PANE_DRAG_MIME,
     clearDraggedPaneState,
@@ -66,6 +69,7 @@
     onCloseAllOthersEverywhere?: (tabId: string) => void;
     onClosePanel?: () => void;
     onZoomToggle?: () => void;
+    onCollapseTool?: () => void;
     /** Whether the panel is currently zoomed */
     isZoomed?: boolean;
     /** Handler for dropping a tab on this panel's drop zones */
@@ -116,6 +120,7 @@
     onCloseAllOthersEverywhere,
     onClosePanel,
     onZoomToggle,
+    onCollapseTool,
     isZoomed = false,
     onTabDrop,
     onTabMoveToPanel,
@@ -511,6 +516,8 @@
     ondrop={handleHeaderFileDrop}
   >
     <PanelTabBar
+      showTabStrip={!!benchWindow}
+      benchTabs={!!benchWindow}
       tabs={panel.tabs}
       activeTabId={panel.activeTabId}
       attentionTabIds={panel.attentionTabIds}
@@ -538,9 +545,10 @@
       {onCloseAllOthersEverywhere}
       {onClosePanel}
       {onZoomToggle}
+      {onCollapseTool}
       {isZoomed}
       {onTabRename}
-      {onCreateAgent}
+      onCreateAgent={onCreateAgent ? () => onCreateAgent?.(panelId) : undefined}
       {onCreateAgentWithSpecialist}
       {onCreateNote}
       {onCreateTerminal}

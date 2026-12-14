@@ -1,9 +1,9 @@
 # Create a desktop view
 
 A view chooses the home screen and workspace layout for one desktop window.
-The frontend registers views at build time. A Git submodule supplies source
+For a downloadable Home view see [Installable views](INSTALLABLE_VIEWS.md).
+The following instructions cover bundled views registered at build time. A Git submodule supplies source
 files at a pinned commit. Adding a repository alone does not register a view.
-There is currently no manifest loader or runtime installation step.
 
 ## Start with a home screen
 

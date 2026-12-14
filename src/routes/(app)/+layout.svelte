@@ -3,11 +3,13 @@
   import './app-layout.css';
   import { m } from '$shared/paraglide/messages.js';
   import { afterNavigate, goto } from '$app/navigation';
+  import { provideFooterBounds } from '$features/desktop-views/footer-bounds.svelte';
   import { provideDesktopView } from '$features/desktop-views/context';
   import { syncDesktopViewRoute } from '$features/desktop-views/route';
   import { rendererView } from '$features/desktop-views/renderer-views';
   import { viewFromRoute } from '$shared/desktop-views';
   import { selectDesktopViewId } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
+  import { workspaceToolShortcuts } from '$lib/components/workspace/workspace-tool-shortcuts';
   import { navigateToAppRoute } from '$lib/utils/show-workspace';
   import { page } from '$app/stores';
   import { navigateToSettings } from '$lib/utils/workspace-navigation';
@@ -100,11 +102,9 @@
   import {
     toggleTerminalOverlay,
     openTerminalOverlay,
-    createPanelTerminalRequested,
   } from '$store/renderer/slices/terminals/terminals-slice';
   import { createNoteRequested } from '$store/renderer/slices/note-read-tracking/note-read-tracking-slice';
   import { createAgentRequested } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
-  import { openTabInRightmostColumnRequested } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import { resolveTerminalShortcutWorkspaceId } from '$features/terminal/terminal-shortcut-context';
   import {
     selectHidesAgentCreationActions,
@@ -201,13 +201,14 @@
 
   const disposeAppStore = startAppStoreLifecycle(appStore, import.meta.hot?.data);
   onDestroy(disposeAppStore);
+
+  const routePathname = $derived($page.url.pathname);
   const initialView = untrack(() => viewFromRoute($page.url.pathname + $page.url.search));
   const frameView = selectDesktopViewId();
   const view = $derived(rendererView($frameView ?? initialView));
   provideDesktopView(() => view);
+  const benchFooter = provideFooterBounds();
   $effect(() => syncDesktopViewRoute($page, $frameView));
-
-  const routePathname = $derived($page.url.pathname);
   const routeWorkspaceId = $derived(($page.params?.id as string | undefined) ?? '');
   const workspaceId = $derived(workspaceIdFromRoute(routePathname, routeWorkspaceId) ?? undefined);
   const workspaceItems = selectWorkspaceItems();
@@ -232,7 +233,11 @@
   const shellTransparencyEnabled$ = selectShellTransparencyEnabled();
   const panelLayouts = selectPanelLayoutWorkspaces();
   const applicationShellTint = $derived(
-    connectionShellTint($currentConnection$?.accent, $currentConnection$?.isLocal ?? true),
+    connectionShellTint(
+      $currentConnection$?.accent,
+      $currentConnection$?.isLocal ?? true,
+      view.workspaceSidebar,
+    ),
   );
 
   // Register all tab types early
@@ -359,6 +364,10 @@
       onboardingSkipped,
     });
     if (decision.kind !== 'resolve') return;
+    if (view.workspaceSidebar && window.location.pathname === '/') {
+      appStore.dispatch(bootRouteGateResolved());
+      return;
+    }
     untrack(() => {
       if (decision.openTabWorkspaceId) {
         appStore.dispatch(openWorkspaceTab(decision.openTabWorkspaceId));
@@ -552,21 +561,7 @@
         appStore.dispatch(createAgentRequested(workspaceId));
       },
       onCreateNote: (workspaceId) => appStore.dispatch(createNoteRequested(workspaceId)),
-      onCreateTerminal: (workspaceId) =>
-        appStore.dispatch(createPanelTerminalRequested(workspaceId)),
-      ...(hasCapability('browserPanel')
-        ? {
-            onCreateBrowser: (workspaceId: string) =>
-              appStore.dispatch(
-                openTabInRightmostColumnRequested(workspaceId, {
-                  type: 'browser',
-                  title: m.layout_tabTypes_browser_title(),
-                  browserUrl: 'about:blank',
-                  closable: true,
-                }),
-              ),
-          }
-        : {}),
+      ...workspaceToolShortcuts(() => view.adjacentTools, hasCapability('browserPanel')),
       onWorkspaceTabMoved: (detail) => dispatchWindowEvent(WORKSPACE_TAB_MOVED_EVENT, detail),
       ...(hasCapability('windowChrome')
         ? { closeWindow: () => invoke(IPC_CHANNELS.WINDOW.CLOSE) }
@@ -974,7 +969,6 @@
 </script>
 
 <TooltipProvider>
-  <!-- Main Layout with Title Bar -->
   <div
     class="panel-layout-container relative h-screen w-screen overflow-clip bg-transparent text-foreground flex flex-col"
     style:background-image={applicationShellTint}
@@ -982,15 +976,15 @@
     aria-label={m.layout_appShell_shell_ariaLabel()}
     data-testid="app-ready"
   >
-    <!-- Title bar at top -->
     <WindowTitleBar {workspaceId} />
 
-    <!-- Main Content Area -->
     <ErrorBoundary componentName="MainLayout">
-      <div class="workspace-frame-row flex flex-1 min-h-0 bg-transparent pb-2 pl-2">
+      <div
+        class="workspace-frame-row flex flex-1 min-h-0 bg-transparent pb-2 pl-2"
+        class:pt-2={view.workspaceSidebar}
+      >
         <MachineRailPopups />
         <IntentAppLauncherHost />
-        <!-- Workspace content area -->
         <div class="workspace-frame relative mr-2 flex min-h-0 min-w-0 flex-1 bg-transparent">
           <main
             class="workspace-main flex min-h-0 min-w-0 flex-1 flex-col overflow-clip rounded-xl bg-sidebar border border-border shadow-sm"
@@ -1018,7 +1012,6 @@
   <!-- Recent-agent switcher (hold-to-cycle chord; renders only while open) -->
   <RecentAgentSwitcher />
 
-  <!-- Global Command Palette Mount -->
   <CommandPalette
     isOpen={$isPaletteOpen$}
     initialQuery={$paletteQuery$}
@@ -1050,7 +1043,10 @@
 
   <ProviderSetupHost />
 
-  <Toast />
+  <Toast
+    bottomInset={view.workspaceSidebar ? benchFooter()?.height : undefined}
+    maxWidth={view.workspaceSidebar ? benchFooter()?.width : undefined}
+  />
   <AppDialogHosts />
   <!-- Web build only: experimental notice at each start (intent-web). -->
   <WebExperimentalNoticeHost />
@@ -1068,7 +1064,6 @@
   <!-- Offscreen keep-alive host for background-workspace browser tabs (monorepo#2789) -->
   <OffscreenWebviewHost excludedWorkspaceIds={offscreenExcludedWorkspaceIds} />
 
-  <!-- Auto-Update Notification -->
   {#await import('$lib/components/UpdateNotification.svelte') then { default: UpdateNotification }}
     <UpdateNotification />
   {/await}

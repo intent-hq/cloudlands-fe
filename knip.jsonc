@@ -17,6 +17,8 @@
     "/test/*": ["./test/*"],
   },
   "entry": [
+    // Public module namespaces consumed by separately compiled desktop view releases.
+    "src/features/desktop-views/sdk/{assistant,contracts,home,icons,navigation,platform,preferences,state,ui,workspace}.ts!",
     // Electron main process (tsconfig.main.json; package.json "main" points at its build output)
     "src/main/index.ts!",
     // Electron preload (tsconfig.preload.json). The compiled entry, src/preload/index.ts, is

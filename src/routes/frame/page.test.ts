@@ -22,6 +22,12 @@ function makeBridge(initialRail: FrameRailSnapshot, initialBackdrop: MachineRail
         backdropListener = null;
       };
     }),
+    trustedShell: vi.fn(async () => {
+      throw new Error('Unexpected shell request');
+    }),
+    getBench: vi.fn(async () => null),
+    onBench: vi.fn(() => () => {}),
+    benchAction: vi.fn(async () => {}),
     getRail: vi.fn(async () => initialRail),
     onRail: vi.fn((cb) => {
       railListener = cb;

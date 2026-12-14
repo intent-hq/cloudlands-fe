@@ -1,3 +1,5 @@
+import { setInstalledViews } from '$shared/desktop-views';
+import { benchInstallation } from '$shared/bench-installation.fixture';
 import type { MenuItemConstructorOptions } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
 import { buildNativeEditMenu, buildNativeViewMenu } from '../native-menu-model';
@@ -12,6 +14,8 @@ function click(item: MenuItemConstructorOptions) {
   item.click({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
 }
 
+setInstalledViews([benchInstallation]);
+
 describe('native menu model', () => {
   it('offers explicit window views only when custom views are available', () => {
     const actions = {
@@ -20,17 +24,20 @@ describe('native menu model', () => {
       zoom: vi.fn(),
       websiteDarkMode: { enabled: false, setEnabled: vi.fn() },
     };
-    expect(
-      items(buildNativeViewMenu(true, actions)).some((item) => item.id === 'view-default'),
-    ).toBe(false);
+    expect(items(buildNativeViewMenu(true, actions)).some((item) => item.id === 'view-bench')).toBe(
+      false,
+    );
     const setView = vi.fn();
     const menu = items(
-      buildNativeViewMenu(true, { ...actions, views: { viewId: 'default', setView } }),
+      buildNativeViewMenu(true, { ...actions, views: { viewId: 'bench', setView } }),
     );
+    const bench = menu.find((item) => item.id === 'view-bench')!;
     const standard = menu.find((item) => item.id === 'view-default')!;
-    expect(standard.checked).toBe(true);
+    expect(bench.checked).toBe(true);
+    expect(standard.checked).toBe(false);
     click(standard);
-    expect(setView.mock.calls).toEqual([['default']]);
+    click(bench);
+    expect(setView.mock.calls).toEqual([['default'], ['bench']]);
   });
 
   it.each([true, false])('preserves platform editing roles (macOS=%s)', (isMacOS) => {

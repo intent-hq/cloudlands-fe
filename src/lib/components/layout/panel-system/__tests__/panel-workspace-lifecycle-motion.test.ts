@@ -30,8 +30,8 @@ describe('panel lifecycle motion', () => {
     expect(container).toContain(
       "animate:translatePanel={{ enabled: layoutMotionEnabled, tier: 'moderate' }}",
     );
-    expect(container).toContain(
-      'lifecycleMotionReady && !isResizing && !suppressLayoutMotion && !suppressResizeCommitMotion',
+    expect(container.replace(/\s+/g, ' ')).toContain(
+      '!narrowTools && lifecycleMotionReady && !isResizing && !suppressLayoutMotion && !suppressResizeCommitMotion',
     );
     expect(container).toContain('onResizeStart={handleResizeStart}');
     expect(container).toContain('onUpdateSizes?.(nodePath, committedSizes)');

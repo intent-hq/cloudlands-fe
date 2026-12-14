@@ -26,6 +26,8 @@ const config = {
   },
 
   kit: {
+    // Packaged builds omit internal routes, so their node numbers differ from the live preview.
+    outDir: isWebBuild && routesDir === 'src/routes' ? '.svelte-kit/web-dev' : '.svelte-kit',
     files: {
       // Keep internal test/catalog routes available to development while excluding
       // their component graphs from packaged renderer builds.

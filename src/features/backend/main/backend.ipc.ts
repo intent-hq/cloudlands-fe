@@ -8,6 +8,8 @@ import { createChatDraftBroker } from '../../../shared/chat-draft-broker';
 import { DRAFT_SYNC_METHOD, DRAFT_SYNC_CHANGED } from '../../../shared/types/chat-draft-sync';
 import { buildConfigForRecord, ConnectionSecretUnavailableError } from './connection-config';
 import { collectListPages } from '$shared/paged-list';
+import type { BenchWorkspace } from '../../../shared/types/bench';
+import { rankBenchWorkspaces } from './bench-recency';
 import {
   invalidateSharedProviderDiscovery,
   isProviderDiscoveryInvalidatingEvent,
@@ -223,6 +225,10 @@ import {
 import {
   ConnectionsAddSchema,
   ConnectionsCaptureFingerprintSchema,
+  BenchMarkReadSchema,
+  BenchRenameSchema,
+  BenchSetLabelSchema,
+  BenchWorkspacesSchema,
   ConnectionsForgetSchema,
   ConnectionsGetTunnelSchema,
   ConnectionsSetTunnelSchema,
@@ -1436,6 +1442,11 @@ interface BackendWindowHooks {
   showAgent?(backendId: string, agent: ConnectionAgentTarget): void | Promise<void>;
   showHostsSettings?(backendId: string): void | Promise<void>;
   openOrFocus?(backendId: string): void | Promise<void>;
+  openBench?(
+    backendId: string,
+    workspaceId: string,
+    source?: Electron.WebContents,
+  ): void | Promise<void>;
   ensureLocalWindowBeforeClose?(backendId: string): void | Promise<void>;
   closeForBackend?(backendId: string): void | Promise<void>;
   coalesceSelfBackend?(backendId: string): void | Promise<void>;
@@ -1456,6 +1467,16 @@ const defaultWindowHooks: BackendWindowHooks = {
   async showHostsSettings(backendId) {
     const { showHostsSettingsInBackendWindow } = await import('../../../main/window');
     showHostsSettingsInBackendWindow(backendId);
+  },
+  async openBench(backendId, workspaceId, source) {
+    if (source) {
+      const { openBenchWorkspaceInFrame } = await import('../../../main/machine-rail');
+      if (source.isDestroyed()) return;
+      const parent = getWindowForWebContents(source);
+      if (!parent || openBenchWorkspaceInFrame(parent, backendId, workspaceId, source)) return;
+    }
+    const { openOrFocusBench } = await import('../../../main/window');
+    await openOrFocusBench(backendId, workspaceId);
   },
   async openOrFocus(backendId) {
     const mod = (await import('../../../main/window')) as unknown as {
@@ -4560,6 +4581,8 @@ export function openBackendWindow(
     agent?: ConnectionAgentTarget;
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
+    bench?: string;
+    benchSource?: Electron.WebContents;
   },
 ): Promise<{ id: string }> {
   return enqueueConnectionOperation((owner) => performOpenBackendWindowOwned(id, options, owner));
@@ -4576,6 +4599,8 @@ function performOpenBackendWindowOwned(
     agent?: ConnectionAgentTarget;
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
+    bench?: string;
+    benchSource?: Electron.WebContents;
   },
   parent?: PoolOwner,
 ): Promise<{ id: string }> {
@@ -4668,6 +4693,8 @@ async function performOpenBackendWindowOriginal(
     agent?: ConnectionAgentTarget;
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
+    bench?: string;
+    benchSource?: Electron.WebContents;
   },
   owner?: PoolOwner,
 ): Promise<{ id: string }> {
@@ -4720,6 +4747,10 @@ async function performOpenBackendWindowOriginal(
     )
       return { id };
     if (options?.mayOpen && !options.mayOpen()) throw new Error('Invitation is no longer current');
+    if (options?.bench && windowHooks.openBench) {
+      await windowHooks.openBench(id, options.bench, options.benchSource);
+      return { id };
+    }
     await windowHooks.openOrFocus?.(id);
     if (options?.workspaceId && (!options.mayOpen || options.mayOpen()))
       await windowHooks.showWorkspace?.(id, options.workspaceId);
@@ -5052,6 +5083,19 @@ export async function readMachineRailDirectory() {
 
 export function triggerMachineRailBackendUpdate(id: string): Promise<UpdateBackendResult> {
   return requestBackendUpdate(id);
+}
+
+let benchWorkspacesFetcher:
+  | ((sender: Electron.WebContents, id: string, summaryOnly?: boolean) => Promise<BenchWorkspace[]>)
+  | null = null;
+
+export async function fetchBenchWorkspacesForMachine(
+  sender: Electron.WebContents,
+  id: string,
+  summaryOnly = false,
+): Promise<BenchWorkspace[]> {
+  if (!benchWorkspacesFetcher) return [];
+  return benchWorkspacesFetcher(sender, id, summaryOnly);
 }
 
 export async function listMachineRailCandidateIds(): Promise<string[]> {
@@ -5884,7 +5928,7 @@ function registerConnectionsHandlers(): void {
     CONNECTIONS.OPEN,
     createValidatedHandler(
       ConnectionsOpenSchema,
-      async (event, { id, agent, switchTo }) => {
+      async (event, { id, agent, switchTo, bench }) => {
         const allowed = captureCollaborationPolicy(event.sender?.id ?? null);
         const invited = (await guestSessionsStore.findById(id)) !== null;
         const mayOpen = () => allowed() && !event.sender.isDestroyed();
@@ -5894,6 +5938,7 @@ function registerConnectionsHandlers(): void {
             ...(invited ? { mayOpen } : {}),
             ...(agent ? { agent } : {}),
             ...(switchTo ? { switchTo } : {}),
+            ...(bench && !agent && !switchTo ? { bench, benchSource: event.sender } : {}),
           });
           return { status: 'opened', id: opened.id } satisfies OpenConnectionResult;
         } catch (error) {
@@ -5907,6 +5952,157 @@ function registerConnectionsHandlers(): void {
         }
       },
       CONNECTIONS.OPEN,
+    ),
+  );
+
+  const loadBenchWorkspaces = async (
+    sender: Electron.WebContents,
+    id: string,
+    summaryOnly = false,
+    includePreviews = false,
+  ): Promise<BenchWorkspace[]> => {
+    const saved = await connectionsStore.list();
+    if (!saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)) return [];
+    const held = getBackendClientForConnection(id);
+    const client = await assistantRelayDeps.clientFor(id);
+    try {
+      const result = await collectListPages(
+        (params) =>
+          client.request<Record<string, unknown>>('workspace.list', params, {
+            timeoutMs: 10000,
+          }),
+        undefined,
+        'workspaces',
+      );
+      const rows = result?.workspaces;
+      if (!Array.isArray(rows)) return [];
+      const active = rows.filter((row) => row?.status === 'Active');
+      if (!extractWorkspaceRefs({ workspaces: active })) return [];
+      return await rankBenchWorkspaces(sender, id, client, active, summaryOnly, includePreviews);
+    } finally {
+      if (
+        !held &&
+        id !== LOCAL_CONNECTION_ID &&
+        !isMachineInUse(id) &&
+        getBackendClientForConnection(id) === client
+      )
+        disconnectBackendClient(id);
+    }
+  };
+  benchWorkspacesFetcher = loadBenchWorkspaces;
+  const mutateBenchWorkspace = async (
+    event: Electron.IpcMainInvokeEvent,
+    id: string,
+    workspaceId: string,
+    change:
+      | { type: 'read' }
+      | { type: 'rename'; title: string }
+      | { type: 'label'; label: string | null },
+  ) => {
+    const source = getBackendIdForWebContents(event.sender);
+    const saved = await connectionsStore.list();
+    if (
+      !source ||
+      source === id ||
+      !saved.some((c) => c.id === source) ||
+      !saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)
+    )
+      throw new Error('Unknown Bench machine');
+    const held = getBackendClientForConnection(id);
+    const client = await assistantRelayDeps.clientFor(id);
+    try {
+      if (change.type === 'read') {
+        const { workspace } = await client.request<{
+          workspace: { id: string; attention?: string };
+        }>('workspace.markSeen', { workspaceId }, { timeoutMs: 10000 });
+        if (workspace.id !== workspaceId || workspace.attention === 'unread') return false;
+        const { updateBenchRemoteRow } = await import('../../../main/machine-rail');
+        updateBenchRemoteRow(id, workspaceId, (row) => ({
+          ...row,
+          waiting: false,
+          status: { ...row.status, attention: 'none' },
+        }));
+        return true;
+      }
+      if (change.type === 'rename') {
+        const { workspace } = await client.request<{ workspace: { id: string; title: string } }>(
+          'workspace.update',
+          { workspaceId, title: change.title },
+          { timeoutMs: 10000 },
+        );
+        if (workspace.id !== workspaceId || workspace.title !== change.title) return false;
+        const { updateBenchRemoteRow } = await import('../../../main/machine-rail');
+        updateBenchRemoteRow(id, workspaceId, (row) => ({ ...row, title: workspace.title }));
+        return true;
+      }
+      const { label } = change;
+      const caps = await client.request<{ workspaceLabels?: number }>(
+        'system.capabilities',
+        {},
+        { timeoutMs: 10000 },
+      );
+      if (caps.workspaceLabels !== 1) throw new Error('Workspace labels unavailable');
+      const { workspace } = await client.request<{
+        workspace: { id: string; label?: string | null };
+      }>('workspace.update', { workspaceId, label }, { timeoutMs: 10000 });
+      if (workspace.id !== workspaceId || (workspace.label ?? null) !== label)
+        throw new Error('Workspace label was not saved');
+      const { updateBenchRemoteRow } = await import('../../../main/machine-rail');
+      updateBenchRemoteRow(id, workspaceId, (row) => ({
+        ...row,
+        label,
+        pinned: label === 'pinned',
+      }));
+      return true;
+    } finally {
+      if (
+        !held &&
+        id !== LOCAL_CONNECTION_ID &&
+        !isMachineInUse(id) &&
+        getBackendClientForConnection(id) === client
+      )
+        disconnectBackendClient(id);
+    }
+  };
+  ipcMain.handle(
+    CONNECTIONS.BENCH_MARK_READ,
+    createValidatedHandler(
+      BenchMarkReadSchema,
+      (event, { id, workspaceId }) =>
+        mutateBenchWorkspace(event, id, workspaceId, { type: 'read' }),
+      CONNECTIONS.BENCH_MARK_READ,
+    ),
+  );
+  ipcMain.handle(
+    CONNECTIONS.BENCH_RENAME,
+    createValidatedHandler(
+      BenchRenameSchema,
+      (event, { id, workspaceId, title }) =>
+        mutateBenchWorkspace(event, id, workspaceId, { type: 'rename', title }),
+      CONNECTIONS.BENCH_RENAME,
+    ),
+  );
+  ipcMain.handle(
+    CONNECTIONS.BENCH_SET_LABEL,
+    createValidatedHandler(
+      BenchSetLabelSchema,
+      (event, { id, workspaceId, label }) =>
+        mutateBenchWorkspace(event, id, workspaceId, { type: 'label', label }),
+      CONNECTIONS.BENCH_SET_LABEL,
+    ),
+  );
+
+  ipcMain.handle(
+    CONNECTIONS.BENCH_WORKSPACES,
+    createValidatedHandler(
+      BenchWorkspacesSchema,
+      async (event, { id, summaryOnly }) => {
+        const source = getBackendIdForWebContents(event.sender);
+        const saved = await connectionsStore.list();
+        if (!source || source === id || !saved.some((c) => c.id === source)) return [];
+        return loadBenchWorkspaces(event.sender, id, summaryOnly, true);
+      },
+      CONNECTIONS.BENCH_WORKSPACES,
     ),
   );
 

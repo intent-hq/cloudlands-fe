@@ -1,3 +1,4 @@
+import { safeLocalStorage } from '$lib/utils/safe-storage';
 import { all, call, delay, put, type SagaGenerator } from 'typed-redux-saga';
 import { appClient } from '$lib/client';
 import { scanDockHumanMessages, type DockHumanScan } from '$features/hud/utils/dock-recency';
@@ -6,6 +7,7 @@ import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { WorkspaceStatus, type AgentSession, type Workspace } from '$shared/types';
 import { selectActiveBackendId } from '../../../utils/backend-storage-namespace';
 import { selectHudWorkspaceEntities } from '../hud-selectors';
+import { selectPrincipalSnapshot } from '../../principal/principal-selectors';
 import { dockConversationsLoaded } from '../hud-slice';
 
 const REFRESH_MS = 30_000;
@@ -19,8 +21,7 @@ interface CachedConversation extends DockHumanScan {
   signature: string;
 }
 
-/** A dock-only lifetime: HUD routes do not fan out message-index reads. */
-export function* dockRecencySaga(): SagaGenerator<never> {
+export function* dockRecencySaga(bench = false): SagaGenerator<never> {
   const rosters = new Map<string, CachedRoster>();
   const conversations = new Map<string, CachedConversation>();
   const retryAfter = new Map<string, number>();
@@ -29,22 +30,34 @@ export function* dockRecencySaga(): SagaGenerator<never> {
   let stopped = false;
   try {
     while (true) {
-      const activeBackendId = yield* selectActiveBackendId();
+      const principalId = bench
+        ? (yield* selectPrincipalSnapshot.effect())?.principal.id
+        : undefined;
+      const activeBackendId = JSON.stringify([yield* selectActiveBackendId(), principalId]);
+      const cacheKey = bench && principalId ? 'bench.recency:' + activeBackendId : null;
       if (backendId !== activeBackendId) {
         rosters.clear();
         conversations.clear();
         retryAfter.clear();
         backendId = activeBackendId;
-        previous = {};
-        yield* put(dockConversationsLoaded({}, Date.now()));
+        const saved = cacheKey ? safeLocalStorage.getJSON<Record<string, number>>(cacheKey) : null;
+        previous = Object.fromEntries(
+          Object.entries(saved ?? {}).filter(([, at]) => Number.isFinite(at) && at > 0),
+        );
+        yield* put(dockConversationsLoaded(previous, Date.now()));
       }
       const workspaces = (yield* selectHudWorkspaceEntities.effect()).filter(
         (workspace) =>
           workspace.id !== CHIEF_WORKSPACE_ID &&
+          (!bench || workspace.status === WorkspaceStatus.Active) &&
           workspace.status !== WorkspaceStatus.Archived &&
           workspace.status !== WorkspaceStatus.Deleted,
       );
       const latestByWorkspaceId: Record<string, number> = { ...previous };
+      if (bench && (!principalId || !workspaces.length)) {
+        yield* delay(500);
+        continue;
+      }
       const liveWorkspaces = new Set(workspaces.map((workspace) => String(workspace.id)));
       for (const id of Object.keys(latestByWorkspaceId))
         if (!liveWorkspaces.has(id)) delete latestByWorkspaceId[id];
@@ -59,7 +72,9 @@ export function* dockRecencySaga(): SagaGenerator<never> {
             // A human can speak directly to any bin. Read bins separately to avoid
             // the unscoped all-agent response exceeding the transport frame budget.
             const byId = new Map<string, AgentSession>();
-            for (const scope of ['topLevel', 'delegated', 'background'] as const) {
+            for (const scope of bench
+              ? (['topLevel'] as const)
+              : (['topLevel', 'delegated', 'background'] as const)) {
               if (stopped) return;
               const rows = await appClient.agents.list(workspaceId, { scope });
               for (const agent of rows) byId.set(String(agent.id), agent);
@@ -90,6 +105,7 @@ export function* dockRecencySaga(): SagaGenerator<never> {
               const scan = await scanDockHumanMessages(
                 (page) => appClient.agents.listUserMessages(agentId, 80, workspaceId, page),
                 cached,
+                principalId,
               );
               if (scan) {
                 retryAfter.delete(key);
@@ -119,10 +135,18 @@ export function* dockRecencySaga(): SagaGenerator<never> {
             .slice(offset, offset + CONCURRENCY)
             .map((workspace) => call(readWorkspace, workspace)),
         );
-        yield* put(dockConversationsLoaded({ ...latestByWorkspaceId }, Date.now()));
+        if (!bench) yield* put(dockConversationsLoaded({ ...latestByWorkspaceId }, Date.now()));
       }
       for (const key of conversations.keys()) if (!liveAgents.has(key)) conversations.delete(key);
       for (const key of retryAfter.keys()) if (!liveAgents.has(key)) retryAfter.delete(key);
+      if (cacheKey) {
+        if (
+          principalId !== (yield* selectPrincipalSnapshot.effect())?.principal.id ||
+          activeBackendId !== JSON.stringify([yield* selectActiveBackendId(), principalId])
+        )
+          continue;
+        safeLocalStorage.setJSON(cacheKey, latestByWorkspaceId);
+      }
       previous = latestByWorkspaceId;
       yield* put(dockConversationsLoaded(latestByWorkspaceId, Date.now()));
       yield* delay(workspaces.length > 0 ? REFRESH_MS : 1_000);

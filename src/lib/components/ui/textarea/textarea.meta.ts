@@ -20,6 +20,7 @@ export const textareaMetadata = parseUiComponentMetadata({
     'src/features/machine-rail/machine-rail.preview.svelte',
     'src/features/notes/components/NotesTidyUpModal.svelte',
     'src/features/resume-cost/components/HandOffAgentModal.svelte',
+    'src/features/voice/components/AssistantVoice.svelte',
     'src/lib/component-catalog/renderers/ContentFieldCatalogPreview.svelte',
     'src/lib/component-catalog/renderers/FieldPreviewCell.svelte',
     'src/lib/component-catalog/renderers/ModalCatalogPreview.svelte',

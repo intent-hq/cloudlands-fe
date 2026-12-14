@@ -364,6 +364,10 @@ export function* dockContextLinksSaga(): SagaGenerator<void> {
   yield* takeLatest(dockContextRefreshRequested, enrich);
   yield* fork(function* (): SagaGenerator<void> {
     if (typeof window === 'undefined' || !window.electronAPI) return;
+    // Only the dock document can read the initial native observation.
+    // Workspace windows share this saga and still handle shortcut events.
+    const path = window.location.pathname;
+    if (path !== '/dock' && !path.startsWith('/dock/')) return;
     if (document.readyState !== 'complete')
       yield* call(
         () =>
