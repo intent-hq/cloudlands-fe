@@ -175,6 +175,14 @@
     });
   });
 
+  function showApplicationMenu(event: MouseEvent) {
+    const button = event.currentTarget as HTMLElement;
+    const offsetFromRight = Math.round(
+      (window.innerWidth - button.getBoundingClientRect().left) * $zoomFactor,
+    );
+    void invoke(IPC_CHANNELS.WINDOW.SHOW_APPLICATION_MENU, { offsetFromRight });
+  }
+
   async function handleSettings() {
     if (page.url.pathname.startsWith('/settings')) {
       await navigateBackFromSettings();
@@ -204,6 +212,24 @@
       </span>
     </Button>
   </Tooltip>
+  {#if windowsOverlay}
+    <Tooltip content={m.ui_dropdownMenu_ariaLabel()} side="bottom" delayDuration={300}>
+      <Button
+        variant="ghost"
+        size="icon"
+        iconOnly
+        class={TITLEBAR_NAVIGATION_CONTROL_CLASS}
+        onclick={showApplicationMenu}
+        aria-label={m.ui_dropdownMenu_ariaLabel()}
+        aria-haspopup="menu"
+        data-titlebar-menu
+      >
+        <span class={TITLEBAR_NAVIGATION_GLYPH_CLASS} data-titlebar-navigation-glyph>
+          <IntentNavigationIcon name="menu" size={16} class="pointer-events-none size-4!" />
+        </span>
+      </Button>
+    </Tooltip>
+  {/if}
 {/snippet}
 
 <!-- Counter-scale wrapper to maintain fixed position relative to macOS traffic lights -->

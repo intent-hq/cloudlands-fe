@@ -3,6 +3,7 @@
     'spaces',
     'tabs',
     'settings',
+    'menu',
     'dandelion',
     'sidebar',
   ] as const;
@@ -68,6 +69,8 @@
       stroke="currentColor"
       stroke-width="1.5"
     />
+  {:else if name === 'menu'}
+    <path d="M2 3.5H14M2 7.5H14M2 11.5H14" stroke="currentColor" />
   {:else if name === 'settings'}
     <path d="M9 4.5H14" stroke="currentColor" stroke-width="1" />
     <path d="M2 11.5H7" stroke="currentColor" stroke-width="1" />

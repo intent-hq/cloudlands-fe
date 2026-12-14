@@ -445,6 +445,7 @@ const LIVE_TRANSPORT_CHANNELS: ReadonlySet<string> = new Set([
   // (src/features/hud/dock-context-menu.ts). Without a bridge it does nothing;
   // a mock bridge would pretend a native menu opened.
   'window:show-dock-menu',
+  'window:show-application-menu',
   // Dock composer media copy/cut/paste (main's dock-media-clipboard).
   'dock-media:clipboard-write',
   'dock-media:clipboard-read',
