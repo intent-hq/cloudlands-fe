@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.467.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.467.3...v2.467.4) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** fix detached condensed navigation, deep-open reveal, and sticky collapse ([#5846](https://github.com/intent-hq/cloudlands-fe/issues/5846)) ([18729b8](https://github.com/intent-hq/cloudlands-fe/commit/18729b8c0e7a55eab64de0b5906c56444db5505b))
+
 ## [2.467.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.467.2...v2.467.3) (2026-12-14)
 
 
