@@ -72,9 +72,10 @@ import {
   RESULTS_ENV,
   sourceIdentity,
 } from './verify-changed-receipts.mjs';
+import { nodeOptionsWithHeapFloor, RENDERER_TSC_HEAP_MB } from './node-heap-options.mjs';
 import { scriptArgs } from './script-args.mjs';
 
-export { acquireVerificationLock, defaultLockPath, lockTimeout };
+export { acquireVerificationLock, defaultLockPath, lockTimeout, RENDERER_TSC_HEAP_MB };
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FRONTEND_PREFIX = 'packages/cloudlands-fe/';
@@ -855,8 +856,8 @@ function typeChecks(boundaries, svelteCheck) {
   const checks = [];
   if (svelteCheck) checks.push(command('svelte-check', 'Svelte check', ['run', 'check']));
   if (boundaries.has('renderer')) {
-    checks.push(
-      command('tsc-renderer', 'TypeScript (renderer)', [
+    checks.push({
+      ...command('tsc-renderer', 'TypeScript (renderer)', [
         'exec',
         'tsc',
         '-p',
@@ -866,7 +867,8 @@ function typeChecks(boundaries, svelteCheck) {
         '--tsBuildInfoFile',
         '.cache/type-check/renderer.tsbuildinfo',
       ]),
-    );
+      defaultHeapMb: RENDERER_TSC_HEAP_MB,
+    });
   }
   if (boundaries.has('main')) {
     checks.push(
@@ -1567,6 +1569,9 @@ let terminating = false;
  */
 export function checkEnvironment(check, { heldLock = null, baseEnv = process.env } = {}) {
   const env = { ...baseEnv, GIT_TERMINAL_PROMPT: '0', ...(check.env ?? {}) };
+  if (check.defaultHeapMb) {
+    env.NODE_OPTIONS = nodeOptionsWithHeapFloor(env.NODE_OPTIONS, check.defaultHeapMb);
+  }
   if (heldLock) env[HELD_LOCK_ENV] = heldLock;
   return env;
 }
