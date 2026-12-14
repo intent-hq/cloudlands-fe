@@ -1,4 +1,9 @@
 {
+  "settings_labs_customViews_label": "Mostrar vistas personalizadas",
+  "settings_labs_customViews_description": "Elige la vista de esta ventana en Ver y la vista de inicio en Ventana. Al desactivar esta opción, todas las ventanas vuelven a la vista predeterminada.",
+  "desktop_startup_menu": "Vista de inicio (experimental)",
+  "desktop_startup_restore": "Restaurar las últimas vistas",
+  "desktop_startup_default": "Predeterminada",
   "settings_voice_fal_description": "Transcripción en la nube con fal.ai. Requiere una clave de API de fal.ai.",
   "settings_voice_fal_model_ariaLabel": "Modelo de transcripción de fal.ai",
   "$schema": "https://inlang.com/schema/inlang-message-format",

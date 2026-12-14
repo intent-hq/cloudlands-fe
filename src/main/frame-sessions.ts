@@ -1,3 +1,4 @@
+import { routeForView, viewFromRoute } from '../shared/desktop-views';
 /**
  * Saved frames — pure helpers, main process.
  *
@@ -302,7 +303,7 @@ export function routeFromRendererUrl(url: string, defaultRoute: string): string 
   try {
     const parsed = new URL(url);
     if (parsed.protocol === 'file:') return parsed.searchParams.get('initialRoute') || defaultRoute;
-    return parsed.pathname;
+    return routeForView(parsed.pathname, viewFromRoute(parsed.search));
   } catch {
     return defaultRoute;
   }

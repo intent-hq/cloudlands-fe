@@ -202,6 +202,12 @@ export const setSidebarExpandedWidth = createAction<[pixels: number]>(
   'uiLayout/setSidebarExpandedWidth',
 );
 export const toggleSidebar = createAction('uiLayout/toggleSidebar');
+export const setSidebarPreferenceContext = createAction<
+  [
+    context: [connectionId: string, workspaceId: string] | null,
+    viewId?: import('$shared/desktop-views').DesktopViewId,
+  ]
+>('uiLayout/setSidebarPreferenceContext');
 export const setCollapsed = createAction<[collapsed: boolean]>('uiLayout/setCollapsed');
 export const setPanelVisibility = createAction<
   [wsId: string, key: keyof PanelVisibilityState, value: boolean]

@@ -2,7 +2,9 @@ import type { AgentSession } from '$shared/types';
 import { classifyAgentScope } from '$shared/utils/agent-scope';
 
 /** A session that can still be shown: not retired, deleted or awaiting deletion. */
-export function isWorkingAgent(agent: AgentSession): boolean {
+export function isWorkingAgent(
+  agent: Pick<AgentSession, 'retiredAt' | 'pendingDeleteAt' | 'status'>,
+): boolean {
   return !agent.retiredAt && !agent.pendingDeleteAt && agent.status !== 'deleted';
 }
 

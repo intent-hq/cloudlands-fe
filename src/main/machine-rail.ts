@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { desktopView, type DesktopViewId } from '../shared/desktop-views';
 /**
  * Machine rail — frames' machine views, main process.
  *
@@ -66,6 +68,10 @@ import {
   setMachineRailShower,
   writeWindowRail,
   type ShownRailMachine,
+  getWindowViewId,
+  setWindowViewId,
+  customViewsEnabled,
+  setCustomViewsEnabled,
 } from './machine-rail-state';
 import { mainEvents } from './main-events';
 import { getAppWindows } from './offscreen-window';
@@ -122,6 +128,7 @@ export interface MachineRailDeps {
   /** Dial the machine now; `true` once connected, `false` once that attempt fails. */
   retry(id: string): Promise<boolean>;
   /** Drop the pooled client of a machine no window or rail uses any more. */
+  refreshViewMenu?: () => void;
   disconnect(id: string): void;
   /** Token-free connections + guest sessions snapshot for the standalone frame rail. */
   readDirectory?(): Promise<MachineRailDirectory>;
@@ -203,6 +210,8 @@ function stateOf(window: BrowserWindowType): MachineRailState {
   const listed = (id: string | undefined): id is string => !!id && rail.machineIds.includes(id);
   return {
     enabled: isMachineRailEnabled(),
+    customViews: customViewsEnabled(),
+    viewId: getWindowViewId(window),
     machineIds: [...rail.machineIds],
     selectedId: rail.selectedId,
     shownId: listed(transition?.shownId) ? transition.shownId : rail.selectedId,
@@ -1588,4 +1597,61 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
       MACHINE_RAIL.SET_ENABLED,
     ),
   );
+  ipcMain.handle(
+    MACHINE_RAIL.SET_CUSTOM_VIEWS,
+    createValidatedHandler(
+      MachineRailSetEnabledSchema,
+      async (event, { enabled }) => {
+        const sender = windowOf(event.sender);
+        await setLocalPref('labsCustomViews', enabled);
+        setCustomViewsEnabled(enabled);
+        for (const frame of getAppWindows()) {
+          if (frame.isDestroyed() || !isFrameWindow(frame)) continue;
+          if (!enabled && getWindowViewId(frame) !== 'default') {
+            setWindowViewId(frame, 'default');
+            layoutViews(frame);
+          }
+          broadcastState(frame);
+        }
+        railDeps.refreshViewMenu?.();
+        return stateOf(sender);
+      },
+      MACHINE_RAIL.SET_CUSTOM_VIEWS,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.SET_DESKTOP_VIEW,
+    createValidatedHandler(
+      z.object({ viewId: z.string().optional() }).optional(),
+      async (event, data) => {
+        const window = windowOf(event.sender);
+        if (getShownRendererWebContents(window) === event.sender)
+          setDesktopView(window, desktopView(data?.viewId).id);
+        return stateOf(window);
+      },
+      MACHINE_RAIL.SET_DESKTOP_VIEW,
+    ),
+  );
+}
+function setDesktopView(window: BrowserWindowType, viewId: DesktopViewId) {
+  if (!customViewsEnabled() || stateOf(window).pendingId || getWindowViewId(window) === viewId)
+    return;
+  setWindowViewId(window, viewId);
+  layoutViews(window);
+  pushBackdrop(window);
+  broadcastState(window);
+  deps?.refreshViewMenu?.();
+}
+
+export function windowViewOptions(window: BrowserWindowType | null) {
+  if (!customViewsEnabled() || !window || window.isDestroyed() || !isFrameWindow(window))
+    return undefined;
+  return {
+    viewId: getWindowViewId(window),
+    setView(id: DesktopViewId) {
+      if (!window.isDestroyed() && window.isFocused() && !stateOf(window).pendingId)
+        setDesktopView(window, id);
+      else deps?.refreshViewMenu?.();
+    },
+  };
 }

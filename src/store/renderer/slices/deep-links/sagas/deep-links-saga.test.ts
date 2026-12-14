@@ -170,6 +170,12 @@ describe('intent://open?path (the intent CLI)', () => {
 });
 
 describe('intent://open?id', () => {
+  it('targets the requested conversation in an existing machine view', async () => {
+    mocks.list.mockResolvedValue({ ok: true, data: [workspace({ id: 'ws-9' })] });
+    await run({ type: 'open', params: { id: 'ws-9', agentId: 'a/b' } });
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith('/workspace/ws-9?agent=a%2Fb');
+  });
+
   it('opens an existing workspace', async () => {
     mocks.list.mockResolvedValue({ ok: true, data: [workspace({ id: 'ws-9' })] });
     const dispatched = await run({ type: 'open', params: { id: 'ws-9' } });

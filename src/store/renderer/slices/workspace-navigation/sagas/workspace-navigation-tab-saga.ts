@@ -493,7 +493,7 @@ function* openDiff(action: ReturnType<typeof openWorkspaceDiff>): SagaGenerator<
 }
 
 function* openBrowser(action: ReturnType<typeof openWorkspaceBrowser>): SagaGenerator<void> {
-  const [workspaceId, url] = action.payload;
+  const [workspaceId, url, besidePanelId] = action.payload;
   if (!workspaceId || !url) return;
   // Every entry point funnels here. A collaborator may open browser tabs only
   // when the daemon advertises `guestBrowserTabs: 1`; otherwise the request is
@@ -511,7 +511,9 @@ function* openBrowser(action: ReturnType<typeof openWorkspaceBrowser>): SagaGene
       workspaceId,
       closable: true,
     },
-    false,
+    !!besidePanelId,
+    besidePanelId,
+    !!besidePanelId && url === 'about:blank',
   );
 }
 

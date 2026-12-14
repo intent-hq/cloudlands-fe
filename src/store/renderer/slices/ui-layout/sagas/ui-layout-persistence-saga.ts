@@ -1,4 +1,5 @@
 import type { Action } from '@redux-saga/types';
+import { desktopView, viewFromRoute } from '$shared/desktop-views';
 import { call, put, takeEvery, type SagaGenerator } from 'typed-redux-saga';
 
 import {
@@ -20,6 +21,7 @@ import {
   requestResizablePanelGroupLayout,
   requestResizablePanelSize,
   setCollapsed,
+  setSidebarPreferenceContext,
   setCollapsiblePanelCollapsed,
   setDiffIndicators,
   setDiffSideBySide,
@@ -236,12 +238,41 @@ function* persistPanelCollapsed(
 }
 
 export function* uiLayoutPersistenceSaga(): SagaGenerator<void> {
+  const initial = desktopView(viewFromRoute(globalThis.location?.search ?? ''));
+  let key =
+    initial.sidebar === 'workspaces'
+      ? initial.persistenceKey + '-tools-collapsed'
+      : WORKSPACE_LEFT_PANEL_COLLAPSED_KEY;
+  const collapsedPreference: SharedPreferenceSagaOptions<boolean> = {
+    ...sidebarCollapsedPreference,
+    *key() {
+      return key;
+    },
+    hydrate: (collapsed, source) =>
+      key === WORKSPACE_LEFT_PANEL_COLLAPSED_KEY
+        ? sidebarCollapsedPreference.hydrate(collapsed, source)
+        : setCollapsed(collapsed ?? true),
+  };
+  yield* takeEvery(
+    setSidebarPreferenceContext,
+    function* ({ payload: [context, viewId = 'default'] }) {
+      const next = context
+        ? desktopView(viewId).persistenceKey + '-tools-collapsed:' + JSON.stringify(context)
+        : WORKSPACE_LEFT_PANEL_COLLAPSED_KEY;
+      if (next === key) return;
+      key = next;
+      yield* hydrateSharedPreference({
+        ...collapsedPreference,
+        hydrate: (collapsed) => setCollapsed(collapsed ?? context !== null),
+      });
+    },
+  );
   yield* hydrateSharedPreference(sidebarSidePreference);
   yield* hydrateSharedPreference(editorSettingsPreference);
-  yield* hydrateSharedPreference(sidebarCollapsedPreference);
+  yield* hydrateSharedPreference(collapsedPreference);
   yield* watchSharedPreference(sidebarSidePreference);
   yield* watchSharedPreference(editorSettingsPreference);
-  yield* watchSharedPreference(sidebarCollapsedPreference);
+  yield* watchSharedPreference(collapsedPreference);
   yield* takeEvery(requestResizablePanelSize, hydratePanelSize);
   yield* takeEvery(setResizablePanelSize, persistPanelSize);
   yield* takeEvery(requestResizablePanelGroupLayout, hydratePanelGroupLayout);

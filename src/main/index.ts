@@ -1,3 +1,4 @@
+import { desktopViews } from '../shared/desktop-views';
 import { setupChatMediaIPC } from '../features/hud/main/chat-media.ipc';
 import { setupChatScreenshotIPC } from '../features/hud/main/chat-screenshot.ipc';
 /**
@@ -360,6 +361,8 @@ import { createDockMenuController } from './dock-menu-controller';
 import { dockWindowMenuItems } from './dock-window-menu';
 import { registerDockActivateAppHandler } from './dock-placement-ipc';
 import {
+  getLocalPref,
+  setLocalPref,
   deleteRetiredLocalPrefs,
   getDockEnabledLocalPref,
   setDockEnabledLocalPref,
@@ -373,7 +376,11 @@ import {
   startDockLab,
 } from './dock-lab';
 import { registerDockMediaClipboardIPC } from '../features/hud/main/dock-media-clipboard';
-import { loadMachineRailEnabled, registerMachineRailHandlers } from './machine-rail';
+import {
+  loadMachineRailEnabled,
+  registerMachineRailHandlers,
+  windowViewOptions,
+} from './machine-rail';
 import { mainEvents } from './main-events';
 import { registerExternalEditorsHandlers } from '../features/external-editors/main/external-editors.ipc';
 import { setupFileIPC } from '../features/file/main/file.ipc';
@@ -511,6 +518,8 @@ import { isHudWindow, isTrackedHudWindow } from './hud-window.js';
 import { getRendererTargets, getShownRendererWebContents } from './window-backend.js';
 import { shownMachine, trackFrameFocus } from './frames.js';
 import { buildWindowMenuEntries } from './window-menu-entries.js';
+import { customViewsEnabled, setCustomViewsEnabled } from './machine-rail-state';
+import { startupView, type StartupView } from './desktop-startup';
 import { buildNativeEditMenu, buildNativeViewMenu } from './native-menu-model.js';
 import { setupMetaClipboardShortcuts } from './meta-clipboard-shortcuts.js';
 import { buildAboutDialogOptions, formatThirdPartyCredits } from './about-dialog.js';
@@ -1129,6 +1138,8 @@ const bootFlow = app.whenReady().then(async () => {
 
   // Function to rebuild and set the application menu. Callers fire-and-forget
   // (`void rebuildMenu()`): the only await, in buildFileMenu, catches internally.
+  setCustomViewsEnabled((await getLocalPref('labsCustomViews')) === true);
+  let startup = startupView(await getLocalPref('desktopStartupView'));
   const rebuildMenu = async () => {
     // Check if focused window is in a workspace (for enabling/disabling tab menu items)
     const inWorkspace = isFocusedWindowInWorkspace();
@@ -1139,6 +1150,28 @@ const bootFlow = app.whenReady().then(async () => {
       { role: 'minimize', label: m.menu_minimize(), accelerator: 'CmdOrCtrl+M' },
       { role: 'zoom', label: m.menu_window_fill() },
       { type: 'separator' },
+      ...(customViewsEnabled()
+        ? [
+            {
+              label: m.desktop_startup_menu(),
+              submenu: (
+                [
+                  ['restore', m.desktop_startup_restore()],
+                  ...desktopViews.map((view): [StartupView, string] => [view.id, view.label()]),
+                ] satisfies [StartupView, string][]
+              ).map(([mode, label]) => ({
+                type: 'radio' as const,
+                label,
+                checked: startup === mode,
+                click: () => {
+                  startup = mode;
+                  void setLocalPref('desktopStartupView', mode);
+                },
+              })),
+            },
+            { type: 'separator' as const },
+          ]
+        : []),
       // Show Intent Dock is the Notch dock setting (present wherever the dock is
       // available); the dock commands exist only while it is on.
       ...(isDockLabAvailable()
@@ -1547,6 +1580,7 @@ const bootFlow = app.whenReady().then(async () => {
       fileMenu,
       buildNativeEditMenu(isMacOS),
       buildNativeViewMenu(isMacOS, {
+        views: windowViewOptions(BrowserWindow.getFocusedWindow()),
         websiteDarkMode: {
           enabled: isBrowserWebsiteDarkModeEnabled(),
           setEnabled: setBrowserWebsiteDarkModeEnabled,
@@ -1798,6 +1832,7 @@ const bootFlow = app.whenReady().then(async () => {
   // Notification clicks and new machines go to the frame focused last.
   trackFrameFocus();
   registerMachineRailHandlers({
+    refreshViewMenu: () => void rebuildMenu(),
     listMachineIds: listMachineRailCandidateIds,
     connect: connectBackendClient,
     isConnected: isBackendClientConnected,
@@ -1994,7 +2029,11 @@ const bootFlow = app.whenReady().then(async () => {
     const restored =
       intentUrlArg && !isPairLinkArg
         ? false
-        : await restoreAllBackendWindowSessions(bootBackendId, connectBackendClient);
+        : await restoreAllBackendWindowSessions(
+            bootBackendId,
+            connectBackendClient,
+            customViewsEnabled() ? startup : 'restore',
+          );
     if (!restored) {
       // Nothing saved (or a deep link): one frame on the persisted active
       // machine, or the local one for an `open` link (the `intent` CLI's
@@ -2014,7 +2053,10 @@ const bootFlow = app.whenReady().then(async () => {
           });
         },
       });
-      await createWindow(windowBackendId);
+      await createWindow(
+        windowBackendId,
+        intentUrlArg || !customViewsEnabled() ? 'restore' : startup,
+      );
     }
 
     startupMetrics.end('createWindow');

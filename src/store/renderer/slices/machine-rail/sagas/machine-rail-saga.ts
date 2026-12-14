@@ -49,6 +49,7 @@ import {
   removeRailMachineRequested,
   reorderRailMachinesRequested,
   selectRailMachineRequested,
+  setCustomViewsRequested,
   setMachineRailEnabledRequested,
 } from '../machine-rail-slice';
 
@@ -92,6 +93,8 @@ const railRequests = {
     (await requireApi().invoke(MACHINE_RAIL.REMOVE, { id })) as MachineRailState,
   reorder: async (machineIds: string[]) =>
     (await requireApi().invoke(MACHINE_RAIL.REORDER, { machineIds })) as MachineRailState,
+  setCustomViews: async (enabled: boolean) =>
+    (await requireApi().invoke(MACHINE_RAIL.SET_CUSTOM_VIEWS, { enabled })) as MachineRailState,
   setEnabled: async (enabled: boolean) =>
     (await requireApi().invoke(MACHINE_RAIL.SET_ENABLED, { enabled })) as MachineRailState,
 };
@@ -416,6 +419,9 @@ export function* machineRailSaga() {
   });
   yield* takeEvery(reorderRailMachinesRequested, function* ({ payload: [machineIds] }) {
     yield* request(() => railRequests.reorder(machineIds));
+  });
+  yield* takeEvery(setCustomViewsRequested, function* ({ payload: [enabled] }) {
+    yield* request(() => railRequests.setCustomViews(enabled));
   });
   yield* takeEvery(setMachineRailEnabledRequested, function* ({ payload: [enabled] }) {
     yield* request(() => railRequests.setEnabled(enabled));

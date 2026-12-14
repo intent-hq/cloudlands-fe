@@ -12,7 +12,8 @@ import { createLogger } from '$lib/utils/client-logger';
 
 const logger = createLogger('Dictation');
 
-export type DictationSource = 'composer' | 'key' | 'discussion' | 'prompt' | 'settings-test';
+export type DictationSource =
+  'composer' | 'key' | 'discussion' | 'prompt' | 'settings-test' | 'assistant';
 
 export type DictationEvent =
   | 'capture.started'

@@ -1,3 +1,4 @@
+import { desktopViews, type DesktopViewId } from '../shared/desktop-views';
 import type { MenuItemConstructorOptions } from 'electron';
 import { m } from '../shared/paraglide/messages.js';
 
@@ -46,6 +47,7 @@ export function buildNativeEditMenu(isMacOS: boolean): MenuItemConstructorOption
 }
 
 interface ViewMenuActions {
+  views?: { viewId: DesktopViewId; setView: (id: DesktopViewId) => void };
   reload: () => void;
   toggleDevTools: () => void;
   websiteDarkMode: { enabled: boolean; setEnabled: (enabled: boolean) => void };
@@ -59,6 +61,18 @@ export function buildNativeViewMenu(
   return {
     label: m.menu_view(),
     submenu: [
+      ...(actions.views
+        ? ([
+            ...desktopViews.map((view): MenuItemConstructorOptions => ({
+              id: `view-${view.id}`,
+              label: view.label(),
+              type: 'radio',
+              checked: actions.views?.viewId === view.id,
+              click: () => actions.views?.setView(view.id),
+            })),
+            { type: 'separator' },
+          ] satisfies MenuItemConstructorOptions[])
+        : []),
       {
         label: m.menu_reload(),
         accelerator: 'CmdOrCtrl+R',

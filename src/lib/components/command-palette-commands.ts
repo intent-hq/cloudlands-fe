@@ -14,6 +14,22 @@ import {
   faWandMagicSparkles,
 } from '@fortawesome/free-solid-svg-icons';
 import { m } from '$shared/paraglide/messages.js';
+import { desktopViews } from '$shared/desktop-views';
+
+export const viewCommands = desktopViews.flatMap((view) =>
+  view.commands
+    ? (['toggle', 'open'] as const).map((action) => ({
+        id: `${action}-${view.id}`,
+        viewId: view.id,
+        action,
+        get label() {
+          return view.commands![action]();
+        },
+        icon: faCommentDots,
+        shortcut: '',
+      }))
+    : [],
+);
 
 export const COMMAND_PALETTE_COMMANDS = [
   {
@@ -129,6 +145,7 @@ export const COMMAND_PALETTE_COMMANDS = [
     icon: faTerminal,
     shortcut: '',
   },
+  ...viewCommands,
   {
     id: 'open-hud',
     get label() {

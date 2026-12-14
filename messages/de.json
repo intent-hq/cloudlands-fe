@@ -1,4 +1,9 @@
 {
+  "settings_labs_customViews_label": "Benutzerdefinierte Ansichten anzeigen",
+  "settings_labs_customViews_description": "Wähle unter „Ansicht“ die Ansicht für dieses Fenster und unter „Fenster“ die Startansicht. Beim Deaktivieren kehren alle Fenster zur Standardansicht zurück.",
+  "desktop_startup_menu": "Startansicht (experimentell)",
+  "desktop_startup_restore": "Letzte Ansichten wiederherstellen",
+  "desktop_startup_default": "Standard",
   "settings_voice_fal_description": "Cloud-Transkription über fal.ai. Erfordert einen fal.ai-API-Schlüssel.",
   "settings_voice_fal_model_ariaLabel": "fal.ai-Transkriptionsmodell",
   "$schema": "https://inlang.com/schema/inlang-message-format",

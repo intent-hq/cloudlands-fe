@@ -6,6 +6,8 @@ import type { GuestSessionRecord } from '../guest-sessions/guest-sessions-types'
 import { nextRailMachine } from '$shared/types/machine-rail';
 import { canRequestDeviceUpdate } from '$lib/utils/device-update-eligibility';
 import { connectionShellTintColor } from '$lib/utils/connection-accents';
+import { desktopView, type DesktopViewId } from '$shared/desktop-views';
+import type { MachineRailState } from '$shared/types/machine-rail';
 
 export type MachineRailItemStatus = 'connected' | 'connecting' | 'disconnected';
 
@@ -45,6 +47,15 @@ function isRailUpdateRunning(
 }
 
 /** Whether the machine rail setting is on: the window keeps one view per machine. */
+export const selectCustomViews = store.createSelector(
+  (state) => state.machineRail?.customViews === true,
+);
+function currentView(rail?: MachineRailState): DesktopViewId | undefined {
+  if (rail?.viewId !== undefined) return desktopView(rail.viewId).id;
+  return undefined;
+}
+
+export const selectDesktopViewId = store.createSelector((state) => currentView(state.machineRail));
 export const selectMachineRailEnabled = store.createSelector(
   // Optional chaining: partial test stores mount shell components without this slice.
   (state): boolean => state.machineRail?.enabled ?? false,

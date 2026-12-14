@@ -1,0 +1,58 @@
+import { desktopViewIds, type DesktopViewId } from './desktop-view-id.js';
+import { m } from './paraglide/messages.js';
+
+interface ViewDefinition {
+  id: DesktopViewId;
+  label: () => string;
+  custom: boolean;
+  shell: 'standard';
+  sidebar: 'machine' | 'workspaces';
+  persistenceKey: string;
+  assistantContext?: string;
+  adjacentTools: boolean;
+  commands?: { toggle: () => string; open: () => string };
+}
+
+const definitions = [
+  {
+    id: desktopViewIds.default,
+    label: () => m.desktop_startup_default(),
+    custom: false,
+    shell: 'standard',
+    sidebar: 'machine',
+    persistenceKey: 'default',
+    adjacentTools: false,
+  },
+] as const satisfies readonly ViewDefinition[];
+
+export type { DesktopViewId } from './desktop-view-id.js';
+export type DesktopView = Readonly<ViewDefinition & { id: DesktopViewId }>;
+export const desktopViews: readonly DesktopView[] = definitions;
+
+export function desktopView(id?: string | null): DesktopView {
+  return desktopViews.find((view) => view.id === id) ?? definitions[0];
+}
+
+export function viewFromRoute(route: string): DesktopViewId {
+  const path = route.split('#', 1)[0];
+  const query = path.indexOf('?');
+  if (query < 0) return 'default';
+  const params = new URLSearchParams(path.slice(query + 1));
+  if (params.has('desktopView')) return desktopView(params.get('desktopView')).id;
+  return 'default';
+}
+
+export function routeForView(route: string, id: DesktopViewId): string {
+  const hash = route.indexOf('#');
+  const path = hash < 0 ? route : route.slice(0, hash);
+  const query = path.indexOf('?');
+  const params = new URLSearchParams(query < 0 ? '' : path.slice(query + 1));
+  if (id === 'default' && !params.has('desktopView')) return route;
+  params.delete('desktopView');
+  if (id !== 'default') params.set('desktopView', id);
+  return (
+    (query < 0 ? path : path.slice(0, query)) +
+    (params.size ? '?' + params : '') +
+    (hash < 0 ? '' : route.slice(hash))
+  );
+}
