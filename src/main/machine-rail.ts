@@ -171,6 +171,16 @@ const observedWindows = new WeakSet<BrowserWindowType>();
 const frameRailSeq = new WeakMap<BrowserWindowType, number>();
 const frameBenchSeq = new WeakMap<BrowserWindowType, number>();
 const benchReports = new WeakMap<Electron.WebContents, BenchRendererReport>();
+const pendingAssistant = new WeakMap<BrowserWindowType, Electron.WebContents>();
+
+function deliverAssistant(window: BrowserWindowType, target: Electron.WebContents) {
+  if (pendingAssistant.get(window) !== target || window.isDestroyed()) return;
+  const report = benchReports.get(target);
+  if (!report || readWindowRail(window).selectedId !== report.connectionId) return;
+  pendingAssistant.delete(window);
+  if (benchWindows.has(window) && report.view !== 'assistant')
+    sendBenchCommand(window, { type: 'setView', view: 'assistant' }, target);
+}
 const lastBenchMachine = new WeakMap<BrowserWindowType, string>();
 const benchOptimisticSelection = new WeakMap<
   BrowserWindowType,
@@ -562,6 +572,9 @@ function buildFrameBenchSnapshot(
     rows: mergedRows,
     unavailable,
     multiMachine: eligible.length > 1 || seenConnections.size > 1,
+    assistantMachines: eligible
+      .filter((machine) => machine.id !== LOCAL_CONNECTION_ID)
+      .map((machine) => ({ id: machine.id, label: connectionDisplayLabel(machine) })),
   };
 }
 
@@ -1992,6 +2005,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
           })),
         };
         benchReports.set(event.sender, normalized);
+        deliverAssistant(window, event.sender);
         if (normalized.connectionId) {
           benchRemoteCache.set(normalized.connectionId, {
             rows: normalized.rows.map((row) => ({
@@ -2024,6 +2038,29 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         const shown = getShownRendererWebContents(window);
         const shownId = readWindowRail(window).selectedId;
         switch (action.type) {
+          case 'openAssistant': {
+            const id = action.connection ?? LOCAL_CONNECTION_ID;
+            if (id !== LOCAL_CONNECTION_ID && !(await deps?.listMachineIds())?.includes(id))
+              throw new Error('Unknown Assistant machine');
+            if (window.isDestroyed() || !benchWindows.has(window)) return { ok: false };
+            const rail = readWindowRail(window);
+            const machineIds = addRailMachine(rail.machineIds, id);
+            if (!machineIds.includes(id)) throw new MachineRailFullError();
+            writeWindowRail(window, { machineIds, selectedId: rail.selectedId });
+            const target = ensureView(window, id).webContents;
+            pendingAssistant.set(window, target);
+            benchOptimisticSelection.set(window, {
+              connectionId: id, workspaceId: '', view: 'assistant', setAt: Date.now(),
+            });
+            selectMachine(window, id);
+            const pending = transitions.get(window)?.pendingShown;
+            if (pending) void pending.then((selected) => {
+              if (selected) deliverAssistant(window, target);
+              else if (pendingAssistant.get(window) === target) pendingAssistant.delete(window);
+            });
+            else deliverAssistant(window, target);
+            return { ok: true };
+          }
           case 'setSidebarWidth': {
             setBenchSidebarWidthPx(window, action.width);
             layoutViews(window);
@@ -2031,6 +2068,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
             return { ok: true };
           }
           case 'openWorkspace': {
+            pendingAssistant.delete(window);
             const targetConnection = action.connection || shownId;
             benchOptimisticSelection.set(window, {
               connectionId: targetConnection,
@@ -2056,6 +2094,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
             return { ok: true };
           }
           case 'setView': {
+            pendingAssistant.delete(window);
             const current = benchReports.get(shown);
             benchOptimisticSelection.set(window, {
               connectionId: shownId,

@@ -1,6 +1,17 @@
 <script lang="ts" module>
   import { Button } from '$lib/components/ui/button';
   let chiefMountCount = 0;
+  import { SvelteSet } from 'svelte/reactivity';
+  const closedByOwner = new Map<string, SvelteSet<string>>();
+
+  function closedFor(owner: string) {
+    let tabs = closedByOwner.get(owner);
+    if (!tabs) {
+      tabs = new SvelteSet<string>();
+      closedByOwner.set(owner, tabs);
+    }
+    return tabs;
+  }
 </script>
 
 <script lang="ts">
@@ -8,7 +19,6 @@
   const readBenchView = getContext<() => boolean>('intent-bench-window');
   const benchWindow = $derived(readBenchView?.() ?? false);
   import { faChevronDown, faPlus, faRotateLeft, faTrash, faXmark } from '@fortawesome/free-solid-svg-icons';
-  import { SvelteSet } from 'svelte/reactivity';
   import Fa from 'svelte-fa';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { m } from '$shared/paraglide/messages.js';
@@ -134,16 +144,15 @@
   // dereference a possibly-null activeThread (it can empty while mounted).
   const activeAgentId = $derived(activeThread?.agentId ?? null);
   const benchTabs = $derived(benchWindow && threadPicker);
-  const closedTabs = new SvelteSet<string>();
+  const owner = appStore.createSelector((state) =>
+    JSON.stringify([state.connections.windowBackendId, state.principal.snapshot?.principal.id]),
+  )();
+  const closedTabs = $derived(closedFor($owner));
   const lastClosed = $derived(
     Array.from(closedTabs).findLast((id) => $chiefThreads$.some((thread) => thread.agentId === id)),
   );
   const openThreads = $derived($chiefThreads$.filter((thread) => !closedTabs.has(thread.agentId)));
   const tabClosed = $derived(benchTabs && !!activeAgentId && closedTabs.has(activeAgentId));
-
-  $effect(() => {
-    if (activeAgentId) closedTabs.delete(activeAgentId);
-  });
 
   function closeTab(id: string) {
     const index = openThreads.findIndex((thread) => thread.agentId === id);
@@ -201,11 +210,18 @@
     }
     // Preserve an exact-message deep-link selection, including an older Chief
     // thread. Otherwise migrate to the latest current-identity thread.
-    const threadToSelect = resolveChiefThreadOnExpansion(
+    const preferred = resolveChiefThreadOnExpansion(
       $chiefThreads$,
       $chiefActiveAgentId$,
       $currentChiefThread$,
     );
+    if (benchTabs && $chiefThreads$.length && !openThreads.length) {
+      hasAutoStartedRef = true;
+      return;
+    }
+    const threadToSelect = benchTabs && preferred && closedTabs.has(preferred.agentId)
+      ? openThreads[0]
+      : preferred;
     if (threadToSelect) {
       hasAutoStartedRef = true;
       const agentId = threadToSelect.agentId;

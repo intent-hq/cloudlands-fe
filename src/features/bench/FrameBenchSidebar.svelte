@@ -7,6 +7,7 @@
   import {
     faBell,
     faBellSlash,
+    faChevronDown,
     faChevronRight,
     faClock,
     faEllipsis,
@@ -394,6 +395,14 @@
   }
 
   const isAssistant = $derived(snapshot.view !== 'workspace');
+  let assistantMachine = $state('local');
+  const assistantHosts = $derived(snapshot.assistantMachines ?? []);
+  const assistantHost = $derived(assistantHosts.find((host) => host.id === assistantMachine));
+
+  function openAssistant(connection = assistantHost?.id ?? 'local') {
+    assistantMachine = connection;
+    onAction({ type: 'openAssistant', connection });
+  }
 </script>
 
 <aside
@@ -454,15 +463,35 @@
 
   <div class="flex flex-col gap-0.5">
     {#if !snapshot.collaboratorOnly}
-      <Button
-        variant={snapshot.view === 'assistant' ? 'secondary' : 'ghost'}
-        size="sm"
-        class="justify-start gap-2"
-        aria-current={snapshot.view === 'assistant' ? 'page' : undefined}
-        onclick={() => onAction({ type: 'setView', view: 'assistant' })}
-      >
-        <Fa icon={faWandMagicSparkles} size="sm" />{m.home_assistant()}
-      </Button>
+      <div class="flex min-w-0 items-center">
+        <Button
+          variant={snapshot.view === 'assistant' ? 'secondary' : 'ghost'}
+          size="sm"
+          class="min-w-0 flex-1 justify-start gap-2"
+          aria-current={snapshot.view === 'assistant' ? 'page' : undefined}
+          onclick={() => openAssistant()}
+        >
+          <Fa icon={faWandMagicSparkles} size="sm" />{m.home_assistant()}
+        </Button>
+        {#if assistantHosts.length}
+          <div class="relative min-w-0 max-w-[48%]">
+            <select
+              class="w-full cursor-pointer appearance-none truncate rounded-md bg-transparent py-1 pr-4 pl-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+              aria-label={m.home_assistant() + ' · ' + m.devConsole_links_machine_label()}
+              value={assistantHost?.id ?? 'local'}
+              onchange={(event) => openAssistant(event.currentTarget.value)}
+            >
+              <option value="local">{m.layout_daemonStatus_localConnection_label()}</option>
+              {#each assistantHosts as host (host.id)}
+                <option value={host.id}>{host.label}</option>
+              {/each}
+            </select>
+            <span class="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground">
+              <Fa icon={faChevronDown} size="xs" />
+            </span>
+          </div>
+        {/if}
+      </div>
     {/if}
     <Button
       variant={snapshot.view === 'inbox' ? 'secondary' : 'ghost'}

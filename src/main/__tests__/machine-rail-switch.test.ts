@@ -372,6 +372,35 @@ describe('a frame open on the local machine', () => {
     expect(fakes.views).toHaveLength(1);
   });
 
+  it('routes Assistant to local from a remote workspace and supports a cold remote choice', async () => {
+    setCustomViewsEnabled(true);
+    try {
+      await invoke(RAIL.TOGGLE_BENCH, local());
+      await invoke(RAIL.BENCH_ACTION, framePage(), { type: 'openAssistant', connection: 'c' });
+      const remote = viewOf('c').webContents;
+      await invoke(RAIL.READY, remote);
+      await invoke(RAIL.SHOWN, remote);
+      await invoke(RAIL.BENCH_REPORT, remote, {
+        connectionId: 'c', principalId: 'owner', hostLabel: 'C', isLocalHost: false,
+        workspaceId: 'remote', view: 'workspace', rows: [], inboxCount: 0,
+        collaboratorOnly: false, onboarding: false, health: 'healthy',
+        canZoomToggle: false, canNewBrowser: false, canNewTerminal: false,
+      });
+      expect(remote.send).toHaveBeenCalledWith(RAIL.BENCH_COMMAND, { type: 'setView', view: 'assistant' });
+      await invoke(RAIL.BENCH_REPORT, local(), {
+        connectionId: 'local', principalId: 'owner', hostLabel: 'Local', isLocalHost: true,
+        workspaceId: 'home', view: 'workspace', rows: [], inboxCount: 0,
+        collaboratorOnly: false, onboarding: false, health: 'healthy',
+        canZoomToggle: false, canNewBrowser: false, canNewTerminal: false,
+      });
+      await invoke(RAIL.BENCH_ACTION, framePage(), { type: 'openAssistant' });
+      expect((await state()).selectedId).toBe('local');
+      expect(local().send).toHaveBeenCalledWith(RAIL.BENCH_COMMAND, { type: 'setView', view: 'assistant' });
+    } finally {
+      setCustomViewsEnabled(false);
+    }
+  });
+
   it('keeps Bench rows on their own machines through a cold workspace switch', async () => {
     setCustomViewsEnabled(true);
     try {

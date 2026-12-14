@@ -94,6 +94,7 @@ export interface BenchRendererReport {
 }
 
 export interface FrameBenchSnapshot {
+  assistantMachines?: { id: string; label: string }[];
   shown: boolean;
   sidebarWidth: number;
   shownConnectionId: string;
@@ -115,6 +116,7 @@ export interface FrameBenchSnapshot {
 }
 
 export type FrameBenchAction =
+  | { type: 'openAssistant'; connection?: string }
   | { type: 'openWorkspace'; connection: string; workspaceId: string; agentId?: string }
   | { type: 'setView'; view: 'assistant' | 'inbox' | 'later' }
   | { type: 'setSidebarWidth'; width: number }

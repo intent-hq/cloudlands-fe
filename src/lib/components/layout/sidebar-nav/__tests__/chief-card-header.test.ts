@@ -55,9 +55,14 @@ describe('ChiefCard header', () => {
   });
 
   it('closes and restores the last Bench chat without switching to a picker', async () => {
-    render(ChiefCard, { props: {}, context: new Map([['intent-bench-window', () => true]]) });
-    const nav = await screen.findByRole('navigation');
+    const mountBench = () =>
+      render(ChiefCard, { props: {}, context: new Map([['intent-bench-window', () => true]]) });
+    const first = mountBench();
+    let nav = await screen.findByRole('navigation');
     await fireEvent.click(nav.querySelector('button.tab-close')!);
+    first.unmount();
+    mountBench();
+    nav = await screen.findByRole('navigation');
     expect(nav.querySelector('.panel-tab')).toBeNull();
     expect(screen.queryByRole('combobox')).toBeNull();
     await fireEvent.click(screen.getByRole('button', { name: m.layout_panelEmptyState_reopenClosed_label() }));
