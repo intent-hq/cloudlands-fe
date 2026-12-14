@@ -29,6 +29,7 @@
   import ChatOperationalRow from './ChatOperationalRow.svelte';
   import WorkActivitySummary from './WorkActivitySummary.svelte';
   import { safeDisclosureTransition } from './disclosure-motion';
+  import { groupDisclosureId } from './chat-search-disclosure';
   import { formatSalientDuration, formatInteger } from '$lib/i18n/format';
   import type { CollapsedRunCounts } from '$lib/utils/messageParser';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
@@ -571,7 +572,7 @@
   disclosureTestId="response-group-disclosure"
   summaryTestId="response-group-summary"
   class={`${className} ${summaryContent ? '[&_[data-operational-disclosure-row]]:h-auto [&_[data-operational-disclosure-row]]:px-0 [&_[data-operational-disclosure-row]]:grid-cols-1 [&_[data-operational-disclosure-row]]:gap-0' : ordinaryWork && externalContent ? REQUEST_OPERATIONAL_GUTTER_CLASS : ''} ${isExpanded && !externalContent ? 'mb-3' : ''}`}
-  searchDisclosureId={searchPath ? `group:${searchPath}` : undefined}
+  searchDisclosureId={searchPath ? groupDisclosureId(searchPath) : undefined}
   summarySearchPath={searchPath ? `${searchPath}:summary` : undefined}
   onSearchExpand={expandForSearch}
   onSearchRestore={restoreSearchExpansion}

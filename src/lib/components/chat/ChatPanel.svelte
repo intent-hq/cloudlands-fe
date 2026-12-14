@@ -588,7 +588,18 @@
     type ChatSearchOptions,
   } from './chat-search';
   import { searchDisclosureStateKey, TURN_FOLD_DISCLOSURE_ID } from './turn-fold';
-  import { requestSearchDisclosure } from './chat-search-disclosure';
+  import {
+    AUTOMATIC_DISCLOSURE_ID,
+    backgroundUpdateSectionPath,
+    historyDisclosurePath,
+    liveUpdateReplyId,
+    queryGroupDisclosure,
+    querySearchDisclosure,
+    requestSearchDisclosure,
+    responseDisclosurePath,
+    type ChatSectionDisclosurePath,
+    type MessageResponseDisclosurePaths,
+  } from './chat-search-disclosure';
   import { resolveHydratedInputModel } from './input-hydration';
   import {
     deriveQueuedMessagesVisibility,
@@ -1813,7 +1824,7 @@
   let currentSearchIndex = $state(0);
   let searchOpenedDisclosures: Array<{ messageId: string; disclosureId: string; key?: string }> =
     [];
-  const searchOpenedResponses = new Set<string>();
+  const searchOpenedResponses = new Set<ChatSectionDisclosurePath>();
   let searchHighlightRequest = 0;
 
   // Tracks DOM focus within the panel wrapper. Combined with the `isPanelFocused`
@@ -2035,9 +2046,7 @@
       );
       const disclosure = node
         ? node.querySelector('[data-chat-search-disclosure-id]')
-        : message?.querySelector(
-            `[data-chat-search-disclosure-id="${CSS.escape(opened.disclosureId)}"]`,
-          );
+        : querySearchDisclosure(message, opened.disclosureId);
       if (disclosure) requestSearchDisclosure(disclosure, false);
       else if (opened.key) {
         const saved = operationalPanel.state<{ expanded?: boolean; searchOwnsExpansion?: boolean }>(
@@ -2074,7 +2083,7 @@
     for (const id of match.disclosurePath) {
       // Automatic rows and the fold row sit outside the windowed rows and are always mounted.
       const row =
-        id === 'automatic' || id === TURN_FOLD_DISCLOSURE_ID
+        id === AUTOMATIC_DISCLOSURE_ID || id === TURN_FOLD_DISCLOSURE_ID
           ? undefined
           : await materializeSearchRow(
               match.messageId,
@@ -2083,9 +2092,7 @@
             );
       if (!current()) return;
       const message = container.querySelector(`[data-message-id="${CSS.escape(match.messageId)}"]`);
-      const disclosure = (row ?? message)?.querySelector(
-        `[data-chat-search-disclosure-id="${CSS.escape(id)}"]`,
-      );
+      const disclosure = querySearchDisclosure(row ?? message, id);
       if (!disclosure) continue;
       if (disclosure.getAttribute('data-chat-search-expanded') !== 'true') {
         requestSearchDisclosure(disclosure, true);
@@ -2113,16 +2120,12 @@
       );
   }
 
-  function responseActivityDisclosure(path: string): Element | undefined {
-    return (
-      panelElement?.querySelector(
-        `[data-chat-search-disclosure-id="${CSS.escape(`group:${path}`)}"]`,
-      ) ?? undefined
-    );
+  function responseActivityDisclosure(path: ChatSectionDisclosurePath): Element | undefined {
+    return queryGroupDisclosure(panelElement, path);
   }
 
   async function restoreResponseSearchDisclosures(
-    keep: { activity: string; events?: string; history?: string } | undefined,
+    keep: MessageResponseDisclosurePaths | undefined,
     current: () => boolean,
   ) {
     for (const path of searchOpenedResponses) {
@@ -5753,16 +5756,16 @@
     return messageIdToTurnKey.has(messageId);
   }
   const messageIdToResponseKey = $derived.by(() => {
-    const keys = new Map<string, { activity: string; events?: string; history?: string }>();
+    const keys = new Map<string, MessageResponseDisclosurePaths>();
     if ($condensed$) {
       const cutoff = liveTimeline.findLastIndex((entry) => entry.kind === 'request');
       let historyId = `leading-${liveTimeline[0]?.id}`;
       for (const [index, entry] of liveTimeline.entries()) {
         if (entry.kind === 'request') historyId = entry.id;
-        const history = index < cutoff ? `live-history:${historyId}` : undefined;
+        const history = index < cutoff ? historyDisclosurePath(historyId) : undefined;
         if (entry.kind === 'reply') {
           for (const message of entry.messages)
-            keys.set(message.id, { activity: `response:${entry.id}`, history });
+            keys.set(message.id, { activity: responseDisclosurePath(entry.id), history });
         } else if (entry.kind === 'updates' && entry.daemonGroup) {
           const { item, headers, sectionMessagesByKey } = entry.daemonGroup;
           const sections =
@@ -5774,15 +5777,15 @@
             const sectionMessages = sectionMessagesByKey[rangeKey]?.messages ?? [];
             for (const message of sectionMessages) {
               keys.set(message.id, {
-                activity: `response:${section.id}`,
-                events: `request-background:${item.id}:${section.id}`,
+                activity: responseDisclosurePath(section.id),
+                events: backgroundUpdateSectionPath(item.id, section.id),
                 history,
               });
             }
           }
           if (item.liveSection && !keys.has(item.liveSection.message.id)) {
             keys.set(item.liveSection.message.id, {
-              activity: `response:live-${item.id}`,
+              activity: responseDisclosurePath(liveUpdateReplyId(item.id)),
               history,
             });
           }
@@ -5790,12 +5793,12 @@
           for (const section of entry.sections)
             for (const message of [section.input, ...section.messages])
               keys.set(message.id, {
-                activity: `response:${section.id}`,
-                events: `request-background:${entry.id}:${section.id}`,
+                activity: responseDisclosurePath(section.id),
+                events: backgroundUpdateSectionPath(entry.id, section.id),
                 history,
               });
         } else if (history) {
-          keys.set(entry.message.id, { activity: '', history });
+          keys.set(entry.message.id, { history });
         }
       }
       return keys;
@@ -6920,9 +6923,7 @@
         `[data-message-id="${CSS.escape(detail.messageId)}"]`,
       );
       if (!targetElement) return;
-      const automaticDisclosure = targetElement.querySelector(
-        '[data-chat-search-disclosure-id="automatic"]',
-      );
+      const automaticDisclosure = querySearchDisclosure(targetElement, AUTOMATIC_DISCLOSURE_ID);
       if (automaticDisclosure?.getAttribute('data-chat-search-expanded') === 'false') {
         requestSearchDisclosure(automaticDisclosure, true);
         await tick();

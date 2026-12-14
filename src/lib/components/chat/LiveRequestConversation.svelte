@@ -41,6 +41,7 @@
   import RequestBackgroundGroup from './RequestBackgroundGroup.svelte';
   import DaemonUpdatesGroup from './DaemonUpdatesGroup.svelte';
   import { safeDisclosureTransition } from './disclosure-motion';
+  import { liveUpdateReplyId } from './chat-search-disclosure';
   import { useOperationalPanel } from './operational-panel.svelte';
   import RequestReply from './RequestReply.svelte';
   import {
@@ -539,7 +540,7 @@
       {#snippet renderLivePreview(liveMessage, senderLabel)}
         <RequestReply
           {reasoningAsText}
-          replyId={'live-' + daemonGroup.item.id}
+          replyId={liveUpdateReplyId(daemonGroup.item.id)}
           activitySticky={false}
           hideTraceOnlyControl
           messages={[liveMessage]}

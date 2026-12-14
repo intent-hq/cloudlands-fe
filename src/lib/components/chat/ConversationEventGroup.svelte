@@ -8,6 +8,7 @@
   import ChatOperationalRow from './ChatOperationalRow.svelte';
   import { CHAT_OPERATIONAL_ICON_CLASS } from './operational-disclosure-row';
   import { useOperationalPanel } from './operational-panel.svelte';
+  import { groupDisclosureId, responseEventsDisclosurePath } from './chat-search-disclosure';
 
   let {
     responseKey,
@@ -26,7 +27,7 @@
   } = $props();
 
   const panel = useOperationalPanel();
-  const stateKey = `response-events:${untrack(() => responseKey)}`;
+  const stateKey = responseEventsDisclosurePath(untrack(() => responseKey));
   const saved = untrack(() =>
     panel.state<{ expanded?: boolean; searchOwnsExpansion?: boolean }>(stateKey, () => ({})),
   );
@@ -118,7 +119,7 @@
         showChevron={false}
         streaming={isStreaming}
         disclosureTestId="conversation-events-toggle"
-        searchDisclosureId={`group:${stateKey}`}
+        searchDisclosureId={groupDisclosureId(stateKey)}
         onSearchExpand={expandForSearch}
         onSearchRestore={restoreSearchExpansion}
         onclick={toggle}

@@ -136,7 +136,7 @@
   } from '$lib/actions/browser-workspace-image';
   import AutomatedWakeCardHeader from './AutomatedWakeCardHeader.svelte';
   import { getAutomatedWakePresentation } from './automated-wake-presentation';
-  import { searchDisclosureEvents } from './chat-search-disclosure';
+  import { AUTOMATIC_DISCLOSURE_ID, searchDisclosureEvents } from './chat-search-disclosure';
   import { messageClamp } from './message-clamp';
   import { isAutomaticMessage } from './event-wake-summary';
   import {
@@ -2079,7 +2079,7 @@
           <!-- Sender attribution header for agent-to-agent messages -->
           {#if (agentAttribution || hasWakeDisclosure) && !bodyOnly}
             <div
-              data-chat-search-disclosure-id="automatic"
+              data-chat-search-disclosure-id={AUTOMATIC_DISCLOSURE_ID}
               data-chat-search-expanded={agentAttribution
                 ? isAgentMessageExpanded
                 : isAutomatedWakeExpanded}

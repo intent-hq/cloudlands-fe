@@ -14,6 +14,7 @@
     OPERATIONAL_EXPANDED_CONTENT_CLASS,
   } from './operational-disclosure-row';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
+  import { thinkingDisclosureId } from './chat-search-disclosure';
   import { getResponseActivityContext } from './response-activity-context';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import ShimmerOverlay from '$lib/components/ui/ShimmerOverlay.svelte';
@@ -203,7 +204,7 @@
     {details}
     animateDetailsHeight
     interactive
-    searchDisclosureId={searchPath ? `thinking:${searchPath}` : undefined}
+    searchDisclosureId={searchPath ? thinkingDisclosureId(searchPath) : undefined}
     onSearchExpand={expandForSearch}
     onSearchRestore={restoreSearchExpansion}
     expanded={isExpanded}
