@@ -1,3 +1,4 @@
+import { showOpenDialog } from './file-dialogs';
 import { m } from '../shared/paraglide/messages.js';
 import { z } from 'zod';
 import { InstalledViewService } from './installed-view-service';
@@ -2200,7 +2201,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
             'Installed views require the shown app renderer and enabled Labs setting',
           );
         if (request.action === 'development') {
-          const selected = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
+          const selected = await showOpenDialog(window, { properties: ['openDirectory'] });
           if (!selected.canceled && selected.filePaths[0]) {
             await installedViewService.installDevelopment(
               selected.filePaths[0],
