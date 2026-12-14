@@ -211,7 +211,7 @@
             ...benchActivity(
               $personal,
               benchMembershipKey(row.connection || $connectionId, row.id),
-              row.waiting,
+              row.waiting && !(!row.connection && view === 'workspace' && row.id === workspaceId),
             ),
           };
         },

@@ -257,7 +257,12 @@
         return {
           ...row,
           created: row.created ?? 0,
-          ...benchActivity(personal, key, row.waiting),
+          ...benchActivity(
+            personal,
+            key,
+            row.waiting && !(snapshot.view === 'workspace' &&
+              row.connection === snapshot.shownConnectionId && row.id === snapshot.workspaceId),
+          ),
         };
       }),
       snapshot.shownConnectionId + ':' + snapshot.workspaceId,

@@ -2,7 +2,10 @@ import { isBenchDirectAgent } from './bench-direct-agent';
 import { WorkspaceStatus } from '$shared/types';
 import { store } from '$store/renderer/store';
 import { selectPinnedWorkspaceIds } from '$store/renderer/slices/sidebar-nav/sidebar-nav-selectors';
-import { selectForegroundWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
+import {
+  selectAgentsLoaded,
+  selectForegroundWorkspaceAgents,
+} from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
 import { selectWorkspaceItems } from '$store/renderer/slices/workspace/workspace-selectors';
 import { compareBenchRows } from './bench-order';
 import { benchRepository } from '$shared/types/bench';
@@ -45,7 +48,10 @@ export const selectBenchRows = store.createSelector((state) => {
         unread,
         sent,
         created: Date.parse(workspace.createdAt) || 0,
-        waiting: unread.length > 0 || attention === 'unread',
+        waiting:
+          unread.length > 0 ||
+          (attention === 'unread' &&
+            (!selectAgentsLoaded.select(state, id) || !agents.some((agent) => agent.lastMessageId))),
       };
     })
     .sort(compareBenchRows);
