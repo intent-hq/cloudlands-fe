@@ -31,6 +31,27 @@ export function compareBenchRows(a: Rank, b: Rank) {
   );
 }
 
+/** @internal Retained for the unread ordering compatibility suite. */
+export function createUnreadOrder() {
+  let scope: string | null = null;
+  let positions = new Map<string, number>();
+  return function order<T extends Rank & { connection: string; id: string }>(
+    rows: T[],
+    current: string | null,
+  ): T[] {
+    if (current !== scope) positions.clear();
+    scope = current;
+    if (current === null) return [];
+    const ranked = rows.map((row) => {
+      const key = JSON.stringify([row.connection, row.id]);
+      return { key, row, position: positions.get(key) ?? positions.size };
+    });
+    ranked.sort((a, b) => a.position - b.position || compareBenchRows(a.row, b.row));
+    positions = new Map(ranked.map(({ key }, index) => [key, index]));
+    return ranked.map(({ row }) => row);
+  };
+}
+
 export function createBenchOrder() {
   let workspace: string | undefined;
   const ranks = new Map<string, Rank & { index: number }>();
