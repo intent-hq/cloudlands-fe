@@ -105,3 +105,101 @@ test('the screenshot picker opens markup and attaches the edited image to the or
   await page.getByRole('button', { name: 'Remove screenshot.png', exact: true }).click();
   await expect(attachment).toHaveCount(0);
 });
+
+test('manually attached images stay closed on attach and open markup from the thumbnail edit button', async ({
+  mount,
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1120, height: 780 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const pngBytes = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 720;
+    canvas.height = 420;
+    const draw = canvas.getContext('2d')!;
+    draw.fillStyle = '#1b2b3a';
+    draw.fillRect(0, 0, canvas.width, canvas.height);
+    draw.fillStyle = '#a7c7e7';
+    draw.fillRect(50, 50, 620, 60);
+    draw.fillRect(50, 140, 380, 32);
+    const blob = await new Promise<Blob>((resolve) =>
+      canvas.toBlob((value) => resolve(value!), 'image/png'),
+    );
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  // Minimal 1x1 GIF89a.
+  const gifBytes = Array.from(
+    Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'),
+  );
+
+  await mount(Host, {
+    props: { chief: true, queueCount: 0, width: 560, enableScreenshotCapture: true },
+  });
+  const editor = page.locator('.tiptap-editor');
+  await editor.fill('Check the header spacing in this mockup');
+
+  const fileInput = page.locator('input[type="file"]');
+  await fileInput.setInputFiles([
+    { name: 'mockup.png', mimeType: 'image/png', buffer: Buffer.from(pngBytes) },
+    { name: 'spinner.gif', mimeType: 'image/gif', buffer: Buffer.from(gifBytes) },
+  ]);
+
+  const review = page.getByRole('dialog', { name: 'Screenshot', exact: true });
+  const pngThumb = page.getByRole('img', { name: 'mockup.png', exact: true });
+  const gifThumb = page.getByRole('img', { name: 'spinner.gif', exact: true });
+  const clip = { x: 0, y: 340, width: 560, height: 220 };
+
+  await expect(pngThumb).toBeVisible();
+  await expect(gifThumb).toBeVisible();
+  // Manually attached images must NOT automatically open the annotation UI.
+  await expect(review).toHaveCount(0);
+
+  const originalSrc = await pngThumb.getAttribute('src');
+  expect(originalSrc).toBeTruthy();
+
+  // Editable PNG exposes the Edit button on thumbnail hover; GIF does not.
+  const editButton = page.getByRole('button', { name: 'Edit mockup.png', exact: true });
+  await expect(editButton).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Edit spinner.gif', exact: true })).toHaveCount(0);
+
+  await pngThumb.hover();
+  await page.screenshot({ path: info.outputPath('manual-attach-hover-edit.png'), clip });
+
+  // Open via Edit button, then Close without edits: original stays untouched.
+  await editButton.click();
+  await expect(review).toBeVisible();
+  await review.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(review).toBeHidden();
+  await expect(pngThumb).toHaveAttribute('src', originalSrc!);
+
+  // Open again, draw a box annotation, and save: thumbnail updates in place.
+  await editButton.click();
+  const canvas = review.getByRole('application');
+  await expect(canvas).toBeVisible();
+  await review.getByRole('button', { name: 'Box', exact: true }).click();
+  const bounds = await canvas.boundingBox();
+  if (!bounds) throw new Error('No screenshot canvas');
+  await page.mouse.move(bounds.x + bounds.width * 0.25, bounds.y + bounds.height * 0.3);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width * 0.65, bounds.y + bounds.height * 0.6, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await expect(review.getByRole('option', { name: 'Mark 1 · Box' })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('manual-attach-annotation-ui.png') });
+  await review.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(review).toBeHidden();
+  await expect(pngThumb).toBeVisible();
+  await expect(pngThumb).not.toHaveAttribute('src', originalSrc!);
+  await expect(editor).toHaveText('Check the header spacing in this mockup');
+  await page.screenshot({ path: info.outputPath('manual-attach-after-save.png'), clip });
+
+  // Delete inside the annotation UI removes only the edited image.
+  await editButton.click();
+  await expect(review).toBeVisible();
+  await review.getByRole('button', { name: 'Delete screenshot', exact: true }).click();
+  await expect(review).toBeHidden();
+  await expect(pngThumb).toHaveCount(0);
+  await expect(gifThumb).toBeVisible();
+  await expect(editor).toHaveText('Check the header spacing in this mockup');
+});

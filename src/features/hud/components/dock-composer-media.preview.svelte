@@ -16,6 +16,8 @@
     annotationNotice?: string;
     /** Motion fixtures only: confirm capture and recording at once, like a fast native owner. */
     simulateConfirm?: boolean;
+    /** Enable the capture editor callback on image and clip tiles. */
+    enableEdit?: boolean;
   }
 
   export const preview = definePreview<PreviewProps>({
@@ -106,6 +108,7 @@
     disabled = false,
     annotationNotice,
     simulateConfirm = false,
+    enableEdit = false,
   }: PreviewProps = $props();
   let mediaState = $state<DockComposerMediaState>({
     captureRevision: 0,
@@ -199,6 +202,7 @@
         {labels}
         {disabled}
         onMarkUp={(id) => record(`markup:${id}`)}
+        onEdit={enableEdit ? (id) => record(`edit:${id}`) : undefined}
         onRetry={(id) => record(`retry:${id}`)}
         onRemove={(id) => {
           record(`remove:${id}`);

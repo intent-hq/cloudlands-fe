@@ -93,7 +93,7 @@ export interface DockEvidenceImage {
   height: number;
   displayScale: number;
   capturedAt: string;
-  source: 'capture' | 'annotate' | 'dictation';
+  source: 'capture' | 'annotate' | 'dictation' | 'attachment';
   hash?: string;
 }
 
@@ -400,7 +400,7 @@ export function reusableDockImage(
   evidence: DockComposerEvidence,
   capture: Pick<DockCapturedPixels, 'width' | 'height' | 'hash'>,
 ): DockEvidenceImage | null {
-  const newest = evidence.images.at(-1);
+  const newest = evidence.images.filter((image) => image.source !== 'attachment').at(-1);
   if (
     !newest ||
     evidence.marks.some((mark) => mark.imageId === newest.id) ||
@@ -413,10 +413,12 @@ export function reusableDockImage(
     : null;
 }
 
-/** Capture is refused only when four images exist and every one carries marks. */
+/** Capture is refused only when four screenshots exist and every one carries marks. */
 export function dockCaptureDisabled(evidence: DockComposerEvidence | undefined): boolean {
-  if (!evidence || evidence.images.length < DOCK_EVIDENCE_LIMITS.images) return false;
-  return evidence.images.every((image) => evidence.marks.some((m) => m.imageId === image.id));
+  if (!evidence) return false;
+  const screenshots = evidence.images.filter((image) => image.source !== 'attachment');
+  if (screenshots.length < DOCK_EVIDENCE_LIMITS.images) return false;
+  return screenshots.every((image) => evidence.marks.some((m) => m.imageId === image.id));
 }
 
 // ---------------------------------------------------------------------------
@@ -565,7 +567,7 @@ function validImage(image: DockEvidenceImage): boolean {
     finite(image.displayScale) &&
     image.displayScale > 0 &&
     typeof image.capturedAt === 'string' &&
-    ['capture', 'annotate', 'dictation'].includes(image.source)
+    ['capture', 'annotate', 'dictation', 'attachment'].includes(image.source)
   );
 }
 
@@ -639,19 +641,25 @@ export type DockCaptureOutcome =
   | { outcome: 'replaced'; evidence: DockComposerEvidence; replaced: DockEvidenceImage }
   | { outcome: 'limit' | 'invalid'; evidence: DockComposerEvidence };
 
-/** A fifth image replaces the oldest unmarked one; when all are marked, capture is refused. */
+/** A fifth screenshot replaces the oldest unmarked one; manually attached images never count against or get evicted by captures. */
 export function applyDockCapture(
   evidence: DockComposerEvidence,
   image: DockEvidenceImage,
 ): DockCaptureOutcome {
   if (!validImage(image) || evidence.images.some((row) => row.id === image.id))
     return { outcome: 'invalid', evidence };
-  if (evidence.images.length < DOCK_EVIDENCE_LIMITS.images)
+  if (image.source === 'attachment')
     return {
       outcome: 'added',
       evidence: changed(evidence, { images: [...evidence.images, image] }),
     };
-  const replaced = evidence.images.find(
+  const screenshots = evidence.images.filter((row) => row.source !== 'attachment');
+  if (screenshots.length < DOCK_EVIDENCE_LIMITS.images)
+    return {
+      outcome: 'added',
+      evidence: changed(evidence, { images: [...evidence.images, image] }),
+    };
+  const replaced = screenshots.find(
     (row) => !evidence.marks.some((mark) => mark.imageId === row.id),
   );
   if (!replaced) return { outcome: 'limit', evidence };
