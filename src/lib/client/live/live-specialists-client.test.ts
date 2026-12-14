@@ -238,6 +238,108 @@ describe('LiveSpecialistsClient (fake transport)', () => {
     unsubscribe();
   });
 
+  it('listCatalog forwards projectOnly without includeProject and preserves paging', async () => {
+    const projectDef: SpecialistDef = {
+      ...USER_DEF,
+      id: 'project-only',
+      source: 'project',
+      path: '/repo/.intent/specialists/project-only.md',
+    };
+    const projectDiag = [
+      {
+        path: '/repo/.claude/agents/bad.md',
+        source: 'project' as const,
+        code: 'invalid' as const,
+        message: 'bad project file',
+      },
+    ];
+    mockedRequest
+      .mockResolvedValueOnce({
+        specialists: [projectDef],
+        importDiagnostics: projectDiag,
+        nextToken: 'p2',
+      })
+      .mockResolvedValueOnce({ specialists: [], nextToken: null });
+    const client = new LiveSpecialistsClient();
+
+    const catalog = await client.listCatalog('codex', 'ws-1', { projectOnly: true });
+
+    expect(mockedRequest.mock.calls).toEqual([
+      [
+        'specialist.list',
+        { provider: 'codex', workspaceId: 'ws-1', projectOnly: true, limit: 500 },
+      ],
+      [
+        'specialist.list',
+        { provider: 'codex', workspaceId: 'ws-1', projectOnly: true, limit: 500, nextToken: 'p2' },
+      ],
+    ]);
+    expect(catalog).toEqual({
+      specialists: [projectDef],
+      importDiagnostics: projectDiag,
+    });
+  });
+
+  it.each([
+    ['exact capability 1', { server: { capabilities: { specialistProjectOnly: 1 } } }, true],
+    ['missing capability', { server: { capabilities: {} } }, false],
+    ['boolean capability', { server: { capabilities: { specialistProjectOnly: true } } }, false],
+    [
+      'unknown capability version',
+      { server: { capabilities: { specialistProjectOnly: 2 } } },
+      false,
+    ],
+  ])('supportsProjectOnly checks client.hello (%s)', async (_label, helloReply, expected) => {
+    mockedRequest.mockResolvedValueOnce(helloReply);
+    const client = new LiveSpecialistsClient();
+
+    await expect(client.supportsProjectOnly()).resolves.toBe(expected);
+  });
+
+  it('supportsProjectOnly falls back to false when client.hello fails', async () => {
+    mockedRequest.mockRejectedValueOnce(new Error('hello unavailable'));
+    const client = new LiveSpecialistsClient();
+
+    await expect(client.supportsProjectOnly()).resolves.toBe(false);
+  });
+
+  it('caches unscoped global listCatalog reads until invalidated and deduplicates concurrent reads', async () => {
+    let release!: (value: { specialists: SpecialistDef[]; nextToken: null }) => void;
+    mockedRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    const client = new LiveSpecialistsClient();
+
+    const first = client.listCatalog();
+    const second = client.listCatalog();
+    release({ specialists: [COORDINATOR_DEF], nextToken: null });
+
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      { specialists: [COORDINATOR_DEF], importDiagnostics: undefined },
+      { specialists: [COORDINATOR_DEF], importDiagnostics: undefined },
+    ]);
+    expect(mockedRequest).toHaveBeenCalledTimes(1);
+
+    // Subsequent unscoped global read hits cache (0 extra wire calls).
+    await expect(client.listCatalog()).resolves.toEqual({
+      specialists: [COORDINATOR_DEF],
+      importDiagnostics: undefined,
+    });
+    expect(mockedRequest).toHaveBeenCalledTimes(1);
+
+    // Explicit invalidation forces a fresh wire read.
+    client.invalidateGlobalCatalog();
+    mockedRequest.mockResolvedValueOnce({ specialists: [USER_DEF], nextToken: null });
+    await expect(client.listCatalog()).resolves.toEqual({
+      specialists: [USER_DEF],
+      importDiagnostics: undefined,
+    });
+    expect(mockedRequest).toHaveBeenCalledTimes(2);
+  });
+
   it('list folds a malformed result (no specialists array) to an empty list', async () => {
     mockedRequest.mockResolvedValueOnce({});
     const client = new LiveSpecialistsClient();

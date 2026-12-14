@@ -43,9 +43,11 @@ import type {
 import type {
   AppliedSettingChange,
   SettingDefinitionWithValue,
+  SpecialistCatalog,
   SpecialistDef,
   SpecialistImportDiagnostic,
 } from '$lib/client/app-client';
+import { mergeSpecialistCatalogs } from '$lib/client/live/merge-specialist-catalogs';
 import { applyWorkspaceCatalogUpdate } from './workspace-catalog-updates';
 import { selectProviderStatusMap } from '../agent-availability/agent-availability-selectors';
 import { removeWorkspaceEntity } from '../workspace/workspace-slice';
@@ -89,6 +91,11 @@ type CachedSpecialists = {
   specialists: SpecialistDef[];
   importDiagnostics?: SpecialistImportDiagnostic[];
 };
+type GlobalSpecialistsInFlight = {
+  epoch: number;
+  version: number;
+  promise: Promise<SpecialistCatalog>;
+};
 type Reads = {
   queued: Map<string, Set<WorkspaceCatalogResource>>;
   pending: Map<string, WorkspaceCatalogUpdate[]>;
@@ -96,10 +103,14 @@ type Reads = {
   explicit: Set<string>;
   cachedSettings: CachedSettings | null;
   cachedSpecialists: Map<string, CachedSpecialists>;
+  cachedGlobalSpecialists: CachedSpecialists | null;
+  globalSpecialistsInFlight: GlobalSpecialistsInFlight | null;
+  cachedSupportsProjectOnly: { epoch: number; promise: Promise<boolean> } | null;
   settingsVersion: number;
   maxSettingsRevision: number | null;
   sawUnversionedSettingsEvent: boolean;
   specialistsVersion: number;
+  globalSpecialistsVersion: number;
 };
 
 function resetSettingsCache(reads: Reads): void {
@@ -159,10 +170,67 @@ function patchCachedSettings(
   };
 }
 
+function invalidateGlobalSpecialists(reads: Reads): void {
+  reads.cachedGlobalSpecialists = null;
+  reads.globalSpecialistsInFlight = null;
+  reads.globalSpecialistsVersion += 1;
+  appClient.specialists.invalidateGlobalCatalog?.();
+}
+
 function invalidateCachedSpecialists(reads: Reads, workspaceId?: string): void {
   reads.specialistsVersion += 1;
+  invalidateGlobalSpecialists(reads);
   if (workspaceId) reads.cachedSpecialists.delete(workspaceId);
   else reads.cachedSpecialists.clear();
+}
+
+function readSupportsProjectOnly(reads: Reads, epoch: number): Promise<boolean> {
+  if (reads.cachedSupportsProjectOnly?.epoch === epoch) {
+    return reads.cachedSupportsProjectOnly.promise;
+  }
+  const promise = appClient.specialists.supportsProjectOnly
+    ? appClient.specialists.supportsProjectOnly().catch(() => false)
+    : Promise.resolve(false);
+  reads.cachedSupportsProjectOnly = { epoch, promise };
+  return promise;
+}
+
+function readGlobalSpecialists(
+  reads: Reads,
+  epoch: number,
+  forceRefresh: boolean,
+  listCatalog: NonNullable<typeof appClient.specialists.listCatalog>,
+): { promise: Promise<SpecialistCatalog>; fromCache: boolean } {
+  const cached =
+    !forceRefresh && reads.cachedGlobalSpecialists?.epoch === epoch
+      ? reads.cachedGlobalSpecialists
+      : null;
+  if (cached) {
+    return {
+      fromCache: true,
+      promise: Promise.resolve({
+        specialists: [...cached.specialists],
+        importDiagnostics: cached.importDiagnostics ? [...cached.importDiagnostics] : undefined,
+      }),
+    };
+  }
+  const version = reads.globalSpecialistsVersion;
+  if (
+    reads.globalSpecialistsInFlight?.epoch === epoch &&
+    reads.globalSpecialistsInFlight.version === version
+  ) {
+    return { fromCache: false, promise: reads.globalSpecialistsInFlight.promise };
+  }
+  if (forceRefresh) appClient.specialists.invalidateGlobalCatalog?.();
+  const promise = listCatalog.call(appClient.specialists);
+  const entry: GlobalSpecialistsInFlight = { epoch, version, promise };
+  reads.globalSpecialistsInFlight = entry;
+  void promise.finally(() => {
+    if (reads.globalSpecialistsInFlight === entry) {
+      reads.globalSpecialistsInFlight = null;
+    }
+  });
+  return { fromCache: false, promise };
 }
 type CatalogAction =
   | ReturnType<typeof workspaceCatalogRequested>
@@ -200,6 +268,8 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
   const cachedSpecialists = cachedSpecEntry?.epoch === epoch ? cachedSpecEntry : null;
   const settingsVersionAtStart = reads.settingsVersion;
   const specialistsVersionAtStart = reads.specialistsVersion;
+  const globalSpecialistsVersionAtStart = reads.globalSpecialistsVersion;
+  let fetchedGlobalSpecialists: SpecialistCatalog | null = null;
   const updates: WorkspaceCatalogUpdate[] = [];
   reads.pending.set(workspaceId, updates);
   let active = true;
@@ -239,9 +309,35 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
                     : undefined,
                 })
               : appClient.specialists.listCatalog
-                ? appClient.specialists.listCatalog(undefined, workspaceId, {
-                    includeProject: true,
-                  })
+                ? (async () => {
+                    const listCatalog = appClient.specialists.listCatalog;
+                    if (!listCatalog) {
+                      return {
+                        specialists: await appClient.specialists.list(undefined, workspaceId),
+                        importDiagnostics: undefined,
+                      };
+                    }
+                    const canProjectOnly = await readSupportsProjectOnly(reads, epoch);
+                    if (!canProjectOnly) {
+                      return listCatalog.call(appClient.specialists, undefined, workspaceId, {
+                        includeProject: true,
+                      });
+                    }
+                    const globalRead = readGlobalSpecialists(
+                      reads,
+                      epoch,
+                      forceRefresh,
+                      listCatalog,
+                    );
+                    const [globalCatalog, projectCatalog] = await Promise.all([
+                      globalRead.promise,
+                      listCatalog.call(appClient.specialists, undefined, workspaceId, {
+                        projectOnly: true,
+                      }),
+                    ]);
+                    if (!globalRead.fromCache) fetchedGlobalSpecialists = globalCatalog;
+                    return mergeSpecialistCatalogs(globalCatalog, projectCatalog);
+                  })()
                 : appClient.specialists
                     .list(undefined, workspaceId)
                     .then((specialists) => ({ specialists, importDiagnostics: undefined }))
@@ -319,6 +415,20 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
         reads.settingsVersion === settingsVersionAtStart
       ) {
         reads.cachedSettings = { epoch, settings: [...snapshot.settings] };
+      }
+      if (
+        resources.has('specialists') &&
+        fetchedGlobalSpecialists &&
+        reads.globalSpecialistsVersion === globalSpecialistsVersionAtStart
+      ) {
+        const globalCatalog = fetchedGlobalSpecialists as SpecialistCatalog;
+        reads.cachedGlobalSpecialists = {
+          epoch,
+          specialists: [...globalCatalog.specialists],
+          importDiagnostics: globalCatalog.importDiagnostics
+            ? [...globalCatalog.importDiagnostics]
+            : undefined,
+        };
       }
       if (
         resources.has('specialists') &&
@@ -571,6 +681,7 @@ function* watchReconnects(reads: Reads, seen: Set<string>) {
       reads.fromEnsure.clear();
       reads.explicit.clear();
       resetSettingsCache(reads);
+      reads.cachedSupportsProjectOnly = null;
       invalidateCachedSpecialists(reads);
       invalidateProviderDiscovery();
       yield* put(workspaceCatalogInvalidated(true));
@@ -582,6 +693,7 @@ function* watchReconnects(reads: Reads, seen: Set<string>) {
 }
 
 export function* workspaceCatalogSaga() {
+  appClient.specialists.invalidateGlobalCatalog?.();
   const reads: Reads = {
     queued: new Map(),
     pending: new Map(),
@@ -589,10 +701,14 @@ export function* workspaceCatalogSaga() {
     explicit: new Set(),
     cachedSettings: null,
     cachedSpecialists: new Map(),
+    cachedGlobalSpecialists: null,
+    globalSpecialistsInFlight: null,
+    cachedSupportsProjectOnly: null,
     settingsVersion: 0,
     maxSettingsRevision: null,
     sawUnversionedSettingsEvent: false,
     specialistsVersion: 0,
+    globalSpecialistsVersion: 0,
   };
   const seen = new Set<string>();
   yield* takeSingleFlightInContext(
@@ -652,6 +768,7 @@ export function* workspaceCatalogSaga() {
     reads.fromEnsure.clear();
     reads.explicit.clear();
     resetSettingsCache(reads);
+    reads.cachedSupportsProjectOnly = null;
     invalidateCachedSpecialists(reads);
     invalidateProviderDiscovery();
     const mounted = yield* selectMountedWorkspaceIds.effect();

@@ -254,6 +254,7 @@ function* refetchSpecialists(context: ListContext, reportFailure = false) {
   try {
     let accepted: boolean;
     if (appClient.specialists.listCatalog) {
+      appClient.specialists.invalidateGlobalCatalog?.();
       const catalog = yield* call([appClient.specialists, appClient.specialists.listCatalog]);
       if (
         generation !== context.generation ||

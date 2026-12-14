@@ -43,6 +43,8 @@ interface HostCapabilities {
   remoteAgentSkills?: 1;
   /** `agent.importableSessions.list` / `agent.importSession`: New Workspace → Import a session. */
   sessionImport?: 1;
+  /** `specialist.list` `projectOnly: true`: project-tier specialists and diagnostics only (PROTOCOL §5.11). */
+  specialistProjectOnly?: 1;
   /** Conversation goal: `/goal`, `agent.setGoal`, `goal` on sessions (PROTOCOL `methods/agents.md`). */
   conversationGoal?: 1;
   /** Agent steer: `priority: "steer"`, `AgentLite.steerable` (PROTOCOL `methods/agents.md` "Steering a running turn"). */
@@ -125,6 +127,7 @@ export function parsePrincipalSnapshot(hello: unknown, value: unknown): Principa
     ...(bag.remoteScripts === 1 ? { remoteScripts: 1 as const } : {}),
     ...(bag.remoteAgentSkills === 1 ? { remoteAgentSkills: 1 as const } : {}),
     ...(bag.sessionImport === 1 ? { sessionImport: 1 as const } : {}),
+    ...(bag.specialistProjectOnly === 1 ? { specialistProjectOnly: 1 as const } : {}),
     ...(bag.conversationGoal === 1 ? { conversationGoal: 1 as const } : {}),
     ...(bag.agentSteer === 1 ? { agentSteer: 1 as const } : {}),
     ...(bag.remoteSetupRetry === 1 ? { remoteSetupRetry: 1 as const } : {}),

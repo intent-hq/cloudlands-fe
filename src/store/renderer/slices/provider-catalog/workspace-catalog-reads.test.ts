@@ -1066,4 +1066,263 @@ describe('workspace catalog host probes through live clients', () => {
     await settle();
     expect(settingsCalls()).toHaveLength(3);
   });
+
+  it('caches the global specialist catalog once per connection across distinct workspaces and merges project overrides, aliases, and diagnostics', async () => {
+    const specialistCalls = () => backend.requests.filter((r) => r.method === 'specialist.list');
+    const globalCalls = () =>
+      specialistCalls().filter(
+        (r) =>
+          !(r.params as { projectOnly?: boolean; includeProject?: boolean } | undefined)
+            ?.projectOnly,
+      );
+    const projectOnlyCalls = () =>
+      specialistCalls().filter(
+        (r) => (r.params as { projectOnly?: boolean } | undefined)?.projectOnly === true,
+      );
+
+    backend.onRequest('client.hello', () => ({
+      server: { capabilities: { specialistProjectOnly: 1 } },
+    }));
+    backend.onRequest('specialist.list', (params: unknown) => {
+      const { workspaceId, projectOnly } = (params ?? {}) as {
+        workspaceId?: string;
+        projectOnly?: boolean;
+      };
+      if (!projectOnly) {
+        return {
+          specialists: [
+            {
+              id: 'developer',
+              name: 'Bundled Dev',
+              description: '',
+              source: 'bundled',
+              aliases: ['dev'],
+            },
+            {
+              id: 'reviewer',
+              name: 'User Reviewer',
+              description: '',
+              source: 'user',
+              importedFrom: 'claude-code',
+              path: '/home/u/.claude/agents/reviewer.md',
+            },
+            {
+              id: 'alias-target',
+              name: 'User Alias Import',
+              description: '',
+              source: 'user',
+              importedFrom: 'claude-code',
+              path: '/home/u/.claude/agents/alias-target.md',
+            },
+          ],
+          importDiagnostics: [
+            {
+              path: '/home/u/.claude/agents/bad-user.md',
+              source: 'user',
+              code: 'invalid',
+              message: 'bad user file',
+            },
+          ],
+        };
+      }
+      if (workspaceId === 'ws-a') {
+        return {
+          specialists: [
+            {
+              id: 'developer',
+              name: 'Project A Dev',
+              description: '',
+              source: 'project',
+              path: '/ws-a/.intent/specialists/developer.md',
+              aliases: ['alias-target'],
+            },
+            {
+              id: 'reviewer',
+              name: 'Project A Reviewer',
+              description: '',
+              source: 'project',
+              importedFrom: 'claude-code',
+              path: '/ws-a/.claude/agents/reviewer.md',
+            },
+          ],
+          importDiagnostics: [
+            {
+              path: '/ws-a/.claude/agents/bad-a.md',
+              source: 'project',
+              code: 'invalid',
+              message: 'bad project A file',
+            },
+          ],
+        };
+      }
+      return { specialists: [] };
+    });
+
+    // Concurrent cold mounts of ws-a and ws-b share ONE global specialist.list call.
+    store.dispatch(workspaceMounted('ws-a'));
+    store.dispatch(workspaceMounted('ws-b'));
+    await settle();
+    expect(globalCalls()).toEqual([{ method: 'specialist.list', params: { limit: 500 } }]);
+    expect(projectOnlyCalls()).toEqual([
+      { method: 'specialist.list', params: { workspaceId: 'ws-a', projectOnly: true, limit: 500 } },
+      { method: 'specialist.list', params: { workspaceId: 'ws-b', projectOnly: true, limit: 500 } },
+    ]);
+
+    // ws-a merges project overrides over user/bundled, shadows alias-target, and combines diagnostics.
+    expect(
+      store.state.providerCatalog.byWorkspaceId?.['ws-a'].specialists.map((s) => [
+        s.id,
+        s.source,
+        s.name,
+      ]),
+    ).toEqual([
+      ['developer', 'project', 'Project A Dev'],
+      ['reviewer', 'project', 'Project A Reviewer'],
+    ]);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-a'].importDiagnostics).toEqual([
+      {
+        path: '/home/u/.claude/agents/bad-user.md',
+        source: 'user',
+        code: 'invalid',
+        message: 'bad user file',
+      },
+      {
+        path: '/ws-a/.claude/agents/bad-a.md',
+        source: 'project',
+        code: 'invalid',
+        message: 'bad project A file',
+      },
+      {
+        path: '/home/u/.claude/agents/reviewer.md',
+        source: 'user',
+        code: 'shadowed',
+        message: 'Another definition with this name takes precedence.',
+        specialistId: 'reviewer',
+        winnerPath: '/ws-a/.claude/agents/reviewer.md',
+      },
+      {
+        path: '/home/u/.claude/agents/alias-target.md',
+        source: 'user',
+        code: 'shadowed',
+        message: 'Another definition with this name takes precedence.',
+        specialistId: 'alias-target',
+        winnerPath: '/ws-a/.intent/specialists/developer.md',
+      },
+    ]);
+
+    // ws-b has no project overrides and gets the full global catalog cleanly.
+    expect(
+      store.state.providerCatalog.byWorkspaceId?.['ws-b'].specialists.map((s) => s.id),
+    ).toEqual(['developer', 'reviewer', 'alias-target']);
+
+    // Mounting a third distinct workspace ws-c sends ZERO extra global calls and only projectOnly for ws-c.
+    store.dispatch(workspaceMounted('ws-c'));
+    await settle();
+    expect(globalCalls()).toHaveLength(1);
+    expect(projectOnlyCalls()).toHaveLength(3);
+  });
+
+  it('invalidates the cached global specialist catalog on events, specialist settings, user mutations, reconnect, and connection change, with capability fallback', async () => {
+    const specialistCalls = () => backend.requests.filter((r) => r.method === 'specialist.list');
+    const globalCalls = () =>
+      specialistCalls().filter((r) => {
+        const p = (r.params ?? {}) as { projectOnly?: boolean; includeProject?: boolean };
+        return !p.projectOnly && !p.includeProject;
+      });
+    const includeProjectCalls = () =>
+      specialistCalls().filter(
+        (r) => (r.params as { includeProject?: boolean } | undefined)?.includeProject === true,
+      );
+
+    let supportsProjectOnly = true;
+    let globalVersion = 1;
+    backend.onRequest('client.hello', () => ({
+      server: { capabilities: supportsProjectOnly ? { specialistProjectOnly: 1 } : {} },
+    }));
+    backend.onRequest('specialist.list', (params: unknown) => {
+      const p = (params ?? {}) as { projectOnly?: boolean; includeProject?: boolean };
+      if (p.projectOnly) return { specialists: [] };
+      return {
+        specialists: [
+          {
+            id: `dev-v${globalVersion}`,
+            name: `Dev v${globalVersion}`,
+            description: '',
+            source: 'bundled',
+          },
+        ],
+      };
+    });
+
+    // Initial cold mount caches global v1.
+    store.dispatch(workspaceMounted('ws-1'));
+    await settle();
+    expect(globalCalls()).toHaveLength(1);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-1'].specialists[0].id).toBe('dev-v1');
+
+    // 1. specialists:changed invalidates global cache.
+    globalVersion = 2;
+    backend.pushEvent({
+      type: 'specialists:changed',
+      workspaceId: 'ws-1',
+      data: { workspaceId: 'ws-1' },
+    });
+    await settle();
+    expect(globalCalls()).toHaveLength(2);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-1'].specialists[0].id).toBe('dev-v2');
+
+    // 2. skills:changed invalidates global cache.
+    globalVersion = 3;
+    backend.pushEvent({
+      type: 'skills:changed',
+      workspaceId: 'ws-1',
+      data: { workspaceId: 'ws-1' },
+    });
+    await settle();
+    expect(globalCalls()).toHaveLength(3);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-1'].specialists[0].id).toBe('dev-v3');
+
+    // 3. specialist-affecting settings:changed invalidates global cache for next mount.
+    globalVersion = 4;
+    backend.pushEvent({
+      type: 'settings:changed',
+      workspaceId: '',
+      data: {
+        changes: [{ path: 'model.defaultProvider', value: 'codex', origin: 'file' }],
+        revision: 2,
+      },
+    });
+    await settle();
+    store.dispatch(workspaceMounted('ws-2'));
+    await settle();
+    expect(globalCalls()).toHaveLength(4);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-2'].specialists[0].id).toBe('dev-v4');
+
+    // 4. user-tier mutation invalidates global cache for next mount.
+    globalVersion = 5;
+    store.dispatch(workspaceCatalogSpecialistsInvalidated());
+    await settle();
+    store.dispatch(workspaceMounted('ws-3'));
+    await settle();
+    expect(globalCalls()).toHaveLength(5);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-3'].specialists[0].id).toBe('dev-v5');
+
+    // 5. reconnect re-checks capability and falls back to includeProject: true on an older daemon.
+    supportsProjectOnly = false;
+    globalVersion = 6;
+    backend.triggerReconnect();
+    await settle();
+    expect(includeProjectCalls().length).toBeGreaterThanOrEqual(3);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-1'].specialists[0].id).toBe('dev-v6');
+
+    // 6. connection change re-checks capability and resumes projectOnly: true on a capable daemon.
+    supportsProjectOnly = true;
+    globalVersion = 7;
+    const globalBeforeSwitch = globalCalls().length;
+    store.dispatch(hostExecutionConnectionChanged('capable-daemon'));
+    await settle();
+    // All 3 mounted workspaces share 1 global fetch on the new connection.
+    expect(globalCalls().length).toBe(globalBeforeSwitch + 1);
+    expect(store.state.providerCatalog.byWorkspaceId?.['ws-1'].specialists[0].id).toBe('dev-v7');
+  });
 });

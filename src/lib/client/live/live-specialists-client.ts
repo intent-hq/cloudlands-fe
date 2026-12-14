@@ -28,6 +28,7 @@ import {
   backendUnsubscribe,
   onBackendNotification,
   onBackendReconnected,
+  readBackendHello,
 } from './backend-transport';
 
 const logger = createLogger('LiveSpecialistsClient');
@@ -50,6 +51,27 @@ const MAX_CATALOG_PAGES = 100;
 type PagedSpecialistCatalog = SpecialistCatalog & { nextToken?: string | null };
 
 export class LiveSpecialistsClient implements SpecialistsClient {
+  private cachedGlobalCatalog: SpecialistCatalog | null = null;
+  private inFlightGlobalCatalog: Promise<SpecialistCatalog> | null = null;
+  private globalCatalogGeneration = 0;
+
+  invalidateGlobalCatalog(): void {
+    this.globalCatalogGeneration += 1;
+    this.cachedGlobalCatalog = null;
+    this.inFlightGlobalCatalog = null;
+  }
+
+  async supportsProjectOnly(): Promise<boolean> {
+    try {
+      const hello = await readBackendHello<{
+        server?: { capabilities?: { specialistProjectOnly?: unknown } };
+      }>();
+      return hello?.server?.capabilities?.specialistProjectOnly === 1;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Raw `specialist.list` fetch — throws on transport/daemon failure. The
    * public `list()` folds errors to an empty list (picker falls back to the
@@ -60,14 +82,62 @@ export class LiveSpecialistsClient implements SpecialistsClient {
   async listCatalog(
     provider?: string,
     workspaceId?: string,
-    options?: { includeProject?: boolean },
+    options?: { includeProject?: boolean; projectOnly?: boolean },
+  ): Promise<SpecialistCatalog> {
+    const isUnscopedGlobal =
+      !provider && !workspaceId && !options?.includeProject && !options?.projectOnly;
+    if (isUnscopedGlobal) {
+      if (this.cachedGlobalCatalog) {
+        return {
+          specialists: [...this.cachedGlobalCatalog.specialists],
+          importDiagnostics: this.cachedGlobalCatalog.importDiagnostics
+            ? [...this.cachedGlobalCatalog.importDiagnostics]
+            : undefined,
+        };
+      }
+      if (this.inFlightGlobalCatalog) {
+        return this.inFlightGlobalCatalog;
+      }
+    }
+    const generation = this.globalCatalogGeneration;
+    const read = this.fetchCatalog(provider, workspaceId, options);
+    if (!isUnscopedGlobal) return read;
+    const tracked = read.then((catalog) => {
+      if (this.globalCatalogGeneration === generation) {
+        this.cachedGlobalCatalog = {
+          specialists: [...catalog.specialists],
+          importDiagnostics: catalog.importDiagnostics ? [...catalog.importDiagnostics] : undefined,
+        };
+      }
+      return catalog;
+    });
+    this.inFlightGlobalCatalog = tracked;
+    tracked.then(
+      () => {
+        if (this.inFlightGlobalCatalog === tracked) this.inFlightGlobalCatalog = null;
+      },
+      () => {
+        if (this.inFlightGlobalCatalog === tracked) this.inFlightGlobalCatalog = null;
+      },
+    );
+    return tracked;
+  }
+
+  private async fetchCatalog(
+    provider?: string,
+    workspaceId?: string,
+    options?: { includeProject?: boolean; projectOnly?: boolean },
   ): Promise<SpecialistCatalog> {
     // Preview context belongs to this request; global subscriptions keep
     // using the daemon's default context rather than the last picker choice.
     const scope = {
       ...(provider ? { provider } : {}),
       ...(workspaceId ? { workspaceId } : {}),
-      ...(options?.includeProject ? { includeProject: true } : {}),
+      ...(options?.projectOnly
+        ? { projectOnly: true }
+        : options?.includeProject
+          ? { includeProject: true }
+          : {}),
     };
     // Daemons with `boundedReads` page the catalog (PROTOCOL §5.11 "Catalog
     // list pages"); follow `nextToken` to assemble all of it. Older daemons
@@ -214,6 +284,7 @@ export class LiveSpecialistsClient implements SpecialistsClient {
     // coalescing bursts into one `specialist.list` call.
     const removeNotificationListener = onBackendNotification((n) => {
       if ((n.method === 'specialists:changed' || n.method === 'skills:changed') && !disposed) {
+        this.invalidateGlobalCatalog();
         if (debounceTimer !== undefined) clearTimeout(debounceTimer);
         debounceTimer = setTimeout(() => {
           debounceTimer = undefined;
@@ -228,6 +299,7 @@ export class LiveSpecialistsClient implements SpecialistsClient {
     // the outage (#609). Mirrors `live-git-client.ts`.
     const offReconnect = onBackendReconnected(() => {
       if (disposed) return;
+      this.invalidateGlobalCatalog();
       subscriptionId = undefined;
       void doSubscribe();
       // Cancel any pending debounced refetch so the reconnect refetch is the
@@ -242,6 +314,7 @@ export class LiveSpecialistsClient implements SpecialistsClient {
 
     return () => {
       disposed = true;
+      this.invalidateGlobalCatalog();
       if (debounceTimer !== undefined) {
         clearTimeout(debounceTimer);
         debounceTimer = undefined;
@@ -274,6 +347,7 @@ export class LiveSpecialistsClient implements SpecialistsClient {
     if (scope === 'project' && workspaceId) params.workspaceId = workspaceId;
 
     const result = await backendRequest<{ specialist: SpecialistDef }>('specialist.create', params);
+    this.invalidateGlobalCatalog();
     return result.specialist;
   }
 
@@ -299,6 +373,7 @@ export class LiveSpecialistsClient implements SpecialistsClient {
     if (scope === 'project' && workspaceId) params.workspaceId = workspaceId;
 
     const result = await backendRequest<{ specialist: SpecialistDef }>('specialist.edit', params);
+    this.invalidateGlobalCatalog();
     return result.specialist;
   }
 
@@ -315,7 +390,9 @@ export class LiveSpecialistsClient implements SpecialistsClient {
     if (workspacePath) params.workspacePath = workspacePath;
     if (scope === 'project' && workspaceId) params.workspaceId = workspaceId;
 
-    return await backendRequest<{ success: true }>('specialist.delete', params);
+    const result = await backendRequest<{ success: true }>('specialist.delete', params);
+    this.invalidateGlobalCatalog();
+    return result;
   }
 }
 

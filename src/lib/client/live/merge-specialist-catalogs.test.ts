@@ -1,0 +1,176 @@
+import { describe, expect, it } from 'vitest';
+import type { SpecialistCatalog, SpecialistDef } from '../app-client';
+import { mergeSpecialistCatalogs } from './merge-specialist-catalogs';
+
+const makeDef = (overrides: Partial<SpecialistDef> & { id: string }): SpecialistDef => ({
+  name: overrides.id,
+  description: '',
+  source: 'bundled',
+  ...overrides,
+});
+
+describe('mergeSpecialistCatalogs', () => {
+  it('reuses global specialists and diagnostics when project catalog is empty', () => {
+    const globalCatalog: SpecialistCatalog = {
+      specialists: [makeDef({ id: 'developer' })],
+      importDiagnostics: [
+        {
+          path: '/home/u/.claude/agents/bad.md',
+          source: 'user',
+          code: 'invalid',
+          message: 'bad',
+        },
+      ],
+    };
+
+    const merged = mergeSpecialistCatalogs(globalCatalog, { specialists: [] });
+
+    expect(merged).toEqual(globalCatalog);
+    expect(merged.specialists).not.toBe(globalCatalog.specialists);
+  });
+
+  it('merges native overrides with project > user > bundled precedence in sorted id order', () => {
+    const globalCatalog: SpecialistCatalog = {
+      specialists: [
+        makeDef({ id: 'developer', name: 'User Dev', source: 'user', path: '/u/developer.md' }),
+        makeDef({ id: 'verifier', name: 'Bundled Verifier', source: 'bundled' }),
+      ],
+    };
+    const projectCatalog: SpecialistCatalog = {
+      specialists: [
+        makeDef({ id: 'alpha', name: 'Project Alpha', source: 'project', path: '/p/alpha.md' }),
+        makeDef({
+          id: 'developer',
+          name: 'Project Dev',
+          source: 'project',
+          path: '/p/developer.md',
+        }),
+      ],
+    };
+
+    const merged = mergeSpecialistCatalogs(globalCatalog, projectCatalog);
+
+    expect(merged.specialists.map((s) => [s.id, s.source, s.name])).toEqual([
+      ['alpha', 'project', 'Project Alpha'],
+      ['developer', 'project', 'Project Dev'],
+      ['verifier', 'bundled', 'Bundled Verifier'],
+    ]);
+    expect(merged.importDiagnostics).toBeUndefined();
+  });
+
+  it('shadows user Claude imports matched by project native ids, aliases, or project imports and combines diagnostics', () => {
+    const globalCatalog: SpecialistCatalog = {
+      specialists: [
+        makeDef({ id: 'spec-writer', aliases: ['coordinator'], source: 'bundled' }),
+        makeDef({
+          id: 'review-bot',
+          source: 'user',
+          importedFrom: 'claude-code',
+          path: '/home/u/.claude/agents/review-bot.md',
+        }),
+        makeDef({
+          id: 'aliased-bot',
+          source: 'user',
+          importedFrom: 'claude-code',
+          path: '/home/u/.claude/agents/aliased-bot.md',
+        }),
+        makeDef({
+          id: 'shared-import',
+          source: 'user',
+          importedFrom: 'claude-code',
+          path: '/home/u/.claude/agents/shared-import.md',
+        }),
+        makeDef({
+          id: 'user-only-import',
+          source: 'user',
+          importedFrom: 'claude-code',
+          path: '/home/u/.claude/agents/user-only-import.md',
+        }),
+      ],
+      importDiagnostics: [
+        {
+          path: '/home/u/.claude/agents/bad-user.md',
+          source: 'user',
+          code: 'invalid',
+          message: 'user invalid',
+        },
+      ],
+    };
+
+    const projectCatalog: SpecialistCatalog = {
+      specialists: [
+        makeDef({
+          id: 'review-bot',
+          name: 'Project Native Review Bot',
+          source: 'project',
+          path: '/proj/.intent/specialists/review-bot.md',
+          aliases: ['aliased-bot'],
+        }),
+        makeDef({
+          id: 'shared-import',
+          name: 'Project Shared Import',
+          source: 'project',
+          importedFrom: 'claude-code',
+          path: '/proj/.claude/agents/shared-import.md',
+        }),
+      ],
+      importDiagnostics: [
+        {
+          path: '/proj/.claude/agents/coordinator.md',
+          source: 'project',
+          code: 'shadowed',
+          message: 'Another definition with this name takes precedence.',
+          specialistId: 'coordinator',
+        },
+      ],
+    };
+
+    const merged = mergeSpecialistCatalogs(globalCatalog, projectCatalog);
+
+    expect(merged.specialists.map((s) => [s.id, s.source, s.importedFrom ?? 'native'])).toEqual([
+      ['review-bot', 'project', 'native'],
+      ['shared-import', 'project', 'claude-code'],
+      ['spec-writer', 'bundled', 'native'],
+      ['user-only-import', 'user', 'claude-code'],
+    ]);
+    expect(merged.importDiagnostics).toEqual([
+      {
+        path: '/home/u/.claude/agents/bad-user.md',
+        source: 'user',
+        code: 'invalid',
+        message: 'user invalid',
+      },
+      {
+        path: '/proj/.claude/agents/coordinator.md',
+        source: 'project',
+        code: 'shadowed',
+        message: 'Another definition with this name takes precedence.',
+        specialistId: 'coordinator',
+      },
+      {
+        path: '/home/u/.claude/agents/review-bot.md',
+        source: 'user',
+        code: 'shadowed',
+        message: 'Another definition with this name takes precedence.',
+        specialistId: 'review-bot',
+        winnerPath: '/proj/.intent/specialists/review-bot.md',
+      },
+      {
+        path: '/home/u/.claude/agents/aliased-bot.md',
+        source: 'user',
+        code: 'shadowed',
+        message: 'Another definition with this name takes precedence.',
+        specialistId: 'aliased-bot',
+        winnerPath: '/proj/.intent/specialists/review-bot.md',
+      },
+      {
+        path: '/home/u/.claude/agents/shared-import.md',
+        source: 'user',
+        code: 'shadowed',
+        message: 'Another definition with this name takes precedence.',
+        specialistId: 'shared-import',
+        winnerPath: '/proj/.claude/agents/shared-import.md',
+      },
+    ]);
+  });
+});
