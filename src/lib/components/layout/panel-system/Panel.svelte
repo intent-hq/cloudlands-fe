@@ -25,6 +25,7 @@
   import {
     arePanelTabCachesEqual,
     getNextPanelTabCacheExpiryDelay,
+    getPanelTabsToRender,
     initializePanelTabCache,
     MAX_CACHED_INACTIVE_TABS,
     PANEL_TAB_CACHE_TTL_MS,
@@ -292,8 +293,9 @@
     return () => clearTimeout(timeout);
   });
 
-  // Get tabs that should be rendered (exist in panel AND are in cache)
-  let tabsToRender = $derived(panel.tabs.filter((tab) => cachedTabIds.has(tab.id)));
+  let tabsToRender = $derived(
+    getPanelTabsToRender(panel.tabs, cachedTabIds, panel.activeTabId, active),
+  );
 
   // Fresh workspace creation used to trigger a tab-bar slide-down animation via
   // an `initial-agent-pending` sessionStorage marker. The daemon-owned create
