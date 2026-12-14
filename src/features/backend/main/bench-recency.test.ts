@@ -25,7 +25,10 @@ it('previews only the newest unread direct reply and keeps status on a failed re
     'host',
     { request } as unknown as JsonRpcClient,
     ['ready', 'offline', 'read'].map((id) => ({
-      id, title: id, attention: id === 'read' ? 'none' : 'unread', statusMessage: 'Checking',
+      id,
+      title: id,
+      attention: id === 'read' ? 'none' : 'unread',
+      statusMessage: 'Checking',
     })),
     true,
     true,

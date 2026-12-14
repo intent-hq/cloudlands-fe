@@ -5994,7 +5994,10 @@ function registerConnectionsHandlers(): void {
     event: Electron.IpcMainInvokeEvent,
     id: string,
     workspaceId: string,
-    change: { type: 'read' } | { type: 'rename'; title: string } | { type: 'label'; label: string | null },
+    change:
+      | { type: 'read' }
+      | { type: 'rename'; title: string }
+      | { type: 'label'; label: string | null },
   ) => {
     const source = getBackendIdForWebContents(event.sender);
     const saved = await connectionsStore.list();
@@ -6015,7 +6018,9 @@ function registerConnectionsHandlers(): void {
         if (workspace.id !== workspaceId || workspace.attention === 'unread') return false;
         const { updateBenchRemoteRow } = await import('../../../main/machine-rail');
         updateBenchRemoteRow(id, workspaceId, (row) => ({
-          ...row, waiting: false, status: { ...row.status, attention: 'none' },
+          ...row,
+          waiting: false,
+          status: { ...row.status, attention: 'none' },
         }));
         return true;
       }
@@ -6044,7 +6049,9 @@ function registerConnectionsHandlers(): void {
         throw new Error('Workspace label was not saved');
       const { updateBenchRemoteRow } = await import('../../../main/machine-rail');
       updateBenchRemoteRow(id, workspaceId, (row) => ({
-        ...row, label, pinned: label === 'pinned',
+        ...row,
+        label,
+        pinned: label === 'pinned',
       }));
       return true;
     } finally {
@@ -6061,7 +6068,8 @@ function registerConnectionsHandlers(): void {
     CONNECTIONS.BENCH_MARK_READ,
     createValidatedHandler(
       BenchMarkReadSchema,
-      (event, { id, workspaceId }) => mutateBenchWorkspace(event, id, workspaceId, { type: 'read' }),
+      (event, { id, workspaceId }) =>
+        mutateBenchWorkspace(event, id, workspaceId, { type: 'read' }),
       CONNECTIONS.BENCH_MARK_READ,
     ),
   );

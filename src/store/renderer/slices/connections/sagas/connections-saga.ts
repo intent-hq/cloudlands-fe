@@ -1337,24 +1337,31 @@ function* loadBenchWorkspaces(
 async function markBenchRead([target]: ReturnType<typeof benchMarkReadRequested>['payload']) {
   const { connection, workspaceId, agentId, messageId } = target;
   if (connection) {
-    return (await getApi()?.invoke(CONNECTIONS.BENCH_MARK_READ, { id: connection, workspaceId })) === true;
+    return (
+      (await getApi()?.invoke(CONNECTIONS.BENCH_MARK_READ, { id: connection, workspaceId })) ===
+      true
+    );
   }
   const { appClient } = await import('$lib/client');
-  const result = agentId && messageId
-    ? await appClient.agents.markSeen({ workspaceId, agentId, messageId })
-    : await appClient.workspaces.markSeen(workspaceId);
+  const result =
+    agentId && messageId
+      ? await appClient.agents.markSeen({ workspaceId, agentId, messageId })
+      : await appClient.workspaces.markSeen(workspaceId);
   return result.success;
 }
 
 export function* connectionsSaga(): SagaGenerator<void> {
-  yield* takeEvery(benchMarkReadRequested.toString(), function* (action: ReturnType<typeof benchMarkReadRequested>) {
-    try {
-      const saved = yield* call(markBenchRead, action.payload);
-      yield* put(action.success(saved));
-    } catch (error) {
-      yield* put(action.failure(toError(error)));
-    }
-  });
+  yield* takeEvery(
+    benchMarkReadRequested.toString(),
+    function* (action: ReturnType<typeof benchMarkReadRequested>) {
+      try {
+        const saved = yield* call(markBenchRead, action.payload);
+        yield* put(action.success(saved));
+      } catch (error) {
+        yield* put(action.failure(toError(error)));
+      }
+    },
+  );
   yield* takeEvery(benchWorkspacesRequested.toString(), loadBenchWorkspaces);
   const pageHost = getPageHost();
   if (pageHost) {

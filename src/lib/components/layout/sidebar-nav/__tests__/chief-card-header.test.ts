@@ -58,7 +58,10 @@ describe('ChiefCard header', () => {
 
   it('closes and restores the last Bench chat without switching to a picker', async () => {
     const mountBench = () =>
-      render(ChiefCard, { props: {}, context: new Map([[desktopViewContext, () => desktopView('bench')]]) });
+      render(ChiefCard, {
+        props: {},
+        context: new Map([[desktopViewContext, () => desktopView('bench')]]),
+      });
     const first = mountBench();
     let nav = await screen.findByRole('navigation');
     await fireEvent.click(nav.querySelector('button.tab-close')!);
@@ -67,7 +70,9 @@ describe('ChiefCard header', () => {
     nav = await screen.findByRole('navigation');
     expect(nav.querySelector('.panel-tab')).toBeNull();
     expect(screen.queryByRole('combobox')).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: m.layout_panelEmptyState_reopenClosed_label() }));
+    await fireEvent.click(
+      screen.getByRole('button', { name: m.layout_panelEmptyState_reopenClosed_label() }),
+    );
     expect(nav.querySelector('[aria-current="page"]')?.textContent).toContain(threadTitle);
   });
 
@@ -75,7 +80,10 @@ describe('ChiefCard header', () => {
     const other = { ...makeChiefSession(), id: AgentId('other-chief'), name: 'Other thread' };
     appStore.dispatch(bulkUpsertSessions([other]));
     try {
-      render(ChiefCard, { props: {}, context: new Map([[desktopViewContext, () => desktopView('bench')]]) });
+      render(ChiefCard, {
+        props: {},
+        context: new Map([[desktopViewContext, () => desktopView('bench')]]),
+      });
       const nav = await screen.findByRole('navigation', {
         name: m.layout_chiefCard_threadPicker_ariaLabel(),
       });

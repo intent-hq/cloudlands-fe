@@ -10,7 +10,13 @@
   import { onDestroy, type Snippet } from 'svelte';
   const readView = useDesktopView();
   const benchWindow = $derived(readView().shell === 'bench');
-  import { faChevronDown, faPlus, faRotateLeft, faTrash, faXmark } from '@fortawesome/free-solid-svg-icons';
+  import {
+    faChevronDown,
+    faPlus,
+    faRotateLeft,
+    faTrash,
+    faXmark,
+  } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { m } from '$shared/paraglide/messages.js';
@@ -222,9 +228,8 @@
       hasAutoStartedRef = true;
       return;
     }
-    const threadToSelect = benchTabs && preferred && closedTabs.has(preferred.agentId)
-      ? openThreads[0]
-      : preferred;
+    const threadToSelect =
+      benchTabs && preferred && closedTabs.has(preferred.agentId) ? openThreads[0] : preferred;
     if (threadToSelect) {
       hasAutoStartedRef = true;
       const agentId = threadToSelect.agentId;

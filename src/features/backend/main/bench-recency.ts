@@ -47,12 +47,14 @@ async function unreadPreview(client: JsonRpcClient, workspaceId: string) {
   );
   const replies = (page?.agents ?? [])
     .filter((agent) => !agent.notificationsMuted && classifyAgentScope(agent) === 'topLevel')
-    .sort((a, b) =>
-      Number(deriveAgentHasUnread(b)) - Number(deriveAgentHasUnread(a)) ||
-      (Date.parse(b.lastActivity ?? '') || 0) - (Date.parse(a.lastActivity ?? '') || 0),
+    .sort(
+      (a, b) =>
+        Number(deriveAgentHasUnread(b)) - Number(deriveAgentHasUnread(a)) ||
+        (Date.parse(b.lastActivity ?? '') || 0) - (Date.parse(a.lastActivity ?? '') || 0),
     );
   for (const reply of replies) {
-    const text = cleanPreviewText(reply.lastAgentResponse ?? '') || cleanPreviewText(reply.digest ?? '');
+    const text =
+      cleanPreviewText(reply.lastAgentResponse ?? '') || cleanPreviewText(reply.digest ?? '');
     if (text) return text;
   }
 }
@@ -70,9 +72,10 @@ export async function rankBenchWorkspaces(
     title: workspace.title,
     label: workspace.label ?? null,
     waiting: workspace.attention === 'unread',
-    preview: includePreviews && workspace.attention === 'unread'
-      ? cleanPreviewText(workspace.statusMessage ?? '') || undefined
-      : undefined,
+    preview:
+      includePreviews && workspace.attention === 'unread'
+        ? cleanPreviewText(workspace.statusMessage ?? '') || undefined
+        : undefined,
     status: {
       displayStatus: workspace.displayStatus,
       activity: workspace.activity,

@@ -44,23 +44,25 @@ Opening any row requires `workspaces.open` and host confirmation. Provide a refr
 because the initial list may still be loading. Opening requires host confirmation.
 
 ```js
-const app = document.getElementById('app')
+const app = document.getElementById('app');
 async function refresh() {
-  const rows = await window.intentView.listWorkspaces()
-  app.replaceChildren()
+  const rows = await window.intentView.listWorkspaces();
+  app.replaceChildren();
   for (const row of rows) {
-    const button = document.createElement('button')
-    button.textContent = row.title
-    button.onclick = () => window.intentView.openWorkspace(row.id).catch(showError)
-    app.append(button)
+    const button = document.createElement('button');
+    button.textContent = row.title;
+    button.onclick = () => window.intentView.openWorkspace(row.id).catch(showError);
+    app.append(button);
   }
 }
-function showError(error) { app.textContent = error.message }
-const reload = document.createElement('button')
-reload.textContent = 'Refresh'
-reload.onclick = () => refresh().catch(showError)
-app.before(reload)
-reload.click()
+function showError(error) {
+  app.textContent = error.message;
+}
+const reload = document.createElement('button');
+reload.textContent = 'Refresh';
+reload.onclick = () => refresh().catch(showError);
+app.before(reload);
+reload.click();
 ```
 
 Only install from publishers you trust. Releases contain executable JavaScript.
