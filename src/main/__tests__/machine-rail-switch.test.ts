@@ -194,6 +194,7 @@ import { MACHINE_RAIL_MAX_SCRIMS, type MachineRailState } from '../../shared/typ
 import { registerChatWindow } from '../chat-window-identity';
 import { markTabWindow } from '../tab-window-identity';
 import {
+  initializeInstalledViews,
   coalesceMachineToLocal,
   loadMachineRailEnabled,
   openInvitedMachineInWindow,
@@ -202,6 +203,7 @@ import {
   selectMachineInFrame,
 } from '../machine-rail';
 import {
+  setCustomViewsEnabled,
   addMachineToFrame,
   getFrameMachinesAside,
   getMachineRailSession,
@@ -316,6 +318,28 @@ describe('a frame open on the local machine', () => {
     openFrame([{ id: 'local' }], 'local');
     await invoke(RAIL.READY, local());
     await invoke(RAIL.SHOWN, local());
+  });
+
+  it('only serves installed views to the shown trusted main frame with Labs enabled', async () => {
+    const handler = fakes.handlers.get(RAIL.INSTALLED_VIEWS)!;
+    const mainFrame = { url: 'app://workspaces/' };
+    const sender = Object.assign(local(), { mainFrame });
+    const list = (senderFrame = mainFrame) => handler({ sender, senderFrame }, { action: 'list' });
+    setCustomViewsEnabled(false);
+    await initializeInstalledViews('unused-test-view-store');
+    try {
+      await expect(list()).rejects.toThrow('enabled Labs');
+      setCustomViewsEnabled(true);
+      await expect(list()).resolves.toEqual({ views: [] });
+      await expect(list({ ...mainFrame })).rejects.toThrow('shown app renderer');
+      mainFrame.url = 'https://example.org/';
+      await expect(list()).rejects.toThrow('shown app renderer');
+      mainFrame.url = 'app://workspaces/';
+      fakes.shown.current = null;
+      await expect(list()).rejects.toThrow('shown app renderer');
+    } finally {
+      setCustomViewsEnabled(false);
+    }
   });
 
   it('serves the local machine from a view, never from the frame page', async () => {
