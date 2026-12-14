@@ -2,16 +2,7 @@
   import { Button } from '$lib/components/ui/button';
   let chiefMountCount = 0;
   import { SvelteSet } from 'svelte/reactivity';
-  const closedByOwner = new Map<string, SvelteSet<string>>();
-
-  function closedFor(owner: string) {
-    let tabs = closedByOwner.get(owner);
-    if (!tabs) {
-      tabs = new SvelteSet<string>();
-      closedByOwner.set(owner, tabs);
-    }
-    return tabs;
-  }
+  import { safeLocalStorage } from '$lib/utils/safe-storage';
 </script>
 
 <script lang="ts">
@@ -147,7 +138,17 @@
   const owner = appStore.createSelector((state) =>
     JSON.stringify([state.connections.windowBackendId, state.principal.snapshot?.principal.id]),
   )();
-  const closedTabs = $derived(closedFor($owner));
+  const closedKey = $derived(`bench:closed-assistant-tabs:${$owner}`);
+  const closedTabs = $derived.by(() => {
+    const saved = safeLocalStorage.getJSON<unknown>(closedKey);
+    return new SvelteSet<string>(
+      Array.isArray(saved) ? saved.filter((id) => typeof id === 'string') : [],
+    );
+  });
+
+  function reopenTab(id: string) {
+    if (benchTabs && closedTabs.delete(id)) safeLocalStorage.setJSON(closedKey, [...closedTabs]);
+  }
   const lastClosed = $derived(
     Array.from(closedTabs).findLast((id) => $chiefThreads$.some((thread) => thread.agentId === id)),
   );
@@ -158,6 +159,7 @@
     const index = openThreads.findIndex((thread) => thread.agentId === id);
     const next = openThreads[index + 1] ?? openThreads[index - 1];
     closedTabs.add(id);
+    safeLocalStorage.setJSON(closedKey, [...closedTabs]);
     if (id === activeAgentId && next) handleThreadChange(next.agentId);
   }
   let contextUsageMenu = $state<Snippet>();
@@ -316,7 +318,7 @@
 
   function handleThreadChange(value: string | string[]) {
     if (typeof value === 'string') {
-      closedTabs.delete(value);
+      reopenTab(value);
       selectedAgentId = value;
       appStore.dispatch(setChiefActiveAgentId(value));
       appStore.dispatch(setActiveAgentId(CHIEF_WORKSPACE_ID, value));
@@ -340,7 +342,7 @@
     ensureChiefWorkspaceRegistered();
     const reusedAgentId = threadStarter.start();
     if (reusedAgentId) {
-      closedTabs.delete(reusedAgentId);
+      reopenTab(reusedAgentId);
       selectedAgentId = reusedAgentId;
     }
   }
