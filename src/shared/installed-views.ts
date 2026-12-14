@@ -9,7 +9,7 @@ const id = z
         value,
       ) && !/^(com|lpt)[0-9]$/.test(value),
   );
-export const viewRepositorySchema = z
+const viewRepositorySchema = z
   .string()
   .max(256)
   .regex(/^https:\/\/github\.com\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/?$/i);
