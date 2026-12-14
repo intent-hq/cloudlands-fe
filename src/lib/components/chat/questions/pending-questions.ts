@@ -40,6 +40,13 @@ function questionsOf(message: AgentMessage): Question[] {
     .filter((q): q is Question => q !== null);
 }
 
+/** True while any `resource` block on `message` is still an unloaded `bodyOmitted` stub. */
+export function hasOmittedResourceBlock(message: AgentMessage): boolean {
+  return (message.contentBlocks ?? []).some(
+    (block) => block.type === 'resource' && block.bodyOmitted === true,
+  );
+}
+
 /**
  * True when a user row in `messages` carries the wizard's answer tag naming
  * `messageId`. Bridges the window between the user hitting Send (the
@@ -106,6 +113,7 @@ export function derivePendingQuestions(
   if (marker.kind === 'set') {
     const marked = messages.find((message) => message.id === marker.messageId);
     if (!marked || marked.role !== 'assistant' || marked.isStreaming) return null;
+    if (hasOmittedResourceBlock(marked)) return null;
     if (isQuestionSetAnswered(messages, marker.messageId)) return null;
     if (isQuestionSetAnsweredInQueue(queuedMessages, marker.messageId)) return null;
     const questions = questionsOf(marked);
@@ -121,6 +129,7 @@ export function derivePendingQuestions(
     const msg = messages[i];
     if (msg.role === 'system') continue;
     if (msg.role !== 'assistant' || msg.isStreaming) return null;
+    if (hasOmittedResourceBlock(msg)) return null;
     if (isQuestionSetAnsweredInQueue(queuedMessages, msg.id)) return null;
     const questions = questionsOf(msg);
     return questions.length > 0 ? { messageId: msg.id, questions } : null;
@@ -162,7 +171,8 @@ export function sessionHasPendingQuestion(session: AgentSession): boolean {
   const marker = classifyPendingQuestionMarker(session.metadata?.pendingQuestionsMessageId);
   if (marker.kind !== 'set') return false;
   const messages = session.messages ?? [];
-  if (messages.some((message) => message.id === marker.messageId)) return false;
+  const marked = messages.find((message) => message.id === marker.messageId);
+  if (marked && !hasOmittedResourceBlock(marked)) return false;
   if (isQuestionSetAnswered(messages, marker.messageId)) return false;
   return !isQuestionMessageDismissed(session.metadata, marker.messageId);
 }

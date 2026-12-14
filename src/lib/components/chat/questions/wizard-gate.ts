@@ -14,6 +14,7 @@ import { hydrateMessageContent, hydrateMessagesContent } from '../block-hydratio
 import {
   classifyPendingQuestionMarker,
   derivePendingQuestions,
+  hasOmittedResourceBlock,
   isQuestionSetAnswered,
   isQuestionSetAnsweredInQueue,
   type PendingQuestionSet,
@@ -132,6 +133,7 @@ function hasTerminalQuestionContent(message: AgentMessage): boolean {
     message.role === 'assistant' &&
     message.provisional !== true &&
     message.isStreaming !== true &&
+    !hasOmittedResourceBlock(message) &&
     (message.contentBlocks ?? []).some((block) => getQuestionFromResourceBlock(block) !== null)
   );
 }
