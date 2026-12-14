@@ -15,7 +15,7 @@
  * Dependency-light by design: no store imports — components own dispatching.
  */
 
-import type { ContentBlock } from '$shared/types';
+import type { AgentMessage, ContentBlock } from '$shared/types';
 import type {
   HydratedBlockEntry,
   HydratedBlockTruncation,
@@ -177,4 +177,48 @@ export function isHydrationPending(
   return blockIds.some(
     (blockId) => hydrated[hydratedBlockKey(messageId, blockId)]?.status === 'loading',
   );
+}
+
+/** Merge cached full blocks into a message, returning the original reference if unchanged. */
+export function hydrateMessageContent(
+  message: AgentMessage,
+  hydrated: Record<string, HydratedBlockEntry> | undefined,
+): AgentMessage {
+  if (!message.contentBlocks?.length || !hydrated) return message;
+  const merged = mergeHydratedContent(message.contentBlocks, message.id, hydrated);
+  return merged === message.contentBlocks ? message : { ...message, contentBlocks: merged };
+}
+
+/** Merge cached full blocks across a message list, preserving array identity when unchanged. */
+export function hydrateMessagesContent(
+  messages: readonly AgentMessage[],
+  hydrated: Record<string, HydratedBlockEntry> | undefined,
+): readonly AgentMessage[] {
+  if (!hydrated || messages.length === 0 || Object.keys(hydrated).length === 0) return messages;
+  let changed = false;
+  const next = messages.map((message) => {
+    const merged = hydrateMessageContent(message, hydrated);
+    if (merged !== message) changed = true;
+    return merged;
+  });
+  return changed ? next : messages;
+}
+
+/** Omitted `resource` stub ids on `message` that have not yet been requested (not loading/loaded/error). */
+export function unrequestedOmittedResourceBlockIds(
+  message: AgentMessage | undefined,
+  hydrated: Record<string, HydratedBlockEntry> | undefined,
+): string[] {
+  if (!message || message.role !== 'assistant' || message.isStreaming || !message.contentBlocks) {
+    return [];
+  }
+  const ids: string[] = [];
+  for (const block of message.contentBlocks) {
+    if (block.type !== 'resource' || block.bodyOmitted !== true || typeof block.id !== 'string') {
+      continue;
+    }
+    if (hydrated?.[hydratedBlockKey(message.id, block.id)] !== undefined) continue;
+    ids.push(block.id);
+  }
+  return ids;
 }

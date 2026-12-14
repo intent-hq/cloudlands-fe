@@ -1422,4 +1422,44 @@ describe('indicator predicate stays marker-driven for out-of-view agents', () =>
     delete absent.agentSessions.byAgentId[AGENT_ID];
     expect(deriveAgentHasPendingQuestion(absent, AGENT_ID, [])).toBe(false);
   });
+
+  it('restores a pending question wizard when an omitted resource stub is hydrated', () => {
+    const stubbedMarked = assistantMessage(
+      [
+        { type: 'text', id: 'msg-marked:0', text: 'Audit update' },
+        { type: 'resource', id: 'msg-marked:1', bodyOmitted: true },
+      ],
+      { id: 'msg-marked' },
+    );
+    const beforeHydration = stateWith(
+      makeStoredSession({
+        messages: [stubbedMarked],
+        metadata: { pendingQuestionsMessageId: 'msg-marked' },
+      }),
+    );
+    expect(deriveWizardPendingQuestions(beforeHydration, AGENT_ID, [stubbedMarked])).toBeNull();
+    expect(deriveAgentHasPendingQuestion(beforeHydration, AGENT_ID, [stubbedMarked])).toBe(true);
+
+    const afterHydration = {
+      ...beforeHydration,
+      chatState: {
+        byAgentId: {
+          [AGENT_ID]: {
+            hydratedBlocks: {
+              'msg-marked|msg-marked:1': {
+                status: 'loaded' as const,
+                seq: 1,
+                block: { ...questionBlock(), id: 'msg-marked:1' },
+              },
+            },
+          },
+        },
+      },
+    } as unknown as StoreState;
+    expect(deriveWizardPendingQuestions(afterHydration, AGENT_ID, [stubbedMarked])).toEqual({
+      messageId: 'msg-marked',
+      questions: [QUESTION],
+    });
+    expect(deriveAgentHasPendingQuestion(afterHydration, AGENT_ID, [stubbedMarked])).toBe(true);
+  });
 });

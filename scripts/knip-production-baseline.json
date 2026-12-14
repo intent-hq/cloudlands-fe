@@ -2846,9 +2846,6 @@
       "RepositoryAvailability",
       "RepositoryCapability"
     ],
-    "src/shared/types/resource-block-identity.ts": [
-      "ResourceBlockContents"
-    ],
     "src/shared/utils/message-dedup.ts": [
       "AgentSessionMessageMergeResult"
     ],

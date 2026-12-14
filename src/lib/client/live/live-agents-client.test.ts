@@ -3076,6 +3076,41 @@ describe('LiveAgentsClient reads thread daemon activity flags (PROTOCOL §5.5)',
     );
   });
 
+  it('getMessageBlock and getMessageBlockPage accept standalone resource blocks', async () => {
+    const resourceBlock = {
+      type: 'resource',
+      id: 'msg-1:4',
+      resource: {
+        uri: 'intent://question/tar-0123456789ab',
+        mimeType: 'application/vnd.intent.question+json',
+        text: '{"attachmentId":"tar-0123456789ab","header":"Next"}',
+      },
+    };
+    backend.onRequest('agent.getMessageBlock', () => ({
+      block: resourceBlock,
+      truncated: false,
+      field: null,
+      encoding: null,
+      totalBytes: null,
+      nextOffset: null,
+    }));
+    const client = new LiveAgentsClient();
+
+    await expect(client.getMessageBlock('agent-1', 'msg-1', 'msg-1:4', 'ws-1')).resolves.toEqual(
+      resourceBlock,
+    );
+    await expect(
+      client.getMessageBlockPage('agent-1', 'msg-1', 'msg-1:4', 'ws-1'),
+    ).resolves.toEqual({
+      block: resourceBlock,
+      truncated: false,
+      field: null,
+      encoding: null,
+      totalBytes: null,
+      nextOffset: null,
+    });
+  });
+
   it('getMessageBlock propagates daemon -32602 rejections (unknown ids)', async () => {
     backend.onRequest('agent.getMessageBlock', () => {
       throw new BackendError(buildErrorPayload('INVALID_PARAMS', 'unknown block id: msg-1:99'));
