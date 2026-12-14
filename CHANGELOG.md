@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.467.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.467.7...v2.467.8) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** accept resource blocks in getMessageBlock and hydrate resource gates ([#5859](https://github.com/intent-hq/cloudlands-fe/issues/5859)) ([62b4e6c](https://github.com/intent-hq/cloudlands-fe/commit/62b4e6cc383ee06ac17e757409c14a5e2e867fd9))
+
 ## [2.467.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.467.6...v2.467.7) (2026-12-14)
 
 
