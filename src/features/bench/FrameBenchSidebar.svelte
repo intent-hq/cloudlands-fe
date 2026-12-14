@@ -407,7 +407,7 @@
 
 <aside
   bind:this={sidebarElement}
-  class="relative z-10 flex h-full min-h-0 shrink-0 flex-col gap-2 bg-sidebar px-2 pb-2 text-foreground"
+  class="relative z-10 flex h-full min-h-0 shrink-0 flex-col gap-2 px-2 pb-2 text-foreground"
   style:width="{sidebarWidth}px"
   data-testid="frame-bench-sidebar"
 >
@@ -650,7 +650,7 @@
               {/if}
             </Button>
             <div
-              class="absolute top-0 right-0 bottom-0 flex items-center bg-sidebar pl-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+              class="flex w-0 shrink-0 items-center overflow-hidden opacity-0 transition-opacity group-focus-within:w-auto group-focus-within:opacity-100 group-hover:w-auto group-hover:opacity-100"
             >
               {#if storageKey}
                 <Button
