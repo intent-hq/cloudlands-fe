@@ -250,13 +250,15 @@ describe('panel banner', () => {
     const first = rawBanner('first');
     const replacement = rawBanner('replacement');
 
-    flushSync(() => contextRef.current!.register(first));
-    flushSync(() => contextRef.current!.register(replacement));
+    let unregisterFirst = () => {};
+    let unregisterReplacement = () => {};
+    flushSync(() => (unregisterFirst = contextRef.current!.register(first)));
+    flushSync(() => (unregisterReplacement = contextRef.current!.register(replacement)));
     // The deactivated tab's late cleanup must not clobber the newer banner.
-    flushSync(() => contextRef.current!.unregister(first));
+    flushSync(() => unregisterFirst());
     expect(banners().map((banner) => banner.textContent)).toEqual(['replacement']);
 
-    flushSync(() => contextRef.current!.unregister(replacement));
+    flushSync(() => unregisterReplacement());
     expect(banners()).toEqual([]);
   });
 });
