@@ -4766,11 +4766,16 @@
   $effect(() => {
     void dividerRelatchEpoch;
     void returnLandingEpoch;
+    const active = isActive;
     const snapshotPresent = $transcriptSnapshotMeta$ !== undefined;
     const awaitingSwitchBack = $awaitingSwitchBackSnapshot$;
     const hydration = $transcriptHydration$;
     const historyPending = $initialHistoryPending$;
-    if (!agentId || latchedDividerSessionAgentId === agentId) return;
+    if (!active || !agentId || latchedDividerSessionAgentId === agentId) return;
+    // Wait for the activation effect below to classify an inactive → active
+    // transition and arm `pendingReturnLanding` before latching from the
+    // current transcript.
+    if (wasActiveForReturn !== active) return;
     // A retained switch-back keeps the cached transcript painted while
     // reopening its closed subscription; wait until the gate has armed and
     // cleared (or the fresh snapshot landed) so the divider latches from the
@@ -5112,7 +5117,7 @@
   let returnLandingTimers: ReturnType<typeof setTimeout>[] = [];
   let returnLandingRestoreFrame: number | null = null;
   let returnLandingEpoch = $state(0);
-  let wasActiveForReturn = untrack(() => isActive);
+  let wasActiveForReturn = $state(untrack(() => isActive));
   let hasActivatedForReturn = untrack(() => isActive);
   const initialMountedAgentId = untrack(() => agentId);
   let deactivatedAt: number | null = null;
@@ -5182,7 +5187,8 @@
         cancelReturnLanding();
         return;
       }
-      if (!hasActivatedForReturn) {
+      const isFirstActivation = !hasActivatedForReturn;
+      if (isFirstActivation) {
         hasActivatedForReturn = true;
         if (
           agentId &&
@@ -5196,12 +5202,15 @@
       }
       if (!agentId || !hasTranscriptContent) return;
       const dividerSessionEnded =
+        !isFirstActivation &&
         latchedDividerSessionAgentId === agentId &&
         selectDividerSession.select(appStore.state, agentId) === null;
       const kind = classifyChatReturn({
-        sameInstance: true,
+        sameInstance: !isFirstActivation,
         dividerSessionEnded,
-        hasCachedScroll: deactivatedScroll !== undefined,
+        hasCachedScroll: isFirstActivation
+          ? cachedScroll !== undefined
+          : deactivatedScroll !== undefined,
       });
       let restoreTop: number | null = null;
       // The switch-back gate arms only after this effect (and sometimes a
@@ -5210,7 +5219,9 @@
       const retained =
         retainedTranscriptAgentId === agentId &&
         $transcriptHydratedOnce$ &&
-        $transcriptSnapshotMeta$ === undefined
+        $transcriptSnapshotMeta$ === undefined &&
+        (!isFirstActivation ||
+          (kind === 'workspace' && selectDividerSession.select(appStore.state, agentId) === null))
           ? { gateSeen: false }
           : undefined;
       if (kind === 'workspace') {
@@ -5222,7 +5233,7 @@
         // Follow starts at the landing; following the stale tail now would
         // snap to rows the divider landing then scrolls away from.
         shouldFollowBottom = !retained && !transcriptDetached;
-      } else if (deactivatedScroll) {
+      } else if (!isFirstActivation && deactivatedScroll) {
         // Also restores follow when a navigation that dropped it bailed out
         // because the panel went inactive.
         const shouldRestoreFollow = !transcriptDetached && deactivatedScroll.shouldFollowBottom;
@@ -5231,7 +5242,7 @@
       }
       armReturnLanding({
         kind,
-        path: 'same-instance',
+        path: isFirstActivation ? 'remount' : 'same-instance',
         restoreTop,
         awayMs: deactivatedAt === null ? null : Math.round(performance.now() - deactivatedAt),
         retained,
@@ -6193,25 +6204,25 @@
             applyCachedScrollRestore();
           } else if (unreadEntryHold) {
             // The unread entry hold owns the entry position.
-          } else if (
-            pendingReturnLanding?.retained &&
-            pendingReturnLanding.kind === 'workspace' &&
-            !returnLandingRevealed
-          ) {
-            // Retained workspace remount waiting for its fresh snapshot: keep
-            // follow off so incoming unread rows cannot snap to the bottom
-            // before the divider landing, and show the bottom of the read
-            // transcript when no unread rows are cached.
-            const cachedUnreadAnchor = resolveNewMessagesDividerAnchor(
-              $agentMessages$.map((message) => message.id),
-              seenMarkerId,
-            );
-            if (!cachedUnreadAnchor && !transcriptDetached) {
-              scrollContainer.scrollTop = Math.max(
-                0,
-                scrollContainer.scrollHeight - scrollContainer.clientHeight,
+          } else if (pendingReturnLanding?.retained && pendingReturnLanding.kind === 'workspace') {
+            if (!returnLandingRevealed) {
+              // Retained workspace remount waiting for its fresh snapshot: keep
+              // follow off so incoming unread rows cannot snap to the bottom
+              // before the divider landing, and show the bottom of the read
+              // transcript when no unread rows are cached.
+              const cachedUnreadAnchor = resolveNewMessagesDividerAnchor(
+                $agentMessages$.map((message) => message.id),
+                seenMarkerId,
               );
+              if (!cachedUnreadAnchor && !transcriptDetached) {
+                scrollContainer.scrollTop = Math.max(
+                  0,
+                  scrollContainer.scrollHeight - scrollContainer.clientHeight,
+                );
+              }
             }
+          } else if (hasAppliedNewMessagesEntryScroll || newMessagesDividerAnchorId) {
+            // The unread divider entry scroll owns the landing position.
           } else {
             shouldFollowBottom = true;
             followToBottom(scrollContainer);
