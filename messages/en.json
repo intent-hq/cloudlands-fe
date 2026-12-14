@@ -1,6 +1,6 @@
 {
   "settings_labs_customViews_label": "Show custom views",
-  "settings_labs_customViews_description": "Show Intent Bench in the command palette and startup views in the Window menu. Turning this off switches all windows to Default.",
+  "settings_labs_customViews_description": "Switch between Default and Bench in the View menu or command palette. Choose the startup view in the Window menu. Turning this off switches all windows to Default.",
   "bench_startup_menu": "Startup view (Experimental)",
   "bench_startup_restore": "Restore last views",
   "bench_startup_default": "Default",

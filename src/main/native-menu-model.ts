@@ -46,6 +46,7 @@ export function buildNativeEditMenu(isMacOS: boolean): MenuItemConstructorOption
 }
 
 interface ViewMenuActions {
+  views?: { bench: boolean; setBench: (bench: boolean) => void };
   reload: () => void;
   toggleDevTools: () => void;
   websiteDarkMode: { enabled: boolean; setEnabled: (enabled: boolean) => void };
@@ -59,6 +60,25 @@ export function buildNativeViewMenu(
   return {
     label: m.menu_view(),
     submenu: [
+      ...(actions.views
+        ? ([
+            {
+              id: 'view-default',
+              label: m.bench_startup_default(),
+              type: 'radio',
+              checked: !actions.views.bench,
+              click: () => actions.views?.setBench(false),
+            },
+            {
+              id: 'view-bench',
+              label: m.bench_startup_bench(),
+              type: 'radio',
+              checked: actions.views.bench,
+              click: () => actions.views?.setBench(true),
+            },
+            { type: 'separator' },
+          ] satisfies MenuItemConstructorOptions[])
+        : []),
       {
         label: m.menu_reload(),
         accelerator: 'CmdOrCtrl+R',

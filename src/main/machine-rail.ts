@@ -1679,6 +1679,35 @@ function assertEnabled(): void {
   if (!isMachineRailEnabled()) throw new Error('The machine rail is turned off');
 }
 
+function setBenchView(window: BrowserWindowType, bench: boolean) {
+  if (!customViewsEnabled() || stateOf(window).pendingId || benchWindows.has(window) === bench)
+    return;
+  if (bench) {
+    benchWindows.add(window);
+    ensureFramePage(window);
+    ensureBenchPolling(window);
+  } else {
+    benchWindows.delete(window);
+  }
+  layoutViews(window);
+  pushBackdrop(window);
+  broadcastState(window);
+  deps?.refreshViewMenu?.();
+}
+
+export function windowViewOptions(window: BrowserWindowType | null) {
+  if (!customViewsEnabled() || !window || window.isDestroyed() || !isFrameWindow(window))
+    return undefined;
+  return {
+    bench: benchWindows.has(window),
+    setBench(bench: boolean) {
+      if (!window.isDestroyed() && window.isFocused() && !stateOf(window).pendingId)
+        setBenchView(window, bench);
+      else deps?.refreshViewMenu?.();
+    },
+  };
+}
+
 export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
   connectedFeed?.();
   connectedFeed = null;
@@ -1727,18 +1756,8 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
       EmptySchema,
       async (event) => {
         const window = windowOf(event.sender);
-        if (getShownRendererWebContents(window) !== event.sender || stateOf(window).pendingId)
-          return stateOf(window);
-        if (!customViewsEnabled()) return stateOf(window);
-        if (benchWindows.has(window)) benchWindows.delete(window);
-        else benchWindows.add(window);
-        if (benchWindows.has(window)) {
-          ensureFramePage(window);
-          ensureBenchPolling(window);
-        }
-        layoutViews(window);
-        pushBackdrop(window);
-        broadcastState(window);
+        if (getShownRendererWebContents(window) === event.sender)
+          setBenchView(window, !benchWindows.has(window));
         return stateOf(window);
       },
       MACHINE_RAIL.TOGGLE_BENCH,

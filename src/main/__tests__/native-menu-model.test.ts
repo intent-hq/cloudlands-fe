@@ -13,6 +13,27 @@ function click(item: MenuItemConstructorOptions) {
 }
 
 describe('native menu model', () => {
+  it('offers explicit window views only when custom views are available', () => {
+    const actions = {
+      reload: vi.fn(),
+      toggleDevTools: vi.fn(),
+      zoom: vi.fn(),
+      websiteDarkMode: { enabled: false, setEnabled: vi.fn() },
+    };
+    expect(items(buildNativeViewMenu(true, actions)).some((item) => item.id === 'view-bench')).toBe(
+      false,
+    );
+    const setBench = vi.fn();
+    const menu = items(buildNativeViewMenu(true, { ...actions, views: { bench: true, setBench } }));
+    const bench = menu.find((item) => item.id === 'view-bench')!;
+    const standard = menu.find((item) => item.id === 'view-default')!;
+    expect(bench.checked).toBe(true);
+    expect(standard.checked).toBe(false);
+    click(standard);
+    click(bench);
+    expect(setBench.mock.calls).toEqual([[false], [true]]);
+  });
+
   it.each([true, false])('preserves platform editing roles (macOS=%s)', (isMacOS) => {
     const edit = items(buildNativeEditMenu(isMacOS));
     const roles = edit.flatMap((item) => (item.role ? [item.role] : []));

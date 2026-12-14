@@ -376,7 +376,11 @@ import {
   startDockLab,
 } from './dock-lab';
 import { registerDockMediaClipboardIPC } from '../features/hud/main/dock-media-clipboard';
-import { loadMachineRailEnabled, registerMachineRailHandlers } from './machine-rail';
+import {
+  loadMachineRailEnabled,
+  registerMachineRailHandlers,
+  windowViewOptions,
+} from './machine-rail';
 import { mainEvents } from './main-events';
 import { registerExternalEditorsHandlers } from '../features/external-editors/main/external-editors.ipc';
 import { setupFileIPC } from '../features/file/main/file.ipc';
@@ -1579,6 +1583,7 @@ const bootFlow = app.whenReady().then(async () => {
       fileMenu,
       buildNativeEditMenu(isMacOS),
       buildNativeViewMenu(isMacOS, {
+        views: windowViewOptions(BrowserWindow.getFocusedWindow()),
         websiteDarkMode: {
           enabled: isBrowserWebsiteDarkModeEnabled(),
           setEnabled: setBrowserWebsiteDarkModeEnabled,
