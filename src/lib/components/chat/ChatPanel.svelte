@@ -178,6 +178,7 @@
     pendingProposalRecoveryRequested,
     pendingQuestionRecoveryRequested,
     pendingQuestionRecoveryCleared,
+    messageBlockHydrationRequested,
   } from '$store/renderer/slices/chat-state/chat-state-slice';
   import {
     condensedGroupHeadersRequested,
@@ -218,6 +219,7 @@
     selectFetchingOlderHistory,
     selectHistoryExhausted,
     selectHistorySeekUnsupported,
+    selectHydratedBlocks,
     selectPendingProposalRecovery,
     selectPendingQuestionRecovery,
     selectPreviousUserMessageLoad,
@@ -241,6 +243,7 @@
   import type { Workspace, PendingProposalRef } from '$shared/types';
   import { extractAllContent, type SuggestedPrompt, AgentStatus } from '$shared/types';
   import type { ContextItem } from './input/context-api';
+  import { hydrateMessagesContent, unrequestedOmittedResourceBlockIds } from './block-hydration';
   import {
     extractAttachmentBlocks,
     buildWorkspaceContextString,
@@ -841,6 +844,7 @@
   const historyExhausted$ = selectHistoryExhausted(agentIdStore);
   const pendingQuestionRecovery$ = selectPendingQuestionRecovery(agentIdStore);
   const pendingProposalRecovery$ = selectPendingProposalRecovery(agentIdStore);
+  const hydratedBlocks$ = selectHydratedBlocks(agentIdStore);
   // Whole-map lifecycle readable: the tray derivation scans resolution
   // statuses across all pending proposals at once.
   const proposalLifecycleMap$ = selectProposalLifecycleMap();
@@ -1470,6 +1474,7 @@
     void $agentHistoryMessages$;
     void $agentSession$?.metadata?.pendingQuestionsMessageId;
     void $pendingQuestionRecovery$;
+    void $hydratedBlocks$;
     void $submissionDisplay$;
     return deriveMarkedQuestionRecoveryState(appStore.state, agentId);
   });
@@ -1489,6 +1494,14 @@
     if ($transcriptHydration$ === 'settled' && markedQuestionRecovery?.shouldRequest) {
       appStore.dispatch(pendingQuestionRecoveryRequested(agentId, marker.messageId));
     }
+    if ($transcriptHydration$ === 'settled') {
+      const marked =
+        $agentMessages$.find((message) => message.id === marker.messageId) ??
+        selectAgentMessageById.select(appStore.state, agentId, marker.messageId);
+      for (const blockId of unrequestedOmittedResourceBlockIds(marked, $hydratedBlocks$)) {
+        appStore.dispatch(messageBlockHydrationRequested(agentId, marked!.id, blockId));
+      }
+    }
   });
 
   const pendingQuestions = $derived.by(() => {
@@ -1505,6 +1518,7 @@
     void $agentSession$?.metadata?.dismissedQuestionsMessageId;
     void $agentSession$?.metadata?.pendingQuestionsMessageId;
     void $pendingQuestionRecovery$;
+    void $hydratedBlocks$;
     void $submissionDisplay$;
     void $queuedMessages$;
     return deriveWizardPendingQuestions(
@@ -1622,7 +1636,9 @@
   // only when the daemon advertises `secretRequests: 1`.
   const secretRequestsSupported = $derived($admittedPrincipal$?.capabilities.secretRequests === 1);
   const secretRequestTranscript = $derived(
-    secretRequestsSupported ? deriveSecretRequestTranscript($agentMessages$) : null,
+    secretRequestsSupported
+      ? deriveSecretRequestTranscript(hydrateMessagesContent($agentMessages$, $hydratedBlocks$))
+      : null,
   );
   const visibleQueuedMessages = $derived(
     $queuedMessages$
@@ -1748,6 +1764,7 @@
     void $agentMessages$;
     void $agentHistoryMessages$;
     void $pendingProposalRecovery$;
+    void $hydratedBlocks$;
     return effectivelyPendingProposalRefs(
       agentId,
       pendingProposalRefs,
@@ -1779,6 +1796,16 @@
     const keep = [...new Set(pendingProposalRefs.map((ref) => ref.messageId))];
     if (tracked && Object.keys(tracked).some((messageId) => !keep.includes(messageId))) {
       appStore.dispatch(pendingProposalRecoveryPruned(agentId, keep));
+    }
+    if ($transcriptHydration$ === 'settled') {
+      for (const messageId of keep) {
+        const carrying =
+          $agentMessages$.find((message) => message.id === messageId) ??
+          selectAgentMessageById.select(appStore.state, agentId, messageId);
+        for (const blockId of unrequestedOmittedResourceBlockIds(carrying, $hydratedBlocks$)) {
+          appStore.dispatch(messageBlockHydrationRequested(agentId, carrying!.id, blockId));
+        }
+      }
     }
     if (pendingProposalRecoveryRequests.length === 0 || $transcriptHydration$ !== 'settled') return;
     for (const request of pendingProposalRecoveryRequests) {

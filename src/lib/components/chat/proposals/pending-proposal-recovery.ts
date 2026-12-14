@@ -4,6 +4,7 @@ import { getProposalFromBlock } from '$shared/types/proposal-resource';
 import type { StoreState } from '$store/renderer/types';
 import { store } from '$store/renderer/store';
 import { selectAgentMessageById } from '$store/renderer/slices/agent-session/agent-session-selectors';
+import { hydrateMessageContent } from '../block-hydration';
 import {
   classifyPendingProposalRefs,
   effectivelyPendingProposalRefs,
@@ -26,7 +27,13 @@ function refProposalBody(
   ref: PendingProposalRef,
 ): Proposal | undefined {
   const message = selectAgentMessageById.select(state, agentId, ref.messageId);
-  if (message) return proposalsOf(message).get(ref.proposalId);
+  if (message) {
+    const hydrated = hydrateMessageContent(
+      message,
+      state.chatState?.byAgentId[agentId]?.hydratedBlocks,
+    );
+    return proposalsOf(hydrated).get(ref.proposalId);
+  }
   return state.chatState?.byAgentId[agentId]?.pendingProposalRecovery?.[
     ref.messageId
   ]?.proposals?.find((entry) => entry.proposalId === ref.proposalId)?.proposal;
@@ -39,7 +46,10 @@ function refProposalTitle(
   ref: PendingProposalRef,
 ): string | undefined {
   const message = selectAgentMessageById.select(state, agentId, ref.messageId);
-  for (const block of message?.contentBlocks ?? []) {
+  const hydrated = message
+    ? hydrateMessageContent(message, state.chatState?.byAgentId[agentId]?.hydratedBlocks)
+    : undefined;
+  for (const block of hydrated?.contentBlocks ?? []) {
     const proposal = getProposalFromBlock(block);
     if (proposal && pendingProposalKeyOf(proposal) === ref.proposalId)
       return proposal.preview.title;

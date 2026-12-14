@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ContentBlock } from '$shared/types';
+import type { AgentMessage, ContentBlock } from '$shared/types';
 import type { HydratedBlockEntry } from '$store/renderer/slices/chat-state/chat-state-types';
 import { hydratedBlockKey } from '$store/renderer/slices/chat-state/chat-state-types';
-import { cutMessageBlockIds, mergeHydratedContent, withoutOmittedStubs } from './block-hydration';
+import {
+  cutMessageBlockIds,
+  hydrateMessageContent,
+  hydrateMessagesContent,
+  mergeHydratedContent,
+  unrequestedOmittedResourceBlockIds,
+  withoutOmittedStubs,
+} from './block-hydration';
 
 const MSG = 'msg-1';
 
@@ -197,6 +204,45 @@ describe('single-message bound (§5.5): text previews and omitted-block stubs', 
       'msg-1:1',
       'msg-1:3',
       'msg-1:4',
+    ]);
+  });
+
+  it('hydrates omitted resource blocks and reports only unrequested resource stubs', () => {
+    const omittedResource: ContentBlock = {
+      type: 'resource',
+      id: 'msg-1:9',
+      bodyOmitted: true,
+    };
+    const loadedResource: ContentBlock = {
+      type: 'resource',
+      id: 'msg-1:9',
+      resource: {
+        uri: 'intent://question/1',
+        mimeType: 'application/vnd.intent.question+json',
+        text: '{"header":"Choice"}',
+      },
+    };
+    const msg: AgentMessage = {
+      id: MSG,
+      role: 'assistant',
+      contentBlocks: [whole, omittedResource],
+      timestamp: new Date('2026-12-14T00:00:00Z'),
+    };
+    expect(unrequestedOmittedResourceBlockIds(msg, undefined)).toEqual(['msg-1:9']);
+    expect(
+      unrequestedOmittedResourceBlockIds(msg, {
+        [hydratedBlockKey(MSG, 'msg-1:9')]: { status: 'error', seq: 1, error: 'timeout' },
+      }),
+    ).toEqual([]);
+    const loadedCache = cache('msg-1:9', { status: 'loaded', block: loadedResource });
+    expect(unrequestedOmittedResourceBlockIds(msg, loadedCache)).toEqual([]);
+    const hydrated = hydrateMessageContent(msg, loadedCache);
+    expect(hydrated.contentBlocks).toEqual([whole, loadedResource]);
+    const list = [msg];
+    expect(hydrateMessagesContent(list, undefined)).toBe(list);
+    expect(hydrateMessagesContent(list, loadedCache)[0].contentBlocks).toEqual([
+      whole,
+      loadedResource,
     ]);
   });
 });

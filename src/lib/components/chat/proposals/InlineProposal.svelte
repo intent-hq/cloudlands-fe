@@ -7,7 +7,9 @@
     selectAgentMessageById,
     selectAgentSession,
   } from '$store/renderer/slices/agent-session/agent-session-selectors';
+  import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { selectProposalLifecycleMap } from '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors';
+  import { hydrateMessageContent } from '../block-hydration';
   import ProposalCard from './ProposalCard.svelte';
   import RpcCallProposalCard from './RpcCallProposalCard.svelte';
   import DismissProposalConfirmDialog from './DismissProposalConfirmDialog.svelte';
@@ -49,6 +51,10 @@
   const localProposalId = $derived(getCardProposalId(proposal, agentId, messageId));
   const agentSession$ = $derived(selectAgentSession(agentId));
   const carryingMessage$ = $derived(selectAgentMessageById(agentId, messageId));
+  const hydratedBlocks$ = $derived(selectHydratedBlocks(agentId));
+  const hydratedCarryingMessage = $derived(
+    $carryingMessage$ ? hydrateMessageContent($carryingMessage$, $hydratedBlocks$) : undefined,
+  );
   const lifecycleMap$ = selectProposalLifecycleMap();
   let initialDraft = $state<ProposalCardDraft | null>(null);
   let initialDraftLoaded = $state(false);
@@ -81,7 +87,7 @@
       proposal,
       messageId,
       localId: localProposalId,
-      messageProposals: $carryingMessage$ ? proposalsOf($carryingMessage$) : undefined,
+      messageProposals: hydratedCarryingMessage ? proposalsOf(hydratedCarryingMessage) : undefined,
     }),
   );
   const canUndo = $derived(
