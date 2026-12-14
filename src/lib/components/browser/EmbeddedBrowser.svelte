@@ -71,6 +71,8 @@
   import BrowserDeviceFrame from './BrowserDeviceFrame.svelte';
   import BrowserViewSlot from './BrowserViewSlot.svelte';
   import { browserPagesMode } from './main-owned-browser-page';
+  import BrowserAnnotation from './BrowserAnnotation.svelte';
+  import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
   import BrowserElementPickerButton from './BrowserElementPickerButton.svelte';
   import BrowserStatusControl from './BrowserStatusControl.svelte';
   import { toWebviewCaptureRect } from './element-picker-coordinates';
@@ -316,7 +318,7 @@
   // on screen paints, so hidden tabs and error states are not offered.
   function composerCapturablePage(): EmbeddedBrowserWebview | null {
     const page = webviewRef;
-    return tabId && page?.capturePage && webviewReady && isActive && !errorMessage ? page : null;
+    return tabId && webviewReady && page?.capturePage && isActive && !errorMessage ? page : null;
   }
   $effect(() => {
     const page = composerCapturablePage();
@@ -547,6 +549,7 @@
 
     // Keyboard shortcuts - use capture phase to intercept before panel shortcuts
     const handleKeydown = (e: KeyboardEvent) => {
+      if (annotation) return;
       // Don't intercept shortcuts when typing in an input field
       const isInInput = isTextEntryTarget(e.target);
 
@@ -1107,13 +1110,13 @@
     image: { data: string; mimeType: string },
     element?: BrowserElement,
   ) {
-    if (!tabId || !webviewRef) return;
+    if (!tabId || !webviewRef) return false;
     const pageUrl = element?.pageUrl || currentLoadedUrl();
     const targetAgentId =
       selectMostRecentAgentTab.select(appStore.state, _workspaceId)?.agentId ?? ownerAgentId;
     if (!targetAgentId) {
       notify.error(m.browser_embedded_noTargetAgent_error());
-      return;
+      return false;
     }
     appStore.dispatch(
       browserElementCaptured(_workspaceId, {
@@ -1130,6 +1133,26 @@
         ...(element ? { element } : {}),
       }),
     );
+    return true;
+  }
+
+  let annotation = $state.raw<HTMLImageElement | null>(null);
+  let preparing = $state(false);
+  async function annotate() {
+    const page = composerCapturablePage();
+    if (!page?.capturePage || preparing) return;
+    preparing = true;
+    try {
+      const image = new Image();
+      image.src = (await page.capturePage()).toDataURL();
+      await image.decode();
+      if (composerCapturablePage() === page) annotation = image;
+    } catch (error) {
+      logger.error('Failed to prepare browser annotation', error);
+      notify.error(m.browser_embedded_screenshotFailed_error());
+    } finally {
+      preparing = false;
+    }
   }
 
   async function captureScreenshot() {
@@ -1333,7 +1356,7 @@
       workspaceId={_workspaceId}
       url={untrack(() => currentWebviewUrl)}
       pinned={!!ownerAgentId}
-      visible={isActive && !errorMessage}
+      visible={isActive && !errorMessage && !annotation}
     />
   {:else}
     {@render browserWebview()}
@@ -1361,11 +1384,21 @@
   ></webview>
 {/snippet}
 
-<div class="flex flex-col h-full bg-background">
+<div class="relative flex flex-col h-full bg-background">
+  {#if annotation}
+    <BrowserAnnotation
+      image={annotation}
+      onCancel={() => (annotation = null)}
+      onSend={(image) => {
+        if (dispatchBrowserCapture(image)) annotation = null;
+      }}
+    />
+  {/if}
   <!-- Browser Toolbar -->
   <div
     class="browser-toolbar flex h-12 shrink-0 items-center gap-1 border-b border-border bg-muted/30 px-2"
     data-browser-toolbar
+    inert={!!annotation}
     use:observeToolbarCollapse={handleToolbarCollapse}
   >
     <!-- Navigation controls -->
@@ -1503,6 +1536,16 @@
       </div>
     </div>
 
+    <Button
+      variant="ghost-light"
+      size="icon-xs"
+      data-browser-annotate
+      aria-label={m.browser_embedded_annotate_label()}
+      tooltip={m.browser_embedded_annotate_label()}
+      disabled={!composerCapturablePage() || preparing || isPickingElement}
+      onclick={annotate}><PencilSimpleIcon size={16} /></Button
+    >
+
     <!-- Element picker -->
     <div class="browser-toolbar-picker h-7 w-7 shrink-0" data-browser-select-element-slot>
       <BrowserElementPickerButton
@@ -1547,7 +1590,7 @@
   </div>
 
   <!-- Browser content -->
-  <div class="min-h-0 flex-1 relative overflow-hidden">
+  <div class="min-h-0 flex-1 relative overflow-hidden" inert={!!annotation}>
     {#if isUrlValid && !isRecreatingWebview && !isGuestDestroyed}
       <BrowserDeviceFrame
         {viewport}

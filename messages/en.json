@@ -256,6 +256,8 @@
   "browser_embedded_refresh_tooltip": "Refresh",
   "browser_embedded_resolveFailed_error": "Cannot reach this URL on the remote daemon host",
   "browser_embedded_screenshotCopied_label": "Screenshot copied to clipboard",
+  "browser_embedded_annotate_label": "Annotate",
+  "browser_embedded_sendToChat_label": "Send to chat",
   "browser_embedded_screenshotFailed_error": "Failed to capture screenshot",
   "browser_embedded_selectElement_ariaLabel": "Select an element from the page",
   "browser_embedded_selectElement_tooltip": "Select an element",

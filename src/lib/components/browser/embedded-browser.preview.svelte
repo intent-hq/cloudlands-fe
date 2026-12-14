@@ -2,6 +2,7 @@
   import { definePreview } from '$lib/component-catalog/preview-definition';
 
   interface Props {
+    annotate?: boolean;
     loading?: boolean;
     brokenFavicon?: boolean;
     error?: 'connection' | 'long' | 'closed';
@@ -16,6 +17,7 @@
     defaultState: 'ready',
     states: {
       ready: { props: {} },
+      annotate: { props: { annotate: true } },
       loading: { props: { loading: true } },
       'broken-favicon': { props: { brokenFavicon: true } },
       'load-error': { props: { error: 'connection' } },
@@ -35,6 +37,7 @@
 
   let {
     loading = false,
+    annotate = false,
     brokenFavicon = false,
     error,
     showDetails = false,
@@ -63,7 +66,7 @@
       if (disposed) return;
       const webview = root.querySelector('webview');
       if (!webview) throw new Error('Embedded browser fixture webview missing');
-      // The only native src is about:blank. No tabId, registration, transport, or remote page.
+      // The only native src is about:blank.
       // Fake guest events exercise the production toolbar without live browsing.
       let currentUrl =
         error === 'connection' ? 'http://localhost:5173' : 'https://example.invalid/docs';
@@ -71,6 +74,20 @@
       const emit = (type: string, fields: Record<string, unknown> = {}) =>
         webview.dispatchEvent(Object.assign(new Event(type), fields));
       Object.assign(webview, {
+        capturePage: async () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 900;
+          canvas.height = 420;
+          const ctx = canvas.getContext('2d')!;
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, 900, 420);
+          ctx.fillStyle = '#202124';
+          ctx.font = 'bold 32px sans-serif';
+          ctx.fillText('Example docs', 64, 90);
+          ctx.font = '22px sans-serif';
+          ctx.fillText('Get started with the browser preview.', 64, 145);
+          return canvas;
+        },
         getWebContentsId: () => 1,
         getURL: () => {
           if (guestClosed) throw new Error('Preview guest closed');
@@ -95,6 +112,10 @@
       emit('did-navigate', { url: currentUrl });
       if (error !== 'connection') emit('page-title-updated', { title: 'Example docs' });
       emit('dom-ready');
+      if (annotate) {
+        await tick();
+        root.querySelector<HTMLButtonElement>('[data-browser-annotate]')?.click();
+      }
       if (brokenFavicon) {
         emit('page-favicon-updated', { favicons: ['data:image/png;base64,broken'] });
       }
@@ -144,8 +165,16 @@
 </script>
 
 <section class="grid w-full gap-3" bind:this={root} data-embedded-browser-fixture={ready}>
-  <div class="overflow-hidden rounded-lg border border-border {error === 'long' ? 'h-48' : 'h-80'}">
+  <div
+    class="overflow-hidden rounded-lg border border-border {annotate
+      ? 'h-[560px]'
+      : error === 'long'
+        ? 'h-48'
+        : 'h-80'}"
+  >
     <EmbeddedBrowser
+      tabId={annotate ? 'preview-tab' : undefined}
+      ownerAgentId="preview-agent"
       {url}
       workspaceId="preview-browser-address"
       onNavigate={(next) => (url = next)}
