@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.467.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.467.5...v2.467.6) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** keep retained transcript painted on switch-back remounts ([#5854](https://github.com/intent-hq/cloudlands-fe/issues/5854)) ([18d7555](https://github.com/intent-hq/cloudlands-fe/commit/18d7555cddeb1e4164c2a9674223e1506319e420))
+
 ## [2.467.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.467.4...v2.467.5) (2026-12-14)
 
 
