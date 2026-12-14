@@ -56,14 +56,14 @@ cannot update Electron's menu.
 
 ## Decide what the view owns
 
-| Decision | Implementation |
-| --- | --- |
-| Home | The app renders `Home` without props. Reuse an existing shell when its behavior fits. |
+| Decision  | Implementation                                                                                                                                                                                                                                                                                                                                                   |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Home      | The app renders `Home` without props. Reuse an existing shell when its behavior fits.                                                                                                                                                                                                                                                                            |
 | Workspace | `Workspace: null` keeps the standard layout. A custom wrapper receives `workspaceId`, `active`, `loading`, a bindable `showingWorkspace` and the `children` snippet from [WorkspaceSurface](../src/routes/%28app%29/workspace/%5Bid%5D/WorkspaceSurface.svelte). Render the snippet to keep the host's panels. Set `showingWorkspace` false while covering them. |
-| Sidebar | `machine` uses the standard machine rail. A different native sidebar requires a frame implementation, typed snapshots, validated actions and main-process routing. |
-| Layout | Give each independent layout a stable `persistenceKey`. Inspect `adjacentTools` before changing how tools open. Keep workspace data shared across views. |
-| Menus | The View and Startup view menus enumerate the registry. Optional `commands` provide localized `toggle` and `open` callbacks for the palette. |
-| Assistant | Set optional `assistantContext` to a short description of what the user can see. Keep instructions about the UI separate from permissions. |
+| Sidebar   | `machine` uses the standard machine rail. A different native sidebar requires a frame implementation, typed snapshots, validated actions and main-process routing.                                                                                                                                                                                               |
+| Layout    | Give each independent layout a stable `persistenceKey`. Inspect `adjacentTools` before changing how tools open. Keep workspace data shared across views.                                                                                                                                                                                                         |
+| Menus     | The View and Startup view menus enumerate the registry. Optional `commands` provide localized `toggle` and `open` callbacks for the palette.                                                                                                                                                                                                                     |
+| Assistant | Set optional `assistantContext` to a short description of what the user can see. Keep instructions about the UI separate from permissions.                                                                                                                                                                                                                       |
 
 Use [useDesktopView](../src/features/desktop-views/context.ts) inside component
 initialization and read the returned function reactively. A retained workspace
@@ -88,7 +88,6 @@ frontend revision. Extend it in the host when a capability is missing.
 - `assistant`, `workspace`, `icons` and `home` expose reusable components and helpers.
 - `platform` supplies capability and storage helpers. Follow the frontend
   AGENTS.md storage guidance for scoped, synchronized preferences.
-
 
 Use generated Paraglide messages. Add new labels to all supported locales.
 Keep daemon access, credentials and privileged IPC in the host. Document new
