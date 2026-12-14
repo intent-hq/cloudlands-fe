@@ -3,7 +3,7 @@ import { viewRequestSchema, viewManifestSchema } from './installed-views';
 
 const repository = 'https://github.com/intent-hq/intent-bench';
 const manifest = {
-  id: 'bench',
+  id: 'intent-bench',
   name: 'Bench',
   version: '1.0.0',
   sdkVersion: 1,

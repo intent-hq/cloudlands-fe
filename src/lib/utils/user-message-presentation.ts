@@ -7,6 +7,7 @@ import {
   stripCollaboratorSenderPreamble,
 } from './collaborator-sender-attribution';
 import { getQueueInfo } from './queue-info';
+import { desktopView } from '$shared/desktop-views';
 
 const ISO_TIMESTAMP = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})`;
 const WAIT_DURATION = String.raw`(?:\d+s|\d+m \d+s|\d+h \d+m)`;
@@ -26,7 +27,7 @@ const TRAILING_STALE_REDRIVE_NOTE = trailingNotePattern(STALE_REDRIVE_NOTE);
 const TRAILING_PREEMPTION_ATTRIBUTION_NOTE = trailingNotePattern(PREEMPTION_ATTRIBUTION_NOTE);
 
 /**
- * Remove only daemon-authored delivery annotations from a presentation copy.
+ * Remove delivery annotations from a presentation copy.
  * The canonical AgentMessage and its content blocks stay byte-identical.
  *
  * Current rows carry structured queue/sender metadata. Restored legacy rows
@@ -51,6 +52,16 @@ export function stripInternalDeliveryNotes(text: string, metadata?: unknown): st
     previous = presented;
     for (const pattern of patterns) presented = presented.replace(pattern, '');
   } while (presented !== previous);
+  if (metadata && typeof metadata === 'object') {
+    const id =
+      'desktopViewNote' in metadata && typeof metadata.desktopViewNote === 'string'
+        ? metadata.desktopViewNote
+        : 'benchViewNote' in metadata && metadata.benchViewNote === true
+          ? 'bench'
+          : undefined;
+    const note = desktopView(id).assistantContext;
+    if (note && presented.endsWith(note)) return presented.slice(0, -note.length);
+  }
   return presented;
 }
 

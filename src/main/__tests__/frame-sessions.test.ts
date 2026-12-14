@@ -1,3 +1,6 @@
+import { setInstalledViews } from '$shared/desktop-views';
+import { benchInstallation } from '$shared/bench-installation.fixture';
+import { routeForView } from '../../shared/desktop-views';
 import { describe, expect, it } from 'vitest';
 import {
   mergeParkedFrames,
@@ -26,6 +29,8 @@ function onlySaved(...ids: string[]): FrameSessionFilter {
 function frame(ids: string[], selectedId = ids[0]): FrameSession {
   return { bounds: BOUNDS, machines: ids.map((id) => ({ id })), selectedId };
 }
+
+setInstalledViews([benchInstallation]);
 
 describe('migrateWindowSessions (window-sessions.json → frames)', () => {
   it('turns the oldest bare session array into local frames, in order', () => {
@@ -357,6 +362,9 @@ describe('restore ordering and saving', () => {
 describe('routeFromRendererUrl', () => {
   it.each([
     ['app://workspaces/workspace/abc', '/workspace/abc'],
+    ['app://workspaces/workspace/abc?bench=1', '/workspace/abc?bench=1'],
+    ['http://127.0.0.1:5190/?bench=1&dockLaunch=1', '/?bench=1'],
+    ['app://workspaces/settings?dockLaunch=1', '/settings'],
     ['http://127.0.0.1:5190/settings', '/settings'],
     ['file:///app/index.html?initialRoute=%2Fworkspace%2Fx', '/workspace/x'],
     ['file:///app/index.html', '/workspace/new'],
@@ -449,5 +457,22 @@ describe('saved tab windows', () => {
         tabWindow,
       },
     ]);
+  });
+});
+
+describe('routeForView', () => {
+  it('removes stale Bench flags from hidden machine routes after switching to Default', () => {
+    expect(routeForView('/workspace/a?bench=1&agent=b&bench=1', 'default')).toBe(
+      '/workspace/a?agent=b',
+    );
+    expect(routeForView('/workspace/a?bench=1', 'default')).toBe('/workspace/a');
+  });
+
+  it('preserves other route state and writes the current mode once', () => {
+    expect(routeForView('/workspace/a?agent=b#history', 'bench')).toBe(
+      '/workspace/a?agent=b&bench=1#history',
+    );
+    expect(routeForView('/?bench=1', 'bench')).toBe('/?bench=1');
+    expect(routeForView('/settings', 'default')).toBe('/settings');
   });
 });

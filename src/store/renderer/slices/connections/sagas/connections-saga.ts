@@ -1,3 +1,4 @@
+import { routeForView } from '$shared/desktop-views';
 import {
   END,
   eventChannel,
@@ -16,6 +17,7 @@ import {
   put,
   take,
   takeLatest,
+  takeEvery,
   type SagaGenerator,
 } from 'typed-redux-saga';
 
@@ -119,6 +121,8 @@ import {
   loadConnectionsRequested,
   loadKeychainSyncStateRequested,
   openConnectionRequested,
+  benchMarkReadRequested,
+  benchWorkspacesRequested,
   openOperationFailed,
   openOperationSettled,
   openOperationStarted,
@@ -364,7 +368,11 @@ async function invokeOpenConnection(params: OpenConnectionParams): Promise<OpenC
       undefined,
       pageHost.backendId === null,
       // Switch to lands on the host's Settings → Machines, as in the desktop app.
-      params.switchTo ? `/settings?tab=${SWITCH_TO_SETTINGS_TAB}` : '/',
+      params.switchTo
+        ? `/settings?tab=${SWITCH_TO_SETTINGS_TAB}`
+        : params.bench
+          ? routeForView('/', 'bench')
+          : '/',
     );
   }
   const api = getApi();
@@ -757,7 +765,7 @@ function* rotateConnectionSecret(
 }
 
 function* openConnection(action: ReturnType<typeof openConnectionRequested>): SagaGenerator<void> {
-  const [id, agent, switchTo] = action.payload;
+  const [id, agent, switchTo, bench] = action.payload;
   let settled = false;
   yield* put(openOperationStarted(id));
   try {
@@ -782,6 +790,7 @@ function* openConnection(action: ReturnType<typeof openConnectionRequested>): Sa
       id,
       ...(agent ? { agent } : {}),
       ...(switchTo ? { switchTo } : {}),
+      ...(bench ? { bench } : {}),
     });
     yield* put(openOperationSettled(id));
     yield* put(action.success(result));
@@ -1305,7 +1314,48 @@ function* pumpUpdateActions(updateActions: Channel<UpdateBackendAction>): SagaGe
   }
 }
 
+async function readBenchWorkspaces(id: string, summaryOnly = false) {
+  const api = getApi();
+  if (!api) return [];
+  return (await api.invoke(CONNECTIONS.BENCH_WORKSPACES, {
+    id,
+    summaryOnly,
+  })) as import('$shared/types/bench').BenchWorkspace[];
+}
+
+function* loadBenchWorkspaces(
+  action: ReturnType<typeof benchWorkspacesRequested>,
+): SagaGenerator<void> {
+  try {
+    const rows = yield* call(readBenchWorkspaces, action.payload[0], action.payload[1]);
+    yield* put(action.success(rows));
+  } catch (error) {
+    yield* put(action.failure(toError(error)));
+  }
+}
+
+async function markBenchRead([target]: ReturnType<typeof benchMarkReadRequested>['payload']) {
+  const { connection, workspaceId, agentId, messageId } = target;
+  if (connection) {
+    return (await getApi()?.invoke(CONNECTIONS.BENCH_MARK_READ, { id: connection, workspaceId })) === true;
+  }
+  const { appClient } = await import('$lib/client');
+  const result = agentId && messageId
+    ? await appClient.agents.markSeen({ workspaceId, agentId, messageId })
+    : await appClient.workspaces.markSeen(workspaceId);
+  return result.success;
+}
+
 export function* connectionsSaga(): SagaGenerator<void> {
+  yield* takeEvery(benchMarkReadRequested.toString(), function* (action: ReturnType<typeof benchMarkReadRequested>) {
+    try {
+      const saved = yield* call(markBenchRead, action.payload);
+      yield* put(action.success(saved));
+    } catch (error) {
+      yield* put(action.failure(toError(error)));
+    }
+  });
+  yield* takeEvery(benchWorkspacesRequested.toString(), loadBenchWorkspaces);
   const pageHost = getPageHost();
   if (pageHost) {
     // Normally already seeded at store creation (withPageBrowserHost); this

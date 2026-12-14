@@ -3,7 +3,7 @@
   import { rendererView } from '$features/desktop-views/renderer-views';
   const readView = useDesktopView();
   const view = $derived(rendererView(readView().id));
-  const workspaceSidebar = $derived(view.workspaceSidebar);
+  const benchWindow = $derived(view.workspaceSidebar);
   const WorkspaceShell = $derived(view.Workspace);
   import { selectCurrentConnectionId } from '$store/renderer/slices/connections/connections-selectors';
   import CompactWorkspaceInitializer from '$lib/components/workspace/CompactWorkspaceInitializer.svelte';
@@ -124,14 +124,11 @@
   }
 
   let { workspaceId, active = true }: Props = $props();
-  const viewConnection = selectCurrentConnectionId();
+  const benchConnection = selectCurrentConnectionId();
   $effect(() => {
-    if (!active || (workspaceSidebar && !$viewConnection)) return;
+    if (!active || (benchWindow && !$benchConnection)) return;
     appStore.dispatch(
-      setSidebarPreferenceContext(
-        workspaceSidebar ? [$viewConnection, workspaceId] : null,
-        view.id,
-      ),
+      setSidebarPreferenceContext(benchWindow ? [$benchConnection, workspaceId] : null, view.id),
     );
   });
   let showingWorkspace = $state(true);
@@ -904,6 +901,7 @@
                 workspaceId={$workspace?.id || workspaceId}
                 layoutId={panelLayoutId}
                 active={active && showingWorkspace}
+                startWithChat={benchWindow}
                 onCreateAgent={hidesCreateActions
                   ? undefined
                   : (panelId) => handleCreateAgent(undefined, panelId)}

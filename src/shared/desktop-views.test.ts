@@ -7,7 +7,21 @@ import {
   viewFromRoute,
 } from './desktop-views';
 
+import { benchInstallation } from './bench-installation.fixture';
 describe('desktop views', () => {
+  it('limits the native shell to the official package and removes both entries together', () => {
+    setInstalledViews([
+      { ...benchInstallation, repository: 'https://github.com/example/intent-bench' },
+    ]);
+    expect(viewFromRoute('/?bench=1')).toBe('default');
+    setInstalledViews([benchInstallation]);
+    expect(viewFromRoute('/?bench=1')).toBe('bench');
+    expect(desktopView('bench').sidebar).toBe('workspaces');
+    expect(desktopView('intent-bench').shell).toBe('installed');
+    setInstalledViews([]);
+    expect(desktopView('bench').id).toBe('default');
+    expect(desktopView('intent-bench').id).toBe('default');
+  });
   afterEach(() => setInstalledViews([]));
 
   it('registers installed views for routing and removes stale registrations', () => {
@@ -34,7 +48,7 @@ describe('desktop views', () => {
   it('falls back for unknown views', () => {
     expect(viewFromRoute('/?desktopView=unknown')).toBe('default');
     expect(desktopView('constructor').id).toBe('default');
-    expect(viewFromRoute('/#?desktopView=unknown')).toBe('default');
+    expect(viewFromRoute('/#?bench=1')).toBe('default');
   });
 
   it.each(desktopViews)('round trips $id without losing workspace navigation', ({ id }) => {
@@ -46,7 +60,7 @@ describe('desktop views', () => {
   });
 
   it('clears conflicting view parameters and preserves untouched routes', () => {
-    expect(routeForView('/?desktopView=x#foo', 'default')).toBe('/#foo');
+    expect(routeForView('/?desktopView=x&bench=1#foo', 'default')).toBe('/#foo');
     expect(routeForView('/?q=a%20b', 'default')).toBe('/?q=a%20b');
   });
 });

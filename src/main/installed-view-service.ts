@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { unzipSync } from 'fflate';
 import {
+  isBenchPackage,
   viewManifestSchema,
   viewRepositorySchema,
   viewRequestSchema,
@@ -116,6 +117,8 @@ async function bundle(repository: string): Promise<ViewBundle> {
   if (names.size !== 3) throw new Error('Incomplete view bundle');
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const manifest = viewManifestSchema.parse(JSON.parse(decoder.decode(files['intent-view.json'])));
+  if (manifest.desktopShell && !isBenchPackage({ ...manifest, repository }))
+    throw new Error('Only the official Intent Bench repository may request the Bench layout');
   return {
     manifest,
     js: decoder.decode(files['view.js']),
@@ -156,6 +159,8 @@ export class InstalledViewService {
     if (next.manifest.id !== entry.current.manifest.id)
       throw new Error('Repository changed view identity');
     if (!newer(next.manifest.version, entry.current.manifest.version)) return false;
+    if (next.manifest.desktopShell !== entry.current.manifest.desktopShell)
+      throw new Error('Layout changed. Review a fresh install.');
     if (next.manifest.permissions.some((p) => !entry.current.manifest.permissions.includes(p)))
       throw new Error('Update requires new permissions');
     entry.previous = entry.current;

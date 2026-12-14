@@ -5,8 +5,9 @@ const id = z
   .regex(/^[a-z][a-z0-9-]{0,63}$/)
   .refine(
     (value) =>
-      !['default', 'restore', 'both', 'constructor', 'con', 'prn', 'aux', 'nul'].includes(value) &&
-      !/^(com|lpt)[0-9]$/.test(value),
+      !['bench', 'default', 'restore', 'both', 'constructor', 'con', 'prn', 'aux', 'nul'].includes(
+        value,
+      ) && !/^(com|lpt)[0-9]$/.test(value),
   );
 export const viewRepositorySchema = z
   .string()
@@ -26,6 +27,7 @@ export const viewManifestSchema = z
       .refine((value) => value.trim() === value && value.toLowerCase() !== 'default'),
     version: z.string().regex(/^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/),
     sdkVersion: z.literal(1),
+    desktopShell: z.literal('bench').optional(),
     permissions: z
       .array(permission)
       .max(2)
@@ -33,6 +35,15 @@ export const viewManifestSchema = z
   })
   .strict();
 export type ViewManifest = z.infer<typeof viewManifestSchema>;
+export function isBenchPackage(
+  view: Pick<ViewManifest, 'id' | 'desktopShell'> & { repository: string },
+) {
+  return (
+    view.desktopShell === 'bench' &&
+    view.id === 'intent-bench' &&
+    view.repository === 'https://github.com/intent-hq/intent-bench'
+  );
+}
 export type ViewBundle = { manifest: ViewManifest; js: string; css: string; repository: string };
 export type InstalledView = ViewManifest & {
   repository: string;

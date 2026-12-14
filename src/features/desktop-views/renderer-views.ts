@@ -1,25 +1,12 @@
-import type { Component, Snippet } from 'svelte';
 import { desktopView, type DesktopViewId } from '$shared/desktop-views';
 import InstalledHome from './InstalledHome.svelte';
 import StandardHome from './StandardHome.svelte';
 
-interface ViewShell {
-  Home: Component;
-  Workspace: Component<
-    {
-      workspaceId: string;
-      active: boolean;
-      loading: boolean;
-      showingWorkspace: boolean;
-      children: Snippet;
-    },
-    Record<never, never>,
-    'showingWorkspace'
-  > | null;
-}
-const shells: Record<ReturnType<typeof desktopView>['shell'], ViewShell> = {
+import BenchShell from '../../views/intent-bench/BenchShell.svelte';
+const shells = {
   installed: { Home: InstalledHome, Workspace: null },
   standard: { Home: StandardHome, Workspace: null },
+  bench: { Home: BenchShell, Workspace: BenchShell },
 } as const;
 
 export function rendererView(id?: DesktopViewId) {

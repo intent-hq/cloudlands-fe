@@ -33,11 +33,14 @@ describe('frame page preload', () => {
   it('exposes only the frame backdrop and rail bridge, no general app IPC', () => {
     expect([...electron.exposed.keys()]).toEqual(['frameBridge']);
     expect(Object.keys(bridge()).sort()).toEqual([
+      'benchAction',
       'closePopups',
       'focusShown',
       'getBackdrop',
+      'getBench',
       'getRail',
       'onBackdrop',
+      'onBench',
       'onRail',
       'openAddMenu',
       'openItemMenu',

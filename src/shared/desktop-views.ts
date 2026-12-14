@@ -1,12 +1,13 @@
-import type { InstalledView } from './installed-views';
+import { isBenchPackage, type InstalledView } from './installed-views';
 import { desktopViewIds, type DesktopViewId } from './desktop-view-id.js';
 import { m } from './paraglide/messages.js';
+import { BENCH_VIEW_NOTE } from './assistant-view-context.js';
 
 interface ViewDefinition {
   id: DesktopViewId;
   label: () => string;
   custom: boolean;
-  shell: 'standard' | 'installed';
+  shell: 'standard' | 'installed' | 'bench';
   sidebar: 'machine' | 'workspaces';
   persistenceKey: string;
   assistantContext?: string;
@@ -24,15 +25,31 @@ const definitions = [
     persistenceKey: 'default',
     adjacentTools: false,
   },
+  {
+    id: desktopViewIds.bench,
+    label: () => m.bench_startup_bench(),
+    custom: true,
+    shell: 'bench',
+    sidebar: 'workspaces',
+    persistenceKey: 'bench',
+    adjacentTools: true,
+    commands: {
+      toggle: () => m.bench_switch_view(),
+      open: () => m.lib_commandPalette_openBench_command(),
+    },
+    assistantContext: BENCH_VIEW_NOTE,
+  },
 ] as const satisfies readonly ViewDefinition[];
 
 export type { DesktopViewId } from './desktop-view-id.js';
 export type DesktopView = Readonly<ViewDefinition & { id: DesktopViewId }>;
-export let desktopViews: readonly DesktopView[] = definitions;
+export const desktopShells: readonly DesktopView[] = definitions;
+export let desktopViews: readonly DesktopView[] = [definitions[0]];
 
 export function setInstalledViews(views: InstalledView[]): void {
   desktopViews = [
-    ...definitions,
+    definitions[0],
+    ...(views.some(isBenchPackage) ? [definitions[1]] : []),
     ...views.map((view): DesktopView => ({
       id: view.id,
       label: () => view.name,
@@ -55,7 +72,7 @@ export function viewFromRoute(route: string): DesktopViewId {
   if (query < 0) return 'default';
   const params = new URLSearchParams(path.slice(query + 1));
   if (params.has('desktopView')) return desktopView(params.get('desktopView')).id;
-  return 'default';
+  return params.get('bench') === '1' ? desktopView('bench').id : 'default';
 }
 
 export function routeForView(route: string, id: DesktopViewId): string {
@@ -63,9 +80,12 @@ export function routeForView(route: string, id: DesktopViewId): string {
   const path = hash < 0 ? route : route.slice(0, hash);
   const query = path.indexOf('?');
   const params = new URLSearchParams(query < 0 ? '' : path.slice(query + 1));
-  if (id === 'default' && !params.has('desktopView')) return route;
+  if (id === 'default' && !params.has('bench') && !params.has('desktopView')) return route;
   params.delete('desktopView');
-  if (id !== 'default') params.set('desktopView', id);
+  params.delete('bench');
+  // Older builds restore Bench windows from this query flag.
+  if (id === 'bench') params.set('bench', '1');
+  else if (id !== 'default') params.set('desktopView', id);
   return (
     (query < 0 ? path : path.slice(0, query)) +
     (params.size ? '?' + params : '') +

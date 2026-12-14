@@ -44,15 +44,17 @@
                     kind: 'action' as const,
                     id: 'view-install',
                     label: `${preview.name} · ${preview.version}`,
-                    description: preview.permissions.length
-                      ? preview.permissions
-                          .map((permission) =>
-                            permission === 'workspaces.read'
-                              ? m.settings_views_read()
-                              : m.settings_views_open(),
-                          )
-                          .join(' · ')
-                      : m.settings_views_noPermissions(),
+                    description: preview.desktopShell
+                      ? m.settings_views_fullBench()
+                      : preview.permissions.length
+                        ? preview.permissions
+                            .map((permission) =>
+                              permission === 'workspaces.read'
+                                ? m.settings_views_read()
+                                : m.settings_views_open(),
+                            )
+                            .join(' · ')
+                        : m.settings_views_noPermissions(),
                     actionLabel: m.settings_views_confirm(),
                     disabled: busy,
                     action: () =>

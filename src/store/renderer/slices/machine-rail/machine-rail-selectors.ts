@@ -52,6 +52,7 @@ export const selectCustomViews = store.createSelector(
 );
 function currentView(rail?: MachineRailState): DesktopViewId | undefined {
   if (rail?.viewId !== undefined) return desktopView(rail.viewId).id;
+  if (rail?.bench !== undefined) return rail.bench ? 'bench' : 'default';
   return undefined;
 }
 
@@ -63,6 +64,11 @@ export const selectInstalledViewVersion = store.createSelector((state) => {
   const rail = state.machineRail;
   return rail?.installedViews?.find((view) => view.id === rail.viewId)?.version;
 });
+export const selectBenchView = store.createSelector((state) => {
+  const id = currentView(state.machineRail);
+  return id === undefined ? undefined : desktopView(id).shell === 'bench';
+});
+
 export const selectMachineRailEnabled = store.createSelector(
   // Optional chaining: partial test stores mount shell components without this slice.
   (state): boolean => state.machineRail?.enabled ?? false,
@@ -181,8 +187,14 @@ export const selectMachineRailGuestCandidates = store.createSelector(
 
 /** Whether this renderer's machine is the one the window shows (or is switching to). */
 export const selectIsRailMachineShown = store.createSelector((state): boolean => {
+  // Bench hides the rail controls but still switches native machine views.
   const { enabled, selectedId } = state.machineRail;
-  return !enabled || selectedId === '' || selectedId === state.connections.windowBackendId;
+  const workspaceSidebar = desktopView(currentView(state.machineRail)).sidebar === 'workspaces';
+  return (
+    (!enabled && !workspaceSidebar) ||
+    selectedId === '' ||
+    selectedId === state.connections.windowBackendId
+  );
 });
 
 /** What this renderer's machine paints under it as the frame's backdrop while it is shown. */
@@ -201,9 +213,10 @@ let lastBackdropInputs: RailBackdropInputs | null = null;
 /** {@link RailBackdropInputs}, the same object until one of them changes. */
 export const selectRailBackdropInputs = store.createSelector((state): RailBackdropInputs => {
   const record = getItem(state.connections.connections, state.connections.windowBackendId);
+  const workspaceSidebar = desktopView(currentView(state.machineRail)).sidebar === 'workspaces';
   const next: RailBackdropInputs = {
-    enabled: state.machineRail?.enabled ?? false,
-    tint: connectionShellTintColor(record?.accent, record?.isLocal ?? true),
+    enabled: (state.machineRail?.enabled ?? false) || workspaceSidebar,
+    tint: connectionShellTintColor(record?.accent, record?.isLocal ?? true, workspaceSidebar),
     opaque: !(state.userPreferences?.shellTransparencyEnabled ?? true),
     theme: `${state.theme?.name}:${state.theme?.activePresetId}:${state.theme?.hasCustomTheme}:${state.theme?.customThemeName ?? ''}:${state.userPreferences?.languagePreference ?? ''}`,
   };

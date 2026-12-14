@@ -203,7 +203,6 @@ import {
   selectMachineInFrame,
 } from '../machine-rail';
 import {
-  setCustomViewsEnabled,
   addMachineToFrame,
   getFrameMachinesAside,
   getMachineRailSession,
@@ -214,6 +213,7 @@ import {
   writeWindowRail,
   isMachineRailEnabled,
   setMachineRailEnabledFlag,
+  setCustomViewsEnabled,
   showRailMachine,
   startRailMachineRenderer,
 } from '../machine-rail-state';
@@ -259,7 +259,10 @@ const connection = {
 };
 const disconnect = vi.fn();
 
+import { setInstalledViews } from '../../shared/desktop-views';
+import { benchInstallation } from '../../shared/bench-installation.fixture';
 beforeEach(() => {
+  setInstalledViews([benchInstallation]);
   vi.useFakeTimers();
   fakes.window = fakes.makeWindow();
   registerChatWindow(fakes.window as never);
@@ -393,6 +396,175 @@ describe('a frame open on the local machine', () => {
     setMachineRailEnabledFlag(false);
     expect(await openInvitedMachineInWindow(fakes.window as never, 'b', 'shared-ws')).toBe(false);
     expect(fakes.views).toHaveLength(1);
+  });
+
+  it('selects an explicit view without toggling and keeps the legacy toggle', async () => {
+    setCustomViewsEnabled(true);
+    try {
+      expect((await invoke(RAIL.SET_DESKTOP_VIEW, local(), { viewId: 'bench' })).viewId).toBe(
+        'bench',
+      );
+      expect((await invoke(RAIL.SET_DESKTOP_VIEW, local(), { viewId: 'bench' })).viewId).toBe(
+        'bench',
+      );
+      expect((await invoke(RAIL.SET_DESKTOP_VIEW, local(), {})).viewId).toBe('default');
+    } finally {
+      setCustomViewsEnabled(false);
+    }
+  });
+
+  it('routes Assistant to local from a remote workspace and supports a cold remote choice', async () => {
+    setCustomViewsEnabled(true);
+    try {
+      await invoke(RAIL.SET_DESKTOP_VIEW, local());
+      await invoke(RAIL.BENCH_ACTION, framePage(), { type: 'openAssistant', connection: 'c' });
+      const remote = viewOf('c').webContents;
+      await invoke(RAIL.READY, remote);
+      await invoke(RAIL.SHOWN, remote);
+      await invoke(RAIL.BENCH_REPORT, remote, {
+        connectionId: 'c',
+        principalId: 'owner',
+        hostLabel: 'C',
+        isLocalHost: false,
+        workspaceId: 'remote',
+        view: 'workspace',
+        rows: [],
+        inboxCount: 0,
+        collaboratorOnly: false,
+        onboarding: false,
+        health: 'healthy',
+        canZoomToggle: false,
+        canNewBrowser: false,
+        canNewTerminal: false,
+      });
+      expect(remote.send).toHaveBeenCalledWith(RAIL.BENCH_COMMAND, {
+        type: 'setView',
+        view: 'assistant',
+      });
+      await invoke(RAIL.BENCH_REPORT, local(), {
+        connectionId: 'local',
+        principalId: 'owner',
+        hostLabel: 'Local',
+        isLocalHost: true,
+        workspaceId: 'home',
+        view: 'workspace',
+        rows: [],
+        inboxCount: 0,
+        collaboratorOnly: false,
+        onboarding: false,
+        health: 'healthy',
+        canZoomToggle: false,
+        canNewBrowser: false,
+        canNewTerminal: false,
+      });
+      await invoke(RAIL.BENCH_ACTION, framePage(), { type: 'openAssistant' });
+      expect((await state()).selectedId).toBe('local');
+      expect(local().send).toHaveBeenCalledWith(RAIL.BENCH_COMMAND, {
+        type: 'setView',
+        view: 'assistant',
+      });
+    } finally {
+      setCustomViewsEnabled(false);
+    }
+  });
+
+  it('keeps Bench rows on their own machines through a cold workspace switch', async () => {
+    setCustomViewsEnabled(true);
+    try {
+      const row = (id: string) => ({
+        id,
+        title: id,
+        agents: [],
+        repository: '',
+        waiting: false,
+        status: {},
+        sent: 1,
+      });
+      registerMachineRailHandlers({
+        listMachineIds: async () => ['local', 'b'],
+        connect: async () => undefined,
+        disconnect,
+        isConnected: () => true,
+        onConnected: connection.onConnected.bind(connection),
+        retry: connection.retry,
+        readDirectory: async () => ({
+          connections: [
+            { id: 'local', isLocal: true },
+            { id: 'b', label: 'B' },
+          ] as never,
+          connectedIds: ['local', 'b'],
+          pinnedVersion: null,
+          guestSessions: [],
+          guestConnectedIds: [],
+          updatingIds: [],
+        }),
+        fetchBenchWorkspaces: async () => [row('remote')],
+      });
+      await invoke(RAIL.SET_DESKTOP_VIEW, local());
+      const report = {
+        isLocalHost: true,
+        collaboratorOnly: false,
+        onboarding: false,
+        health: 'healthy',
+        canZoomToggle: false,
+        canNewBrowser: false,
+        canNewTerminal: false,
+        connectionId: 'local',
+        principalId: 'owner',
+        hostLabel: 'Local',
+        rows: [{ ...row('home'), connection: 'local', host: 'Local', pinned: false }],
+        inboxCount: 3,
+        workspaceId: 'home',
+        view: 'workspace',
+      };
+      await invoke(RAIL.BENCH_REPORT, local(), report);
+      const snapshot = () => invoke(RAIL.GET_FRAME_BENCH, framePage());
+      const stable = {
+        principalId: 'owner',
+        inboxCount: 3,
+        rows: [
+          { connection: 'local', id: 'home' },
+          { connection: 'b', id: 'remote' },
+        ],
+      };
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await snapshot()).toMatchObject(stable);
+      for (const [host, waiting] of [
+        ['b', true],
+        ['other', false],
+      ] as const) {
+        await invoke(RAIL.BENCH_REPORT, local(), {
+          ...report,
+          remoteUnreadKeys: [JSON.stringify([host, 'remote'])],
+        });
+        expect(await snapshot()).toMatchObject({
+          rows: [{ id: 'home' }, { connection: 'b', waiting }],
+        });
+      }
+      await invoke(RAIL.BENCH_ACTION, framePage(), {
+        type: 'openWorkspace',
+        connection: 'b',
+        workspaceId: 'remote',
+      });
+      expect(await snapshot()).toMatchObject({ ...stable, shownConnectionId: 'b' });
+      const remote = viewOf('b').webContents;
+      await invoke(RAIL.READY, remote);
+      await invoke(RAIL.SHOWN, remote);
+      expect(await snapshot()).toMatchObject(stable);
+      await invoke(RAIL.BENCH_REPORT, remote, {
+        ...report,
+        isLocalHost: false,
+        workspaceId: '',
+        connectionId: 'b',
+        principalId: 'next',
+        hostLabel: 'B',
+        rows: [],
+        inboxCount: 0,
+      });
+      expect(await snapshot()).toMatchObject({ principalId: 'next', rows: [{ id: 'home' }] });
+    } finally {
+      setCustomViewsEnabled(false);
+    }
   });
 
   it('keeps the current machine on screen while a clicked machine starts, then shows it once painted', async () => {

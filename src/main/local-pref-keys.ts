@@ -18,6 +18,7 @@
  * @internal
  */
 export const LOCAL_PREF_KEYS = [
+  'assistantVoiceShortcut',
   // Auto-update
   'updateChannel',
   /** Legacy boolean, migrated to `updateChannel` on first load. */
@@ -44,6 +45,7 @@ export const LOCAL_PREF_KEYS = [
   'machineRailEnabled',
   'labsCustomViews',
   'desktopStartupView',
+  'benchStartupView',
   // Recent-agent switcher
   'recentAgents',
   // Main-owned browser views (Labs)

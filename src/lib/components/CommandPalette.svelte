@@ -2,7 +2,10 @@
   import {
     selectDesktopViewId,
     selectCustomViews,
+    selectInstalledViews,
   } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
+  import { isBenchPackage } from '$shared/installed-views';
+  const installedViews = selectInstalledViews();
   const customViews = selectCustomViews();
   import { desktopView } from '$shared/desktop-views';
   const frameView = selectDesktopViewId();
@@ -183,7 +186,10 @@
       (command) =>
         !(
           'viewId' in command &&
-          (!$customViews || workspaceId === 'new' || workspaceId?.startsWith('optimistic-'))
+          (!$customViews ||
+            (command.viewId === 'bench' && !$installedViews.some(isBenchPackage)) ||
+            workspaceId === 'new' ||
+            workspaceId?.startsWith('optimistic-'))
         ) &&
         !('action' in command && command.action === 'toggle' && $frameView === undefined) &&
         !($isCollaborator$ && WORKSPACE_OWNER_ONLY_COMMAND_IDS.has(command.id)) &&

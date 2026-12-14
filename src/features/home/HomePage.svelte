@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { createGroupDrag } from '$features/bench/bench-label-drag.svelte';
   import { microConnectedReadable } from '$features/hardware-console/device/connection-status';
   import * as Tooltip from '$lib/components/ui/tooltip';
   import { homeWorkspaceMotion } from './home-workspace-motion.svelte';
@@ -326,9 +327,6 @@
   function isActive(workspace: Workspace): boolean {
     return matchesHomeFilter(workspace, 'all') && !asideSet.has(workspace.id);
   }
-  function countNeedsYou(items: readonly Workspace[]): number {
-    return items.filter((workspace) => isActive(workspace) && needsAttention(workspace)).length;
-  }
   // Local repositories participate in the same grouping and ordering as orgs.
   const sidebar = $derived.by(() => {
     const groups: { key: string; owner?: string; label: string; items: typeof repositoryGroups }[] =
@@ -550,6 +548,7 @@
       collapsible: true,
     })),
   );
+  const labelDrag = createGroupDrag();
   const listGroups = $derived(
     buildHomeListGroups({
       groupBy: $view$.groupBy,
@@ -562,7 +561,7 @@
             : triageGroups,
       workspaces: filteredWorkspaces,
       pinnedIds: $pinnedIds$,
-      labels: $labelsInUse$,
+      labels: labelDrag.orderedLabels($labelsInUse$),
       labelsSupported: $labelsSupported$,
       pinnedLabel: m.layout_activeCard_pinned_header(),
       expandedGroups: $view$.expandedGroups,
@@ -761,7 +760,7 @@
       aria-label={m.home_navigation_label()}
     >
       {#snippet sidebarCounts(items: readonly Workspace[], showStatus = true)}
-        {@const needsYou = countNeedsYou(items) > 0}
+        {@const needsYou = items.some((item) => isActive(item) && needsAttention(item))}
         {@const running = items.some((workspace) => matchesHomeFilter(workspace, 'running'))}
         {#if showStatus && (needsYou || running)}
           <Tooltip.Provider
@@ -1127,6 +1126,7 @@
                           />
                         {:else}
                           <HomeWorkspaceList
+                            {labelDrag}
                             workspaces={filteredWorkspaces}
                             groups={listGroups}
                             aside={asideWorkspaces}

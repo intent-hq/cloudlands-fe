@@ -128,6 +128,7 @@ export interface MachineRailState {
   installedViews?: InstalledView[];
   viewId?: DesktopViewId;
   customViews?: boolean;
+  bench?: boolean;
   /** The Machine rail setting (Settings › Appearance). While off, a window holds and shows one machine. */
   enabled: boolean;
   /** The machines this window holds, in rail order. Never empty while the window is open. */

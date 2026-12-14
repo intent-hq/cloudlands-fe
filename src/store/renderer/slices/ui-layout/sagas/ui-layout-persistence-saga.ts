@@ -255,7 +255,7 @@ export function* uiLayoutPersistenceSaga(): SagaGenerator<void> {
   };
   yield* takeEvery(
     setSidebarPreferenceContext,
-    function* ({ payload: [context, viewId = 'default'] }) {
+    function* ({ payload: [context, viewId = 'bench'] }) {
       const next = context
         ? desktopView(viewId).persistenceKey + '-tools-collapsed:' + JSON.stringify(context)
         : WORKSPACE_LEFT_PANEL_COLLAPSED_KEY;

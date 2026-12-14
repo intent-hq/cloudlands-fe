@@ -1,4 +1,6 @@
 {
+  "bench_startup_bench": "*",
+  "bench_local": ["es", "fr"],
   "resumeCost_header_size_label": "*",
   "settings_links_section_title": ["de"],
   "settings_storage_chart_rate_readout": ["de"],

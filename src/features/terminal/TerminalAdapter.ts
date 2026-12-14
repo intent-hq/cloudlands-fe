@@ -404,11 +404,7 @@ export class TerminalAdapter {
       }
 
       // Focus the terminal after initialization - use requestAnimationFrame to ensure DOM is ready
-      requestAnimationFrame(() => {
-        if (!this.isDisposed && this.isVisible) {
-          this.xterm.focus();
-        }
-      });
+      requestAnimationFrame(() => this.focusOnReveal());
     } catch (error) {
       this.stateMachine.reportError(error as Error);
       throw error;
@@ -1271,6 +1267,11 @@ export class TerminalAdapter {
     });
   }
 
+  focusOnReveal(): void {
+    if (this.container?.closest('[data-bench] [data-panel-id][data-focused="false"]')) return;
+    this.focus();
+  }
+
   /**
    * Focus the terminal
    */
@@ -1485,11 +1486,7 @@ export class TerminalAdapter {
       this.startHeartbeat();
 
       // Focus the terminal - use requestAnimationFrame to ensure DOM is ready
-      requestAnimationFrame(() => {
-        if (!this.isDisposed && this.isVisible) {
-          this.xterm.focus();
-        }
-      });
+      requestAnimationFrame(() => this.focusOnReveal());
 
       return;
     }
@@ -1554,11 +1551,7 @@ export class TerminalAdapter {
     this.startHeartbeat();
 
     // Focus the terminal - use requestAnimationFrame to ensure DOM is ready
-    requestAnimationFrame(() => {
-      if (!this.isDisposed && this.isVisible) {
-        this.xterm.focus();
-      }
-    });
+    requestAnimationFrame(() => this.focusOnReveal());
 
     // The terminal content should already be there from the backend PTY session
     // No need to send newlines or refresh commands
