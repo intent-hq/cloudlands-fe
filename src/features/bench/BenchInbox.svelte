@@ -419,7 +419,9 @@
                   </span>
                   <span class="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span class="flex min-w-0 items-baseline gap-2">
-                      <span class="truncate font-semibold text-foreground">{item.row.title}</span>
+                      <span class="truncate text-foreground" class:font-semibold={item.row.waiting}>
+                        {item.row.title}
+                      </span>
                       <span class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                         {item.row.host}
                       </span>
@@ -480,7 +482,7 @@
                   </span>
                   <span class="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span class="flex min-w-0 items-baseline gap-1.5">
-                      <span class="truncate font-semibold text-foreground">
+                      <span class="truncate text-foreground" class:font-semibold={item.unread && !isSelected}>
                         {item.workspace.title}
                       </span>
                       {#if item.agentName}

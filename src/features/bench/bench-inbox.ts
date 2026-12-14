@@ -25,6 +25,7 @@ export type BenchInboxKind =
 export interface BenchInboxEvent {
   id: string;
   kind: BenchInboxKind;
+  unread?: boolean;
   agentId?: string;
   messageId?: string;
   agentName?: string;
@@ -170,6 +171,7 @@ export const selectBenchInbox = store.createSelector((state) => {
         rawEvents.push({
           id: JSON.stringify([workspace.id, 'approval', approval.requestId]),
           kind: 'approval',
+          unread: agent?.hasUnread,
           agentId: approval.sessionId,
           agentName: agent?.name,
           reason: approval.title,
@@ -201,6 +203,7 @@ export const selectBenchInbox = store.createSelector((state) => {
             request.reason,
           ]),
           kind: request.kind,
+          unread: agent?.hasUnread,
           agentId: request.agentId,
           agentName: request.agentName,
           reason: request.reason ?? request.agentName,
@@ -231,6 +234,7 @@ export const selectBenchInbox = store.createSelector((state) => {
           rawEvents.push({
             id: JSON.stringify([workspace.id, 'unread', agent.id, lastMsg?.id ?? ts]),
             kind: 'unread',
+            unread: true,
             agentId: agent.id,
             messageId: agent.lastMessageId ?? lastMsg?.id,
             agentName: agent.name,
@@ -258,6 +262,7 @@ export const selectBenchInbox = store.createSelector((state) => {
               workspaceUpdatedAt,
             ]),
             kind: 'unread',
+            unread: true,
             agentId: primaryAgent?.id,
             agentName: primaryAgent?.name,
             reason: workspace.statusMessage || snippet || undefined,
