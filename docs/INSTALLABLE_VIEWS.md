@@ -15,7 +15,8 @@ cannot approve changed shell bytes.
 
 Intent mounts the compiled components in its existing app and frame using
 the shared Svelte runtime. The frame gets a smaller SDK. The package owns
-the UI and styles. Removing it restores Default.
+the UI and styles. Removing it restores Default. After replacing or removing an active shell,
+save your work and restart Intent to fully unload the previous code.
 
 ## Publish a sandboxed Home package
 

@@ -7,7 +7,10 @@ import { isTrustedRendererUrl } from './ipc-authorization';
 
 let installedViewService: InstalledViewService | undefined;
 let installedViews: InstalledView[] = [];
+// Unmounting cannot revoke callbacks already registered by privileged code.
+const activatedShells = new Set<string>();
 function refreshInstalledViews(views: InstalledView[]): void {
+  const previous = trustedShellDigest(installedViews);
   installedViews = views;
   setInstalledViews(views);
   for (const frame of getAppWindows()) {
@@ -19,6 +22,10 @@ function refreshInstalledViews(views: InstalledView[]): void {
     broadcastState(frame);
   }
   deps?.refreshViewMenu?.();
+  if (previous && previous !== trustedShellDigest(views) && activatedShells.delete(previous)) {
+    // A forced reload can discard unsaved work in any connected machine.
+    void dialog.showMessageBox({ type: 'warning', message: m.settings_views_shellRestart() });
+  }
 }
 
 export async function initializeInstalledViews(root: string): Promise<void> {
@@ -2138,6 +2145,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
           throw new Error('Shell no longer active');
         // Register only the approved factory in the requesting document. No
         // renderer eval, script URL, or relaxation of the production CSP.
+        activatedShells.add(digest);
         await frame.executeJavaScript(
           '"use strict"; globalThis[Symbol.for("intent.view.' +
             digest +
