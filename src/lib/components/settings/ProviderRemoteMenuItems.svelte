@@ -37,17 +37,21 @@
   let pendingId = $state<string | null>(null);
   const saving = $derived(pendingId !== null && $mutations$[pendingId]?.status === 'pending');
   const marked = $derived($defaultConfig$?.remoteCompatible === true);
+  const reason = $derived($defaultConfig$?.remoteIncompatibility?.reason);
   /** A Default that sets an account folder can't be marked. */
   const folderKeys = $derived(
-    $defaultConfig$?.remoteIncompatibility?.reason === 'account-folder'
-      ? $defaultConfig$.remoteIncompatibility.keys
-      : null,
+    reason === 'account-folder' ? ($defaultConfig$?.remoteIncompatibility?.keys ?? []) : null,
   );
+  /** A Default with no set environment variables has nothing to send and can't be marked. */
+  const noEnv = $derived(reason === 'no-env');
+  const blocked = $derived(folderKeys !== null || noEnv);
   const markDescriptionId = $derived(`remote-default-description-${providerId}`);
   const markDescription = $derived(
     folderKeys
       ? m.settings_providerRemote_accountFolderBlocked_description({ keys: folderKeys.join(', ') })
-      : m.settings_providerRemote_defaultUseOnRemote_description(),
+      : noEnv
+        ? m.settings_providerRemote_noEnvBlocked_description()
+        : m.settings_providerRemote_defaultUseOnRemote_description(),
   );
 
   /** Reports the outcome even after the menu closes and this component unmounts. */
@@ -67,7 +71,7 @@
 
   function toggleMark(event: Event) {
     event.preventDefault();
-    if (saving || !$defaultConfig$ || folderKeys) return;
+    if (saving || !$defaultConfig$ || blocked) return;
     const requestId = crypto.randomUUID();
     pendingId = requestId;
     appStore.dispatch(
@@ -91,7 +95,7 @@
   class="text-foreground"
   indicator="switch"
   checked={marked}
-  disabled={saving || !$defaultConfig$ || folderKeys !== null}
+  disabled={saving || !$defaultConfig$ || blocked}
   onSelect={toggleMark}
   aria-describedby={markDescriptionId}
   data-testid="provider-default-remote-item"

@@ -227,4 +227,24 @@ describe('ProviderProfileKindDialog remote-ready marks', () => {
       ),
     ).toBeTruthy();
   });
+
+  it('turns the toggle off and locks it when no set environment variable is entered', async () => {
+    render(ProviderProfileKindDialog, {
+      props: {
+        ...claude,
+        mode: 'add',
+        step: 'details',
+        kind: 'advanced',
+        name: 'Empty',
+        remoteMarks: true,
+        envRows: [{ rowId: 'r1', key: '', mode: 'value', value: '' }],
+      },
+    });
+    const toggle = screen.getByRole('switch', {
+      name: m.settings_providerRemote_useOnRemote_label(),
+    });
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+    expect(toggle.hasAttribute('disabled')).toBe(true);
+    expect(screen.getByText(m.settings_providerRemote_noEnvBlocked_description())).toBeTruthy();
+  });
 });

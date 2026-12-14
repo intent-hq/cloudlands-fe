@@ -39,4 +39,17 @@ describe("the Default's Use on remote machines", () => {
       markItem().getAttribute('aria-disabled') ?? markItem().getAttribute('data-disabled'),
     ).not.toBeNull();
   });
+
+  it('cannot mark a Default that has no set environment variables', async () => {
+    store.init();
+    const dispatch = vi.spyOn(store, 'dispatch');
+    render(RemoteMenuPreview, { noEnv: true });
+    expect(
+      markItem().getAttribute('aria-disabled') ?? markItem().getAttribute('data-disabled'),
+    ).not.toBeNull();
+    await fireEvent.click(markItem());
+    expect(
+      dispatch.mock.calls.some(([action]) => action.type === providerDefaultUpdateRequested.type),
+    ).toBe(false);
+  });
 });
