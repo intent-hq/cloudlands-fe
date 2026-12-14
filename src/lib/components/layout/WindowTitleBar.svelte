@@ -10,7 +10,6 @@
    */
 
   import { page } from '$app/state';
-  import WindowsMenuBar from './WindowsMenuBar.svelte';
   import { m } from '$shared/paraglide/messages.js';
   import { selectWindowGuestSession } from '$store/renderer/slices/guest-sessions/guest-sessions-selectors';
   import { formatGuestSessionLabel } from '$lib/utils/connection-label';
@@ -62,12 +61,10 @@
   interface Props {
     workspaceId?: string;
     windowsOverlay?: boolean;
-    menuInitiallyOpen?: boolean;
   }
 
   let {
     workspaceId,
-    menuInitiallyOpen = false,
     windowsOverlay = typeof navigator !== 'undefined' &&
       hasCapability('windowChrome') &&
       navigator.userAgent.includes('Windows NT'),
@@ -228,9 +225,6 @@
     style:transform-origin="top left"
     style:width="{100 * $zoomFactor}%"
   >
-    {#if windowsOverlay}
-      <WindowsMenuBar zoom={$zoomFactor} initiallyOpen={menuInitiallyOpen} />
-    {/if}
     <!-- Left column -->
     <div class={TITLEBAR_LEFT_DRAG_SURFACE_CLASS} data-title-bar-navigation>
       <div
@@ -291,13 +285,6 @@
 </div>
 
 <style>
-  .window-title-bar:has(> :global([data-windows-menu])) > :global([data-title-bar-navigation]),
-  .window-title-bar:has(> :global([data-windows-menu])) > :global([data-active-tab-border-mask]) {
-    opacity: 0;
-    pointer-events: none;
-    visibility: hidden;
-  }
-
   .window-title-bar-wrapper {
     position: relative;
     z-index: var(--layer-chrome);

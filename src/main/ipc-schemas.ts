@@ -661,11 +661,6 @@ export const WindowSetTranslucencySchema = z.object({
   enabled: z.boolean(),
 });
 
-export const WindowShowWorkspaceMenuSchema = z.object({
-  index: z.number().int().min(0).max(4),
-  x: z.number().int().nonnegative(),
-});
-
 export const WindowSetMenuBarAutoHideSchema = z.object({
   enabled: z.boolean(),
 });
