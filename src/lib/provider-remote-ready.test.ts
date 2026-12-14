@@ -4,6 +4,7 @@ import {
   accountFolderKeys,
   advancedCreateRemoteChoice,
   advancedEditRemoteChange,
+  hasSetEnvRow,
   kindRemoteSupport,
   remoteWarningsForRows,
   rowRemoteWarnings,
@@ -80,19 +81,35 @@ describe('accountFolderKeys', () => {
   });
 });
 
+describe('hasSetEnvRow', () => {
+  it('requires at least one non-unset row with a non-blank key', () => {
+    expect(hasSetEnvRow([])).toBe(false);
+    expect(hasSetEnvRow([row('   ', 'v')])).toBe(false);
+    expect(hasSetEnvRow([row('CLAUDE_CONFIG_DIR', '', { mode: 'unset' })])).toBe(false);
+    expect(hasSetEnvRow([row('EMPTY_FLAG', '', { mode: 'empty' })])).toBe(true);
+    expect(hasSetEnvRow([row('ANTHROPIC_API_KEY', 'sk-ant')])).toBe(true);
+  });
+});
+
 describe('advancedCreateRemoteChoice', () => {
   const folder = row('CLAUDE_CONFIG_DIR', '~/.claude-2');
   const unsetFolder = row('CLAUDE_CONFIG_DIR', '', { mode: 'unset' });
+  const envRow = row('ANTHROPIC_BASE_URL', 'https://llm.example.com');
   it.each([
     [
       'no saved choice on the daemon',
-      { supported: false, visible: true, toggle: true, rows: [] },
+      { supported: false, visible: true, toggle: true, rows: [envRow] },
       undefined,
     ],
     [
-      'hidden toggle, no folder',
-      { supported: true, visible: false, toggle: false, rows: [] },
+      'hidden toggle, set env and no folder',
+      { supported: true, visible: false, toggle: false, rows: [envRow] },
       true,
+    ],
+    [
+      'hidden toggle, empty rows',
+      { supported: true, visible: false, toggle: false, rows: [] },
+      false,
     ],
     [
       'hidden toggle, a set folder',
@@ -100,12 +117,30 @@ describe('advancedCreateRemoteChoice', () => {
       false,
     ],
     [
-      'hidden toggle, an unset folder',
+      'hidden toggle, only an unset folder',
       { supported: true, visible: false, toggle: false, rows: [unsetFolder] },
+      false,
+    ],
+    [
+      'visible toggle off',
+      { supported: true, visible: true, toggle: false, rows: [envRow] },
+      false,
+    ],
+    [
+      'visible toggle on with set env',
+      { supported: true, visible: true, toggle: true, rows: [envRow] },
       true,
     ],
-    ['visible toggle off', { supported: true, visible: true, toggle: false, rows: [] }, false],
-    ['visible toggle on', { supported: true, visible: true, toggle: true, rows: [] }, true],
+    [
+      'visible toggle on with no set env',
+      { supported: true, visible: true, toggle: true, rows: [] },
+      false,
+    ],
+    [
+      'visible toggle on with only unset rows',
+      { supported: true, visible: true, toggle: true, rows: [unsetFolder] },
+      false,
+    ],
     [
       'visible toggle on with a folder',
       { supported: true, visible: true, toggle: true, rows: [folder] },
@@ -118,28 +153,32 @@ describe('advancedCreateRemoteChoice', () => {
 
 describe('advancedEditRemoteChange', () => {
   const folder = row('CODEX_HOME', '~/.codex-2');
+  const envRow = row('ANTHROPIC_BASE_URL', 'https://llm.example.com');
   it('sends nothing while the toggle is hidden', () => {
-    expect(advancedEditRemoteChange({ visible: false, toggle: false, rows: [], saved: true })).toBe(
-      undefined,
-    );
+    expect(
+      advancedEditRemoteChange({ visible: false, toggle: false, rows: [envRow], saved: true }),
+    ).toBe(undefined);
   });
   it('sends only a change of the effective choice', () => {
-    expect(advancedEditRemoteChange({ visible: true, toggle: true, rows: [], saved: true })).toBe(
-      undefined,
-    );
-    expect(advancedEditRemoteChange({ visible: true, toggle: false, rows: [], saved: true })).toBe(
-      false,
-    );
-    expect(advancedEditRemoteChange({ visible: true, toggle: true, rows: [], saved: false })).toBe(
-      true,
-    );
+    expect(
+      advancedEditRemoteChange({ visible: true, toggle: true, rows: [envRow], saved: true }),
+    ).toBe(undefined);
+    expect(
+      advancedEditRemoteChange({ visible: true, toggle: false, rows: [envRow], saved: true }),
+    ).toBe(false);
+    expect(
+      advancedEditRemoteChange({ visible: true, toggle: true, rows: [envRow], saved: false }),
+    ).toBe(true);
   });
-  it('an added account folder unmarks; removing it again restores the saved choice', () => {
+  it('an added account folder or clearing all set rows unmarks; restoring a set row restores the saved choice', () => {
     expect(
       advancedEditRemoteChange({ visible: true, toggle: true, rows: [folder], saved: true }),
     ).toBe(false);
     expect(advancedEditRemoteChange({ visible: true, toggle: true, rows: [], saved: true })).toBe(
-      undefined,
+      false,
     );
+    expect(
+      advancedEditRemoteChange({ visible: true, toggle: true, rows: [envRow], saved: true }),
+    ).toBe(undefined);
   });
 });

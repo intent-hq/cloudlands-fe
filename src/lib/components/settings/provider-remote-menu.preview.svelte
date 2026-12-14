@@ -4,6 +4,7 @@
   interface Props {
     marked?: boolean;
     accountFolder?: boolean;
+    noEnv?: boolean;
   }
 
   export const preview = definePreview<Props>({
@@ -13,6 +14,7 @@
     states: {
       unmarked: { props: {} },
       marked: { props: { marked: true } },
+      'no-env': { props: { noEnv: true } },
       'account-folder': { props: { accountFolder: true } },
     },
   });
@@ -28,10 +30,11 @@
   import { selectProviderProfilesRevision } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
   import ProviderRemoteMenuItems from './ProviderRemoteMenuItems.svelte';
 
-  let { marked = false, accountFolder = false }: Props = $props();
+  let { marked = false, accountFolder = false, noEnv = false }: Props = $props();
 
   $effect.pre(() => {
     const revision = selectProviderProfilesRevision.select(store.state) + 1;
+    const compatible = marked && !accountFolder && !noEnv;
     store.dispatch(
       providerProfilesLoaded([], revision, [
         {
@@ -40,16 +43,20 @@
           name: 'Default',
           env: accountFolder
             ? [{ key: 'CLAUDE_CONFIG_DIR', kind: 'set', value: '~/.claude-work' }]
-            : [],
-          remoteCompatible: marked && !accountFolder,
-          ...(marked && !accountFolder
+            : noEnv
+              ? []
+              : [{ key: 'ANTHROPIC_API_KEY', kind: 'set', value: '********' }],
+          remoteCompatible: compatible,
+          ...(compatible
             ? {}
             : {
                 remoteIncompatibility: accountFolder
                   ? { reason: 'account-folder', keys: ['CLAUDE_CONFIG_DIR'] }
-                  : { reason: 'not-marked', keys: [] },
+                  : noEnv
+                    ? { reason: 'no-env', keys: [] }
+                    : { reason: 'not-marked', keys: [] },
               }),
-          remoteLaunch: marked ? 'send' : 'machine-sign-in',
+          remoteLaunch: compatible ? 'send' : 'machine-sign-in',
         },
       ]),
     );

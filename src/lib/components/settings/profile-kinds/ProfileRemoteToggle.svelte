@@ -12,6 +12,7 @@
   import type { EnvRow } from '$features/settings/profile-env-form';
   import {
     accountFolderKeys,
+    hasSetEnvRow,
     remoteWarningMessage,
     remoteWarningsForRows,
   } from '$lib/provider-remote-ready';
@@ -25,7 +26,9 @@
   let { rows, checked = $bindable(true), disabled = false }: Props = $props();
 
   const folderKeys = $derived(accountFolderKeys(rows));
-  const shown = $derived(checked && folderKeys.length === 0);
+  const noEnv = $derived(!hasSetEnvRow(rows));
+  const blocked = $derived(folderKeys.length > 0 || noEnv);
+  const shown = $derived(checked && !blocked);
   const warnings = $derived(shown ? remoteWarningsForRows(rows) : []);
 </script>
 
@@ -40,7 +43,9 @@
           ? m.settings_providerRemote_accountFolderBlocked_description({
               keys: folderKeys.join(', '),
             })
-          : m.settings_providerRemote_useOnRemote_description()}
+          : noEnv
+            ? m.settings_providerRemote_noEnvBlocked_description()
+            : m.settings_providerRemote_useOnRemote_description()}
       </p>
     </div>
     <Switch
@@ -48,7 +53,7 @@
       checked={shown}
       onCheckedChange={(next) => (checked = next)}
       size="sm"
-      disabled={disabled || folderKeys.length > 0}
+      disabled={disabled || blocked}
       ariaLabel={m.settings_providerRemote_useOnRemote_label()}
       ariaDescribedby="provider-profile-remote-description"
     />

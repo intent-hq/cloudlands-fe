@@ -76,9 +76,18 @@ export function accountFolderKeys(rows: readonly EnvRow[]): string[] {
     .map((row) => row.key.trim());
 }
 
-/** An Advanced profile is marked when its toggle is on and it sets no account folder. */
+/**
+ * Whether a form sets at least one environment variable. A configuration with
+ * no `set` entries has nothing to send and can't be marked for remote machines
+ * (the daemon refuses with `remote-no-env`).
+ */
+export function hasSetEnvRow(rows: readonly EnvRow[]): boolean {
+  return rows.some((row) => row.mode !== 'unset' && row.key.trim().length > 0);
+}
+
+/** An Advanced profile is marked when its toggle is on, it has a set env var, and no account folder. */
 function advancedMarked(toggle: boolean, rows: readonly EnvRow[]): boolean {
-  return toggle && accountFolderKeys(rows).length === 0;
+  return toggle && accountFolderKeys(rows).length === 0 && hasSetEnvRow(rows);
 }
 
 /**

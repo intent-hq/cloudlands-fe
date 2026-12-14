@@ -5880,6 +5880,7 @@
   "settings_providerRemote_accountFolderBlocked_description": "Définit un dossier de compte ({keys}) connecté sur ce backend : il ne peut donc s'exécuter qu'ici.",
   "settings_providerRemote_defaultSaveFailed_error": "Impossible d'enregistrer Utiliser sur les machines distantes.",
   "settings_providerRemote_defaultUseOnRemote_description": "Envoyer les réglages du Défaut aux machines distantes, même à celles connectées à ce fournisseur.",
+  "settings_providerRemote_noEnvBlocked_description": "Aucune variable d'environnement n'est définie, il n'y a donc rien à envoyer aux machines distantes.",
   "settings_providerRemote_pill_label": "Prêt pour le distant",
   "settings_providerRemote_thisMachineOnly_label": "Cette machine uniquement",
   "settings_providerRemote_useOnRemote_description": "Envoie ces réglages à toute machine sur laquelle ce backend exécute des agents.",
