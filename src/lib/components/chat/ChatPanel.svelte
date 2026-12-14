@@ -3071,10 +3071,22 @@
       hasPendingInitialPrompt: Boolean(pendingInitialPrompt),
     }),
   );
-  // The agent whose transcript this instance showed when it was hidden. A
-  // same-instance return keeps that painted transcript instead of swapping in
-  // the skeleton (text → blank → text); the snapshot then updates it in place.
-  let retainedTranscriptAgentId = $state<string | null>(null);
+  // The agent whose transcript is already retained in memory (either painted
+  // by this instance before it went hidden, or already hydrated in Redux on a
+  // remount over an evicted surface / expired tab cache). Keeping it painted
+  // avoids swapping in the skeleton (text → blank → text) while the
+  // resubscribe snapshot updates it in place.
+  let retainedTranscriptAgentId = $state<string | null>(
+    untrack(() =>
+      isActive &&
+      agentId &&
+      $transcriptHydratedOnce$ &&
+      hasTranscriptContent &&
+      !$awaitingSwitchBackSnapshot$
+        ? agentId
+        : null,
+    ),
+  );
   const deferTranscriptReveal = $derived(
     switchBackRevealPending && retainedTranscriptAgentId !== agentId,
   );
@@ -4753,17 +4765,30 @@
   let dividerRelatchEpoch = $state(0);
   $effect(() => {
     void dividerRelatchEpoch;
+    void returnLandingEpoch;
+    const snapshotPresent = $transcriptSnapshotMeta$ !== undefined;
+    const awaitingSwitchBack = $awaitingSwitchBackSnapshot$;
+    const hydration = $transcriptHydration$;
+    const historyPending = $initialHistoryPending$;
     if (!agentId || latchedDividerSessionAgentId === agentId) return;
+    // A retained switch-back keeps the cached transcript painted while
+    // reopening its closed subscription; wait until the gate has armed and
+    // cleared (or the fresh snapshot landed) so the divider latches from the
+    // fresh transcript rather than pre-snapshot rows.
+    const waitingForRetainedSnapshot =
+      untrack(() =>
+        Boolean(pendingReturnLanding?.retained && !pendingReturnLanding.retained.gateSeen),
+      ) && !snapshotPresent;
     // While progressive initial history is still streaming (hydration only
     // settles at completion), latch as soon as the seen-marker row has
     // arrived: rows arrive newest-first, so every unseen row is already
     // loaded and the anchor is final (never from the newest row alone — a
     // marker AT the newest row stays 'none').
-    const earlyLatch =
-      $initialHistoryPending$ && unreadEntryPhaseFor(seenMarkerId) === 'marker-loaded';
+    const earlyLatch = historyPending && unreadEntryPhaseFor(seenMarkerId) === 'marker-loaded';
     if (
-      $awaitingSwitchBackSnapshot$ ||
-      (!earlyLatch && ($transcriptHydration$ !== 'settled' || $initialHistoryPending$))
+      waitingForRetainedSnapshot ||
+      awaitingSwitchBack ||
+      (!earlyLatch && (hydration !== 'settled' || historyPending))
     )
       return;
     latchedDividerSessionAgentId = agentId;
@@ -5088,6 +5113,8 @@
   let returnLandingRestoreFrame: number | null = null;
   let returnLandingEpoch = $state(0);
   let wasActiveForReturn = untrack(() => isActive);
+  let hasActivatedForReturn = untrack(() => isActive);
+  const initialMountedAgentId = untrack(() => agentId);
   let deactivatedAt: number | null = null;
   let deactivatedScroll: CachedChatScroll | undefined;
 
@@ -5111,15 +5138,30 @@
   // Remount over a conversation that hydrated before (tab content expired,
   // workspace surface dropped, layout recreation): never a first open.
   if (untrack(() => isActive && $transcriptHydratedOnce$)) {
+    const kind = classifyChatReturn({
+      sameInstance: false,
+      dividerSessionEnded: false,
+      hasCachedScroll: cachedScroll !== undefined,
+    });
+    const retained = untrack(() =>
+      kind === 'workspace' &&
+      retainedTranscriptAgentId === agentId &&
+      $transcriptSnapshotMeta$ === undefined &&
+      $dividerSession$ === null
+        ? { gateSeen: false }
+        : undefined,
+    );
+    if (kind === 'workspace' && retained) {
+      // Follow starts at the landing; following the stale tail now would
+      // snap to unread rows before the divider landing.
+      shouldFollowBottom = false;
+    }
     armReturnLanding({
-      kind: classifyChatReturn({
-        sameInstance: false,
-        dividerSessionEnded: false,
-        hasCachedScroll: cachedScroll !== undefined,
-      }),
+      kind,
       path: 'remount',
       restoreTop: null,
       awayMs: null,
+      retained,
     });
   }
 
@@ -5139,6 +5181,18 @@
           workspace?.id && agentId ? getCachedChatScroll(workspace.id, agentId) : undefined;
         cancelReturnLanding();
         return;
+      }
+      if (!hasActivatedForReturn) {
+        hasActivatedForReturn = true;
+        if (
+          agentId &&
+          agentId === initialMountedAgentId &&
+          $transcriptHydratedOnce$ &&
+          hasTranscriptContent &&
+          !$awaitingSwitchBackSnapshot$
+        ) {
+          retainedTranscriptAgentId = agentId;
+        }
       }
       if (!agentId || !hasTranscriptContent) return;
       const dividerSessionEnded =
@@ -5192,6 +5246,8 @@
     const container = scrollContainer;
     const snapshotPresent = $transcriptSnapshotMeta$ !== undefined;
     const historyPending = $initialHistoryPending$;
+    const hydrationLoading = $transcriptHydration$ === 'loading';
+    const dividerSession = $dividerSession$;
     if (switchBackRevealPending) {
       const retained = untrack(() => pendingReturnLanding?.retained);
       if (retained) retained.gateSeen = true;
@@ -5203,8 +5259,21 @@
       if (!landing) return;
       // Until the gate has armed and cleared (snapshot or bounded timeout).
       if (landing.retained && !landing.retained.gateSeen && !snapshotPresent) return;
-      // Progressive history latches the unread divider only at completion.
-      if (landing.retained && snapshotPresent && historyPending) return;
+      // Progressive history and in-flight remount hydration latch the unread
+      // divider only once settled.
+      if (landing.retained && snapshotPresent && (historyPending || hydrationLoading)) return;
+      // Wait for the freshly latched divider session to propagate through the
+      // throttled Svelte selector before deciding between divider landing and
+      // follow-bottom.
+      if (
+        landing.retained &&
+        landing.kind === 'workspace' &&
+        dividerSession === null &&
+        agentId &&
+        selectDividerSession.select(appStore.state, agentId) !== null
+      ) {
+        return;
+      }
       returnLandingRevealed = true;
       void tick().then(() => {
         if (
@@ -5486,10 +5555,18 @@
         currentCount,
         currentNewestId,
       );
+    const retainedWorkspaceHold = untrack(() =>
+      Boolean(
+        pendingReturnLanding?.retained &&
+        pendingReturnLanding.kind === 'workspace' &&
+        !returnLandingRevealed,
+      ),
+    );
     const shouldScroll =
       hasNewMessages &&
       (isFirstMessage || shouldFollowBottom) &&
       !($initialHistoryPending$ && hasAppliedNewMessagesEntryScroll) &&
+      !retainedWorkspaceHold &&
       untrack(() => unreadEntryHold === null);
     if (hasNewMessages) {
       // Unread-marker entry: on the first transcript hydration with a latched
@@ -6109,13 +6186,32 @@
     const initialScrollFrame = requestAnimationFrame(() => {
       if (!isActive) return;
       if (scrollContainer) {
-        if ($agentMessages$.length > 0) {
+        if (hasTranscriptContent) {
           if (cachedScrollRestoreTop !== null) {
             // Restore the previous instance's reading position (no-op when
             // the hydration effect already did).
             applyCachedScrollRestore();
           } else if (unreadEntryHold) {
             // The unread entry hold owns the entry position.
+          } else if (
+            pendingReturnLanding?.retained &&
+            pendingReturnLanding.kind === 'workspace' &&
+            !returnLandingRevealed
+          ) {
+            // Retained workspace remount waiting for its fresh snapshot: keep
+            // follow off so incoming unread rows cannot snap to the bottom
+            // before the divider landing, and show the bottom of the read
+            // transcript when no unread rows are cached.
+            const cachedUnreadAnchor = resolveNewMessagesDividerAnchor(
+              $agentMessages$.map((message) => message.id),
+              seenMarkerId,
+            );
+            if (!cachedUnreadAnchor && !transcriptDetached) {
+              scrollContainer.scrollTop = Math.max(
+                0,
+                scrollContainer.scrollHeight - scrollContainer.clientHeight,
+              );
+            }
           } else {
             shouldFollowBottom = true;
             followToBottom(scrollContainer);
@@ -6583,6 +6679,7 @@
   // highlights the query terms via the CSS Custom Highlight API (cleared on the
   // next user interaction or a short timeout — no persistent markup).
   let deepOpenTurnKey = $state<string | null>(null);
+  let deepOpenFollowingTurnKey = $state<string | null>(null);
   let deepOpenReleaseTimer: ReturnType<typeof setTimeout> | null = null;
   let temporaryTurnMaterialization = $state<TemporaryTurnMaterialization>({
     ...EMPTY_TEMPORARY_TURN_MATERIALIZATION,
@@ -6603,7 +6700,8 @@
       isTurnTemporarilyMaterialized(temporaryTurnMaterialization, turnKey) ||
       ($agentSessionIsStreaming$ && isLastTurn) ||
       visibleSearchTurnKeys.has(turnKey) ||
-      deepOpenTurnKey === turnKey
+      deepOpenTurnKey === turnKey ||
+      deepOpenFollowingTurnKey === turnKey
     );
   }
 
@@ -6640,7 +6738,10 @@
     }
     deepOpenReleaseTimer = setTimeout(() => {
       if (!isActive) return;
-      if (deepOpenTurnKey === turnKey) deepOpenTurnKey = null;
+      if (deepOpenTurnKey === turnKey) {
+        deepOpenTurnKey = null;
+        deepOpenFollowingTurnKey = null;
+      }
       deepOpenReleaseTimer = null;
     }, 200);
   }
@@ -6652,6 +6753,7 @@
     if (deepOpenReleaseTimer !== null) clearTimeout(deepOpenReleaseTimer);
     deepOpenReleaseTimer = null;
     deepOpenTurnKey = null;
+    deepOpenFollowingTurnKey = null;
     untrack(() => clearDeepOpenHighlight?.());
   });
 
@@ -6662,11 +6764,21 @@
   async function forceRenderAndFindMessage(
     messageId: string,
     getContainer: () => HTMLElement | null,
+    { includeFollowingTurn = false }: { includeFollowingTurn?: boolean } = {},
   ): Promise<HTMLElement | null> {
     if (!getContainer()) return null;
     if (deepOpenReleaseTimer !== null) clearTimeout(deepOpenReleaseTimer);
     deepOpenReleaseTimer = null;
-    deepOpenTurnKey = messageIdToTurnKey.get(messageId) ?? messageId;
+    const anchorTurnKey = messageIdToTurnKey.get(messageId) ?? messageId;
+    deepOpenTurnKey = anchorTurnKey;
+    if (includeFollowingTurn) {
+      const anchorTurnIndex = globalTurnIndexMap.get(anchorTurnKey);
+      const nextItem =
+        anchorTurnIndex !== undefined ? conversationRenderItems[anchorTurnIndex + 1] : undefined;
+      deepOpenFollowingTurnKey = nextItem?.key ?? null;
+    } else {
+      deepOpenFollowingTurnKey = null;
+    }
     shouldFollowBottom = false;
     await tick();
     if (!getContainer()) return null;
@@ -6799,7 +6911,9 @@
   // renders.
   async function scrollToNewMessagesDivider(anchorMessageId: string, { instant = false } = {}) {
     const getContainer = beginScrollNavigation();
-    const anchorElement = await forceRenderAndFindMessage(anchorMessageId, getContainer);
+    const anchorElement = await forceRenderAndFindMessage(anchorMessageId, getContainer, {
+      includeFollowingTurn: true,
+    });
     if (!getContainer() || !scrollContainer) return;
     const dividerElement = scrollContainer.querySelector(
       '[data-new-messages-divider]',
@@ -6908,6 +7022,7 @@
       // Force-render only the target's turn through LazyTurn; individual rows
       // still enter through the panel-wide admission budget.
       deepOpenTurnKey = messageIdToTurnKey.get(detail.messageId) ?? detail.messageId;
+      deepOpenFollowingTurnKey = null;
       shouldFollowBottom = false;
       if (isDaemonCondensedActiveOrActivating()) {
         while (current() && !condensedTimelineViewIsCurrent()) {
