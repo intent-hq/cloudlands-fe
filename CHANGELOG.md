@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.467.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.467.1...v2.467.2) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.458 ([#5844](https://github.com/intent-hq/cloudlands-fe/issues/5844)) ([40322b4](https://github.com/intent-hq/cloudlands-fe/commit/40322b44388b0fef077864cdd05db6535bf457a3))
+* **settings:** disable remote-ready toggle when no env vars are set ([#5839](https://github.com/intent-hq/cloudlands-fe/issues/5839)) ([7692e53](https://github.com/intent-hq/cloudlands-fe/commit/7692e537a14d6479d78d14de4095b6b693067c22))
+
 ## [2.467.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.467.0...v2.467.1) (2026-12-14)
 
 
