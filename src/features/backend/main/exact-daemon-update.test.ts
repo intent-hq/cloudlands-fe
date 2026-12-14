@@ -58,8 +58,8 @@ function acceptedUpdate() {
 }
 
 describe('exact daemon updates', () => {
-  it.each(['1.2.0', 'v1.2.0', '1.2.0+build.7', 'v1.2.0+build.7'])(
-    'sends the precise target and confirms equivalent reported version %s',
+  it.each(['1.2.0', 'v1.2.0', '1.2.0+build.7', 'v1.2.0+build.7', '1.3.0', 'v1.2.1+build.7'])(
+    'sends the precise target and confirms equivalent or newer staged version %s',
     async (version) => {
       const rpc = client();
       rpc.request
@@ -94,15 +94,16 @@ describe('exact daemon updates', () => {
     },
   );
 
-  it.each(['1.2.0', '1.3.0', 'unparseable'])(
-    'never mutates a current/newer/unknown daemon: %s',
-    async (version) => {
-      const rpc = client();
-      rpc.request.mockResolvedValue({ version, exactUpdateSupported: true });
-      await updateDaemonToPin(rpc, '1.2.0', vi.fn());
-      expect(rpc.request.mock.calls).toEqual([['system.status']]);
-    },
-  );
+  it.each([
+    { version: '1.2.0', expected: { ok: true } },
+    { version: '1.3.0', expected: { ok: true } },
+    { version: 'unparseable', expected: { ok: false, reason: 'unsupported' } },
+  ])('never mutates a current/newer/unknown daemon: $version', async ({ version, expected }) => {
+    const rpc = client();
+    rpc.request.mockResolvedValue({ version, exactUpdateSupported: true });
+    await expect(updateDaemonToPin(rpc, '1.2.0', vi.fn())).resolves.toEqual(expected);
+    expect(rpc.request.mock.calls).toEqual([['system.status']]);
+  });
 
   it('does not connect a disconnected device or guess a missing bundle pin', async () => {
     const rpc = { ...client(), getStatus: () => 'disconnected' as const };
@@ -151,7 +152,7 @@ describe('exact daemon updates', () => {
         .mockResolvedValueOnce(response);
       await expect(updateDaemonToPin(rpc, '1.2.0', vi.fn())).rejects.toThrow(/acknowledge/);
     }
-    for (const version of ['1.3.0', 'v1.2.1+build.7', '1.2.0-rc.1', 'v1.2.0-rc.2+build.7']) {
+    for (const version of ['1.0.0', '1.1.9', '1.2.0-rc.1', 'v1.2.0-rc.2+build.7']) {
       const rpc = client();
       rpc.request
         .mockResolvedValueOnce({ version: '1.0.0', exactUpdateSupported: true })

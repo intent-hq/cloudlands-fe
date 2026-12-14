@@ -1,6 +1,7 @@
 <script lang="ts">
   import WatchDetailsCard from './WatchDetailsCard.svelte';
   import WatchPill from './WatchPill.svelte';
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import type { ScriptMonitorSummary } from '$features/script-monitor/types';
   import { writable } from 'svelte/store';
   import Fa from 'svelte-fa';
@@ -57,7 +58,13 @@
   });
   const snapshot$ = selectScriptMonitors(workspaceIdStore);
   const monitors$ = selectAgentScriptMonitors(workspaceIdStore, agentIdStore);
-  const activeMonitors = $derived($monitors$.filter((row) => row.state === 'active'));
+  const activeMonitors = $derived(
+    uniqueByKey(
+      'MonitoredScriptsRow.activeMonitors',
+      $monitors$.filter((row) => row.state === 'active'),
+      (row) => row.monitorId,
+    ),
+  );
   // Stopping a monitor or its run is manager-only (`script.stop`), so a guest never
   // sees those items once denial is confirmed (owners keep them while authority loads).
   // A guest reads only saved scripts, so its navigation items wait

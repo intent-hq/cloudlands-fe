@@ -15,7 +15,11 @@ import {
  * provider is derived from user settings via
  * `selectEffectiveDefaultProviderId`.
  */
-import { getItem, getItems } from '@themislib/themis/utils/collections/collection-utils';
+import {
+  getItem,
+  getItems,
+  type Collection,
+} from '@themislib/themis/utils/collections/collection-utils';
 import {
   daemonLoginCommand,
   isProviderAuthenticationErrorForEntry,
@@ -265,6 +269,46 @@ export interface ProviderAuthFailureGuidance {
   showClaudeDesktopNote: boolean;
 }
 
+type ProviderCatalogCollection = Collection<ProviderCatalogEntry, 'id'>;
+
+function resolveProviderCatalogEntryFromCollection(
+  providers: ProviderCatalogCollection | undefined,
+  providerId: string,
+): ProviderCatalogEntry | undefined {
+  if (!providers) return undefined;
+  const exact = getItem(providers, providerId);
+  if (exact || !providerId) return exact;
+  return getItems(providers).find((entry) => entry.legacyAliases?.includes(providerId));
+}
+
+function resolveProviderAuthFailureGuidance(
+  isHostMember: boolean,
+  providers: ProviderCatalogCollection | undefined,
+  defaultProviderId: string,
+  provider: string | null | undefined,
+  model: string | null | undefined,
+  errorMessage: string | null | undefined,
+): ProviderAuthFailureGuidance | null {
+  if (!errorMessage || isHostMember) return null;
+  // Explicit identities, including historical aliases, resolve only through
+  // the catalog. They must not borrow a different provider's login guidance.
+  let rawId = provider || '';
+  if (!rawId && model?.includes(':')) {
+    rawId = splitLegacyCompoundId(model).providerId || '';
+  }
+  const entry = resolveProviderCatalogEntryFromCollection(providers, rawId || defaultProviderId);
+  if (!isProviderAuthenticationErrorForEntry(entry, errorMessage)) return null;
+  const providerId = entry?.id ?? rawId;
+  return {
+    providerId,
+    loginCommandHint:
+      daemonLoginCommand(errorMessage) ||
+      entry?.loginCommandHint ||
+      `${entry?.command ?? providerId} login`,
+    showClaudeDesktopNote: providerId === 'claude-code',
+  };
+}
+
 /**
  * Login guidance for an agent failure: when `errorMessage` matches the
  * provider's catalog `authErrorPatterns`, return the actionable login
@@ -279,29 +323,15 @@ export const selectProviderAuthFailureGuidance = store.createSelector(
     provider: string | null | undefined,
     model: string | null | undefined,
     errorMessage: string | null | undefined,
-  ): ProviderAuthFailureGuidance | null => {
-    if (!errorMessage || selectIsHostMember.select(state)) return null;
-    // Explicit identities, including historical aliases, resolve only through
-    // the catalog. They must not borrow a different provider's login guidance.
-    let rawId = provider || '';
-    if (!rawId && model?.includes(':')) {
-      rawId = splitLegacyCompoundId(model).providerId || '';
-    }
-    const entry = selectResolvedProviderCatalogEntry.select(
-      state,
-      rawId || selectEffectiveDefaultProviderId.select(state),
-    );
-    if (!isProviderAuthenticationErrorForEntry(entry, errorMessage)) return null;
-    const providerId = entry?.id ?? rawId;
-    return {
-      providerId,
-      loginCommandHint:
-        daemonLoginCommand(errorMessage) ||
-        entry?.loginCommandHint ||
-        `${entry?.command ?? providerId} login`,
-      showClaudeDesktopNote: providerId === 'claude-code',
-    };
-  },
+  ): ProviderAuthFailureGuidance | null =>
+    resolveProviderAuthFailureGuidance(
+      selectIsHostMember.select(state),
+      state.providerCatalog?.providers,
+      selectEffectiveDefaultProviderId.select(state),
+      provider,
+      model,
+      errorMessage,
+    ),
 );
 
 /**
@@ -310,15 +340,41 @@ export const selectProviderAuthFailureGuidance = store.createSelector(
  * only an agent there on a plain provider (a named profile signs in with its
  * own settings) whose catalog names a login command.
  */
+let cachedAuthErrorMatcher: {
+  isHostMember: boolean;
+  providers: ProviderCatalogCollection | undefined;
+  defaultProviderId: string;
+  matcher: (provider: string, model: string | null | undefined, error: string) => boolean;
+} | null = null;
+
 /**
  * Sync matcher over the current state for "is this a provider sign-in
  * error", for grouping failures without one selector call per entry.
  */
-export const selectProviderAuthErrorMatcher = store.createSelector(
-  (state) =>
-    (provider: string, model: string | null | undefined, error: string): boolean =>
-      selectProviderAuthFailureGuidance.select(state, provider, model, error) !== null,
-);
+export const selectProviderAuthErrorMatcher = store.createSelector((state) => {
+  const isHostMember = selectIsHostMember.select(state);
+  const providers = state.providerCatalog?.providers;
+  const defaultProviderId = selectEffectiveDefaultProviderId.select(state);
+  if (
+    cachedAuthErrorMatcher &&
+    cachedAuthErrorMatcher.isHostMember === isHostMember &&
+    cachedAuthErrorMatcher.providers === providers &&
+    cachedAuthErrorMatcher.defaultProviderId === defaultProviderId
+  ) {
+    return cachedAuthErrorMatcher.matcher;
+  }
+  const matcher = (provider: string, model: string | null | undefined, error: string): boolean =>
+    resolveProviderAuthFailureGuidance(
+      isHostMember,
+      providers,
+      defaultProviderId,
+      provider,
+      model,
+      error,
+    ) !== null;
+  cachedAuthErrorMatcher = { isHostMember, providers, defaultProviderId, matcher };
+  return matcher;
+});
 
 export const selectTerminalLoginProviderId = store.createSelector(
   (

@@ -103,6 +103,13 @@ export const selectWorkspaceInitializationResume = store.createSelector(
     getItem(state.workspaceInitializer.initializationResumes, consumerId),
 );
 
+export const selectWorkspaceBackgroundFirstMessageDelivery = store.createSelector(
+  (state, workspaceId: string | undefined) =>
+    workspaceId && state.workspaceInitializer?.backgroundFirstMessageDeliveries
+      ? getItem(state.workspaceInitializer.backgroundFirstMessageDeliveries, workspaceId)
+      : undefined,
+);
+
 /**
  * The specialist id the New Workspace modal would currently start with
  * (`null` = General): its remembered selection, or the orchestrator when team

@@ -73,7 +73,7 @@ describe('machineNeedsUpdateForScripts', () => {
 });
 
 describe('parseRemoteMachine', () => {
-  it('keeps only string modelLabels and omits an empty or non-record map', () => {
+  it('keeps only non-blank string modelLabels and omits an empty or non-record map', () => {
     const row = {
       id: 'd-mac',
       name: 'Mac',
@@ -92,6 +92,7 @@ describe('parseRemoteMachine', () => {
         },
       })?.capabilities?.providers[0].modelLabels;
     expect(labels({ opus: 'Opus 5.5', bad: 3 })).toEqual({ opus: 'Opus 5.5' });
+    expect(labels({ opus: '', sonnet: '   ', haiku: ' Haiku ' })).toEqual({ haiku: 'Haiku' });
     expect(labels({})).toBeUndefined();
     expect(labels('x')).toBeUndefined();
     expect(labels(undefined)).toBeUndefined();

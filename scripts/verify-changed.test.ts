@@ -34,6 +34,7 @@ import {
   lockTimeout,
   parseArgs,
   printPlan,
+  RENDERER_TSC_HEAP_MB,
   runCli,
   runVerificationPlan as runPlanWithDiscovery,
   STATIC_CI_PARITY,
@@ -187,15 +188,21 @@ describe('verify-changed arguments and paths', () => {
       help: false,
       keepGoing: false,
       paths: ['src/a.ts'],
+      ctFull: false,
       resume: false,
-      skipCtFull: false,
       static: false,
     });
     expect(() => parseArgs(['--wat'])).toThrow('unknown option');
-    expect(parseArgs(['--skip-ct-full', 'src/app.css'])).toMatchObject({
-      skipCtFull: true,
+    expect(parseArgs(['--ct-full', 'src/app.css'])).toMatchObject({
+      ctFull: true,
       paths: ['src/app.css'],
     });
+    // The spelling an older monorepo Makefile passes names the default.
+    expect(parseArgs(['--skip-ct-full', 'src/app.css'])).toMatchObject({
+      ctFull: false,
+      paths: ['src/app.css'],
+    });
+    expect(() => parseArgs(['--ct-full', '--skip-ct-full'])).toThrow(/--ct-full.*--skip-ct-full/);
   });
 
   it('parses --resume, allows a resolved-plan preview and rejects it with --dry-run', () => {
@@ -1640,7 +1647,7 @@ describe('verification planning', () => {
   // The hide-single-machine-rail workspace (cloudlands-fe#4777) changed one rule
   // in src/app.css and waited about an hour on the full component suite before
   // stopping it by hand.
-  describe('full component suite notice and --skip-ct-full', () => {
+  describe('full component suite notice and deferral', () => {
     const spec = 'src/lib/components/ui/button/button.keyboard.ct.spec.ts';
     const helperSpec = 'src/lib/components/ui/input/inline-edit.ct.spec.ts';
     const files = {
@@ -1668,7 +1675,8 @@ describe('verification planning', () => {
       const notice = lines.findIndex((line) => line.includes('full component suite'));
       expect(lines[notice]).toContain('src/app.css, src/test/ct-test.ts');
       expect(lines[notice]).toContain('about 2h15m');
-      expect(lines[notice]).toContain('--skip-ct-full');
+      expect(lines[notice]).toContain('--ct-full');
+      expect(lines[notice]).not.toContain('--skip-ct-full');
       expect(notice).toBeLessThan(lines.findIndex((line) => / check\(s\)$/.test(line)));
     });
 
@@ -1703,13 +1711,20 @@ describe('verification planning', () => {
       expect(helper).not.toContain(spec);
     });
 
-    it('rejects --skip-ct-full with --static, which selects no component tests', () => {
+    it('rejects either full-suite flag with --static, which selects no component tests', () => {
+      expect(() => parseArgs(['--static', '--ct-full'])).toThrow(/drop --ct-full/);
       expect(() => parseArgs(['--static', '--skip-ct-full'])).toThrow(/drop --skip-ct-full/);
     });
 
-    it('prints the command that runs the skipped suite separately', () => {
-      const text = printed(['src/app.css'], true).join('\n');
-      expect(text).toContain('--skip-ct-full');
+    it('names the files that deferred the suite and both ways to run it, before the checks', () => {
+      const lines = printed(['src/app.css'], true);
+      const notice = lines.findIndex((line) => line.includes('full component suite'));
+      expect(lines[notice]).toContain('src/app.css');
+      expect(lines[notice]).toContain('about 2h15m');
+      expect(notice).toBeLessThan(lines.findIndex((line) => / check\(s\)$/.test(line)));
+      const text = lines.join('\n');
+      expect(text).toContain('--ct-full');
+      expect(text).not.toContain('--skip-ct-full');
       expect(text).toContain('pnpm run test:ct:full');
       expect(text).not.toContain('pnpm run test:ct -- --retries=2');
     });
@@ -2404,6 +2419,64 @@ describe('verification planning', () => {
       KEEP: '1',
       GIT_TERMINAL_PROMPT: '0',
     });
+  });
+
+  it('assigns the 8192 MB default heap floor only to tsc-renderer in normal and static plans', () => {
+    const root = fixtureRoot({
+      'src/shared/protocol.ts': '',
+      'src/lib/Widget.svelte': '<p />',
+    });
+    for (const isStatic of [false, true]) {
+      const plan = createVerificationPlan(['src/shared/protocol.ts', 'src/lib/Widget.svelte'], {
+        root,
+        ctTests: [],
+        static: isStatic,
+      });
+      const byId = new Map(plan.checks.map((check) => [check.id, check]));
+      expect(byId.get('tsc-renderer')?.defaultHeapMb).toBe(RENDERER_TSC_HEAP_MB);
+      expect(byId.get('tsc-main')?.defaultHeapMb).toBeUndefined();
+      expect(byId.get('tsc-preload')?.defaultHeapMb).toBeUndefined();
+      expect(byId.get('svelte-check')?.defaultHeapMb).toBeUndefined();
+    }
+  });
+
+  it('applies the renderer tsc heap floor when NODE_OPTIONS has no heap flag and preserves unrelated options', () => {
+    const root = fixtureRoot({ 'src/lib/app.ts': '' });
+    const plan = createVerificationPlan(['src/lib/app.ts'], { root, ctTests: [] });
+    const tscRenderer = plan.checks.find((check) => check.id === 'tsc-renderer');
+    expect(tscRenderer).toBeDefined();
+
+    expect(checkEnvironment(tscRenderer, { baseEnv: {} }).NODE_OPTIONS).toBe(
+      `--max-old-space-size=${RENDERER_TSC_HEAP_MB}`,
+    );
+    expect(checkEnvironment(tscRenderer, { baseEnv: { NODE_OPTIONS: '   ' } }).NODE_OPTIONS).toBe(
+      `--max-old-space-size=${RENDERER_TSC_HEAP_MB}`,
+    );
+    expect(
+      checkEnvironment(tscRenderer, {
+        baseEnv: { NODE_OPTIONS: '--require "/tmp/preload with spaces.cjs"' },
+      }).NODE_OPTIONS,
+    ).toBe(`--require "/tmp/preload with spaces.cjs" --max-old-space-size=${RENDERER_TSC_HEAP_MB}`);
+  });
+
+  it.each([
+    '--max-old-space-size=4096',
+    '--max-old-space-size=12288',
+    '--max_old_space_size=2048',
+    '"--max-old-space-size=2048"',
+    '--max-old-space-size-percentage=25',
+    '"--max-old-space-size-percentage" "25"',
+    '--require "/tmp/preload with spaces.cjs" --max-old-space-size=2048',
+    '--max-old-space-size=invalid',
+    '--max-old-space-size 192',
+  ])('preserves an explicit caller heap flag for tsc-renderer: %s', (nodeOptions) => {
+    const root = fixtureRoot({ 'src/lib/app.ts': '' });
+    const plan = createVerificationPlan(['src/lib/app.ts'], { root, ctTests: [] });
+    const tscRenderer = plan.checks.find((check) => check.id === 'tsc-renderer');
+    expect(tscRenderer).toBeDefined();
+    expect(
+      checkEnvironment(tscRenderer, { baseEnv: { NODE_OPTIONS: nodeOptions } }).NODE_OPTIONS,
+    ).toBe(nodeOptions);
   });
 
   it('never serves the root Playwright HTML report', async () => {
@@ -3313,28 +3386,104 @@ describe('skipped full component suite', () => {
     expect(coverage.skipped).toEqual([
       {
         id: 'ct-full',
-        reason: '--skip-ct-full',
+        reason: 'deferred: --ct-full not given',
         selectedBy: ['src/app.css'],
         command: 'pnpm run test:ct:full',
       },
     ]);
     expect(lines.at(-1)).toContain('pnpm run test:ct:full');
+    expect(lines.at(-1)).toContain('--ct-full');
+    expect(lines.join('\n')).not.toContain('--skip-ct-full');
   });
 
-  it('forwards --skip-ct-full from the command line to the planner', async () => {
-    const root = fixtureRoot({ 'src/app.css': '' });
-    const plans: Array<{ checks: Array<{ id: string }>; skipped?: unknown[] }> = [];
-    await runCli(['--skip-ct-full', 'src/app.css'], root, {
+  it('tells a run that asked for the suite how to defer it', async () => {
+    const lines: string[] = [];
+    await runVerificationPlan(testPlan(testCheck('ct-full', null)), temporaryDirectory(), {
+      runCheck: async () => {},
+      log: (line: string) => lines.push(line),
+    });
+    const notice = lines.find((line) => line.includes('about 2h15m'));
+    expect(notice).toContain('--resume');
+    expect(notice).toContain('--ct-full');
+    expect(notice).not.toContain('--skip-ct-full');
+  });
+});
+
+// cloudlands-fe#5688 changed a file that 166 component specs import. The bare
+// command ran the full suite for 44 minutes after 8 minutes of scoped checks,
+// while `make fe-verify-changed` deferred it.
+describe('full component suite default on the command line', () => {
+  type CliPlan = { checks: Array<{ id: string }>; skipped?: unknown[] };
+  const planned = async (argv: string[], root: string) => {
+    const plans: CliPlan[] = [];
+    await runCli(argv, root, {
       log: () => {},
       checkNode: () => ({ ok: true }),
       checkDeps: () => ({ ok: true }),
       ensureI18n: async () => ({ ok: true }),
-      runPlan: async (plan: (typeof plans)[number]) => {
+      runPlan: async (plan: CliPlan) => {
         plans.push(plan);
       },
     });
-    expect(plans[0].checks.map((check) => check.id)).not.toContain('ct-full');
-    expect(plans[0].skipped).toEqual([expect.objectContaining({ id: 'ct-full' })]);
+    return plans[0];
+  };
+  const wideRoot = () => {
+    const specs = Array.from(
+      { length: CT_RELATED_CAP + 1 },
+      (_, index) => `src/lib/__tests__/spec-${index}.ct.spec.ts`,
+    );
+    return fixtureRoot({
+      'src/lib/shared.ts': 'export const shared = 1;',
+      ...Object.fromEntries(specs.map((spec) => [spec, "import { shared } from '../shared';"])),
+    });
+  };
+
+  it.each([
+    ['a plain run', []],
+    ['--resume', ['--resume']],
+    ['--resolved-plan', ['--resolved-plan']],
+    ['--keep-going', ['--keep-going']],
+    ['--skip-ct-full, which an older monorepo Makefile passes', ['--skip-ct-full']],
+  ])('defers the suite a CT-contract path selects on %s', async (_name, flags) => {
+    const plan = await planned([...flags, 'src/app.css'], fixtureRoot({ 'src/app.css': '' }));
+    expect(plan.checks.map((check) => check.id)).not.toContain('ct-full');
+    expect(plan.skipped).toEqual([
+      expect.objectContaining({
+        id: 'ct-full',
+        reasons: ['src/app.css'],
+        command: 'pnpm run test:ct:full',
+      }),
+    ]);
+  });
+
+  it('runs the suite inline with --ct-full', async () => {
+    const plan = await planned(['--ct-full', 'src/app.css'], fixtureRoot({ 'src/app.css': '' }));
+    expect(plan.checks.map((check) => check.id)).toContain('ct-full');
+    expect(plan.skipped).toEqual([]);
+  });
+
+  it('defers a change that reaches more specs than the cap, and --ct-full lists it', async () => {
+    const root = wideRoot();
+    const dryRun = async (argv: string[]) => {
+      const lines: string[] = [];
+      expect(
+        await runCli(['--dry-run', ...argv, 'src/lib/shared.ts'], root, {
+          log: (line: string) => lines.push(line),
+        }),
+      ).toBe(0);
+      const listed = lines.slice(lines.findIndex((line) => / check\(s\)$/.test(line)));
+      return { text: lines.join('\n'), checks: listed.join('\n') };
+    };
+
+    const deferred = await dryRun([]);
+    expect(deferred.checks).not.toContain('Playwright component');
+    expect(deferred.text).toContain(`${CT_RELATED_CAP + 1} related component test specs`);
+    expect(deferred.text).toContain('pnpm run test:ct:full');
+    expect(deferred.text).toContain('--ct-full');
+
+    const inline = await dryRun(['--ct-full']);
+    expect(inline.checks).toContain('Playwright component suite');
+    expect(inline.checks).toContain('pnpm run test:ct -- --retries=2');
   });
 });
 

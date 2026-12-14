@@ -32,6 +32,7 @@
   import { CHAT_OPERATIONAL_ICON_CLASS } from './operational-disclosure-row';
   import WatchPill from './WatchPill.svelte';
   import WatchDetailsCard from './WatchDetailsCard.svelte';
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
 
   let {
     workspaceId,
@@ -53,6 +54,9 @@
   });
   const entry$ = selectAgentWorkers(workspaceIdStore, agentIdStore);
   const rows$ = selectAgentWorkerRows(workspaceIdStore, agentIdStore);
+  const uniqueRows = $derived(
+    uniqueByKey('AgentWorkersRow.rows', $rows$, (row) => row.identity.asyncTaskId),
+  );
   let expanded = $state<string | null>(null);
   const label = (row: WorkerObservation) =>
     row.name?.trim() || row.taskType?.trim() || m.chat_agentWorkers_unnamed_label();
@@ -92,7 +96,7 @@
       {m.chat_agentWorkers_incomplete_description()}
     </p>
   {/if}
-  {#each $rows$ as row (row.identity.asyncTaskId)}
+  {#each uniqueRows as row (row.identity.asyncTaskId)}
     {@const id = row.identity.asyncTaskId}
     {@const name = label(row)}
     {@const operation = $entry$.operations[id]}
@@ -164,7 +168,7 @@
     </p>
   {/if}
 
-  {#each $rows$ as row (row.identity.asyncTaskId)}
+  {#each uniqueRows as row (row.identity.asyncTaskId)}
     {@const id = row.identity.asyncTaskId}
     {@const name = label(row)}
     {@const operation = $entry$.operations[id]}

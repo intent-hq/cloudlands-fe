@@ -6,6 +6,7 @@
   import { getResponseActivity, getResponseActivityKey } from './response-activity';
   import type { ResponseActivityContext } from './response-activity-context';
   import { hasAutomaticMessageFailure } from './event-wake-summary';
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
 
   let {
     responseKey,
@@ -26,6 +27,10 @@
     traceContent,
     summaryContent,
     activityDetail,
+    hasOmittedActivity = false,
+    expandRequest = 0,
+    overrideDurationMs,
+    onExpandChange,
     onCollapse,
     children,
   }: {
@@ -47,6 +52,10 @@
     traceContent?: Snippet;
     summaryContent?: Snippet<[string]>;
     activityDetail?: string;
+    hasOmittedActivity?: boolean;
+    expandRequest?: number;
+    overrideDurationMs?: number;
+    onExpandChange?: (expanded: boolean) => void;
     onCollapse?: (header: HTMLElement) => void;
     children: Snippet<[ResponseActivityContext, AgentMessage[]]>;
   } = $props();
@@ -87,6 +96,10 @@
     {showLiveToolPreview}
     {peek}
     traceContent={segment === segments[0] ? traceContent : undefined}
+    hasOmittedActivity={segment === segments[0] ? hasOmittedActivity : false}
+    expandRequest={segment === segments[0] ? expandRequest : 0}
+    overrideDurationMs={segment === segments[0] ? overrideDurationMs : undefined}
+    onExpandChange={segment === segments[0] ? onExpandChange : undefined}
     {onCollapse}
     {summaryContent}
     {activityDetail}
@@ -104,7 +117,7 @@
   {onCollapse}
 >
   {#snippet children(collapsed)}
-    {#each segments.slice(1) as segment (getResponseActivityKey(responseKey, segment.wakeMessage?.id))}
+    {#each uniqueByKey( 'ConversationResponse.segments', segments.slice(1), (segment) => getResponseActivityKey(responseKey, segment.wakeMessage?.id) ) as segment (getResponseActivityKey(responseKey, segment.wakeMessage?.id))}
       {@render renderSegment(segment, collapsed)}
     {/each}
   {/snippet}

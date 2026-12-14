@@ -100,7 +100,7 @@
   import ResourceIconTile from '$lib/components/shared/ResourceIconTile.svelte';
   import { getResourceIconKind } from '$lib/components/shared/resource-icon';
   import { getPanelExternalOpenTarget } from './panel-external-open-target';
-  import { resolveOwnerName } from '$lib/components/workspace/sidebar-browser-groups';
+  import { resolveOwnerName } from '$lib/components/workspace/sidebar-browser-tabs';
   import { isCmdClickModifier } from '$shared/utils/link-helpers';
 
   // Detect platform for file manager labels

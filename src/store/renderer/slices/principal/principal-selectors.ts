@@ -57,6 +57,15 @@ export const selectWorkspaceLineageSupported = store.createSelector(
 );
 
 /**
+ * The connected daemon supports single-RPC workspace creation
+ * (`server.capabilities.workspaceCreateAtomic === 1`): `initialAgent.attachments`,
+ * `importSession`, `prNumber`, `pullSourceBranch`, and `launch-failed` inline `workspace`.
+ */
+export const selectWorkspaceCreateAtomicSupported = store.createSelector(
+  (state) => selectPrincipalSnapshot.select(state)?.capabilities.workspaceCreateAtomic === 1,
+);
+
+/**
  * Only the connected daemon can stamp `lineage_message` sender metadata
  * (`server.capabilities.lineageSenderVerified === 1`). Without it the chat shows such rows
  * as plain agent messages, with no sender workspace or cross-workspace link.
@@ -200,6 +209,28 @@ export const selectAgentHandOffSupported = store.createSelector(
  */
 export const selectLocalWhisperSupported = store.createSelector(
   (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.localWhisper === 1,
+);
+
+/**
+ * The connected daemon lets workspace guests open, sync and mirror browser
+ * tabs (exact `server.capabilities.guestBrowserTabs === 1`). False while the
+ * principal snapshot is not ready and on older daemons, where browser tabs
+ * stay owner-only.
+ */
+export const selectGuestBrowserTabsSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.guestBrowserTabs === 1,
+);
+
+/**
+ * The connected daemon serves daemon-side condensed timeline pagination
+ * (`server.capabilities.condensedTimeline === 1`, PROTOCOL §5.5 / §7.1):
+ * `agent.getCondensedTimeline`, `agent.getCondensedGroup`, and
+ * `chat.subscribe { timeline: "condensed" }`. False while the principal
+ * snapshot is not ready and on older daemons, which keep client-side
+ * condensed projection over `agent.getConversation`.
+ */
+export const selectCondensedTimelineSupported = store.createSelector(
+  (state): boolean => selectPrincipalSnapshot.select(state)?.capabilities.condensedTimeline === 1,
 );
 
 /**

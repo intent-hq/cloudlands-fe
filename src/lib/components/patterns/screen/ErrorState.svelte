@@ -6,6 +6,7 @@
 
   interface Props extends Omit<HTMLAttributes<HTMLElement>, 'children' | 'title'> {
     message: Snippet;
+    actions?: Snippet;
     retryLabel?: string;
     onRetry?: () => void;
     details?: Snippet;
@@ -19,6 +20,7 @@
 
   let {
     message,
+    actions,
     retryLabel,
     onRetry,
     details,
@@ -35,6 +37,7 @@
 <EmptyState
   description={message}
   {icon}
+  {actions}
   actionLabel={retryLabel}
   onAction={onRetry}
   {density}

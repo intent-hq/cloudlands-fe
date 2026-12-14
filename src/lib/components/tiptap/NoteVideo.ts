@@ -1,6 +1,7 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import { SvelteNodeViewRenderer } from '$lib/utils/tiptap/svelte-node-view';
 import NoteVideoNodeView from './NoteVideoNodeView.svelte';
+import { videoPreload } from '$lib/utils/workspace-file-image';
 
 interface NoteVideoOptions {
   workspaceId?: string;
@@ -35,7 +36,7 @@ export const NoteVideo = Node.create<NoteVideoOptions>({
       mergeAttributes(HTMLAttributes, {
         class: 'markdown-video',
         controls: '',
-        preload: 'metadata',
+        preload: videoPreload(HTMLAttributes.src ?? ''),
         playsinline: '',
       }),
     ];

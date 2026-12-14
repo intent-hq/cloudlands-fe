@@ -1,5 +1,6 @@
 import { m } from '$shared/paraglide/messages.js';
 import type { IntentMarkVariant } from '$lib/components/ui/indicators';
+import { AgentStatus } from '$shared/types/agent.types';
 
 /**
  * Format duration with human-readable units:
@@ -241,4 +242,36 @@ export function deriveErrorDisplay(
     message: summarizeFailureReason(error),
     detail: null,
   };
+}
+
+/**
+ * Resolve the effective quota-exceeded attribution for an agent's failure card.
+ * Prefers the live `agent:failed` classification (`liveQuotaExceeded`); when no
+ * live transient error is active (e.g. after reload or daemon restart), falls
+ * back to the daemon-persisted `stopReasonErrorCode` + `stopReasonProviderId`
+ * on a session parked in `Error`.
+ */
+export function resolveEffectiveQuotaExceeded(params: {
+  liveQuotaExceeded: { providerId: string } | null | undefined;
+  liveError: string | null | undefined;
+  session:
+    | {
+        status?: unknown;
+        stopReasonErrorCode?: string | null;
+        stopReasonProviderId?: string | null;
+      }
+    | null
+    | undefined;
+}): { providerId: string } | null {
+  if (params.liveQuotaExceeded) return params.liveQuotaExceeded;
+  if (params.liveError) return null;
+  if (
+    params.session?.status === AgentStatus.Error &&
+    params.session.stopReasonErrorCode === 'quota-exceeded' &&
+    typeof params.session.stopReasonProviderId === 'string' &&
+    params.session.stopReasonProviderId.length > 0
+  ) {
+    return { providerId: params.session.stopReasonProviderId };
+  }
+  return null;
 }

@@ -1,11 +1,14 @@
 import {
   selectIsProviderAuthenticationError,
   selectNormalizedProviderId,
+  selectProviderDisplayName,
   selectResolvedProviderCatalogEntry,
 } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
 import { store as appStore } from '$store/renderer/store';
 import { m } from '$shared/paraglide/messages.js';
 import { selectIsHostMember } from '$store/renderer/slices/host-execution/host-execution-selectors';
+import type { ModelWarningKind } from '$shared/models/wire-model-info';
+import { isProviderProfileRef, providerRefBaseId } from '$shared/provider-profiles';
 
 export type ProviderLoadError = {
   providerId: string;
@@ -22,9 +25,17 @@ function getErrorMessage(error: unknown): string {
   return m.chat_modelPicker_loadFailed_label();
 }
 
-function stripProviderPrefix(message: string, providerId: string, providerName: string): string {
-  const command = selectResolvedProviderCatalogEntry.select(appStore.state, providerId)?.command;
-  const prefixes = [providerName, providerId, command].filter(Boolean);
+function stripProviderPrefix(
+  message: string,
+  providerId: string,
+  baseId: string,
+  providerName: string,
+  baseDisplayName?: string,
+  command?: string,
+): string {
+  const prefixes = [providerName, baseDisplayName, providerId, baseId, command].filter(
+    (prefix): prefix is string => Boolean(prefix),
+  );
   const trimmed = message.trim();
 
   for (const prefix of prefixes) {
@@ -37,14 +48,25 @@ function stripProviderPrefix(message: string, providerId: string, providerName: 
   return trimmed;
 }
 
-function getProviderErrorHint(providerId: string, message: string): string | undefined {
+function getProviderErrorHint(
+  providerId: string,
+  message: string,
+  warningKind?: ModelWarningKind,
+): string | undefined {
   const state = appStore.state;
   if (selectIsHostMember.select(state)) return undefined;
-  const entry = selectResolvedProviderCatalogEntry.select(state, providerId);
+  const baseId = providerRefBaseId(providerId);
+  const entry = selectResolvedProviderCatalogEntry.select(state, baseId);
   const lowerMessage = message.toLowerCase();
 
-  if (selectIsProviderAuthenticationError.select(state, providerId, message)) {
-    const loginCommand = entry?.loginCommandHint || `${entry?.command ?? providerId} login`;
+  if (
+    warningKind === 'auth-required' ||
+    selectIsProviderAuthenticationError.select(state, baseId, message)
+  ) {
+    if (isProviderProfileRef(providerId)) {
+      return m.chat_modelPicker_profileSignedOut_hint();
+    }
+    const loginCommand = entry?.loginCommandHint || `${entry?.command ?? baseId} login`;
     return m.chat_modelPicker_runLoginHint_label({ command: loginCommand });
   }
 
@@ -53,15 +75,15 @@ function getProviderErrorHint(providerId: string, message: string): string | und
     lowerMessage.includes('not installed') ||
     lowerMessage.includes('not available')
   ) {
-    if (providerId === 'auggie') {
+    if (baseId === 'auggie') {
       return m.chat_modelPicker_installAuggieHint_label();
     }
     if (entry?.loginDocsUrl) {
       return m.chat_modelPicker_setupDocsHint_label({ url: entry.loginDocsUrl });
     }
     return m.chat_modelPicker_installCliHint_label({
-      provider: entry?.displayName ?? providerId,
-      command: entry?.command ?? providerId,
+      provider: entry?.displayName ?? baseId,
+      command: entry?.command ?? baseId,
     });
   }
 
@@ -83,18 +105,33 @@ export function providerErrorText(
   return `${providerName}: ${message}`;
 }
 
-export function formatProviderLoadError(providerId: string, error: unknown): ProviderLoadError {
+export function formatProviderLoadError(
+  providerId: string,
+  error: unknown,
+  warningKind?: ModelWarningKind,
+): ProviderLoadError {
   const state = appStore.state;
   const normalizedId = selectNormalizedProviderId.select(state, providerId);
-  const entry = selectResolvedProviderCatalogEntry.select(state, normalizedId);
-  const providerName = entry?.displayName || normalizedId;
+  const baseId = providerRefBaseId(normalizedId);
+  const entry = selectResolvedProviderCatalogEntry.select(state, baseId);
+  const providerName =
+    selectProviderDisplayName.select(state, normalizedId) || entry?.displayName || normalizedId;
   const details = getErrorMessage(error);
-  const stripped = stripProviderPrefix(details, normalizedId, providerName);
+  const stripped = stripProviderPrefix(
+    details,
+    normalizedId,
+    baseId,
+    providerName,
+    entry?.displayName,
+    entry?.command,
+  );
   // Diagnostics belong in the reading dialog, not in a clipped picker row.
   const message =
-    stripped.length > 160 || /[\r\n]/.test(stripped)
-      ? m.chat_modelPicker_loadFailed_label()
-      : stripped;
+    warningKind === 'auth-required'
+      ? m.chat_streamingStatus_signInRequired_title()
+      : stripped.length > 160 || /[\r\n]/.test(stripped)
+        ? m.chat_modelPicker_loadFailed_label()
+        : stripped;
 
   return {
     providerId: normalizedId,
@@ -102,6 +139,6 @@ export function formatProviderLoadError(providerId: string, error: unknown): Pro
     message,
     details,
     displayText: providerErrorText(normalizedId, providerName, message),
-    hint: getProviderErrorHint(normalizedId, stripped),
+    hint: getProviderErrorHint(normalizedId, stripped, warningKind),
   };
 }

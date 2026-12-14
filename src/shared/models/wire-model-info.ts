@@ -65,9 +65,16 @@ export interface WireModelsListResult {
 /**
  * Known `models.list` `warningKind` values (PROTOCOL §5.30): `cli-missing` —
  * the provider CLI is not installed on the execution host;
- * `prerequisite-missing` — Node.js with `npx` is missing for the adapter.
+ * `prerequisite-missing` — Node.js with `npx` is missing for the adapter;
+ * `timeout` — the probe or adapter-slot wait timed out;
+ * `auth-required` — the provider CLI/adapter reported that sign-in is required or expired.
  */
-const MODEL_WARNING_KINDS = ['cli-missing', 'prerequisite-missing'] as const;
+const MODEL_WARNING_KINDS = [
+  'cli-missing',
+  'prerequisite-missing',
+  'timeout',
+  'auth-required',
+] as const;
 export type ModelWarningKind = (typeof MODEL_WARNING_KINDS)[number];
 
 function isModelWarningKind(value: unknown): value is ModelWarningKind {

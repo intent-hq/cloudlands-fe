@@ -41,12 +41,13 @@
   const effectiveProviderId$ = selectEffectiveDefaultProviderId();
   const catalogLoaded$ = selectProviderCatalogLoaded();
   const providerAvailable$ = selectIsActiveProviderAvailable();
-  // agent.completeOnce uses ACP effort only for these routes (§5.32).
-  // Auggie --print has no effort channel, even if ordinary models advertise it.
-  // A named profile (§5.54) runs its base provider's route.
-  const supportsQuickActionEffort = $derived(
-    ['codex', 'claude-code', 'pi'].includes(providerRefBaseId($effectiveProviderId$)),
-  );
+  // agent.completeOnce applies effort on every ACP route; only Auggie runs
+  // `auggie --print`, which has no effort channel. A named profile (§5.54)
+  // runs its base provider's route.
+  const supportsQuickActionEffort = $derived.by(() => {
+    const base = providerRefBaseId($effectiveProviderId$);
+    return !!base && base !== 'auggie';
+  });
 
   // A legacy shared default still applies until the first edit retires it.
   const modelFor = (type: BackgroundAgentType) => $typeOverrides$[type] || $defaultModel$;

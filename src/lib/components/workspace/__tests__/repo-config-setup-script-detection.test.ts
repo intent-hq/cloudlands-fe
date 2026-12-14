@@ -95,13 +95,17 @@ vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) =
 
 vi.mock(
   '$store/renderer/slices/provider-settings/provider-settings-selectors',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
-    >()),
-    selectActiveProviderId: () => mocks.readable(() => 'auggie'),
-    selectEnabledProviders: () => mocks.readable(() => ({})),
-  }),
+  async (importOriginal) => {
+    const { createMockSelector } =
+      await import('$store/renderer/utils/test-helpers/selector-runtime');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+      >()),
+      selectActiveProviderId: createMockSelector('auggie'),
+      selectEnabledProviders: createMockSelector({}),
+    };
+  },
 );
 
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({

@@ -119,17 +119,6 @@ describe('buildSandboxUrl', () => {
       'http://localhost:5173/root/sandbox/workspace%20card?state=wide&theme=light&width=720&motion=reduced&fit=component',
     );
   });
-
-  it('asks for the target case only when the caller scopes the preview', () => {
-    const options = { ...parseSandboxArgs(['diagram-workbench', '--state', 'mermaid-flow']) };
-    const scoped = new URL(
-      buildSandboxUrl('http://localhost:5173', { ...options, cases: 'target' }),
-    );
-    expect(scoped.searchParams.get('cases')).toBe('target');
-    expect(
-      new URL(buildSandboxUrl('http://localhost:5173', options)).searchParams.has('cases'),
-    ).toBe(false);
-  });
 });
 
 type FakeMetadata = { discovered: Record<string, never> };

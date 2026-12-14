@@ -34,6 +34,10 @@
     traceContent,
     summaryContent,
     activityDetail,
+    hasOmittedActivity = false,
+    expandRequest = 0,
+    overrideDurationMs,
+    onExpandChange,
     onCollapse,
     children,
   }: {
@@ -57,27 +61,64 @@
     traceContent?: Snippet;
     summaryContent?: Snippet<[string]>;
     activityDetail?: string;
+    /** Daemon folded intermediate tool-only rows into `omittedActivity` (lazy-hydrated on expand). */
+    hasOmittedActivity?: boolean;
+    /** Monotonic counter requesting one-shot expansion when omitted reply rows hydrate. */
+    expandRequest?: number;
+    /** Daemon-computed reply duration covering omitted rows. */
+    overrideDurationMs?: number;
+    onExpandChange?: (expanded: boolean) => void;
     onCollapse?: (header: HTMLElement) => void;
     children: Snippet<[ResponseActivityContext, AgentMessage[]]>;
   } = $props();
 
   const panel = useOperationalPanel();
   const saved = $derived(
-    panel.state<{ expanded?: boolean }>(`response:${responseKey}`, () => ({})),
+    panel.state<{
+      expanded?: boolean;
+      searchOwnsExpansion?: boolean;
+      override?: 'automatic' | 'expanded-live' | 'expanded-completed' | 'collapsed';
+    }>(`response:${responseKey}`, () => ({})),
   );
   // Inside an opened update card the card is the disclosure: show the work with no second one.
   const flatInUpdate = untrack(() => isInsideOpenedUpdateBody());
-  let expanded = $state(untrack(() => flatInUpdate || (saved.expanded ?? false)));
+  let expanded = $state(
+    untrack(() =>
+      flatInUpdate
+        ? true
+        : saved.override === 'collapsed' && !saved.searchOwnsExpansion
+          ? false
+          : (saved.expanded ?? false),
+    ),
+  );
+  let lastExpandRequest = untrack(() => expandRequest);
+  $effect(() => {
+    if (expandRequest > lastExpandRequest) {
+      lastExpandRequest = expandRequest;
+      if (!expanded) {
+        expanded = true;
+        saved.expanded = true;
+        onExpandChange?.(true);
+      }
+    }
+  });
   // A pending reply receives its canonical source key without remounting.
   $effect(() => {
     saved.expanded = expanded;
+  });
+  // Pre-expanded replies (saved disclosure or flat inside an opened update)
+  // must still trigger lazy omitted-activity hydration on mount/arrival.
+  $effect(() => {
+    if (expanded && hasOmittedActivity) {
+      onExpandChange?.(true);
+    }
   });
   let contentElement: HTMLElement | undefined = $state();
   let headerElement: HTMLDivElement | undefined = $state();
   const instanceId = $props.id();
   const detailsId = `conversation-response-${instanceId}`;
   const hasActivity = $derived(
-    activityBlocks.length > 0 || isStreaming || traceContent !== undefined,
+    activityBlocks.length > 0 || isStreaming || traceContent !== undefined || hasOmittedActivity,
   );
   // Collapsed live work rolls its real rows through the cylinder, as a streaming tool group does.
   // Live work is one surface: collapsed, it peeks at its newest rows; expanded, it opens in place.
@@ -305,8 +346,9 @@
         {isStreaming}
         blocks={activityBlocks}
         {saved}
+        {expandRequest}
         {activityStartedAt}
-        activityDurationMs={completedDuration}
+        activityDurationMs={overrideDurationMs ?? completedDuration}
         searchPath={`response:${responseKey}`}
         externalContent
         externalDetailsId={detailsId}
@@ -319,6 +361,7 @@
             if (!liveSurface) animateResponseChange?.();
           }
           expanded = value;
+          onExpandChange?.(value);
         }}
       />
     </div>

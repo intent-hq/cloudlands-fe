@@ -386,19 +386,27 @@ export interface PanelColumnStack {
   attentionPaneIds: string[];
 }
 
+const EMPTY_ATTENTION_TAB_IDS: string[] = [];
+const columnStacksByLayout = new WeakMap<WorkspacePanelLayoutState, PanelColumnStack[]>();
+
 function getPanelColumnStacks(layout: WorkspacePanelLayoutState): PanelColumnStack[] {
-  return getPanelOrder(layout.root).flatMap((panelId) => {
-    const panel = layout.panels[panelId];
-    if (!panel) return [];
-    return [
-      {
-        panelId,
-        panes: panel.tabs,
-        activePaneId: panel.activeTabId,
-        attentionPaneIds: panel.attentionTabIds ?? [],
-      },
-    ];
-  });
+  let cached = columnStacksByLayout.get(layout);
+  if (!cached) {
+    cached = getPanelOrder(layout.root).flatMap((panelId) => {
+      const panel = layout.panels[panelId];
+      if (!panel) return [];
+      return [
+        {
+          panelId,
+          panes: panel.tabs,
+          activePaneId: panel.activeTabId,
+          attentionPaneIds: panel.attentionTabIds ?? EMPTY_ATTENTION_TAB_IDS,
+        },
+      ];
+    });
+    columnStacksByLayout.set(layout, cached);
+  }
+  return cached;
 }
 
 /** Ordered pane stacks for every workspace panel layout. */
@@ -417,22 +425,28 @@ export const selectPanelColumnStack = store.createSelector<
   ),
 );
 
-function getPanelNavigatorItems(layout: WorkspacePanelLayoutState) {
-  return getPanelOrder(layout.root).flatMap((panelId) => {
-    const panel = layout.panels[panelId];
-    if (!panel) return [];
-    const activeTab = panel.tabs.find((tab) => tab.id === panel.activeTabId);
-    const navigatorTab = activeTab ?? panel.tabs[0];
-    return [{ id: panelId, title: navigatorTab?.title ?? '', type: navigatorTab?.type }];
-  });
+type PanelNavigatorItem = { id: string; title: string; type?: PanelTabType };
+const navigatorItemsByLayout = new WeakMap<WorkspacePanelLayoutState, PanelNavigatorItem[]>();
+
+function getPanelNavigatorItems(layout: WorkspacePanelLayoutState): PanelNavigatorItem[] {
+  let cached = navigatorItemsByLayout.get(layout);
+  if (!cached) {
+    cached = getPanelOrder(layout.root).flatMap((panelId) => {
+      const panel = layout.panels[panelId];
+      if (!panel) return [];
+      const activeTab = panel.tabs.find((tab) => tab.id === panel.activeTabId);
+      const navigatorTab = activeTab ?? panel.tabs[0];
+      return [{ id: panelId, title: navigatorTab?.title ?? '', type: navigatorTab?.type }];
+    });
+    navigatorItemsByLayout.set(layout, cached);
+  }
+  return cached;
 }
 
 /** Generic panel order and titles for proportional navigation surfaces. */
-export const selectPanelNavigatorItems = store.createSelector<
-  [wsId: string],
-  { id: string; title: string; type?: PanelTabType }[]
->((state, wsId) =>
-  getPanelNavigatorItems(state.panelLayout.byWorkspaceId[wsId] ?? emptyWorkspaceState),
+export const selectPanelNavigatorItems = store.createSelector<[wsId: string], PanelNavigatorItem[]>(
+  (state, wsId) =>
+    getPanelNavigatorItems(state.panelLayout.byWorkspaceId[wsId] ?? emptyWorkspaceState),
 );
 
 // ============================================================================

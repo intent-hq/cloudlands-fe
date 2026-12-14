@@ -468,15 +468,21 @@ describe('ProviderSelector profiles entry point', () => {
     ).toBeNull();
   });
 
-  it('keeps Default configuration actions in the provider menu while the Default row has none', async () => {
+  it('moves Default actions to its row even when a refresh fails', async () => {
     const result = await renderWithCatalog({ codex: true }, { loadStatus: 'failure' });
     const row = await waitFor(() => result.getByTestId('provider-default-row'));
+    const providerMenu = await openProviderMenu(result, 'OpenAI Codex');
     expect(
-      within(row).queryByRole('button', {
+      within(providerMenu).queryByRole('menuitem', { name: m.settings_providers_recheck_label() }),
+    ).toBeNull();
+    await fireEvent.keyDown(providerMenu, { key: 'Escape' });
+    await waitFor(() => expect(result.queryByRole('menu')).toBeNull());
+    await fireEvent.click(
+      within(row).getByRole('button', {
         name: m.settings_providerProfiles_actions_ariaLabel({ name: 'Main account' }),
       }),
-    ).toBeNull();
-    const menu = await openProviderMenu(result, 'OpenAI Codex');
+    );
+    const menu = await waitFor(() => result.getByRole('menu'));
     expect(
       within(menu).getByRole('menuitem', { name: m.settings_providers_recheck_label() }),
     ).toBeTruthy();

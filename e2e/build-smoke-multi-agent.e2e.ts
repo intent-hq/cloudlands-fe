@@ -123,18 +123,36 @@ test.describe('Build Smoke — Multi-Agent Orchestration UI', () => {
       await expect(messages.filter({ hasText: 'CHILD_ONLY:' }).last()).toBeVisible({
         timeout: 60_000,
       });
-      // Delegated requests are attributed messages, collapsed by default.
-      const delegatedRequest = messages.filter({
-        has: page.getByTestId('agent-message-attribution'),
-      });
-      await expect(delegatedRequest).toHaveCount(1);
-      await expect(delegatedRequest.getByTestId('agent-message-actor-name')).toHaveText(
-        (await parentCard.getByRole('heading').innerText()).trim(),
+      const parentName = (await parentCard.getByRole('heading').innerText()).trim();
+      const condensedConversation = page.locator(
+        '.tab-content-wrapper:not(.hidden) [data-live-request-conversation]',
       );
-      const disclosure = delegatedRequest.getByTestId('agent-message-disclosure-toggle');
-      await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-      await disclosure.click();
-      await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+      if ((await condensedConversation.count()) > 0) {
+        // In condensed mode, a delegated request shows the parent sender header and expanded body.
+        const delegatedRequest = messages.filter({
+          has: page.getByTestId('request-agent-sender'),
+        });
+        await expect(delegatedRequest).toHaveCount(1);
+        await expect(delegatedRequest.getByTestId('request-agent-sender-link')).toHaveText(
+          parentName,
+        );
+        await expect(delegatedRequest.getByTestId('agent-message-disclosure-toggle')).toHaveCount(
+          0,
+        );
+      } else {
+        // Classic mode renders delegated requests as attributed disclosure cards, collapsed by default.
+        const delegatedRequest = messages.filter({
+          has: page.getByTestId('agent-message-attribution'),
+        });
+        await expect(delegatedRequest).toHaveCount(1);
+        await expect(delegatedRequest.getByTestId('agent-message-actor-name')).toHaveText(
+          parentName,
+        );
+        const disclosure = delegatedRequest.getByTestId('agent-message-disclosure-toggle');
+        await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+        await disclosure.click();
+        await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+      }
       await expect(messages.filter({ hasText: 'CHILD_REQUEST:' })).toBeVisible();
       await expect(messages.filter({ hasText: 'PARENT_ONLY:' })).toHaveCount(0);
       await expect(messages.filter({ hasText: 'PARENT_REQUEST:' })).toHaveCount(0);

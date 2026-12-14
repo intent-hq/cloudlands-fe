@@ -35,6 +35,33 @@ export interface AgentMachineLocation {
   state: AgentMachineState;
   /** Agents on E2B: the sandbox state; absent for other machines or when unknown. */
   cloud?: { state: AgentCloudState | null };
+  /**
+   * The machine is the backend's own local runner (`RemoteMachine.localRunner`):
+   * the agent runs on the host itself, and `name` is the host's label.
+   */
+  host?: true;
+}
+
+/**
+ * The name and flag of the host for `listed` when it is the backend's own
+ * local runner, else null. `hostLabel` is the current backend's label.
+ */
+function hostLocation(
+  listed: RemoteMachine | null,
+  hostLabel: string | null | undefined,
+): Pick<AgentMachineLocation, 'name' | 'host'> | null {
+  if (!listed?.localRunner) return null;
+  return { name: hostLabel?.trim() || m.layout_daemonStatus_localConnection_label(), host: true };
+}
+
+/** The agent row shows the machine badge: not for the host itself while nothing is wrong. */
+export function showsMachineBadge(location: AgentMachineLocation): boolean {
+  return !(location.host && location.state === 'ready');
+}
+
+/** The model button names the machine: never the host itself. */
+export function showsMachineChip(location: AgentMachineLocation): boolean {
+  return !location.host;
 }
 
 export type AgentPlacementNoticeKind =
@@ -82,11 +109,13 @@ function agentCloudState(
 
 /**
  * Where `agent` runs, or null for a local agent. `machine` is the
- * `remoteMachines.list` row for the agent's `nodeId`, when loaded.
+ * `remoteMachines.list` row for the agent's `nodeId`, when loaded, and
+ * `hostLabel` the current backend's label, which names its own local runner.
  */
 export function agentMachineLocation(
   agent: AgentSession | null | undefined,
   machine?: RemoteMachine | null,
+  hostLabel?: string | null,
 ): AgentMachineLocation | null {
   if (!agent || !isRemoteAgent(agent)) return null;
   const nodeId = agent.nodeId ?? agent.placement?.nodeId ?? '';
@@ -119,6 +148,7 @@ export function agentMachineLocation(
     name: agent.nodeName?.trim() || listed?.name || m.remoteAgent_location_unknownMachine(),
     platform,
     state,
+    ...hostLocation(listed, hostLabel),
   };
 }
 
@@ -129,6 +159,7 @@ export function agentMachineLocation(
 export function machineLocation(
   nodeId: string,
   machine?: RemoteMachine | null,
+  hostLabel?: string | null,
 ): AgentMachineLocation | null {
   if (!nodeId) return null;
   const listed = machine && machine.id === nodeId ? machine : null;
@@ -142,6 +173,7 @@ export function machineLocation(
         : listed?.state === 'unreachable'
           ? 'unreachable'
           : 'ready',
+    ...hostLocation(listed, hostLabel),
   };
 }
 

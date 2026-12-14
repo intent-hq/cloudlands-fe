@@ -207,13 +207,17 @@ vi.mock(
 
 vi.mock(
   '$store/renderer/slices/provider-settings/provider-settings-selectors',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
-    >()),
-    selectActiveProviderId: () => mocks.activeProviderId$,
-    selectEnabledProviders: () => mocks.enabledProviders$,
-  }),
+  async (importOriginal) => {
+    const { createMockSelector } =
+      await import('$store/renderer/utils/test-helpers/selector-runtime');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+      >()),
+      selectActiveProviderId: createMockSelector(() => mocks.activeProviderId$),
+      selectEnabledProviders: createMockSelector(() => mocks.enabledProviders$),
+    };
+  },
 );
 
 vi.mock('$store/renderer/slices/github-auth/github-auth-selectors', async (importOriginal) => ({

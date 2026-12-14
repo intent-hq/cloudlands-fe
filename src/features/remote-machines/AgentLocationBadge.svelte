@@ -1,13 +1,14 @@
 <!--
   Where agent `agentId` runs, for agent rows: the machine badge for a remote
-  agent, nothing for a local one.
+  agent, nothing for a local one or for one on the host's own local runner
+  while that runner is reachable.
 -->
 <script lang="ts">
   import { writable } from 'svelte/store';
   import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import AgentMachineBadge from './AgentMachineBadge.svelte';
-  import { agentMachineLocation } from './agent-location';
-  import { selectRemoteMachine } from './remote-machines-selectors';
+  import { agentMachineLocation, showsMachineBadge } from './agent-location';
+  import { selectLocalRunnerHostLabel, selectRemoteMachine } from './remote-machines-selectors';
 
   interface Props {
     agentId: string;
@@ -26,9 +27,10 @@
     machineIdStore.set($agent$?.nodeId);
   });
   const machine$ = selectRemoteMachine(machineIdStore);
-  const location = $derived(agentMachineLocation($agent$, $machine$));
+  const hostLabel$ = selectLocalRunnerHostLabel(machineIdStore);
+  const location = $derived(agentMachineLocation($agent$, $machine$, $hostLabel$));
 </script>
 
-{#if location && !hidden}
+{#if location && !hidden && showsMachineBadge(location)}
   <AgentMachineBadge {location} />
 {/if}

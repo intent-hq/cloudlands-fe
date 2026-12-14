@@ -8,12 +8,15 @@
     workspaceId,
     activeFilter,
     isCollaborator,
+    canUseBrowser,
     showRepos,
     onFilter,
   }: {
     workspaceId?: string;
     activeFilter: PaletteFilter | null;
     isCollaborator: boolean;
+    /** Owners, or collaborators on a daemon with `guestBrowserTabs: 1`. */
+    canUseBrowser: boolean;
     /** Same rule as the New Workspace command. */
     showRepos: boolean;
     onFilter: (prefix: string) => void;
@@ -38,10 +41,10 @@
       ? [{ filter: 'change', label: m.layout_commandPalette_changes_group(), prefix: '~' }]
       : []),
     ...(workspaceId && !isCollaborator
-      ? [
-          { filter: 'terminal', label: m.layout_commandPalette_terminals_group(), prefix: '>' },
-          { filter: 'browser', label: m.layout_commandPalette_browser_group(), prefix: '^' },
-        ]
+      ? [{ filter: 'terminal', label: m.layout_commandPalette_terminals_group(), prefix: '>' }]
+      : []),
+    ...(workspaceId && canUseBrowser
+      ? [{ filter: 'browser', label: m.layout_commandPalette_browser_group(), prefix: '^' }]
       : []),
   ]);
 

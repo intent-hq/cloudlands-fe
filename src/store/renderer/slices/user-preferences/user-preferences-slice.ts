@@ -100,11 +100,11 @@ export type UserPreferencesState = {
    */
   nativeReviewEnabled: boolean;
   /**
-   * Internal seam for the classic transcript the condensed conversation replaced. Off for
-   * everyone; not persisted and has no UI. Tests turn it on until its branches are removed.
+   * Settings → Appearance → Condensed conversation (on by default). Off shows the classic
+   * transcript: tool runs grouped, no per-turn fold.
    */
-  classicTranscript: boolean;
-  /** Classic transcript only (same seam): group runs of tool calls into one row. */
+  condensedConversation: boolean;
+  /** Classic transcript only (unsaved test seam): group runs of tool calls into one row. */
   collapseToolRuns: boolean;
   /** Saved preferences have been read from local storage at least once this session. */
   preferencesHydrated: boolean;
@@ -192,7 +192,7 @@ export const initialState: UserPreferencesStoreState = {
   labsRelatedWorkspacesEnabled: false,
   labsSshMachineSetupEnabled: false,
   nativeReviewEnabled: false,
-  classicTranscript: false,
+  condensedConversation: true,
   collapseToolRuns: true,
   preferencesHydrated: false,
   ...fontSettingsInitialState,
@@ -557,15 +557,16 @@ const nativeReviewPreference = createBooleanPreference<UserPreferencesStoreState
 
 export const setNativeReviewEnabled = nativeReviewPreference.setAction;
 
-const classicTranscriptPreference = createBooleanPreference<UserPreferencesStoreState>({
+const condensedConversationPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
-  field: 'classicTranscript',
-  setActionName: 'setClassicTranscript',
-  toggleActionName: 'toggleClassicTranscript',
+  field: 'condensedConversation',
+  setActionName: 'setCondensedConversation',
+  toggleActionName: 'toggleCondensedConversation',
 });
 
-/** @internal Test seam for the classic transcript; nothing in the app turns it on. */
-export const setClassicTranscript = classicTranscriptPreference.setAction;
+export const setCondensedConversation = condensedConversationPreference.setAction;
+
+export const toggleCondensedConversation = condensedConversationPreference.toggleAction;
 
 const collapseToolRunsPreference = createBooleanPreference<UserPreferencesStoreState>({
   sliceName: 'userPreferences',
@@ -742,7 +743,7 @@ labsTabGroupsPreference.register(userPreferencesReducer);
 labsRelatedWorkspacesPreference.register(userPreferencesReducer);
 labsSshMachineSetupPreference.register(userPreferencesReducer);
 nativeReviewPreference.register(userPreferencesReducer);
-classicTranscriptPreference.register(userPreferencesReducer);
+condensedConversationPreference.register(userPreferencesReducer);
 collapseToolRunsPreference.register(userPreferencesReducer);
 userPreferencesReducer.with(setUpdateChannel, (state, { payload: [channel] }) => ({
   ...state,

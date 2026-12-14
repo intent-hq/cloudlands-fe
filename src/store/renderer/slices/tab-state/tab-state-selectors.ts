@@ -6,6 +6,8 @@ import { getActiveBackendId } from '../../utils/backend-storage-namespace';
 import {
   getWorkspaceTabGroupList,
   serializeWorkspaceTabsState,
+  type PersistedWorkspaceTabsState,
+  type TabState,
   type WorkspaceTabGroupCollection,
 } from './tab-state-slice';
 import { resolveOpenWorkspaceTabGroupId, type WorkspaceTabGroup } from './tab-groups';
@@ -116,8 +118,15 @@ export const selectLastClosedWorkspaceTab = store.createSelector(
   },
 );
 
+const persistedTabsByState = new WeakMap<TabState, PersistedWorkspaceTabsState>();
+
 export const selectPersistedWorkspaceTabsState = store.createSelector((state) => {
-  return serializeWorkspaceTabsState(state.tabState);
+  let cached = persistedTabsByState.get(state.tabState);
+  if (!cached) {
+    cached = serializeWorkspaceTabsState(state.tabState);
+    persistedTabsByState.set(state.tabState, cached);
+  }
+  return cached;
 });
 
 /** Stable empty result so guard-failed states never re-emit through selector channels. */

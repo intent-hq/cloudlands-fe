@@ -39,11 +39,13 @@
     getScriptMonitorWakeSummary,
   } from './automated-wake-presentation';
   import RequestBackgroundGroup from './RequestBackgroundGroup.svelte';
+  import DaemonUpdatesGroup from './DaemonUpdatesGroup.svelte';
   import { safeDisclosureTransition } from './disclosure-motion';
   import { useOperationalPanel } from './operational-panel.svelte';
   import RequestReply from './RequestReply.svelte';
   import {
     groupLiveRequestSections,
+    resolveLiveRequestEntryMountKeys,
     type LiveRequestTimelineEntry,
     type LiveRequestUpdateSection,
   } from './live-request-timeline';
@@ -65,6 +67,9 @@
     turnNumber,
     visibleMessageIds,
     hiddenAppMessageIds,
+    onRequestGroupHeaders,
+    onLoadMoreGroupHeaders,
+    onRequestGroupMessages,
   }: {
     entries: readonly LiveRequestTimelineEntry[];
     agentId: string;
@@ -83,6 +88,9 @@
     turnNumber?: (messageId: string) => number;
     visibleMessageIds?: ReadonlySet<string>;
     hiddenAppMessageIds?: ReadonlySet<string>;
+    onRequestGroupHeaders?: (startSeq: number, endSeq: number) => void;
+    onLoadMoreGroupHeaders?: (startSeq: number, endSeq: number) => void;
+    onRequestGroupMessages?: (startSeq: number, endSeq: number, loadMore?: boolean) => void;
   } = $props();
 
   const lineageSenderVerified$ = selectLineageSenderVerified();
@@ -128,17 +136,16 @@
     );
     return last?.kind === 'reply' ? last.id : undefined;
   });
-  const mountedReplyKeys = new Map<string, string>();
-  function entryMountKey(entry: LiveRequestTimelineEntry): string {
-    if (entry.kind !== 'reply') return entry.id;
-    return (
-      mountedReplyKeys.get(entry.id) ??
-      (entry.input ? mountedReplyKeys.get(`pending-reply-${entry.input.id}`) : undefined) ??
-      entry.id
-    );
-  }
+  const mountedReplyHistory = {
+    byEntryId: new Map<string, string>(),
+    pendingByInputId: new Map<string, string>(),
+  };
   const mountedSectionKeys = new Map<string, string>();
   const sections = $derived(groupLiveRequestSections(displayEntries, mountedSectionKeys));
+  const entryMountKeys = $derived(resolveLiveRequestEntryMountKeys(sections, mountedReplyHistory));
+  function entryMountKey(entry: LiveRequestTimelineEntry): string {
+    return entryMountKeys.get(entry) ?? entry.id;
+  }
 
   // While an update streams and earlier answers from its row have surfaced below
   // the row, its live peek follows them: the request stays in time order and the
@@ -164,19 +171,24 @@
     return { rowId: updates.id, afterKey: entryMountKey(after), section };
   });
   $effect(() => {
-    const replyKeys = new Map<string, string>();
+    const byEntryId = new Map<string, string>();
+    const pendingByInputId = new Map<string, string>();
     mountedSectionKeys.clear();
     for (const section of sections) {
       for (const entry of section.entries) {
         mountedSectionKeys.set(entry.id, section.id);
         if (entry.kind !== 'reply') continue;
-        const key = entryMountKey(entry);
-        replyKeys.set(entry.id, key);
-        if (entry.input) replyKeys.set(`pending-reply-${entry.input.id}`, key);
+        const key = entryMountKeys.get(entry) ?? entry.id;
+        byEntryId.set(entry.id, key);
+        if (entry.input && entry.id === `pending-reply-${entry.input.id}`) {
+          pendingByInputId.set(entry.input.id, key);
+        }
       }
     }
-    mountedReplyKeys.clear();
-    for (const [id, key] of replyKeys) mountedReplyKeys.set(id, key);
+    mountedReplyHistory.byEntryId.clear();
+    for (const [id, key] of byEntryId) mountedReplyHistory.byEntryId.set(id, key);
+    mountedReplyHistory.pendingByInputId.clear();
+    for (const [id, key] of pendingByInputId) mountedReplyHistory.pendingByInputId.set(id, key);
   });
 
   function anchor(node: HTMLDivElement, message: AgentMessage) {
@@ -386,6 +398,27 @@
         replyId={entry.id}
         messages={entry.messages}
         input={entry.input}
+        workSummary={entry.workSummary}
+        omittedActivity={entry.omittedActivity}
+        omittedActivityState={entry.omittedActivityState}
+        omittedMessages={entry.omittedMessages}
+        omittedMessagesState={entry.omittedMessagesState}
+        onLoadOmittedActivity={entry.omittedActivity && onRequestGroupMessages
+          ? (loadMore) =>
+              onRequestGroupMessages(
+                entry.omittedActivity!.startSeq,
+                entry.omittedActivity!.endSeq,
+                loadMore,
+              )
+          : undefined}
+        onLoadOmittedMessages={entry.omittedMessages && onRequestGroupMessages
+          ? (loadMore) =>
+              onRequestGroupMessages(
+                entry.omittedMessages!.startSeq,
+                entry.omittedMessages!.endSeq,
+                loadMore,
+              )
+          : undefined}
         {agentId}
         {workspaceId}
         {messageContent}
@@ -402,6 +435,27 @@
       replyId={entry.id}
       messages={entry.messages}
       input={entry.input}
+      workSummary={entry.workSummary}
+      omittedActivity={entry.omittedActivity}
+      omittedActivityState={entry.omittedActivityState}
+      omittedMessages={entry.omittedMessages}
+      omittedMessagesState={entry.omittedMessagesState}
+      onLoadOmittedActivity={entry.omittedActivity && onRequestGroupMessages
+        ? (loadMore) =>
+            onRequestGroupMessages(
+              entry.omittedActivity!.startSeq,
+              entry.omittedActivity!.endSeq,
+              loadMore,
+            )
+        : undefined}
+      onLoadOmittedMessages={entry.omittedMessages && onRequestGroupMessages
+        ? (loadMore) =>
+            onRequestGroupMessages(
+              entry.omittedMessages!.startSeq,
+              entry.omittedMessages!.endSeq,
+              loadMore,
+            )
+        : undefined}
       truncatedAtEnd={trailingReplyTruncated && entry === displayEntries.at(-1)}
       isStreaming={entry.id === liveReplyId &&
         (entry.isStreaming ||
@@ -418,6 +472,92 @@
       {turnNumber}
       {visibleMessageIds}
     />
+  {:else if entry.kind === 'updates' && entry.daemonGroup}
+    {@const daemonGroup = entry.daemonGroup}
+    <DaemonUpdatesGroup
+      item={daemonGroup.item}
+      headers={daemonGroup.headers}
+      sectionMessagesByKey={daemonGroup.sectionMessagesByKey}
+      autoExpandSectionId={daemonGroup.autoExpandSectionId}
+      onOpenChange={(value) => (openUpdateRows[entry.id] = value)}
+      onRequestHeaders={() =>
+        onRequestGroupHeaders?.(daemonGroup.item.startSeq, daemonGroup.item.endSeq)}
+      onLoadMoreHeaders={() =>
+        onLoadMoreGroupHeaders?.(daemonGroup.item.startSeq, daemonGroup.item.endSeq)}
+      onRequestSectionMessages={(startSeq, endSeq, loadMore) =>
+        onRequestGroupMessages?.(startSeq, endSeq, loadMore)}
+    >
+      {#snippet renderSectionMessages(section, sectionMessages)}
+        {@const inputMsg =
+          (section.inputMessageId
+            ? sectionMessages.find((msg) => msg.id === section.inputMessageId)
+            : undefined) ??
+          sectionMessages.find((msg) => msg.role === 'user') ??
+          null}
+        {@const replyMsgs = sectionMessages.filter((msg) => msg !== inputMsg)}
+        {#if replyMsgs.length === 0 && inputMsg}
+          <div data-message-id={inputMsg.id} data-message-role={inputMsg.role} class="min-w-0">
+            {@render messageContent(inputMsg, false, null)}
+          </div>
+        {:else}
+          <RequestReply
+            {reasoningAsText}
+            replyId={section.id}
+            activitySticky={false}
+            hideTraceOnlyControl
+            messages={replyMsgs}
+            input={inputMsg}
+            {agentId}
+            {workspaceId}
+            {messageContent}
+            {afterMessage}
+            {onCollapse}
+            {messageIndex}
+            {turnNumber}
+            {visibleMessageIds}
+          >
+            {#snippet updateMeta()}
+              <span class="type-body text-muted-foreground"
+                >{m.chat_toolCall_technicalDetails_label()}</span
+              >
+            {/snippet}
+            {#snippet triggerContent()}
+              {#if inputMsg}
+                <div
+                  data-message-id={inputMsg.id}
+                  data-message-role={inputMsg.role}
+                  class="min-w-0"
+                >
+                  {@render messageContent(inputMsg, false, null)}
+                </div>
+              {/if}
+            {/snippet}
+          </RequestReply>
+        {/if}
+      {/snippet}
+      {#snippet renderLivePreview(liveMessage, senderLabel)}
+        <RequestReply
+          {reasoningAsText}
+          replyId={'live-' + daemonGroup.item.id}
+          activitySticky={false}
+          hideTraceOnlyControl
+          messages={[liveMessage]}
+          input={null}
+          isStreaming
+          peek
+          {streamingStartedAt}
+          activityDetail={senderLabel}
+          {agentId}
+          {workspaceId}
+          {messageContent}
+          {afterMessage}
+          {onCollapse}
+          {messageIndex}
+          {turnNumber}
+          {visibleMessageIds}
+        />
+      {/snippet}
+    </DaemonUpdatesGroup>
   {:else if entry.kind === 'updates'}
     {@const sections = entry.sections}
     {@const summaries = sections.map(summary)}

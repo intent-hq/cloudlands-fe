@@ -107,6 +107,14 @@ export interface PanelTab {
    * the tab is shown again.
    */
   hiddenByUser?: true;
+  /**
+   * The user explicitly revealed this hidden browser tab here. A mirror's
+   * registry echo still reports its host's `hidden` visibility and must not
+   * re-hide the tab while the user is viewing it.
+   */
+  revealedByUser?: true;
+  /** Workspace script that launched this browser tab, when opened from a running script. */
+  browserScriptId?: string;
   /** Persisted browser viewport mode. Absent legacy values default to fit. */
   viewport?: BrowserTabViewport;
   /**

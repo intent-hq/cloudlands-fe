@@ -23,6 +23,8 @@ import {
   ensureWorkspaceCatalogRequested,
   workspaceCatalogReceived,
   workspaceCatalogInvalidated,
+  workspaceCatalogSettingsHydrated,
+  workspaceCatalogSpecialistsInvalidated,
   workspaceCatalogUpdated,
   workspaceCatalogEventReceived,
 } from './provider-catalog-slice';
@@ -38,7 +40,18 @@ import type {
   WorkspaceCatalogSnapshot,
   WorkspaceCatalogUpdate,
 } from './provider-catalog-types';
-import type { AppliedSettingChange } from '$lib/client/app-client';
+import type {
+  AppliedSettingChange,
+  SettingDefinitionWithValue,
+  SpecialistCatalog,
+  SpecialistDef,
+  SpecialistImportDiagnostic,
+} from '$lib/client/app-client';
+import {
+  hasGlobalMissingSkills,
+  mergeSpecialistCatalogs,
+  needsFullWorkspaceCatalogFallback,
+} from '$lib/client/live/merge-specialist-catalogs';
 import { applyWorkspaceCatalogUpdate } from './workspace-catalog-updates';
 import { selectProviderStatusMap } from '../agent-availability/agent-availability-selectors';
 import { removeWorkspaceEntity } from '../workspace/workspace-slice';
@@ -65,10 +78,188 @@ const ALL_RESOURCES: WorkspaceCatalogResource[] = [
   'readiness',
   'mcp',
 ];
+const SPECIALIST_INVALIDATING_SETTING_PATHS = new Set([
+  'specialists.dir',
+  'model.defaultProvider',
+  'model.providerDefaults',
+  'model.default',
+  'model.defaultReasoningEffort',
+]);
+type CachedSettings = {
+  epoch: number;
+  revision?: number;
+  settings: SettingDefinitionWithValue[];
+};
+type CachedSpecialists = {
+  epoch: number;
+  specialists: SpecialistDef[];
+  importDiagnostics?: SpecialistImportDiagnostic[];
+};
+type GlobalSpecialistsInFlight = {
+  epoch: number;
+  version: number;
+  promise: Promise<SpecialistCatalog>;
+};
 type Reads = {
   queued: Map<string, Set<WorkspaceCatalogResource>>;
   pending: Map<string, WorkspaceCatalogUpdate[]>;
+  fromEnsure: Set<string>;
+  explicit: Set<string>;
+  sharedRefresh: Set<string>;
+  cachedSettings: CachedSettings | null;
+  cachedSpecialists: Map<string, CachedSpecialists>;
+  cachedGlobalSpecialists: CachedSpecialists | null;
+  globalSpecialistsInFlight: GlobalSpecialistsInFlight | null;
+  cachedSupportsProjectOnly: { epoch: number; promise: Promise<boolean> } | null;
+  settingsVersion: number;
+  maxSettingsRevision: number | null;
+  sawUnversionedSettingsEvent: boolean;
+  specialistsVersion: number;
+  globalSpecialistsVersion: number;
 };
+
+function resetSettingsCache(reads: Reads): void {
+  reads.cachedSettings = null;
+  reads.settingsVersion += 1;
+  reads.maxSettingsRevision = null;
+  reads.sawUnversionedSettingsEvent = false;
+}
+
+function patchCachedSettings(
+  reads: Reads,
+  changes: readonly AppliedSettingChange[],
+  revision?: number,
+): void {
+  reads.settingsVersion += 1;
+  if (revision !== undefined) {
+    reads.maxSettingsRevision = Math.max(reads.maxSettingsRevision ?? -Infinity, revision);
+  } else {
+    reads.sawUnversionedSettingsEvent = true;
+  }
+  if (!reads.cachedSettings) return;
+  if (
+    revision !== undefined &&
+    reads.cachedSettings.revision !== undefined &&
+    revision < reads.cachedSettings.revision
+  ) {
+    return;
+  }
+  if (changes.length === 0) {
+    reads.cachedSettings = null;
+    return;
+  }
+  const byPath = new Map(changes.map((change) => [change.path, change]));
+  const known = new Set(reads.cachedSettings.settings.map((setting) => setting.path));
+  for (const path of byPath.keys()) {
+    if (!known.has(path)) {
+      reads.cachedSettings = null;
+      return;
+    }
+  }
+  reads.cachedSettings = {
+    epoch: reads.cachedSettings.epoch,
+    revision:
+      revision !== undefined
+        ? Math.max(reads.cachedSettings.revision ?? -Infinity, revision)
+        : reads.cachedSettings.revision,
+    settings: reads.cachedSettings.settings.map((setting) => {
+      const change = byPath.get(setting.path);
+      return change
+        ? {
+            ...setting,
+            value: change.value,
+            ...(change.origin ? { origin: change.origin } : {}),
+          }
+        : setting;
+    }),
+  };
+}
+
+function invalidateGlobalSpecialists(reads: Reads): void {
+  reads.cachedGlobalSpecialists = null;
+  reads.globalSpecialistsInFlight = null;
+  reads.globalSpecialistsVersion += 1;
+  appClient.specialists.invalidateGlobalCatalog?.();
+}
+
+function invalidateCachedSpecialists(reads: Reads, workspaceId?: string): void {
+  reads.specialistsVersion += 1;
+  invalidateGlobalSpecialists(reads);
+  if (workspaceId) reads.cachedSpecialists.delete(workspaceId);
+  else reads.cachedSpecialists.clear();
+}
+
+function readSupportsProjectOnly(reads: Reads, epoch: number): Promise<boolean> {
+  if (reads.cachedSupportsProjectOnly?.epoch === epoch) {
+    return reads.cachedSupportsProjectOnly.promise;
+  }
+  const supportsProjectOnly = appClient.specialists.supportsProjectOnly;
+  if (!supportsProjectOnly) {
+    const entry = { epoch, promise: Promise.resolve(false) };
+    reads.cachedSupportsProjectOnly = entry;
+    return entry.promise;
+  }
+  const entry = {
+    epoch,
+    promise: supportsProjectOnly.call(appClient.specialists).then(
+      (supported) => {
+        if (supported === undefined) {
+          if (reads.cachedSupportsProjectOnly === entry) reads.cachedSupportsProjectOnly = null;
+          return false;
+        }
+        return supported;
+      },
+      () => {
+        if (reads.cachedSupportsProjectOnly === entry) reads.cachedSupportsProjectOnly = null;
+        return false;
+      },
+    ),
+  };
+  reads.cachedSupportsProjectOnly = entry;
+  return entry.promise;
+}
+
+function readGlobalSpecialists(
+  reads: Reads,
+  epoch: number,
+  forceRefresh: boolean,
+  listCatalog: NonNullable<typeof appClient.specialists.listCatalog>,
+): { promise: Promise<SpecialistCatalog>; fromCache: boolean; version: number } {
+  if (forceRefresh) {
+    invalidateGlobalSpecialists(reads);
+  } else {
+    const cached =
+      reads.cachedGlobalSpecialists?.epoch === epoch ? reads.cachedGlobalSpecialists : null;
+    if (cached) {
+      return {
+        fromCache: true,
+        version: reads.globalSpecialistsVersion,
+        promise: Promise.resolve({
+          specialists: [...cached.specialists],
+          importDiagnostics: cached.importDiagnostics ? [...cached.importDiagnostics] : undefined,
+        }),
+      };
+    }
+  }
+  const version = reads.globalSpecialistsVersion;
+  if (
+    !forceRefresh &&
+    reads.globalSpecialistsInFlight?.epoch === epoch &&
+    reads.globalSpecialistsInFlight.version === version
+  ) {
+    return { fromCache: false, version, promise: reads.globalSpecialistsInFlight.promise };
+  }
+  const promise = listCatalog.call(appClient.specialists);
+  const entry: GlobalSpecialistsInFlight = { epoch, version, promise };
+  reads.globalSpecialistsInFlight = entry;
+  const clear = () => {
+    if (reads.globalSpecialistsInFlight === entry) {
+      reads.globalSpecialistsInFlight = null;
+    }
+  };
+  void promise.then(clear, clear);
+  return { fromCache: false, version, promise };
+}
 type CatalogAction =
   | ReturnType<typeof workspaceCatalogRequested>
   | ReturnType<typeof workspaceUnmounted>
@@ -93,10 +284,24 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
   const [workspaceId] = action.payload;
   const epoch = yield* selectWorkspaceCatalogEpoch.effect();
   const previous = yield* selectWorkspaceCatalog.effect(workspaceId);
+  const wasExplicit = reads.explicit.delete(workspaceId);
+  const isSharedRefresh = reads.sharedRefresh.delete(workspaceId);
+  const forceRefresh = Boolean(previous) || wasExplicit;
+  const forceGlobalRefresh = wasExplicit && !isSharedRefresh;
   const resources = previous
     ? (reads.queued.get(workspaceId) ?? new Set(ALL_RESOURCES))
     : new Set(ALL_RESOURCES);
   reads.queued.delete(workspaceId);
+  const cachedSettings =
+    !forceRefresh && reads.cachedSettings?.epoch === epoch ? reads.cachedSettings.settings : null;
+  const cachedSpecEntry = !forceRefresh ? reads.cachedSpecialists.get(workspaceId) : undefined;
+  const cachedSpecialists = cachedSpecEntry?.epoch === epoch ? cachedSpecEntry : null;
+  const settingsVersionAtStart = reads.settingsVersion;
+  const specialistsVersionAtStart = reads.specialistsVersion;
+  const fetchedGlobal: { entry: { catalog: SpecialistCatalog; version: number } | null } = {
+    entry: null,
+  };
+  const listCatalog = appClient.specialists.listCatalog;
   const updates: WorkspaceCatalogUpdate[] = [];
   reads.pending.set(workspaceId, updates);
   let active = true;
@@ -112,7 +317,10 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
               result.catalog = catalog;
             }),
           resources.has('settings') &&
-            appClient.settings.list(workspaceId).then((settings) => {
+            (cachedSettings
+              ? Promise.resolve([...cachedSettings])
+              : appClient.settings.list(workspaceId)
+            ).then((settings) => {
               result.settings = settings;
             }),
           resources.has('settings') &&
@@ -125,11 +333,58 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
               },
             ),
           resources.has('specialists') &&
-            (appClient.specialists.listCatalog
-              ? appClient.specialists.listCatalog(undefined, workspaceId, { includeProject: true })
-              : appClient.specialists
-                  .list(undefined, workspaceId)
-                  .then((specialists) => ({ specialists, importDiagnostics: undefined }))
+            (cachedSpecialists
+              ? Promise.resolve({
+                  specialists: [...cachedSpecialists.specialists],
+                  importDiagnostics: cachedSpecialists.importDiagnostics
+                    ? [...cachedSpecialists.importDiagnostics]
+                    : undefined,
+                })
+              : listCatalog
+                ? (async () => {
+                    const canProjectOnly = await readSupportsProjectOnly(reads, epoch);
+                    if (!canProjectOnly) {
+                      return listCatalog.call(appClient.specialists, undefined, workspaceId, {
+                        includeProject: true,
+                      });
+                    }
+                    if (
+                      !forceGlobalRefresh &&
+                      reads.cachedGlobalSpecialists?.epoch === epoch &&
+                      hasGlobalMissingSkills(reads.cachedGlobalSpecialists)
+                    ) {
+                      return listCatalog.call(appClient.specialists, undefined, workspaceId, {
+                        includeProject: true,
+                      });
+                    }
+                    const globalRead = readGlobalSpecialists(
+                      reads,
+                      epoch,
+                      forceGlobalRefresh,
+                      listCatalog,
+                    );
+                    const [globalCatalog, projectCatalog] = await Promise.all([
+                      globalRead.promise,
+                      listCatalog.call(appClient.specialists, undefined, workspaceId, {
+                        projectOnly: true,
+                      }),
+                    ]);
+                    if (!globalRead.fromCache) {
+                      fetchedGlobal.entry = {
+                        catalog: globalCatalog,
+                        version: globalRead.version,
+                      };
+                    }
+                    if (needsFullWorkspaceCatalogFallback(globalCatalog, projectCatalog)) {
+                      return listCatalog.call(appClient.specialists, undefined, workspaceId, {
+                        includeProject: true,
+                      });
+                    }
+                    return mergeSpecialistCatalogs(globalCatalog, projectCatalog);
+                  })()
+                : appClient.specialists
+                    .list(undefined, workspaceId)
+                    .then((specialists) => ({ specialists, importDiagnostics: undefined }))
             ).then(({ specialists, importDiagnostics }) => {
               result.specialists = specialists;
               result.importDiagnostics = importDiagnostics;
@@ -195,13 +450,52 @@ function* readCatalog(reads: Reads, action: CatalogAction) {
     let snapshot = { ...current, ...patch } as WorkspaceCatalogSnapshot;
     for (const update of updates) snapshot = applyWorkspaceCatalogUpdate(snapshot, update);
     yield* put(workspaceCatalogReceived(workspaceId, snapshot, epoch));
-    if (epoch === (yield* selectWorkspaceCatalogEpoch.effect()) && resources.has('mcp')) {
-      yield* publishDisabled(workspaceId, snapshot);
+    const currentEpoch = yield* selectWorkspaceCatalogEpoch.effect();
+    if (epoch === currentEpoch) {
+      if (
+        resources.has('settings') &&
+        !cachedSettings &&
+        snapshot.settings.length > 0 &&
+        reads.settingsVersion === settingsVersionAtStart
+      ) {
+        reads.cachedSettings = { epoch, settings: [...snapshot.settings] };
+      }
+      if (
+        resources.has('specialists') &&
+        fetchedGlobal.entry !== null &&
+        reads.globalSpecialistsVersion === fetchedGlobal.entry.version
+      ) {
+        const globalCatalog = fetchedGlobal.entry.catalog;
+        reads.cachedGlobalSpecialists = {
+          epoch,
+          specialists: [...globalCatalog.specialists],
+          importDiagnostics: globalCatalog.importDiagnostics
+            ? [...globalCatalog.importDiagnostics]
+            : undefined,
+        };
+      }
+      if (
+        resources.has('specialists') &&
+        !cachedSpecialists &&
+        reads.specialistsVersion === specialistsVersionAtStart
+      ) {
+        reads.cachedSpecialists.set(workspaceId, {
+          epoch,
+          specialists: [...snapshot.specialists],
+          importDiagnostics: snapshot.importDiagnostics
+            ? [...snapshot.importDiagnostics]
+            : undefined,
+        });
+      }
+      if (resources.has('mcp')) {
+        yield* publishDisabled(workspaceId, snapshot);
+      }
     }
   } catch (error) {
     const queued = reads.queued.get(workspaceId) ?? new Set<WorkspaceCatalogResource>();
     for (const resource of resources) queued.add(resource);
     reads.queued.set(workspaceId, queued);
+    if (wasExplicit && !previous) reads.explicit.add(workspaceId);
     logger.warn('Workspace catalog read failed', { workspaceId, error });
     yield* put(workspaceCatalogReadFailed(workspaceId));
   } finally {
@@ -217,20 +511,24 @@ function* ensureCatalog(reads: Reads, action: ReturnType<typeof ensureWorkspaceC
   const [workspaceId] = action.payload;
   if (!workspaceId || reads.pending.has(workspaceId)) return;
   if (yield* selectWorkspaceCatalogFresh.effect(workspaceId)) return;
+  reads.fromEnsure.add(workspaceId);
   yield* put(workspaceCatalogRequested(workspaceId));
 }
-function* refreshMountedCatalogs(resources?: WorkspaceCatalogResource[]) {
+function* refreshMountedCatalogs(reads: Reads, resources?: WorkspaceCatalogResource[]) {
   const mounted = [
     ...new Set([
       ...(yield* selectMountedWorkspaceIds.effect()),
       ...(yield* selectWorkspaceCatalogIds.effect()),
     ]),
   ];
-  for (const workspaceId of mounted) yield* put(workspaceCatalogRequested(workspaceId, resources));
+  for (const workspaceId of mounted) {
+    reads.sharedRefresh.add(workspaceId);
+    yield* put(workspaceCatalogRequested(workspaceId, resources));
+  }
 }
 
 /** Settings rechecks can observe external CLI installation without a daemon event. */
-function* watchProviderReadiness() {
+function* watchProviderReadiness(reads: Reads) {
   const channel = yield* createChannelFromSelector(selectSettledProviderReadiness);
   let previous = yield* selectProviderStatusMap.effect();
   try {
@@ -238,7 +536,7 @@ function* watchProviderReadiness() {
       const { payload } = yield* take(channel);
       if (payload === null || payload === previous) continue;
       previous = payload;
-      yield* refreshMountedCatalogs(['readiness']);
+      yield* refreshMountedCatalogs(reads, ['readiness']);
     }
   } finally {
     channel.close();
@@ -278,24 +576,42 @@ function* onEvent(
   ];
   const scope =
     event.workspaceId || (typeof data?.workspaceId === 'string' ? data.workspaceId : undefined);
+  const eventType = event.type as string;
+  const settingsChanges =
+    eventType === 'settings:changed' && Array.isArray(data?.changes)
+      ? data.changes.filter(
+          (change): change is AppliedSettingChange =>
+            !!change &&
+            typeof change === 'object' &&
+            typeof change.path === 'string' &&
+            'value' in change,
+        )
+      : [];
+  if (eventType === 'settings:changed') {
+    const eventRevision = typeof data?.revision === 'number' ? data.revision : undefined;
+    patchCachedSettings(reads, settingsChanges, eventRevision);
+    if (
+      settingsChanges.length === 0 ||
+      settingsChanges.some((change) => SPECIALIST_INVALIDATING_SETTING_PATHS.has(change.path))
+    ) {
+      invalidateCachedSpecialists(reads);
+    }
+  } else if (
+    (eventType === 'specialists:changed' || eventType === 'skills:changed') &&
+    typeof data?.agentId !== 'string'
+  ) {
+    invalidateCachedSpecialists(reads, scope);
+  }
   const targets = scope ? mounted.filter((id) => id === scope) : mounted;
   // A remote agent's machine reported a different catalog (§5.34).
-  if ((event.type as string) === 'skills:changed' && scope && typeof data?.agentId === 'string') {
+  if (eventType === 'skills:changed' && scope && typeof data?.agentId === 'string') {
     yield* put(agentSkillsChanged(scope, data.agentId));
   }
   for (const workspaceId of targets) {
     // WorkspaceEventType covers timeline events; daemon catalog events have additional names.
-    switch (event.type as string) {
+    switch (eventType) {
       case 'settings:changed': {
-        const changes = Array.isArray(data?.changes)
-          ? data.changes.filter(
-              (change): change is AppliedSettingChange =>
-                !!change &&
-                typeof change === 'object' &&
-                typeof change.path === 'string' &&
-                'value' in change,
-            )
-          : [];
+        const changes = settingsChanges;
         if (!changes.length) {
           // Missing deltas cannot update definitions, but do not invalidate unrelated resources.
           yield* put(workspaceCatalogRequested(workspaceId, ['settings']));
@@ -313,11 +629,19 @@ function* onEvent(
           resources.add('settings');
         // MCP config is an entirely redacted secret in settings pushes (§5.12).
         if (changes.some((change) => change.path === 'mcp.servers')) resources.add('mcp');
-        if (changes.some((change) => change.path.startsWith('providers.paths.')))
+        if (
+          changes.some(
+            (change) =>
+              change.path === 'providers.paths' || change.path.startsWith('providers.paths.'),
+          )
+        )
           resources.add('readiness');
         if (changes.some((change) => change.path === 'specialists.dir'))
           resources.add('specialists');
-        if (resources.size) yield* put(workspaceCatalogRequested(workspaceId, [...resources]));
+        if (resources.size) {
+          if (resources.has('specialists')) reads.sharedRefresh.add(workspaceId);
+          yield* put(workspaceCatalogRequested(workspaceId, [...resources]));
+        }
         break;
       }
       case 'host:execution-context-changed': {
@@ -337,7 +661,10 @@ function* onEvent(
         // A remote agent's catalog (agentId) is not the workspace's.
         if (typeof data?.agentId === 'string') break;
         // Both supported events name the affected workspace, including user-tier changes.
-        if (scope) yield* put(workspaceCatalogRequested(workspaceId, ['specialists']));
+        if (scope) {
+          reads.sharedRefresh.add(workspaceId);
+          yield* put(workspaceCatalogRequested(workspaceId, ['specialists']));
+        }
         break;
       case 'mcp.servers:status-changed': {
         const status = data?.status as { state?: unknown; lastError?: unknown } | undefined;
@@ -395,7 +722,7 @@ function* onConfirmedToggle(
     });
 }
 
-function* watchReconnects(seen: Set<string>) {
+function* watchReconnects(reads: Reads, seen: Set<string>) {
   const channel = eventChannel<true>(
     (emit) => onBackendReconnected(() => emit(true)),
     buffers.sliding(1),
@@ -404,9 +731,15 @@ function* watchReconnects(seen: Set<string>) {
     while (true) {
       yield* take(channel);
       seen.clear();
+      reads.fromEnsure.clear();
+      reads.explicit.clear();
+      reads.sharedRefresh.clear();
+      resetSettingsCache(reads);
+      reads.cachedSupportsProjectOnly = null;
+      invalidateCachedSpecialists(reads);
       invalidateProviderDiscovery();
       yield* put(workspaceCatalogInvalidated(true));
-      yield* refreshMountedCatalogs();
+      yield* refreshMountedCatalogs(reads);
     }
   } finally {
     channel.close();
@@ -414,7 +747,24 @@ function* watchReconnects(seen: Set<string>) {
 }
 
 export function* workspaceCatalogSaga() {
-  const reads: Reads = { queued: new Map(), pending: new Map() };
+  appClient.specialists.invalidateGlobalCatalog?.();
+  const reads: Reads = {
+    queued: new Map(),
+    pending: new Map(),
+    fromEnsure: new Set(),
+    explicit: new Set(),
+    sharedRefresh: new Set(),
+    cachedSettings: null,
+    cachedSpecialists: new Map(),
+    cachedGlobalSpecialists: null,
+    globalSpecialistsInFlight: null,
+    cachedSupportsProjectOnly: null,
+    settingsVersion: 0,
+    maxSettingsRevision: null,
+    sawUnversionedSettingsEvent: false,
+    specialistsVersion: 0,
+    globalSpecialistsVersion: 0,
+  };
   const seen = new Set<string>();
   yield* takeSingleFlightInContext(
     [workspaceCatalogRequested, workspaceUnmounted, workspaceDeleted, removeWorkspaceEntity],
@@ -422,7 +772,16 @@ export function* workspaceCatalogSaga() {
       const [workspaceId] = action.payload;
       if (action.type !== workspaceCatalogRequested.type) {
         reads.queued.delete(workspaceId);
+        reads.fromEnsure.delete(workspaceId);
+        reads.explicit.delete(workspaceId);
+        reads.sharedRefresh.delete(workspaceId);
+        if (action.type !== workspaceUnmounted.type) {
+          reads.cachedSpecialists.delete(workspaceId);
+        }
         return { context: workspaceId, cancel: true as const };
+      }
+      if (!reads.fromEnsure.delete(workspaceId)) {
+        reads.explicit.add(workspaceId);
       }
       const resources = reads.queued.get(workspaceId) ?? new Set<WorkspaceCatalogResource>();
       const [, requested] = (action as ReturnType<typeof workspaceCatalogRequested>).payload;
@@ -435,13 +794,48 @@ export function* workspaceCatalogSaga() {
   );
   yield* takeEvery(ensureWorkspaceCatalogRequested, ensureCatalog, reads);
   yield* takeEvery(workspaceMounted, onMount);
+  yield* takeEvery(workspaceCatalogSettingsHydrated, function* (action) {
+    const [settings, revision, seededEpoch] = action.payload;
+    if (settings === null) {
+      resetSettingsCache(reads);
+      return;
+    }
+    if (!settings.length) return;
+    const epoch = yield* selectWorkspaceCatalogEpoch.effect();
+    if (seededEpoch !== undefined && seededEpoch !== epoch) return;
+    if (reads.cachedSettings?.epoch === epoch) return;
+    if (reads.sawUnversionedSettingsEvent) return;
+    if (
+      reads.maxSettingsRevision !== null &&
+      (revision === undefined || revision < reads.maxSettingsRevision)
+    ) {
+      return;
+    }
+    reads.settingsVersion += 1;
+    if (revision !== undefined) {
+      reads.maxSettingsRevision = Math.max(reads.maxSettingsRevision ?? -Infinity, revision);
+    }
+    reads.cachedSettings = { epoch, revision, settings: [...settings] };
+  });
+  yield* takeEvery(workspaceCatalogSpecialistsInvalidated, function* (action) {
+    invalidateCachedSpecialists(reads, action.payload[0]);
+  });
   yield* takeEvery(hostExecutionConnectionChanged, function* () {
+    reads.fromEnsure.clear();
+    reads.explicit.clear();
+    reads.sharedRefresh.clear();
+    resetSettingsCache(reads);
+    reads.cachedSupportsProjectOnly = null;
+    invalidateCachedSpecialists(reads);
     invalidateProviderDiscovery();
     const mounted = yield* selectMountedWorkspaceIds.effect();
-    for (const workspaceId of mounted) yield* put(workspaceCatalogRequested(workspaceId));
+    for (const workspaceId of mounted) {
+      reads.sharedRefresh.add(workspaceId);
+      yield* put(workspaceCatalogRequested(workspaceId));
+    }
   });
   yield* takeEvery(workspaceCatalogEventReceived, onEvent, reads, seen);
   yield* takeEvery(setWorkspaceMcpServerDisabled, onConfirmedToggle, reads);
-  yield* fork(watchReconnects, seen);
-  yield* fork(watchProviderReadiness);
+  yield* fork(watchReconnects, reads, seen);
+  yield* fork(watchProviderReadiness, reads);
 }

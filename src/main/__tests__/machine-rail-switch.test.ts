@@ -190,7 +190,7 @@ vi.mock('../window-backend', () => ({
 }));
 
 import { IPC_CHANNELS } from '../../shared/ipc-registry';
-import type { MachineRailState } from '../../shared/types/machine-rail';
+import { MACHINE_RAIL_MAX_SCRIMS, type MachineRailState } from '../../shared/types/machine-rail';
 import { registerChatWindow } from '../chat-window-identity';
 import { markTabWindow } from '../tab-window-identity';
 import {
@@ -965,6 +965,32 @@ describe('a frame open on the local machine', () => {
 
       await invoke(RAIL.READY, viewOf('b').webContents);
       expect(pushed().at(-1)).toEqual(backdrop('teal'));
+    });
+
+    it("hands the shown machine's modal scrims to the frame page, and refuses what the page cannot paint", async () => {
+      const dimmed = {
+        ...backdrop('transparent'),
+        scrims: ['rgba(0, 0, 0, 0.4)', 'oklab(0 0 0 / 0.4)'],
+      };
+      await invoke(RAIL.BACKDROP, local(), dimmed);
+      expect(pushed().at(-1)).toEqual(dimmed);
+      expect(await invoke(RAIL.GET_BACKDROP, framePage())).toEqual(dimmed);
+
+      await invoke(RAIL.ADD, local(), { id: 'b' });
+      await invoke(RAIL.BACKDROP, viewOf('b').webContents, backdrop('teal'));
+      await invoke(RAIL.READY, viewOf('b').webContents);
+      // The other machine has no modal open: its rail is not dimmed.
+      expect(pushed().at(-1)).toEqual(backdrop('teal'));
+
+      await expect(
+        invoke(RAIL.BACKDROP, local(), { ...backdrop('transparent'), scrims: ['red; inset: 0'] }),
+      ).rejects.toThrow();
+      await expect(
+        invoke(RAIL.BACKDROP, local(), {
+          ...backdrop('transparent'),
+          scrims: Array.from({ length: MACHINE_RAIL_MAX_SCRIMS + 1 }, () => 'red'),
+        }),
+      ).rejects.toThrow();
     });
 
     it('paints nothing while the rail is off', async () => {

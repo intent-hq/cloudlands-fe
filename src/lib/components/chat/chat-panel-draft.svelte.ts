@@ -13,10 +13,9 @@ import {
  * User typing is authoritative: a restore never overwrites a non-empty
  * composer (text or attachments), and the deferred editor-hydration callback
  * re-checks the current value before applying. While a restore is in flight
- * the composer is gated (`gateActive`) so a mount-time empty save cannot
- * erase the persisted draft; a fallback releases the gate after 5s if the
- * daemon doesn't answer. The gate's loading indicator is deferred behind
- * `gateVisible` delay so a fast restore never blinks a spinner.
+ * the composer is gated (`gateActive`) silently in the background so a
+ * mount-time empty save cannot erase the persisted draft; a fallback releases
+ * the gate after 5s if the daemon doesn't answer.
  *
  * The restore re-runs whenever the `(workspaceId, agentId)` pair changes:
  * the composer resets, dirty-tracking resets, and a late-resolving restore
@@ -133,11 +132,6 @@ export interface ChatDraftManager {
   /** Includes a restore still pending after the typing gate times out. */
   readonly restorePending: boolean;
   /**
-   * True once a gated restore has been in flight for `GATE_VISIBLE_DELAY_MS` —
-   * drives the loading indicator so a fast restore renders no spinner at all.
-   */
-  readonly gateVisible: boolean;
-  /**
    * Discard any in-flight restore/revalidation for the current pair and
    * release the gate, without touching the composer. Call when the empty
    * composer takes ownership (a send just cleared it and `drafts.clear` was
@@ -160,8 +154,6 @@ export interface ChatDraftManager {
 const HYDRATE_DELAY_MS = 50;
 /** Fallback: release the composer gate if `drafts.get` hasn't settled. */
 const GATE_TIMEOUT_MS = 5000;
-/** Delay before the gate becomes visible as a loading indicator. */
-const GATE_VISIBLE_DELAY_MS = 500;
 
 const appStorePort = (): ChatDraftStorePort => ({
   authority: () => getPrincipalActionContext(appStore.state),
@@ -175,7 +167,6 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
   const ownerId = crypto.randomUUID();
   let gateActive = $state(false);
   let restoring = $state(false);
-  let gateVisible = $state(false);
   // Last state known to match the daemon's copy (restored or saved). Null
   // until the restore settles — while unknown, empty saves are suppressed so
   // a fresh mount can never erase a persisted draft.
@@ -187,7 +178,6 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
   let restoreGeneration = 0;
   let destroyed = false;
   let gateTimeoutId: ReturnType<typeof setTimeout> | null = null;
-  let gateVisibleTimeoutId: ReturnType<typeof setTimeout> | null = null;
   let hydrateTimeoutId: ReturnType<typeof setTimeout> | null = null;
   // Bumped by invalidatePendingRestore(): a save committed before the send
   // must not re-mark its pre-send text as persisted.
@@ -353,14 +343,6 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
     .ownerView(ownerId)
     .subscribe((view) => untrack(() => applyOutcomes(view)));
 
-  const clearGateVisible = () => {
-    if (gateVisibleTimeoutId) {
-      clearTimeout(gateVisibleTimeoutId);
-      gateVisibleTimeoutId = null;
-    }
-    gateVisible = false;
-  };
-
   const flushPendingSave = () => {
     if (!pendingSaveRequestId) return;
     pendingSaveRequestId = null;
@@ -379,7 +361,6 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
         dropRestore();
         if (gateTimeoutId) clearTimeout(gateTimeoutId);
         gateTimeoutId = null;
-        clearGateVisible();
         if (hydrateTimeoutId) clearTimeout(hydrateTimeoutId);
         hydrateTimeoutId = null;
         gateActive = false;
@@ -401,7 +382,6 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
       sharedSeen = null;
       retainedAttachments = [];
       if (gateTimeoutId) clearTimeout(gateTimeoutId);
-      clearGateVisible();
       if (hydrateTimeoutId) {
         clearTimeout(hydrateTimeoutId);
         hydrateTimeoutId = null;
@@ -419,7 +399,7 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
       if (cached) {
         retainedAttachments = cached.attachments;
         // Cache hit: hydrate synchronously, no gate — switch-back to a
-        // previously visited pair never shows the loading indicator,
+        // previously visited pair never blocks the composer,
         // regardless of the background revalidation's latency.
         gateActive = false;
         const hasLiveAttachments = options.contextItems().length > 0;
@@ -472,25 +452,17 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
         return;
       }
 
-      // Cache miss (first-ever visit to this pair): gated restore, unchanged.
+      // Cache miss (first-ever visit to this pair): silent gated restore.
       gateActive = true;
-      // The spinner only earns its place once the restore is visibly slow.
-      gateVisibleTimeoutId = setTimeout(() => {
-        gateVisibleTimeoutId = null;
-        if (!(options.active?.() ?? true)) return;
-        gateVisible = true;
-      }, GATE_VISIBLE_DELAY_MS);
       gateTimeoutId = setTimeout(() => {
         if (!(options.active?.() ?? true)) return;
         gateActive = false;
-        clearGateVisible();
       }, GATE_TIMEOUT_MS);
       const release = () => {
         if (!(options.active?.() ?? true) || restoreKey !== key || restoreGeneration !== generation)
           return;
         if (gateTimeoutId) clearTimeout(gateTimeoutId);
         gateActive = false;
-        clearGateVisible();
       };
 
       requestRestore(workspaceId, agentId, (restore) => {
@@ -610,7 +582,6 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
     return () => {
       destroyed = true;
       if (gateTimeoutId) clearTimeout(gateTimeoutId);
-      if (gateVisibleTimeoutId) clearTimeout(gateVisibleTimeoutId);
       if (hydrateTimeoutId) clearTimeout(hydrateTimeoutId);
       flushPendingSave();
       unsubscribe();
@@ -663,9 +634,6 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
     get gateActive() {
       return gateActive;
     },
-    get gateVisible() {
-      return gateVisible;
-    },
     invalidatePendingRestore() {
       restoreGeneration += 1;
       invalidations += 1;
@@ -679,7 +647,6 @@ export function createChatDraftManager(options: ChatDraftManagerOptions): ChatDr
         hydrateTimeoutId = null;
       }
       gateActive = false;
-      clearGateVisible();
       // The send made the pre-send draft obsolete everywhere: discard a
       // pending debounced save of it (flushing at unmount would resurrect it
       // on the daemon) and reflect the cleared state in the switch-back

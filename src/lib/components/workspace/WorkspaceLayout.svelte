@@ -371,7 +371,7 @@
         {#if !startCollapsed && active}
           <div
             bind:this={rail}
-            class="sidebar-rail-shell h-full shrink-0 overflow-hidden transition-[width] duration-spring-slow ease-spring-slow motion-reduce:transition-none"
+            class="sidebar-rail-shell h-full min-w-0 shrink-0 overflow-clip transition-[width] duration-spring-slow ease-spring-slow motion-reduce:transition-none"
             style:width={collapsed ? '48px' : '0px'}
             inert={!collapsed}
             aria-hidden={!collapsed}
@@ -401,7 +401,7 @@
           className="workspace-sidebar-panel workspace-sidebar-{sidebarSide} flex-none h-full min-w-0 bg-sidebar"
         >
           <div
-            class="sidebar-content h-full min-h-0 overflow-hidden bg-sidebar"
+            class="sidebar-content h-full min-h-0 overflow-clip bg-sidebar"
             style:min-width={collapsed ? undefined : `${sidebarMinimumWidth}px`}
             style:height={collapsed ? `${floatingBounds.current.height}px` : undefined}
             style:max-height={collapsed
@@ -411,6 +411,7 @@
             inert={!active || ($sidebarIsCollapsed && (!collapsed || !floatingOpen))}
             aria-hidden={!active || ($sidebarIsCollapsed && (!collapsed || !floatingOpen))}
             data-workspace-sidebar-flyout={collapsed ? floatingOpen : undefined}
+            data-browser-view-overlay={collapsed && floatingOpen ? '' : undefined}
           >
             {@render sidebar()}
           </div>

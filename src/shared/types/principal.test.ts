@@ -84,6 +84,16 @@ describe('principal discovery wire contract', () => {
       expect(snapshot?.capabilities.sessionImport).toBe(flag === 1 ? 1 : undefined);
     },
   );
+  it.each([undefined, false, true, 0, 1, 2, '1', null])(
+    'admits specialistProjectOnly only for exact server capability 1 (%j)',
+    (flag) => {
+      const snapshot = parsePrincipalSnapshot(
+        { server: { capabilities: { specialistProjectOnly: flag } } },
+        principal,
+      );
+      expect(snapshot?.capabilities.specialistProjectOnly).toBe(flag === 1 ? 1 : undefined);
+    },
+  );
   it.each([
     [1, true],
     [undefined, false],
@@ -171,6 +181,16 @@ describe('principal discovery wire contract', () => {
         principal,
       );
       expect(snapshot?.capabilities.workspaceLineage).toBe(flag === 1 ? 1 : undefined);
+    },
+  );
+  it.each([undefined, false, true, 0, 2, '1', null, {}, 1])(
+    'reads the workspaceCreateAtomic server capability only as exact integer 1 (%j)',
+    (flag) => {
+      const snapshot = parsePrincipalSnapshot(
+        { server: { capabilities: { workspaceCreateAtomic: flag } } },
+        principal,
+      );
+      expect(snapshot?.capabilities.workspaceCreateAtomic).toBe(flag === 1 ? 1 : undefined);
     },
   );
   it.each([1, 0, 2, true, '1', undefined])(

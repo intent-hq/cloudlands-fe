@@ -297,6 +297,40 @@ function mockBackendMethodResult(method: string, params?: Record<string, unknown
   }
   if (method === 'agent.list') return { agents: [], retiredCount: 0 };
   if (method === 'agent.listInterrupted') return { agents: [] };
+  if (method === 'agent.getCondensedTimeline') {
+    return {
+      agentId: String(params?.agentId ?? ''),
+      classifierVersion: 1,
+      items: [],
+      totalMessages: 0,
+      hasOlder: false,
+      nextToken: null,
+      turnInFlight: false,
+      lastStreamActivityAt: null,
+    };
+  }
+  if (method === 'agent.getCondensedGroup') {
+    const startSeq = typeof params?.startSeq === 'number' ? params.startSeq : 0;
+    const endSeq = typeof params?.endSeq === 'number' ? params.endSeq : startSeq;
+    if (params?.detail === 'messages') {
+      return {
+        agentId: String(params?.agentId ?? ''),
+        startSeq,
+        endSeq,
+        messages: [],
+        nextToken: null,
+        truncated: false,
+      };
+    }
+    return {
+      agentId: String(params?.agentId ?? ''),
+      startSeq,
+      endSeq,
+      sections: [],
+      totalSections: 0,
+      nextToken: null,
+    };
+  }
   if (method === 'models.list') return { models: [] };
   if (method === 'skill.list') return { skills: [] };
   if (method === 'search.fileNames') return { files: [] };

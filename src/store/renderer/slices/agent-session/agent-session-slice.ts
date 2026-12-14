@@ -615,6 +615,8 @@ type CanonicalAgentSessionUpdates = {
   isWaitingOnTool?: boolean;
   stopReason?: string | null;
   stopReasonTimestamp?: string | null;
+  stopReasonErrorCode?: string | null;
+  stopReasonProviderId?: string | null;
   sessionCorrupted?: boolean;
   lastAgentResponse?: string;
   processQueueHint?: FeOwnedSessionState['processQueueHint'];
@@ -854,9 +856,25 @@ function canonicalSessionUpdates(
   // agent:status-changed arrives without a stopReason field.
   if (Object.prototype.hasOwnProperty.call(fields, 'stopReason')) {
     updates.stopReason = fields.stopReason;
+    // Classification is coupled to stopReason: a payload that writes or clears
+    // stopReason without stopReasonErrorCode/stopReasonProviderId clears any
+    // stale classification (e.g. an ordinary error overwriting a quota error,
+    // or an older daemon clearing stopReason: null).
+    if (!Object.prototype.hasOwnProperty.call(fields, 'stopReasonErrorCode')) {
+      updates.stopReasonErrorCode = null;
+    }
+    if (!Object.prototype.hasOwnProperty.call(fields, 'stopReasonProviderId')) {
+      updates.stopReasonProviderId = null;
+    }
   }
   if (Object.prototype.hasOwnProperty.call(fields, 'stopReasonTimestamp')) {
     updates.stopReasonTimestamp = fields.stopReasonTimestamp;
+  }
+  if (Object.prototype.hasOwnProperty.call(fields, 'stopReasonErrorCode')) {
+    updates.stopReasonErrorCode = fields.stopReasonErrorCode;
+  }
+  if (Object.prototype.hasOwnProperty.call(fields, 'stopReasonProviderId')) {
+    updates.stopReasonProviderId = fields.stopReasonProviderId;
   }
   // sessionCorrupted is omitted-when-false on the wire (monorepo#940): apply
   // it when present, and clear any stale flag on a status transition that
@@ -971,6 +989,8 @@ function canonicalFieldsFromWorkspaceEvent(event: {
         isResponding: data.isResponding ?? false,
         stopReason: data.stopReason ?? data.finishReason ?? null,
         stopReasonTimestamp: data.stopReasonTimestamp ?? null,
+        stopReasonErrorCode: data.stopReasonErrorCode ?? null,
+        stopReasonProviderId: data.stopReasonProviderId ?? null,
         // waitingOnHooks/waitingOnPrMonitors (§3.1/§5.42) are stamped on
         // EVERY idle emit site, omitted only when empty (never absent for
         // lack-of-support — an older daemon simply never populates them) —
@@ -994,6 +1014,12 @@ function canonicalFieldsFromWorkspaceEvent(event: {
         isResponding: data.isResponding ?? false,
         stopReason: data.stopReason ?? data.error ?? null,
         stopReasonTimestamp: data.stopReasonTimestamp ?? null,
+        stopReasonErrorCode: data.stopReasonErrorCode ?? data.errorCode ?? null,
+        stopReasonProviderId:
+          data.stopReasonProviderId ??
+          (typeof data.errorCode === 'string' && data.errorCode.length > 0
+            ? (data.providerId ?? null)
+            : null),
       },
     ];
   }
@@ -1010,6 +1036,8 @@ function canonicalFieldsFromWorkspaceEvent(event: {
         isResponding: data.isResponding ?? false,
         stopReason: data.stopReason ?? data.finishReason ?? null,
         stopReasonTimestamp: data.stopReasonTimestamp ?? null,
+        stopReasonErrorCode: data.stopReasonErrorCode ?? null,
+        stopReasonProviderId: data.stopReasonProviderId ?? null,
       },
     ];
   }
@@ -1166,6 +1194,8 @@ type SessionComparisonSnapshot = Pick<
   | 'isActive'
   | 'stopReason'
   | 'stopReasonTimestamp'
+  | 'stopReasonErrorCode'
+  | 'stopReasonProviderId'
   | 'sessionCorrupted'
   | 'permissionPolicy'
   | 'effectivePermissionPolicy'
@@ -1237,6 +1267,8 @@ function toSessionComparisonSnapshot(session: StoredAgentSession): SessionCompar
     isActive: session.isActive,
     stopReason: session.stopReason,
     stopReasonTimestamp: session.stopReasonTimestamp,
+    stopReasonErrorCode: session.stopReasonErrorCode,
+    stopReasonProviderId: session.stopReasonProviderId,
     sessionCorrupted: session.sessionCorrupted,
     // A daemon-wide `agents.permissionPolicy` change or a failed per-chat write
     // re-reads the agent without bumping `updatedAt`; the read must still land.
@@ -1389,11 +1421,27 @@ function applySessionUpsert(
     // don't let an older hydration snapshot lacking the field clobber it.
     // Only update stopReason when the key exists on the incoming session.
     // This mirrors the canonicalSessionUpdates guard from Phase 1.
+    const incomingStatus = finalSession.status as string;
+    const incomingIsError = incomingStatus === 'error' || incomingStatus === 'failed';
     if (
       existing.stopReason !== undefined &&
       !Object.prototype.hasOwnProperty.call(session, 'stopReason')
     ) {
       finalSession.stopReason = existing.stopReason;
+      if (incomingIsError) {
+        if (
+          existing.stopReasonErrorCode !== undefined &&
+          !Object.prototype.hasOwnProperty.call(session, 'stopReasonErrorCode')
+        ) {
+          finalSession.stopReasonErrorCode = existing.stopReasonErrorCode;
+        }
+        if (
+          existing.stopReasonProviderId !== undefined &&
+          !Object.prototype.hasOwnProperty.call(session, 'stopReasonProviderId')
+        ) {
+          finalSession.stopReasonProviderId = existing.stopReasonProviderId;
+        }
+      }
     }
     if (
       existing.stopReasonTimestamp !== undefined &&
@@ -1422,11 +1470,10 @@ function applySessionUpsert(
     // so the parked error arrives ONLY via snapshot, with a
     // stopReasonTimestamp recorded after the live edge (or with the signal
     // absent) — that convergence path must never be blocked.
-    const incomingStatus = finalSession.status as string;
     if (
       existing.liveTurnOpen === true &&
       RUNNING_STATUSES.has(existing.status as string) &&
-      (incomingStatus === 'error' || incomingStatus === 'failed') &&
+      incomingIsError &&
       typeof existing.liveTurnOpenedAt === 'string' &&
       typeof finalSession.stopReasonTimestamp === 'string' &&
       finalSession.stopReasonTimestamp <= existing.liveTurnOpenedAt
@@ -1436,6 +1483,8 @@ function applySessionUpsert(
       finalSession.isActive = existing.isActive;
       finalSession.stopReason = existing.stopReason;
       finalSession.stopReasonTimestamp = existing.stopReasonTimestamp;
+      finalSession.stopReasonErrorCode = existing.stopReasonErrorCode;
+      finalSession.stopReasonProviderId = existing.stopReasonProviderId;
       finalSession.sessionCorrupted = existing.sessionCorrupted;
       finalSession.liveTurnOpen = true;
       finalSession.liveTurnOpenedAt = existing.liveTurnOpenedAt;

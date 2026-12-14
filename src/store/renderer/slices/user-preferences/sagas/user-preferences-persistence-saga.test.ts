@@ -44,6 +44,7 @@ import {
   setAgentFontStyle,
   setChatAuroraEnabled,
   setChatContentWidth,
+  setCondensedConversation,
   setForceSendSteers,
   setCodeFontFamily,
   setGroupByRepo,
@@ -74,6 +75,7 @@ import {
   toggleGroupByRepo,
   toggleHasCompletedProviderSetup,
   toggleChatAurora,
+  toggleCondensedConversation,
   toggleLabsMultiplayer,
   toggleLabsSettingsVisibility,
   togglePauseAnimationsWhenUnfocused,
@@ -219,6 +221,7 @@ describe('userPreferencesPersistenceSaga', () => {
       'chat:showReasoningBlocks': true,
       'chat:auroraEnabled': false,
       'chat:contentWidth': '800',
+      'chat:condensedConversation': false,
       'appearance:showContextUsageInPromptBox': true,
       'chat:forceSendSteers': true,
       'appearance:shellTransparencyEnabled': false,
@@ -238,7 +241,8 @@ describe('userPreferencesPersistenceSaga', () => {
       'github-links:defaultAction': 'copy-link',
       'terminal-links:defaultAction': 'open-in-browser',
     };
-    // Retired with the condensed conversation becoming the only view: never read.
+    // Retired when the condensed conversation became the default: never read, so an old
+    // saved off cannot turn the Condensed conversation switch off.
     const retired: Record<string, unknown> = {
       'chat:collapseToolRuns': false,
       'chat:collapseIntermediateOutput': true,
@@ -261,6 +265,7 @@ describe('userPreferencesPersistenceSaga', () => {
       [setShowReasoningBlocks(true)],
       [setChatAuroraEnabled(false)],
       [setChatContentWidth('800')],
+      [setCondensedConversation(false)],
       [setShowContextUsageInPromptBox(true)],
       [setForceSendSteers(true)],
       [setShellTransparencyEnabled(false)],
@@ -605,6 +610,7 @@ describe('userPreferencesPersistenceSaga', () => {
         hasCompletedProviderSetup: true,
         showReasoningBlocks: true,
         chatAuroraEnabled: false,
+        condensedConversation: false,
         shellTransparencyEnabled: false,
         reduceMotionOnBattery: false,
         pauseAnimationsWhenUnfocused: true,
@@ -639,6 +645,8 @@ describe('userPreferencesPersistenceSaga', () => {
       toggleShowReasoningBlocks(),
       setChatAuroraEnabled(false),
       toggleChatAurora(),
+      setCondensedConversation(false),
+      toggleCondensedConversation(),
       setShellTransparencyEnabled(false),
       toggleShellTransparency(),
       setReduceMotionOnBattery(false),
@@ -674,6 +682,8 @@ describe('userPreferencesPersistenceSaga', () => {
       ['chat:showReasoningBlocks', true],
       ['chat:auroraEnabled', false],
       ['chat:auroraEnabled', false],
+      ['chat:condensedConversation', false],
+      ['chat:condensedConversation', false],
       ['appearance:shellTransparencyEnabled', false],
       ['appearance:shellTransparencyEnabled', false],
       ['appearance:reduceMotionOnBattery', false],

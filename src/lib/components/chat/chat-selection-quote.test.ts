@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CHAT_COMMENTABLE_ATTR,
   captureTranscriptSelection,
   computeQuotePopoverPosition,
   formatQuotedChatComment,
@@ -123,11 +124,14 @@ describe('captureTranscriptSelection', () => {
     return range;
   }
 
-  it('captures a non-empty selection inside the transcript root', () => {
+  it('captures a non-empty selection inside a commentable region of the transcript root', () => {
     const transcript = document.createElement('div');
+    const message = document.createElement('div');
+    message.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
     const paragraph = document.createElement('p');
     paragraph.textContent = 'Highlight this exact snippet.';
-    transcript.append(paragraph);
+    message.append(paragraph);
+    transcript.append(message);
     document.body.append(transcript);
 
     const range = withRects(document.createRange(), new DOMRect(40, 120, 180, 20));
@@ -157,6 +161,7 @@ describe('captureTranscriptSelection', () => {
   it('ignores selections outside the transcript root', () => {
     const transcript = document.createElement('div');
     const outside = document.createElement('p');
+    outside.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
     outside.textContent = 'Outside chat';
     document.body.append(transcript, outside);
 
@@ -175,10 +180,13 @@ describe('captureTranscriptSelection', () => {
 
   it('ignores selections inside an editable descendant of the transcript (inline message edit)', () => {
     const transcript = document.createElement('div');
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute(CHAT_COMMENTABLE_ATTR, 'user');
     const editable = document.createElement('div');
     editable.setAttribute('contenteditable', 'true');
     editable.textContent = 'Editing a previous message';
-    transcript.append(editable);
+    wrapper.append(editable);
+    transcript.append(wrapper);
     document.body.append(transcript);
 
     const range = withRects(document.createRange(), new DOMRect(20, 40, 140, 20));
@@ -190,6 +198,198 @@ describe('captureTranscriptSelection', () => {
     expect(captureTranscriptSelection(transcript, document)).toBeNull();
 
     selection.removeAllRanges();
+    transcript.remove();
+  });
+
+  it('ignores selections that only cover non-commentable UI chrome in the transcript', () => {
+    const transcript = document.createElement('div');
+    const worked = document.createElement('button');
+    worked.textContent = 'Worked for 12s';
+    const updates = document.createElement('button');
+    updates.textContent = '9 updates';
+    transcript.append(worked, updates);
+    document.body.append(transcript);
+
+    const selection = document.getSelection()!;
+
+    const workedRange = withRects(document.createRange(), new DOMRect(20, 40, 120, 20));
+    workedRange.selectNodeContents(worked);
+    selection.removeAllRanges();
+    selection.addRange(workedRange);
+    expect(captureTranscriptSelection(transcript, document)).toBeNull();
+
+    const bothRange = withRects(document.createRange(), new DOMRect(20, 40, 200, 40));
+    bothRange.setStart(worked.firstChild!, 0);
+    bothRange.setEnd(updates.firstChild!, updates.textContent.length);
+    selection.removeAllRanges();
+    selection.addRange(bothRange);
+    expect(captureTranscriptSelection(transcript, document)).toBeNull();
+
+    selection.removeAllRanges();
+    transcript.remove();
+  });
+
+  it('ignores selections inside a nested data-chat-commentable="false" opt-out', () => {
+    const transcript = document.createElement('div');
+    const container = document.createElement('div');
+    container.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
+    const label = document.createElement('div');
+    label.setAttribute(CHAT_COMMENTABLE_ATTR, 'false');
+    label.textContent = 'Generated commit message';
+    const body = document.createElement('div');
+    body.textContent = 'fix: restrict selection quoting';
+    container.append(label, body);
+    transcript.append(container);
+    document.body.append(transcript);
+
+    const selection = document.getSelection()!;
+    const labelRange = withRects(document.createRange(), new DOMRect(20, 40, 160, 18));
+    labelRange.selectNodeContents(label);
+    selection.removeAllRanges();
+    selection.addRange(labelRange);
+    expect(captureTranscriptSelection(transcript, document)).toBeNull();
+
+    const bodyRange = withRects(document.createRange(), new DOMRect(20, 60, 180, 18));
+    bodyRange.selectNodeContents(body);
+    selection.removeAllRanges();
+    selection.addRange(bodyRange);
+    expect(captureTranscriptSelection(transcript, document)?.text).toBe(
+      'fix: restrict selection quoting',
+    );
+
+    selection.removeAllRanges();
+    transcript.remove();
+  });
+
+  it('allows mixed selections that span UI chrome and commentable agent or user text', () => {
+    const transcript = document.createElement('div');
+    const chromeBefore = document.createElement('div');
+    chromeBefore.textContent = 'Worked for 5s';
+    const reply = document.createElement('div');
+    reply.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
+    reply.textContent = 'The test suite passes.';
+    const chromeAfter = document.createElement('div');
+    chromeAfter.textContent = '2 files changed';
+    transcript.append(chromeBefore, reply, chromeAfter);
+    document.body.append(transcript);
+
+    const selection = document.getSelection()!;
+
+    // Chrome -> commentable text
+    const partialRange = withRects(document.createRange(), new DOMRect(20, 40, 200, 40));
+    partialRange.setStart(chromeBefore.firstChild!, 0);
+    partialRange.setEnd(reply.firstChild!, 8);
+    selection.removeAllRanges();
+    selection.addRange(partialRange);
+    expect(captureTranscriptSelection(transcript, document)).not.toBeNull();
+
+    // Chrome -> across entire commentable message -> chrome
+    const spanningRange = withRects(document.createRange(), new DOMRect(20, 40, 200, 60));
+    spanningRange.setStart(chromeBefore.firstChild!, 0);
+    spanningRange.setEnd(chromeAfter.firstChild!, chromeAfter.textContent.length);
+    selection.removeAllRanges();
+    selection.addRange(spanningRange);
+    expect(captureTranscriptSelection(transcript, document)).not.toBeNull();
+
+    selection.removeAllRanges();
+    transcript.remove();
+  });
+
+  it('ignores selections that only touch offset 0 or whitespace of a commentable node', () => {
+    const transcript = document.createElement('div');
+    const chrome = document.createElement('div');
+    chrome.textContent = 'Worked for 5s';
+    const reply = document.createElement('div');
+    reply.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
+    reply.textContent = '   Actual reply text.';
+    transcript.append(chrome, reply);
+    document.body.append(transcript);
+
+    const selection = document.getSelection()!;
+
+    // Ends at offset 0 of the commentable text node (zero characters selected from reply)
+    const zeroOffsetRange = withRects(document.createRange(), new DOMRect(20, 40, 120, 20));
+    zeroOffsetRange.setStart(chrome.firstChild!, 0);
+    zeroOffsetRange.setEnd(reply.firstChild!, 0);
+    selection.removeAllRanges();
+    selection.addRange(zeroOffsetRange);
+    expect(captureTranscriptSelection(transcript, document)).toBeNull();
+
+    // Ends after only leading whitespace of the commentable text node
+    const whitespaceOnlyRange = withRects(document.createRange(), new DOMRect(20, 40, 120, 20));
+    whitespaceOnlyRange.setStart(chrome.firstChild!, 0);
+    whitespaceOnlyRange.setEnd(reply.firstChild!, 3);
+    selection.removeAllRanges();
+    selection.addRange(whitespaceOnlyRange);
+    expect(captureTranscriptSelection(transcript, document)).toBeNull();
+
+    selection.removeAllRanges();
+    transcript.remove();
+  });
+
+  it('ignores selections whose only enclosed commentable content is inside a hidden subtree', () => {
+    const transcript = document.createElement('div');
+    const chromeBefore = document.createElement('div');
+    chromeBefore.textContent = 'Worked for 5s';
+    const hiddenMessage = document.createElement('div');
+    hiddenMessage.hidden = true;
+    const hiddenReply = document.createElement('div');
+    hiddenReply.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
+    hiddenReply.textContent = 'Collapsed intermediate step.';
+    hiddenMessage.append(hiddenReply);
+    const chromeAfter = document.createElement('div');
+    chromeAfter.textContent = '9 updates';
+    transcript.append(chromeBefore, hiddenMessage, chromeAfter);
+    document.body.append(transcript);
+
+    const selection = document.getSelection()!;
+    const range = withRects(document.createRange(), new DOMRect(20, 40, 200, 40));
+    range.setStart(chromeBefore.firstChild!, 0);
+    range.setEnd(chromeAfter.firstChild!, chromeAfter.textContent.length);
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    expect(captureTranscriptSelection(transcript, document)).toBeNull();
+
+    selection.removeAllRanges();
+    transcript.remove();
+  });
+
+  it('handles direct Text children of a ShadowRoot for commentable and editable checks', () => {
+    const transcript = document.createElement('div');
+    const host = document.createElement('div');
+    host.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
+    const shadow = host.attachShadow({ mode: 'open' });
+    const shadowText = document.createTextNode('Direct shadow text output');
+    shadow.append(shadowText);
+    transcript.append(host);
+    document.body.append(transcript);
+
+    const range = withRects(document.createRange(), new DOMRect(20, 40, 160, 20));
+    range.setStart(shadowText, 0);
+    range.setEnd(shadowText, shadowText.length);
+    // jsdom's Selection.addRange ignores ranges rooted in a ShadowRoot, so provide
+    // a Selection-shaped facade over the real ShadowRoot Range.
+    const shadowSelection = {
+      isCollapsed: false,
+      rangeCount: 1,
+      anchorNode: shadowText,
+      focusNode: shadowText,
+      getRangeAt: () => range,
+      toString: () => shadowText.data,
+    } as unknown as Selection;
+    const shadowDoc = {
+      getSelection: () => shadowSelection,
+      createTreeWalker: document.createTreeWalker.bind(document),
+    } as unknown as Document;
+
+    expect(captureTranscriptSelection(transcript, shadowDoc)?.text).toBe(
+      'Direct shadow text output',
+    );
+
+    host.setAttribute('contenteditable', 'true');
+    expect(captureTranscriptSelection(transcript, shadowDoc)).toBeNull();
+
     transcript.remove();
   });
 });

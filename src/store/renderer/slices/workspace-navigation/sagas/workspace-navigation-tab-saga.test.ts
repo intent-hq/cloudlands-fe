@@ -323,29 +323,52 @@ describe('workspaceNavigationTabSaga', () => {
     await task.toPromise();
   });
 
-  it('drops browser opens for a collaborator workspace (owner-only, multiplayer w3)', async () => {
-    const channel = stdChannel();
-    const dispatch = vi.fn();
-    const state = {
-      ...ownerWindowSlices,
-      panelLayout: {
-        byWorkspaceId: { 'ws-1': { focusedPanelId: 'panel-focused' } },
-      },
-      workspace: { workspaces: createCollection('id', [{ id: 'ws-1', myRole: 'collaborator' }]) },
-    };
-    const task = runSaga({ channel, dispatch, getState: () => state }, workspaceNavigationTabSaga);
+  it.each([
+    { guestBrowserTabs: false, opened: ['code-review'] },
+    { guestBrowserTabs: true, opened: ['browser', 'code-review'] },
+  ])(
+    'opens or drops browser tabs for a collaborator workspace by guestBrowserTabs ($guestBrowserTabs)',
+    async ({ guestBrowserTabs, opened }) => {
+      const channel = stdChannel();
+      const dispatch = vi.fn();
+      const principal = ownerWindowSlices.principal!;
+      const state = {
+        ...ownerWindowSlices,
+        principal: {
+          ...principal,
+          snapshot: {
+            ...principal.snapshot!,
+            capabilities: {
+              ...principal.snapshot!.capabilities,
+              ...(guestBrowserTabs ? { guestBrowserTabs: 1 as const } : {}),
+            },
+          },
+        },
+        panelLayout: {
+          byWorkspaceId: { 'ws-1': { focusedPanelId: 'panel-focused' } },
+        },
+        workspace: { workspaces: createCollection('id', [{ id: 'ws-1', myRole: 'collaborator' }]) },
+      };
+      const task = runSaga(
+        { channel, dispatch, getState: () => state },
+        workspaceNavigationTabSaga,
+      );
 
-    channel.put(openWorkspaceBrowser('ws-1', 'https://example.com'));
-    channel.put(openWorkspaceCodeReview('ws-1', { status: 'completed', result: 'Looks good' }));
-    await settle();
+      channel.put(openWorkspaceBrowser('ws-1', 'https://example.com'));
+      channel.put(openWorkspaceCodeReview('ws-1', { status: 'completed', result: 'Looks good' }));
+      await settle();
 
-    expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual(['panelLayout/openTab']);
-    expect(dispatch.mock.calls[0]?.[0]).toMatchObject({
-      payload: { tab: { type: 'code-review' } },
-    });
-    task.cancel();
-    await task.toPromise();
-  });
+      expect(dispatch.mock.calls.map(([action]) => action.payload.tab.type)).toEqual(opened);
+      if (guestBrowserTabs) {
+        expect(dispatch.mock.calls[0]?.[0]).toMatchObject({
+          type: 'panelLayout/openTab',
+          payload: { tab: { type: 'browser', browserUrl: 'https://example.com' } },
+        });
+      }
+      task.cancel();
+      await task.toPromise();
+    },
+  );
 
   it('requests fixed-column-safe adjacent routing for note links', async () => {
     const channel = stdChannel();

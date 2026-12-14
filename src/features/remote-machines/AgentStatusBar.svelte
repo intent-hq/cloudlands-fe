@@ -35,6 +35,7 @@
   import RemoteSetupLog from './RemoteSetupLog.svelte';
   import {
     selectDismissedSetupFailures,
+    selectLocalRunnerHostLabel,
     selectRemoteMachine,
     selectRemoteMachineOperations,
   } from './remote-machines-selectors';
@@ -79,7 +80,8 @@
   const cloudEntries$ = selectCloudEntries();
   const dismissed$ = selectDismissedSetupFailures();
 
-  const location = $derived(agentMachineLocation($agent$, $machine$));
+  const hostLabel$ = selectLocalRunnerHostLabel(machineIdStore);
+  const location = $derived(agentMachineLocation($agent$, $machine$, $hostLabel$));
   const noticeKind = $derived(agentPlacementNoticeKind($agent$, location));
   const setup = $derived($agent$?.setup);
   const failureKey = $derived(agentSetupFailureKey(agentId, setup));

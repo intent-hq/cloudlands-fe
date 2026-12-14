@@ -165,6 +165,7 @@
       )}
       data-operational-disclosure-row
       data-compact-tool-row
+      data-chat-commentable="false"
     >
       {#if interactive}
         <Button

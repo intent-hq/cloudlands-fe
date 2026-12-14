@@ -12,6 +12,7 @@ import { DOCK_SURFACE_MAX_SIZE } from '../shared/dock-placement';
 import type { InviteProgressAction } from '../shared/ipc/invite-progress';
 import { FirstVisitStateSchema, WorkspaceStatusMessageSchema } from '../shared/schemas';
 import { isValidWorkspaceId } from '../shared/types/branded-ids';
+import { MACHINE_RAIL_MAX_SCRIMS } from '../shared/types/machine-rail';
 import {
   CONNECTION_ACCENTS,
   DETECTED_DEVICE_KINDS,
@@ -872,6 +873,7 @@ export const MachineRailBackdropSchema = z
     background: CssColorSchema,
     tint: CssColorSchema,
     reducedMotion: z.boolean(),
+    scrims: z.array(CssColorSchema).min(1).max(MACHINE_RAIL_MAX_SCRIMS).optional(),
     themeMode: z.enum(['dark', 'light']).optional(),
     themeCssVars: z
       .record(CssVarNameSchema, CssVarValueSchema)

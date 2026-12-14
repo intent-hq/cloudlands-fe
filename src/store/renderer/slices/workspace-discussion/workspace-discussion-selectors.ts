@@ -183,6 +183,20 @@ export const selectDiscussionDefaultVisible = store.createSelector((state, works
     directory.hasMore
   );
 });
+type DiscussionRecipientsView = {
+  status: typeof emptyRecipients.status;
+  query: string;
+  members: DiscussionAuthor[];
+  selectedMembers: DiscussionAuthor[];
+  hasMore: boolean;
+  error: string | null;
+};
+
+const discussionRecipientsCache = new WeakMap<
+  typeof emptyRecipients,
+  WeakMap<readonly string[], DiscussionRecipientsView>
+>();
+
 export const selectDiscussionRecipients = store.createSelector((state, workspaceId: string) => {
   const row = selectDiscussionCacheVisible.select(state)
     ? (state.workspaceDiscussion.recipients[workspaceId] ?? emptyRecipients)
@@ -192,14 +206,24 @@ export const selectDiscussionRecipients = store.createSelector((state, workspace
     workspaceId,
     NEW_DISCUSSION_ID,
   ).recipientPrincipalIds;
-  return {
-    status: row.status,
-    query: row.query,
-    members: getItems(row.members),
-    selectedMembers: getItems(row.knownMembers).filter((m) => selected.includes(m.principalId)),
-    hasMore: row.hasMore,
-    error: row.error,
-  };
+  let bySelected = discussionRecipientsCache.get(row);
+  if (!bySelected) {
+    bySelected = new WeakMap();
+    discussionRecipientsCache.set(row, bySelected);
+  }
+  let cached = bySelected.get(selected);
+  if (!cached) {
+    cached = {
+      status: row.status,
+      query: row.query,
+      members: getItems(row.members),
+      selectedMembers: getItems(row.knownMembers).filter((m) => selected.includes(m.principalId)),
+      hasMore: row.hasMore,
+      error: row.error,
+    };
+    bySelected.set(selected, cached);
+  }
+  return cached;
 });
 export const selectDiscussionCreatedId = store.createSelector(
   (state, workspaceId: string) =>

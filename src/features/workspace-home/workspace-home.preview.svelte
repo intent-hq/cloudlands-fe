@@ -33,7 +33,7 @@
     states: {
       attached: scenarioState('attached'),
       detached: scenarioState('detached'),
-      // Collaborators can wait but not move the home.
+      // Collaborators see the notice without Move home.
       detachedCollaborator: scenarioState('detachedCollaborator'),
       moving: scenarioState('moving'),
       backupWarning: scenarioState('backupWarning'),

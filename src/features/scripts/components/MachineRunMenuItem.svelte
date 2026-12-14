@@ -6,7 +6,10 @@
   import { untrack } from 'svelte';
   import { writable } from 'svelte/store';
   import * as Menu from '$lib/components/ui/menu';
-  import { selectRemoteMachine } from '$features/remote-machines/remote-machines-selectors';
+  import {
+    selectLocalRunnerHostLabel,
+    selectRemoteMachine,
+  } from '$features/remote-machines/remote-machines-selectors';
   import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import type { ScriptMachineRun } from '../types';
   import { machineRunLocation } from '../utils/script-location';
@@ -21,7 +24,8 @@
   });
   const agent$ = selectAgentSession(agentIdStore);
   const machine$ = selectRemoteMachine(machineIdStore);
-  const name = $derived(machineRunLocation(run, $agent$, $machine$).name);
+  const hostLabel$ = selectLocalRunnerHostLabel(machineIdStore);
+  const name = $derived(machineRunLocation(run, $agent$, $machine$, $hostLabel$).name);
 </script>
 
 <Menu.RadioItem value={run.remoteAgentId} textValue={name}>{name}</Menu.RadioItem>

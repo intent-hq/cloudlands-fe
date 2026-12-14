@@ -1760,14 +1760,19 @@ function partitionRemovedTabs(removed: PanelTab[]): { hidden: PanelTab[]; closed
 }
 
 function userHidden(tab: PanelTab): PanelTab {
-  return { ...tab, hiddenByUser: true };
+  const { revealedByUser: _revealed, ...rest } = tab;
+  return { ...rest, hiddenByUser: true };
+}
+
+function registryHidden(tab: PanelTab): PanelTab {
+  const { revealedByUser: _revealed, ...rest } = tab;
+  return rest;
 }
 
 /** A hidden tab on its way back into a panel no longer carries the user's hide. */
-function revealed(tab: PanelTab): PanelTab {
-  if (!tab.hiddenByUser) return tab;
-  const { hiddenByUser: _hidden, ...rest } = tab;
-  return rest;
+function revealed(tab: PanelTab, byUser = false): PanelTab {
+  const { hiddenByUser: _hidden, revealedByUser: _revealed, ...rest } = tab;
+  return byUser ? { ...rest, revealedByUser: true } : rest;
 }
 
 /** Drop hidden tabs that a restored snapshot re-added to a visible panel. */
@@ -2789,7 +2794,7 @@ panelLayoutReducer.with(closeTab, (state, { payload }) => {
     },
     recentlyClosed,
     hiddenTabs: hideInsteadOfClose
-      ? addItem(ws.hiddenTabs, registry ? { ...closedTab } : userHidden(closedTab))
+      ? addItem(ws.hiddenTabs, registry ? registryHidden(closedTab) : userHidden(closedTab))
       : ws.hiddenTabs,
   };
 
@@ -3103,7 +3108,7 @@ panelLayoutReducer.with(restoreHiddenTab, (state, { payload }) => {
   if (!stored) return state;
   // A tab in its own window stays there; the tab window saga brings that window up.
   if (stored.tabWindowId) return requestTabWindowFocus(state, wsId, stored.tabWindowId);
-  const hiddenTab = revealed(stored);
+  const hiddenTab = revealed(stored, focus !== false);
 
   if (focus) {
     const targetPanelId =
@@ -4889,7 +4894,7 @@ panelLayoutReducer.with(revealHiddenTabAvoidingPanel, (state, { payload }) => {
   const stored = getItem(ws.hiddenTabs, tabId);
   if (!stored) return state;
   if (stored.tabWindowId) return requestTabWindowFocus(state, wsId, stored.tabWindowId);
-  const hiddenTab = revealed(stored);
+  const hiddenTab = revealed(stored, true);
 
   const previousFocusedPanelId = ws.focusedPanelId;
   const order = getPanelOrder(ws.root);

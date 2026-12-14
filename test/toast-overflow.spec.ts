@@ -234,6 +234,23 @@ for (const environment of [
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('toast-overflow-events')).toContainText('update');
   });
+
+  test(`shows the full backend-update-failed message: ${environment.name}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize(environment);
+    await open(page, 'backend-update-failed', 'dark');
+    const card = cards(page).first();
+    await expect(card.locator('[data-title]')).toContainText('Backend update failed');
+    await expect(card.locator('[data-description]')).toContainText('installation is incomplete');
+    await bounded(page, info, `backend-update-failed-${environment.name}`);
+    const clipped = await card
+      .locator('[data-title], [data-description]')
+      .evaluateAll((elements) =>
+        elements.filter((el) => el.scrollHeight > el.clientHeight + 1).map((el) => el.textContent),
+      );
+    expect(clipped).toEqual([]);
+  });
 }
 
 test('keeps Undo, long actions, custom callbacks, copy, details and close usable', async ({

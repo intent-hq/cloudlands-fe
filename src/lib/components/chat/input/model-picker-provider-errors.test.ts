@@ -43,3 +43,27 @@ it('keeps short unrelated errors readable without classifying their cause', () =
     hint: undefined,
   });
 });
+
+it('formats auth-required warnings as Sign-in required while preserving full details', () => {
+  admitLegacyPrincipal();
+  const raw =
+    'codex: adapter returned an error: JSON-RPC error -32603: Internal error: {"details":"failed to load workspace requirements: cloud config: authentication failed (HTTP 401)"}';
+  const formatted = formatProviderLoadError('codex', raw, 'auth-required');
+  expect(formatted.message).toBe('Sign-in required');
+  expect(formatted.details).toBe(raw);
+  expect(formatted.hint).toMatch(/login/i);
+});
+
+it('strips opaque profile ref prefixes and uses profile signed-out hint for auth-required profiles', () => {
+  admitLegacyPrincipal();
+  const raw = 'codex@pwork00000001: authentication failed (HTTP 401)';
+  const generic = formatProviderLoadError('codex@pwork00000001', raw);
+  expect(generic.message).toBe('authentication failed (HTTP 401)');
+
+  const authRequired = formatProviderLoadError('codex@pwork00000001', raw, 'auth-required');
+  expect(authRequired.message).toBe('Sign-in required');
+  expect(authRequired.hint).toMatch(/outside Intent/i);
+
+  admitHostExecutionFixture('member', HOST_EXECUTION_FIXTURE);
+  expect(formatProviderLoadError('codex@pwork00000001', raw, 'auth-required').hint).toBeUndefined();
+});

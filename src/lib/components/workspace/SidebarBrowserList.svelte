@@ -1,21 +1,35 @@
 <script lang="ts">
-  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { writable } from 'svelte/store';
+  import Fa from 'svelte-fa';
+  import { faArrowUpRightFromSquare } from '$lib/icons/phosphor-icons';
   import { Button } from '$lib/components/ui/button';
   import { getPanelLayoutManager } from '$features/layout/panel-layout-adapter';
   import { getRunningScriptBrowserTarget } from '$features/scripts/utils/running-script-browser-target';
+  import {
+    selectBrowserTabHost,
+    selectOwnClientId,
+  } from '$store/renderer/slices/browser-clients/browser-clients-selectors';
+  import { closeBrowserTabRequested } from '$store/renderer/slices/browser-clients/browser-clients-slice';
   import {
     selectFocusedPanelId,
     selectHiddenTabs,
     selectPanels,
   } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
-  import { revealHiddenTabAvoidingPanel } from '$store/renderer/slices/panel-layout/panel-layout-slice';
+  import {
+    closeTab,
+    revealHiddenTabAvoidingPanel,
+  } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import type { PanelState } from '$store/renderer/slices/panel-layout/panel-layout-types';
   import { selectWorkspaceScriptEntries } from '$store/renderer/slices/scripts/scripts-selectors';
   import { selectAllWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
   import { store as appStore } from '$store/renderer/store';
-  import SidebarBrowserGroup from './SidebarBrowserGroup.svelte';
-  import { groupBrowserTabsByOwner } from './sidebar-browser-groups';
+  import SidebarBrowserRows from './SidebarBrowserRows.svelte';
+  import {
+    browserTabMatchesTargetUrl,
+    formatRunningTargetHost,
+    listSidebarBrowserTabs,
+    type SidebarBrowserEntry,
+  } from './sidebar-browser-tabs';
 
   let { workspaceId, panelLayoutId }: { workspaceId: string; panelLayoutId: string } = $props();
   const workspaceIdStore = writable(workspaceId);
@@ -34,9 +48,13 @@
         .map((tab) => ({ tab, panelId: panel.id, active: panel.activeTabId === tab.id })),
     ),
   );
-  // Tabs grouped by owner agent, with hidden (user-closed) owned tabs
-  // listed in their owner's group; "Unclaimed" renders last (monorepo#2857).
-  const groups = $derived(groupBrowserTabsByOwner(browserTabs, $hiddenTabs$, $agents$));
+  const entries = $derived(listSidebarBrowserTabs(browserTabs, $hiddenTabs$, $agents$));
+  const showBrowserTarget = $derived(
+    browserTarget !== null &&
+      !entries.some((entry) => browserTabMatchesTargetUrl(entry.tab, browserTarget.url)),
+  );
+  const targetHost = $derived(browserTarget ? formatRunningTargetHost(browserTarget.url) : null);
+
   function openBrowserTab(tabId: string, panelId: string) {
     const manager = getPanelLayoutManager(panelLayoutId);
     manager.setActiveTab(tabId, panelId);
@@ -44,16 +62,6 @@
   }
 
   function restoreTab(tabId: string) {
-    // Reveal into a panel other than the one hosting the currently-viewed
-    // conversation (the reducer splits when it is the only panel), so the
-    // sidebar reveal never moves keyboard focus off the chat (monorepo#3113)
-    // and only displaces its active tab in one case: pin mode with the
-    // conversation panel as the sole (reusable) panel, where a split would
-    // be collapsed by the reusable-panel invariant and re-hide the tab
-    // (monorepo#3121). Unlike the conversation-footer path, the sidebar has
-    // no agent context, so the conversation panel is derived from the focused
-    // panel when it is actively showing a conversation, falling back to any
-    // panel whose active tab is one.
     const panels = selectPanels.select(appStore.state, panelLayoutId);
     const focusedPanelId = selectFocusedPanelId.select(appStore.state, panelLayoutId);
     const showsConversation = (panel: PanelState) =>
@@ -68,29 +76,63 @@
     );
   }
 
+  function closeBrowserTab(entry: SidebarBrowserEntry) {
+    const ownClientId = selectOwnClientId.select(appStore.state);
+    const tab = entry.tab;
+    const hostedHere = tab.hostClientId === undefined || tab.hostClientId === ownClientId;
+    if (hostedHere) {
+      appStore.dispatch(
+        closeTab(panelLayoutId, tab.id, entry.panelId, undefined, { destroy: true }),
+      );
+      return;
+    }
+    const host = selectBrowserTabHost.select(appStore.state, tab.hostClientId ?? '', workspaceId);
+    appStore.dispatch(closeBrowserTabRequested(tab.id, !host.connected));
+  }
+
   function openRunningTarget() {
-    if (browserTarget) getPanelLayoutManager(panelLayoutId).openBrowserPanel(browserTarget.url);
+    if (!browserTarget) return;
+    void getPanelLayoutManager(panelLayoutId).openResolvedBrowserPanel(browserTarget.url, {
+      workspaceId,
+      title: browserTarget.name,
+      scriptId: browserTarget.scriptId,
+    });
   }
 </script>
 
-<div class="flex min-w-0 flex-col gap-2 type-caption font-normal" data-sidebar-browser-list>
-  {#each uniqueByKey('SidebarBrowserList.groups', groups, (group) => group.ownerAgentId ?? 'unclaimed') as group (group.ownerAgentId ?? 'unclaimed')}
-    <SidebarBrowserGroup {group} onOpenTab={openBrowserTab} onRestoreTab={restoreTab} />
-  {/each}
-  {#if browserTarget}
+<div class="flex min-w-0 flex-col gap-px type-caption font-normal" data-sidebar-browser-list>
+  {#if entries.length > 0}
+    <SidebarBrowserRows
+      {entries}
+      onOpenTab={openBrowserTab}
+      onRestoreTab={restoreTab}
+      onCloseTab={closeBrowserTab}
+    />
+  {/if}
+  {#if showBrowserTarget && browserTarget}
     <Button
       variant="plain"
-      class="flex h-8 w-full cursor-pointer items-center justify-start gap-2 rounded-md px-2 py-0 text-left hover:bg-muted focus-visible:bg-muted"
+      class="group/target flex h-8 w-full cursor-pointer items-center justify-start gap-2 rounded-md px-2 py-0 text-left hover:bg-muted focus-visible:bg-muted"
       onclick={openRunningTarget}
       title={browserTarget.url}
       data-browser-running-url={browserTarget.url}
     >
-      <span class="size-2 shrink-0 rounded-full bg-success" aria-hidden="true"></span>
-      <span class="min-w-0 flex-1">
-        <span class="block truncate type-caption font-normal text-foreground"
-          >{browserTarget.name}</span
-        >
+      <span
+        class="flex size-3 shrink-0 items-center justify-center text-muted-foreground"
+        aria-hidden="true"
+      >
+        <Fa icon={faArrowUpRightFromSquare} class="size-2.5" />
       </span>
+      <span
+        class="min-w-0 flex-1 truncate type-caption font-normal text-muted-foreground group-hover/target:text-foreground"
+        >{browserTarget.name}</span
+      >
+      {#if targetHost}
+        <span
+          class="max-w-[65%] shrink-0 truncate type-caption font-normal tabular-nums text-muted-foreground"
+          >{targetHost}</span
+        >
+      {/if}
     </Button>
   {/if}
 </div>

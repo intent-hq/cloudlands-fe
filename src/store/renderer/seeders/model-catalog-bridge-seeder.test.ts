@@ -144,6 +144,8 @@ describe('model-catalog-bridge-seeder', () => {
   it.each([
     ['cli-missing', 'cli-missing'],
     ['prerequisite-missing', 'prerequisite-missing'],
+    ['timeout', 'timeout'],
+    ['auth-required', 'auth-required'],
     ['some-future-kind', undefined],
   ] as const)('forwards a known daemon warningKind (%s)', async (wire, expected) => {
     mockedRequest.mockResolvedValue({

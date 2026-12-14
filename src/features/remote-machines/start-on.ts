@@ -8,7 +8,7 @@
  */
 import { m } from '$shared/paraglide/messages.js';
 import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
-import type { RemoteMachine, RemoteMachineState } from '$shared/types/remote-machines';
+import type { MachineRole, RemoteMachine, RemoteMachineState } from '$shared/types/remote-machines';
 import type { CloudProviderKind } from '$shared/types/cloud-machines';
 import { machinePlatformLabel } from './agent-location';
 
@@ -42,6 +42,8 @@ export interface StartOnOption {
   hint?: string;
   /** `cloud` for an E2B entry row. */
   kind?: 'machine' | 'cloud';
+  /** Placement role from `remoteMachines.order` (`machineRoles: 1`). */
+  role?: MachineRole;
 }
 
 /** One E2B entry row of Start On. */
@@ -182,13 +184,22 @@ export function startOnBackendLabel(options: readonly StartOnOption[], fallback 
 }
 
 /**
- * The preselected Start On row: the first usable row in the host's order from
- * Settings → Machines (the host itself when it runs agents and comes first; a
- * runner that can't take an agent is skipped). With nothing usable, the first
- * row, so the picker shows why it can't start; no placement without rows.
+ * The preselected Start On row: the first usable automatic row in the host's
+ * order from Settings → Machines, then the first usable overflow row (so an
+ * unchosen default never prefers overflow over an available automatic runner).
+ * When every usable row is `onRequest`, returns {@link START_ON_BACKEND} (no
+ * placement) so the backend enforces the on-request restriction unless the user
+ * picks a runner explicitly. With nothing usable, the first non-`onRequest` row
+ * shows why it can't start; no placement without one.
  */
 export function startOnDefault(options: readonly StartOnOption[]): string {
-  return (options.find((option) => !option.disabled) ?? options[0])?.id ?? START_ON_BACKEND;
+  const usable = options.filter((option) => !option.disabled);
+  const auto = usable.find((option) => option.role !== 'onRequest' && option.role !== 'overflow');
+  if (auto) return auto.id;
+  const overflow = usable.find((option) => option.role !== 'onRequest');
+  if (overflow) return overflow.id;
+  if (usable.length > 0) return START_ON_BACKEND;
+  return options.find((option) => option.role !== 'onRequest')?.id ?? START_ON_BACKEND;
 }
 
 /**
@@ -207,12 +218,17 @@ export function startOnModelMachineId(
   if (effective !== START_ON_BACKEND)
     return startOnCloudMachineId(effective) ? undefined : effective;
   if (!orchestrator) return undefined;
-  return options.find(
+  const usableMachines = options.filter(
     (option) =>
       option.id !== START_ON_HOST &&
       option.id !== START_ON_BACKEND &&
       option.kind !== 'cloud' &&
       !option.disabled,
+  );
+  return (
+    usableMachines.find((option) => option.role !== 'onRequest' && option.role !== 'overflow') ??
+    usableMachines.find((option) => option.role !== 'onRequest') ??
+    usableMachines[0]
   )?.id;
 }
 

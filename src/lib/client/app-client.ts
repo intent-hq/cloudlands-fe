@@ -7,6 +7,15 @@ import type {
 } from '$features/conversation-goal/utils/goal-command';
 import type { MoveHomeTarget, WorkspaceHome } from '$shared/types/workspace-home';
 import type { MessageBlockImageReference } from '$shared/types/wire-image-block';
+import type {
+  CondensedGroupHeadersOptions,
+  CondensedGroupHeadersPage,
+  CondensedGroupMessagesOptions,
+  CondensedGroupMessagesPage,
+  CondensedTimelinePage,
+  CondensedTimelineRequestOptions,
+  CondensedTimelineStreamEvent,
+} from '$shared/types/condensed-timeline';
 import type { MergeQueueEntry } from '$lib/utils/merge-queue';
 import type { SubmissionCorrelation } from '$shared/types/agent-message';
 import type { AgentPlacement } from '$shared/types/agent-node';
@@ -422,6 +431,8 @@ export interface WorkspaceUpdateResult extends MutationResult {
 export interface WorkspaceCreateResult extends MutationResult {
   workspace?: Workspace;
   initialAgent?: { id: string } & Record<string, unknown>;
+  /** Summary of an imported initial session (`workspaceCreateAtomic: 1`). */
+  importedSession?: import('$shared/types').WorkspaceCreateImportedSession;
   /** The daemon's handling of the request's `origin` (PROTOCOL §5.1). */
   proposalOrigin?: WorkspaceCreateProposalOutcome;
   /**
@@ -450,6 +461,10 @@ export interface WorkspaceCreateLaunchFailure {
   workspaceId: string;
   agentId?: string;
   cause?: string;
+  /** Kept workspace returned directly by daemons with `workspaceCreateAtomic: 1`. */
+  workspace?: Workspace;
+  /** Kept initial agent projection returned directly by daemons with `workspaceCreateAtomic: 1`. */
+  initialAgent?: { id: string } & Record<string, unknown>;
 }
 
 /**
@@ -819,6 +834,35 @@ export interface AgentsClient {
     nextToken: string | null;
     prevToken: string | null;
   }>;
+  /**
+   * Daemon-projected condensed timeline page (`agent.getCondensedTimeline`, §5.5;
+   * gated by `server.capabilities.condensedTimeline === 1`).
+   */
+  getCondensedTimeline(
+    agentId: string,
+    options?: CondensedTimelineRequestOptions,
+  ): Promise<CondensedTimelinePage>;
+  /**
+   * Level-1 headers for a collapsed `updates` stub (`agent.getCondensedGroup`,
+   * `detail: "headers"`, §5.5; gated by `condensedTimeline === 1`).
+   */
+  getCondensedGroupHeaders(
+    agentId: string,
+    startSeq: number,
+    endSeq: number,
+    options?: CondensedGroupHeadersOptions,
+  ): Promise<CondensedGroupHeadersPage>;
+  /**
+   * Level-2 messages for an update section, `omittedActivity`, or `omittedMessages`
+   * range (`agent.getCondensedGroup`, `detail: "messages"`, §5.5; gated by
+   * `condensedTimeline === 1`).
+   */
+  getCondensedGroupMessages(
+    agentId: string,
+    startSeq: number,
+    endSeq: number,
+    options?: CondensedGroupMessagesOptions,
+  ): Promise<CondensedGroupMessagesPage>;
   /**
    * One FULL content block of one persisted message, by block id
    * (`agent.getMessageBlock`, §5.5) — the on-demand counterpart of the
@@ -1343,6 +1387,11 @@ export interface ChatTranscript {
    * saga signals transcript hydration from it.
    */
   fromSnapshot?: boolean;
+  /**
+   * Present when the subscription is running in daemon-side condensed mode
+   * (`timeline: "condensed"`, echoed by the daemon when `condensedTimeline: 1`).
+   */
+  condensedTimeline?: CondensedTimelineStreamEvent;
 }
 
 /**
@@ -1382,7 +1431,7 @@ export interface ChatClient {
   ): Unsubscribe;
 }
 
-/** Options for `ChatClient.subscribe` (PROTOCOL §7.1 resume). */
+/** Options for `ChatClient.subscribe` (PROTOCOL §7.1 resume & condensed timeline). */
 export interface ChatSubscribeOptions {
   workspaceId?: string;
   /**
@@ -1391,6 +1440,12 @@ export interface ChatSubscribeOptions {
    * or the full newest page (`resumed: false`) when it does not.
    */
   sinceMessageId?: string;
+  /** Opt into daemon-side condensed timeline streaming (gated by `condensedTimeline: 1`). */
+  timeline?: 'raw' | 'condensed';
+  /** Condensed-mode resume anchor (newest settled seq); mutually exclusive with `sinceMessageId`. */
+  sinceSeq?: number;
+  /** Optional item/message page limit (1..=100 in condensed mode, 1..=200 in raw mode). */
+  limit?: number;
 }
 
 /** Parameters for `terminal.create` (PROTOCOL §5.13). `command` omitted ⇒ default shell. */
@@ -2319,6 +2374,8 @@ export interface SpecialistDef {
    * Advisory/render-only; omitted when not declared.
    */
   teamAgents?: string[];
+  /** Alternative ids that resolve to this specialist (PROTOCOL §5.11). */
+  aliases?: string[];
   /**
    * Built-in avatar design id (additive, PROTOCOL §5.11). Free string on the
    * wire; unknown/absent values degrade to the client's fallback design.
@@ -2377,8 +2434,16 @@ export interface SpecialistsClient {
   listCatalog?(
     provider?: string,
     workspaceId?: string,
-    options?: { includeProject?: boolean },
+    options?: { includeProject?: boolean; projectOnly?: boolean },
   ): Promise<SpecialistCatalog>;
+  /**
+   * Whether the daemon advertises `server.capabilities.specialistProjectOnly: 1` (PROTOCOL §5.11).
+   * Returns `undefined` when the hello snapshot is transiently unavailable so callers do not pin
+   * a pre-handshake fallback for the rest of the connection epoch.
+   */
+  supportsProjectOnly?(): Promise<boolean | undefined>;
+  /** Drop any cached or in-flight unscoped global catalog read so the next caller starts fresh. */
+  invalidateGlobalCatalog?(): void;
   subscribeCatalog?(handler: SubscriptionHandler<SpecialistCatalog>): Unsubscribe;
   /**
    * Merged bundled + user definitions (`specialist.list`, PROTOCOL

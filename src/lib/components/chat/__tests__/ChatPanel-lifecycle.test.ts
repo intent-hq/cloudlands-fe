@@ -3259,7 +3259,7 @@ describe('ChatPanel mounted lifecycle', () => {
     expect(screen.getByTestId('mock-rich-input').getAttribute('data-value')).toBe('');
   });
 
-  it('gates the composer during a slow first restore and shows the indicator after 500ms', async () => {
+  it('gates the composer silently during a slow first restore without showing a loading indicator', async () => {
     const draft = deferred<{ text: string } | null>();
     mocks.draftGet.mockReturnValue(draft.promise);
     render(ChatPanel, {
@@ -3271,7 +3271,9 @@ describe('ChatPanel mounted lifecycle', () => {
     expect(screen.queryByTestId('chat-draft-loading-gate')).toBeNull();
 
     await vi.advanceTimersByTimeAsync(500);
-    expect(screen.getByTestId('chat-draft-loading-gate')).not.toBeNull();
+    expect(screen.getByTestId('mock-rich-input').getAttribute('data-input-locked')).toBe('true');
+    expect(screen.queryByTestId('chat-draft-loading-gate')).toBeNull();
+    expect(screen.queryByText(/Loading draft message/i)).toBeNull();
 
     draft.resolve({ text: 'restored draft' });
     await Promise.resolve();
@@ -3290,7 +3292,7 @@ describe('ChatPanel mounted lifecycle', () => {
     await tick();
 
     await vi.advanceTimersByTimeAsync(500);
-    expect(screen.getByTestId('chat-draft-loading-gate')).not.toBeNull();
+    expect(screen.queryByTestId('chat-draft-loading-gate')).toBeNull();
     expect(screen.getByTestId('mock-rich-input').getAttribute('data-input-locked')).toBe('true');
 
     await vi.advanceTimersByTimeAsync(4500);
@@ -4897,7 +4899,11 @@ describe('ChatPanel mounted lifecycle', () => {
     expect(animateScrollToUtil).toHaveBeenCalledOnce();
     const [getContainer, target, duration, onComplete] = mocks.animateScrollTo.mock.calls[0];
     expect(getContainer()).toBe(scrollContainer);
-    expect(target).toBe(600);
+    expect(typeof target).toBe('function');
+    const resolveTarget = target as (el: HTMLElement) => number;
+    expect(resolveTarget(scrollContainer)).toBe(600);
+    Object.defineProperty(scrollContainer, 'scrollHeight', { configurable: true, value: 1250 });
+    expect(resolveTarget(scrollContainer)).toBe(850);
     expect(duration).toBeGreaterThan(0);
     expect(scrollToBottomUtil).not.toHaveBeenCalled();
 

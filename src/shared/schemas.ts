@@ -489,6 +489,8 @@ export const AgentSessionSchema = z.object({
   // stop/failure (accompanies stopReason; used for "failed X ago" displays)
   stopReason: z.string().nullable().optional(),
   stopReasonTimestamp: z.string().nullable().optional(),
+  stopReasonErrorCode: z.string().nullable().optional(),
+  stopReasonProviderId: z.string().nullable().optional(),
 });
 
 /**

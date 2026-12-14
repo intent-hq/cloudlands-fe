@@ -16,19 +16,23 @@
  */
 
 import { spawn } from 'child_process';
+import { existsSync, realpathSync } from 'fs';
 import { createRequire } from 'module';
 import { dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { envWithHeapFloor, RENDERER_TSC_HEAP_MB } from './node-heap-options.mjs';
 import { scriptArgs } from './script-args.mjs';
+
+export { RENDERER_TSC_HEAP_MB };
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(import.meta.url);
 
-type Command = { label: string; args: string[] };
-type Project = { tsconfig: string; generate: Command[] };
+type Command = { label: string; args: string[]; env?: NodeJS.ProcessEnv };
+type Project = { tsconfig: string; generate: Command[]; heapMb?: number };
 
 const PROJECTS: Record<string, Project> = {
-  renderer: { tsconfig: 'tsconfig.json', generate: [] },
+  renderer: { tsconfig: 'tsconfig.json', generate: [], heapMb: RENDERER_TSC_HEAP_MB },
   main: {
     tsconfig: 'tsconfig.main.json',
     generate: [
@@ -72,9 +76,13 @@ function parseArgs(argv: string[]) {
   return { quiet, names: selected.length ? [...new Set(selected)] : Object.keys(PROJECTS) };
 }
 
-function run({ args }: Command): Promise<{ code: number; output: string }> {
+function run({ args, env }: Command): Promise<{ code: number; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, args, {
+      cwd: ROOT,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      ...(env ? { env } : {}),
+    });
     let output = '';
     child.stdout.on('data', (chunk) => (output += chunk));
     child.stderr.on('data', (chunk) => (output += chunk));
@@ -119,7 +127,7 @@ async function main() {
   // Independent programs: run them together so the wall time is the slowest one.
   const results = await Promise.all(
     names.map(async (name) => {
-      const { tsconfig } = PROJECTS[name];
+      const { tsconfig, heapMb } = PROJECTS[name];
       return {
         name,
         tsconfig,
@@ -135,6 +143,7 @@ async function main() {
             '--tsBuildInfoFile',
             `.cache/type-check/${name}.tsbuildinfo`,
           ],
+          env: heapMb ? envWithHeapFloor(process.env, heapMb) : undefined,
         })),
       };
     }),
@@ -151,11 +160,17 @@ async function main() {
   return 0;
 }
 
-// exitCode, not exit(): a piped stderr may still be flushing the diagnostics.
-main().then(
-  (code) => (process.exitCode = code),
-  (error: unknown) => {
-    console.error(error);
-    process.exitCode = 1;
-  },
-);
+const isDirectRun =
+  process.argv[1] &&
+  existsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+if (isDirectRun) {
+  // exitCode, not exit(): a piped stderr may still be flushing the diagnostics.
+  main().then(
+    (code) => (process.exitCode = code),
+    (error: unknown) => {
+      console.error(error);
+      process.exitCode = 1;
+    },
+  );
+}

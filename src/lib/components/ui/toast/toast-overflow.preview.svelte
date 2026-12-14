@@ -22,6 +22,7 @@
     'update-downloaded',
     'update-error',
     'daemon-behind',
+    'backend-update-failed',
     'mixed',
     'burst',
     'keyboard-stack',
@@ -174,6 +175,14 @@
           pinnedVersion: '0.12.0',
         }),
         action: { label: m.layout_daemonStatus_update_action(), onClick: () => record('update') },
+      });
+    } else if (kind === 'backend-update-failed') {
+      // Mirrors connections-saga's showUpdateBackendToast: short title + full-width
+      // description so daemon error details stay readable without clipping.
+      toast.error(m.layout_daemonStatus_updateFailed_title(), {
+        ...common,
+        description:
+          'invalid exact update: a newer version (v0.11.376) is already recorded, but its installation is incomplete',
       });
     } else if (kind === 'short-action') {
       toast.success('Changes saved', {

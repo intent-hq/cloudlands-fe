@@ -594,6 +594,57 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
     });
   });
 
+  it('create surfaces importedSession from workspace.create result', async () => {
+    mockedRequest.mockResolvedValueOnce({
+      workspace: { id: 'ws-imp', title: 'Imported', branch: 'main', status: 'Active' },
+      initialAgent: { id: 'agent-imp', name: 'Imported Session' },
+      importedSession: { sessionId: 'sess-1', forked: false, messageCount: 4 },
+    });
+    const client = new LiveWorkspacesClient();
+
+    const result = await client.create({
+      repositoryPath: '/repo',
+      importSession: { provider: 'claude-code', sessionId: 'sess-1', prompt: 'Continue' },
+    });
+
+    expect(result).toMatchObject({
+      success: true,
+      workspace: { id: 'ws-imp' },
+      initialAgent: { id: 'agent-imp' },
+      importedSession: { sessionId: 'sess-1', forked: false, messageCount: 4 },
+    });
+  });
+
+  it('create surfaces inline workspace and initialAgent on launch-failed', async () => {
+    mockedRequest.mockRejectedValueOnce(
+      Object.assign(new Error('launch failed'), {
+        data: {
+          code: 'launch-failed',
+          workspaceId: 'ws-kept',
+          launch: { agentId: 'agent-kept', state: 'failed' },
+          cause: { code: 'remote-launch-failed', message: 'offline' },
+          workspace: { id: 'ws-kept', title: 'Kept', branch: 'feat/x', status: 'Active' },
+          initialAgent: { id: 'agent-kept', name: 'Developer' },
+        },
+      }),
+    );
+    const client = new LiveWorkspacesClient();
+
+    const result = await client.create({ repositoryPath: '/repo' });
+
+    expect(result).toMatchObject({
+      success: false,
+      errorCode: 'launch-failed',
+      launchFailure: {
+        workspaceId: 'ws-kept',
+        agentId: 'agent-kept',
+        cause: 'offline',
+        workspace: { id: 'ws-kept', title: 'Kept' },
+        initialAgent: { id: 'agent-kept', name: 'Developer' },
+      },
+    });
+  });
+
   it('delete forwards workspace.delete with the workspaceId and 120s timeout override', async () => {
     mockedRequest.mockResolvedValueOnce({ id: 'ws-1' });
     const client = new LiveWorkspacesClient();

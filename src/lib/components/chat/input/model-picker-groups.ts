@@ -6,8 +6,10 @@ import {
   selectProviderCatalogProfilesLoaded,
   selectProviderDisplayName,
 } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
+import { selectContextProviderOrder } from '$store/renderer/slices/provider-catalog/workspace-catalog-selectors';
 import { store as appStore } from '$store/renderer/store';
 import { m } from '$shared/paraglide/messages.js';
+import { orderProviderIds } from '$shared/provider-order';
 import {
   expandProviderIdsWithProfiles,
   isProviderProfileRef,
@@ -26,6 +28,7 @@ import {
   remoteAutoPickProfile,
   remoteIncompatibilityFor,
 } from '$features/remote-machines/remote-model-picker';
+import type { ModelWarningKind } from '$shared/models/wire-model-info';
 import { formatProviderLoadError, type ProviderLoadError } from './model-picker-provider-errors';
 import {
   filterDefaultPseudoOptions,
@@ -65,12 +68,15 @@ interface BuildGroupedModelOptionsParams {
   allProviderLoading: Record<string, boolean>;
   allProviderErrors: Record<string, ProviderLoadError>;
   allProviderWarnings: Record<string, string>;
+  allProviderWarningKinds?: Record<string, ModelWarningKind>;
   /**
    * Named profile summaries (§5.54). Each profile becomes its own group right
    * after its base provider, keyed by its `providerRef`; once a base has
    * profiles its original configuration is labelled `<Provider> · Default`.
    */
   profiles?: readonly ProviderProfileRefInfo[];
+  /** Explicit display order for enabled base providers (`providers.order`, §5.12). */
+  providerOrder?: readonly string[];
 }
 
 export function buildGroupedModelOptions({
@@ -86,7 +92,9 @@ export function buildGroupedModelOptions({
   allProviderLoading,
   allProviderErrors,
   allProviderWarnings,
+  allProviderWarningKinds,
   profiles = [],
+  providerOrder,
 }: BuildGroupedModelOptionsParams): DropdownGroup[] {
   const groups: DropdownGroup[] = [];
 
@@ -133,8 +141,9 @@ export function buildGroupedModelOptions({
       profilesLoaded,
     );
 
+  const effectiveOrder = providerOrder ?? selectContextProviderOrder.select(state, workspaceId);
   for (const pid of expandProviderIdsWithProfiles(
-    selectAllCatalogProviderIds.select(state, workspaceId),
+    orderProviderIds(selectAllCatalogProviderIds.select(state, workspaceId), effectiveOrder),
     profiles,
   )) {
     const isDisabledEffectiveProvider =
@@ -208,7 +217,11 @@ export function buildGroupedModelOptions({
       // Enabled provider that legitimately returned zero models with a
       // daemon warning (PROTOCOL §5.30 degraded response) — surface the
       // warning as a disabled row instead of silently dropping the group.
-      const warning = formatProviderLoadError(pid, allProviderWarnings[pid]);
+      const warning = formatProviderLoadError(
+        pid,
+        allProviderWarnings[pid],
+        allProviderWarningKinds?.[pid],
+      );
       groups.push({
         key: pid,
         label: groupLabel(pid),

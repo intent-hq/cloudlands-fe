@@ -56,6 +56,10 @@
   visibility: visible;
   pointer-events: auto;
   transform: translateY(0);
+  /* Only the leaving section holds its content through the fade. A discrete transition
+     keeps content-visibility hidden until its first frame, and focus sent before that
+     frame (a reveal on a busy main thread) is dropped. */
+  transition-property: opacity, transform;
   transition-delay: 0s;
 }
 

@@ -21,7 +21,11 @@ import { ANY_HOST } from '../features/system/main/window-workspace-tracking';
 import { LOCAL_CONNECTION_ID } from '../shared/types/connections';
 import { JsonRpcError } from '../features/backend/main/json-rpc-errors';
 import type { JsonRpcClient } from '../features/backend/main/json-rpc-client';
-import { requestRouted } from '../features/backend/main/transfer-connections';
+import {
+  requestRouted,
+  shouldUseTransferConnection,
+  withTransferConnection,
+} from '../features/backend/main/transfer-connections';
 import { createVideoPreview } from './utils/video-preview';
 
 /**
@@ -441,13 +445,33 @@ export function setupWorkspaceAssetProtocolHandler() {
         return new Response('Asset not found', { status: 404 });
       }
       let client = resolved.client;
-      let result: ReadAssetResult;
-      try {
-        result = (await client.request('note.readAsset', {
+      const readWindow = (offset: number, length: number) =>
+        requestRouted<WorkspaceFileChunk & { mimeType: string }>(
+          client,
+          'note.readAssetChunk',
+          { workspaceId, asset: assetId, offset, length },
+          undefined,
+          backendId ?? LOCAL_CONNECTION_ID,
+        );
+      const openAsset = async () => {
+        // Even a capped note.readAsset can materialize the entire video on the daemon.
+        if (/\.(mp4|webm)$/i.test(assetId)) {
+          try {
+            request.signal.throwIfAborted();
+            return await readWindow(0, 1);
+          } catch (error) {
+            if (!(error instanceof JsonRpcError) || error.rpcCode !== -32601) throw error;
+          }
+        }
+        return client.request('note.readAsset', {
           workspaceId,
           asset: assetId,
           maxBytes: ASSET_READ_MAX_BYTES,
-        })) as typeof result;
+        }) as Promise<ReadAssetResult>;
+      };
+      let result: Awaited<ReturnType<typeof openAsset>>;
+      try {
+        result = await openAsset();
       } catch (error) {
         // Wrong-stamp heal: the resolved backend does not know the workspace —
         // retry once from the positively confirmed owner (or rethrow → 404).
@@ -458,11 +482,7 @@ export function setupWorkspaceAssetProtocolHandler() {
         backendId = rescued.backendId;
         fallback = 'ownership-probe';
         client = rescued.client;
-        result = (await client.request('note.readAsset', {
-          workspaceId,
-          asset: assetId,
-          maxBytes: ASSET_READ_MAX_BYTES,
-        })) as typeof result;
+        result = await openAsset();
       }
       // Only safe raster images and browser-safe video formats may be served
       // over `workspace-asset://`; PDFs, HTML, SVG, text, and binary downloads
@@ -480,51 +500,54 @@ export function setupWorkspaceAssetProtocolHandler() {
           },
         });
       }
-      // An asset over the bounded reply cap arrives without its bytes; read
-      // it whole in chunks over a transfer connection (PROTOCOL §5.9).
-      const bytes =
-        result.truncated === true
-          ? await readAssetChunks(client, workspaceId, assetId, backendId ?? LOCAL_CONNECTION_ID)
-          : new Uint8Array(Buffer.from(result.data, 'base64'));
       const isVideo = normalizedMime === 'video/mp4' || normalizedMime === 'video/webm';
+      if ('size' in result && !isVideo) return new Response(null, { status: 415 });
+      const bytes =
+        'size' in result
+          ? null
+          : result.truncated === true
+            ? await readAssetChunks(client, workspaceId, assetId, backendId ?? LOCAL_CONNECTION_ID)
+            : new Uint8Array(Buffer.from(result.data, 'base64'));
+      const size = 'size' in result ? result.size : bytes!.length;
+      if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid asset size');
+      const body = (start: number, end: number) =>
+        bytes
+          ? bytes.subarray(start, end)
+          : streamVideo(readWindow, request.signal, size, start, end);
       const headers = {
         ...corsHeaders,
         'Content-Type': normalizedMime,
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': "default-src 'none'; sandbox",
         'Cache-Control': 'max-age=31536000', // Immutable saved asset bytes.
-        ...(isVideo ? { 'Accept-Ranges': 'bytes', 'Content-Length': String(bytes.length) } : {}),
+        ...(isVideo ? { 'Accept-Ranges': 'bytes', 'Content-Length': String(size) } : {}),
       };
+      if (request.method === 'HEAD') return new Response(null, { headers });
       const rangeHeader = isVideo ? request.headers.get('range') : null;
       if (rangeHeader !== null) {
         const range = parseByteRangeHeader(rangeHeader);
-        const start =
-          range?.kind === 'suffix' ? Math.max(bytes.length - range.length, 0) : range?.start;
-        if (!range || start === undefined || start >= bytes.length) {
+        const start = range?.kind === 'suffix' ? Math.max(size - range.length, 0) : range?.start;
+        if (!range || start === undefined || start >= size) {
           return new Response(null, {
             status: 416,
             headers: {
               ...corsHeaders,
               'Accept-Ranges': 'bytes',
-              'Content-Range': `bytes */${bytes.length}`,
+              'Content-Range': `bytes */${size}`,
             },
           });
         }
-        const end =
-          range.kind === 'suffix'
-            ? bytes.length
-            : Math.min((range.end ?? bytes.length - 1) + 1, bytes.length);
-        const body = bytes.subarray(start, end);
-        return new Response(body, {
+        const end = range.kind === 'suffix' ? size : Math.min((range.end ?? size - 1) + 1, size);
+        return new Response(body(start, end), {
           status: 206,
           headers: {
             ...headers,
-            'Content-Length': String(body.length),
-            'Content-Range': `bytes ${start}-${end - 1}/${bytes.length}`,
+            'Content-Length': String(end - start),
+            'Content-Range': `bytes ${start}-${end - 1}/${size}`,
           },
         });
       }
-      return new Response(bytes, {
+      return new Response(body(0, size), {
         status: 200,
         headers,
       });
@@ -572,6 +595,40 @@ type ReadAssetResult = {
   totalBytes?: number;
 };
 
+function streamVideo(
+  read: (offset: number, length: number) => Promise<WorkspaceFileChunk>,
+  signal: AbortSignal,
+  size: number,
+  start: number,
+  end: number,
+) {
+  let offset = start;
+  let cancelled = false;
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        signal.throwIfAborted();
+        if (offset === end) return controller.close();
+        const length = Math.min(512 * 1024, end - offset);
+        const chunk = await read(offset, length);
+        if (cancelled) return;
+        signal.throwIfAborted();
+        const bytes = Buffer.from(chunk.content, 'base64');
+        if (chunk.size !== size || chunk.bytesRead !== length || bytes.length !== length) {
+          throw new Error('Invalid note video chunk');
+        }
+        controller.enqueue(bytes);
+        offset += length;
+        if (offset === end) controller.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
 /** Every byte of a note asset, read with `note.readAssetChunk` windows. */
 async function readAssetChunks(
   client: JsonRpcClient,
@@ -579,28 +636,51 @@ async function readAssetChunks(
   assetId: string,
   backendId: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const parts: Buffer[] = [];
-  let offset = 0;
-  for (;;) {
-    const chunk = await requestRouted<WorkspaceFileChunk>(
-      client,
-      'note.readAssetChunk',
-      { workspaceId, asset: assetId, offset, length: WORKSPACE_FILE_CHUNK_BYTES },
-      undefined,
+  const readAll = async (
+    requestChunk: (offset: number) => Promise<WorkspaceFileChunk>,
+  ): Promise<Uint8Array<ArrayBuffer>> => {
+    const parts: Buffer[] = [];
+    let offset = 0;
+    for (;;) {
+      const chunk = await requestChunk(offset);
+      const buffer = Buffer.from(chunk.content, 'base64');
+      if (buffer.length !== chunk.bytesRead) {
+        throw new Error(
+          `note.readAssetChunk content/bytesRead mismatch (${buffer.length} vs ${chunk.bytesRead})`,
+        );
+      }
+      if (chunk.size > WORKSPACE_FILE_MAX_BYTES) throw new Error('Asset too large');
+      parts.push(buffer);
+      offset += buffer.length;
+      if (buffer.length < WORKSPACE_FILE_CHUNK_BYTES || offset >= chunk.size) break;
+    }
+    return new Uint8Array(Buffer.concat(parts));
+  };
+
+  const config = client.getConfig();
+  if (shouldUseTransferConnection('note.readAssetChunk', config)) {
+    return withTransferConnection(
+      config,
+      (connection) =>
+        readAll((offset) =>
+          connection.request<WorkspaceFileChunk>('note.readAssetChunk', {
+            workspaceId,
+            asset: assetId,
+            offset,
+            length: WORKSPACE_FILE_CHUNK_BYTES,
+          }),
+        ),
       backendId,
     );
-    const buffer = Buffer.from(chunk.content, 'base64');
-    if (buffer.length !== chunk.bytesRead) {
-      throw new Error(
-        `note.readAssetChunk content/bytesRead mismatch (${buffer.length} vs ${chunk.bytesRead})`,
-      );
-    }
-    if (chunk.size > WORKSPACE_FILE_MAX_BYTES) throw new Error('Asset too large');
-    parts.push(buffer);
-    offset += buffer.length;
-    if (buffer.length < WORKSPACE_FILE_CHUNK_BYTES || offset >= chunk.size) break;
   }
-  return new Uint8Array(Buffer.concat(parts));
+  return readAll((offset) =>
+    client.request<WorkspaceFileChunk>('note.readAssetChunk', {
+      workspaceId,
+      asset: assetId,
+      offset,
+      length: WORKSPACE_FILE_CHUNK_BYTES,
+    }),
+  );
 }
 
 /** Refuse workspace media beyond this size, including ranged video requests. */

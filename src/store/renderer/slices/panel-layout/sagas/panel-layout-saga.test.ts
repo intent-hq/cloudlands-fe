@@ -295,6 +295,23 @@ function storeState(
   });
 }
 
+/** The daemon advertises `guestBrowserTabs: 1`. */
+function withGuestBrowserTabs<T extends Pick<ReturnType<typeof storeState>, 'principal'>>(
+  state: T,
+): T {
+  const principal = state.principal!;
+  return {
+    ...state,
+    principal: {
+      ...principal,
+      snapshot: {
+        ...principal.snapshot!,
+        capabilities: { ...principal.snapshot!.capabilities, guestBrowserTabs: 1 as const },
+      },
+    },
+  };
+}
+
 async function settle() {
   await Promise.resolve();
   await Promise.resolve();
@@ -364,6 +381,7 @@ function startRestoreSaga(
     agentsLoaded?: boolean;
     slimRow?: boolean;
     myRole?: 'owner' | 'collaborator';
+    guestBrowserTabs?: boolean;
   } = {},
 ) {
   mocks.getJSON.mockReturnValue(stored);
@@ -461,8 +479,8 @@ function startRestoreSaga(
   });
   // The loaded-list stamp follows the active backend: a real backend switch
   // reloads the workspace list for the incoming backend.
-  const getState = () =>
-    withLegacyPrincipal({
+  const getState = () => {
+    const current = withLegacyPrincipal({
       ...state,
       connections: { ...state.connections, activeId: backendId, windowBackendId: backendId },
       workspace: {
@@ -470,6 +488,8 @@ function startRestoreSaga(
         loadedBackendId: state.workspace.hasLoaded ? backendId : null,
       },
     });
+    return opts.guestBrowserTabs ? withGuestBrowserTabs(current) : current;
+  };
   const task = runSaga({ channel, dispatch, getState }, panelLayoutSaga, {
     activeWorkspaceId: WS_1,
   });
@@ -836,6 +856,39 @@ describe('panelLayoutSaga', () => {
       'panelLayout/openTabInRightmostColumn',
     ]);
     expect(dispatch.mock.calls[1]?.[0]).toMatchObject({ payload: { newTabId: 'tab-plan' } });
+    await cancelSaga(task);
+  });
+
+  it('opens a collaborator browser but still drops a raw terminal when the daemon has guestBrowserTabs', async () => {
+    const state: any = withGuestBrowserTabs(storeState());
+    state.workspace = {
+      workspaces: createCollection('id', [{ id: WS_1, myRole: 'collaborator' } as never]),
+    };
+    const { channel, dispatch, task } = startSaga(state);
+
+    channel.put(
+      openTabInRightmostColumnRequested(
+        WS_1,
+        { type: 'terminal', title: 'Terminal', terminalId: 'term-1', closable: true },
+        { newTabId: 'blocked' },
+      ),
+    );
+    await settle();
+    expect(dispatch).not.toHaveBeenCalled();
+
+    channel.put(
+      openTabInRightmostColumnRequested(
+        WS_1,
+        { type: 'browser', title: 'Browser', browserUrl: 'about:blank', closable: true },
+        { newTabId: 'guest-browser' },
+      ),
+    );
+    await settle();
+    expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual([
+      'panelLayout/reconcilePanelColumnCount',
+      'panelLayout/openTabInRightmostColumn',
+    ]);
+    expect(dispatch.mock.calls[1]?.[0]).toMatchObject({ payload: { newTabId: 'guest-browser' } });
     await cancelSaga(task);
   });
 
@@ -1532,9 +1585,9 @@ describe('panelLayoutSaga', () => {
       } as PanelLayoutSliceState);
     }
 
-    async function restoreAs(myRole: 'owner' | 'collaborator') {
+    async function restoreAs(myRole: 'owner' | 'collaborator', guestBrowserTabs = false) {
       mocks.getJSON.mockReturnValue(mixedLayout);
-      const state = storeState(WS_1);
+      const state = guestBrowserTabs ? withGuestBrowserTabs(storeState(WS_1)) : storeState(WS_1);
       state.workspace = { workspaces: createCollection('id', [{ id: WS_1, myRole } as never]) };
       const { dispatch, task } = startSaga(state);
       await settle();
@@ -1586,6 +1639,39 @@ describe('panelLayoutSaga', () => {
       const reopened = after.byWorkspaceId[WS_1];
       expect(ownerOnlyTabs(reopened)).toEqual([]);
       expect(getItems(reopened.hiddenTabs)).toEqual([]);
+    });
+
+    it('keeps restored browser tabs but destroys terminals when the daemon has guestBrowserTabs', async () => {
+      const dispatch = await restoreAs('collaborator', true);
+      const ws = reduceDispatched(dispatch).byWorkspaceId[WS_1];
+      expect(ws.restoreStatus).toBe('restored');
+      expect(ownerOnlyTabs(ws)).toEqual([ownedBrowserTab.id, plainBrowserTab.id]);
+      expect(getItems(ws.hiddenTabs).map((t) => t.id)).toEqual([hiddenOwnedBrowserTab.id]);
+      expect(ws.recentlyClosed.map((entry) => entry.tab.type)).not.toContain('terminal');
+    });
+
+    it('keeps guest browser tabs when the collaborator record arrives after the restore (workspace refresh) with guestBrowserTabs', async () => {
+      const run = startRestoreSaga(mixedLayout, [], emptyWorkspaceState, undefined, {
+        workspaceListLoaded: false,
+        guestBrowserTabs: true,
+      });
+      await settle();
+      expect(ownerOnlyTabs(run.getState().panelLayout.byWorkspaceId[WS_1])).toHaveLength(3);
+
+      run.dispatch(
+        setWorkspaceEntity({ id: WS_1, myRole: 'collaborator' } as unknown as Workspace),
+      );
+      await settle();
+      run.dispatch(
+        replaceWorkspaceList([{ id: WS_1, myRole: 'collaborator' } as unknown as Workspace]),
+      );
+      run.dispatch(setWorkspaceHasLoaded(true));
+      await settle();
+
+      const ws = run.getState().panelLayout.byWorkspaceId[WS_1];
+      expect(ownerOnlyTabs(ws)).toEqual([ownedBrowserTab.id, plainBrowserTab.id]);
+      expect(getItems(ws.hiddenTabs).map((t) => t.id)).toEqual([hiddenOwnedBrowserTab.id]);
+      await cancelSaga(run.task);
     });
 
     it('preserves saved tabs while authority is unresolved and removes them after confirmed denial', async () => {

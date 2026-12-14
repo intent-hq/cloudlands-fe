@@ -40,6 +40,7 @@ describe('renderer app saga registry', () => {
       'chatSubscribeSaga',
       'chatSendSaga',
       'chatScrollbackSaga',
+      'condensedTimelineSaga',
       'chatDraftsSaga',
       'inlineVisualsSaga',
       'chatPanelUiSaga',

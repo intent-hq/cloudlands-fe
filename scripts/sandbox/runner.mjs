@@ -269,7 +269,6 @@ export function buildSandboxUrl(baseUrl, options) {
   url.searchParams.set('width', String(options.width));
   url.searchParams.set('motion', options.motion);
   url.searchParams.set('fit', 'component');
-  if (options.cases) url.searchParams.set('cases', options.cases);
   return url.href;
 }
 

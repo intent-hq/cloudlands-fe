@@ -364,6 +364,8 @@ describe('daemonEventsSaga', () => {
       'script:state',
       'terminal:exit',
       'settings:changed',
+      'specialists:changed',
+      'skills:changed',
       'providers:profiles-changed',
       'providers:auth-flow-changed',
       'workspace:tokenUsage-changed',

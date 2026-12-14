@@ -1,4 +1,4 @@
-import { activateHoverAction, expect, test } from '../../../test/ct-test';
+import { activateHoverAction, expect, installPausedClock, test } from '../../../test/ct-test';
 import SidebarTabsPreview from './sidebar-tabs.preview.svelte';
 import { inUseTab } from './__tests__/sidebar-tab-name';
 
@@ -95,10 +95,49 @@ test('reveal opens the collapsed flyout on the target and keeps it open', async 
     contentType: 'image/png',
   });
 
-  // Moving back to the work must not close the revealed flyout under the user.
+  // Moving back to the work must not close the revealed flyout under the user: focus on
+  // the revealed row is what holds it open once the pointer has left.
+  await expect.poll(() => row.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+  // Step the hover-out close timer by hand instead of sleeping through it.
+  await installPausedClock(page);
   await component.getByRole('textbox', { name: 'Workspace draft' }).hover();
-  await page.waitForTimeout(400);
+  await page.clock.runFor(1000);
   await expect(flyout).toHaveAttribute('data-workspace-sidebar-flyout', 'true');
+});
+
+test('a section revealed in the collapsed flyout can take focus before its first frame', async ({
+  mount,
+  page,
+}) => {
+  const component = await mount(SidebarTabsPreview, {
+    props: { collapsed: true, locate: note },
+  });
+  const flyout = component.locator('[data-workspace-sidebar-flyout]');
+  await expect(flyout).toHaveAttribute('data-workspace-sidebar-flyout', 'false');
+  // Reveal focuses the row from a timer, which on a busy main thread runs before the
+  // section's first frame. Take focus at that instant: the task that activates the section.
+  await page.evaluate((noteId) => {
+    const shell = document.querySelector<HTMLElement>('[data-workspace-sidebar-shell]')!;
+    new MutationObserver((_records, observer) => {
+      const control = shell.querySelector<HTMLElement>(
+        `[data-sidebar-section="context"][data-active="true"] [data-note-id="${noteId}"] button`,
+      );
+      if (!control) return;
+      observer.disconnect();
+      control.focus();
+      shell.dataset.revealFocusLanded = String(document.activeElement === control);
+    }).observe(shell, {
+      attributes: true,
+      attributeFilter: ['data-active'],
+      childList: true,
+      subtree: true,
+    });
+  }, note.noteId);
+  await component.locator('[data-sidebar-preview-locate]').click();
+  await expect(component.locator('[data-workspace-sidebar-shell]')).toHaveAttribute(
+    'data-reveal-focus-landed',
+    'true',
+  );
 });
 
 for (const [name, target, selector, groupName] of [
@@ -166,8 +205,10 @@ test('managers reveal saved scripts but not raw terminals', async ({ mount, page
   const terminalView = await mount(SidebarTabsPreview, {
     props: { manager: true, collapsed: true, terminals: 1, locate: terminal },
   });
+  await installPausedClock(page);
   await terminalView.locator('[data-sidebar-preview-locate]').click();
-  await page.waitForTimeout(300);
+  // Step past the 150 ms reveal timer so an allowed reveal would have opened the flyout.
+  await page.clock.runFor(500);
   await expect(terminalView.locator('[data-workspace-sidebar-flyout]')).toHaveAttribute(
     'data-workspace-sidebar-flyout',
     'false',
@@ -179,8 +220,10 @@ test('collaborators without script access cannot reveal Shells', async ({ mount,
   const component = await mount(SidebarTabsPreview, {
     props: { collaborator: true, collapsed: true, terminals: 1, locate: script },
   });
+  await installPausedClock(page);
   await component.locator('[data-sidebar-preview-locate]').click();
-  await page.waitForTimeout(300);
+  // Step past the 150 ms reveal timer so an allowed reveal would have opened Shells.
+  await page.clock.runFor(500);
   await expect(component.locator('[data-workspace-sidebar-flyout]')).toHaveAttribute(
     'data-workspace-sidebar-flyout',
     'false',
@@ -246,20 +289,26 @@ test('reveal waits for a slow folder expansion before highlighting a nested file
   page,
 }, testInfo) => {
   const filePath = '/preview/sidebar-tabs/src/Sidebar.svelte';
-  const component = await mount(SidebarTabsPreview, {
-    props: {
-      collapsed: true,
-      extraFiles: 200,
-      // Slower than any fixed delay the reveal could rely on.
-      revealDelay: 900,
-      locate: { sidebarTabId: 'files', type: 'file', filePath },
-    },
-  });
+  // The paused clock holds the expansion back until the pending state has been checked.
+  const component = await installPausedClock(page, () =>
+    mount(SidebarTabsPreview, {
+      props: {
+        collapsed: true,
+        extraFiles: 200,
+        // Slower than any fixed delay the reveal could rely on.
+        revealDelay: 900,
+        locate: { sidebarTabId: 'files', type: 'file', filePath },
+      },
+    }),
+  );
   const row = component.locator(`[data-file-path="${filePath}"]`);
   await component.locator('[data-sidebar-preview-locate]').click();
+  // Long enough for the reveal to request the expansion, too short for it to land.
+  await page.clock.runFor(300);
   const flyout = component.locator('[data-workspace-sidebar-flyout]');
   await expect(flyout).toHaveAttribute('data-workspace-sidebar-flyout', 'true');
   await expect(row).toHaveCount(0);
+  await page.clock.resume();
   await expect(row).toBeInViewport();
   await expect(row).toHaveAttribute('data-sidebar-locate-highlight', 'true');
   await testInfo.attach('slow-nested-file', {
@@ -311,9 +360,11 @@ test('reveal of an agent that is not loaded consumes safely', async ({ mount, pa
       locate: { sidebarTabId: 'agents', type: 'agent', agentId: 'missing-agent' },
     },
   });
+  await installPausedClock(page);
   await component.locator('[data-sidebar-preview-locate]').click();
   await expect(component.locator('[data-sidebar-section="agents"]')).toBeVisible();
-  await page.waitForTimeout(300);
+  // Step past the 150 ms reveal timer so a faulty reveal would have expanded a group or highlighted.
+  await page.clock.runFor(500);
   await expect(component.locator('[data-sidebar-locate-highlight]')).toHaveCount(0);
   await expect(
     component.locator('[data-agent-delegation-toggle="sidebar-preview-agent-1"]'),
@@ -325,6 +376,9 @@ test('reveal waits for a cold file tree before highlighting a nested file', asyn
   page,
 }, testInfo) => {
   const filePath = '/preview/sidebar-tabs/src/Sidebar.svelte';
+  // The tree delay counts from mount, so pause first: the tree cannot arrive before the
+  // request has been checked without it.
+  await installPausedClock(page);
   const component = await mount(SidebarTabsPreview, {
     props: {
       collapsed: true,
@@ -338,9 +392,12 @@ test('reveal waits for a cold file tree before highlighting a nested file', asyn
   const tree = component.locator('[data-workspace-sidebar-flyout] [role="tree"]');
   const row = component.locator(`[data-file-path="${filePath}"]`);
   await component.locator('[data-sidebar-preview-locate]').click();
+  // Long enough for the reveal to ask for the file, too short for the tree to arrive.
+  await page.clock.runFor(300);
   const flyout = component.locator('[data-workspace-sidebar-flyout]');
   await expect(flyout).toHaveAttribute('data-workspace-sidebar-flyout', 'true');
   await expect(tree).toHaveCount(0);
+  await page.clock.resume();
   await expect(row).toBeInViewport();
   await expect(row).toHaveAttribute('data-sidebar-locate-highlight', 'true');
   await testInfo.attach('cold-tree-file', {
@@ -354,25 +411,34 @@ test('a new reveal cancels a pending file reveal without taking focus back', asy
   page,
 }) => {
   const props = { collapsed: true, revealDelay: 900 };
-  const component = await mount(SidebarTabsPreview, {
-    props: {
-      ...props,
-      locate: {
-        sidebarTabId: 'files',
-        type: 'file',
-        filePath: '/preview/sidebar-tabs/src/Sidebar.svelte',
+  const component = await installPausedClock(page, () =>
+    mount(SidebarTabsPreview, {
+      props: {
+        ...props,
+        locate: {
+          sidebarTabId: 'files',
+          type: 'file',
+          filePath: '/preview/sidebar-tabs/src/Sidebar.svelte',
+        },
       },
-    },
-  });
+    }),
+  );
   await component.locator('[data-sidebar-preview-locate]').click();
+  // Step past the 150 ms reveal timer so the slow file expansion is actually in flight.
+  await page.clock.runFor(200);
   await expect(component.locator('[data-sidebar-section="files"]')).toBeVisible();
+  await expect(page.locator('[data-sidebar-tabs-preview]')).toHaveAttribute(
+    'data-sidebar-file-reveal-count',
+    '1',
+  );
   await component.update({ props: { ...props, locate: note } });
   await component.locator('[data-sidebar-preview-locate]').click();
+  await page.clock.runFor(200);
   const row = component.locator(`[data-note-id="${note.noteId}"]`);
   await expect(row).toBeInViewport();
   await expect(row).toHaveAttribute('data-sidebar-locate-highlight', 'true');
   // Let the superseded expansion land; it must not steal the selection or focus.
-  await page.waitForTimeout(1100);
+  await page.clock.runFor(900);
   await expect(component.locator('[data-sidebar-section="context"]')).toBeVisible();
   await expect(component.locator('[data-sidebar-section="files"]')).not.toBeVisible();
   await expect
@@ -389,8 +455,10 @@ test('a cancelled file reveal does not replay after returning to the workspace',
     revealDelay: 900,
     locate: { sidebarTabId: 'files', type: 'file', filePath },
   };
-  const component = await mount(SidebarTabsPreview, { props });
+  const component = await installPausedClock(page, () => mount(SidebarTabsPreview, { props }));
   await component.locator('[data-sidebar-preview-locate]').click();
+  // Step past the 150 ms reveal timer so the slow file expansion is in flight before cancelling.
+  await page.clock.runFor(200);
   await expect(component.locator('[data-sidebar-section="files"]')).toBeVisible();
   await expect(page.locator('[data-sidebar-tabs-preview]')).toHaveAttribute(
     'data-sidebar-file-reveal-count',
@@ -400,10 +468,12 @@ test('a cancelled file reveal does not replay after returning to the workspace',
   const draft = component.getByRole('textbox', { name: 'Workspace draft' });
   await draft.focus();
   await component.update({ props: { ...props, active: true } });
+  // Advance past the 900 ms expansion so the file row renders while back in the workspace.
+  await page.clock.runFor(1000);
   const row = component.locator(`[data-file-path="${filePath}"]`);
   await expect(row).toBeVisible();
-  // Allow the superseded request's row observer to run if it was incorrectly retained.
-  await page.waitForTimeout(300);
+  // Step past any 150 ms reveal timer or observer that an uncancelled request would run.
+  await page.clock.runFor(300);
   await expect(row).not.toHaveAttribute('data-sidebar-locate-highlight', 'true');
   await expect(draft).toBeFocused();
 });

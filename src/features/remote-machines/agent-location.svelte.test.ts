@@ -13,6 +13,7 @@ import { AgentStatus, type AgentSession } from '$shared/types';
 import { AgentId, WorkspaceId } from '$shared/types/branded-ids';
 import type { RemoteMachine } from '$shared/types/remote-machines';
 import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-session-slice';
+import { connectionsListReceived } from '$store/renderer/slices/connections/connections-slice';
 import { providerCatalogLoaded } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import { MOCK_PROVIDER_CATALOG } from '../../test/fixtures/provider-catalog.fixture';
@@ -106,6 +107,69 @@ describe('agent row machine badge', () => {
     const badge = container.querySelector('[data-agent-machine-badge]');
     expect(badge?.getAttribute('data-agent-machine-state')).toBe('revoked');
     expect(badge?.getAttribute('aria-label')).toContain('Access revoked');
+  });
+});
+
+describe("agent row machine badge on the backend's own local runner", () => {
+  const runner = (state: RemoteMachine['state']): RemoteMachine => ({
+    ...machine(state),
+    name: 'This computer (isolated)',
+    localRunner: true,
+  });
+  const onRunner = () => session({ nodeName: 'This computer (isolated)' });
+  const connect = () =>
+    store.dispatch(
+      connectionsListReceived({
+        connections: [
+          {
+            id: 'hub',
+            label: 'Hub server',
+            host: '192.0.2.1',
+            port: 5179,
+            fingerprint: 'AA:01',
+            isLocal: false,
+            status: 'connected',
+          },
+        ],
+        activeId: 'hub',
+        windowBackendId: 'hub',
+      }),
+    );
+
+  it('renders nothing while the runner is connected, as for a local agent', () => {
+    connect();
+    seed(onRunner(), { machine: runner('connected') });
+    const { container } = render(AgentLocationBadge, { agentId: AGENT });
+    expect(container.querySelector('[data-agent-machine-badge]')).toBeNull();
+  });
+
+  it('names the host when the runner cannot be reached', () => {
+    connect();
+    seed(onRunner(), { machine: runner('unreachable') });
+    const { container } = render(AgentLocationBadge, { agentId: AGENT });
+    const label = container.querySelector('[data-agent-machine-badge]')?.getAttribute('aria-label');
+    expect(label).toContain('Hub server');
+    expect(label).not.toContain('isolated');
+  });
+
+  it('names the host in the conversation notice', () => {
+    connect();
+    seed(onRunner(), { machine: runner('unreachable') });
+    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    const text = notice(container)?.textContent ?? '';
+    expect(text).toContain('Hub server');
+    expect(text).not.toContain('(isolated)');
+    // The host cannot fail to reach itself: the notice names its separate process.
+    expect(text).not.toContain('Hub server could not reach Hub server');
+  });
+
+  it('offers no machine settings for a host process that refused access', () => {
+    connect();
+    seed(onRunner(), { machine: runner('revoked') });
+    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    expect(notice(container)?.dataset.agentPlacementNotice).toBe('revoked');
+    expect(notice(container)?.textContent).not.toContain('Hub server revoked');
+    expect(notice(container)?.querySelector('button')).toBeNull();
   });
 });
 

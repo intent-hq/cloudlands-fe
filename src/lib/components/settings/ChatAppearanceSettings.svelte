@@ -5,18 +5,45 @@
   import { m } from '$shared/paraglide/messages.js';
   import {
     selectChatContentWidth,
+    selectCondensedConversation,
     selectShowContextUsageInPromptBox,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import {
     setChatContentWidth,
+    setCondensedConversation,
     setShowContextUsageInPromptBox,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { store as appStore } from '$store/renderer/store';
 
   const chatContentWidth = selectChatContentWidth();
   const showContextUsageInPromptBox = selectShowContextUsageInPromptBox();
+  const condensedConversation = selectCondensedConversation();
 </script>
 
+<section
+  id="condensed-conversation"
+  data-highlight-id="condensed-conversation"
+  use:highlightTarget
+  data-slot="settings-section-body"
+  class="px-6 py-4"
+>
+  <SettingsFieldRow
+    id="settings-appearance-condensed-conversation"
+    label={m.settings_appearance_condensedConversation_label()}
+    description={m.settings_appearance_condensedConversation_description()}
+  >
+    {#snippet control({ labelId, descriptionId })}
+      <Switch
+        id="condensed-conversation-switch"
+        size="sm"
+        checked={$condensedConversation}
+        onCheckedChange={(enabled) => appStore.dispatch(setCondensedConversation(enabled))}
+        ariaLabelledby={labelId}
+        ariaDescribedby={descriptionId}
+      />
+    {/snippet}
+  </SettingsFieldRow>
+</section>
 <section
   id="chat-content-width"
   data-highlight-id="chat-content-width"

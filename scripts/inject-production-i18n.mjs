@@ -25,7 +25,12 @@ if (htmlFiles.length === 0) throw new Error(`No HTML output found in ${outputRoo
 
 for (const file of htmlFiles) {
   // Opaque visual frames need their own script policy, without app scripts.
-  if (file === path.join(outputRoot, 'inline-html-sandbox.html')) continue;
+  if (
+    ['inline-html-sandbox.html', 'html-file-preview-sandbox.html'].some(
+      (name) => file === path.join(outputRoot, name),
+    )
+  )
+    continue;
   const html = readFileSync(file, 'utf8');
   writeFileSync(file, hardenProductionScriptCsp(injectParaglideBundle(html)));
 }

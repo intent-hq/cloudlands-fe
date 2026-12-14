@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob:; style-src 'unsafe-inline' https:; img-src https: data: blob:; font-src https: data:; media-src https: data: blob:; connect-src https: wss: blob:; worker-src blob:; form-action 'none'; base-uri 'none'"
+    />
+    <script>
+      (() => {
+        if (window.parent === window || window.origin !== 'null') return;
+        const channel = location.hash.slice(1);
+        if (!channel) return;
+        const initialize = (event) => {
+          if (
+            event.source !== window.parent ||
+            event.data?.channel !== channel ||
+            event.data?.type !== 'initialize' ||
+            typeof event.data.documentHtml !== 'string'
+          )
+            return;
+          window.removeEventListener('message', initialize);
+          document.open();
+          document.write(event.data.documentHtml);
+          document.close();
+        };
+        window.addEventListener('message', initialize);
+        window.parent.postMessage({ channel, type: 'bootstrap' }, '*');
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>

@@ -30,6 +30,14 @@ export type ProviderFastModeState = {
   revision: number;
 };
 
+export type ProviderOrderState = {
+  supported: boolean;
+  confirmed: string[];
+  pending: { order: string[]; editId: number } | null;
+  nextEditId: number;
+  revision: number;
+};
+
 /**
  * Honest per-profile account status (§5.54 UI mapping): a saved profile is
  * `configured`; `checking` while this client's probe is pending; `ready` only
@@ -119,6 +127,7 @@ export type ProviderProfileSetup = {
 export type ProviderSettingsState = {
   profiles: ProviderProfilesState;
   fastMode: ProviderFastModeState;
+  providerOrder: ProviderOrderState;
   enabledProviders: Record<string, boolean>;
   /**
    * False once the daemon reported no saved `providers.enabled` map, where

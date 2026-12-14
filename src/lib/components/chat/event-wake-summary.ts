@@ -632,10 +632,11 @@ export function firstReadableLine(text: string): string | undefined {
 }
 
 /** "A", "A, B", or "A, B +2": the newest senders first, the rest as a count. */
-export function formatUpdateSenders(senders: readonly string[], limit = 2): string {
+export function formatUpdateSenders(senders: readonly string[], limit = 2, extraCount = 0): string {
   const unique = [...new Set(senders.map((sender) => sender.trim()).filter(Boolean))];
   const shown = unique.slice(0, limit).join(', ');
-  const rest = unique.length - limit;
+  const rest = Math.max(0, unique.length - limit) + Math.max(0, extraCount);
+  if (!shown) return rest > 0 ? `+${formatInteger(rest)}` : '';
   return rest > 0 ? `${shown} +${formatInteger(rest)}` : shown;
 }
 

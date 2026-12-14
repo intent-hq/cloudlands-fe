@@ -420,21 +420,28 @@ const mockAgentSession$ = writable<
 // unknown), so existing tests that only manipulate the enabled/available
 // lists keep working unchanged.
 const enabledProvidersMap$ = writable<Record<string, boolean>>({});
+const providerOrder$ = writable<string[]>([]);
 vi.mock(
   '$store/renderer/slices/provider-settings/provider-settings-selectors',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
-    >()),
-    selectActiveProviderId: () => activeProviderId$,
-    selectEnabledProviders: () => enabledProvidersMap$,
-    selectModelFetchProviderIds: () =>
-      derived(
-        [hasCheckedOnce$, enabledProviderIds$, availableEnabledProviderIds$],
-        ([checked, enabled, available]) => (checked ? available : enabled),
+  async (importOriginal) => {
+    const { createMockSelector } =
+      await import('$store/renderer/utils/test-helpers/selector-runtime');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+      >()),
+      selectActiveProviderId: createMockSelector(() => activeProviderId$),
+      selectEnabledProviders: createMockSelector(() => enabledProvidersMap$),
+      selectProviderOrder: createMockSelector(() => providerOrder$),
+      selectModelFetchProviderIds: createMockSelector(() =>
+        derived(
+          [hasCheckedOnce$, enabledProviderIds$, availableEnabledProviderIds$],
+          ([checked, enabled, available]) => (checked ? available : enabled),
+        ),
       ),
-    selectAvailableEnabledProviderIds: () => availableEnabledProviderIds$,
-  }),
+      selectAvailableEnabledProviderIds: createMockSelector(() => availableEnabledProviderIds$),
+    };
+  },
 );
 
 vi.mock('$shared/types/agent-session', () => ({
@@ -527,6 +534,7 @@ afterEach(() => {
   Object.assign(mockProviderModelsState, providerModelsInitialState);
   availableProviderOverride$.set(null);
   enabledProvidersMap$.set({});
+  providerOrder$.set([]);
   mockModelState.availableModelsProviderId = 'auggie';
   mockModelState.defaultProviderId = 'auggie';
   daemonHealth$.set('healthy');
@@ -922,6 +930,26 @@ describe('ModelPicker guest / collaborator lock', () => {
             ? { models: hostCatalog }
             : { models: [] },
       );
+    });
+
+    describe("on the host's own local runner", () => {
+      const RUNNER_NAME = 'This computer (isolated)';
+      const runnerRow = (extra: Record<string, unknown> = {}) =>
+        machineRow({ name: RUNNER_NAME, localRunner: true, ...extra });
+      beforeEach(() => mockAgentSession$.set({ ...REMOTE_SESSION, nodeName: RUNNER_NAME }));
+
+      it('shows no machine chip, and its own wording before the first report', async () => {
+        withMachine(runnerRow({ capabilities: undefined, observedAt: undefined }));
+        renderAgentPicker('gpt-5');
+        const button = screen.getByRole('button');
+        expect(button.querySelector('[data-remote-model-machine]')).toBeNull();
+
+        await fireEvent.click(button);
+        const missing = await screen.findByTestId('model-picker-remote-missing');
+        expect(missing.textContent).not.toContain('(isolated)');
+        // The host does not connect to itself.
+        expect(missing.textContent).not.toContain('connects to this backend');
+      });
     });
 
     it("lists only the machine's providers and models and switches on the machine", async () => {
@@ -3651,6 +3679,183 @@ describe('ModelPicker multi-provider mode', () => {
       expect(screen.queryByText(/Install Codex CLI to see all your available models/)).toBeNull();
     },
   );
+
+  it('shows Sign-in required with a Log in action for an auth-required Codex warning', async () => {
+    const { providerLoginRequested } =
+      await import('$store/renderer/slices/agent-availability/agent-availability-slice');
+    const rawWarning =
+      'codex: adapter returned an error: JSON-RPC error -32603: Internal error: {"details":"failed to load workspace requirements: cloud config: authentication failed (HTTP 401)"}';
+    vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+      providerId === 'codex'
+        ? { models: [], warning: rawWarning, warningKind: 'auth-required' }
+        : { models: [] },
+    );
+    enabledProviderIds$.set(['codex']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'codex:gpt-5-codex',
+        variant: 'default',
+        portal: false,
+      },
+    });
+
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    expect((await screen.findAllByText(/Sign-in required/)).length).toBeGreaterThan(0);
+    const loginButton = await screen.findByTestId('model-picker-login-button');
+    expect(loginButton.textContent).toContain('Log in');
+
+    mockSvelteDispatch.mockClear();
+    await fireEvent.click(loginButton);
+    expect(mockSvelteDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: providerLoginRequested.type,
+        payload: ['codex'],
+      }),
+    );
+  });
+
+  it('re-fetches an empty warning-only catalog when reopened after the 60s negative-cache window', async () => {
+    const rawWarning = 'codex: authentication failed (HTTP 401)';
+    vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+      providerId === 'codex'
+        ? { models: [], warning: rawWarning, warningKind: 'auth-required' }
+        : { models: [] },
+    );
+    enabledProviderIds$.set(['codex']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'codex:gpt-5-codex',
+        variant: 'default',
+        portal: false,
+      },
+    });
+
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+
+    // Age the cached empty warning past the daemon's 60s negative-cache window.
+    const aged = new Date(Date.now() - 65_000).toISOString();
+    mockProviderModelsState.byProviderId = {
+      ...mockProviderModelsState.byProviderId,
+      codex: {
+        ...mockProviderModelsState.byProviderId.codex,
+        fetchedAt: aged,
+      },
+    };
+    (mockAppStore as unknown as { emitState: () => void }).emitState();
+
+    mockSvelteDispatch.mockClear();
+    await fireEvent.click(screen.getByRole('button'));
+    await waitFor(() => {
+      expect(mockSvelteDispatch).toHaveBeenCalledWith(
+        providerModelsRequested('codex', 'background', undefined),
+      );
+    });
+  });
+
+  it('hides the Log in button when a later transport error overrides a cached auth-required warning', async () => {
+    vi.mocked(getModelsForProviderForLoadingState)
+      .mockResolvedValueOnce({
+        models: [],
+        warning: 'codex: authentication failed (HTTP 401)',
+        warningKind: 'auth-required',
+      })
+      .mockRejectedValueOnce(new Error('Daemon unreachable'));
+    enabledProviderIds$.set(['codex']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'codex:gpt-5-codex',
+        variant: 'default',
+        portal: false,
+      },
+    });
+
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+
+    // Trigger a refresh that fails with a transport error (while old warning remains in cache).
+    mockAppStore.dispatch(providerModelsRequested('codex', 'refresh'));
+    await waitFor(() => {
+      expect(mockProviderModelsState.requests.map.codex?.error).toBe('Daemon unreachable');
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    expect((await screen.findAllByText(/Daemon unreachable/)).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('model-picker-login-button')).toBeNull();
+  });
+
+  it('keeps stale models selectable and renders exactly one Log in button on an auth-required stale warning', async () => {
+    vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+      providerId === 'codex'
+        ? {
+            models: [{ value: 'gpt-5-codex', label: 'GPT-5 Codex' }],
+            stale: true,
+            warning: 'codex: authentication failed (HTTP 401)',
+            warningKind: 'auth-required',
+          }
+        : { models: [] },
+    );
+    enabledProviderIds$.set(['codex']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'codex:gpt-5-codex',
+        variant: 'default',
+        portal: false,
+      },
+    });
+
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    expect(await screen.findByRole('option', { name: /GPT-5 Codex/ })).toBeTruthy();
+    expect(await screen.findAllByTestId('model-picker-login-button')).toHaveLength(1);
+  });
+
+  it('hides the Log in button for non-owner host members on auth-required warnings', async () => {
+    const state = withLegacyPrincipal(mockRoleState.current);
+    state.principal.snapshot!.capabilities.hostMembership = true;
+    state.principal.snapshot!.principal.hostRole = 'member';
+    state.principal.snapshot!.principal.isAdministrator = false;
+    Object.assign(mockRoleState.current, state);
+    vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+      providerId === 'codex'
+        ? {
+            models: [],
+            warning: 'codex: authentication failed (HTTP 401)',
+            warningKind: 'auth-required',
+          }
+        : { models: [] },
+    );
+    enabledProviderIds$.set(['codex']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'codex:gpt-5-codex',
+        variant: 'default',
+        portal: false,
+      },
+    });
+
+    await waitFor(() => {
+      expect(get(providerWarnings$)).toHaveProperty('codex');
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    expect((await screen.findAllByText(/Sign-in required/)).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('model-picker-login-button')).toBeNull();
+  });
 
   it('does not show the Codex stale-list notice when no fallback warning is present', async () => {
     vi.mocked(getModelsForProviderForLoadingState).mockResolvedValue({
@@ -6616,6 +6821,8 @@ vi.mock(
       >();
     const { selectProviderCatalogEntries } =
       await import('$store/renderer/slices/provider-catalog/provider-catalog-selectors');
+    const { createMockSelector } =
+      await import('$store/renderer/utils/test-helpers/selector-runtime');
     return {
       ...(await importOriginal<
         typeof import('$store/renderer/slices/provider-catalog/workspace-catalog-selectors')
@@ -6629,6 +6836,7 @@ vi.mock(
       selectContextDefaultProvider: () => readable(mockModelState.defaultProviderId),
       selectContextSelectedModel: () => readable(mockModelState.selectedModel),
       selectContextEnabledProviders: () => enabledProvidersMap$,
+      selectContextProviderOrder: createMockSelector(() => providerOrder$),
       selectContextAvailableProviderIds: () => availableEnabledProviderIds$,
       selectContextListedProviderIds: () =>
         derived(
@@ -7115,6 +7323,38 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
         'ws-1',
         WORK.providerRef,
       ),
+    );
+  });
+});
+
+describe('ModelPicker provider ordering', () => {
+  it('orders provider rail tabs according to providers.order and reacts to updates', async () => {
+    hasCheckedOnce$.set(true);
+    availableProviderOverride$.set(['auggie', 'claude-code', 'codex']);
+    enabledProvidersMap$.set({ auggie: true, 'claude-code': true, codex: true });
+    providerOrder$.set(['codex', 'claude-code', 'auggie']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'gpt-5',
+        providerId: 'codex',
+        portal: false,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    const tabLabels = () =>
+      within(screen.getByTestId('model-provider-tabs'))
+        .getAllByRole('tab')
+        .map((tab) => tab.getAttribute('aria-label'));
+
+    await waitFor(() =>
+      expect(tabLabels()).toEqual(['OpenAI Codex', 'Anthropic Claude Code', 'Augment Auggie']),
+    );
+
+    providerOrder$.set(['claude-code', 'auggie', 'codex']);
+    await waitFor(() =>
+      expect(tabLabels()).toEqual(['Anthropic Claude Code', 'Augment Auggie', 'OpenAI Codex']),
     );
   });
 });

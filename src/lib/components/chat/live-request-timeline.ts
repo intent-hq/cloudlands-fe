@@ -1,4 +1,28 @@
 import type { AgentMessage } from '$shared/types';
+import type {
+  CondensedFailureRun,
+  CondensedOmittedRange,
+  CondensedUpdateHeader,
+  CondensedUpdatesItem,
+  CondensedWorkSummary,
+} from '$shared/types/condensed-timeline';
+
+export interface CondensedGroupHeadersView {
+  status: 'idle' | 'loading' | 'loaded' | 'error';
+  sections: CondensedUpdateHeader[];
+  totalSections: number;
+  nextToken: string | null;
+  includeBookkeeping: boolean;
+  error?: string;
+}
+
+export interface CondensedGroupMessagesView {
+  status: 'idle' | 'loading' | 'loaded' | 'error';
+  messages: AgentMessage[];
+  nextToken: string | null;
+  truncated: boolean;
+  error?: string;
+}
 import { getAutomaticMessageKind } from './event-wake-summary';
 import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
 import { getAnswerBoundary, selectTurnAnswer } from './answer-selection';
@@ -13,6 +37,13 @@ export interface LiveRequestUpdateSection {
   messages: AgentMessage[];
   /** The reply renders below the updates row; this section keeps only its trigger. */
   replySurfaced?: true;
+}
+
+interface LiveRequestDaemonUpdatesGroup {
+  item: CondensedUpdatesItem;
+  headers?: CondensedGroupHeadersView;
+  sectionMessagesByKey: Record<string, CondensedGroupMessagesView>;
+  autoExpandSectionId?: string;
 }
 
 export type LiveRequestTimelineEntry =
@@ -32,18 +63,87 @@ export type LiveRequestTimelineEntry =
       isStreaming?: boolean;
       /** Update section whose settled reply was lifted out of the updates row. */
       surfacedFrom?: string;
+      workSummary?: CondensedWorkSummary;
+      omittedActivity?: CondensedOmittedRange;
+      omittedActivityState?: CondensedGroupMessagesView;
+      omittedMessages?: CondensedOmittedRange;
+      omittedMessagesState?: CondensedGroupMessagesView;
+      surfacedTrigger?: CondensedUpdateHeader;
     }
   | {
       kind: 'updates';
       id: string;
       sections: LiveRequestUpdateSection[];
       pendingInput?: AgentMessage;
+      /** Daemon-backed collapsed updates stub metadata & lazy expansion state. */
+      daemonGroup?: LiveRequestDaemonUpdatesGroup;
     }
-  | { kind: 'notice'; id: string; message: AgentMessage };
+  | {
+      kind: 'notice';
+      id: string;
+      message: AgentMessage;
+      failureRun?: CondensedFailureRun;
+    };
 
 export interface LiveRequestLayoutSection {
   id: string;
   entries: LiveRequestTimelineEntry[];
+}
+
+export interface LiveRequestReplyMountHistory {
+  byEntryId: ReadonlyMap<string, string>;
+  pendingByInputId: ReadonlyMap<string, string>;
+}
+
+/**
+ * Assign a unique mount key to every entry across layout sections while
+ * keeping mounted replies stable across streaming hand-offs. A pending
+ * placeholder key only hands off from an actual synthetic pending reply and
+ * never collides with another reply sharing the same human input.
+ */
+export function resolveLiveRequestEntryMountKeys(
+  sections: readonly LiveRequestLayoutSection[],
+  previous?: LiveRequestReplyMountHistory,
+): Map<LiveRequestTimelineEntry, string> {
+  const allEntries = sections.flatMap((section) => section.entries);
+  const keys = new Map<LiveRequestTimelineEntry, string>();
+  const claimed = new Set<string>();
+  const assignUnique = (entry: LiveRequestTimelineEntry, base: string) => {
+    let key = base;
+    let suffix = 1;
+    while (claimed.has(key)) key = `${base}:dup-${suffix++}`;
+    keys.set(entry, key);
+    claimed.add(key);
+  };
+
+  for (const entry of allEntries) {
+    if (entry.kind === 'reply') continue;
+    assignUnique(entry, entry.id);
+  }
+
+  if (previous) {
+    for (const entry of [...allEntries].reverse()) {
+      if (entry.kind !== 'reply') continue;
+      const key = previous.byEntryId.get(entry.id);
+      if (key === undefined || claimed.has(key)) continue;
+      keys.set(entry, key);
+      claimed.add(key);
+    }
+    for (const entry of [...allEntries].reverse()) {
+      if (entry.kind !== 'reply' || keys.has(entry) || !entry.input || entry.surfacedFrom) continue;
+      const key = previous.pendingByInputId.get(entry.input.id);
+      if (key === undefined || claimed.has(key)) continue;
+      keys.set(entry, key);
+      claimed.add(key);
+    }
+  }
+
+  for (const entry of allEntries) {
+    if (keys.has(entry)) continue;
+    assignUnique(entry, entry.id);
+  }
+
+  return keys;
 }
 
 /**

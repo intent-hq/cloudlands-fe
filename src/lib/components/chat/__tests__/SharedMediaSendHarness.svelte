@@ -67,11 +67,11 @@
     captureDraft: captureNow,
     updateAttachmentScreen: () => null,
     restorePending: false,
-    gateVisible: false,
     invalidatePendingRestore: () => {},
     gateActive: false,
     isCurrentDraft: (value: PreparedChatDraftCapture) => value.text === draftText,
     flushDraft: async (value: PreparedChatDraftCapture) => {
+      // eslint-disable-next-line intent/no-component-async-data-fetch -- CT harness persists a synthetic draft through the fixture boundary
       await persistSyntheticDraft(value);
       return value.text === draftText;
     },
@@ -221,6 +221,7 @@
   async function send() {
     const { items, attachments, clip } = descriptors();
     if (mode === 'missing-preload' || mode === 'browser-mock')
+      // eslint-disable-next-line intent/no-component-async-data-fetch -- CT harness exercises the synthetic media adapter boundary
       platformProbe = await probeUnavailableMediaAdapter(mode, clip);
     const capture: PreparedChatDraftCapture = {
       authority: getPrincipalActionContext(store.state)!,
@@ -253,6 +254,7 @@
     if (admitted && draftText === capture.text) draftText = '';
   }
   onMount(() => {
+    // eslint-disable-next-line intent/no-component-async-data-fetch -- CT harness installs the synthetic conversation wire mock bridge
     fixture = setupConversationWire((call) => {
       calls = [...calls, call];
     });
@@ -343,6 +345,7 @@
           }
           preparedPng = params.data;
         }
+        // eslint-disable-next-line intent/no-component-async-data-fetch -- CT harness forwards unhandled mock channels to the synthetic fixture bridge
         return invokeFixtureBridge(originalBridge, channel, payload);
       },
     };

@@ -680,6 +680,7 @@ export function followBottom(container: HTMLElement, options: FollowBottomOption
 
   // Handle keyboard events for scroll keys
   function handleKeyDown(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
     gesture.cancel();
     if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) {
       setFollowing(false);

@@ -207,14 +207,18 @@ vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) =
 
 vi.mock(
   '$store/renderer/slices/provider-settings/provider-settings-selectors',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
-    >()),
-    selectActiveProviderId: () => mocks.readable('auggie'),
-    // The host's projected list: it turns the default provider on.
-    selectEnabledProviders: () => mocks.readable({ auggie: true }),
-  }),
+  async (importOriginal) => {
+    const { createMockSelector } =
+      await import('$store/renderer/utils/test-helpers/selector-runtime');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+      >()),
+      selectActiveProviderId: createMockSelector('auggie'),
+      // The host's projected list: it turns the default provider on.
+      selectEnabledProviders: createMockSelector({ auggie: true }),
+    };
+  },
 );
 
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => ({

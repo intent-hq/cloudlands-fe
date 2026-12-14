@@ -373,7 +373,10 @@ export function createBrowserAccessServer(deps: BrowserAccessServerDeps): Browse
       return;
     }
     const ext = path.extname(file).toLowerCase();
-    if (file === path.join(webRoot, 'inline-html-sandbox.html')) {
+    if (
+      file === path.join(webRoot, 'inline-html-sandbox.html') ||
+      file === path.join(webRoot, 'html-file-preview-sandbox.html')
+    ) {
       response.setHeader('X-Frame-Options', 'SAMEORIGIN');
       response.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
     }

@@ -70,7 +70,11 @@
     selectDaemonHealth,
     selectIsDaemonAppOwned,
   } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
-  import { ensureProvidersChecked } from '$store/renderer/slices/agent-availability/agent-availability-slice';
+  import {
+    ensureProvidersChecked,
+    providerLoginRequested,
+  } from '$store/renderer/slices/agent-availability/agent-availability-slice';
+  import type { ModelWarningKind } from '$shared/models/wire-model-info';
   import { selectActiveProviderId } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
   import {
     selectContextDefaultProvider,
@@ -84,6 +88,7 @@
     selectContextAvailableProviderIds,
     selectContextListedProviderIds,
     selectContextEnabledProviders,
+    selectContextProviderOrder,
     selectWorkspaceCatalogEpoch,
   } from '$store/renderer/slices/provider-catalog/workspace-catalog-selectors';
   import { ensureWorkspaceCatalogRequested } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
@@ -101,6 +106,7 @@
     providerRefBaseId,
     providerRefLabelParts,
   } from '$shared/provider-profiles';
+  import { orderProviderIds } from '$shared/provider-order';
   import { formatProviderRefLabel, providerRefProfileName } from '$shared/provider-ref-label';
   import {
     providerModelsObserved,
@@ -163,9 +169,11 @@
     agentMachineChipLabel,
     agentMachineLocation,
     machineLocation,
+    showsMachineChip,
   } from '$features/remote-machines/agent-location';
   import {
     selectDefaultHasOverrides,
+    selectLocalRunnerHostLabel,
     selectRemoteMachine,
     selectRemoteMachines,
     selectRemoteMachineOperations,
@@ -484,6 +492,7 @@
   const providerDefaultNames$ = selectProviderCatalogDefaultNames(workspaceIdStore);
   const baseModelFetchProviderIds$ = selectContextModelProviderIds(workspaceIdStore);
   const baseAvailableEnabledProviderIds$ = selectContextAvailableProviderIds(workspaceIdStore);
+  const providerOrder$ = selectContextProviderOrder(workspaceIdStore);
   // A signed-out profile stays selectable but is flagged (§5.54 status mapping:
   // `error` = signed out). Each listed profile is probed once, not forced.
   const profileSignInStatuses$ = selectProfileSignInStatuses();
@@ -503,14 +512,14 @@
   const keepAllowed = (ids: string[], allowed: string[] | undefined) =>
     allowed ? ids.filter((id) => allowed.includes(id)) : ids;
   const modelFetchProviderIds$ = derived(
-    [baseModelFetchProviderIds$, providerProfiles$, allowedProviderIds$],
-    ([ids, profiles, allowed]) =>
-      keepAllowed(expandProviderIdsWithProfiles(ids, profiles), allowed),
+    [baseModelFetchProviderIds$, providerProfiles$, allowedProviderIds$, providerOrder$],
+    ([ids, profiles, allowed, order]) =>
+      keepAllowed(expandProviderIdsWithProfiles(orderProviderIds(ids, order), profiles), allowed),
   );
   const availableEnabledProviderIds$ = derived(
-    [baseAvailableEnabledProviderIds$, providerProfiles$, allowedProviderIds$],
-    ([ids, profiles, allowed]) =>
-      keepAllowed(expandProviderIdsWithProfiles(ids, profiles), allowed),
+    [baseAvailableEnabledProviderIds$, providerProfiles$, allowedProviderIds$, providerOrder$],
+    ([ids, profiles, allowed, order]) =>
+      keepAllowed(expandProviderIdsWithProfiles(orderProviderIds(ids, order), profiles), allowed),
   );
   const enabledProviders$ = selectContextEnabledProviders(workspaceIdStore);
   const selectedModel$ = selectContextSelectedModel(workspaceIdStore);
@@ -608,6 +617,7 @@
   // machines (no machine report to list) and for a revoked machine.
   const remoteNodeId$ = writable('');
   const remoteMachine$ = selectRemoteMachine(remoteNodeId$);
+  const hostLabel$ = selectLocalRunnerHostLabel(remoteNodeId$);
   const remoteMachinesVisible$ = selectRemoteMachinesVisible();
   const remoteSwitchSupport$ = selectRemoteModelSwitchSupport(workspaceIdStore);
   const defaultRemoteIncompatibility$ =
@@ -618,9 +628,9 @@
   const remoteLocation = $derived(
     agentId
       ? !isGuestLocked && $agentSession$?.id === agentId
-        ? agentMachineLocation($agentSession$, $remoteMachine$)
+        ? agentMachineLocation($agentSession$, $remoteMachine$, $hostLabel$)
         : null
-      : machineLocation(machineId ?? '', $remoteMachine$),
+      : machineLocation(machineId ?? '', $remoteMachine$, $hostLabel$),
   );
   $effect(() => {
     remoteNodeId$.set(remoteLocation?.nodeId ?? '');
@@ -700,6 +710,12 @@
         title: m.chat_modelPicker_remoteEmpty_title({ machine }),
         description: m.chat_modelPicker_remoteEmpty_description({ machine }),
       };
+    // The host does not connect to itself: its separate process has not reported yet.
+    if (remoteLocation?.host)
+      return {
+        title: m.chat_modelPicker_cloudWaiting_title(),
+        description: m.chat_modelPicker_hostMissing_description({ host: machine }),
+      };
     return {
       title: m.chat_modelPicker_remoteMissing_title({ machine }),
       description: m.chat_modelPicker_remoteMissing_description({ machine }),
@@ -773,10 +789,7 @@
       // stand in, but only for a picker not tied to one machine (a machine's
       // picker lists that machine's models only).
       if (entry.models.length === 0 && $orchestratorBackend$ && !remoteScoped)
-        models[pid] = orchestratorCatalogModels($remoteMachines$, pid, now).map((value) => ({
-          value,
-          label: value,
-        }));
+        models[pid] = orchestratorCatalogModels($remoteMachines$, pid, now);
     }
     return models;
   });
@@ -1277,8 +1290,15 @@
     void $learnedModelNames$;
     const learned = (id: string) =>
       selectLearnedModelDisplayName.select(appStore.state, provider, id);
-    const machineLabel = (id: string) =>
-      remoteScoped ? machineReportedModelLabel($remoteMachine$, provider, id) : undefined;
+    // On an orchestrator, a provider outside the loaded catalogs still gets its machines' names.
+    const machineLabel = (id: string) => {
+      if (remoteScoped) return machineReportedModelLabel($remoteMachine$, provider, id);
+      if (!$orchestratorBackend$) return undefined;
+      const label = orchestratorCatalogModels($remoteMachines$, provider, Date.now()).find(
+        (row) => row.value === id,
+      )?.label;
+      return label !== id ? label : undefined;
+    };
     return (
       resolveModelDisplayName(modelId, lookup) ??
       (bareId !== modelId ? resolveModelDisplayName(bareId, lookup) : undefined) ??
@@ -1546,12 +1566,19 @@
   });
 
   // Read the workspace-scoped catalog, including degraded successful responses.
+  const activeProviderWarningKind = $derived.by<ModelWarningKind | undefined>(() => {
+    const providerId = normalizeProviderId(activeBrowseProviderId || preferredBrowseProviderId);
+    if (!providerId) return undefined;
+    if ($providerRequests$[providerId]?.error) return undefined;
+    if (!$providerCatalogs$[providerId]?.warning) return undefined;
+    return $providerCatalogs$[providerId]?.warningKind ?? $allProviderWarningKinds$[providerId];
+  });
   const activeProviderIssue = $derived.by<ProviderLoadError | null>(() => {
     const providerId = activeBrowseProviderId || preferredBrowseProviderId;
     const error = $providerRequests$[providerId]?.error;
     if (error) return formatProviderLoadError(providerId, error);
     const warning = $providerCatalogs$[providerId]?.warning;
-    if (warning) return formatProviderLoadError(providerId, warning);
+    if (warning) return formatProviderLoadError(providerId, warning, activeProviderWarningKind);
     if (loadError && providerId === effectiveProviderId)
       return formatProviderLoadError(providerId, loadError);
     return null;
@@ -1596,6 +1623,22 @@
     void navigateToSettings({ tab: 'accounts', hash: 'providers' }).catch((error: unknown) => {
       logger.error('Failed to open provider settings from model picker', error);
     });
+  }
+
+  async function handleAuthLogin() {
+    if (!$canAdministerHost$) return;
+    const pid = normalizeProviderId(activeBrowseProviderId || preferredBrowseProviderId);
+    if (!pid) return;
+    if (isProviderProfileRef(pid)) {
+      openProviderSettings();
+      return;
+    }
+    dropdownOpen = false;
+    try {
+      await appStore.dispatch(providerLoginRequested(providerRefBaseId(pid)));
+    } catch (cause) {
+      notify.error(cause instanceof Error ? cause.message : m.terminal_adapter_openFailed_error());
+    }
   }
 
   $effect(() => {
@@ -1649,6 +1692,7 @@
     void $providerCatalogEntries$;
     // Group labels read the renamed Default (catalog `defaultNames`).
     void $providerDefaultNames$;
+    const providerOrder = $providerOrder$;
     if (remoteScoped) {
       // Only the machine's providers and models; the backend's own
       // availability does not matter there, but only providers the backend
@@ -1658,7 +1702,10 @@
       return buildMachineModelGroups({
         machine,
         providerRefs: expandProviderIdsWithProfiles(
-          $providerCatalogEntries$.map((entry) => entry.id),
+          orderProviderIds(
+            $providerCatalogEntries$.map((entry) => entry.id),
+            providerOrder,
+          ),
           $providerProfiles$,
         ).filter(
           (ref) =>
@@ -1689,7 +1736,9 @@
       allProviderLoading,
       allProviderErrors,
       allProviderWarnings: $allProviderWarnings$,
+      allProviderWarningKinds: $allProviderWarningKinds$,
       profiles: $providerProfiles$,
+      providerOrder,
     }).filter(
       (group) =>
         group.key === 'default' ||
@@ -1830,6 +1879,26 @@
     }
   });
 
+  // Re-ask the daemon after its 60s negative-cache window when the user opens
+  // the picker (or switches to a tab) on an empty warning-only catalog, so a
+  // renewed token or external `codex login` populates models without a manual refresh.
+  const EMPTY_WARNING_REOPEN_STALE_MS = 60_000;
+  $effect(() => {
+    if (!dropdownOpen || remoteScoped) return;
+    const pid = normalizeProviderId(activeBrowseProviderId || preferredBrowseProviderId);
+    if (!pid) return;
+    const entry = untrack(() => $providerCatalogs$[pid]);
+    const request = untrack(() => $providerRequests$[pid]);
+    if (!entry || entry.models.length > 0 || !entry.warning) return;
+    if (entry.warningKind === 'cli-missing' || entry.warningKind === 'prerequisite-missing') return;
+    if (request?.status === 'loading') return;
+    const fetchedAtMs = Date.parse(entry.fetchedAt);
+    if (!Number.isFinite(fetchedAtMs) || Date.now() - fetchedAtMs < EMPTY_WARNING_REOPEN_STALE_MS) {
+      return;
+    }
+    appStore.dispatch(providerModelsRequested(pid, 'background', workspaceId));
+  });
+
   // The "install Codex CLI" notice lives inside the open picker and only on
   // the Codex tab being browsed: it concerns Codex's list alone, so it must not
   // repeat under every closed picker or on other providers' tabs.
@@ -1858,6 +1927,12 @@
     if ($allProviderStaleFlags$[providerId] && hasCatalogModels(providerId)) return null;
     if ($allProviderWarningKinds$[providerId] !== 'cli-missing') return null;
     return createProviderWarningNotice(providerId, $allProviderWarnings$[providerId]);
+  });
+  const activeProviderAuthRequired = $derived.by(() => {
+    if (remoteScoped) return false;
+    const providerId = normalizeProviderId(activeBrowseProviderId || preferredBrowseProviderId);
+    if (!providerId) return false;
+    return activeProviderWarningKind === 'auth-required';
   });
   // The notice restates the catalog's fallback warning, so drop the generic
   // row for it; a request error on the same provider still gets its own row.
@@ -2138,7 +2213,7 @@
   const lockedButtonTitle = $derived(
     isGuestLocked
       ? m.chat_modelPicker_guestLocked_title()
-      : remoteLocation
+      : remoteLocation && !remoteLocation.host
         ? m.chat_modelPicker_remoteLocked_title({ machine: remoteLocation.name })
         : lockedTitle?.trim() ||
           m.chat_modelPicker_modelLocked_title({ model: triggerAccessibleLabel }),
@@ -2783,7 +2858,7 @@
         >{triggerLabel}</span
       >
       {#if remoteLocation}
-        {#if showMachine}
+        {#if showMachine && showsMachineChip(remoteLocation)}
           <span
             class="inline-flex min-w-[0.875rem]! max-w-28 shrink-[4] items-center gap-1 overflow-hidden text-subtle"
             aria-hidden="true"
@@ -2823,7 +2898,7 @@
         {/if}
         <span class="text-xs truncate">{triggerLabel}</span>
         {#if remoteLocation}
-          {#if showMachine}
+          {#if showMachine && showsMachineChip(remoteLocation)}
             <span
               class="inline-flex min-w-[0.875rem]! max-w-28 shrink-[4] items-center gap-1 overflow-hidden text-xs text-subtle"
               aria-hidden="true"
@@ -2979,14 +3054,38 @@
                 />
               </div>
               {#if warning === activeProviderIssue}
-                {@render providerDetailsLink(warning)}
+                <div class="flex shrink-0 items-center gap-2">
+                  {#if activeProviderAuthRequired && $canAdministerHost$ && displayGroups.length > 0}
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      data-testid="model-picker-login-button"
+                      onclick={handleAuthLogin}
+                    >
+                      {m.settings_providers_logIn()}
+                    </Button>
+                  {/if}
+                  {@render providerDetailsLink(warning)}
+                </div>
               {/if}
             </div>
           {/each}
         </div>
       {/if}
       {#if showProviderIssue && activeProviderIssue && !footerProviderWarnings.includes(activeProviderIssue)}
-        <div class="px-(--model-picker-gutter) py-2">
+        <div class="flex items-center gap-2 px-(--model-picker-gutter) py-2">
+          {#if activeProviderAuthRequired && $canAdministerHost$ && displayGroups.length > 0}
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              data-testid="model-picker-login-button"
+              onclick={handleAuthLogin}
+            >
+              {m.settings_providers_logIn()}
+            </Button>
+          {/if}
           {@render providerDetailsLink(activeProviderIssue)}
         </div>
       {/if}
@@ -3096,7 +3195,7 @@
             >{triggerLabel}</span
           >
           {#if remoteLocation}
-            {#if showMachine}
+            {#if showMachine && showsMachineChip(remoteLocation)}
               <span
                 class="inline-flex min-w-[0.875rem]! max-w-28 shrink-[4] items-center gap-1 overflow-hidden text-subtle"
                 aria-hidden="true"
@@ -3504,6 +3603,7 @@
           {hasNoAvailableProvider}
           hostManaged={!$canAdministerHost$}
           onOpenProviderSettings={openProviderSettings}
+          onLogin={activeProviderAuthRequired && $canAdministerHost$ ? handleAuthLogin : undefined}
           onRetry={handleRetry}
         />
       {/if}

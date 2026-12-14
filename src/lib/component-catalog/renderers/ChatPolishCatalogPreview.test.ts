@@ -8,7 +8,7 @@ import {
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { store as appStore } from '$store/renderer/store';
 import {
-  setClassicTranscript,
+  setCondensedConversation,
   setCollapseToolRuns,
 } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import ChatPolishCatalogPreview from './ChatPolishCatalogPreview.svelte';
@@ -24,7 +24,7 @@ describe('ChatPolishCatalogPreview', async () => {
   beforeAll(() => appStore.init());
   // The catalog renders the classic transcript paths.
   beforeEach(() => {
-    appStore.dispatch(setClassicTranscript(true));
+    appStore.dispatch(setCondensedConversation(false));
     appStore.dispatch(setCollapseToolRuns(false));
   });
   afterEach(cleanup);

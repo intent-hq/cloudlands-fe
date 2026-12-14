@@ -5,6 +5,7 @@ import {
   isAgentEndingRefusal,
   isLostRun,
   machineRunFailure,
+  machineRunFailureMessage,
   machineRunStatus,
   machineRunLocation,
   scriptLostReason,
@@ -79,6 +80,15 @@ describe('machineRunLocation', () => {
       name: 'Mac Studio (agent)',
       platform: 'macOS arm64',
       state: 'ready',
+    });
+  });
+
+  it("names the host for a run on the backend's own local runner", () => {
+    const runner = machine({ name: 'This computer (isolated)', localRunner: true });
+    const onRunner = agent({ nodeName: 'This computer (isolated)' });
+    expect(machineRunLocation(run, onRunner, runner, 'devbox')).toMatchObject({
+      name: 'devbox',
+      host: true,
     });
   });
 
@@ -224,5 +234,24 @@ describe('isAgentEndingRefusal', () => {
     expect(isAgentEndingRefusal('remote-script-not-owned: not yours')).toBe(false);
     expect(isAgentEndingRefusal('')).toBe(false);
     expect(isAgentEndingRefusal(undefined)).toBe(false);
+  });
+});
+
+describe('machineRunFailureMessage', () => {
+  const unreachable = {
+    success: false as const,
+    code: 'machine-unreachable' as const,
+    attempts: [],
+  };
+
+  it("names the host once when its own local runner can't be reached", () => {
+    const text = machineRunFailureMessage(unreachable, { name: 'devbox', host: true }, 'devbox');
+    expect(text.split('devbox')).toHaveLength(2);
+  });
+
+  it('names the backend and the machine for another machine', () => {
+    const text = machineRunFailureMessage(unreachable, { name: 'Mac Studio' }, 'devbox');
+    expect(text).toContain('devbox');
+    expect(text).toContain('Mac Studio');
   });
 });

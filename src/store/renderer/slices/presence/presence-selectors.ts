@@ -315,19 +315,46 @@ export const selectPresenceLiveDiscussionTyping = store.createSelector(
   (state) => state.presence.liveDiscussionTyping,
 );
 
+const EMPTY_PRESENCE_REPORT: PresenceReportParams = { focus: [], typing: null };
+let cachedOwnPresenceReport: {
+  workspaceId: string;
+  panels: unknown;
+  typing: PresenceReportParams['typing'];
+  discussionTyping: PresenceReportParams['discussionTyping'];
+  result: PresenceReportParams;
+} | null = null;
+
 /**
  * This window's own `presence.update` contribution: the current workspace
  * tab plus the agent / note each of its panels shows, and the typing target.
  * A hidden window contributes nothing at all.
  */
 export const selectOwnPresenceReport = store.createSelector((state): PresenceReportParams => {
-  if (!state.presence.windowVisible) return { focus: [], typing: null };
+  if (!state.presence.windowVisible) return EMPTY_PRESENCE_REPORT;
   const workspaceId = state.tabState.currentTabId;
-  if (!workspaceId) return { focus: [], typing: null };
+  if (!workspaceId) return EMPTY_PRESENCE_REPORT;
+  const panels = state.panelLayout.byWorkspaceId[workspaceId]?.panels;
+  const rawDiscussionTyping = state.presence.ownDiscussionTyping;
+  const discussionTyping =
+    rawDiscussionTyping &&
+    discussionKey(rawDiscussionTyping.workspaceId, rawDiscussionTyping.conversationId) ===
+      selectDiscussionTypingTarget.select(state)
+      ? rawDiscussionTyping
+      : undefined;
+  const typing = state.presence.ownTyping;
+  if (
+    cachedOwnPresenceReport &&
+    cachedOwnPresenceReport.workspaceId === workspaceId &&
+    cachedOwnPresenceReport.panels === panels &&
+    cachedOwnPresenceReport.typing === typing &&
+    cachedOwnPresenceReport.discussionTyping === discussionTyping
+  ) {
+    return cachedOwnPresenceReport.result;
+  }
   const focus: PresenceFocusItem[] = [{ workspaceId }];
-  const panels = state.panelLayout.byWorkspaceId[workspaceId]?.panels ?? {};
-  for (const panelId of Object.keys(panels).sort()) {
-    const panel = panels[panelId];
+  const panelMap = panels ?? {};
+  for (const panelId of Object.keys(panelMap).sort()) {
+    const panel = panelMap[panelId];
     const tab = panel.activeTabId
       ? panel.tabs.find((candidate) => candidate.id === panel.activeTabId)
       : undefined;
@@ -335,16 +362,13 @@ export const selectOwnPresenceReport = store.createSelector((state): PresenceRep
     if (tab.type === 'agent' && tab.agentId) focus.push({ workspaceId, agentId: tab.agentId });
     else if (tab.type === 'note' && tab.noteId) focus.push({ workspaceId, noteId: tab.noteId });
   }
-  const discussionTyping = state.presence.ownDiscussionTyping;
-  return {
+  const result: PresenceReportParams = {
     focus,
-    typing: state.presence.ownTyping,
-    ...(discussionTyping &&
-    discussionKey(discussionTyping.workspaceId, discussionTyping.conversationId) ===
-      selectDiscussionTypingTarget.select(state)
-      ? { discussionTyping }
-      : {}),
+    typing,
+    ...(discussionTyping ? { discussionTyping } : {}),
   };
+  cachedOwnPresenceReport = { workspaceId, panels, typing, discussionTyping, result };
+  return result;
 });
 
 /** `selectOwnPresenceReport` serialized, so a selector channel fires only on real change. */

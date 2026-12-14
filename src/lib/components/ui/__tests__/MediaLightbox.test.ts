@@ -8,6 +8,7 @@ const transitionMocks = vi.hoisted(() => ({
 
 vi.mock('svelte/transition', () => ({ fade: transitionMocks.fade }));
 
+import { windowScrimColors } from '$lib/utils/window-scrim';
 import MediaLightboxHarness from './MediaLightbox.test-harness.svelte';
 
 describe('MediaLightbox', () => {
@@ -61,6 +62,18 @@ describe('MediaLightbox', () => {
     } else {
       expect(screen.getByRole('dialog', { name: 'Media preview' })).toBeTruthy();
     }
+  });
+
+  it('is a window scrim while open, and stops when it closes', async () => {
+    render(MediaLightboxHarness);
+    expect(windowScrimColors()).toHaveLength(0);
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Open media' }));
+    await screen.findByRole('dialog', { name: 'Media preview' });
+    await waitFor(() => expect(windowScrimColors()).toHaveLength(1));
+
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(windowScrimColors()).toHaveLength(0);
   });
 
   it('stays open when Escape only leaves element full screen', async () => {

@@ -25,6 +25,7 @@ import {
   selectPrincipalSnapshot,
   selectPrincipalRevoked,
   selectPrincipalActionContext,
+  selectGuestBrowserTabsSupported,
 } from '../principal/principal-selectors';
 import type {
   WorkflowStage,
@@ -284,6 +285,16 @@ const selectWorkspaceManagementVisible = store.createSelector<[wsId: string], bo
 /** Compatibility name for existing workspace-management consumers. */
 export const selectIsWorkspaceCollaborator = store.createSelector<[wsId: string], boolean>(
   (state, wsId) => selectWorkspaceActionContext.select(state, wsId) === null,
+);
+
+/**
+ * The current user may open and drive browser tabs in this workspace: owners
+ * always; collaborators only when the daemon advertises `guestBrowserTabs: 1`.
+ */
+export const selectCanUseWorkspaceBrowser = store.createSelector<[wsId: string], boolean>(
+  (state, wsId) =>
+    !selectIsWorkspaceCollaborator.select(state, wsId) ||
+    selectGuestBrowserTabsSupported.select(state),
 );
 
 export const selectHidesOwnerWorkspaceActions = store.createSelector<[wsId: string], boolean>(

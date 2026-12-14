@@ -4,6 +4,7 @@
 // rule stays silent, reportUnusedDisableDirectives fails lint on a needed exception.
 import { Linter } from 'eslint';
 import { describe, expect, it } from 'vitest';
+import noBareSelectorMock from './no-bare-selector-mock.js';
 import noClassNameAssertionsInTests from './no-class-name-assertions-in-tests.js';
 import noFixedWaitTimeoutInTests from './no-fixed-wait-timeout-in-tests.js';
 import noHoverThenClickInCt from './no-hover-then-click-in-ct.js';
@@ -55,6 +56,14 @@ const cases = [
     filename: 'src/features/example/__tests__/example.test.ts',
     prelude: '',
     offending: "readFileSync('../Foo.svelte', 'utf8');",
+  },
+  {
+    name: 'no-bare-selector-mock',
+    rule: noBareSelectorMock,
+    filename: 'src/features/example/__tests__/example.test.ts',
+    prelude: '',
+    offending:
+      "vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (o) => ({ ...(await o()), selectX: () => ({ subscribe: () => () => {} }) }));",
   },
   {
     name: 'require-host-scoped-settings-write',

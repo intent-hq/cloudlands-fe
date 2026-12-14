@@ -60,12 +60,27 @@ function deriveInteractionEvents(state: StoreState, workspaceId: string): Intera
   );
 }
 
+const EMPTY_GRAPH_TIME = '1970-01-01T00:00:00.000Z';
+
 function deriveCurrentTime(events: InteractionEvent[]): string {
-  if (events.length === 0) return new Date().toISOString();
+  if (events.length === 0) return EMPTY_GRAPH_TIME;
   return new Date(
     Math.max(...events.map((event) => new Date(event.timestamp).getTime())),
   ).toISOString();
 }
+
+const graphStateCache = new Map<
+  string,
+  {
+    workspaceEvents: unknown;
+    changesWorkspace: unknown;
+    agentStats: unknown;
+    workspaceAgents: unknown;
+    agentSessionsById: unknown;
+    workspaceNotes: unknown;
+    result: GraphState;
+  }
+>();
 
 // ============================================================================
 // Graph state selector — the main computed value
@@ -76,6 +91,25 @@ function deriveCurrentTime(events: InteractionEvent[]): string {
  * This replaces the $derived computeGraphState from the old Svelte store.
  */
 export const selectGraphState = store.createSelector((state, workspaceId: string): GraphState => {
+  const workspaceEvents = state.workspaceEvents?.byWorkspaceId?.[workspaceId];
+  const changesWorkspace = state.changes?.byWorkspaceId?.[workspaceId];
+  const agentStats = state.changes?.agentStats;
+  const workspaceAgents = state.workspaceAgents?.byWorkspaceId?.[workspaceId];
+  const agentSessionsById = state.agentSessions?.byAgentId;
+  const workspaceNotes = state.workspaceNotes?.byWorkspaceId?.[workspaceId];
+  const cached = graphStateCache.get(workspaceId);
+  if (
+    cached &&
+    cached.workspaceEvents === workspaceEvents &&
+    cached.changesWorkspace === changesWorkspace &&
+    cached.agentStats === agentStats &&
+    cached.workspaceAgents === workspaceAgents &&
+    cached.agentSessionsById === agentSessionsById &&
+    cached.workspaceNotes === workspaceNotes
+  ) {
+    return cached.result;
+  }
+
   const events = deriveInteractionEvents(state, workspaceId);
   const currentTime = deriveCurrentTime(events);
   const fileChanges: FileLineChange[] = selectWorkspaceFileChanges.select(state, workspaceId);
@@ -95,7 +129,18 @@ export const selectGraphState = store.createSelector((state, workspaceId: string
     }
   }
 
-  return computeGraphState(events, agents, currentTime, true, fileChanges, state, notesMap);
+  const result = computeGraphState(events, agents, currentTime, true, fileChanges, state, notesMap);
+  if (graphStateCache.size >= 32) graphStateCache.clear();
+  graphStateCache.set(workspaceId, {
+    workspaceEvents,
+    changesWorkspace,
+    agentStats,
+    workspaceAgents,
+    agentSessionsById,
+    workspaceNotes,
+    result,
+  });
+  return result;
 });
 
 // ============================================================================

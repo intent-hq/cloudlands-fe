@@ -54,6 +54,18 @@ export interface CanonicalAgentStatusFields extends AgentNodeFields {
    */
   stopReasonTimestamp?: string | null;
   /**
+   * Machine-readable failure classification code accompanying `stopReason`
+   * on terminal-failure `agent:status-changed` events (currently
+   * `"quota-exceeded"`), or explicit `null` when `stopReason` is cleared.
+   * Omitted on older daemons and unrelated status transitions.
+   */
+  stopReasonErrorCode?: string | null;
+  /**
+   * Provider identifier attributed to `stopReasonErrorCode` on
+   * `agent:status-changed`, or explicit `null` when cleared.
+   */
+  stopReasonProviderId?: string | null;
+  /**
    * Derived corrupted/poisoned-session flag (monorepo#940). Present (`true`)
    * only on the terminal-failure `agent:status-changed` when the failure
    * classifies as session-fatal; omitted otherwise (absent ≠ present-false on

@@ -1,4 +1,5 @@
 import type { Locator } from '@playwright/test';
+import type { AgentMessage } from '$shared/types';
 import { expect, test } from '../../../../test/ct-test';
 import { failOnConsoleErrors } from '../../../../test/ct-console-errors';
 import ChatPanelComposerGeometryHost from './ChatPanelComposerGeometryHost.svelte';
@@ -238,4 +239,349 @@ test('supports copy, search from selection, bare Enter/click submit, preview cli
   await expect(editor).toContainText('/explain this');
   await expect(editor).toContainText(`> ${secondSnippet}`);
   await expect(editor).toContainText('Also check this');
+});
+
+async function selectAcrossLocators(
+  startLocator: Locator,
+  endLocator: Locator,
+  endSnippet: string,
+) {
+  const startHandle = await startLocator.elementHandle();
+  const endHandle = await endLocator.elementHandle();
+  if (!startHandle || !endHandle) {
+    throw new Error('Could not resolve locators for cross-element selection');
+  }
+  await startLocator.page().evaluate(
+    ({ startEl, endEl, target }) => {
+      const startWalker = document.createTreeWalker(startEl, NodeFilter.SHOW_TEXT);
+      const startNode = startWalker.nextNode();
+      if (!startNode) throw new Error('Start element has no text node');
+
+      const endWalker = document.createTreeWalker(endEl, NodeFilter.SHOW_TEXT);
+      let endNode: Node | null = null;
+      let endOffset = 0;
+      let node: Node | null;
+      while ((node = endWalker.nextNode())) {
+        const value = node.textContent ?? '';
+        const index = value.indexOf(target);
+        if (index !== -1) {
+          endNode = node;
+          endOffset = index + target.length;
+          break;
+        }
+      }
+      if (!endNode) throw new Error(`End substring not found: ${target}`);
+
+      const range = document.createRange();
+      range.setStart(startNode, 0);
+      range.setEnd(endNode, endOffset);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    },
+    { startEl: startHandle, endEl: endHandle, target: endSnippet },
+  );
+  await startHandle.dispose();
+  await endHandle.dispose();
+}
+
+test('ignores UI chrome selections ("Worked for", "2 updates", collapsed tool rows) while allowing user messages, agent outputs, and mixed selections', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const baseTime = Date.parse('2026-08-23T12:00:00.000Z');
+  const at = (offsetMs: number) => new Date(baseTime + offsetMs).toISOString();
+  const turn = { turnStartedAt: at(0), turnEndedAt: at(12_000) };
+
+  const messages: AgentMessage[] = [
+    {
+      id: 'scope-user-1',
+      role: 'user',
+      timestamp: at(0),
+      metadata: { fromPrincipalId: 'local-user' },
+      contentBlocks: [{ type: 'text', text: 'Check the build and watch the pull requests.' }],
+    },
+    {
+      id: 'scope-assistant-1',
+      role: 'assistant',
+      timestamp: at(12_000),
+      metadata: turn,
+      contentBlocks: [
+        {
+          type: 'tool_use',
+          id: 'scope-tool-1',
+          name: 'bash',
+          input: { command: 'pnpm test:unit' },
+        },
+        {
+          type: 'tool_result',
+          tool_use_id: 'scope-tool-1',
+          content: 'stdout: all 42 unit tests passed cleanly',
+        },
+        {
+          type: 'tool_use',
+          id: 'scope-tool-2',
+          name: 'custom_probe',
+          input: { target: 'selection-scope' },
+        },
+        {
+          type: 'tool_result',
+          tool_use_id: 'scope-tool-2',
+          content: { status: 'raw payload value' },
+        },
+        {
+          type: 'text',
+          text: 'All checks are green and ready for review.',
+        },
+      ],
+    },
+    {
+      id: 'scope-wake-1',
+      role: 'user',
+      timestamp: at(20_000),
+      metadata: {
+        type: 'pr_monitor_wake',
+        repo: 'intent-hq/cloudlands-fe',
+        prNumber: 101,
+        reason: 'changed',
+        monitorId: 'monitor-101',
+        url: 'https://github.com/intent-hq/cloudlands-fe/pull/101',
+      },
+      contentBlocks: [
+        {
+          type: 'text',
+          text: '[PR monitor intent-hq/cloudlands-fe#101] Checks updated: 4 passed.',
+        },
+      ],
+    },
+    {
+      id: 'scope-wake-1-reply',
+      role: 'assistant',
+      timestamp: at(25_000),
+      contentBlocks: [{ type: 'text', text: 'PR #101 checks passed.' }],
+    },
+    {
+      id: 'scope-wake-2',
+      role: 'user',
+      timestamp: at(30_000),
+      metadata: {
+        type: 'pr_monitor_wake',
+        repo: 'intent-hq/cloudlands-fe',
+        prNumber: 102,
+        reason: 'changed',
+        monitorId: 'monitor-102',
+        url: 'https://github.com/intent-hq/cloudlands-fe/pull/102',
+      },
+      contentBlocks: [
+        {
+          type: 'text',
+          text: '[PR monitor intent-hq/cloudlands-fe#102] Review approved.',
+        },
+      ],
+    },
+    {
+      id: 'scope-wake-2-reply',
+      role: 'assistant',
+      timestamp: at(35_000),
+      contentBlocks: [{ type: 'text', text: 'PR #102 was approved.' }],
+    },
+  ];
+
+  const component = await mount(ChatPanelComposerGeometryHost, {
+    hooksConfig,
+    props: {
+      width: 660,
+      height: 700,
+      fullTranscript: false,
+      submissionSupport: true,
+      messages,
+    },
+  });
+  await page.evaluate(() => document.fonts.ready);
+
+  const popover = page.getByTestId('chat-selection-quote-popover');
+  const quotePreview = page.getByTestId('chat-selection-quote-preview');
+
+  const workedButton = component.getByTestId('response-group-disclosure').first();
+  await expect(workedButton).toBeVisible();
+  await expect(workedButton).toContainText('Worked for');
+
+  const updatesButton = component.getByTestId('request-background-more-toggle');
+  await expect(updatesButton).toBeVisible();
+  await expect(updatesButton).toContainText('2 updates');
+
+  // Selecting only "Worked for" UI chrome does NOT open the comment popover.
+  await selectSubstring(workedButton, 'Worked for');
+  await expect(popover).toHaveCount(0);
+  expect(await page.evaluate(() => CSS.highlights?.has('chat-quote-selection') ?? false)).toBe(
+    false,
+  );
+
+  // Selecting only "2 updates" UI chrome does NOT open the comment popover.
+  await selectSubstring(updatesButton, '2 updates');
+  await expect(popover).toHaveCount(0);
+  expect(await page.evaluate(() => CSS.highlights?.has('chat-quote-selection') ?? false)).toBe(
+    false,
+  );
+
+  // Selecting user message text DOES open the comment popover.
+  const userMessage = component.locator('[data-message-id="scope-user-1"]');
+  await selectSubstring(userMessage, 'watch the pull requests');
+  await expect(popover).toBeVisible();
+  await expect(quotePreview).toContainText('watch the pull requests');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+
+  // Selecting assistant output text DOES open the comment popover.
+  const assistantMessage = component.locator('[data-message-id="scope-assistant-1"]');
+  await selectSubstring(assistantMessage, 'ready for review');
+  await expect(popover).toBeVisible();
+  await expect(quotePreview).toContainText('ready for review');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+
+  // A mixed selection starting on "Worked for" and ending inside assistant text IS allowed.
+  await selectAcrossLocators(workedButton, assistantMessage, 'All checks are green');
+  await expect(popover).toBeVisible();
+  await expect(quotePreview).toContainText('All checks are green');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+
+  // Expanding "Worked for": collapsed tool summary row is NOT commentable, expanded tool output IS,
+  // and generated ToolDetails headings (e.g. "Input" / "Result") are NOT commentable.
+  await workedButton.click();
+  const toolSummary = component.getByTestId('tool-call-summary').first();
+  await expect(toolSummary).toBeVisible();
+  await toolSummary.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
+  await expect(popover).toHaveCount(0);
+  expect(await page.evaluate(() => CSS.highlights?.has('chat-quote-selection') ?? false)).toBe(
+    false,
+  );
+
+  await component.getByTestId('tool-call-disclosure').first().click();
+  await expect(assistantMessage.getByText('all 42 unit tests passed cleanly')).toBeVisible();
+  await selectSubstring(assistantMessage, 'all 42 unit tests passed cleanly');
+  await expect(popover).toBeVisible();
+  await expect(quotePreview).toContainText('all 42 unit tests passed cleanly');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+
+  // Raw tool details (e.g. custom tool): generated "Input" / "Result" headings stay non-commentable
+  // while the payload text inside <pre> is commentable.
+  const rawToolDisclosure = component.getByTestId('tool-call-disclosure').nth(1);
+  await expect(rawToolDisclosure).toBeVisible();
+  await rawToolDisclosure.click();
+  const inputHeading = assistantMessage.locator('[data-tool-detail-section="input"] > div').first();
+  const outputHeading = assistantMessage
+    .locator('[data-tool-detail-section="output"] > div')
+    .first();
+  await expect(inputHeading).toBeVisible();
+  await expect(outputHeading).toBeVisible();
+  for (const heading of [inputHeading, outputHeading]) {
+    await heading.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+    await expect(popover).toHaveCount(0);
+  }
+
+  const resultPayload = assistantMessage.locator('[data-tool-detail-section="output"] pre').first();
+  await expect(resultPayload).toBeVisible();
+  await selectSubstring(resultPayload, 'raw payload value');
+  await expect(popover).toBeVisible();
+  await expect(quotePreview).toContainText('raw payload value');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+});
+
+test('allows commenting on suggested prompts while rejecting shortcut hints', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(ChatPanelComposerGeometryHost, {
+    hooksConfig,
+    props: {
+      width: 660,
+      height: 700,
+      suggestions: true,
+      submissionSupport: true,
+    },
+  });
+  await page.evaluate(() => document.fonts.ready);
+
+  const popover = page.getByTestId('chat-selection-quote-popover');
+  const quotePreview = page.getByTestId('chat-selection-quote-preview');
+  const promptText = component.locator('[data-suggested-prompt-text]').first();
+  await expect(promptText).toBeVisible();
+  await expect(promptText).toContainText('Review the layout.');
+
+  // Selecting suggested prompt text opens the comment popover without sending the prompt.
+  await selectSubstring(promptText, 'Review the layout.');
+  await expect(popover).toBeVisible();
+  await expect(quotePreview).toContainText('Review the layout.');
+  await expect(component.locator('[data-message-role="user"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+
+  // Selecting only a shortcut hint (<kbd>) does NOT open the comment popover.
+  const hint = component.locator('[data-suggested-prompt-hint]').first();
+  if ((await hint.count()) > 0) {
+    await hint.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+    await expect(popover).toHaveCount(0);
+  }
+});
+
+test('allows commenting on agent discussion-request reason text while ignoring its notice title', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const component = await mount(ChatPanelComposerGeometryHost, {
+    hooksConfig,
+    props: {
+      width: 660,
+      height: 700,
+      historyNotice: 'discussion-request',
+      submissionSupport: true,
+    },
+  });
+  await page.evaluate(() => document.fonts.ready);
+
+  const popover = page.getByTestId('chat-selection-quote-popover');
+  const quotePreview = page.getByTestId('chat-selection-quote-preview');
+  const noticeLabel = component.locator('[data-chat-notice-label]').first();
+  const noticeReason = component.locator('[data-chat-notice-reason]').first();
+  await expect(noticeReason).toBeVisible();
+
+  await noticeLabel.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
+  await expect(popover).toHaveCount(0);
+
+  await selectSubstring(noticeReason, 'Native accessibility checks');
+  await expect(popover).toBeVisible();
+  await expect(quotePreview).toContainText('Native accessibility checks');
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
 });

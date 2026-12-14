@@ -95,12 +95,27 @@ function uniqueIds(ids: readonly string[]): string[] {
   return [...new Set(ids.filter(Boolean))];
 }
 
+const EMPTY_SESSIONS_KEY = {};
+const subscriptionLaneCache = new WeakMap<
+  AgentSubscriptionUIEntry,
+  WeakMap<object, AgentSubscriptionLane>
+>();
+
 /** Store-backed agent lane used even when the subscription card body is unmounted. */
 export const selectAgentSubscriptionLane = store.createSelector<
   [workspaceId: string, agentId: string],
   AgentSubscriptionLane
 >((state, workspaceId, agentId) => {
   const entry = selectEntry.select(state, workspaceId, agentId);
+  const sessionsKey = state.agentSessions?.byAgentId ?? EMPTY_SESSIONS_KEY;
+  let bySessions = subscriptionLaneCache.get(entry);
+  if (!bySessions) {
+    bySessions = new WeakMap();
+    subscriptionLaneCache.set(entry, bySessions);
+  }
+  const existing = bySessions.get(sessionsKey);
+  if (existing) return existing;
+
   const participantIds: string[] = [];
   const seenIds = new Set<string>();
   const addIds = (ids: readonly string[]) => {
@@ -163,7 +178,7 @@ export const selectAgentSubscriptionLane = store.createSelector<
       (a, b) => priority(a) - priority(b) || (sourceIndex.get(a) ?? 0) - (sourceIndex.get(b) ?? 0),
     );
 
-  return {
+  const result: AgentSubscriptionLane = {
     // A pending first read stays hidden so the footer does not flash "Loading"
     // and vanish on every chat open; a failed read stays visible for its error.
     visible:
@@ -174,6 +189,8 @@ export const selectAgentSubscriptionLane = store.createSelector<
     count: activeIds.length,
     participantAgentIds: activeIds,
   };
+  bySessions.set(sessionsKey, result);
+  return result;
 });
 
 /** Per-source footer state; `ready` plus no rows is authoritative empty. */

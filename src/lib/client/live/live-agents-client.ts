@@ -33,6 +33,19 @@ import type {
 import type { AgentPermissionPolicy, QueuedMessage } from '$shared/types/agent-session';
 import type { MessageBlockImageReference } from '$shared/types/wire-image-block';
 import type {
+  CondensedGroupHeadersOptions,
+  CondensedGroupHeadersPage,
+  CondensedGroupMessagesOptions,
+  CondensedGroupMessagesPage,
+  CondensedTimelinePage,
+  CondensedTimelineRequestOptions,
+} from '$shared/types/condensed-timeline';
+import {
+  normalizeCondensedGroupHeadersPage,
+  normalizeCondensedGroupMessagesPage,
+  normalizeCondensedTimelinePage,
+} from './condensed-timeline-reconciler';
+import type {
   AgentCancelDeleteResult,
   AgentCreateRequest,
   AgentDeleteResult,
@@ -416,6 +429,71 @@ export class LiveAgentsClient implements AgentsClient {
       nextToken: typeof result.nextToken === 'string' ? result.nextToken : null,
       prevToken: typeof result.prevToken === 'string' ? result.prevToken : null,
     };
+  }
+
+  async getCondensedTimeline(
+    agentId: string,
+    options?: CondensedTimelineRequestOptions,
+  ): Promise<CondensedTimelinePage> {
+    const params: Record<string, unknown> = {
+      agentId,
+      ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
+      ...(options?.limit !== undefined ? { limit: options.limit } : {}),
+      ...(options?.nextToken !== undefined ? { nextToken: options.nextToken } : {}),
+      ...(options?.aroundMessageId !== undefined
+        ? { aroundMessageId: options.aroundMessageId }
+        : {}),
+      ...(options?.aroundSeq !== undefined ? { aroundSeq: options.aroundSeq } : {}),
+      ...(options?.includeInProgress !== undefined
+        ? { includeInProgress: options.includeInProgress }
+        : {}),
+    };
+    const result = await backendRequest<unknown>('agent.getCondensedTimeline', params);
+    return normalizeCondensedTimelinePage(result, agentId);
+  }
+
+  async getCondensedGroupHeaders(
+    agentId: string,
+    startSeq: number,
+    endSeq: number,
+    options?: CondensedGroupHeadersOptions,
+  ): Promise<CondensedGroupHeadersPage> {
+    const params: Record<string, unknown> = {
+      agentId,
+      startSeq,
+      endSeq,
+      detail: 'headers',
+      ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
+      ...(options?.limit !== undefined ? { limit: options.limit } : {}),
+      ...(options?.nextToken !== undefined ? { nextToken: options.nextToken } : {}),
+      ...(options?.aroundMessageId !== undefined
+        ? { aroundMessageId: options.aroundMessageId }
+        : {}),
+      ...(options?.includeBookkeeping !== undefined
+        ? { includeBookkeeping: options.includeBookkeeping }
+        : {}),
+    };
+    const result = await backendRequest<unknown>('agent.getCondensedGroup', params);
+    return normalizeCondensedGroupHeadersPage(result, agentId, startSeq, endSeq);
+  }
+
+  async getCondensedGroupMessages(
+    agentId: string,
+    startSeq: number,
+    endSeq: number,
+    options?: CondensedGroupMessagesOptions,
+  ): Promise<CondensedGroupMessagesPage> {
+    const params: Record<string, unknown> = {
+      agentId,
+      startSeq,
+      endSeq,
+      detail: 'messages',
+      ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
+      ...(options?.limit !== undefined ? { limit: options.limit } : {}),
+      ...(options?.nextToken !== undefined ? { nextToken: options.nextToken } : {}),
+    };
+    const result = await backendRequest<unknown>('agent.getCondensedGroup', params);
+    return normalizeCondensedGroupMessagesPage(result, agentId, startSeq, endSeq);
   }
 
   // One FULL content block by id (`agent.getMessageBlock`, §5.5) — the

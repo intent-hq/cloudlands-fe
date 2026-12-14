@@ -1,5 +1,7 @@
+import { deepEqual } from 'fast-equals';
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
 import { m } from '$shared/paraglide/messages.js';
+import { getLocale } from '$shared/paraglide/runtime.js';
 import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
 import type {
   MachineOrderRow,
@@ -97,6 +99,16 @@ export const selectMachineStrategySaving = store.createSelector(
   (state) => state.remoteMachines.strategySaving !== null,
 );
 
+/** Per-runner role controls show: ordered list shows and backend advertises `machineRoles: 1`. */
+export const selectMachineRolesVisible = store.createSelector(
+  (state) => selectMachineOrderVisible.select(state) && state.remoteMachines.machineRoles === true,
+);
+
+/** In-flight `remoteMachines.setRole` saves, keyed by `machineOrderId(row)`. */
+export const selectMachineRoleSaving = store.createSelector(
+  (state) => state.remoteMachines.roleSaving,
+);
+
 /** A reorder is in flight. */
 export const selectMachineOrderSaving = store.createSelector(
   (state) => state.remoteMachines.orderSaving !== null,
@@ -164,6 +176,17 @@ export const selectRemoteMachine = store.createSelector(
 );
 
 /**
+ * The current host's label when `machineId` names its own local runner, which
+ * is shown as the host itself; null for any other machine.
+ */
+export const selectLocalRunnerHostLabel = store.createSelector(
+  (state, machineId?: string): string | null =>
+    machineId && state.remoteMachines.machines[machineId]?.localRunner
+      ? selectCurrentBackendLabel.select(state)
+      : null,
+);
+
+/**
  * Whether the backend lets a remote agent switch its model (see
  * `remoteModelSwitchSupport`). Reads the profile list's Default rows when
  * the catalog alone can't tell.
@@ -217,6 +240,25 @@ function backendHostPlatform(state: Parameters<typeof selectCurrentBackendLabel.
   return connection?.hostOs ? { os: connection.hostOs, arch: connection.hostArch } : undefined;
 }
 
+let cachedStartOnRows: {
+  orchestrator: boolean;
+  connections: unknown;
+  machines: unknown;
+  remoteSupported: unknown;
+  cloudMachines: unknown;
+  providerSettings: unknown;
+  providerCatalog: unknown;
+  hostExecution: unknown;
+  principal: unknown;
+  daemonHealth: unknown;
+  workspaceEvents: unknown;
+  orderVisible: boolean;
+  order: unknown;
+  strategy: MachineStrategy | null;
+  locale: string;
+  result: StartOnOption[];
+} | null = null;
+
 /**
  * The backend first (by its label), then each runner available to it, usable
  * or not; in the stored order with `machineOrder: 1`. An orchestrator has no
@@ -225,19 +267,81 @@ function backendHostPlatform(state: Parameters<typeof selectCurrentBackendLabel.
  */
 export const selectStartOnRows = store.createSelector((state): StartOnOption[] => {
   const orchestrator = selectIsOrchestratorBackend.select(state);
+  const connections = state.connections;
+  const machines = state.remoteMachines?.machines;
+  const remoteSupported = state.remoteMachines?.supported;
+  const cloudMachines = state.cloudMachines;
+  const providerSettings = state.providerSettings;
+  const providerCatalog = state.providerCatalog;
+  const hostExecution = state.hostExecution;
+  const principal = state.principal;
+  const daemonHealth = state.daemonHealth;
+  const workspaceEvents = state.workspaceEvents;
+  const orderVisible = selectMachineOrderVisible.select(state);
+  const order = state.remoteMachines?.order;
+  const strategy = selectMachineStrategy.select(state);
+  const locale = getLocale();
+
+  if (
+    cachedStartOnRows &&
+    cachedStartOnRows.orchestrator === orchestrator &&
+    cachedStartOnRows.connections === connections &&
+    cachedStartOnRows.machines === machines &&
+    cachedStartOnRows.remoteSupported === remoteSupported &&
+    cachedStartOnRows.cloudMachines === cloudMachines &&
+    cachedStartOnRows.providerSettings === providerSettings &&
+    cachedStartOnRows.providerCatalog === providerCatalog &&
+    cachedStartOnRows.hostExecution === hostExecution &&
+    cachedStartOnRows.principal === principal &&
+    cachedStartOnRows.daemonHealth === daemonHealth &&
+    cachedStartOnRows.workspaceEvents === workspaceEvents &&
+    cachedStartOnRows.orderVisible === orderVisible &&
+    cachedStartOnRows.order === order &&
+    cachedStartOnRows.strategy === strategy &&
+    cachedStartOnRows.locale === locale
+  ) {
+    return cachedStartOnRows.result;
+  }
+
+  const backendLabel = selectCurrentBackendLabel.select(state);
+  const backendPlatform = backendHostPlatform(state);
   const options = startOnOptions({
-    backendLabel: selectCurrentBackendLabel.select(state),
-    backendPlatform: backendHostPlatform(state),
+    backendLabel,
+    backendPlatform,
     machines: selectStartOnMachines.select(state),
     cloud: startOnCloud(state),
     orchestrator,
   });
-  if (!selectMachineOrderVisible.select(state)) return options;
-  // With `machineOrder: 1` the rows follow the user's ordered runner list.
-  return withStartOnAuto(
-    sortByMachineOrder(options, selectMachineOrder.select(state)),
-    selectMachineStrategy.select(state) === 'leastBusy',
-  );
+  const next = !orderVisible
+    ? options
+    : // With `machineOrder: 1` the rows follow the user's ordered runner list.
+      withStartOnAuto(
+        sortByMachineOrder(options, selectMachineOrder.select(state)),
+        strategy === 'leastBusy',
+      );
+  const result =
+    cachedStartOnRows && deepEqual(cachedStartOnRows.result, next)
+      ? cachedStartOnRows.result
+      : next;
+  cachedStartOnRows = {
+    orchestrator,
+    connections,
+    machines,
+    remoteSupported,
+    cloudMachines,
+    providerSettings,
+    providerCatalog,
+    hostExecution,
+    principal,
+    daemonHealth,
+    workspaceEvents,
+    orderVisible,
+    order,
+    strategy,
+    locale,
+    result,
+  };
+  return result;
 });
 
 /** `selectStartOnRows`; empty while hidden. */

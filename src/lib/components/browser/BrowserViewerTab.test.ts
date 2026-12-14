@@ -3,6 +3,7 @@ import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { m } from '$shared/paraglide/messages.js';
 import BrowserViewerTab from './BrowserViewerTab.svelte';
+import { GuestNavigationRefusedError } from '$lib/utils/browser-guest-navigation';
 
 const CANONICAL = 'https://intentapp.dev/docs';
 const host = { name: 'office-linux', connected: true };
@@ -55,6 +56,37 @@ describe('BrowserViewerTab', () => {
     expect(loadURL).toHaveBeenCalledWith('http://localhost:9876/remote-only');
     expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenCalledWith('http://localhost:9876/remote-only');
+  });
+
+  it('shows the guest notice inline when the guest navigation is refused, and dismisses it', async () => {
+    const { onNavigate, emit } = mountViewer();
+    await emit('dom-ready');
+    await emit('did-navigate', { url: CANONICAL });
+    await emit('did-stop-loading');
+    onNavigate.mockRejectedValueOnce(new GuestNavigationRefusedError('http://10.0.0.5:8080/'));
+
+    await submitAddress('http://10.0.0.5:8080/');
+    await vi.waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+    expect(onNavigate).toHaveBeenCalledWith('http://10.0.0.5:8080/');
+
+    await fireEvent.click(
+      screen.getByRole('button', { name: m.browser_viewer_guestNavigateRefused_backLabel() }),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('does not show the guest notice for other host rejections', async () => {
+    const { onNavigate, emit } = mountViewer();
+    await emit('dom-ready');
+    await emit('did-navigate', { url: CANONICAL });
+    await emit('did-stop-loading');
+    onNavigate.mockRejectedValueOnce(new Error('host refused'));
+
+    await submitAddress('https://intentapp.dev/settings');
+    await tick();
+    await Promise.resolve();
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('does not forward the navigations of its own address-bar load', async () => {
@@ -147,5 +179,147 @@ describe('BrowserViewerTab', () => {
 
     expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenCalledWith(`${CANONICAL}#install`);
+  });
+
+  it('shows a load error overlay with script restart recovery on did-fail-load and clears it on navigation', async () => {
+    const onRestart = vi.fn();
+    const { container } = render(BrowserViewerTab, {
+      props: {
+        url: 'http://127.0.0.1:53980/wiki',
+        host,
+        scriptRecovery: {
+          scriptId: 'dev',
+          name: 'dev',
+          running: false,
+          busy: false,
+          onRestart,
+        },
+      },
+    });
+    const guest = container.querySelector('webview') as HTMLElement & {
+      loadURL: ReturnType<typeof vi.fn>;
+    };
+    Object.assign(guest, {
+      loadURL: vi.fn().mockResolvedValue(undefined),
+      canGoBack: () => false,
+      canGoForward: () => false,
+      setAudioMuted: vi.fn(),
+    });
+
+    guest.dispatchEvent(
+      Object.assign(new Event('did-fail-load'), {
+        isMainFrame: true,
+        errorCode: -102,
+        errorDescription: 'ERR_CONNECTION_REFUSED',
+        validatedURL: 'http://127.0.0.1:53980/wiki',
+      }),
+    );
+    await tick();
+
+    expect(container.querySelector('[data-browser-load-error]')).not.toBeNull();
+    expect(
+      screen.getByText(m.browser_embedded_localhostRefusedPort_error({ port: '53980' })),
+    ).toBeTruthy();
+
+    const restartBtn = container.querySelector(
+      '[data-browser-restart-script="dev"]',
+    ) as HTMLElement;
+    expect(restartBtn).not.toBeNull();
+    await fireEvent.click(restartBtn);
+    expect(onRestart).toHaveBeenCalledOnce();
+
+    guest.dispatchEvent(
+      Object.assign(new Event('did-navigate'), { url: 'http://127.0.0.1:53980/wiki' }),
+    );
+    await tick();
+    expect(container.querySelector('[data-browser-load-error]')).toBeNull();
+  });
+
+  it('shows the requested loopback port on load failure and forwards requestedUrl on retry instead of the ephemeral tunnel port', async () => {
+    const onNavigate = vi.fn().mockResolvedValue(undefined);
+    const { container } = render(BrowserViewerTab, {
+      props: {
+        url: 'http://127.0.0.1:55481/wiki',
+        requestedUrl: 'http://localhost:4321/wiki',
+        host,
+        onNavigate,
+      },
+    });
+    const guest = container.querySelector('webview') as HTMLElement & {
+      loadURL: ReturnType<typeof vi.fn>;
+    };
+    const loadURL = vi.fn().mockResolvedValue(undefined);
+    Object.assign(guest, {
+      loadURL,
+      canGoBack: () => false,
+      canGoForward: () => false,
+      setAudioMuted: vi.fn(),
+    });
+
+    guest.dispatchEvent(
+      Object.assign(new Event('did-fail-load'), {
+        isMainFrame: true,
+        errorCode: -102,
+        errorDescription: 'ERR_CONNECTION_REFUSED',
+        validatedURL: 'http://127.0.0.1:55481/wiki',
+      }),
+    );
+    guest.dispatchEvent(new Event('did-stop-loading'));
+    await tick();
+
+    expect(
+      screen.getByText(m.browser_embedded_localhostRefusedPort_error({ port: '4321' })),
+    ).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: m.chat_shared_retry_label() }));
+    expect(onNavigate).toHaveBeenCalledWith('http://localhost:4321/wiki');
+  });
+
+  it('forwards the new port target when a restarted backing script changes ports', async () => {
+    const onNavigate = vi.fn().mockResolvedValue(undefined);
+    const { container, rerender } = render(BrowserViewerTab, {
+      props: {
+        url: 'http://127.0.0.1:55481/wiki',
+        requestedUrl: 'http://localhost:4321/wiki',
+        reloadToken: 0,
+        reloadTargetUrl: undefined as string | undefined,
+        host,
+        onNavigate,
+      },
+    });
+    const guest = container.querySelector('webview') as HTMLElement & {
+      loadURL: ReturnType<typeof vi.fn>;
+    };
+    const loadURL = vi.fn().mockResolvedValue(undefined);
+    Object.assign(guest, {
+      loadURL,
+      canGoBack: () => false,
+      canGoForward: () => false,
+      setAudioMuted: vi.fn(),
+    });
+
+    guest.dispatchEvent(
+      Object.assign(new Event('did-fail-load'), {
+        isMainFrame: true,
+        errorCode: -102,
+        errorDescription: 'ERR_CONNECTION_REFUSED',
+        validatedURL: 'http://127.0.0.1:55481/wiki',
+      }),
+    );
+    guest.dispatchEvent(new Event('did-stop-loading'));
+    await tick();
+
+    await rerender({
+      url: 'http://127.0.0.1:55481/wiki',
+      requestedUrl: 'http://localhost:4321/wiki',
+      reloadToken: 1,
+      reloadTargetUrl: 'http://localhost:4322/wiki',
+      host,
+      onNavigate,
+    });
+    await tick();
+
+    expect(onNavigate).toHaveBeenCalledWith('http://localhost:4322/wiki');
+    expect(loadURL).not.toHaveBeenCalled();
   });
 });

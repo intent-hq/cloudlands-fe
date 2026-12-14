@@ -38,7 +38,7 @@
   import SkillsSection from './sidebar/SkillsSection.svelte';
   import McpServersSection from './sidebar/McpServersSection.svelte';
   import WorkspaceAgentsList from './WorkspaceAgentsList.svelte';
-  import SidebarBrowserGroup from './SidebarBrowserGroup.svelte';
+  import SidebarBrowserRows from './SidebarBrowserRows.svelte';
   import WorkspaceShellList from './WorkspaceShellList.svelte';
   import VirtualizedFileTree from '../file-explorer/VirtualizedFileTree.svelte';
   import { LIST_LABELS_WORKSPACE, setupListLabelsPreview } from './list-labels.preview-fixtures';
@@ -266,36 +266,38 @@
         </div>
       {:else if card === 'Browsers'}
         <div class="px-3">
-          <SidebarBrowserGroup
-            group={{
-              ownerAgentId: null,
-              ownerName: null,
-              entries: [
-                {
-                  tab: {
-                    id: 'row-browser',
-                    type: 'browser',
-                    title: 'Interface reference',
-                    browserUrl: 'https://example.test/reference',
-                    closable: true,
-                  },
-                  panelId: 'fixture-panel',
-                  active: true,
-                  hidden: false,
+          <SidebarBrowserRows
+            entries={[
+              {
+                tab: {
+                  id: 'row-browser',
+                  type: 'browser',
+                  title: 'Interface reference',
+                  browserUrl: 'https://example.test/reference',
+                  closable: true,
                 },
-                {
-                  tab: {
-                    id: 'row-browser-hidden',
-                    type: 'browser',
-                    title: 'A deliberately long hidden browser page title',
-                    browserUrl: 'https://example.test/hidden',
-                    closable: true,
-                  },
-                  active: false,
-                  hidden: true,
+                panelId: 'fixture-panel',
+                active: true,
+                hidden: false,
+                ownerAgentId: null,
+                ownerName: null,
+              },
+              {
+                tab: {
+                  id: 'row-browser-hidden',
+                  type: 'browser',
+                  title: 'A deliberately long hidden browser page title',
+                  browserUrl: 'https://example.test/hidden',
+                  ownerAgentId: 'sidebar-row-agent-0',
+                  ownerAgentName: 'Interface reviewer',
+                  closable: true,
                 },
-              ],
-            }}
+                active: false,
+                hidden: true,
+                ownerAgentId: 'sidebar-row-agent-0',
+                ownerName: 'Interface reviewer',
+              },
+            ]}
             onOpenTab={(id) => (openedBrowser = id)}
             onRestoreTab={(id) => (openedBrowser = id)}
           />

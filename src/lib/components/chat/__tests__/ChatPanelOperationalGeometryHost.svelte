@@ -36,6 +36,8 @@
     replaceMessages,
     updateSession,
   } from '$store/renderer/slices/agent-session/agent-session-slice';
+  import { workspaceCatalogReceived } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
+  import { MOCK_PROVIDER_CATALOG } from '../../../../test/fixtures/provider-catalog.fixture';
   import {
     initializeLayout,
     setRestoreStatus,
@@ -45,7 +47,7 @@
   import { replaceAgentQueue } from '$store/renderer/slices/agent-queue/agent-queue-slice';
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
   import {
-    setClassicTranscript,
+    setCondensedConversation,
     setCollapseToolRuns,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { setAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
@@ -126,6 +128,16 @@
     failureRecovery?: {
       state: 'failed' | 'queued' | 'attempting' | 'recovered' | 'retired';
       error: string;
+      /** The live `agent:failed` error, when it differs from the saved stop reason. */
+      liveError?: string;
+      /** Provider the live failure reported as out of quota. */
+      quotaProviderId?: string;
+      /** Daemon-persisted failure classification code (survives reload). */
+      stopReasonErrorCode?: string | null;
+      /** Daemon-persisted provider attributed to `stopReasonErrorCode`. */
+      stopReasonProviderId?: string | null;
+      /** Enabled & authenticated providers to seed into the workspace catalog. */
+      catalogProviderIds?: string[];
     };
   } = $props();
   const setupCardFixture = untrack(() => setupCardOnly);
@@ -163,7 +175,7 @@
   const applyTranscriptMode = (condensed: boolean, groupToolRuns: boolean) => {
     // Like main, only opt in: the full transcript keeps the app's default tool-run grouping.
     if (groupToolRuns || condensed) store.dispatch(setCollapseToolRuns(true));
-    store.dispatch(setClassicTranscript(!condensed));
+    store.dispatch(setCondensedConversation(condensed));
   };
   untrack(() =>
     applyTranscriptMode(collapseIntermediateOutput || !fullTranscript, collapseToolRuns),
@@ -899,10 +911,40 @@
 
   $effect(() => {
     if (!failureRecovery) return;
-    const { state, error } = failureRecovery;
+    const {
+      state,
+      error,
+      liveError,
+      quotaProviderId,
+      stopReasonErrorCode,
+      stopReasonProviderId,
+      catalogProviderIds,
+    } = failureRecovery;
     untrack(() => {
       admitLegacyPrincipal();
+      if (catalogProviderIds && catalogProviderIds.length > 0) {
+        const catalogEntries = MOCK_PROVIDER_CATALOG.providers;
+        const providers = catalogEntries.filter((provider) =>
+          catalogProviderIds.includes(provider.id),
+        );
+        store.dispatch(
+          workspaceCatalogReceived(
+            workspaceId,
+            {
+              catalog: { ...MOCK_PROVIDER_CATALOG, providers },
+              readiness: Object.fromEntries(
+                catalogProviderIds.map((id) => [id, { available: true, authenticated: true }]),
+              ),
+              settings: [],
+              specialists: [],
+              enabledProviderIds: catalogProviderIds,
+            },
+            store.state.providerCatalog.workspaceEpoch ?? 0,
+          ),
+        );
+      }
       const active = state === 'attempting';
+      const cleared = active || state === 'recovered';
       store.dispatch(
         updateSession(agentId, {
           status: active
@@ -917,10 +959,23 @@
           turnInFlight: active,
           stopReason: state === 'recovered' ? 'end_turn' : error,
           stopReasonTimestamp: timestamp,
+          stopReasonErrorCode: cleared ? null : (stopReasonErrorCode ?? null),
+          stopReasonProviderId: cleared ? null : (stopReasonProviderId ?? null),
           retiredAt: state === 'retired' ? timestamp : undefined,
         }),
       );
       store.dispatch(chatErrorCleared(agentId));
+      if (liveError) {
+        store.dispatch(
+          chatSendFailed(
+            agentId,
+            liveError,
+            undefined,
+            undefined,
+            quotaProviderId ? { providerId: quotaProviderId } : undefined,
+          ),
+        );
+      }
       store.dispatch(
         replaceAgentQueue(
           agentId,

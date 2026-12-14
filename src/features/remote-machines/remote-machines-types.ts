@@ -46,6 +46,8 @@ export interface RemoteMachinesState {
   orderSaving: string | null;
   /** `client.hello` also advertises `machineStrategy: 1` (only with `machineOrder: 1`). */
   machineStrategy: boolean;
+  /** `client.hello` also advertises `machineRoles: 1` (only with `machineStrategy: 1` and `machineOrder: 1`). */
+  machineRoles: boolean;
   /** `client.hello` also advertises `machineTransfer: 1`. */
   machineTransfer: boolean;
   /**
@@ -56,6 +58,8 @@ export interface RemoteMachinesState {
   strategy: MachineStrategy | null;
   /** The id of the `remoteMachines.setStrategy` in flight, or null. */
   strategySaving: string | null;
+  /** In-flight `remoteMachines.setRole` save ids, keyed by `machineOrderId(row)`. */
+  roleSaving: Record<string, string>;
   /** The current backend's exposed machines, keyed by machine (daemon) id. */
   machines: Record<string, RemoteMachine>;
   /** WSS certificate fingerprint of this computer's own daemon, to match its row. */
@@ -72,4 +76,6 @@ export interface RemoteMachinesState {
   dismissedSetupFailures: Record<string, true>;
   /** Copy-only machine transfer modal state. */
   transfer: MachineTransferSliceState;
+  /** Monotonic counter bumped on each `backendReconnected` to fence queued mutations. */
+  reconnectGeneration: number;
 }

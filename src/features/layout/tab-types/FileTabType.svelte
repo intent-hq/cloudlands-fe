@@ -41,7 +41,11 @@
     downloadWorkspaceFile,
   } from '$features/file/services/download-workspace-file';
   import { fileContentKey } from '$features/file/utils/file-content-key';
-  import { requestHtmlFilePreview } from '$features/file/utils/html-file-preview';
+  import {
+    HTML_FILE_PREVIEW_SANDBOX,
+    HTML_FILE_PREVIEW_SHELL,
+    requestHtmlFilePreview,
+  } from '$features/file/utils/html-file-preview';
   import { workspaceRelativeFilePath } from '$features/file/utils/workspace-file-path';
   import { notify } from '$lib/components/patterns/notify';
   import { gitReadRequested, releaseGitRead } from '$store/renderer/slices/git/git-slice';
@@ -376,7 +380,8 @@
   const fileLanguage = $derived(tab.filePath ? getLanguageFromPath(tab.filePath) : 'plaintext');
   const isMarkdownFile = $derived(fileLanguage === 'markdown');
   const isHtmlFile = $derived(/\.html?$/i.test(tab.filePath ?? ''));
-  let htmlPreview = $state.raw<{ source: string; document: string | null }>();
+  let htmlPreview = $state.raw<{ source: string; document: string | null; channel: string }>();
+  let htmlPreviewFrame = $state<HTMLIFrameElement>();
   const htmlPreviewIsCurrent = $derived(htmlPreview?.source === fileContent);
   const hasPreview = $derived(
     isMarkdownFile || (isHtmlFile && !(htmlPreviewIsCurrent && htmlPreview?.document === null)),
@@ -388,13 +393,39 @@
     const source = fileContent;
     if (source === null || htmlPreviewIsCurrent) return;
     return requestHtmlFilePreview(source, (document) => {
-      htmlPreview = { source, document };
+      htmlPreview = { source, document, channel: crypto.randomUUID() };
       if (document === null) previewEnabled = false;
     });
   });
 
   $effect(() => {
     if (isHtmlFile && !isPreviewing && tab.filePath) openedHtmlSourcePath = tab.filePath;
+  });
+
+  // The shell has its own policy; a srcdoc frame would inherit the app's.
+  $effect(() => {
+    const preview = htmlPreview;
+    if (!preview?.document) return;
+    const onMessage = (event: MessageEvent) => {
+      const frame = htmlPreviewFrame?.contentWindow;
+      if (!frame || event.source !== frame || event.origin !== 'null') return;
+      const data: unknown = event.data;
+      if (
+        !data ||
+        typeof data !== 'object' ||
+        !('channel' in data) ||
+        data.channel !== preview.channel ||
+        !('type' in data) ||
+        data.type !== 'bootstrap'
+      )
+        return;
+      frame.postMessage(
+        { channel: preview.channel, type: 'initialize', documentHtml: preview.document },
+        '*',
+      );
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
   });
 
   $effect(() => {
@@ -1086,17 +1117,17 @@
               {@render sourceEditor(!isPreviewing)}
             </div>
           {/if}
-          {#if htmlPreview?.document != null}
-            {@const visible = isPreviewing && htmlPreviewIsCurrent}
-            <iframe
-              title={m.ui_viewSettings_htmlPreview_label()}
-              sandbox=""
-              referrerpolicy="no-referrer"
-              srcdoc={htmlPreview.document}
-              class="absolute inset-0 block size-full border-0 bg-background"
-              class:invisible={!visible}
-              inert={!visible}
-            ></iframe>
+          {#if isPreviewing && htmlPreviewIsCurrent && htmlPreview?.document != null}
+            {#key htmlPreview.channel}
+              <iframe
+                bind:this={htmlPreviewFrame}
+                title={m.ui_viewSettings_htmlPreview_label()}
+                sandbox={HTML_FILE_PREVIEW_SANDBOX}
+                referrerpolicy="no-referrer"
+                src={`${HTML_FILE_PREVIEW_SHELL}#${htmlPreview.channel}`}
+                class="absolute inset-0 block size-full border-0 bg-background"
+              ></iframe>
+            {/key}
           {/if}
           {#if isPreviewing && !htmlPreviewIsCurrent}
             <div

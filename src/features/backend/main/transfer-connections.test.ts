@@ -136,13 +136,17 @@ describe('isTransferMethod', () => {
 });
 
 describe('shouldUseTransferConnection', () => {
-  it('routes transfer methods on remote transports only — local UDS is unaffected', () => {
+  it('routes transfer methods on remote transports and routes note.readAssetChunk on local UDS too', () => {
     const udsConfig: BackendConnectionConfig = { transport: 'uds', socketPath: '/tmp/i.sock' };
     expect(shouldUseTransferConnection('file.placeAttachment', wssConfig)).toBe(true);
     expect(shouldUseTransferConnection('file.attachmentUpload.chunk', wssConfig)).toBe(true);
+    expect(shouldUseTransferConnection('note.readAssetChunk', wssConfig)).toBe(true);
+    expect(shouldUseTransferConnection('note.readAssetChunk', udsConfig)).toBe(true);
+    expect(shouldUseTransferConnection('file.readChunk', udsConfig)).toBe(false);
     expect(shouldUseTransferConnection('file.placeAttachment', udsConfig)).toBe(false);
     expect(shouldUseTransferConnection('file.attachmentUpload.chunk', udsConfig)).toBe(false);
     expect(shouldUseTransferConnection('host.status', wssConfig)).toBe(false);
+    expect(shouldUseTransferConnection('host.status', udsConfig)).toBe(false);
     // Intent app bulk reads: over WSS they never share the main channel.
     expect(shouldUseTransferConnection('app.readBundle', wssConfig)).toBe(true);
     expect(shouldUseTransferConnection('app.fs.read', wssConfig)).toBe(true);
@@ -174,14 +178,31 @@ describe('requestRouted', () => {
     expect(sockets).toHaveLength(1);
   });
 
-  it('keeps every request on the local socket', async () => {
+  it('routes note.readAssetChunk off the local UDS main socket while keeping other UDS reads local', async () => {
     const { sockets } = installFakeFactory();
     const main = {
       getConfig: (): BackendConnectionConfig => ({ transport: 'uds', socketPath: '/tmp/i.sock' }),
-      request: vi.fn(async () => 'local'),
+      request: vi.fn(async (method: string) => ({ via: 'main', method })),
     };
-    await expect(requestRouted(main as never, 'note.readAssetChunk', {})).resolves.toBe('local');
-    expect(sockets).toHaveLength(0);
+    const assetChunk = requestRouted(main as never, 'note.readAssetChunk', {
+      workspaceId: 'ws-1',
+      asset: 'video.mp4',
+      offset: 0,
+      length: 1024,
+    });
+    await flush();
+    expect(sockets).toHaveLength(1);
+    expect(JSON.parse(sockets[0].writes[0]).method).toBe('note.readAssetChunk');
+    expect(main.request).not.toHaveBeenCalled();
+    respondLast(sockets[0], { content: 'AA==', bytesRead: 1, size: 1 });
+    await expect(assetChunk).resolves.toEqual({ content: 'AA==', bytesRead: 1, size: 1 });
+    expect(sockets[0].destroyed).toBe(true);
+
+    await expect(requestRouted(main as never, 'file.readChunk', {})).resolves.toEqual({
+      via: 'main',
+      method: 'file.readChunk',
+    });
+    expect(sockets).toHaveLength(1);
   });
 });
 
@@ -593,6 +614,50 @@ describe('main-channel isolation (regression, monorepo#2458)', () => {
     expect(__getActiveTransferCountForTesting()).toBe(0);
 
     mainClient.dispose();
+  });
+
+  it('a burst of local UDS note.readAssetChunk reads stays off the main socket and respects the concurrency cap', async () => {
+    const udsConfig: BackendConnectionConfig = { transport: 'uds', socketPath: '/tmp/i.sock' };
+    const main = {
+      getConfig: () => udsConfig,
+      request: vi.fn(async (method: string) => ({ via: 'main', method })),
+    };
+    const { sockets: transferSockets } = installFakeFactory();
+
+    const assetReads = Array.from({ length: MAX_TRANSFER_CONNECTIONS + 2 }, (_, index) =>
+      requestRouted(main as never, 'note.readAssetChunk', {
+        workspaceId: 'ws-1',
+        asset: `video-${index}.mp4`,
+        offset: 0,
+        length: 16 * 1024 * 1024,
+      }),
+    );
+    await flush();
+
+    // Only MAX_TRANSFER_CONNECTIONS open at once; the main socket is untouched.
+    expect(transferSockets).toHaveLength(MAX_TRANSFER_CONNECTIONS);
+    expect(__getActiveTransferCountForTesting()).toBe(MAX_TRANSFER_CONNECTIONS);
+    expect(main.request).not.toHaveBeenCalled();
+
+    // Control RPCs on the main UDS socket answer immediately while chunks are in flight.
+    await expect(requestRouted(main as never, 'models.list', {})).resolves.toEqual({
+      via: 'main',
+      method: 'models.list',
+    });
+
+    // Complete transfers in order; queued reads start FIFO as slots free.
+    for (let index = 0; index < assetReads.length; index++) {
+      await flush();
+      expect(transferSockets.length).toBeGreaterThan(index);
+      const frame = JSON.parse(transferSockets[index].writes[0]);
+      expect(frame).toMatchObject({
+        method: 'note.readAssetChunk',
+        params: { asset: `video-${index}.mp4` },
+      });
+      respondLast(transferSockets[index], { content: 'AA==', bytesRead: 1, size: 1 });
+      await expect(assetReads[index]).resolves.toEqual({ content: 'AA==', bytesRead: 1, size: 1 });
+    }
+    expect(__getActiveTransferCountForTesting()).toBe(0);
   });
 });
 

@@ -264,15 +264,19 @@ vi.mock('$store/renderer/slices/daemon-health/daemon-health-selectors', async (i
 
 vi.mock(
   '$store/renderer/slices/provider-settings/provider-settings-selectors',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
-    >()),
-    selectActiveProviderId: () => activeProviderId$,
-    selectEnabledProviders: () => readable({}),
-    selectModelFetchProviderIds: () => enabledProviderIds$,
-    selectAvailableEnabledProviderIds: () => enabledProviderIds$,
-  }),
+  async (importOriginal) => {
+    const { createMockSelector } =
+      await import('$store/renderer/utils/test-helpers/selector-runtime');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/provider-settings/provider-settings-selectors')
+      >()),
+      selectActiveProviderId: createMockSelector(() => activeProviderId$),
+      selectEnabledProviders: createMockSelector({}),
+      selectModelFetchProviderIds: createMockSelector(() => enabledProviderIds$),
+      selectAvailableEnabledProviderIds: createMockSelector(() => enabledProviderIds$),
+    };
+  },
 );
 
 vi.mock('$store/renderer/slices/model/model-utils', () => ({

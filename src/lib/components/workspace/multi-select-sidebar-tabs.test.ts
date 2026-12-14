@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isSidebarTabAvailable,
   normalizeSelectedTabs,
   orderSelectedTabs,
   withRevealedTab,
@@ -23,6 +24,13 @@ describe('multi-select sidebar tabs', () => {
     const collaborator = { collaborator: true };
     expect([...normalizeSelectedTabs(['browser', 'shell'], collaborator)]).toEqual(['agents']);
     expect([...normalizeSelectedTabs(['shell', 'files'], collaborator)]).toEqual(['files']);
+  });
+
+  it('keeps Browsers but not Shells for collaborators when the daemon has guestBrowserTabs', () => {
+    const guest = { collaborator: true, guestBrowserTabs: true };
+    expect([...normalizeSelectedTabs(['browser', 'shell'], guest)]).toEqual(['browser']);
+    expect(isSidebarTabAvailable('browser', guest)).toBe(true);
+    expect(isSidebarTabAvailable('browser', { collaborator: true })).toBe(false);
   });
 
   it('allows People for collaborators and drops it when sharing is unavailable', () => {

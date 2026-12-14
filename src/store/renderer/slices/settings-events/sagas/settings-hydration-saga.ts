@@ -8,7 +8,7 @@ import { rtkSettingsSaga } from '../../rtk-settings/sagas/rtk-settings-saga';
 import { pushSettingsSaga } from '../../push-settings/sagas/push-settings-saga';
 
 import { readSettingsSnapshot } from './read-settings-snapshot';
-import type { AppliedSettingChange } from '$lib/client/app-client';
+import type { AppliedSettingChange, SettingDefinitionWithValue } from '$lib/client/app-client';
 import { isDaemonErrorResponse } from '$lib/client/live/backend-transport-types';
 import { applySettingsChanges } from '$features/settings/settings-hydration-service';
 import { createLogger } from '$lib/utils/client-logger';
@@ -34,7 +34,11 @@ import {
 import {
   fastModeHydrationStarted,
   fastModeSupportReceived,
+  providerOrderHydrationStarted,
+  providerOrderSupportReceived,
 } from '../../provider-settings/provider-settings-slice';
+import { workspaceCatalogSettingsHydrated } from '../../provider-catalog/provider-catalog-slice';
+import { selectWorkspaceCatalogEpoch } from '../../provider-catalog/workspace-catalog-selectors';
 
 const logger = createLogger('SettingsHydrationSaga');
 
@@ -73,10 +77,14 @@ function* readSettingsSnapshotSaga() {
         // The shared apply seam emits hydration actions only. It never calls
         // settings.update, so the boot snapshot cannot echo back into persistence.
         return {
+          settings,
           changes,
           revision: snapshot.revision,
           fastModeSupported: settings.some(
             (s) => s.path === 'providers.fastMode' && s.type === 'object',
+          ),
+          providerOrderSupported: settings.some(
+            (s) => s.path === 'providers.order' && s.type === 'object',
           ),
         };
       }
@@ -97,18 +105,46 @@ function* readSettingsSnapshotSaga() {
   }
 }
 
+function applyChangesToSettings(
+  settings: readonly SettingDefinitionWithValue[],
+  changes: readonly AppliedSettingChange[],
+): SettingDefinitionWithValue[] | null {
+  if (!changes.length) return [...settings];
+  const byPath = new Map(changes.map((change) => [change.path, change]));
+  const known = new Set(settings.map((setting) => setting.path));
+  for (const path of byPath.keys()) {
+    if (!known.has(path)) return null;
+  }
+  return settings.map((setting) => {
+    const change = byPath.get(setting.path);
+    return change
+      ? {
+          ...setting,
+          value: change.value,
+          ...(change.origin ? { origin: change.origin } : {}),
+        }
+      : setting;
+  });
+}
+
 export function* hydrateSettingsOnceSaga() {
   yield* put(autoArchiveIdleAfterDaysCleared());
   yield* put(notificationVolumeHydrationStarted());
   yield* put(fastModeHydrationStarted());
+  yield* put(providerOrderHydrationStarted());
   yield* put(setupScriptBannerHydrationStarted());
+  const catalogEpoch = yield* selectWorkspaceCatalogEpoch.effect();
   const snapshot = yield* call(readSettingsSnapshotSaga);
   if (snapshot) {
     yield* call(applySettingsChanges, snapshot.changes, snapshot.revision);
+    yield* put(
+      workspaceCatalogSettingsHydrated(snapshot.settings, snapshot.revision, catalogEpoch),
+    );
     if (!snapshot.changes.some(({ path }) => path === SETUP_SCRIPT_BANNER_SETTINGS_PATH)) {
       yield* put(setupScriptBannerHydrationSettled());
     }
     yield* put(fastModeSupportReceived(snapshot.fastModeSupported));
+    yield* put(providerOrderSupportReceived(snapshot.providerOrderSupported));
   } else {
     yield* put(setupScriptBannerHydrationSettled());
   }
@@ -119,7 +155,9 @@ function* settingsSnapshotLoop() {
   try {
     yield* put(notificationVolumeHydrationStarted());
     yield* put(fastModeHydrationStarted());
+    yield* put(providerOrderHydrationStarted());
     yield* put(setupScriptBannerHydrationStarted());
+    const catalogEpoch = yield* selectWorkspaceCatalogEpoch.effect();
     const snapshot = yield* call(readSettingsSnapshotSaga);
     const revisions = new Map<string, number>();
     if (snapshot) {
@@ -129,6 +167,40 @@ function* settingsSnapshotLoop() {
       }
       for (const { path } of snapshot.changes) revisions.set(path, snapshot.revision);
       yield* put(fastModeSupportReceived(snapshot.fastModeSupported));
+      yield* put(providerOrderSupportReceived(snapshot.providerOrderSupported));
+      // Replay any deltas buffered during boot hydration before seeding the
+      // workspace catalog cache so a mid-flight settings:changed is never lost.
+      const buffered = yield* flush(channel);
+      let seededSettings: SettingDefinitionWithValue[] | null = [...snapshot.settings];
+      let seededRevision = snapshot.revision;
+      let sawUnversionedDelta = false;
+      for (const action of Array.isArray(buffered) ? buffered : []) {
+        const [changes, revision] = action.payload;
+        const current = changes.filter(
+          ({ path }) =>
+            revision === undefined || revision >= (revisions.get(path) ?? snapshot.revision),
+        );
+        if (!current.length) continue;
+        yield* call(applySettingsChanges, current, revision);
+        if (revision !== undefined) {
+          for (const { path } of current) revisions.set(path, revision);
+          seededRevision = Math.max(seededRevision, revision);
+        } else {
+          sawUnversionedDelta = true;
+        }
+        if (seededSettings) {
+          seededSettings = applyChangesToSettings(seededSettings, current);
+        }
+      }
+      if (seededSettings) {
+        yield* put(
+          workspaceCatalogSettingsHydrated(
+            seededSettings,
+            sawUnversionedDelta ? undefined : seededRevision,
+            catalogEpoch,
+          ),
+        );
+      }
     } else {
       yield* put(setupScriptBannerHydrationSettled());
     }
@@ -194,6 +266,7 @@ export function* settingsHydrationSaga() {
       yield* put(setupScriptBannerStateCleared());
       yield* put(resumePromptEnabledHydrated(null));
       yield* put(resumePromptThresholdHydrated(null));
+      yield* put(workspaceCatalogSettingsHydrated(null));
       if (!context) return;
       yield* all([
         call(settingsMigrationsSaga),

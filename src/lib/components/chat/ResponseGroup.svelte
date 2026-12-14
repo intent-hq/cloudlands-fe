@@ -66,6 +66,8 @@
     activityStartedAt?: number;
     activityDurationMs?: number;
     forceExpanded?: boolean;
+    /** Monotonic counter; incrementing requests one-shot expansion even after a manual collapse. */
+    expandRequest?: number;
     adjacentOperationalRow?: boolean;
     searchPath?: string;
     class?: string;
@@ -94,6 +96,7 @@
     activityStartedAt,
     activityDurationMs,
     forceExpanded = false,
+    expandRequest = 0,
     adjacentOperationalRow = false,
     searchPath,
     class: className = '',
@@ -223,13 +226,17 @@
 
   // svelte-ignore state_referenced_locally -- same-policy remounts retain the reader's choice.
   let previousForceExpanded = forceExpanded;
+  // svelte-ignore state_referenced_locally -- one-shot requests only fire on increments after mount.
+  let previousExpandRequest = expandRequest;
 
   $effect(() => {
     const currentlyStreaming = isStreaming;
     const currentlyTerminal = isTerminal;
     const currentlyHasPreview = hasPreview;
-    const requestedExpansion = forceExpanded && !previousForceExpanded;
+    const requestedExpansion =
+      (forceExpanded && !previousForceExpanded) || expandRequest > previousExpandRequest;
     previousForceExpanded = forceExpanded;
+    previousExpandRequest = expandRequest;
     if (requestedExpansion) {
       clearCollapseTimer();
       searchOwnsExpansion = false;

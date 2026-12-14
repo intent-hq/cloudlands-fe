@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { setClassicTranscript } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+import { setCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import type { AgentMessage, AgentSession } from '$shared/types';
 import type { BackendNotification } from '$lib/client/live/backend-transport';
 
@@ -140,7 +140,7 @@ describe('chat reconnect recovery through the live client and store', () => {
   beforeAll(() => {
     store.init();
     // These cases pin the classic transcript's page size.
-    store.dispatch(setClassicTranscript(true));
+    store.dispatch(setCondensedConversation(false));
   });
   afterEach(() => {
     for (const stop of stops.splice(0)) stop();

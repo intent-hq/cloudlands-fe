@@ -87,7 +87,7 @@
   const machinesVisible$ = selectRemoteMachinesVisible();
   const backendLabel$ = selectCurrentBackendLabel();
 
-  const location = $derived(agentMachineLocation($agent$, $machine$));
+  const location = $derived(agentMachineLocation($agent$, $machine$, $backendLabel$));
   const noticeKind = $derived(agentPlacementNoticeKind($agent$, location));
   // Starting and setup belong to the status bar at the top of the chat.
   const kind = $derived(
@@ -163,9 +163,13 @@
           {#if kind === 'failed'}
             {m.remoteAgent_notice_failed_title({ machine: location.name })}
           {:else if kind === 'unreachable'}
-            {m.remoteAgent_notice_unreachable_title({ machine: location.name })}
+            {location.host
+              ? m.remoteAgent_notice_hostUnreachable_title({ host: location.name })
+              : m.remoteAgent_notice_unreachable_title({ machine: location.name })}
           {:else}
-            {m.remoteAgent_notice_revoked_title({ machine: location.name })}
+            {location.host
+              ? m.remoteAgent_notice_hostRevoked_title({ host: location.name })
+              : m.remoteAgent_notice_revoked_title({ machine: location.name })}
           {/if}
         </p>
         {#if kind === 'failed'}
@@ -181,22 +185,27 @@
           </p>
         {:else if kind === 'unreachable'}
           <p class="type-body text-muted-foreground">
-            {m.remoteAgent_notice_unreachable_description({
-              machine: location.name,
-              backend: $backendLabel$,
-            })}
+            {location.host
+              ? m.remoteAgent_notice_hostUnreachable_description({ host: location.name })
+              : m.remoteAgent_notice_unreachable_description({
+                  machine: location.name,
+                  backend: $backendLabel$,
+                })}
           </p>
         {:else}
           <p class="type-body text-muted-foreground">
-            {m.remoteAgent_notice_revoked_description({
-              machine: location.name,
-              backend: $backendLabel$,
-            })}
+            {location.host
+              ? m.remoteAgent_notice_hostRevoked_description({ host: location.name })
+              : m.remoteAgent_notice_revoked_description({
+                  machine: location.name,
+                  backend: $backendLabel$,
+                })}
           </p>
         {/if}
       </div>
     </div>
-    {#if kind !== 'unreachable' || $machinesVisible$}
+    <!-- The host's own process has no row in the machine settings. -->
+    {#if kind === 'unreachable' ? $machinesVisible$ : !location.host}
       <div class="flex flex-wrap justify-end gap-2">
         {#if kind === 'unreachable'}
           <Button

@@ -44,6 +44,7 @@ import {
   workspaceCatalogRequested,
   workspaceCatalogReceived,
   workspaceCatalogReadFailed,
+  workspaceCatalogSpecialistsInvalidated,
 } from '../../provider-catalog/provider-catalog-slice';
 import { isStructuredAgentNotFoundError as isStructuredNotFoundError } from '$features/agent/utils/agent-not-found-error';
 import { selectGitHubAuthIsAuthenticated } from '../../github-auth/github-auth-selectors';
@@ -253,6 +254,7 @@ function* refetchSpecialists(context: ListContext, reportFailure = false) {
   try {
     let accepted: boolean;
     if (appClient.specialists.listCatalog) {
+      appClient.specialists.invalidateGlobalCatalog?.();
       const catalog = yield* call([appClient.specialists, appClient.specialists.listCatalog]);
       if (
         generation !== context.generation ||
@@ -413,7 +415,10 @@ function* handleSave(
     written = true;
     if (scope === 'project' && payload.workspaceId)
       yield* put(workspaceCatalogRequested(payload.workspaceId));
-    else yield* call(refetchSpecialists, context, true);
+    else {
+      yield* put(workspaceCatalogSpecialistsInvalidated());
+      yield* call(refetchSpecialists, context, true);
+    }
   } catch (error) {
     logger.error('Failed to save file specialist', error);
     yield* call(showMutationError, error, m.specialists_mutation_saveFailed_error());
@@ -581,6 +586,7 @@ function* handleCreateFromDraft(
         setSpecialistCreation(draftContext, { draft, specialistId: id, status: 'refreshing' }),
       );
     }
+    yield* put(workspaceCatalogSpecialistsInvalidated());
     const available = yield* call(confirmGlobalSpecialist, context, id, admission);
     if (workspaceId) yield* call(confirmWorkspaceSpecialist, workspaceId, id, admission);
     yield* call(requireOwner, admission);
@@ -673,7 +679,10 @@ function* handleDelete(context: ListContext, action: ReturnType<typeof deleteFil
     written = true;
     if (ref.scope === 'project' && ref.workspaceId)
       yield* put(workspaceCatalogRequested(ref.workspaceId));
-    else yield* call(refetchSpecialists, context, true);
+    else {
+      yield* put(workspaceCatalogSpecialistsInvalidated());
+      yield* call(refetchSpecialists, context, true);
+    }
   } catch (error) {
     logger.error('Failed to delete file specialist', error);
     yield* call(showMutationError, error, m.specialists_mutation_deleteFailed_error());

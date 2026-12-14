@@ -5,7 +5,18 @@
  * machine rows and failure codes, never an executor token.
  */
 
-import { call, delay, put, takeEvery, takeLatest, type SagaGenerator } from 'typed-redux-saga';
+import { buffers, channel } from 'redux-saga';
+import {
+  call,
+  delay,
+  fork,
+  put,
+  race,
+  take,
+  takeEvery,
+  takeLatest,
+  type SagaGenerator,
+} from 'typed-redux-saga';
 import { m } from '$shared/paraglide/messages.js';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import {
@@ -38,6 +49,9 @@ import {
   machineOrderSaveStarted,
   machineOrderLoaded,
   machineOrderSetRequested,
+  machineRoleSaveSettled,
+  machineRoleSaveStarted,
+  machineRoleSetRequested,
   machineStrategySaveSettled,
   machineStrategySaveStarted,
   machineStrategySetRequested,
@@ -145,6 +159,15 @@ function generation(): number {
 }
 
 /**
+ * Combined connection lifecycle scope: advances on both transport status changes
+ * (`daemonHealth.connectionGeneration`) and `backendReconnected` resets
+ * (`remoteMachines.reconnectGeneration`).
+ */
+function connectionScope(): string {
+  return `${generation()}:${store.state.remoteMachines.reconnectGeneration}`;
+}
+
+/**
  * `remoteMachines: 1` (and `remoteInitialAgent: 1`) from the current hello, or
  * null while unknown: the transport clears its capability snapshot whenever
  * another `client.hello` is in flight, and reports no snapshot until that
@@ -156,6 +179,7 @@ async function readSupported(): Promise<{
   claimInvites: boolean;
   machineOrder: boolean;
   machineStrategy: boolean;
+  machineRoles: boolean;
   machineTransfer: boolean;
 } | null> {
   try {
@@ -167,6 +191,7 @@ async function readSupported(): Promise<{
           remoteMachineClaim?: unknown;
           machineOrder?: unknown;
           machineStrategy?: unknown;
+          machineRoles?: unknown;
           machineTransfer?: unknown;
         } | null;
       };
@@ -175,13 +200,16 @@ async function readSupported(): Promise<{
     if (!capabilities) return null;
     const supported = capabilities.remoteMachines === 1;
     const machineOrder = supported && capabilities.machineOrder === 1;
+    const machineStrategy = machineOrder && capabilities.machineStrategy === 1;
     return {
       supported,
       initialAgentPlacement: supported && capabilities.remoteInitialAgent === 1,
       claimInvites: supported && capabilities.remoteMachineClaim === 1,
       machineOrder,
       // Advertised only together with `machineOrder: 1`.
-      machineStrategy: machineOrder && capabilities.machineStrategy === 1,
+      machineStrategy,
+      // Advertised only together with `machineStrategy: 1` and `machineOrder: 1`.
+      machineRoles: machineStrategy && capabilities.machineRoles === 1,
       machineTransfer: supported && capabilities.machineTransfer === 1,
     };
   } catch {
@@ -262,6 +290,7 @@ function* readSnapshot(): SagaGenerator<{
   const claimInvites = known?.claimInvites === true;
   const machineOrder = known?.machineOrder === true;
   const machineStrategy = machineOrder && known?.machineStrategy === true;
+  const machineRoles = machineStrategy && known?.machineRoles === true;
   const machineTransfer = supported && known?.machineTransfer === true;
   let machines: RemoteMachine[] = [];
   let localFingerprint: string | null = null;
@@ -285,6 +314,7 @@ function* readSnapshot(): SagaGenerator<{
       machineOrder,
       order,
       machineStrategy,
+      machineRoles,
       machineTransfer,
       strategy: machineStrategy ? strategy : null,
       machines,
@@ -476,7 +506,7 @@ function* setOrder(action: ReturnType<typeof machineOrderSetRequested>): SagaGen
   });
   const shown = optimistic.length === previous.length ? optimistic : previous;
   const saveId = crypto.randomUUID();
-  const started = generation();
+  const started = connectionScope();
   yield* put(machineOrderSaveStarted(saveId, shown));
   let next: MachineOrderRow[] | null = null;
   let stale = false;
@@ -490,7 +520,7 @@ function* setOrder(action: ReturnType<typeof machineOrderSetRequested>): SagaGen
     stale = next !== null;
   }
   // A new connection reset the state (`backendReconnected`) and reads the list again.
-  if (started !== generation() || store.state.remoteMachines.orderSaving !== saveId) {
+  if (started !== connectionScope() || store.state.remoteMachines.orderSaving !== saveId) {
     yield* put(machineOrderSaveSettled(saveId));
     return;
   }
@@ -518,7 +548,7 @@ function* setStrategy(action: ReturnType<typeof machineStrategySetRequested>): S
   if (state.strategy === strategy) return;
   const previous = state.strategy;
   const saveId = crypto.randomUUID();
-  const started = generation();
+  const started = connectionScope();
   yield* put(machineStrategySaveStarted(saveId, strategy));
   let saved: MachineStrategy | null = null;
   let order: MachineOrderRow[] | null = null;
@@ -534,7 +564,7 @@ function* setStrategy(action: ReturnType<typeof machineStrategySetRequested>): S
     saved = null;
   }
   // A new connection reset the state (`backendReconnected`) and reads it again.
-  if (started !== generation() || store.state.remoteMachines.strategySaving !== saveId) {
+  if (started !== connectionScope() || store.state.remoteMachines.strategySaving !== saveId) {
     yield* put(machineStrategySaveSettled(saveId));
     return;
   }
@@ -546,13 +576,162 @@ function* setStrategy(action: ReturnType<typeof machineStrategySetRequested>): S
   // Show what the backend saved: a live event may have confirmed the same value
   // meanwhile, which the shown string alone can't tell. Unreadable: the previous one.
   const current = yield* call(readMachineOrder);
-  if (started !== generation() || store.state.remoteMachines.strategySaving !== saveId) {
+  if (started !== connectionScope() || store.state.remoteMachines.strategySaving !== saveId) {
     yield* put(machineStrategySaveSettled(saveId));
     return;
   }
   yield* put(machineStrategySaveSettled(saveId, current.strategy ?? previous));
   if (current.order) yield* put(machineOrderLoaded(current.order, current.strategy));
   yield* call(notify.error, m.remoteMachines_strategy_saveFailed_error());
+}
+
+/**
+ * Owner change of one runner's placement role (`remoteMachines.setRole`): show
+ * the new role optimistically, keep the backend's answer (or reload on
+ * `order-stale`), and on failure reload authoritative state from the backend
+ * (falling back to restoring only this row's previous role when unreadable).
+ */
+function* setRole(action: ReturnType<typeof machineRoleSetRequested>): SagaGenerator<void> {
+  const state = store.state.remoteMachines;
+  if (!state.machineRoles || !state.order) return;
+  const [row, role] = action.payload;
+  const rowId = machineOrderId(row);
+  if (state.roleSaving[rowId]) return;
+  const previous = state.order;
+  const target = previous.find((entry) => machineOrderId(entry) === rowId);
+  if (!target || target.role === role) return;
+  const previousRole = target.role;
+  const shown = previous.map((entry) =>
+    machineOrderId(entry) === rowId ? { ...entry, role } : entry,
+  );
+  const saveId = crypto.randomUUID();
+  const started = connectionScope();
+  yield* put(machineRoleSaveStarted(rowId, saveId, shown));
+  let next: MachineOrderRow[] | null = null;
+  let savedStrategy: MachineStrategy | null = null;
+  let stale = false;
+  try {
+    const result = yield* call(
+      backendRequest<{ order?: unknown; strategy?: unknown }>,
+      'remoteMachines.setRole',
+      { row, role },
+    );
+    next = parseMachineOrder(result?.order);
+    savedStrategy = parseMachineStrategy(result?.strategy);
+  } catch (error) {
+    next = staleOrder(error);
+    stale = next !== null;
+  }
+  if (started !== connectionScope() || store.state.remoteMachines.roleSaving[rowId] !== saveId) {
+    yield* put(machineRoleSaveSettled(rowId, saveId));
+    return;
+  }
+  if (next) {
+    yield* put(machineRoleSaveSettled(rowId, saveId, next));
+    if (savedStrategy) yield* put(machineOrderLoaded(next, savedStrategy));
+    if (stale) yield* call(notify.info, m.remoteMachines_order_stale_info());
+    return;
+  }
+  const fresh = yield* call(readMachineOrder);
+  if (started !== connectionScope() || store.state.remoteMachines.roleSaving[rowId] !== saveId) {
+    yield* put(machineRoleSaveSettled(rowId, saveId));
+    return;
+  }
+  if (fresh.order) {
+    yield* put(machineRoleSaveSettled(rowId, saveId, fresh.order));
+    if (fresh.strategy) yield* put(machineOrderLoaded(fresh.order, fresh.strategy));
+  } else {
+    const current = store.state.remoteMachines.order;
+    const restored = current?.map((entry) =>
+      machineOrderId(entry) === rowId
+        ? previousRole !== undefined
+          ? { ...entry, role: previousRole }
+          : (({ role: _omitted, ...rest }) => rest)(entry)
+        : entry,
+    );
+    yield* put(machineRoleSaveSettled(rowId, saveId, restored));
+  }
+  yield* call(notify.error, m.remoteMachines_role_saveFailed_error());
+}
+
+type OrderMutationAction =
+  | ReturnType<typeof machineOrderSetRequested>
+  | ReturnType<typeof machineRoleSetRequested>
+  | ReturnType<typeof machineStrategySetRequested>;
+
+interface QueuedOrderMutation {
+  action: OrderMutationAction;
+  scope: string;
+}
+
+/**
+ * Serialize order, role, and strategy writes so concurrent mutations never
+ * snapshot another row's unsaved optimistic state or clobber each other out of
+ * order. Each queued mutation captures the connection scope active at dispatch
+ * and is discarded if the connection changes before it runs; overlapping
+ * duplicate saves of the same order/strategy/row are dropped immediately.
+ */
+function* watchOrderMutations(): SagaGenerator<void> {
+  const queue = channel<QueuedOrderMutation>(buffers.expanding());
+  let orderQueuedScope: string | null = null;
+  let strategyQueuedScope: string | null = null;
+  const roleQueuedScope = new Map<string, string>();
+
+  function* enqueue(action: OrderMutationAction): SagaGenerator<void> {
+    const scope = connectionScope();
+    if (action.type === machineOrderSetRequested.type) {
+      if (store.state.remoteMachines.orderSaving !== null || orderQueuedScope === scope) return;
+      orderQueuedScope = scope;
+    } else if (action.type === machineStrategySetRequested.type) {
+      if (store.state.remoteMachines.strategySaving !== null || strategyQueuedScope === scope)
+        return;
+      strategyQueuedScope = scope;
+    } else if (action.type === machineRoleSetRequested.type) {
+      const [row] = (action as ReturnType<typeof machineRoleSetRequested>).payload;
+      const rowId = machineOrderId(row);
+      if (store.state.remoteMachines.roleSaving[rowId] || roleQueuedScope.get(rowId) === scope)
+        return;
+      roleQueuedScope.set(rowId, scope);
+    }
+    queue.put({ action, scope });
+  }
+
+  yield* takeEvery(
+    [machineOrderSetRequested, machineRoleSetRequested, machineStrategySetRequested],
+    enqueue,
+  );
+
+  try {
+    while (true) {
+      const { action, scope } = yield* take(queue);
+      if (action.type === machineOrderSetRequested.type) {
+        if (orderQueuedScope === scope) orderQueuedScope = null;
+        if (scope !== connectionScope()) continue;
+        yield* race({
+          work: call(setOrder, action as ReturnType<typeof machineOrderSetRequested>),
+          reconnected: take(backendReconnected),
+        });
+      } else if (action.type === machineRoleSetRequested.type) {
+        const roleAction = action as ReturnType<typeof machineRoleSetRequested>;
+        const rowId = machineOrderId(roleAction.payload[0]);
+        if (roleQueuedScope.get(rowId) === scope) roleQueuedScope.delete(rowId);
+        if (scope !== connectionScope()) continue;
+        yield* race({
+          work: call(setRole, roleAction),
+          reconnected: take(backendReconnected),
+        });
+      } else if (action.type === machineStrategySetRequested.type) {
+        if (strategyQueuedScope === scope) strategyQueuedScope = null;
+        if (scope !== connectionScope()) continue;
+        yield* race({
+          work: call(setStrategy, action as ReturnType<typeof machineStrategySetRequested>),
+          reconnected: take(backendReconnected),
+        });
+      }
+    }
+  } finally {
+    queue.close();
+  }
 }
 
 /** A runner the backend removed because it is now an orchestrator: say so once. */
@@ -603,8 +782,7 @@ export function* remoteMachinesSaga(): SagaGenerator<void> {
   yield* takeEvery(executorRevokeRequested, revokeExecutor);
   yield* takeEvery(remoteMachineRefreshRequested, refreshMachine);
   yield* takeEvery(remoteMachineRemoved, announceRemoval);
-  yield* takeEvery(machineOrderSetRequested, setOrder);
-  yield* takeEvery(machineStrategySetRequested, setStrategy);
+  yield* fork(watchOrderMutations);
   yield* takeLatest(machineTransferPreviewRequested, previewTransfer);
   yield* takeLatest(machineTransferRunRequested, runTransfer);
 }

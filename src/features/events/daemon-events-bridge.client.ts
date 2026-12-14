@@ -4092,6 +4092,21 @@ function handleAppWorkspaceOpenEvent(event: WorkspaceEvent): void {
   }
 }
 
+/**
+ * Daemon event types forwarded to the workspace-catalog saga
+ * (`workspaceCatalogEventReceived`).
+ * @internal Exported so bridge tests share one source of truth with routing.
+ */
+export const WORKSPACE_CATALOG_EVENT_TYPES = [
+  'settings:changed',
+  'specialists:changed',
+  'skills:changed',
+  'mcp.servers:status-changed',
+  'workspace:updated',
+  'host:execution-context-changed',
+  PROVIDER_PROFILES_CHANGED_EVENT,
+] as const;
+
 export interface DaemonEventsRoutingOverrides {
   onSettingsChanges?: (changes: AppliedSettingChange[], revision?: number) => void;
 }
@@ -4131,18 +4146,9 @@ export function routeDaemonEventsNotification(
     return;
   }
 
-  if (
-    [
-      'settings:changed',
-      'specialists:changed',
-      'skills:changed',
-      'mcp.servers:status-changed',
-      'workspace:updated',
-      'host:execution-context-changed',
-      PROVIDER_PROFILES_CHANGED_EVENT,
-    ].includes(type)
-  ) {
+  if ((WORKSPACE_CATALOG_EVENT_TYPES as readonly string[]).includes(type)) {
     appStore.dispatch(workspaceCatalogEventReceived(event));
+    if (type === 'specialists:changed' || type === 'skills:changed') return;
   }
 
   // `settings:changed` (§6.5) is global — no `workspaceId` envelope is
@@ -4418,7 +4424,13 @@ export function routeDaemonEventsNotification(
       if (oldest) seenNoteTaskEventIds.delete(oldest);
     }
   }
-  if ((type.startsWith('git:') || type.startsWith('changes:')) && typeof event.id === 'string') {
+  if (
+    (type.startsWith('git:') ||
+      type === 'changes:git-status' ||
+      type === 'changes:tracked' ||
+      type === 'changes:agent-locks') &&
+    typeof event.id === 'string'
+  ) {
     const key = JSON.stringify([
       selectPrincipalConnectionContext.select(appStore.state),
       workspaceId,
@@ -5098,6 +5110,9 @@ export const DAEMON_EVENTS_SUBSCRIBE_TYPES = [
   // this bridge currently handles (handleTerminalExitEvent below).
   'terminal:exit',
   'settings:changed',
+  // Catalog invalidation for disk/user specialist and skill edits (§6.5).
+  'specialists:changed',
+  'skills:changed',
   // Named provider profile mutations (§5.54); global, revision-only refetch trigger.
   'providers:profiles-changed',
   // Guided provider sign-in flow transitions (§5.62); global, owner-only.

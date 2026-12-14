@@ -29,6 +29,7 @@ import {
   exitPackagedApp,
   openAgentsSidebarPanel,
   openAgentChat,
+  ACTIVE_WORKING_INDICATOR_SELECTOR,
 } from './build-smoke-helpers';
 
 const SCREENSHOT_DIR = path.join(process.cwd(), 'e2e-reports', 'build-smoke');
@@ -111,12 +112,12 @@ test.describe('Build Smoke — Follow-up Message Flow (2 rounds)', () => {
 
       // Measure initial message counts (the workspace creation flow may
       // produce more than 1 user message, e.g. spec note or system messages)
-      // Each message renders a .message-nav-target wrapper with data-message-role;
+      // Each persisted message renders a [data-message-id] wrapper with data-message-role;
       // the inner ChatMessage is mounted with ownsMessageIdentity={false}, so the
       // wrapper is the only element carrying the role (one element per message).
-      const userMessages = page.locator('[data-message-role="user"].message-nav-target:visible');
+      const userMessages = page.locator('[data-message-id][data-message-role="user"]:visible');
       const assistantMessages = page.locator(
-        '[data-message-role="assistant"].message-nav-target:visible',
+        '[data-message-id][data-message-role="assistant"]:visible',
       );
 
       // Wait for the initial agent response by checking for the actual
@@ -279,7 +280,7 @@ test.describe('Build Smoke — Follow-up Message Flow (2 rounds)', () => {
 
       // No streaming indicators left
       const streamingIndicator = page.locator(
-        '[data-streaming="true"], [data-testid="streaming-status-thinking"]',
+        `[data-streaming="true"], ${ACTIVE_WORKING_INDICATOR_SELECTOR}`,
       );
       await expect(streamingIndicator).toHaveCount(0, { timeout: 10_000 });
       console.log('✅ No streaming indicators remaining');

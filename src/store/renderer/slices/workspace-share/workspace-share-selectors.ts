@@ -2,6 +2,7 @@
  * Workspace Share Selectors
  */
 
+import { shallowEqual } from 'fast-equals';
 import { getItem, getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { store } from '../../store';
 import type { WorkspaceInvite } from '$features/workspace-sharing/types';
@@ -258,14 +259,28 @@ export const selectShareOwnerPrincipalId = store.createSelector((state) => {
     : null;
 });
 
+const EMPTY_INVITE_SCOPE_IDS: string[] = [];
+let cachedPeopleInviteScope: { context: string | null; workspaceIds: string[] } | null = null;
+
 /** People demand includes solo workspaces: their first guest may still be invited. */
 export const selectWorkspacePeopleInviteScope = store.createSelector((state) => {
   const context = selectPrincipalActionContext.select(state);
   const ids = selectActiveWorkspaceIds.select(state);
-  return {
+  const workspaceIds = context
+    ? ids.filter((id) => selectCanShareWorkspace.select(state, id))
+    : EMPTY_INVITE_SCOPE_IDS;
+  if (
+    cachedPeopleInviteScope &&
+    cachedPeopleInviteScope.context === context &&
+    shallowEqual(cachedPeopleInviteScope.workspaceIds, workspaceIds)
+  ) {
+    return cachedPeopleInviteScope;
+  }
+  cachedPeopleInviteScope = {
     context,
-    workspaceIds: context ? ids.filter((id) => selectCanShareWorkspace.select(state, id)) : [],
+    workspaceIds: workspaceIds.length === 0 ? EMPTY_INVITE_SCOPE_IDS : workspaceIds,
   };
+  return cachedPeopleInviteScope;
 });
 export const selectWorkspaceInviteRead = store.createSelector((state, workspaceId: string) => {
   const roster = getRosterState(state.workspaceShare, workspaceId);

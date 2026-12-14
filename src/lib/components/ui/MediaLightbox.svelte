@@ -18,6 +18,7 @@
   import Portal from './Portal.svelte';
   import Button from './button/button.svelte';
   import { pushEscapeLayer } from '$lib/utils/escapeLayers';
+  import { registerWindowScrim } from '$lib/utils/window-scrim';
 
   interface Props {
     open?: boolean;
@@ -129,6 +130,12 @@
       if (document.fullscreenElement) return;
       close();
     });
+  });
+
+  // Released as soon as the lightbox closes, not once it has left the page.
+  $effect(() => {
+    if (!open || !dialogElement) return;
+    return registerWindowScrim(dialogElement);
   });
 
   $effect(() => {

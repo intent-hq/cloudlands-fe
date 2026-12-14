@@ -1151,8 +1151,10 @@ describe('connectionsSaga', () => {
       await expect(action.promise).resolves.toEqual(expected);
     }
     expect(notify.error).toHaveBeenCalledTimes(3);
-    // The daemon's message is embedded in the failed-toast text.
-    expect(String(notify.error.mock.calls[2]![0])).toContain('daemon is not sitter-supervised');
+    // The daemon's message rides in the full-width description so the 2-line title never clips it.
+    expect(notify.error.mock.calls[2]![1]).toEqual({
+      description: 'daemon is not sitter-supervised',
+    });
     expect(notify.success).not.toHaveBeenCalled();
 
     run.task.cancel();
@@ -1180,14 +1182,14 @@ describe('connectionsSaga', () => {
       run.channel.put(action);
       await expect(action.promise).resolves.toEqual(result);
       expect(notify.error).toHaveBeenCalledTimes(1);
-      expect(notify.error).toHaveBeenCalledWith('The backend could not start the update.');
+      expect(notify.error).toHaveBeenCalledWith('Backend update failed', undefined);
 
       run.task.cancel();
       await run.task.toPromise();
     },
   );
 
-  it('embeds a present failure message in the toast exactly as before', async () => {
+  it('puts a present failure message in the toast description so it is not truncated', async () => {
     const result = { ok: false, reason: 'failed', message: 'daemon is not sitter-supervised' };
     invoke.mockImplementation(async (channel: string) => {
       if (channel === CONNECTION_CHANNELS.LIST)
@@ -1201,9 +1203,9 @@ describe('connectionsSaga', () => {
     const action = updateBackendRequested('remote-1');
     run.channel.put(action);
     await expect(action.promise).resolves.toEqual(result);
-    expect(notify.error).toHaveBeenCalledWith(
-      'The backend could not start the update: daemon is not sitter-supervised',
-    );
+    expect(notify.error).toHaveBeenCalledWith('Backend update failed', {
+      description: 'daemon is not sitter-supervised',
+    });
 
     run.task.cancel();
     await run.task.toPromise();

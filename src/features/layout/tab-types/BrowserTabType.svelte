@@ -25,7 +25,25 @@
     BROWSER_VIEWPORT_CHANGE_EVENT,
     browserViewportAction,
   } from '$lib/components/browser/browser-viewport-action';
-  import { resolveOwnerName } from '$lib/components/workspace/sidebar-browser-groups';
+  import {
+    findScriptForBrowserTab,
+    resolveOwnerName,
+  } from '$lib/components/workspace/sidebar-browser-tabs';
+  import {
+    resolveRecoveredTabUrl,
+    stepScriptRestartWait,
+    type BrowserScriptRecovery,
+    type ScriptRestartWait,
+  } from '$lib/components/browser/browser-script-recovery';
+  import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
+  import {
+    selectWorkspaceScriptEntries,
+    selectWorkspaceScriptOperations,
+  } from '$store/renderer/slices/scripts/scripts-selectors';
+  import {
+    restartScriptRequested,
+    startScriptRequested,
+  } from '$store/renderer/slices/scripts/scripts-slice';
   import {
     updateTabBrowserUrl,
     updateTabTitle,
@@ -104,6 +122,92 @@
   const hostClientIdStore = writable(untrack(() => tab.hostClientId ?? ''));
   $effect(() => hostClientIdStore.set(tab.hostClientId ?? ''));
   const tabHost$ = selectBrowserTabHost(hostClientIdStore, workspaceIdStore);
+
+  const scripts$ = selectWorkspaceScriptEntries(workspaceIdStore);
+  const scriptOperations$ = selectWorkspaceScriptOperations(workspaceIdStore);
+  let scriptRestartWait = $state<ScriptRestartWait | null>(null);
+  let scriptReloadToken = $state(0);
+  let scriptReloadTargetUrl = $state<string | undefined>(undefined);
+
+  $effect(() => {
+    void tab.id;
+    scriptRestartWait = null;
+    scriptReloadTargetUrl = undefined;
+  });
+
+  // Pin the script being restarted so clearing runtime ports/URL mid-restart
+  // never causes the Restart button to vanish under the user's cursor.
+  const matchingScript = $derived.by(() => {
+    if (scriptRestartWait) {
+      const pinned = $scripts$.find((entry) => entry.id === scriptRestartWait?.scriptId);
+      if (pinned) return pinned;
+    }
+    return findScriptForBrowserTab(tab, $scripts$);
+  });
+
+  $effect(() => {
+    const wait = scriptRestartWait;
+    if (!wait) return;
+    const script = $scripts$.find((entry) => entry.id === wait.scriptId);
+    const operation = $scriptOperations$[wait.scriptId];
+    const step = stepScriptRestartWait(wait, script, operation);
+    if (step.kind === 'cancel') {
+      scriptRestartWait = null;
+      return;
+    }
+    if (step.kind === 'reload') {
+      scriptRestartWait = null;
+      scriptReloadTargetUrl = resolveRecoveredTabUrl(
+        tab.browserRequestedUrl ?? tab.browserUrl,
+        step.targetUrl,
+      );
+      scriptReloadToken += 1;
+      return;
+    }
+    if (step.next.sawTransition !== wait.sawTransition) {
+      scriptRestartWait = step.next;
+    }
+    if (step.kind === 'wait-for-url') {
+      const timer = setTimeout(() => {
+        if (scriptRestartWait?.scriptId === wait.scriptId) {
+          scriptRestartWait = null;
+          scriptReloadTargetUrl = undefined;
+          scriptReloadToken += 1;
+        }
+      }, 3000);
+      return () => clearTimeout(timer);
+    }
+  });
+
+  const scriptRecovery = $derived.by<BrowserScriptRecovery | undefined>(() => {
+    const script = matchingScript;
+    if (!script) return undefined;
+    const operation = $scriptOperations$[script.id];
+    const running = isLiveScriptStatus(script.runtime.status);
+    const busy =
+      scriptRestartWait?.scriptId === script.id ||
+      script.runtime.status === 'starting' ||
+      script.runtime.status === 'restarting' ||
+      operation?.pending === true;
+    return {
+      scriptId: script.id,
+      name: script.name,
+      running,
+      busy,
+      onRestart: () => {
+        scriptRestartWait = {
+          scriptId: script.id,
+          prevStartedAt: script.runtime.startedAt ?? null,
+          sawTransition: false,
+        };
+        appStore.dispatch(
+          running
+            ? restartScriptRequested(workspaceId, script.id)
+            : startScriptRequested(workspaceId, script.id),
+        );
+      },
+    };
+  });
 </script>
 
 {#snippet connectedAgent()}
@@ -127,10 +231,14 @@
     >
       <BrowserViewerTab
         url={browserUrl}
+        requestedUrl={tab.browserRequestedUrl}
         title={tab.title}
         host={$tabHost$}
         agentOwned={!!tab.ownerAgentId}
         {isActive}
+        {scriptRecovery}
+        reloadToken={scriptReloadToken}
+        reloadTargetUrl={scriptReloadTargetUrl}
         onNavigate={(newUrl: string) => {
           return appStore.dispatch(navigateBrowserTabRequested(tab.id, newUrl));
         }}
@@ -152,9 +260,13 @@
     >
       <EmbeddedBrowser
         url={browserUrl}
+        requestedUrl={tab.browserRequestedUrl}
         {workspaceId}
         tabId={tab.id}
         {isActive}
+        {scriptRecovery}
+        reloadToken={scriptReloadToken}
+        reloadTargetUrl={scriptReloadTargetUrl}
         focusUrlBarOnMount={isActive && isPanelFocused && !isFocusPreservingReveal}
         isFocused={isPanelFocused}
         ownerAgentId={tab.ownerAgentId}

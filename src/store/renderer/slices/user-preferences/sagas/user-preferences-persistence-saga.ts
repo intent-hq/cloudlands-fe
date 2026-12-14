@@ -33,6 +33,7 @@ import {
   selectAgentFontStyle,
   selectChatAuroraEnabled,
   selectChatContentWidth,
+  selectCondensedConversation,
   selectForceSendSteers,
   selectCodeFontFamily,
   selectGroupByRepo,
@@ -69,6 +70,7 @@ import {
   setAgentFontStyle,
   setChatAuroraEnabled,
   setChatContentWidth,
+  setCondensedConversation,
   setForceSendSteers,
   setCodeFontFamily,
   setGroupByRepo,
@@ -96,6 +98,7 @@ import {
   toggleGroupByRepo,
   toggleHasCompletedProviderSetup,
   toggleChatAurora,
+  toggleCondensedConversation,
   toggleForceSendSteers,
   toggleLabsSettingsVisibility,
   toggleLabsPlainFolderWorkspaces,
@@ -121,6 +124,7 @@ const COMPLETED_PROVIDER_SETUP_STORAGE_KEY = 'workspace-list:completedProviderSe
 const SHOW_REASONING_BLOCKS_STORAGE_KEY = 'chat:showReasoningBlocks';
 const CHAT_AURORA_STORAGE_KEY = 'chat:auroraEnabled';
 const CHAT_CONTENT_WIDTH_STORAGE_KEY = 'chat:contentWidth';
+const CONDENSED_CONVERSATION_STORAGE_KEY = 'chat:condensedConversation';
 const CONTEXT_USAGE_IN_PROMPT_BOX_STORAGE_KEY = 'appearance:showContextUsageInPromptBox';
 const FORCE_SEND_STEERS_STORAGE_KEY = 'chat:forceSendSteers';
 const SHELL_TRANSPARENCY_STORAGE_KEY = 'appearance:shellTransparencyEnabled';
@@ -258,8 +262,9 @@ const languagePreference: SharedPreferenceSagaOptions<string> = {
 // Multiplayer is always on: a saved `labs:multiplayerEnabled` is neither read nor written.
 // It is left in place so an older build sharing this storage keeps its own choice.
 // GitLab is always on too: a saved `labs:gitlabEnabled` is likewise ignored and left in place.
-// The condensed conversation is always on: saved `chat:collapseToolRuns`,
-// `chat:collapseIntermediateOutput` and `labs:condensedConversationEnabled` are ignored the same way.
+// Saved `chat:collapseToolRuns`, `chat:collapseIntermediateOutput` and
+// `labs:condensedConversationEnabled` are ignored the same way: Condensed conversation has its
+// own key, so an old saved off never turns the condensed view off.
 
 /** In boot-load order. */
 const PREFERENCES: readonly PersistedPreference[] = [
@@ -309,6 +314,12 @@ const PREFERENCES: readonly PersistedPreference[] = [
     persistOn: setChatContentWidth,
     select: selectChatContentWidth.effect,
   }),
+  booleanPreference(
+    CONDENSED_CONVERSATION_STORAGE_KEY,
+    setCondensedConversation,
+    [setCondensedConversation, toggleCondensedConversation],
+    selectCondensedConversation.effect,
+  ),
   booleanPreference(
     CONTEXT_USAGE_IN_PROMPT_BOX_STORAGE_KEY,
     setShowContextUsageInPromptBox,

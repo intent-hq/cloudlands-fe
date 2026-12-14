@@ -6,6 +6,7 @@
   import { Button } from '$lib/components/ui/button';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { cn } from '$lib/utils';
+  import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { truncatedTitle } from '$lib/actions/observe-overflow';
   import { getUserMessagePreviewText } from '$lib/utils/user-message-presentation';
   import { formatInteger, formatTime } from '$lib/i18n/format';
@@ -93,10 +94,13 @@
   let searchOwnsList = saved.searchOwnsList ?? false;
   let summaryRef = $state<HTMLElement | null>(null);
 
+  const wakes = $derived(
+    uniqueByKey('RequestBackgroundGroup.wakes', group.wakes, (wake) => wake.id),
+  );
   const failed = (wake: BackgroundUpdate) => hasAutomaticMessageFailure(wake.message);
   // Bookkeeping updates stay out of the list unless they failed or search opened them.
   const listed = $derived(
-    group.wakes.filter(
+    wakes.filter(
       (wake) => wake.summaryVisible !== false || failed(wake) || expandedIds.includes(wake.id),
     ),
   );
@@ -275,7 +279,7 @@
   }}
 >
   <!-- Search and message links can reveal an update the closed list does not mount. -->
-  {#each group.wakes.filter((wake) => !open || !listedIds.has(wake.id)) as wake (wake.id)}
+  {#each wakes.filter((wake) => !open || !listedIds.has(wake.id)) as wake (wake.id)}
     <div
       hidden
       data-chat-search-disclosure-id={disclosureId(wake.id)}

@@ -42,7 +42,8 @@
   import ToolCall from './ToolCall.svelte';
   import MarkdownViewer from '$lib/components/markdown/MarkdownViewer.svelte';
   import ProviderErrorReply from './ProviderErrorReply.svelte';
-  import { parseProviderErrorText } from './failure-text';
+  import { parseProviderErrorText, parseQuotaReset } from './failure-text';
+  import QuotaReset from './QuotaReset.svelte';
   import CodeBlock from '$lib/components/editor/CodeBlock.svelte';
   import InlineHtmlBlock from '$features/inline-html/InlineHtmlBlock.svelte';
   import AugmentCodeSnippet from '$lib/components/editor/AugmentCodeSnippet.svelte';
@@ -138,6 +139,7 @@
     isLastConversationMessage?: boolean;
     /** Row metadata: the turn window and stop state drive the "Worked for" fold. */
     metadata?: MessageMetadata;
+    messageTimestamp?: string | number | Date;
     /** False in the condensed transcript, whose Worked row already summarizes the work. */
     foldTurn?: boolean;
     onSetupScriptGenerated?: (script: {
@@ -157,6 +159,7 @@
     role = 'assistant',
     agentId,
     messageId,
+    messageTimestamp,
     isLastConversationMessage = false,
     metadata,
     foldTurn = true,
@@ -241,7 +244,7 @@
   );
 
   // Group content blocks by <group:Name> tags at the ContentBlock level.
-  // The classic transcript (a test-only seam) groups by its own switch.
+  // The classic transcript (Condensed conversation off) groups tool runs on its own.
   const collapseToolRuns$ = selectCollapseToolRuns();
   const condensed$ = selectCondensedConversation();
   const sharedResponse = $derived(role === 'assistant' && responseActivity?.enabled);
@@ -275,8 +278,8 @@
 
   const isVisibleInResponse = (block: RenderContentBlock) =>
     isVisibleResponseBlock(block, responseLeaves);
-  const providerErrorIn = (text: string) =>
-    role === 'assistant' && !isStreaming ? parseProviderErrorText(text) : null;
+  const completedReply = $derived(role === 'assistant' && !isStreaming);
+  const receivedAt = $derived(metadata?.turnEndedAt ?? messageTimestamp);
 
   const turnFold = $derived(
     deriveTurnFold(groupedBlocks, {
@@ -590,7 +593,7 @@
     <ChatDiffViewer diff={parsedBlock.content} filePath={parsedBlock.metadata?.path} />
   {:else if parsedBlock.type === 'commit_message'}
     <div class="commit-message-block p-3 my-2 rounded-md bg-background border border-border">
-      <div class="type-caption mb-1.5 font-medium text-subtle">
+      <div class="type-caption mb-1.5 font-medium text-subtle" data-chat-commentable="false">
         {m.chat_messageContent_generatedCommitMessage_label()}
       </div>
       <div class="type-code whitespace-pre-wrap text-foreground">
@@ -719,7 +722,7 @@
       <InlineProposal {agentId} {workspaceId} {messageId} {proposal} />
     {/if}
   {:else if isNavLinkBlock(block)}
-    <div class="w-full">
+    <div class="w-full" data-chat-commentable="assistant">
       <NavLink
         canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
         target={block.target}
@@ -733,15 +736,18 @@
       blocks: [],
       setupScript: null,
     }}
-    {@const providerError = providerErrorIn(textContent)}
-    {#if providerError}
+    {@const providerError = completedReply && parseProviderErrorText(textContent)}
+    {@const quota = completedReply && parseQuotaReset(textContent, receivedAt)}
+    {#if quota}
+      <QuotaReset {...quota} inset={nested || !proseInset ? '' : proseInsetClass} />
+    {:else if providerError}
       <ProviderErrorReply
         error={providerError}
         {workspaceId}
         class={nested || !proseInset ? '' : proseInsetClass}
       />
     {:else}
-      <div class="w-full">
+      <div class="w-full" data-chat-commentable="assistant">
         <!-- Show setup script card if present (unless hidden) -->
         {#if parsedResult.setupScript && !hideSetupScripts}
           <SetupScriptCard
@@ -825,8 +831,8 @@
     </div>
   {:else if block.type === 'tool_result' && isStandaloneToolResult(toolResultClassification, block)}
     {@const resultPresentation = getStandaloneToolResultPresentation(block)}
-    <div class="border border-border rounded-md">
-      <div class="px-3 py-2 bg-muted/50 border-b border-border">
+    <div class="border border-border rounded-md" data-chat-commentable="assistant">
+      <div class="px-3 py-2 bg-muted/50 border-b border-border" data-chat-commentable="false">
         <span class="type-caption text-subtle">{m.chat_messageContent_toolResult_label()}</span>
       </div>
       <div class="p-3" data-tool-result-payload data-chat-search-block-path={searchPath}>

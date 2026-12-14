@@ -40,6 +40,18 @@ import {
   type ContentBlock,
 } from '$shared/types';
 import type {
+  CondensedTimelineDelta,
+  CondensedTimelineItem,
+  CondensedTimelineStreamEvent,
+} from '$shared/types/condensed-timeline';
+import {
+  applyLiveMessageToCondensedItems,
+  flattenCondensedTimelineMessages,
+  normalizeCondensedTimelineDelta,
+  normalizeCondensedTimelineSnapshot,
+  spliceCondensedTimelineWindow,
+} from './condensed-timeline-reconciler';
+import type {
   ChatClient,
   InitialChatHistory,
   ChatLiveStreamPhase,
@@ -266,14 +278,15 @@ interface ChatDeltaPayload {
   removedIds: string[];
 }
 
-/** Parsed `subscription.push` envelope for the chat channel (snapshot OR delta). */
+/** Parsed `subscription.push` envelope for the chat channel (snapshot, delta, history, or timeline_delta). */
 interface ChatPush {
   subscriptionId: string;
-  kind: 'snapshot' | 'delta' | 'history';
+  kind: 'snapshot' | 'delta' | 'history' | 'timeline_delta';
   seq: number;
   snapshot?: unknown;
   delta?: ChatDeltaPayload;
   history?: unknown;
+  timelineDelta?: unknown;
 }
 
 /**
@@ -292,6 +305,9 @@ function parseChatPush(method: string, params: unknown): ChatPush | null {
     return { subscriptionId, kind: 'snapshot', seq, snapshot: p.snapshot };
   }
   if (p.kind === 'history') return { subscriptionId, kind: 'history', seq, history: p.history };
+  if (p.kind === 'timeline_delta') {
+    return { subscriptionId, kind: 'timeline_delta', seq, timelineDelta: p.timelineDelta };
+  }
   if (p.kind === 'delta') {
     const raw = (p.delta && typeof p.delta === 'object' ? p.delta : {}) as Record<string, unknown>;
     return {
@@ -311,7 +327,20 @@ function parseChatPush(method: string, params: unknown): ChatPush | null {
 /** Assistant message id carried by this content push, never returned raw to diagnostics. */
 function pushTurnCorrelation(push: ChatPush): string | undefined {
   if (push.kind === 'snapshot') {
-    const messages = extractSnapshot(push.snapshot).messages;
+    const condensed = normalizeCondensedTimelineSnapshot(push.snapshot);
+    const messages = condensed
+      ? flattenCondensedTimelineMessages(condensed.items)
+      : extractSnapshot(push.snapshot).messages;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message.role === 'assistant') return streamTurnCorrelation(message.id);
+    }
+    return undefined;
+  }
+  if (push.kind === 'timeline_delta') {
+    const delta = normalizeCondensedTimelineDelta(push.timelineDelta);
+    if (!delta) return undefined;
+    const messages = flattenCondensedTimelineMessages(delta.items);
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index];
       if (message.role === 'assistant') return streamTurnCorrelation(message.id);
@@ -493,6 +522,16 @@ export class ChatTranscriptReconciler {
   private incremental = false;
   private initialHistory?: InitialChatHistory;
   private initialMessageIds = new Set<string>();
+  private condensedMode = false;
+  private classifierVersion = 1;
+  private condensedItems: CondensedTimelineItem[] = [];
+  private condensedHasOlder = false;
+  private condensedNextToken: string | null = null;
+  private condensedResumed?: boolean;
+  private condensedReplaceFromSeq?: number;
+  private lastLiveUpdatedMessages: AgentMessage[] = [];
+  private lastTimelineDelta?: CondensedTimelineDelta;
+  private lastCondensedEventKind?: 'snapshot' | 'timeline_delta' | 'live_delta';
 
   constructor(private readonly expectedAgentId?: string) {}
 
@@ -509,6 +548,15 @@ export class ChatTranscriptReconciler {
     this.incremental = false;
     this.initialHistory = undefined;
     this.initialMessageIds.clear();
+    this.condensedMode = false;
+    this.classifierVersion = 1;
+    this.condensedItems = [];
+    this.condensedHasOlder = false;
+    this.condensedNextToken = null;
+    this.condensedResumed = undefined;
+    this.condensedReplaceFromSeq = undefined;
+    this.lastTimelineDelta = undefined;
+    this.lastCondensedEventKind = undefined;
   }
 
   /**
@@ -530,6 +578,46 @@ export class ChatTranscriptReconciler {
    */
   applySnapshot(seq: number, raw: unknown): boolean | 'invalid' {
     const payload = isRecord(raw) ? raw : {};
+    if (payload.timeline === 'condensed') {
+      const condensed = normalizeCondensedTimelineSnapshot(raw, this.expectedAgentId);
+      if (!condensed) return 'invalid';
+      const fingerprint = fingerprintSnapshot(raw);
+      if (this.seeded && fingerprint === this.snapshotFingerprint && seq + 1 === this.expectedSeq) {
+        return false;
+      }
+      this.snapshotFingerprint = fingerprint;
+      this.condensedMode = true;
+      this.classifierVersion = condensed.classifierVersion;
+      this.condensedItems = condensed.items;
+      this.condensedHasOlder = condensed.hasOlder;
+      this.condensedNextToken = condensed.nextToken;
+      this.condensedResumed = condensed.resumed;
+      this.condensedReplaceFromSeq = condensed.replaceFromSeq;
+      this.lastTimelineDelta = undefined;
+      this.lastCondensedEventKind = 'snapshot';
+      this.messages = flattenCondensedTimelineMessages(condensed.items);
+      this.truncated = condensed.hasOlder;
+      this.nextToken = condensed.nextToken;
+      this.totalMessages = condensed.totalMessages;
+      this.streaming =
+        condensed.turnInFlight ||
+        condensed.isResponding === true ||
+        this.messages.some((m) => m.isStreaming === true);
+      this.incremental = (payload as ChatSnapshotPayload).deltaEncoding === 'incremental';
+      this.initialHistory = undefined;
+      this.initialMessageIds.clear();
+      this.expectedSeq = seq + 1;
+      this.seeded = true;
+      return true;
+    }
+    this.condensedMode = false;
+    this.condensedItems = [];
+    this.condensedHasOlder = false;
+    this.condensedNextToken = null;
+    this.condensedResumed = undefined;
+    this.condensedReplaceFromSeq = undefined;
+    this.lastTimelineDelta = undefined;
+    this.lastCondensedEventKind = undefined;
     const progress =
       payload.historyDelivery === 'progressive'
         ? parseInitialHistory(payload.initialHistory)
@@ -589,10 +677,12 @@ export class ChatTranscriptReconciler {
     let sawTerminal = false;
     let sawUpsert = false;
     let sawSteer = false;
+    const touchedMessageIds = new Set<string>();
     for (const raw of [...delta.added, ...delta.updated]) {
       const entity = parseDeltaEntity(raw, this.incremental);
       if (!entity) continue;
       this.upsertBlock(entity);
+      touchedMessageIds.add(entity.messageId);
       // Persisted user/system/tool rows also carry streamingComplete (§7.1),
       // but only assistant entities describe turn activity.
       if (entity.role === undefined || entity.role === 'assistant') {
@@ -607,6 +697,7 @@ export class ChatTranscriptReconciler {
       this.messages = this.messages.map((m) => {
         const blocks = m.contentBlocks;
         if (!blocks || !blocks.some((b) => b.id !== undefined && removed.has(b.id))) return m;
+        touchedMessageIds.add(m.id);
         return {
           ...m,
           contentBlocks: blocks.filter((b) => b.id === undefined || !removed.has(b.id)),
@@ -625,6 +716,63 @@ export class ChatTranscriptReconciler {
         (message) => message.role === 'assistant' && message.isStreaming === true,
       );
     } else if (sawUpsert) this.streaming = true;
+    if (this.condensedMode) {
+      let nextItems = this.condensedItems;
+      const updatedMessages: AgentMessage[] = [];
+      for (const messageId of touchedMessageIds) {
+        const updated = this.messages.find((m) => m.id === messageId);
+        if (updated) {
+          updatedMessages.push(updated);
+          nextItems = applyLiveMessageToCondensedItems(
+            nextItems,
+            updated,
+            this.streaming && updated.isStreaming === true,
+          );
+        }
+      }
+      this.condensedItems = nextItems;
+      this.lastLiveUpdatedMessages = updatedMessages;
+      this.lastTimelineDelta = undefined;
+      this.lastCondensedEventKind = 'live_delta';
+    }
+    this.expectedSeq = seq + 1;
+    return 'applied';
+  }
+
+  /** Apply an atomic condensed `kind: "timeline_delta"` settlement frame (§7.1). */
+  applyTimelineDelta(seq: number, raw: unknown): 'applied' | 'stale' | 'gap' {
+    if (!this.seeded || !this.condensedMode || seq > this.expectedSeq) return 'gap';
+    if (seq < this.expectedSeq) return 'stale';
+    const delta = normalizeCondensedTimelineDelta(raw, this.expectedAgentId);
+    if (!delta) return 'gap';
+    const spliced = spliceCondensedTimelineWindow(
+      {
+        items: this.condensedItems,
+        hasOlder: this.condensedHasOlder,
+        nextToken: this.condensedNextToken,
+        prevToken: null,
+        totalMessages: this.totalMessages,
+        turnInFlight: this.streaming,
+        discardEpoch: 0,
+      },
+      delta,
+    );
+    const MAX_WIRE_CONDENSED_ITEMS = 200;
+    this.condensedItems =
+      spliced.items.length > MAX_WIRE_CONDENSED_ITEMS
+        ? spliced.items.slice(-MAX_WIRE_CONDENSED_ITEMS)
+        : spliced.items;
+    this.condensedHasOlder = spliced.hasOlder || spliced.items.length > MAX_WIRE_CONDENSED_ITEMS;
+    this.condensedNextToken = spliced.nextToken;
+    this.lastTimelineDelta = delta;
+    this.lastLiveUpdatedMessages = [];
+    this.lastCondensedEventKind = 'timeline_delta';
+    this.messages = flattenCondensedTimelineMessages(this.condensedItems);
+    this.truncated = spliced.hasOlder;
+    this.nextToken = spliced.nextToken;
+    this.totalMessages = delta.totalMessages;
+    this.streaming =
+      delta.turnInFlight || this.messages.some((message) => message.isStreaming === true);
     this.expectedSeq = seq + 1;
     return 'applied';
   }
@@ -676,6 +824,44 @@ export class ChatTranscriptReconciler {
 
   /** Current transcript state. */
   transcript(): ChatTranscript {
+    let condensedTimeline: CondensedTimelineStreamEvent | undefined;
+    if (this.condensedMode) {
+      if (this.lastCondensedEventKind === 'timeline_delta' && this.lastTimelineDelta) {
+        condensedTimeline = {
+          kind: 'timeline_delta',
+          classifierVersion: this.classifierVersion,
+          replaceFromSeq: this.lastTimelineDelta.replaceFromSeq,
+          items: this.lastTimelineDelta.items,
+          hasOlder: this.lastTimelineDelta.hasOlder,
+          nextToken: this.lastTimelineDelta.nextToken,
+          totalMessages: this.lastTimelineDelta.totalMessages,
+          turnInFlight: this.lastTimelineDelta.turnInFlight,
+        };
+      } else if (this.lastCondensedEventKind === 'live_delta') {
+        condensedTimeline = {
+          kind: 'live_delta',
+          classifierVersion: this.classifierVersion,
+          items: this.condensedItems,
+          updatedMessages: this.lastLiveUpdatedMessages,
+          totalMessages: this.totalMessages,
+          turnInFlight: this.streaming,
+        };
+      } else {
+        condensedTimeline = {
+          kind: 'snapshot',
+          classifierVersion: this.classifierVersion,
+          items: this.condensedItems,
+          hasOlder: this.condensedHasOlder,
+          nextToken: this.condensedNextToken,
+          totalMessages: this.totalMessages,
+          turnInFlight: this.streaming,
+          ...(this.condensedResumed === undefined ? {} : { resumed: this.condensedResumed }),
+          ...(this.condensedReplaceFromSeq === undefined
+            ? {}
+            : { replaceFromSeq: this.condensedReplaceFromSeq }),
+        };
+      }
+    }
     return {
       ...(this.initialHistory ? { initialHistory: this.initialHistory } : {}),
       messages: this.messages,
@@ -683,6 +869,7 @@ export class ChatTranscriptReconciler {
       ...(this.nextToken !== undefined ? { nextToken: this.nextToken } : {}),
       totalMessages: this.totalMessages,
       isStreaming: this.streaming,
+      ...(condensedTimeline ? { condensedTimeline } : {}),
     };
   }
 
@@ -770,15 +957,17 @@ export class LiveChatClient implements ChatClient {
   ): Unsubscribe {
     const workspaceId = options?.workspaceId;
     const context = workspaceId !== undefined ? { workspaceId } : {};
+    const condensedMode = options?.timeline === 'condensed';
     const reconciler = new ChatTranscriptReconciler(agentId);
     let disposed = false;
     let subscriptionId: string | undefined;
-    // Resume anchor (§7.1 `sinceMessageId`): sent on every registration until
-    // the FIRST snapshot applies, then cleared — the reconciler then holds
-    // daemon-served state, so internal re-registrations (gap resnapshot,
-    // reconnect, backoff retry) need the full newest page, not a delta from
-    // an anchor the reconciler no longer represents.
-    let resumeAnchor = options?.sinceMessageId;
+    // Resume anchor (§7.1 `sinceMessageId` in raw mode, `sinceSeq` in condensed
+    // mode): sent on every registration until the FIRST snapshot applies, then
+    // cleared — the reconciler then holds daemon-served state, so internal
+    // re-registrations (gap resnapshot, reconnect, backoff retry) need the full
+    // newest page, not a delta from an anchor the reconciler no longer represents.
+    let resumeAnchor = condensedMode ? undefined : options?.sinceMessageId;
+    let resumeSeq = condensedMode ? options?.sinceSeq : undefined;
     // A reconnect's bounded full page cannot validate the retained history:
     // an omitted partial may have finalized outside that window, and missed
     // rows or transcript edits may leave gaps. Reset consumers along with
@@ -956,6 +1145,7 @@ export class LiveChatClient implements ChatClient {
         // internal re-registration must take the full newest page.
         const resumed = extractResumedFlag(push.snapshot);
         resumeAnchor = undefined;
+        resumeSeq = undefined;
         const applied = reconciler.applySnapshot(push.seq, push.snapshot);
         if (applied === 'invalid') {
           resetCachedTranscript = sawSnapshot;
@@ -984,10 +1174,12 @@ export class LiveChatClient implements ChatClient {
         const outcome =
           push.kind === 'history'
             ? reconciler.applyHistory(push.seq, push.history)
-            : reconciler.applyDelta(
-                push.seq,
-                push.delta ?? { added: [], updated: [], removedIds: [] },
-              );
+            : push.kind === 'timeline_delta'
+              ? reconciler.applyTimelineDelta(push.seq, push.timelineDelta)
+              : reconciler.applyDelta(
+                  push.seq,
+                  push.delta ?? { added: [], updated: [], removedIds: [] },
+                );
         if (outcome === 'applied') {
           if (push.kind === 'history') {
             // Progress during watchdog backoff makes that retry obsolete.
@@ -1052,14 +1244,28 @@ export class LiveChatClient implements ChatClient {
       // flags — fixed for the subscription's lifetime so snapshots and deltas
       // agree; an older daemon ignores the unknown param and serves full
       // blocks.
-      backendRequest<{ subscriptionId?: string }>('chat.subscribe', {
-        agentId,
-        ...context,
-        deltaEncoding: 'incremental',
-        projection: 'slim',
-        historyDelivery: 'progressive',
-        ...(resumeAnchor === undefined ? {} : { sinceMessageId: resumeAnchor }),
-      })
+      backendRequest<{ subscriptionId?: string }>(
+        'chat.subscribe',
+        condensedMode
+          ? {
+              agentId,
+              ...context,
+              timeline: 'condensed',
+              deltaEncoding: 'incremental',
+              projection: 'slim',
+              ...(options?.limit === undefined ? {} : { limit: options.limit }),
+              ...(resumeSeq === undefined ? {} : { sinceSeq: resumeSeq }),
+            }
+          : {
+              agentId,
+              ...context,
+              deltaEncoding: 'incremental',
+              projection: 'slim',
+              historyDelivery: 'progressive',
+              ...(options?.limit === undefined ? {} : { limit: options.limit }),
+              ...(resumeAnchor === undefined ? {} : { sinceMessageId: resumeAnchor }),
+            },
+      )
         .then((result) => {
           const id = result?.subscriptionId;
           if (generation !== thisGeneration || disposed) {
@@ -1166,7 +1372,7 @@ export class LiveChatClient implements ChatClient {
       // events lease: any delivery for this agent on the shared connection is
       // a hint. Overlapping leases coalesce during recovery; once canonical,
       // the row guard below ignores their duplicate terminal notifications.
-      if (disposed || n.method !== 'events.event' || !isRecord(n.params)) return;
+      if (disposed || condensedMode || n.method !== 'events.event' || !isRecord(n.params)) return;
       const event = isRecord(n.params.event) ? n.params.event : n.params;
       if (event.type !== 'agent:stream:end' || !isRecord(event.data)) return;
       const data = event.data;

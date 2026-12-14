@@ -57,17 +57,7 @@ const BASELINE_PATH = 'scripts/sandbox/preview-load-baseline.json';
 const ANSI_PATTERN = /\u001b\[[0-9;]*m/g;
 const DEV_ORIGIN = /https?:\/\/[^/\s]+/g;
 const LOGGER_TIMESTAMP = /\[\d{4}-\d\d-\d\dT[\d:.]+Z\]\s*/g;
-// `cases: 'target'` asks a preview that otherwise mounts every state on one page
-// for the requested state alone, like every other preview. Without it
-// diagram-workbench renders 58 diagrams one after another: 40 s on a passing CI
-// run against its own 45 s readiness budget, and a timeout on a slower runner.
-const CAPTURE = {
-  theme: 'light',
-  width: 720,
-  motion: 'reduced',
-  cases: 'target',
-  allowConsoleErrors: false,
-};
+const CAPTURE = { theme: 'light', width: 720, motion: 'reduced', allowConsoleErrors: false };
 // The catalog's own rule (preview-discovery.ts): the file name is the preview id.
 const PREVIEW_GLOBS = ['src/**/*.preview.ts', 'src/**/*.preview.svelte'];
 const PREVIEW_MODULE = /\/([^/]+)\.preview\.(?:ts|svelte)$/;

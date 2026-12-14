@@ -15,6 +15,7 @@
     hasNoAvailableProvider?: boolean;
     hostManaged?: boolean;
     onOpenProviderSettings: () => void;
+    onLogin?: () => void;
     onRetry: () => void;
   }
 
@@ -25,6 +26,7 @@
     hasNoAvailableProvider = false,
     hostManaged = false,
     onOpenProviderSettings,
+    onLogin,
     onRetry,
   }: Props = $props();
 </script>
@@ -96,11 +98,26 @@
           <div class="mt-1 text-subtle">{blockingLoadError.hint}</div>
         {/if}
       </div>
-      {#if !hideRetry}
-        <Button type="button" variant="secondary" size="sm" onclick={onRetry}>
-          <Fa icon={faArrowsRotate} class="h-3 w-3" />
-          {m.chat_modelPicker_retry_label()}
-        </Button>
+      {#if onLogin || !hideRetry}
+        <div class="flex items-center gap-2">
+          {#if onLogin}
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="model-picker-login-button"
+              onclick={onLogin}
+            >
+              {m.settings_providers_logIn()}
+            </Button>
+          {/if}
+          {#if !hideRetry}
+            <Button type="button" variant="secondary" size="sm" onclick={onRetry}>
+              <Fa icon={faArrowsRotate} class="h-3 w-3" />
+              {m.chat_modelPicker_retry_label()}
+            </Button>
+          {/if}
+        </div>
       {/if}
     </div>
   {:else}

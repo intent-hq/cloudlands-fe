@@ -23,5 +23,6 @@
   title={m.chat_blockerReportNotice_title_label()}
   tone="danger"
   {reason}
+  commentableReason
   class="blocker-report-notice {className}"
 />

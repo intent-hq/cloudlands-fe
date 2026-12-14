@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 import { BrowserMonitorAttachment } from './browser-monitor-attachment';
+import { BrowserTransferPool, isBrowserTransferMethod } from './browser-transfer-pool';
 import { supportsReviewMonitoring, type PrMonitorSession } from '$shared/types/pr-monitor';
 import { recordDaemonRequest } from './daemon-request-counter';
 /**
@@ -219,6 +220,8 @@ export interface BrowserWebSocketTransportOptions {
   /** WebSocket constructor seam for tests. Defaults to the global `WebSocket`. */
   webSocketFactory?: (url: string) => BrowserWebSocketLike;
   requestTimeoutMs?: number;
+  /** Default timeout for bulk requests sent on secondary transfer WebSockets. */
+  transferRequestTimeoutMs?: number;
   reconnectDelayMs?: number;
   maxReconnectDelayMs?: number;
   /** Watchdog for a single connect attempt (handshake stalls with neither open nor close). */
@@ -318,6 +321,7 @@ export class BrowserWebSocketTransport implements BackendTransport {
     fail: (message, snapshot) => this.failStartup(message, snapshot),
   });
   private readonly startupHandlers = new Set<(state: DaemonStartupState | null) => void>();
+  private readonly transferPool: BrowserTransferPool;
 
   constructor(options: BrowserWebSocketTransportOptions) {
     this.reviewMonitoringEnabled = supportsReviewMonitoring(options.reviewMonitoring);
@@ -332,6 +336,14 @@ export class BrowserWebSocketTransport implements BackendTransport {
     this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_MS;
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
     this.currentReconnectDelay = this.reconnectDelayMs;
+    this.transferPool = new BrowserTransferPool({
+      url: this.url,
+      webSocketFactory: this.webSocketFactory,
+      connectTimeoutMs: this.connectTimeoutMs,
+      transferRequestTimeoutMs: options.transferRequestTimeoutMs,
+      toBackendErrorPayload,
+      toTransportError,
+    });
   }
 
   isAvailable(): boolean {
@@ -549,6 +561,27 @@ export class BrowserWebSocketTransport implements BackendTransport {
     params?: unknown,
     options?: BackendRequestOptions,
   ): Promise<T> {
+    if (isBrowserTransferMethod(method)) {
+      if (options?.localMachine) {
+        return Promise.reject(
+          new BackendError({
+            code: 'UNAVAILABLE',
+            message: 'Local machine requests require the desktop bridge',
+          }),
+        );
+      }
+      if (this.disposed) {
+        return Promise.reject(
+          new BackendError({ code: 'UNAVAILABLE', message: 'Backend transport disposed' }),
+        );
+      }
+      if (this.startupState?.state === 'starting') {
+        return Promise.reject(
+          new BackendError(toBackendErrorPayload(startupErrorShape(this.startupState))),
+        );
+      }
+      return this.transferPool.request<T>(method, params, options);
+    }
     return this.requestOnSocket(method, params, options);
   }
 
@@ -764,6 +797,7 @@ export class BrowserWebSocketTransport implements BackendTransport {
     this.disposed = true;
     this.clearReconnect();
     this.clearConnectTimer();
+    this.transferPool.dispose();
     const error = new BackendError({ code: 'UNAVAILABLE', message: 'Backend transport disposed' });
     this.failPending(error);
     this.failWaiters(error);

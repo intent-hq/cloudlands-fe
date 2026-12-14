@@ -12,7 +12,10 @@
   import { faDesktop } from '$lib/icons/phosphor-icons';
   import AgentMachineBadge from '$features/remote-machines/AgentMachineBadge.svelte';
   import { agentMachineTooltip } from '$features/remote-machines/agent-location';
-  import { selectRemoteMachine } from '$features/remote-machines/remote-machines-selectors';
+  import {
+    selectLocalRunnerHostLabel,
+    selectRemoteMachine,
+  } from '$features/remote-machines/remote-machines-selectors';
   import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import type { ScriptMachineRun } from '../types';
   import { machineRunLocation } from '../utils/script-location';
@@ -33,7 +36,8 @@
   });
   const agent$ = selectAgentSession(agentIdStore);
   const machine$ = selectRemoteMachine(machineIdStore);
-  const location = $derived(machineRunLocation(run, $agent$, $machine$));
+  const hostLabel$ = selectLocalRunnerHostLabel(machineIdStore);
+  const location = $derived(machineRunLocation(run, $agent$, $machine$, $hostLabel$));
   const tooltip = $derived(agentMachineTooltip(location));
 </script>
 

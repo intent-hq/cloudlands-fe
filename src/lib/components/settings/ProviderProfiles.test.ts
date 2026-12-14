@@ -934,18 +934,6 @@ describe('ProviderProfiles pinned Default row', () => {
       ).toBe(expected);
     },
   );
-
-  it('has no actions menu: the provider menu holds the Default configuration actions', async () => {
-    await renderProfiles({
-      defaults: [defaultNamed('Personal')],
-      providerStatus: { codex: { available: true, authenticated: true } },
-    });
-    expect(
-      within(defaultRow()).queryByRole('button', {
-        name: m.settings_providerProfiles_actions_ariaLabel({ name: 'Personal' }),
-      }),
-    ).toBeNull();
-  });
 });
 
 async function openEditOf(name: string) {

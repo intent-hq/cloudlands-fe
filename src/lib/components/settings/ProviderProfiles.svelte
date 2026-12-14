@@ -11,9 +11,7 @@
    * base provider, where backup failover starts) is pinned as the first row:
    * it cannot be moved and nothing can be dropped above it. It shows its saved
    * custom name (else its signed-in account, else "Your own setup") with a
-   * Default pill. It has no ⋯ menu: the provider's ⋯ holds the Default
-   * configuration's actions next to the provider-wide ones, so they never move
-   * when the first profile is added. The app's default model/provider is not
+   * Default pill and its own actions menu. The app's default model/provider is not
    * labelled here (Default model owns it).
    *
    * A Different-login profile (its folder variable readable, so not an older
@@ -27,8 +25,7 @@
    * Different-login profile names the folder that stays on disk.
    *
    * With remote-ready profiles, every configuration marked for remote
-   * machines carries a Remote Ready pill, and the provider's ⋯ menu holds the
-   * Default's "Use on remote machines".
+   * machines carries a Remote Ready pill.
    */
   import {
     faArrowsRotate,
@@ -101,9 +98,10 @@
   interface Props {
     providerId: string;
     providerName: string;
+    defaultActions?: import('svelte').Snippet;
   }
 
-  let { providerId, providerName }: Props = $props();
+  let { providerId, providerName, defaultActions }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   const profiles$ = selectProviderProfilesForBase(providerId);
@@ -540,6 +538,38 @@
             </div>
             <div class="flex shrink-0 items-center gap-2 type-caption">
               {#if !$orchestrator$}{@render statusLabel(defaultStatus)}{/if}
+              {#if defaultActions}
+                <Menu.Root>
+                  <Menu.Trigger>
+                    {#snippet child({ props })}
+                      <Button
+                        {...props}
+                        variant="ghost-light"
+                        size="icon-xs"
+                        aria-label={m.settings_providerProfiles_actions_ariaLabel({
+                          name: defaultName,
+                        })}
+                      >
+                        <KebabIcon class="size-3.5" />
+                      </Button>
+                    {/snippet}
+                  </Menu.Trigger>
+                  <Menu.Content
+                    align="end"
+                    aria-label={m.settings_providerProfiles_actions_ariaLabel({
+                      name: defaultName,
+                    })}
+                  >
+                    <div
+                      class={$remoteReady$ || (offersFastMode && providerId !== 'codex')
+                        ? 'w-64'
+                        : 'w-56'}
+                    >
+                      {@render defaultActions()}
+                    </div>
+                  </Menu.Content>
+                </Menu.Root>
+              {/if}
             </div>
           </div>
         </li>

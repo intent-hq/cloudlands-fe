@@ -12,7 +12,7 @@ import {
 import { store } from '../src/store/renderer/configured-store';
 import { guestSessionsListUnavailable } from '../src/store/renderer/slices/guest-sessions/guest-sessions-slice';
 import {
-  setClassicTranscript,
+  setCondensedConversation,
   setCollapseToolRuns,
 } from '../src/store/renderer/slices/user-preferences/user-preferences-slice';
 import { registerMockIpcHandler } from '../src/shared/ipc-mock-router';
@@ -35,8 +35,8 @@ store.init();
 // previews as they do in the product instead of staying withheld forever.
 store.dispatch(guestSessionsListUnavailable());
 // Component specs assert the classic transcript's ungrouped tool-run layout; hosts opt
-// into the condensed conversation the app always shows. Both go with the classic branches.
-store.dispatch(setClassicTranscript(true));
+// into the condensed conversation, the app's default.
+store.dispatch(setCondensedConversation(false));
 store.dispatch(setCollapseToolRuns(false));
 // Answer every composer's draft restore, as the app's root sagas do. A ChatPanel
 // whose `drafts.get` goes unanswered shows the draft loading gate until its 5 s

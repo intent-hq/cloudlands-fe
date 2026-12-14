@@ -113,6 +113,7 @@
     const hadLight = root.classList.contains('light');
     root.classList.add('dark');
     root.classList.remove('light');
+    // eslint-disable-next-line intent/no-component-async-data-fetch -- CT harness installs the synthetic conversation wire mock bridge
     const fixture = setupConversationWire(() => {});
     store.dispatch(openDockConversationRequested(conversationWireWorkspace));
     draft = drafts[screen] ?? '';

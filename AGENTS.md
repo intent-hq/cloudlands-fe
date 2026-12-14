@@ -2,13 +2,11 @@
 
 Quick routing guide for AI agents. Start here, then open the smallest relevant doc.
 
-**Assistant app guide:** a user-facing change updates the affected section of
-[`packages/intentd/crates/intent-services/resources/assistant-app-guide.md`](../intentd/crates/intent-services/resources/assistant-app-guide.md)
+**Assistant app guide:** do not open a companion intentd guide PR for a frontend
+change unless a human asks. The guide
 ([on GitHub](https://github.com/intent-hq/intentd/blob/main/crates/intent-services/resources/assistant-app-guide.md))
-in the same change, coordinating the companion intentd change (also from standalone
-frontend checkouts; companion merges need not be simultaneous). Do not promote unfinished,
-Labs-only or unreleased features as normal options. Before opening a PR, record the
-affected guide section or explain why there is no user-help impact. Full rule:
+covers only major features and workflows; small UI, label, menu, default and Labs changes
+need no guide edit and no "no user-help impact" note. Full rule:
 [root `AGENTS.md`](https://github.com/intent-hq/intent/blob/main/AGENTS.md).
 
 > **Merge permission**: never merge a PR or arm auto-merge without explicit permission
@@ -78,6 +76,7 @@ in a monorepo checkout, where this repo mounts at `packages/cloudlands-fe/`.
 | `agent.list` requests (unbounded on a large workspace)                    | `pnpm run lint:agent-list-scope` — `scripts/check-agent-list-scope.mjs` fails any non-test `agent.list` request (wire literal, `agents.list` / `listWithMeta`, saga `call` / tuple) without `retiredOnly: true` or a `scope` literal / variable (`false`, `undefined`, `''` and words inside strings do not bound it); the file-level `ALLOWLIST` in the script needs a one-line reason and stale entries fail; CI runs it via `lint:architecture` (intent-hq/intent#5531)                                                                                                                                                                                                                                                            |
 | daemon request counts (redundant reads)                                   | `src/routes/__tests__/daemon-request-budgets.test.ts` boots the real layout, sagas and browser transport against a scripted daemon (`src/test/fake-daemon-socket.ts`) and fails a flow whose per-method count goes over budget; `daemon-request-budgets-restored-session.test.ts` boots 50 workspaces with restored tabs and fails any method without a fixed budget; `REQUEST_BUDGETS_REPORT=<file>` writes all counts. A dev renderer can opt in to `window.__intentRequestCounter`: ../../docs/fe/DEVELOPER_GUIDE.md#count-daemon-requests-in-the-app-sandbox (cloudlands-fe#5063)                                                                                                                                                 |
 | `client.hello` probes (capability / version reads)                        | `pnpm run lint:hello-probes` — `scripts/check-hello-probes.mjs` fails a renderer `backendRequest` / `transport.request` (direct, `fn.call` / `.apply`, saga `call` / `fork` / `spawn` / `apply`) of `client.hello`, literal or via a same-file constant, with no params or `{}`, and any exported constant holding it; use `readBackendHello()`. Main-process code, tests, mock / fixture dirs and `*-fixtures.ts` are skipped; the file-level `ALLOWLIST` needs a one-line reason and stale entries fail; CI runs it via `lint:architecture` (cloudlands-fe#5090)                                                                                                                                                                    |
+| `host.providerDiscovery` calls (shared discovery cache)                   | `pnpm run lint:provider-discovery-calls` — `scripts/check-provider-discovery-calls.mjs` fails any direct renderer `backendRequest` / `transport.request` (direct, `fn.call` / `.apply` / `.bind`, saga `call` / `fork` / `spawn` / `apply`) of `host.providerDiscovery`, exported constants holding it, or non-type imports of `PROVIDER_DISCOVERY_METHOD`; use `getProviderDiscovery()` (`src/features/providers/provider-discovery.client.ts`). Main-process code, tests, mock / fixture dirs and `*-fixtures.ts` are skipped; `ALLOWLIST` stale entries fail; CI runs it via `lint:architecture` (cloudlands-fe#5703)                                                                                                              |
 | state/store                                                               | ../../docs/fe/STATE_MANAGEMENT.md, src/store/renderer/docs/                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | chat row shows sent before confirmed (or flips back to the queue)         | Three sources draw it: pending conversation submissions and processing rows (`src/store/renderer/slices/pending-submissions/pending-submissions-projection.ts`) and predicted queue drains (`src/lib/components/chat/queue-drain-prediction.ts`); `pendingConversationMessages` in `src/lib/components/chat/ChatPanel.svelte` merges them (cloudlands-fe#4312)                                                                                                                                                                                                                                                                                                                                                                        |
 | component design                                                          | ../../docs/fe/COMPONENTS_DESIGN.md                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -407,11 +406,14 @@ first, and discovery failures stop before any check (fix the reported config or 
 error and retry). `--max-unit-files N` rejects (never truncates) a plan over N files —
 combine it with `--resolved-plan` for a budgeted preview, then raise or omit the limit.
 `pnpm run test:unit --maxWorkers=1` runs the full unit suite.
-A CT-contract path (`scripts/ct-contract-paths.mjs`, e.g. `src/app.css`) selects the full
-component suite (about 2h15m); the plan names the files that selected it. `--skip-ct-full`
-leaves out only that suite for a quick local run (changed specs still run), records the
-skip in `coverage.json`, and prints `pnpm run test:ct:full` to run it separately (the
-sharded run, which like CI leaves out `@quarantine` tests and fails on flaky ones).
+A CT-contract path (`scripts/ct-contract-paths.mjs`, e.g. `src/app.css`), or a change that
+reaches more than 40 component specs, selects the full component suite (about 2h15m). The
+run defers that suite by default, as `make fe-verify-changed` does: changed specs still
+run, the plan names what selected it, `coverage.json` records the skip, and the output
+prints `pnpm run test:ct:full` to run it separately (the sharded run, which like CI leaves
+out `@quarantine` tests and fails on flaky ones). `--ct-full` runs it inline
+(`make fe-verify-changed CT_FULL=1`); the nightly run covers it too (cloudlands-fe#5688
+waited 44 minutes on it).
 
 `verify:changed` runs changed component test specs once with retries on. CI runs no
 component tests on PRs or in the merge queue (only nightly at 02:17 UTC and on manual
