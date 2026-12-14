@@ -21,6 +21,7 @@ export function benchActivity(
   return { muted, waiting: unread && !muted, updates: !!preferences.following?.[key] && !muted };
 }
 
+/** @internal Legacy section model retained for compatibility tests. */
 export function resolveBenchSection(
   state: BenchSectionsState,
   key: string,
@@ -39,6 +40,7 @@ export function benchMembershipKey(connection: string, workspaceId: string): str
   return JSON.stringify([connection, workspaceId]);
 }
 
+/** @internal Legacy section model retained for compatibility tests. */
 export function removeBenchSection(state: BenchSectionsState, id: string): BenchSectionsState {
   return {
     ...state,
@@ -49,6 +51,7 @@ export function removeBenchSection(state: BenchSectionsState, id: string): Bench
   };
 }
 
+/** @internal Legacy section model retained for compatibility tests. */
 export function moveBenchSection(
   state: BenchSectionsState,
   id: string,

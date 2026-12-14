@@ -15,7 +15,7 @@ export function clampBenchSidebarWidth(width: number, viewportWidth?: number): n
 
 export type BenchViewMode = 'assistant' | 'workspace' | 'inbox';
 
-export type BenchDisplayStatus =
+type BenchDisplayStatus =
   | 'failed'
   | 'blocked'
   | 'needs_attention'
@@ -28,7 +28,7 @@ export type BenchDisplayStatus =
   | 'pr_open'
   | 'pr_merged';
 
-export type BenchAttention = 'none' | 'unread' | 'review_required';
+type BenchAttention = 'none' | 'unread' | 'review_required';
 
 export interface BenchSummary {
   displayStatus?: BenchDisplayStatus;

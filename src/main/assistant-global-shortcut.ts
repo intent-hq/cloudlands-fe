@@ -5,7 +5,7 @@ import { createValidatedHandler } from './ipc-validation-middleware';
 import { getStrictBackendBindingForWebContents } from './window-backend';
 
 /** The owner snapshots the last active Intent context before showing its voice UI. */
-export function registerAssistantGlobalShortcut(options: {
+function registerAssistantGlobalShortcut(options: {
   initial: string | null;
   activate: () => void;
   persist: (accelerator: string | null) => Promise<void>;
