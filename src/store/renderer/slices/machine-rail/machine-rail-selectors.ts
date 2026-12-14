@@ -193,7 +193,7 @@ export const selectRailBackdropInputs = store.createSelector((state): RailBackdr
   const record = getItem(state.connections.connections, state.connections.windowBackendId);
   const next: RailBackdropInputs = {
     enabled: (state.machineRail?.enabled ?? false) || (state.machineRail?.bench ?? false),
-    tint: connectionShellTintColor(record?.accent, record?.isLocal ?? true),
+    tint: connectionShellTintColor(record?.accent, record?.isLocal ?? true, state.machineRail?.bench),
     opaque: !(state.userPreferences?.shellTransparencyEnabled ?? true),
     theme: `${state.theme?.name}:${state.theme?.activePresetId}:${state.theme?.hasCustomTheme}:${state.theme?.customThemeName ?? ''}:${state.userPreferences?.languagePreference ?? ''}`,
   };

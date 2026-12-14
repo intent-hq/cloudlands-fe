@@ -238,7 +238,7 @@
   const shellTransparencyEnabled$ = selectShellTransparencyEnabled();
   const panelLayouts = selectPanelLayoutWorkspaces();
   const applicationShellTint = $derived(
-    connectionShellTint($currentConnection$?.accent, $currentConnection$?.isLocal ?? true),
+    connectionShellTint($currentConnection$?.accent, $currentConnection$?.isLocal ?? true, isBench()),
   );
 
   // Register all tab types early
