@@ -18,7 +18,7 @@ import {
   deriveMarkedQuestionRecoveryState,
   deriveWizardPendingQuestions,
 } from '../wizard-gate';
-import { QUESTION_RESOURCE_MIME_TYPE } from '$shared/types/question-resource';
+import { QUESTION_RESOURCE_MIME_TYPE, type Question } from '$shared/types/question-resource';
 import type { AgentMessage, AgentSession, ContentBlock, QueuedMessage } from '$shared/types';
 import { createCollection, addItem } from '@themislib/themis/utils/collections/collection-utils';
 import type { StoreState } from '$store/renderer/types';
