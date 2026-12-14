@@ -56,6 +56,13 @@ function currentView(rail?: MachineRailState): DesktopViewId | undefined {
 }
 
 export const selectDesktopViewId = store.createSelector((state) => currentView(state.machineRail));
+export const selectInstalledViews = store.createSelector(
+  (state) => state.machineRail?.installedViews ?? [],
+);
+export const selectInstalledViewVersion = store.createSelector((state) => {
+  const rail = state.machineRail;
+  return rail?.installedViews?.find((view) => view.id === rail.viewId)?.version;
+});
 export const selectMachineRailEnabled = store.createSelector(
   // Optional chaining: partial test stores mount shell components without this slice.
   (state): boolean => state.machineRail?.enabled ?? false,

@@ -1,7 +1,36 @@
-import { describe, expect, it } from 'vitest';
-import { desktopView, desktopViews, routeForView, viewFromRoute } from './desktop-views';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  desktopView,
+  desktopViews,
+  setInstalledViews,
+  routeForView,
+  viewFromRoute,
+} from './desktop-views';
 
 describe('desktop views', () => {
+  afterEach(() => setInstalledViews([]));
+
+  it('registers installed views for routing and removes stale registrations', () => {
+    setInstalledViews([
+      {
+        id: 'team-board',
+        name: 'Team board',
+        version: '1.0.0',
+        sdkVersion: 1,
+        permissions: [],
+        repository: 'https://github.com/example/board',
+        autoUpdate: false,
+        canRollback: false,
+      },
+    ]);
+    expect(desktopView('team-board').shell).toBe('installed');
+    const route = routeForView('/workspace/a?thread=b#note', 'team-board');
+    expect(viewFromRoute(route)).toBe('team-board');
+    expect(routeForView(route, 'default')).toBe('/workspace/a?thread=b#note');
+    setInstalledViews([]);
+    expect(viewFromRoute(route)).toBe('default');
+  });
+
   it('falls back for unknown views', () => {
     expect(viewFromRoute('/?desktopView=unknown')).toBe('default');
     expect(desktopView('constructor').id).toBe('default');

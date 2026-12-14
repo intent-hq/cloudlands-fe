@@ -10149,5 +10149,18 @@
   "settings_voice_providers_removeTitle": "Remove {name}?",
   "settings_voice_providers_removeKey_description": "Dictation stops using {name} and its API key is deleted.",
   "settings_voice_providers_removeWhisper_description": "Deletes the downloaded models from the computer running Intent.",
-  "settings_voice_providers_whisperNotDownloaded": "Model not downloaded"
+  "settings_voice_providers_whisperNotDownloaded": "Model not downloaded",
+  "installed_view_load_error": "Could not load this view.",
+  "settings_views_title": "Installed views",
+  "settings_views_experimental": "Experimental Labs feature. Install views only from repositories you trust.",
+  "settings_views_repository": "Public GitHub repository",
+  "settings_views_preview": "Review release and permissions",
+  "settings_views_read": "Read workspace information",
+  "settings_views_open": "Open workspaces",
+  "settings_views_noPermissions": "No workspace permissions requested",
+  "settings_views_confirm": "Allow permissions and install",
+  "settings_views_auto": "Update automatically",
+  "settings_views_update": "Check for updates",
+  "settings_views_rollback": "Restore previous version",
+  "settings_views_remove": "Remove view"
 }

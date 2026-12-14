@@ -14,6 +14,7 @@ import { call, fork, put, select, take, takeEvery, takeLatest } from 'typed-redu
 import { startSplashGate } from '$features/backend/splash-gate';
 import { notify } from '$lib/components/patterns/notify';
 import { createLogger } from '$lib/utils/client-logger';
+import { setInstalledViews } from '$shared/desktop-views';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { m } from '$shared/paraglide/messages.js';
 import { getLocale } from '$shared/paraglide/runtime.js';
@@ -99,10 +100,16 @@ const railRequests = {
     (await requireApi().invoke(MACHINE_RAIL.SET_ENABLED, { enabled })) as MachineRailState,
 };
 
+// A selector can resolve the new view synchronously when the action lands.
+function* publishRailState(state: MachineRailState) {
+  setInstalledViews(state.customViews ? (state.installedViews ?? []) : []);
+  yield* put(machineRailStateReceived(state));
+}
+
 function* request(send: () => Promise<MachineRailState>) {
   try {
     const state = yield* call(send);
-    yield* put(machineRailStateReceived(state));
+    yield* publishRailState(state);
   } catch (error) {
     logger.warn('machine rail request failed', error);
     yield* call(notify.error, m.machineRail_requestFailed_error());
@@ -394,7 +401,7 @@ function* mirrorPopupCommands(channel: EventChannel<FrameRailPopupCommand>) {
 function* mirrorPushes(channel: EventChannel<MachineRailState>) {
   while (true) {
     const state = yield* take(channel);
-    yield* put(machineRailStateReceived(state));
+    yield* publishRailState(state);
   }
 }
 
@@ -435,7 +442,7 @@ export function* machineRailSaga() {
   yield* fork(reportReady);
   try {
     const state = yield* call(railRequests.getState);
-    yield* put(machineRailStateReceived(state));
+    yield* publishRailState(state);
   } catch (error) {
     logger.warn('machine rail state read failed', error);
   }

@@ -61,6 +61,7 @@ machineRailReducer.with(machineRailStateReceived, (state, { payload: [next] }) =
   enabled: next.enabled,
   customViews: next.customViews,
   viewId: next.viewId,
+  installedViews: next.installedViews,
   machineIds: [...next.machineIds],
   selectedId: next.selectedId,
   shownId: next.shownId,

@@ -10149,5 +10149,18 @@
   "settings_voice_providers_removeTitle": "¿Quitar {name}?",
   "settings_voice_providers_removeKey_description": "El dictado deja de usar {name} y se elimina su clave de API.",
   "settings_voice_providers_removeWhisper_description": "Elimina los modelos descargados del equipo que ejecuta Intent.",
-  "settings_voice_providers_whisperNotDownloaded": "Modelo no descargado"
+  "settings_voice_providers_whisperNotDownloaded": "Modelo no descargado",
+  "installed_view_load_error": "No se pudo cargar esta vista.",
+  "settings_views_title": "Installed views",
+  "settings_views_experimental": "Experimental Labs feature. Install views only from repositories you trust.",
+  "settings_views_repository": "Public GitHub repository",
+  "settings_views_preview": "Review release and permissions",
+  "settings_views_read": "Read workspace information",
+  "settings_views_open": "Open workspaces",
+  "settings_views_noPermissions": "No workspace permissions requested",
+  "settings_views_confirm": "Allow permissions and install",
+  "settings_views_auto": "Update automatically",
+  "settings_views_update": "Check for updates",
+  "settings_views_rollback": "Restore previous version",
+  "settings_views_remove": "Remove view"
 }

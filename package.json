@@ -353,6 +353,7 @@
     "electron-updater": "^6.8.11",
     "express": "^5.3.0",
     "fast-equals": "^6.4.1",
+    "fflate": "^0.8.4",
     "flatstr": "^1.0.12",
     "font-list": "^2.0.2",
     "ignore": "^7.0.17",

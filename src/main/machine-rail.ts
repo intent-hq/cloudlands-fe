@@ -1,4 +1,47 @@
 import { z } from 'zod';
+import { InstalledViewService } from './installed-view-service';
+import { viewRequestSchema, type InstalledView } from '../shared/installed-views';
+import { setInstalledViews } from '../shared/desktop-views';
+import { isTrustedRendererUrl } from './ipc-authorization';
+
+let installedViewService: InstalledViewService | undefined;
+let installedViews: InstalledView[] = [];
+function refreshInstalledViews(views: InstalledView[]): void {
+  installedViews = views;
+  setInstalledViews(views);
+  for (const frame of getAppWindows()) {
+    if (frame.isDestroyed() || !isFrameWindow(frame)) continue;
+    if (desktopView(getWindowViewId(frame)).id !== getWindowViewId(frame)) {
+      setWindowViewId(frame, 'default');
+      layoutViews(frame);
+    }
+    broadcastState(frame);
+  }
+  deps?.refreshViewMenu?.();
+}
+
+export async function initializeInstalledViews(root: string): Promise<void> {
+  installedViewService = new InstalledViewService(root);
+  refreshInstalledViews((await installedViewService.request({ action: 'list' })).views);
+  const check = async () => {
+    if (!customViewsEnabled() || !installedViewService) return;
+    try {
+      if (await installedViewService.checkUpdates())
+        refreshInstalledViews((await installedViewService.request({ action: 'list' })).views);
+    } catch (error) {
+      logger.warn('Installed view update failed', { error });
+    }
+  };
+  void check();
+  const timer = setInterval(
+    () => {
+      void check();
+    },
+    60 * 60 * 1000,
+  );
+  timer.unref();
+}
+
 import { desktopView, type DesktopViewId } from '../shared/desktop-views';
 /**
  * Machine rail — frames' machine views, main process.
@@ -211,6 +254,7 @@ function stateOf(window: BrowserWindowType): MachineRailState {
   return {
     enabled: isMachineRailEnabled(),
     customViews: customViewsEnabled(),
+    installedViews,
     viewId: getWindowViewId(window),
     machineIds: [...rail.machineIds],
     selectedId: rail.selectedId,
@@ -1595,6 +1639,30 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         return stateOf(windowOf(event.sender));
       },
       MACHINE_RAIL.SET_ENABLED,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.INSTALLED_VIEWS,
+    createValidatedHandler(
+      viewRequestSchema,
+      async (event, request) => {
+        const window = viewWindowOf(event.sender);
+        if (
+          !customViewsEnabled() ||
+          !installedViewService ||
+          event.senderFrame !== event.sender.mainFrame ||
+          !isTrustedRendererUrl(event.senderFrame.url) ||
+          getShownRendererWebContents(window) !== event.sender
+        )
+          throw new Error(
+            'Installed views require the shown app renderer and enabled Labs setting',
+          );
+        const response = await installedViewService.request(request);
+        if (request.action !== 'list' && request.action !== 'load' && request.action !== 'preview')
+          refreshInstalledViews(response.views);
+        return response;
+      },
+      MACHINE_RAIL.INSTALLED_VIEWS,
     ),
   );
   ipcMain.handle(

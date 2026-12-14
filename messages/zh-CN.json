@@ -10149,5 +10149,18 @@
   "settings_voice_providers_removeTitle": "移除 {name}？",
   "settings_voice_providers_removeKey_description": "听写将不再使用 {name}，并删除其 API 密钥。",
   "settings_voice_providers_removeWhisper_description": "从运行 Intent 的电脑中删除已下载的模型。",
-  "settings_voice_providers_whisperNotDownloaded": "模型未下载"
+  "settings_voice_providers_whisperNotDownloaded": "模型未下载",
+  "installed_view_load_error": "无法加载此视图。",
+  "settings_views_title": "Installed views",
+  "settings_views_experimental": "Experimental Labs feature. Install views only from repositories you trust.",
+  "settings_views_repository": "Public GitHub repository",
+  "settings_views_preview": "Review release and permissions",
+  "settings_views_read": "Read workspace information",
+  "settings_views_open": "Open workspaces",
+  "settings_views_noPermissions": "No workspace permissions requested",
+  "settings_views_confirm": "Allow permissions and install",
+  "settings_views_auto": "Update automatically",
+  "settings_views_update": "Check for updates",
+  "settings_views_rollback": "Restore previous version",
+  "settings_views_remove": "Remove view"
 }

@@ -1,0 +1,60 @@
+import { z } from 'zod';
+
+const id = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,63}$/)
+  .refine(
+    (value) =>
+      !['default', 'restore', 'both', 'constructor', 'con', 'prn', 'aux', 'nul'].includes(value) &&
+      !/^(com|lpt)[0-9]$/.test(value),
+  );
+export const viewRepositorySchema = z
+  .string()
+  .max(256)
+  .regex(/^https:\/\/github\.com\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/?$/i);
+const permission = z.enum(['workspaces.read', 'workspaces.open']);
+export type ViewPermission = z.infer<typeof permission>;
+
+export const viewManifestSchema = z
+  .object({
+    id,
+    name: z
+      .string()
+      .min(1)
+      .max(64)
+      .regex(/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._-]*$/u)
+      .refine((value) => value.trim() === value && value.toLowerCase() !== 'default'),
+    version: z.string().regex(/^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/),
+    sdkVersion: z.literal(1),
+    permissions: z
+      .array(permission)
+      .max(2)
+      .refine((values) => new Set(values).size === values.length),
+  })
+  .strict();
+export type ViewManifest = z.infer<typeof viewManifestSchema>;
+export type ViewBundle = { manifest: ViewManifest; js: string; css: string; repository: string };
+export type InstalledView = ViewManifest & {
+  repository: string;
+  autoUpdate: boolean;
+  canRollback: boolean;
+};
+
+export const viewRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('list') }).strict(),
+  z.object({ action: z.literal('preview'), repository: viewRepositorySchema }).strict(),
+  z
+    .object({
+      action: z.literal('install'),
+      repository: viewRepositorySchema,
+      manifest: viewManifestSchema,
+    })
+    .strict(),
+  z.object({ action: z.literal('load'), id }).strict(),
+  z.object({ action: z.literal('remove'), id }).strict(),
+  z.object({ action: z.literal('rollback'), id }).strict(),
+  z.object({ action: z.literal('update'), id }).strict(),
+  z.object({ action: z.literal('autoUpdate'), id, enabled: z.boolean() }).strict(),
+]);
+export type ViewRequest = z.infer<typeof viewRequestSchema>;
+export type ViewResponse = { views: InstalledView[]; preview?: ViewManifest; bundle?: ViewBundle };

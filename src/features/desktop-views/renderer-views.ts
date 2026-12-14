@@ -1,5 +1,6 @@
 import type { Component, Snippet } from 'svelte';
 import { desktopView, type DesktopViewId } from '$shared/desktop-views';
+import InstalledHome from './InstalledHome.svelte';
 import StandardHome from './StandardHome.svelte';
 
 interface ViewShell {
@@ -17,6 +18,7 @@ interface ViewShell {
   > | null;
 }
 const shells: Record<ReturnType<typeof desktopView>['shell'], ViewShell> = {
+  installed: { Home: InstalledHome, Workspace: null },
   standard: { Home: StandardHome, Workspace: null },
 } as const;
 

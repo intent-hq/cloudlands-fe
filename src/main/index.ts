@@ -378,6 +378,7 @@ import {
 import { registerDockMediaClipboardIPC } from '../features/hud/main/dock-media-clipboard';
 import {
   loadMachineRailEnabled,
+  initializeInstalledViews,
   registerMachineRailHandlers,
   windowViewOptions,
 } from './machine-rail';
@@ -1139,6 +1140,11 @@ const bootFlow = app.whenReady().then(async () => {
   // Function to rebuild and set the application menu. Callers fire-and-forget
   // (`void rebuildMenu()`): the only await, in buildFileMenu, catches internally.
   setCustomViewsEnabled((await getLocalPref('labsCustomViews')) === true);
+  try {
+    await initializeInstalledViews(path.join(app.getPath('userData'), 'installed-views'));
+  } catch (error) {
+    logger.warn('Could not restore installed views. Continuing with Default.', error);
+  }
   let startup = startupView(await getLocalPref('desktopStartupView'));
   const rebuildMenu = async () => {
     // Check if focused window is in a workspace (for enabling/disabling tab menu items)

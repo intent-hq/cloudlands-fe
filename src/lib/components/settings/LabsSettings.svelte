@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InstalledViewsSettings from './InstalledViewsSettings.svelte';
   import { SettingsForm, defineSettings } from '$lib/components/patterns/settings';
   import { m } from '$shared/paraglide/messages.js';
   import { isElectronPlatform } from '$lib/utils/platform-capabilities';
@@ -129,3 +130,7 @@
 </script>
 
 <SettingsForm {schema} compact={false} />
+
+{#if desktop && $customViews}
+  <InstalledViewsSettings />
+{/if}

@@ -1426,6 +1426,7 @@ export const IPC_CHANNELS = {
     CHROME_STATE: 'intent-app-chrome:state',
   },
   MACHINE_RAIL: {
+    INSTALLED_VIEWS: forwarded('machine-rail:installed-views', () => ({ views: [] })),
     GET_STATE: forwarded('machine-rail:get-state', machineRailOff),
     SET_CUSTOM_VIEWS: forwarded('machine-rail:set-custom-views', machineRailOff),
     SET_DESKTOP_VIEW: forwarded('machine-rail:set-desktop-view', machineRailOff),

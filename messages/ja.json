@@ -10149,5 +10149,18 @@
   "settings_voice_providers_removeTitle": "{name} を削除しますか？",
   "settings_voice_providers_removeKey_description": "音声入力で {name} を使わなくなり、API キーが削除されます。",
   "settings_voice_providers_removeWhisper_description": "Intent を実行しているコンピューターからダウンロード済みのモデルを削除します。",
-  "settings_voice_providers_whisperNotDownloaded": "モデル未ダウンロード"
+  "settings_voice_providers_whisperNotDownloaded": "モデル未ダウンロード",
+  "installed_view_load_error": "ビューを読み込めませんでした。",
+  "settings_views_title": "Installed views",
+  "settings_views_experimental": "Experimental Labs feature. Install views only from repositories you trust.",
+  "settings_views_repository": "Public GitHub repository",
+  "settings_views_preview": "Review release and permissions",
+  "settings_views_read": "Read workspace information",
+  "settings_views_open": "Open workspaces",
+  "settings_views_noPermissions": "No workspace permissions requested",
+  "settings_views_confirm": "Allow permissions and install",
+  "settings_views_auto": "Update automatically",
+  "settings_views_update": "Check for updates",
+  "settings_views_rollback": "Restore previous version",
+  "settings_views_remove": "Remove view"
 }

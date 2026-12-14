@@ -1,3 +1,4 @@
+import type { InstalledView } from './installed-views';
 import { desktopViewIds, type DesktopViewId } from './desktop-view-id.js';
 import { m } from './paraglide/messages.js';
 
@@ -5,7 +6,7 @@ interface ViewDefinition {
   id: DesktopViewId;
   label: () => string;
   custom: boolean;
-  shell: 'standard';
+  shell: 'standard' | 'installed';
   sidebar: 'machine' | 'workspaces';
   persistenceKey: string;
   assistantContext?: string;
@@ -27,7 +28,22 @@ const definitions = [
 
 export type { DesktopViewId } from './desktop-view-id.js';
 export type DesktopView = Readonly<ViewDefinition & { id: DesktopViewId }>;
-export const desktopViews: readonly DesktopView[] = definitions;
+export let desktopViews: readonly DesktopView[] = definitions;
+
+export function setInstalledViews(views: InstalledView[]): void {
+  desktopViews = [
+    ...definitions,
+    ...views.map((view): DesktopView => ({
+      id: view.id,
+      label: () => view.name,
+      custom: true,
+      shell: 'installed',
+      sidebar: 'machine',
+      persistenceKey: view.id,
+      adjacentTools: false,
+    })),
+  ];
+}
 
 export function desktopView(id?: string | null): DesktopView {
   return desktopViews.find((view) => view.id === id) ?? definitions[0];
