@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { cleanup, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { HostRole } from '$shared/types/principal';
 import ProviderSetupHost from './ProviderSetupHost.svelte';
@@ -13,8 +13,10 @@ vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOri
   ...(await importOriginal<
     typeof import('$store/renderer/slices/principal/principal-selectors')
   >()),
-  selectPrincipalConnectionContext: () => connection,
-  selectHostRole: () => role,
+  selectPrincipalConnectionContext: Object.assign(() => connection, {
+    select: () => get(connection),
+  }),
+  selectHostRole: Object.assign(() => role, { select: () => get(role) }),
 }));
 
 vi.mock('./AuggieSetupGate.svelte', async () => ({

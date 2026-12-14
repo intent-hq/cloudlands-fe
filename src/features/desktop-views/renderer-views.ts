@@ -12,7 +12,7 @@ interface ViewShell {
       showingWorkspace: boolean;
       children: Snippet;
     },
-    {},
+    Record<never, never>,
     'showingWorkspace'
   > | null;
 }
