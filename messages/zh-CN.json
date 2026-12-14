@@ -1,4 +1,6 @@
 {
+  "settings_labs_customViews_label": "显示自定义视图",
+  "settings_labs_customViews_description": "在“视图”菜单中选择当前窗口的视图，在“窗口”菜单中选择启动视图。关闭此选项后，所有窗口都会恢复为默认视图。",
   "desktop_startup_menu": "启动视图（实验性）",
   "desktop_startup_restore": "恢复上次的视图",
   "desktop_startup_default": "默认",

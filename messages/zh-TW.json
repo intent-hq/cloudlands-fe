@@ -1,4 +1,6 @@
 {
+  "settings_labs_customViews_label": "顯示自訂檢視",
+  "settings_labs_customViews_description": "在「檢視」選單中選擇目前視窗的檢視，在「視窗」選單中選擇啟動檢視。關閉此選項後，所有視窗都會回到預設檢視。",
   "desktop_startup_menu": "啟動檢視（實驗性）",
   "desktop_startup_restore": "還原上次的檢視",
   "desktop_startup_default": "預設",

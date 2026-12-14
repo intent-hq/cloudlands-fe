@@ -1,4 +1,6 @@
 {
+  "settings_labs_customViews_label": "Afficher les vues personnalisées",
+  "settings_labs_customViews_description": "Choisissez la vue de cette fenêtre dans Affichage et la vue au démarrage dans Fenêtre. Si vous désactivez cette option, toutes les fenêtres reviennent à la vue par défaut.",
   "desktop_startup_menu": "Vue au démarrage (expérimental)",
   "desktop_startup_restore": "Restaurer les dernières vues",
   "desktop_startup_default": "Par défaut",

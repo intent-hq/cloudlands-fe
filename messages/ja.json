@@ -1,4 +1,6 @@
 {
+  "settings_labs_customViews_label": "カスタム表示を有効にする",
+  "settings_labs_customViews_description": "「表示」でこのウィンドウの表示を、「ウィンドウ」で起動時の表示を選択できます。オフにすると、すべてのウィンドウがデフォルトの表示に戻ります。",
   "desktop_startup_menu": "起動時の表示（試験的機能）",
   "desktop_startup_restore": "前回の表示を復元",
   "desktop_startup_default": "デフォルト",
