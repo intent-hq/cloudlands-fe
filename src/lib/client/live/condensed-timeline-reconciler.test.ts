@@ -1154,6 +1154,83 @@ describe('condensed timeline reconciler & ChatTranscriptReconciler', () => {
     expect(state.byAgentId[agentId].activeSeekId).toBeNull();
     expect(state.byAgentId[agentId].prevToken).toBeNull();
     expect(getItems(state.byAgentId[agentId].items).map((i) => i.id)).toEqual(['rep-99']);
+
+    // 5. Reject a superseded tagged seek even AFTER the superseding seek fails/aborts
+    //    and clears activeSeekId back to null without advancing discardEpoch.
+    let detachedState = condensedTimelineReducer(
+      initialState,
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            {
+              kind: 'request',
+              id: 'req-20',
+              startSeq: 20,
+              endSeq: 20,
+              message: makeMsg('m20', 20, 'user', 'Detached'),
+            },
+          ],
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-20',
+          prevToken: 'after-20',
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        0,
+      ),
+    );
+    const detachedEpoch = detachedState.byAgentId[agentId].discardEpoch;
+    detachedState = condensedTimelineReducer(
+      detachedState,
+      condensedTimelineSeekStarted(agentId, 'tail:old'),
+    );
+    detachedState = condensedTimelineReducer(
+      detachedState,
+      condensedTimelineSeekStarted(agentId, 'seek:new'),
+    );
+    // Superseding seek aborts/fails -> clears activeSeekId to null, keeps discardEpoch unchanged.
+    detachedState = condensedTimelineReducer(
+      detachedState,
+      condensedTimelineSeekSettled(agentId, null, detachedEpoch, 'seek:new'),
+    );
+    expect(detachedState.byAgentId[agentId].activeSeekId).toBeNull();
+    expect(detachedState.byAgentId[agentId].discardEpoch).toBe(detachedEpoch);
+
+    // Late response for `tail:old` must still be rejected so it cannot overwrite the detached view.
+    const afterAbort = detachedState;
+    detachedState = condensedTimelineReducer(
+      detachedState,
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            {
+              kind: 'reply',
+              id: 'rep-99',
+              startSeq: 99,
+              endSeq: 99,
+              messages: [makeMsg('m99', 99, 'assistant', 'Stale tail')],
+            },
+          ],
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-99',
+          prevToken: null,
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        detachedEpoch,
+        'tail:old',
+      ),
+    );
+    expect(detachedState).toBe(afterAbort);
+    expect(detachedState.byAgentId[agentId].prevToken).toBe('after-20');
   });
 
   it('preserves a detached condensed window on non-reset snapshots without replaceFromSeq and resets on hard reset', () => {
@@ -1298,5 +1375,69 @@ describe('condensed timeline reconciler & ChatTranscriptReconciler', () => {
       ['req-15', 15],
     ]);
     expect(window.prevToken).toBeNull();
+
+    // Surfaced replies nested inside a grown boundary updates group must not be dropped.
+    const withUpdates = {
+      items: [
+        {
+          kind: 'updates' as const,
+          id: 'upd-1',
+          startSeq: 1,
+          endSeq: 8,
+          totalSectionCount: 2,
+          visibleUpdateCount: 2,
+          failureCount: 0,
+          recentSenders: [],
+          otherSenderCount: 0,
+          firstTimestamp: '2026-12-11T00:00:01Z',
+          lastTimestamp: '2026-12-11T00:00:08Z',
+        },
+      ],
+      hasOlder: false,
+      nextToken: null,
+      prevToken: 'after-8',
+      totalMessages: 20,
+      turnInFlight: false,
+      discardEpoch: 2,
+    };
+    const surfaced = applyCondensedNewerPageToWindow(
+      withUpdates,
+      {
+        items: [
+          {
+            ...withUpdates.items[0],
+            endSeq: 10,
+            totalSectionCount: 3,
+            visibleUpdateCount: 3,
+          },
+          {
+            kind: 'reply',
+            id: 'rep-surfaced-9',
+            startSeq: 9,
+            endSeq: 10,
+            messages: [makeMsg('m9', 9, 'assistant', 'Surfaced update answer')],
+            surfacedFrom: 'upd-1',
+          },
+          {
+            kind: 'request',
+            id: 'req-11',
+            startSeq: 11,
+            endSeq: 11,
+            message: makeMsg('m11', 11, 'user', 'Follow-up'),
+          },
+        ],
+        prevToken: null,
+        totalMessages: 20,
+        turnInFlight: false,
+      },
+      'after-8',
+      2,
+    );
+    expect(surfaced.applied).toBe(true);
+    expect(surfaced.window.items.map((item) => item.id)).toEqual([
+      'upd-1',
+      'rep-surfaced-9',
+      'req-11',
+    ]);
   });
 });

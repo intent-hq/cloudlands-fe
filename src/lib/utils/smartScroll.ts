@@ -707,11 +707,13 @@ export function followBottom(container: HTMLElement, options: FollowBottomOption
 
   function isVerticalScrollbarPointer(e: PointerEvent): boolean {
     if (e.button !== 0 || e.target !== container) return false;
+    if (container.scrollHeight <= container.clientHeight) return false;
     const gutterWidth = Math.max(0, container.offsetWidth - container.clientWidth);
-    if (gutterWidth === 0) return false;
     const rect = container.getBoundingClientRect();
     const visualGutterWidth =
-      container.offsetWidth > 0 ? gutterWidth * (rect.width / container.offsetWidth) : gutterWidth;
+      gutterWidth > 0 && container.offsetWidth > 0
+        ? gutterWidth * (rect.width / container.offsetWidth)
+        : 20;
     return getComputedStyle(container).direction === 'rtl'
       ? e.clientX <= rect.left + visualGutterWidth
       : e.clientX >= rect.right - visualGutterWidth;

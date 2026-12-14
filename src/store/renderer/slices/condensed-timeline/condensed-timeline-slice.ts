@@ -488,11 +488,7 @@ condensedTimelineReducer.with(
   condensedTimelineSeekSettled,
   (state, { payload: [agentId, page, requestEpoch, requestId] }) => {
     const current = getAgent(state, agentId);
-    if (
-      requestId !== undefined &&
-      current.activeSeekId !== null &&
-      current.activeSeekId !== requestId
-    ) {
+    if (requestId !== undefined && current.activeSeekId !== requestId) {
       return state;
     }
     if (!page || current.discardEpoch !== requestEpoch) {

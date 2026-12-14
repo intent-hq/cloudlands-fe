@@ -133,6 +133,8 @@ function* returnToTailWorker(
       agentId,
       { workspaceId, limit: DEFAULT_TIMELINE_PAGE_LIMIT, includeInProgress: true },
     );
+    const latest = yield* selectCondensedTimelineAgentState.effect(agentId);
+    if (latest.activeSeekId !== requestId) return;
     if (yield* call(isAgentDeletionPending, agentId)) {
       yield* put(condensedTimelineSeekSettled(agentId, null, requestEpoch, requestId));
       return;

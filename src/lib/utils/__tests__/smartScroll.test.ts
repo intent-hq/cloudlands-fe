@@ -2592,4 +2592,31 @@ describe('followBottom policy', () => {
     expect(scrollTop).toBe(600);
     action.destroy();
   });
+
+  it('detaches bottom-follow on upward drag over macOS overlay scrollbar edge (offsetWidth === clientWidth)', () => {
+    Object.defineProperty(container, 'offsetWidth', { configurable: true, value: 300 });
+    Object.defineProperty(container, 'clientWidth', { configurable: true, value: 300 });
+    Object.defineProperty(container, 'getBoundingClientRect', {
+      configurable: true,
+      value: () =>
+        ({ left: 0, right: 300, top: 0, bottom: 400, width: 300, height: 400 }) as DOMRect,
+    });
+    const followChanges: boolean[] = [];
+    const action = followBottom(container, {
+      follow: true,
+      onFollowChange: (follow) => followChanges.push(follow),
+    });
+    runSettleTail();
+
+    // Pointer down in the 20px right edge band where macOS renders overlay scrollbars.
+    container.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 292 }));
+    scrollTop = 450;
+    container.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new MouseEvent('pointerup'));
+
+    expect(isFollowingBottom(container)).toBe(false);
+    expect(followChanges).toEqual([false]);
+    expect(scrollTop).toBe(450);
+    action.destroy();
+  });
 });

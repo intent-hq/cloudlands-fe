@@ -3642,6 +3642,7 @@
   function collapseDetachedWindow(): boolean {
     if (!isActive || !workspace?.id || !agentId || !transcriptDetached) return false;
     cancelSeekDebounce();
+    clearScrollbarDragTracking();
     seekLandingPending = false;
     pendingSeek = null;
     virtualSpacerHeight = 0;
@@ -3696,6 +3697,7 @@
     const pending = pendingCondensedReturnToTail;
     const seekCompletion = scrollbackCompletions.seek;
     const fetchingSeek = $condensedTimeline$.fetchingSeek;
+    const activeSeekId = $condensedTimeline$.activeSeekId;
     const detached = transcriptDetached;
     const viewIsCurrent = condensedTimelineViewIsCurrent();
     if (!pending) return;
@@ -3703,7 +3705,13 @@
       pendingCondensedReturnToTail = null;
       return;
     }
-    if (!viewIsCurrent || fetchingSeek) return;
+    if (!viewIsCurrent) return;
+    if (fetchingSeek) {
+      if (activeSeekId && !activeSeekId.startsWith('tail:')) {
+        pendingCondensedReturnToTail = null;
+      }
+      return;
+    }
     if (detached) {
       if (seekCompletion === pending.seekCompletionAtStart) return;
       pendingCondensedReturnToTail = null;
@@ -5135,7 +5143,7 @@
         dividerRelatchEpoch += 1;
         // Follow starts at the landing; following the stale tail now would
         // snap to rows the divider landing then scrolls away from.
-        shouldFollowBottom = !retained;
+        shouldFollowBottom = !retained && !transcriptDetached;
       } else if (deactivatedScroll) {
         // Also restores follow when a navigation that dropped it bailed out
         // because the panel went inactive.
@@ -5165,7 +5173,7 @@
       if (retained) retained.gateSeen = true;
       return;
     }
-    if (!isActive || !container || $agentMessages$.length === 0 || returnLandingRevealed) return;
+    if (!isActive || !container || !hasTranscriptContent || returnLandingRevealed) return;
     untrack(() => {
       const landing = pendingReturnLanding;
       if (!landing) return;
@@ -5191,7 +5199,7 @@
             void scrollToNewMessagesDivider(anchor, { instant: true });
             return;
           }
-          shouldFollowBottom = true;
+          shouldFollowBottom = !transcriptDetached;
         }
         applyReturnLanding(landing, 0);
       });
@@ -5245,11 +5253,15 @@
         container.scrollTop = landing.restoreTop;
         return;
       }
+      if (transcriptDetached) {
+        container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        return;
+      }
       shouldFollowBottom = true;
     }
     // A latched divider is landed by the one-shot entry scroll.
     if (newMessagesDividerAnchorId && !hasAppliedNewMessagesEntryScroll) return;
-    if (shouldFollowBottom && !showSearch) followToBottom(container);
+    if (shouldFollowBottom && !transcriptDetached && !showSearch) followToBottom(container);
   }
 
   function viewportHasMessageRow(container: HTMLElement): boolean {
@@ -7180,6 +7192,7 @@
       event.preventDefault();
       unreadEntryHold = null;
       cancel();
+      clearScrollbarDragTracking();
       collapseDetachedWindow();
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -7193,7 +7206,8 @@
       // editing and control navigation to the focused element.
       if (
         event.defaultPrevented ||
-        !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
+        !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key) ||
+        (event.key === ' ' && (event.ctrlKey || event.metaKey || event.altKey))
       )
         return;
       const target = event.target instanceof Element ? event.target : null;
@@ -7217,8 +7231,14 @@
     const onPointerDown = (event: PointerEvent) => {
       // Use gutter geometry for classic scrollbars and an edge band fallback for
       // macOS overlay scrollbars where `offsetWidth === clientWidth`.
-      if (event.button !== 0 || event.target !== container) return;
-      if (container.scrollHeight <= container.clientHeight) return;
+      if (event.button !== 0 || event.target !== container) {
+        clearScrollbarDragTracking();
+        return;
+      }
+      if (container.scrollHeight <= container.clientHeight) {
+        clearScrollbarDragTracking();
+        return;
+      }
       const gutterWidth = Math.max(0, container.offsetWidth - container.clientWidth);
       const rect = container.getBoundingClientRect();
       const visualGutterWidth =
@@ -7229,16 +7249,18 @@
         getComputedStyle(container).direction === 'rtl'
           ? event.clientX <= rect.left + visualGutterWidth
           : event.clientX >= rect.right - visualGutterWidth;
-      if (inGutter) {
-        if (scrollbarDragReleaseTimer !== null) {
-          clearTimeout(scrollbarDragReleaseTimer);
-          scrollbarDragReleaseTimer = null;
-        }
-        cancel();
-        cancelScrollToBottomNavigation();
-        historyScrollDirection = null;
-        scrollbarDragLastTop = container.scrollTop;
+      if (!inGutter) {
+        clearScrollbarDragTracking();
+        return;
       }
+      if (scrollbarDragReleaseTimer !== null) {
+        clearTimeout(scrollbarDragReleaseTimer);
+        scrollbarDragReleaseTimer = null;
+      }
+      cancel();
+      cancelScrollToBottomNavigation();
+      historyScrollDirection = null;
+      scrollbarDragLastTop = container.scrollTop;
     };
     const onPointerUp = () => {
       if (scrollbarDragLastTop === null) return;
