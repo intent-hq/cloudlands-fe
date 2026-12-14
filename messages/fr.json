@@ -9662,6 +9662,7 @@
   "settings_devices_switchTo_label": "Basculer",
   "remoteMachines_order_thisHost_label": "Cet hôte",
   "remoteMachines_startOn_anyRunner_label": "le premier runner disponible",
+  "remoteMachines_startOn_chooseRunner_label": "Choisir un runner",
   "settings_section_autocomplete": "Saisie semi-automatique",
   "settings_autocomplete_enabled_label": "Suggérer pendant la saisie",
   "settings_autocomplete_enabled_description": "Après 5 caractères, un modèle rapide propose la fin de votre phrase à partir de la conversation récente, et Tab l’accepte.",
