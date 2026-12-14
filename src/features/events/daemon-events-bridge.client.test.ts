@@ -15507,7 +15507,7 @@ describe('daemonEventsBridge (subscription coverage contract)', () => {
     sourceFile: ts.SourceFile;
     stringValues: Map<string, string>;
     stringLists: Map<string, string[]>;
-    functions: Map<string, ts.FunctionDeclaration>;
+    functions: Map<string, ts.FunctionLikeDeclaration>;
   }
 
   function resolveStringExpression(
@@ -15539,12 +15539,13 @@ describe('daemonEventsBridge (subscription coverage contract)', () => {
   function collectFileBindings(
     filePath: string,
     importedStrings: Readonly<Record<string, string>> = {},
+    sourceOverride?: string,
   ): FileBindings {
-    const sourceText = fs.readFileSync(filePath, 'utf8');
+    const sourceText = sourceOverride ?? fs.readFileSync(filePath, 'utf8');
     const sourceFile = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true);
     const stringValues = new Map<string, string>(Object.entries(importedStrings));
     const stringLists = new Map<string, string[]>();
-    const functions = new Map<string, ts.FunctionDeclaration>();
+    const functions = new Map<string, ts.FunctionLikeDeclaration>();
 
     for (const stmt of sourceFile.statements) {
       if (ts.isFunctionDeclaration(stmt) && stmt.name) {
@@ -15555,6 +15556,10 @@ describe('daemonEventsBridge (subscription coverage contract)', () => {
       for (const decl of stmt.declarationList.declarations) {
         if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
         const init = unwrapExpression(decl.initializer);
+        if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
+          functions.set(decl.name.text, init);
+          continue;
+        }
         const asString = resolveStringExpression(init, stringValues);
         if (asString !== undefined) {
           stringValues.set(decl.name.text, asString);
@@ -15606,11 +15611,21 @@ describe('daemonEventsBridge (subscription coverage contract)', () => {
     };
   }
 
-  function extractRoutedEventTypes(): { routed: Set<string>; unresolved: string[] } {
-    const bridgeBindings = collectFileBindings(BRIDGE_SOURCE_PATH, {
-      PROVIDER_PROFILES_CHANGED_EVENT,
-      PROVIDER_AUTH_FLOW_CHANGED_EVENT,
-    });
+  // Action creators that receive the already-routed event type purely as payload data.
+  const NON_ROUTING_TYPE_SINKS = new Set(['changesEventReceived', 'noteEventReceived']);
+
+  function extractRoutedEventTypes(bridgeSourceOverride?: string): {
+    routed: Set<string>;
+    unresolved: string[];
+  } {
+    const bridgeBindings = collectFileBindings(
+      BRIDGE_SOURCE_PATH,
+      {
+        PROVIDER_PROFILES_CHANGED_EVENT,
+        PROVIDER_AUTH_FLOW_CHANGED_EVENT,
+      },
+      bridgeSourceOverride,
+    );
     const acceptChangesBindings = collectFileBindings(ACCEPT_CHANGES_SOURCE_PATH);
     const importedHelpers = new Map<string, FileBindings>([
       ['isAcceptChangesStatusEvent', acceptChangesBindings],
@@ -15745,20 +15760,38 @@ describe('daemonEventsBridge (subscription coverage contract)', () => {
             }
           }
 
-          if (ts.isIdentifier(callee)) {
-            const helperName = callee.text;
-            const helperBindings = bindings.functions.has(helperName)
-              ? bindings
-              : importedHelpers.get(helperName);
-            const helperFn = helperBindings?.functions.get(helperName);
-            if (helperBindings && helperFn) {
-              node.arguments.forEach((arg, index) => {
-                if (!isTypeIdent(arg)) return;
-                const param = helperFn.parameters[index];
-                if (param && ts.isIdentifier(param.name)) {
-                  walkFunction(helperBindings, helperName, param.name.text);
+          const typeArgIndexes: number[] = [];
+          node.arguments.forEach((arg, index) => {
+            if (isTypeIdent(arg)) typeArgIndexes.push(index);
+          });
+
+          if (typeArgIndexes.length > 0) {
+            if (ts.isIdentifier(callee)) {
+              const helperName = callee.text;
+              if (!NON_ROUTING_TYPE_SINKS.has(helperName)) {
+                const helperBindings = bindings.functions.has(helperName)
+                  ? bindings
+                  : importedHelpers.get(helperName);
+                const helperFn = helperBindings?.functions.get(helperName);
+                if (helperBindings && helperFn) {
+                  for (const index of typeArgIndexes) {
+                    const param = helperFn.parameters[index];
+                    if (param && !param.dotDotDotToken && ts.isIdentifier(param.name)) {
+                      walkFunction(helperBindings, helperName, param.name.text);
+                    } else {
+                      recordUnresolved(
+                        bindings,
+                        node,
+                        `non-identifier parameter at index ${index} of ${helperName}`,
+                      );
+                    }
+                  }
+                } else {
+                  recordUnresolved(bindings, node, `unresolved helper receiving ${typeVar}`);
                 }
-              });
+              }
+            } else {
+              recordUnresolved(bindings, node, `unresolved call receiving ${typeVar}`);
             }
           }
         }
@@ -15772,6 +15805,23 @@ describe('daemonEventsBridge (subscription coverage contract)', () => {
     walkFunction(bridgeBindings, 'routeDaemonEventsNotification', 'type');
     return { routed, unresolved };
   }
+
+  it('follows local arrow helpers and fails closed on unknown helpers receiving type', () => {
+    const syntheticSource = `
+      const isArrowRouted = (eventType: string) => eventType === 'custom:arrow-event';
+      export function routeDaemonEventsNotification(type: string) {
+        if (isArrowRouted(type)) return;
+        if (isImportedUnknown(type)) return;
+        if (otherObj.check(type)) return;
+      }
+    `;
+    const { routed, unresolved } = extractRoutedEventTypes(syntheticSource);
+    expect([...routed]).toEqual(['custom:arrow-event']);
+    expect(unresolved).toEqual([
+      expect.stringContaining('unresolved helper receiving type): isImportedUnknown(type)'),
+      expect.stringContaining('unresolved call receiving type): otherObj.check(type)'),
+    ]);
+  });
 
   it('matches exact event names and trailing prefix:* wildcards like daemon filter.rs', () => {
     expect(matchesSubscriptionPattern('specialists:changed', 'specialists:changed')).toBe(true);
