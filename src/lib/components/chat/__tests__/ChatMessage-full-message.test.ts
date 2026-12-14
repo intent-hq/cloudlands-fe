@@ -35,6 +35,23 @@ vi.mock(
 );
 
 const mockStoreMessage = vi.hoisted(() => ({ value: undefined as unknown }));
+const mockResponseActivity = vi.hoisted(() => ({
+  value: undefined as
+    | {
+        enabled: boolean;
+        expanded: boolean;
+        reasoningAsText?: boolean;
+        answerMessageId: string | null;
+        latestToolMessageId: string | null;
+        isMessageVisible: (id: string) => boolean;
+      }
+    | undefined,
+}));
+
+vi.mock('../response-activity-context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../response-activity-context')>()),
+  getResponseActivityContext: () => mockResponseActivity.value,
+}));
 
 vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
   ...(await importOriginal<
@@ -70,6 +87,7 @@ describe('ChatMessage single-message bound (§5.5): Show full message', () => {
     dispatchMock.mockReset();
     mockStoreState.value = {};
     mockStoreMessage.value = undefined;
+    mockResponseActivity.value = undefined;
   });
 
   function setHydration(entries: Record<string, unknown>) {
@@ -204,5 +222,58 @@ describe('ChatMessage single-message bound (§5.5): Show full message', () => {
       expect(screen.getByText(/start of the full user message/)).toBeTruthy();
       expect(screen.queryByTestId('chat-message-show-full-message')).toBeNull();
     });
+  });
+
+  it('skips omitted tool/thinking blocks in collapsed condensed mode and only fetches visible text', async () => {
+    mockResponseActivity.value = {
+      enabled: true,
+      expanded: false,
+      reasoningAsText: false,
+      answerMessageId: 'msg-condensed',
+      latestToolMessageId: null,
+      isMessageVisible: () => true,
+    };
+    const toolOnlyOmitted: AgentMessage = {
+      id: 'msg-condensed',
+      role: 'assistant',
+      contentBlocks: [
+        { type: 'tool_use', id: 'msg-condensed:0', bodyOmitted: true },
+        { type: 'tool_result', id: 'msg-condensed:1', bodyOmitted: true },
+        { type: 'text', id: 'msg-condensed:2', text: 'Final answer intact' },
+      ],
+      timestamp: new Date('2026-11-04T00:00:00Z'),
+    };
+    mockStoreMessage.value = toolOnlyOmitted;
+    const first = render(ChatMessage, {
+      props: { message: toolOnlyOmitted, agentId: 'agent-1', messageId: 'msg-condensed' },
+    });
+    expect(screen.queryByTestId('chat-message-show-full-message')).toBeNull();
+    first.unmount();
+
+    const textAndToolOmitted: AgentMessage = {
+      id: 'msg-condensed-2',
+      role: 'assistant',
+      contentBlocks: [
+        { type: 'tool_result', id: 'msg-condensed-2:0', bodyOmitted: true },
+        {
+          type: 'text',
+          id: 'msg-condensed-2:1',
+          text: HUGE,
+          textTruncated: true,
+          textBytes: 600_000,
+        },
+      ],
+      timestamp: new Date('2026-11-04T00:00:00Z'),
+    };
+    mockStoreMessage.value = textAndToolOmitted;
+    render(ChatMessage, {
+      props: { message: textAndToolOmitted, agentId: 'agent-1', messageId: 'msg-condensed-2' },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Show full message' }));
+    const requested = dispatchMock.mock.calls
+      .map(([action]) => action)
+      .filter((action) => action?.type === 'chatState/messageBlockHydrationRequested')
+      .map((action) => action.payload);
+    expect(requested).toEqual([['agent-1', 'msg-condensed-2', 'msg-condensed-2:1']]);
   });
 });

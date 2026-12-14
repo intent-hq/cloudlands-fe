@@ -172,4 +172,31 @@ describe('single-message bound (§5.5): text previews and omitted-block stubs', 
     const plain = [preview, whole];
     expect(withoutOmittedStubs(plain)).toBe(plain);
   });
+
+  it('skips collapsed work blocks in condensed mode while keeping text blocks', () => {
+    const toolUseStub: ContentBlock = { type: 'tool_use', id: 'msg-1:3', bodyOmitted: true };
+    const thinkingPreview: ContentBlock = {
+      type: 'thinking',
+      id: 'msg-1:4',
+      text: 'thought',
+      textTruncated: true,
+    };
+    const blocks = [preview, stub, toolUseStub, thinkingPreview, whole];
+
+    expect(cutMessageBlockIds(blocks, MSG, undefined, { skipCollapsedWork: true })).toEqual([
+      'msg-1:0',
+    ]);
+    expect(
+      cutMessageBlockIds(blocks, MSG, undefined, {
+        skipCollapsedWork: true,
+        reasoningAsText: true,
+      }),
+    ).toEqual(['msg-1:0', 'msg-1:4']);
+    expect(cutMessageBlockIds(blocks, MSG, undefined, { skipCollapsedWork: false })).toEqual([
+      'msg-1:0',
+      'msg-1:1',
+      'msg-1:3',
+      'msg-1:4',
+    ]);
+  });
 });

@@ -44,12 +44,14 @@ import type { HydratedBlockTruncation } from '../chat-state-types';
  * scrollback saga (`chat-scrollback-saga`) pages it in on demand as the user
  * scrolls toward the top.
  */
+import { buffers } from 'redux-saga';
 import {
   actionChannel,
   all,
   call,
   delay,
   flush,
+  fork,
   put,
   race,
   take,
@@ -410,6 +412,12 @@ function pageTruncation(page: MessageBlockPage): HydratedBlockTruncation | undef
 /** Reads one text/thinking body may take (480,000 bytes each, about 7.6 MB). */
 const MAX_TEXT_BODY_PAGES = 16;
 
+/**
+ * Max concurrent `agent.getMessageBlock` RPCs in flight from the renderer.
+ * @internal
+ */
+export const MAX_CONCURRENT_BLOCK_HYDRATIONS = 6;
+
 /** A capped page that is a text slice of a `text` / `thinking` block body. */
 function isPagedTextBody(page: MessageBlockPage): boolean {
   return (
@@ -496,6 +504,23 @@ function* hydrateMessageBlockWorker(
   }
 }
 
+function* hydrateMessageBlockPool(inFlightBlocks: Set<string>): SagaGenerator<void> {
+  const queue = yield* actionChannel(
+    messageBlockHydrationRequested,
+    buffers.expanding<ReturnType<typeof messageBlockHydrationRequested>>(),
+  );
+  yield* all(
+    Array.from({ length: MAX_CONCURRENT_BLOCK_HYDRATIONS }, () =>
+      fork(function* blockHydrationWorker(): SagaGenerator<void> {
+        while (true) {
+          const action = yield* take(queue);
+          yield* call(hydrateMessageBlockWorker, inFlightBlocks, action);
+        }
+      }),
+    ),
+  );
+}
+
 const queueReconciliationActions = [
   pendingSubmissionAccepted,
   pendingSubmissionSettled,
@@ -542,7 +567,7 @@ export function* chatReadSaga() {
       takeEvery(initializeChatRequested, initializeChatWorker, hydrationTails),
       takeEvery(refreshChatTranscriptRequested, refreshChatWorker, hydrationTails),
       takeEvery(chatTranscriptSnapshotApplied, snapshotRecoveryWorker),
-      takeEvery(messageBlockHydrationRequested, hydrateMessageBlockWorker, inFlightBlocks),
+      call(hydrateMessageBlockPool, inFlightBlocks),
     ]);
   } finally {
     hydrationTails.clear();
