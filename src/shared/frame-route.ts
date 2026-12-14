@@ -1,3 +1,4 @@
+import type { TrustedShell } from './installed-views';
 import type {
   FrameRailSnapshot,
   FrameRailTooltipPayload,
@@ -23,6 +24,7 @@ export function isFrameRoute(pathname: string): boolean {
  * app IPC or backend access.
  */
 export interface FrameBridge {
+  trustedShell(digest: string): Promise<Omit<TrustedShell, 'js'>>;
   getBackdrop(): Promise<MachineRailBackdrop | null>;
   /** Follow backdrop and theme changes; returns the unsubscribe. */
   onBackdrop(callback: (backdrop: MachineRailBackdrop | null) => void): () => void;

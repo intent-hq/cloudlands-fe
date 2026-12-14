@@ -10185,7 +10185,7 @@
   "settings_voice_providers_removeWhisper_description": "Intent を実行しているコンピューターからダウンロード済みのモデルを削除します。",
   "settings_voice_providers_whisperNotDownloaded": "モデル未ダウンロード",
   "installed_view_load_error": "ビューを読み込めませんでした。",
-  "settings_views_fullBench": "内蔵の Bench を有効にします。権限はナビゲーターに適用されます。",
+  "settings_views_fullBench": "アプリの全権限で完全なBenchをインストールします。サンドボックス権限はNavigatorにのみ適用されます。",
   "settings_views_remote": "他の接続先のマシン名とワークスペース情報を含める",
   "settings_views_title": "インストール済みのビュー",
   "settings_views_experimental": "Labs の試験的機能です。信頼できるリポジトリのビューのみインストールしてください。",
@@ -10225,5 +10225,10 @@
   "bench_voice_text18": "空欄にすると無効になります。",
   "bench_voice_text19": "アシスタントへの依頼",
   "bench_voice_text20": "アシスタントに送信",
-  "bench_voice_text21": "キャンセル"
+  "bench_voice_text21": "キャンセル",
+  "settings_views_shellTrustTitle": "Benchを信頼しますか？",
+  "settings_views_shellTrustMessage": "{name}にアプリの完全なアクセスを許可しますか？",
+  "settings_views_shellTrustDetail": "発行元: {repository}\nバージョン: {version}\nコードのダイジェスト: {digest}\n\nこのインストールまたは更新は、ファイル、アカウント、接続されたマシンへのアクセスを含む、アプリの全権限でコードを実行します。Navigatorのサンドボックス権限はこのコードを制限しません。信頼するコードのみ承認してください。",
+  "settings_views_shellTrustCancel": "キャンセル",
+  "settings_views_shellTrustApprove": "このコードを信頼"
 }

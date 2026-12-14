@@ -46,19 +46,26 @@ export type DesktopView = Readonly<ViewDefinition & { id: DesktopViewId }>;
 export const desktopShells: readonly DesktopView[] = definitions;
 export let desktopViews: readonly DesktopView[] = [definitions[0]];
 
+export function trustedShellDigest(views: readonly InstalledView[]) {
+  return views.find((view) => isBenchPackage(view) && view.shellApi === 1 && view.shellDigest)
+    ?.shellDigest;
+}
+
 export function setInstalledViews(views: InstalledView[]): void {
   desktopViews = [
     definitions[0],
-    ...(views.some(isBenchPackage) ? [definitions[1]] : []),
-    ...views.map((view): DesktopView => ({
-      id: view.id,
-      label: () => view.name,
-      custom: true,
-      shell: 'installed',
-      sidebar: 'machine',
-      persistenceKey: view.id,
-      adjacentTools: false,
-    })),
+    ...(trustedShellDigest(views) ? [definitions[1]] : []),
+    ...views
+      .filter((view) => !view.shellApi)
+      .map((view): DesktopView => ({
+        id: view.id,
+        label: () => view.name,
+        custom: true,
+        shell: 'installed',
+        sidebar: 'machine',
+        persistenceKey: view.id,
+        adjacentTools: false,
+      })),
   ];
 }
 

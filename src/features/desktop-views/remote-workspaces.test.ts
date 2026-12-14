@@ -14,9 +14,11 @@ const row = {
   repository: 'private repo',
 };
 const rows = writable([row]);
-vi.mock('../../views/intent-bench/bench-remote', () => ({ remoteBenchRows: () => ({ rows }) }));
-vi.mock('../../views/intent-bench/bench-personal', () => ({ readPersonal: () => ({}) }));
-vi.mock('../../views/intent-bench/bench-inbox', () => ({ remoteInbox: () => [] }));
+vi.mock('./remote-workspace-data', () => ({ remoteWorkspaceRows: () => ({ rows }) }));
+vi.mock('./remote-workspace-preferences', () => ({
+  readWorkspacePreferences: () => ({}),
+  remoteWorkspaceUnread: () => false,
+}));
 vi.mock('./sdk/preferences', () => ({ initialBenchSectionsState: {} }));
 vi.mock('./sdk/home', () => ({ selectHomePersistenceScope: vi.fn() }));
 vi.mock('./sdk/state', () => ({

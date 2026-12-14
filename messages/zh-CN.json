@@ -10185,7 +10185,7 @@
   "settings_voice_providers_removeWhisper_description": "从运行 Intent 的电脑中删除已下载的模型。",
   "settings_voice_providers_whisperNotDownloaded": "模型未下载",
   "installed_view_load_error": "无法加载此视图。",
-  "settings_views_fullBench": "启用内置 Bench。以下权限适用于导航器。",
+  "settings_views_fullBench": "以完整应用权限安装完整的 Bench 外壳。沙盒权限仅适用于 Navigator。",
   "settings_views_remote": "包含其他已连接设备的名称和工作区信息",
   "settings_views_title": "已安装的视图",
   "settings_views_experimental": "Labs 实验性功能。请仅从可信仓库安装视图。",
@@ -10225,5 +10225,10 @@
   "bench_voice_text18": "留空即可停用。",
   "bench_voice_text19": "向助手提出请求",
   "bench_voice_text20": "发送给助手",
-  "bench_voice_text21": "取消"
+  "bench_voice_text21": "取消",
+  "settings_views_shellTrustTitle": "信任 Bench 外壳？",
+  "settings_views_shellTrustMessage": "允许 {name} 完整访问应用？",
+  "settings_views_shellTrustDetail": "发布者：{repository}\n版本：{version}\n代码摘要：{digest}\n\n此次安装或更新将以完整应用权限运行代码，包括访问文件、账户和已连接的计算机。Navigator 的沙盒权限不限制此代码。请仅批准您信任的代码。",
+  "settings_views_shellTrustCancel": "取消",
+  "settings_views_shellTrustApprove": "信任此代码"
 }

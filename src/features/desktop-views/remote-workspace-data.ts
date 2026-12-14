@@ -1,5 +1,5 @@
 import { m } from '$shared/paraglide/messages.js';
-import { derived, writable } from 'svelte/store';
+import { derived } from 'svelte/store';
 import type { Readable } from 'svelte/store';
 import {
   type ConnectionRecord,
@@ -19,14 +19,11 @@ export type RemoteRow = Ref & {
   unread: never[];
 };
 
-export function remoteBenchRows(
+export function remoteWorkspaceRows(
   backends: Readable<ConnectionRecord[]>,
   source: Readable<string>,
   scope: Readable<string | null>,
 ) {
-  const unavailable = writable<string[]>([]);
-  let retry: (() => void) | undefined;
-  let publish: (() => void) | undefined;
   const reads = new Map<string, Promise<Ref[]>>();
   let owner: string | null = null;
   let sourceId = '';
@@ -40,7 +37,6 @@ export function remoteBenchRows(
         reads.clear();
         owner = key;
       }
-      unavailable.set([]);
       if (!current || !key) return set([]);
       let live = true;
       const hosts = connections.filter((c) => c.id !== current);
@@ -49,8 +45,7 @@ export function remoteBenchRows(
       // Connection status updates can arrive faster than workspace replies.
       // Keep the last successful rows for hosts still in this account.
       for (const id of groups.keys()) if (!hosts.some((host) => host.id === id)) groups.delete(id);
-      publish = () => set(hosts.flatMap((h) => groups.get(h.id) ?? []));
-      publish();
+      set(hosts.flatMap((h) => groups.get(h.id) ?? []));
       const pending = new Set<string>();
       function refresh(failedOnly = false) {
         for (const host of hosts) {
@@ -66,7 +61,7 @@ export function remoteBenchRows(
           void read
             .then((rows) => {
               if (!live || reads.get(host.id) !== read) return;
-              if (failures.delete(host.id)) unavailable.set([...failures.values()]);
+              failures.delete(host.id);
               const label = host.isLocal ? m.bench_local() : formatConnectionLabel(host);
               groups.set(
                 host.id,
@@ -86,13 +81,11 @@ export function remoteBenchRows(
               if (!live) return;
               groups.delete(host.id);
               failures.set(host.id, host.isLocal ? m.bench_local() : formatConnectionLabel(host));
-              unavailable.set([...failures.values()]);
               set(hosts.flatMap((h) => groups.get(h.id) ?? []));
             })
             .finally(() => pending.delete(host.id));
         }
       }
-      retry = () => refresh(true);
       refresh();
       let missedPoll = false;
       const poll = () => {
@@ -111,27 +104,11 @@ export function remoteBenchRows(
       const timer = setInterval(poll, 60000);
       return () => {
         live = false;
-        retry = undefined;
-        publish = undefined;
         document.removeEventListener('visibilitychange', resume);
         window.removeEventListener('online', resume);
         clearInterval(timer);
       };
     },
   );
-  function markRead(connection: string, workspaceId: string) {
-    const group = groups.get(connection);
-    if (!group) return;
-    reads.delete(connection);
-    groups.set(
-      connection,
-      group.map((row) =>
-        row.id === workspaceId
-          ? { ...row, waiting: false, status: { ...row.status, attention: 'none' } }
-          : row,
-      ),
-    );
-    publish?.();
-  }
-  return { rows, unavailable, reconnect: () => retry?.(), markRead };
+  return { rows };
 }

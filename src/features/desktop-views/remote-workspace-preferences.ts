@@ -1,3 +1,5 @@
+import type { RemoteRow } from './remote-workspace-data';
+import { benchActivity, benchMembershipKey } from './sdk/preferences';
 import { safeLocalStorage } from '$features/desktop-views/sdk/platform';
 import {
   initialBenchSectionsState,
@@ -6,7 +8,7 @@ import {
 
 // The sidebar spans machines. Only mutes follow the desktop profile across
 // daemon principals. Each membership key already identifies host and workspace.
-export const muteStorageKey = 'bench.workspaceMutes';
+const muteStorageKey = 'bench.workspaceMutes';
 
 function readMutes(): Record<string, boolean> {
   const current = safeLocalStorage.getJSON<Record<string, boolean>>(muteStorageKey);
@@ -24,7 +26,7 @@ function readMutes(): Record<string, boolean> {
   return muted;
 }
 
-export function readPersonal(key: string | null): BenchSectionsState | null {
+export function readWorkspacePreferences(key: string | null): BenchSectionsState | null {
   if (!key) return null;
   const saved = safeLocalStorage.getJSON<BenchSectionsState>(key);
   const sections =
@@ -32,19 +34,16 @@ export function readPersonal(key: string | null): BenchSectionsState | null {
   return { ...sections, muted: readMutes() };
 }
 
-export function savePersonal(key: string, previous: BenchSectionsState, next: BenchSectionsState) {
-  if (previous.muted !== next.muted) {
-    const muted = readMutes();
-    for (const id of new Set([
-      ...Object.keys(previous.muted ?? {}),
-      ...Object.keys(next.muted ?? {}),
-    ])) {
-      if (previous.muted?.[id] === next.muted?.[id]) continue;
-      if (next.muted?.[id]) muted[id] = true;
-      else delete muted[id];
-    }
-    safeLocalStorage.setJSON(muteStorageKey, muted);
-  } else {
-    safeLocalStorage.setJSON(key, { ...next, muted: undefined });
-  }
+// Match remote attention priority: failures, blockers and questions are not unread badges.
+export function remoteWorkspaceUnread(row: RemoteRow, preferences: BenchSectionsState): boolean {
+  const activity = benchActivity(
+    preferences,
+    benchMembershipKey(row.connection, row.id),
+    row.waiting,
+  );
+  return (
+    !activity.muted &&
+    activity.waiting &&
+    !['failed', 'blocked', 'needs_attention'].includes(row.status.displayStatus ?? '')
+  );
 }

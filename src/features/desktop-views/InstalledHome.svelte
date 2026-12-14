@@ -17,7 +17,7 @@
   import { parseViewMessage, viewDocument } from './view-sandbox';
   import type { ViewBundle } from '$shared/installed-views';
   import { remoteDirectory } from './remote-workspaces';
-  import type { RemoteRow } from '../../views/intent-bench/bench-remote';
+  import type { RemoteRow } from './remote-workspace-data';
   import { selectHomePersistenceScope } from './sdk/home';
   const scope = selectHomePersistenceScope();
   let directory: ReturnType<typeof remoteDirectory> | undefined;

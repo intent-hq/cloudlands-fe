@@ -74,7 +74,7 @@
                     label: `${preview.name} · ${preview.version}`,
                     description:
                       [
-                        preview.desktopShell && m.settings_views_fullBench(),
+                        preview.shellApi && m.settings_views_fullBench(),
                         ...selected.map((p) => labels[p]()),
                       ]
                         .filter(Boolean)

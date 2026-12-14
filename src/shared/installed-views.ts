@@ -28,6 +28,7 @@ export const viewManifestSchema = z
     version: z.string().regex(/^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/),
     sdkVersion: z.literal(1),
     desktopShell: z.literal('bench').optional(),
+    shellApi: z.literal(1).optional(),
     permissions: z
       .array(permission)
       .max(3)
@@ -44,10 +45,12 @@ export function isBenchPackage(
     view.repository === 'https://github.com/intent-hq/intent-bench'
   );
 }
+export type TrustedShell = { js: string; css: string; digest: string };
 export type ViewBundle = { manifest: ViewManifest; js: string; css: string; repository: string };
 export type InstalledView = ViewManifest & {
   repository: string;
   grants?: ViewPermission[];
+  shellDigest?: string;
   autoUpdate: boolean;
   canRollback: boolean;
 };

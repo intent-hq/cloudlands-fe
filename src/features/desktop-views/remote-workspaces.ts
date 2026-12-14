@@ -1,6 +1,5 @@
-import { remoteBenchRows, type RemoteRow } from '../../views/intent-bench/bench-remote';
-import { readPersonal } from '../../views/intent-bench/bench-personal';
-import { remoteInbox } from '../../views/intent-bench/bench-inbox';
+import { remoteWorkspaceRows, type RemoteRow } from './remote-workspace-data';
+import { readWorkspacePreferences, remoteWorkspaceUnread } from './remote-workspace-preferences';
 import {
   selectBackendConnections,
   selectCurrentConnectionId,
@@ -14,7 +13,7 @@ import { selectHomePersistenceScope } from './sdk/home';
 // A view can only request a remote row it has actually been offered. Never expose
 // connection IDs, agent IDs, preview text or repository paths to the frame.
 export function remoteDirectory(changed: () => void) {
-  const source = remoteBenchRows(
+  const source = remoteWorkspaceRows(
     selectBackendConnections(),
     selectCurrentConnectionId(),
     selectHomePersistenceScope(),
@@ -39,19 +38,15 @@ export function remoteDirectory(changed: () => void) {
     list() {
       const principal = selectPrincipalSnapshot.select(store.state)?.principal.id;
       if (!principal) return [];
-      const prefs = readPersonal('bench.sections:' + principal) ?? initialBenchSectionsState;
-      const unread = new Set(
-        remoteInbox([...targets.values()], prefs)
-          .filter((item) => item.kind === 'unread')
-          .map((item) => item.row),
-      );
+      const prefs =
+        readWorkspacePreferences('bench.sections:' + principal) ?? initialBenchSectionsState;
       return [...targets].map(([id, row]) => ({
         id,
         host: row.host.slice(0, 200),
         title: row.title.slice(0, 500),
         label: row.label?.slice(0, 200) ?? '',
         pinned: row.pinned,
-        unread: unread.has(row),
+        unread: remoteWorkspaceUnread(row, prefs),
       }));
     },
     target(id: string) {

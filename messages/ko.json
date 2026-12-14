@@ -10185,7 +10185,7 @@
   "settings_voice_providers_removeWhisper_description": "Intent를 실행하는 컴퓨터에서 다운로드한 모델을 삭제합니다.",
   "settings_voice_providers_whisperNotDownloaded": "모델이 다운로드되지 않음",
   "installed_view_load_error": "이 보기를 불러올 수 없습니다.",
-  "settings_views_fullBench": "기본 제공 Bench를 활성화합니다. 이 권한은 탐색기에 적용됩니다.",
+  "settings_views_fullBench": "전체 앱 권한으로 완전한 Bench를 설치합니다. 샌드박스 권한은 Navigator에만 적용됩니다.",
   "settings_views_remote": "다른 연결된 컴퓨터의 이름과 작업 공간 정보 포함",
   "settings_views_title": "설치된 보기",
   "settings_views_experimental": "Labs 실험 기능입니다. 신뢰하는 저장소에서만 보기를 설치하세요.",
@@ -10225,5 +10225,10 @@
   "bench_voice_text18": "비워 두면 비활성화됩니다.",
   "bench_voice_text19": "어시스턴트에게 요청",
   "bench_voice_text20": "어시스턴트에게 보내기",
-  "bench_voice_text21": "취소"
+  "bench_voice_text21": "취소",
+  "settings_views_shellTrustTitle": "Bench를 신뢰하시겠습니까?",
+  "settings_views_shellTrustMessage": "{name}에 전체 앱 접근을 허용하시겠습니까?",
+  "settings_views_shellTrustDetail": "게시자: {repository}\n버전: {version}\n코드 다이제스트: {digest}\n\n이 설치 또는 업데이트는 파일, 계정, 연결된 컴퓨터 접근을 포함한 전체 앱 권한으로 코드를 실행합니다. Navigator 샌드박스 권한은 이 코드를 제한하지 않습니다. 신뢰하는 코드만 승인하세요.",
+  "settings_views_shellTrustCancel": "취소",
+  "settings_views_shellTrustApprove": "이 코드 신뢰"
 }

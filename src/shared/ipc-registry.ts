@@ -1437,6 +1437,9 @@ export const IPC_CHANNELS = {
     CHROME_STATE: 'intent-app-chrome:state',
   },
   MACHINE_RAIL: {
+    TRUSTED_SHELL: forwarded('machine-rail:trusted-shell', () => {
+      throw new Error('Trusted shells require Electron');
+    }),
     INSTALLED_VIEWS: forwarded('machine-rail:installed-views', () => ({ views: [] })),
     GET_STATE: forwarded('machine-rail:get-state', machineRailOff),
     SET_CUSTOM_VIEWS: forwarded('machine-rail:set-custom-views', machineRailOff),

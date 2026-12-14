@@ -147,7 +147,7 @@
     'button, a, input, textarea, select, [role="button"], [role="tab"], [contenteditable="true"]';
 
   import { selectMostRecentAgentTab } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
-  import BenchAgentNavigation from '../../../../views/intent-bench/BenchAgentNavigation.svelte';
+  import BenchAgentNavigation from '$features/desktop-views/InstalledNavigation.svelte';
   import { faPlus } from '@fortawesome/free-solid-svg-icons';
   interface Props {
     /** A removed panel can lose its data before tooltip descendants finish teardown. */

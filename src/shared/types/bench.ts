@@ -95,6 +95,7 @@ export interface BenchRendererReport {
 }
 
 export interface FrameBenchSnapshot {
+  shellDigest?: string;
   assistantMachines?: { id: string; label: string }[];
   shown: boolean;
   sidebarWidth: number;

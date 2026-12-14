@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { unzipSync } from 'fflate';
 import {
   permission,
@@ -9,16 +9,25 @@ import {
   viewManifestSchema,
   viewRepositorySchema,
   viewRequestSchema,
+  type ViewManifest,
+  type TrustedShell,
   type ViewBundle,
   type ViewRequest,
   type ViewResponse,
 } from '../shared/installed-views';
 
+const shellSchema = z.object({ js: z.string(), css: z.string(), digest: z.string() });
+const digestShell = (js: string, css: string) =>
+  createHash('sha256')
+    .update(JSON.stringify([1, js, css]))
+    .digest('hex');
 const storedBundle = z.object({
   manifest: viewManifestSchema,
   repository: viewRepositorySchema,
   js: z.string(),
   css: z.string(),
+  shell: shellSchema.optional(),
+  approvedDigest: z.string().optional(),
 });
 const storedEntries = z.array(
   z.object({
@@ -74,7 +83,7 @@ async function download(url: string, limit: number): Promise<Uint8Array> {
   return bytes;
 }
 
-async function bundle(repository: string): Promise<ViewBundle> {
+async function bundle(repository: string): Promise<z.infer<typeof storedBundle>> {
   repository = canonical(repository);
   const repo = repository.slice('https://github.com/'.length);
   const release = JSON.parse(
@@ -113,7 +122,10 @@ async function bundle(repository: string): Promise<ViewBundle> {
   let total = 0;
   const files = unzipSync(zip, {
     filter: (file) => {
-      if (!['intent-view.json', 'view.js', 'view.css'].includes(file.name) || names.has(file.name))
+      if (
+        !['intent-view.json', 'view.js', 'view.css', 'shell.js', 'shell.css'].includes(file.name) ||
+        names.has(file.name)
+      )
         throw new Error('Unexpected or duplicate ZIP entry');
       names.add(file.name);
       total += file.originalSize;
@@ -122,23 +134,80 @@ async function bundle(repository: string): Promise<ViewBundle> {
       return true;
     },
   });
-  if (names.size !== 3) throw new Error('Incomplete view bundle');
+  if (!names.has('intent-view.json')) throw new Error('Incomplete view bundle');
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const manifest = viewManifestSchema.parse(JSON.parse(decoder.decode(files['intent-view.json'])));
   if (manifest.desktopShell && !isBenchPackage({ ...manifest, repository }))
     throw new Error('Only the official Intent Bench repository may request the Bench layout');
+  const hasShell = manifest.shellApi === 1;
+  if (hasShell && !isBenchPackage({ ...manifest, repository }))
+    throw new Error('Only official Bench may include shell code');
+  if (
+    names.size !== 3 ||
+    (hasShell
+      ? !names.has('shell.js') || !names.has('shell.css') || manifest.permissions.length > 0
+      : !names.has('view.js') || !names.has('view.css'))
+  )
+    throw new Error('Shell files do not match manifest');
+  const js = hasShell ? decoder.decode(files['shell.js']) : '';
+  const css = hasShell ? decoder.decode(files['shell.css']) : '';
   return {
+    ...(hasShell ? { shell: { js, css, digest: digestShell(js, css) } } : {}),
     manifest,
-    js: decoder.decode(files['view.js']),
-    css: decoder.decode(files['view.css']),
+    js: hasShell ? '' : decoder.decode(files['view.js']),
+    css: hasShell ? '' : decoder.decode(files['view.css']),
     repository,
   };
 }
 
-/** Stores executable assets as inert data; execution belongs in the isolated renderer. */
+/** Stores executable assets as inert data; privileged code requires separate native approval. */
 export class InstalledViewService {
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(private readonly root: string) {}
+  constructor(
+    private readonly root: string,
+    private readonly approve?: (details: {
+      repository: string;
+      manifest: ViewManifest;
+      digest: string;
+    }) => Promise<boolean>,
+  ) {}
+  private trusted(bundle: Entry['current']): TrustedShell | undefined {
+    const shell = bundle.shell;
+    if (
+      !shell ||
+      bundle.manifest.shellApi !== 1 ||
+      !isBenchPackage({ ...bundle.manifest, repository: bundle.repository }) ||
+      bundle.approvedDigest !== shell.digest ||
+      digestShell(shell.js, shell.css) !== shell.digest
+    )
+      return undefined;
+    return shell;
+  }
+  async trustedShell(digest: string): Promise<TrustedShell> {
+    for (const entry of await this.read()) {
+      const shell = this.trusted(entry.current);
+      if (shell?.digest === digest) return shell;
+    }
+    throw new Error('Shell is not trusted');
+  }
+  private async authorize(next: Entry['current'], current?: Entry['current'], manual = true) {
+    if (!next.shell) return;
+    if (current && this.trusted(current)?.digest === next.shell.digest) {
+      next.approvedDigest = next.shell.digest;
+      return;
+    }
+    if (
+      !manual ||
+      !this.approve ||
+      !(await this.approve({
+        repository: next.repository,
+        manifest: next.manifest,
+        digest: next.shell.digest,
+      }))
+    )
+      throw new Error('Shell approval required');
+    next.approvedDigest = next.shell.digest;
+  }
   private serial<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.queue.then(operation);
     this.queue = next.catch(() => undefined);
@@ -162,7 +231,7 @@ export class InstalledViewService {
       await rm(temp, { force: true });
     }
   }
-  private async update(entry: Entry): Promise<boolean> {
+  private async update(entry: Entry, manual = true): Promise<boolean> {
     const next = await bundle(entry.current.repository);
     if (next.manifest.id !== entry.current.manifest.id)
       throw new Error('Repository changed view identity');
@@ -171,6 +240,7 @@ export class InstalledViewService {
       throw new Error('Layout changed. Review a fresh install.');
     if (next.manifest.permissions.some((p) => !entry.current.manifest.permissions.includes(p)))
       throw new Error('Update requires new permissions');
+    await this.authorize(next, entry.current, manual);
     entry.grants = granted(entry).filter((p) => next.manifest.permissions.includes(p));
     entry.previous = entry.current;
     entry.current = next;
@@ -186,6 +256,10 @@ export class InstalledViewService {
         const next = await bundle(request.repository);
         if (JSON.stringify(next.manifest) !== JSON.stringify(request.manifest))
           throw new Error('Release changed; preview again');
+        await this.authorize(
+          next,
+          entries.find((e) => e.current.repository === next.repository)?.current,
+        );
         const approved =
           request.grants ?? next.manifest.permissions.filter((p) => p !== 'workspaces.remote');
         if (approved.some((p) => !next.manifest.permissions.includes(p)))
@@ -222,8 +296,11 @@ export class InstalledViewService {
         const entry = entries[index];
         switch (request.action) {
           case 'load':
+            if (entry.current.manifest.shellApi) throw new Error('Use trusted shell channel');
             loaded = {
-              ...entry.current,
+              repository: entry.current.repository,
+              js: entry.current.js,
+              css: entry.current.css,
               manifest: { ...entry.current.manifest, permissions: granted(entry) },
             };
             break;
@@ -253,6 +330,8 @@ export class InstalledViewService {
             break;
           case 'rollback':
             if (!entry.previous) throw new Error('No rollback available');
+            if (entry.previous.shell && !this.trusted(entry.previous))
+              throw new Error('Rollback shell is not trusted');
             entry.grants = granted(entry).filter((p) =>
               entry.previous?.manifest.permissions.includes(p),
             );
@@ -268,6 +347,7 @@ export class InstalledViewService {
           ...e.current.manifest,
           repository: e.current.repository,
           grants: granted(e),
+          shellDigest: this.trusted(e.current)?.digest,
           autoUpdate: e.autoUpdate,
           canRollback: !!e.previous,
         })),
@@ -287,7 +367,7 @@ export class InstalledViewService {
       for (const entry of entries) {
         if (!entry.autoUpdate) continue;
         try {
-          changed = (await this.update(entry)) || changed;
+          changed = (await this.update(entry, false)) || changed;
         } catch {
           /* Keep the last working bundle on failed or unsafe updates. */
         }

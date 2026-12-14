@@ -4,7 +4,7 @@
     selectCustomViews,
     selectInstalledViews,
   } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
-  import { isBenchPackage } from '$shared/installed-views';
+  import { trustedShellDigest } from '$shared/desktop-views';
   const installedViews = selectInstalledViews();
   const customViews = selectCustomViews();
   import { desktopView } from '$shared/desktop-views';
@@ -187,7 +187,7 @@
         !(
           'viewId' in command &&
           (!$customViews ||
-            (command.viewId === 'bench' && !$installedViews.some(isBenchPackage)) ||
+            (command.viewId === 'bench' && !trustedShellDigest($installedViews)) ||
             workspaceId === 'new' ||
             workspaceId?.startsWith('optimistic-'))
         ) &&

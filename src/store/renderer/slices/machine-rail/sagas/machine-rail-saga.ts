@@ -1,3 +1,4 @@
+import { syncAppShell } from '$features/desktop-views/app-shell';
 /**
  * Machine Rail Saga
  *
@@ -112,6 +113,7 @@ const railRequests = {
 // A selector can resolve the new view synchronously when the action lands.
 function* publishRailState(state: MachineRailState) {
   setInstalledViews(state.customViews ? (state.installedViews ?? []) : []);
+  syncAppShell(state);
   yield* put(machineRailStateReceived(state));
 }
 

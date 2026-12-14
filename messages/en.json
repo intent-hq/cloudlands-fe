@@ -10185,7 +10185,7 @@
   "settings_voice_providers_removeWhisper_description": "Deletes the downloaded models from the computer running Intent.",
   "settings_voice_providers_whisperNotDownloaded": "Model not downloaded",
   "installed_view_load_error": "Could not load this view.",
-  "settings_views_fullBench": "Enable the built-in Bench layout. These permissions apply to Navigator.",
+  "settings_views_fullBench": "Install the full Bench shell with full app privileges.",
   "settings_views_remote": "Include workspace details and machine names from other connected machines",
   "settings_views_title": "Installed views",
   "settings_views_experimental": "Experimental Labs feature. Install views only from repositories you trust.",
@@ -10225,5 +10225,10 @@
   "bench_voice_text18": "Leave empty to disable.",
   "bench_voice_text19": "Request to Assistant",
   "bench_voice_text20": "Send to Assistant",
-  "bench_voice_text21": "Cancel"
+  "bench_voice_text21": "Cancel",
+  "settings_views_shellTrustTitle": "Trust Bench shell?",
+  "settings_views_shellTrustMessage": "Allow {name} full app access?",
+  "settings_views_shellTrustDetail": "Publisher: {repository}\nVersion: {version}\nCode digest: {digest}\n\nThis install or update runs code with full app privileges, including access to files, accounts, and connected machines. Only approve code you trust.",
+  "settings_views_shellTrustCancel": "Cancel",
+  "settings_views_shellTrustApprove": "Trust this code"
 }

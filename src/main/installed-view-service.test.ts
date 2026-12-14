@@ -114,3 +114,62 @@ it('rejects untrusted repository URLs before fetching', async () => {
     service.request({ action: 'preview', repository: 'http://localhost/private' }),
   ).rejects.toThrow();
 });
+
+it('requires approval for a separately installed shell and keeps it out of sandbox loads', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'shell-'));
+  roots.push(root);
+  const repository = 'https://github.com/intent-hq/intent-bench';
+  const manifest = {
+    id: 'intent-bench',
+    name: 'Intent Bench',
+    desktopShell: 'bench' as const,
+    shellApi: 1 as const,
+    sdkVersion: 1 as const,
+    permissions: [],
+    version: '1.0.0',
+  };
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (String(url).includes('api.github.com'))
+      return Response.json({
+        assets: [
+          {
+            name: 'intent-view.zip',
+            browser_download_url: repository + '/releases/download/v1/intent-view.zip',
+          },
+        ],
+      });
+    if (String(url).startsWith(repository))
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'https://release-assets.githubusercontent.com/bundle' },
+      });
+    return new Response(
+      zipSync({
+        'intent-view.json': strToU8(JSON.stringify(manifest)),
+        'shell.js': strToU8(manifest.version),
+        'shell.css': strToU8(''),
+      }),
+    );
+  });
+  const install = { action: 'install' as const, repository, manifest };
+  await expect(new InstalledViewService(root).request(install)).rejects.toThrow('approval');
+  const approve = vi.fn(async () => true);
+  const service = new InstalledViewService(root, approve);
+  const { views } = await service.request(install);
+  const digest = views[0].shellDigest!;
+  expect((await new InstalledViewService(root).trustedShell(digest)).js).toBe('1.0.0');
+  await expect(service.request({ action: 'load', id: manifest.id })).rejects.toThrow(
+    'trusted shell',
+  );
+  manifest.version = '1.0.1';
+  expect(await service.checkUpdates()).toBe(false);
+  expect(approve).toHaveBeenCalledTimes(1);
+  expect((await service.trustedShell(digest)).js).toBe('1.0.0');
+  await service.request({ action: 'update', id: manifest.id });
+  expect(approve).toHaveBeenCalledTimes(2);
+  await expect(service.trustedShell(digest)).rejects.toThrow();
+  await service.request({ action: 'rollback', id: manifest.id });
+  expect((await service.trustedShell(digest)).js).toBe('1.0.0');
+  await service.request({ action: 'remove', id: manifest.id });
+  await expect(service.trustedShell(digest)).rejects.toThrow();
+});

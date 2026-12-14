@@ -10185,7 +10185,7 @@
   "settings_voice_providers_removeWhisper_description": "Elimina los modelos descargados del equipo que ejecuta Intent.",
   "settings_voice_providers_whisperNotDownloaded": "Modelo no descargado",
   "installed_view_load_error": "No se pudo cargar esta vista.",
-  "settings_views_fullBench": "Activa Bench integrado. Estos permisos se aplican al navegador.",
+  "settings_views_fullBench": "Instala Bench completo con todos los privilegios de la aplicación. Los permisos aislados solo se aplican a Navigator.",
   "settings_views_remote": "Incluir espacios de trabajo y nombres de otros equipos conectados",
   "settings_views_title": "Vistas instaladas",
   "settings_views_experimental": "Función experimental de Labs. Instala vistas solo de repositorios de confianza.",
@@ -10225,5 +10225,10 @@
   "bench_voice_text18": "Deja el campo vacío para desactivar el atajo.",
   "bench_voice_text19": "Solicitud al Asistente",
   "bench_voice_text20": "Enviar al Asistente",
-  "bench_voice_text21": "Cancelar"
+  "bench_voice_text21": "Cancelar",
+  "settings_views_shellTrustTitle": "¿Confiar en Bench?",
+  "settings_views_shellTrustMessage": "¿Permitir acceso completo a {name}?",
+  "settings_views_shellTrustDetail": "Editor: {repository}\nVersión: {version}\nResumen del código: {digest}\n\nEsta instalación o actualización ejecuta código con todos los privilegios de la aplicación, incluido el acceso a archivos, cuentas y equipos conectados. Los permisos de Navigator no limitan este código. Apruebe solo código de confianza.",
+  "settings_views_shellTrustCancel": "Cancelar",
+  "settings_views_shellTrustApprove": "Confiar en este código"
 }

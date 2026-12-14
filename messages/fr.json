@@ -10185,7 +10185,7 @@
   "settings_voice_providers_removeWhisper_description": "Supprime les modèles téléchargés de l'ordinateur qui exécute Intent.",
   "settings_voice_providers_whisperNotDownloaded": "Modèle non téléchargé",
   "installed_view_load_error": "Impossible de charger cette vue.",
-  "settings_views_fullBench": "Activer Bench intégré. Ces autorisations concernent le navigateur.",
+  "settings_views_fullBench": "Installer Bench complet avec tous les droits de l’application. Les permissions isolées concernent uniquement Navigator.",
   "settings_views_remote": "Inclure les espaces de travail et noms des autres ordinateurs connectés",
   "settings_views_title": "Vues installées",
   "settings_views_experimental": "Fonction expérimentale de Labs. Installez uniquement des vues provenant de dépôts fiables.",
@@ -10225,5 +10225,10 @@
   "bench_voice_text18": "Laissez le champ vide pour désactiver le raccourci.",
   "bench_voice_text19": "Demande à l’Assistant",
   "bench_voice_text20": "Envoyer à l’Assistant",
-  "bench_voice_text21": "Annuler"
+  "bench_voice_text21": "Annuler",
+  "settings_views_shellTrustTitle": "Faire confiance à Bench ?",
+  "settings_views_shellTrustMessage": "Autoriser un accès complet à {name} ?",
+  "settings_views_shellTrustDetail": "Éditeur : {repository}\nVersion : {version}\nEmpreinte du code : {digest}\n\nCette installation ou mise à jour exécute du code avec tous les droits de l’application, y compris l’accès aux fichiers, comptes et machines connectées. Les permissions de Navigator ne limitent pas ce code. Autorisez uniquement du code de confiance.",
+  "settings_views_shellTrustCancel": "Annuler",
+  "settings_views_shellTrustApprove": "Faire confiance à ce code"
 }

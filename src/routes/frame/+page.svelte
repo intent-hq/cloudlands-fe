@@ -13,7 +13,7 @@
    */
   import { onMount } from 'svelte';
   import MachineRailStrip from '$features/machine-rail/MachineRailStrip.svelte';
-  import FrameBenchSidebar from '../../views/intent-bench/FrameBenchSidebar.svelte';
+  import FrameBenchSidebar from '$features/desktop-views/InstalledSidebar.svelte';
   import { WINDOW_TITLEBAR_HEIGHT_PX } from '$lib/components/layout/titlebar-geometry';
   import { applyLanguagePreference, getActiveLocale } from '$lib/i18n/locale';
   import { Screen } from '$lib/components/patterns/screen';
@@ -230,7 +230,7 @@
   {#if bench?.shown}
     <div class="relative z-10 h-full w-fit" data-testid="frame-bench-host">
       {#key activeLocale}
-        <FrameBenchSidebar snapshot={bench} onAction={handleBenchAction} />
+        <FrameBenchSidebar bridge={getBridge()} snapshot={bench} onAction={handleBenchAction} />
       {/key}
       {#each Array.from({ length: MACHINE_RAIL_MAX_SCRIMS }) as _, index (index)}
         {@const scrim = backdrop?.scrims?.[index]}

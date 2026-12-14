@@ -47,7 +47,18 @@ describe('frame page preload', () => {
       'reorderMachines',
       'selectMachine',
       'setTooltip',
+      'trustedShell',
     ]);
+  });
+
+  it('requests approved shell registration through the dedicated digest channel', async () => {
+    const digest = 'a'.repeat(64);
+    const shell = { digest, css: '' };
+    electron.invoke.mockResolvedValueOnce(shell);
+    await expect(bridge().trustedShell(digest)).resolves.toEqual(shell);
+    expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.TRUSTED_SHELL, {
+      digest,
+    });
   });
 
   it('reads and follows the backdrop on the machine rail channels', async () => {

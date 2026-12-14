@@ -2,7 +2,7 @@ import { desktopView, type DesktopViewId } from '$shared/desktop-views';
 import InstalledHome from './InstalledHome.svelte';
 import StandardHome from './StandardHome.svelte';
 
-import BenchShell from '../../views/intent-bench/BenchShell.svelte';
+import BenchShell from '$features/desktop-views/InstalledShell.svelte';
 const shells = {
   installed: { Home: InstalledHome, Workspace: null },
   standard: { Home: StandardHome, Workspace: null },

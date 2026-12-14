@@ -21,7 +21,10 @@ const GET_FRAME_BENCH = 'machine-rail:get-frame-bench';
 const FRAME_BENCH_CHANGED = 'machine-rail:frame-bench-changed';
 const BENCH_ACTION = 'machine-rail:bench-action';
 
+const TRUSTED_SHELL = 'machine-rail:trusted-shell';
+
 const bridge: FrameBridge = {
+  trustedShell: (digest) => ipcRenderer.invoke(TRUSTED_SHELL, { digest }),
   getBackdrop: () => ipcRenderer.invoke(GET_BACKDROP, {}),
   onBackdrop: (callback) => {
     const listener = (_event: unknown, backdrop: Parameters<typeof callback>[0]) =>

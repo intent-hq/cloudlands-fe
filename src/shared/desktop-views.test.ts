@@ -9,15 +9,17 @@ import {
 
 import { benchInstallation } from './bench-installation.fixture';
 describe('desktop views', () => {
-  it('limits the native shell to the official package and removes both entries together', () => {
+  it('limits the native shell to the official package and registers one entry after approval', () => {
     setInstalledViews([
       { ...benchInstallation, repository: 'https://github.com/example/intent-bench' },
     ]);
     expect(viewFromRoute('/?bench=1')).toBe('default');
+    setInstalledViews([{ ...benchInstallation, shellDigest: undefined }]);
+    expect(desktopView('bench').id).toBe('default');
     setInstalledViews([benchInstallation]);
     expect(viewFromRoute('/?bench=1')).toBe('bench');
     expect(desktopView('bench').sidebar).toBe('workspaces');
-    expect(desktopView('intent-bench').shell).toBe('installed');
+    expect(desktopViews.map((v) => v.id)).toEqual(['default', 'bench']);
     setInstalledViews([]);
     expect(desktopView('bench').id).toBe('default');
     expect(desktopView('intent-bench').id).toBe('default');

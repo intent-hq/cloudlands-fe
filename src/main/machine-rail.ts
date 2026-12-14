@@ -1,7 +1,8 @@
+import { m } from '../shared/paraglide/messages.js';
 import { z } from 'zod';
 import { InstalledViewService } from './installed-view-service';
 import { viewRequestSchema, type InstalledView } from '../shared/installed-views';
-import { setInstalledViews } from '../shared/desktop-views';
+import { setInstalledViews, trustedShellDigest } from '../shared/desktop-views';
 import { isTrustedRendererUrl } from './ipc-authorization';
 
 let installedViewService: InstalledViewService | undefined;
@@ -21,7 +22,26 @@ function refreshInstalledViews(views: InstalledView[]): void {
 }
 
 export async function initializeInstalledViews(root: string): Promise<void> {
-  installedViewService = new InstalledViewService(root);
+  installedViewService = new InstalledViewService(
+    root,
+    async ({ repository, manifest, digest }) => {
+      const result = await dialog.showMessageBox({
+        type: 'warning',
+        title: m.settings_views_shellTrustTitle(),
+        message: m.settings_views_shellTrustMessage({ name: manifest.name }),
+        detail: m.settings_views_shellTrustDetail({
+          repository,
+          version: manifest.version,
+          digest,
+        }),
+        buttons: [m.settings_views_shellTrustCancel(), m.settings_views_shellTrustApprove()],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      return result.response === 1;
+    },
+  );
   refreshInstalledViews((await installedViewService.request({ action: 'list' })).views);
   const check = async () => {
     if (!customViewsEnabled() || !installedViewService) return;
@@ -60,7 +80,7 @@ import { desktopView, routeForView, type DesktopViewId } from '../shared/desktop
  * {@link MachineRailDeps} so it never imports that module graph.
  */
 
-import { ipcMain, Menu, WebContentsView } from 'electron';
+import { dialog, ipcMain, Menu, WebContentsView } from 'electron';
 import type { BrowserWindow as BrowserWindowType, MenuItemConstructorOptions } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipc-registry';
 import { compareToPinnedVersion } from '../shared/intentd-version-compare';
@@ -612,6 +632,7 @@ function buildFrameBenchSnapshot(
 
   return {
     shown: true,
+    shellDigest: trustedShellDigest(installedViews),
     sidebarWidth,
     shownConnectionId,
     hostLabel,
@@ -2086,6 +2107,47 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         return buildFrameBenchSnapshot(window, directory);
       },
       MACHINE_RAIL.GET_FRAME_BENCH,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.TRUSTED_SHELL,
+    createValidatedHandler(
+      z.object({ digest: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+      async (event, { digest }) => {
+        const window = railCallerWindowOf(event.sender);
+        if (
+          !customViewsEnabled() ||
+          !installedViewService ||
+          !hasWorkspaceSidebar(window) ||
+          !event.senderFrame ||
+          event.senderFrame !== event.sender.mainFrame ||
+          !isTrustedRendererUrl(event.senderFrame.url) ||
+          trustedShellDigest(installedViews) !== digest
+        )
+          throw new Error('Trusted shells require an active approved Bench window');
+        const frame = event.senderFrame;
+        const shell = await installedViewService.trustedShell(digest);
+        if (
+          event.sender.isDestroyed() ||
+          frame !== event.sender.mainFrame ||
+          !isTrustedRendererUrl(frame.url) ||
+          !customViewsEnabled() ||
+          !hasWorkspaceSidebar(window) ||
+          trustedShellDigest(installedViews) !== digest
+        )
+          throw new Error('Shell no longer active');
+        // Register only the approved factory in the requesting document. No
+        // renderer eval, script URL, or relaxation of the production CSP.
+        await frame.executeJavaScript(
+          '"use strict"; globalThis[Symbol.for("intent.view.' +
+            digest +
+            '")] = (' +
+            shell.js +
+            '\n);void 0;',
+        );
+        return { digest, css: shell.css };
+      },
+      MACHINE_RAIL.TRUSTED_SHELL,
     ),
   );
   ipcMain.handle(
