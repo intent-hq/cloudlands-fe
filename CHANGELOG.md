@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.467.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.467.2...v2.467.3) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** harden detached condensed scroll, paging, and return-to-tail reliability ([#5843](https://github.com/intent-hq/cloudlands-fe/issues/5843)) ([b02b1b6](https://github.com/intent-hq/cloudlands-fe/commit/b02b1b6a0502611696ac1ed6273340fc0ce35bb2))
+
 ## [2.467.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.467.1...v2.467.2) (2026-12-14)
 
 
