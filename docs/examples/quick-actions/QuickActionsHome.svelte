@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { navigateToSettings } from '$features/desktop-views/sdk/navigation';
-  import { Button } from '$features/desktop-views/sdk/ui';
+  import { navigateToSettings } from '$lib/utils/workspace-navigation';
+  import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
 </script>
 

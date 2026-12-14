@@ -75,19 +75,12 @@ Use `routeForView` and `viewFromRoute` for navigation and session restore.
 New IDs use `desktopView`.
 Preserve agent IDs, other query parameters and fragments when switching.
 
-## Use the renderer SDK
+## Use shared renderer components
 
-Import from [the host SDK](../src/features/desktop-views/sdk/) through
-`$features/desktop-views/sdk/<module>`. This is a compile-time API tied to the
-frontend revision. Extend it in the host when a capability is missing.
-
-- `ui` supplies controls, dialogs, notifications and keyboard helpers.
-- `navigation` supplies `openAndShowWorkspace`, `claimNavigation` and `navigateToSettings`.
-- `state` supplies selectors and actions. Read the current connection alongside
-  the workspace ID. Dispatch mutations through the host and handle failures.
-- `assistant`, `workspace`, `icons` and `home` expose reusable components and helpers.
-- `platform` supplies capability and storage helpers. Follow the frontend
-  AGENTS.md storage guidance for scoped, synchronized preferences.
+The example uses `Button` from `$lib/components/ui/button` and
+`navigateToSettings` from `$lib/utils/workspace-navigation`. Use the host's
+navigation helpers and store actions. Read the current connection alongside
+the workspace ID and handle failures.
 
 Use generated Paraglide messages. Add new labels to all supported locales.
 Keep daemon access, credentials and privileged IPC in the host. Document new

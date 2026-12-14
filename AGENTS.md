@@ -3,7 +3,7 @@
 Quick routing guide for AI agents. Start here, then open the smallest relevant doc.
 
 **Desktop views:** Before adding a view or changing registration, layout,
-or the renderer SDK, read [Creating views](docs/CREATING_VIEWS.md).
+or the renderer shell, read [Creating views](docs/CREATING_VIEWS.md).
 
 **Assistant app guide:** do not open a companion intentd guide PR for a frontend
 change unless a human asks. The guide

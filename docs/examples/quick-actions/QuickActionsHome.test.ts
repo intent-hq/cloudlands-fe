@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
-import { navigateToSettings } from '$features/desktop-views/sdk/navigation';
+import { navigateToSettings } from '$lib/utils/workspace-navigation';
 import QuickActionsHome from './QuickActionsHome.svelte';
 
-vi.mock('$features/desktop-views/sdk/navigation', () => ({
+vi.mock('$lib/utils/workspace-navigation', () => ({
   navigateToSettings: vi.fn(),
 }));
 

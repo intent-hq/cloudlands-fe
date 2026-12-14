@@ -131,13 +131,6 @@ export const selectFocusedPanelId = store.createSelector<[wsId: string], string 
   (state, wsId) => (state.panelLayout.byWorkspaceId[wsId] ?? emptyWorkspaceState).focusedPanelId,
 );
 
-export const selectConversationPanelId = store.createSelector<[wsId: string], string | undefined>(
-  (state, wsId) => {
-    const { panels, focusedPanelId } = state.panelLayout.byWorkspaceId[wsId] ?? emptyWorkspaceState;
-    return findConversationPanelId(panels, focusedPanelId);
-  },
-);
-
 export function findConversationPanelId(
   panels: Record<string, PanelState>,
   focusedPanelId: string | null,

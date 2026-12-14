@@ -1,7 +1,7 @@
 import { getContext, setContext } from 'svelte';
 import { desktopView, type DesktopView } from '$shared/desktop-views';
 
-export const desktopViewContext = Symbol('desktop-view');
+const desktopViewContext = Symbol('desktop-view');
 
 export function provideDesktopView(read: () => DesktopView) {
   setContext(desktopViewContext, read);
