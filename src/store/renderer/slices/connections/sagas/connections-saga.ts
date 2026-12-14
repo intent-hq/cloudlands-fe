@@ -1352,7 +1352,7 @@ async function markBenchRead([target]: ReturnType<typeof benchMarkReadRequested>
 
 export function* connectionsSaga(): SagaGenerator<void> {
   yield* takeEvery(
-    benchMarkReadRequested.toString(),
+    benchMarkReadRequested,
     function* (action: ReturnType<typeof benchMarkReadRequested>) {
       try {
         const saved = yield* call(markBenchRead, action.payload);
@@ -1362,7 +1362,7 @@ export function* connectionsSaga(): SagaGenerator<void> {
       }
     },
   );
-  yield* takeEvery(benchWorkspacesRequested.toString(), loadBenchWorkspaces);
+  yield* takeEvery(benchWorkspacesRequested, loadBenchWorkspaces);
   const pageHost = getPageHost();
   if (pageHost) {
     // Normally already seeded at store creation (withPageBrowserHost); this

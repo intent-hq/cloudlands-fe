@@ -1,3 +1,6 @@
+import { benchInstallation } from '$shared/bench-installation.fixture';
+import { setInstalledViews } from '$shared/desktop-views';
+import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 import { m } from '$shared/paraglide/messages.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runSaga, stdChannel } from 'redux-saga';
@@ -214,7 +217,7 @@ function harness(
   };
   const state = () => {
     const base = withLegacyPrincipal({
-      machineRail: { bench },
+      machineRail: { viewId: bench ? 'bench' : 'default' },
       agentSessions,
       chatState,
       agentQueue,
@@ -296,6 +299,7 @@ function harness(
 
 describe('chatSendSaga', () => {
   afterEach(() => {
+    setInstalledViews([]);
     vi.clearAllMocks();
     __resetAgentQueueReadServiceForTests();
   });
@@ -680,7 +684,15 @@ describe('chatSendSaga', () => {
   it('sends Bench view context to Assistant and keeps it out of displayed text', async () => {
     const { stripInternalDeliveryNotes } = await import('$lib/utils/user-message-presentation');
     mocks.send.mockResolvedValue(undefined);
-    const run = harness(session({ workspaceId: '__chief__' }), undefined, null, {}, {}, true);
+    setInstalledViews([benchInstallation]);
+    const run = harness(
+      session({ workspaceId: CHIEF_WORKSPACE_ID }),
+      undefined,
+      null,
+      {},
+      {},
+      true,
+    );
     run.channel.put(sendMessage(AGENT, { wsId: '__chief__', text: 'Find my labels' }));
     await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
     const [, content, , options] = mocks.send.mock.calls[0];

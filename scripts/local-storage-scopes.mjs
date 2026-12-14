@@ -6,6 +6,15 @@
 // Scopes are defined in the check (`SCOPES`). A preference every host view must agree
 // on does not belong here: move it onto `sharedPreference` / `sharedPreferenceSaga`.
 export const DECLARED_WRITES = Object.freeze({
+  'src/features/desktop-views/remote-workspace-preferences.ts': {
+    muteStorageKey: ['app', 'One-time import of profile mutes keyed by machine and workspace.'],
+  },
+  'src/lib/components/layout/sidebar-nav/cards/ChiefCard.svelte': {
+    closedKey: ['host', 'Restore dismissed Assistant tabs by owner on the next mount.'],
+  },
+  'src/store/renderer/slices/hud/sagas/dock-recency-saga.ts': {
+    cacheKey: ['cache', 'Per-backend recency snapshot while the live scan warms up.'],
+  },
   'src/features/acp-official/permissions/permission-manager.ts': {
     PERMISSION_RULES_KEY: [
       'app',

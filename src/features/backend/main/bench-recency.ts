@@ -41,8 +41,13 @@ type Reply = Parameters<typeof deriveAgentHasUnread>[0] & {
 
 async function unreadPreview(client: JsonRpcClient, workspaceId: string) {
   const page = await collectListPages(
-    (params) => client.request<{ agents: Reply[] }>('agent.list', params, { timeoutMs: 3000 }),
-    { workspaceId, scope: 'topLevel' },
+    (params) =>
+      client.request<{ agents: Reply[] }>(
+        'agent.list',
+        { ...params, scope: 'topLevel' },
+        { timeoutMs: 3000 },
+      ),
+    { workspaceId },
     'agents',
   );
   const replies = (page?.agents ?? [])
