@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.469.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.468.0...v2.469.0) (2026-12-14)
+
+
+### 🚀 Features
+
+* install sandboxed desktop views from GitHub releases and enable Bench in Labs ([#5863](https://github.com/intent-hq/cloudlands-fe/issues/5863)) ([eac21c0](https://github.com/intent-hq/cloudlands-fe/commit/eac21c0076f22699d9d738cec4805056353fb2b7))
+
 ## [2.468.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.467.9...v2.468.0) (2026-12-14)
 
 
