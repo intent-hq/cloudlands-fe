@@ -47,6 +47,7 @@
   import {
     condensedTimelineCleared,
     condensedTimelineSeekSettled,
+    condensedTimelineSeekStarted,
   } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
   import type { CondensedTimelineItem } from '$shared/types/condensed-timeline';
 
@@ -69,6 +70,7 @@
     daemonCondensedDetached = false,
     daemonCondensedReturnDelayMs = 40,
     daemonCondensedFailOnce = false,
+    daemonCondensedInFlightSeek = false,
     withWatchTray = false,
   }: {
     theme?: 'light' | 'dark';
@@ -88,6 +90,7 @@
     daemonCondensedDetached?: boolean;
     daemonCondensedReturnDelayMs?: number;
     daemonCondensedFailOnce?: boolean;
+    daemonCondensedInFlightSeek?: boolean;
     withWatchTray?: boolean;
   } = $props();
   const disposeStore = startRootStoreLifecycle(store, {
@@ -399,6 +402,9 @@
         0,
       ),
     );
+    if (daemonCondensedInFlightSeek) {
+      store.dispatch(condensedTimelineSeekStarted(agentId, 'seek:in-flight'));
+    }
     let remainingTailFailures = daemonCondensedFailOnce ? 1 : 0;
     appClient.agents.getCondensedTimeline = async (_requestedAgentId, options) => {
       if (daemonCondensedReturnDelayMs > 0) {
@@ -406,6 +412,10 @@
       }
       if (!options?.nextToken && !options?.aroundMessageId && !options?.aroundSeq) {
         condensedTailRequests += 1;
+        if (daemonCondensedInFlightSeek) {
+          // Simulate the superseded aroundMessageId seek settling late while return-to-tail is running.
+          store.dispatch(condensedTimelineSeekSettled(agentId, null, 1, 'seek:in-flight'));
+        }
         if (remainingTailFailures > 0) {
           remainingTailFailures -= 1;
           throw new Error('Transient tail fetch failure');

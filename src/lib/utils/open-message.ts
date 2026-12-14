@@ -280,18 +280,25 @@ export async function seekConversationToMessage(
   if (useDaemonCondensed) {
     const condensedState = selectCondensedTimelineAgentState.select(appStore.state, agentId);
     const condensedEpoch = condensedState.discardEpoch;
-    appStore.dispatch(condensedTimelineSeekStarted(agentId));
+    const seekRequestId = `seek:${crypto.randomUUID()}`;
+    appStore.dispatch(condensedTimelineSeekStarted(agentId, seekRequestId));
     try {
       const page = await appClient.agents.getCondensedTimeline(agentId, {
         workspaceId,
         limit: 20,
         aroundMessageId: messageId,
       });
-      if (signal?.aborted) {
-        appStore.dispatch(condensedTimelineSeekSettled(agentId, null, condensedEpoch));
+      if (
+        signal?.aborted ||
+        selectCondensedTimelineAgentState.select(appStore.state, agentId).activeSeekId !==
+          seekRequestId
+      ) {
+        appStore.dispatch(
+          condensedTimelineSeekSettled(agentId, null, condensedEpoch, seekRequestId),
+        );
         return false;
       }
-      appStore.dispatch(condensedTimelineSeekSettled(agentId, page, condensedEpoch));
+      appStore.dispatch(condensedTimelineSeekSettled(agentId, page, condensedEpoch, seekRequestId));
       const settledEpoch = condensedEpoch + 1;
       if (
         selectCondensedTimelineAgentState.select(appStore.state, agentId).discardEpoch !==
@@ -378,7 +385,7 @@ export async function seekConversationToMessage(
         messageId,
         error,
       });
-      appStore.dispatch(condensedTimelineSeekSettled(agentId, null, condensedEpoch));
+      appStore.dispatch(condensedTimelineSeekSettled(agentId, null, condensedEpoch, seekRequestId));
       return false;
     }
   }

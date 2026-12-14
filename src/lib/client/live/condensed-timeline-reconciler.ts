@@ -726,21 +726,28 @@ export function applyCondensedNewerPageToWindow(
   if (state.discardEpoch !== requestEpoch || state.prevToken !== requestToken) {
     return { applied: false, window: state };
   }
-  const existingIds = new Set(state.items.map((item) => item.id));
   const newestResidentEndSeq =
     state.items.length > 0
       ? state.items.reduce((max, item) => Math.max(max, item.endSeq), -1)
       : undefined;
+  const incomingById = new Map(page.items.map((item) => [item.id, item]));
+  const updatedExisting = state.items.map((item) => {
+    const incoming = incomingById.get(item.id);
+    return incoming && incoming.endSeq >= item.endSeq ? incoming : item;
+  });
+  const existingIds = new Set(updatedExisting.map((item) => item.id));
   const freshNewer = page.items.filter(
     (item) =>
       !existingIds.has(item.id) &&
-      (newestResidentEndSeq === undefined || item.startSeq > newestResidentEndSeq),
+      (newestResidentEndSeq === undefined ||
+        item.startSeq > newestResidentEndSeq ||
+        (item.kind === 'reply' && Boolean(item.surfacedFrom))),
   );
   return {
     applied: true,
     window: {
       ...state,
-      items: [...state.items, ...freshNewer],
+      items: [...updatedExisting, ...freshNewer],
       prevToken: page.prevToken,
       totalMessages: Math.max(state.totalMessages, page.totalMessages),
       turnInFlight: page.turnInFlight,

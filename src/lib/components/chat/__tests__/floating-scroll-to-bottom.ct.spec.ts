@@ -316,3 +316,31 @@ test('daemon-condensed detached window: scrolling up mid-flight cancels return-t
   expect(await gap()).toBeGreaterThan(100);
   await expect(button).toBeVisible();
 });
+
+test('daemon-condensed detached window: return-to-tail supersedes an in-flight aroundMessageId seek', async ({
+  mount,
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 760 });
+  const component = await mount(ChatMessageNavigatorIntegrationHost, {
+    props: {
+      theme: 'light',
+      condensed: true,
+      daemonCondensedDetached: true,
+      daemonCondensedReturnDelayMs: 40,
+      daemonCondensedInFlightSeek: true,
+    },
+  });
+  const viewport = page.getByTestId('chat-transcript-scroll-viewport');
+  const button = page.getByTestId('chat-floating-scroll-to-bottom-button');
+  const gap = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+
+  await expect(page.getByText('Detached 10.', { exact: false })).toBeVisible();
+  await expect(button).toBeVisible();
+
+  await button.click();
+  await expect(component.getByTestId('condensed-tail-requests')).toHaveText('1');
+  await expect(page.getByText('Tail reply 99.', { exact: false })).toBeVisible();
+  await expect.poll(gap).toBeLessThanOrEqual(2);
+  await expect(button).toHaveCount(0);
+});
