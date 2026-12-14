@@ -65,6 +65,24 @@ async function returnTo(page: Page, viewport: Locator, path: ReturnPath, unread 
   );
   // eslint-disable-next-line intent/no-wait-for-timeout-in-ct -- quiet period: the time away from the chat.
   await page.waitForTimeout(150);
+  // Watch every DOM mutation from reactivate through snapshot delivery: the
+  // switch-back skeleton must never flash, even transiently on remounts.
+  await page.evaluate(() => {
+    const win = window as unknown as {
+      __skeletonSeen?: boolean;
+      __skeletonObserver?: MutationObserver;
+    };
+    win.__skeletonSeen =
+      document.querySelector('[data-testid="chat-transcript-skeleton"]') !== null;
+    win.__skeletonObserver?.disconnect();
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('[data-testid="chat-transcript-skeleton"]')) {
+        win.__skeletonSeen = true;
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    win.__skeletonObserver = observer;
+  });
   await page.evaluate(() => (window as unknown as { chatReturn: Harness }).chatReturn.reactivate());
   await expect
     .poll(() =>
@@ -73,23 +91,28 @@ async function returnTo(page: Page, viewport: Locator, path: ReturnPath, unread 
       ),
     )
     .toBe(true);
-  if (SAME_INSTANCE_PATHS.has(path)) {
-    // The retained panel keeps its painted transcript while the gate is armed.
-    await expect(page.getByTestId('chat-transcript-skeleton')).toHaveCount(0);
-    expect(await visibleRows(viewport)).not.toEqual([]);
-  } else {
-    // A remount has nothing painted to keep: the skeleton covers the wait.
-    await expect(page.getByTestId('chat-transcript-skeleton')).toBeVisible();
-  }
+  // Every return path (same-instance and remount) keeps its Redux-retained
+  // transcript painted while the switch-back snapshot is in flight — no
+  // chat → skeleton → chat flicker.
+  await expect(page.getByTestId('chat-transcript-skeleton')).toHaveCount(0);
+  await expect.poll(() => visibleRows(viewport), { timeout: 1500 }).not.toEqual([]);
   // eslint-disable-next-line intent/no-wait-for-timeout-in-ct -- quiet period: the gate window before the snapshot lands.
   await page.waitForTimeout(250);
   await page.evaluate(() =>
     (window as unknown as { chatReturn: Harness }).chatReturn.deliverSnapshot(),
   );
   await expect(page.getByTestId('chat-transcript-skeleton')).toHaveCount(0);
+  const skeletonSeen = await page.evaluate(() => {
+    const win = window as unknown as {
+      __skeletonSeen?: boolean;
+      __skeletonObserver?: MutationObserver;
+    };
+    win.__skeletonObserver?.disconnect();
+    win.__skeletonObserver = undefined;
+    return win.__skeletonSeen === true;
+  });
+  expect(skeletonSeen).toBe(false);
 }
-
-const SAME_INSTANCE_PATHS: ReadonlySet<ReturnPath> = new Set(['workspace-quick', 'tab-quick']);
 
 const PATHS: ReturnPath[] = [
   'workspace-quick',
@@ -142,21 +165,27 @@ for (const path of ['workspace-quick', 'workspace-rebuilt', 'workspace-dropped']
     }) => {
       const { component, viewport } = await openChat(page, mount(ChatReturnHost));
       if (start === 'scrolled') await scrollUp(viewport);
-      // Every frame from leaving to the landing: the newest unread row must
-      // never be on screen (a bottom snap before the jump up to the divider).
-      await viewport.evaluate((node) => {
+      // Every frame from leaving to the landing (including across remounts):
+      // the newest unread row must never be on screen (a bottom snap before the
+      // jump up to the divider).
+      await page.evaluate(() => {
         const log: string[][] = [];
         (window as unknown as { returnFrames: string[][] }).returnFrames = log;
         const sample = () => {
-          const box = node.getBoundingClientRect();
-          log.push(
-            [...node.querySelectorAll<HTMLElement>('[data-message-id]')]
-              .filter((row) => {
-                const rect = row.getBoundingClientRect();
-                return rect.height > 0 && rect.bottom > box.top + 1 && rect.top < box.bottom - 1;
-              })
-              .map((row) => row.dataset.messageId!),
+          const node = document.querySelector<HTMLElement>(
+            '[data-testid="chat-transcript-scroll-viewport"]',
           );
+          if (node) {
+            const box = node.getBoundingClientRect();
+            log.push(
+              [...node.querySelectorAll<HTMLElement>('[data-message-id]')]
+                .filter((row) => {
+                  const rect = row.getBoundingClientRect();
+                  return rect.height > 0 && rect.bottom > box.top + 1 && rect.top < box.bottom - 1;
+                })
+                .map((row) => row.dataset.messageId!),
+            );
+          }
           if (log.length < 600) requestAnimationFrame(sample);
         };
         requestAnimationFrame(sample);

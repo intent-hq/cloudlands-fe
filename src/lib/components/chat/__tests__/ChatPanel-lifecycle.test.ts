@@ -153,7 +153,15 @@ const mocks = vi.hoisted(() => {
     // Latched divider viewing session (Redux, mutated by tests): non-null
     // while the session is live; null after a stop-looking boundary's
     // endDividerSession.
-    dividerSessionValue: { anchorId: null } as { anchorId: string | null } | null,
+    dividerSessionSubscribers: new Set<(value: { anchorId: string | null } | null) => void>(),
+    _dividerSessionValue: { anchorId: null } as { anchorId: string | null } | null,
+    get dividerSessionValue() {
+      return this._dividerSessionValue;
+    },
+    set dividerSessionValue(value: { anchorId: string | null } | null) {
+      this._dividerSessionValue = value;
+      for (const subscriber of this.dividerSessionSubscribers) subscriber(value);
+    },
     prefersReducedMotion: false,
     activeReadableSubscriptions: () => activeReadableSubscriptions,
     followBottomOptions: null as {
@@ -319,8 +327,11 @@ vi.mock(
     selectDividerSession: Object.assign(
       () => ({
         subscribe(run: (value: unknown) => void) {
+          mocks.dividerSessionSubscribers.add(run);
           run(mocks.dividerSessionValue);
-          return () => {};
+          return () => {
+            mocks.dividerSessionSubscribers.delete(run);
+          };
         },
       }),
       { select: () => mocks.dividerSessionValue },
@@ -5472,6 +5483,151 @@ describe('ChatPanel mounted lifecycle', () => {
     expect(mocks.followBottomOptions?.follow).toBe(true);
   });
 
+  it('keeps a retained Redux transcript painted when the switch-back gate arms after a remount', async () => {
+    // Switching back to an evicted workspace or expired agent tab mounts a new
+    // ChatPanel while Redux already holds the hydrated transcript. Arming the
+    // switch-back gate after mount must not swap the painted chat out for the
+    // skeleton (chat → skeleton → chat flicker).
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.dividerSessionValue = null;
+    mocks.agentMessages.set([
+      {
+        id: 'm1',
+        role: 'assistant',
+        content: 'already viewed',
+        timestamp: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    const currentWorkspace = workspace('workspace-a');
+    const view = render(ChatPanel, {
+      props: { workspace: currentWorkspace, agentId: 'agent-a', isActive: true },
+    });
+    await tick();
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).toBeNull();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+    expect(mocks.followBottomOptions?.follow).toBe(false);
+
+    // Panel's markAgentAsViewed effect arms awaitingSwitchBackSnapshot.
+    mocks.awaitingSwitchBackSnapshot.set(true);
+    await tick();
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).toBeNull();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+    expect(mocks.followBottomOptions?.follow).toBe(false);
+
+    // Fresh snapshot lands while chat-read hydration is still loading: follow
+    // stays off until hydration settles so the unread divider latches first.
+    mocks.transcriptHydration.set('loading');
+    mocks.transcriptSnapshotMeta.set({ seq: 1, truncated: false, totalMessages: 1 });
+    mocks.awaitingSwitchBackSnapshot.set(false);
+    await tick();
+    await Promise.resolve();
+    await tick();
+    expect(mocks.followBottomOptions?.follow).toBe(false);
+
+    mocks.transcriptHydration.set('settled');
+    await tick();
+    await Promise.resolve();
+    await tick();
+    flushFrame();
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).toBeNull();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+    expect(mocks.followBottomOptions?.follow).toBe(true);
+  });
+
+  it('does not clobber a fast retained-workspace divider landing when initialScrollFrame fires after reveal', async () => {
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.dividerSessionValue = null;
+    mocks.agentMessages.set([
+      {
+        id: 'm1',
+        role: 'assistant',
+        content: 'seen row',
+        timestamp: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'm2',
+        role: 'assistant',
+        content: 'unread row',
+        timestamp: '2026-01-01T00:01:00.000Z',
+      },
+    ]);
+    const currentWorkspace = workspace('workspace-a');
+    render(ChatPanel, {
+      props: { workspace: currentWorkspace, agentId: 'agent-a', isActive: true },
+    });
+    await tick();
+    expect(mocks.followBottomOptions?.follow).toBe(false);
+
+    // Fast local daemon delivers the snapshot and latches the unread divider
+    // BEFORE onMount's initialScrollFrame requestAnimationFrame fires.
+    mocks.awaitingSwitchBackSnapshot.set(true);
+    await tick();
+    mocks.dividerSessionValue = { anchorId: 'm1' };
+    mocks.transcriptSnapshotMeta.set({ seq: 1, truncated: false, totalMessages: 2 });
+    mocks.awaitingSwitchBackSnapshot.set(false);
+    await tick();
+    await Promise.resolve();
+    await tick();
+
+    vi.mocked(scrollToBottomUtil).mockClear();
+    flushFrame();
+    await tick();
+
+    expect(mocks.followBottomOptions?.follow).toBe(false);
+    expect(scrollToBottomUtil).not.toHaveBeenCalled();
+  });
+
+  it('keeps a retained Redux transcript painted when an initially-inactive mount activates', async () => {
+    mocks.draftGet.mockResolvedValue(null);
+    mocks.dividerSessionValue = null;
+    mocks.agentMessages.set([
+      {
+        id: 'm1',
+        role: 'assistant',
+        content: 'background tab',
+        timestamp: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    const currentWorkspace = workspace('workspace-a');
+    const view = render(ChatPanel, {
+      props: { workspace: currentWorkspace, agentId: 'agent-a', isActive: false },
+    });
+    await tick();
+    expect(
+      mocks.dispatch.mock.calls.some(
+        ([action]) => action.type === 'unreadTracking/startDividerSession',
+      ),
+    ).toBe(false);
+
+    await view.rerender({ workspace: currentWorkspace, agentId: 'agent-a', isActive: true });
+    expect(mocks.followBottomOptions?.follow).toBe(false);
+    expect(
+      mocks.dispatch.mock.calls.some(
+        ([action]) => action.type === 'unreadTracking/startDividerSession',
+      ),
+    ).toBe(false);
+
+    mocks.awaitingSwitchBackSnapshot.set(true);
+    await tick();
+    expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).toBeNull();
+    expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
+    expect(mocks.followBottomOptions?.follow).toBe(false);
+
+    mocks.transcriptSnapshotMeta.set({ seq: 1, truncated: false, totalMessages: 1 });
+    mocks.awaitingSwitchBackSnapshot.set(false);
+    await tick();
+    await Promise.resolve();
+    await tick();
+    flushFrame();
+
+    expect(
+      mocks.dispatch.mock.calls.some(
+        ([action]) => action.type === 'unreadTracking/startDividerSession',
+      ),
+    ).toBe(true);
+    expect(mocks.followBottomOptions?.follow).toBe(true);
+  });
+
   it('holds the skeleton on a same-instance return for a different agent', async () => {
     mocks.draftGet.mockResolvedValue(null);
     mocks.agentMessages.set([
@@ -5539,8 +5695,10 @@ describe('ChatPanel mounted lifecycle', () => {
       view.container.querySelector('[data-testid="pinned-prompt-overlay-lane"]'),
     ).not.toBeNull();
 
-    // Gate arms (switch-back): the skeleton and the overlay swap in the same
-    // paint — no stale pinned content above the skeleton.
+    // Gate arms for a different agent with no retained transcript on this
+    // instance: the skeleton and the overlay swap in the same paint — no stale
+    // pinned content above the skeleton.
+    await view.rerender({ workspace: workspace('workspace-a'), agentId: 'agent-b' });
     mocks.awaitingSwitchBackSnapshot.set(true);
     await tick();
     expect(view.container.querySelector('[data-testid="chat-transcript-skeleton"]')).not.toBeNull();

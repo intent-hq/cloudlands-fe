@@ -84,8 +84,8 @@
 
   const headerContext = getPanelHeaderContext();
 
-  const workspaceIdStore = writable('');
-  const agentIdStore = writable('');
+  const workspaceIdStore = writable(untrack(() => workspaceId));
+  const agentIdStore = writable(untrack(() => tab.agentId ?? ''));
   const desktop = selectDesktopEntry(workspaceIdStore, agentIdStore);
   const mutationConsumerId = crypto.randomUUID();
   const mutation$ = selectAgentMutationUi(workspaceIdStore, mutationConsumerId);
