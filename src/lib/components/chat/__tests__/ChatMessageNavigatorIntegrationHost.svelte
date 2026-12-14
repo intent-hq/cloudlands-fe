@@ -393,22 +393,25 @@
             };
       });
 
-    const initialItems = makeCondensedSlice(10, 12, 'Detached');
-    if (daemonCondensedWithUpdatesGroup) {
-      initialItems.splice(2, 0, {
-        kind: 'updates',
-        id: 'upd-detached-group',
-        startSeq: 110,
-        endSeq: 113,
-        totalSectionCount: 2,
-        visibleUpdateCount: 2,
-        recentSenders: [{ kind: 'agent', label: 'Background Worker', count: 2 }],
-        otherSenderCount: 0,
-        failureCount: 0,
-        firstTimestamp: '2026-08-16T04:00:11.000Z',
-        lastTimestamp: '2026-08-16T04:00:14.000Z',
-      });
-    }
+    const initialItems = daemonCondensedWithUpdatesGroup
+      ? [
+          ...makeCondensedSlice(10, 2, 'Detached'),
+          {
+            kind: 'updates' as const,
+            id: 'upd-detached-group',
+            startSeq: 12,
+            endSeq: 15,
+            totalSectionCount: 2,
+            visibleUpdateCount: 2,
+            recentSenders: [{ kind: 'agent' as const, label: 'Background Worker', count: 2 }],
+            otherSenderCount: 0,
+            failureCount: 0,
+            firstTimestamp: '2026-08-16T04:00:11.000Z',
+            lastTimestamp: '2026-08-16T04:00:14.000Z',
+          },
+          ...makeCondensedSlice(16, 10, 'Detached'),
+        ]
+      : makeCondensedSlice(10, 12, 'Detached');
 
     store.dispatch(
       condensedTimelineSeekSettled(
@@ -420,7 +423,7 @@
           totalMessages: 100,
           hasOlder: true,
           nextToken: 'before-10',
-          prevToken: 'after-21',
+          prevToken: daemonCondensedWithUpdatesGroup ? 'after-25' : 'after-21',
           turnInFlight: false,
           lastStreamActivityAt: null,
         },
@@ -429,36 +432,36 @@
     );
     if (daemonCondensedWithUpdatesGroup) {
       const updTrigger1 = textMessage('upd-trigger-1', 'user', 'Trigger background check 1', 11);
-      updTrigger1.seq = 110;
+      updTrigger1.seq = 12;
       const updReply1 = textMessage(
         'upd-msg-1',
         'assistant',
         `Special needle payload inside collapsed daemon update. ${'Tall background update content line for sticky scrolling verification. '.repeat(35)}`,
         12,
       );
-      updReply1.seq = 111;
+      updReply1.seq = 13;
       const updTrigger2 = textMessage('upd-trigger-2', 'user', 'Trigger background check 2', 13);
-      updTrigger2.seq = 112;
+      updTrigger2.seq = 14;
       const updReply2 = textMessage(
         'upd-msg-2',
         'assistant',
         `Second background update output. ${'Additional tall background output line. '.repeat(25)}`,
         14,
       );
-      updReply2.seq = 113;
+      updReply2.seq = 15;
       store.dispatch(
         condensedGroupHeadersSettled(
           agentId,
-          condensedRangeKey(110, 113),
+          condensedRangeKey(12, 15),
           {
             agentId,
-            startSeq: 110,
-            endSeq: 113,
+            startSeq: 12,
+            endSeq: 15,
             sections: [
               {
                 id: 'sec-upd-1',
-                startSeq: 110,
-                endSeq: 111,
+                startSeq: 12,
+                endSeq: 13,
                 kind: 'agent',
                 sender: { kind: 'agent', label: 'Background Worker' },
                 preview: 'First background update',
@@ -472,8 +475,8 @@
               },
               {
                 id: 'sec-upd-2',
-                startSeq: 112,
-                endSeq: 113,
+                startSeq: 14,
+                endSeq: 15,
                 kind: 'agent',
                 sender: { kind: 'agent', label: 'Background Worker' },
                 preview: 'Second background update',
@@ -499,11 +502,11 @@
       store.dispatch(
         condensedGroupMessagesSettled(
           agentId,
-          condensedRangeKey(110, 111),
+          condensedRangeKey(12, 13),
           {
             agentId,
-            startSeq: 110,
-            endSeq: 111,
+            startSeq: 12,
+            endSeq: 13,
             messages: [updTrigger1, updReply1],
             nextToken: null,
             truncated: false,
@@ -516,11 +519,11 @@
       store.dispatch(
         condensedGroupMessagesSettled(
           agentId,
-          condensedRangeKey(112, 113),
+          condensedRangeKey(14, 15),
           {
             agentId,
-            startSeq: 112,
-            endSeq: 113,
+            startSeq: 14,
+            endSeq: 15,
             messages: [updTrigger2, updReply2],
             nextToken: null,
             truncated: false,

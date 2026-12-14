@@ -719,4 +719,82 @@ describe('seekConversationToMessage', () => {
     expect(mockGetCondensedGroupHeaders).toHaveBeenCalledTimes(1);
     expect(mockGetCondensedGroupMessages).toHaveBeenCalledTimes(1);
   });
+
+  it('ignores stale condensedTimeline.active state when condensedConversation preference is off', async () => {
+    const staleCondensedItem = {
+      kind: 'request',
+      id: 'req-stale',
+      startSeq: 1,
+      endSeq: 1,
+      message: {
+        id: 'msg-raw-target',
+        role: 'user',
+        seq: 1,
+        timestamp: '2026-08-16T04:00:00.000Z',
+        contentBlocks: [{ type: 'text', text: 'Stale condensed copy' }],
+      },
+    };
+    const seekPage = {
+      messages: [{ id: 'msg-raw-target' }],
+      truncated: false,
+      totalMessages: 10,
+      nextToken: null,
+      prevToken: null,
+    };
+    mockState.value = {
+      agentSessions: {
+        byAgentId: { 'agent-1': { messages: [{ id: 'msg-tail' }], workspaceId: 'ws-1' } },
+      },
+      chatState: { byAgentId: { 'agent-1': { transcriptHydration: 'settled' } } },
+      userPreferences: { condensedConversation: false },
+      condensedTimeline: {
+        byAgentId: {
+          'agent-1': {
+            active: true,
+            items: createCollection('id', [staleCondensedItem]),
+            groupsByKey: {},
+            messagesByRangeKey: {},
+            hasOlder: false,
+            nextToken: null,
+            prevToken: null,
+            totalMessages: 10,
+            turnInFlight: false,
+            lastStreamActivityAt: null,
+            fetchingOlder: false,
+            fetchingNewer: false,
+            fetchingSeek: false,
+            activeSeekId: null,
+            olderBlocked: false,
+            newerBlocked: false,
+            seekTarget: null,
+            discardEpoch: 1,
+            error: null,
+          },
+        },
+      },
+    };
+    mockGetConversation.mockImplementationOnce(async () => {
+      mockState.value = {
+        ...mockState.value,
+        agentSessions: {
+          byAgentId: { 'agent-1': { messages: [{ id: 'msg-tail' }], workspaceId: 'ws-1' } },
+          historySegmentsByAgentId: { 'agent-1': { messages: seekPage.messages } },
+        },
+      };
+      return seekPage;
+    });
+
+    await expect(seekConversationToMessage('agent-1', 'msg-raw-target', 'ws-1')).resolves.toBe(
+      true,
+    );
+    expect(mockGetConversation).toHaveBeenCalledWith(
+      'agent-1',
+      5,
+      undefined,
+      'msg-raw-target',
+      undefined,
+      'ws-1',
+    );
+    expect(mockGetCondensedTimeline).not.toHaveBeenCalled();
+  });
 });

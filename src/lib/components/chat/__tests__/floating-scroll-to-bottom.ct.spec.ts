@@ -410,7 +410,9 @@ test('daemon-condensed detached window: previous-user navigation scrolls residen
     })
     .toBeLessThan(80);
 
-  // 2. From Detached-10 (head of detached window with hasOlder: true) -> walks older condensed page.
+  // 2. From Detached-10 (head of detached window with hasOlder: true) -> walks older condensed page
+  // without triggering spurious forward paging.
+  const newerBeforeWalk = await component.getByTestId('condensed-newer-requests').textContent();
   await activateHoverAction(
     page.locator('[data-message-id="Detached-10"]').getByRole('button', {
       name: 'Scroll to previous message',
@@ -427,6 +429,9 @@ test('daemon-condensed detached window: previous-user navigation scrolls residen
       return box && vpBox ? Math.abs(box.y - vpBox.y) : 999;
     })
     .toBeLessThan(80);
+  await expect(component.getByTestId('condensed-newer-requests')).toHaveText(
+    newerBeforeWalk ?? '0',
+  );
 });
 
 test('daemon-condensed detached window: deep-open expands collapsed DaemonUpdatesGroup and sticky collapse preserves scroll', async ({
@@ -464,9 +469,41 @@ test('daemon-condensed detached window: deep-open expands collapsed DaemonUpdate
   });
   await expect(page.locator('[data-message-id="upd-msg-1"]')).toBeVisible();
 
-  // 2. Scroll deep into the expanded group so the sticky summary sticks well below the group's top,
-  // then click the sticky summary to collapse it and confirm scroll position is preserved without
-  // triggering forward condensed paging.
+  // 2. Scroll deep into the expanded section so its sticky nested header sticks well below the
+  // section's top, collapse the nested section, and confirm scroll position is preserved.
+  const section = updatesGroup.locator('[data-request-background-update="sec-upd-1"]');
+  await viewport.evaluate((el) => {
+    const sec = el.querySelector<HTMLElement>('[data-request-background-update="sec-upd-1"]');
+    if (!sec) return;
+    el.scrollTop = sec.offsetTop + 360;
+  });
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  const sectionHeaderTopBefore = await section
+    .locator('header')
+    .evaluate((el) => el.getBoundingClientRect().top);
+  const sectionTopBefore = await section.evaluate((el) => el.getBoundingClientRect().top);
+  expect(sectionHeaderTopBefore - sectionTopBefore).toBeGreaterThan(20);
+
+  const sectionScrollBefore = await viewport.evaluate((el) => el.scrollTop);
+  const newerBeforeSectionCollapse = await component
+    .getByTestId('condensed-newer-requests')
+    .textContent();
+  await section.getByTestId('request-background-toggle').click();
+  await expect(page.locator('[data-message-id="upd-msg-1"]')).toHaveCount(0);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  expect(await viewport.evaluate((el) => el.scrollTop)).toBeLessThan(sectionScrollBefore - 15);
+  await expect(component.getByTestId('condensed-newer-requests')).toHaveText(
+    newerBeforeSectionCollapse ?? '0',
+  );
+
+  // 3. Re-expand the section, scroll deep so the outer sticky summary sticks well below the
+  // group's top, then click the sticky summary to collapse it and confirm scroll is preserved.
+  await section.getByTestId('request-background-toggle').click();
+  await expect(page.locator('[data-message-id="upd-msg-1"]')).toBeVisible();
   await viewport.evaluate((el) => {
     const group = el.querySelector<HTMLElement>(
       '[data-request-background-group="upd-detached-group"]',
@@ -494,5 +531,26 @@ test('daemon-condensed detached window: deep-open expands collapsed DaemonUpdate
   expect(scrollTopAfter).toBeLessThan(scrollTopBefore - 15);
   await expect(component.getByTestId('condensed-newer-requests')).toHaveText(
     newerBeforeCollapse ?? '0',
+  );
+
+  // 4. Verify search-owned expand + restore closes the group cleanly even when another section
+  // was previously expanded before the user closed the group.
+  await page.evaluate(() => {
+    const target = document.querySelector(
+      '[data-chat-search-disclosure-id="group:request-background:upd-detached-group:sec-upd-2"]',
+    );
+    target?.dispatchEvent(new CustomEvent('chatsearchexpand'));
+  });
+  await expect(page.locator('[data-message-id="upd-msg-2"]')).toBeVisible();
+  await page.evaluate(() => {
+    const target = document.querySelector(
+      '[data-chat-search-disclosure-id="group:request-background:upd-detached-group:sec-upd-2"]',
+    );
+    target?.dispatchEvent(new CustomEvent('chatsearchrestore'));
+  });
+  await expect(page.locator('[data-message-id="upd-msg-2"]')).toHaveCount(0);
+  await expect(updatesGroup.getByTestId('request-background-more-toggle')).toHaveAttribute(
+    'aria-expanded',
+    'false',
   );
 });

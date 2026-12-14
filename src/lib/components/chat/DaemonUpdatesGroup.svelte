@@ -234,9 +234,10 @@
   }
 
   function restoreSearch(sectionId: string) {
-    if (!searchOpenedIds.delete(sectionId)) return;
-    expandedIds = expandedIds.filter((candidate) => candidate !== sectionId);
-    if (searchOwnsList && expandedIds.length === 0) {
+    if (searchOpenedIds.delete(sectionId)) {
+      expandedIds = expandedIds.filter((candidate) => candidate !== sectionId);
+    }
+    if (searchOwnsList && searchOpenedIds.size === 0) {
       open = false;
       searchOwnsList = false;
     }
@@ -311,6 +312,14 @@
       for (const section of listedHeaders) expandForSearch(section.id);
     },
     onRestore: () => {
+      if (listedHeaders.length === 0) {
+        if (searchOwnsList && searchOpenedIds.size === 0) {
+          open = false;
+          searchOwnsList = false;
+          persist();
+        }
+        return;
+      }
       for (const section of listedHeaders) restoreSearch(section.id);
     },
   }}

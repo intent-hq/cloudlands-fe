@@ -124,7 +124,7 @@ type StoreStateView = {
 
 function isMessageInStore(agentId: string, messageId: string): boolean {
   const condensed = selectCondensedTimelineAgentState.select(appStore.state, agentId);
-  if (condensed.active) {
+  if (selectCondensedConversation.select(appStore.state) && condensed.active) {
     for (const item of getItems(condensed.items)) {
       if ((item.kind === 'request' || item.kind === 'notice') && item.message.id === messageId) {
         return true;

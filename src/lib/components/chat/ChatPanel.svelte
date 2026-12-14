@@ -3501,6 +3501,7 @@
     const selected = $condensedTimeline$;
     const store = selectCondensedTimelineAgentState.select(appStore.state, agentId);
     return (
+      selected.active === store.active &&
       selected.fetchingSeek === store.fetchingSeek &&
       selected.activeSeekId === store.activeSeekId &&
       selected.fetchingNewer === store.fetchingNewer &&
@@ -3511,6 +3512,14 @@
       selected.groupsByKey === store.groupsByKey &&
       selected.messagesByRangeKey === store.messagesByRangeKey &&
       selected.seekTarget === store.seekTarget
+    );
+  }
+
+  function isDaemonCondensedActiveOrActivating(): boolean {
+    return (
+      $condensed$ &&
+      (daemonCondensedActive ||
+        selectCondensedTimelineAgentState.select(appStore.state, agentId).active)
     );
   }
 
@@ -5771,6 +5780,12 @@
               });
             }
           }
+          if (item.liveSection && !keys.has(item.liveSection.message.id)) {
+            keys.set(item.liveSection.message.id, {
+              activity: `response:live-${item.id}`,
+              history,
+            });
+          }
         } else if (entry.kind === 'updates') {
           for (const section of entry.sections)
             for (const message of [section.input, ...section.messages])
@@ -6679,7 +6694,7 @@
       const found = await seekConversationToMessage(agentId, ref.messageId, workspace?.id);
       if (!getContainer()) return 'cancelled';
       if (!found) return 'seek-failed';
-      if (daemonCondensedActive) {
+      if (isDaemonCondensedActiveOrActivating()) {
         while (getContainer() && !condensedTimelineViewIsCurrent()) {
           if (!(await waitForActiveFrame())) return 'cancelled';
         }
@@ -6891,7 +6906,7 @@
       // still enter through the panel-wide admission budget.
       deepOpenTurnKey = messageIdToTurnKey.get(detail.messageId) ?? detail.messageId;
       shouldFollowBottom = false;
-      if (daemonCondensedActive) {
+      if (isDaemonCondensedActiveOrActivating()) {
         while (current() && !condensedTimelineViewIsCurrent()) {
           if (!(await waitForActiveFrame())) return;
         }
@@ -7118,6 +7133,7 @@
     try {
       if (previousMessage === undefined && originDaemonCondensed) {
         previousMessageLoadingId = currentMessageId;
+        scrollbackNavigationHold = true;
         const MAX_CONDENSED_PREVIOUS_WALK_PAGES = 25;
         let walkedPages = 0;
         const startState = selectCondensedTimelineAgentState.select(appStore.state, originAgentId);
@@ -8818,7 +8834,7 @@
     if (agentId && !isMessageRenderedInCurrentWindow(messageId)) {
       if (!(await seekConversationToMessage(agentId, messageId, workspace?.id))) return false;
       if (!getContainer()) return false;
-      if (daemonCondensedActive) {
+      if (isDaemonCondensedActiveOrActivating()) {
         while (getContainer() && !condensedTimelineViewIsCurrent()) {
           if (!(await waitForActiveFrame())) return false;
         }
