@@ -579,7 +579,7 @@
             row.id === snapshot.workspaceId}
           {@const membership = benchMembershipKey(row.connection, row.id)}
           {@const until = personal.snoozedUntil?.[membership]}
-          {@const state = resolveWorkspaceStatusState(row.status)}
+          {@const state = resolveWorkspaceStatusState(row.status, row.waiting)}
           {@const status = getWorkspaceStatusPresentation(state)}
           <div
             use:labelDrop={section}

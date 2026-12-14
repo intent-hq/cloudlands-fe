@@ -696,7 +696,7 @@
       </div>
       {#if expanded}
         {#each section.rows as row (JSON.stringify([row.connection, row.id]))}
-          {@const status = resolveWorkspaceStatusState(row.status)}
+          {@const status = resolveWorkspaceStatusState(row.status, row.waiting)}
           {@const selected = !row.connection && view === 'workspace' && row.id === workspaceId}
           {@const membership = benchMembershipKey(row.connection || $connectionId, row.id)}
           {@const until = $personal.snoozedUntil?.[membership]}

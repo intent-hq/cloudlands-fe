@@ -100,12 +100,13 @@ function labelFor(state: WorkspaceStatusPresentationState): string {
 
 export function resolveWorkspaceStatusState(
   input: WorkspaceStatusPresentationInput,
+  unread = input.attention === 'unread',
 ): WorkspaceStatusPresentationState {
   const displayStatus = isWorkspaceDisplayStatus(input.displayStatus)
     ? input.displayStatus
     : 'not_started';
   if (HIGH_PRIORITY_STATES.has(displayStatus)) return displayStatus;
-  if (input.attention === 'unread') return 'unread';
+  if (unread) return 'unread';
   if (input.waiting === true) return 'waiting';
   return displayStatus;
 }

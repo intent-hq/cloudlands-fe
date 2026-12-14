@@ -7,6 +7,12 @@ import {
   type WorkspaceStatusPresentationState,
 } from './workspace-status-presentation';
 
+it('uses confirmed read state over delayed workspace attention without hiding active work', () => {
+  expect(resolveWorkspaceStatusState({ displayStatus: 'idle', attention: 'unread' }, false)).toBe('idle');
+  expect(resolveWorkspaceStatusState({ displayStatus: 'idle', attention: 'none' }, true)).toBe('unread');
+  expect(resolveWorkspaceStatusState({ displayStatus: 'in_progress' }, false)).toBe('in_progress');
+});
+
 const expected: Array<
   [WorkspaceStatusPresentationState, 'dot' | 'icon', string | null, string, string]
 > = [
