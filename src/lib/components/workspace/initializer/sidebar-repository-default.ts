@@ -14,7 +14,7 @@
 import type { Workspace } from '$shared/types';
 import type { CompactWorkspaceInitializerFormState } from '$store/renderer/slices/workspace-initializer/workspace-initializer-types';
 import { parseGitHubUrl } from '$lib/utils/workspace-validation';
-import { getWorkspaceOwnedCheckoutPaths, isDaemonManagedRepoPath } from './recent-repo-display';
+import { isOwnedOrDaemonManagedRepoPath } from './recent-repo-display';
 
 export interface SidebarRepository {
   isGithub: boolean;
@@ -51,11 +51,10 @@ function namesRepository(value: string | undefined, shorthand: string): boolean 
  */
 function copyableLocalSource(
   repo: SidebarRepository,
-  owned: ReadonlySet<string>,
   shorthand: string | false | undefined,
 ): string | undefined {
   const copyable = (path: string | undefined): path is string =>
-    !!path && path !== shorthand && !owned.has(path) && !isDaemonManagedRepoPath(path);
+    !!path && path !== shorthand && !isOwnedOrDaemonManagedRepoPath(path, repo.workspaces);
   if (copyable(repo.repoPath)) return repo.repoPath;
   return repo.workspaces.map((workspace) => workspace.repositoryPath).find(copyable);
 }
@@ -66,7 +65,6 @@ export function resolveSidebarRepositoryDefault(
 ): CompactWorkspaceInitializerFormState | null | undefined {
   if (!repo?.repoPath) return saved;
   const shorthand = repo.isGithub && repo.owner && repo.name && `${repo.owner}/${repo.name}`;
-  const owned = getWorkspaceOwnedCheckoutPaths(repo.workspaces);
   let repoPath = repo.repoPath;
   let repoType: 'local' | 'github' = 'local';
   if (shorthand) {
@@ -76,16 +74,13 @@ export function resolveSidebarRepositoryDefault(
       (namesRepository(saved.githubUrl, shorthand) || namesRepository(saved.repoPath, shorthand))
     )
       return saved;
-    const source = copyableLocalSource(repo, owned, shorthand);
+    const source = copyableLocalSource(repo, shorthand);
     repoPath = source ?? shorthand;
     if (!source) repoType = 'github';
   } else {
-    const source = copyableLocalSource(repo, owned, undefined);
+    const source = copyableLocalSource(repo, undefined);
     if (!source) {
-      if (
-        saved?.repoPath &&
-        (owned.has(saved.repoPath) || isDaemonManagedRepoPath(saved.repoPath))
-      ) {
+      if (saved?.repoPath && isOwnedOrDaemonManagedRepoPath(saved.repoPath, repo.workspaces)) {
         return {
           ...saved,
           repositoryCheckoutDraft: undefined,

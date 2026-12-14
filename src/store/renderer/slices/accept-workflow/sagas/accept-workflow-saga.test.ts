@@ -556,6 +556,12 @@ describe('acceptWorkflowSaga', () => {
       'direct' as const,
       { repoPath: '/Users/me/code/new-app' },
     ],
+    [
+      '/Users/me/code/cow-src',
+      '/workspaces/a/cow-src',
+      'cow' as const,
+      { repoPath: '/Users/me/code/cow-src' },
+    ],
     ['/workspaces/.repo-cache/owner/repo', '/worktrees/a', undefined, null],
   ])(
     'archives once and gates local prefill for %s',

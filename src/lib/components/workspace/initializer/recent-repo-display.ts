@@ -152,10 +152,32 @@ export function isWorkspaceOwnedCheckout(workspace: WorkspaceCheckoutPaths): boo
     return true;
   }
 
-  if (checkoutMode === 'cow') return true;
   if (checkoutMode === 'direct') return false;
 
   return sameAsWorktree;
+}
+
+/**
+ * Whether `path` points at a daemon-managed cache/clone directory or any
+ * workspace-owned standalone checkout (comparing normalized paths).
+ */
+export function isOwnedOrDaemonManagedRepoPath(
+  path: string | undefined,
+  workspaces: WorkspaceCheckoutPaths[],
+): boolean {
+  if (!path) return false;
+  if (isDaemonManagedRepoPath(path)) return true;
+  const normalized = normalizeCheckoutPath(path);
+  for (const workspace of workspaces) {
+    if (
+      workspace.repositoryPath &&
+      isWorkspaceOwnedCheckout(workspace) &&
+      normalizeCheckoutPath(workspace.repositoryPath) === normalized
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

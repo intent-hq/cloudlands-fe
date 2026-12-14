@@ -293,6 +293,12 @@ describe('getWorkspaceOwnedCheckoutPaths', () => {
         worktreePath: '/Users/clem/intent/workspaces/code/monorepo',
         checkoutMode: 'worktree',
       },
+      {
+        id: 'ws-cow-legacy',
+        repositoryPath: '/Users/clem/code/my-cow-repo',
+        worktreePath: '/Users/clem/intent/workspaces/ws-cow-legacy/my-cow-repo',
+        checkoutMode: 'cow',
+      },
     ]);
     expect(owned).toEqual(new Set());
   });
