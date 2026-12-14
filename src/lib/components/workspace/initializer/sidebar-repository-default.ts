@@ -21,7 +21,12 @@ export interface SidebarRepository {
   owner?: string;
   name?: string;
   repoPath?: string;
-  workspaces: Pick<Workspace, 'repositoryPath' | 'worktreePath' | 'skipWorktree'>[];
+  workspaces: Partial<
+    Pick<
+      Workspace,
+      'id' | 'repositoryPath' | 'worktreePath' | 'checkoutMode' | 'skipWorktree' | 'plainFolder'
+    >
+  >[];
 }
 
 /** Read skipIsolation, falling back to the legacy pre-rename `skipWorktree` key. */
@@ -40,14 +45,15 @@ function namesRepository(value: string | undefined, shorthand: string): boolean 
 }
 
 /**
- * The local path to copy for a GitHub group, or undefined when the group only
- * knows workspace-owned or daemon-managed clones. Direct-work workspaces also
- * report `repositoryPath === worktreePath`, but on the user's own checkout.
+ * The local path to copy for a repository group, or undefined when the group
+ * only knows workspace-owned or daemon-managed clones. User-owned direct-work
+ * and `isNewRepo` workspaces remain copyable.
  */
-function copyableGithubSource(repo: SidebarRepository, shorthand: string): string | undefined {
-  const owned = getWorkspaceOwnedCheckoutPaths(
-    repo.workspaces.filter((workspace) => !workspace.skipWorktree),
-  );
+function copyableLocalSource(
+  repo: SidebarRepository,
+  owned: ReadonlySet<string>,
+  shorthand: string | false | undefined,
+): string | undefined {
   const copyable = (path: string | undefined): path is string =>
     !!path && path !== shorthand && !owned.has(path) && !isDaemonManagedRepoPath(path);
   if (copyable(repo.repoPath)) return repo.repoPath;
@@ -60,6 +66,7 @@ export function resolveSidebarRepositoryDefault(
 ): CompactWorkspaceInitializerFormState | null | undefined {
   if (!repo?.repoPath) return saved;
   const shorthand = repo.isGithub && repo.owner && repo.name && `${repo.owner}/${repo.name}`;
+  const owned = getWorkspaceOwnedCheckoutPaths(repo.workspaces);
   let repoPath = repo.repoPath;
   let repoType: 'local' | 'github' = 'local';
   if (shorthand) {
@@ -69,9 +76,34 @@ export function resolveSidebarRepositoryDefault(
       (namesRepository(saved.githubUrl, shorthand) || namesRepository(saved.repoPath, shorthand))
     )
       return saved;
-    const source = copyableGithubSource(repo, shorthand);
+    const source = copyableLocalSource(repo, owned, shorthand);
     repoPath = source ?? shorthand;
     if (!source) repoType = 'github';
+  } else {
+    const source = copyableLocalSource(repo, owned, undefined);
+    if (!source) {
+      if (
+        saved?.repoPath &&
+        (owned.has(saved.repoPath) || isDaemonManagedRepoPath(saved.repoPath))
+      ) {
+        return {
+          ...saved,
+          repositoryCheckoutDraft: undefined,
+          repoPath: '',
+          repoType: 'local',
+          skipIsolation: false,
+          githubUrl: '',
+          isNewRepo: false,
+          isValidPath: false,
+          branch: '',
+          scope: '',
+          scopeRepoPath: undefined,
+          remoteSetup: null,
+        };
+      }
+      return saved;
+    }
+    repoPath = source;
   }
   if (saved?.repoPath === repoPath && saved.repoType === repoType && !saved.isNewRepo) return saved;
   return {
