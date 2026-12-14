@@ -87,6 +87,8 @@ import type {
 import { getModelsForProviderForLoadingState } from '../../model/model-utils';
 import { selectProviderModels } from '../../model/model-selectors';
 import { CHIEF_WORKSPACE_ID } from '../../sidebar-nav/sidebar-nav-types';
+import { selectBenchView } from '../../machine-rail/machine-rail-selectors';
+import { BENCH_VIEW_NOTE } from '$features/bench/assistant-view-context';
 import { clearChatDraft } from '../../transient-ui/transient-ui-slice';
 import { selectWorkspaceById } from '../../workspace/workspace-selectors';
 import { createChiefVirtualWorkspace } from '../../workspace-agents/chief-virtual-workspace';
@@ -759,10 +761,14 @@ function* handleSend(action: SendAction): SagaGenerator<void> {
   // interrupts as before. Read at send time so a flip of `steerable` since
   // the keypress picks the right priority.
   const steer = forceSubmit && (yield* selectForceSendSteersAgent.effect(agentId));
+  const benchAssistant =
+    payload.wsId === CHIEF_WORKSPACE_ID &&
+    !payload.text.trimStart().startsWith('/') &&
+    (yield* selectBenchView.effect());
   yield* dispatchToLifecycle(
     agentId,
     payload.wsId,
-    payload.text,
+    benchAssistant ? payload.text.trimEnd() + BENCH_VIEW_NOTE : payload.text,
     payload.workspaceContextStr,
     {
       submission: payload.submission,
@@ -770,7 +776,9 @@ function* handleSend(action: SendAction): SagaGenerator<void> {
       imageBlocks: payload.imageBlocks,
       fileBlocks: payload.fileBlocks,
       noteIds: payload.noteIds,
-      messageMetadata: payload.messageMetadata,
+      messageMetadata: benchAssistant
+        ? { ...payload.messageMetadata, benchViewNote: true }
+        : payload.messageMetadata,
       userAppMessageId: payload.userAppMessageId,
       priority: steer ? 'steer' : forceSubmit ? 'interrupt' : undefined,
       ...(payload.compactFirst ? { compactFirst: true } : {}),
