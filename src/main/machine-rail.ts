@@ -171,6 +171,7 @@ const observedWindows = new WeakSet<BrowserWindowType>();
 const frameRailSeq = new WeakMap<BrowserWindowType, number>();
 const frameBenchSeq = new WeakMap<BrowserWindowType, number>();
 const benchReports = new WeakMap<Electron.WebContents, BenchRendererReport>();
+const lastBenchMachine = new WeakMap<BrowserWindowType, string>();
 const benchOptimisticSelection = new WeakMap<
   BrowserWindowType,
   { connectionId: string; workspaceId: string; view: BenchViewMode; setAt: number }
@@ -443,6 +444,7 @@ function buildFrameBenchSnapshot(
   const shown = benchWindows.has(window);
   const sidebarWidth = getBenchSidebarWidthPx(window);
   if (!shown) {
+    lastBenchMachine.delete(window);
     return {
       shown: false,
       sidebarWidth,
@@ -488,10 +490,15 @@ function buildFrameBenchSnapshot(
   for (const [id, view] of viewsOf(window)) {
     if (view.webContents.isDestroyed()) continue;
     const report = benchReports.get(view.webContents);
-    if (report) liveByConnection.set(id, report);
+    if (report?.connectionId === id) liveByConnection.set(id, report);
   }
-  const activeReport = liveByConnection.get(shownConnectionId) ?? shownReport;
+  const activeReport = liveByConnection.get(shownConnectionId);
+  if (activeReport) lastBenchMachine.set(window, shownConnectionId);
   const hostMap = new Map(eligible.map((c) => [c.id, c]));
+  const previousId = lastBenchMachine.get(window);
+  const chrome = activeReport ?? (previousId && hostMap.has(previousId)
+    ? liveByConnection.get(previousId)
+    : undefined);
   const shownRecord = hostMap.get(shownConnectionId);
   const hostLabel =
     activeReport?.hostLabel ||
@@ -513,13 +520,7 @@ function buildFrameBenchSnapshot(
     }
   };
 
-  if (activeReport) {
-    pushRows(shownConnectionId, activeReport.rows, hostLabel);
-  } else {
-    const cachedShown = benchRemoteCache.get(shownConnectionId);
-    if (cachedShown) pushRows(shownConnectionId, cachedShown.rows, cachedShown.host);
-  }
-
+  // Machine selection changes the highlight, not the input order for tied rows.
   for (const connection of eligible) {
     if (seenConnections.has(connection.id)) continue;
     const label = connectionDisplayLabel(connection);
@@ -530,6 +531,9 @@ function buildFrameBenchSnapshot(
     }
     const cached = benchRemoteCache.get(connection.id);
     if (cached) pushRows(connection.id, cached.rows, cached.host || label);
+  }
+  if (activeReport && !seenConnections.has(shownConnectionId)) {
+    pushRows(shownConnectionId, activeReport.rows, hostLabel);
   }
 
   const unavailable: string[] = [];
@@ -545,12 +549,12 @@ function buildFrameBenchSnapshot(
     shownConnectionId,
     hostLabel,
     isLocalHost,
-    principalId: activeReport?.principalId ?? shownReport?.principalId ?? null,
+    principalId: chrome?.principalId ?? null,
     workspaceId: optimistic?.workspaceId ?? activeReport?.workspaceId ?? '',
     view: optimistic?.view ?? activeReport?.view ?? 'assistant',
-    inboxCount: activeReport?.inboxCount ?? 0,
-    collaboratorOnly: activeReport?.collaboratorOnly ?? false,
-    onboarding: activeReport?.onboarding ?? false,
+    inboxCount: chrome?.inboxCount ?? 0,
+    collaboratorOnly: chrome?.collaboratorOnly ?? false,
+    onboarding: chrome?.onboarding ?? false,
     health: activeReport?.health ?? 'healthy',
     canZoomToggle: activeReport?.canZoomToggle ?? false,
     canNewBrowser: activeReport?.canNewBrowser ?? false,

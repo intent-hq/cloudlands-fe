@@ -22,6 +22,7 @@
     selectCanUseWorkspaceBrowser,
     selectIsCollaboratorOnlyClient,
     selectIsWorkspaceCollaborator,
+    selectWorkspaceListLoadedForBackend,
   } from '$store/renderer/slices/workspace/workspace-selectors';
   import {
     selectBenchView,
@@ -95,6 +96,9 @@
   const benchWindow = selectBenchView();
   const frameHosted = $derived(hasCapability('windowChrome') && $benchWindow === true);
   const rows = selectBenchRows();
+  const listReady = store.createSelector((state) =>
+    selectWorkspaceListLoadedForBackend.select(state, state.connections.windowBackendId),
+  )();
   const inbox = selectBenchInbox();
   const scope = selectHomePersistenceScope();
   const triage = store.createSelector((state) => state.benchInbox)();
@@ -302,7 +306,8 @@
   }
 
   const reportPayload = $derived.by<BenchRendererReport | null>(() => {
-    if (!frameHosted || !active) return null;
+    // An empty list is authoritative only after this machine's first workspace load.
+    if (!frameHosted || !active || !$listReady) return null;
     const mappedRows: BenchSidebarRow[] = $rows.map((row) => ({
       id: row.id,
       connection: $connectionId,
