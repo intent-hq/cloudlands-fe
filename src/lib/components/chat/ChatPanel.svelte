@@ -1169,7 +1169,7 @@
 
   $effect(() => {
     onNavigationStateChange?.({
-      isAtBottom: distanceFromBottom <= SCROLL_BOTTOM_BUTTON_EPSILON,
+      isAtBottom: !transcriptDetached && distanceFromBottom <= SCROLL_BOTTOM_BUTTON_EPSILON,
       userMessages: userMessageNavigationItems,
       isLoadingUserMessageIndex: userMessageIndexFetchInFlight && userMessageIndexItems === null,
     });
@@ -1178,6 +1178,7 @@
   function handleBottomStateChange(state: FollowBottomState) {
     distanceFromBottom = state.distanceFromBottom;
     scrollButtonVisibility?.update(state.distanceFromBottom);
+    const effectiveFollowing = !transcriptDetached && state.isFollowing;
     // Keep the cache current before a panel-layout update can recreate this
     // chat and run the replacement instance ahead of our destroy callback.
     if (
@@ -1185,11 +1186,11 @@
       agentId &&
       scrollContainer &&
       hasTranscriptContent &&
-      canRecordChatScroll(state.isFollowing)
+      canRecordChatScroll(effectiveFollowing)
     ) {
       setCachedChatScroll(workspace.id, agentId, {
         scrollTop: scrollContainer.scrollTop,
-        shouldFollowBottom: state.isFollowing,
+        shouldFollowBottom: effectiveFollowing,
       });
     }
   }
@@ -3492,6 +3493,7 @@
     const store = selectCondensedTimelineAgentState.select(appStore.state, agentId);
     return (
       selected.fetchingSeek === store.fetchingSeek &&
+      selected.activeSeekId === store.activeSeekId &&
       selected.fetchingNewer === store.fetchingNewer &&
       selected.fetchingOlder === store.fetchingOlder &&
       selected.prevToken === store.prevToken &&
@@ -3647,7 +3649,11 @@
     historyScrollDirection = null;
     if (daemonCondensedActive) {
       const storeCondensed = selectCondensedTimelineAgentState.select(appStore.state, agentId);
-      if (pendingCondensedReturnToTail?.agentId === agentId && storeCondensed.fetchingSeek) {
+      if (
+        pendingCondensedReturnToTail?.agentId === agentId &&
+        storeCondensed.fetchingSeek &&
+        storeCondensed.activeSeekId?.startsWith('tail:')
+      ) {
         shouldFollowBottom = false;
         return true;
       }
@@ -3962,6 +3968,7 @@
       const isNewDiscard = meta?.resumed === false && !meta.replayed;
       discardBaselineMeta = meta;
       if (!isNewDiscard) return;
+      cancelReturnLanding();
       cancelPreviousMessageLoad?.();
       cancelSeekDebounce();
       seekLandingPending = false;
@@ -4291,8 +4298,10 @@
     scrollBurstSamples = [];
     const onScroll = () => {
       if ($condensed$ && scrollbarDragLastTop !== null) {
-        if (container.scrollTop !== scrollbarDragLastTop)
+        if (container.scrollTop !== scrollbarDragLastTop) {
           historyScrollDirection = container.scrollTop < scrollbarDragLastTop ? 'older' : 'newer';
+          if (historyScrollDirection === 'older') shouldFollowBottom = false;
+        }
         scrollbarDragLastTop = container.scrollTop;
       }
       lastScrollActivityAt = performance.now();
@@ -4426,18 +4435,22 @@
   let handledOlderCompletion = 0;
   $effect(() => {
     const completion = scrollbackCompletions.older;
-    const fetching = $fetchingOlderHistory$;
+    const fetching = daemonCondensedActive
+      ? $condensedTimeline$.fetchingOlder
+      : $fetchingOlderHistory$;
     if (!isActive) {
       wasFetchingOlderHistory = fetching;
       handledOlderCompletion = completion;
       olderHistoryChainEvaluationPending = false;
       return;
     }
-    if (
-      fetching !== selectChatAgentState.select(appStore.state, agentId).fetchingOlderHistory ||
-      !scrollbackHistoryViewIsCurrent()
-    )
-      return;
+    const storeFetching = daemonCondensedActive
+      ? selectCondensedTimelineAgentState.select(appStore.state, agentId).fetchingOlder
+      : selectChatAgentState.select(appStore.state, agentId).fetchingOlderHistory;
+    const viewIsCurrent = daemonCondensedActive
+      ? condensedTimelineViewIsCurrent()
+      : scrollbackHistoryViewIsCurrent();
+    if (fetching !== storeFetching || !viewIsCurrent) return;
     const settled = !fetching && (wasFetchingOlderHistory || completion !== handledOlderCompletion);
     wasFetchingOlderHistory = fetching;
     handledOlderCompletion = completion;
@@ -4467,7 +4480,10 @@
           // The saga raises the fetching flag synchronously on dispatch, so
           // this read distinguishes "chain continued" (stay visible) from
           // "chain stopped" (arm the quiet-window hide).
-          syncOlderHistoryIndicator($fetchingOlderHistory$);
+          const stillFetching = daemonCondensedActive
+            ? selectCondensedTimelineAgentState.select(appStore.state, settledAgentId).fetchingOlder
+            : selectChatAgentState.select(appStore.state, settledAgentId).fetchingOlderHistory;
+          syncOlderHistoryIndicator(stillFetching);
         });
       });
     });
@@ -4557,8 +4573,14 @@
             return;
           if (maybeDispatchSettledSeek()) return;
           if (maybeCollapseHistorySegmentAtTail()) return;
-          if (viewportOverlapsBelowSpacer() || ($condensed$ && viewportNearHistoryGap()))
+          if (
+            viewportOverlapsBelowSpacer() ||
+            ($condensed$ && historyScrollDirection !== 'older' && viewportNearHistoryGap())
+          ) {
             requestHistoryGapFill();
+          } else {
+            maybeRequestOlderHistory();
+          }
         });
       });
     });
@@ -5077,7 +5099,7 @@
       wasActiveForReturn = active;
       if (!active) {
         retainedTranscriptAgentId =
-          !deferTranscriptReveal && $agentMessages$.length > 0 ? agentId || null : null;
+          !deferTranscriptReveal && hasTranscriptContent ? agentId || null : null;
         deactivatedAt = performance.now();
         // Kept current by handleBottomStateChange while the user scrolled;
         // the hidden container itself no longer reports its position.
@@ -5086,7 +5108,7 @@
         cancelReturnLanding();
         return;
       }
-      if (!agentId || $agentMessages$.length === 0) return;
+      if (!agentId || !hasTranscriptContent) return;
       const dividerSessionEnded =
         latchedDividerSessionAgentId === agentId &&
         selectDividerSession.select(appStore.state, agentId) === null;
@@ -5117,8 +5139,9 @@
       } else if (deactivatedScroll) {
         // Also restores follow when a navigation that dropped it bailed out
         // because the panel went inactive.
-        shouldFollowBottom = deactivatedScroll.shouldFollowBottom;
-        restoreTop = deactivatedScroll.shouldFollowBottom ? null : deactivatedScroll.scrollTop;
+        const shouldRestoreFollow = !transcriptDetached && deactivatedScroll.shouldFollowBottom;
+        shouldFollowBottom = shouldRestoreFollow;
+        restoreTop = shouldRestoreFollow ? null : deactivatedScroll.scrollTop;
       }
       armReturnLanding({
         kind,
@@ -5231,7 +5254,9 @@
 
   function viewportHasMessageRow(container: HTMLElement): boolean {
     const box = container.getBoundingClientRect();
-    for (const row of container.querySelectorAll<HTMLElement>('[data-message-id]')) {
+    for (const row of container.querySelectorAll<HTMLElement>(
+      '[data-message-id], [data-request-background-group]',
+    )) {
       const rect = row.getBoundingClientRect();
       if (rect.height > 0 && rect.bottom > box.top + 1 && rect.top < box.bottom - 1) return true;
     }
@@ -5253,9 +5278,13 @@
     if (!container || !isActive || isComponentDestroyed || pendingReturnLanding !== landing) return;
     const cacheRestorePending = cachedScrollRestoreTop !== null && !hasConsumedCachedScrollRestore;
     const fetching = {
-      older: $fetchingOlderHistory$,
-      gap: $fetchingGapFill$,
-      seek: $fetchingHistorySeek$ || seekLandingPending,
+      older: $fetchingOlderHistory$ || (daemonCondensedActive && $condensedTimeline$.fetchingOlder),
+      gap: $fetchingGapFill$ || (daemonCondensedActive && $condensedTimeline$.fetchingNewer),
+      seek:
+        $fetchingHistorySeek$ ||
+        seekLandingPending ||
+        (daemonCondensedActive &&
+          ($condensedTimeline$.fetchingSeek || pendingCondensedReturnToTail !== null)),
     };
     const busy =
       switchBackRevealPending ||
@@ -5312,6 +5341,10 @@
         container.clientHeight,
         container.scrollHeight,
       );
+      return;
+    }
+    if (transcriptDetached) {
+      container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
       return;
     }
     shouldFollowBottom = true;
@@ -6135,14 +6168,24 @@
   let scrollNavigationId = 0;
   let scrollbackNavigationHold = $state(false);
   let historyScrollDirection = $state<'older' | 'newer' | null>(null);
+  const OVERLAY_SCROLLBAR_EDGE_PX = 20;
+  const SCROLLBAR_TRACK_SETTLE_MS = 600;
   let scrollbarDragLastTop: number | null = null;
+  let scrollbarDragReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+  function clearScrollbarDragTracking() {
+    if (scrollbarDragReleaseTimer !== null) {
+      clearTimeout(scrollbarDragReleaseTimer);
+      scrollbarDragReleaseTimer = null;
+    }
+    scrollbarDragLastTop = null;
+  }
   $effect(() => {
     void agentId;
     void $condensed$;
     pendingCondensedReturnToTail = null;
     scrollToBottomNavigationId = null;
     historyScrollDirection = null;
-    scrollbarDragLastTop = null;
+    clearScrollbarDragTracking();
   });
   let previousMessageLoadingId = $state<string | null>(null);
   let cancelPreviousMessageLoad: (() => void) | null = null;
@@ -6150,6 +6193,7 @@
     if (!isActive) {
       pendingCondensedReturnToTail = null;
       scrollToBottomNavigationId = null;
+      clearScrollbarDragTracking();
     }
     if (!isActive || shouldFollowBottom) {
       scrollbackNavigationHold = false;
@@ -6163,6 +6207,7 @@
     const container = scrollContainer ?? null;
     pendingCondensedReturnToTail = null;
     scrollToBottomNavigationId = null;
+    clearScrollbarDragTracking();
     shouldFollowBottom = false;
     scrollbackNavigationHold = false;
     historyScrollDirection = null;
@@ -6265,8 +6310,9 @@
 
     // Clamp index to valid range, or -1 for "at bottom"
     if (index < 0) {
-      beginScrollNavigation();
       currentMessageIndex = -1;
+      if (collapseDetachedWindow()) return;
+      beginScrollNavigation();
       shouldFollowBottom = true;
       followToBottom(scrollContainer);
       return;
@@ -7104,11 +7150,13 @@
     };
     const onWheel = (event: WheelEvent) => {
       cancel();
+      clearScrollbarDragTracking();
       if (event.deltaY !== 0) directHistoryScroll(event.deltaY < 0, event.target);
     };
     let touchY = 0;
     const onTouchStart = (event: TouchEvent) => {
       cancel();
+      clearScrollbarDragTracking();
       touchY = event.touches[0]?.clientY ?? 0;
     };
     const onTouchMove = (event: TouchEvent) => {
@@ -7138,13 +7186,14 @@
       if (event.key === 'Escape') {
         cancel();
         cancelScrollToBottomNavigation();
+        clearScrollbarDragTracking();
         return;
       }
-      // Match followBottom's scroll keys, while leaving editing and control
-      // navigation to the focused element. Scroll events alone may be our own.
+      // Match followBottom's scroll keys (plus Space/Shift+Space), while leaving
+      // editing and control navigation to the focused element.
       if (
         event.defaultPrevented ||
-        !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)
+        !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
       )
         return;
       const target = event.target instanceof Element ? event.target : null;
@@ -7158,20 +7207,33 @@
       // Keyboard scrolling is user scroll intent: release the unread entry hold.
       unreadEntryHold = null;
       cancel();
-      directHistoryScroll(['ArrowUp', 'PageUp', 'Home'].includes(event.key), event.target, false);
+      clearScrollbarDragTracking();
+      directHistoryScroll(
+        ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey),
+        event.target,
+        false,
+      );
     };
     const onPointerDown = (event: PointerEvent) => {
-      // Use followBottom's gutter geometry, including RTL and scaled panels.
+      // Use gutter geometry for classic scrollbars and an edge band fallback for
+      // macOS overlay scrollbars where `offsetWidth === clientWidth`.
       if (event.button !== 0 || event.target !== container) return;
+      if (container.scrollHeight <= container.clientHeight) return;
       const gutterWidth = Math.max(0, container.offsetWidth - container.clientWidth);
-      if (gutterWidth === 0) return;
       const rect = container.getBoundingClientRect();
-      const visualGutterWidth = gutterWidth * (rect.width / container.offsetWidth);
+      const visualGutterWidth =
+        gutterWidth > 0 && container.offsetWidth > 0
+          ? gutterWidth * (rect.width / container.offsetWidth)
+          : OVERLAY_SCROLLBAR_EDGE_PX;
       const inGutter =
         getComputedStyle(container).direction === 'rtl'
           ? event.clientX <= rect.left + visualGutterWidth
           : event.clientX >= rect.right - visualGutterWidth;
       if (inGutter) {
+        if (scrollbarDragReleaseTimer !== null) {
+          clearTimeout(scrollbarDragReleaseTimer);
+          scrollbarDragReleaseTimer = null;
+        }
         cancel();
         cancelScrollToBottomNavigation();
         historyScrollDirection = null;
@@ -7179,7 +7241,15 @@
       }
     };
     const onPointerUp = () => {
-      scrollbarDragLastTop = null;
+      if (scrollbarDragLastTop === null) return;
+      if (scrollbarDragReleaseTimer !== null) clearTimeout(scrollbarDragReleaseTimer);
+      scrollbarDragReleaseTimer = setTimeout(() => {
+        scrollbarDragReleaseTimer = null;
+        scrollbarDragLastTop = null;
+      }, SCROLLBAR_TRACK_SETTLE_MS);
+    };
+    const onScrollEnd = () => {
+      if (scrollbarDragReleaseTimer !== null) clearScrollbarDragTracking();
     };
     container.addEventListener('wheel', onWheel, { passive: true });
     container.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -7187,6 +7257,7 @@
     container.addEventListener('keydown', onDetachedEndKeyDown, true);
     container.addEventListener('keydown', onKeyDown);
     container.addEventListener('pointerdown', onPointerDown);
+    container.addEventListener('scrollend', onScrollEnd, { passive: true });
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
     return () => {
@@ -7196,9 +7267,10 @@
       container.removeEventListener('keydown', onDetachedEndKeyDown, true);
       container.removeEventListener('keydown', onKeyDown);
       container.removeEventListener('pointerdown', onPointerDown);
+      container.removeEventListener('scrollend', onScrollEnd);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
-      scrollbarDragLastTop = null;
+      clearScrollbarDragTracking();
     };
   });
 
@@ -7318,18 +7390,20 @@
     // reading position instead of re-entering at the bottom. Guarded
     // so a collapsed container or a pending (unconsumed) restore cannot
     // record a clamped ~0 scrollTop over a useful cached position.
+    const effectiveFollowing = !transcriptDetached && shouldFollowBottom;
     if (
       workspace?.id &&
       agentId &&
       scrollContainer &&
       hasTranscriptContent &&
-      canRecordChatScroll(shouldFollowBottom)
+      canRecordChatScroll(effectiveFollowing)
     ) {
       setCachedChatScroll(workspace.id, agentId, {
         scrollTop: scrollContainer.scrollTop,
-        shouldFollowBottom,
+        shouldFollowBottom: effectiveFollowing,
       });
     }
+    clearScrollbarDragTracking();
 
     // Clear currently viewed agent so other agents can properly be marked as
     // unread — scoped so a cached background tab's destroy cannot tear down
@@ -8648,10 +8722,12 @@
       userMessageCount: userMessages.length,
       currentMessageIndex: -1, // Not tracking current visible message in simplified version
       isAtTop: scrollContainer ? scrollContainer.scrollTop === 0 : true,
-      isAtBottom: scrollContainer
-        ? scrollContainer.scrollTop >=
-          scrollContainer.scrollHeight - scrollContainer.clientHeight - SCROLL_BOTTOM_THRESHOLD
-        : true,
+      isAtBottom:
+        !transcriptDetached &&
+        (scrollContainer
+          ? scrollContainer.scrollTop >=
+            scrollContainer.scrollHeight - scrollContainer.clientHeight - SCROLL_BOTTOM_THRESHOLD
+          : true),
     };
   }
 
@@ -8992,10 +9068,11 @@
           shouldFollowBottom &&
           !showSearch &&
           (hasTranscriptContent || pendingConversationMessages.length > 0),
+        canAutoFollow: !transcriptDetached,
         threshold: 100,
         layoutNeutralBottomAnchor: true,
         onFollowChange: (f) => {
-          shouldFollowBottom = f;
+          shouldFollowBottom = f && !transcriptDetached;
         },
         onScrollStateChange: handleBottomStateChange,
       }}

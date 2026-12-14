@@ -2561,4 +2561,35 @@ describe('followBottom policy', () => {
     expect(followChanges).toEqual([]);
     action.destroy();
   });
+
+  it('refuses user auto-relock on downward scroll and End while canAutoFollow is false', () => {
+    const followChanges: boolean[] = [];
+    const options = {
+      follow: false,
+      canAutoFollow: false,
+      onFollowChange: (follow: boolean) => followChanges.push(follow),
+    };
+    const action = followBottom(container, options);
+    runSettleTail();
+
+    // Downward wheel reaching exact bottom must not re-lock while detached.
+    scrollTop = 600;
+    container.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+    container.dispatchEvent(new Event('scroll'));
+    runFrame();
+    expect(followChanges).toEqual([]);
+
+    // Pressing End must also not re-lock while canAutoFollow is false.
+    scrollTop = 100;
+    container.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(followChanges).toEqual([]);
+    expect(scrollTop).toBe(100);
+
+    // Once re-attached (canAutoFollow: true), End re-locks normally.
+    action.update({ ...options, canAutoFollow: true });
+    container.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(followChanges).toEqual([true]);
+    expect(scrollTop).toBe(600);
+    action.destroy();
+  });
 });

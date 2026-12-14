@@ -43,6 +43,7 @@ export const emptyCondensedTimelineAgentState: CondensedTimelineAgentState = {
   fetchingOlder: false,
   fetchingNewer: false,
   fetchingSeek: false,
+  activeSeekId: null,
   olderBlocked: false,
   newerBlocked: false,
   discardEpoch: 0,
@@ -156,12 +157,12 @@ export const condensedTimelineNewerPageSettled = createAction<
   ]
 >('condensedTimeline/newerPageSettled');
 
-export const condensedTimelineSeekStarted = createAction<[agentId: string]>(
+export const condensedTimelineSeekStarted = createAction<[agentId: string, requestId?: string]>(
   'condensedTimeline/seekStarted',
 );
 
 export const condensedTimelineSeekSettled = createAction<
-  [agentId: string, page: CondensedTimelinePage | null, requestEpoch: number]
+  [agentId: string, page: CondensedTimelinePage | null, requestEpoch: number, requestId?: string]
 >('condensedTimeline/seekSettled');
 
 export const condensedTimelineReturnToTailRequested = createAction<
@@ -261,6 +262,15 @@ condensedTimelineReducer.with(
       }
       const hardReset =
         event.resumed === false || event.resetsCachedHistory === true || !current.active;
+      if (!hardReset && current.prevToken !== null) {
+        return setAgent(state, agentId, {
+          ...current,
+          active: true,
+          classifierVersion: event.classifierVersion,
+          totalMessages: Math.max(current.totalMessages, event.totalMessages),
+          turnInFlight: event.turnInFlight,
+        });
+      }
       return setAgent(state, agentId, {
         ...current,
         active: true,
@@ -274,6 +284,7 @@ condensedTimelineReducer.with(
         fetchingOlder: false,
         fetchingNewer: false,
         fetchingSeek: false,
+        activeSeekId: null,
         olderBlocked: false,
         newerBlocked: false,
         discardEpoch: current.discardEpoch + 1,
@@ -461,17 +472,31 @@ condensedTimelineReducer.with(
   },
 );
 
-condensedTimelineReducer.with(condensedTimelineSeekStarted, (state, { payload: [agentId] }) => {
-  const current = getAgent(state, agentId);
-  return setAgent(state, agentId, { ...current, fetchingSeek: true });
-});
+condensedTimelineReducer.with(
+  condensedTimelineSeekStarted,
+  (state, { payload: [agentId, requestId] }) => {
+    const current = getAgent(state, agentId);
+    return setAgent(state, agentId, {
+      ...current,
+      fetchingSeek: true,
+      activeSeekId: requestId ?? null,
+    });
+  },
+);
 
 condensedTimelineReducer.with(
   condensedTimelineSeekSettled,
-  (state, { payload: [agentId, page, requestEpoch] }) => {
+  (state, { payload: [agentId, page, requestEpoch, requestId] }) => {
     const current = getAgent(state, agentId);
+    if (
+      requestId !== undefined &&
+      current.activeSeekId !== null &&
+      current.activeSeekId !== requestId
+    ) {
+      return state;
+    }
     if (!page || current.discardEpoch !== requestEpoch) {
-      return setAgent(state, agentId, { ...current, fetchingSeek: false });
+      return setAgent(state, agentId, { ...current, fetchingSeek: false, activeSeekId: null });
     }
     return setAgent(state, agentId, {
       ...current,
@@ -484,6 +509,7 @@ condensedTimelineReducer.with(
       prevToken: page.prevToken,
       turnInFlight: page.turnInFlight,
       fetchingSeek: false,
+      activeSeekId: null,
       fetchingOlder: false,
       fetchingNewer: false,
       olderBlocked: false,

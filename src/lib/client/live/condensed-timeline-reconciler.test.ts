@@ -1071,4 +1071,232 @@ describe('condensed timeline reconciler & ChatTranscriptReconciler', () => {
     });
     expect(adapted.oldestItem).toEqual({ id: 'req-12', startSeq: 12 });
   });
+
+  it('scopes seek settlements by requestId so an aborted or superseded seek cannot clear a newer return-to-tail', () => {
+    const agentId = 'agent-seek-race';
+    let state = condensedTimelineReducer(
+      initialState,
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            {
+              kind: 'request',
+              id: 'req-10',
+              startSeq: 10,
+              endSeq: 10,
+              message: makeMsg('m10', 10, 'user', 'Detached prompt'),
+            },
+          ],
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-10',
+          prevToken: 'after-10',
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        0,
+      ),
+    );
+    const epoch = state.byAgentId[agentId].discardEpoch;
+
+    // 1. An aroundMessageId seek starts.
+    state = condensedTimelineReducer(state, condensedTimelineSeekStarted(agentId, 'seek:old-req'));
+    expect(state.byAgentId[agentId].fetchingSeek).toBe(true);
+    expect(state.byAgentId[agentId].activeSeekId).toBe('seek:old-req');
+
+    // 2. Return-to-tail supersedes the in-flight seek.
+    state = condensedTimelineReducer(state, condensedTimelineSeekStarted(agentId, 'tail:new-req'));
+    expect(state.byAgentId[agentId].fetchingSeek).toBe(true);
+    expect(state.byAgentId[agentId].activeSeekId).toBe('tail:new-req');
+
+    // 3. The superseded seek settles (null/abort or stale page) and is ignored completely.
+    const beforeStaleSettle = state;
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineSeekSettled(agentId, null, epoch, 'seek:old-req'),
+    );
+    expect(state).toBe(beforeStaleSettle);
+    expect(state.byAgentId[agentId].fetchingSeek).toBe(true);
+    expect(state.byAgentId[agentId].activeSeekId).toBe('tail:new-req');
+
+    // 4. The return-to-tail settles and lands the live tail.
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            {
+              kind: 'reply',
+              id: 'rep-99',
+              startSeq: 99,
+              endSeq: 99,
+              messages: [makeMsg('m99', 99, 'assistant', 'Live tail')],
+            },
+          ],
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-99',
+          prevToken: null,
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        epoch,
+        'tail:new-req',
+      ),
+    );
+    expect(state.byAgentId[agentId].fetchingSeek).toBe(false);
+    expect(state.byAgentId[agentId].activeSeekId).toBeNull();
+    expect(state.byAgentId[agentId].prevToken).toBeNull();
+    expect(getItems(state.byAgentId[agentId].items).map((i) => i.id)).toEqual(['rep-99']);
+  });
+
+  it('preserves a detached condensed window on non-reset snapshots without replaceFromSeq and resets on hard reset', () => {
+    const agentId = 'agent-detached-snap';
+    let state = condensedTimelineReducer(
+      initialState,
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            {
+              kind: 'request',
+              id: 'req-10',
+              startSeq: 10,
+              endSeq: 10,
+              message: makeMsg('m10', 10, 'user', 'Detached prompt'),
+            },
+          ],
+          totalMessages: 50,
+          hasOlder: true,
+          nextToken: 'before-10',
+          prevToken: 'after-10',
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        0,
+      ),
+    );
+
+    // Non-reset snapshot (resumed !== false, no resetsCachedHistory) keeps the detached slice.
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [
+          {
+            kind: 'reply',
+            id: 'rep-55',
+            startSeq: 55,
+            endSeq: 55,
+            messages: [makeMsg('m55', 55, 'assistant', 'Tail')],
+          },
+        ],
+        hasOlder: true,
+        nextToken: 'before-55',
+        totalMessages: 56,
+        turnInFlight: true,
+        resumed: true,
+      }),
+    );
+    expect(state.byAgentId[agentId].prevToken).toBe('after-10');
+    expect(getItems(state.byAgentId[agentId].items).map((i) => i.id)).toEqual(['req-10']);
+    expect(state.byAgentId[agentId].totalMessages).toBe(56);
+    expect(state.byAgentId[agentId].turnInFlight).toBe(true);
+
+    // Hard reset (`resumed: false`) replaces the detached window with the fresh live tail.
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [
+          {
+            kind: 'reply',
+            id: 'rep-55',
+            startSeq: 55,
+            endSeq: 55,
+            messages: [makeMsg('m55', 55, 'assistant', 'Tail')],
+          },
+        ],
+        hasOlder: true,
+        nextToken: 'before-55',
+        totalMessages: 56,
+        turnInFlight: false,
+        resumed: false,
+      }),
+    );
+    expect(state.byAgentId[agentId].prevToken).toBeNull();
+    expect(getItems(state.byAgentId[agentId].items).map((i) => i.id)).toEqual(['rep-55']);
+  });
+
+  it('replaces a grown boundary item in applyCondensedNewerPageToWindow while appending newer items', () => {
+    const initial = {
+      items: [
+        {
+          kind: 'request' as const,
+          id: 'req-10',
+          startSeq: 10,
+          endSeq: 10,
+          message: makeMsg('m10', 10, 'user', 'Question'),
+        },
+        {
+          kind: 'reply' as const,
+          id: 'rep-11',
+          startSeq: 11,
+          endSeq: 12,
+          messages: [makeMsg('m11', 11, 'assistant', 'Partial')],
+        },
+      ],
+      hasOlder: true,
+      nextToken: 'before-10',
+      prevToken: 'after-12',
+      totalMessages: 20,
+      turnInFlight: true,
+      discardEpoch: 1,
+    };
+    const updatedBoundary = {
+      kind: 'reply' as const,
+      id: 'rep-11',
+      startSeq: 11,
+      endSeq: 14,
+      messages: [
+        makeMsg('m11', 11, 'assistant', 'Partial'),
+        makeMsg('m14', 14, 'assistant', 'Completed'),
+      ],
+    };
+    const tailRequest = {
+      kind: 'request' as const,
+      id: 'req-15',
+      startSeq: 15,
+      endSeq: 15,
+      message: makeMsg('m15', 15, 'user', 'Next'),
+    };
+    const { applied, window } = applyCondensedNewerPageToWindow(
+      initial,
+      {
+        items: [updatedBoundary, tailRequest],
+        prevToken: null,
+        totalMessages: 22,
+        turnInFlight: false,
+      },
+      'after-12',
+      1,
+    );
+    expect(applied).toBe(true);
+    expect(window.items.map((item) => [item.id, item.endSeq])).toEqual([
+      ['req-10', 10],
+      ['rep-11', 14],
+      ['req-15', 15],
+    ]);
+    expect(window.prevToken).toBeNull();
+  });
 });

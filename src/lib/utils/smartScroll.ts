@@ -20,6 +20,12 @@ export interface FollowBottomOptions {
   /** Whether to follow (auto-scroll) - reactive */
   follow: boolean;
   /**
+   * Whether user downward scroll or End may re-lock bottom follow (default: true).
+   * Pass false while a detached historical window is rendered so reaching its
+   * bottom does not transiently re-lock onto the unloaded gap.
+   */
+  canAutoFollow?: boolean;
+  /**
    * Distance in pixels from bottom reported as `isAtBottom` (default: 100).
    * User input re-locks follow only at the true bottom, never inside this band.
    */
@@ -108,6 +114,7 @@ const DOWNWARD_TOUCH_INTENT_WINDOW_MS = 3000;
 export function followBottom(container: HTMLElement, options: FollowBottomOptions) {
   let enabled = options.enabled ?? true;
   let isFollowing = options.follow;
+  let canAutoFollow = options.canAutoFollow ?? true;
   let onFollowChange = options.onFollowChange;
   let onScrollStateChange = options.onScrollStateChange;
   let threshold = options.threshold ?? 100;
@@ -495,7 +502,7 @@ export function followBottom(container: HTMLElement, options: FollowBottomOption
     }
 
     function relockIfReached(geometry: ScrollGeometry, landingDownward: boolean): boolean {
-      if (!hasReachedBottom(geometry, landingDownward)) return false;
+      if (!canAutoFollow || !hasReachedBottom(geometry, landingDownward)) return false;
       follower.followAndScroll();
       return true;
     }
@@ -688,6 +695,7 @@ export function followBottom(container: HTMLElement, options: FollowBottomOption
       // These keys move the caret inside a field, not the transcript.
       if (e.target instanceof Element && isFocusInEditableElement(e.target)) return;
       if (e.key === 'End') {
+        if (!canAutoFollow) return;
         gesture.requestBottom();
         return;
       }
@@ -853,6 +861,7 @@ export function followBottom(container: HTMLElement, options: FollowBottomOption
 
   return {
     update(newOptions: FollowBottomOptions) {
+      canAutoFollow = newOptions.canAutoFollow ?? true;
       onFollowChange = newOptions.onFollowChange;
       onScrollStateChange = newOptions.onScrollStateChange;
       threshold = newOptions.threshold ?? 100;
