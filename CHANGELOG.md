@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.466.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.466.1...v2.466.2) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.455 ([#5835](https://github.com/intent-hq/cloudlands-fe/issues/5835)) ([02da5a1](https://github.com/intent-hq/cloudlands-fe/commit/02da5a1ff3feb7d17956f34a9034d2711d831ab7))
+* **type-check:** give renderer tsc an 8192 MB default heap floor ([#5833](https://github.com/intent-hq/cloudlands-fe/issues/5833)) ([4628b9f](https://github.com/intent-hq/cloudlands-fe/commit/4628b9f7ef258cf6bbddbd0bd9cdca1568092ac5))
+
 ## [2.466.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.466.0...v2.466.1) (2026-12-14)
 
 
