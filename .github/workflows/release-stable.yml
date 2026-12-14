@@ -299,6 +299,12 @@ jobs:
         working-directory: .release-tools
         run: pnpm install --frozen-lockfile --prod --ignore-scripts
 
+      # The promoted-tag checkout below replaces the workspace (and this
+      # checkout with it), so stage the notes renderer from the workflow's own
+      # ref now; older promoted tags do not carry it.
+      - name: Stage stable notes renderer
+        run: cp .release-tools/scripts/render-stable-notes.mjs "$RUNNER_TEMP/render-stable-notes.mjs"
+
       - name: Prepare architecture-safe Mac channel feeds
         env:
           VERSION: ${{ inputs.version }}
@@ -651,26 +657,27 @@ jobs:
           echo "Versions to include in aggregated notes:"
           cat "$RUNNER_TEMP/range-versions.txt"
 
-          # Lead with the notes-base marker (renders invisibly) so an
-          # idempotent re-run can recover the range base, then the summary
-          # section (if generated), then the per-version bodies
-          {
-            if [ -n "$NOTES_BASE" ]; then
-              echo "<!-- notes-base: ${NOTES_BASE} -->"
-            fi
-            if [ -f "$RUNNER_TEMP/stable-summary.md" ]; then
-              cat "$RUNNER_TEMP/stable-summary.md"
-              echo ""
-              echo "---"
-              echo ""
-            fi
-            while IFS= read -r ver; do
-              echo "## v${ver}"
-              echo ""
-              gh release view "v${ver}" --repo intent-hq/cloudlands-releases --json body --jq '.body // ""'
-              echo ""
-            done < "$RUNNER_TEMP/range-versions.txt"
-          } > "$RUNNER_TEMP/aggregated-notes.md"
+          rm -rf "$RUNNER_TEMP/version-bodies"
+          mkdir -p "$RUNNER_TEMP/version-bodies"
+          while IFS= read -r ver; do
+            gh release view "v${ver}" --repo intent-hq/cloudlands-releases --json body --jq '.body // ""' \
+              > "$RUNNER_TEMP/version-bodies/${ver}.md"
+          done < "$RUNNER_TEMP/range-versions.txt"
+
+          # The renderer leads with the notes-base marker (renders invisibly)
+          # so an idempotent re-run can recover the range base, then the
+          # summary section (if generated), then the per-version bodies. When
+          # the full aggregate would exceed GitHub's 125,000-character release
+          # body limit (HTTP 422, runs 43109809771 and 49356699471) it condenses
+          # each version to highlights plus a link to its full versioned notes.
+          ARGS=(--versions-file "$RUNNER_TEMP/range-versions.txt"
+            --bodies-dir "$RUNNER_TEMP/version-bodies"
+            --summary "$RUNNER_TEMP/stable-summary.md"
+            --out "$RUNNER_TEMP/aggregated-notes.md")
+          if [ -n "$NOTES_BASE" ]; then
+            ARGS+=(--notes-base "$NOTES_BASE")
+          fi
+          node "$RUNNER_TEMP/render-stable-notes.mjs" "${ARGS[@]}"
 
           echo "Aggregated notes preview (first 20 lines):"
           head -n 20 "$RUNNER_TEMP/aggregated-notes.md"
