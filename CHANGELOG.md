@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.467.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.466.2...v2.467.0) (2026-12-14)
+
+
+### 🚀 Features
+
+* **specialists:** cache global catalog and fetch projectOnly per workspace ([#5830](https://github.com/intent-hq/cloudlands-fe/issues/5830)) ([c2165ee](https://github.com/intent-hq/cloudlands-fe/commit/c2165ee444f721613b76d2ce38acf142961b7956))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.456 ([#5837](https://github.com/intent-hq/cloudlands-fe/issues/5837)) ([5eb7e6b](https://github.com/intent-hq/cloudlands-fe/commit/5eb7e6b82f0599dd131cde81721b716855a59fca))
+
 ## [2.466.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.466.1...v2.466.2) (2026-12-14)
 
 
