@@ -13,7 +13,7 @@
   import MessageContent from './MessageContent.svelte';
   import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
-  import { mergeHydratedContent } from './block-hydration';
+  import { mergeHydratedContent, withoutOmittedStubs } from './block-hydration';
 
   let {
     replyId,
@@ -233,7 +233,7 @@
             )}
           {:else}
             <MessageContent
-              content={message.contentBlocks ?? []}
+              content={withoutOmittedStubs(message.contentBlocks ?? [])}
               proseInset="message"
               role={message.role}
               messageId={message.id}

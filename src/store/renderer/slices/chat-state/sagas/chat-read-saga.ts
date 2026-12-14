@@ -51,7 +51,6 @@ import {
   call,
   delay,
   flush,
-  fork,
   put,
   race,
   take,
@@ -509,16 +508,20 @@ function* hydrateMessageBlockPool(inFlightBlocks: Set<string>): SagaGenerator<vo
     messageBlockHydrationRequested,
     buffers.expanding<ReturnType<typeof messageBlockHydrationRequested>>(),
   );
-  yield* all(
-    Array.from({ length: MAX_CONCURRENT_BLOCK_HYDRATIONS }, () =>
-      fork(function* blockHydrationWorker(): SagaGenerator<void> {
-        while (true) {
-          const action = yield* take(queue);
-          yield* call(hydrateMessageBlockWorker, inFlightBlocks, action);
-        }
-      }),
-    ),
-  );
+  try {
+    yield* all(
+      Array.from({ length: MAX_CONCURRENT_BLOCK_HYDRATIONS }, () =>
+        call(function* blockHydrationWorker(): SagaGenerator<void> {
+          while (true) {
+            const action = yield* take(queue);
+            yield* call(hydrateMessageBlockWorker, inFlightBlocks, action);
+          }
+        }),
+      ),
+    );
+  } finally {
+    queue.close();
+  }
 }
 
 const queueReconciliationActions = [

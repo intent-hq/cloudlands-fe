@@ -582,4 +582,16 @@ describe('response activity across assistant messages', () => {
     expect(attached.answerMessageId).toBe('step-2');
     expect([...attached.visibleMessageIds]).toEqual(['step-2']);
   });
+
+  it('does not treat unloaded bodyOmitted stubs as standalone persistent output', () => {
+    const workOnly = assistant('work-omitted', [
+      { type: 'tool_use', id: 'work-omitted:0', bodyOmitted: true },
+      { type: 'tool_result', id: 'work-omitted:1', bodyOmitted: true },
+      { type: 'image', id: 'work-omitted:2', bodyOmitted: true },
+    ]);
+    const final = assistant('final', [text('Final answer.')]);
+    const response = getResponseActivity([workOnly, final]);
+    expect(response.answerMessageId).toBe('final');
+    expect([...response.visibleMessageIds]).toEqual(['final']);
+  });
 });
