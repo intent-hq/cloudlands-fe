@@ -1,3 +1,28 @@
+export function orderedBenchGroups(saved: string[], keys: string[]) {
+  const visible = new Set(keys);
+  return [...new Set(['pinned', ...saved, ...keys])].filter((key) => visible.has(key));
+}
+
+export function moveBenchGroup(
+  saved: string[],
+  keys: string[],
+  from: string,
+  to: string,
+  after: boolean,
+) {
+  if (
+    from === to ||
+    from === 'pinned' ||
+    to === 'pinned' ||
+    !keys.includes(from) ||
+    !keys.includes(to)
+  )
+    return saved;
+  const next = [...new Set([...saved, ...keys])].filter((key) => key !== from && key !== 'pinned');
+  next.splice(next.indexOf(to) + Number(after), 0, from);
+  return next;
+}
+
 type Rank = { waiting: boolean; sent: number; created?: number };
 
 export function compareBenchRows(a: Rank, b: Rank) {

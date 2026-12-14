@@ -1,10 +1,22 @@
 import { expect, it } from 'vitest';
 import {
+  moveBenchGroup,
+  orderedBenchGroups,
   compareBenchRows,
   createBenchListGuard,
   createBenchOrder,
   createUnreadOrder,
 } from './bench-order';
+
+it('keeps pinned first, retains offline groups and adds new groups after saved ones', () => {
+  const keys = ['pinned', 'a', 'b', 'c'];
+  const moved = moveBenchGroup(['a', 'offline', 'b'], keys, 'c', 'a', false);
+  expect(moved).toEqual(['c', 'a', 'offline', 'b']);
+  expect(orderedBenchGroups(moved, keys)).toEqual(['pinned', 'c', 'a', 'b']);
+  expect(moveBenchGroup(moved, keys, 'c', 'b', true)).toEqual(['a', 'offline', 'b', 'c']);
+  expect(moveBenchGroup(moved, keys, 'pinned', 'b', true)).toBe(moved);
+  expect(moveBenchGroup(moved, keys, 'b', 'pinned', false)).toBe(moved);
+});
 
 it('appends unread arrivals until reopening and forgets rows that leave the list', () => {
   const order = createUnreadOrder();

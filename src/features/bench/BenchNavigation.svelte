@@ -338,7 +338,7 @@
   const drag = createBenchLabelDrag((row, label) =>
     onLabel(row.connection, row.id, label === null ? 'label-clear' : 'label:' + label),
   );
-  const { labelDrop } = drag;
+  const { labelDrop, groupDrop } = drag;
   const guard = $derived.by(() => {
     void grouped;
     return createBenchListGuard();
@@ -390,9 +390,9 @@
       list.push(matchAgent ? { ...row, matchAgent } : row);
       groups.set(key, list);
     }
-    return Array.from(groups, ([key, rows]) => ({
+    return drag.orderedKeys([...groups.keys()]).map((key) => ({
       key,
-      rows,
+      rows: groups.get(key)!,
       label: key.startsWith('label:')
         ? (labelDisplayNames.get(key) ?? key.slice(6))
         : key === 'pinned'
@@ -655,6 +655,7 @@
     </Button>
   {/if}
   <nav
+    use:groupDrop={sections.map((section) => section.key)}
     bind:this={workspaceList}
     onpointermove={holdList}
     onpointerdown={holdList}
@@ -669,6 +670,7 @@
       {@const hasHiddenUnread = !expanded && section.rows.some((row) => row.waiting)}
       <div
         class="relative rounded-md"
+        data-bench-group={section.key}
         use:labelDrop={section}
         class:bg-accent={drag.target === section.key}
       >
@@ -677,6 +679,9 @@
           size="sm"
           class="mt-2 min-w-0 w-full justify-start gap-2 text-muted-foreground"
           aria-expanded={expanded}
+          draggable={!needle && section.key !== 'pinned'}
+          ondragstart={(event) => drag.startGroup(event, section.key)}
+          ondragend={drag.end}
           disabled={!!needle}
           onclick={() => toggleSection(section.key)}
         >
@@ -855,6 +860,21 @@
 </aside>
 
 <style>
+  [data-bench-group][data-insert]::after {
+    content: '';
+    position: absolute;
+    inset-inline: 8px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--ring);
+    pointer-events: none;
+    top: 3px;
+  }
+  [data-bench-group][data-insert='after']::after {
+    top: auto;
+    bottom: 0;
+  }
+
   :global(.bench-sidebar-resize-handle[data-resize-axis='x']) {
     clip-path: inset(0 0 0 8px);
   }

@@ -31,14 +31,19 @@ export const benchGroupByRepoPreference = sharedPreference<boolean>({
   parse: (stored) => (stored === 'true' ? true : stored === 'false' ? false : undefined),
 });
 
-export const benchCollapsedPreference = sharedPreference<string[]>({
-  key: 'bench.collapsed',
-  scope: 'app',
-  parse: (stored) =>
-    Array.isArray(stored) && stored.every((entry) => typeof entry === 'string')
-      ? stored
-      : undefined,
-});
+function groupPreference(key: string) {
+  return sharedPreference<string[]>({
+    key,
+    scope: 'app',
+    parse: (stored) =>
+      Array.isArray(stored) && stored.every((entry) => typeof entry === 'string')
+        ? stored
+        : undefined,
+  });
+}
+
+export const benchCollapsedPreference = groupPreference('bench.collapsed');
+export const benchGroupOrderPreference = groupPreference('bench.groupOrder');
 
 export function toggleWorkspaceSnooze(state: BenchSectionsState, key: string, now: number) {
   const snoozedUntil = { ...state.snoozedUntil };
