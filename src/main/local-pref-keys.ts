@@ -42,6 +42,8 @@ export const LOCAL_PREF_KEYS = [
   'dockMediaLastSavedChoice',
   'dockBackendId',
   'machineRailEnabled',
+  'labsCustomViews',
+  'desktopStartupView',
   // Recent-agent switcher
   'recentAgents',
   // Main-owned browser views (Labs)

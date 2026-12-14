@@ -1,4 +1,9 @@
 {
+  "settings_labs_customViews_label": "Show custom views",
+  "desktop_startup_menu": "Startup view (Experimental)",
+  "desktop_startup_restore": "Restore last views",
+  "desktop_startup_default": "Default",
+  "settings_labs_customViews_description": "Choose a view for this window in View and a startup view in Window. Turning this off returns all windows to Default.",
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "acceptChanges_backgroundGit_commitFailed_error": "Failed to commit",
   "acceptChanges_backgroundGit_commitMessageRequired_error": "Commit message is required",

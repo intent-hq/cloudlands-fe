@@ -2,6 +2,9 @@
 
 Quick routing guide for AI agents. Start here, then open the smallest relevant doc.
 
+**Desktop views:** Before adding a view or changing registration, layout,
+or the renderer SDK, read [Creating views](docs/CREATING_VIEWS.md).
+
 **Assistant app guide:** do not open a companion intentd guide PR for a frontend
 change unless a human asks. The guide
 ([on GitHub](https://github.com/intent-hq/intentd/blob/main/crates/intent-services/resources/assistant-app-guide.md))

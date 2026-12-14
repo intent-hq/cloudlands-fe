@@ -13,6 +13,26 @@ function click(item: MenuItemConstructorOptions) {
 }
 
 describe('native menu model', () => {
+  it('offers explicit window views only when custom views are available', () => {
+    const actions = {
+      reload: vi.fn(),
+      toggleDevTools: vi.fn(),
+      zoom: vi.fn(),
+      websiteDarkMode: { enabled: false, setEnabled: vi.fn() },
+    };
+    expect(
+      items(buildNativeViewMenu(true, actions)).some((item) => item.id === 'view-default'),
+    ).toBe(false);
+    const setView = vi.fn();
+    const menu = items(
+      buildNativeViewMenu(true, { ...actions, views: { viewId: 'default', setView } }),
+    );
+    const standard = menu.find((item) => item.id === 'view-default')!;
+    expect(standard.checked).toBe(true);
+    click(standard);
+    expect(setView.mock.calls).toEqual([['default']]);
+  });
+
   it.each([true, false])('preserves platform editing roles (macOS=%s)', (isMacOS) => {
     const edit = items(buildNativeEditMenu(isMacOS));
     const roles = edit.flatMap((item) => (item.role ? [item.role] : []));

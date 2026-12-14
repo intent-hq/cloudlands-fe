@@ -1,4 +1,13 @@
 <script lang="ts">
+  import {
+    selectDesktopViewId,
+    selectCustomViews,
+  } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
+  const customViews = selectCustomViews();
+  import { desktopView } from '$shared/desktop-views';
+  const frameView = selectDesktopViewId();
+  const adjacentTools = $derived(desktopView($frameView).adjacentTools);
+  import { conversationPanelId } from './workspace/conversation-panel';
   import { getSettingsPaletteCommands } from '$features/settings/settings-palette-commands';
   import {
     selectPrincipalConnectionContext,
@@ -172,6 +181,11 @@
       }),
     ].filter(
       (command) =>
+        !(
+          'viewId' in command &&
+          (!$customViews || workspaceId === 'new' || workspaceId?.startsWith('optimistic-'))
+        ) &&
+        !('action' in command && command.action === 'toggle' && $frameView === undefined) &&
         !($isCollaborator$ && WORKSPACE_OWNER_ONLY_COMMAND_IDS.has(command.id)) &&
         !(!$canUseBrowser$ && command.id === 'open-url') &&
         !($hidesAgentLifecycleActions$ && command.id === 'new-agent') &&
@@ -833,7 +847,13 @@
           break;
         case 'browser':
           if (item.url && workspaceId) {
-            appStore.dispatch(openWorkspaceBrowser(workspaceId, item.url));
+            appStore.dispatch(
+              openWorkspaceBrowser(
+                workspaceId,
+                item.url,
+                adjacentTools ? conversationPanelId(workspaceId) : undefined,
+              ),
+            );
           }
           break;
         case 'file':
@@ -869,6 +889,7 @@
 
   function handleCommand(commandId: string): boolean {
     return runPaletteCommand(commandId, {
+      besidePanelId: adjacentTools && workspaceId ? conversationPanelId(workspaceId) : undefined,
       commands,
       workspaceId,
       hidesAgentLifecycleActions: $hidesAgentLifecycleActions$,

@@ -1,4 +1,7 @@
 {
+  "desktop_startup_menu": "啟動檢視（實驗性）",
+  "desktop_startup_restore": "還原上次的檢視",
+  "desktop_startup_default": "預設",
   "settings_voice_fal_description": "透過 fal.ai 進行雲端轉錄。需要 fal.ai API 金鑰。",
   "settings_voice_fal_model_ariaLabel": "fal.ai 轉錄模型",
   "$schema": "https://inlang.com/schema/inlang-message-format",

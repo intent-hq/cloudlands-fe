@@ -31,6 +31,7 @@ import {
   requestResizablePanelGroupLayout,
   requestResizablePanelSize,
   setCollapsed,
+  setSidebarPreferenceContext,
   setCollapsiblePanelCollapsed,
   setDiffIndicators,
   setDiffSideBySide,
@@ -80,6 +81,30 @@ function sidebarHarness() {
 
 describe('uiLayoutPersistenceSaga', () => {
   beforeEach(() => vi.resetAllMocks());
+
+  it('isolates tools by host and workspace and restores the Default sidebar', () => {
+    const saved = new Map<string, string>();
+    storage.getItem.mockImplementation((key: string) => saved.get(key));
+    storage.setItem.mockImplementation((key: string, value: string) => saved.set(key, value));
+    const { send, state, task } = sidebarHarness();
+    try {
+      send(setSidebarPreferenceContext(['one', 'a']));
+      expect(state().sidebarCollapsed).toBe(true);
+      send(toggleSidebar());
+      expect(state().sidebarCollapsed).toBe(false);
+      send(setSidebarPreferenceContext(['two', 'a']));
+      expect(state().sidebarCollapsed).toBe(true);
+      send(setSidebarPreferenceContext(['one', 'a']));
+      expect(state().sidebarCollapsed).toBe(false);
+      send(setSidebarPreferenceContext(['one', 'b']));
+      expect(state().sidebarCollapsed).toBe(true);
+      send(setSidebarPreferenceContext(null));
+      expect(state().sidebarCollapsed).toBe(false);
+      expect(saved.size).toBe(1);
+    } finally {
+      task.cancel();
+    }
+  });
 
   it('hydrates a valid stored sidebar side on startup without rewriting settings', async () => {
     storage.getJSON.mockImplementation((key: string) =>

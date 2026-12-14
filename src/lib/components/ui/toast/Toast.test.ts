@@ -66,6 +66,22 @@ describe('Toast', () => {
     await waitFor(() => expect(screen.queryByText('Workspace archived')).toBeNull());
   });
 
+  it('keeps notifications and Clear all above a resizing footer until returning to Default', async () => {
+    const { container, rerender } = render(Toast, { bottomInset: 32 });
+    toast.success('First', { duration: Infinity });
+    await screen.findByText('First');
+    const stack = container.querySelector<HTMLElement>('[data-sonner-toaster]')!;
+    expect(stack.style.getPropertyValue('--offset-bottom')).toBe('48px');
+    toast.info('Second', { duration: Infinity });
+    const clear = await screen.findByRole('button', { name: 'Dismiss all 2 notifications' });
+    await rerender({ bottomInset: 68 });
+    expect(clear.style.bottom).toContain('68px');
+    expect(stack.style.getPropertyValue('--mobile-offset-bottom')).toContain('68px');
+    await rerender({ bottomInset: 0 });
+    expect(clear.style.bottom).toBe('');
+    expect(stack.style.getPropertyValue('--offset-bottom')).not.toContain('68px');
+  });
+
   it('shows Clear all only for a stack and exposes count-aware live-region semantics', async () => {
     render(Toast);
     toast.success('First notification', { id: 'first', duration: Number.POSITIVE_INFINITY });

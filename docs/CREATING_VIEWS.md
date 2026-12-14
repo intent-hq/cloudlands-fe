@@ -1,0 +1,128 @@
+# Create a desktop view
+
+A view chooses the home screen and workspace layout for one desktop window.
+The frontend registers views at build time. A Git submodule supplies source
+files at a pinned commit. Adding a repository alone does not register a view.
+There is currently no manifest loader or runtime installation step.
+
+## Start with a home screen
+
+Run these steps from the cloudlands-fe root. The [Quick Actions example](examples/quick-actions/QuickActionsHome.svelte)
+provides a localized Settings button and leaves workspace rendering to Default.
+It is intentionally absent from the shipping menu. Run its component test
+before copying it with `pnpm exec vitest run docs/examples/quick-actions`.
+
+```sh
+mkdir -p src/views/quick-actions
+cp docs/examples/quick-actions/QuickActionsHome.svelte src/views/quick-actions/
+```
+
+1. In [desktop-view-id.ts](../src/shared/desktop-view-id.ts), add
+   `quickActions: 'quick-actions'` to `desktopViewIds`. Keep this module free of
+   renderer and translation imports because preload consumes it. Choose a stable
+   unique ID. Avoid `default`, and `restore`.
+2. In [desktop-views.ts](../src/shared/desktop-views.ts), extend
+   `ViewDefinition.shell` with `| 'quick-actions'`. Append this object to
+   `definitions`. Keep Default first because it handles unknown IDs.
+
+```ts
+{
+  id: desktopViewIds.quickActions,
+  label: () => m.lib_commandPalette_quickActions_ariaLabel(),
+  custom: true,
+  shell: 'quick-actions',
+  sidebar: 'machine',
+  persistenceKey: 'quick-actions',
+  adjacentTools: false,
+},
+```
+
+3. In [renderer-views.ts](../src/features/desktop-views/renderer-views.ts),
+   add the import at the top and the entry inside `shells`.
+
+```ts
+import QuickActionsHome from '../../views/quick-actions/QuickActionsHome.svelte';
+```
+
+```ts
+'quick-actions': { Home: QuickActionsHome, Workspace: null },
+```
+
+Restart Electron. Enable **Settings → Labs → Show custom views**, select
+**View → Quick actions**, then open Home. The Settings button should open
+Settings. Open a workspace and confirm the standard layout still works.
+Switch back to Default in the same window. A renderer hot reload alone
+cannot update Electron's menu.
+
+## Decide what the view owns
+
+| Decision | Implementation |
+| --- | --- |
+| Home | The app renders `Home` without props. Reuse an existing shell when its behavior fits. |
+| Workspace | `Workspace: null` keeps the standard layout. A custom wrapper receives `workspaceId`, `active`, `loading`, a bindable `showingWorkspace` and the `children` snippet from [WorkspaceSurface](../src/routes/%28app%29/workspace/%5Bid%5D/WorkspaceSurface.svelte). Render the snippet to keep the host's panels. Set `showingWorkspace` false while covering them. |
+| Sidebar | `machine` uses the standard machine rail. A different native sidebar requires a frame implementation, typed snapshots, validated actions and main-process routing. |
+| Layout | Give each independent layout a stable `persistenceKey`. Inspect `adjacentTools` before changing how tools open. Keep workspace data shared across views. |
+| Menus | The View and Startup view menus enumerate the registry. Optional `commands` provide localized `toggle` and `open` callbacks for the palette. |
+| Assistant | Set optional `assistantContext` to a short description of what the user can see. Keep instructions about the UI separate from permissions. |
+
+Use [useDesktopView](../src/features/desktop-views/context.ts) inside component
+initialization and read the returned function reactively. A retained workspace
+can be mounted while inactive. Gate subscriptions, keyboard shortcuts and
+navigation on `active` and return cleanup functions from effects. Keep handlers
+for navigation from Settings reachable even when the home shell is unmounted.
+
+Use `routeForView` and `viewFromRoute` for navigation and session restore.
+New IDs use `desktopView`.
+Preserve agent IDs, other query parameters and fragments when switching.
+
+## Use the renderer SDK
+
+Import from [the host SDK](../src/features/desktop-views/sdk/) through
+`$features/desktop-views/sdk/<module>`. This is a compile-time API tied to the
+frontend revision. Extend it in the host when a capability is missing.
+
+- `ui` supplies controls, dialogs, notifications and keyboard helpers.
+- `navigation` supplies `openAndShowWorkspace`, `claimNavigation` and `navigateToSettings`.
+- `state` supplies selectors and actions. Read the current connection alongside
+  the workspace ID. Dispatch mutations through the host and handle failures.
+- `assistant`, `workspace`, `icons` and `home` expose reusable components and helpers.
+- `platform` supplies capability and storage helpers. Follow the frontend
+  AGENTS.md storage guidance for scoped, synchronized preferences.
+
+
+Use generated Paraglide messages. Add new labels to all supported locales.
+Keep daemon access, credentials and privileged IPC in the host. Document new
+user workflows in the applicable Assistant app guide section and identify Labs status.
+
+## Put a view in its own repository
+
+The example above starts as a local directory. For a submodule, commit its
+contents in a separate repository and publish the exact commit first. Start
+with an empty destination in the host. Preserve any local edits before moving
+the prototype. Substitute the approved URL and full commit ID below.
+
+```sh
+git submodule add "$VIEW_REPO_URL" src/views/quick-actions
+git -C src/views/quick-actions checkout --detach "$VIEW_COMMIT"
+git add .gitmodules src/views/quick-actions
+```
+
+Commit the host registration and gitlink together. For subsequent updates,
+review the child diff and advance only its gitlink in the host. Check that
+developers and CI can read the child repository before publishing the host
+change. Static imports require the source even with Labs off. Test in a fresh
+checkout with the same access CI will have.
+
+```sh
+git submodule update --init --recursive
+git submodule status
+pnpm install --frozen-lockfile
+pnpm run check
+pnpm exec vitest run desktop-views.test native-menu-model.test desktop-startup.test frame-sessions.test
+```
+
+Add tests for the new shell and commands. Run the desktop build to exercise
+main and preload. Check Labs off, two windows with different views, restart
+and restore, Settings navigation, and switching back to Default. Confirm a
+workspace deep link still opens the requested conversation. Record what you
+tested and distinguish local commits from published pins.

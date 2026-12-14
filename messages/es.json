@@ -1,4 +1,7 @@
 {
+  "desktop_startup_menu": "Vista de inicio (experimental)",
+  "desktop_startup_restore": "Restaurar las últimas vistas",
+  "desktop_startup_default": "Predeterminada",
   "settings_voice_fal_description": "Transcripción en la nube con fal.ai. Requiere una clave de API de fal.ai.",
   "settings_voice_fal_model_ariaLabel": "Modelo de transcripción de fal.ai",
   "$schema": "https://inlang.com/schema/inlang-message-format",

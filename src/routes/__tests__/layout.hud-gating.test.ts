@@ -30,7 +30,7 @@ vi.mock('$app/stores', () => ({
   page: {
     subscribe: (run: (value: unknown) => void) => {
       run({
-        url: { pathname: mockPage.pathname },
+        url: new URL(mockPage.pathname, 'http://localhost'),
         params: {},
         route: { id: mockPage.pathname },
       });

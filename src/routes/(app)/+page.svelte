@@ -1,9 +1,11 @@
 <script lang="ts">
-  import HomeNewLabelHost from '$features/home/HomeNewLabelHost.svelte';
-  import HomePage from '$features/home/HomePage.svelte';
+  import { useDesktopView } from '$features/desktop-views/context';
+  import { rendererView } from '$features/desktop-views/renderer-views';
   import { m } from '$shared/paraglide/messages.js';
+  const readView = useDesktopView();
+  const view = $derived(rendererView(readView().id));
+  const Home = $derived(view.Home);
 </script>
 
 <svelte:head><title>{m.home_page_title()}</title></svelte:head>
-<HomePage />
-<HomeNewLabelHost />
+<Home />

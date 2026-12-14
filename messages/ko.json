@@ -1,4 +1,7 @@
 {
+  "desktop_startup_menu": "시작 화면(실험적 기능)",
+  "desktop_startup_restore": "이전 화면 복원",
+  "desktop_startup_default": "기본값",
   "settings_voice_fal_description": "fal.ai를 통한 클라우드 음성 변환입니다. fal.ai API 키가 필요합니다.",
   "settings_voice_fal_model_ariaLabel": "fal.ai 음성 변환 모델",
   "$schema": "https://inlang.com/schema/inlang-message-format",

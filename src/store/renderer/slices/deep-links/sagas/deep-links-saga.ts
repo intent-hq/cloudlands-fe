@@ -100,14 +100,15 @@ function* openFolder(rawPath: string, alias?: string): SagaGenerator<void> {
   }
 }
 
-function* openWorkspaceById(workspaceId: string): SagaGenerator<void> {
+function* openWorkspaceById(workspaceId: string, agentId?: string): SagaGenerator<void> {
   try {
     const workspaces = yield* call(listWorkspaces);
     if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
       yield* call(notify.error, m.deeplink_links_workspaceNotFound_error());
       return;
     }
-    yield* call(showWorkspace, workspaceId);
+    if (agentId) yield* call(showWorkspaceSaga, workspaceId, { query: { agent: agentId } });
+    else yield* call(showWorkspace, workspaceId);
   } catch (error) {
     logger.warn('Failed to open workspace from deep link', { workspaceId, error });
     yield* call(notify.error, m.deeplink_links_workspaceNotFound_error(), {
@@ -161,7 +162,7 @@ export function* handleDeepLinkAction(action: DeepLinkActionPayload): SagaGenera
   switch (action.type) {
     case 'open':
       if (params.path) return yield* call(openFolder, params.path, params.alias);
-      if (params.id) return yield* call(openWorkspaceById, params.id);
+      if (params.id) return yield* call(openWorkspaceById, params.id, params.agentId);
       break;
     case 'create':
       if (params.repo || params.githubUrl || params.prompt) {

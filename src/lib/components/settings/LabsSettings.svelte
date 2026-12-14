@@ -24,6 +24,9 @@
   const plainFolders$ = selectLabsPlainFolderWorkspacesEnabled();
   const tabGroups$ = selectLabsTabGroupsEnabled();
   const relatedWorkspaces$ = selectLabsRelatedWorkspacesEnabled();
+  import { selectCustomViews } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
+  import { setCustomViewsRequested } from '$store/renderer/slices/machine-rail/machine-rail-slice';
+  const customViews = selectCustomViews();
   const desktop = isElectronPlatform();
   const browserPagesLab$ = browserViewsLab;
   const intentAppsLab$ = selectIntentAppsLabEnabled();
@@ -36,6 +39,18 @@
           title: m.settings_labs_title_label(),
           description: m.settings_labs_disclaimer_description(),
           entries: [
+            {
+              kind: 'switch',
+              id: 'labs-custom-views',
+              size: 'sm',
+              label: m.settings_labs_customViews_label(),
+              description: m.settings_labs_customViews_description(),
+              when: () => desktop,
+              get: () => $customViews,
+              set: (enabled) => {
+                appStore.dispatch(setCustomViewsRequested(enabled));
+              },
+            },
             {
               kind: 'switch',
               id: 'labs-ssh-machine-setup',

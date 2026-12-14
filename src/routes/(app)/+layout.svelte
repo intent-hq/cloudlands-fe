@@ -3,6 +3,11 @@
   import './app-layout.css';
   import { m } from '$shared/paraglide/messages.js';
   import { afterNavigate, goto } from '$app/navigation';
+  import { provideDesktopView } from '$features/desktop-views/context';
+  import { syncDesktopViewRoute } from '$features/desktop-views/route';
+  import { rendererView } from '$features/desktop-views/renderer-views';
+  import { viewFromRoute } from '$shared/desktop-views';
+  import { selectDesktopViewId } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
   import { navigateToAppRoute } from '$lib/utils/show-workspace';
   import { page } from '$app/stores';
   import { navigateToSettings } from '$lib/utils/workspace-navigation';
@@ -40,7 +45,7 @@
   import { registerWorkspaceTabShortcuts } from '$features/workspace/utils/workspace-tab-navigation';
   import { registerWorkspaceSpacesShortcut } from '$features/workspace/utils/workspace-spaces-shortcut';
   import { WORKSPACE_TAB_MOVED_EVENT } from '$features/workspace/utils/workspace-tab-move-event';
-  import AuggieSetupGate from '$lib/components/AuggieSetupGate.svelte';
+  import ProviderSetupHost from '$lib/components/ProviderSetupHost.svelte';
   import CommandPalette from '$lib/components/CommandPalette.svelte';
   import RecentAgentSwitcher from '$features/recent-agents/RecentAgentSwitcher.svelte';
   import DebugPanel from '$lib/components/debug/DebugPanel.svelte';
@@ -196,6 +201,11 @@
 
   const disposeAppStore = startAppStoreLifecycle(appStore, import.meta.hot?.data);
   onDestroy(disposeAppStore);
+  const initialView = untrack(() => viewFromRoute($page.url.pathname + $page.url.search));
+  const frameView = selectDesktopViewId();
+  const view = $derived(rendererView($frameView ?? initialView));
+  provideDesktopView(() => view);
+  $effect(() => syncDesktopViewRoute($page, $frameView));
 
   const routePathname = $derived($page.url.pathname);
   const routeWorkspaceId = $derived(($page.params?.id as string | undefined) ?? '');
@@ -1038,7 +1048,7 @@
 
   <KeyboardShortcutsCheatSheet />
 
-  <AuggieSetupGate />
+  <ProviderSetupHost />
 
   <Toast />
   <AppDialogHosts />

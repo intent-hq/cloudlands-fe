@@ -11,7 +11,6 @@
   } from '$store/renderer/slices/browser-clients/browser-clients-selectors';
   import { closeBrowserTabRequested } from '$store/renderer/slices/browser-clients/browser-clients-slice';
   import {
-    selectFocusedPanelId,
     selectHiddenTabs,
     selectPanels,
   } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
@@ -19,7 +18,9 @@
     closeTab,
     revealHiddenTabAvoidingPanel,
   } from '$store/renderer/slices/panel-layout/panel-layout-slice';
-  import type { PanelState } from '$store/renderer/slices/panel-layout/panel-layout-types';
+  import { useDesktopView } from '$features/desktop-views/context';
+  import { conversationPanelId } from './conversation-panel';
+  const readView = useDesktopView();
   import { selectWorkspaceScriptEntries } from '$store/renderer/slices/scripts/scripts-selectors';
   import { selectAllWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
   import { store as appStore } from '$store/renderer/store';
@@ -62,17 +63,22 @@
   }
 
   function restoreTab(tabId: string) {
-    const panels = selectPanels.select(appStore.state, panelLayoutId);
-    const focusedPanelId = selectFocusedPanelId.select(appStore.state, panelLayoutId);
-    const showsConversation = (panel: PanelState) =>
-      panel.tabs.some((tab) => tab.id === panel.activeTabId && tab.type === 'agent');
-    const focusedPanel = focusedPanelId ? panels[focusedPanelId] : undefined;
-    const conversationPanel =
-      focusedPanel && showsConversation(focusedPanel)
-        ? focusedPanel
-        : Object.values(panels).find(showsConversation);
+    // Reveal into a panel other than the one hosting the currently-viewed
+    // conversation (the reducer splits when it is the only panel), so the
+    // sidebar reveal never moves keyboard focus off the chat (monorepo#3113)
+    // and only displaces its active tab in one case: pin mode with the
+    // conversation panel as the sole (reusable) panel, where a split would
+    // be collapsed by the reusable-panel invariant and re-hide the tab
+    // (monorepo#3121). Unlike the conversation-footer path, the sidebar has
+    // no agent context, so the conversation panel is derived from the focused
+    // panel when it is actively showing a conversation, falling back to any
+    // panel whose active tab is one.
     appStore.dispatch(
-      revealHiddenTabAvoidingPanel(panelLayoutId, tabId, conversationPanel?.id ?? null),
+      revealHiddenTabAvoidingPanel(
+        panelLayoutId,
+        tabId,
+        conversationPanelId(panelLayoutId) ?? null,
+      ),
     );
   }
 
@@ -94,6 +100,7 @@
     if (!browserTarget) return;
     void getPanelLayoutManager(panelLayoutId).openResolvedBrowserPanel(browserTarget.url, {
       workspaceId,
+      ...(readView().adjacentTools ? { sourcePanelId: conversationPanelId(panelLayoutId) } : {}),
       title: browserTarget.name,
       scriptId: browserTarget.scriptId,
     });

@@ -1,4 +1,7 @@
 {
+  "desktop_startup_menu": "Startansicht (experimentell)",
+  "desktop_startup_restore": "Letzte Ansichten wiederherstellen",
+  "desktop_startup_default": "Standard",
   "settings_voice_fal_description": "Cloud-Transkription über fal.ai. Erfordert einen fal.ai-API-Schlüssel.",
   "settings_voice_fal_model_ariaLabel": "fal.ai-Transkriptionsmodell",
   "$schema": "https://inlang.com/schema/inlang-message-format",

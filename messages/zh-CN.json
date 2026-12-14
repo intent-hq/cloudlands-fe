@@ -1,4 +1,7 @@
 {
+  "desktop_startup_menu": "启动视图（实验性）",
+  "desktop_startup_restore": "恢复上次的视图",
+  "desktop_startup_default": "默认",
   "settings_voice_fal_description": "通过 fal.ai 进行云端转录。需要 fal.ai API 密钥。",
   "settings_voice_fal_model_ariaLabel": "fal.ai 转录模型",
   "$schema": "https://inlang.com/schema/inlang-message-format",
