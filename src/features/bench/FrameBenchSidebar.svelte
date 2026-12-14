@@ -276,7 +276,8 @@
   const drag = createBenchLabelDrag((row, label) =>
     onAction({ type: 'setWorkspaceLabel', connection: row.connection, workspaceId: row.id, label }),
   );
-  const { labelDrop, groupDrop } = drag;
+  const { labelDrop, groups } = drag;
+  const { groupDrop } = groups;
   const guard = $derived.by(() => {
     void grouped;
     return createBenchListGuard();
@@ -319,7 +320,7 @@
       list.push(matchAgent ? { ...row, matchAgent } : row);
       groups.set(key, list);
     }
-    return drag.orderedKeys([...groups.keys()]).map((key) => ({
+    return drag.groups.orderedKeys([...groups.keys()]).map((key) => ({
       key,
       rows: groups.get(key)!,
       label: key.startsWith('label:')
@@ -557,7 +558,10 @@
           class="mt-2 w-full min-w-0 justify-start gap-2 text-muted-foreground"
           aria-expanded={expanded}
           draggable={!needle && section.key !== 'pinned'}
-          ondragstart={(event) => drag.startGroup(event, section.key)}
+          ondragstart={(event) => groups.startGroup(event, section.key)}
+          onkeydown={(event) => {
+            if (!needle) groups.keydown(event, section.key, sections.map((s) => s.key));
+          }}
           ondragend={drag.end}
           disabled={!!needle}
           onclick={() => toggleSection(section.key)}
@@ -686,6 +690,9 @@
         {/each}
       {/if}
     {/each}
+    {#if groups.active}
+      <div class="relative h-10" data-bench-group data-group-end></div>
+    {/if}
     {#if !sections.some((section) => section.rows.length)}
       <p class="text-ui p-2 text-muted-foreground">
         {query ? m.chat_contextPicker_noResults_label() : m.home_board_empty_column()}

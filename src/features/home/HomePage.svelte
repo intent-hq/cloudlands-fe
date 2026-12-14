@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { createGroupDrag } from '$features/bench/bench-label-drag.svelte';
   import { microConnectedReadable } from '$features/hardware-console/device/connection-status';
   import * as Tooltip from '$lib/components/ui/tooltip';
   import { homeWorkspaceMotion } from './home-workspace-motion.svelte';
@@ -550,6 +551,13 @@
       collapsible: true,
     })),
   );
+  const labelDrag = createGroupDrag();
+  const orderedLabels = $derived.by(() => {
+    const labels = new Map(
+      $labelsInUse$.map((label) => ['label:' + label.trim().toLocaleLowerCase(), label] as const),
+    );
+    return labelDrag.orderedKeys([...labels.keys()]).map((key) => labels.get(key)!);
+  });
   const listGroups = $derived(
     buildHomeListGroups({
       groupBy: $view$.groupBy,
@@ -562,7 +570,7 @@
             : triageGroups,
       workspaces: filteredWorkspaces,
       pinnedIds: $pinnedIds$,
-      labels: $labelsInUse$,
+      labels: orderedLabels,
       labelsSupported: $labelsSupported$,
       pinnedLabel: m.layout_activeCard_pinned_header(),
       expandedGroups: $view$.expandedGroups,
@@ -1127,6 +1135,7 @@
                           />
                         {:else}
                           <HomeWorkspaceList
+                            {labelDrag}
                             workspaces={filteredWorkspaces}
                             groups={listGroups}
                             aside={asideWorkspaces}

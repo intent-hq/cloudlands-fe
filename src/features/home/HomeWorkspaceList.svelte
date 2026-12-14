@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { createGroupDrag } from '$features/bench/bench-label-drag.svelte';
   import WorkspaceMicroKeySlot from '$features/hardware-console/components/WorkspaceMicroKeySlot.svelte';
   import * as Tooltip from '$lib/components/ui/tooltip';
   import { Button } from '$lib/components/ui/button';
@@ -43,6 +44,7 @@
   let {
     workspaces,
     groups,
+    labelDrag = createGroupDrag(),
     aside,
     asideExpanded,
     pinnedIds,
@@ -60,6 +62,7 @@
     /** Active rows in display order (set-aside rows excluded). */
     workspaces: Workspace[];
     groups: HomeListSection[];
+    labelDrag?: ReturnType<typeof createGroupDrag>;
     /** Set-aside rows in the current scope, shown in a collapsible shelf. */
     aside: Workspace[];
     asideExpanded: boolean;
@@ -101,6 +104,10 @@
   // The first set-aside row swaps the flat virtualized list for the shelf layout, which
   // owns a different scroller; carry the reading position across the swap.
   const shelfLayout = $derived(groups.length > 0 || aside.length > 0);
+  const labelKeys = $derived(
+    groups.filter((g) => g.id.startsWith('label:')).map((g) => g.id.toLocaleLowerCase()),
+  );
+  const groupDrop = (node: HTMLElement, keys: string[]) => labelDrag.groupDrop(node, keys);
   let root = $state<HTMLElement | null>(null);
   const scroller = () => root?.querySelector<HTMLElement>('.overflow-y-auto') ?? null;
   let previousShelfLayout = untrack(() => shelfLayout);
@@ -293,8 +300,20 @@
   toggle: () => void,
   count?: number,
 )}
-  <h3 class="home-group-header flex min-h-8 items-center gap-2 px-2" data-home-group={id}>
+  {@const key = id.toLocaleLowerCase()}
+  {@const movable = labelKeys.length > 1 && labelKeys.includes(key)}
+  <h3
+    class="home-group-header relative flex min-h-8 items-center gap-2 px-2 data-[insert=before]:border-t-2 data-[insert=after]:border-b-2 border-ring"
+    data-home-group={id}
+    data-bench-group={movable ? key : undefined}
+  >
     <Button
+      draggable={movable}
+      ondragstart={(event) => {
+        if (movable) labelDrag.startGroup(event, key);
+      }}
+      ondragend={labelDrag.end}
+      onkeydown={(event) => labelDrag.keydown(event, key, labelKeys)}
       variant="plain"
       size="sm"
       class="w-full justify-start gap-1.5 px-2"
@@ -322,7 +341,7 @@
 
 <div class="contents" bind:this={root}>
   {#if shelfLayout}
-    <div class="min-h-0 flex-1 overflow-y-auto px-5 pb-4">
+    <div class="min-h-0 flex-1 overflow-y-auto px-5 pb-4" use:groupDrop={labelKeys}>
       {#if groups.length > 0}<SectionedList
           sections={groups}
           getKey={(group) => group.id}
@@ -336,6 +355,13 @@
           {#snippet children(group)}
             {#if group.expanded}
               {@render workspaceList(group.items, group.label, false)}
+            {/if}
+            {#if labelDrag.active && group.id.toLocaleLowerCase() === labelKeys.at(-1)}
+              <div
+                class="h-10 data-[insert]:border-t-2 border-ring"
+                data-bench-group
+                data-group-end
+              ></div>
             {/if}
           {/snippet}
         </SectionedList>

@@ -10,19 +10,10 @@ const dragType = 'application/x-intent-bench-workspace';
 export function createBenchLabelDrag(save: (row: Row, label: string | null) => void) {
   let source = $state.raw<{ row: Row; key: string } | null>(null);
   let target = $state('');
-  let group = $state('');
-  let saved = $state(benchGroupOrderPreference.read() ?? []);
-  $effect(() => benchGroupOrderPreference.subscribe((next) => (saved = next ?? [])));
-
-  function startGroup(event: DragEvent, key: string) {
-    if (!event.dataTransfer || key === 'pinned') return;
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('application/x-intent-bench-group', key);
-    group = key;
-  }
+  const groups = createGroupDrag();
 
   function end() {
-    group = '';
+    groups.end();
     source = null;
     target = '';
   }
@@ -74,6 +65,41 @@ export function createBenchLabelDrag(save: (row: Row, label: string | null) => v
     };
   }
 
+  return {
+    groups,
+    start,
+    end,
+    labelDrop,
+    get active() {
+      return source !== null || groups.active;
+    },
+    get target() {
+      return target;
+    },
+  };
+}
+
+export function createGroupDrag() {
+  let group = $state('');
+  let saved = $state(benchGroupOrderPreference.read() ?? []);
+  $effect(() => benchGroupOrderPreference.subscribe((next) => (saved = next ?? [])));
+
+  function startGroup(event: DragEvent, key: string) {
+    if (!event.dataTransfer || key === 'pinned') return;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('application/x-intent-bench-group', key);
+    group = key;
+  }
+
+  function end() {
+    group = '';
+  }
+
+  function move(keys: string[], from: string, to: string, after: boolean) {
+    saved = moveBenchGroup(saved, keys, from, to, after);
+    benchGroupOrderPreference.write(saved);
+  }
+
   function groupDrop(node: HTMLElement, keys: string[]) {
     let marker: HTMLElement | undefined;
     function clear() {
@@ -84,14 +110,15 @@ export function createBenchLabelDrag(save: (row: Row, label: string | null) => v
       clear();
       if (!group || !event.dataTransfer) return;
       const header = (event.target as Element).closest<HTMLElement>('[data-bench-group]');
-      const key = header?.dataset.benchGroup;
+      const last = header?.hasAttribute('data-group-end');
+      const key = last ? keys.at(-1) : header?.dataset.benchGroup;
       if (!header || !key || key === group || key === 'pinned') return;
       const rect = header.getBoundingClientRect();
-      const after = event.clientY >= rect.top + rect.height / 2;
+      const after = last || event.clientY >= rect.top + rect.height / 2;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
       marker = header;
-      header.dataset.insert = after ? 'after' : 'before';
+      header.dataset.insert = after && !last ? 'after' : 'before';
       return { key, after };
     }
     const over = on(node, 'dragover', locate);
@@ -102,8 +129,7 @@ export function createBenchLabelDrag(save: (row: Row, label: string | null) => v
     const drop = on(node, 'drop', (event) => {
       const hit = locate(event);
       if (!hit) return;
-      saved = moveBenchGroup(saved, keys, group, hit.key, hit.after);
-      benchGroupOrderPreference.write(saved);
+      move(keys, group, hit.key, hit.after);
       clear();
       end();
     });
@@ -125,14 +151,25 @@ export function createBenchLabelDrag(save: (row: Row, label: string | null) => v
     groupDrop,
     startGroup,
     orderedKeys: (keys: string[]) => orderedBenchGroups(saved, keys),
-    start,
-    end,
-    labelDrop,
-    get active() {
-      return source !== null || !!group;
+    keydown(event: KeyboardEvent, key: string, keys: string[]) {
+      if (!event.altKey || key === 'pinned' || !keys.includes(key)) return;
+      const index = keys.indexOf(key);
+      const to =
+        event.key === 'End'
+          ? keys.at(-1)
+          : event.key === 'ArrowDown'
+            ? keys[index + 1]
+            : event.key === 'ArrowUp'
+              ? keys[index - 1]
+              : undefined;
+      if (!to || to === key || to === 'pinned') return;
+      event.preventDefault();
+      event.stopPropagation();
+      move(keys, key, to, event.key !== 'ArrowUp');
     },
-    get target() {
-      return target;
+    end,
+    get active() {
+      return !!group;
     },
   };
 }
