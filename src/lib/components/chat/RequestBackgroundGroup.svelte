@@ -12,7 +12,12 @@
   import { formatInteger, formatTime } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
   import { safeDisclosureTransition } from './disclosure-motion';
-  import { searchDisclosureEvents } from './chat-search-disclosure';
+  import {
+    backgroundUpdateSectionDisclosureId,
+    backgroundUpdatesGroupDisclosureId,
+    backgroundUpdatesGroupPath,
+    searchDisclosureEvents,
+  } from './chat-search-disclosure';
   import { useOperationalPanel } from './operational-panel.svelte';
   import {
     formatUpdateSenders,
@@ -81,7 +86,8 @@
     onCollapse?: (header: HTMLElement) => void;
   } = $props();
   const panel = useOperationalPanel();
-  const key = 'request-background:' + untrack(() => group.id);
+  const groupId = untrack(() => group.id);
+  const key = backgroundUpdatesGroupPath(groupId);
   const saved = untrack(() => panel.state<DisclosureState>(key, () => ({})));
   provideOpenedUpdateBody();
   const id = $props.id();
@@ -133,7 +139,7 @@
   // Nested rows share the Worked row's muted work rows; failure marks keep full danger tone.
   const NESTED_ROW_DIMMED =
     'opacity-60 transition-opacity duration-spring-fast group-hover/update-row:opacity-100 motion-reduce:transition-none';
-  const disclosureId = (wakeId: string) => 'group:' + key + ':' + wakeId;
+  const disclosureId = (wakeId: string) => backgroundUpdateSectionDisclosureId(groupId, wakeId);
 
   function sourceLabel(wake: BackgroundUpdate) {
     return (
@@ -278,7 +284,7 @@
   class={cn(OPERATIONAL_GROUP_CONTENT_CLASS, REQUEST_OPERATIONAL_GUTTER_CLASS, 'mt-6 w-full')}
   hidden={listed.length === 0}
   data-request-background-group={group.id}
-  data-chat-search-disclosure-id={'group:' + key}
+  data-chat-search-disclosure-id={backgroundUpdatesGroupDisclosureId(groupId)}
   data-chat-search-expanded={open && group.wakes.every((wake) => expandedIds.includes(wake.id))}
   use:searchDisclosureEvents={{
     onExpand: () => {

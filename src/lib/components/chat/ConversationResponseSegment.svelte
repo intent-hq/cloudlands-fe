@@ -13,6 +13,7 @@
   import { animatedHeight } from '$lib/motion';
   import { turnWindowDurationMs } from './turn-fold';
   import { PINNED_PROMPT_BAND_CLASS } from './user-message-surface';
+  import { responseDisclosurePath } from './chat-search-disclosure';
 
   let {
     responseKey,
@@ -73,12 +74,13 @@
   } = $props();
 
   const panel = useOperationalPanel();
+  const disclosurePath = $derived(responseDisclosurePath(responseKey));
   const saved = $derived(
     panel.state<{
       expanded?: boolean;
       searchOwnsExpansion?: boolean;
       override?: 'automatic' | 'expanded-live' | 'expanded-completed' | 'collapsed';
-    }>(`response:${responseKey}`, () => ({})),
+    }>(disclosurePath, () => ({})),
   );
   // Inside an opened update card the card is the disclosure: show the work with no second one.
   const flatInUpdate = untrack(() => isInsideOpenedUpdateBody());
@@ -349,7 +351,7 @@
         {expandRequest}
         {activityStartedAt}
         activityDurationMs={overrideDurationMs ?? completedDuration}
-        searchPath={`response:${responseKey}`}
+        searchPath={disclosurePath}
         externalContent
         externalDetailsId={detailsId}
         {contentElement}

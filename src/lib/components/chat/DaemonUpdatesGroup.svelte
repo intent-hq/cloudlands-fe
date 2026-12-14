@@ -26,7 +26,12 @@
   import { formatInteger, formatTime } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
   import { safeDisclosureTransition } from './disclosure-motion';
-  import { searchDisclosureEvents } from './chat-search-disclosure';
+  import {
+    backgroundUpdateSectionDisclosureId,
+    backgroundUpdatesGroupDisclosureId,
+    backgroundUpdatesGroupPath,
+    searchDisclosureEvents,
+  } from './chat-search-disclosure';
   import { useOperationalPanel } from './operational-panel.svelte';
   import { formatUpdateSenders } from './event-wake-summary';
   import {
@@ -77,7 +82,8 @@
   } = $props();
 
   const panel = useOperationalPanel();
-  const key = 'request-background:' + untrack(() => item.id);
+  const groupId = untrack(() => item.id);
+  const key = backgroundUpdatesGroupPath(groupId);
   const saved = untrack(() => panel.state<DisclosureState>(key, () => ({})));
   provideOpenedUpdateBody();
   const id = $props.id();
@@ -218,7 +224,7 @@
   }
 
   function disclosureId(sectionId: string) {
-    return `group:${key}:${sectionId}`;
+    return backgroundUpdateSectionDisclosureId(groupId, sectionId);
   }
 
   function expandForSearch(sectionId: string) {
@@ -295,7 +301,7 @@
   hidden={item.visibleUpdateCount === 0 && !hasLiveSection}
   data-request-background-group={item.id}
   data-daemon-updates-group=""
-  data-chat-search-disclosure-id={'group:' + key}
+  data-chat-search-disclosure-id={backgroundUpdatesGroupDisclosureId(groupId)}
   data-chat-search-expanded={open &&
     listedHeaders.length > 0 &&
     listedHeaders.every((section) => single || expandedIds.includes(section.id))}

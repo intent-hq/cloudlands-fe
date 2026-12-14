@@ -21,6 +21,11 @@ import {
 import { groupMessageBlocks } from './operational-run-collapse';
 import { prepareMessageBlocks, renderedBlockText } from './prepare-message-blocks';
 import { deriveTurnFold, TURN_FOLD_DISCLOSURE_ID } from './turn-fold';
+import {
+  AUTOMATIC_DISCLOSURE_ID,
+  groupDisclosureId,
+  thinkingDisclosureId,
+} from './chat-search-disclosure';
 
 export interface ChatSearchOptions {
   /** Mirror the renderer's collapsed tool runs so block paths match the DOM. */
@@ -65,7 +70,7 @@ function buildMessageSearchBlocks(
         blockPath: '',
         disclosurePath:
           getAgentMessageAttribution(message.metadata) || getAutomatedWakePresentation(message)
-            ? ['automatic']
+            ? [AUTOMATIC_DISCLOSURE_ID]
             : [],
         text: parseSuggestedPrompts(getUserMessagePreviewText(message, ownerPrincipalId))
           .cleanedContent,
@@ -103,7 +108,7 @@ function buildMessageSearchBlocks(
       return;
     }
     if (block.type === 'thinking') {
-      addText(renderedBlockText(block), path, [`thinking:${path}`]);
+      addText(renderedBlockText(block), path, [thinkingDisclosureId(path)]);
       return;
     }
     if (block.type !== 'content_group') return;
@@ -116,7 +121,7 @@ function buildMessageSearchBlocks(
           addText(
             getStandaloneToolResultPresentation(child).searchableText,
             chatSearchBlockPath(blockIndex, childIndex),
-            [`group:${path}`],
+            [groupDisclosureId(path)],
           );
           return;
         }
@@ -125,7 +130,7 @@ function buildMessageSearchBlocks(
             renderedBlockText(child),
             chatSearchBlockPath(blockIndex, childIndex),
             child.type === 'thinking'
-              ? [`thinking:${chatSearchBlockPath(blockIndex, childIndex)}`]
+              ? [thinkingDisclosureId(chatSearchBlockPath(blockIndex, childIndex))]
               : [],
           );
         }
@@ -134,7 +139,7 @@ function buildMessageSearchBlocks(
     }
     if (block.isReasoningPhase) {
       const rendersInline = shouldRenderResponseGroupInline(block);
-      const disclosurePath = rendersInline ? [] : [`group:${path}`];
+      const disclosurePath = rendersInline ? [] : [groupDisclosureId(path)];
       block.children.forEach((child, childIndex) => {
         const childPath = chatSearchBlockPath(blockIndex, childIndex);
         if (child.type === 'tool_result') {
@@ -155,13 +160,13 @@ function buildMessageSearchBlocks(
     block.children.forEach((child, childIndex) => {
       const childPath = chatSearchBlockPath(blockIndex, childIndex);
       if (child.type === 'text') {
-        addText(renderedBlockText(child), childPath, [`group:${path}`]);
+        addText(renderedBlockText(child), childPath, [groupDisclosureId(path)]);
       } else if (
         child.type === 'tool_result' &&
         isStandaloneToolResult(toolResultClassification, child)
       ) {
         addText(getStandaloneToolResultPresentation(child).searchableText, childPath, [
-          `group:${path}`,
+          groupDisclosureId(path),
         ]);
       }
     });
