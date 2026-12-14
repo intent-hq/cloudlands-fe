@@ -666,6 +666,7 @@
   >
     {#each sections as section (section.key)}
       {@const expanded = Boolean(needle) || !collapsed.includes(section.key)}
+      {@const hasHiddenUnread = !expanded && section.rows.some((row) => row.waiting)}
       <div
         class="relative rounded-md"
         use:labelDrop={section}
@@ -680,8 +681,10 @@
           onclick={() => toggleSection(section.key)}
         >
           <Fa icon={faChevronRight} size="xs" class={expanded ? 'rotate-90' : ''} />
-          <span class="truncate">{section.label}</span>
-          {#if !expanded && section.rows.some((row) => row.waiting)}<span
+          <span class="truncate {hasHiddenUnread ? 'font-bold text-foreground' : ''}">
+            {section.label}
+          </span>
+          {#if hasHiddenUnread}<span
               class="ml-auto size-1.5 rounded-full bg-foreground"
             ></span>{/if}
         </Button>
