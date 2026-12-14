@@ -67,7 +67,7 @@ import {
   markChatSubscriptionAcquiring,
   setReplayableChatSnapshot,
 } from '$features/agent/utils/chat-subscription-registry';
-import { chatReadSaga } from './chat-read-saga';
+import { chatReadSaga, MAX_CONCURRENT_BLOCK_HYDRATIONS } from './chat-read-saga';
 
 const WS = 'ws-chat';
 const AGENT = 'agent-chat';
@@ -901,6 +901,47 @@ describe('chatReadSaga lazy block hydration (§5.5 slim → agent.getMessageBloc
     const cached = run.chat().byAgentId[AGENT]?.hydratedBlocks;
     expect(cached?.[hydratedBlockKey('msg-1', 'msg-1:0')]).toMatchObject({ status: 'loaded' });
     expect(cached?.[hydratedBlockKey('msg-2', 'msg-2:1')]).toMatchObject({ status: 'loaded' });
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
+  it('bounds concurrent block hydrations to MAX_CONCURRENT_BLOCK_HYDRATIONS', async () => {
+    const resolvers: Array<() => void> = [];
+    let inFlight = 0;
+    let peakInFlight = 0;
+    mocks.getMessageBlock.mockImplementation((_agent, _msg, blockId) => {
+      inFlight += 1;
+      peakInFlight = Math.max(peakInFlight, inFlight);
+      return new Promise((resolve) => {
+        resolvers.push(() => {
+          inFlight -= 1;
+          resolve({ type: 'tool_result', id: blockId, output: `body-${blockId}` });
+        });
+      });
+    });
+
+    const total = MAX_CONCURRENT_BLOCK_HYDRATIONS * 2 + 3;
+    const run = harness();
+    for (let i = 0; i < total; i++) {
+      run.dispatch(messageBlockHydrationRequested(AGENT, MSG, `${MSG}:${i}`));
+    }
+    await settle();
+
+    expect(peakInFlight).toBe(MAX_CONCURRENT_BLOCK_HYDRATIONS);
+    expect(mocks.getMessageBlock).toHaveBeenCalledTimes(MAX_CONCURRENT_BLOCK_HYDRATIONS);
+
+    while (resolvers.length > 0) {
+      const batch = resolvers.splice(0, resolvers.length);
+      for (const done of batch) done();
+      await settle();
+    }
+
+    expect(peakInFlight).toBe(MAX_CONCURRENT_BLOCK_HYDRATIONS);
+    expect(mocks.getMessageBlock).toHaveBeenCalledTimes(total);
+    const cached = run.chat().byAgentId[AGENT]?.hydratedBlocks;
+    for (let i = 0; i < total; i++) {
+      expect(cached?.[hydratedBlockKey(MSG, `${MSG}:${i}`)]).toMatchObject({ status: 'loaded' });
+    }
     run.task.cancel();
     await run.task.toPromise();
   });

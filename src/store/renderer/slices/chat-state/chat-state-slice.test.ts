@@ -2078,5 +2078,26 @@ describe('chatState selectors', () => {
       }
       expect(cached['msg-y|msg-y:last']).toMatchObject({ status: 'loading' });
     });
+
+    it('does not count in-flight loading entries toward eviction when earlier blocks settle', () => {
+      let state = initialState;
+      const total = MAX_HYDRATED_BLOCKS + 5;
+      for (let i = 0; i < total; i++) {
+        state = chatStateReducer(
+          state,
+          messageBlockHydrationRequested(AGENT, 'msg-z', `msg-z:${i}`),
+        );
+      }
+      for (let i = 0; i < 5; i++) {
+        state = chatStateReducer(
+          state,
+          messageBlockHydrated(AGENT, 'msg-z', `msg-z:${i}`, { type: 'text', text: `b${i}` }),
+        );
+      }
+      const cached = state.byAgentId[AGENT].hydratedBlocks!;
+      for (let i = 0; i < 5; i++) {
+        expect(cached[`msg-z|msg-z:${i}`]).toMatchObject({ status: 'loaded' });
+      }
+    });
   });
 });

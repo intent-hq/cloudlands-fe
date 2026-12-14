@@ -1563,11 +1563,19 @@
     mergeHydratedContent(message?.contentBlocks || [], hydrationMessageKey, $hydratedBlocks$),
   );
   // Offered only once the message is complete: while it streams, the live
-  // preview keeps growing and a loaded copy would go stale.
+  // preview keeps growing and a loaded copy would go stale. In collapsed
+  // condensed mode, skip omitted tool/thinking work blocks until the user
+  // expands the work disclosure so "Show full message" only fetches visible
+  // answer content.
   const cutBlockIds = $derived(
     isStreaming || message?.isStreaming === true
       ? []
-      : cutMessageBlockIds(message?.contentBlocks || [], hydrationMessageKey, $hydratedBlocks$),
+      : cutMessageBlockIds(message?.contentBlocks || [], hydrationMessageKey, $hydratedBlocks$, {
+          skipCollapsedWork: Boolean(
+            role === 'assistant' && responseActivity?.enabled && !responseActivity.expanded,
+          ),
+          reasoningAsText: Boolean(responseActivity?.reasoningAsText),
+        }),
   );
   const fullMessageLoading = $derived(
     isHydrationPending($hydratedBlocks$, hydrationMessageKey, cutBlockIds),

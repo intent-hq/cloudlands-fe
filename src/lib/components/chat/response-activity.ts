@@ -48,6 +48,7 @@ function persistentOutput(blocks: readonly RenderContentBlock[]): Set<ContentBlo
   const { standaloneResults } = classifyToolResults(blocks);
   return new Set(
     leaves(blocks).filter((block) => {
+      if (block.bodyOmitted === true) return false;
       if (block.type === 'tool_result') return standaloneResults.has(block);
       return !['text', 'thinking', 'tool_use', 'plan'].includes(block.type);
     }),

@@ -42,6 +42,21 @@ function isCutMessageBlock(block: ContentBlock): boolean {
   return block.textTruncated === true || block.bodyOmitted === true;
 }
 
+export interface CutMessageBlockOptions {
+  /** Omit collapsed work blocks (`tool_use`, `tool_result`, `thinking`) in condensed mode. */
+  skipCollapsedWork?: boolean;
+  /** When reasoning renders as prose rather than collapsed work, keep `thinking` blocks. */
+  reasoningAsText?: boolean;
+}
+
+function isCollapsedWorkBlock(block: ContentBlock, reasoningAsText: boolean): boolean {
+  return (
+    block.type === 'tool_use' ||
+    block.type === 'tool_result' ||
+    (block.type === 'thinking' && !reasoningAsText)
+  );
+}
+
 /**
  * Ids of the blocks the single-message bound cut (§5.5) that are not yet
  * loaded: text/thinking previews and omitted-block stubs. Empty for every
@@ -51,11 +66,15 @@ export function cutMessageBlockIds(
   content: ContentBlock[],
   messageId: string | undefined,
   hydrated: Record<string, HydratedBlockEntry> | undefined,
+  options?: CutMessageBlockOptions,
 ): string[] {
   if (!messageId) return [];
+  const skipCollapsedWork = options?.skipCollapsedWork === true;
+  const reasoningAsText = options?.reasoningAsText === true;
   const ids: string[] = [];
   for (const block of content) {
     if (!block || typeof block.id !== 'string' || !isCutMessageBlock(block)) continue;
+    if (skipCollapsedWork && isCollapsedWorkBlock(block, reasoningAsText)) continue;
     if (hydrated?.[hydratedBlockKey(messageId, block.id)]?.status === 'loaded') continue;
     ids.push(block.id);
   }
