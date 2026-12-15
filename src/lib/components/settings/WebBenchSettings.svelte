@@ -11,6 +11,7 @@
   import { m } from '$shared/paraglide/messages.js';
   let { onChange }: { onChange: () => void } = $props();
   const manager = webInstaller(() => onChange());
+  let pickerRevision = $state(0);
   let repositoryUrl = $state('');
   const { busy, failed, current, preview, installed, source } = $derived(manager);
   onMount(() => {
@@ -95,15 +96,20 @@
 </script>
 
 {#snippet zipPicker()}
-  <FileInput
-    id="web-view-zip"
-    accept=".zip"
-    disabled={busy}
-    onFilesChange={(files) => {
-      if (files?.[0]) void manager.inspect(files[0]);
-      else manager.clear();
-    }}
-  />
+  {#key pickerRevision}
+    <FileInput
+      id="web-view-zip"
+      accept=".zip"
+      disabled={busy}
+      onFilesChange={(files) => {
+        const file = files?.[0];
+        if (!file) return manager.clear();
+        // A native picker only reports a change when the selection differs.
+        pickerRevision++;
+        void manager.inspect(file);
+      }}
+    />
+  {/key}
 {/snippet}
 <SettingsForm
   {schema}
