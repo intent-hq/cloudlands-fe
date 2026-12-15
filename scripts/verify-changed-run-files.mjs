@@ -65,18 +65,42 @@ export async function runUnitFileBatches(batches, { cwd = process.cwd(), startVi
     const isLast = index === batches.length - 1;
     // Absolute filters keep each selection to its intended file.
     const filters = batch.files.map((file) => resolve(cwd, file));
-    process.exitCode = 0;
-    const ctx = await startVitest('test', filters, { ...batch.options, watch: false, run: true });
-    if (process.exitCode && process.exitCode !== 0) failed = true;
-    const cancelled = !!ctx.isCancelling;
-    if (!ctx.shouldKeepServer()) {
-      // Only the final batch may call ctx.exit(): Vitest's exit() starts an
-      // uncancelled teardownTimeout that calls process.exit() and would kill a
-      // later batch mid-run.
-      if (isLast && !cancelled) await ctx.exit();
-      else await ctx.close();
+    // Vitest applies VITEST_MAX_WORKERS after fileParallelism: false, so pin it
+    // to 1 around single-worker batches and restore the prior env afterward.
+    const singleWorker = isSingleWorkerOption(batch.options);
+    const hadMaxWorkersEnv = Object.prototype.hasOwnProperty.call(
+      process.env,
+      'VITEST_MAX_WORKERS',
+    );
+    const prevMaxWorkersEnv = process.env.VITEST_MAX_WORKERS;
+    if (singleWorker) process.env.VITEST_MAX_WORKERS = '1';
+    try {
+      // Leave exitCode undefined so Vitest's signal cleanup handler sets
+      // 128 + signal on SIGINT/SIGTERM instead of preserving a pre-assigned 0.
+      process.exitCode = undefined;
+      const ctx = await startVitest('test', filters, { ...batch.options, watch: false, run: true });
+      if (process.exitCode && process.exitCode !== 0) failed = true;
+      const cancelled = !!ctx.isCancelling;
+      if (!ctx.shouldKeepServer()) {
+        // Only the final batch may call ctx.exit(): Vitest's exit() starts an
+        // uncancelled teardownTimeout that calls process.exit() and would kill a
+        // later batch mid-run. Restore any prior-batch failure before ctx.exit()
+        // so a teardownTimeout exit still exits non-zero, without clobbering
+        // signal exit codes such as 130 or 143.
+        if (isLast && !cancelled) {
+          if (failed && (process.exitCode == null || process.exitCode === 0)) process.exitCode = 1;
+          await ctx.exit();
+        } else {
+          await ctx.close();
+        }
+      }
+      if (cancelled) break;
+    } finally {
+      if (singleWorker) {
+        if (hadMaxWorkersEnv) process.env.VITEST_MAX_WORKERS = prevMaxWorkersEnv;
+        else delete process.env.VITEST_MAX_WORKERS;
+      }
     }
-    if (cancelled) break;
   }
   return failed;
 }
@@ -101,7 +125,7 @@ if (isDirectRun) {
     }
     const batches = planUnitFileBatches(files, options);
     const failed = await runUnitFileBatches(batches, { cwd: process.cwd(), startVitest });
-    if (failed) process.exitCode = 1;
+    if (failed && (process.exitCode == null || process.exitCode === 0)) process.exitCode = 1;
   } catch (error) {
     console.error(error);
     if (process.exitCode == null || process.exitCode === 0) process.exitCode = 1;

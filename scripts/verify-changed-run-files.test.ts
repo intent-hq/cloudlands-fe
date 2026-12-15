@@ -71,11 +71,15 @@ describe('verify-changed-run-files', () => {
   it('closes intermediate Vitest instances with close() and exits only on the final batch while preserving failure status', async () => {
     const events: string[] = [];
     const savedExitCode = process.exitCode;
+    const savedEnv = process.env.VITEST_MAX_WORKERS;
+    process.env.VITEST_MAX_WORKERS = '4';
     try {
       const startVitest = vi
         .fn()
         .mockImplementationOnce(async (_mode, filters, opts) => {
-          events.push(`start:1:${filters.length}:maxWorkers=${opts.maxWorkers ?? 'default'}`);
+          events.push(
+            `start:1:${filters.length}:maxWorkers=${opts.maxWorkers ?? 'default'}:env=${process.env.VITEST_MAX_WORKERS}:exitCode=${String(process.exitCode)}`,
+          );
           process.exitCode = 1;
           return {
             isCancelling: false,
@@ -89,7 +93,9 @@ describe('verify-changed-run-files', () => {
           };
         })
         .mockImplementationOnce(async (_mode, filters, opts) => {
-          events.push(`start:2:${filters.length}:maxWorkers=${opts.maxWorkers}`);
+          events.push(
+            `start:2:${filters.length}:maxWorkers=${opts.maxWorkers}:env=${process.env.VITEST_MAX_WORKERS}:exitCode=${String(process.exitCode)}`,
+          );
           return {
             isCancelling: false,
             shouldKeepServer: () => false,
@@ -97,7 +103,7 @@ describe('verify-changed-run-files', () => {
               events.push('close:2');
             },
             exit: async () => {
-              events.push('exit:2');
+              events.push(`exit:2:exitCode=${String(process.exitCode)}`);
             },
           };
         });
@@ -108,12 +114,51 @@ describe('verify-changed-run-files', () => {
       );
 
       expect(failed).toBe(true);
+      expect(process.env.VITEST_MAX_WORKERS).toBe('4');
       expect(events).toEqual([
-        'start:1:1:maxWorkers=default',
+        'start:1:1:maxWorkers=default:env=4:exitCode=undefined',
         'close:1',
-        'start:2:1:maxWorkers=1',
-        'exit:2',
+        'start:2:1:maxWorkers=1:env=1:exitCode=undefined',
+        'exit:2:exitCode=1',
       ]);
+    } finally {
+      process.exitCode = savedExitCode;
+      if (savedEnv === undefined) delete process.env.VITEST_MAX_WORKERS;
+      else process.env.VITEST_MAX_WORKERS = savedEnv;
+    }
+  });
+
+  it('preserves signal exit codes instead of overwriting them with 1', async () => {
+    const savedExitCode = process.exitCode;
+    try {
+      const startVitest = vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          process.exitCode = 1;
+          return {
+            isCancelling: false,
+            shouldKeepServer: () => false,
+            close: async () => {},
+            exit: async () => {},
+          };
+        })
+        .mockImplementationOnce(async () => {
+          process.exitCode = 143;
+          return {
+            isCancelling: true,
+            shouldKeepServer: () => false,
+            close: async () => {},
+            exit: async () => {},
+          };
+        });
+
+      const failed = await runUnitFileBatches(
+        planUnitFileBatches(['src/a.test.ts', BUDGET_SUITE], { config: 'vitest.config.ts' }),
+        { cwd: '/repo', startVitest },
+      );
+
+      expect(failed).toBe(true);
+      expect(process.exitCode).toBe(143);
     } finally {
       process.exitCode = savedExitCode;
     }

@@ -686,7 +686,9 @@ it('runs serially', async () => {
     write(budget2, budgetSuiteSource(budget2));
 
     // Related lane with a regular file plus both full-app suites: both budget suites must
-    // run strictly one at a time after the parallel batch, and every file gets a passing receipt.
+    // run strictly one at a time after the parallel batch even when VITEST_MAX_WORKERS=2
+    // is inherited, and every file gets a passing receipt.
+    vi.stubEnv('VITEST_MAX_WORKERS', '2');
     const related = await verify(root, ['src/a.ts']);
     expect(related.error).toBeUndefined();
     expect(related.coverage?.complete).toBe(true);
