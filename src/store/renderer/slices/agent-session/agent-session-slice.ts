@@ -1938,6 +1938,16 @@ export const seedHistoryAround = createAction<
   [agentId: string, messages: AgentMessage[], startOrdinalEstimate?: number]
 >('agentSessions/seedHistoryAround');
 
+/**
+ * O(1) fast path for a pure in-place update of an already-present streaming
+ * assistant row (same id, role, streaming state, seq, appMessageId, and
+ * turnNumber). Boundary frames (new/removed rows, user echoes, terminal frames,
+ * cap-overflowing appends) continue through `replaceMessages`.
+ */
+export const patchStreamingMessage = createAction<[agentId: string, message: AgentMessage]>(
+  'agentSessions/patchStreamingMessage',
+);
+
 /** Drop an agent's scrollback history segment entirely. */
 export const clearHistorySegment = createAction<[agentId: string]>(
   'agentSessions/clearHistorySegment',
@@ -1988,6 +1998,47 @@ agentSessionReducer.with(updateMessage, (state, { payload: [agentId, messageId, 
   if (shallowEqual(nextMessage, session.messages[index])) return state;
   const nextMessages = session.messages.slice();
   nextMessages[index] = nextMessage;
+  return setSession(state, agentId, { ...session, messages: nextMessages });
+});
+agentSessionReducer.with(patchStreamingMessage, (state, { payload: [agentId, incoming] }) => {
+  const session = getSession(state, agentId);
+  if (!session) return state;
+  const normalized = normalizeAgentMessage(incoming);
+  if (
+    normalized.role !== 'assistant' ||
+    normalized.isStreaming !== true ||
+    normalized.streamingComplete === true ||
+    normalized.provisional === true
+  ) {
+    return state;
+  }
+  const messages = session.messages;
+  let index = messages.length - 1;
+  if (index >= 0 && messages[index].id !== normalized.id) {
+    index = -1;
+    for (let i = messages.length - 2; i >= 0; i--) {
+      if (messages[i].id === normalized.id) {
+        index = i;
+        break;
+      }
+    }
+  }
+  if (index === -1) return state;
+  const existing = messages[index];
+  if (
+    existing.role !== 'assistant' ||
+    existing.isStreaming !== true ||
+    existing.streamingComplete === true ||
+    existing.provisional === true ||
+    existing.seq !== normalized.seq ||
+    existing.appMessageId !== normalized.appMessageId ||
+    existing.turnNumber !== normalized.turnNumber
+  ) {
+    return state;
+  }
+  if (existing === normalized || shallowEqual(existing, normalized)) return state;
+  const nextMessages = messages.slice();
+  nextMessages[index] = normalized;
   return setSession(state, agentId, { ...session, messages: nextMessages });
 });
 agentSessionReducer.with(replaceMessages, (state, { payload: [agentId, messages] }) => {

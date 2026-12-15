@@ -6,6 +6,7 @@ import {
   hasNearDuplicateAssistantContent,
   insertAgentMessageWithDedup,
   mergeAgentSessionMessagesWithPolicy,
+  normalizeAgentMessage,
   replaceAgentMessageByIdWithDedup,
 } from '../message-dedup';
 
@@ -710,5 +711,200 @@ describe('authoritative recovery-source identities', () => {
       recovered.id,
       direct.id,
     ]);
+  });
+});
+
+describe('normalizeAgentMessage identity preservation & dedup memoization', () => {
+  it('returns already-normalized messages by reference without adding undefined legacy keys', () => {
+    const modern = makeAssistant('msg_norm_1', 'hello');
+    const result = normalizeAgentMessage(modern);
+    expect(result).toBe(modern);
+    expect('toolCalls' in result).toBe(false);
+    expect('toolResults' in result).toBe(false);
+
+    const withStringLegacy: AgentMessage = {
+      ...modern,
+      toolCalls: [
+        {
+          id: 'tc-1',
+          name: 'read',
+          arguments: {},
+          timestamp: '2024-01-01T00:00:00.000Z',
+        },
+      ],
+      toolResults: [
+        {
+          toolCallId: 'tc-1',
+          content: 'ok',
+          timestamp: '2024-01-01T00:00:01.000Z',
+        },
+      ],
+    };
+    expect(normalizeAgentMessage(withStringLegacy)).toBe(withStringLegacy);
+  });
+
+  it('allocates and normalizes only when Date instances are present', () => {
+    const date = new Date('2024-01-01T00:00:00.000Z');
+    const withDateTimestamp = makeAssistant('msg_date_1', 'hello', {
+      timestamp: date as unknown as string,
+    });
+    const normalized = normalizeAgentMessage(withDateTimestamp);
+    expect(normalized).not.toBe(withDateTimestamp);
+    expect(normalized.timestamp).toBe('2024-01-01T00:00:00.000Z');
+    expect('toolCalls' in normalized).toBe(false);
+
+    const unchangedCall = {
+      id: 'tc-unchanged',
+      name: 'read',
+      arguments: {},
+      timestamp: '2024-01-01T00:00:00.000Z',
+    };
+    const dateCall = {
+      id: 'tc-date',
+      name: 'write',
+      arguments: {},
+      timestamp: date as unknown as string,
+    };
+    const withLegacyDate: AgentMessage = {
+      ...makeAssistant('msg_date_2', 'hello'),
+      toolCalls: [unchangedCall, dateCall],
+    };
+    const normalizedLegacy = normalizeAgentMessage(withLegacyDate);
+    expect(normalizedLegacy).not.toBe(withLegacyDate);
+    expect(normalizedLegacy.toolCalls?.[0]).toBe(unchangedCall);
+    expect(normalizedLegacy.toolCalls?.[1]).not.toBe(dateCall);
+    expect(normalizedLegacy.toolCalls?.[1].timestamp).toBe('2024-01-01T00:00:00.000Z');
+  });
+
+  it('memoizes computeMessageContentHash via WeakMap and avoids re-hashing unchanged messages across streaming ticks', () => {
+    let toolInputReads = 0;
+    const toolInput = {};
+    Object.defineProperty(toolInput, 'path', {
+      enumerable: true,
+      get() {
+        toolInputReads += 1;
+        return '/src/app.ts';
+      },
+    });
+    const settled = makeAssistant('msg_settled', '', {
+      timestamp: '2024-01-01T00:00:10.000Z',
+      contentBlocks: [
+        { type: 'text', text: 'x'.repeat(240) },
+        { type: 'tool_use', id: 'tu-1', name: 'read_file', input: toolInput },
+      ],
+    });
+    const streamingTick1 = makeAssistant('msg_live', 'y'.repeat(240), {
+      timestamp: '2024-01-01T00:00:15.000Z',
+      isStreaming: true,
+    });
+    const streamingTick2 = makeAssistant('msg_live', `${'y'.repeat(240)} more`, {
+      timestamp: '2024-01-01T00:00:15.000Z',
+      isStreaming: true,
+    });
+
+    // Even when settled & streaming are within 30s (triggering the near-dup candidate check),
+    // `settled` is hashed once and reused from WeakMap across ticks.
+    expect(deduplicateAgentMessages([settled, streamingTick1])).toHaveLength(2);
+    expect(deduplicateAgentMessages([settled, streamingTick2])).toHaveLength(2);
+    expect(computeMessageContentHash(settled)).toBe(computeMessageContentHash(settled));
+    expect(toolInputReads).toBe(1);
+  });
+
+  it('preserves near-duplicate assistant dedup parity for streaming/finalized and same-turn pairs', () => {
+    const base = 'Detailed explanation '.repeat(15); // > 300 chars
+    const streaming = makeAssistant('msg_stream_nd', base, {
+      timestamp: '2024-01-01T00:00:00.000Z',
+      isStreaming: true,
+    });
+    const finalized = makeAssistant('msg_final_nd', `${base} done.`, {
+      timestamp: '2024-01-01T00:00:05.000Z',
+      isStreaming: false,
+    });
+
+    // Both orderings collapse into the finalized row.
+    const forward = deduplicateAgentMessages([streaming, finalized]);
+    expect(forward).toHaveLength(1);
+    expect(forward[0].id).toBe('msg_final_nd');
+    expect(forward[0].isStreaming).toBe(false);
+
+    const reversed = deduplicateAgentMessages([finalized, streaming]);
+    expect(reversed).toHaveLength(1);
+    expect(reversed[0].id).toBe('msg_final_nd');
+    expect(reversed[0].isStreaming).toBe(false);
+
+    // Same explicit turnNumber collapses finalized near-duplicates.
+    const turnA = makeAssistant('msg_turn_a', base, {
+      timestamp: '2024-01-01T00:00:00.000Z',
+      turnNumber: 7,
+    });
+    const turnB = makeAssistant('msg_turn_b', `${base} extra.`, {
+      timestamp: '2024-01-01T00:00:04.000Z',
+      turnNumber: 7,
+    });
+    expect(deduplicateAgentMessages([turnA, turnB])).toHaveLength(1);
+
+    // Explicit different turnNumber never collapses.
+    const diffTurn = makeAssistant('msg_turn_other', `${base} extra.`, {
+      timestamp: '2024-01-01T00:00:04.000Z',
+      turnNumber: 8,
+    });
+    expect(deduplicateAgentMessages([turnA, diffTurn])).toHaveLength(2);
+  });
+
+  it('re-indexes surviving prevIdx when a streaming merge copies turnNumber onto a turn-less finalized row', () => {
+    const base = 'Detailed explanation '.repeat(15); // > 300 chars
+    const finalizedNoTurn = makeAssistant('msg_final_no_turn', base, {
+      timestamp: '2024-01-01T00:00:00.000Z',
+      isStreaming: false,
+    });
+    const streamingTurn7 = makeAssistant('msg_stream_t7', `${base} part`, {
+      timestamp: '2024-01-01T00:00:02.000Z',
+      isStreaming: true,
+      turnNumber: 7,
+    });
+    const finalizedTurn7 = makeAssistant('msg_final_t7', `${base} part!`, {
+      timestamp: '2024-01-01T00:00:04.000Z',
+      isStreaming: false,
+      turnNumber: 7,
+    });
+
+    const deduped = deduplicateAgentMessages([finalizedNoTurn, streamingTurn7, finalizedTurn7]);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].id).toBe('msg_final_no_turn');
+    expect(deduped[0].turnNumber).toBe(7);
+  });
+
+  it('inserts re-indexed prevIdx in ascending sorted order when the turn bucket already holds a higher index', () => {
+    const base = 'Detailed explanation '.repeat(15); // > 300 chars
+    const row0 = makeAssistant('msg_0', `${base} A`, {
+      timestamp: '2024-01-01T00:00:00.000Z',
+      isStreaming: false,
+    });
+    // Distinct finalized row already in turn 9 at index 1; does not merge with row0 at i=1 because row0 has no turnNumber.
+    const row1 = makeAssistant('msg_1', `${base} B`, {
+      timestamp: '2024-01-01T00:00:01.000Z',
+      isStreaming: false,
+      turnNumber: 9,
+      metadata: { source: 'row1' },
+    });
+    // Streaming row in turn 9 merges into row0 (index 0), giving row0 turnNumber 9 while index 1 is already in turn 9's bucket.
+    const row2 = makeAssistant('msg_2', `${base} A2`, {
+      timestamp: '2024-01-01T00:00:02.000Z',
+      isStreaming: true,
+      turnNumber: 9,
+    });
+    // Finalized row in turn 9 must visit index 0 before index 1 (matching O(N^2) ascending prevIdx order) and merge into msg_0, leaving msg_1 untouched.
+    const row3 = makeAssistant('msg_3', `${base} A3`, {
+      timestamp: '2024-01-01T00:00:03.000Z',
+      isStreaming: false,
+      turnNumber: 9,
+      metadata: { mergedFromRow3: true },
+    });
+
+    const deduped = deduplicateAgentMessages([row0, row1, row2, row3]);
+    expect(deduped.map((m) => m.id)).toEqual(['msg_0', 'msg_1']);
+    expect(deduped[0].turnNumber).toBe(9);
+    expect(deduped[0].metadata).toMatchObject({ mergedFromRow3: true });
+    expect(deduped[1].metadata).toEqual({ source: 'row1' });
   });
 });

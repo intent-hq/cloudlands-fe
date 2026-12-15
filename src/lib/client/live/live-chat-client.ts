@@ -119,6 +119,9 @@ export const SNAPSHOT_TIMEOUT_MS = 5_000;
  */
 export const INITIAL_RETRY_DELAY_MS = 1_000;
 
+/** @internal Frame coalescing window (~30Hz) for mid-stream live delta emits. */
+export const DELTA_COALESCE_MS = 33;
+
 /** Ceiling for the self-heal retry backoff. */
 const MAX_RETRY_DELAY_MS = 30_000;
 
@@ -324,35 +327,61 @@ function parseChatPush(method: string, params: unknown): ChatPush | null {
   return null;
 }
 
-/** Assistant message id carried by this content push, never returned raw to diagnostics. */
+function lastAssistantMessageId(messages: readonly AgentMessage[]): string | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role === 'assistant') return message.id;
+  }
+  return undefined;
+}
+
+function lastCondensedAssistantMessageId(
+  items: readonly CondensedTimelineItem[],
+): string | undefined {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item.kind === 'request' || item.kind === 'notice') {
+      if (item.message.role === 'assistant') return item.message.id;
+    } else if (item.kind === 'reply') {
+      const id = lastAssistantMessageId(item.messages);
+      if (id !== undefined) return id;
+    } else if (item.kind === 'updates' && item.liveSection) {
+      if (item.liveSection.message.role === 'assistant') return item.liveSection.message.id;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Cold-path fallback for non-applied matching pushes (`gap`, `stale`,
+ * `awaitingResnapshot`). Applied pushes derive correlation directly from the
+ * single reconciler parse without re-parsing wire payloads.
+ */
 function pushTurnCorrelation(push: ChatPush): string | undefined {
   if (push.kind === 'snapshot') {
     const condensed = normalizeCondensedTimelineSnapshot(push.snapshot);
-    const messages = condensed
-      ? flattenCondensedTimelineMessages(condensed.items)
-      : extractSnapshot(push.snapshot).messages;
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const message = messages[index];
-      if (message.role === 'assistant') return streamTurnCorrelation(message.id);
-    }
-    return undefined;
+    const id = condensed
+      ? lastCondensedAssistantMessageId(condensed.items)
+      : lastAssistantMessageId(extractSnapshot(push.snapshot).messages);
+    return streamTurnCorrelation(id);
   }
   if (push.kind === 'timeline_delta') {
     const delta = normalizeCondensedTimelineDelta(push.timelineDelta);
     if (!delta) return undefined;
-    const messages = flattenCondensedTimelineMessages(delta.items);
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const message = messages[index];
-      if (message.role === 'assistant') return streamTurnCorrelation(message.id);
-    }
-    return undefined;
+    return streamTurnCorrelation(lastCondensedAssistantMessageId(delta.items));
   }
-  const entities = [...(push.delta?.updated ?? []), ...(push.delta?.added ?? [])];
-  for (let index = entities.length - 1; index >= 0; index -= 1) {
-    // Diagnostics accept either encoding; transcript intake uses the snapshot echo.
-    const entity = parseDeltaEntity(entities[index], true);
-    if (entity && (entity.role === undefined || entity.role === 'assistant')) {
-      return streamTurnCorrelation(entity.messageId);
+  if (push.kind === 'delta' && push.delta) {
+    for (let index = push.delta.added.length - 1; index >= 0; index -= 1) {
+      const entity = parseDeltaEntity(push.delta.added[index], true);
+      if (entity && (entity.role === undefined || entity.role === 'assistant')) {
+        return streamTurnCorrelation(entity.messageId);
+      }
+    }
+    for (let index = push.delta.updated.length - 1; index >= 0; index -= 1) {
+      const entity = parseDeltaEntity(push.delta.updated[index], true);
+      if (entity && (entity.role === undefined || entity.role === 'assistant')) {
+        return streamTurnCorrelation(entity.messageId);
+      }
     }
   }
   return undefined;
@@ -532,8 +561,22 @@ export class ChatTranscriptReconciler {
   private lastLiveUpdatedMessages: AgentMessage[] = [];
   private lastTimelineDelta?: CondensedTimelineDelta;
   private lastCondensedEventKind?: 'snapshot' | 'timeline_delta' | 'live_delta';
+  private lastAppliedAssistantMessageId?: string;
+  private lastDeltaBarrier = false;
 
   constructor(private readonly expectedAgentId?: string) {}
+
+  isStreaming(): boolean {
+    return this.streaming;
+  }
+
+  lastTurnCorrelation(): string | undefined {
+    return streamTurnCorrelation(this.lastAppliedAssistantMessageId);
+  }
+
+  lastDeltaIsBarrier(): boolean {
+    return this.lastDeltaBarrier;
+  }
 
   /** Forget all state so the next snapshot rebuilds from scratch. */
   reset(): void {
@@ -555,8 +598,11 @@ export class ChatTranscriptReconciler {
     this.condensedNextToken = null;
     this.condensedResumed = undefined;
     this.condensedReplaceFromSeq = undefined;
+    this.lastLiveUpdatedMessages = [];
     this.lastTimelineDelta = undefined;
     this.lastCondensedEventKind = undefined;
+    this.lastAppliedAssistantMessageId = undefined;
+    this.lastDeltaBarrier = false;
   }
 
   /**
@@ -583,6 +629,7 @@ export class ChatTranscriptReconciler {
       if (!condensed) return 'invalid';
       const fingerprint = fingerprintSnapshot(raw);
       if (this.seeded && fingerprint === this.snapshotFingerprint && seq + 1 === this.expectedSeq) {
+        this.lastAppliedAssistantMessageId = lastAssistantMessageId(this.messages);
         return false;
       }
       this.snapshotFingerprint = fingerprint;
@@ -593,9 +640,11 @@ export class ChatTranscriptReconciler {
       this.condensedNextToken = condensed.nextToken;
       this.condensedResumed = condensed.resumed;
       this.condensedReplaceFromSeq = condensed.replaceFromSeq;
+      this.lastLiveUpdatedMessages = [];
       this.lastTimelineDelta = undefined;
       this.lastCondensedEventKind = 'snapshot';
       this.messages = flattenCondensedTimelineMessages(condensed.items);
+      this.lastAppliedAssistantMessageId = lastAssistantMessageId(this.messages);
       this.truncated = condensed.hasOlder;
       this.nextToken = condensed.nextToken;
       this.totalMessages = condensed.totalMessages;
@@ -616,6 +665,7 @@ export class ChatTranscriptReconciler {
     this.condensedNextToken = null;
     this.condensedResumed = undefined;
     this.condensedReplaceFromSeq = undefined;
+    this.lastLiveUpdatedMessages = [];
     this.lastTimelineDelta = undefined;
     this.lastCondensedEventKind = undefined;
     const progress =
@@ -637,10 +687,12 @@ export class ChatTranscriptReconciler {
       (seq + 1 === this.expectedSeq ||
         (seq === 0 && progress !== undefined && seq < this.expectedSeq))
     ) {
+      this.lastAppliedAssistantMessageId = lastAssistantMessageId(this.messages);
       return false;
     }
     this.snapshotFingerprint = fingerprint;
     this.messages = snap.messages;
+    this.lastAppliedAssistantMessageId = lastAssistantMessageId(this.messages);
     this.truncated = snap.truncated;
     this.nextToken = snap.nextToken;
     this.totalMessages = snap.totalMessages;
@@ -671,27 +723,43 @@ export class ChatTranscriptReconciler {
    * `"gap"` means seq jumped ahead or a delta arrived before any snapshot →
    * the caller should resnapshot.
    */
-  applyDelta(seq: number, delta: ChatDeltaPayload): 'applied' | 'stale' | 'gap' {
+  applyDelta(
+    seq: number,
+    delta: ChatDeltaPayload,
+    options?: { accumulateUpdatedMessages?: boolean },
+  ): 'applied' | 'stale' | 'gap' {
     if (!this.seeded || seq > this.expectedSeq) return 'gap';
     if (seq < this.expectedSeq) return 'stale';
     let sawTerminal = false;
     let sawUpsert = false;
     let sawSteer = false;
+    let sawNonAssistant = false;
+    let lastAddedAssistantId: string | undefined;
+    let lastUpdatedAssistantId: string | undefined;
     const touchedMessageIds = new Set<string>();
-    for (const raw of [...delta.added, ...delta.updated]) {
-      const entity = parseDeltaEntity(raw, this.incremental);
-      if (!entity) continue;
-      this.upsertBlock(entity);
-      touchedMessageIds.add(entity.messageId);
-      // Persisted user/system/tool rows also carry streamingComplete (§7.1),
-      // but only assistant entities describe turn activity.
-      if (entity.role === undefined || entity.role === 'assistant') {
-        sawUpsert = true;
-        if (entity.streamingComplete) sawTerminal = true;
-      } else if (entity.role === 'user' && entity.metadata?.delivery === 'steer') {
-        sawSteer = true;
+    const applyEntityList = (list: unknown[], isAdded: boolean) => {
+      for (let i = 0; i < list.length; i++) {
+        const entity = parseDeltaEntity(list[i], this.incremental);
+        if (!entity) continue;
+        this.upsertBlock(entity);
+        touchedMessageIds.add(entity.messageId);
+        // Persisted user/system/tool rows also carry streamingComplete (§7.1),
+        // but only assistant entities describe turn activity.
+        if (entity.role === undefined || entity.role === 'assistant') {
+          sawUpsert = true;
+          if (isAdded) lastAddedAssistantId = entity.messageId;
+          else lastUpdatedAssistantId = entity.messageId;
+          if (entity.streamingComplete) sawTerminal = true;
+        } else {
+          sawNonAssistant = true;
+          if (entity.role === 'user' && entity.metadata?.delivery === 'steer') {
+            sawSteer = true;
+          }
+        }
       }
-    }
+    };
+    applyEntityList(delta.added, true);
+    applyEntityList(delta.updated, false);
     if (delta.removedIds.length > 0) {
       const removed = new Set(delta.removedIds);
       this.messages = this.messages.map((m) => {
@@ -716,13 +784,21 @@ export class ChatTranscriptReconciler {
         (message) => message.role === 'assistant' && message.isStreaming === true,
       );
     } else if (sawUpsert) this.streaming = true;
+    this.lastAppliedAssistantMessageId = lastAddedAssistantId ?? lastUpdatedAssistantId;
+    this.lastDeltaBarrier =
+      sawTerminal || sawSteer || sawNonAssistant || delta.removedIds.length > 0;
     if (this.condensedMode) {
       let nextItems = this.condensedItems;
-      const updatedMessages: AgentMessage[] = [];
+      const updatedMessages: AgentMessage[] =
+        options?.accumulateUpdatedMessages && this.lastLiveUpdatedMessages.length > 0
+          ? this.lastLiveUpdatedMessages.slice()
+          : [];
       for (const messageId of touchedMessageIds) {
         const updated = this.messages.find((m) => m.id === messageId);
         if (updated) {
-          updatedMessages.push(updated);
+          const existingIdx = updatedMessages.findIndex((m) => m.id === updated.id);
+          if (existingIdx >= 0) updatedMessages[existingIdx] = updated;
+          else updatedMessages.push(updated);
           nextItems = applyLiveMessageToCondensedItems(
             nextItems,
             updated,
@@ -767,6 +843,7 @@ export class ChatTranscriptReconciler {
     this.lastTimelineDelta = delta;
     this.lastLiveUpdatedMessages = [];
     this.lastCondensedEventKind = 'timeline_delta';
+    this.lastAppliedAssistantMessageId = lastCondensedAssistantMessageId(delta.items);
     this.messages = flattenCondensedTimelineMessages(this.condensedItems);
     this.truncated = spliced.hasOlder;
     this.nextToken = spliced.nextToken;
@@ -1008,6 +1085,17 @@ export class LiveChatClient implements ChatClient {
     // reporting `delayed` (no connecting/awaiting-snapshot flap) until a
     // snapshot hydrates the transcript.
     let retrying = false;
+    // Leading+trailing coalescing state for mid-stream live delta emits.
+    let deltaCoalesceTimer: ReturnType<typeof setTimeout> | undefined;
+    let pendingDeltaDiagnostic: StreamLifecycleDiagnostic | undefined;
+
+    const clearDeltaCoalesceTimer = (): void => {
+      if (deltaCoalesceTimer !== undefined) {
+        clearTimeout(deltaCoalesceTimer);
+        deltaCoalesceTimer = undefined;
+      }
+      pendingDeltaDiagnostic = undefined;
+    };
 
     const clearRetryTimer = (): void => {
       if (retryTimer !== undefined) {
@@ -1030,6 +1118,7 @@ export class LiveChatClient implements ChatClient {
       retryTimer = setTimeout(() => {
         retryTimer = undefined;
         if (disposed) return;
+        clearDeltaCoalesceTimer();
         // Reset like the other re-registration paths so the fresh
         // registration's seq-0 snapshot can never be stale-rejected
         // (hardening — hydration cancels the retry, so the reconciler is
@@ -1110,27 +1199,50 @@ export class LiveChatClient implements ChatClient {
       }
     };
 
+    const onDeltaCoalesceTimer = (): void => {
+      deltaCoalesceTimer = undefined;
+      if (disposed || pendingDeltaDiagnostic === undefined) {
+        pendingDeltaDiagnostic = undefined;
+        return;
+      }
+      const diagnostic = pendingDeltaDiagnostic;
+      pendingDeltaDiagnostic = undefined;
+      emit(diagnostic);
+      if (!disposed) {
+        deltaCoalesceTimer = setTimeout(onDeltaCoalesceTimer, DELTA_COALESCE_MS);
+      }
+    };
+
     const processPush = (push: ChatPush): void => {
       if (disposed) return;
-      const diagnostic = {
+      // Gate pre-ack buffering and foreign subscription rejection BEFORE any
+      // payload parsing or stream-lifecycle telemetry for unrelated channels.
+      if (subscriptionId === undefined) {
+        buffered.push(push);
+        if (buffered.length > MAX_BUFFERED_PUSHES) buffered.shift();
+        reportStreamLifecycle({
+          stage: 'subscription',
+          event: 'push',
+          subscriptionGeneration: generation,
+          transportGeneration,
+          pushKind: push.kind,
+          pushSeq: push.seq,
+          callbackResult: 'buffered',
+        });
+        return;
+      }
+      if (push.subscriptionId !== subscriptionId) {
+        return;
+      }
+      const makeDiagnostic = (turnCorrelation: string | undefined) => ({
         stage: 'subscription' as const,
         event: 'push',
-        turnCorrelation: pushTurnCorrelation(push),
+        turnCorrelation,
         subscriptionGeneration: generation,
         transportGeneration,
         pushKind: push.kind,
         pushSeq: push.seq,
-      };
-      if (subscriptionId === undefined) {
-        buffered.push(push);
-        if (buffered.length > MAX_BUFFERED_PUSHES) buffered.shift();
-        reportStreamLifecycle({ ...diagnostic, callbackResult: 'buffered' });
-        return;
-      }
-      if (push.subscriptionId !== subscriptionId) {
-        reportStreamLifecycle({ ...diagnostic, callbackResult: 'ignored' });
-        return;
-      }
+      });
       if (push.kind === 'snapshot') {
         awaitingResnapshot = false;
         clearSnapshotTimer();
@@ -1152,7 +1264,9 @@ export class LiveChatClient implements ChatClient {
           resnapshot();
           return;
         }
+        const diagnostic = makeDiagnostic(reconciler.lastTurnCorrelation());
         if (applied) {
+          clearDeltaCoalesceTimer();
           const resetCache = resetCachedTranscript && resumed === undefined;
           resetCachedTranscript = false;
           const reconcilerResult = sawSnapshot ? 'reset' : 'applied';
@@ -1171,6 +1285,7 @@ export class LiveChatClient implements ChatClient {
           resnapshot();
         }
       } else if (!awaitingResnapshot) {
+        const prevStreaming = reconciler.isStreaming();
         const outcome =
           push.kind === 'history'
             ? reconciler.applyHistory(push.seq, push.history)
@@ -1179,23 +1294,47 @@ export class LiveChatClient implements ChatClient {
               : reconciler.applyDelta(
                   push.seq,
                   push.delta ?? { added: [], updated: [], removedIds: [] },
+                  { accumulateUpdatedMessages: pendingDeltaDiagnostic !== undefined },
                 );
         if (outcome === 'applied') {
+          const diagnostic = {
+            ...makeDiagnostic(
+              push.kind === 'history' ? undefined : reconciler.lastTurnCorrelation(),
+            ),
+            reconcilerResult: 'applied' as const,
+          };
           if (push.kind === 'history') {
+            clearDeltaCoalesceTimer();
             // Progress during watchdog backoff makes that retry obsolete.
             // Keep resetCachedTranscript for any subsequent recovery snapshot.
             resetBackoff();
             setPhase('live');
             watchInitialHistory();
-          }
-          emit({ ...diagnostic, reconcilerResult: 'applied' }, push.kind === 'history');
-          if (
-            push.kind === 'history' &&
-            reconciler.transcript().initialHistory?.complete &&
-            markerRefreshPending
-          ) {
-            markerRefreshPending = false;
-            resnapshot();
+            emit(diagnostic, true);
+            if (reconciler.transcript().initialHistory?.complete && markerRefreshPending) {
+              markerRefreshPending = false;
+              resnapshot();
+            }
+          } else if (push.kind === 'timeline_delta') {
+            clearDeltaCoalesceTimer();
+            emit(diagnostic, false);
+          } else {
+            const nextStreaming = reconciler.isStreaming();
+            const isHardBarrier =
+              reconciler.lastDeltaIsBarrier() || (prevStreaming && !nextStreaming);
+            const isRisingEdge = !prevStreaming && nextStreaming;
+            if (isHardBarrier) {
+              clearDeltaCoalesceTimer();
+              emit(diagnostic, false);
+            } else if (isRisingEdge || deltaCoalesceTimer === undefined) {
+              clearDeltaCoalesceTimer();
+              emit(diagnostic, false);
+              if (!disposed) {
+                deltaCoalesceTimer = setTimeout(onDeltaCoalesceTimer, DELTA_COALESCE_MS);
+              }
+            } else {
+              pendingDeltaDiagnostic = diagnostic;
+            }
           }
         }
         // Sequence gap (or a delta before any snapshot): self-heal via a
@@ -1203,20 +1342,23 @@ export class LiveChatClient implements ChatClient {
         // Stale duplicates are ignored silently.
         else if (outcome === 'gap') {
           reportStreamLifecycle({
-            ...diagnostic,
+            ...makeDiagnostic(pushTurnCorrelation(push)),
             reconcilerResult: 'gap',
             callbackResult: 'not-invoked',
           });
           resnapshot();
         } else {
           reportStreamLifecycle({
-            ...diagnostic,
+            ...makeDiagnostic(pushTurnCorrelation(push)),
             reconcilerResult: 'stale',
             callbackResult: 'not-invoked',
           });
         }
       } else {
-        reportStreamLifecycle({ ...diagnostic, callbackResult: 'ignored' });
+        reportStreamLifecycle({
+          ...makeDiagnostic(pushTurnCorrelation(push)),
+          callbackResult: 'ignored',
+        });
       }
     };
 
@@ -1342,6 +1484,7 @@ export class LiveChatClient implements ChatClient {
 
     const restartRegistration = (): void => {
       awaitingResnapshot = true;
+      clearDeltaCoalesceTimer();
       // The gap registration IS the recovery: drop any pending self-heal
       // retry — and the prior ack's seq-0 ceiling, which could otherwise
       // still fire scheduleRetry() mid-recovery — so neither causes a
@@ -1360,9 +1503,17 @@ export class LiveChatClient implements ChatClient {
     };
 
     const off = onBackendNotification((n) => {
-      const push = parseChatPush(n.method, n.params);
-      if (push) {
-        processPush(push);
+      if (disposed) return;
+      if (n.method === 'subscription.push') {
+        if (
+          subscriptionId !== undefined &&
+          isRecord(n.params) &&
+          n.params.subscriptionId !== subscriptionId
+        ) {
+          return;
+        }
+        const push = parseChatPush(n.method, n.params);
+        if (push) processPush(push);
         return;
       }
       // The app's firehose already subscribes to these events. Read only the
@@ -1427,6 +1578,7 @@ export class LiveChatClient implements ChatClient {
       subscriptionId = undefined;
       awaitingResnapshot = false;
       buffered = [];
+      clearDeltaCoalesceTimer();
       clearSnapshotTimer();
       // The reconnect registration IS the recovery: drop any pending retry
       // and start the backoff schedule fresh.
@@ -1439,6 +1591,7 @@ export class LiveChatClient implements ChatClient {
 
     return () => {
       disposed = true;
+      clearDeltaCoalesceTimer();
       clearSnapshotTimer();
       clearRetryTimer();
       off();

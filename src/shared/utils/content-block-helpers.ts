@@ -35,10 +35,16 @@ function stableStringify(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
   const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj)
-    .filter((key) => obj[key] !== undefined)
-    .sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(obj[key])}`).join(',')}}`;
+  const keys = Object.keys(obj).sort();
+  const entries: string[] = [];
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const prop = obj[key];
+    if (prop !== undefined) {
+      entries.push(`${JSON.stringify(key)}:${stableStringify(prop)}`);
+    }
+  }
+  return `{${entries.join(',')}}`;
 }
 
 function simpleStringHash(value: string): string {
@@ -69,7 +75,9 @@ function sampledPayloadHash(value: string): string {
   return simpleStringHash(head + middle + tail);
 }
 
-export function getContentBlockFingerprint(block: ContentBlock): string | null {
+const contentBlockFingerprintCache = new WeakMap<ContentBlock, string | null>();
+
+function computeContentBlockFingerprint(block: ContentBlock): string | null {
   if (block.type === 'text' || block.type === 'thinking') {
     return getContentBlockText(block);
   }
@@ -94,4 +102,15 @@ export function getContentBlockFingerprint(block: ContentBlock): string | null {
     return `file:${block.mimeType ?? ''}:${block.fileName ?? ''}:${block.attachmentId ?? ''}`;
   }
   return getIdBackedContentBlockKey(block) ?? null;
+}
+
+export function getContentBlockFingerprint(block: ContentBlock): string | null {
+  if (block && typeof block === 'object') {
+    const cached = contentBlockFingerprintCache.get(block);
+    if (cached !== undefined) return cached;
+    const fingerprint = computeContentBlockFingerprint(block);
+    contentBlockFingerprintCache.set(block, fingerprint);
+    return fingerprint;
+  }
+  return computeContentBlockFingerprint(block);
 }

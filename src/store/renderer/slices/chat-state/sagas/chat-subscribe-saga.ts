@@ -163,6 +163,7 @@ import {
 import {
   bulkUpsertSessions,
   clearAllSessions,
+  patchStreamingMessage,
   removeSession,
   removeWorkspaceSessions,
   replaceMessages,
@@ -175,7 +176,6 @@ import {
   clearCurrentlyViewedAgent,
   markAgentAsViewed,
 } from '$store/renderer/slices/unread-tracking/unread-tracking-slice';
-import { deduplicateAgentMessages } from '$shared/utils/message-dedup';
 import { createLogger } from '$lib/utils/client-logger';
 import { isAgentDeletionPending } from '$features/agent/utils/pending-agent-deletions';
 import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
@@ -458,6 +458,80 @@ function isCurrentSubscription(
  * A local reconnect reset keeps unacknowledged optimistic user rows while
  * discarding the canonical cache; it does not assert a daemon invalidation.
  */
+function findInPlaceStreamingPatch(
+  previousTranscript: ChatTranscript | undefined,
+  transcript: ChatTranscript,
+  sessionMessages: AgentMessage[],
+  wasStreaming: boolean,
+  discardStoreOnly: boolean,
+  restoration: boolean,
+): AgentMessage | null {
+  if (
+    restoration ||
+    discardStoreOnly ||
+    !wasStreaming ||
+    !transcript.isStreaming ||
+    transcript.fromSnapshot === true ||
+    transcript.fromHistory === true ||
+    transcript.resumed !== undefined ||
+    transcript.resetCachedTranscript === true ||
+    !previousTranscript
+  ) {
+    return null;
+  }
+  const prevMessages = previousTranscript.messages;
+  const nextMessages = transcript.messages;
+  if (nextMessages.length === 0 || prevMessages.length !== nextMessages.length) {
+    return null;
+  }
+  let changedIndex = -1;
+  for (let i = 0; i < nextMessages.length; i++) {
+    if (prevMessages[i] !== nextMessages[i]) {
+      if (changedIndex !== -1) return null;
+      changedIndex = i;
+    }
+  }
+  if (changedIndex === -1) return null;
+  const prevRow = prevMessages[changedIndex];
+  const nextRow = nextMessages[changedIndex];
+  if (
+    prevRow.id !== nextRow.id ||
+    prevRow.role !== 'assistant' ||
+    nextRow.role !== 'assistant' ||
+    prevRow.isStreaming !== true ||
+    nextRow.isStreaming !== true ||
+    prevRow.streamingComplete === true ||
+    nextRow.streamingComplete === true ||
+    prevRow.provisional === true ||
+    nextRow.provisional === true ||
+    prevRow.seq !== nextRow.seq ||
+    prevRow.appMessageId !== nextRow.appMessageId ||
+    prevRow.turnNumber !== nextRow.turnNumber
+  ) {
+    return null;
+  }
+  let existing: AgentMessage | undefined;
+  for (let i = sessionMessages.length - 1; i >= 0; i--) {
+    if (sessionMessages[i].id === nextRow.id) {
+      existing = sessionMessages[i];
+      break;
+    }
+  }
+  if (
+    !existing ||
+    existing.role !== 'assistant' ||
+    existing.isStreaming !== true ||
+    existing.streamingComplete === true ||
+    existing.provisional === true ||
+    existing.seq !== nextRow.seq ||
+    existing.appMessageId !== nextRow.appMessageId ||
+    existing.turnNumber !== nextRow.turnNumber
+  ) {
+    return null;
+  }
+  return nextRow;
+}
+
 function* applyTranscript(
   coordinator: SubscriptionCoordinator,
   agentId: string,
@@ -465,6 +539,7 @@ function* applyTranscript(
   transcript: ChatTranscript,
   discardStoreOnly = false,
   restoration = false,
+  previousTranscript?: ChatTranscript,
 ): SagaGenerator<void> {
   const session = yield* selectAgentSession.effect(agentId);
   if (!isCurrentSubscription(coordinator, agentId, entry)) {
@@ -509,43 +584,14 @@ function* applyTranscript(
   // may predate a locally-started turn is not authoritative about liveness.
   const racesLocalStart = coordinator.locallyStartedTurns.has(agentId);
   if (session) {
-    const transcriptIds = new Set<string>();
-    for (const message of transcript.messages) {
-      if (typeof message.id === 'string') transcriptIds.add(message.id);
-      if (typeof message.appMessageId === 'string') transcriptIds.add(message.appMessageId);
-    }
-    const storeOnly = (session.messages ?? []).filter(
-      (message) =>
-        !(typeof message.id === 'string' && transcriptIds.has(message.id)) &&
-        !(typeof message.appMessageId === 'string' && transcriptIds.has(message.appMessageId)) &&
-        // Local reconnect recovery invalidates cached canonical history, not
-        // unacknowledged sends. A daemon reset still discards everything.
-        (!discardStoreOnly ||
-          (transcript.resetCachedTranscript === true &&
-            transcript.resumed !== false &&
-            message.role === 'user' &&
-            message.seq === undefined &&
-            typeof message.appMessageId === 'string')),
+    const inPlacePatch = findInPlaceStreamingPatch(
+      previousTranscript,
+      transcript,
+      session.messages ?? [],
+      entry.wasStreaming,
+      discardStoreOnly,
+      restoration,
     );
-    // A snapshot is the authoritative newest page with the in-flight turn
-    // MERGED INTO IT (§7.1), so a retained row the page does not cover cannot
-    // still be in flight — settle its streaming flags, exactly as the
-    // close-time teardown does (flags only; content is never touched).
-    // Otherwise a partial row evicted from the served window (the slim page
-    // budget re-mints `truncated` after the live-turn merge) keeps rendering
-    // as a live turn beside the daemon's real one, and the firehose cannot
-    // clear it while this registration is the sole writer.
-    // A snapshot racing a new local send cannot settle that send's optimistic
-    // rows. Keep this exemption until a new assistant identity appears; repeated
-    // snapshots of the older turn are not evidence of progress on the new turn.
-    const retained =
-      transcript.fromSnapshot === true && !restoration && !racesLocalStart && !protectsDaemonStart
-        ? storeOnly.map((message) => (claimsLiveness(message) ? settleStreaming(message) : message))
-        : storeOnly;
-    const merged =
-      retained.length === 0
-        ? transcript.messages
-        : deduplicateAgentMessages([...retained, ...transcript.messages]);
     if (isCurrentSubscription(coordinator, agentId, entry)) {
       // Hydration settlement restores the live transcript after a history read.
       // Re-observing that same evidence would invalidate the read and schedule
@@ -563,7 +609,53 @@ function* applyTranscript(
         );
         entry.lastObservedTranscript = transcript;
       }
-      yield* put(replaceMessages(agentId, merged));
+      if (inPlacePatch) {
+        yield* put(patchStreamingMessage(agentId, inPlacePatch));
+      } else {
+        const transcriptIds = new Set<string>();
+        for (const message of transcript.messages) {
+          if (typeof message.id === 'string') transcriptIds.add(message.id);
+          if (typeof message.appMessageId === 'string') transcriptIds.add(message.appMessageId);
+        }
+        const storeOnly = (session.messages ?? []).filter(
+          (message) =>
+            !(typeof message.id === 'string' && transcriptIds.has(message.id)) &&
+            !(
+              typeof message.appMessageId === 'string' && transcriptIds.has(message.appMessageId)
+            ) &&
+            // Local reconnect recovery invalidates cached canonical history, not
+            // unacknowledged sends. A daemon reset still discards everything.
+            (!discardStoreOnly ||
+              (transcript.resetCachedTranscript === true &&
+                transcript.resumed !== false &&
+                message.role === 'user' &&
+                message.seq === undefined &&
+                typeof message.appMessageId === 'string')),
+        );
+        // A snapshot is the authoritative newest page with the in-flight turn
+        // MERGED INTO IT (§7.1), so a retained row the page does not cover cannot
+        // still be in flight — settle its streaming flags, exactly as the
+        // close-time teardown does (flags only; content is never touched).
+        // Otherwise a partial row evicted from the served window (the slim page
+        // budget re-mints `truncated` after the live-turn merge) keeps rendering
+        // as a live turn beside the daemon's real one, and the firehose cannot
+        // clear it while this registration is the sole writer.
+        // A snapshot racing a new local send cannot settle that send's optimistic
+        // rows. Keep this exemption until a new assistant identity appears; repeated
+        // snapshots of the older turn are not evidence of progress on the new turn.
+        const retained =
+          transcript.fromSnapshot === true &&
+          !restoration &&
+          !racesLocalStart &&
+          !protectsDaemonStart
+            ? storeOnly.map((message) =>
+                claimsLiveness(message) ? settleStreaming(message) : message,
+              )
+            : storeOnly;
+        const merged =
+          retained.length === 0 ? transcript.messages : [...retained, ...transcript.messages];
+        yield* put(replaceMessages(agentId, merged));
+      }
     } else {
       reportSnapshotGuard(transcript, 'snapshot-dropped-superseded-mid-apply', 'ignored');
     }
@@ -866,6 +958,7 @@ function* handleSubscriptionEvent(
     if (event.transcript.isStreaming && !event.replayed && !event.transcript.fromHistory) {
       entry.activityVersion = (entry.activityVersion ?? 0) + 1;
     }
+    const previousTranscript = entry.lastTranscript;
     entry.hasEmitted = true;
     entry.lastTranscript = event.transcript;
     // Pre-session seq-0 race: `initializeChatRequested` starts this saga and
@@ -923,6 +1016,7 @@ function* handleSubscriptionEvent(
       event.transcript,
       discardStoreOnly,
       event.replayed === true,
+      previousTranscript,
     );
     if (event.transcript.condensedTimeline) {
       const condensedEvent = event.transcript.condensedTimeline;
