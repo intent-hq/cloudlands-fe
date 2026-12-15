@@ -89,6 +89,19 @@ describe('highlightAsync', () => {
     expect(highlightSpy).toHaveBeenCalledWith('[section]\nkey = "val"', { language: 'ini' });
   });
 
+  it('ignores inherited Object.prototype keys when normalizing fence languages', async () => {
+    const autoSpy = vi.spyOn(hljs, 'highlightAuto');
+
+    expect(normalizeHighlightLanguage('constructor')).toBe('constructor');
+    expect(normalizeHighlightLanguage('toString')).toBe('tostring');
+    expect(normalizeHighlightLanguage('valueOf')).toBe('valueof');
+    expect(normalizeHighlightLanguage('__proto__')).toBe('__proto__');
+
+    const html = await highlightAsync('<b>safe</b>', 'constructor');
+    expect(autoSpy).not.toHaveBeenCalled();
+    expect(html).toBe('&lt;b&gt;safe&lt;/b&gt;');
+  });
+
   it('falls back to escaped code when highlight.js throws', async () => {
     vi.spyOn(hljs, 'highlight').mockImplementation(() => {
       throw new Error('boom');

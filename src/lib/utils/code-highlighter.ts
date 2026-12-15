@@ -36,34 +36,34 @@ let highlightCacheChars = 0;
  * Strips fence info metadata after the first whitespace token and maps common
  * aliases that highlight.js does not register out of the box.
  */
-const LANGUAGE_ALIASES: Record<string, string> = {
-  svelte: 'xml',
-  vue: 'xml',
-  astro: 'xml',
-  tsx: 'typescript',
-  mts: 'typescript',
-  cts: 'typescript',
-  jsx: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  toml: 'ini',
-  jsonl: 'json',
-  jsonc: 'json',
-  ndjson: 'json',
-  env: 'ini',
-  dotenv: 'ini',
-  sh: 'bash',
-  zsh: 'bash',
-  shell: 'bash',
-  mdx: 'markdown',
-};
+const LANGUAGE_ALIASES = new Map<string, string>([
+  ['svelte', 'xml'],
+  ['vue', 'xml'],
+  ['astro', 'xml'],
+  ['tsx', 'typescript'],
+  ['mts', 'typescript'],
+  ['cts', 'typescript'],
+  ['jsx', 'javascript'],
+  ['mjs', 'javascript'],
+  ['cjs', 'javascript'],
+  ['toml', 'ini'],
+  ['jsonl', 'json'],
+  ['jsonc', 'json'],
+  ['ndjson', 'json'],
+  ['env', 'ini'],
+  ['dotenv', 'ini'],
+  ['sh', 'bash'],
+  ['zsh', 'bash'],
+  ['shell', 'bash'],
+  ['mdx', 'markdown'],
+]);
 
 /** @internal */
 export function normalizeHighlightLanguage(language: string | null | undefined): string {
   if (!language) return '';
   const token = language.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
   if (!token) return '';
-  return LANGUAGE_ALIASES[token] ?? token;
+  return LANGUAGE_ALIASES.get(token) ?? token;
 }
 
 // Keys embed the full code: values (highlighted HTML) are strictly larger

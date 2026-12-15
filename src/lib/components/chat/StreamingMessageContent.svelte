@@ -636,7 +636,7 @@
         {workspaceId}
         taskBlockRenderMode="content"
         chatImageThumbnails
-        skipVideoSplit
+        skipVideoSplit={isStreaming && isLastBlock}
         {media}
         onFileClick={(path, options) => handleOpenFile({ path, ...options })}
       />
@@ -651,7 +651,7 @@
         {workspaceId}
         taskBlockRenderMode="content"
         chatImageThumbnails
-        skipVideoSplit
+        skipVideoSplit={isStreaming && isLastBlock}
         {media}
         onFileClick={(path, options) => handleOpenFile({ path, ...options })}
       />

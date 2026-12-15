@@ -139,4 +139,50 @@ describe('agent video renderer routing', () => {
 
     expect(screen.getAllByTestId('chat-video-snapshot')).toHaveLength(1);
   });
+
+  it('enables MarkdownViewer video splitting for workspace-relative mp4 embeds once finalized', async () => {
+    const content = [block({ type: 'text', text: '![Demo](videos/demo.mp4)' })];
+
+    const MessageContent = (await import('../MessageContent.svelte')).default;
+    const staticView = render(MessageContent, {
+      props: {
+        content,
+        role: 'assistant',
+        workspaceId: 'workspace-1',
+      },
+    });
+    expect(
+      staticView.container
+        .querySelector('[data-testid="markdown-viewer"]')
+        ?.getAttribute('data-skip-video-split'),
+    ).toBe('false');
+    cleanup();
+
+    const StreamingMessageContent = (await import('../StreamingMessageContent.svelte')).default;
+    const streamingView = render(StreamingMessageContent, {
+      props: {
+        content,
+        role: 'assistant',
+        workspaceId: 'workspace-1',
+        isStreaming: true,
+      },
+    });
+    expect(
+      streamingView.container
+        .querySelector('[data-testid="markdown-viewer"]')
+        ?.getAttribute('data-skip-video-split'),
+    ).toBe('true');
+
+    await streamingView.rerender({
+      content,
+      role: 'assistant',
+      workspaceId: 'workspace-1',
+      isStreaming: false,
+    });
+    expect(
+      streamingView.container
+        .querySelector('[data-testid="markdown-viewer"]')
+        ?.getAttribute('data-skip-video-split'),
+    ).toBe('false');
+  });
 });

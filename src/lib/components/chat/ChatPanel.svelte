@@ -765,6 +765,7 @@
       messages: activeMessages,
       isStreaming: $agentSessionIsStreaming$,
       isActive,
+      agentId,
       snapshotSequence: $transcriptSnapshotMeta$?.seq,
     }),
   );

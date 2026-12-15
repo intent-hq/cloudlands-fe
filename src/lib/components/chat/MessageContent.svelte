@@ -524,7 +524,6 @@
         {workspaceId}
         taskBlockRenderMode="content"
         chatImageThumbnails
-        skipVideoSplit
         {media}
         onFileClick={(path, options) => handleOpenFile({ path, ...options })}
       />

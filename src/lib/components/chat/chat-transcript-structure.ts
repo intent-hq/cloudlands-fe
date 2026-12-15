@@ -21,6 +21,7 @@ export interface ChatTranscriptStructureInput {
   messages: readonly AgentMessage[];
   isStreaming: boolean;
   isActive: boolean;
+  agentId?: string;
   snapshotSequence?: number;
 }
 
@@ -137,6 +138,8 @@ function rebuildStructure(
 }
 
 export function createChatTranscriptStructureProjector() {
+  let initialized = false;
+  let previousAgentId: string | undefined;
   let previousMessages: readonly AgentMessage[] | null = null;
   let previousSnapshotSequence: number | undefined;
   let structure = EMPTY_STRUCTURE;
@@ -144,15 +147,17 @@ export function createChatTranscriptStructureProjector() {
   let tailContentDeferred = false;
 
   return (input: ChatTranscriptStructureInput): ChatTranscriptStructure => {
-    const { messages, isStreaming, isActive, snapshotSequence } = input;
+    const { messages, isStreaming, isActive, agentId, snapshotSequence } = input;
+    const agentChanged = !initialized || agentId !== previousAgentId;
     const snapshotReplaced = snapshotSequence !== previousSnapshotSequence;
-    if (!isActive) {
+    if (!isActive && !agentChanged) {
       inactiveUpdatePending ||= messages !== previousMessages || snapshotReplaced;
       previousMessages = messages;
       previousSnapshotSequence = snapshotSequence;
       return structure;
     }
     if (
+      !agentChanged &&
       messages === previousMessages &&
       !inactiveUpdatePending &&
       !snapshotReplaced &&
@@ -161,6 +166,7 @@ export function createChatTranscriptStructureProjector() {
       return structure;
     }
     if (
+      !agentChanged &&
       !inactiveUpdatePending &&
       !snapshotReplaced &&
       previousMessages &&
@@ -171,6 +177,8 @@ export function createChatTranscriptStructureProjector() {
       return structure;
     }
     structure = rebuildStructure(messages, structure.recomputeCount + 1, structure);
+    initialized = true;
+    previousAgentId = agentId;
     previousMessages = messages;
     previousSnapshotSequence = snapshotSequence;
     inactiveUpdatePending = false;

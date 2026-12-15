@@ -246,6 +246,51 @@ describe('chat transcript structural projection', () => {
     expect(finalized.userMessages).toBe(initial.userMessages);
     expect(finalized.lastAssistantMessageId).toBe('assistant-2');
   });
+
+  it('rebuilds on inactive initial mount and inactive agentId switch while freezing inactive deltas', () => {
+    const project = createChatTranscriptStructureProjector();
+    const agentAMessages = protocolTranscript.slice(0, 2);
+    const agentBMessages = protocolTranscript.slice(2);
+
+    const mountedInactive = project({
+      messages: agentAMessages,
+      isStreaming: false,
+      isActive: false,
+      agentId: 'agent-a',
+      snapshotSequence: 1,
+    });
+    expect(mountedInactive.recomputeCount).toBe(1);
+    expect(mountedInactive.structuralMessages).toBe(agentAMessages);
+    expect(mountedInactive.lastAssistantMessageId).toBe('assistant-1');
+
+    const agentADelta = [
+      agentAMessages[0],
+      {
+        ...agentAMessages[1],
+        contentBlocks: [{ type: 'text' as const, text: 'Inactive streaming delta' }],
+      },
+    ];
+    const frozenDelta = project({
+      messages: agentADelta,
+      isStreaming: true,
+      isActive: false,
+      agentId: 'agent-a',
+      snapshotSequence: 1,
+    });
+    expect(frozenDelta).toBe(mountedInactive);
+    expect(frozenDelta.recomputeCount).toBe(1);
+
+    const switchedInactive = project({
+      messages: agentBMessages,
+      isStreaming: false,
+      isActive: false,
+      agentId: 'agent-b',
+      snapshotSequence: 1,
+    });
+    expect(switchedInactive.recomputeCount).toBe(2);
+    expect(switchedInactive.structuralMessages).toBe(agentBMessages);
+    expect(switchedInactive.lastAssistantMessageId).toBe('assistant-2');
+  });
 });
 
 describe('createActiveTranscriptLatch', () => {
