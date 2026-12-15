@@ -12,12 +12,9 @@ import {
 import path from 'node:path';
 import { logger } from '../../shared/logger';
 
-type WorkspaceMediaKind = 'asset' | 'attachment';
-
 export interface WorkspaceMediaCacheKey {
   backendId: string;
   workspaceId: string;
-  kind: WorkspaceMediaKind;
   itemKey: string;
 }
 
@@ -42,28 +39,9 @@ const STALE_TMP_AGE_MS = 5 * 60_000;
 const CACHE_MAGIC = Buffer.from('IMGC1\n', 'ascii');
 const MAX_HEADER_LINE_BYTES = 512;
 
-const IMMUTABLE_IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-
-/**
- * True when `filePath` is a single regular image directly inside
- * `.intent/attachments/` (collision-safe immutable upload directory).
- */
-export function isImmutableWorkspaceAttachmentImage(filePath: string, mimeType: string): boolean {
-  if (!IMMUTABLE_IMAGE_MIME_TYPES.has(mimeType)) return false;
-  const segments = filePath.split('/');
-  return (
-    segments.length === 3 &&
-    segments[0] === '.intent' &&
-    segments[1] === 'attachments' &&
-    segments[2].length > 0 &&
-    segments[2] !== '.' &&
-    segments[2] !== '..'
-  );
-}
-
 function hashCacheKey(key: WorkspaceMediaCacheKey): string {
   return createHash('sha256')
-    .update(JSON.stringify([key.backendId, key.workspaceId, key.kind, key.itemKey]))
+    .update(JSON.stringify([key.backendId, key.workspaceId, 'asset', key.itemKey]))
     .digest('hex');
 }
 
@@ -134,10 +112,9 @@ interface IndexEntry {
 }
 
 /**
- * Bounded, crash-safe on-disk LRU cache for immutable workspace media
- * (`workspace-asset://` images and `.intent/attachments/*` images) with
- * concurrent in-flight request deduplication. All filesystem errors degrade
- * transparently to cache misses.
+ * Bounded, crash-safe on-disk LRU cache for immutable `workspace-asset://`
+ * raster images with concurrent in-flight request deduplication. All filesystem
+ * errors degrade transparently to cache misses.
  */
 export class WorkspaceMediaCache {
   private readonly dir: string;
@@ -147,6 +124,7 @@ export class WorkspaceMediaCache {
   private readonly touchIntervalMs: number;
   private readonly index = new Map<string, IndexEntry>();
   private readonly lastTouchMs = new Map<string, number>();
+  private readonly lastUtimesMs = new Map<string, number>();
   private readonly inFlight = new Map<string, Promise<unknown>>();
   private totalBytes = 0;
   private hydrated = false;
@@ -199,7 +177,8 @@ export class WorkspaceMediaCache {
           const info = await stat(fullPath);
           if (!info.isFile()) continue;
           if (!this.index.has(hash)) {
-            this.index.set(hash, { size: info.size, lastUsedMs: info.mtimeMs });
+            const lastUsedMs = Math.max(info.mtimeMs, this.lastTouchMs.get(hash) ?? 0);
+            this.index.set(hash, { size: info.size, lastUsedMs });
             this.totalBytes += info.size;
           }
         } catch {
@@ -238,9 +217,10 @@ export class WorkspaceMediaCache {
     if (existing) {
       existing.lastUsedMs = now;
     }
-    const lastTouch = this.lastTouchMs.get(hash) ?? 0;
-    if (now - lastTouch >= this.touchIntervalMs) {
-      this.lastTouchMs.set(hash, now);
+    this.lastTouchMs.set(hash, now);
+    const lastUtimes = this.lastUtimesMs.get(hash) ?? 0;
+    if (now - lastUtimes >= this.touchIntervalMs) {
+      this.lastUtimesMs.set(hash, now);
       const nowDate = new Date(now);
       void utimes(filePath, nowDate, nowDate).catch(() => {});
     }
@@ -263,6 +243,7 @@ export class WorkspaceMediaCache {
       if (prev) this.totalBytes -= prev.size;
       this.index.set(hash, { size: framed.byteLength, lastUsedMs: now });
       this.lastTouchMs.set(hash, now);
+      this.lastUtimesMs.set(hash, now);
       this.totalBytes += framed.byteLength;
       if (this.totalBytes > this.maxBytes || this.index.size > this.maxEntries) {
         await this.evictIfNeeded();
@@ -286,6 +267,7 @@ export class WorkspaceMediaCache {
       this.index.delete(hash);
     }
     this.lastTouchMs.delete(hash);
+    this.lastUtimesMs.delete(hash);
     await unlink(this.filePathForHash(hash)).catch(() => {});
   }
 

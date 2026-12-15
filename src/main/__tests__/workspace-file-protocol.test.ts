@@ -2106,33 +2106,9 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
       expect(requestB).toHaveBeenCalledTimes(1);
     });
 
-    it('caches immutable .intent/attachments/* images on disk and ignores ?v= query tokens', async () => {
-      const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 7, 8, 9]);
-      const requestB = bindWorkspaceToBackend('ws-att-1', 'conn-b');
-      requestB.mockResolvedValueOnce(chunk(bytes, bytes.length, bytes.length));
-
-      const handler = getHandler();
-      const first = await handler(
-        appRequest('workspace-file://ws-att-1/.intent/attachments/pic.png?v=1&backend=conn-b'),
-      );
-      expect(first.status).toBe(200);
-      expect(first.headers.get('Cache-Control')).toBe('max-age=31536000, immutable');
-      expect(Buffer.from(await first.arrayBuffer())).toEqual(bytes);
-      expect(requestB).toHaveBeenCalledTimes(1);
-
-      // Different ?v= token still hits disk cache with zero daemon RPCs.
-      const second = await handler(
-        appRequest('workspace-file://ws-att-1/.intent/attachments/pic.png?v=2&backend=conn-b'),
-      );
-      expect(second.status).toBe(200);
-      expect(second.headers.get('Cache-Control')).toBe('max-age=31536000, immutable');
-      expect(Buffer.from(await second.arrayBuffer())).toEqual(bytes);
-      expect(requestB).toHaveBeenCalledTimes(1);
-    });
-
-    it('never caches mutable workspace-file:// images outside .intent/attachments/', async () => {
-      const v1 = Buffer.from('chart-v1');
-      const v2 = Buffer.from('chart-v2');
+    it('never caches mutable workspace-file:// paths (including .intent/attachments/*) and preserves no-cache refresh semantics', async () => {
+      const v1 = Buffer.from('att-v1');
+      const v2 = Buffer.from('att-v2');
       const requestB = bindWorkspaceToBackend('ws-mut-1', 'conn-b');
       requestB
         .mockResolvedValueOnce(chunk(v1, v1.length, v1.length))
@@ -2140,14 +2116,14 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
 
       const handler = getHandler();
       const first = await handler(
-        appRequest('workspace-file://ws-mut-1/docs/chart.png?backend=conn-b'),
+        appRequest('workspace-file://ws-mut-1/.intent/attachments/pic.png?v=1&backend=conn-b'),
       );
       expect(first.status).toBe(200);
       expect(first.headers.get('Cache-Control')).toBe('no-cache');
       expect(Buffer.from(await first.arrayBuffer())).toEqual(v1);
 
       const second = await handler(
-        appRequest('workspace-file://ws-mut-1/docs/chart.png?backend=conn-b'),
+        appRequest('workspace-file://ws-mut-1/.intent/attachments/pic.png?v=2&backend=conn-b'),
       );
       expect(second.status).toBe(200);
       expect(second.headers.get('Cache-Control')).toBe('no-cache');
@@ -2180,9 +2156,9 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
       expect(disconnected.status).toBe(404);
     });
 
-    it('deduplicates concurrent requests for the same uncached image into one daemon RPC', async () => {
+    it('deduplicates concurrent requests for the same uncached workspace-asset:// image into one daemon RPC', async () => {
       const bytes = Buffer.from('deduped-bytes');
-      let resolveRpc!: (value: ReturnType<typeof chunk>) => void;
+      let resolveRpc!: (value: ReturnType<typeof asset>) => void;
       let notifyStarted!: () => void;
       const rpcStarted = new Promise<void>((resolve) => {
         notifyStarted = resolve;
@@ -2196,18 +2172,14 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
           }),
       );
 
-      const handler = getHandler();
-      const p1 = handler(
-        appRequest('workspace-file://ws-dedupe-1/.intent/attachments/same.png?backend=conn-b'),
-      );
-      const p2 = handler(
-        appRequest('workspace-file://ws-dedupe-1/.intent/attachments/same.png?backend=conn-b'),
-      );
+      const handler = getAssetHandler();
+      const p1 = handler(appRequest('workspace-asset://ws-dedupe-1/same.png?backend=conn-b'));
+      const p2 = handler(appRequest('workspace-asset://ws-dedupe-1/same.png?backend=conn-b'));
 
       await rpcStarted;
       expect(requestB).toHaveBeenCalledTimes(1);
 
-      resolveRpc(chunk(bytes, bytes.length, bytes.length));
+      resolveRpc(asset(bytes, 'image/png'));
       const [r1, r2] = await Promise.all([p1, p2]);
       expect(r1.status).toBe(200);
       expect(r2.status).toBe(200);
@@ -2215,6 +2187,68 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
       expect(Buffer.from(await r2.arrayBuffer())).toEqual(bytes);
       expect(requestB).toHaveBeenCalledTimes(1);
     });
+
+    it.each(['unhinted-first', 'hinted-first'] as const)(
+      'keeps hinted requests fail-closed while rescuing concurrent unhinted requests (%s) and hits rescued warm cache',
+      async (ordering) => {
+        const bytes = Buffer.from('owner-bytes');
+        const wsId = `ws-iso-${ordering}`;
+        let rejectInitial!: (error: Error) => void;
+        let notifyInitialStarted!: () => void;
+        const initialStarted = new Promise<void>((resolve) => {
+          notifyInitialStarted = resolve;
+        });
+
+        // Window 7 stamps the workspace onto `local` (wrong backend), while
+        // `conn-owner` is the true owner whose warm disk cache already holds the asset.
+        windowBackends.set(7, 'local');
+        workspaceWindows.set(wsId, [7]);
+        mockRequest.mockImplementation(
+          () =>
+            new Promise((_resolve, reject) => {
+              rejectInitial = reject;
+              notifyInitialStarted();
+            }),
+        );
+        const ownerRequest = vi.fn(async (method: string) => {
+          if (method === 'workspace.get') return { workspace: { id: wsId } };
+          return asset(bytes, 'image/png');
+        });
+        pooledRequests.set('conn-owner', ownerRequest);
+
+        // Pre-warm `conn-owner`'s disk cache entry so rescue should serve from disk.
+        const cache = new WorkspaceMediaCache({ dir: cacheDir });
+        await cache.set(
+          { backendId: 'conn-owner', workspaceId: wsId, itemKey: 'shot.png' },
+          { mimeType: 'image/png', bytes: new Uint8Array(bytes) },
+        );
+        setWorkspaceMediaCacheForTests(cache);
+
+        const handler = getAssetHandler();
+        const unhintedReq = appRequest(`workspace-asset://${wsId}/shot.png`);
+        const hintedReq = appRequest(`workspace-asset://${wsId}/shot.png?backend=local`);
+
+        const [pFirst, pSecond] =
+          ordering === 'unhinted-first'
+            ? [handler(unhintedReq), handler(hintedReq)]
+            : [handler(hintedReq), handler(unhintedReq)];
+
+        await initialStarted;
+        rejectInitial(new JsonRpcError({ code: -32602, message: 'workspace not found' }));
+
+        const [rFirst, rSecond] = await Promise.all([pFirst, pSecond]);
+        const unhintedRes = ordering === 'unhinted-first' ? rFirst : rSecond;
+        const hintedRes = ordering === 'unhinted-first' ? rSecond : rFirst;
+
+        // Hinted request MUST fail closed (never receives rescued bytes).
+        expect(hintedRes.status).toBe(404);
+        // Unhinted request MUST rescue and serve from `conn-owner`'s warm disk cache (no note.readAsset RPC on owner).
+        expect(unhintedRes.status).toBe(200);
+        expect(Buffer.from(await unhintedRes.arrayBuffer())).toEqual(bytes);
+        expect(ownerRequest).toHaveBeenCalledWith('workspace.get', { workspaceId: wsId });
+        expect(ownerRequest).not.toHaveBeenCalledWith('note.readAsset', expect.anything());
+      },
+    );
 
     it('never caches 404/415 error responses', async () => {
       const bytes = Buffer.from('recovered-bytes');

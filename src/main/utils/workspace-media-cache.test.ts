@@ -2,47 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import {
-  isImmutableWorkspaceAttachmentImage,
-  WorkspaceMediaCache,
-  type WorkspaceMediaCacheKey,
-} from './workspace-media-cache';
-
-describe('isImmutableWorkspaceAttachmentImage', () => {
-  it('accepts direct raster image files under .intent/attachments/', () => {
-    expect(isImmutableWorkspaceAttachmentImage('.intent/attachments/shot.png', 'image/png')).toBe(
-      true,
-    );
-    expect(isImmutableWorkspaceAttachmentImage('.intent/attachments/pic-2.jpg', 'image/jpeg')).toBe(
-      true,
-    );
-    expect(isImmutableWorkspaceAttachmentImage('.intent/attachments/anim.gif', 'image/gif')).toBe(
-      true,
-    );
-    expect(isImmutableWorkspaceAttachmentImage('.intent/attachments/img.webp', 'image/webp')).toBe(
-      true,
-    );
-  });
-
-  it('rejects mutable files, nested paths, traversal, and videos', () => {
-    expect(isImmutableWorkspaceAttachmentImage('docs/shot.png', 'image/png')).toBe(false);
-    expect(
-      isImmutableWorkspaceAttachmentImage('.intent/attachments/sub/shot.png', 'image/png'),
-    ).toBe(false);
-    expect(
-      isImmutableWorkspaceAttachmentImage('.intent/attachments/../shot.png', 'image/png'),
-    ).toBe(false);
-    expect(isImmutableWorkspaceAttachmentImage('.intent/attachments/clip.mp4', 'video/mp4')).toBe(
-      false,
-    );
-    expect(isImmutableWorkspaceAttachmentImage('.intent/attachments/clip.webm', 'video/webm')).toBe(
-      false,
-    );
-    expect(
-      isImmutableWorkspaceAttachmentImage('.intent/attachments/doc.svg', 'image/svg+xml'),
-    ).toBe(false);
-  });
-});
+import { WorkspaceMediaCache, type WorkspaceMediaCacheKey } from './workspace-media-cache';
 
 describe('WorkspaceMediaCache', () => {
   let tmpDir: string;
@@ -59,7 +19,6 @@ describe('WorkspaceMediaCache', () => {
     return {
       backendId: 'remote-1',
       workspaceId: 'ws-1',
-      kind: 'asset',
       itemKey: 'shot-1.png',
       ...overrides,
     };
@@ -78,7 +37,7 @@ describe('WorkspaceMediaCache', () => {
     expect(Buffer.from(hit!.bytes)).toEqual(Buffer.from(bytes));
   });
 
-  it('isolates entries across backendId, workspaceId, kind, and itemKey', async () => {
+  it('isolates entries across backendId, workspaceId, and itemKey', async () => {
     const cache = new WorkspaceMediaCache({ dir: tmpDir });
     await cache.set(key({ backendId: 'conn-a' }), {
       mimeType: 'image/png',
@@ -92,7 +51,7 @@ describe('WorkspaceMediaCache', () => {
       mimeType: 'image/png',
       bytes: new Uint8Array([3]),
     });
-    await cache.set(key({ kind: 'attachment', itemKey: '.intent/attachments/shot-1.png' }), {
+    await cache.set(key({ itemKey: 'other.jpg' }), {
       mimeType: 'image/jpeg',
       bytes: new Uint8Array([4]),
     });
@@ -106,12 +65,9 @@ describe('WorkspaceMediaCache', () => {
     expect(Buffer.from((await cache.get(key({ workspaceId: 'ws-2' })))!.bytes)).toEqual(
       Buffer.from([3]),
     );
-    expect(
-      Buffer.from(
-        (await cache.get(key({ kind: 'attachment', itemKey: '.intent/attachments/shot-1.png' })))!
-          .bytes,
-      ),
-    ).toEqual(Buffer.from([4]));
+    expect(Buffer.from((await cache.get(key({ itemKey: 'other.jpg' })))!.bytes)).toEqual(
+      Buffer.from([4]),
+    );
   });
 
   it('skips caching entries larger than maxEntryBytes', async () => {
@@ -163,6 +119,41 @@ describe('WorkspaceMediaCache', () => {
     expect(await cache.get(k1)).not.toBeNull();
     expect(await cache.get(k3)).not.toBeNull();
     expect(await cache.get(k2)).toBeNull();
+  });
+
+  it('preserves cold-start get() recency when hydrate() runs on a subsequent set()', async () => {
+    // Seed two entries on disk with k1 older than k2.
+    const seed = new WorkspaceMediaCache({ dir: tmpDir, maxEntries: 10, touchIntervalMs: 0 });
+    const k1 = key({ itemKey: 'older-but-hot.png' });
+    const k2 = key({ itemKey: 'newer-but-cold.png' });
+    const k3 = key({ itemKey: 'new-arrival.png' });
+
+    await seed.set(k1, { mimeType: 'image/png', bytes: new Uint8Array([1]) });
+    await new Promise((r) => setTimeout(r, 20));
+    await seed.set(k2, { mimeType: 'image/png', bytes: new Uint8Array([2]) });
+
+    // Force k1's on-disk mtime well into the past so if hydrate() ignores
+    // lastTouchMs, k1 would be evicted before k2.
+    const files = await fs.readdir(tmpDir);
+    const oldDate = new Date(Date.now() - 60_000);
+    for (const file of files) {
+      await fs.utimes(path.join(tmpDir, file), oldDate, oldDate);
+    }
+
+    // Fresh cache instance (unhydrated): read k1, then immediately write k3
+    // with a 2-entry cap. k1 must survive and k2 must be evicted.
+    const fresh = new WorkspaceMediaCache({
+      dir: tmpDir,
+      maxEntries: 2,
+      // Disable utimes so only in-memory lastTouchMs records the cold-start hit.
+      touchIntervalMs: Number.MAX_SAFE_INTEGER,
+    });
+    expect(await fresh.get(k1)).not.toBeNull();
+    await fresh.set(k3, { mimeType: 'image/png', bytes: new Uint8Array([3]) });
+
+    expect(await fresh.get(k1)).not.toBeNull();
+    expect(await fresh.get(k3)).not.toBeNull();
+    expect(await fresh.get(k2)).toBeNull();
   });
 
   it('evicts oldest entries when entry count exceeds maxEntries', async () => {
