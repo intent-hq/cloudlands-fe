@@ -1734,6 +1734,7 @@
   "daemonStatus_overlay_gaveUpWithReason_description": "应用管理的 intentd 守护进程已停止，多次尝试后仍无法重启（{reason}）。",
   "daemonStatus_overlay_gaveUp_description": "应用管理的 intentd 守护进程已停止，多次尝试后仍无法重启。",
   "daemonStatus_overlay_guestOfflineClose_label": "关闭窗口",
+  "daemonStatus_overlay_guestOfflineSwitch_label": "切换主机",
   "daemonStatus_overlay_guestOfflineTitle_label": "主机已离线",
   "daemonStatus_overlay_guestOffline_description": "目前无法访问 {host}。该计算机可能已关机、处于睡眠状态或离线。保持此窗口打开，主机恢复后会自动重新连接；也可以关闭它。离开主机会将其从此应用中移除。",
   "daemonStatus_overlay_guestRevokedTitle_label": "你已无法访问",

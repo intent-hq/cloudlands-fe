@@ -19,6 +19,7 @@ vi.mock('$lib/components/patterns/notify', () => ({
 
 import { BackendError } from '$lib/client/live/backend-transport-types';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
+import { selectRailMachineRequested } from '../../machine-rail/machine-rail-slice';
 import {
   agentMemoryBreakdownClosed,
   agentMemoryBreakdownOpened,
@@ -69,7 +70,7 @@ const settle = async () => {
   await Promise.resolve();
 };
 
-function startHealthSaga() {
+function startHealthSaga(extraState: Record<string, unknown> = {}) {
   const input = stdChannel();
   const dispatched: unknown[] = [];
   const dispatch = (action: unknown) => {
@@ -81,7 +82,7 @@ function startHealthSaga() {
     {
       channel: input,
       dispatch,
-      getState: () => ({ daemonHealth: { health: 'healthy' } }),
+      getState: () => ({ daemonHealth: { health: 'healthy' }, ...extraState }),
     },
     daemonHealthSaga,
   );
@@ -1022,6 +1023,25 @@ describe('daemonHealthSaga', () => {
     // Main owns the close: nothing to reflect in state, and a failed first
     // attempt does not surface a spawn error or stop later requests.
     expect(dispatched.slice(dispatchedBefore)).toEqual([]);
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('shows another host in the rail instead of closing a window that holds one', async () => {
+    invoke.mockImplementation(async (channel: string) =>
+      channel === BACKEND.GET_STATUS ? { status: 'connected' } : undefined,
+    );
+    const { input, dispatched, task } = startHealthSaga({
+      connections: { windowBackendId: 'offline-host' },
+      machineRail: { machineIds: ['local', 'offline-host', 'other'], selectedId: 'offline-host' },
+    });
+    await settle();
+
+    input.put(closeWindowRequested());
+    await settle();
+
+    expect(invoke).not.toHaveBeenCalledWith(IPC_CHANNELS.WINDOW.CLOSE);
+    expect(dispatched).toContainEqual(selectRailMachineRequested('other'));
     task.cancel();
     await task.toPromise();
   });

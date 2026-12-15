@@ -3,6 +3,7 @@ import { store } from '../../store';
 import type { Collection } from '@themislib/themis/utils/collections/collection-utils';
 import type { ConnectionRecord, ConnectionWorkflow } from '../connections/connections-types';
 import type { GuestSessionRecord } from '../guest-sessions/guest-sessions-types';
+import { getActiveBackendId } from '../../utils/backend-storage-namespace';
 import { nextRailMachine } from '$shared/types/machine-rail';
 import { canRequestDeviceUpdate } from '$lib/utils/device-update-eligibility';
 import { connectionShellTintColor } from '$lib/utils/connection-accents';
@@ -184,6 +185,17 @@ export const selectNextRailMachine = store.createSelector((state): string | null
     !!state.guestSessions &&
     getItem(state.guestSessions.sessions, id) !== undefined;
   return nextRailMachine(rail.machineIds, rail.selectedId, isGuest) ?? '';
+});
+
+/**
+ * The machine after this renderer's in the window's rail, `null` when the
+ * window holds no other. The guest-offline overlay shows it instead of closing
+ * the window, which would drop every other host in the rail.
+ */
+export const selectOtherRailMachine = store.createSelector((state): string | null => {
+  const rail = state.machineRail;
+  if (!rail) return null;
+  return nextRailMachine(rail.machineIds, getActiveBackendId(state), () => false);
 });
 
 /** Guest hosts that can still be added to this window's rail. */

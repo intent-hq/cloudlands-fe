@@ -1734,6 +1734,7 @@
   "daemonStatus_overlay_gaveUpWithReason_description": "Le démon intentd géré par l'application s'est arrêté et n'a pas pu être redémarré après plusieurs tentatives ({reason}).",
   "daemonStatus_overlay_gaveUp_description": "Le démon intentd géré par l'application s'est arrêté et n'a pas pu être redémarré après plusieurs tentatives.",
   "daemonStatus_overlay_guestOfflineClose_label": "Fermer la fenêtre",
+  "daemonStatus_overlay_guestOfflineSwitch_label": "Changer d'hôte",
   "daemonStatus_overlay_guestOfflineTitle_label": "L’hôte est hors ligne",
   "daemonStatus_overlay_guestOffline_description": "{host} est injoignable pour le moment. La machine est peut-être éteinte, en veille ou hors ligne. Laissez cette fenêtre ouverte pour vous reconnecter automatiquement au retour de l’hôte, ou fermez-la. Quitter l’hôte le retire de cette application.",
   "daemonStatus_overlay_guestRevokedTitle_label": "Vous n’avez plus accès",

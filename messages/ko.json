@@ -1734,6 +1734,7 @@
   "daemonStatus_overlay_gaveUpWithReason_description": "앱 관리 intentd 데몬이 중지되었고 반복 시도 후에도 다시 시작할 수 없었습니다({reason}).",
   "daemonStatus_overlay_gaveUp_description": "앱 관리 intentd 데몬이 중지되었고 반복 시도 후에도 다시 시작할 수 없었습니다.",
   "daemonStatus_overlay_guestOfflineClose_label": "창 닫기",
+  "daemonStatus_overlay_guestOfflineSwitch_label": "호스트 전환",
   "daemonStatus_overlay_guestOfflineTitle_label": "호스트가 오프라인입니다",
   "daemonStatus_overlay_guestOffline_description": "{host}에 지금 연결할 수 없습니다. 컴퓨터가 꺼져 있거나 절전 모드이거나 오프라인일 수 있습니다. 이 창을 열어 두면 호스트가 돌아올 때 자동으로 다시 연결되며, 닫을 수도 있습니다. 호스트에서 나가면 이 앱에서 제거됩니다.",
   "daemonStatus_overlay_guestRevokedTitle_label": "더 이상 액세스할 수 없습니다",
