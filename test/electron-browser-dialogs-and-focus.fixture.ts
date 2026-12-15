@@ -242,7 +242,7 @@ test('embedded browsers suppress JS dialogs and never steal focus or leak keystr
             log: window.__log,
           })`);
 
-          // Also verify contenteditable focus preservation on click.
+          // Also verify contenteditable focus preservation on click and clean guard teardown.
           await win.webContents.executeJavaScript('window.focusRich()');
           await inputMod.runWebviewIsolatedInput(guest, send, {
             action: 'click',
@@ -250,13 +250,46 @@ test('embedded browsers suppress JS dialogs and never steal focus or leak keystr
           });
           await sleep(80);
           const richAfter = await win.webContents.executeJavaScript('window.richState()');
+          const suppressCountAfter = await win.webContents.executeJavaScript(
+            'window.__intentSuppressWebviewFocusCount || 0',
+          );
+
+          // Verify user typing during an in-flight click keeps the updated caret (never snaps back).
+          await win.webContents.executeJavaScript('window.focusEditor()');
+          await sleep(40);
+          const slowSend = async (method: string, params?: Record<string, unknown>) => {
+            if (method === 'Input.dispatchMouseEvent' && params?.type === 'mousePressed') {
+              await win.webContents.executeJavaScript(`(() => {
+                const ed = document.getElementById('editor');
+                ed.value = 'helloXYZ world';
+                ed.setSelectionRange(8, 8);
+                ed.dispatchEvent(new Event('input', { bubbles: true }));
+              })()`);
+            }
+            return send(method, params);
+          };
+          await inputMod.runWebviewIsolatedInput(guest, slowSend, {
+            action: 'click',
+            selector: '#submit',
+          });
+          await sleep(80);
+          const typingDuringClickAfter =
+            await win.webContents.executeJavaScript('window.editorState()');
 
           // Verify beforeunload does not block navigation.
           await guest.loadURL(navUrl);
           const navigatedUrl = guest.getURL();
 
           guest.debugger.detach();
-          return { dialogResults, hostAfter, guestAfter, richAfter, navigatedUrl };
+          return {
+            dialogResults,
+            hostAfter,
+            guestAfter,
+            richAfter,
+            suppressCountAfter,
+            typingDuringClickAfter,
+            navigatedUrl,
+          };
         }
 
         const visibleWebview = await runGuestSuite('visible-slot');
@@ -334,6 +367,13 @@ test('embedded browsers suppress JS dialogs and never steal focus or leak keystr
         ),
       ).toBe(true);
       expect(suite.richAfter).toEqual({ isRich: true, text: 'draft text' });
+      expect(suite.suppressCountAfter).toBe(0);
+      expect(suite.typingDuringClickAfter).toMatchObject({
+        isEditor: true,
+        value: 'helloXYZ world',
+        sel: [8, 8],
+        blurs: 0,
+      });
       expect(suite.navigatedUrl).toBe(nextUrl);
     }
 

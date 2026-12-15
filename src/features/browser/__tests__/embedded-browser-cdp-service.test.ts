@@ -626,17 +626,20 @@ describe('trusted input (intent#9266)', () => {
     ]);
   });
 
-  it('auto-dismisses Page.javascriptDialogOpening when debugger is attached', async () => {
+  it('enables the CDP Page domain on attach/reattach and auto-dismisses Page.javascriptDialogOpening', async () => {
     const service = await loadService();
     const messageListeners: Array<(...args: unknown[]) => void> = [];
+    const detachListeners: Array<(...args: unknown[]) => void> = [];
     const wc = fakeCdpWebview(73, {});
     wc.debugger.on.mockImplementation((event: string, listener: (...args: unknown[]) => void) => {
       if (event === 'message') messageListeners.push(listener);
+      if (event === 'detach') detachListeners.push(listener);
     });
     mocks.fromId.mockReturnValue(wc);
     service.registerTab('tab-dialog', 73);
 
     await service.ensureAttached(73);
+    expect(wc.debugger.sendCommand).toHaveBeenCalledWith('Page.enable');
     expect(messageListeners.length).toBeGreaterThan(0);
 
     for (const listener of messageListeners) {
@@ -645,6 +648,52 @@ describe('trusted input (intent#9266)', () => {
     expect(wc.debugger.sendCommand).toHaveBeenCalledWith('Page.handleJavaScriptDialog', {
       accept: false,
     });
+
+    // After detach, a subsequent attach must re-enable Page on the new session.
+    wc.debugger.sendCommand.mockClear();
+    for (const listener of detachListeners) listener({}, 'target_closed');
+    await service.ensureAttached(73);
+    expect(wc.debugger.sendCommand).toHaveBeenCalledWith('Page.enable');
+  });
+
+  it('enforces the request deadline on webview keyboard input and bounds insertText', async () => {
+    const service = await loadService();
+    const sendInputEvent = vi.fn();
+    const insertText = vi.fn(() => new Promise<void>(() => {}));
+    const selectAll = vi.fn();
+    const wc = {
+      ...fakeCdpWebview(75, {}),
+      sendInputEvent,
+      insertText,
+      selectAll,
+    };
+    mocks.fromId.mockReturnValue(wc);
+    service.registerTab('tab-wv-deadline', 75);
+
+    await expect(
+      service.input(
+        'tab-wv-deadline',
+        { action: 'type', text: 'abc', clear: true },
+        { deadline: Date.now() - 1 },
+      ),
+    ).rejects.toMatchObject({ errorCode: 'deadline-exhausted' });
+    expect(selectAll).not.toHaveBeenCalled();
+    expect(sendInputEvent).not.toHaveBeenCalled();
+    expect(insertText).not.toHaveBeenCalled();
+
+    vi.useFakeTimers();
+    try {
+      const pending = service.input(
+        'tab-wv-deadline',
+        { action: 'type', text: 'slow', mode: 'insert' },
+        { deadline: Date.now() + 50 },
+      );
+      const outcome = expect(pending).rejects.toMatchObject({ errorCode: 'deadline-exhausted' });
+      await vi.advanceTimersByTimeAsync(100);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('routes webview keyboard input through sendInputEvent/insertText and guards host focus on click', async () => {

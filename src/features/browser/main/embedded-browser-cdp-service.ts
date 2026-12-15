@@ -368,6 +368,8 @@ class EmbeddedBrowserCdpService {
   private debuggerDetachListeners = new Set<number>();
   /** WebContents whose CDP JS dialog suppressor listener is already installed. */
   private dialogSuppressorListeners = new Set<number>();
+  /** WebContents whose current CDP session has Page.enable armed for dialog suppression. */
+  private dialogPageDomainEnabled = new Set<number>();
 
   /**
    * Agents whose owned tabs were destroyed via {@link clearAgentTabs}
@@ -1422,18 +1424,33 @@ class EmbeddedBrowserCdpService {
 
   /** Auto-dismiss any CDP-visible JS dialog (defense-in-depth for srcdoc iframes). */
   private observeJavaScriptDialogs(wc: WebContents, webContentsId: number): void {
-    if (this.dialogSuppressorListeners.has(webContentsId)) return;
-    if (typeof wc.debugger.on !== 'function') return;
-    this.dialogSuppressorListeners.add(webContentsId);
-    wc.debugger.on('message', (_event, method) => {
-      if (method !== 'Page.javascriptDialogOpening') return;
-      wc.debugger.sendCommand('Page.handleJavaScriptDialog', { accept: false }).catch(() => {
-        // Dialog may already be closed or the guest destroyed.
+    if (
+      !this.dialogSuppressorListeners.has(webContentsId) &&
+      typeof wc.debugger.on === 'function'
+    ) {
+      this.dialogSuppressorListeners.add(webContentsId);
+      wc.debugger.on('message', (_event, method) => {
+        if (method !== 'Page.javascriptDialogOpening') return;
+        Promise.resolve(
+          wc.debugger.sendCommand('Page.handleJavaScriptDialog', { accept: false }),
+        ).catch(() => {
+          // Dialog may already be closed or the guest destroyed.
+        });
       });
-    });
-    wc.once('destroyed', () => {
-      this.dialogSuppressorListeners.delete(webContentsId);
-    });
+      wc.once('destroyed', () => {
+        this.dialogSuppressorListeners.delete(webContentsId);
+        this.dialogPageDomainEnabled.delete(webContentsId);
+      });
+    }
+    if (
+      !this.dialogPageDomainEnabled.has(webContentsId) &&
+      typeof wc.debugger.sendCommand === 'function'
+    ) {
+      this.dialogPageDomainEnabled.add(webContentsId);
+      Promise.resolve(wc.debugger.sendCommand('Page.enable')).catch(() => {
+        this.dialogPageDomainEnabled.delete(webContentsId);
+      });
+    }
   }
 
   /**
@@ -1444,6 +1461,7 @@ class EmbeddedBrowserCdpService {
    */
   private onDebuggerDetached(webContentsId: number): void {
     this.attachedDebuggers.delete(webContentsId);
+    this.dialogPageDomainEnabled.delete(webContentsId);
     // Interception lives in the CDP session; a later session must turn it on again.
     if (this.fileChooserArmed.delete(webContentsId) && this.fileChooserTabs.has(webContentsId)) {
       setTimeout(() => {
@@ -2852,6 +2870,18 @@ class EmbeddedBrowserCdpService {
       action,
       process.platform,
       scale,
+      {
+        beforeInput: (label) => {
+          if (deadline !== undefined && Date.now() >= deadline) {
+            throw new CaptureStageError(
+              `Request deadline exhausted before ${label}`, // i18n-ignore (agent-facing protocol error, not user-facing)
+              'deadline-exhausted',
+              label,
+            );
+          }
+        },
+        bound: (promise, label) => this.withDeadline(promise, label, deadline),
+      },
     );
   }
 

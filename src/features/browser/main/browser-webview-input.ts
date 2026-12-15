@@ -53,6 +53,13 @@ function toElectronKeyCode(key: string): string {
   return ELECTRON_KEYCODE_MAP[key] ?? key;
 }
 
+interface WebviewKeyGuards {
+  /** Called before each new keyboard operation (throws when the request deadline passed). */
+  beforeInput?(label: string): void;
+  /** Bounds an async guest keyboard operation (e.g. insertText) by the request deadline. */
+  bound?<T>(promise: Promise<T>, label: string): Promise<T>;
+}
+
 /**
  * Create a host-isolated keyboard target for a `<webview>` guest, or
  * `undefined` for non-webview contents (which already isolate CDP input).
@@ -60,6 +67,7 @@ function toElectronKeyCode(key: string): string {
 function createWebviewKeyTarget(
   wc: Pick<WebContents, 'getType'> &
     Partial<Pick<WebContents, 'sendInputEvent' | 'insertText' | 'selectAll'>>,
+  guards?: WebviewKeyGuards,
 ): InputKeyTarget | undefined {
   if (wc.getType() !== 'webview' || typeof wc.sendInputEvent !== 'function') return undefined;
   const sendInputEvent = wc.sendInputEvent.bind(wc);
@@ -68,6 +76,7 @@ function createWebviewKeyTarget(
 
   return {
     async sendKey(key, modifiers, text) {
+      guards?.beforeInput?.('WebContents.sendInputEvent');
       const electronModifiers = toElectronModifiers(modifiers);
       const keyCode = toElectronKeyCode(key);
       sendInputEvent({
@@ -75,32 +84,40 @@ function createWebviewKeyTarget(
         keyCode,
         ...(electronModifiers.length > 0 ? { modifiers: electronModifiers } : {}),
       });
-      if (text !== undefined) {
-        const charCode = key === 'Enter' ? 'Return' : text;
+      try {
+        if (text !== undefined) {
+          const charCode = key === 'Enter' ? 'Return' : text;
+          sendInputEvent({
+            type: 'char',
+            keyCode: charCode,
+            ...(electronModifiers.length > 0 ? { modifiers: electronModifiers } : {}),
+          });
+        }
+      } finally {
+        // Always release a key that was pressed even if char dispatch throws.
         sendInputEvent({
-          type: 'char',
-          keyCode: charCode,
+          type: 'keyUp',
+          keyCode,
           ...(electronModifiers.length > 0 ? { modifiers: electronModifiers } : {}),
         });
       }
-      sendInputEvent({
-        type: 'keyUp',
-        keyCode,
-        ...(electronModifiers.length > 0 ? { modifiers: electronModifiers } : {}),
-      });
     },
     async insertText(text) {
+      guards?.beforeInput?.('WebContents.insertText');
       if (insertTextFn) {
-        await insertTextFn(text);
+        const pending = insertTextFn(text);
+        await (guards?.bound ? guards.bound(pending, 'WebContents.insertText') : pending);
         return;
       }
       for (const char of Array.from(text)) {
+        guards?.beforeInput?.('WebContents.sendInputEvent');
         sendInputEvent({ type: 'char', keyCode: char });
       }
     },
     ...(selectAllFn
       ? {
           async selectAll() {
+            guards?.beforeInput?.('WebContents.selectAll');
             selectAllFn();
           },
         }
@@ -120,25 +137,29 @@ function installFocusGuardScript(token: string): string {
       prev !== document.documentElement &&
       prev.tagName !== 'WEBVIEW';
     const isInput = prev instanceof HTMLInputElement || prev instanceof HTMLTextAreaElement;
-    const inputSel = isInput
-      ? [prev.selectionStart, prev.selectionEnd, prev.selectionDirection]
-      : null;
+    let inputSel = null;
     let editableRange = null;
-    if (isTextHost && prev.isContentEditable) {
-      const sel = window.getSelection();
-      if (sel && sel.rangeCount > 0) {
-        try { editableRange = sel.getRangeAt(0).cloneRange(); } catch {}
+    const snapshotSelection = () => {
+      if (!isTextHost || document.activeElement !== prev) return;
+      if (isInput) {
+        inputSel = [prev.selectionStart, prev.selectionEnd, prev.selectionDirection];
+      } else if (prev.isContentEditable) {
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0) {
+          try { editableRange = sel.getRangeAt(0).cloneRange(); } catch {}
+        }
       }
-    }
+    };
+    snapshotSelection();
     const w = window;
     w.__intentSuppressWebviewFocusCount = (w.__intentSuppressWebviewFocusCount || 0) + 1;
     let userInteracted = false;
+    let displacedByGuest = false;
     let released = false;
     const restore = () => {
       if (userInteracted || !isTextHost || !prev.isConnected) return;
-      if (document.activeElement !== prev) {
-        prev.focus({ preventScroll: true });
-      }
+      if (document.activeElement === prev) return;
+      prev.focus({ preventScroll: true });
       if (isInput && inputSel && inputSel[0] !== null && inputSel[1] !== null) {
         try { prev.setSelectionRange(inputSel[0], inputSel[1], inputSel[2] || undefined); } catch {}
       } else if (editableRange && prev.isContentEditable) {
@@ -151,46 +172,79 @@ function installFocusGuardScript(token: string): string {
         } catch {}
       }
     };
+    const shouldRestore = () => {
+      if (userInteracted || !isTextHost) return false;
+      const active = document.activeElement;
+      if (active === prev) return false;
+      if (active && active.tagName === 'WEBVIEW') return true;
+      return (
+        displacedByGuest &&
+        (!active || active === document.body || active === document.documentElement)
+      );
+    };
     const isWebviewFocusTransfer = (target, related) => {
       if (target && target.tagName === 'WEBVIEW') return true;
       if (related && related.tagName === 'WEBVIEW') return true;
       return !related && target === prev;
     };
     const onPointerDown = () => { userInteracted = true; };
+    const onHostEdit = () => {
+      if (!userInteracted) snapshotSelection();
+    };
     const onBlur = (e) => {
       if (userInteracted) return;
+      if (e.target === prev && e.relatedTarget && e.relatedTarget.tagName !== 'WEBVIEW') {
+        userInteracted = true;
+        return;
+      }
       if (isWebviewFocusTransfer(e.target, e.relatedTarget)) {
+        displacedByGuest = true;
         e.stopImmediatePropagation();
-        queueMicrotask(restore);
+        queueMicrotask(() => { if (shouldRestore()) restore(); });
       }
     };
     const onFocusIn = (e) => {
       if (userInteracted) return;
       if (e.target && e.target.tagName === 'WEBVIEW') {
+        displacedByGuest = true;
         e.stopImmediatePropagation();
-        queueMicrotask(restore);
+        queueMicrotask(() => { if (shouldRestore()) restore(); });
+      } else if (e.target && e.target !== prev) {
+        userInteracted = true;
       }
     };
     window.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('input', onHostEdit, true);
+    document.addEventListener('keyup', onHostEdit, true);
+    document.addEventListener('selectionchange', onHostEdit, true);
     window.addEventListener('blur', onBlur, true);
     document.addEventListener('focusout', onBlur, true);
     document.addEventListener('focusin', onFocusIn, true);
     const cleanup = () => {
       if (released) return;
       released = true;
-      restore();
+      if (shouldRestore()) restore();
+      let finished = false;
+      let rafId = 0;
+      let timerId = 0;
       const finish = () => {
-        if (!userInteracted && document.activeElement && document.activeElement.tagName === 'WEBVIEW') {
-          restore();
-        }
+        if (finished) return;
+        finished = true;
+        if (rafId) cancelAnimationFrame(rafId);
+        if (timerId) clearTimeout(timerId);
+        if (shouldRestore()) restore();
         window.removeEventListener('pointerdown', onPointerDown, true);
+        document.removeEventListener('input', onHostEdit, true);
+        document.removeEventListener('keyup', onHostEdit, true);
+        document.removeEventListener('selectionchange', onHostEdit, true);
         window.removeEventListener('blur', onBlur, true);
         document.removeEventListener('focusout', onBlur, true);
         document.removeEventListener('focusin', onFocusIn, true);
         w.__intentSuppressWebviewFocusCount = Math.max(0, (w.__intentSuppressWebviewFocusCount || 1) - 1);
         if (w.__intentFocusGuards) delete w.__intentFocusGuards[token];
       };
-      requestAnimationFrame(finish);
+      rafId = requestAnimationFrame(finish);
+      timerId = setTimeout(finish, 50);
     };
     w.__intentFocusGuards = w.__intentFocusGuards || {};
     w.__intentFocusGuards[token] = cleanup;
@@ -246,8 +300,9 @@ export async function runWebviewIsolatedInput(
   action: InputAction,
   platform: string = process.platform,
   scale = 1,
+  keyGuards?: WebviewKeyGuards,
 ): Promise<unknown> {
-  const keyTarget = createWebviewKeyTarget(wc);
+  const keyTarget = createWebviewKeyTarget(wc, keyGuards);
   const execute = () => runInputAction(send, action, platform, scale, keyTarget);
   if (action.action === 'click') {
     return withWebviewHostFocusPreserved(wc, execute);
