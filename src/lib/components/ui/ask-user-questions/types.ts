@@ -31,6 +31,7 @@ export interface AskUserQuestion {
 }
 
 export interface AskUserAnswer {
+  modifierMultiSelect?: boolean;
   questionId: string;
   selectedIds: string[];
   otherText?: string;

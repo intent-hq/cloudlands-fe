@@ -106,6 +106,7 @@
           {
             questionId: question.attachmentId,
             selectedIds: answer.sel.map(String),
+            modifierMultiSelect: answer.modifierMultiSelect,
             otherText: answer.text || undefined,
             hasAttachments: (answerImages[question.attachmentId]?.length ?? 0) > 0,
             skipped: answer.skipped,
@@ -145,6 +146,7 @@
         );
       return {
         sel: !question.multiSelect && (text.length > 0 || answer.hasAttachments) ? [] : sel,
+        ...(answer.modifierMultiSelect && { modifierMultiSelect: true }),
         text,
         skipped: false,
       };

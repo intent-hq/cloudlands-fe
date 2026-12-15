@@ -92,10 +92,10 @@
   const otherText = $derived(currentAnswer?.otherText ?? '');
   const hasOtherAnswer = $derived(otherText.trim().length > 0 || currentAnswer?.hasAttachments);
   const options = $derived(question?.options ?? []);
-  let multiQuestionId = $state<string>();
   const isMulti = $derived(
     Boolean(question?.multiSelect) ||
-      (allowModifierMultiSelect && (multiQuestionId === questionId || selectedIds.length > 1)),
+      (allowModifierMultiSelect &&
+        (currentAnswer?.modifierMultiSelect === true || selectedIds.length > 1)),
   );
   const isFreeText = $derived(Boolean(question?.freeText));
   const multiline = $derived(question?.freeTextMultiline !== false);
@@ -298,6 +298,7 @@
         [questionId]: {
           questionId,
           selectedIds: [...nextSelected],
+          ...(allowModifierMultiSelect && !question?.multiSelect && { modifierMultiSelect: true }),
           otherText: existing?.otherText,
           hasAttachments: existing?.hasAttachments,
           skipped: false,
@@ -766,10 +767,7 @@
                       onmousedown={handleRowMousedown}
                       onclick={(event) => {
                         if (optionsLocked) return;
-                        if (allowModifierMultiSelect && event.metaKey) {
-                          multiQuestionId = questionId;
-                          toggleMulti(id);
-                        } else if (isMulti) toggleMulti(id);
+                        if (isMulti || (allowModifierMultiSelect && event.metaKey)) toggleMulti(id);
                         else selectSingle(id);
                       }}
                       onkeydown={(event) => {
