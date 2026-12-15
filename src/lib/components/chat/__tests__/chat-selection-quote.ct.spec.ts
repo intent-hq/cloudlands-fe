@@ -818,17 +818,19 @@ test('keeps the quoted progress message visible in condensed mode when newer too
     },
   ];
 
+  const condensedHostProps = {
+    width: 660,
+    height: 520,
+    fullTranscript: false,
+    streaming: true,
+    queueLifecycle: true,
+    submissionSupport: true,
+    messages: initialMessages,
+  };
+
   const component = await mount(ChatPanelComposerGeometryHost, {
     hooksConfig,
-    props: {
-      width: 660,
-      height: 520,
-      fullTranscript: false,
-      streaming: true,
-      queueLifecycle: true,
-      submissionSupport: true,
-      messages: initialMessages,
-    },
+    props: condensedHostProps,
   });
   await page.evaluate(() => document.fonts.ready);
 
@@ -843,8 +845,9 @@ test('keeps the quoted progress message visible in condensed mode when newer too
   await expect(quoteInput).toBeFocused();
   await page.keyboard.type('Check composite index too');
 
-  // A newer tool turn and assistant message arrive — condensed mode would normally fold
-  // `cond-assistant-progress` behind `hidden`, which must wait until the comment box closes.
+  // A newer tool turn and assistant message arrive and streaming finishes — condensed mode
+  // collapses `ConversationResponseSegment` and would normally hide and empty
+  // `cond-assistant-progress`, which must wait until the comment box closes.
   const updatedMessages: AgentMessage[] = [
     initialMessages[0],
     {
@@ -880,11 +883,22 @@ test('keeps the quoted progress message visible in condensed mode when newer too
     window.__queueLifecycle?.replaceTranscript(nextMessages);
   }, updatedMessages);
 
+  await component.update({
+    props: {
+      ...condensedHostProps,
+      streaming: false,
+    },
+  });
+
   await expect(component.locator('[data-message-id="cond-assistant-tools"]')).toBeVisible();
   await expect(progressMessage).toBeVisible();
+  await expect(progressMessage).toContainText(snippet);
   await expect(popover).toBeVisible();
   await expect(quoteInput).toBeFocused();
   await expect(quoteInput).toHaveValue('Check composite index too');
+  await expect
+    .poll(() => page.evaluate(() => CSS.highlights?.has('chat-quote-selection') ?? false))
+    .toBe(true);
 
   await page.keyboard.press('Enter');
   await expect(popover).toHaveCount(0);

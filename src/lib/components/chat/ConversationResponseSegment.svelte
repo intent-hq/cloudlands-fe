@@ -21,6 +21,7 @@
     wakeMessage,
     activity,
     activityBlocks,
+    visibleMessageIds,
     input,
     enabled = false,
     reasoningAsText = false,
@@ -47,6 +48,7 @@
     wakeMessage: AgentMessage | null;
     activity: ResponseActivity;
     activityBlocks: ContentBlock[];
+    visibleMessageIds?: ReadonlySet<string>;
     input: AgentMessage | null;
     enabled?: boolean;
     reasoningAsText?: boolean;
@@ -158,6 +160,12 @@
         !enabled ||
         ((expanded || livePreview) && !eventsCollapsed) ||
         activity.visibleMessageIds.has(messageId)
+      );
+    },
+    isExpanded(messageId) {
+      return (
+        ((expanded || livePreview) && !eventsCollapsed) ||
+        (!!messageId && (visibleMessageIds?.has(messageId) ?? false))
       );
     },
   };

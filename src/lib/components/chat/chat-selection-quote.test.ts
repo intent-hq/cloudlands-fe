@@ -587,6 +587,67 @@ describe('reanchorSelectionRanges', () => {
       restoreRects();
     }
   });
+
+  it('preserves line-break spaces across <br> tags when capturing occurrenceIndex and re-anchoring', () => {
+    const restoreRects = mockRangeRects(new DOMRect(15, 72, 180, 34));
+    const transcript = document.createElement('div');
+    const msg = document.createElement('div');
+    msg.setAttribute('data-message-id', 'msg-br');
+    msg.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
+    msg.innerHTML = '<p>line one<br>line two<br>line one<br>line two</p>';
+    transcript.append(msg);
+    document.body.append(transcript);
+
+    try {
+      const textNodes: Text[] = [];
+      const walker = document.createTreeWalker(msg, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode();
+      while (node) {
+        textNodes.push(node as Text);
+        node = walker.nextNode();
+      }
+      // Select the second "line one\nline two" pair across a <br>.
+      const liveRange = document.createRange();
+      liveRange.setStart(textNodes[2], 0);
+      liveRange.setEnd(textNodes[3], textNodes[3].length);
+      const selection = {
+        isCollapsed: false,
+        rangeCount: 1,
+        anchorNode: textNodes[2],
+        focusNode: textNodes[3],
+        getRangeAt: () => liveRange,
+        toString: () => 'line one\nline two',
+      } as unknown as Selection;
+      const fakeDoc = {
+        getSelection: () => selection,
+        createTreeWalker: document.createTreeWalker.bind(document),
+        createRange: document.createRange.bind(document),
+      } as unknown as Document;
+
+      const captured = captureTranscriptSelection(transcript, fakeDoc);
+      expect(captured?.occurrenceIndex).toBe(1);
+
+      // Replace DOM nodes (streaming markdown re-render) and re-anchor.
+      msg.innerHTML = '<p>line one<br>line two<br><strong>line one</strong><br>line two</p>';
+      const reanchored = reanchorSelectionRanges(
+        transcript,
+        captured!.ranges,
+        {
+          rawText: captured!.rawText,
+          text: captured!.text,
+          messageIds: captured!.messageIds,
+          occurrenceIndex: captured!.occurrenceIndex,
+        },
+        document,
+      );
+      expect(reanchored?.reanchored).toBe(true);
+      expect(reanchored?.ranges[0].startContainer.parentElement?.tagName).toBe('STRONG');
+      expect(reanchored?.ranges[0].toString()).toBe('line oneline two');
+    } finally {
+      transcript.remove();
+      restoreRects();
+    }
+  });
 });
 
 describe('computeQuotePopoverPosition', () => {

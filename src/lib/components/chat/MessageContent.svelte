@@ -219,7 +219,7 @@
   const workMark = (block: RenderContentBlock, textOnly = false) =>
     responseWorkMark(block, sharedResponse, answerLeaves, textOnly);
   const responseLeaves = $derived(
-    sharedResponse && !responseActivity?.expanded
+    sharedResponse && !(responseActivity?.isExpanded?.(messageId) ?? responseActivity?.expanded)
       ? getResponseVisibleLeaves(
           groupedBlocks,
           messageId === responseActivity?.answerMessageId,

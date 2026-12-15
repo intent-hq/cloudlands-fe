@@ -4928,7 +4928,7 @@
       anchorId: newMessagesDividerAnchorId,
       hasCachedScrollRestore: cachedScrollRestoreTop !== null,
       shouldFollowBottom,
-      showSearch,
+      showSearch: pauseAutoFollow,
     });
     if (!decision.shouldScroll) return;
     untrack(() => {
@@ -5240,7 +5240,7 @@
         if (isComponentDestroyed || !isActive) return;
         const resolved = resolveRevealedReturnLanding(returnLanding, landingId, {
           newMessagesDividerAnchorId,
-          showSearch,
+          showSearch: pauseAutoFollow,
           transcriptDetached,
         });
         if (resolved.state !== returnLanding) {
@@ -8812,7 +8812,6 @@
       occurrenceIndex: quote.occurrenceIndex,
     }));
     let mutationFrame: number | null = null;
-    let touchStartY = 0;
 
     const updateAnchor = () => {
       const current = untrack(() => activeSelectionQuote);
@@ -8841,19 +8840,6 @@
       });
     };
 
-    const onWheel = (event: WheelEvent) => {
-      if (event.deltaY < 0) shouldFollowBottom = false;
-    };
-
-    const onTouchStart = (event: TouchEvent) => {
-      touchStartY = event.touches[0]?.clientY ?? 0;
-    };
-
-    const onTouchMove = (event: TouchEvent) => {
-      const touchY = event.touches[0]?.clientY ?? 0;
-      if (touchStartY - touchY < 0) shouldFollowBottom = false;
-    };
-
     const observer = new MutationObserver(scheduleAnchorSync);
     observer.observe(container, {
       childList: true,
@@ -8862,17 +8848,11 @@
     });
 
     container.addEventListener('scroll', updateAnchor, { passive: true });
-    container.addEventListener('wheel', onWheel, { passive: true });
-    container.addEventListener('touchstart', onTouchStart, { passive: true });
-    container.addEventListener('touchmove', onTouchMove, { passive: true });
     window.addEventListener('resize', updateAnchor, { passive: true });
     return () => {
       if (mutationFrame !== null) cancelAnimationFrame(mutationFrame);
       observer.disconnect();
       container.removeEventListener('scroll', updateAnchor);
-      container.removeEventListener('wheel', onWheel);
-      container.removeEventListener('touchstart', onTouchStart);
-      container.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('resize', updateAnchor);
     };
   });

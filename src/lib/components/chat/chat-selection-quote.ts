@@ -437,7 +437,7 @@ function buildCollapsedTextIndex(
         ) {
           return NodeFilter.FILTER_REJECT;
         }
-        return NodeFilter.FILTER_SKIP;
+        return el.tagName === 'BR' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
       }
       return NodeFilter.FILTER_ACCEPT;
     },
@@ -446,10 +446,13 @@ function buildCollapsedTextIndex(
   let text = '';
   const positions: CollapsedCharPosition[] = [];
   let lastBlock: Element | ParentNode | null = null;
+  let pendingBreak = false;
   let current = walker.nextNode();
 
   while (current) {
-    if (current.nodeType === Node.TEXT_NODE) {
+    if (current.nodeType === Node.ELEMENT_NODE) {
+      if (!isNodeHidden(current, transcriptRoot)) pendingBreak = true;
+    } else if (current.nodeType === Node.TEXT_NODE) {
       const textNode = current as Text;
       if (
         textNode.length > 0 &&
@@ -458,10 +461,15 @@ function buildCollapsedTextIndex(
         !isNodeHidden(textNode, transcriptRoot)
       ) {
         const block = closestBlockAncestor(textNode, scope);
-        if (lastBlock !== null && block !== lastBlock && text.length > 0 && !text.endsWith(' ')) {
+        if (
+          (pendingBreak || (lastBlock !== null && block !== lastBlock)) &&
+          text.length > 0 &&
+          !text.endsWith(' ')
+        ) {
           text += ' ';
           positions.push({ node: textNode, startOffset: 0, endOffset: 0 });
         }
+        pendingBreak = false;
         lastBlock = block;
         const data = textNode.data;
         for (let i = 0; i < data.length; i += 1) {

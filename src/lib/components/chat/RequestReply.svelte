@@ -184,6 +184,7 @@
     }}
     traceContent={triggerContent}
     {workspaceId}
+    {visibleMessageIds}
     {isStreaming}
     streamingStartedAt={isStreaming ? streamingStartedAt : undefined}
     {onCollapse}
