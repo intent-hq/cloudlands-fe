@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.471.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.6...v2.471.7) (2026-12-15)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.471 ([#5906](https://github.com/intent-hq/cloudlands-fe/issues/5906)) ([2bfab5c](https://github.com/intent-hq/cloudlands-fe/commit/2bfab5c0c485b4e02e918b72ca671fe3a6abe27e))
+* **chat:** prevent scroll jump when selecting text in condensed mode ([#5904](https://github.com/intent-hq/cloudlands-fe/issues/5904)) ([26c0185](https://github.com/intent-hq/cloudlands-fe/commit/26c0185573bce31fbaf97aad94031e29185d9f12))
+
 ## [2.471.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.5...v2.471.6) (2026-12-15)
 
 
