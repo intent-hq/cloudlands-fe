@@ -16,6 +16,7 @@ updates:
         # must not block every other update in the group.
         exclude-patterns:
           - 'bits-ui'
+          - 'svelte'
     # Held versions (cloudlands-fe#5337). Remove an entry once its blocker is fixed.
     ignore:
       # parse5 8.1 needs entities 9; pnpm.overrides pins entities to 7.0.0.
