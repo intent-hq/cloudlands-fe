@@ -142,6 +142,30 @@ const DEFAULT_MAX_RECONNECT_MS = 5_000;
 /** §5.17 global handshake method — carries the stable client identity. */
 const HELLO_METHOD = 'client.hello';
 
+const GITLAB_INSTANCE_METHODS = new Set([
+  'sourceControl.authStatus',
+  'sourceControl.connect',
+  'sourceControl.cancelAuth',
+  'sourceControl.revoke',
+  'sourceControl.getUser',
+]);
+
+function parsePreEncodedParamsJson(value: unknown): { ok: true; parsed: unknown } | { ok: false } {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.includes('\n') ||
+    value.includes('\r')
+  ) {
+    return { ok: false };
+  }
+  try {
+    return { ok: true, parsed: JSON.parse(value) };
+  } catch {
+    return { ok: false };
+  }
+}
+
 // The connect-time handshake holds the connection at `connecting` (queueing
 // all scoped work behind it), so its first attempt gets a much tighter bound
 // than ordinary requests: queued work fails after 5s instead of stalling for
@@ -929,7 +953,7 @@ export class JsonRpcClient extends EventEmitter {
   request<T = unknown>(
     method: string,
     params?: unknown,
-    options?: { timeoutMs?: number },
+    options?: { timeoutMs?: number; paramsJson?: string },
     parent?: object,
   ): Promise<T> {
     if (method === 'host.execStream' || method.startsWith('host.execStream.'))
@@ -944,7 +968,7 @@ export class JsonRpcClient extends EventEmitter {
   private requestOriginal<T = unknown>(
     method: string,
     params?: unknown,
-    options?: { timeoutMs?: number },
+    options?: { timeoutMs?: number; paramsJson?: string },
     parent?: object,
   ): Promise<T> {
     if (this.disposed) return Promise.reject(new Error('JSON-RPC client disposed'));
@@ -956,18 +980,31 @@ export class JsonRpcClient extends EventEmitter {
     // `onHelloResult` makes wait for `connected` like on any other connect.
     if (this.startupState?.state === 'starting' && !this.isReadyHelloPending())
       return Promise.reject(new JsonRpcError(startupErrorShape(this.startupState)));
+    const rawParamsJson = options?.paramsJson;
+    let effectiveParams = params;
+    let effectiveParamsJson = rawParamsJson;
+    if (rawParamsJson !== undefined) {
+      const validated = parsePreEncodedParamsJson(rawParamsJson);
+      if (!validated.ok) {
+        // i18n-ignore (wire-protocol error)
+        return Promise.reject(new Error('Invalid pre-encoded JSON-RPC params'));
+      }
+      if (
+        method === HELLO_METHOD ||
+        method === 'file.read' ||
+        method === 'file.readChunk' ||
+        GITLAB_INSTANCE_METHODS.has(method)
+      ) {
+        effectiveParams = validated.parsed;
+        effectiveParamsJson = undefined;
+      }
+    }
     if (
-      [
-        'sourceControl.authStatus',
-        'sourceControl.connect',
-        'sourceControl.cancelAuth',
-        'sourceControl.revoke',
-        'sourceControl.getUser',
-      ].includes(method) &&
-      params !== null &&
-      typeof params === 'object' &&
-      (params as { provider?: unknown }).provider === 'gitlab' &&
-      Object.prototype.hasOwnProperty.call(params, 'instanceBaseUrl')
+      GITLAB_INSTANCE_METHODS.has(method) &&
+      effectiveParams !== null &&
+      typeof effectiveParams === 'object' &&
+      (effectiveParams as { provider?: unknown }).provider === 'gitlab' &&
+      Object.prototype.hasOwnProperty.call(effectiveParams, 'instanceBaseUrl')
     ) {
       const connection = this.getRepositoryConnection();
       if (connection?.gitlabCheckout !== true) {
@@ -979,14 +1016,17 @@ export class JsonRpcClient extends EventEmitter {
       }
       // New full-root operands must never be ignored by an older parser or
       // migrate onto a replacement socket after capability admission.
-      return this.requestOnCapturedConnectionOriginal<T>(connection, method, params, options).then(
-        (result) => {
-          if (connection !== this.getRepositoryConnection()) {
-            throw new Error('GITLAB_INSTANCE_SETUP_RETIRED');
-          }
-          return result;
-        },
-      );
+      return this.requestOnCapturedConnectionOriginal<T>(
+        connection,
+        method,
+        effectiveParams,
+        options,
+      ).then((result) => {
+        if (connection !== this.getRepositoryConnection()) {
+          throw new Error('GITLAB_INSTANCE_SETUP_RETIRED');
+        }
+        return result;
+      });
     }
     const override = options?.timeoutMs;
     const timeoutMs =
@@ -998,12 +1038,14 @@ export class JsonRpcClient extends EventEmitter {
     // handshake — an anonymous re-hello would mint a fresh clientId and
     // orphan the previous identity's scoped state (`drafts.*`, §5.16).
     if (method === HELLO_METHOD && (this.helloParams || this.onHelloResult)) {
-      return this.requestHello(params, timeoutMs, parent) as Promise<T>;
+      return this.requestHello(effectiveParams, timeoutMs, parent) as Promise<T>;
     }
     if (this.status === 'connected') {
-      return this.sendNow<T>(method, params, timeoutMs);
+      return this.sendNow<T>(method, effectiveParams, timeoutMs, effectiveParamsJson);
     }
-    return this.ensureConnected().then(() => this.sendNow<T>(method, params, timeoutMs));
+    return this.ensureConnected().then(() =>
+      this.sendNow<T>(method, effectiveParams, timeoutMs, effectiveParamsJson),
+    );
   }
 
   /**
@@ -1012,14 +1054,22 @@ export class JsonRpcClient extends EventEmitter {
    * after the call is correlated correctly. Callers must ensure the socket is
    * usable: either `status === 'connected'` or the §5.17 handshake window.
    */
-  private sendNow<T = unknown>(method: string, params: unknown, timeoutMs: number): Promise<T> {
+  private sendNow<T = unknown>(
+    method: string,
+    params: unknown,
+    timeoutMs: number,
+    paramsJson?: string,
+  ): Promise<T> {
     const socket = this.socket;
     const helloRevision = method === HELLO_METHOD ? ++this.helloRevision : undefined;
     if (method === HELLO_METHOD) this.helloSnapshot = undefined;
     const id = ++this.requestId;
     return new Promise<T>((resolve, reject) => {
       assertScopedFileReadSupport(method, params, this.protocolVersion);
-      const payload = `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`;
+      const payload =
+        paramsJson !== undefined
+          ? `{"jsonrpc":"2.0","id":${id},"method":${JSON.stringify(method)},"params":${paramsJson}}\n`
+          : `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`;
       this.observeOutboundRequest(id, method, payload);
       const timeout = setTimeout(() => {
         this.pending.delete(id);

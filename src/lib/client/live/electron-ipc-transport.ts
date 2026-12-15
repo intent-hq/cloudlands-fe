@@ -1,4 +1,5 @@
 import { supportsReviewMonitoring, REVIEW_MONITOR_HISTORY_METHODS } from '$shared/types/pr-monitor';
+import { DRAFT_SYNC_METHOD } from '$shared/types/chat-draft-sync';
 import { createPrMonitorTransport } from './pr-monitor-transport';
 import { recordDaemonRequest } from './daemon-request-counter';
 import type { PrincipalDiscovery } from '$shared/types/principal';
@@ -83,6 +84,32 @@ function unwrap<T>(response: BackendResult<T> | undefined): T {
 function toPlainJson(value: unknown): unknown {
   if (value === undefined) return undefined;
   return JSON.parse(JSON.stringify(value));
+}
+
+/**
+ * Methods whose params are inspected in the main process (`backend.ipc.ts` or
+ * `json-rpc-client.ts`) before forwarding to the daemon. Keep them as plain
+ * objects across IPC; all other RPCs can pass a pre-encoded `paramsJson` string
+ * so the renderer does a single `JSON.stringify` and main splices it directly
+ * into the JSON-RPC envelope.
+ */
+const MAIN_INSPECTED_METHODS = new Set<string>([
+  DRAFT_SYNC_METHOD,
+  'accept-changes.prepare',
+  'accept-changes.execute',
+  'workspace.create',
+  'client.hello',
+  'file.read',
+  'file.readChunk',
+  'sourceControl.authStatus',
+  'sourceControl.connect',
+  'sourceControl.cancelAuth',
+  'sourceControl.revoke',
+  'sourceControl.getUser',
+]);
+
+function isMainInspectedMethod(method: string): boolean {
+  return MAIN_INSPECTED_METHODS.has(method) || REVIEW_MONITOR_HISTORY_METHODS.has(method);
 }
 
 /**
@@ -174,6 +201,61 @@ function createChannelFanout<TPayload>(channel: string, label: string) {
   };
 }
 
+function createNotificationFanout() {
+  const handlers = new Set<(payload: BackendNotification) => void>();
+  let listeners: {
+    api: NonNullable<Window['electronAPI']>;
+    singleId: string;
+    batchId: string;
+  } | null = null;
+  const registration = { channel: BACKEND.NOTIFICATION, size: () => handlers.size };
+
+  const dispatch = (payload: BackendNotification): void => {
+    for (const entry of [...handlers]) {
+      try {
+        entry(payload);
+      } catch (error) {
+        console.warn('[electron-ipc-transport] onNotification handler threw', error);
+      }
+    }
+  };
+
+  return {
+    subscribe(
+      api: NonNullable<Window['electronAPI']>,
+      handler: (payload: BackendNotification) => void,
+    ): () => void {
+      if (!listeners) {
+        const singleId = api.on(BACKEND.NOTIFICATION, (payload: BackendNotification) => {
+          dispatch(payload);
+        });
+        const batchId = api.on(BACKEND.NOTIFICATION_BATCH, (batch: BackendNotification[]) => {
+          if (!Array.isArray(batch)) return;
+          for (const notification of batch) {
+            dispatch(notification);
+          }
+        });
+        listeners = { api, singleId, batchId };
+      }
+      handlers.add(handler);
+      subscribedFanouts.add(registration);
+      let disposed = false;
+      return () => {
+        if (disposed) return;
+        disposed = true;
+        handlers.delete(handler);
+        if (handlers.size > 0) return;
+        subscribedFanouts.delete(registration);
+        if (listeners) {
+          listeners.api.offById(BACKEND.NOTIFICATION, listeners.singleId);
+          listeners.api.offById(BACKEND.NOTIFICATION_BATCH, listeners.batchId);
+          listeners = null;
+        }
+      };
+    },
+  };
+}
+
 /**
  * Create the Electron-IPC transport. The preload bridge is re-checked on
  * every call (rather than captured at construction) so availability tracks
@@ -191,10 +273,7 @@ export function createElectronIpcBackendTransport(
   const reconnectedFanout = createChannelFanout<
     { status?: string; reconnected?: boolean } | undefined
   >(BACKEND.STATUS, 'onReconnected');
-  const notificationFanout = createChannelFanout<BackendNotification>(
-    BACKEND.NOTIFICATION,
-    'onNotification',
-  );
+  const notificationFanout = createNotificationFanout();
 
   const monitorReady = createChannelFanout<unknown>(
     BACKEND.PR_MONITOR.READY,
@@ -372,13 +451,23 @@ export function createElectronIpcBackendTransport(
       const invokePayload: {
         method: string;
         params?: unknown;
+        paramsJson?: string;
         timeoutMs?: number;
         localMachine?: boolean;
         reviewMonitoring?: number;
       } = {
         method,
-        params: toPlainJson(params),
       };
+      if (params !== undefined && api.paramsJson === 1 && !isMainInspectedMethod(method)) {
+        const serialized = JSON.stringify(params);
+        if (serialized !== undefined) {
+          invokePayload.paramsJson = serialized;
+        } else {
+          invokePayload.params = undefined;
+        }
+      } else {
+        invokePayload.params = toPlainJson(params);
+      }
       if (options?.timeoutMs !== undefined) invokePayload.timeoutMs = options.timeoutMs;
       if (options?.localMachine) invokePayload.localMachine = true;
       if (
@@ -401,10 +490,11 @@ export function createElectronIpcBackendTransport(
       if (!api)
         throw new BackendError({ code: 'UNAVAILABLE', message: 'Backend bridge unavailable' });
       recordDaemonRequest('events.subscribe');
-      const response = (await api.invoke(
-        BACKEND.SUBSCRIBE,
-        toPlainJson(params),
-      )) as BackendResult<T>;
+      const subscribePayload =
+        params !== undefined && api.paramsJson === 1
+          ? (JSON.stringify(params) ?? undefined)
+          : toPlainJson(params);
+      const response = (await api.invoke(BACKEND.SUBSCRIBE, subscribePayload)) as BackendResult<T>;
       return unwrap(response);
     },
 

@@ -84,6 +84,7 @@ import { createRepositoryResourceFeed } from './repository-resource-feed';
 import { createRepositoryCheckoutFeed } from './repository-checkout-feed';
 import { registerRepositoryCheckoutHandlers } from './repository-checkout-lifecycle';
 import { registerPrMonitorHandlers } from './pr-monitor-lifecycle';
+import { REVIEW_MONITOR_HISTORY_METHODS } from '$shared/types/pr-monitor';
 import { registerRepositoryResourceHandlers } from './repository-resource-lifecycle';
 import { createRepositoryAuthorityFeed } from './repository-authority-feed';
 import { createRepositorySelectionFeed } from './repository-selection-feed';
@@ -544,6 +545,7 @@ function draftBroker(backendId: string, client: JsonRpcClient, admit: () => bool
         (draft) => {
           // One pooled client is one authenticated principal. Only explicitly bound,
           // live documents on that exact backend receive its private draft snapshots.
+          flushPendingNotifications(backendId);
           for (const win of BrowserWindow.getAllWindows())
             for (const renderer of getRendererWebContents(win)) {
               const binding = getStrictBackendBindingForWebContents(renderer);
@@ -985,7 +987,10 @@ function retireOriginalMember(
       if (scope.exclusions.size) throw new Error('Original member has unjoined auxiliary owners');
       // A global stop takes over sealing; never close this member ahead of its all-member barrier.
       if (scope.phase !== 'active' && !member.finish) return;
-      if (backendClients.get(member.id) === client) backendClients.delete(member.id);
+      if (backendClients.get(member.id) === client) {
+        flushPendingNotifications(member.id);
+        backendClients.delete(member.id);
+      }
       const original = member.finish ?? finishPoolMember(scope, client, member, ticket.seal());
       finishing = true;
       void original.then(
@@ -1156,7 +1161,10 @@ export function enrollBackendClientLifecycle(observer?: (event: PoolObservation)
             sealed: m.ticket!.seal(),
           }));
           for (const [client, member] of scope.members) {
-            if (backendClients.get(member.id) === client) backendClients.delete(member.id);
+            if (backendClients.get(member.id) === client) {
+              flushPendingNotifications(member.id);
+              backendClients.delete(member.id);
+            }
             connectedProtocolVersions.delete(member.id);
             clearBackendFailureState(member.id);
           }
@@ -1544,6 +1552,7 @@ export function __listConnectionsForTesting(
   return listConnections(windowBackendId);
 }
 export function __resetBackendProtocolStateForTesting(): void {
+  pendingNotificationBatches.clear();
   localProtocolVersion = null;
   protocolMismatchNotifiedIds.clear();
   protocolMismatchById.clear();
@@ -1995,6 +2004,7 @@ function connectBackendClientOriginal(
 export function disconnectBackendClient(id: string): void {
   const instance = backendClients.get(id);
   if (!instance) return;
+  flushPendingNotifications(id);
   repositoryRoutes?.retireBackend(id);
   resourceRoutes?.retireBackend(id);
   prMonitorRoutes?.retireBackend(id);
@@ -2394,7 +2404,10 @@ function createAdditionalBackendClient(
   }
   instance.on('identity-confirmed', () => {
     retireDraftBroker(instance);
-    if (backendClients.get(id) === instance) broadcast(BACKEND.PR_MONITOR.READY, {}, id);
+    if (backendClients.get(id) === instance) {
+      flushPendingNotifications(id);
+      broadcast(BACKEND.PR_MONITOR.READY, {}, id);
+    }
   });
   instance.on('notification', (notification: JsonRpcNotification) => {
     if (
@@ -2405,7 +2418,7 @@ function createAdditionalBackendClient(
     )
       return;
     if (backendClients.get(id) !== instance) return;
-    broadcast(BACKEND.NOTIFICATION, notification, id);
+    enqueueNotificationBroadcast(id, instance, notification);
     backendNotificationForwarder.emit('notification', id, notification);
     if (id === LOCAL_CONNECTION_ID) savedHostsSync.handleLocalNotification(notification);
     if (poolLifecycle && poolLifecycle.phase !== 'active') return;
@@ -2440,6 +2453,7 @@ function createAdditionalBackendClient(
   });
   instance.on('status', (status: ConnectionStatus) => {
     if (backendClients.get(id) !== instance) return;
+    flushPendingNotifications(id);
     if (status !== 'connected') {
       invalidateSharedProviderDiscovery(instance);
       retireDraftBroker(instance);
@@ -2470,6 +2484,7 @@ function createAdditionalBackendClient(
   });
   instance.on('reconnected', () => {
     if (backendClients.get(id) !== instance) return;
+    flushPendingNotifications(id);
     notePendingDaemonUpdateStatus(id, 'connected');
     broadcastBackendStatus(id, instance, { status: 'connected', extras: { reconnected: true } });
     backendReconnectForwarder.emit('reconnected', id);
@@ -2716,6 +2731,58 @@ export function onAnyBackendStatus(
   return () => backendStatusForwarder.off('status', listener);
 }
 
+interface PendingNotificationBatch {
+  instance: JsonRpcClient;
+  notifications: JsonRpcNotification[];
+}
+
+const pendingNotificationBatches = new Map<string, PendingNotificationBatch>();
+let notificationFlushScheduled = false;
+
+function scheduleNotificationFlush(): void {
+  if (notificationFlushScheduled) return;
+  notificationFlushScheduled = true;
+  queueMicrotask(() => {
+    notificationFlushScheduled = false;
+    flushAllPendingNotifications();
+  });
+}
+
+function enqueueNotificationBroadcast(
+  backendId: string,
+  instance: JsonRpcClient,
+  notification: JsonRpcNotification,
+): void {
+  const existing = pendingNotificationBatches.get(backendId);
+  if (existing) {
+    if (existing.instance !== instance) {
+      flushPendingNotifications(backendId);
+      pendingNotificationBatches.set(backendId, { instance, notifications: [notification] });
+    } else {
+      existing.notifications.push(notification);
+    }
+  } else {
+    pendingNotificationBatches.set(backendId, { instance, notifications: [notification] });
+  }
+  scheduleNotificationFlush();
+}
+
+function flushPendingNotifications(backendId: string): void {
+  const entry = pendingNotificationBatches.get(backendId);
+  if (!entry) return;
+  pendingNotificationBatches.delete(backendId);
+  if (entry.notifications.length === 0) return;
+  if (backendClients.get(backendId) !== entry.instance) return;
+  sendToWindows(BACKEND.NOTIFICATION_BATCH, entry.notifications, backendId);
+}
+
+function flushAllPendingNotifications(): void {
+  if (pendingNotificationBatches.size === 0) return;
+  for (const backendId of [...pendingNotificationBatches.keys()]) {
+    flushPendingNotifications(backendId);
+  }
+}
+
 /**
  * Broadcast a payload to live renderer windows, optionally scoped to one backend.
  * `backend:status` is refused at compile time: send it through
@@ -2733,6 +2800,13 @@ function broadcast<C extends string>(
 
 /** Delivery for {@link broadcast} and {@link broadcastBackendStatus}; do not call it directly. */
 function sendToWindows(channel: string, payload: unknown, backendId?: string): void {
+  if (channel !== BACKEND.NOTIFICATION_BATCH) {
+    if (backendId !== undefined) {
+      flushPendingNotifications(backendId);
+    } else {
+      flushAllPendingNotifications();
+    }
+  }
   for (const win of BrowserWindow.getAllWindows()) {
     // A window's own renderer plus its machine views (machine rail), each
     // bound to its own backend.
@@ -5184,6 +5258,24 @@ export function registerBackendHandlers(): void {
     errorPayload: toErrorPayload,
   });
 
+  const parsePreEncodedParamsJson = (
+    value: unknown,
+  ): { ok: true; parsed: unknown } | { ok: false } => {
+    if (
+      typeof value !== 'string' ||
+      value.length === 0 ||
+      value.includes('\n') ||
+      value.includes('\r')
+    ) {
+      return { ok: false };
+    }
+    try {
+      return { ok: true, parsed: JSON.parse(value) };
+    } catch {
+      return { ok: false };
+    }
+  };
+
   ipcMain.handle(
     BACKEND.REQUEST,
     async (
@@ -5191,6 +5283,7 @@ export function registerBackendHandlers(): void {
       payload: {
         method?: string;
         params?: unknown;
+        paramsJson?: string;
         timeoutMs?: number;
         localMachine?: boolean;
         reviewMonitoring?: unknown;
@@ -5200,64 +5293,94 @@ export function registerBackendHandlers(): void {
       if (typeof method !== 'string' || method.length === 0) {
         return { ok: false, error: { code: 'INVALID_PARAMS', message: 'method is required' } };
       }
-      if (method === DRAFT_SYNC_METHOD) return sharedDraftRequest(event, payload);
-      if (
-        method.startsWith('sourceControl.read.') ||
-        method.startsWith('sourceControl.checkout.') ||
-        method === 'workspace.repositoryContext' ||
-        method === 'workspace.repositoryContext.capture' ||
-        method === 'workspace.repositoryContext.release' ||
-        method === 'workspace.repositorySelection.capture' ||
-        method === 'workspace.repositorySelection.save' ||
-        method === 'workspace.repositorySelection.reset' ||
-        method === 'workspace.repositorySelection.reconcile' ||
-        method === 'workspace.repositorySelection.release' ||
-        method === 'accept-changes.reconcile' ||
-        method === 'accept-changes.release' ||
-        ((method === 'accept-changes.prepare' || method === 'accept-changes.execute') &&
-          payload.params !== null &&
-          typeof payload.params === 'object' &&
-          Object.prototype.hasOwnProperty.call(payload.params, 'review'))
-      ) {
-        return {
-          ok: false,
-          // i18n-ignore (internal route diagnostic; facade emits a typed unavailable state)
-          error: { code: 'REPOSITORY_ROUTE_UNAVAILABLE', message: 'Repository route required' },
-        };
-      }
-      if (
-        method === 'workspace.create' &&
-        payload.params !== null &&
-        typeof payload.params === 'object' &&
-        Object.prototype.hasOwnProperty.call(payload.params, 'repositoryCheckout')
-      ) {
-        if (payload.localMachine === true || !checkoutRoutes)
+      const rawParamsJson = payload?.paramsJson;
+      let parsedParamsJson: unknown;
+      if (rawParamsJson !== undefined) {
+        const validated = parsePreEncodedParamsJson(rawParamsJson);
+        if (!validated.ok) {
           return {
             ok: false,
             error: {
-              code: 'REPOSITORY_CHECKOUT_UNAVAILABLE',
-              message: 'REPOSITORY_CHECKOUT_UNAVAILABLE',
+              code: 'INVALID_PARAMS',
+              // i18n-ignore (wire-protocol error)
+              message: 'paramsJson must be a valid single-line JSON value',
             },
           };
-        return checkoutRoutes.create(event, payload.params, payload.timeoutMs);
+        }
+        parsedParamsJson = validated.parsed;
       }
-      // `timeoutMs` is an optional per-call override forwarded verbatim to the
-      // JSON-RPC client. Long daemon operations (e.g. `git.pull`, whose own
-      // bound exceeds the flat 30s default) pass a larger value so the daemon's
-      // structured `{ok:false}` result wins over a transport timeout.
-      const timeoutMs = typeof payload?.timeoutMs === 'number' ? payload.timeoutMs : undefined;
-      const history =
-        payload.localMachine === true
-          ? undefined
-          : prMonitorRoutes?.requestHistory(
-              event,
-              method,
-              payload.params,
-              payload.reviewMonitoring,
-              timeoutMs,
-            );
-      if (history !== undefined) return history;
+      const getParams = (): unknown =>
+        payload.params !== undefined ? payload.params : parsedParamsJson;
       try {
+        if (method === DRAFT_SYNC_METHOD) {
+          return sharedDraftRequest(
+            event,
+            payload.params !== undefined ? payload : { ...payload, params: getParams() },
+          );
+        }
+        if (
+          method.startsWith('sourceControl.read.') ||
+          method.startsWith('sourceControl.checkout.') ||
+          method === 'workspace.repositoryContext' ||
+          method === 'workspace.repositoryContext.capture' ||
+          method === 'workspace.repositoryContext.release' ||
+          method === 'workspace.repositorySelection.capture' ||
+          method === 'workspace.repositorySelection.save' ||
+          method === 'workspace.repositorySelection.reset' ||
+          method === 'workspace.repositorySelection.reconcile' ||
+          method === 'workspace.repositorySelection.release' ||
+          method === 'accept-changes.reconcile' ||
+          method === 'accept-changes.release' ||
+          ((method === 'accept-changes.prepare' || method === 'accept-changes.execute') &&
+            (() => {
+              const p = getParams();
+              return (
+                p !== null &&
+                typeof p === 'object' &&
+                Object.prototype.hasOwnProperty.call(p, 'review')
+              );
+            })())
+        ) {
+          return {
+            ok: false,
+            // i18n-ignore (internal route diagnostic; facade emits a typed unavailable state)
+            error: { code: 'REPOSITORY_ROUTE_UNAVAILABLE', message: 'Repository route required' },
+          };
+        }
+        if (method === 'workspace.create') {
+          const createParams = getParams();
+          if (
+            createParams !== null &&
+            typeof createParams === 'object' &&
+            Object.prototype.hasOwnProperty.call(createParams, 'repositoryCheckout')
+          ) {
+            if (payload.localMachine === true || !checkoutRoutes)
+              return {
+                ok: false,
+                error: {
+                  code: 'REPOSITORY_CHECKOUT_UNAVAILABLE',
+                  message: 'REPOSITORY_CHECKOUT_UNAVAILABLE',
+                },
+              };
+            return checkoutRoutes.create(event, createParams, payload.timeoutMs);
+          }
+        }
+        // `timeoutMs` is an optional per-call override forwarded verbatim to the
+        // JSON-RPC client. Long daemon operations (e.g. `git.pull`, whose own
+        // bound exceeds the flat 30s default) pass a larger value so the daemon's
+        // structured `{ok:false}` result wins over a transport timeout.
+        const timeoutMs = typeof payload?.timeoutMs === 'number' ? payload.timeoutMs : undefined;
+        const history =
+          payload.localMachine === true || !REVIEW_MONITOR_HISTORY_METHODS.has(method)
+            ? undefined
+            : prMonitorRoutes?.requestHistory(
+                event,
+                method,
+                getParams(),
+                payload.reviewMonitoring,
+                timeoutMs,
+              );
+        if (history !== undefined) return history;
         const { backendId, client } =
           payload.localMachine === true
             ? { backendId: LOCAL_CONNECTION_ID, client: getLocalBackendClient() }
@@ -5272,7 +5395,7 @@ export function registerBackendHandlers(): void {
           const result = await requestOverTransferConnection(
             client.getConfig(),
             method,
-            payload?.params,
+            getParams(),
             { timeoutMs },
             backendId,
           );
@@ -5283,16 +5406,27 @@ export function registerBackendHandlers(): void {
         // Renderer capability/identity reads must not renegotiate the pooled
         // connection: a real hello invalidates desktop consent and its event epoch.
         // Main-owned identity refreshes and explicit renderer hellos still go on wire.
-        const params = payload?.params;
-        const helloRead =
-          method === 'client.hello' &&
-          (params == null ||
-            (typeof params === 'object' &&
-              !Array.isArray(params) &&
-              Object.keys(params).length === 0));
-        const result = helloRead
-          ? await client.readHelloSnapshot()
-          : await client.request(method, params, { timeoutMs });
+        let result: unknown;
+        if (method === 'client.hello') {
+          const helloParams = getParams();
+          const helloRead =
+            helloParams == null ||
+            (typeof helloParams === 'object' &&
+              !Array.isArray(helloParams) &&
+              Object.keys(helloParams).length === 0);
+          result = helloRead
+            ? await client.readHelloSnapshot()
+            : await client.request(method, helloParams, { timeoutMs });
+        } else if (payload.params === undefined && rawParamsJson !== undefined) {
+          result = await client.request(method, undefined, {
+            timeoutMs,
+            paramsJson: rawParamsJson,
+          });
+        } else {
+          result = await client.request(method, payload?.params, {
+            timeoutMs,
+          });
+        }
         if (nameGuard?.()) void refreshGuestHostname(backendId, result, nameGuard);
         const expected = invitedClientCredentials.get(client);
         if (expected && method === 'principal.me') {
@@ -5309,6 +5443,24 @@ export function registerBackendHandlers(): void {
 
   ipcMain.handle(BACKEND.SUBSCRIBE, async (event, params: unknown) => {
     try {
+      if (typeof params === 'string') {
+        if (!parsePreEncodedParamsJson(params).ok) {
+          return {
+            ok: false,
+            error: {
+              code: 'INVALID_PARAMS',
+              // i18n-ignore (wire-protocol error)
+              message: 'paramsJson must be a valid single-line JSON value',
+            },
+          };
+        }
+        const result = await getBackendClientForIpcEvent(event).client.request(
+          'events.subscribe',
+          undefined,
+          { paramsJson: params },
+        );
+        return { ok: true, result };
+      }
       const result = await getBackendClientForIpcEvent(event).client.request(
         'events.subscribe',
         params,
@@ -6539,6 +6691,7 @@ export function disposeAllBackendClients(): void {
   selectionRoutes?.dispose();
   nativeReviewRoutes?.dispose();
   for (const [id, instance] of backendClients) {
+    flushPendingNotifications(id);
     backendClients.delete(id);
     captureRegistrations.get(id)?.();
     captureRegistrations.delete(id);

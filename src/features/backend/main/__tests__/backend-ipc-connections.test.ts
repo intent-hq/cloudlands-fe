@@ -5796,21 +5796,25 @@ describe('per-window backend IPC routing', () => {
     localClient.emit('status', 'connected');
     remoteClient.emit('status', 'disconnected');
 
-    expect(localSend).toHaveBeenCalledWith('backend:notification', {
-      method: 'events.event',
-      params: { backend: 'local' },
-    });
+    expect(localSend).toHaveBeenCalledWith('backend:notification-batch', [
+      {
+        method: 'events.event',
+        params: { backend: 'local' },
+      },
+    ]);
     expect(localSend).not.toHaveBeenCalledWith(
-      'backend:notification',
-      expect.objectContaining({ params: { backend: 'remote' } }),
+      'backend:notification-batch',
+      expect.arrayContaining([expect.objectContaining({ params: { backend: 'remote' } })]),
     );
-    expect(remoteSend).toHaveBeenCalledWith('backend:notification', {
-      method: 'events.event',
-      params: { backend: 'remote' },
-    });
+    expect(remoteSend).toHaveBeenCalledWith('backend:notification-batch', [
+      {
+        method: 'events.event',
+        params: { backend: 'remote' },
+      },
+    ]);
     expect(remoteSend).not.toHaveBeenCalledWith(
-      'backend:notification',
-      expect.objectContaining({ params: { backend: 'local' } }),
+      'backend:notification-batch',
+      expect.arrayContaining([expect.objectContaining({ params: { backend: 'local' } })]),
     );
     expect(localSend).toHaveBeenCalledWith(
       'backend:status',
@@ -5829,6 +5833,198 @@ describe('per-window backend IPC routing', () => {
         }),
       }),
     );
+  });
+
+  it('coalesces synchronous notification bursts per backendId in strict FIFO order', async () => {
+    const { mod } = await loadModule();
+    const localClient = mod.getBackendClient() as unknown as {
+      emit(event: string, arg: unknown): void;
+    };
+    const remoteClient = (await mod.connectBackendClient('remote-1')) as unknown as {
+      emit(event: string, arg: unknown): void;
+    };
+    const { localSend, remoteSend } = installBackendWindows();
+
+    const l1 = { method: 'events.event', params: { seq: 1 } };
+    const l2 = { method: 'events.event', params: { seq: 2 } };
+    const l3 = { method: 'events.event', params: { seq: 3 } };
+    const r1 = { method: 'events.event', params: { seq: 10 } };
+    const r2 = { method: 'events.event', params: { seq: 11 } };
+
+    localClient.emit('notification', l1);
+    remoteClient.emit('notification', r1);
+    localClient.emit('notification', l2);
+    remoteClient.emit('notification', r2);
+    localClient.emit('notification', l3);
+
+    // Still queued until the microtask flush or a lifecycle barrier.
+    expect(localSend).not.toHaveBeenCalled();
+    expect(remoteSend).not.toHaveBeenCalled();
+
+    await Promise.resolve();
+
+    expect(localSend.mock.calls).toEqual([['backend:notification-batch', [l1, l2, l3]]]);
+    expect(remoteSend.mock.calls).toEqual([['backend:notification-batch', [r1, r2]]]);
+  });
+
+  it('synchronously flushes pending notification batches before status, pr-monitor:ready, reconnect, and disconnect barriers', async () => {
+    const { mod } = await loadModule();
+    const localClient = mod.getBackendClient() as unknown as {
+      emit(event: string, arg: unknown): void;
+    };
+    const remoteClient = (await mod.connectBackendClient('remote-1')) as unknown as {
+      emit(event: string, arg: unknown): void;
+    };
+    const { localSend, remoteSend } = installBackendWindows();
+
+    // 1. Barrier before backend:status
+    const n1 = { method: 'events.event', params: { step: 'before-status-1' } };
+    const n2 = { method: 'events.event', params: { step: 'before-status-2' } };
+    localClient.emit('notification', n1);
+    localClient.emit('notification', n2);
+    localClient.emit('status', 'connected');
+
+    expect(localSend.mock.calls.map(([ch]) => ch)).toEqual([
+      'backend:notification-batch',
+      'backend:status',
+    ]);
+    expect(localSend.mock.calls[0][1]).toEqual([n1, n2]);
+
+    // 2. Barrier before backend:pr-monitor:ready
+    localSend.mockClear();
+    const n3 = { method: 'events.event', params: { step: 'before-pr-ready' } };
+    localClient.emit('notification', n3);
+    localClient.emit('identity-confirmed', undefined);
+
+    expect(localSend.mock.calls.map(([ch]) => ch)).toEqual([
+      'backend:notification-batch',
+      'backend:pr-monitor:ready',
+    ]);
+    expect(localSend.mock.calls[0][1]).toEqual([n3]);
+
+    // 3. Barrier before reconnected status broadcast
+    localSend.mockClear();
+    const n4 = { method: 'events.event', params: { step: 'before-reconnect' } };
+    localClient.emit('notification', n4);
+    localClient.emit('reconnected', undefined);
+
+    expect(localSend.mock.calls.map(([ch]) => ch)).toEqual([
+      'backend:notification-batch',
+      'backend:status',
+    ]);
+    expect(localSend.mock.calls[0][1]).toEqual([n4]);
+    expect(localSend.mock.calls[1][1]).toMatchObject({ status: 'connected', reconnected: true });
+
+    // 4. Barrier before disconnectBackendClient teardown
+    remoteSend.mockClear();
+    const r1 = { method: 'events.event', params: { step: 'before-disconnect' } };
+    remoteClient.emit('notification', r1);
+    mod.disconnectBackendClient('remote-1');
+
+    expect(remoteSend.mock.calls).toEqual([['backend:notification-batch', [r1]]]);
+    await Promise.resolve();
+    // Microtask does not double-deliver after synchronous barrier flush.
+    expect(remoteSend.mock.calls).toHaveLength(1);
+  });
+
+  it('validates and forwards paramsJson directly to JsonRpcClient without re-stringifying for pass-through RPCs', async () => {
+    const { mod } = await loadModule();
+    const localClient = mod.getBackendClient();
+    const { localSender } = installBackendWindows();
+    mod.registerBackendHandlers();
+    const request = findHandler('backend:request')!;
+    const subscribe = findHandler('backend:subscribe')!;
+    vi.mocked(localClient.request).mockClear();
+
+    const paramsJson = JSON.stringify({ id: 'note-1', content: 'hello\n"world"' });
+    const subParamsJson = JSON.stringify({ events: ['task:*'] });
+    const stringifySpy = vi.spyOn(JSON, 'stringify');
+    try {
+      await expect(
+        request(
+          { sender: localSender },
+          { method: 'note.setContent', paramsJson, timeoutMs: 5000 },
+        ),
+      ).resolves.toMatchObject({ ok: true });
+      expect(localClient.request).toHaveBeenCalledWith('note.setContent', undefined, {
+        timeoutMs: 5000,
+        paramsJson,
+      });
+
+      await expect(subscribe({ sender: localSender }, subParamsJson)).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(localClient.request).toHaveBeenCalledWith('events.subscribe', undefined, {
+        paramsJson: subParamsJson,
+      });
+
+      expect(stringifySpy).not.toHaveBeenCalled();
+    } finally {
+      stringifySpy.mockRestore();
+    }
+  });
+
+  it('preserves main-process inspected-method semantics and rejects malformed or key-injecting paramsJson upfront', async () => {
+    const { mod } = await loadModule();
+    const localClient = mod.getBackendClient();
+    const { localSender } = installBackendWindows();
+    mod.registerBackendHandlers();
+    const request = findHandler('backend:request')!;
+    const subscribe = findHandler('backend:subscribe')!;
+    vi.mocked(localClient.request).mockClear();
+
+    // accept-changes.prepare with review inside paramsJson still blocked as route-required.
+    await expect(
+      request(
+        { sender: localSender },
+        { method: 'accept-changes.prepare', paramsJson: JSON.stringify({ review: { id: 'r1' } }) },
+      ),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'REPOSITORY_ROUTE_UNAVAILABLE' } });
+
+    // workspace.create with repositoryCheckout inside paramsJson with localMachine:true still rejected.
+    await expect(
+      request(
+        { sender: localSender },
+        {
+          method: 'workspace.create',
+          paramsJson: JSON.stringify({ repositoryCheckout: { id: 'c1' } }),
+          localMachine: true,
+        },
+      ),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'REPOSITORY_CHECKOUT_UNAVAILABLE' } });
+
+    // client.hello with empty paramsJson still answers from snapshot off-wire.
+    const snapshot = { clientId: 'desk-1', server: { capabilities: {} } };
+    (localClient as unknown as { readHelloSnapshot: ReturnType<typeof vi.fn> }).readHelloSnapshot =
+      vi.fn().mockResolvedValue(snapshot);
+    await expect(
+      request({ sender: localSender }, { method: 'client.hello', paramsJson: '{}' }),
+    ).resolves.toEqual({ ok: true, result: snapshot });
+    expect(localClient.request).not.toHaveBeenCalled();
+
+    // Invalid, malformed, multiline, and key-injecting paramsJson payloads are rejected upfront
+    // on both pass-through backend:request and backend:subscribe with zero daemon dispatch.
+    const invalidPayloads = [
+      '',
+      '{"a":1}\n{"b":2}',
+      '{"a":1}\r{"b":2}',
+      '{bad-json',
+      '{},"method":"client.hello","params":{}',
+      '{},"method":"sourceControl.read.status","params":{}',
+    ];
+    for (const bad of invalidPayloads) {
+      await expect(
+        request({ sender: localSender }, { method: 'note.get', paramsJson: bad }),
+      ).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_PARAMS' } });
+      await expect(subscribe({ sender: localSender }, bad)).resolves.toMatchObject({
+        ok: false,
+        error: { code: 'INVALID_PARAMS' },
+      });
+    }
+    await expect(
+      request({ sender: localSender }, { method: 'workspace.create', paramsJson: '{bad-json' }),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_PARAMS' } });
+    expect(localClient.request).not.toHaveBeenCalled();
   });
 });
 

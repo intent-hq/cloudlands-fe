@@ -58,6 +58,8 @@ function generateListenerId(): string {
 const electronAPI = {
   // Decoder capability only: the renderer and main must independently opt in.
   reviewMonitoring: 1,
+  // Main accepts pre-encoded `paramsJson` strings on `backend:request` / `backend:subscribe`.
+  paramsJson: 1,
   // IPC invoke (request/response)
   invoke: (channel: string, ...args: any[]) => {
     // Use generated allowed channels for security
