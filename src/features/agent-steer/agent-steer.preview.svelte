@@ -181,7 +181,5 @@
       </div>
     </div>
   </div>
-  <div class="rounded-xl bg-card px-6 py-4">
-    <ForceSendSteersSettings />
-  </div>
+  <ForceSendSteersSettings />
 </div>

@@ -444,8 +444,8 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
     m.settings_autocomplete_apiKey_openrouter_description(),
     m.settings_autocomplete_kiloConfirm_title(),
   ],
-  'keyboard-shortcuts': () => [
-    m.settings_keyboardShortcuts_dockOff_description(),
+  'keyboard-shortcuts': () => [m.settings_keyboardShortcuts_dockOff_description()],
+  chat: () => [
     // The shortcut is user-specific; match on the rest of the label.
     m.settings_chat_steerFirst_label(),
     m.settings_chat_steerFirst_description({ shortcut: '' }),

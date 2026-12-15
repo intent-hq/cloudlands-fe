@@ -640,14 +640,13 @@
     </div>
   {:else if id === 'autocomplete'}
     <AutocompleteSettings />
+  {:else if id === 'chat'}
+    <ForceSendSteersSettings />
   {:else if id === 'keyboard-shortcuts'}
     <div id="keyboard-shortcuts" data-highlight-id="keyboard-shortcuts" use:highlightTarget>
       <h2 class="type-title mb-3 text-foreground">
         {m.settings_section_keyboardShortcuts()}
       </h2>
-      <div data-slot="settings-section-body" class="mb-3 rounded-xl bg-card px-6 py-4">
-        <ForceSendSteersSettings />
-      </div>
       <div data-slot="settings-section-body" class="rounded-xl bg-card px-6 py-4">
         <KeyboardShortcutsSettings />
       </div>

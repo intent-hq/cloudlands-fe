@@ -56,6 +56,7 @@ const hashToTab: Record<string, SettingsTab> = {
   'host-membership': 'collaboration',
   passkeys: 'passkeys',
   voice: 'input',
+  chat: 'input',
   'keyboard-shortcuts': 'input',
   'force-send-steers': 'input',
   'git-workspace': 'setup',
