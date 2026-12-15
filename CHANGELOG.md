@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.476.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.475.2...v2.476.0) (2026-12-15)
+
+
+### 🚀 Features
+
+* steer running chats by default and queue with Cmd+Enter ([#5927](https://github.com/intent-hq/cloudlands-fe/issues/5927)) ([c4377f8](https://github.com/intent-hq/cloudlands-fe/commit/c4377f8b46c50b339aefbdcb01bb4e985d39b120))
+
 ## [2.475.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.475.1...v2.475.2) (2026-12-15)
 
 
