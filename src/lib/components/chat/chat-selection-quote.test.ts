@@ -7,6 +7,7 @@ import {
   isIndependentTextControl,
   isSelectionQuoteTriggerKey,
   normalizeQuotedSnippet,
+  reanchorSelectionRanges,
 } from './chat-selection-quote';
 
 describe('normalizeQuotedSnippet', () => {
@@ -391,6 +392,200 @@ describe('captureTranscriptSelection', () => {
     expect(captureTranscriptSelection(transcript, shadowDoc)).toBeNull();
 
     transcript.remove();
+  });
+
+  it('captures enclosing messageIds and occurrenceIndex for duplicate snippets', () => {
+    const transcript = document.createElement('div');
+    const msg1 = document.createElement('div');
+    msg1.setAttribute('data-message-id', 'msg-1');
+    msg1.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
+    const p1 = document.createElement('p');
+    p1.textContent = 'First check the cache, then check the cache again.';
+    msg1.append(p1);
+    const msg2 = document.createElement('div');
+    msg2.setAttribute('data-message-id', 'msg-2');
+    msg2.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
+    const p2 = document.createElement('p');
+    p2.textContent = 'Follow-up message text.';
+    msg2.append(p2);
+    transcript.append(msg1, msg2);
+    document.body.append(transcript);
+
+    const textNode = p1.firstChild as Text;
+    const secondStart = textNode.data.lastIndexOf('check the cache');
+    const range = withRects(document.createRange(), new DOMRect(10, 20, 120, 18));
+    range.setStart(textNode, secondStart);
+    range.setEnd(textNode, secondStart + 'check the cache'.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    const captured = captureTranscriptSelection(transcript, document);
+    expect(captured?.messageIds).toEqual(['msg-1']);
+    expect(captured?.occurrenceIndex).toBe(1);
+
+    // Cross-message selection records both message IDs in document order.
+    const crossRange = withRects(document.createRange(), new DOMRect(10, 20, 200, 40));
+    crossRange.setStart(textNode, secondStart);
+    crossRange.setEnd(p2.firstChild as Text, 9);
+    selection.removeAllRanges();
+    selection.addRange(crossRange);
+
+    const crossCaptured = captureTranscriptSelection(transcript, document);
+    expect(crossCaptured?.messageIds).toEqual(['msg-1', 'msg-2']);
+
+    selection.removeAllRanges();
+    transcript.remove();
+  });
+});
+
+describe('reanchorSelectionRanges', () => {
+  const mockRangeRects = (rect: DOMRect) => {
+    const origGetClientRects = Range.prototype.getClientRects;
+    const origGetBoundingClientRect = Range.prototype.getBoundingClientRect;
+    Range.prototype.getClientRects = function () {
+      const start = this.startContainer;
+      if (!start.isConnected) return [] as unknown as DOMRectList;
+      return [rect] as unknown as DOMRectList;
+    };
+    Range.prototype.getBoundingClientRect = function () {
+      const start = this.startContainer;
+      if (!start.isConnected) return new DOMRect(0, 0, 0, 0);
+      return rect;
+    };
+    return () => {
+      Range.prototype.getClientRects = origGetClientRects;
+      Range.prototype.getBoundingClientRect = origGetBoundingClientRect;
+    };
+  };
+
+  it('keeps connected ranges without re-anchoring when the DOM nodes remain intact', () => {
+    const restoreRects = mockRangeRects(new DOMRect(12, 34, 140, 20));
+    const transcript = document.createElement('div');
+    const msg = document.createElement('div');
+    msg.setAttribute('data-message-id', 'msg-live');
+    msg.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
+    const p = document.createElement('p');
+    p.textContent = 'Keep the quote open.';
+    msg.append(p);
+    transcript.append(msg);
+    document.body.append(transcript);
+
+    try {
+      const range = document.createRange();
+      range.setStart(p.firstChild as Text, 9);
+      range.setEnd(p.firstChild as Text, 14);
+      const result = reanchorSelectionRanges(
+        transcript,
+        [range],
+        {
+          rawText: 'quote',
+          text: 'quote',
+          messageIds: ['msg-live'],
+          occurrenceIndex: 0,
+        },
+        document,
+      );
+      expect(result?.reanchored).toBe(false);
+      expect(result?.ranges[0]).toBe(range);
+      expect(result?.anchorRect.top).toBe(34);
+    } finally {
+      transcript.remove();
+      restoreRects();
+    }
+  });
+
+  it('re-anchors detached ranges to the matching occurrence after streaming markdown replaces DOM nodes', () => {
+    const restoreRects = mockRangeRects(new DOMRect(20, 48, 110, 18));
+    const transcript = document.createElement('div');
+    const msg = document.createElement('div');
+    msg.setAttribute('data-message-id', 'msg-stream');
+    msg.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
+    const oldP = document.createElement('p');
+    oldP.textContent = 'First check the cache, then check the cache again.';
+    msg.append(oldP);
+    transcript.append(msg);
+    document.body.append(transcript);
+
+    try {
+      const oldText = oldP.firstChild as Text;
+      const oldStart = oldText.data.lastIndexOf('check the cache');
+      const detachedRange = document.createRange();
+      detachedRange.setStart(oldText, oldStart);
+      detachedRange.setEnd(oldText, oldStart + 'check the cache'.length);
+
+      // Simulate streaming markdown replacing the inner DOM with inline markup and extra tokens.
+      msg.innerHTML =
+        '<p>First check the cache, then <strong>check the</strong> cache again with more streamed text.</p>';
+
+      const result = reanchorSelectionRanges(
+        transcript,
+        [detachedRange],
+        {
+          rawText: 'check the cache',
+          text: 'check the cache',
+          messageIds: ['msg-stream'],
+          occurrenceIndex: 1,
+        },
+        document,
+      );
+      expect(result?.reanchored).toBe(true);
+      expect(result?.ranges).toHaveLength(1);
+      expect(result?.ranges[0].toString()).toBe('check the cache');
+      expect(result?.ranges[0].startContainer.parentElement?.tagName).toBe('STRONG');
+      expect(result?.ranges[0].startContainer.isConnected).toBe(true);
+    } finally {
+      transcript.remove();
+      restoreRects();
+    }
+  });
+
+  it('re-anchors across block boundaries and returns null when the quoted text is absent', () => {
+    const restoreRects = mockRangeRects(new DOMRect(15, 60, 160, 36));
+    const transcript = document.createElement('div');
+    const msg = document.createElement('div');
+    msg.setAttribute('data-message-id', 'msg-blocks');
+    msg.setAttribute(CHAT_COMMENTABLE_ATTR, 'assistant');
+    const detachedNode = document.createTextNode('old');
+    const detachedRange = document.createRange();
+    detachedRange.setStart(detachedNode, 0);
+    detachedRange.setEnd(detachedNode, 3);
+
+    msg.innerHTML = '<p>Alpha paragraph</p><p>Beta paragraph</p>';
+    transcript.append(msg);
+    document.body.append(transcript);
+
+    try {
+      const acrossBlocks = reanchorSelectionRanges(
+        transcript,
+        [detachedRange],
+        {
+          rawText: 'paragraph\n\nBeta',
+          text: 'paragraph\n\nBeta',
+          messageIds: ['msg-blocks'],
+          occurrenceIndex: 0,
+        },
+        document,
+      );
+      expect(acrossBlocks?.reanchored).toBe(true);
+      expect(acrossBlocks?.ranges[0].toString()).toBe('paragraphBeta');
+
+      const missing = reanchorSelectionRanges(
+        transcript,
+        [detachedRange],
+        {
+          rawText: 'text that vanished',
+          text: 'text that vanished',
+          messageIds: ['msg-blocks'],
+          occurrenceIndex: 0,
+        },
+        document,
+      );
+      expect(missing).toBeNull();
+    } finally {
+      transcript.remove();
+      restoreRects();
+    }
   });
 });
 

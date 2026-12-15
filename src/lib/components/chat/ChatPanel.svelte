@@ -267,9 +267,11 @@
   import {
     captureTranscriptSelection,
     formatQuotedChatComment,
-    getRangesBoundingRect,
     isIndependentTextControl,
     isSelectionQuoteTriggerKey,
+    quotePopoverBoundsEqual,
+    reanchorSelectionRanges,
+    selectionAnchorRectsEqual,
     type QuotePopoverBounds,
     type SelectionAnchorRect,
   } from './chat-selection-quote';
@@ -1858,6 +1860,20 @@
 
   // Search state
   let showSearch = $state(false);
+  interface ActiveSelectionQuote {
+    text: string;
+    rawText: string;
+    comment: string;
+    ranges: Range[];
+    anchorRect: SelectionAnchorRect;
+    bounds: QuotePopoverBounds;
+    messageIds: string[];
+    occurrenceIndex: number;
+  }
+  let activeSelectionQuote = $state<ActiveSelectionQuote | null>(null);
+  let selectionQuotePopoverRef = $state<ChatSelectionQuotePopover | null>(null);
+  let isPointerSelectingTranscript = false;
+  const pauseAutoFollow = $derived(showSearch || activeSelectionQuote !== null);
   let searchQuery = $state('');
   // Debounced copy of searchQuery — drives the expensive match derivation so
   // intermediate keystrokes don't trigger a full rewalk + turn re-render cascade.
@@ -4740,7 +4756,7 @@
       void tick().then(settleUnreadEntryHold);
       return;
     }
-    const following = untrack(() => shouldFollowBottom && !showSearch);
+    const following = untrack(() => shouldFollowBottom && !pauseAutoFollow);
     const anchor = following
       ? null
       : captureChatReadingAnchor(
@@ -4759,14 +4775,15 @@
         // The first overflowing page has no native bottom anchor to carry
         // its new extent. Settle in this flush, before the next frame, but
         // never reclaim follow if input or navigation released it meanwhile.
-        if (shouldFollowBottom && !showSearch) followToBottom(container);
+        if (shouldFollowBottom && !pauseAutoFollow) followToBottom(container);
         return;
       }
       // Restore before paint: a prepend that lands while a frame is already
       // rendering would otherwise paint shifted until the next frame.
       if (anchor) restoreScrollAnchor(container, anchor);
       requestAnimationFrame(() => {
-        if (!isCurrent() || !anchor || ($condensed$ && shouldFollowBottom && !showSearch)) return;
+        if (!isCurrent() || !anchor || ($condensed$ && shouldFollowBottom && !pauseAutoFollow))
+          return;
         restoreScrollAnchor(container, anchor);
       });
     });
@@ -4952,7 +4969,7 @@
         returnLanding.dividerEntryScrollApplied ||
         cachedScroll ||
         (latched && !latched.anchorId) ||
-        showSearch
+        pauseAutoFollow
       )
         return;
       const phase = unreadEntryPhaseFor(marker);
@@ -4977,7 +4994,7 @@
     const hold = unreadEntryHold;
     const container = scrollContainer;
     if (!hold || isComponentDestroyed || !container) return;
-    if (shouldFollowBottom || showSearch) {
+    if (shouldFollowBottom || pauseAutoFollow) {
       releaseUnreadEntryHold();
       return;
     }
@@ -5297,7 +5314,7 @@
     }
     // A latched divider is landed by the one-shot entry scroll.
     if (newMessagesDividerAnchorId && !returnLanding.dividerEntryScrollApplied) return;
-    if (shouldFollowBottom && !transcriptDetached && !showSearch) followToBottom(container);
+    if (shouldFollowBottom && !transcriptDetached && !pauseAutoFollow) followToBottom(container);
   }
 
   function viewportHasMessageRow(container: HTMLElement): boolean {
@@ -5341,7 +5358,7 @@
       fetching.older ||
       fetching.gap ||
       fetching.seek ||
-      showSearch ||
+      pauseAutoFollow ||
       cacheRestorePending ||
       returnLandingRestoreFrame !== null;
     const divider = returnDividerPosition(container);
@@ -5477,7 +5494,8 @@
     tick().then(() => {
       if (isComponentDestroyed) return;
       const started = startPendingSendTransitions();
-      if (!started && scrollContainer && shouldFollowBottom) followToBottom(scrollContainer);
+      if (!started && scrollContainer && shouldFollowBottom && !pauseAutoFollow)
+        followToBottom(scrollContainer);
     });
   });
 
@@ -5532,7 +5550,7 @@
           // Guard against component destruction during tick
           if (isComponentDestroyed) return;
           const startedTransition = startPendingSendTransitions();
-          if (!startedTransition && scrollContainer && shouldScroll)
+          if (!startedTransition && scrollContainer && shouldScroll && !pauseAutoFollow)
             followToBottom(scrollContainer);
         });
       }
@@ -5570,6 +5588,11 @@
       ...pendingProposalRefs.map((proposal) => proposal.messageId),
       ...(pendingQuestions ? [pendingQuestions.messageId] : []),
     ]),
+  );
+  const liveVisibleMessageIds = $derived(
+    activeSelectionQuote?.messageIds.length
+      ? new Set([...livePromotedMessageIds, ...activeSelectionQuote.messageIds])
+      : livePromotedMessageIds,
   );
   const inlinePendingQuestionMessageId = $derived(
     $condensed$ &&
@@ -6617,6 +6640,7 @@
 
   function isMessageForceVisible(messageId: string): boolean {
     if (!shouldUseLazyLoading) return true;
+    if (activeSelectionQuote?.messageIds.includes(messageId)) return true;
     const turnKey = messageIdToTurnKey.get(messageId);
     if (!turnKey) return true;
     const isLastTurn =
@@ -8525,19 +8549,6 @@
     return false;
   }
 
-  interface ActiveSelectionQuote {
-    text: string;
-    rawText: string;
-    comment: string;
-    ranges: Range[];
-    anchorRect: SelectionAnchorRect;
-    bounds: QuotePopoverBounds;
-  }
-
-  let activeSelectionQuote = $state<ActiveSelectionQuote | null>(null);
-  let selectionQuotePopoverRef = $state<ChatSelectionQuotePopover | null>(null);
-  let isPointerSelectingTranscript = false;
-
   function clearSelectionQuoteHighlight() {
     if (typeof CSS !== 'undefined') {
       CSS.highlights?.delete('chat-quote-selection');
@@ -8602,6 +8613,8 @@
       ranges: captured.ranges,
       anchorRect: captured.anchorRect,
       bounds: measureQuotePopoverBounds(),
+      messageIds: captured.messageIds,
+      occurrenceIndex: captured.occurrenceIndex,
     };
     return true;
   }
@@ -8694,6 +8707,8 @@
       ranges: captured.ranges,
       anchorRect: captured.anchorRect,
       bounds: measureQuotePopoverBounds(),
+      messageIds: captured.messageIds,
+      occurrenceIndex: captured.occurrenceIndex,
     };
     return true;
   }
@@ -8776,7 +8791,7 @@
   $effect(() => {
     const active = isActive;
     const currentAgentId = agentId;
-    const currentWorkspaceId = workspace?.id;
+    const currentWorkspaceId = resolvedWorkspaceId;
     void currentAgentId;
     void currentWorkspaceId;
     if (!active) cancelSelectionQuote();
@@ -8789,22 +8804,75 @@
     const quote = activeSelectionQuote;
     const container = scrollContainer;
     if (!quote || !container) return;
-    const ranges = quote.ranges;
+    let ranges = untrack(() => quote.ranges);
+    const anchorTarget = untrack(() => ({
+      rawText: quote.rawText,
+      text: quote.text,
+      messageIds: quote.messageIds,
+      occurrenceIndex: quote.occurrenceIndex,
+    }));
+    let mutationFrame: number | null = null;
+    let touchStartY = 0;
 
     const updateAnchor = () => {
       const current = untrack(() => activeSelectionQuote);
       if (!current) return;
-      const nextRect = getRangesBoundingRect(ranges);
+      const resolved = reanchorSelectionRanges(container, ranges, anchorTarget);
+      if (!resolved) return;
+      if (resolved.reanchored) {
+        ranges = resolved.ranges;
+        current.ranges = resolved.ranges;
+        setSelectionQuoteHighlight(resolved.ranges);
+      }
       const nextBounds = measureQuotePopoverBounds();
-      if (!nextRect) return;
-      current.anchorRect = nextRect;
-      current.bounds = nextBounds;
+      if (!selectionAnchorRectsEqual(current.anchorRect, resolved.anchorRect)) {
+        current.anchorRect = resolved.anchorRect;
+      }
+      if (!quotePopoverBoundsEqual(current.bounds, nextBounds)) {
+        current.bounds = nextBounds;
+      }
     };
 
+    const scheduleAnchorSync = () => {
+      if (mutationFrame !== null) return;
+      mutationFrame = requestAnimationFrame(() => {
+        mutationFrame = null;
+        updateAnchor();
+      });
+    };
+
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) shouldFollowBottom = false;
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      touchStartY = event.touches[0]?.clientY ?? 0;
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      const touchY = event.touches[0]?.clientY ?? 0;
+      if (touchStartY - touchY < 0) shouldFollowBottom = false;
+    };
+
+    const observer = new MutationObserver(scheduleAnchorSync);
+    observer.observe(container, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+
     container.addEventListener('scroll', updateAnchor, { passive: true });
+    container.addEventListener('wheel', onWheel, { passive: true });
+    container.addEventListener('touchstart', onTouchStart, { passive: true });
+    container.addEventListener('touchmove', onTouchMove, { passive: true });
     window.addEventListener('resize', updateAnchor, { passive: true });
     return () => {
+      if (mutationFrame !== null) cancelAnimationFrame(mutationFrame);
+      observer.disconnect();
       container.removeEventListener('scroll', updateAnchor);
+      container.removeEventListener('wheel', onWheel);
+      container.removeEventListener('touchstart', onTouchStart);
+      container.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('resize', updateAnchor);
     };
   });
@@ -9278,9 +9346,9 @@
         // scroll target.
         follow:
           shouldFollowBottom &&
-          !showSearch &&
+          !pauseAutoFollow &&
           (hasTranscriptContent || pendingConversationMessages.length > 0),
-        canAutoFollow: !transcriptDetached,
+        canAutoFollow: !transcriptDetached && !pauseAutoFollow,
         threshold: 100,
         layoutNeutralBottomAnchor: true,
         onFollowChange: (f) => {
@@ -9839,7 +9907,7 @@
                   requestAnchor={attachPinnedPromptMessage}
                   messageIndex={getMessageIndex}
                   turnNumber={getMessageTurnNumber}
-                  visibleMessageIds={livePromotedMessageIds}
+                  visibleMessageIds={liveVisibleMessageIds}
                   hiddenAppMessageIds={pendingSendMessageIds}
                   onCollapse={preserveCollapsedResponse}
                   onRequestGroupHeaders={daemonCondensedActive
