@@ -1514,6 +1514,58 @@ test('a hidden pending question reopens with keyboard focus from the watch tray'
     .toBe(true);
 });
 
+test('Questions tray opens the selected step and preserves out-of-order answers', async ({
+  mount,
+}, info) => {
+  const { question, messages } = questionAfterLongHistory();
+  question.contentBlocks?.push({
+    type: 'resource',
+    resource: {
+      uri: 'intent://question/second',
+      mimeType: QUESTION_RESOURCE_MIME_TYPE,
+      text: JSON.stringify({
+        attachmentId: 'second',
+        header: 'Color',
+        question: 'Which color?',
+        options: [{ label: 'Blue' }, { label: 'Green' }],
+      }),
+    },
+  });
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      liveMessages: messages,
+      pendingQuestionMessageId: question.id,
+      condensed: true,
+      height: 620,
+    },
+  });
+  const { wizard, tab, rows } = questionTray(component);
+  await wizard.getByRole('button', { name: 'Hide', exact: true }).click();
+  await expect(wizard.getByText(/Click to expand/i)).toBeVisible();
+  await tab.click();
+  await rows.filter({ hasText: 'Which color?' }).click();
+  await expect(wizard.getByText('Which color?')).toBeInViewport();
+  await component.screenshot({
+    animations: 'disabled',
+    path: info.outputPath('second-question.png'),
+  });
+  await wizard.getByText('Blue', { exact: true }).click();
+  await expect(wizard.getByText('Keep my edit', { exact: true })).toBeVisible();
+  await tab.press('Enter');
+  await expect(rows).toHaveCount(2);
+  await tab.press('ArrowUp');
+  await expect(rows.last()).toBeFocused();
+  await rows.last().press('Enter');
+  await expect(wizard.locator('[aria-checked="true"]')).toContainText('Blue');
+  await tab.press('Enter');
+  await expect(rows).toHaveCount(2);
+  await tab.press('ArrowUp');
+  await rows.last().press('ArrowUp');
+  await expect(rows.first()).toBeFocused();
+  await rows.first().press('Enter');
+  await expect(wizard.getByText('Keep my edit', { exact: true })).toBeVisible();
+});
+
 test('inline decision choices stay open while the user has an unfinished composer draft', async ({
   mount,
 }) => {
