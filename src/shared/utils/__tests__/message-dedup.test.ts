@@ -6,6 +6,7 @@ import {
   hasNearDuplicateAssistantContent,
   insertAgentMessageWithDedup,
   mergeAgentSessionMessagesWithPolicy,
+  normalizeAgentMessage,
   replaceAgentMessageByIdWithDedup,
 } from '../message-dedup';
 
@@ -710,5 +711,143 @@ describe('authoritative recovery-source identities', () => {
       recovered.id,
       direct.id,
     ]);
+  });
+});
+
+describe('normalizeAgentMessage identity preservation & dedup memoization', () => {
+  it('returns already-normalized messages by reference without adding undefined legacy keys', () => {
+    const modern = makeAssistant('msg_norm_1', 'hello');
+    const result = normalizeAgentMessage(modern);
+    expect(result).toBe(modern);
+    expect('toolCalls' in result).toBe(false);
+    expect('toolResults' in result).toBe(false);
+
+    const withStringLegacy: AgentMessage = {
+      ...modern,
+      toolCalls: [
+        {
+          id: 'tc-1',
+          name: 'read',
+          arguments: {},
+          timestamp: '2024-01-01T00:00:00.000Z',
+        },
+      ],
+      toolResults: [
+        {
+          toolCallId: 'tc-1',
+          content: 'ok',
+          timestamp: '2024-01-01T00:00:01.000Z',
+        },
+      ],
+    };
+    expect(normalizeAgentMessage(withStringLegacy)).toBe(withStringLegacy);
+  });
+
+  it('allocates and normalizes only when Date instances are present', () => {
+    const date = new Date('2024-01-01T00:00:00.000Z');
+    const withDateTimestamp = makeAssistant('msg_date_1', 'hello', {
+      timestamp: date as unknown as string,
+    });
+    const normalized = normalizeAgentMessage(withDateTimestamp);
+    expect(normalized).not.toBe(withDateTimestamp);
+    expect(normalized.timestamp).toBe('2024-01-01T00:00:00.000Z');
+    expect('toolCalls' in normalized).toBe(false);
+
+    const unchangedCall = {
+      id: 'tc-unchanged',
+      name: 'read',
+      arguments: {},
+      timestamp: '2024-01-01T00:00:00.000Z',
+    };
+    const dateCall = {
+      id: 'tc-date',
+      name: 'write',
+      arguments: {},
+      timestamp: date as unknown as string,
+    };
+    const withLegacyDate: AgentMessage = {
+      ...makeAssistant('msg_date_2', 'hello'),
+      toolCalls: [unchangedCall, dateCall],
+    };
+    const normalizedLegacy = normalizeAgentMessage(withLegacyDate);
+    expect(normalizedLegacy).not.toBe(withLegacyDate);
+    expect(normalizedLegacy.toolCalls?.[0]).toBe(unchangedCall);
+    expect(normalizedLegacy.toolCalls?.[1]).not.toBe(dateCall);
+    expect(normalizedLegacy.toolCalls?.[1].timestamp).toBe('2024-01-01T00:00:00.000Z');
+  });
+
+  it('memoizes computeMessageContentHash via WeakMap and avoids re-hashing unchanged messages across streaming ticks', () => {
+    let toolInputReads = 0;
+    const toolInput = {};
+    Object.defineProperty(toolInput, 'path', {
+      enumerable: true,
+      get() {
+        toolInputReads += 1;
+        return '/src/app.ts';
+      },
+    });
+    const settled = makeAssistant('msg_settled', '', {
+      timestamp: '2024-01-01T00:00:10.000Z',
+      contentBlocks: [
+        { type: 'text', text: 'x'.repeat(240) },
+        { type: 'tool_use', id: 'tu-1', name: 'read_file', input: toolInput },
+      ],
+    });
+    const streamingTick1 = makeAssistant('msg_live', 'y'.repeat(240), {
+      timestamp: '2024-01-01T00:00:15.000Z',
+      isStreaming: true,
+    });
+    const streamingTick2 = makeAssistant('msg_live', `${'y'.repeat(240)} more`, {
+      timestamp: '2024-01-01T00:00:15.000Z',
+      isStreaming: true,
+    });
+
+    // Even when settled & streaming are within 30s (triggering the near-dup candidate check),
+    // `settled` is hashed once and reused from WeakMap across ticks.
+    expect(deduplicateAgentMessages([settled, streamingTick1])).toHaveLength(2);
+    expect(deduplicateAgentMessages([settled, streamingTick2])).toHaveLength(2);
+    expect(computeMessageContentHash(settled)).toBe(computeMessageContentHash(settled));
+    expect(toolInputReads).toBe(1);
+  });
+
+  it('preserves near-duplicate assistant dedup parity for streaming/finalized and same-turn pairs', () => {
+    const base = 'Detailed explanation '.repeat(15); // > 300 chars
+    const streaming = makeAssistant('msg_stream_nd', base, {
+      timestamp: '2024-01-01T00:00:00.000Z',
+      isStreaming: true,
+    });
+    const finalized = makeAssistant('msg_final_nd', `${base} done.`, {
+      timestamp: '2024-01-01T00:00:05.000Z',
+      isStreaming: false,
+    });
+
+    // Both orderings collapse into the finalized row.
+    const forward = deduplicateAgentMessages([streaming, finalized]);
+    expect(forward).toHaveLength(1);
+    expect(forward[0].id).toBe('msg_final_nd');
+    expect(forward[0].isStreaming).toBe(false);
+
+    const reversed = deduplicateAgentMessages([finalized, streaming]);
+    expect(reversed).toHaveLength(1);
+    expect(reversed[0].id).toBe('msg_final_nd');
+    expect(reversed[0].isStreaming).toBe(false);
+
+    // Same explicit turnNumber collapses finalized near-duplicates.
+    const turnA = makeAssistant('msg_turn_a', base, {
+      timestamp: '2024-01-01T00:00:00.000Z',
+      turnNumber: 7,
+    });
+    const turnB = makeAssistant('msg_turn_b', `${base} extra.`, {
+      timestamp: '2024-01-01T00:00:04.000Z',
+      turnNumber: 7,
+    });
+    expect(deduplicateAgentMessages([turnA, turnB])).toHaveLength(1);
+
+    // Explicit different turnNumber never collapses.
+    const diffTurn = makeAssistant('msg_turn_other', `${base} extra.`, {
+      timestamp: '2024-01-01T00:00:04.000Z',
+      turnNumber: 8,
+    });
+    expect(deduplicateAgentMessages([turnA, diffTurn])).toHaveLength(2);
   });
 });

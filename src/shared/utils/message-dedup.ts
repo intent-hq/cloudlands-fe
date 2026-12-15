@@ -28,20 +28,80 @@ export function normalizeDateValue(value: Date | string | undefined): string | u
   return value instanceof Date ? value.toISOString() : value;
 }
 
+function isDateInstance(value: unknown): value is Date {
+  return value instanceof Date;
+}
+
+function normalizeToolCall(
+  toolCall: NonNullable<AgentMessage['toolCalls']>[number],
+): NonNullable<AgentMessage['toolCalls']>[number] {
+  if (
+    !isDateInstance(toolCall.timestamp) &&
+    !isDateInstance(toolCall.startedAt) &&
+    !isDateInstance(toolCall.completedAt)
+  ) {
+    return toolCall;
+  }
+  return {
+    ...toolCall,
+    timestamp: normalizeDateValue(toolCall.timestamp),
+    startedAt: normalizeDateValue(toolCall.startedAt),
+    completedAt: normalizeDateValue(toolCall.completedAt),
+  };
+}
+
+function normalizeToolResult(
+  toolResult: NonNullable<AgentMessage['toolResults']>[number],
+): NonNullable<AgentMessage['toolResults']>[number] {
+  if (!isDateInstance(toolResult.timestamp)) {
+    return toolResult;
+  }
+  return {
+    ...toolResult,
+    timestamp: normalizeDateValue(toolResult.timestamp),
+  };
+}
+
 export function normalizeAgentMessage(message: AgentMessage): AgentMessage {
+  const timestampChanged = isDateInstance(message.timestamp);
+  let toolCalls = message.toolCalls;
+  let toolCallsChanged = false;
+  if (toolCalls) {
+    for (let i = 0; i < toolCalls.length; i++) {
+      const normalized = normalizeToolCall(toolCalls[i]);
+      if (normalized !== toolCalls[i]) {
+        if (!toolCallsChanged) {
+          toolCalls = toolCalls.slice();
+          toolCallsChanged = true;
+        }
+        toolCalls[i] = normalized;
+      }
+    }
+  }
+  let toolResults = message.toolResults;
+  let toolResultsChanged = false;
+  if (toolResults) {
+    for (let i = 0; i < toolResults.length; i++) {
+      const normalized = normalizeToolResult(toolResults[i]);
+      if (normalized !== toolResults[i]) {
+        if (!toolResultsChanged) {
+          toolResults = toolResults.slice();
+          toolResultsChanged = true;
+        }
+        toolResults[i] = normalized;
+      }
+    }
+  }
+  if (!timestampChanged && !toolCallsChanged && !toolResultsChanged) {
+    return message;
+  }
   return {
     ...message,
-    timestamp: normalizeDateValue(message.timestamp) ?? message.timestamp,
-    toolCalls: message.toolCalls?.map((toolCall) => ({
-      ...toolCall,
-      timestamp: normalizeDateValue(toolCall.timestamp),
-      startedAt: normalizeDateValue(toolCall.startedAt),
-      completedAt: normalizeDateValue(toolCall.completedAt),
-    })),
-    toolResults: message.toolResults?.map((toolResult) => ({
-      ...toolResult,
-      timestamp: normalizeDateValue(toolResult.timestamp),
-    })),
+    ...(timestampChanged
+      ? { timestamp: normalizeDateValue(message.timestamp) ?? message.timestamp }
+      : {}),
+    ...(toolCallsChanged ? { toolCalls } : {}),
+    ...(toolResultsChanged ? { toolResults } : {}),
   };
 }
 
@@ -57,7 +117,9 @@ export function hasCanonicalId(id: string): boolean {
   return id.startsWith('msg_') || id.startsWith('user-msg-');
 }
 
-export function computeMessageContentHash(message: AgentMessage): string | null {
+const messageContentHashCache = new WeakMap<AgentMessage, string | null>();
+
+function computeMessageContentHashUncached(message: AgentMessage): string | null {
   const blocks = message.contentBlocks;
   if (!blocks || blocks.length === 0) return null;
 
@@ -72,15 +134,31 @@ export function computeMessageContentHash(message: AgentMessage): string | null 
   return `${role}::${contentStr}`;
 }
 
+export function computeMessageContentHash(message: AgentMessage): string | null {
+  if (message && typeof message === 'object') {
+    const cached = messageContentHashCache.get(message);
+    if (cached !== undefined) return cached;
+    const hash = computeMessageContentHashUncached(message);
+    messageContentHashCache.set(message, hash);
+    return hash;
+  }
+  return computeMessageContentHashUncached(message);
+}
+
+function parseTimestampMs(value: string | Date | undefined): number | null {
+  if (!value) return null;
+  const ms = typeof value === 'string' ? Date.parse(value) : value.getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
 export function isTimestampClose(
   a: string | Date | undefined,
   b: string | Date | undefined,
   toleranceMs: number = DEFAULT_TIMESTAMP_TOLERANCE_MS,
 ): boolean {
-  if (!a || !b) return false;
-  const ta = typeof a === 'string' ? new Date(a).getTime() : a.getTime();
-  const tb = typeof b === 'string' ? new Date(b).getTime() : b.getTime();
-  if (isNaN(ta) || isNaN(tb)) return false;
+  const ta = parseTimestampMs(a);
+  const tb = parseTimestampMs(b);
+  if (ta === null || tb === null) return false;
   return Math.abs(ta - tb) <= toleranceMs;
 }
 
@@ -161,16 +239,13 @@ function commonPrefixLength(a: string, b: string): number {
   return i;
 }
 
-export function hasNearDuplicateAssistantContent(a: AgentMessage, b: AgentMessage): boolean {
-  if (!isAssistantFinalizationIdentityMismatch(a, b)) return false;
-  if (!isTimestampClose(a.timestamp, b.timestamp)) return false;
-  const aContent = computeMessageContentHash(a)?.trim();
-  const bContent = computeMessageContentHash(b)?.trim();
+function isNearDuplicateTrimmedContent(aContent: string, bContent: string): boolean {
   if (!aContent || !bContent || aContent === bContent) return false;
 
   const shorterLength = Math.min(aContent.length, bContent.length);
   const longerLength = Math.max(aContent.length, bContent.length);
   if (shorterLength < NEAR_DUPLICATE_MIN_CONTENT_LENGTH) return false;
+  if (shorterLength / longerLength < NEAR_DUPLICATE_MIN_PREFIX_RATIO) return false;
 
   const prefixLength = commonPrefixLength(aContent, bContent);
   return (
@@ -178,6 +253,15 @@ export function hasNearDuplicateAssistantContent(a: AgentMessage, b: AgentMessag
     prefixLength / shorterLength >= NEAR_DUPLICATE_MIN_PREFIX_RATIO &&
     prefixLength / longerLength >= NEAR_DUPLICATE_MIN_PREFIX_RATIO
   );
+}
+
+export function hasNearDuplicateAssistantContent(a: AgentMessage, b: AgentMessage): boolean {
+  if (!isAssistantFinalizationIdentityMismatch(a, b)) return false;
+  if (!isTimestampClose(a.timestamp, b.timestamp)) return false;
+  const aContent = computeMessageContentHash(a)?.trim();
+  const bContent = computeMessageContentHash(b)?.trim();
+  if (!aContent || !bContent) return false;
+  return isNearDuplicateTrimmedContent(aContent, bContent);
 }
 
 function getMessageContentRichness(message: AgentMessage | undefined): number {
@@ -569,13 +653,115 @@ export function deduplicateAgentMessages(messages: AgentMessage[]): AgentMessage
     }
   }
 
+  // Indexed near-duplicate assistant pass: only pairs of assistant rows with
+  // valid timestamps and >=200-char trimmed hashes that are either streaming vs
+  // finalized or share an explicit turnNumber can match.
+  const streamingAssistantIndices: number[] = [];
+  const finalizedAssistantIndices: number[] = [];
+  const assistantIndicesByTurn = new Map<number, number[]>();
+  const assistantTsMs = new Map<number, number>();
+  const assistantTrimmedHash = new Map<number, string>();
+
+  const cacheAssistantCandidate = (idx: number): { tsMs: number; trimmed: string } | null => {
+    const msg = result[idx];
+    if (msg.role !== 'assistant') {
+      assistantTsMs.delete(idx);
+      assistantTrimmedHash.delete(idx);
+      return null;
+    }
+    const tsMs = parseTimestampMs(msg.timestamp);
+    if (tsMs === null) {
+      assistantTsMs.delete(idx);
+      assistantTrimmedHash.delete(idx);
+      return null;
+    }
+    const trimmed = computeMessageContentHash(msg)?.trim();
+    if (!trimmed || trimmed.length < NEAR_DUPLICATE_MIN_CONTENT_LENGTH) {
+      assistantTsMs.delete(idx);
+      assistantTrimmedHash.delete(idx);
+      return null;
+    }
+    assistantTsMs.set(idx, tsMs);
+    assistantTrimmedHash.set(idx, trimmed);
+    return { tsMs, trimmed };
+  };
+
   for (let i = 0; i < result.length; i++) {
     if (toRemove.has(i)) continue;
-    for (let prevIdx = 0; prevIdx < i; prevIdx++) {
+    let currMeta = cacheAssistantCandidate(i);
+    if (!currMeta) continue;
+
+    const initialCurr = result[i];
+    const crossStreamList =
+      initialCurr.isStreaming === true ? finalizedAssistantIndices : streamingAssistantIndices;
+    let sameTurnList =
+      initialCurr.turnNumber !== undefined
+        ? assistantIndicesByTurn.get(initialCurr.turnNumber)
+        : undefined;
+
+    let aPos = 0;
+    let bPos = 0;
+    let currRemoved = false;
+
+    while (
+      aPos < crossStreamList.length ||
+      (sameTurnList !== undefined && bPos < sameTurnList.length)
+    ) {
+      const aLen = crossStreamList.length;
+      const bLen = sameTurnList?.length ?? 0;
+      const bCandidate = sameTurnList !== undefined && bPos < bLen ? sameTurnList[bPos] : undefined;
+      let prevIdx: number;
+      if (aPos < aLen && (bCandidate === undefined || crossStreamList[aPos] < bCandidate)) {
+        prevIdx = crossStreamList[aPos++];
+      } else if (bCandidate !== undefined && (aPos >= aLen || bCandidate < crossStreamList[aPos])) {
+        prevIdx = bCandidate;
+        bPos++;
+      } else {
+        prevIdx = crossStreamList[aPos++];
+        bPos++;
+      }
+
       if (toRemove.has(prevIdx)) continue;
-      if (!hasNearDuplicateAssistantContent(result[prevIdx], result[i])) continue;
-      const currRemoved = mergeDuplicateAtIndices(result, toRemove, prevIdx, i);
-      if (currRemoved) break;
+      const prev = result[prevIdx];
+      const liveCurr = result[i];
+      if (!isAssistantFinalizationIdentityMismatch(prev, liveCurr)) continue;
+      const prevTs = assistantTsMs.get(prevIdx);
+      const prevTrimmed = assistantTrimmedHash.get(prevIdx);
+      if (prevTs === undefined || prevTrimmed === undefined) continue;
+      if (Math.abs(prevTs - currMeta.tsMs) > DEFAULT_TIMESTAMP_TOLERANCE_MS) continue;
+      if (!isNearDuplicateTrimmedContent(prevTrimmed, currMeta.trimmed)) continue;
+
+      currRemoved = mergeDuplicateAtIndices(result, toRemove, prevIdx, i);
+      if (currRemoved) {
+        cacheAssistantCandidate(prevIdx);
+        break;
+      }
+      const refreshed = cacheAssistantCandidate(i);
+      if (!refreshed) break;
+      currMeta = refreshed;
+      const mergedTurnNumber = result[i].turnNumber;
+      if (mergedTurnNumber !== initialCurr.turnNumber && mergedTurnNumber !== undefined) {
+        const nextTurnList = assistantIndicesByTurn.get(mergedTurnNumber);
+        if (nextTurnList) {
+          sameTurnList = nextTurnList;
+          bPos = 0;
+          while (bPos < sameTurnList.length && sameTurnList[bPos] <= prevIdx) bPos++;
+        }
+      }
+    }
+
+    if (!currRemoved && !toRemove.has(i)) {
+      const surviving = result[i];
+      if (surviving.isStreaming === true) {
+        streamingAssistantIndices.push(i);
+      } else {
+        finalizedAssistantIndices.push(i);
+      }
+      if (surviving.turnNumber !== undefined) {
+        const turnList = assistantIndicesByTurn.get(surviving.turnNumber);
+        if (turnList) turnList.push(i);
+        else assistantIndicesByTurn.set(surviving.turnNumber, [i]);
+      }
     }
   }
 
