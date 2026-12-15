@@ -1197,6 +1197,115 @@ describe('ModelPicker guest / collaborator lock', () => {
       expect(screen.queryByRole('tab', { name: /Unsloth/ })).toBeNull();
     });
 
+    it('shows reasoning levels reported by a remote machine in a pre-creation picker (New Workspace)', async () => {
+      withMachine(
+        machineRow({
+          name: 'intent1',
+          capabilities: {
+            providers: [
+              {
+                id: 'antigravity',
+                status: 'signed-in',
+                models: ['gemini-4-neon', 'plain-model'],
+                modelLabels: { 'gemini-4-neon': 'Gemini 4 Neon', 'plain-model': 'Plain Model' },
+                modelEffortLevels: { 'gemini-4-neon': ['low', 'medium', 'high'] },
+              },
+            ],
+          },
+        }),
+      );
+      enabledProvidersMap$.set({ antigravity: true });
+      const principal = (mockRoleState.current as unknown as { principal: { snapshot: object } })
+        .principal;
+      principal.snapshot = { ...principal.snapshot, daemonMode: 'orchestrator' };
+      availableProviderOverride$.set(['antigravity']);
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async () => ({
+        models: [],
+      }));
+      const onReasoningChange = vi.fn(() => true);
+      const onModelChange = vi.fn();
+      render(ModelPicker, {
+        props: {
+          selectedModel: 'gemini-4-neon',
+          providerId: 'antigravity',
+          machineId: 'node-mac',
+          showReasoning: true,
+          reasoningEffort: 'medium',
+          onReasoningChange,
+          onModelChange,
+          updateGlobalStore: false,
+          updateGlobalDefault: false,
+          portal: false,
+        },
+      });
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByTestId('model-picker-remote-header')).toBeTruthy();
+      expect(await screen.findByTestId('model-reasoning-section')).toBeTruthy();
+      const selectTrigger = screen.getByTestId('effort-picker-trigger') as HTMLButtonElement;
+      expect(selectTrigger.disabled).toBe(false);
+      expect(selectTrigger.textContent?.trim()).toBe('Medium');
+
+      await fireEvent.click(selectTrigger);
+      const listboxes = await screen.findAllByRole('listbox');
+      const listbox = listboxes[listboxes.length - 1];
+      expect(
+        within(listbox)
+          .getAllByRole('option')
+          .map((o) => o.textContent?.trim()),
+      ).toEqual(['Auto', 'Low', 'Medium', 'High']);
+      await fireEvent.pointerUp(within(listbox).getByRole('option', { name: 'High' }), {
+        pointerType: 'mouse',
+      });
+      expect(onReasoningChange).toHaveBeenCalledWith('high');
+
+      // Switching to a model with no effort levels hides the reasoning footer.
+      await fireEvent.click(await screen.findByRole('option', { name: 'Plain Model' }));
+      await waitFor(() => expect(screen.queryByTestId('model-reasoning-section')).toBeNull());
+    });
+
+    it('shows remote machine reasoning levels even when the provider is unavailable on the local host', async () => {
+      withMachine(
+        machineRow({
+          name: 'intent1',
+          capabilities: {
+            providers: [
+              {
+                id: 'antigravity',
+                status: 'signed-in',
+                models: ['gemini-4-neon'],
+                modelLabels: { 'gemini-4-neon': 'Gemini 4 Neon' },
+                modelEffortLevels: { 'gemini-4-neon': ['low', 'medium', 'high'] },
+              },
+            ],
+          },
+        }),
+      );
+      enabledProvidersMap$.set({ 'claude-code': true, antigravity: true });
+      // Local host only has claude-code; antigravity lives only on intent1.
+      availableProviderOverride$.set(['claude-code']);
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async () => ({
+        models: [],
+      }));
+      render(ModelPicker, {
+        props: {
+          selectedModel: undefined,
+          defaultModelId: 'gemini-4-neon',
+          providerId: 'antigravity',
+          fallbackProviderId: 'antigravity',
+          machineId: 'node-mac',
+          showReasoning: true,
+          onReasoningChange: vi.fn(() => true),
+          updateGlobalStore: false,
+          updateGlobalDefault: false,
+          portal: false,
+        },
+      });
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByTestId('model-reasoning-section')).toBeTruthy();
+      const selectTrigger = screen.getByTestId('effort-picker-trigger') as HTMLButtonElement;
+      expect(selectTrigger.disabled).toBe(false);
+    });
+
     it("never lists another machine's models in a machine's own picker", async () => {
       // On an orchestrator, an API-key Default on Mac mini whose list isn't in
       // yet must not borrow the models another machine reports.

@@ -98,6 +98,44 @@ describe('parseRemoteMachine', () => {
     expect(labels(undefined)).toBeUndefined();
   });
 
+  it('keeps trimmed unique string modelEffortLevels and omits empty or malformed maps', () => {
+    const row = {
+      id: 'd-mac',
+      name: 'Mac',
+      hosts: [],
+      port: 5179,
+      fingerprint: 'AA:BB',
+      state: 'connected',
+      runningAgents: 0,
+      addedAt: '2026-11-01T00:00:00Z',
+    };
+    const levels = (modelEffortLevels: unknown) =>
+      parseRemoteMachine({
+        ...row,
+        capabilities: {
+          providers: [
+            {
+              id: 'antigravity',
+              status: 'signed-in',
+              models: ['gemini-4-neon'],
+              modelEffortLevels,
+            },
+          ],
+        },
+      })?.capabilities?.providers[0].modelEffortLevels;
+    expect(
+      levels({
+        'gemini-4-neon': ['low', ' medium ', 'high', 'low', '', '  ', 3],
+        empty: [],
+        blanks: ['', ' '],
+        bad: 'high',
+      }),
+    ).toEqual({ 'gemini-4-neon': ['low', 'medium', 'high'] });
+    expect(levels({})).toBeUndefined();
+    expect(levels('x')).toBeUndefined();
+    expect(levels(undefined)).toBeUndefined();
+  });
+
   it("keeps the host's CPU and memory, and drops malformed values", () => {
     const row = {
       id: 'd-mac',

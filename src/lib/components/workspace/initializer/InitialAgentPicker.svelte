@@ -99,6 +99,7 @@
   import { remoteMachinesRefreshRequested } from '$features/remote-machines/remote-machines-slice';
   import {
     machineReportFreshness,
+    machineReportedModelEffortLevels,
     machineReportedModels,
   } from '$features/remote-machines/remote-model-picker';
   import {
@@ -667,10 +668,18 @@
     providerId: string,
   ): Array<{ value: string; effortLevels?: string[] }> | undefined {
     // A machine as model source (chosen, or an orchestrator's first) is the evidence.
-    if (startOnMachine)
-      return machineReportedModels(startOnMachine, providerId, Date.now())?.map((value) => ({
-        value,
-      }));
+    if (startOnMachine) {
+      const normalizedProviderId = selectNormalizedProviderId.select(appStore.state, providerId);
+      const cachedModels =
+        $providerModelsCacheMap$[normalizedProviderId]?.models ??
+        ($availableModelsProviderId$ === normalizedProviderId ? $availableModels$ : undefined);
+      return machineReportedModels(startOnMachine, providerId, Date.now())?.map((value) => {
+        const effortLevels =
+          machineReportedModelEffortLevels(startOnMachine, providerId, value) ??
+          cachedModels?.find((row) => row.value === value)?.effortLevels;
+        return effortLevels?.length ? { value, effortLevels } : { value };
+      });
+    }
     const normalizedProviderId = selectNormalizedProviderId.select(appStore.state, providerId);
     const cachedModels = $providerModelsCacheMap$[normalizedProviderId]?.models;
     if (cachedModels) return cachedModels;
