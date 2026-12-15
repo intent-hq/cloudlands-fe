@@ -1,3 +1,4 @@
+import { benchRelease } from './bench-release';
 /**
  * Browser access HTTP server, the core of `intent-web` (intent-web-server.ts).
  *
@@ -540,6 +541,19 @@ export function createBrowserAccessServer(deps: BrowserAccessServerDeps): Browse
       return;
     }
 
+    if (pathname === '/__browser-access/bench-release') {
+      response.setHeader('Cache-Control', 'no-store');
+      response.setHeader('Content-Type', 'application/zip');
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+      try {
+        const bytes = await benchRelease();
+        response.end(request.method === 'HEAD' ? undefined : bytes);
+      } catch {
+        response.statusCode = 502;
+        response.end();
+      }
+      return;
+    }
     if (pathname === RUNTIME_CONFIG_PATH) {
       response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
       response.setHeader('Cache-Control', 'no-store');
