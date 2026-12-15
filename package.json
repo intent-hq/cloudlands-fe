@@ -398,7 +398,8 @@
     "patchedDependencies": {
       "playwright-core@1.58.2": "patches/playwright-core@1.58.2.patch",
       "bits-ui": "patches/bits-ui@2.18.1.patch",
-      "brace-expansion@5.0.12": "patches/brace-expansion@5.0.12.patch"
+      "brace-expansion@5.0.12": "patches/brace-expansion@5.0.12.patch",
+      "svelte": "patches/svelte@5.60.0.patch"
     },
     "ignorePatchFailures": false
   }
