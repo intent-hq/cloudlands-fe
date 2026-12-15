@@ -5594,6 +5594,9 @@
       ? new Set([...livePromotedMessageIds, ...activeSelectionQuote.messageIds])
       : livePromotedMessageIds,
   );
+  const liveExpandedMessageIds = $derived(
+    activeSelectionQuote?.messageIds.length ? new Set(activeSelectionQuote.messageIds) : undefined,
+  );
   const inlinePendingQuestionMessageId = $derived(
     $condensed$ &&
       pendingQuestions &&
@@ -9888,6 +9891,7 @@
                   messageIndex={getMessageIndex}
                   turnNumber={getMessageTurnNumber}
                   visibleMessageIds={liveVisibleMessageIds}
+                  expandedMessageIds={liveExpandedMessageIds}
                   hiddenAppMessageIds={pendingSendMessageIds}
                   onCollapse={preserveCollapsedResponse}
                   onRequestGroupHeaders={daemonCondensedActive

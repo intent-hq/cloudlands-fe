@@ -30,6 +30,7 @@
     messageIndex,
     turnNumber,
     visibleMessageIds,
+    expandedMessageIds,
     updateMeta,
     activitySticky = true,
     hideTraceOnlyControl = false,
@@ -59,6 +60,7 @@
     messageIndex?: (messageId: string) => number;
     turnNumber?: (messageId: string) => number;
     visibleMessageIds?: ReadonlySet<string>;
+    expandedMessageIds?: ReadonlySet<string>;
     updateMeta?: Snippet<[string]>;
     activitySticky?: boolean;
     hideTraceOnlyControl?: boolean;
@@ -184,7 +186,7 @@
     }}
     traceContent={triggerContent}
     {workspaceId}
-    {visibleMessageIds}
+    {expandedMessageIds}
     {isStreaming}
     streamingStartedAt={isStreaming ? streamingStartedAt : undefined}
     {onCollapse}

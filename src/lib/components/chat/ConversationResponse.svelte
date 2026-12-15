@@ -18,7 +18,7 @@
     liveMessageId,
     streamingStartedAt,
     workspaceId,
-    visibleMessageIds,
+    expandedMessageIds,
     activitySticky = true,
     hideTraceOnlyControl = false,
     showLiveToolPreview = true,
@@ -44,7 +44,7 @@
     liveMessageId?: string;
     streamingStartedAt?: number;
     workspaceId?: string;
-    visibleMessageIds?: ReadonlySet<string>;
+    expandedMessageIds?: ReadonlySet<string>;
     activitySticky?: boolean;
     hideTraceOnlyControl?: boolean;
     showLiveToolPreview?: boolean;
@@ -88,7 +88,7 @@
     input={segment.wakeMessage ?? input}
     {activity}
     activityBlocks={segment.activityBlocks}
-    {visibleMessageIds}
+    {expandedMessageIds}
     {enabled}
     {eventsCollapsed}
     isStreaming={isStreaming && segment === segments.at(-1)}
