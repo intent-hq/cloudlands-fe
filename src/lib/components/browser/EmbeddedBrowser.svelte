@@ -1161,29 +1161,34 @@
     return true;
   }
 
-  let annotation = $state.raw<{
-    image: HTMLImageElement;
-    context: ReturnType<typeof captureContext>;
-  } | null>(null);
-  let preparing = $state(false);
-  async function annotate() {
+  let annotation = $state(false);
+  $effect(() => {
+    if (
+      !webviewRef ||
+      mainOwned ||
+      errorMessage ||
+      isGuestDestroyed ||
+      isRecreatingWebview ||
+      !isUrlValid
+    )
+      annotation = false;
+  });
+  let annotationBar = $state<HTMLDivElement>();
+  async function captureAnnotation() {
     const page = composerCapturablePage();
-    if (!page?.capturePage || preparing) return;
-    preparing = true;
-    try {
-      const context = captureContext(page);
-      const image = new Image();
-      image.src = (await page.capturePage()).toDataURL();
-      await image.decode();
-      if (composerCapturablePage() === page && currentLoadedUrl() === context.pageUrl) {
-        annotation = { image, context };
-      }
-    } catch (error) {
-      logger.error('Failed to prepare browser annotation', error);
-      notify.error(m.browser_embedded_screenshotFailed_error());
-    } finally {
-      preparing = false;
-    }
+    if (!page?.capturePage) throw new Error('Browser page unavailable');
+    const context = captureContext(page);
+    const image = new Image();
+    image.src = (await page.capturePage()).toDataURL();
+    await image.decode();
+    if (composerCapturablePage() !== page || currentLoadedUrl() !== context.pageUrl)
+      throw new Error('Browser page changed during capture');
+    return {
+      image,
+      send: (result: { data: string; mimeType: string }) => {
+        if (annotation && dispatchBrowserCapture(result, undefined, context)) annotation = false;
+      },
+    };
   }
 
   async function captureScreenshot() {
@@ -1387,7 +1392,7 @@
       workspaceId={_workspaceId}
       url={untrack(() => currentWebviewUrl)}
       pinned={!!ownerAgentId}
-      visible={isActive && !errorMessage && !annotation}
+      visible={isActive && !errorMessage}
     />
   {:else}
     {@render browserWebview()}
@@ -1407,7 +1412,7 @@
   <webview
     bind:this={webviewRef}
     class="w-full h-full border-none"
-    inert={!!errorMessage}
+    inert={!!errorMessage || annotation}
     src={untrack(() => currentWebviewUrl)}
     partition={BROWSER_PANEL_PARTITION}
     allowpopups
@@ -1416,17 +1421,7 @@
 {/snippet}
 
 <div bind:this={browserRootRef} class="relative flex flex-col h-full bg-background">
-  {#if annotation}
-    <BrowserAnnotation
-      image={annotation.image}
-      onCancel={() => (annotation = null)}
-      onSend={(image) => {
-        if (annotation && dispatchBrowserCapture(image, undefined, annotation.context)) {
-          annotation = null;
-        }
-      }}
-    />
-  {/if}
+  <div bind:this={annotationBar} class="absolute inset-x-0 top-0 z-20"></div>
   <!-- Browser Toolbar -->
   <div
     class="browser-toolbar flex h-12 shrink-0 items-center gap-1 border-b border-border bg-muted/30 px-2"
@@ -1569,15 +1564,17 @@
       </div>
     </div>
 
-    <Button
-      variant="ghost-light"
-      size="icon-xs"
-      data-browser-annotate
-      aria-label={m.browser_embedded_annotate_label()}
-      tooltip={m.browser_embedded_annotate_label()}
-      disabled={!composerCapturablePage() || preparing || isPickingElement}
-      onclick={annotate}><PencilSimpleIcon size={16} /></Button
-    >
+    {#if !mainOwned}
+      <Button
+        variant="ghost-light"
+        size="icon-xs"
+        data-browser-annotate
+        aria-label={m.browser_embedded_annotate_label()}
+        tooltip={m.browser_embedded_annotate_label()}
+        disabled={!composerCapturablePage() || isPickingElement}
+        onclick={() => (annotation = true)}><PencilSimpleIcon size={16} /></Button
+      >
+    {/if}
 
     <!-- Element picker -->
     <div class="browser-toolbar-picker h-7 w-7 shrink-0" data-browser-select-element-slot>
@@ -1623,7 +1620,7 @@
   </div>
 
   <!-- Browser content -->
-  <div class="min-h-0 flex-1 relative overflow-hidden" inert={!!annotation}>
+  <div class="min-h-0 flex-1 relative overflow-hidden">
     {#if isUrlValid && !isRecreatingWebview && !isGuestDestroyed}
       <BrowserDeviceFrame
         {viewport}
@@ -1631,6 +1628,15 @@
         onViewportChange={(nextViewport) => onViewportChange?.(nextViewport)}
       >
         {@render browserPage()}
+        {#if annotation && annotationBar && webviewRef && !mainOwned}
+          <BrowserAnnotation
+            bar={annotationBar}
+            width={webviewRef.clientWidth}
+            height={webviewRef.clientHeight}
+            capture={captureAnnotation}
+            onCancel={() => (annotation = false)}
+          />
+        {/if}
       </BrowserDeviceFrame>
     {:else if url && !isRecreatingWebview && !isGuestDestroyed}
       <!-- URL is invalid or blocked - show error with details -->

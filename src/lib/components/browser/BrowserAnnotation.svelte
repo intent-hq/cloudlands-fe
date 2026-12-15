@@ -1,8 +1,8 @@
 <script lang="ts">
   import { createEditTransaction } from '$features/hud/media-editor/edit-transaction.svelte';
   import { isTextEntryTarget } from '$lib/utils/text-entry';
-  import { onDestroy, onMount, untrack } from 'svelte';
-  import { base64ToBlob } from '$lib/utils/image-actions';
+  import { onMount, untrack } from 'svelte';
+  import { retakeScreenshotEdit } from '$features/hud/media-editor/screenshot/screenshot-edit-geometry';
   import DockScreenshotEditor from '$features/hud/media-editor/screenshot/DockScreenshotEditor.svelte';
   import { renderDockMediaImage } from '$features/hud/composer/dock-media-render';
   import {
@@ -14,18 +14,26 @@
   import { m } from '$shared/paraglide/messages.js';
 
   let {
-    image,
+    bar,
+    width,
+    height,
+    capture,
     onCancel,
-    onSend,
   }: {
-    image: HTMLImageElement;
+    bar: HTMLElement;
+    width: number;
+    height: number;
+    capture: () => Promise<{
+      image: HTMLImageElement;
+      send: (result: { data: string; mimeType: string }) => void;
+    }>;
     onCancel: () => void;
-    onSend: (image: { data: string; mimeType: string }) => void;
   } = $props();
+  function showBar(node: HTMLElement) {
+    bar.append(node);
+    return { destroy: () => node.remove() };
+  }
   const id = crypto.randomUUID();
-  const base64 = untrack(() => image.src.split(',')[1]);
-  const sourceUrl = URL.createObjectURL(base64ToBlob(base64, 'image/png'));
-  onDestroy(() => URL.revokeObjectURL(sourceUrl));
   const source: DockMediaSource = untrack(() => ({
     id,
     revision: 0,
@@ -33,8 +41,8 @@
     attachmentId: id,
     path: `.intent/attachments/${id}.png`,
     durationMs: 0,
-    width: image.naturalWidth,
-    height: image.naturalHeight,
+    width,
+    height,
     audio: 'none',
     visuals: 'clean',
     batches: [],
@@ -52,11 +60,21 @@
     sending = true;
     failed = false;
     try {
-      const result = await renderDockMediaImage(source, edits.draft, {
-        base64,
+      const { image, send: attach } = await capture();
+      const target = { ...source, width: image.naturalWidth, height: image.naturalHeight };
+      const edit = retakeScreenshotEdit(edits.draft, target, {
+        scaleX: target.width / source.width,
+        scaleY: target.height / source.height,
+        offsetX: 0,
+        offsetY: 0,
+      });
+      if (edit.marks.length !== edits.draft.marks.length)
+        throw new Error('Annotation outside capture');
+      const result = await renderDockMediaImage(target, edit, {
+        base64: image.src.split(',')[1],
         mimeType: 'image/png',
       });
-      if (root?.isConnected) onSend({ data: result.data, mimeType: result.mimeType });
+      if (root?.isConnected) attach({ data: result.data, mimeType: result.mimeType });
     } catch {
       failed = true;
     } finally {
@@ -70,7 +88,7 @@
   role="dialog"
   aria-label={m.browser_embedded_annotate_label()}
   tabindex="-1"
-  class="absolute inset-0 z-20 flex flex-col bg-background outline-none"
+  class="absolute inset-0 z-10 flex flex-col outline-none"
   onkeydown={(event) => {
     if (event.defaultPrevented || pending || sending || isTextEntryTarget(event.target)) return;
     if (event.key === 'Escape') {
@@ -83,7 +101,10 @@
     }
   }}
 >
-  <div class="flex items-center justify-end gap-2 px-2 h-12 shrink-0">
+  <div
+    use:showBar
+    class="flex items-center justify-end gap-2 px-2 h-12 border-b border-border bg-background"
+  >
     {#if failed}<span role="alert">{m.browser_embedded_screenshotFailed_error()}</span>{/if}
     <Button variant="ghost" size="compact" disabled={sending} onclick={onCancel}
       >{m.dock_captureEditor_cancel_label()}</Button
@@ -94,7 +115,8 @@
   </div>
   <DockScreenshotEditor
     {source}
-    {sourceUrl}
+    sourceUrl=""
+    live
     draft={edits.draft}
     shortcutDialog={root}
     disabled={sending}

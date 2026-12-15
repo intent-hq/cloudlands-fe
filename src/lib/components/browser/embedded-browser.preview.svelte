@@ -50,6 +50,7 @@
 
   onMount(() => {
     let disposed = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
     // A guest's daemon.localhost alias resolves through main; the fixture
     // answers like main does for each refusal so the real copy renders.
     const refusal = guestRefusal;
@@ -64,7 +65,7 @@
       : null;
     void tick().then(async () => {
       if (disposed) return;
-      const webview = root.querySelector('webview');
+      const webview = root.querySelector<HTMLElement>('webview');
       if (!webview) throw new Error('Embedded browser fixture webview missing');
       // The only native src is about:blank.
       // Fake guest events exercise the production toolbar without live browsing.
@@ -73,21 +74,36 @@
       let guestClosed = false;
       const emit = (type: string, fields: Record<string, unknown> = {}) =>
         webview.dispatchEvent(Object.assign(new Event(type), fields));
-      Object.assign(webview, {
-        capturePage: async () => {
-          const canvas = document.createElement('canvas');
-          canvas.width = 900;
-          canvas.height = 420;
+      if (annotate) {
+        webview.style.display = 'block';
+        const canvas = document.createElement('canvas');
+        canvas.className = 'block h-full w-full';
+        webview.append(canvas);
+        let captures = 0;
+        root.dataset.captures = '0';
+        let seconds = 0;
+        const paint = () => {
+          canvas.width = webview.clientWidth;
+          canvas.height = webview.clientHeight;
           const ctx = canvas.getContext('2d')!;
           ctx.fillStyle = '#fff';
-          ctx.fillRect(0, 0, 900, 420);
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.fillStyle = '#202124';
-          ctx.font = 'bold 32px sans-serif';
-          ctx.fillText('Example docs', 64, 90);
-          ctx.font = '22px sans-serif';
-          ctx.fillText('Get started with the browser preview.', 64, 145);
-          return canvas;
-        },
+          ctx.font = 'bold 28px sans-serif';
+          ctx.fillText('Live preview', 32, 76);
+          ctx.font = '18px sans-serif';
+          ctx.fillText(`Elapsed time: ${seconds++}s`, 32, 120);
+        };
+        paint();
+        timer = setInterval(paint, 1000);
+        Object.assign(webview, {
+          capturePage: async () => {
+            root.dataset.captures = String(++captures);
+            return canvas;
+          },
+        });
+      }
+      Object.assign(webview, {
         getWebContentsId: () => 1,
         getURL: () => {
           if (guestClosed) throw new Error('Preview guest closed');
@@ -159,6 +175,7 @@
     });
     return () => {
       disposed = true;
+      clearInterval(timer);
       restoreResolve?.();
     };
   });

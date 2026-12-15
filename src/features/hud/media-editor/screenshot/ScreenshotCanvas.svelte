@@ -49,6 +49,7 @@
 
   let {
     sourceUrl,
+    live = false,
     width,
     height,
     frame,
@@ -82,6 +83,7 @@
     onTextCancel,
   }: {
     sourceUrl: string;
+    live?: boolean;
     width: number;
     height: number;
     frame: DockImageRect;
@@ -670,7 +672,7 @@
   }}
 />
 
-<div class="canvas-stage">
+<div class="canvas-stage" class:live>
   <svg
     bind:this={surface}
     class="canvas"
@@ -679,7 +681,7 @@
     data-tool={tool}
     style:cursor={disabled ? 'default' : dockAnnotationCursor(tool)}
     viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`}
-    preserveAspectRatio="xMidYMid meet"
+    preserveAspectRatio={live ? 'none' : 'xMidYMid meet'}
     role="application"
     aria-label={m.dock_screenshotEditor_canvas()}
     tabindex="0"
@@ -703,7 +705,7 @@
         height={raster ? frame.h : height}
       />
     {/if}
-    {#each [sourceUrl] as incomingUrl (incomingUrl)}
+    {#each live ? [] : [sourceUrl] as incomingUrl (incomingUrl)}
       <image
         href={incomingUrl}
         x={raster ? frame.x : 0}
@@ -926,6 +928,10 @@
     overflow: hidden;
     background: hsl(var(--muted));
     border-radius: var(--radius-medium);
+  }
+  .canvas-stage.live {
+    background: transparent;
+    border-radius: 0;
   }
   .canvas {
     display: block;
