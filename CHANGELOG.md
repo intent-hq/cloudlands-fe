@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.470.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.470.0...v2.470.1) (2026-12-15)
+
+
+### 🐛 Bug Fixes
+
+* **model-picker:** show remote machine reasoning effort levels ([#5874](https://github.com/intent-hq/cloudlands-fe/issues/5874)) ([3fe43e6](https://github.com/intent-hq/cloudlands-fe/commit/3fe43e6b2f19837991634ac641351c42d63f44be))
+
 ## [2.470.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.469.1...v2.470.0) (2026-12-15)
 
 
