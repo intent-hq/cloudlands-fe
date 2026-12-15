@@ -5258,6 +5258,24 @@ export function registerBackendHandlers(): void {
     errorPayload: toErrorPayload,
   });
 
+  const parsePreEncodedParamsJson = (
+    value: unknown,
+  ): { ok: true; parsed: unknown } | { ok: false } => {
+    if (
+      typeof value !== 'string' ||
+      value.length === 0 ||
+      value.includes('\n') ||
+      value.includes('\r')
+    ) {
+      return { ok: false };
+    }
+    try {
+      return { ok: true, parsed: JSON.parse(value) };
+    } catch {
+      return { ok: false };
+    }
+  };
+
   ipcMain.handle(
     BACKEND.REQUEST,
     async (
@@ -5276,32 +5294,23 @@ export function registerBackendHandlers(): void {
         return { ok: false, error: { code: 'INVALID_PARAMS', message: 'method is required' } };
       }
       const rawParamsJson = payload?.paramsJson;
-      if (
-        rawParamsJson !== undefined &&
-        (typeof rawParamsJson !== 'string' ||
-          rawParamsJson.length === 0 ||
-          rawParamsJson.includes('\n') ||
-          rawParamsJson.includes('\r'))
-      ) {
-        return {
-          ok: false,
-          error: {
-            code: 'INVALID_PARAMS',
-            message: 'paramsJson must be a single-line JSON string',
-          },
-        };
-      }
-      let parsedParams: unknown;
-      let hasParsedParams = false;
-      const getParams = (): unknown => {
-        if (payload.params !== undefined) return payload.params;
-        if (rawParamsJson === undefined) return undefined;
-        if (!hasParsedParams) {
-          parsedParams = JSON.parse(rawParamsJson);
-          hasParsedParams = true;
+      let parsedParamsJson: unknown;
+      if (rawParamsJson !== undefined) {
+        const validated = parsePreEncodedParamsJson(rawParamsJson);
+        if (!validated.ok) {
+          return {
+            ok: false,
+            error: {
+              code: 'INVALID_PARAMS',
+              // i18n-ignore (wire-protocol error)
+              message: 'paramsJson must be a valid single-line JSON value',
+            },
+          };
         }
-        return parsedParams;
-      };
+        parsedParamsJson = validated.parsed;
+      }
+      const getParams = (): unknown =>
+        payload.params !== undefined ? payload.params : parsedParamsJson;
       try {
         if (method === DRAFT_SYNC_METHOD) {
           return sharedDraftRequest(
@@ -5408,17 +5417,13 @@ export function registerBackendHandlers(): void {
           result = helloRead
             ? await client.readHelloSnapshot()
             : await client.request(method, helloParams, { timeoutMs });
-        } else if (
-          payload.params === undefined &&
-          rawParamsJson !== undefined &&
-          !hasParsedParams
-        ) {
+        } else if (payload.params === undefined && rawParamsJson !== undefined) {
           result = await client.request(method, undefined, {
             timeoutMs,
             paramsJson: rawParamsJson,
           });
         } else {
-          result = await client.request(method, hasParsedParams ? parsedParams : payload?.params, {
+          result = await client.request(method, payload?.params, {
             timeoutMs,
           });
         }
@@ -5431,9 +5436,6 @@ export function registerBackendHandlers(): void {
         }
         return { ok: true, result };
       } catch (error) {
-        if (error instanceof SyntaxError && rawParamsJson !== undefined) {
-          return { ok: false, error: { code: 'INVALID_PARAMS', message: error.message } };
-        }
         return { ok: false, error: toErrorPayload(error) };
       }
     },
@@ -5442,12 +5444,13 @@ export function registerBackendHandlers(): void {
   ipcMain.handle(BACKEND.SUBSCRIBE, async (event, params: unknown) => {
     try {
       if (typeof params === 'string') {
-        if (params.length === 0 || params.includes('\n') || params.includes('\r')) {
+        if (!parsePreEncodedParamsJson(params).ok) {
           return {
             ok: false,
             error: {
               code: 'INVALID_PARAMS',
-              message: 'paramsJson must be a single-line JSON string',
+              // i18n-ignore (wire-protocol error)
+              message: 'paramsJson must be a valid single-line JSON value',
             },
           };
         }

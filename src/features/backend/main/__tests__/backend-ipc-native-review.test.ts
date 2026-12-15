@@ -290,9 +290,14 @@ describe('production native handler and captured socket', () => {
         }) + '\n',
       ),
     );
+    await Promise.resolve();
     expect(a.sender.send).not.toHaveBeenCalledWith(
       IPC_CHANNELS.BACKEND.NOTIFICATION,
       expect.objectContaining({ method: 'accept-changes.retired' }),
+    );
+    expect(a.sender.send).not.toHaveBeenCalledWith(
+      IPC_CHANNELS.BACKEND.NOTIFICATION_BATCH,
+      expect.arrayContaining([expect.objectContaining({ method: 'accept-changes.retired' })]),
     );
     expect(a.sender.mainFrame.send).toHaveBeenCalledWith(channels.RETIRED, {
       id,

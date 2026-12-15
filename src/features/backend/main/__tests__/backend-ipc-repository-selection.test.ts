@@ -259,9 +259,16 @@ describe('production selection IPC registration and private feed', () => {
         }) + '\n',
       ),
     );
+    await Promise.resolve();
     expect(a.sender.send).not.toHaveBeenCalledWith(
       IPC_CHANNELS.BACKEND.NOTIFICATION,
       expect.objectContaining({ method: 'workspace.repositorySelection.retired' }),
+    );
+    expect(a.sender.send).not.toHaveBeenCalledWith(
+      IPC_CHANNELS.BACKEND.NOTIFICATION_BATCH,
+      expect.arrayContaining([
+        expect.objectContaining({ method: 'workspace.repositorySelection.retired' }),
+      ]),
     );
     expect(a.sender.mainFrame.send).toHaveBeenCalledWith(channels.RETIRED, {
       id,

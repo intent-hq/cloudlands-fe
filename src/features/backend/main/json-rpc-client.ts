@@ -150,10 +150,20 @@ const GITLAB_INSTANCE_METHODS = new Set([
   'sourceControl.getUser',
 ]);
 
-function isValidPreEncodedParamsJson(value: unknown): value is string {
-  return (
-    typeof value === 'string' && value.length > 0 && !value.includes('\n') && !value.includes('\r')
-  );
+function parsePreEncodedParamsJson(value: unknown): { ok: true; parsed: unknown } | { ok: false } {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.includes('\n') ||
+    value.includes('\r')
+  ) {
+    return { ok: false };
+  }
+  try {
+    return { ok: true, parsed: JSON.parse(value) };
+  } catch {
+    return { ok: false };
+  }
 }
 
 // The connect-time handshake holds the connection at `connecting` (queueing
@@ -971,30 +981,23 @@ export class JsonRpcClient extends EventEmitter {
     if (this.startupState?.state === 'starting' && !this.isReadyHelloPending())
       return Promise.reject(new JsonRpcError(startupErrorShape(this.startupState)));
     const rawParamsJson = options?.paramsJson;
-    if (rawParamsJson !== undefined && !isValidPreEncodedParamsJson(rawParamsJson)) {
-      // i18n-ignore (wire-protocol error)
-      return Promise.reject(new Error('Invalid pre-encoded JSON-RPC params'));
-    }
     let effectiveParams = params;
     let effectiveParamsJson = rawParamsJson;
-    if (
-      effectiveParamsJson !== undefined &&
-      (method === HELLO_METHOD ||
+    if (rawParamsJson !== undefined) {
+      const validated = parsePreEncodedParamsJson(rawParamsJson);
+      if (!validated.ok) {
+        // i18n-ignore (wire-protocol error)
+        return Promise.reject(new Error('Invalid pre-encoded JSON-RPC params'));
+      }
+      if (
+        method === HELLO_METHOD ||
         method === 'file.read' ||
         method === 'file.readChunk' ||
-        GITLAB_INSTANCE_METHODS.has(method))
-    ) {
-      try {
-        effectiveParams = JSON.parse(effectiveParamsJson);
-      } catch (error) {
-        return Promise.reject(
-          new Error(
-            // i18n-ignore (wire-protocol error)
-            `Invalid pre-encoded JSON-RPC params: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-        );
+        GITLAB_INSTANCE_METHODS.has(method)
+      ) {
+        effectiveParams = validated.parsed;
+        effectiveParamsJson = undefined;
       }
-      effectiveParamsJson = undefined;
     }
     if (
       GITLAB_INSTANCE_METHODS.has(method) &&

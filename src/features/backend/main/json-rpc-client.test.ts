@@ -3100,22 +3100,26 @@ describe('JsonRpcClient pre-encoded paramsJson outbound framing', () => {
     }
   });
 
-  it('does not call JSON.parse on outbound paramsJson when no traffic observer is attached', async () => {
+  it('validates paramsJson once without re-stringifying params when no traffic observer is attached', async () => {
     const { client, socket } = makeClient();
     client.start();
     socket.open();
 
     const paramsJson = JSON.stringify({ id: 'n1', body: 'payload' });
     const parseSpy = vi.spyOn(JSON, 'parse');
+    const stringifySpy = vi.spyOn(JSON, 'stringify');
     try {
       const pending = client.request('note.update', undefined, { paramsJson });
-      expect(parseSpy).not.toHaveBeenCalled();
+      expect(parseSpy).toHaveBeenCalledExactlyOnceWith(paramsJson);
+      expect(stringifySpy).toHaveBeenCalledExactlyOnceWith('note.update');
       parseSpy.mockRestore();
+      stringifySpy.mockRestore();
 
       socket.receive(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n`);
       await expect(pending).resolves.toEqual({ ok: true });
     } finally {
       parseSpy.mockRestore();
+      stringifySpy.mockRestore();
       client.dispose();
     }
   });
@@ -3154,12 +3158,21 @@ describe('JsonRpcClient pre-encoded paramsJson outbound framing', () => {
     client.dispose();
   });
 
-  it('rejects empty or multiline paramsJson to prevent NDJSON frame smuggling', async () => {
+  it('rejects empty, multiline, malformed, or key-injecting paramsJson with zero socket writes', async () => {
     const { client, socket } = makeClient();
     client.start();
     socket.open();
 
-    for (const bad of ['', '{"a":1}\n{"jsonrpc":"2.0","id":99,"method":"evil"}', '{"a":1}\r{}']) {
+    const badPayloads = [
+      '',
+      '{"a":1}\n{"jsonrpc":"2.0","id":99,"method":"evil"}',
+      '{"a":1}\r{}',
+      '{bad-json',
+      '{},"method":"client.hello","params":{}',
+      '{},"method":"sourceControl.read.status","params":{}',
+      '{}{}',
+    ];
+    for (const bad of badPayloads) {
       await expect(client.request('note.get', undefined, { paramsJson: bad })).rejects.toThrow(
         'Invalid pre-encoded JSON-RPC params',
       );

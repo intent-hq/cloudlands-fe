@@ -5927,7 +5927,7 @@ describe('per-window backend IPC routing', () => {
     expect(remoteSend.mock.calls).toHaveLength(1);
   });
 
-  it('forwards paramsJson directly to JsonRpcClient without JSON.parse for pass-through RPCs', async () => {
+  it('validates and forwards paramsJson directly to JsonRpcClient without re-stringifying for pass-through RPCs', async () => {
     const { mod } = await loadModule();
     const localClient = mod.getBackendClient();
     const { localSender } = installBackendWindows();
@@ -5937,7 +5937,8 @@ describe('per-window backend IPC routing', () => {
     vi.mocked(localClient.request).mockClear();
 
     const paramsJson = JSON.stringify({ id: 'note-1', content: 'hello\n"world"' });
-    const parseSpy = vi.spyOn(JSON, 'parse');
+    const subParamsJson = JSON.stringify({ events: ['task:*'] });
+    const stringifySpy = vi.spyOn(JSON, 'stringify');
     try {
       await expect(
         request(
@@ -5950,7 +5951,6 @@ describe('per-window backend IPC routing', () => {
         paramsJson,
       });
 
-      const subParamsJson = JSON.stringify({ events: ['task:*'] });
       await expect(subscribe({ sender: localSender }, subParamsJson)).resolves.toMatchObject({
         ok: true,
       });
@@ -5958,18 +5958,19 @@ describe('per-window backend IPC routing', () => {
         paramsJson: subParamsJson,
       });
 
-      expect(parseSpy).not.toHaveBeenCalled();
+      expect(stringifySpy).not.toHaveBeenCalled();
     } finally {
-      parseSpy.mockRestore();
+      stringifySpy.mockRestore();
     }
   });
 
-  it('preserves main-process inspected-method semantics and rejects invalid paramsJson', async () => {
+  it('preserves main-process inspected-method semantics and rejects malformed or key-injecting paramsJson upfront', async () => {
     const { mod } = await loadModule();
     const localClient = mod.getBackendClient();
     const { localSender } = installBackendWindows();
     mod.registerBackendHandlers();
     const request = findHandler('backend:request')!;
+    const subscribe = findHandler('backend:subscribe')!;
     vi.mocked(localClient.request).mockClear();
 
     // accept-changes.prepare with review inside paramsJson still blocked as route-required.
@@ -6001,15 +6002,29 @@ describe('per-window backend IPC routing', () => {
     ).resolves.toEqual({ ok: true, result: snapshot });
     expect(localClient.request).not.toHaveBeenCalled();
 
-    // Invalid paramsJson shapes are rejected cleanly with INVALID_PARAMS.
-    for (const bad of ['', '{"a":1}\n{"b":2}', '{"a":1}\r{"b":2}']) {
+    // Invalid, malformed, multiline, and key-injecting paramsJson payloads are rejected upfront
+    // on both pass-through backend:request and backend:subscribe with zero daemon dispatch.
+    const invalidPayloads = [
+      '',
+      '{"a":1}\n{"b":2}',
+      '{"a":1}\r{"b":2}',
+      '{bad-json',
+      '{},"method":"client.hello","params":{}',
+      '{},"method":"sourceControl.read.status","params":{}',
+    ];
+    for (const bad of invalidPayloads) {
       await expect(
         request({ sender: localSender }, { method: 'note.get', paramsJson: bad }),
       ).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_PARAMS' } });
+      await expect(subscribe({ sender: localSender }, bad)).resolves.toMatchObject({
+        ok: false,
+        error: { code: 'INVALID_PARAMS' },
+      });
     }
     await expect(
       request({ sender: localSender }, { method: 'workspace.create', paramsJson: '{bad-json' }),
     ).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_PARAMS' } });
+    expect(localClient.request).not.toHaveBeenCalled();
   });
 });
 
