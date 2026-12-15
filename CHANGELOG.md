@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.471.11](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.10...v2.471.11) (2026-12-15)
+
+
+### 🐛 Bug Fixes
+
+* **svelte:** resync reaction read versions after cleared active_reaction ([#5912](https://github.com/intent-hq/cloudlands-fe/issues/5912)) ([8fd30ea](https://github.com/intent-hq/cloudlands-fe/commit/8fd30ea569cf3c5e69ada0f566f8f592905532b4))
+
 ## [2.471.10](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.9...v2.471.10) (2026-12-15)
 
 
