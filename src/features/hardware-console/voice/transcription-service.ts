@@ -61,6 +61,7 @@ import { focusAgentComposer } from '../actions/action-key-service';
 import { consumeComposerDictationTarget } from './composer-dictation-target';
 import {
   consumePromptDictationTarget,
+  setPromptDictationTarget,
   type PromptDictationTarget,
 } from './prompt-dictation-target';
 import {
@@ -771,6 +772,15 @@ export async function handleFinishedRecording(
   const isAbandoned = () =>
     !isTranscriptionSessionCurrent(sessionToken) ||
     (explicitTarget !== undefined && !explicitTarget.isActive());
+  // A prompt that reports issues inline sits in a modal, whose scrim hides
+  // toasts; its spinner covers the retries.
+  const reportIssue = promptTarget?.onIssue;
+  // Run the same audio again into the same destination.
+  const retry = () => {
+    if (promptTarget) setPromptDictationTarget(promptTarget);
+    void handleFinishedRecording(recording, deps, options);
+  };
+  const keptRecording = { blob: recording.blob, mimeType: recording.mimeType };
   const transcribeWithRetries = async (): Promise<{ text: string }> => {
     for (let attempt = 0; ; attempt += 1) {
       const attemptStartedAt = Date.now();
@@ -794,16 +804,18 @@ export async function handleFinishedRecording(
           retry: attempt + 1,
           ...describeDictationError(error),
         });
-        const notify = await getToast();
-        if (isAbandoned()) throw error;
-        notify.warning(
-          m.hardwareConsole_voice_transcribeRetrying_warning({
-            attempt: attempt + 1,
-            max: TRANSCRIBE_RETRY_DELAYS_MS.length,
-          }),
-          { id: retryToastId, description: errorDetail(error) },
-        );
-        retryToastNotify = notify;
+        if (!reportIssue) {
+          const notify = await getToast();
+          if (isAbandoned()) throw error;
+          notify.warning(
+            m.hardwareConsole_voice_transcribeRetrying_warning({
+              attempt: attempt + 1,
+              max: TRANSCRIBE_RETRY_DELAYS_MS.length,
+            }),
+            { id: retryToastId, description: errorDetail(error) },
+          );
+          retryToastNotify = notify;
+        }
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, retryDelay);
           wakeBackoff = () => {
@@ -847,12 +859,21 @@ export async function handleFinishedRecording(
         bytes: recording.blob.size,
         autoSend: options.autoSend === true,
       });
-      void getToast().then((notify) =>
-        notify.info(m.hardwareConsole_voice_noSpeech_message(), {
-          id: TRANSCRIPTION_TOAST_ID,
-          action: voiceSettingsToastAction(),
-        }),
-      );
+      if (reportIssue) {
+        reportIssue({
+          message: m.hardwareConsole_voice_noSpeech_message(),
+          detail: m.hardwareConsole_voice_recordingKept_description(),
+          recording: keptRecording,
+          retry,
+        });
+      } else {
+        void getToast().then((notify) =>
+          notify.info(m.hardwareConsole_voice_noSpeech_message(), {
+            id: TRANSCRIPTION_TOAST_ID,
+            action: voiceSettingsToastAction(),
+          }),
+        );
+      }
       if (options.autoSend && !explicitTarget && !promptTarget && !dialogFocused) {
         await triggerComposerSend(targetAgentId, deps);
       }
@@ -896,16 +917,15 @@ export async function handleFinishedRecording(
           error: clipboardError,
         });
       }
+      const message = copied
+        ? m.hardwareConsole_voice_insertFailedCopied_error()
+        : m.hardwareConsole_voice_insertFailed_error();
+      if (reportIssue) {
+        reportIssue({ message, detail: text, recording: keptRecording, retry });
+        return;
+      }
       const notify = await getToast();
-      notify.error(
-        copied
-          ? m.hardwareConsole_voice_insertFailedCopied_error()
-          : m.hardwareConsole_voice_insertFailed_error(),
-        {
-          id: TRANSCRIPTION_TOAST_ID,
-          description: text,
-        },
-      );
+      notify.error(message, { id: TRANSCRIPTION_TOAST_ID, description: text });
       return;
     }
     // The successful insertion leaves the composer focused, so the send
@@ -931,40 +951,44 @@ export async function handleFinishedRecording(
       requestId: recording.requestId,
       ...describeDictationError(error),
     });
-    const notify = await getToast();
+    let message: string;
+    // Configuration failures point at Settings; everything else can retry
+    // on the same audio, so the recording is never lost to a failed request.
+    let settingsAction = true;
     if (error instanceof OsTranscriptionError && error.code === 'authorization-denied') {
-      // Actionable: the Settings Voice section explains the System Settings
-      // grant and offers the engine/key alternatives.
-      notify.error(m.hardwareConsole_voice_osAuthDenied_error(), {
-        id: TRANSCRIPTION_TOAST_ID,
-        description: errorDetail(error),
-        action: voiceSettingsToastAction(),
-      });
+      // The Settings Voice section explains the System Settings grant and
+      // offers the engine/key alternatives.
+      message = m.hardwareConsole_voice_osAuthDenied_error();
     } else if (error instanceof OsTranscriptionError && OS_ENGINE_GONE_CODES.has(error.code)) {
       // The user's explicit OS-engine choice is honored — never a silent
       // fallback to the cloud path — so an unavailable engine fails clearly.
-      notify.error(m.hardwareConsole_voice_osUnavailable_error(), {
-        id: TRANSCRIPTION_TOAST_ID,
-        description: errorDetail(error),
-        action: voiceSettingsToastAction(),
-      });
+      message = m.hardwareConsole_voice_osUnavailable_error();
     } else if (isWhisperModelMissingError(error)) {
-      notify.error(m.hardwareConsole_voice_whisperModelMissing_error(), {
-        id: TRANSCRIPTION_TOAST_ID,
-        description: errorDetail(error),
-        action: voiceSettingsToastAction(),
-      });
+      message = m.hardwareConsole_voice_whisperModelMissing_error();
     } else if (isNoApiKeyError(error)) {
-      notify.error(m.hardwareConsole_voice_noKey_error(), {
-        id: TRANSCRIPTION_TOAST_ID,
-        description: errorDetail(error),
-      });
+      message = m.hardwareConsole_voice_noKey_error();
     } else {
-      notify.error(m.hardwareConsole_voice_transcribeFailed_error(), {
-        id: TRANSCRIPTION_TOAST_ID,
-        description: errorDetail(error),
-      });
+      message = m.hardwareConsole_voice_transcribeFailed_error();
+      settingsAction = false;
     }
+    if (reportIssue) {
+      reportIssue({
+        message,
+        detail: errorDetail(error),
+        recording: keptRecording,
+        retry,
+        needsSettings: settingsAction,
+      });
+      return;
+    }
+    const notify = await getToast();
+    notify.error(message, {
+      id: TRANSCRIPTION_TOAST_ID,
+      description: errorDetail(error),
+      action: settingsAction
+        ? voiceSettingsToastAction()
+        : { label: m.hardwareConsole_voice_retry_label(), onClick: retry },
+    });
   } finally {
     endTranscriptionSession(sessionToken);
     settle();

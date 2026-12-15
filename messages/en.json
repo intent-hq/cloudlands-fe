@@ -10238,5 +10238,10 @@
   "settings_views_shellTrustDetail": "Publisher: {repository}\nVersion: {version}\nCode digest: {digest}\n\nThis install or update runs code with full app privileges, including access to files, accounts, and connected machines. Only approve code you trust.",
   "settings_views_shellRestart": "Save your work, then quit and reopen Intent to fully unload the previous view. Its code may still run in open windows until you quit.",
   "settings_views_shellTrustCancel": "Cancel",
-  "settings_views_shellTrustApprove": "Trust this code"
+  "settings_views_shellTrustApprove": "Trust this code",
+  "hardwareConsole_voice_silentInput_warning": "No sound from this microphone. Choose another one, then record again.",
+  "hardwareConsole_voice_recordingKept_description": "Your recording was kept. Retry, or save the audio.",
+  "hardwareConsole_voice_retry_label": "Retry",
+  "hardwareConsole_voice_saveAudio_label": "Save audio",
+  "hardwareConsole_voice_dismissIssue_ariaLabel": "Dismiss"
 }

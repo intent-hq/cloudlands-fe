@@ -10238,5 +10238,10 @@
   "settings_views_shellTrustDetail": "Editor: {repository}\nVersión: {version}\nResumen del código: {digest}\n\nEsta instalación o actualización ejecuta código con todos los privilegios de la aplicación, incluido el acceso a archivos, cuentas y equipos conectados. Los permisos de Navigator no limitan este código. Apruebe solo código de confianza.",
   "settings_views_shellRestart": "Guarda tu trabajo, cierra Intent y vuelve a abrirlo para descargar por completo la vista anterior. Su código puede seguir ejecutándose en las ventanas abiertas hasta que salgas.",
   "settings_views_shellTrustCancel": "Cancelar",
-  "settings_views_shellTrustApprove": "Confiar en este código"
+  "settings_views_shellTrustApprove": "Confiar en este código",
+  "hardwareConsole_voice_silentInput_warning": "No llega sonido de este micrófono. Elige otro y vuelve a grabar.",
+  "hardwareConsole_voice_recordingKept_description": "Tu grabación se ha conservado. Reinténtalo o guarda el audio.",
+  "hardwareConsole_voice_retry_label": "Reintentar",
+  "hardwareConsole_voice_saveAudio_label": "Guardar audio",
+  "hardwareConsole_voice_dismissIssue_ariaLabel": "Descartar"
 }

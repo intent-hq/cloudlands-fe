@@ -181,6 +181,11 @@ export const selectPttInputLevels = store.createSelector(
   (state) => state.hardwareConsole.pttInputLevels,
 );
 
+/** True while the live recording's microphone delivers only digital silence. */
+export const selectPttInputSilent = store.createSelector(
+  (state) => state.hardwareConsole.pttInputSilent,
+);
+
 /** True while a `voice.transcribe` request is in flight (mic-button spinner). */
 export const selectVoiceTranscribing = store.createSelector(
   (state) => state.hardwareConsole.voiceTranscribing,

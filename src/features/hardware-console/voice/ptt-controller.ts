@@ -29,6 +29,7 @@ import { loadVoiceInputDevicePreference } from '$features/voice/voice-input-devi
 import { logDictationEvent } from '$features/voice/dictation-diagnostics';
 import {
   pttInputLevelsChanged,
+  pttInputSilenceChanged,
   pttRecordingFinished,
   pttRecordingStarted,
   pttRecordingStopped,
@@ -155,6 +156,9 @@ export function startPttRecording(context: PttContext, source: PttRecordingSourc
     source,
     onLevels: (levels) => {
       if (activeRecorder === recorder) context.dispatch(pttInputLevelsChanged(levels));
+    },
+    onSilentInput: (silent) => {
+      if (activeRecorder === recorder) context.dispatch(pttInputSilenceChanged(silent));
     },
     onFinished: (result) => {
       if (activeRecorder === recorder) activeRecorder = null;

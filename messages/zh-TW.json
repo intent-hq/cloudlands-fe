@@ -10238,5 +10238,10 @@
   "settings_views_shellTrustDetail": "發布者：{repository}\n版本：{version}\n程式碼摘要：{digest}\n\n此次安裝或更新將以完整應用程式權限執行程式碼，包括存取檔案、帳戶和已連線的電腦。Navigator 的沙盒權限不限制此程式碼。請僅核准您信任的程式碼。",
   "settings_views_shellRestart": "請儲存工作，然後結束並重新開啟 Intent，以完全卸載先前的檢視。結束前，其程式碼仍可能在開啟的視窗中執行。",
   "settings_views_shellTrustCancel": "取消",
-  "settings_views_shellTrustApprove": "信任此程式碼"
+  "settings_views_shellTrustApprove": "信任此程式碼",
+  "hardwareConsole_voice_silentInput_warning": "此麥克風沒有聲音。請選擇其他麥克風，然後重新錄音。",
+  "hardwareConsole_voice_recordingKept_description": "錄音已保留。請重試或儲存音訊。",
+  "hardwareConsole_voice_retry_label": "重試",
+  "hardwareConsole_voice_saveAudio_label": "儲存音訊",
+  "hardwareConsole_voice_dismissIssue_ariaLabel": "關閉"
 }

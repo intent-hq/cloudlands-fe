@@ -10238,5 +10238,10 @@
   "settings_views_shellTrustDetail": "Herausgeber: {repository}\nVersion: {version}\nCode-Prüfsumme: {digest}\n\nDiese Installation oder Aktualisierung führt Code mit allen App-Rechten aus, einschließlich Zugriff auf Dateien, Konten und verbundene Rechner. Die Sandbox-Berechtigungen von Navigator beschränken diesen Code nicht. Genehmigen Sie nur vertrauenswürdigen Code.",
   "settings_views_shellRestart": "Speichere deine Arbeit und starte Intent neu, um die vorherige Ansicht vollständig zu entladen. Ihr Code kann bis zum Beenden in offenen Fenstern weiterlaufen.",
   "settings_views_shellTrustCancel": "Abbrechen",
-  "settings_views_shellTrustApprove": "Diesem Code vertrauen"
+  "settings_views_shellTrustApprove": "Diesem Code vertrauen",
+  "hardwareConsole_voice_silentInput_warning": "Kein Ton von diesem Mikrofon. Wähle ein anderes und nimm erneut auf.",
+  "hardwareConsole_voice_recordingKept_description": "Deine Aufnahme wurde behalten. Versuche es erneut oder speichere das Audio.",
+  "hardwareConsole_voice_retry_label": "Erneut versuchen",
+  "hardwareConsole_voice_saveAudio_label": "Audio speichern",
+  "hardwareConsole_voice_dismissIssue_ariaLabel": "Schließen"
 }

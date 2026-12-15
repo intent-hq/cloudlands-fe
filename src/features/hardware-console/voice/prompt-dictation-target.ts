@@ -18,10 +18,28 @@
  * Pure module-level registry — no store, no services, no DOM.
  */
 
+/**
+ * A dictation problem shown inline by the prompt surface. App-level toasts
+ * render under a modal's scrim, so a prompt inside a modal shows these
+ * itself. `recording` is the captured audio, kept so the user can retry or
+ * save it instead of losing it.
+ */
+export interface PromptDictationIssue {
+  message: string;
+  detail?: string;
+  recording?: { blob: Blob; mimeType: string };
+  /** Run transcription again on the same audio. */
+  retry?: () => void;
+  /** The fix is in Settings → Voice dictation (missing key, denied permission). */
+  needsSettings?: boolean;
+}
+
 /** A prompt surface's editor the transcript should land in. */
 export interface PromptDictationTarget {
   /** Focus the prompt's editor so the caret insertion lands in it. */
   focus: () => void;
+  /** Show a dictation problem inline. Without it, problems fall back to toasts. */
+  onIssue?: (issue: PromptDictationIssue) => void;
 }
 
 let pendingTarget: PromptDictationTarget | null = null;
