@@ -571,3 +571,117 @@ export function surfaceUpdateReplies(
     ];
   });
 }
+
+export type LiveRequestPeekTail =
+  | {
+      kind: 'client';
+      rowId: string;
+      afterEntry: LiveRequestTimelineEntry;
+      section: LiveRequestUpdateSection;
+    }
+  | {
+      kind: 'daemon';
+      rowId: string;
+      afterEntry: LiveRequestTimelineEntry;
+      sectionId: string;
+      replyId: string;
+      messages: AgentMessage[];
+      senderLabel?: string;
+    };
+
+function trailingSurfacedRepliesForDaemonUpdates(
+  entries: readonly LiveRequestTimelineEntry[],
+  updatesIndex: number,
+  surfacedSectionIds?: readonly string[],
+): { after?: LiveRequestTimelineEntry; count: number } {
+  const ids = surfacedSectionIds?.length ? new Set(surfacedSectionIds) : null;
+  let after: LiveRequestTimelineEntry | undefined;
+  let count = 0;
+  for (const candidate of entries.slice(updatesIndex + 1)) {
+    if (candidate.kind !== 'reply' || !candidate.surfacedFrom) break;
+    if (ids && !ids.has(candidate.surfacedFrom)) break;
+    after = candidate;
+    count += 1;
+  }
+  return { after, count };
+}
+
+/**
+ * When a streaming update belongs to an `updates` row that has earlier surfaced
+ * answers rendered below it, lift the live peek after the last surfaced answer
+ * so the New messages divider and chronological order stay intact.
+ */
+export function resolveLivePeekTail(
+  entries: readonly LiveRequestTimelineEntry[],
+  options: {
+    isStreaming: boolean;
+    liveTail?: LiveRequestTimelineEntry;
+    streamingUpdateId?: string;
+  },
+): LiveRequestPeekTail | null {
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i];
+    if (entry.kind !== 'updates' || !entry.daemonGroup?.item.liveSection) continue;
+    const { item } = entry.daemonGroup;
+    const liveSection = item.liveSection!;
+    const { after } = trailingSurfacedRepliesForDaemonUpdates(entries, i, item.surfacedSectionIds);
+    if (!after) return null;
+    return {
+      kind: 'daemon',
+      rowId: entry.id,
+      afterEntry: after,
+      sectionId: liveSection.id,
+      replyId: `surfaced-${liveSection.id}`,
+      messages: [liveSection.message],
+      senderLabel: liveSection.sender.label,
+    };
+  }
+
+  const tail = options.liveTail;
+  if (options.isStreaming && tail?.kind === 'updates' && tail.daemonGroup && !tail.pendingInput) {
+    const index = entries.indexOf(tail);
+    if (index >= 0) {
+      const { item } = tail.daemonGroup;
+      const { after, count } = trailingSurfacedRepliesForDaemonUpdates(
+        entries,
+        index,
+        item.surfacedSectionIds,
+      );
+      if (after && item.totalSectionCount > count) {
+        return {
+          kind: 'daemon',
+          rowId: tail.id,
+          afterEntry: after,
+          sectionId: `pending-${tail.id}-${item.totalSectionCount}`,
+          replyId: `pending-update-${tail.id}-${item.totalSectionCount}`,
+          messages: [],
+          senderLabel: item.recentSenders[0]?.label ?? item.singleSection?.sender.label,
+        };
+      }
+    }
+  }
+
+  if (!options.streamingUpdateId) return null;
+  const index = entries.findIndex(
+    (entry) =>
+      entry.kind === 'updates' &&
+      entry.sections.some((section) => section.id === options.streamingUpdateId),
+  );
+  const updates = entries[index];
+  if (updates?.kind !== 'updates') return null;
+  const ids = new Set(updates.sections.map((section) => section.id));
+  let after: LiveRequestTimelineEntry | undefined;
+  for (const candidate of entries.slice(index + 1)) {
+    if (candidate.kind !== 'reply' || !candidate.surfacedFrom || !ids.has(candidate.surfacedFrom))
+      break;
+    after = candidate;
+  }
+  const section = updates.sections.find((candidate) => candidate.id === options.streamingUpdateId);
+  if (!after || !section) return null;
+  return {
+    kind: 'client',
+    rowId: updates.id,
+    afterEntry: after,
+    section,
+  };
+}
