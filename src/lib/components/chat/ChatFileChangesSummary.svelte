@@ -67,15 +67,17 @@
     readOnly = false,
   }: Props = $props();
 
+  const EMPTY_SUMMARY: ChatFileChangeSummary = {
+    changes: [],
+    totalFiles: 0,
+    totalAdditions: 0,
+    totalDeletions: 0,
+  };
+
   function createMessageSummaryMemo() {
     let lastKey: string | undefined;
     let lastWasStreaming = false;
-    let lastSummary: ChatFileChangeSummary = {
-      changes: [],
-      totalFiles: 0,
-      totalAdditions: 0,
-      totalDeletions: 0,
-    };
+    let lastSummary: ChatFileChangeSummary = EMPTY_SUMMARY;
 
     return (nextMessage: AgentMessage, nextIsStreaming: boolean) => {
       const nextKey = getFileChangesFromMessageMemoKey(nextMessage);
@@ -88,16 +90,67 @@
     };
   }
 
+  function createMessagesSummaryMemo() {
+    let lastMessages: readonly AgentMessage[] | undefined;
+    let lastTailKey: string | undefined;
+    let lastWasStreaming = false;
+    let lastSummary: ChatFileChangeSummary = EMPTY_SUMMARY;
+
+    return (nextMessages: AgentMessage[], nextIsStreaming: boolean) => {
+      const streamJustEnded = lastWasStreaming && !nextIsStreaming;
+      lastWasStreaming = nextIsStreaming;
+
+      if (nextMessages.length === 0) {
+        lastMessages = nextMessages;
+        lastTailKey = undefined;
+        lastSummary = EMPTY_SUMMARY;
+        return lastSummary;
+      }
+
+      if (lastMessages && !streamJustEnded && lastMessages.length === nextMessages.length) {
+        let prefixMatches = true;
+        const lastIndex = nextMessages.length - 1;
+        for (let i = 0; i < lastIndex; i++) {
+          if (lastMessages[i] !== nextMessages[i]) {
+            prefixMatches = false;
+            break;
+          }
+        }
+        if (prefixMatches) {
+          const nextTail = nextMessages[lastIndex];
+          if (lastMessages[lastIndex] === nextTail) {
+            return lastSummary;
+          }
+          const nextTailKey = getFileChangesFromMessageMemoKey(nextTail);
+          if (nextTailKey === lastTailKey) {
+            lastMessages = nextMessages;
+            return lastSummary;
+          }
+          lastTailKey = nextTailKey;
+          lastMessages = nextMessages;
+          lastSummary = getFileChangesFromMessages(nextMessages);
+          return lastSummary;
+        }
+      }
+
+      lastMessages = nextMessages;
+      lastTailKey = getFileChangesFromMessageMemoKey(nextMessages[nextMessages.length - 1]);
+      lastSummary = getFileChangesFromMessages(nextMessages);
+      return lastSummary;
+    };
+  }
+
   const getMemoizedMessageSummary = createMessageSummaryMemo();
+  const getMemoizedMessagesSummary = createMessagesSummaryMemo();
 
   // Compute file changes
   let summary: ChatFileChangeSummary = $derived.by(() => {
     if (message) {
       return getMemoizedMessageSummary(message, isStreaming);
     } else if (messages) {
-      return getFileChangesFromMessages(messages);
+      return getMemoizedMessagesSummary(messages, isStreaming);
     }
-    return { changes: [], totalFiles: 0, totalAdditions: 0, totalDeletions: 0 };
+    return EMPTY_SUMMARY;
   });
 
   // Only show if there are changes

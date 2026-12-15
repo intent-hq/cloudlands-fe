@@ -26,11 +26,7 @@
     selectCondensedConversation,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { groupMessageBlocks } from './operational-run-collapse';
-  import {
-    prepareMessageBlocks,
-    renderedBlockText,
-    rendersReasoningAsText,
-  } from './prepare-message-blocks';
+  import { prepareMessageBlocks, renderedBlockText } from './prepare-message-blocks';
   import { getResponseActivityContext } from './response-activity-context';
   import { MESSAGE_PROSE_INSET_CLASS, type AssistantProseInset } from './user-message-surface';
   import { getResponseVisibleLeaves, isVisibleResponseBlock } from './response-activity';
@@ -99,8 +95,10 @@
     openWorkspaceNote,
   } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { canOpenAgentPath } from './agent-path-actions';
-  import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
-  import { hasNodeOwnedAgentPath } from '$shared/utils/agent-node';
+  import {
+    selectAgentAllowFileMedia,
+    selectAgentRendersReasoningAsText,
+  } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { store as appStore } from '$store/renderer/store';
 
   const logger = createLogger('MessageContent');
@@ -138,10 +136,9 @@
         ? MESSAGE_PROSE_INSET_CLASS
         : OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS,
   );
-  const mediaAgent$ = $derived(selectAgentSession(agentId ?? ''));
-  const allowFileMedia = $derived(
-    !agentId || (!!$mediaAgent$ && !hasNodeOwnedAgentPath($mediaAgent$)),
-  );
+  const allowFileMedia$ = $derived(selectAgentAllowFileMedia(agentId ?? ''));
+  const allowFileMedia = $derived(!agentId || $allowFileMedia$);
+  const reasoningAsText$ = $derived(selectAgentRendersReasoningAsText(agentId ?? ''));
 
   const operationalPanel = useOperationalPanel();
   const rendererId = $props.id();
@@ -179,9 +176,7 @@
   }
 
   const reasoningAsText = $derived(
-    responseActivity?.enabled
-      ? (responseActivity.reasoningAsText ?? false)
-      : rendersReasoningAsText($mediaAgent$),
+    responseActivity?.enabled ? (responseActivity.reasoningAsText ?? false) : $reasoningAsText$,
   );
 
   // One shared preparation step (also used by chat search) so search block
@@ -529,6 +524,7 @@
         {workspaceId}
         taskBlockRenderMode="content"
         chatImageThumbnails
+        skipVideoSplit
         {media}
         onFileClick={(path, options) => handleOpenFile({ path, ...options })}
       />

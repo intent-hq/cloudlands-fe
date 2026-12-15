@@ -28,11 +28,7 @@
   import { groupMessageBlocks } from './operational-run-collapse';
   import { deriveTurnFold, turnFoldStateKey } from './turn-fold';
   import TurnFoldRow from './TurnFoldRow.svelte';
-  import {
-    prepareMessageBlocks,
-    renderedBlockText,
-    rendersReasoningAsText,
-  } from './prepare-message-blocks';
+  import { prepareMessageBlocks, renderedBlockText } from './prepare-message-blocks';
   import { getResponseActivityContext } from './response-activity-context';
   import { MESSAGE_PROSE_INSET_CLASS, type AssistantProseInset } from './user-message-surface';
   import { getResponseVisibleLeaves, isVisibleResponseBlock } from './response-activity';
@@ -67,15 +63,16 @@
   import ExecutionPlanCard from './ExecutionPlanCard.svelte';
   import NavLink from './NavLink.svelte';
   import {
-    parseAgentMessage,
     parseSuggestedPrompts,
-    groupParsedBlocks,
-    filterWorkspaceCardsCoveredByIds,
-    type RenderBlock,
     type ParsedContent,
     type ContentBlockGroup,
     type RenderContentBlock,
   } from '$lib/utils/messageParser';
+  import {
+    createStreamingTextParser,
+    createStreamingTextParseScheduler,
+    type ParsedTextResult,
+  } from './streaming-text-parse-cache';
   import ResponseGroup from './ResponseGroup.svelte';
   import { safeDisclosureTransition } from './disclosure-motion';
   import {
@@ -100,25 +97,25 @@
     getBlockKey,
     isNavLinkBlock,
   } from './message-block-keys';
-  import { AuggieTextParser } from '$lib/utils/auggie-text-parser';
   import { createLogger } from '$lib/utils/client-logger';
   import { m } from '$shared/paraglide/messages.js';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import {
     createContentEntranceAction,
     createToolEntranceReservations,
   } from './operational-tool-entrance.svelte';
   import { areAnimationsEnabled } from '$lib/utils/animations';
   import { prefersReducedMotion } from '$lib/utils/reduced-motion';
-  import flatstr from 'flatstr';
 
   import {
     openWorkspaceFile,
     openWorkspaceNote,
   } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { canOpenAgentPath } from './agent-path-actions';
-  import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
-  import { hasNodeOwnedAgentPath } from '$shared/utils/agent-node';
+  import {
+    selectAgentAllowFileMedia,
+    selectAgentRendersReasoningAsText,
+  } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { store as appStore } from '$store/renderer/store';
 
   const logger = createLogger('StreamingMessageContent');
@@ -173,10 +170,9 @@
         ? MESSAGE_PROSE_INSET_CLASS
         : OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS,
   );
-  const mediaAgent$ = $derived(selectAgentSession(agentId ?? ''));
-  const allowFileMedia = $derived(
-    !agentId || (!!$mediaAgent$ && !hasNodeOwnedAgentPath($mediaAgent$)),
-  );
+  const allowFileMedia$ = $derived(selectAgentAllowFileMedia(agentId ?? ''));
+  const allowFileMedia = $derived(!agentId || $allowFileMedia$);
+  const reasoningAsText$ = $derived(selectAgentRendersReasoningAsText(agentId ?? ''));
 
   const operationalPanel = useOperationalPanel();
   const rendererId = $props.id();
@@ -226,9 +222,7 @@
   const animateIn = createContentEntranceAction(animatedKeys);
 
   const reasoningAsText = $derived(
-    responseActivity?.enabled
-      ? (responseActivity.reasoningAsText ?? false)
-      : rendersReasoningAsText($mediaAgent$),
+    responseActivity?.enabled ? (responseActivity.reasoningAsText ?? false) : $reasoningAsText$,
   );
 
   // One shared preparation step (also used by chat search) so search block
@@ -359,94 +353,52 @@
   let bulkProposalWorkspaceIds = $derived.by(() =>
     collectBulkProposalWorkspaceIds(hydratedContent),
   );
-  // Parse text blocks to extract augment_code_snippet blocks, digests, and setup scripts
-  // PERFORMANCE: Memoize results to avoid re-parsing on every render
-  type ParsedTextResult = {
-    blocks: RenderBlock[];
-    setupScript: { name: string; description: string; content: string } | null;
-  };
-
-  // Cache for parsed text blocks - parsing also resolves workspace-relative media.
-  let parsedTextCache = new Map<string, ParsedTextResult>();
-  const MAX_CACHE_SIZE = 100;
-
-  function parseTextBlock(text: string): ParsedTextResult {
-    const cacheKey = JSON.stringify([workspaceId ?? null, isStreaming, flatstr(text)]);
-    const cached = parsedTextCache.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const setupScript = AuggieTextParser.extractSetupScript(text);
-    // Strip suggested prompts (they're rendered separately in ChatPanel)
-    const { cleanedContent: contentWithoutSuggestions } = parseSuggestedPrompts(text);
-    // Parse the content - this handles digests inline as 'digest' type blocks
-    const parsed = parseAgentMessage(contentWithoutSuggestions, workspaceId, { isStreaming });
-    // Group parsed blocks to wrap group_start/group_end markers into GroupedBlock objects
-    const grouped = groupParsedBlocks(parsed);
-    const result = { blocks: grouped, setupScript };
-
-    // Cache the result (flatten accumulated streaming text so the Map retains flat strings)
-    parsedTextCache.set(cacheKey, result);
-
-    // Limit cache size (LRU-style: remove oldest entries)
-    if (parsedTextCache.size > MAX_CACHE_SIZE) {
-      const firstKey = parsedTextCache.keys().next().value;
-      if (firstKey !== undefined) {
-        parsedTextCache.delete(firstKey);
-      }
-    }
-
-    return result;
-  }
-
-  // Pre-compute parsed results for all text blocks to avoid parsing in template
-  // This runs once when blocks change, not on every render
-  // Keys are "blockIndex" for top-level text blocks and "blockIndex-childIndex" for children inside groups
-  let parsedTextBlocks = $derived.by(() => {
-    const results = new Map<string, ParsedTextResult>();
-    groupedBlocks.forEach((block, index) => {
-      if (block.type === 'text') {
-        const textContent = renderedBlockText(block as ContentBlock);
-        if (textContent) {
-          const parsed = parseTextBlock(textContent);
-          results.set(String(index), {
-            ...parsed,
-            blocks: filterWorkspaceCardsCoveredByIds(parsed.blocks, bulkProposalWorkspaceIds),
-          });
-        }
-      } else if (block.type === 'content_group') {
-        const group = block as ContentBlockGroup;
-        group.children.forEach((child, childIndex) => {
-          if (child.type === 'text') {
-            const textContent = child.text || (child as any).content || '';
-            if (textContent) {
-              const parsed = parseTextBlock(textContent);
-              results.set(`${index}-${childIndex}`, {
-                ...parsed,
-                blocks: filterWorkspaceCardsCoveredByIds(parsed.blocks, bulkProposalWorkspaceIds),
-              });
-            }
-          }
-        });
-      }
-    });
-    return results;
+  // Throttle text-block parsing while streaming (~120ms), flushing immediately on
+  // structural block-count changes or when `isStreaming` flips false.
+  const textParser = createStreamingTextParser();
+  let streamingParsedBlocks = $state.raw<Map<string, ParsedTextResult>>(new Map());
+  let streamingParsedReady = $state(false);
+  const streamingParseScheduler = createStreamingTextParseScheduler(textParser, (next) => {
+    streamingParsedBlocks = next;
+    streamingParsedReady = true;
   });
 
-  // Clear animatedKeys when streaming ends to prevent unbounded growth
-  // during long conversations (keys are only needed while streaming)
+  $effect.pre(() => {
+    if (!isStreaming) {
+      streamingParseScheduler.cancel();
+      streamingParsedReady = false;
+      return;
+    }
+    streamingParseScheduler.schedule(
+      { groupedBlocks, workspaceId, bulkProposalWorkspaceIds },
+      streamingParsedReady,
+    );
+  });
+
+  let parsedTextBlocks = $derived.by(() => {
+    if (!isStreaming) {
+      return textParser.parseGroupedBlocks(
+        groupedBlocks,
+        workspaceId,
+        false,
+        bulkProposalWorkspaceIds,
+      );
+    }
+    if (streamingParsedReady) return streamingParsedBlocks;
+    return untrack(() =>
+      streamingParseScheduler.seedInitial({ groupedBlocks, workspaceId, bulkProposalWorkspaceIds }),
+    );
+  });
+
   let prevIsStreaming = false;
   $effect(() => {
-    if (prevIsStreaming && !isStreaming) {
-      animatedKeys.clear();
-    }
+    if (prevIsStreaming && !isStreaming) animatedKeys.clear();
     prevIsStreaming = isStreaming;
   });
 
-  // Clear cache when component is destroyed
   onDestroy(() => {
-    parsedTextCache.clear();
+    streamingParseScheduler.cancel();
+    textParser.clear();
     animatedKeys.clear();
   });
 
@@ -684,6 +636,7 @@
         {workspaceId}
         taskBlockRenderMode="content"
         chatImageThumbnails
+        skipVideoSplit
         {media}
         onFileClick={(path, options) => handleOpenFile({ path, ...options })}
       />
@@ -698,6 +651,7 @@
         {workspaceId}
         taskBlockRenderMode="content"
         chatImageThumbnails
+        skipVideoSplit
         {media}
         onFileClick={(path, options) => handleOpenFile({ path, ...options })}
       />

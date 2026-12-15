@@ -74,13 +74,21 @@ const graphStateCache = new Map<
   {
     workspaceEvents: unknown;
     changesWorkspace: unknown;
-    agentStats: unknown;
     workspaceAgents: unknown;
-    agentSessionsById: unknown;
+    workspaceSessions: readonly (AgentSession | undefined)[];
+    workspaceAgentStats: readonly unknown[];
     workspaceNotes: unknown;
     result: GraphState;
   }
 >();
+
+function sameRefs(a: readonly unknown[], b: readonly unknown[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 // ============================================================================
 // Graph state selector — the main computed value
@@ -93,19 +101,29 @@ const graphStateCache = new Map<
 export const selectGraphState = store.createSelector((state, workspaceId: string): GraphState => {
   const workspaceEvents = state.workspaceEvents?.byWorkspaceId?.[workspaceId];
   const changesWorkspace = state.changes?.byWorkspaceId?.[workspaceId];
-  const agentStats = state.changes?.agentStats;
   const workspaceAgents = state.workspaceAgents?.byWorkspaceId?.[workspaceId];
-  const agentSessionsById = state.agentSessions?.byAgentId;
   const workspaceNotes = state.workspaceNotes?.byWorkspaceId?.[workspaceId];
+
+  // Read only this workspace's agent sessions and stats by leaf ID so streaming
+  // in unrelated workspaces never tracks or invalidates this selector.
+  const agentIds = workspaceAgents?.agentIds ?? [];
+  const workspaceSessions: (AgentSession | undefined)[] = new Array(agentIds.length);
+  const workspaceAgentStats: unknown[] = new Array(agentIds.length);
+  for (let i = 0; i < agentIds.length; i++) {
+    const id = String(agentIds[i]);
+    workspaceSessions[i] = state.agentSessions?.byAgentId?.[id];
+    workspaceAgentStats[i] = state.changes?.agentStats?.[id];
+  }
+
   const cached = graphStateCache.get(workspaceId);
   if (
     cached &&
     cached.workspaceEvents === workspaceEvents &&
     cached.changesWorkspace === changesWorkspace &&
-    cached.agentStats === agentStats &&
     cached.workspaceAgents === workspaceAgents &&
-    cached.agentSessionsById === agentSessionsById &&
-    cached.workspaceNotes === workspaceNotes
+    cached.workspaceNotes === workspaceNotes &&
+    sameRefs(cached.workspaceSessions, workspaceSessions) &&
+    sameRefs(cached.workspaceAgentStats, workspaceAgentStats)
   ) {
     return cached.result;
   }
@@ -134,9 +152,9 @@ export const selectGraphState = store.createSelector((state, workspaceId: string
   graphStateCache.set(workspaceId, {
     workspaceEvents,
     changesWorkspace,
-    agentStats,
     workspaceAgents,
-    agentSessionsById,
+    workspaceSessions,
+    workspaceAgentStats,
     workspaceNotes,
     result,
   });

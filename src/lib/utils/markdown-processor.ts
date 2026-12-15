@@ -12,7 +12,12 @@ import {
   workspaceFileMediaUrlToIntentFileUrl,
 } from './workspace-file-image';
 import { readMentionChip } from '$lib/services/mentions/chip';
-import { mentionElement, scanMentions, toPromptToken } from '$lib/services/mentions/registry';
+import {
+  hasMentionToken,
+  mentionElement,
+  scanMentions,
+  toPromptToken,
+} from '$lib/services/mentions/registry';
 import type { MentionType } from '$lib/services/mentions/types';
 import { NotesPrimitivesSerializer } from './notes-primitives-serializer';
 import type { MarkdownWorkerResponse } from './markdown-worker';
@@ -898,7 +903,7 @@ function convertHTMLCommentsToSpanAnchors(html: string): string {
  * - Skips inside code/pre/script/style tags
  */
 function injectMentionSpans(html: string): string {
-  if (typeof document === 'undefined') return html;
+  if (typeof document === 'undefined' || !html || !hasMentionToken(html, 'markdown')) return html;
   // Detached active-document images can load immediately. Keep preparation
   // inert until the consumer has checked media provenance and mounts the HTML.
   const template = document.createElement('template');
@@ -908,6 +913,7 @@ function injectMentionSpans(html: string): string {
   // that was costing ~200-400ms on large notes.
   template.innerHTML = html;
   const container = template.content;
+  let mutated = false;
 
   const BLOCK_TAGS = new Set(['CODE', 'PRE', 'SCRIPT', 'STYLE']);
 
@@ -919,6 +925,7 @@ function injectMentionSpans(html: string): string {
     if (matches.length === 0) return;
     const frag = document.createDocumentFragment();
     let idx = 0;
+    let replacedAny = false;
     for (const match of matches) {
       if (match.index > idx)
         frag.appendChild(document.createTextNode(text.slice(idx, match.index)));
@@ -929,14 +936,17 @@ function injectMentionSpans(html: string): string {
         span.className = element.className;
         span.textContent = element.text;
         frag.appendChild(span);
+        replacedAny = true;
       } else {
         // Malformed token or a non-note link: keep the original text.
         frag.appendChild(document.createTextNode(match.text));
       }
       idx = match.index + match.text.length;
     }
+    if (!replacedAny) return;
     if (idx < text.length) frag.appendChild(document.createTextNode(text.slice(idx)));
     textNode.parentNode?.replaceChild(frag, textNode);
+    mutated = true;
   };
 
   const walk = (node: Node, blocked: boolean) => {
@@ -960,7 +970,7 @@ function injectMentionSpans(html: string): string {
     walk(child, false);
   }
 
-  return template.innerHTML;
+  return mutated ? template.innerHTML : html;
 }
 
 /**

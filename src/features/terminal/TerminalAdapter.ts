@@ -107,7 +107,9 @@ export class TerminalAdapter {
   private isVisible: boolean = true;
   private lastFittedSize: { width: number; height: number } | null = null;
   private resizeDebounceTimer: NodeJS.Timeout | null = null;
-  private bufferSaveTimer: NodeJS.Timeout | null = null;
+  private bufferSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private bufferDirty: boolean = false;
+  private static readonly BUFFER_SAVE_DEBOUNCE_MS = 5_000;
   private dataDisposable: IDisposable | null = null;
   private resizeDisposable: IDisposable | null = null;
   private selectionDisposable: IDisposable | null = null;
@@ -372,8 +374,8 @@ export class TerminalAdapter {
         }
       }
 
-      // Start buffer auto-save
-      this.startBufferAutoSave();
+      // Persist dirty buffer on page unload (saves are otherwise dirty-gated and debounced).
+      this.setupBeforeUnloadSave();
 
       // Transition to connecting state
       this.stateMachine.transition('connect');
@@ -429,6 +431,7 @@ export class TerminalAdapter {
       }
       if (result.id) {
         this.terminalId = result.id;
+        this.bufferManager.setTerminalId(result.id);
       }
 
       // Setup event subscription for the (now-known) PTY id.
@@ -660,6 +663,7 @@ export class TerminalAdapter {
           if (handlerDisabled || this.isDisposed) return;
           if (!this.stateMachine.canAcceptInput()) return;
           this.xterm.write(chunk);
+          this.markBufferDirty();
           this.parseTerminalOutput(chunk);
         },
         onExit: ({ exitCode }) => {
@@ -1043,36 +1047,85 @@ export class TerminalAdapter {
     }
   }
 
-  /**
-   * Start automatic buffer saving
-   */
-  private startBufferAutoSave(): void {
-    // Save buffer every 5 seconds if there are changes
-    this.bufferSaveTimer = setInterval(() => {
-      if (this.stateMachine?.canAcceptInput()) {
-        this.saveBuffer();
+  private setupBeforeUnloadSave(): void {
+    if (typeof window === 'undefined') return;
+    const handleBeforeUnload = () => {
+      if (this.bufferDirty) {
+        this.saveBufferSync();
       }
-    }, 5000);
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    this.eventListeners.push(() => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    });
+  }
+
+  private markBufferDirty(): void {
+    if (this.isDisposed) return;
+    this.bufferDirty = true;
+    this.scheduleBufferSave();
+  }
+
+  private clearBufferSaveTimer(): void {
+    if (this.bufferSaveTimer) {
+      clearTimeout(this.bufferSaveTimer);
+      this.bufferSaveTimer = null;
+    }
   }
 
   /**
-   * Save current buffer to storage
+   * Debounce buffer persistence so idle terminals perform zero periodic localStorage work.
+   */
+  private scheduleBufferSave(): void {
+    if (this.isDisposed || !this.bufferDirty) return;
+    this.clearBufferSaveTimer();
+    this.bufferSaveTimer = setTimeout(() => {
+      this.bufferSaveTimer = null;
+      if (!this.isDisposed && this.bufferDirty && this.stateMachine?.canAcceptInput()) {
+        void this.saveBuffer();
+      }
+    }, TerminalAdapter.BUFFER_SAVE_DEBOUNCE_MS);
+  }
+
+  private extractPersistableLines(): { lines: string[]; cursorX: number; cursorY: number } {
+    const buffer = this.xterm.buffer.active;
+    const lines: string[] = [];
+    const startLine = Math.max(0, buffer.length - TerminalBufferManager.MAX_BUFFER_SIZE);
+
+    for (let i = startLine; i < buffer.length; i++) {
+      const line = buffer.getLine(i);
+      if (line) {
+        lines.push(line.translateToString(true));
+      }
+    }
+
+    return { lines, cursorX: buffer.cursorX, cursorY: buffer.cursorY };
+  }
+
+  /**
+   * Save current buffer to storage when dirty.
    */
   private async saveBuffer(): Promise<void> {
+    if (!this.bufferDirty) return;
+    this.bufferDirty = false;
+    this.clearBufferSaveTimer();
     try {
-      const buffer = this.xterm.buffer.active;
-      const lines: string[] = [];
-
-      for (let i = 0; i < buffer.length; i++) {
-        const line = buffer.getLine(i);
-        if (line) {
-          lines.push(line.translateToString(true));
-        }
-      }
-
-      await this.bufferManager.saveBuffer(lines, buffer.cursorX, buffer.cursorY);
+      const { lines, cursorX, cursorY } = this.extractPersistableLines();
+      await this.bufferManager.saveBuffer(lines, cursorX, cursorY);
     } catch (error) {
       logger.error('Failed to save buffer:', error);
+    }
+  }
+
+  private saveBufferSync(): void {
+    if (!this.bufferDirty) return;
+    this.bufferDirty = false;
+    this.clearBufferSaveTimer();
+    try {
+      const { lines, cursorX, cursorY } = this.extractPersistableLines();
+      this.bufferManager.saveBufferSync(lines, cursorX, cursorY);
+    } catch (error) {
+      logger.error('Failed to save buffer synchronously:', error);
     }
   }
 
@@ -1239,6 +1292,7 @@ export class TerminalAdapter {
       this.currentLineBuffer += data;
     }
 
+    this.markBufferDirty();
     this.terminals
       .write(this.terminalId, data, this.workspaceId)
       .then((result) => {
@@ -1262,6 +1316,7 @@ export class TerminalAdapter {
       return;
     }
 
+    this.markBufferDirty();
     this.terminals.resize(this.terminalId, cols, rows, this.workspaceId).catch((error) => {
       logger.error('Failed to resize terminal:', error);
     });
@@ -1394,6 +1449,7 @@ export class TerminalAdapter {
   clear(): void {
     if (!this.isDisposed) {
       this.xterm.clear();
+      this.markBufferDirty();
     }
   }
 
@@ -1896,6 +1952,7 @@ export class TerminalAdapter {
       }
       if (result.id) {
         this.terminalId = result.id;
+        this.bufferManager.setTerminalId(result.id);
       }
 
       this.setupIpcEventHandlers();
@@ -1912,6 +1969,11 @@ export class TerminalAdapter {
    * Detach terminal from container (for reuse)
    */
   detach(): void {
+    this.clearBufferSaveTimer();
+    if (this.bufferDirty) {
+      void this.saveBuffer();
+    }
+
     // Clean up IPC handlers to prevent stale handlers during detach
     if (this.ipcCleanup) {
       this.ipcCleanup();
@@ -1973,18 +2035,16 @@ export class TerminalAdapter {
     // Transition to disposed state
     this.stateMachine.transition('dispose');
 
-    // Save buffer one last time
-    this.saveBuffer().catch(() => {});
+    // Save buffer one last time if dirty
+    this.clearBufferSaveTimer();
+    if (this.bufferDirty) {
+      this.saveBuffer().catch(() => {});
+    }
 
     // Clear timers
     if (this.resizeDebounceTimer) {
       clearTimeout(this.resizeDebounceTimer);
       this.resizeDebounceTimer = null;
-    }
-
-    if (this.bufferSaveTimer) {
-      clearInterval(this.bufferSaveTimer);
-      this.bufferSaveTimer = null;
     }
 
     // Disconnect resize observer

@@ -3,7 +3,7 @@
   import { Textarea } from '$lib/components/ui/textarea';
   import { NodeViewWrapper } from '$lib/utils/tiptap/svelte-node-view';
   import type { NodeViewProps } from '@tiptap/core';
-  import hljs from 'highlight.js';
+  import { escapeCodeHtml } from '$lib/utils/code-highlighter';
   import '$lib/styles/syntax-highlighting.css';
   import Fa from 'svelte-fa';
   import { faPencil, faExpand, faCode } from '@fortawesome/free-solid-svg-icons';
@@ -257,15 +257,8 @@
     cancelPendingFullscreen();
   });
 
-  // Syntax highlighted HTML
-  let highlightedCode = $derived.by(() => {
-    try {
-      // Use auto-detection for best highlighting
-      return hljs.highlightAuto(editCode).value;
-    } catch {
-      return editCode.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    }
-  });
+  // Escaped plain text overlay (avoids 190-grammar sync hljs.highlightAuto on every keystroke)
+  let highlightedCode = $derived(escapeCodeHtml(editCode));
 
   // Debounce timer for auto-saving
   let saveTimeout: ReturnType<typeof setTimeout> | null = null;
