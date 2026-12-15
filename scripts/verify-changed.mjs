@@ -28,6 +28,7 @@ import { isCtContractPath } from './ct-contract-paths.mjs';
 import { gitignoreDirExcludes } from './gitignore-dir-excludes.mjs';
 import { isEnforcedFile } from './hardcoded-strings-scope.mjs';
 import { pnpmInvocation } from './pnpm-launcher.mjs';
+import { hasSingleWorkerArg, isSerialUnitSuite } from './verify-changed-run-files.mjs';
 import { resolveUnitSelections } from './verify-unit-selection.mjs';
 import {
   generatedBuildConfigPrerequisite,
@@ -1877,6 +1878,11 @@ function executionFor(check, selections, credits, attempt, invocation) {
   const laneFiles = selection?.files ?? [];
   const remaining = remainingLaneFiles(check.id, selections, credits) ?? laneFiles;
   const options = plannedVitestOptions(check);
+  const needsSerialIsolation =
+    remaining.length > 0 &&
+    options !== null &&
+    !hasSingleWorkerArg(options) &&
+    remaining.some((file) => isSerialUnitSuite(file));
   if (check.id === 'vitest-related' && selection && options) {
     if (remaining.length === 0) {
       return { emptyPass: true };
@@ -1894,11 +1900,17 @@ function executionFor(check, selections, credits, attempt, invocation) {
       executable: process.execPath,
       args: [RUN_FILES_PATH, list, ...options],
     };
-  } else if (remaining.length < laneFiles.length && options) {
-    const list = attempt.writeFile(`remaining-${check.id}.json`, JSON.stringify(remaining));
+  } else if ((remaining.length < laneFiles.length || needsSerialIsolation) && options) {
+    const list = attempt.writeFile(
+      `${remaining.length < laneFiles.length ? 'remaining' : 'selected'}-${check.id}.json`,
+      JSON.stringify(remaining),
+    );
     next = {
       ...check,
-      label: `${check.label} [resume: ${remaining.length} of ${laneFiles.length} file(s)]`,
+      label:
+        remaining.length < laneFiles.length
+          ? `${check.label} [resume: ${remaining.length} of ${laneFiles.length} file(s)]`
+          : check.label,
       executable: process.execPath,
       args: [RUN_FILES_PATH, list, ...options],
     };

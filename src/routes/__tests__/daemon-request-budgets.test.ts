@@ -47,6 +47,8 @@ import type {
 } from '$lib/client/live/daemon-request-counter';
 import {
   bootApp,
+  disposeBootedApp,
+  FULL_APP_WARM_IMPORT_TIMEOUT_MS,
   settle as settleDaemon,
   stubWebBuild,
   type BootedApp,
@@ -126,7 +128,7 @@ daemon.handle('git.getRemoteUrl', (params) => ({
     .pop()}.git`,
 }));
 
-let app: BootedApp;
+let app: BootedApp | undefined;
 let counter: DaemonRequestCounter;
 let store: BootedApp['store'];
 let unmountPage: () => void = () => {};
@@ -161,10 +163,13 @@ stubWebBuild(daemon);
 const layout = () => import('../(app)/+layout.svelte') as Promise<{ default: Component }>;
 const home = () => import('../(app)/+page.svelte') as Promise<{ default: Component }>;
 const settings = () => import('../(app)/settings/+page.svelte') as Promise<{ default: Component }>;
-warmImport(() => import('../(app)/+layout.svelte'));
-warmImport(() => import('../(app)/+page.svelte'));
-warmImport(() => import('../(app)/settings/+page.svelte'));
-warmImport(() => import('$lib/components/workspace/MultiSelectTabbedSidebar.svelte'));
+warmImport(() => import('../(app)/+layout.svelte'), FULL_APP_WARM_IMPORT_TIMEOUT_MS);
+warmImport(() => import('../(app)/+page.svelte'), FULL_APP_WARM_IMPORT_TIMEOUT_MS);
+warmImport(() => import('../(app)/settings/+page.svelte'), FULL_APP_WARM_IMPORT_TIMEOUT_MS);
+warmImport(
+  () => import('$lib/components/workspace/MultiSelectTabbedSidebar.svelte'),
+  FULL_APP_WARM_IMPORT_TIMEOUT_MS,
+);
 
 beforeAll(async () => {
   app = await bootApp(layout);
@@ -176,7 +181,7 @@ afterAll(() => {
   if (process.env.REQUEST_BUDGETS_REPORT)
     writeFileSync(process.env.REQUEST_BUDGETS_REPORT, JSON.stringify(report, null, 2));
   unmountPage();
-  app.dispose();
+  disposeBootedApp(app);
 });
 
 describe('daemon request budgets', () => {
