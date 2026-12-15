@@ -342,12 +342,17 @@ export function buildMachineModelGroups({
             .map((option) => splitLegacyCompoundId(option.value).modelId);
     const options = modelIds.map((modelId): DropdownOption => {
       const known = labelled.get(modelId);
-      return known
-        ? { ...known, value: modelId }
-        : {
-            value: modelId,
-            label: provider.modelLabels?.[modelId] ?? fallbackLabel?.(modelId, ref) ?? modelId,
-          };
+      const machineLevels = provider.modelEffortLevels?.[modelId];
+      if (known) {
+        return machineLevels?.length
+          ? { ...known, value: modelId, data: { ...known.data, effortLevels: machineLevels } }
+          : { ...known, value: modelId };
+      }
+      return {
+        value: modelId,
+        label: provider.modelLabels?.[modelId] ?? fallbackLabel?.(modelId, ref) ?? modelId,
+        ...(machineLevels?.length ? { data: { effortLevels: machineLevels } } : {}),
+      };
     });
     if (options.length === 0) {
       // Nothing to pick: no tab, unless the machine's list isn't in yet.

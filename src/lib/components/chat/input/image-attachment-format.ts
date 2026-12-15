@@ -11,6 +11,17 @@ export function isSupportedImageMimeType(mimeType: string | undefined): boolean 
   );
 }
 
+/** Static formats the annotation editor can redraw; a GIF would lose its animation. */
+const EDITABLE_IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+type EditableImageMimeType = (typeof EDITABLE_IMAGE_MIME_TYPES)[number];
+
+export function editableImageMimeType(
+  mimeType: string | undefined,
+): EditableImageMimeType | undefined {
+  const canonical = canonicalImageMimeType(mimeType);
+  return EDITABLE_IMAGE_MIME_TYPES.find((type) => type === canonical);
+}
+
 const IMAGE_EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',

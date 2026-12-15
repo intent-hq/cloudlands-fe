@@ -103,17 +103,28 @@ export function orchestratorCatalogModels(
   machines: readonly RemoteMachine[],
   providerRef: string,
   now: number,
-): { value: string; label: string }[] {
+): { value: string; label: string; data?: { effortLevels: string[] } }[] {
   const base = providerRefBaseId(providerRef);
   const labels = new Map<string, string | undefined>();
+  const efforts = new Map<string, string[] | undefined>();
   for (const machine of machines) {
     if (machine.state === 'revoked' || machineReportFreshness(machine, now) !== 'fresh') continue;
     const reported = machine.capabilities?.providers.find((provider) => provider.id === base);
     if (!reported || !isMachineProviderOffered(reported)) continue;
-    for (const model of reported.models)
+    for (const model of reported.models) {
       if (!labels.get(model)) labels.set(model, reported.modelLabels?.[model]);
+      const levels = reported.modelEffortLevels?.[model];
+      if (!efforts.get(model) && levels?.length) efforts.set(model, levels);
+    }
   }
-  return [...labels].map(([value, label]) => ({ value, label: label ?? value }));
+  return [...labels].map(([value, label]) => {
+    const effortLevels = efforts.get(value);
+    return {
+      value,
+      label: label ?? value,
+      ...(effortLevels?.length ? { data: { effortLevels } } : {}),
+    };
+  });
 }
 
 /** Placement treats these as not installed. */
@@ -215,4 +226,16 @@ export function machineReportedModelLabel(
   return machine?.capabilities?.providers.find((reported) => reported.id === base)?.modelLabels?.[
     modelId
   ];
+}
+
+/** The machine's own supported reasoning effort levels for a model, scoped to its base provider. */
+export function machineReportedModelEffortLevels(
+  machine: RemoteMachine | null | undefined,
+  providerRef: string,
+  modelId: string,
+): string[] | undefined {
+  const base = providerRefBaseId(providerRef);
+  const levels = machine?.capabilities?.providers.find((reported) => reported.id === base)
+    ?.modelEffortLevels?.[modelId];
+  return levels?.length ? levels : undefined;
 }

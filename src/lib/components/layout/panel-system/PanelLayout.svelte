@@ -81,6 +81,7 @@
     selectPanels,
     selectFocusedPanelId,
     selectActiveTab,
+    selectMostRecentAgentTab,
     selectAllTabs,
     selectPanelIds,
     selectPanelColumnDefaultWidthTiers,
@@ -118,6 +119,7 @@
     layoutId?: string;
     active?: boolean;
     contained?: boolean;
+    startWithChat?: boolean;
     canvasSizing?: PanelCanvasSizing;
     hideEmptyLayout?: boolean;
     allowCloseLastPanel?: boolean;
@@ -136,6 +138,7 @@
     layoutId,
     active = true,
     contained = false,
+    startWithChat = false,
     canvasSizing = 'viewport',
     hideEmptyLayout = false,
     allowCloseLastPanel = false,
@@ -849,10 +852,53 @@
     { onFocusAdjacentColumn: (direction) => focusAdjacentColumn(direction) },
   );
 
+  let initialFocusApplied = false;
+  $effect(() => {
+    if (!startWithChat || !active || initialFocusApplied || !$activeTab$) return;
+    if ($activeTab$.type !== 'agent') {
+      const query = new URLSearchParams(window.location.search);
+      if ([...query.keys()].some((key) => key !== 'bench')) {
+        initialFocusApplied = true;
+        return;
+      }
+      const current = $panels$[$focusedPanelId$ ?? ''];
+      const conversation =
+        current &&
+        (selectMostRecentAgentTab.select(appStore.state, workspaceId, current.id) ??
+          current.tabs.find((tab) => tab.type === 'agent'));
+      if (conversation && $focusedPanelId$) {
+        const panelId = $focusedPanelId$;
+        initialFocusApplied = true;
+        untrack(() => handleTabClick(panelId, conversation.id));
+        return;
+      }
+    }
+    if ($panelIds$.length < 2) {
+      initialFocusApplied = true;
+      return;
+    }
+    const chat = $panelIds$.find((id) => {
+      const panel = $panels$[id];
+      return panel?.tabs.some((tab) => tab.id === panel.activeTabId && tab.type === 'agent');
+    });
+    if (!chat) return;
+    if ($activeTab$.type !== 'agent' && $activeTab$.noteId === 'spec') {
+      untrack(() => layoutManager.focusPanel(chat));
+      return;
+    }
+    initialFocusApplied = true;
+    if ($activeTab$.type === 'agent' && !keyboardShortcuts.isZoomed) {
+      untrack(() => keyboardShortcuts.executeAction('zoom-toggle'));
+    }
+  });
+
   // Zoom shows only the focused panel: it ends when focus moves to a panel it
   // hides (a tab opened or revealed there) or the zoomed panel is gone.
   $effect(() => {
-    keyboardShortcuts.syncZoom($focusedPanelId$, $panelIds$);
+    const focused = $focusedPanelId$;
+    const ids = $panelIds$;
+    // A header click can zoom before the focus subscription catches up.
+    untrack(() => keyboardShortcuts.syncZoom(focused, ids));
   });
 
   // Register keyboard shortcuts in cache so they can be accessed from outside

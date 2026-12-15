@@ -847,6 +847,7 @@ dockConversationReducer.with(dockEvidenceCaptureModeSet, (state, { payload: [mod
 dockConversationReducer.with(dockEvidenceImageCaptured, (state, { payload: [ws, agent, image] }) =>
   withEvidence(state, ws, agent, (e) => {
     const result = applyDockCapture(e, image);
+    if (image.source === 'attachment') return result.evidence;
     return patchDockEvidence(result.evidence, {
       capture: {
         pending: false,

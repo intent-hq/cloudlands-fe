@@ -1,3 +1,5 @@
+import { setInstalledViews } from '$shared/desktop-views';
+import { benchInstallation } from '$shared/bench-installation.fixture';
 import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
 import { describe, expect, it } from 'vitest';
 
@@ -52,6 +54,8 @@ function stateWith(
     },
   } as any;
 }
+
+setInstalledViews([benchInstallation]);
 
 describe('machineRailReducer', () => {
   it('starts with the lab off and no machines', () => {
@@ -239,6 +243,9 @@ describe('machine rail selectors', () => {
   });
 
   it('keeps a renderer shown while the lab is off or before main answered', () => {
+    const bench = { ...rail, enabled: false, bench: true };
+    expect(selectIsRailMachineShown.select(stateWith(bench, [], 'local'))).toBe(false);
+    expect(selectIsRailMachineShown.select(stateWith(bench, [], 'b'))).toBe(true);
     expect(selectIsRailMachineShown.select(stateWith({ ...rail, enabled: false }, []))).toBe(true);
     expect(selectIsRailMachineShown.select(stateWith({}, []))).toBe(true);
   });

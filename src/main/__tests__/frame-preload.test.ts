@@ -33,18 +33,32 @@ describe('frame page preload', () => {
   it('exposes only the frame backdrop and rail bridge, no general app IPC', () => {
     expect([...electron.exposed.keys()]).toEqual(['frameBridge']);
     expect(Object.keys(bridge()).sort()).toEqual([
+      'benchAction',
       'closePopups',
       'focusShown',
       'getBackdrop',
+      'getBench',
       'getRail',
       'onBackdrop',
+      'onBench',
       'onRail',
       'openAddMenu',
       'openItemMenu',
       'reorderMachines',
       'selectMachine',
       'setTooltip',
+      'trustedShell',
     ]);
+  });
+
+  it('requests approved shell registration through the dedicated digest channel', async () => {
+    const digest = 'a'.repeat(64);
+    const shell = { digest, css: '' };
+    electron.invoke.mockResolvedValueOnce(shell);
+    await expect(bridge().trustedShell(digest)).resolves.toEqual(shell);
+    expect(electron.invoke).toHaveBeenCalledWith(IPC_CHANNELS.MACHINE_RAIL.TRUSTED_SHELL, {
+      digest,
+    });
   });
 
   it('reads and follows the backdrop on the machine rail channels', async () => {

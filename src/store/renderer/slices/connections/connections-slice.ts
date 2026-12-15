@@ -240,9 +240,18 @@ export const rotateConnectionSecretRequested = createAsyncAction<
   RotateConnectionSecretResult
 >('connections/rotateSecret', 'connections/rotateSecretRequested');
 
-/** Saga-owned non-destructive open/focus request for one backend. */
+export const benchMarkReadRequested = createAsyncAction<
+  [target: { workspaceId: string; connection?: string; agentId?: string; messageId?: string }],
+  boolean
+>('connections/benchMarkRead', 'connections/benchMarkReadRequested');
+
+export const benchWorkspacesRequested = createAsyncAction<
+  [id: string, summaryOnly?: boolean],
+  import('$shared/types/bench').BenchWorkspace[]
+>('connections/benchWorkspaces', 'connections/benchWorkspacesRequested');
+
 export const openConnectionRequested = createAsyncAction<
-  [id: string, agent?: ConnectionAgentTarget, switchTo?: true],
+  [id: string, agent?: ConnectionAgentTarget, switchTo?: true, bench?: string],
   OpenConnectionResult
 >('connections/open', 'connections/openRequested');
 

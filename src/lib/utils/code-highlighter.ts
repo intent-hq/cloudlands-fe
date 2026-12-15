@@ -30,12 +30,48 @@ const HIGHLIGHT_ENTRY_MAX_CHARS = 100_000;
 const highlightCache = new Map<string, string>();
 let highlightCacheChars = 0;
 
+/**
+ * Normalize raw fence language strings (e.g. `ts title="foo.ts"`, `svelte`,
+ * `vue`, `tsx`, `jsx`, `toml`) to the canonical highlight.js language id.
+ * Strips fence info metadata after the first whitespace token and maps common
+ * aliases that highlight.js does not register out of the box.
+ */
+const LANGUAGE_ALIASES = new Map<string, string>([
+  ['svelte', 'xml'],
+  ['vue', 'xml'],
+  ['astro', 'xml'],
+  ['tsx', 'typescript'],
+  ['mts', 'typescript'],
+  ['cts', 'typescript'],
+  ['jsx', 'javascript'],
+  ['mjs', 'javascript'],
+  ['cjs', 'javascript'],
+  ['toml', 'ini'],
+  ['jsonl', 'json'],
+  ['jsonc', 'json'],
+  ['ndjson', 'json'],
+  ['env', 'ini'],
+  ['dotenv', 'ini'],
+  ['sh', 'bash'],
+  ['zsh', 'bash'],
+  ['shell', 'bash'],
+  ['mdx', 'markdown'],
+]);
+
+/** @internal */
+export function normalizeHighlightLanguage(language: string | null | undefined): string {
+  if (!language) return '';
+  const token = language.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  if (!token) return '';
+  return LANGUAGE_ALIASES.get(token) ?? token;
+}
+
 // Keys embed the full code: values (highlighted HTML) are strictly larger
 // than the code, so hashing would save little while risking a collision
 // silently serving another block's HTML. '\u0000' cannot appear in a
 // language identifier, so keys are unambiguous.
 function cacheKey(code: string, language: string): string {
-  return `${language}\u0000${code}`;
+  return `${normalizeHighlightLanguage(language)}\u0000${code}`;
 }
 
 /**
@@ -101,16 +137,17 @@ function whenIdle(): Promise<void> {
 }
 
 /**
- * Synchronous highlight.js invocation with escape fallback on failure.
- * The fallback is cached like a real result — hljs throws are rare and
- * deterministic for a given input, so re-running would not help.
+ * Synchronous highlight.js invocation with escape fallback for unregistered
+ * languages and errors. Never falls back to 190-grammar `hljs.highlightAuto`
+ * on the main thread.
  */
 function highlightNow(code: string, language: string): string {
   try {
-    if (language && hljs.getLanguage(language)) {
-      return hljs.highlight(code, { language }).value;
+    const normalized = normalizeHighlightLanguage(language);
+    if (normalized && hljs.getLanguage(normalized)) {
+      return hljs.highlight(code, { language: normalized }).value;
     }
-    return hljs.highlightAuto(code).value;
+    return escapeCodeHtml(code);
   } catch {
     return escapeCodeHtml(code);
   }

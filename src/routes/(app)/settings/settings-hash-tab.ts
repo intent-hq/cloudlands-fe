@@ -104,6 +104,7 @@ const hashToTab: Record<string, SettingsTab> = {
   hardware: 'input',
   'hardware-encoder': 'input',
   connection: 'advanced',
+  'install-view': 'advanced',
   'intent-apps': 'advanced',
   reset: 'advanced',
   general: 'advanced',

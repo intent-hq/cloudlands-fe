@@ -265,7 +265,10 @@
     addListener(target, 'page-favicon-updated', (e) => {
       if (e.favicons?.length > 0) onFaviconChange?.(e.favicons[0]);
     });
-    addListener(target, 'focus', () => onFocus?.());
+    addListener(target, 'focus', () => {
+      if (!isActive) return;
+      onFocus?.();
+    });
 
     return () => removeListeners(target);
   });

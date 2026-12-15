@@ -98,7 +98,7 @@
   import { registerEnhancingComposer } from './enhance-escape';
   import type { StackedMenuGroup } from '$lib/components/ui/menu';
   import { parseImageDataUrl } from './image-data-url';
-  import { canonicalImageMimeType, isSupportedImageMimeType } from './image-attachment-format';
+  import { editableImageMimeType, isSupportedImageMimeType } from './image-attachment-format';
   import {
     selectAgentSkillsMachine,
     selectAgentSkillsNodeState,
@@ -277,9 +277,9 @@
   // Import ContextItem from context-api.ts
   import { hasBlockingAttachments, type ContextItem } from './context-api';
   import {
+    canUseHostFilePaths,
     extractPlacementErrorDetail,
     isPlacementCancellation,
-    isRemoteBackend,
     mintPlacementIdempotencyKey,
     placeAttachmentViaTransport,
   } from './attachment-placement';
@@ -1230,16 +1230,8 @@
     );
   }
 
-  // Static formats the editor can redraw; a GIF would lose its animation.
-  const EDITABLE_IMAGE_TYPES: readonly ChatScreenshotPixels['mimeType'][] = [
-    'image/png',
-    'image/jpeg',
-    'image/webp',
-  ];
-
   function editableImageType(item: ContextItem): ChatScreenshotPixels['mimeType'] | undefined {
-    const mimeType = canonicalImageMimeType(item.imageMimeType);
-    return item.imageData ? EDITABLE_IMAGE_TYPES.find((type) => type === mimeType) : undefined;
+    return item.imageData ? editableImageMimeType(item.imageMimeType) : undefined;
   }
 
   /** Reopen an attached image in the screenshot editor; saving replaces it in place. */
@@ -1439,9 +1431,10 @@
 
     if (folderFiles.length > 0) {
       // Folders are path-only references — the agent reads them off the
-      // host filesystem, which a remote daemon cannot do. Any folder in the
-      // drop rejects the WHOLE drop when remote (files included).
-      if (isRemoteBackend()) {
+      // host filesystem, which remote daemons and orchestrators cannot do.
+      // Any folder in the drop rejects the WHOLE drop when host paths are
+      // unavailable (files included).
+      if (!canUseHostFilePaths()) {
         notify.error(m.chat_richInput_folderDropRemote_error());
         return;
       }

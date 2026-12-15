@@ -15,8 +15,7 @@
   import { getPanelIdFromEvent } from '$lib/components/layout/panel-system/panel-context';
   import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { canOpenAgentPath } from './agent-path-actions';
-  import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
-  import { hasNodeOwnedAgentPath } from '$shared/utils/agent-node';
+  import { selectAgentAllowFileMedia } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { store as appStore } from '$store/renderer/store';
   import { m } from '$shared/paraglide/messages.js';
   import { formatBytesBinary } from '$lib/i18n/format';
@@ -32,7 +31,6 @@
   import { resolveBrowserScreenshotSource } from './browser-screenshot-source';
   import { Button } from '$lib/components/ui/button';
   import { cn } from '$lib/utils';
-  import { toStore } from 'svelte/store';
   import { selectWorkspaceById } from '$store/renderer/slices/workspace/workspace-selectors';
   import { createWorkspaceFileVersion } from '$lib/utils/workspace-file-image';
   import { resolveLocalToolImageSource } from './local-tool-image-source';
@@ -66,8 +64,8 @@
     messageId,
   }: Props = $props();
 
-  const toolWorkspace = selectWorkspaceById(toStore(() => workspaceId ?? ''));
-  const imageAgent = selectAgentSession(toStore(() => agentId));
+  const toolWorkspace$ = $derived(selectWorkspaceById(workspaceId ?? ''));
+  const allowFileMedia$ = $derived(selectAgentAllowFileMedia(agentId ?? ''));
   const imageVersion = createWorkspaceFileVersion();
   const localImageSource = $derived.by(() => {
     if (
@@ -79,11 +77,11 @@
     ) {
       return null;
     }
-    if (agentId && (!$imageAgent || hasNodeOwnedAgentPath($imageAgent))) return null;
+    if (agentId && !$allowFileMedia$) return null;
     const source = resolveLocalToolImageSource(
       toolDisplay.filePath,
       workspaceId,
-      $toolWorkspace?.worktreePath || $toolWorkspace?.repositoryPath,
+      $toolWorkspace$?.worktreePath || $toolWorkspace$?.repositoryPath,
     );
     return source ? `${source}?v=${imageVersion}` : null;
   });

@@ -267,15 +267,18 @@
   import {
     captureTranscriptSelection,
     formatQuotedChatComment,
-    getRangesBoundingRect,
     isIndependentTextControl,
     isSelectionQuoteTriggerKey,
+    quotePopoverBoundsEqual,
+    reanchorSelectionRanges,
+    selectionAnchorRectsEqual,
     type QuotePopoverBounds,
     type SelectionAnchorRect,
   } from './chat-selection-quote';
   import ChatMessage from './ChatMessage.svelte';
   import LiveRequestConversation from './LiveRequestConversation.svelte';
   import {
+    hasLiveRequestTimelineWorkingIndicator,
     isTimelineRequestMessage,
     projectLiveRequestTimeline,
     surfaceUpdateReplies,
@@ -388,18 +391,29 @@
     restoreScrollAnchor,
     type FollowBottomState,
   } from '$lib/utils/smartScroll';
+  import { getCachedChatScroll, setCachedChatScroll } from './chat-scroll-cache';
   import {
-    getCachedChatScroll,
-    setCachedChatScroll,
-    type CachedChatScroll,
-  } from './chat-scroll-cache';
-  import {
-    classifyChatReturn,
+    activateChatReturnLanding,
+    cancelChatReturnLanding,
+    consumeReturnLandingBreadcrumb,
+    createChatReturnLandingState,
+    deactivateChatReturnLanding,
+    decideInitialScroll,
+    decideNewMessagesScroll,
     decideReturnCorrection,
+    evaluateDividerEntryScroll,
+    evaluateDividerSessionLatch,
+    hasLatchedDividerSessionEnded,
+    isHoldingRetainedWorkspaceReturn,
+    isReturnLandingActive,
+    markDividerEntryScrollApplied,
+    recordReturnLandingUserInput,
+    resolveRevealedReturnLanding,
     resolveTabReturnRestore,
     scheduleReturnSafetyNet,
-    shouldRecordReturnBreadcrumb,
-    type ChatReturnKind,
+    shouldDeferTranscriptRevealForPanel,
+    stepReturnLandingReveal,
+    type ChatReturnLandingState,
     type ReturnDividerPosition,
   } from './chat-return-landing';
   import { LogCategory, logger as persistedLogger } from '$lib/logging/logger.svelte';
@@ -582,7 +596,11 @@
     getConversationTurnKey,
     type ConversationTurn,
   } from './conversation-turns';
-  import { createChatTranscriptStructureProjector } from './chat-transcript-structure';
+  import {
+    createActiveTranscriptLatch,
+    createChatTranscriptStructureProjector,
+    getLiveStreamingAssistantMessage,
+  } from './chat-transcript-structure';
   import {
     collectSearchRanges,
     createRangeForSpan,
@@ -738,6 +756,40 @@
   const agentMessages$ = selectAgentMessages(agentIdStore);
   // Scrollback history segment (older rows hydrated on demand) + paging state.
   const agentHistoryMessages$ = selectAgentHistoryMessages(agentIdStore);
+  const transcriptSnapshotMeta$ = selectTranscriptSnapshotMeta(agentIdStore);
+  // Freeze live transcript inputs while inactive (retained workspace surfaces and
+  // cached inactive tabs) and flush in one pass on reactivation or agent switch.
+  const latchActiveTranscript = createActiveTranscriptLatch();
+  const activeTranscript = $derived(
+    latchActiveTranscript({
+      messages: $agentMessages$,
+      historyMessages: $agentHistoryMessages$,
+      isActive,
+      agentId,
+    }),
+  );
+  const activeMessages = $derived(activeTranscript.messages);
+  const activeHistoryMessages = $derived(activeTranscript.historyMessages);
+  // Structural transcript metadata is derived in one pass. During a live turn,
+  // replacing only the final assistant row's content reuses this projection;
+  // ChatMessage keeps subscribing to that row by id, so volatile text stays live.
+  const projectTranscriptStructure = createChatTranscriptStructureProjector();
+  const transcriptStructure = $derived(
+    projectTranscriptStructure({
+      messages: activeMessages,
+      isStreaming: $agentSessionIsStreaming$,
+      isActive,
+      agentId,
+      snapshotSequence: $transcriptSnapshotMeta$?.seq,
+    }),
+  );
+  const liveStreamingTailMessage = $derived(
+    getLiveStreamingAssistantMessage(
+      activeMessages,
+      transcriptStructure,
+      $agentSessionIsStreaming$,
+    ),
+  );
   const admittedPrincipal$ = selectPrincipalSnapshot();
   const queuePrincipalId = $derived($admittedPrincipal$?.principal.id ?? null);
   const autocompleteActive$ = selectAutocompleteActive();
@@ -774,7 +826,7 @@
     daemonCondensedActive ? adaptDaemonCondensedTimeline($condensedTimeline$) : null,
   );
   const hasTranscriptContent = $derived(
-    $agentMessages$.length > 0 ||
+    activeMessages.length > 0 ||
       (daemonCondensedActive && (daemonCondensedProjection?.entries.length ?? 0) > 0),
   );
   const confirmedPendingIdentities = $derived.by(() => {
@@ -799,11 +851,15 @@
         }
       }
     };
-    for (const confirmed of [...$agentHistoryMessages$, ...$agentMessages$]) {
-      addConfirmed(confirmed);
-    }
     if (daemonCondensedActive) {
       for (const confirmed of collectDaemonCondensedMessages($condensedTimeline$)) {
+        addConfirmed(confirmed);
+      }
+    } else {
+      for (const confirmed of activeHistoryMessages) {
+        addConfirmed(confirmed);
+      }
+      for (const confirmed of transcriptStructure.structuralMessages) {
         addConfirmed(confirmed);
       }
     }
@@ -898,7 +954,6 @@
   const initialHistory$ = selectInitialChatHistory(agentIdStore);
   const initialHistoryPending$ = selectInitialChatHistoryPending(agentIdStore);
   const transcriptHydration$ = selectTranscriptHydration(agentIdStore);
-  const transcriptSnapshotMeta$ = selectTranscriptSnapshotMeta(agentIdStore);
   // First-hydration latch: false until the initial hydration settles, then
   // true for the agent's lifetime — gates the indeterminate skeleton so a
   // partially-loaded transcript never renders as if complete.
@@ -926,7 +981,7 @@
   // messages. A fresh mount over a still-hydrating conversation must not be
   // mistaken for an empty chat.
   const transcriptSettledEmpty = $derived(
-    $agentMessages$.length === 0 &&
+    activeMessages.length === 0 &&
       $transcriptHydration$ === 'settled' &&
       !$awaitingSwitchBackSnapshot$ &&
       !authoritativeConversationEvidence,
@@ -967,31 +1022,41 @@
   const cloudWaking = $derived(agentCloudWaking($agentSession$, $agentMachine$));
 
   const latestAssistantForTelemetry = $derived.by(() => {
-    for (let index = $agentMessages$.length - 1; index >= 0; index -= 1) {
-      const message = $agentMessages$[index];
+    for (let index = activeMessages.length - 1; index >= 0; index -= 1) {
+      const message = activeMessages[index];
       if (message.role === 'assistant') return message;
     }
     return undefined;
   });
+  const latestAssistantTelemetryId = $derived(transcriptStructure.lastAssistantMessageId);
+  const latestAssistantTelemetryBlockCount = $derived(
+    latestAssistantForTelemetry?.contentBlocks?.length ?? 0,
+  );
 
   // Confirm the primary transcript boundary from DOM that exists after the
-  // update. Redux values identify the expected row only; they never stand in
-  // for a rendered row or error surface.
+  // update. Track only message identity, block count, and stream state so
+  // token-by-token streaming updates do not run querySelectorAll every frame.
   $effect(() => {
-    const message = latestAssistantForTelemetry;
-    if (!message) return;
+    const messageId = latestAssistantTelemetryId;
+    void latestAssistantTelemetryBlockCount;
+    if (!isActive || !messageId) return;
     const storeStreamState = $agentSessionIsStreaming$ ? 'streaming' : 'idle';
     let cancelled = false;
     void (async () => {
       await tick();
       if (cancelled) return;
-      const assistantRow = Array.from(
-        panelElement?.querySelectorAll<HTMLElement>('[data-message-role="assistant"]') ?? [],
-      ).find((row) => row.dataset.messageId === message.id);
+      const assistantRow =
+        (typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? panelElement?.querySelector<HTMLElement>(
+              `[data-message-role="assistant"][data-message-id="${CSS.escape(messageId)}"]`,
+            )
+          : Array.from(
+              panelElement?.querySelectorAll<HTMLElement>('[data-message-role="assistant"]') ?? [],
+            ).find((row) => row.dataset.messageId === messageId)) ?? null;
       reportStreamLifecycle({
         stage: 'render',
         event: assistantRow ? 'assistant-message-committed' : 'assistant-message-not-committed',
-        turnCorrelation: streamTurnCorrelation(message.id),
+        turnCorrelation: streamTurnCorrelation(messageId),
         correlationBasis: 'assistant-message',
         blockCount: assistantRow?.querySelectorAll('[data-message-content-block]').length ?? 0,
         storeStreamState,
@@ -1167,7 +1232,20 @@
   // consumed by the entry-scroll paths below instead of scrolling to bottom.
   const cachedScrollRestoreTop =
     cachedScroll && !cachedScroll.shouldFollowBottom ? cachedScroll.scrollTop : null;
-  let shouldFollowBottom = $state(cachedScroll?.shouldFollowBottom ?? true);
+  const initialReturnLanding = untrack(() =>
+    createChatReturnLandingState({
+      isActive,
+      agentId,
+      transcriptHydratedOnce: $transcriptHydratedOnce$,
+      hasTranscriptContent,
+      awaitingSwitchBackSnapshot: $awaitingSwitchBackSnapshot$,
+      snapshotPresent: $transcriptSnapshotMeta$ !== undefined,
+      dividerSessionInStore: $dividerSession$,
+      cachedScroll,
+    }),
+  );
+  let returnLanding = $state.raw<ChatReturnLandingState>(initialReturnLanding.state);
+  let shouldFollowBottom = $state(initialReturnLanding.shouldFollowBottom);
   let showScrollToBottom = $state(false);
   let distanceFromBottom = $state(0); // Track actual scroll distance from bottom
   // Full-history user-message index (agent.listUserMessages), fetched when the
@@ -1183,7 +1261,7 @@
   const userMessageNavigationItems = $derived(
     mergeUserMessageNavigationItems(
       userMessageIndexItems ?? [],
-      getUserMessageNavigationItems($agentMessages$, workspace?.ownerPrincipalId),
+      getUserMessageNavigationItems(transcriptStructure.userMessages, workspace?.ownerPrincipalId),
     ),
   );
 
@@ -1418,38 +1496,47 @@
     }
   });
 
+  const EMPTY_SUGGESTED_PROMPTS: SuggestedPrompt[] = [];
+
   // Hoist suggested prompts so keyboard handlers can reference them
   const suggestedPrompts = $derived.by((): SuggestedPrompt[] => {
-    if ($agentIsRunning$ || pendingQuestionRecoveryLoading || $agentMessages$.length === 0) {
-      return [];
+    if ($agentIsRunning$ || pendingQuestionRecoveryLoading || activeMessages.length === 0) {
+      return EMPTY_SUGGESTED_PROMPTS;
     }
     // Hide the moment the user submits a new prompt — before `agentIsRunning$`
     // flips true there is a window where the last assistant message (carrying
     // the prompts block) is still the last *assistant* message even though a
     // user message now trails it, or an optimistic pending user bubble is shown.
-    const hasUserMessage = $agentMessages$.some((m) => m.role === 'user');
+    const hasUserMessage = transcriptStructure.hasUserMessage;
     const showingPendingUserMessage =
       (!!pendingMessage && !hasUserMessage) || pendingConversationMessages.length > 0;
-    const lastMessage = $agentMessages$[$agentMessages$.length - 1];
+    const lastMessage = activeMessages[activeMessages.length - 1];
     if (lastMessage?.role === 'user' || showingPendingUserMessage) {
-      return [];
+      return EMPTY_SUGGESTED_PROMPTS;
     }
     // A closing answer lifted above a later no-change note keeps its prompts.
     const liveTail = $condensed$ ? liveTimeline.at(-1) : undefined;
     const lastAssistantMessage =
       (liveTail?.kind === 'reply' && liveTail.surfacedFrom
         ? liveTail.messages.findLast((m) => m.role === 'assistant')
-        : undefined) ?? [...$agentMessages$].reverse().find((m) => m.role === 'assistant');
-    if (!lastAssistantMessage) {
-      return [];
+        : undefined) ??
+      (transcriptStructure.lastAssistantMessageIndex >= 0
+        ? activeMessages[transcriptStructure.lastAssistantMessageIndex]
+        : undefined);
+    if (!lastAssistantMessage || lastAssistantMessage.role !== 'assistant') {
+      return EMPTY_SUGGESTED_PROMPTS;
     }
     // Suggested prompts stay hidden whenever the turn has pending Agent Q&A
     // questions — including while the wizard is Ignore-collapsed. Only
     // answering, dismissing, or a newer question set brings them back.
     if (pendingQuestions) {
-      return [];
+      return EMPTY_SUGGESTED_PROMPTS;
     }
-    return suggestedPromptsFromBlocks(lastAssistantMessage.contentBlocks ?? [], reasoningAsText);
+    const prompts = suggestedPromptsFromBlocks(
+      lastAssistantMessage.contentBlocks ?? [],
+      reasoningAsText,
+    );
+    return prompts.length === 0 ? EMPTY_SUGGESTED_PROMPTS : prompts;
   });
 
   // Composer autocomplete context (Contract §6.2): read lazily, only when a request fires.
@@ -1470,9 +1557,10 @@
   // deriveWizardPendingQuestions so the regression suite exercises the real
   // production gate.
   const markedQuestionRecovery = $derived.by(() => {
-    void $agentMessages$;
-    void $agentHistoryMessages$;
-    void $agentSession$?.metadata?.pendingQuestionsMessageId;
+    const markerId = $agentSession$?.metadata?.pendingQuestionsMessageId;
+    if (!markerId) return null;
+    void activeMessages;
+    void activeHistoryMessages;
     void $pendingQuestionRecovery$;
     void $hydratedBlocks$;
     void $submissionDisplay$;
@@ -1496,7 +1584,7 @@
     }
     if ($transcriptHydration$ === 'settled') {
       const marked =
-        $agentMessages$.find((message) => message.id === marker.messageId) ??
+        activeMessages.find((message) => message.id === marker.messageId) ??
         selectAgentMessageById.select(appStore.state, agentId, marker.messageId);
       for (const blockId of unrequestedOmittedResourceBlockIds(marked, $hydratedBlocks$)) {
         appStore.dispatch(messageBlockHydrationRequested(agentId, marked!.id, blockId));
@@ -1505,7 +1593,7 @@
   });
 
   const pendingQuestions = $derived.by(() => {
-    const hasUserMessage = $agentMessages$.some((m) => m.role === 'user');
+    const hasUserMessage = transcriptStructure.hasUserMessage;
     const showingPendingUserMessage =
       (!!pendingMessage && !hasUserMessage) || pendingConversationMessages.length > 0;
     // Reading $agentIsResponding$ keeps this $derived reactive to gate flips
@@ -1524,7 +1612,7 @@
     return deriveWizardPendingQuestions(
       appStore.state,
       agentId,
-      $agentMessages$,
+      activeMessages,
       showingPendingUserMessage,
     );
   });
@@ -1637,7 +1725,7 @@
   const secretRequestsSupported = $derived($admittedPrincipal$?.capabilities.secretRequests === 1);
   const secretRequestTranscript = $derived(
     secretRequestsSupported
-      ? deriveSecretRequestTranscript(hydrateMessagesContent($agentMessages$, $hydratedBlocks$))
+      ? deriveSecretRequestTranscript(hydrateMessagesContent(activeMessages, $hydratedBlocks$))
       : null,
   );
   const visibleQueuedMessages = $derived(
@@ -1677,7 +1765,7 @@
   // the transcript's projections are the fallback for daemons that stamp
   // `fromPrincipalId` only.
   const queuedMessageAuthors = $derived(
-    getQueueSurfaceAuthors(workspace?.memberCount, $agentMessages$),
+    getQueueSurfaceAuthors(workspace?.memberCount, transcriptStructure.userMessages),
   );
   // The viewer's own rows carry no author identity (transcript and queue).
   const presenceOwnPrincipalId$ = selectPresenceOwnPrincipalId();
@@ -1754,6 +1842,27 @@
     return true;
   }
 
+  const EMPTY_PENDING_PROPOSAL_REFS: PendingProposalRef[] = [];
+  let prevOpenPendingProposalRefs: PendingProposalRef[] = EMPTY_PENDING_PROPOSAL_REFS;
+  function stabilizePendingProposalRefs(next: PendingProposalRef[]): PendingProposalRef[] {
+    if (next.length === 0) {
+      prevOpenPendingProposalRefs = EMPTY_PENDING_PROPOSAL_REFS;
+      return EMPTY_PENDING_PROPOSAL_REFS;
+    }
+    if (
+      next.length === prevOpenPendingProposalRefs.length &&
+      next.every(
+        (ref, index) =>
+          ref.messageId === prevOpenPendingProposalRefs[index].messageId &&
+          ref.proposalId === prevOpenPendingProposalRefs[index].proposalId,
+      )
+    ) {
+      return prevOpenPendingProposalRefs;
+    }
+    prevOpenPendingProposalRefs = next;
+    return next;
+  }
+
   const pendingProposalRefs = $derived(
     classifyPendingProposalRefs($agentSession$?.metadata?.pendingProposals),
   );
@@ -1761,18 +1870,21 @@
   // id already has an applied/dismissed outcome (local lifecycle or daemon
   // `proposalResolutions`) renders as settled, so the pill must ignore it.
   const openPendingProposalRefs = $derived.by(() => {
-    void $agentMessages$;
-    void $agentHistoryMessages$;
+    if (pendingProposalRefs.length === 0) return EMPTY_PENDING_PROPOSAL_REFS;
+    void activeMessages;
+    void activeHistoryMessages;
     void $pendingProposalRecovery$;
     void $hydratedBlocks$;
-    return effectivelyPendingProposalRefs(
-      agentId,
-      pendingProposalRefs,
-      {
-        lifecycle: $proposalLifecycleMap$ ?? {},
-        resolutions: $agentSession$?.metadata?.proposalResolutions,
-      },
-      pendingProposalLocalIdResolver(appStore.state, agentId),
+    return stabilizePendingProposalRefs(
+      effectivelyPendingProposalRefs(
+        agentId,
+        pendingProposalRefs,
+        {
+          lifecycle: $proposalLifecycleMap$ ?? {},
+          resolutions: $agentSession$?.metadata?.proposalResolutions,
+        },
+        pendingProposalLocalIdResolver(appStore.state, agentId),
+      ),
     );
   });
 
@@ -1781,8 +1893,9 @@
   // once the transcript settles; prune cache entries for refs that left the
   // metadata so resolved proposals do not pin stale recoveries.
   const pendingProposalRecoveryRequests = $derived.by(() => {
-    void $agentMessages$;
-    void $agentHistoryMessages$;
+    if (pendingProposalRefs.length === 0) return [];
+    void activeMessages;
+    void activeHistoryMessages;
     void $agentSession$?.metadata?.pendingProposals;
     void $pendingProposalRecovery$;
     void $proposalLifecycleMap$;
@@ -1800,7 +1913,7 @@
     if ($transcriptHydration$ === 'settled') {
       for (const messageId of keep) {
         const carrying =
-          $agentMessages$.find((message) => message.id === messageId) ??
+          activeMessages.find((message) => message.id === messageId) ??
           selectAgentMessageById.select(appStore.state, agentId, messageId);
         for (const blockId of unrequestedOmittedResourceBlockIds(carrying, $hydratedBlocks$)) {
           appStore.dispatch(messageBlockHydrationRequested(agentId, carrying!.id, blockId));
@@ -1834,6 +1947,20 @@
 
   // Search state
   let showSearch = $state(false);
+  interface ActiveSelectionQuote {
+    text: string;
+    rawText: string;
+    comment: string;
+    ranges: Range[];
+    anchorRect: SelectionAnchorRect;
+    bounds: QuotePopoverBounds;
+    messageIds: string[];
+    occurrenceIndex: number;
+  }
+  let activeSelectionQuote = $state<ActiveSelectionQuote | null>(null);
+  let selectionQuotePopoverRef = $state<ChatSelectionQuotePopover | null>(null);
+  let isPointerSelectingTranscript = false;
+  const pauseAutoFollow = $derived(showSearch || activeSelectionQuote !== null);
   let searchQuery = $state('');
   // Debounced copy of searchQuery — drives the expensive match derivation so
   // intermediate keystrokes don't trigger a full rewalk + turn re-render cascade.
@@ -1941,9 +2068,11 @@
     workspaceId: workspace?.id ? String(workspace.id) : undefined,
     reasoningAsText,
   });
+  const EMPTY_SEARCH_MATCHES: ReturnType<typeof findChatSearchMatches> = [];
   const allSearchMatches = $derived.by(() => {
+    if (!debouncedSearchQuery.trim()) return EMPTY_SEARCH_MATCHES;
     return findChatSearchMatches(
-      $agentMessages$,
+      activeMessages,
       debouncedSearchQuery,
       messageIdToTurnKey,
       workspace?.ownerPrincipalId,
@@ -3098,24 +3227,8 @@
       hasPendingInitialPrompt: Boolean(pendingInitialPrompt),
     }),
   );
-  // The agent whose transcript is already retained in memory (either painted
-  // by this instance before it went hidden, or already hydrated in Redux on a
-  // remount over an evicted surface / expired tab cache). Keeping it painted
-  // avoids swapping in the skeleton (text → blank → text) while the
-  // resubscribe snapshot updates it in place.
-  let retainedTranscriptAgentId = $state<string | null>(
-    untrack(() =>
-      isActive &&
-      agentId &&
-      $transcriptHydratedOnce$ &&
-      hasTranscriptContent &&
-      !$awaitingSwitchBackSnapshot$
-        ? agentId
-        : null,
-    ),
-  );
   const deferTranscriptReveal = $derived(
-    switchBackRevealPending && retainedTranscriptAgentId !== agentId,
+    shouldDeferTranscriptRevealForPanel(returnLanding, agentId, switchBackRevealPending),
   );
 
   // Share the focused chat's suggestions with the hardware joystick ring, which
@@ -3148,8 +3261,9 @@
   );
   // Cache each segment by its selector reference. Live text and session/task
   // updates must not rescan unchanged scrollback history for a native plan.
-  const historyNativePlan = $derived(selectNativeExecutionPlan([$agentHistoryMessages$]));
-  const liveNativePlan = $derived(selectNativeExecutionPlan([$agentMessages$]));
+  const EMPTY_TASK_PROGRESS_ITEMS: TaskProgressItem[] = [];
+  const historyNativePlan = $derived(selectNativeExecutionPlan([activeHistoryMessages]));
+  const liveNativePlan = $derived(selectNativeExecutionPlan([activeMessages]));
   const taskProgressItems = $derived(
     showTranscriptUtilityCard
       ? deriveTaskProgressFromNativePlan(
@@ -3160,10 +3274,33 @@
           },
           liveNativePlan.present ? liveNativePlan : historyNativePlan,
         )
-      : [],
+      : EMPTY_TASK_PROGRESS_ITEMS,
   );
 
+  let lastReportedTaskProgressItems: TaskProgressItem[] | null = null;
+  function sameTaskProgressItems(a: TaskProgressItem[], b: TaskProgressItem[]): boolean {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    for (let index = 0; index < a.length; index++) {
+      if (
+        a[index].id !== b[index].id ||
+        a[index].title !== b[index].title ||
+        a[index].status !== b[index].status
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   $effect(() => {
+    if (
+      lastReportedTaskProgressItems !== null &&
+      sameTaskProgressItems(lastReportedTaskProgressItems, taskProgressItems)
+    ) {
+      return;
+    }
+    lastReportedTaskProgressItems = taskProgressItems;
     onTaskProgressChange?.(taskProgressItems);
   });
 
@@ -3171,7 +3308,7 @@
   let canChangeProvider = $derived(
     resolveCanChangeAgentProvider({
       session: $agentSession$ ?? null,
-      messages: $agentMessages$,
+      messages: activeMessages,
       pendingInitialPrompt,
       pendingContextReferenceCount: pendingInitialData.contextReferences?.length ?? 0,
     }),
@@ -3256,14 +3393,17 @@
   // are not indexed by those features.
   const windowDetached = $derived($historySegmentMeta$.detachedFromTail);
   const composedTranscript = $derived(
-    composeTranscript($agentHistoryMessages$, $agentMessages$, windowDetached),
+    composeTranscript(
+      activeHistoryMessages,
+      transcriptStructure.structuralMessages,
+      windowDetached,
+    ),
   );
   const setupCardPrompted = $derived(
     setupCardHasPrompt({
       onboardingPrompt: onboardingContext?.prompt,
       hasUserMessage:
-        $agentMessages$.some((m) => m.role === 'user') ||
-        $agentHistoryMessages$.some((m) => m.role === 'user'),
+        transcriptStructure.hasUserMessage || activeHistoryMessages.some((m) => m.role === 'user'),
       hasPendingUserMessage: Boolean(pendingMessage),
       hasPendingConversationMessage: pendingConversationMessages.length > 0,
     }),
@@ -3301,6 +3441,15 @@
       groupKey: group.groupKey ?? dateKeys[index],
     }));
   });
+  const lastGroupedAssistantMessageId = $derived.by((): string | undefined => {
+    for (let groupIndex = groupedMessages.length - 1; groupIndex >= 0; groupIndex -= 1) {
+      const messages = groupedMessages[groupIndex].messages;
+      for (let msgIndex = messages.length - 1; msgIndex >= 0; msgIndex -= 1) {
+        if (messages[msgIndex].role === 'assistant') return messages[msgIndex].id;
+      }
+    }
+    return undefined;
+  });
   // A detached window renders alone: no rendered turn is the conversation's
   // last one, and the forward edge renders after the window.
   const transcriptDetached = $derived(
@@ -3316,8 +3465,8 @@
       : !$initialHistoryPending$ &&
           isConversationStartLoaded({
             exhausted: $historyExhausted$,
-            historyCount: $agentHistoryMessages$.length,
-            tailCount: $agentMessages$.length,
+            historyCount: activeHistoryMessages.length,
+            tailCount: activeMessages.length,
             tailTruncated: $transcriptSnapshotMeta$?.truncated === true || $agentTailCapPruned$,
             totalMessages: $transcriptSnapshotMeta$?.totalMessages ?? 0,
           }),
@@ -4732,7 +4881,7 @@
       void tick().then(settleUnreadEntryHold);
       return;
     }
-    const following = untrack(() => shouldFollowBottom && !showSearch);
+    const following = untrack(() => shouldFollowBottom && !pauseAutoFollow);
     const anchor = following
       ? null
       : captureChatReadingAnchor(
@@ -4751,16 +4900,78 @@
         // The first overflowing page has no native bottom anchor to carry
         // its new extent. Settle in this flush, before the next frame, but
         // never reclaim follow if input or navigation released it meanwhile.
-        if (shouldFollowBottom && !showSearch) followToBottom(container);
+        if (shouldFollowBottom && !pauseAutoFollow) followToBottom(container);
         return;
       }
       // Restore before paint: a prepend that lands while a frame is already
       // rendering would otherwise paint shifted until the next frame.
       if (anchor) restoreScrollAnchor(container, anchor);
       requestAnimationFrame(() => {
-        if (!isCurrent() || !anchor || ($condensed$ && shouldFollowBottom && !showSearch)) return;
+        if (!isCurrent() || !anchor || ($condensed$ && shouldFollowBottom && !pauseAutoFollow))
+          return;
         restoreScrollAnchor(container, anchor);
       });
+    });
+  });
+
+  // ── Return landing, "New messages" divider, and scroll ownership ──
+  // A single typed state machine (`returnLanding` in `./chat-return-landing`)
+  // owns switch-back transcript retention, divider session latching, reveal
+  // progression, first-message follow guarding, and initial-frame scroll
+  // ownership so effect declaration order cannot introduce timing races.
+  let returnLandingTimers: ReturnType<typeof setTimeout>[] = [];
+  let returnLandingRestoreFrame: number | null = null;
+
+  function clearReturnLandingSideEffects() {
+    for (const timer of returnLandingTimers) clearTimeout(timer);
+    returnLandingTimers = [];
+    if (returnLandingRestoreFrame !== null) cancelAnimationFrame(returnLandingRestoreFrame);
+    returnLandingRestoreFrame = null;
+  }
+
+  function cancelReturnLanding() {
+    clearReturnLandingSideEffects();
+    returnLanding = cancelChatReturnLanding(returnLanding);
+  }
+
+  // Activity transition: handles deactivation (retaining painted transcript and
+  // scroll snapshot), first activation of an initially-inactive mount (remount),
+  // and same-instance return (workspace vs agent-tab switch back).
+  $effect(() => {
+    const active = isActive;
+    untrack(() => {
+      if (returnLanding.active === active) return;
+      if (!active) {
+        const result = deactivateChatReturnLanding(returnLanding, {
+          agentId,
+          hasTranscriptContent,
+          deferTranscriptReveal,
+          now: performance.now(),
+          cachedScroll:
+            workspace?.id && agentId ? getCachedChatScroll(workspace.id, agentId) : undefined,
+        });
+        if (result.cancelledPreviousLanding) clearReturnLandingSideEffects();
+        returnLanding = result.state;
+        return;
+      }
+      const result = activateChatReturnLanding(returnLanding, {
+        agentId,
+        hasTranscriptContent,
+        transcriptHydratedOnce: $transcriptHydratedOnce$,
+        awaitingSwitchBackSnapshot: $awaitingSwitchBackSnapshot$,
+        snapshotPresent: $transcriptSnapshotMeta$ !== undefined,
+        hasMountCachedScroll: cachedScroll !== undefined,
+        dividerSessionInStore: agentId
+          ? selectDividerSession.select(appStore.state, agentId)
+          : null,
+        transcriptDetached,
+        now: performance.now(),
+      });
+      if (result.cancelledPreviousLanding) clearReturnLandingSideEffects();
+      returnLanding = result.state;
+      if (result.shouldFollowBottom !== undefined) {
+        shouldFollowBottom = result.shouldFollowBottom;
+      }
     });
   });
 
@@ -4772,7 +4983,6 @@
   // slice makes cached-panel remounts harmless; the latch clears only at
   // stop-looking boundaries (tab close / active-workspace switch — see
   // divider-session-boundary-service).
-  let latchedDividerSessionAgentId: string | null = null;
   const seenMarkerId = $derived(
     typeof $agentSession$?.metadata?.lastSeenMessageId === 'string'
       ? $agentSession$.metadata.lastSeenMessageId
@@ -4788,51 +4998,43 @@
       },
     );
   }
-  // Bumped when a same-instance workspace return re-arms the latch below.
-  let dividerRelatchEpoch = $state(0);
   $effect(() => {
-    void dividerRelatchEpoch;
-    void returnLandingEpoch;
     const active = isActive;
+    const currentAgentId = agentId;
     const snapshotPresent = $transcriptSnapshotMeta$ !== undefined;
     const awaitingSwitchBack = $awaitingSwitchBackSnapshot$;
     const hydration = $transcriptHydration$;
     const historyPending = $initialHistoryPending$;
-    if (!active || !agentId || latchedDividerSessionAgentId === agentId) return;
-    // Wait for the activation effect below to classify an inactive → active
-    // transition and arm `pendingReturnLanding` before latching from the
-    // current transcript.
-    if (wasActiveForReturn !== active) return;
-    // A retained switch-back keeps the cached transcript painted while
-    // reopening its closed subscription; wait until the gate has armed and
-    // cleared (or the fresh snapshot landed) so the divider latches from the
-    // fresh transcript rather than pre-snapshot rows.
-    const waitingForRetainedSnapshot =
-      untrack(() =>
-        Boolean(pendingReturnLanding?.retained && !pendingReturnLanding.retained.gateSeen),
-      ) && !snapshotPresent;
-    // While progressive initial history is still streaming (hydration only
-    // settles at completion), latch as soon as the seen-marker row has
-    // arrived: rows arrive newest-first, so every unseen row is already
-    // loaded and the anchor is final (never from the newest row alone — a
-    // marker AT the newest row stays 'none').
-    const earlyLatch = historyPending && unreadEntryPhaseFor(seenMarkerId) === 'marker-loaded';
-    if (
-      waitingForRetainedSnapshot ||
-      awaitingSwitchBack ||
-      (!earlyLatch && (hydration !== 'settled' || historyPending))
-    )
-      return;
-    latchedDividerSessionAgentId = agentId;
-    appStore.dispatch(
-      startDividerSession(
-        agentId,
-        resolveNewMessagesDividerAnchor(
-          $agentMessages$.map((message) => message.id),
-          seenMarkerId,
+    const state = returnLanding;
+    const unreadEntryPhase =
+      historyPending &&
+      active &&
+      currentAgentId &&
+      state.latchedDividerSessionAgentId !== currentAgentId
+        ? unreadEntryPhaseFor(seenMarkerId)
+        : 'none';
+    const decision = evaluateDividerSessionLatch(state, {
+      isActive: active,
+      agentId: currentAgentId,
+      snapshotPresent,
+      awaitingSwitchBack,
+      hydration,
+      historyPending,
+      unreadEntryPhase,
+    });
+    if (!decision.shouldLatch) return;
+    untrack(() => {
+      returnLanding = decision.state;
+      appStore.dispatch(
+        startDividerSession(
+          currentAgentId,
+          resolveNewMessagesDividerAnchor(
+            $agentMessages$.map((message) => message.id),
+            seenMarkerId,
+          ),
         ),
-      ),
-    );
+      );
+    });
   });
   // Rendered position comes ONLY from the latched anchor — later
   // lastSeenMessageId convergence never adds/moves/removes the divider. A
@@ -4844,23 +5046,20 @@
       $dividerSession$?.anchorId ?? null,
     ),
   );
-  // One-shot guard: the divider entry-positioning happens once per panel mount
-  // (first transcript availability), never again on later marker convergence.
-  let hasAppliedNewMessagesEntryScroll = false;
+  // One-shot divider entry positioning once initial history completes.
   $effect(() => {
-    void dividerRelatchEpoch;
-    if ($initialHistory$?.complete !== true) return;
-    const anchor = newMessagesDividerAnchorId;
-    if (
-      !anchor ||
-      hasAppliedNewMessagesEntryScroll ||
-      cachedScrollRestoreTop !== null ||
-      !shouldFollowBottom ||
-      showSearch
-    )
-      return;
-    hasAppliedNewMessagesEntryScroll = true;
-    void scrollToNewMessagesDivider(anchor);
+    const decision = evaluateDividerEntryScroll(returnLanding, {
+      initialHistoryComplete: $initialHistory$?.complete === true,
+      anchorId: newMessagesDividerAnchorId,
+      hasCachedScrollRestore: cachedScrollRestoreTop !== null,
+      shouldFollowBottom,
+      showSearch: pauseAutoFollow,
+    });
+    if (!decision.shouldScroll) return;
+    untrack(() => {
+      returnLanding = decision.state;
+      void scrollToNewMessagesDivider(decision.anchorId);
+    });
   });
 
   // ── Unread entry hold while progressive initial history streams (§7.1) ──
@@ -4892,10 +5091,10 @@
       const latched = $dividerSession$;
       if (
         !marker ||
-        hasAppliedNewMessagesEntryScroll ||
+        returnLanding.dividerEntryScrollApplied ||
         cachedScroll ||
         (latched && !latched.anchorId) ||
-        showSearch
+        pauseAutoFollow
       )
         return;
       const phase = unreadEntryPhaseFor(marker);
@@ -4914,13 +5113,13 @@
   });
   function releaseUnreadEntryHold() {
     unreadEntryHold = null;
-    hasAppliedNewMessagesEntryScroll = true;
+    returnLanding = markDividerEntryScrollApplied(returnLanding);
   }
   function settleUnreadEntryHold() {
     const hold = unreadEntryHold;
     const container = scrollContainer;
     if (!hold || isComponentDestroyed || !container) return;
-    if (shouldFollowBottom || showSearch) {
+    if (shouldFollowBottom || pauseAutoFollow) {
       releaseUnreadEntryHold();
       return;
     }
@@ -5057,7 +5256,7 @@
     hasConsumedCachedScrollRestore = true;
     // The unread-divider entry scroll is superseded — the user already had a
     // deliberate reading position when the panel was unmounted.
-    hasAppliedNewMessagesEntryScroll = true;
+    returnLanding = markDividerEntryScrollApplied(returnLanding);
     scrollContainer.scrollTop = cachedScrollRestoreTop;
     return true;
   }
@@ -5083,8 +5282,9 @@
     const container = scrollContainer;
     if (!isActive || !container) return;
     const cancel = () => {
-      returnLandingUserInput = true;
-      if ($initialHistoryPending$) hasAppliedNewMessagesEntryScroll = true;
+      returnLanding = recordReturnLandingUserInput(returnLanding, {
+        initialHistoryPending: $initialHistoryPending$,
+      });
       unreadEntryHold = null;
       cancelPendingCachedScrollRestore();
     };
@@ -5094,7 +5294,9 @@
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (RETURN_LANDING_SCROLL_KEYS.has(event.key)) returnLandingUserInput = true;
+      if (RETURN_LANDING_SCROLL_KEYS.has(event.key)) {
+        returnLanding = recordReturnLandingUserInput(returnLanding);
+      }
     };
     container.addEventListener('wheel', cancel, { passive: true });
     container.addEventListener('touchstart', cancel, { passive: true });
@@ -5108,12 +5310,7 @@
     };
   });
 
-  // ── Return landing (workspace or agent-tab switch back) ──
-  // A return must show conversation rows at the landing target: the bottom,
-  // the New messages divider (workspace returns), or the cached reading
-  // position (agent-tab returns). The switch-back skeleton collapses the
-  // scroll extent while it is up, so a non-following viewport would otherwise
-  // stay clamped at ~0 inside the unloaded-history spacer once rows return.
+  // ── Return landing reveal and safety net ──
   // From the reveal until the first user scroll input, a safety net moves a
   // blank viewport to the landing target and records a persisted breadcrumb.
   const RETURN_LANDING_SCROLL_KEYS = new Set([
@@ -5126,213 +5323,63 @@
     ' ',
   ]);
   const TAB_RETURN_RESTORE_MAX_ATTEMPTS = 30;
-  type ReturnLanding = {
-    kind: ChatReturnKind;
-    path: 'same-instance' | 'remount';
-    restoreTop: number | null;
-    awayMs: number | null;
-    /**
-     * A retained transcript stays painted while its closed subscription
-     * reopens: hold the viewport and land only on the fresh snapshot.
-     */
-    retained?: { gateSeen: boolean };
-  };
-  let pendingReturnLanding: ReturnLanding | null = null;
-  let returnLandingRevealed = false;
-  let returnLandingUserInput = false;
-  let returnLandingBreadcrumbs = 0;
-  let returnLandingTimers: ReturnType<typeof setTimeout>[] = [];
-  let returnLandingRestoreFrame: number | null = null;
-  let returnLandingEpoch = $state(0);
-  let wasActiveForReturn = $state(untrack(() => isActive));
-  let hasActivatedForReturn = untrack(() => isActive);
-  const initialMountedAgentId = untrack(() => agentId);
-  let deactivatedAt: number | null = null;
-  let deactivatedScroll: CachedChatScroll | undefined;
 
-  function cancelReturnLanding() {
-    for (const timer of returnLandingTimers) clearTimeout(timer);
-    returnLandingTimers = [];
-    if (returnLandingRestoreFrame !== null) cancelAnimationFrame(returnLandingRestoreFrame);
-    returnLandingRestoreFrame = null;
-    pendingReturnLanding = null;
-    returnLandingRevealed = false;
-  }
-
-  function armReturnLanding(landing: ReturnLanding) {
-    cancelReturnLanding();
-    pendingReturnLanding = landing;
-    returnLandingUserInput = false;
-    returnLandingBreadcrumbs = 0;
-    returnLandingEpoch += 1;
-  }
-
-  // Remount over a conversation that hydrated before (tab content expired,
-  // workspace surface dropped, layout recreation): never a first open.
-  if (untrack(() => isActive && $transcriptHydratedOnce$)) {
-    const kind = classifyChatReturn({
-      sameInstance: false,
-      dividerSessionEnded: false,
-      hasCachedScroll: cachedScroll !== undefined,
-    });
-    const retained = untrack(() =>
-      kind === 'workspace' &&
-      retainedTranscriptAgentId === agentId &&
-      $transcriptSnapshotMeta$ === undefined &&
-      $dividerSession$ === null
-        ? { gateSeen: false }
-        : undefined,
-    );
-    if (kind === 'workspace' && retained) {
-      // Follow starts at the landing; following the stale tail now would
-      // snap to unread rows before the divider landing.
-      shouldFollowBottom = false;
-    }
-    armReturnLanding({
-      kind,
-      path: 'remount',
-      restoreTop: null,
-      awayMs: null,
-      retained,
-    });
-  }
-
-  // Same-instance return: the hidden panel is re-activated.
+  // Reveal: drives the return-landing state machine through gate, snapshot,
+  // settle, divider latch, and throttled selector propagation to `revealed`.
   $effect(() => {
-    const active = isActive;
-    untrack(() => {
-      if (active === wasActiveForReturn) return;
-      wasActiveForReturn = active;
-      if (!active) {
-        retainedTranscriptAgentId =
-          !deferTranscriptReveal && hasTranscriptContent ? agentId || null : null;
-        deactivatedAt = performance.now();
-        // Kept current by handleBottomStateChange while the user scrolled;
-        // the hidden container itself no longer reports its position.
-        deactivatedScroll =
-          workspace?.id && agentId ? getCachedChatScroll(workspace.id, agentId) : undefined;
-        cancelReturnLanding();
-        return;
-      }
-      const isFirstActivation = !hasActivatedForReturn;
-      if (isFirstActivation) {
-        hasActivatedForReturn = true;
-        if (
-          agentId &&
-          agentId === initialMountedAgentId &&
-          $transcriptHydratedOnce$ &&
-          hasTranscriptContent &&
-          !$awaitingSwitchBackSnapshot$
-        ) {
-          retainedTranscriptAgentId = agentId;
-        }
-      }
-      if (!agentId || !hasTranscriptContent) return;
-      const dividerSessionEnded =
-        !isFirstActivation &&
-        latchedDividerSessionAgentId === agentId &&
-        selectDividerSession.select(appStore.state, agentId) === null;
-      const kind = classifyChatReturn({
-        sameInstance: !isFirstActivation,
-        dividerSessionEnded,
-        hasCachedScroll: isFirstActivation
-          ? cachedScroll !== undefined
-          : deactivatedScroll !== undefined,
-      });
-      let restoreTop: number | null = null;
-      // The switch-back gate arms only after this effect (and sometimes a
-      // frame later), so detect the reopening subscription the way the
-      // gate does: hydrated before, no current snapshot.
-      const retained =
-        retainedTranscriptAgentId === agentId &&
-        $transcriptHydratedOnce$ &&
-        $transcriptSnapshotMeta$ === undefined &&
-        (!isFirstActivation ||
-          (kind === 'workspace' && selectDividerSession.select(appStore.state, agentId) === null))
-          ? { gateSeen: false }
-          : undefined;
-      if (kind === 'workspace') {
-        // Landing rule on every workspace return, divider included: re-arm
-        // the entry latch and the one-shot divider entry scroll.
-        latchedDividerSessionAgentId = null;
-        hasAppliedNewMessagesEntryScroll = false;
-        dividerRelatchEpoch += 1;
-        // Follow starts at the landing; following the stale tail now would
-        // snap to rows the divider landing then scrolls away from.
-        shouldFollowBottom = !retained && !transcriptDetached;
-      } else if (!isFirstActivation && deactivatedScroll) {
-        // Also restores follow when a navigation that dropped it bailed out
-        // because the panel went inactive.
-        const shouldRestoreFollow = !transcriptDetached && deactivatedScroll.shouldFollowBottom;
-        shouldFollowBottom = shouldRestoreFollow;
-        restoreTop = shouldRestoreFollow ? null : deactivatedScroll.scrollTop;
-      }
-      armReturnLanding({
-        kind,
-        path: isFirstActivation ? 'remount' : 'same-instance',
-        restoreTop,
-        awayMs: deactivatedAt === null ? null : Math.round(performance.now() - deactivatedAt),
-        retained,
-      });
-    });
-  });
-
-  // Reveal: the switch-back snapshot has landed (a retained transcript stays
-  // painted meanwhile, so land on fresh rows, not on its stale tail).
-  $effect(() => {
-    void returnLandingEpoch;
     const container = scrollContainer;
+    const active = isActive;
+    const currentAgentId = agentId;
+    const hasContent = hasTranscriptContent;
+    const revealPending = switchBackRevealPending;
+    const awaitingSwitchBack = $awaitingSwitchBackSnapshot$;
     const snapshotPresent = $transcriptSnapshotMeta$ !== undefined;
     const historyPending = $initialHistoryPending$;
-    const hydrationLoading = $transcriptHydration$ === 'loading';
-    const dividerSession = $dividerSession$;
-    if (switchBackRevealPending) {
-      const retained = untrack(() => pendingReturnLanding?.retained);
-      if (retained) retained.gateSeen = true;
-      return;
-    }
-    if (!isActive || !container || !hasTranscriptContent || returnLandingRevealed) return;
+    const hydration = $transcriptHydration$;
+    const dividerSessionInSelector = $dividerSession$;
+    const state = returnLanding;
+    if (!state.landing || state.landing.phase === 'revealed') return;
     untrack(() => {
-      const landing = pendingReturnLanding;
-      if (!landing) return;
-      // Until the gate has armed and cleared (snapshot or bounded timeout).
-      if (landing.retained && !landing.retained.gateSeen && !snapshotPresent) return;
-      // Progressive history and in-flight remount hydration latch the unread
-      // divider only once settled.
-      if (landing.retained && snapshotPresent && (historyPending || hydrationLoading)) return;
-      // Wait for the freshly latched divider session to propagate through the
-      // throttled Svelte selector before deciding between divider landing and
-      // follow-bottom.
-      if (
-        landing.retained &&
-        landing.kind === 'workspace' &&
-        dividerSession === null &&
-        agentId &&
-        selectDividerSession.select(appStore.state, agentId) !== null
-      ) {
-        return;
+      const dividerSessionInStore = currentAgentId
+        ? selectDividerSession.select(appStore.state, currentAgentId)
+        : null;
+      const step = stepReturnLandingReveal(state, {
+        isActive: active,
+        agentId: currentAgentId,
+        hasContainer: Boolean(container),
+        hasTranscriptContent: hasContent,
+        switchBackRevealPending: revealPending,
+        awaitingSwitchBack,
+        snapshotPresent,
+        historyPending,
+        hydration,
+        dividerSessionInSelector,
+        dividerSessionInStore,
+      });
+      if (step.state !== state) {
+        returnLanding = step.state;
       }
-      returnLandingRevealed = true;
+      if (!step.revealed) return;
+      const landingId = step.landing.id;
       void tick().then(() => {
-        if (
-          landing.retained &&
-          landing.kind === 'workspace' &&
-          pendingReturnLanding === landing &&
-          !returnLandingUserInput
-        ) {
-          // After the tick the unread divider has latched. Land on it
-          // directly and without animation: enabling follow first would snap
-          // to the bottom, and a running animation would override the
-          // safety net.
-          const anchor = newMessagesDividerAnchorId;
-          if (anchor && !hasAppliedNewMessagesEntryScroll && !showSearch) {
-            hasAppliedNewMessagesEntryScroll = true;
-            void scrollToNewMessagesDivider(anchor, { instant: true });
-            return;
-          }
-          shouldFollowBottom = !transcriptDetached;
+        if (isComponentDestroyed || !isActive) return;
+        const resolved = resolveRevealedReturnLanding(returnLanding, landingId, {
+          newMessagesDividerAnchorId,
+          showSearch: pauseAutoFollow,
+          transcriptDetached,
+        });
+        if (resolved.state !== returnLanding) {
+          returnLanding = resolved.state;
         }
-        applyReturnLanding(landing, 0);
+        if (resolved.action === 'none') return;
+        if (resolved.action === 'scroll-to-divider-instant') {
+          void scrollToNewMessagesDivider(resolved.anchorId, { instant: true });
+          return;
+        }
+        if (resolved.shouldFollowBottom !== undefined) {
+          shouldFollowBottom = resolved.shouldFollowBottom;
+        }
+        applyReturnLanding(landingId, 0);
       });
       scheduleReturnSafetyNet({
         now: () => performance.now(),
@@ -5340,31 +5387,31 @@
           returnLandingTimers.push(setTimeout(fn, ms));
         },
         check: (settling) => {
-          if (pendingReturnLanding !== landing || returnLandingUserInput) return 'stop';
-          runReturnSafetyNet(landing, settling);
+          if (!isReturnLandingActive(returnLanding, landingId)) return 'stop';
+          runReturnSafetyNet(landingId, settling);
           return 'continue';
         },
         onEnd: () => {
-          if (pendingReturnLanding === landing) cancelReturnLanding();
+          if (returnLanding.landing?.id === landingId) cancelReturnLanding();
         },
       });
     });
   });
 
-  function isReturnLandingCurrent(landing: ReturnLanding): HTMLElement | null {
+  function isReturnLandingCurrent(landingId: number): HTMLElement | null {
     const container = scrollContainer;
     return container &&
       isActive &&
       !isComponentDestroyed &&
-      pendingReturnLanding === landing &&
-      !returnLandingUserInput
+      isReturnLandingActive(returnLanding, landingId)
       ? container
       : null;
   }
 
-  function applyReturnLanding(landing: ReturnLanding, attempts: number) {
-    const container = isReturnLandingCurrent(landing);
-    if (!container) return;
+  function applyReturnLanding(landingId: number, attempts: number) {
+    const container = isReturnLandingCurrent(landingId);
+    const landing = returnLanding.landing;
+    if (!container || !landing || landing.id !== landingId) return;
     if (landing.restoreTop !== null) {
       const decision = resolveTabReturnRestore({
         restoreTop: landing.restoreTop,
@@ -5376,7 +5423,7 @@
       if (decision === 'wait') {
         returnLandingRestoreFrame = requestAnimationFrame(() => {
           returnLandingRestoreFrame = null;
-          applyReturnLanding(landing, attempts + 1);
+          applyReturnLanding(landingId, attempts + 1);
         });
         return;
       }
@@ -5391,8 +5438,8 @@
       shouldFollowBottom = true;
     }
     // A latched divider is landed by the one-shot entry scroll.
-    if (newMessagesDividerAnchorId && !hasAppliedNewMessagesEntryScroll) return;
-    if (shouldFollowBottom && !transcriptDetached && !showSearch) followToBottom(container);
+    if (newMessagesDividerAnchorId && !returnLanding.dividerEntryScrollApplied) return;
+    if (shouldFollowBottom && !transcriptDetached && !pauseAutoFollow) followToBottom(container);
   }
 
   function viewportHasMessageRow(container: HTMLElement): boolean {
@@ -5416,9 +5463,11 @@
     return 'visible';
   }
 
-  function runReturnSafetyNet(landing: ReturnLanding, settling: boolean) {
+  function runReturnSafetyNet(landingId: number, settling: boolean) {
     const container = scrollContainer;
-    if (!container || !isActive || isComponentDestroyed || pendingReturnLanding !== landing) return;
+    const landing = returnLanding.landing;
+    if (!container || !isActive || isComponentDestroyed || !landing || landing.id !== landingId)
+      return;
     const cacheRestorePending = cachedScrollRestoreTop !== null && !hasConsumedCachedScrollRestore;
     const fetching = {
       older: $fetchingOlderHistory$ || (daemonCondensedActive && $condensedTimeline$.fetchingOlder),
@@ -5434,7 +5483,7 @@
       fetching.older ||
       fetching.gap ||
       fetching.seek ||
-      showSearch ||
+      pauseAutoFollow ||
       cacheRestorePending ||
       returnLandingRestoreFrame !== null;
     const divider = returnDividerPosition(container);
@@ -5442,15 +5491,16 @@
     const correction = decideReturnCorrection({
       kind: landing.kind,
       settling,
-      userScrolled: returnLandingUserInput,
+      userScrolled: landing.userScrolled,
       busy,
       following: shouldFollowBottom,
       hasVisibleRow,
       divider,
     });
     if (correction === 'none') return;
-    if (shouldRecordReturnBreadcrumb(returnLandingBreadcrumbs)) {
-      returnLandingBreadcrumbs += 1;
+    const breadcrumb = consumeReturnLandingBreadcrumb(returnLanding, landingId);
+    if (breadcrumb.shouldRecord) {
+      returnLanding = breadcrumb.state;
       // i18n-ignore (internal diagnostic event name)
       persistedLogger.warn(LogCategory.AGENT, 'chat-return-landing-correction', {
         correction,
@@ -5513,26 +5563,16 @@
     // entry would restore a stale position instead of following the entry
     // policy (bottom / divider).
     if (
-      agentId &&
-      latchedDividerSessionAgentId === agentId &&
-      selectDividerSession.select(appStore.state, agentId) === null
+      hasLatchedDividerSessionEnded(
+        returnLanding,
+        agentId,
+        agentId ? selectDividerSession.select(appStore.state, agentId) : null,
+      )
     ) {
       return false;
     }
     return true;
   }
-  // Structural transcript metadata is derived in one pass. During a live turn,
-  // replacing only the final assistant row's content reuses this projection;
-  // ChatMessage keeps subscribing to that row by id, so volatile text stays live.
-  const projectTranscriptStructure = createChatTranscriptStructureProjector();
-  const transcriptStructure = $derived(
-    projectTranscriptStructure({
-      messages: $agentMessages$,
-      isStreaming: $agentSessionIsStreaming$,
-      isActive,
-      snapshotSequence: $transcriptSnapshotMeta$?.seq,
-    }),
-  );
   const auggieSessionId = $derived(transcriptStructure.latestAuggieSessionId);
   const totalTurnCount = $derived(transcriptStructure.userTurnCount);
 
@@ -5549,8 +5589,9 @@
   // pre-latch behavior. Do not make the tracker stateful.
   let lazyModeTracker = INITIAL_LAZY_MODE_TRACKER;
   const shouldUseLazyLoading = $derived.by(() => {
-    const currentCount = $agentMessages$.length;
-    const currentNewestId = $agentMessages$[currentCount - 1]?.id;
+    const structural = transcriptStructure.structuralMessages;
+    const currentCount = structural.length;
+    const currentNewestId = structural[currentCount - 1]?.id;
     const messageThreshold = isChiefWorkspace ? CHIEF_LAZY_MESSAGE_THRESHOLD : undefined;
     lazyModeTracker = nextLazyMode(
       lazyModeTracker,
@@ -5567,7 +5608,8 @@
     tick().then(() => {
       if (isComponentDestroyed) return;
       const started = startPendingSendTransitions();
-      if (!started && scrollContainer && shouldFollowBottom) followToBottom(scrollContainer);
+      if (!started && scrollContainer && shouldFollowBottom && !pauseAutoFollow)
+        followToBottom(scrollContainer);
     });
   });
 
@@ -5579,8 +5621,8 @@
 
   // Auto-scroll to bottom when new messages are added and shouldFollowBottom is true
   $effect(() => {
-    const currentCount = $agentMessages$.length;
-    const currentNewestId = $agentMessages$[currentCount - 1]?.id;
+    const currentCount = activeMessages.length;
+    const currentNewestId = activeMessages[currentCount - 1]?.id;
     // Scroll to bottom when:
     // 1. New message added AND following is enabled, OR
     // 2. First message added (transition from empty to non-empty) - always scroll to show the new content
@@ -5593,51 +5635,36 @@
         currentCount,
         currentNewestId,
       );
-    const retainedWorkspaceHold = untrack(() =>
-      Boolean(
-        pendingReturnLanding?.retained &&
-        pendingReturnLanding.kind === 'workspace' &&
-        !returnLandingRevealed,
-      ),
-    );
-    const shouldScroll =
-      hasNewMessages &&
-      (isFirstMessage || shouldFollowBottom) &&
-      !($initialHistoryPending$ && hasAppliedNewMessagesEntryScroll) &&
-      !retainedWorkspaceHold &&
-      untrack(() => unreadEntryHold === null);
     if (hasNewMessages) {
-      // Unread-marker entry: on the first transcript hydration with a latched
-      // divider anchor, land at the "New messages" divider with follow
-      // disabled when the unseen tail is taller than the viewport; when it
-      // fits on screen, scroll to the bottom with follow enabled instead
-      // (decided inside scrollToNewMessagesDivider).
-      if (isFirstMessage && cachedScrollRestoreTop !== null && !hasConsumedCachedScrollRestore) {
-        // Land at the previous instance's reading position instead of the
-        // divider/bottom entry scroll.
+      const decision = untrack(() =>
+        decideNewMessagesScroll(returnLanding, {
+          isFirstMessage,
+          shouldFollowBottom,
+          initialHistoryPending: $initialHistoryPending$,
+          hasPendingCachedScrollRestore:
+            cachedScrollRestoreTop !== null && !hasConsumedCachedScrollRestore,
+          hasUnreadEntryHold: unreadEntryHold !== null,
+          newMessagesDividerAnchorId,
+        }),
+      );
+      if (decision.action === 'restore-cached') {
         tick().then(() => {
           if (isComponentDestroyed) return;
           applyCachedScrollRestore();
         });
-      } else if (
-        shouldScroll &&
-        isFirstMessage &&
-        !hasAppliedNewMessagesEntryScroll &&
-        newMessagesDividerAnchorId
-      ) {
-        hasAppliedNewMessagesEntryScroll = true;
-        void scrollToNewMessagesDivider(newMessagesDividerAnchorId);
+      } else if (decision.action === 'scroll-to-divider') {
+        returnLanding = decision.state;
+        void scrollToNewMessagesDivider(decision.anchorId);
       } else {
-        // New message added - scroll to bottom after DOM updates
-        // Re-enable auto-follow when first message is added
-        if (shouldScroll && isFirstMessage) {
+        if (decision.enableFollow) {
           shouldFollowBottom = true;
         }
+        const shouldScroll = decision.action === 'follow-bottom';
         tick().then(() => {
           // Guard against component destruction during tick
           if (isComponentDestroyed) return;
           const startedTransition = startPendingSendTransitions();
-          if (!startedTransition && scrollContainer && shouldScroll)
+          if (!startedTransition && scrollContainer && shouldScroll && !pauseAutoFollow)
             followToBottom(scrollContainer);
         });
       }
@@ -5675,6 +5702,14 @@
       ...pendingProposalRefs.map((proposal) => proposal.messageId),
       ...(pendingQuestions ? [pendingQuestions.messageId] : []),
     ]),
+  );
+  const liveVisibleMessageIds = $derived(
+    activeSelectionQuote?.messageIds.length
+      ? new Set([...livePromotedMessageIds, ...activeSelectionQuote.messageIds])
+      : livePromotedMessageIds,
+  );
+  const liveQuotedMessageIds = $derived(
+    activeSelectionQuote?.messageIds.length ? new Set(activeSelectionQuote.messageIds) : undefined,
   );
   const inlinePendingQuestionMessageId = $derived(
     $condensed$ &&
@@ -5725,12 +5760,14 @@
               !failureTranscript.collapsedMessageIds.has(entry.message.id),
           );
     }
+    const liveTail = liveStreamingTailMessage;
     const entries = projectLiveRequestTimeline(
       uniqueByKey(
         'ChatPanel.liveTimelineMessages',
         groupedMessages
           .flatMap((group) => group.messages)
-          .filter((message) => !failureTranscript.collapsedMessageIds.has(message.id)),
+          .filter((message) => !failureTranscript.collapsedMessageIds.has(message.id))
+          .map((message) => (liveTail && message.id === liveTail.id ? liveTail : message)),
         (message) => message.id,
       ),
       {
@@ -5812,23 +5849,27 @@
   });
   const sharedResponseIsWorking = $derived(
     $condensed$ &&
-      lastConversationTurn !== null &&
+      !transcriptDetached &&
       $agentSessionIsStreaming$ &&
-      !pendingStatusMessageId,
+      !pendingStatusMessageId &&
+      hasLiveRequestTimelineWorkingIndicator(liveTimeline, {
+        isStreaming: liveTimelineStreaming,
+        liveMessageId: lastGroupedAssistantMessageId,
+      }),
   );
 
   // Hide the aggregate file-changes row when it merely duplicates the last
   // turn's per-turn row (same set of changed file paths)
   const showAggregateFileChangesSummary = $derived.by(() => {
     return (
-      $agentMessages$.filter((message) => message.role === 'assistant').length > 1 &&
-      !isAggregateFileChangesRedundant($agentMessages$)
+      transcriptStructure.assistantMessageIds.length > 1 &&
+      !isAggregateFileChangesRedundant(activeMessages)
     );
   });
 
   const showEndOfListStreamingStatus = $derived(
     $condensed$
-      ? $agentMessages$.length > 0 &&
+      ? hasTranscriptContent &&
           shouldShowPendingAssistantStatus({
             isStreaming: $agentSessionIsStreaming$,
             isProcessing: $agentIsResponding$,
@@ -5840,7 +5881,7 @@
           isProcessing: $agentIsResponding$,
           error: $chatError$,
           modelUnavailable: $chatModelUnavailable$,
-          hasMessages: $agentMessages$.length > 0,
+          hasMessages: activeMessages.length > 0,
           lastTurnHasAssistantMessages: (lastConversationTurn?.assistantMessages.length ?? 0) > 0,
           lastAssistantMessageIsStreaming:
             $agentSessionIsStreaming$ && (lastConversationTurn?.assistantMessages.length ?? 0) > 0,
@@ -5899,8 +5940,20 @@
             }
           }
           if (item.liveSection && !keys.has(item.liveSection.message.id)) {
+            const nextEntry = liveTimeline[index + 1];
+            const surfacedIds = item.surfacedSectionIds?.length
+              ? new Set(item.surfacedSectionIds)
+              : null;
+            const liveTailBelowSurfaced =
+              nextEntry?.kind === 'reply' &&
+              Boolean(nextEntry.surfacedFrom) &&
+              (surfacedIds === null || surfacedIds.has(nextEntry.surfacedFrom!));
             keys.set(item.liveSection.message.id, {
-              activity: responseDisclosurePath(liveUpdateReplyId(item.id)),
+              activity: responseDisclosurePath(
+                liveTailBelowSurfaced
+                  ? `surfaced-${item.liveSection.id}`
+                  : liveUpdateReplyId(item.id),
+              ),
               history,
             });
           }
@@ -5961,15 +6014,20 @@
   const watchTrayShown = $derived($condensed$ && !!workspace?.id && showTranscriptUtilityCard);
   const trayProposalKey = (ref: PendingProposalRef) => `${ref.messageId}:${ref.proposalId}`;
   const trayProposalTitles$ = $derived(
-    selectPendingProposalTitles(agentId, watchTrayShown ? openPendingProposalRefs : []),
+    selectPendingProposalTitles(
+      agentId,
+      watchTrayShown ? openPendingProposalRefs : EMPTY_PENDING_PROPOSAL_REFS,
+    ),
   );
   const trayProposals = $derived(
     uniqueByKey(
       'ChatPanel.trayProposals',
-      (watchTrayShown ? openPendingProposalRefs : []).map((ref, index) => ({
-        key: trayProposalKey(ref),
-        title: $trayProposalTitles$[index] || m.chat_watchTray_proposalFallback_label(),
-      })),
+      (watchTrayShown ? openPendingProposalRefs : EMPTY_PENDING_PROPOSAL_REFS).map(
+        (ref, index) => ({
+          key: trayProposalKey(ref),
+          title: $trayProposalTitles$[index] || m.chat_watchTray_proposalFallback_label(),
+        }),
+      ),
       (proposal) => proposal.key,
     ),
   );
@@ -5994,13 +6052,13 @@
   $effect(() => {
     const refs = openPendingProposalRefs;
     const root = scrollContainer;
-    void $agentMessages$;
-    void $pendingProposalRecovery$;
-    void $proposalLifecycleMap$;
     if (!isActive || !root || refs.length === 0) {
       offscreenPendingProposalMessageId = null;
       return;
     }
+    void activeMessages;
+    void $pendingProposalRecovery$;
+    void $proposalLifecycleMap$;
 
     const retainedMessageId = untrack(() => offscreenPendingProposalMessageId);
     if (retainedMessageId && !refs.some((ref) => ref.messageId === retainedMessageId)) {
@@ -6222,44 +6280,36 @@
     // agent's hydration settles after this frame); either way an empty
     // container sits at 0, so this is a no-op safeguard, not the entry owner.
     const initialScrollFrame = requestAnimationFrame(() => {
-      if (!isActive) return;
-      if (scrollContainer) {
-        if (hasTranscriptContent) {
-          if (cachedScrollRestoreTop !== null) {
-            // Restore the previous instance's reading position (no-op when
-            // the hydration effect already did).
-            applyCachedScrollRestore();
-          } else if (unreadEntryHold) {
-            // The unread entry hold owns the entry position.
-          } else if (pendingReturnLanding?.retained && pendingReturnLanding.kind === 'workspace') {
-            if (!returnLandingRevealed) {
-              // Retained workspace remount waiting for its fresh snapshot: keep
-              // follow off so incoming unread rows cannot snap to the bottom
-              // before the divider landing, and show the bottom of the read
-              // transcript when no unread rows are cached.
-              const cachedUnreadAnchor = resolveNewMessagesDividerAnchor(
-                $agentMessages$.map((message) => message.id),
-                seenMarkerId,
-              );
-              if (!cachedUnreadAnchor && !transcriptDetached) {
-                scrollContainer.scrollTop = Math.max(
-                  0,
-                  scrollContainer.scrollHeight - scrollContainer.clientHeight,
-                );
-              }
-            }
-          } else if (hasAppliedNewMessagesEntryScroll || newMessagesDividerAnchorId) {
-            // The unread divider entry scroll owns the landing position.
-          } else {
-            shouldFollowBottom = true;
-            followToBottom(scrollContainer);
-          }
-        } else if (transcriptSettledEmpty) {
-          // Scroll to top for empty panel (shows specialist switcher)
-          scrollContainer.scrollTop = 0;
-          // Don't auto-follow until user sends a message
-          shouldFollowBottom = false;
-        }
+      const action = decideInitialScroll(returnLanding, {
+        isActive,
+        hasContainer: Boolean(scrollContainer),
+        hasTranscriptContent,
+        transcriptSettledEmpty,
+        hasCachedScrollRestore: cachedScrollRestoreTop !== null,
+        hasUnreadEntryHold: unreadEntryHold !== null,
+        hasCachedUnreadAnchor:
+          isHoldingRetainedWorkspaceReturn(returnLanding) &&
+          resolveNewMessagesDividerAnchor(
+            $agentMessages$.map((message) => message.id),
+            seenMarkerId,
+          ) !== null,
+        transcriptDetached,
+        newMessagesDividerAnchorId,
+      });
+      if (action === 'none' || !scrollContainer) return;
+      if (action === 'restore-cached') {
+        applyCachedScrollRestore();
+      } else if (action === 'peek-read-bottom') {
+        scrollContainer.scrollTop = Math.max(
+          0,
+          scrollContainer.scrollHeight - scrollContainer.clientHeight,
+        );
+      } else if (action === 'follow-bottom') {
+        shouldFollowBottom = true;
+        followToBottom(scrollContainer);
+      } else if (action === 'empty-top') {
+        scrollContainer.scrollTop = 0;
+        shouldFollowBottom = false;
       }
     });
 
@@ -6730,6 +6780,7 @@
 
   function isMessageForceVisible(messageId: string): boolean {
     if (!shouldUseLazyLoading) return true;
+    if (activeSelectionQuote?.messageIds.includes(messageId)) return true;
     const turnKey = messageIdToTurnKey.get(messageId);
     if (!turnKey) return true;
     const isLastTurn =
@@ -7748,8 +7799,8 @@
 
   // Notify parent of chat state updates (replaces the old store subscription callback)
   $effect(() => {
-    if (typeof onChatUpdate !== 'function' || $agentMessages$.length === 0) return;
-    const messages = $agentMessages$;
+    if (typeof onChatUpdate !== 'function' || activeMessages.length === 0) return;
+    const messages = activeMessages;
     const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user');
     const lastAgentMessage = [...messages].reverse().find((m) => m.role === 'assistant');
 
@@ -8638,19 +8689,6 @@
     return false;
   }
 
-  interface ActiveSelectionQuote {
-    text: string;
-    rawText: string;
-    comment: string;
-    ranges: Range[];
-    anchorRect: SelectionAnchorRect;
-    bounds: QuotePopoverBounds;
-  }
-
-  let activeSelectionQuote = $state<ActiveSelectionQuote | null>(null);
-  let selectionQuotePopoverRef = $state<ChatSelectionQuotePopover | null>(null);
-  let isPointerSelectingTranscript = false;
-
   function clearSelectionQuoteHighlight() {
     if (typeof CSS !== 'undefined') {
       CSS.highlights?.delete('chat-quote-selection');
@@ -8684,8 +8722,21 @@
     return true;
   }
 
+  function releaseSelectionQuoteScrollPause() {
+    const container = scrollContainer;
+    if (!container || !shouldFollowBottom || container.clientHeight <= 0) return;
+    const distance = Math.max(
+      0,
+      container.scrollHeight - container.clientHeight - container.scrollTop,
+    );
+    if (distance > 2) {
+      shouldFollowBottom = false;
+    }
+  }
+
   function cancelSelectionQuote() {
     if (untrack(() => activeSelectionQuote) !== null) {
+      releaseSelectionQuoteScrollPause();
       activeSelectionQuote = null;
       clearSelectionQuoteHighlight();
     }
@@ -8715,6 +8766,8 @@
       ranges: captured.ranges,
       anchorRect: captured.anchorRect,
       bounds: measureQuotePopoverBounds(),
+      messageIds: captured.messageIds,
+      occurrenceIndex: captured.occurrenceIndex,
     };
     return true;
   }
@@ -8722,6 +8775,7 @@
   function commitSelectionQuote(comment: string) {
     const quote = untrack(() => activeSelectionQuote);
     if (!quote) return;
+    releaseSelectionQuoteScrollPause();
     activeSelectionQuote = null;
     clearSelectionQuoteHighlight();
     window.getSelection()?.removeAllRanges();
@@ -8807,6 +8861,8 @@
       ranges: captured.ranges,
       anchorRect: captured.anchorRect,
       bounds: measureQuotePopoverBounds(),
+      messageIds: captured.messageIds,
+      occurrenceIndex: captured.occurrenceIndex,
     };
     return true;
   }
@@ -8889,7 +8945,7 @@
   $effect(() => {
     const active = isActive;
     const currentAgentId = agentId;
-    const currentWorkspaceId = workspace?.id;
+    const currentWorkspaceId = resolvedWorkspaceId;
     void currentAgentId;
     void currentWorkspaceId;
     if (!active) cancelSelectionQuote();
@@ -8902,21 +8958,54 @@
     const quote = activeSelectionQuote;
     const container = scrollContainer;
     if (!quote || !container) return;
-    const ranges = quote.ranges;
+    let ranges = untrack(() => quote.ranges);
+    const anchorTarget = untrack(() => ({
+      rawText: quote.rawText,
+      text: quote.text,
+      messageIds: quote.messageIds,
+      occurrenceIndex: quote.occurrenceIndex,
+    }));
+    let mutationFrame: number | null = null;
 
     const updateAnchor = () => {
       const current = untrack(() => activeSelectionQuote);
       if (!current) return;
-      const nextRect = getRangesBoundingRect(ranges);
+      const resolved = reanchorSelectionRanges(container, ranges, anchorTarget);
+      if (!resolved) return;
+      if (resolved.reanchored) {
+        ranges = resolved.ranges;
+        current.ranges = resolved.ranges;
+        setSelectionQuoteHighlight(resolved.ranges);
+      }
       const nextBounds = measureQuotePopoverBounds();
-      if (!nextRect) return;
-      current.anchorRect = nextRect;
-      current.bounds = nextBounds;
+      if (!selectionAnchorRectsEqual(current.anchorRect, resolved.anchorRect)) {
+        current.anchorRect = resolved.anchorRect;
+      }
+      if (!quotePopoverBoundsEqual(current.bounds, nextBounds)) {
+        current.bounds = nextBounds;
+      }
     };
+
+    const scheduleAnchorSync = () => {
+      if (mutationFrame !== null) return;
+      mutationFrame = requestAnimationFrame(() => {
+        mutationFrame = null;
+        updateAnchor();
+      });
+    };
+
+    const observer = new MutationObserver(scheduleAnchorSync);
+    observer.observe(container, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
 
     container.addEventListener('scroll', updateAnchor, { passive: true });
     window.addEventListener('resize', updateAnchor, { passive: true });
     return () => {
+      if (mutationFrame !== null) cancelAnimationFrame(mutationFrame);
+      observer.disconnect();
       container.removeEventListener('scroll', updateAnchor);
       window.removeEventListener('resize', updateAnchor);
     };
@@ -9391,9 +9480,9 @@
         // scroll target.
         follow:
           shouldFollowBottom &&
-          !showSearch &&
+          !pauseAutoFollow &&
           (hasTranscriptContent || pendingConversationMessages.length > 0),
-        canAutoFollow: !transcriptDetached,
+        canAutoFollow: !transcriptDetached && !pauseAutoFollow,
         threshold: 100,
         layoutNeutralBottomAnchor: true,
         onFollowChange: (f) => {
@@ -9945,14 +10034,14 @@
                   workspaceId={resolvedWorkspaceId}
                   isStreaming={liveTimelineStreaming}
                   {trailingReplyTruncated}
+                  hasNewerRows={transcriptDetached}
                   streamingStartedAt={$chatStreamingStartTime$ ?? undefined}
-                  liveMessageId={groupedMessages
-                    .flatMap((group) => group.messages)
-                    .findLast((message) => message.role === 'assistant')?.id}
+                  liveMessageId={lastGroupedAssistantMessageId}
                   requestAnchor={attachPinnedPromptMessage}
                   messageIndex={getMessageIndex}
                   turnNumber={getMessageTurnNumber}
-                  visibleMessageIds={livePromotedMessageIds}
+                  visibleMessageIds={liveVisibleMessageIds}
+                  quotedMessageIds={liveQuotedMessageIds}
                   hiddenAppMessageIds={pendingSendMessageIds}
                   onCollapse={preserveCollapsedResponse}
                   onRequestGroupHeaders={daemonCondensedActive
@@ -10060,10 +10149,7 @@
                                   !liveAgentRequestIds.has(message.id)}
                                 suppressAutomatedWakeTopSpacing
                                 isLastConversationMessage={!transcriptDetached &&
-                                  message.id ===
-                                    groupedMessages
-                                      .flatMap((group) => group.messages)
-                                      .findLast((source) => source.role === 'assistant')?.id}
+                                  message.id === lastGroupedAssistantMessageId}
                                 onEditSubmit={isRetiredSession || isAutomaticMessage(message)
                                   ? undefined
                                   : (text, model, blocks) =>
@@ -10092,7 +10178,9 @@
                               <div class="w-full" data-after-assistant-message={message.id}>
                                 <ChatFileChangesSummary
                                   workspaceId={resolvedWorkspaceId}
-                                  {message}
+                                  message={liveStreamingTailMessage?.id === message.id
+                                    ? liveStreamingTailMessage
+                                    : message}
                                   isStreaming={streaming}
                                   {agentId}
                                   turnNumber={getMessageTurnNumber(message.id)}
@@ -10515,7 +10603,9 @@
                               >
                                 <ChatFileChangesSummary
                                   workspaceId={resolvedWorkspaceId}
-                                  {message}
+                                  message={liveStreamingTailMessage?.id === message.id
+                                    ? liveStreamingTailMessage
+                                    : message}
                                   isStreaming={isCurrentlyStreaming}
                                   {agentId}
                                   {turnNumber}
@@ -10646,7 +10736,7 @@
           <div class="w-full">
             <ChatFileChangesSummary
               workspaceId={resolvedWorkspaceId}
-              messages={$agentMessages$}
+              messages={activeMessages}
               suffix={m.chat_chatPanel_fileChangesAggregate_suffix()}
               isAggregate={true}
               isStreaming={$agentSessionIsStreaming$}

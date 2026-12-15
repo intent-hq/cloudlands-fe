@@ -1,5 +1,101 @@
+import { showOpenDialog } from './file-dialogs';
+import { m } from '../shared/paraglide/messages.js';
 import { z } from 'zod';
-import { desktopView, type DesktopViewId } from '../shared/desktop-views';
+import { InstalledViewService } from './installed-view-service';
+import { viewRequestSchema, type InstalledView } from '../shared/installed-views';
+import { setInstalledViews, trustedShellDigest } from '../shared/desktop-views';
+import { isTrustedRendererUrl } from './ipc-authorization';
+
+let installedViewService: InstalledViewService | undefined;
+let installedViews: InstalledView[] = [];
+// Unmounting cannot revoke callbacks already registered by privileged code.
+const activatedShells = new Set<string>();
+function refreshInstalledViews(views: InstalledView[], rebuilding = false): void {
+  const previous = trustedShellDigest(installedViews);
+  installedViews = views;
+  setInstalledViews(views);
+  for (const frame of getAppWindows()) {
+    if (frame.isDestroyed() || !isFrameWindow(frame)) continue;
+    if (desktopView(getWindowViewId(frame)).id !== getWindowViewId(frame)) {
+      setWindowViewId(frame, 'default');
+      layoutViews(frame);
+    }
+    broadcastState(frame);
+  }
+  deps?.refreshViewMenu?.();
+  if (
+    previous &&
+    previous !== trustedShellDigest(views) &&
+    activatedShells.delete(previous) &&
+    !rebuilding
+  ) {
+    // A forced reload can discard unsaved work in any connected machine.
+    void dialog.showMessageBox({ type: 'warning', message: m.settings_views_shellRestart() });
+  }
+}
+
+export async function initializeInstalledViews(root: string): Promise<void> {
+  installedViewService = new InstalledViewService(
+    root,
+    async ({ repository, manifest, digest }) => {
+      const result = await dialog.showMessageBox({
+        type: 'warning',
+        title: m.settings_views_shellTrustTitle(),
+        message: m.settings_views_shellTrustMessage({ name: manifest.name }),
+        detail: m.settings_views_shellTrustDetail({
+          repository,
+          version: manifest.version,
+          digest,
+        }),
+        buttons: [m.settings_views_shellTrustCancel(), m.settings_views_shellTrustApprove()],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      return result.response === 1;
+    },
+  );
+  refreshInstalledViews((await installedViewService.request({ action: 'list' })).views);
+  const check = async () => {
+    if (!customViewsEnabled() || !installedViewService) return;
+    try {
+      if (await installedViewService.checkUpdates())
+        refreshInstalledViews((await installedViewService.request({ action: 'list' })).views);
+    } catch (error) {
+      logger.warn('Installed view update failed', { error });
+    }
+  };
+  let refreshing = false;
+  const service = installedViewService;
+  const watcher = setInterval(async () => {
+    if (service !== installedViewService) {
+      clearInterval(watcher);
+      return;
+    }
+    if (refreshing || !customViewsEnabled() || !installedViews.some((v) => v.developmentRevision))
+      return;
+    refreshing = true;
+    try {
+      if (await service.refreshDevelopment(installedViews))
+        refreshInstalledViews((await service.request({ action: 'list' })).views, true);
+    } catch (error) {
+      logger.warn('Development view refresh failed', { error });
+    } finally {
+      refreshing = false;
+    }
+  }, 1000);
+  watcher.unref();
+  void check();
+  const timer = setInterval(
+    () => {
+      void check();
+    },
+    60 * 60 * 1000,
+  );
+  timer.unref();
+}
+
+import { desktopView, routeForView, type DesktopViewId } from '../shared/desktop-views';
 /**
  * Machine rail — frames' machine views, main process.
  *
@@ -17,7 +113,7 @@ import { desktopView, type DesktopViewId } from '../shared/desktop-views';
  * {@link MachineRailDeps} so it never imports that module graph.
  */
 
-import { ipcMain, Menu, WebContentsView } from 'electron';
+import { dialog, ipcMain, Menu, WebContentsView } from 'electron';
 import type { BrowserWindow as BrowserWindowType, MenuItemConstructorOptions } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipc-registry';
 import { compareToPinnedVersion } from '../shared/intentd-version-compare';
@@ -39,7 +135,18 @@ import {
   type MachineRailState,
   type MachineRailToastEvent,
 } from '../shared/types/machine-rail';
+import type {
+  BenchFrameCommand,
+  BenchRendererReport,
+  BenchSidebarRow,
+  BenchViewMode,
+  BenchWorkspace,
+  FrameBenchAction,
+  FrameBenchSnapshot,
+} from '../shared/types/bench';
 import {
+  BenchActionSchema,
+  BenchReportSchema,
   EmptySchema,
   MachineRailBackdropSchema,
   MachineRailForwardToastSchema,
@@ -58,6 +165,14 @@ import {
   emptyFrameForClose,
   getFrameMachinesAside,
   setFrameMachinesAside,
+  getWindowViewId,
+  setWindowViewId,
+  hasWorkspaceSidebar,
+  customViewsEnabled,
+  getBenchSidebarWidthPx,
+  getWindowMachineInsetPx,
+  setBenchSidebarWidthPx,
+  setCustomViewsEnabled,
   isMachineRailEnabled,
   readWindowRail,
   setMachineRailEnabledFlag,
@@ -68,10 +183,6 @@ import {
   setMachineRailShower,
   writeWindowRail,
   type ShownRailMachine,
-  getWindowViewId,
-  setWindowViewId,
-  customViewsEnabled,
-  setCustomViewsEnabled,
 } from './machine-rail-state';
 import { mainEvents } from './main-events';
 import { getAppWindows } from './offscreen-window';
@@ -117,6 +228,7 @@ export interface MachineRailDirectory {
 }
 
 export interface MachineRailDeps {
+  refreshViewMenu?: () => void;
   /** Ids of the machines a window may show: saved machines (no nodes) and guest hosts. */
   listMachineIds(): Promise<string[]>;
   /** Connect (or reuse) the pooled client of a saved machine. */
@@ -128,10 +240,15 @@ export interface MachineRailDeps {
   /** Dial the machine now; `true` once connected, `false` once that attempt fails. */
   retry(id: string): Promise<boolean>;
   /** Drop the pooled client of a machine no window or rail uses any more. */
-  refreshViewMenu?: () => void;
   disconnect(id: string): void;
   /** Token-free connections + guest sessions snapshot for the standalone frame rail. */
   readDirectory?(): Promise<MachineRailDirectory>;
+  /** Fetch active ranked workspaces for another machine in Bench. */
+  fetchBenchWorkspaces?(
+    sender: Electron.WebContents,
+    id: string,
+    summaryOnly?: boolean,
+  ): Promise<BenchWorkspace[]>;
   /** Request a daemon update (used by the native fallback menu when the shown view is unready). */
   updateBackend?(id: string): Promise<unknown>;
 }
@@ -152,6 +269,49 @@ const viewsByWindow = new WeakMap<BrowserWindowType, Map<string, WebContentsView
 const observedWindows = new WeakSet<BrowserWindowType>();
 /** Per-window sequence for async frame-rail snapshot pushes, dropping stale results. */
 const frameRailSeq = new WeakMap<BrowserWindowType, number>();
+const frameBenchSeq = new WeakMap<BrowserWindowType, number>();
+const benchReports = new WeakMap<Electron.WebContents, BenchRendererReport>();
+const pendingAssistant = new WeakMap<BrowserWindowType, Electron.WebContents>();
+
+function deliverAssistant(window: BrowserWindowType, target: Electron.WebContents) {
+  if (pendingAssistant.get(window) !== target || window.isDestroyed()) return;
+  const report = benchReports.get(target);
+  if (!report || readWindowRail(window).selectedId !== report.connectionId) return;
+  pendingAssistant.delete(window);
+  if (hasWorkspaceSidebar(window) && report.view !== 'assistant')
+    sendBenchCommand(window, { type: 'setView', view: 'assistant' }, target);
+}
+const lastBenchMachine = new WeakMap<BrowserWindowType, string>();
+const benchOptimisticSelection = new WeakMap<
+  BrowserWindowType,
+  { connectionId: string; workspaceId: string; view: BenchViewMode; setAt: number }
+>();
+const benchRemoteCache = new Map<
+  string,
+  { rows: BenchSidebarRow[]; host: string; updatedAt: number; retryAfter: number }
+>();
+export function updateBenchRemoteRow(
+  id: string,
+  workspaceId: string,
+  update: (row: BenchSidebarRow) => BenchSidebarRow,
+) {
+  const apply = (rows: BenchSidebarRow[]) =>
+    rows.map((row) => (row.id === workspaceId ? update(row) : row));
+  const cached = benchRemoteCache.get(id);
+  if (cached) cached.rows = apply(cached.rows);
+  for (const frame of getAppWindows()) {
+    if (frame.isDestroyed() || !hasWorkspaceSidebar(frame)) continue;
+    const view = viewsOf(frame).get(id)?.webContents;
+    const report = view && benchReports.get(view);
+    if (view && report) benchReports.set(view, { ...report, rows: apply(report.rows) });
+    pushFrameBench(frame);
+  }
+}
+const benchRemotePending = new Set<string>();
+const benchRemoteUnavailable = new Map<string, string>();
+const benchPollTimers = new WeakMap<BrowserWindowType, ReturnType<typeof setInterval>>();
+const BENCH_REMOTE_TTL_MS = 60_000;
+const BENCH_REMOTE_BACKOFF_MS = 60_000;
 let directoryListenersDisposer: (() => void) | null = null;
 
 function viewsOf(window: BrowserWindowType): Map<string, WebContentsView> {
@@ -209,9 +369,11 @@ function stateOf(window: BrowserWindowType): MachineRailState {
   const transition = transitions.get(window);
   const listed = (id: string | undefined): id is string => !!id && rail.machineIds.includes(id);
   return {
-    enabled: isMachineRailEnabled(),
+    enabled: !hasWorkspaceSidebar(window) && isMachineRailEnabled(),
     customViews: customViewsEnabled(),
+    installedViews,
     viewId: getWindowViewId(window),
+    bench: hasWorkspaceSidebar(window),
     machineIds: [...rail.machineIds],
     selectedId: rail.selectedId,
     shownId: listed(transition?.shownId) ? transition.shownId : rail.selectedId,
@@ -222,7 +384,7 @@ function stateOf(window: BrowserWindowType): MachineRailState {
 
 function isRailShown(window: BrowserWindowType): boolean {
   const rail = readWindowRail(window);
-  return isMachineRailEnabled() && rail.machineIds.length > 1;
+  return !hasWorkspaceSidebar(window) && isMachineRailEnabled() && rail.machineIds.length > 1;
 }
 
 function isRecordUpdatable(
@@ -353,6 +515,7 @@ function broadcastState(window: BrowserWindowType): void {
   const state = stateOf(window);
   mainEvents.emit('frame-layout-changed', window);
   pushFrameRail(window);
+  pushFrameBench(window);
   for (const renderer of getRendererWebContents(window)) {
     try {
       renderer.send(MACHINE_RAIL.CHANGED, state);
@@ -365,12 +528,282 @@ function broadcastState(window: BrowserWindowType): void {
   }
 }
 
+function connectionDisplayLabel(record: ConnectionRecord): string {
+  if (record.isLocal) return 'Local';
+  return record.label || record.hostname || record.host || record.id;
+}
+
+function sendBenchCommand(
+  window: BrowserWindowType,
+  command: BenchFrameCommand,
+  target?: Electron.WebContents,
+): boolean {
+  if (window.isDestroyed() || !isFrameWindow(window)) return false;
+  const contents = target ?? getShownRendererWebContents(window);
+  if (contents === window.webContents || contents.isDestroyed()) return false;
+  try {
+    contents.send(MACHINE_RAIL.BENCH_COMMAND, command);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildFrameBenchSnapshot(
+  window: BrowserWindowType,
+  directory: MachineRailDirectory,
+): FrameBenchSnapshot {
+  const shown = hasWorkspaceSidebar(window);
+  const sidebarWidth = getBenchSidebarWidthPx(window);
+  if (!shown) {
+    lastBenchMachine.delete(window);
+    return {
+      shown: false,
+      sidebarWidth,
+      shownConnectionId: '',
+      hostLabel: '',
+      isLocalHost: true,
+      principalId: null,
+      workspaceId: '',
+      view: 'assistant',
+      inboxCount: 0,
+      collaboratorOnly: false,
+      onboarding: false,
+      health: 'healthy',
+      canZoomToggle: false,
+      canNewBrowser: false,
+      canNewTerminal: false,
+      rows: [],
+      unavailable: [],
+      multiMachine: false,
+    };
+  }
+  const rail = readWindowRail(window);
+  const shownView = getShownRendererWebContents(window);
+  const shownReport = shownView !== window.webContents ? benchReports.get(shownView) : undefined;
+  const rawOptimistic = benchOptimisticSelection.get(window);
+  const optimistic =
+    rawOptimistic && Date.now() - rawOptimistic.setAt < 4000 ? rawOptimistic : undefined;
+  if (
+    optimistic &&
+    shownReport &&
+    shownReport.connectionId === optimistic.connectionId &&
+    (optimistic.view !== 'workspace'
+      ? shownReport.view === optimistic.view
+      : shownReport.workspaceId === optimistic.workspaceId)
+  ) {
+    benchOptimisticSelection.delete(window);
+  }
+
+  const shownConnectionId =
+    optimistic?.connectionId || rail.selectedId || shownReport?.connectionId || LOCAL_CONNECTION_ID;
+  const eligible = directory.connections.filter((c) => c.daemonMode !== 'node' && !c.displayOnly);
+  const liveByConnection = new Map<string, BenchRendererReport>();
+  for (const [id, view] of viewsOf(window)) {
+    if (view.webContents.isDestroyed()) continue;
+    const report = benchReports.get(view.webContents);
+    if (report?.connectionId === id) liveByConnection.set(id, report);
+  }
+  const activeReport = liveByConnection.get(shownConnectionId);
+  if (activeReport) lastBenchMachine.set(window, shownConnectionId);
+  const hostMap = new Map(eligible.map((c) => [c.id, c]));
+  const previousId = lastBenchMachine.get(window);
+  const chrome =
+    activeReport ??
+    (previousId && hostMap.has(previousId) ? liveByConnection.get(previousId) : undefined);
+  const shownRecord = hostMap.get(shownConnectionId);
+  const hostLabel =
+    activeReport?.hostLabel || (shownRecord ? connectionDisplayLabel(shownRecord) : 'Local');
+  const isLocalHost = activeReport?.isLocalHost ?? shownRecord?.isLocal ?? true;
+
+  // Background renderers can retain stale unread flags. The active renderer
+  // also computes the Inbox count, so use its remote unread set for the dots.
+  const remoteUnread = activeReport?.remoteUnreadKeys
+    ? new Set(activeReport.remoteUnreadKeys)
+    : undefined;
+  const seenConnections = new Set<string>();
+  const mergedRows: BenchSidebarRow[] = [];
+  const recordsById = new Map(directory.connections.map((c) => [c.id, c]));
+  const pushRows = (connectionId: string, rows: BenchSidebarRow[], hostName: string) => {
+    seenConnections.add(connectionId);
+    const isShown = connectionId === shownConnectionId;
+    const record = recordsById.get(connectionId);
+    const device: BenchSidebarRow['device'] = record
+      ? {
+          deviceIcon: record.deviceIcon,
+          detectedDeviceKind: record.detectedDeviceKind ?? null,
+          os: record.hostOs ?? null,
+        }
+      : undefined;
+    for (const row of rows) {
+      mergedRows.push({
+        ...row,
+        connection: connectionId,
+        host: row.host || hostName,
+        isShownMachine: isShown,
+        ...(device ? { device } : {}),
+        waiting:
+          !isShown && remoteUnread
+            ? remoteUnread.has(JSON.stringify([connectionId, row.id]))
+            : row.waiting,
+      });
+    }
+  };
+
+  // Machine selection changes the highlight, not the input order for tied rows.
+  for (const connection of eligible) {
+    if (seenConnections.has(connection.id)) continue;
+    const label = connectionDisplayLabel(connection);
+    const live = liveByConnection.get(connection.id);
+    if (live) {
+      pushRows(connection.id, live.rows, live.hostLabel || label);
+      continue;
+    }
+    const cached = benchRemoteCache.get(connection.id);
+    if (cached) pushRows(connection.id, cached.rows, cached.host || label);
+  }
+  if (activeReport && !seenConnections.has(shownConnectionId)) {
+    pushRows(shownConnectionId, activeReport.rows, hostLabel);
+  }
+
+  const unavailable: string[] = [];
+  for (const connection of eligible) {
+    if (connection.id === shownConnectionId) continue;
+    const failedLabel = benchRemoteUnavailable.get(connection.id);
+    if (failedLabel) unavailable.push(failedLabel);
+  }
+
+  return {
+    shown: true,
+    shellDigest: trustedShellDigest(installedViews),
+    sidebarWidth,
+    shownConnectionId,
+    hostLabel,
+    isLocalHost,
+    principalId: chrome?.principalId ?? null,
+    workspaceId: optimistic?.workspaceId ?? activeReport?.workspaceId ?? '',
+    view: optimistic?.view ?? activeReport?.view ?? 'assistant',
+    inboxCount: chrome?.inboxCount ?? 0,
+    collaboratorOnly: chrome?.collaboratorOnly ?? false,
+    onboarding: chrome?.onboarding ?? false,
+    health: activeReport?.health ?? 'healthy',
+    canZoomToggle: activeReport?.canZoomToggle ?? false,
+    canNewBrowser: activeReport?.canNewBrowser ?? false,
+    canNewTerminal: activeReport?.canNewTerminal ?? false,
+    rows: mergedRows,
+    unavailable,
+    multiMachine: eligible.length > 1 || seenConnections.size > 1,
+    assistantMachines: eligible
+      .filter((machine) => machine.id !== LOCAL_CONNECTION_ID)
+      .map((machine) => ({ id: machine.id, label: connectionDisplayLabel(machine) })),
+  };
+}
+
+function pushFrameBench(window: BrowserWindowType): void {
+  if (window.isDestroyed() || !isFrameWindow(window) || window.webContents.isDestroyed()) return;
+  const seq = (frameBenchSeq.get(window) ?? 0) + 1;
+  frameBenchSeq.set(window, seq);
+  void readDirectorySafe().then((directory) => {
+    if (
+      window.isDestroyed() ||
+      window.webContents.isDestroyed() ||
+      frameBenchSeq.get(window) !== seq
+    ) {
+      return;
+    }
+    window.webContents.send(
+      MACHINE_RAIL.FRAME_BENCH_CHANGED,
+      buildFrameBenchSnapshot(window, directory),
+    );
+  });
+}
+
+function refreshBenchRemoteHosts(window: BrowserWindowType, force = false): void {
+  if (!hasWorkspaceSidebar(window) || window.isDestroyed() || !deps?.fetchBenchWorkspaces) return;
+  const fetchWorkspaces = deps.fetchBenchWorkspaces;
+  void readDirectorySafe().then((directory) => {
+    if (!hasWorkspaceSidebar(window) || window.isDestroyed()) return;
+    const shownId = readWindowRail(window).selectedId;
+    const sender = window.webContents;
+    const now = Date.now();
+    const eligible = directory.connections.filter(
+      (c) => c.id !== shownId && c.daemonMode !== 'node' && !c.displayOnly,
+    );
+    for (const connection of eligible) {
+      if (benchRemotePending.has(connection.id)) continue;
+      const existing = benchRemoteCache.get(connection.id);
+      if (!force) {
+        if (existing && now - existing.updatedAt < BENCH_REMOTE_TTL_MS) continue;
+        if (existing && existing.retryAfter > now) continue;
+      }
+      benchRemotePending.add(connection.id);
+      const label = connectionDisplayLabel(connection);
+      const summaryOnly = !existing?.rows.length;
+      void fetchWorkspaces(sender, connection.id, summaryOnly)
+        .then((rawRows) => {
+          benchRemoteUnavailable.delete(connection.id);
+          const rows: BenchSidebarRow[] = rawRows.map((row) => ({
+            ...row,
+            connection: connection.id,
+            host: label,
+            pinned: row.label === 'pinned',
+          }));
+          benchRemoteCache.set(connection.id, {
+            rows,
+            host: label,
+            updatedAt: Date.now(),
+            retryAfter: 0,
+          });
+          for (const frame of getAppWindows()) {
+            if (!frame.isDestroyed() && hasWorkspaceSidebar(frame)) pushFrameBench(frame);
+          }
+        })
+        .catch(() => {
+          benchRemoteUnavailable.set(connection.id, label);
+          const prev = benchRemoteCache.get(connection.id);
+          benchRemoteCache.set(connection.id, {
+            rows: prev?.rows ?? [],
+            host: label,
+            updatedAt: prev?.updatedAt ?? 0,
+            retryAfter: Date.now() + BENCH_REMOTE_BACKOFF_MS,
+          });
+          for (const frame of getAppWindows()) {
+            if (!frame.isDestroyed() && hasWorkspaceSidebar(frame)) pushFrameBench(frame);
+          }
+        })
+        .finally(() => {
+          benchRemotePending.delete(connection.id);
+        });
+    }
+  });
+}
+
+function ensureBenchPolling(window: BrowserWindowType): void {
+  if (!hasWorkspaceSidebar(window) || window.isDestroyed()) return;
+  refreshBenchRemoteHosts(window, false);
+  if (benchPollTimers.has(window)) return;
+  const timer = setInterval(() => {
+    if (window.isDestroyed() || !hasWorkspaceSidebar(window)) {
+      clearInterval(timer);
+      benchPollTimers.delete(window);
+      return;
+    }
+    refreshBenchRemoteHosts(window, false);
+  }, BENCH_REMOTE_TTL_MS);
+  benchPollTimers.set(window, timer);
+  window.once('closed', () => {
+    clearInterval(timer);
+    benchPollTimers.delete(window);
+  });
+}
+
 /** The backdrop each machine view last reported for its machine. */
 const backdrops = new WeakMap<Electron.WebContents, MachineRailBackdrop>();
 
-/** What the frame page paints: the shown machine's backdrop while the rail is on. */
+/** What the frame page paints: the shown machine's backdrop while the rail or Bench is on. */
 function frameBackdrop(window: BrowserWindowType): MachineRailBackdrop | null {
-  if (!isMachineRailEnabled() || window.isDestroyed()) return null;
+  if ((!isMachineRailEnabled() && !hasWorkspaceSidebar(window)) || window.isDestroyed())
+    return null;
   const shown = getShownRendererWebContents(window);
   return shown === window.webContents ? null : (backdrops.get(shown) ?? null);
 }
@@ -382,17 +815,20 @@ function pushBackdrop(window: BrowserWindowType): void {
 
 /**
  * Load the frame page under `window`'s views once it has something to paint:
- * only while the rail lab is on (with it off every machine paints its own
- * shell), and only after the shown machine's view has loaded, so the two
- * renderers do not boot at the same time.
+ * while the rail lab is on or this window is in Bench mode.
  */
 function ensureFramePage(window: BrowserWindowType): void {
-  if (!isMachineRailEnabled() || window.isDestroyed() || !isFrameWindow(window)) return;
+  if (
+    (!isMachineRailEnabled() && !hasWorkspaceSidebar(window)) ||
+    window.isDestroyed() ||
+    !isFrameWindow(window)
+  )
+    return;
   const page = window.webContents;
   if (page.isDestroyed() || page.getURL() !== '' || framePageState.get(window) === 'loaded') return;
   const load = (): void => {
     if (
-      !isMachineRailEnabled() ||
+      (!isMachineRailEnabled() && !hasWorkspaceSidebar(window)) ||
       window.isDestroyed() ||
       page.isDestroyed() ||
       framePageState.get(window) === 'loaded'
@@ -404,9 +840,9 @@ function ensureFramePage(window: BrowserWindowType): void {
       .loadURL(buildLoadUrl(FRAME_ROUTE))
       .catch((error: unknown) => logger.error('Failed to load the frame page', error as Error));
   };
-  // Multi-machine frames show the standalone rail immediately on the left edge,
+  // Multi-machine frames and Bench windows show frame chrome immediately on the left edge,
   // so boot the lightweight frame page right away (upgrading any deferred load).
-  if (isRailShown(window)) {
+  if (isRailShown(window) || hasWorkspaceSidebar(window)) {
     load();
     return;
   }
@@ -422,7 +858,7 @@ const framePageState = new WeakMap<BrowserWindowType, 'deferred' | 'loaded'>();
 function layoutViews(window: BrowserWindowType): void {
   if (window.isDestroyed()) return;
   const [width, height] = window.getContentSize();
-  const inset = isRailShown(window) ? MACHINE_RAIL_WIDTH_PX : 0;
+  const inset = getWindowMachineInsetPx(window);
   const viewWidth = Math.max(0, width - inset);
   for (const view of viewsOf(window).values()) {
     view.setBounds({ x: inset, y: 0, width: viewWidth, height });
@@ -472,7 +908,10 @@ function forgetHealthWithoutRenderer(id: string): void {
 function observeWindow(window: BrowserWindowType): void {
   if (observedWindows.has(window)) return;
   observedWindows.add(window);
-  const relayout = (): void => layoutViews(window);
+  const relayout = (): void => {
+    layoutViews(window);
+    if (hasWorkspaceSidebar(window)) pushFrameBench(window);
+  };
   window.on('resize', relayout);
   window.on('enter-full-screen', relayout);
   window.on('leave-full-screen', relayout);
@@ -668,7 +1107,10 @@ function markReady(window: BrowserWindowType, sender: Electron.WebContents): voi
   sender.send('window:focus', window.isFocused());
   readyViews.add(sender);
   settleReadyWaiters(sender);
-  if (isMachineRailEnabled() && transitions.get(window)?.pendingId === entry[0]) {
+  if (
+    (hasWorkspaceSidebar(window) || isMachineRailEnabled()) &&
+    transitions.get(window)?.pendingId === entry[0]
+  ) {
     showMachine(window, entry[0]);
   }
 }
@@ -857,6 +1299,47 @@ async function connectQuietly(id: string): Promise<void> {
       error: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+export function openBenchWorkspaceInFrame(
+  window: BrowserWindowType,
+  id: string,
+  workspaceId: string,
+  source: Electron.WebContents,
+  agentId?: string,
+): boolean {
+  if (!hasWorkspaceSidebar(window)) return false;
+  if (window.isDestroyed() || getShownRendererWebContents(window) !== source) return true;
+  const rail = readWindowRail(window);
+  const machineIds = addRailMachine(rail.machineIds, id);
+  if (!machineIds.includes(id)) return false;
+  const existing = viewsOf(window).get(id)?.webContents;
+  if (!existing || existing.isDestroyed()) {
+    const routes = restoredRoutes.get(window) ?? new Map<string, string>();
+    routes.set(
+      id,
+      routeForView(
+        '/workspace/' +
+          encodeURIComponent(workspaceId) +
+          (agentId ? '?agent=' + encodeURIComponent(agentId) : ''),
+        getWindowViewId(window),
+      ),
+    );
+    restoredRoutes.set(window, routes);
+  }
+  writeWindowRail(window, { machineIds, selectedId: rail.selectedId });
+  const view = ensureView(window, id).webContents;
+  if (view === existing)
+    queueDeepLinkForRenderer(view, {
+      type: 'open',
+      params: { id: workspaceId, ...(agentId ? { agentId } : {}) },
+    });
+  if (isMachineReady(window, id)) showMachine(window, id);
+  else {
+    awaitMachine(window, id);
+    broadcastState(window);
+  }
+  return true;
 }
 
 class MachineRailFullError extends Error {
@@ -1083,16 +1566,17 @@ function openFrame(
   }
   if (ids.length === 0) return null;
   const selected = ids.includes(selectedId) ? selectedId : ids[0];
-  const machineIds = isMachineRailEnabled() ? ids : [selected];
+  const machineIds = !hasWorkspaceSidebar(window) && isMachineRailEnabled() ? ids : [selected];
   observeWindow(window);
   clearTransition(window);
   restoredRoutes.set(window, routes);
   writeWindowRail(window, { machineIds, selectedId: selected });
   // With the rail off the frame still saves its other machines.
-  setFrameMachinesAside(window, isMachineRailEnabled() ? null : ids);
+  setFrameMachinesAside(window, hasWorkspaceSidebar(window) || isMachineRailEnabled() ? null : ids);
   applySelection(window);
   broadcastState(window);
   ensureFramePage(window);
+  if (hasWorkspaceSidebar(window)) ensureBenchPolling(window);
   const others = machineIds.filter((id) => id !== selected);
   if (others.length > 0) {
     void startOthers(window, selected, others).catch((error: unknown) =>
@@ -1138,7 +1622,7 @@ async function setEnabled(next: boolean): Promise<void> {
   await setLocalPref(ENABLED_PREF, next);
   setMachineRailEnabledFlag(next);
   for (const window of getAppWindows()) {
-    if (window.isDestroyed()) continue;
+    if (window.isDestroyed() || hasWorkspaceSidebar(window)) continue;
     if (!next) resetWindow(window);
     else {
       restoreMachinesAside(window);
@@ -1329,6 +1813,33 @@ function assertEnabled(): void {
   if (!isMachineRailEnabled()) throw new Error('The machine rail is turned off');
 }
 
+function setDesktopView(window: BrowserWindowType, viewId: DesktopViewId) {
+  if (!customViewsEnabled() || stateOf(window).pendingId || getWindowViewId(window) === viewId)
+    return;
+  setWindowViewId(window, viewId);
+  if (hasWorkspaceSidebar(window)) {
+    ensureFramePage(window);
+    ensureBenchPolling(window);
+  }
+  layoutViews(window);
+  pushBackdrop(window);
+  broadcastState(window);
+  deps?.refreshViewMenu?.();
+}
+
+export function windowViewOptions(window: BrowserWindowType | null) {
+  if (!customViewsEnabled() || !window || window.isDestroyed() || !isFrameWindow(window))
+    return undefined;
+  return {
+    viewId: getWindowViewId(window),
+    setView(id: DesktopViewId) {
+      if (!window.isDestroyed() && window.isFocused() && !stateOf(window).pendingId)
+        setDesktopView(window, id);
+      else deps?.refreshViewMenu?.();
+    },
+  };
+}
+
 export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
   connectedFeed?.();
   connectedFeed = null;
@@ -1352,6 +1863,48 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
     select: selectMachineInFrame,
     add: (window, id) => openInvitedMachineInWindow(window, id),
   });
+  ipcMain.handle(
+    MACHINE_RAIL.SET_CUSTOM_VIEWS,
+    createValidatedHandler(
+      MachineRailSetEnabledSchema,
+      async (event, { enabled }) => {
+        const sender = windowOf(event.sender);
+        await setLocalPref('labsCustomViews', enabled);
+        setCustomViewsEnabled(enabled);
+        for (const frame of getAppWindows()) {
+          if (frame.isDestroyed() || !isFrameWindow(frame)) continue;
+          if (!enabled && getWindowViewId(frame) !== 'default') {
+            setWindowViewId(frame, 'default');
+            layoutViews(frame);
+          }
+          broadcastState(frame);
+        }
+        railDeps.refreshViewMenu?.();
+        return stateOf(sender);
+      },
+      MACHINE_RAIL.SET_CUSTOM_VIEWS,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.SET_DESKTOP_VIEW,
+    createValidatedHandler(
+      z.object({ viewId: z.string().optional() }).optional(),
+      async (event, data) => {
+        const window = windowOf(event.sender);
+        if (getShownRendererWebContents(window) === event.sender)
+          setDesktopView(
+            window,
+            data?.viewId
+              ? desktopView(data.viewId).id
+              : hasWorkspaceSidebar(window)
+                ? 'default'
+                : 'bench',
+          );
+        return stateOf(window);
+      },
+      MACHINE_RAIL.SET_DESKTOP_VIEW,
+    ),
+  );
   ipcMain.handle(
     MACHINE_RAIL.GET_STATE,
     createValidatedHandler(
@@ -1587,6 +2140,313 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
     ),
   );
   ipcMain.handle(
+    MACHINE_RAIL.GET_FRAME_BENCH,
+    createValidatedHandler(
+      EmptySchema,
+      async (event) => {
+        const window = framePageWindowOf(event.sender);
+        if (hasWorkspaceSidebar(window)) ensureBenchPolling(window);
+        const directory = await readDirectorySafe();
+        return buildFrameBenchSnapshot(window, directory);
+      },
+      MACHINE_RAIL.GET_FRAME_BENCH,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.TRUSTED_SHELL,
+    createValidatedHandler(
+      z.object({ digest: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+      async (event, { digest }) => {
+        const window = railCallerWindowOf(event.sender);
+        if (
+          !customViewsEnabled() ||
+          !installedViewService ||
+          !hasWorkspaceSidebar(window) ||
+          !event.senderFrame ||
+          event.senderFrame !== event.sender.mainFrame ||
+          !isTrustedRendererUrl(event.senderFrame.url) ||
+          trustedShellDigest(installedViews) !== digest
+        )
+          throw new Error('Trusted shells require an active approved Bench window');
+        const frame = event.senderFrame;
+        const shell = await installedViewService.trustedShell(digest);
+        if (
+          event.sender.isDestroyed() ||
+          frame !== event.sender.mainFrame ||
+          !isTrustedRendererUrl(frame.url) ||
+          !customViewsEnabled() ||
+          !hasWorkspaceSidebar(window) ||
+          trustedShellDigest(installedViews) !== digest
+        )
+          throw new Error('Shell no longer active');
+        // Register only the approved factory in the requesting document. No
+        // renderer eval, script URL, or relaxation of the production CSP.
+        activatedShells.add(digest);
+        await frame.executeJavaScript(
+          '"use strict"; globalThis[Symbol.for("intent.view.' +
+            digest +
+            '")] = (' +
+            shell.js +
+            '\n);void 0;',
+        );
+        return { digest, css: shell.css };
+      },
+      MACHINE_RAIL.TRUSTED_SHELL,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.INSTALLED_VIEWS,
+    createValidatedHandler(
+      viewRequestSchema,
+      async (event, request) => {
+        const window = viewWindowOf(event.sender);
+        if (
+          !customViewsEnabled() ||
+          !installedViewService ||
+          event.senderFrame !== event.sender.mainFrame ||
+          !isTrustedRendererUrl(event.senderFrame.url) ||
+          (request.action !== 'load' && getShownRendererWebContents(window) !== event.sender)
+        )
+          throw new Error(
+            'Installed views require the shown app renderer and enabled Labs setting',
+          );
+        if (request.action === 'development') {
+          const selected = await showOpenDialog(window, { properties: ['openDirectory'] });
+          if (!selected.canceled && selected.filePaths[0]) {
+            await installedViewService.installDevelopment(
+              selected.filePaths[0],
+              async ({ repository, manifest }) => {
+                const answer = await dialog.showMessageBox(window, {
+                  type: 'warning',
+                  message: m.settings_views_developmentTrust(),
+                  detail: [
+                    repository,
+                    manifest.name,
+                    manifest.shellApi
+                      ? m.settings_views_developmentFull()
+                      : manifest.permissions.join(', '),
+                  ].join('\n'),
+                  buttons: [
+                    m.settings_views_shellTrustCancel(),
+                    m.settings_views_shellTrustApprove(),
+                  ],
+                  defaultId: 0,
+                  cancelId: 0,
+                  noLink: true,
+                });
+                return (
+                  answer.response === 1 &&
+                  customViewsEnabled() &&
+                  !window.isDestroyed() &&
+                  getShownRendererWebContents(window) === event.sender &&
+                  event.senderFrame === event.sender.mainFrame &&
+                  isTrustedRendererUrl(event.senderFrame.url)
+                );
+              },
+            );
+          }
+          const result = await installedViewService.request({ action: 'list' });
+          refreshInstalledViews(result.views);
+          return result;
+        }
+        const response = await installedViewService.request(request);
+        if (request.action !== 'list' && request.action !== 'load' && request.action !== 'preview')
+          refreshInstalledViews(response.views);
+        return response;
+      },
+      MACHINE_RAIL.INSTALLED_VIEWS,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.BENCH_REPORT,
+    createValidatedHandler(
+      BenchReportSchema,
+      async (event, report) => {
+        const window = viewWindowOf(event.sender);
+        const normalized: BenchRendererReport = {
+          ...report,
+          rows: report.rows.map((row) => ({
+            ...row,
+            status: row.status as BenchSidebarRow['status'],
+          })),
+        };
+        benchReports.set(event.sender, normalized);
+        deliverAssistant(window, event.sender);
+        if (normalized.connectionId) {
+          benchRemoteCache.set(normalized.connectionId, {
+            rows: normalized.rows.map((row) => ({
+              ...row,
+              connection: normalized.connectionId,
+              host: normalized.hostLabel,
+            })),
+            host: normalized.hostLabel,
+            updatedAt: Date.now(),
+            retryAfter: 0,
+          });
+          benchRemoteUnavailable.delete(normalized.connectionId);
+        }
+        if (hasWorkspaceSidebar(window)) {
+          ensureBenchPolling(window);
+          pushFrameBench(window);
+        }
+        return { ok: true };
+      },
+      MACHINE_RAIL.BENCH_REPORT,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.BENCH_ACTION,
+    createValidatedHandler(
+      BenchActionSchema,
+      async (event, action: FrameBenchAction) => {
+        const window = framePageWindowOf(event.sender);
+        if (!hasWorkspaceSidebar(window) || window.isDestroyed()) return { ok: true };
+        const shown = getShownRendererWebContents(window);
+        const shownId = readWindowRail(window).selectedId;
+        switch (action.type) {
+          case 'openAssistant': {
+            const id = action.connection ?? LOCAL_CONNECTION_ID;
+            if (id !== LOCAL_CONNECTION_ID && !(await deps?.listMachineIds())?.includes(id))
+              throw new Error('Unknown Assistant machine');
+            if (window.isDestroyed() || !hasWorkspaceSidebar(window)) return { ok: false };
+            const rail = readWindowRail(window);
+            const machineIds = addRailMachine(rail.machineIds, id);
+            if (!machineIds.includes(id)) throw new MachineRailFullError();
+            writeWindowRail(window, { machineIds, selectedId: rail.selectedId });
+            const target = ensureView(window, id).webContents;
+            pendingAssistant.set(window, target);
+            benchOptimisticSelection.set(window, {
+              connectionId: id,
+              workspaceId: '',
+              view: 'assistant',
+              setAt: Date.now(),
+            });
+            selectMachine(window, id);
+            const pending = transitions.get(window)?.pendingShown;
+            if (pending)
+              void pending.then((selected) => {
+                if (selected) deliverAssistant(window, target);
+                else if (pendingAssistant.get(window) === target) pendingAssistant.delete(window);
+              });
+            else deliverAssistant(window, target);
+            return { ok: true };
+          }
+          case 'setSidebarWidth': {
+            setBenchSidebarWidthPx(window, action.width);
+            layoutViews(window);
+            pushFrameBench(window);
+            return { ok: true };
+          }
+          case 'openWorkspace': {
+            pendingAssistant.delete(window);
+            const targetConnection = action.connection || shownId;
+            benchOptimisticSelection.set(window, {
+              connectionId: targetConnection,
+              workspaceId: action.workspaceId,
+              view: 'workspace',
+              setAt: Date.now(),
+            });
+            pushFrameBench(window);
+            if (!targetConnection || targetConnection === shownId) {
+              sendBenchCommand(
+                window,
+                {
+                  type: 'openWorkspace',
+                  workspaceId: action.workspaceId,
+                  ...(action.agentId ? { agentId: action.agentId } : {}),
+                },
+                shown,
+              );
+            } else {
+              void connectQuietly(targetConnection);
+              openBenchWorkspaceInFrame(
+                window,
+                targetConnection,
+                action.workspaceId,
+                shown,
+                action.agentId,
+              );
+            }
+            return { ok: true };
+          }
+          case 'setView': {
+            pendingAssistant.delete(window);
+            const current = benchReports.get(shown);
+            benchOptimisticSelection.set(window, {
+              connectionId: shownId,
+              workspaceId: current?.workspaceId ?? '',
+              view: action.view,
+              setAt: Date.now(),
+            });
+            pushFrameBench(window);
+            sendBenchCommand(window, { type: 'setView', view: action.view }, shown);
+            return { ok: true };
+          }
+          case 'newWorkspace':
+          case 'openSettings':
+          case 'zoomToggle':
+          case 'newBrowser':
+          case 'newTerminal':
+          case 'toggleVoice': {
+            sendBenchCommand(window, { type: action.type }, shown);
+            return { ok: true };
+          }
+          case 'togglePin': {
+            if (!action.connection || action.connection === shownId) {
+              sendBenchCommand(
+                window,
+                { type: 'togglePin', workspaceId: action.workspaceId },
+                shown,
+              );
+            }
+            return { ok: true };
+          }
+          case 'reconnectRemote': {
+            refreshBenchRemoteHosts(window, true);
+            return { ok: true };
+          }
+          case 'setWorkspaceLabel': {
+            sendBenchCommand(window, {
+              type: 'workspaceMenuAction',
+              connection: action.connection,
+              workspaceId: action.workspaceId,
+              action: action.label === null ? 'label-clear' : 'label:' + action.label,
+            });
+            return { ok: true };
+          }
+          case 'openWorkspaceMenu': {
+            const template: MenuItemConstructorOptions[] = action.items.map((item) =>
+              item.separator
+                ? { type: 'separator' }
+                : {
+                    label: item.label,
+                    type: item.checked !== undefined ? 'checkbox' : 'normal',
+                    checked: item.checked,
+                    enabled: item.enabled ?? true,
+                    click: () => {
+                      sendBenchCommand(window, {
+                        type: 'workspaceMenuAction',
+                        connection: action.connection,
+                        workspaceId: action.workspaceId,
+                        action: item.id,
+                        title: action.title,
+                      });
+                    },
+                  },
+            );
+            Menu.buildFromTemplate(template).popup({
+              window,
+              x: Math.round(action.x),
+              y: Math.round(action.y),
+            });
+            return { ok: true };
+          }
+        }
+      },
+      MACHINE_RAIL.BENCH_ACTION,
+    ),
+  );
+  ipcMain.handle(
     MACHINE_RAIL.SET_ENABLED,
     createValidatedHandler(
       MachineRailSetEnabledSchema,
@@ -1597,61 +2457,4 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
       MACHINE_RAIL.SET_ENABLED,
     ),
   );
-  ipcMain.handle(
-    MACHINE_RAIL.SET_CUSTOM_VIEWS,
-    createValidatedHandler(
-      MachineRailSetEnabledSchema,
-      async (event, { enabled }) => {
-        const sender = windowOf(event.sender);
-        await setLocalPref('labsCustomViews', enabled);
-        setCustomViewsEnabled(enabled);
-        for (const frame of getAppWindows()) {
-          if (frame.isDestroyed() || !isFrameWindow(frame)) continue;
-          if (!enabled && getWindowViewId(frame) !== 'default') {
-            setWindowViewId(frame, 'default');
-            layoutViews(frame);
-          }
-          broadcastState(frame);
-        }
-        railDeps.refreshViewMenu?.();
-        return stateOf(sender);
-      },
-      MACHINE_RAIL.SET_CUSTOM_VIEWS,
-    ),
-  );
-  ipcMain.handle(
-    MACHINE_RAIL.SET_DESKTOP_VIEW,
-    createValidatedHandler(
-      z.object({ viewId: z.string().optional() }).optional(),
-      async (event, data) => {
-        const window = windowOf(event.sender);
-        if (getShownRendererWebContents(window) === event.sender)
-          setDesktopView(window, desktopView(data?.viewId).id);
-        return stateOf(window);
-      },
-      MACHINE_RAIL.SET_DESKTOP_VIEW,
-    ),
-  );
-}
-function setDesktopView(window: BrowserWindowType, viewId: DesktopViewId) {
-  if (!customViewsEnabled() || stateOf(window).pendingId || getWindowViewId(window) === viewId)
-    return;
-  setWindowViewId(window, viewId);
-  layoutViews(window);
-  pushBackdrop(window);
-  broadcastState(window);
-  deps?.refreshViewMenu?.();
-}
-
-export function windowViewOptions(window: BrowserWindowType | null) {
-  if (!customViewsEnabled() || !window || window.isDestroyed() || !isFrameWindow(window))
-    return undefined;
-  return {
-    viewId: getWindowViewId(window),
-    setView(id: DesktopViewId) {
-      if (!window.isDestroyed() && window.isFocused() && !stateOf(window).pendingId)
-        setDesktopView(window, id);
-      else deps?.refreshViewMenu?.();
-    },
-  };
 }

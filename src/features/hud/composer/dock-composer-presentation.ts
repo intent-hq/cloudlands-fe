@@ -4,6 +4,7 @@
  * No store, native or lifetime access: the controller owns those.
  */
 import type { ContextItem } from '$lib/components/chat/input/context-api';
+import { canonicalImageMimeType } from '$lib/components/chat/input/image-attachment-format';
 import type { selectDockComposerEvidence } from '$store/renderer/slices/dock-conversation/dock-conversation-selectors';
 import type {
   DockComposerAlertTarget,
@@ -191,15 +192,26 @@ export function buildDockComposerMedia(input: {
           !recordingImages.has(image.id) ||
           marks.some(({ mark }) => !mark.clipId),
       )
-      .map(({ image, marks }): DockComposerAttachment => ({
-        kind: 'image',
-        id: image.contextItemId,
-        url: local.previews[image.id] ?? '',
-        markCount: marks.length,
-        owner: 'evidence',
-        // No preview yet: explicit pending so presentation never renders an empty image.
-        ...(local.previews[image.id] ? {} : { status: 'placing' as const }),
-      })),
+      .map(({ image, marks }): DockComposerAttachment => {
+        const raw =
+          image.source === 'attachment' && !image.media?.saved
+            ? items.find((entry) => entry.id === image.contextItemId)
+            : undefined;
+        const fallbackUrl =
+          raw?.imageData && raw.imageMimeType
+            ? `data:${canonicalImageMimeType(raw.imageMimeType)};base64,${raw.imageData}`
+            : '';
+        const url = local.previews[image.id] ?? fallbackUrl;
+        return {
+          kind: 'image',
+          id: image.contextItemId,
+          url,
+          markCount: marks.length,
+          owner: 'evidence',
+          // No preview yet: explicit pending so presentation never renders an empty image.
+          ...(url ? {} : { status: 'placing' as const }),
+        };
+      }),
     // One tile per recording, in start order.
     ...view.clips
       .filter((clip) => !clip.discarding)

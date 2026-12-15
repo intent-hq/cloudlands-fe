@@ -63,4 +63,48 @@ describe('content-block helpers', () => {
       getContentBlockFingerprint({ type: 'code', language: 'ts', content: 'const x = 1;' }),
     ).toBe('code:ts:const x = 1;');
   });
+
+  it('memoizes fingerprints per block reference via WeakMap (including null results)', () => {
+    let inputReads = 0;
+    const input = {};
+    Object.defineProperty(input, 'query', {
+      enumerable: true,
+      get() {
+        inputReads += 1;
+        return 'abc';
+      },
+    });
+    const toolBlock: ContentBlock = {
+      type: 'tool_use',
+      name: 'search',
+      input,
+    };
+
+    const first = getContentBlockFingerprint(toolBlock);
+    const second = getContentBlockFingerprint(toolBlock);
+    expect(first).toBe('tool_use:search:{"query":"abc"}');
+    expect(second).toBe(first);
+    expect(inputReads).toBe(1);
+
+    // Distinct object still computes its own fingerprint.
+    const otherToolBlock: ContentBlock = {
+      type: 'tool_use',
+      name: 'search',
+      input: { query: 'xyz' },
+    };
+    expect(getContentBlockFingerprint(otherToolBlock)).toBe('tool_use:search:{"query":"xyz"}');
+
+    // Null fingerprints are cached too.
+    let idReads = 0;
+    const unknownBlock = {
+      type: 'custom_unknown',
+      get id() {
+        idReads += 1;
+        return undefined;
+      },
+    } as unknown as ContentBlock;
+    expect(getContentBlockFingerprint(unknownBlock)).toBeNull();
+    expect(getContentBlockFingerprint(unknownBlock)).toBeNull();
+    expect(idReads).toBe(1);
+  });
 });

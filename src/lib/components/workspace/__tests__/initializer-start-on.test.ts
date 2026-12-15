@@ -47,6 +47,8 @@ const mocks = vi.hoisted(() => {
     principalState: {} as Record<string, unknown>,
     /** The backend's auggie `models.list`; an orchestrator's is empty. */
     backendModels: ['fable-5', 'opus4.6', 'user-picked-model'],
+    availableModelsProviderId: '',
+    localModelEffortLevels: undefined as string[] | undefined,
     remote: {
       supported: true,
       initialAgentPlacement: true,
@@ -198,11 +200,11 @@ vi.mock(
 vi.mock('$store/renderer/slices/model/model-selectors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$store/renderer/slices/model/model-selectors')>()),
   selectAvailableModels: () => mocks.readable([]),
-  selectAvailableModelsProviderId: () => mocks.readable(''),
+  selectAvailableModelsProviderId: () => mocks.readable(mocks.availableModelsProviderId),
   selectSelectedModel: () => mocks.selectedModel$,
   selectProviderModels: () => mocks.configuredModels$,
   selectDefaultReasoningEffort: () => mocks.defaultReasoningEffort$,
-  selectModelEffortLevels: { select: () => undefined },
+  selectModelEffortLevels: { select: () => mocks.localModelEffortLevels },
 }));
 
 vi.mock(
@@ -489,6 +491,8 @@ describe('New Workspace → Start On', () => {
   beforeEach(() => {
     mocks.principalState = withLegacyPrincipal({});
     mocks.backendModels = ['fable-5', 'opus4.6', 'user-picked-model'];
+    mocks.availableModelsProviderId = '';
+    mocks.localModelEffortLevels = undefined;
     vi.clearAllMocks();
     mocks.dispatch.mockImplementation(
       createWorkspaceInitializationDispatchAdapter({
@@ -724,5 +728,46 @@ describe('New Workspace → Start On', () => {
     expect(gone.getAttribute('aria-disabled')).toBe('true');
     expect(gone.textContent).toContain(m.remoteMachines_state_unreachable_label());
     expect(options[0].textContent).toContain(m.layout_daemonStatus_localConnection_label());
+  });
+
+  it('reconciles reasoning effort against the remote machine instead of the local availableModels list', async () => {
+    mocks.availableModelsProviderId = 'auggie';
+    mocks.localModelEffortLevels = ['low', 'high'];
+    mocks.remote.machines = {
+      [MACHINE.id]: {
+        ...MACHINE,
+        capabilities: {
+          providers: [
+            {
+              id: 'auggie',
+              status: 'ready',
+              models: ['fable-5', 'opus4.6'],
+              modelEffortLevels: { 'opus4.6': ['low', 'medium', 'high', 'max'] },
+            },
+          ],
+        },
+      },
+    };
+    const view = await createWith({
+      startOnMachineId: MACHINE.id,
+      selectedReasoningEffort: 'max',
+    });
+    await waitFor(() => expect(screen.getByTestId('picker-machine').textContent).toBe('node-mac'));
+    expect(screen.getByTestId('picker-reasoning').textContent).toBe('max');
+    expect(await submit(view)).toMatchObject({
+      placement: { target: 'remote', checkout: 'isolated', nodeId: 'node-mac' },
+      reasoningEffort: 'max',
+    });
+  });
+
+  it('reconciles older remote machine effort levels against compound-id backend cache rows', async () => {
+    mocks.backendModels = ['auggie:fable-5', 'auggie:opus4.6'];
+    const view = await createWith({
+      startOnMachineId: MACHINE.id,
+      selectedReasoningEffort: 'max',
+    });
+    await waitFor(() => expect(screen.getByTestId('picker-machine').textContent).toBe('node-mac'));
+    await waitFor(() => expect(screen.getByTestId('picker-reasoning').textContent).toBe(''));
+    expect(await submit(view)).not.toHaveProperty('reasoningEffort');
   });
 });

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { Workspace } from '$shared/types';
 import {
   readSkipIsolation,
   resolveSidebarRepositoryDefault,
   type SidebarRepository,
 } from '../sidebar-repository-default';
+
+const wsId = (id: string) => id as Workspace['id'];
 
 const clone = '/workspaces/ideate-future/intent';
 
@@ -179,6 +182,86 @@ describe('resolveSidebarRepositoryDefault', () => {
       repoPath: '/repos/tools',
       repoType: 'local',
       githubUrl: '',
+    });
+  });
+
+  it('turns a legacy imported Direct workspace without worktreePath into a GitHub pick and clears skipIsolation', () => {
+    const importedPath = '/Users/me/intent/workspaces/ws-imported/ios';
+    const group = githubGroup({
+      name: 'ios',
+      repoPath: importedPath,
+      workspaces: [
+        {
+          id: wsId('ws-imported'),
+          repositoryPath: importedPath,
+          checkoutMode: 'direct',
+        },
+      ],
+    });
+    expect(
+      resolveSidebarRepositoryDefault(group, {
+        repoPath: importedPath,
+        repoType: 'local',
+        skipIsolation: true,
+      }),
+    ).toMatchObject({
+      repoPath: 'intent-hq/ios',
+      repoType: 'github',
+      githubUrl: 'https://github.com/intent-hq/ios',
+      skipIsolation: false,
+    });
+  });
+
+  it('preserves user-owned isNewRepo Direct checkout and persisted skipIsolation', () => {
+    const userRepo = '/Users/me/code/my-app';
+    const group = githubGroup({
+      name: 'my-app',
+      repoPath: userRepo,
+      workspaces: [
+        {
+          id: wsId('ws-new-repo'),
+          repositoryPath: userRepo,
+          worktreePath: userRepo,
+          checkoutMode: 'direct',
+        },
+      ],
+    });
+    expect(
+      resolveSidebarRepositoryDefault(group, {
+        skipIsolation: true,
+      }),
+    ).toMatchObject({
+      repoPath: userRepo,
+      repoType: 'local',
+      skipIsolation: true,
+    });
+  });
+
+  it('does not prefill a non-GitHub imported workspace checkout or keep skipIsolation on it', () => {
+    const importedPath = '/Users/me/intent/workspaces/ws-imported/private-ios';
+    const group: SidebarRepository = {
+      isGithub: false,
+      name: 'private-ios',
+      repoPath: importedPath,
+      workspaces: [
+        {
+          id: wsId('ws-imported'),
+          repositoryPath: importedPath,
+          checkoutMode: 'direct',
+        },
+      ],
+    };
+    expect(
+      resolveSidebarRepositoryDefault(group, {
+        repoPath: importedPath,
+        repoType: 'local',
+        skipIsolation: true,
+      }),
+    ).toMatchObject({
+      repoPath: '',
+      repoType: 'local',
+      skipIsolation: false,
+      isValidPath: false,
     });
   });
 });

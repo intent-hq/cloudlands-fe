@@ -15,6 +15,10 @@
     readSkipIsolation,
     resolveSidebarRepositoryDefault,
   } from './initializer/sidebar-repository-default';
+  import {
+    type WorkspaceCheckoutPaths,
+    isOwnedOrDaemonManagedRepoPath,
+  } from './initializer/recent-repo-display';
   import { tick, untrack, onMount, onDestroy } from 'svelte';
   import {
     type InitialRepoInfo,
@@ -213,7 +217,7 @@
   import { store as appStore } from '$store/renderer/store';
   import { m } from '$shared/paraglide/messages.js';
   import { hasBlockingAttachments, type ContextItem } from '$lib/components/chat/input/context-api';
-  import { isRemoteBackend } from '$lib/components/chat/input/attachment-placement';
+  import { canUseHostFilePaths } from '$lib/components/chat/input/attachment-placement';
   import { splitDroppedItems } from '$lib/utils/drop-split';
   import {
     imageFilesToContextItems,
@@ -579,20 +583,22 @@
   const defaultParentPath$ = selectWorkspaceInitializerDefaultParentPath();
   const pendingGitHubPrefill$ = selectWorkspaceInitializerPendingGitHubPrefill();
 
+  const sidebarRepo = untrack(() =>
+    defaultToSidebarRepository &&
+    !initialRepo &&
+    !hasWorkspacePrefillData({ repositoryOnly: true }) &&
+    !$pendingGitHubPrefill$
+      ? selectHomeWorkspaceRepository.select(appStore.state)
+      : undefined,
+  );
   const savedState = untrack(() => {
     const saved = $compactFormState$;
-    if (
-      !defaultToSidebarRepository ||
-      initialRepo ||
-      hasWorkspacePrefillData({ repositoryOnly: true }) ||
-      $pendingGitHubPrefill$
-    )
-      return saved;
-    return resolveSidebarRepositoryDefault(
-      selectHomeWorkspaceRepository.select(appStore.state),
-      saved,
-    );
+    if (!sidebarRepo) return saved;
+    return resolveSidebarRepositoryDefault(sidebarRepo, saved);
   });
+  const sidebarClearedOwnedSelection = untrack(
+    () => !!sidebarRepo && savedState !== $compactFormState$ && !savedState?.repoPath,
+  );
   const savedAgentSettings = $compactFormState$ ?? $lastSubmittedAgent$;
 
   // Form state - initialize from saved state if available
@@ -1156,10 +1162,28 @@
     plainFolderPick = { path, kind: 'existing' };
   }
 
+  function isBlockedLocalRepoSelection(
+    type: string | undefined,
+    path: string | undefined,
+  ): boolean {
+    if ((type && type !== 'local') || !path) return false;
+    const workspaces: WorkspaceCheckoutPaths[] = [
+      ...(appStore.state?.workspace?.workspaces &&
+      typeof selectPlainFolderWorkspaceItems.select === 'function'
+        ? selectPlainFolderWorkspaceItems.select(appStore.state)
+        : []),
+      ...(sidebarRepo?.workspaces ?? []),
+    ];
+    return isOwnedOrDaemonManagedRepoPath(path, workspaces);
+  }
+
   $effect(() => {
     if (!$workspaceInitializerHydrated$ || didApplyHydratedCompactState) return;
     if ($compactFormState$) {
-      if (!repoPath) applyCompactFormState($compactFormState$);
+      const savedBlocked =
+        sidebarClearedOwnedSelection ||
+        isBlockedLocalRepoSelection($compactFormState$.repoType, $compactFormState$.repoPath);
+      if (!repoPath && !savedBlocked) applyCompactFormState($compactFormState$);
       else applyAgentSettings($compactFormState$);
     } else if ($lastSubmittedAgent$) {
       applyAgentSettings($lastSubmittedAgent$);
@@ -1245,27 +1269,36 @@
   $effect(() => {
     const lastSelectedRepo = $lastSelectedRepo$;
     const recentRepos = $recentRepos$;
+    const usableLastSelectedRepo =
+      !sidebarClearedOwnedSelection &&
+      lastSelectedRepo &&
+      !isBlockedLocalRepoSelection(lastSelectedRepo.type, lastSelectedRepo.path)
+        ? lastSelectedRepo
+        : null;
+    const usableRecentRepos = sidebarClearedOwnedSelection
+      ? []
+      : recentRepos.filter((repo) => !isBlockedLocalRepoSelection(repo.type, repo.path));
     const hydrationAction = getLastSelectedRepoHydrationAction({
       isHydrated: $workspaceInitializerHydrated$,
       alreadyHandled: didApplyHydratedLastSelectedRepo,
       hasPrefillData: hasInitialPrefillData,
       isFormPersistenceEnabled: debugConfig.get('enableFormPersistence'),
       currentRepoPath: repoType === 'gitlab' ? 'gitlab' : repoPath,
-      hasLastSelectedRepo: !!lastSelectedRepo,
-      recentRepos,
+      hasLastSelectedRepo: !!usableLastSelectedRepo,
+      recentRepos: usableRecentRepos,
       canCreateMember: $currentHostRole$ === 'member' && $canCreateWorkspace$,
     });
 
     if (hydrationAction === 'wait') return;
 
     didApplyHydratedLastSelectedRepo = true;
-    if (hydrationAction === 'restore' && lastSelectedRepo?.plainFolder) {
-      void restoreRememberedPlainFolder(lastSelectedRepo.path);
-    } else if (hydrationAction === 'restore' && lastSelectedRepo) {
-      applyLastSelectedRepo(lastSelectedRepo);
-    } else if (hydrationAction === 'restore-recent' && recentRepos.length > 0) {
+    if (hydrationAction === 'restore' && usableLastSelectedRepo?.plainFolder) {
+      void restoreRememberedPlainFolder(usableLastSelectedRepo.path);
+    } else if (hydrationAction === 'restore' && usableLastSelectedRepo) {
+      applyLastSelectedRepo(usableLastSelectedRepo);
+    } else if (hydrationAction === 'restore-recent' && usableRecentRepos.length > 0) {
       // Fall back to the most recently used repository
-      applyLastSelectedRepo(mapRecentRepoToSelection(recentRepos[0]));
+      applyLastSelectedRepo(mapRecentRepoToSelection(usableRecentRepos[0]));
     } else if (hydrationAction === 'create-member-default') {
       // Ordinary editable New selection, under the member's local default.
       // Workspace and agent IDs still come only from the daemon's create reply.
@@ -3282,10 +3315,10 @@
 
     if (folderFiles.length > 0) {
       // Folders are path-only references — the agent reads them off the
-      // host filesystem, which a remote daemon cannot do. Any folder in the
-      // drop rejects the WHOLE drop when remote (files included). Mirrors
-      // OnboardingPromptStep's folder-drop behavior.
-      if (isRemoteBackend()) {
+      // host filesystem, which remote daemons and orchestrators cannot do.
+      // Any folder in the drop rejects the WHOLE drop when host paths are
+      // unavailable (files included). Mirrors OnboardingPromptStep's behavior.
+      if (!canUseHostFilePaths()) {
         notify.error(m.chat_richInput_folderDropRemote_error());
         return;
       }

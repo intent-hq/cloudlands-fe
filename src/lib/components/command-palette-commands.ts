@@ -14,9 +14,9 @@ import {
   faWandMagicSparkles,
 } from '@fortawesome/free-solid-svg-icons';
 import { m } from '$shared/paraglide/messages.js';
-import { desktopViews } from '$shared/desktop-views';
+import { desktopShells } from '$shared/desktop-views';
 
-export const viewCommands = desktopViews.flatMap((view) =>
+export const viewCommands = desktopShells.flatMap((view) =>
   view.commands
     ? (['toggle', 'open'] as const).map((action) => ({
         id: `${action}-${view.id}`,

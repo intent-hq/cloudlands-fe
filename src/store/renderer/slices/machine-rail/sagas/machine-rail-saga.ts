@@ -1,3 +1,4 @@
+import { syncAppShell } from '$features/desktop-views/app-shell';
 /**
  * Machine Rail Saga
  *
@@ -11,9 +12,18 @@ import { takeLatestFromSelector, type SelectorChannelPayload } from '@themislib/
 import { buffers, eventChannel, type EventChannel } from 'redux-saga';
 import { call, fork, put, select, take, takeEvery, takeLatest } from 'typed-redux-saga';
 
+import { selectCurrentConnectionId } from '$store/renderer/slices/connections/connections-selectors';
+import {
+  benchReportRequested,
+  benchLabelRequested,
+  benchRenameRequested,
+} from '../machine-rail-slice';
+import { deliverBenchCommand } from '$features/bench/bench-bridge';
+import type { BenchFrameCommand } from '$shared/types/bench';
 import { startSplashGate } from '$features/backend/splash-gate';
 import { notify } from '$lib/components/patterns/notify';
 import { createLogger } from '$lib/utils/client-logger';
+import { setInstalledViews } from '$shared/desktop-views';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { m } from '$shared/paraglide/messages.js';
 import { getLocale } from '$shared/paraglide/runtime.js';
@@ -36,6 +46,7 @@ import { selectConnectionRecoveryTarget } from '../../connections/connections-se
 import { selectDaemonHealth } from '../../daemon-health/daemon-health-selectors';
 import type { DaemonHealth } from '../../daemon-health/daemon-health-types';
 import {
+  selectBenchView,
   selectIsRailMachineShown,
   selectMachineRailEnabled,
   selectMachineRailShown,
@@ -99,10 +110,17 @@ const railRequests = {
     (await requireApi().invoke(MACHINE_RAIL.SET_ENABLED, { enabled })) as MachineRailState,
 };
 
+// A selector can resolve the new view synchronously when the action lands.
+function* publishRailState(state: MachineRailState) {
+  setInstalledViews(state.customViews ? (state.installedViews ?? []) : []);
+  syncAppShell(state);
+  yield* put(machineRailStateReceived(state));
+}
+
 function* request(send: () => Promise<MachineRailState>) {
   try {
     const state = yield* call(send);
-    yield* put(machineRailStateReceived(state));
+    yield* publishRailState(state);
   } catch (error) {
     logger.warn('machine rail request failed', error);
     yield* call(notify.error, m.machineRail_requestFailed_error());
@@ -144,7 +162,11 @@ async function reportPainted(): Promise<void> {
 
 function* shownWorker({ payload: shown }: SelectorChannelPayload<boolean>) {
   yield* call(toggleRootAttribute, MACHINE_HIDDEN_ATTRIBUTE, !shown);
-  if (!shown || !(yield* select(selectMachineRailEnabled.select))) return;
+  if (
+    !shown ||
+    (!(yield* select(selectMachineRailEnabled.select)) && !(yield* select(selectBenchView.select)))
+  )
+    return;
   yield* call(reportShownWorkspace);
   yield* call(reportPainted);
 }
@@ -394,7 +416,7 @@ function* mirrorPopupCommands(channel: EventChannel<FrameRailPopupCommand>) {
 function* mirrorPushes(channel: EventChannel<MachineRailState>) {
   while (true) {
     const state = yield* take(channel);
-    yield* put(machineRailStateReceived(state));
+    yield* publishRailState(state);
   }
 }
 
@@ -402,6 +424,52 @@ export function* machineRailSaga() {
   // The rail needs main-owned views: it exists in the desktop app only.
   if (!getApi()?.on) return;
 
+  yield* takeEvery(benchRenameRequested, function* ({ payload: [id, workspaceId, title, source] }) {
+    if (source !== (yield* select(selectCurrentConnectionId.select))) return;
+    try {
+      const saved = yield* call(async () =>
+        getApi()?.invoke(IPC_CHANNELS.CONNECTIONS.BENCH_RENAME, { id, workspaceId, title }),
+      );
+      if (!saved) throw new Error('Workspace rename failed');
+    } catch {
+      notify.error(m.workspace_client_updateFailed_error());
+    }
+  });
+  const commands = eventChannel<BenchFrameCommand>((emit) => {
+    const api = getApi();
+    if (!api?.on) return () => {};
+    const channel = IPC_CHANNELS.MACHINE_RAIL.BENCH_COMMAND;
+    const id = api.on(channel, (command: BenchFrameCommand) => emit(command));
+    return () => api.offById(channel, id);
+  }, buffers.expanding<BenchFrameCommand>());
+  yield* fork(function* () {
+    try {
+      while (true) {
+        void deliverBenchCommand(yield* take(commands)).catch((error) =>
+          logger.warn('Bench sidebar navigation failed', error),
+        );
+      }
+    } finally {
+      commands.close();
+    }
+  });
+  yield* takeEvery(benchReportRequested, function* ({ payload: [report] }) {
+    try {
+      yield* call(async () => getApi()?.invoke(IPC_CHANNELS.MACHINE_RAIL.BENCH_REPORT, report));
+    } catch {
+      /* The frame may have closed. */
+    }
+  });
+  yield* takeEvery(benchLabelRequested, function* ({ payload: [id, workspaceId, label] }) {
+    try {
+      const saved = yield* call(async () =>
+        getApi()?.invoke(IPC_CHANNELS.CONNECTIONS.BENCH_SET_LABEL, { id, workspaceId, label }),
+      );
+      if (!saved) throw new Error('Label update failed');
+    } catch {
+      notify.error(m.workspace_client_updateFailed_error());
+    }
+  });
   yield* takeLatestFromSelector(selectIsRailMachineShown, shownWorker);
   yield* takeLatestFromSelector(selectRailBackdropInputs, backdropWorker);
   yield* takeLatest(createScrimChannel(), scrimWorker);
@@ -435,7 +503,7 @@ export function* machineRailSaga() {
   yield* fork(reportReady);
   try {
     const state = yield* call(railRequests.getState);
-    yield* put(machineRailStateReceived(state));
+    yield* publishRailState(state);
   } catch (error) {
     logger.warn('machine rail state read failed', error);
   }

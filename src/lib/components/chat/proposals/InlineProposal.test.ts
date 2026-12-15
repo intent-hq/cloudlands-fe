@@ -395,6 +395,61 @@ describe('InlineProposal', () => {
     );
   });
 
+  it.each(['applied', 'dismissed', 'notResolved', 'launch-failed', 'wrong-origin', 'failed'])(
+    'only opens a locally approved Bench workspace on success (%s)',
+    async (outcome) => {
+      const id = 'bench-create';
+      if (outcome === 'applied') state.lifecycle = { [id]: { status: 'idle', completedAt: 5 } };
+      const proposal = makeWorkspaceProposal(id);
+      proposal.preview.applyLabel = 'Create workspace';
+      state.pendingProposals = [{ proposalId: id, messageId: 'message-inline' }];
+      const open = vi.fn();
+      render(InlineProposal, {
+        props: {
+          agentId: AGENT_ID,
+          workspaceId: '__chief__',
+          messageId: 'message-inline',
+          proposal,
+        },
+        context: new Map([['bench-workspace-created', () => open]]),
+      });
+      await fireEvent.click(await screen.findByRole('button', { name: /^Create workspace/ }));
+      const key = getCardProposalId(proposal, AGENT_ID, 'message-inline');
+      state.lifecycle = {
+        [key]: {
+          status:
+            outcome === 'notResolved'
+              ? 'idle'
+              : outcome === 'dismissed' || outcome === 'failed'
+                ? outcome
+                : 'applied',
+          completedAt: 10,
+          result: {
+            workspaceId: 'created',
+            ...(outcome === 'launch-failed'
+              ? { launchError: 'Unavailable' }
+              : {
+                  proposalOrigin:
+                    outcome === 'wrong-origin'
+                      ? { proposalId: 'different', outcome: 'applied' }
+                      : { proposalId: id, outcome },
+                }),
+          },
+        },
+      };
+      notifySubscribers();
+      await tick();
+      // A later refresh must not reuse the original navigation intent.
+      state.lifecycle = {
+        [key]: { status: 'applied', completedAt: 20, result: { workspaceId: 'later' } },
+      };
+      notifySubscribers();
+      await tick();
+      if (outcome === 'applied') expect(open).toHaveBeenCalledExactlyOnceWith('created');
+      else expect(open).not.toHaveBeenCalled();
+    },
+  );
+
   it('renders an applied workspace outcome with a link to the created workspace', async () => {
     const proposal = makeWorkspaceProposal('tool-applied');
     state.pendingProposals = [{ proposalId: 'tool-applied', messageId: 'message-inline' }];

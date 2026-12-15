@@ -4,6 +4,7 @@ import type { RemoteMachine } from '$shared/types/remote-machines';
 import { buildMachineModelGroups } from '$lib/components/chat/input/model-picker-groups';
 import {
   isRemoteRefSignedOut,
+  machineReportedModelEffortLevels,
   machineReportedModelLabel,
   machineReportFreshness,
   machineReportedModels,
@@ -237,6 +238,49 @@ describe('orchestratorCatalogModels', () => {
     ]);
   });
 
+  it("carries each model's first machine-reported effortLevels", () => {
+    const first = machine({
+      capabilities: {
+        providers: [
+          {
+            id: 'antigravity',
+            status: 'signed-in',
+            models: ['gemini-4-neon', 'gemini-4-carbon'],
+            modelLabels: { 'gemini-4-neon': 'Gemini 4 Neon' },
+            modelEffortLevels: { 'gemini-4-neon': ['low', 'medium', 'high'] },
+          },
+        ],
+      },
+    });
+    const second = machine({
+      capabilities: {
+        providers: [
+          {
+            id: 'antigravity',
+            status: 'signed-in',
+            models: ['gemini-4-neon', 'gemini-4-carbon'],
+            modelEffortLevels: {
+              'gemini-4-neon': ['low', 'max'],
+              'gemini-4-carbon': ['medium', 'high'],
+            },
+          },
+        ],
+      },
+    });
+    expect(orchestratorCatalogModels([first, second], 'antigravity', now)).toEqual([
+      {
+        value: 'gemini-4-neon',
+        label: 'Gemini 4 Neon',
+        data: { effortLevels: ['low', 'medium', 'high'] },
+      },
+      {
+        value: 'gemini-4-carbon',
+        label: 'gemini-4-carbon',
+        data: { effortLevels: ['medium', 'high'] },
+      },
+    ]);
+  });
+
   it('skips a revoked machine, an old or missing report, and a provider not installed there', () => {
     const revoked = machine({ state: 'revoked' });
     const old = machine({ observedAt: '2026-10-01T00:00:00Z' });
@@ -311,6 +355,42 @@ describe('buildMachineModelGroups', () => {
       'Opus 5.5',
       'fallback',
       'Only On Machine',
+    ]);
+  });
+
+  it('attaches machine modelEffortLevels, preferring machine levels over backend catalog', () => {
+    const m = machine({
+      capabilities: {
+        providers: [
+          {
+            id: 'claude-code',
+            status: 'signed-in',
+            models: ['opus', 'sonnet', 'haiku'],
+            modelLabels: { haiku: 'Haiku' },
+            modelEffortLevels: {
+              opus: ['low', 'medium', 'high', 'max'],
+              haiku: ['low', 'high'],
+            },
+          },
+        ],
+      },
+    });
+    const [claude] = buildMachineModelGroups({
+      machine: m,
+      providerRefs: ['claude-code'],
+      groupLabel: (ref) => ref,
+      catalogModels: {
+        'claude-code': [
+          { value: 'opus', label: 'Opus 5.5', data: { effortLevels: ['low', 'high'] } },
+          { value: 'sonnet', label: 'Sonnet 5.5', data: { effortLevels: ['medium', 'high'] } },
+        ],
+      },
+      catalogProfiles: [],
+    });
+    expect(claude.options.map((option) => [option.value, option.data?.effortLevels])).toEqual([
+      ['opus', ['low', 'medium', 'high', 'max']],
+      ['sonnet', ['medium', 'high']],
+      ['haiku', ['low', 'high']],
     ]);
   });
 
@@ -810,5 +890,41 @@ describe('machineReportedModelLabel', () => {
   it('is undefined without a machine or report', () => {
     expect(machineReportedModelLabel(null, 'claude-code', 'opus')).toBeUndefined();
     expect(machineReportedModelLabel(machine(), 'claude-code', 'opus')).toBeUndefined();
+  });
+});
+
+describe('machineReportedModelEffortLevels', () => {
+  const reported = (levels: string[]) =>
+    machine({
+      capabilities: {
+        providers: [
+          {
+            id: 'antigravity',
+            status: 'signed-in',
+            models: ['gemini-4-neon'],
+            modelEffortLevels: { 'gemini-4-neon': levels },
+          },
+        ],
+      },
+    });
+
+  it('reads effort levels for a model on the machine, resolving profiles via base provider', () => {
+    const m = reported(['low', 'medium', 'high']);
+    expect(machineReportedModelEffortLevels(m, 'antigravity', 'gemini-4-neon')).toEqual([
+      'low',
+      'medium',
+      'high',
+    ]);
+    expect(machineReportedModelEffortLevels(m, 'antigravity@p-work', 'gemini-4-neon')).toEqual([
+      'low',
+      'medium',
+      'high',
+    ]);
+    expect(machineReportedModelEffortLevels(m, 'codex', 'gemini-4-neon')).toBeUndefined();
+  });
+
+  it('is undefined without a machine, report, or levels for that model', () => {
+    expect(machineReportedModelEffortLevels(null, 'antigravity', 'gemini-4-neon')).toBeUndefined();
+    expect(machineReportedModelEffortLevels(machine(), 'claude-code', 'opus')).toBeUndefined();
   });
 });

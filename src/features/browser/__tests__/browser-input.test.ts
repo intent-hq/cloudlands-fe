@@ -351,4 +351,56 @@ describe('runInputAction', () => {
       ).rejects.toMatchObject({ errorCode: code });
     });
   });
+
+  describe('host-isolated keyTarget (webview guests)', () => {
+    it('routes type, clear, insert, and press through keyTarget instead of CDP Input key commands', async () => {
+      const cdp = fakeCdp([{ status: 'ok' }, { status: 'ok' }]);
+      const keys: Array<{ key: string; modifiers: string[]; text?: string }> = [];
+      const inserted: string[] = [];
+      let selectAllCalls = 0;
+      const keyTarget = {
+        sendKey: async (key: string, modifiers: readonly string[], text?: string) => {
+          keys.push({ key, modifiers: [...modifiers], ...(text !== undefined ? { text } : {}) });
+        },
+        insertText: async (text: string) => {
+          inserted.push(text);
+        },
+        selectAll: async () => {
+          selectAllCalls++;
+        },
+      };
+
+      await runInputAction(
+        cdp.send,
+        { action: 'type', selector: '#in', text: 'Hi', clear: true },
+        'linux',
+        1,
+        keyTarget,
+      );
+      await runInputAction(
+        cdp.send,
+        { action: 'type', selector: '#in', text: '!', mode: 'insert' },
+        'linux',
+        1,
+        keyTarget,
+      );
+      await runInputAction(
+        cdp.send,
+        { action: 'press', key: 'Enter', modifiers: ['ControlOrMeta'] },
+        'darwin',
+        1,
+        keyTarget,
+      );
+
+      expect(cdp.input()).toEqual([]);
+      expect(selectAllCalls).toBe(1);
+      expect(inserted).toEqual(['!']);
+      expect(keys).toEqual([
+        { key: 'Backspace', modifiers: [] },
+        { key: 'H', modifiers: ['Shift'], text: 'H' },
+        { key: 'i', modifiers: [], text: 'i' },
+        { key: 'Enter', modifiers: ['Meta'] },
+      ]);
+    });
+  });
 });

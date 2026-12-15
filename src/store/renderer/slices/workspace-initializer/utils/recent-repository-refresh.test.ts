@@ -8,6 +8,8 @@ import {
   recentRepositoryOriginPaths,
 } from './recent-repository-refresh';
 
+const wsId = (id: string) => id as Workspace['id'];
+
 const ownedCheckout = (overrides: Partial<Workspace> = {}) =>
   ({
     id: 'ws-owned',
@@ -21,7 +23,7 @@ const ownedCheckout = (overrides: Partial<Workspace> = {}) =>
   }) as Workspace;
 
 const localCopy = {
-  ...ownedCheckout({ id: 'ws-local', repositoryPath: '/src/local', repositoryName: 'local' }),
+  ...ownedCheckout({ id: wsId('ws-local'), repositoryPath: '/src/local', repositoryName: 'local' }),
   worktreePath: '/worktrees/local',
 };
 
@@ -32,7 +34,7 @@ const localCheckout = (overrides: Record<string, unknown>) =>
 describe('recentRepositoryOriginPaths', () => {
   it('bounds probes to local, non-daemon-managed repository paths', () => {
     const remote = ownedCheckout({
-      id: 'ws-remote',
+      id: wsId('ws-remote'),
       repositoryPath: '/remote/repo',
       worktreePath: '/remote/worktree',
       isRemote: true,
@@ -82,6 +84,38 @@ describe('aggregateRecentRepositories', () => {
     ).toMatchObject([
       { path: 'octo/gamma', type: 'github', owner: 'octo', name: 'gamma' },
       { path: '/src/local', type: 'local', name: 'local' },
+    ]);
+  });
+
+  it('excludes legacy imported Direct checkouts from local suggestions while keeping user-owned Direct repos', () => {
+    const importedLegacy = ownedCheckout({
+      id: wsId('ws-imported'),
+      repositoryPath: '/Users/me/intent/workspaces/ws-imported/ios',
+      worktreePath: undefined,
+      checkoutMode: 'direct',
+      repositoryOwner: 'intent-hq',
+      repositoryName: 'ios',
+      updatedAt: '2026-02-03T00:00:00Z',
+    });
+    const userNewRepo = ownedCheckout({
+      id: wsId('ws-user-direct'),
+      repositoryPath: '/Users/me/code/my-app',
+      worktreePath: '/Users/me/code/my-app',
+      checkoutMode: 'direct',
+      repositoryOwner: undefined,
+      repositoryName: 'my-app',
+      updatedAt: '2026-02-02T00:00:00Z',
+    });
+    expect(
+      aggregateRecentRepositories(
+        [{ path: '/Users/me/intent/workspaces/ws-imported/ios', type: 'local', name: 'ios' }],
+        [importedLegacy, userNewRepo],
+        [],
+        new Map(),
+      ),
+    ).toMatchObject([
+      { path: 'intent-hq/ios', type: 'github', owner: 'intent-hq', name: 'ios' },
+      { path: '/Users/me/code/my-app', type: 'local', name: 'my-app' },
     ]);
   });
 

@@ -13,10 +13,12 @@
    */
   import { onMount } from 'svelte';
   import MachineRailStrip from '$features/machine-rail/MachineRailStrip.svelte';
+  import FrameBenchSidebar from '$features/desktop-views/InstalledSidebar.svelte';
   import { WINDOW_TITLEBAR_HEIGHT_PX } from '$lib/components/layout/titlebar-geometry';
   import { applyLanguagePreference, getActiveLocale } from '$lib/i18n/locale';
   import { Screen } from '$lib/components/patterns/screen';
   import type { FrameBridge } from '$shared/frame-route';
+  import type { FrameBenchAction, FrameBenchSnapshot } from '$shared/types/bench';
   import {
     MACHINE_RAIL_MAX_SCRIMS,
     MACHINE_RAIL_WIDTH_PX,
@@ -28,10 +30,12 @@
 
   let backdrop = $state<MachineRailBackdrop | null>(null);
   let rail = $state<FrameRailSnapshot | null>(null);
+  let bench = $state<FrameBenchSnapshot | null>(null);
   let activeLocale = $state(getActiveLocale());
   let strip: { resetPointerState(): void } | undefined = $state();
   let backdropPushed = false;
   let railPushed = false;
+  let benchPushed = false;
   let appliedThemeVarKeys: string[] = [];
 
   const hasScrim = $derived((backdrop?.scrims?.length ?? 0) > 0);
@@ -95,6 +99,10 @@
       railPushed = true;
       rail = next;
     });
+    const offBench = bridge.onBench((next) => {
+      benchPushed = true;
+      bench = next;
+    });
     void bridge
       .getBackdrop()
       .then((initial) => {
@@ -110,6 +118,12 @@
         if (!railPushed && initial) rail = initial;
       })
       .catch(() => {});
+    void bridge
+      .getBench()
+      .then((initial) => {
+        if (!benchPushed && initial) bench = initial;
+      })
+      .catch(() => {});
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') handleEscape();
     };
@@ -118,6 +132,7 @@
       window.removeEventListener('keydown', onKeyDown);
       offBackdrop();
       offRail();
+      offBench();
     };
   });
 
@@ -188,6 +203,12 @@
       .catch(() => {});
   }
 
+  function handleBenchAction(action: FrameBenchAction) {
+    void getBridge()
+      ?.benchAction(action)
+      .catch(() => {});
+  }
+
   function handleEscape() {
     const bridge = getBridge();
     if (!bridge) return;
@@ -206,7 +227,23 @@
   >
     <span style:background-color={backdrop?.tint ?? 'transparent'}></span>
   </div>
-  {#if rail?.shown}
+  {#if bench?.shown}
+    <div class="relative z-10 h-full w-fit" data-testid="frame-bench-host">
+      {#key activeLocale}
+        <FrameBenchSidebar bridge={getBridge()} snapshot={bench} onAction={handleBenchAction} />
+      {/key}
+      {#each Array.from({ length: MACHINE_RAIL_MAX_SCRIMS }) as _, index (index)}
+        {@const scrim = backdrop?.scrims?.[index]}
+        <div
+          class="frame-rail-scrim"
+          style:background-color={scrim ?? 'transparent'}
+          data-open={scrim ? '' : undefined}
+          data-reduced-motion={backdrop?.reducedMotion || undefined}
+          aria-hidden="true"
+        ></div>
+      {/each}
+    </div>
+  {:else if rail?.shown}
     <!-- svelte-ignore a11y_no_static_element_interactions (outside-click dismissal across WebContents boundary) -->
     <div
       class="relative z-10 flex h-full flex-col bg-transparent"

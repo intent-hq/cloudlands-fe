@@ -27,6 +27,11 @@ import { currentDockServerCapabilities } from '../dock-conversation-selectors';
 import { store } from '$store/renderer/store';
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
 import { serializeDraftAttachments } from '$lib/components/chat/chat-draft-attachments';
+import {
+  editableImageMimeType,
+  imageAttachmentName,
+} from '$lib/components/chat/input/image-attachment-format';
+import { base64ToBlob } from '$lib/utils/image-actions';
 import { selectComposerContextItems } from '../../transient-ui/transient-ui-selectors';
 import { getPrincipalActionContext } from '../../principal/principal-context';
 import type { DockSavedMedia } from '$shared/dock-media-edit';
@@ -61,6 +66,7 @@ import {
   dockMediaEditorOpenRequested,
   dockMediaEditSaveRequested,
   dockMediaEditSaveSettled,
+  dockEvidenceImageCaptured,
   dockEvidenceMediaChanged,
   dockEvidenceImageRemoveRequested,
   dockEvidenceClipRemoveRequested,
@@ -518,11 +524,97 @@ function* openEditorWith(
   let row = [...(evidence?.images ?? []), ...(evidence?.clips ?? [])].find(
     (item) => item.id === logicalId,
   );
-  if (!evidence || !row || row.mediaError) return;
-  let item = selectComposerContextItems
-    .select(store.state, workspaceId, agentId)
-    .find((item) => item.id === row!.contextItemId);
-  if (!item) return;
+  if (row?.mediaError) return;
+  const rowContextItemId = row?.contextItemId;
+  let item = rowContextItemId
+    ? selectComposerContextItems
+        .select(store.state, workspaceId, agentId)
+        .find((entry) => entry.id === rowContextItemId)
+    : undefined;
+  if (!row) {
+    const attached = selectComposerContextItems
+      .select(store.state, workspaceId, agentId)
+      .find((entry) => entry.id === logicalId);
+    const imageData = attached?.imageData;
+    const mimeType = imageData ? editableImageMimeType(attached.imageMimeType) : undefined;
+    const draft = getItem(
+      store.state.dockConversation.drafts,
+      JSON.stringify([workspaceId, agentId]),
+    );
+    if (!imageData || !mimeType || !draft?.restored) return;
+    const bitmap = yield* call(() => createImageBitmap(base64ToBlob(imageData, mimeType)));
+    const { width, height } = bitmap;
+    bitmap.close();
+    if (!width || !height || !current()) return;
+    mark('beforePlace');
+    const placed = yield* call(
+      placeDockMediaImage,
+      workspaceId,
+      imageAttachmentName(mimeType, `capture-original-${crypto.randomUUID()}`),
+      { data: imageData, mimeType },
+      binding,
+    );
+    if (!current()) return;
+    const liveItems = selectComposerContextItems.select(store.state, workspaceId, agentId);
+    const liveItem = liveItems.find((entry) => entry.id === logicalId);
+    if (
+      !liveItem ||
+      liveItem.imageData !== imageData ||
+      liveItem.imageMimeType !== attached.imageMimeType ||
+      evidenceOf(workspaceId, agentId)?.images.some((entry) => entry.contextItemId === logicalId)
+    )
+      return;
+    const source = DockMediaSourceSchema.parse({
+      id: crypto.randomUUID(),
+      revision: 0,
+      kind: 'screenshot',
+      attachmentId: placed.attachmentId,
+      path: placed.path,
+      durationMs: 0,
+      width,
+      height,
+      audio: 'none',
+      visuals: 'clean',
+      batches: dockMediaCaptureBatches([], 0),
+      capturedMarks: [],
+    });
+    store.dispatch(
+      setComposerContextItems(
+        workspaceId,
+        agentId,
+        liveItems.map((entry) =>
+          entry.id === logicalId
+            ? {
+                ...entry,
+                attachmentId: source.attachmentId,
+                path: source.path,
+                attachmentMimeType: placed.mimeType ?? mimeType,
+                attachmentSize: placed.size,
+                placementStatus: 'placed' as const,
+              }
+            : entry,
+        ),
+      ),
+    );
+    store.dispatch(
+      dockEvidenceImageCaptured(workspaceId, agentId, {
+        id: logicalId,
+        contextItemId: logicalId,
+        width,
+        height,
+        displayScale: 1,
+        capturedAt: new Date().toISOString(),
+        source: 'attachment',
+        media: { source, saved: null, transcript: null },
+      }),
+    );
+    evidence = evidenceOf(workspaceId, agentId);
+    row = evidence?.images.find((entry) => entry.id === logicalId);
+    item = selectComposerContextItems
+      .select(store.state, workspaceId, agentId)
+      .find((entry) => entry.id === logicalId);
+  }
+  if (!evidence || !row || !item) return;
   if (!row.media && 'width' in row && item.imageData && item.imageMimeType) {
     const before = JSON.stringify(row),
       pixels = item.imageData,

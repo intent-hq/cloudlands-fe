@@ -1,11 +1,22 @@
 <script lang="ts" module>
   import { Button } from '$lib/components/ui/button';
   let chiefMountCount = 0;
+  import { SvelteSet } from 'svelte/reactivity';
+  import { safeLocalStorage } from '$lib/utils/safe-storage';
 </script>
 
 <script lang="ts">
+  import { useDesktopView } from '$features/desktop-views/context';
   import { onDestroy, type Snippet } from 'svelte';
-  import { faChevronDown, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
+  const readView = useDesktopView();
+  const benchWindow = $derived(readView().shell === 'bench');
+  import {
+    faChevronDown,
+    faPlus,
+    faRotateLeft,
+    faTrash,
+    faXmark,
+  } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import { m } from '$shared/paraglide/messages.js';
@@ -130,6 +141,34 @@
   // ChatPanel prop/key expressions re-evaluate lazily, so they must never
   // dereference a possibly-null activeThread (it can empty while mounted).
   const activeAgentId = $derived(activeThread?.agentId ?? null);
+  const benchTabs = $derived(benchWindow && threadPicker);
+  const owner = appStore.createSelector((state) =>
+    JSON.stringify([state.connections.windowBackendId, state.principal.snapshot?.principal.id]),
+  )();
+  const closedKey = $derived(`bench:closed-assistant-tabs:${$owner}`);
+  const closedTabs = $derived.by(() => {
+    const saved = safeLocalStorage.getJSON<unknown>(closedKey);
+    return new SvelteSet<string>(
+      Array.isArray(saved) ? saved.filter((id) => typeof id === 'string') : [],
+    );
+  });
+
+  function reopenTab(id: string) {
+    if (benchTabs && closedTabs.delete(id)) safeLocalStorage.setJSON(closedKey, [...closedTabs]);
+  }
+  const lastClosed = $derived(
+    Array.from(closedTabs).findLast((id) => $chiefThreads$.some((thread) => thread.agentId === id)),
+  );
+  const openThreads = $derived($chiefThreads$.filter((thread) => !closedTabs.has(thread.agentId)));
+  const tabClosed = $derived(benchTabs && !!activeAgentId && closedTabs.has(activeAgentId));
+
+  function closeTab(id: string) {
+    const index = openThreads.findIndex((thread) => thread.agentId === id);
+    const next = openThreads[index + 1] ?? openThreads[index - 1];
+    closedTabs.add(id);
+    safeLocalStorage.setJSON(closedKey, [...closedTabs]);
+    if (id === activeAgentId && next) handleThreadChange(next.agentId);
+  }
   let contextUsageMenu = $state<Snippet>();
   const canRename = $derived(
     !!activeThread && !activeThread.retired && !$hidesAgentLifecycleActions$,
@@ -180,11 +219,17 @@
     }
     // Preserve an exact-message deep-link selection, including an older Chief
     // thread. Otherwise migrate to the latest current-identity thread.
-    const threadToSelect = resolveChiefThreadOnExpansion(
+    const preferred = resolveChiefThreadOnExpansion(
       $chiefThreads$,
       $chiefActiveAgentId$,
       $currentChiefThread$,
     );
+    if (benchTabs && $chiefThreads$.length && !openThreads.length) {
+      hasAutoStartedRef = true;
+      return;
+    }
+    const threadToSelect =
+      benchTabs && preferred && closedTabs.has(preferred.agentId) ? openThreads[0] : preferred;
     if (threadToSelect) {
       hasAutoStartedRef = true;
       const agentId = threadToSelect.agentId;
@@ -211,8 +256,75 @@
     }
   });
 
+  function activateBenchThread(event: MouseEvent, id: string) {
+    const button = event.currentTarget;
+    const keyboard =
+      event.detail === 0 && button instanceof HTMLElement && button === document.activeElement;
+    const row = keyboard ? button.closest('[data-bench-threads]') : null;
+    handleThreadChange(id);
+    if (!row) return;
+    requestAnimationFrame(() => {
+      if (activeAgentId === id && row.isConnected && document.activeElement === document.body) {
+        row
+          .querySelector<HTMLButtonElement>('[aria-current="page"] button')
+          ?.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  function navigateThreads(node: HTMLElement) {
+    $effect(() => {
+      if (!activeAgentId || !isActive) return;
+      const selected = node.querySelector<HTMLElement>('[aria-current="page"]');
+      if (node.scrollWidth > node.clientWidth) {
+        selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    });
+
+    function keydown(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof HTMLButtonElement)
+      )
+        return;
+      const buttons = Array.from(
+        node.querySelectorAll<HTMLButtonElement>('button:enabled:not(.tab-close)'),
+      );
+      const index = buttons.indexOf(event.target);
+      if (index < 0) return;
+      let target: HTMLButtonElement;
+      switch (event.key) {
+        case 'Home':
+          target = buttons[0];
+          break;
+        case 'End':
+          target = buttons[buttons.length - 1];
+          break;
+        case 'ArrowLeft':
+          target = buttons[(index + buttons.length - 1) % buttons.length];
+          break;
+        case 'ArrowRight':
+          target = buttons[(index + 1) % buttons.length];
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      target.focus();
+    }
+    node.addEventListener('keydown', keydown);
+    return { destroy: () => node.removeEventListener('keydown', keydown) };
+  }
+
   function handleThreadChange(value: string | string[]) {
     if (typeof value === 'string') {
+      reopenTab(value);
       selectedAgentId = value;
       appStore.dispatch(setChiefActiveAgentId(value));
       appStore.dispatch(setActiveAgentId(CHIEF_WORKSPACE_ID, value));
@@ -235,7 +347,10 @@
     if (isCreatingThread) return;
     ensureChiefWorkspaceRegistered();
     const reusedAgentId = threadStarter.start();
-    if (reusedAgentId) selectedAgentId = reusedAgentId;
+    if (reusedAgentId) {
+      reopenTab(reusedAgentId);
+      selectedAgentId = reusedAgentId;
+    }
   }
 </script>
 
@@ -251,7 +366,7 @@
     data-chief-header-row
   >
     <div class="flex min-w-0 flex-1 items-center gap-1.5">
-      {#if activeThread && canRename}
+      {#if activeThread && canRename && !benchTabs}
         <h2
           class="min-w-0 truncate type-body font-medium"
           class:flex-1={rename.agentId === activeThread.agentId}
@@ -260,8 +375,74 @@
           <AssistantThreadTitle thread={activeThread} {rename} class="type-body font-medium" />
         </h2>
       {/if}
-      {#if threadPicker}
-        <Select.Root value={selectedAgentId ?? ''} onchange={handleThreadChange}>
+      {#if benchTabs}
+        <nav
+          class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none"
+          aria-label={m.layout_chiefCard_threadPicker_ariaLabel()}
+          use:navigateThreads
+          data-bench-threads
+        >
+          {#each openThreads as thread (thread.agentId)}
+            {@const current = thread.agentId === activeAgentId}
+            <div
+              class="panel-tab group relative flex max-w-56 shrink-0 items-center px-2 py-1 {current
+                ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-ring'
+                : 'text-muted-foreground'}"
+              aria-current={current ? 'page' : undefined}
+            >
+              {#if current && canRename}
+                <AssistantThreadTitle
+                  {thread}
+                  {rename}
+                  class="type-body min-w-0 shrink truncate font-medium"
+                />
+              {:else}
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  class="h-auto! min-w-0 shrink cursor-pointer gap-1.5 px-0 py-0 type-body text-inherit hover:text-foreground"
+                  title={thread.title}
+                  onclick={(event) => activateBenchThread(event, thread.agentId)}
+                >
+                  {#if thread.isActive}<span class="size-1.5 shrink-0 rounded-full bg-primary"
+                    ></span>{/if}
+                  <span class="truncate">{thread.title}</span>
+                </Button>
+              {/if}
+              <Button
+                variant="ghost-light"
+                size="icon-compact"
+                iconOnly
+                class="tab-close ml-1 cursor-pointer transition-opacity {current
+                  ? 'opacity-60 hover:opacity-100 focus-visible:opacity-100'
+                  : 'opacity-0 group-hover:opacity-60 group-focus-within:opacity-60'}"
+                aria-label={m.layout_panelTabBar_closeTab_ariaLabel() + ' — ' + thread.title}
+                onclick={() => closeTab(thread.agentId)}
+              >
+                <Fa icon={faXmark} size="xs" />
+              </Button>
+            </div>
+          {:else}
+            {#if !tabClosed}<span class="truncate">{m.layout_chiefCard_startThread_label()}</span
+              >{/if}
+          {/each}
+        </nav>
+      {/if}
+      {#if benchTabs && lastClosed}
+        {@const restoreId = lastClosed}
+        <Button
+          variant="ghost"
+          size="compact"
+          class="shrink-0 text-muted-foreground"
+          aria-label={m.layout_panelEmptyState_reopenClosed_label()}
+          title={m.layout_panelEmptyState_reopenClosed_label()}
+          onclick={() => handleThreadChange(restoreId)}
+        >
+          <Fa icon={faRotateLeft} size="xs" />
+          {#if tabClosed}{m.layout_panelEmptyState_reopenClosed_label()}{/if}
+        </Button>
+      {:else if threadPicker && !benchTabs}
+        <Select.Root value={activeAgentId ?? ''} onchange={handleThreadChange}>
           <Select.Trigger
             variant="ghost"
             aria-label={m.layout_chiefCard_threadPicker_ariaLabel()}
@@ -294,16 +475,16 @@
             {/each}
           </Select.Content>
         </Select.Root>
-      {:else if !canRename}
+      {:else if !threadPicker && !canRename}
         <h2 class="min-w-0 truncate type-body font-medium" title={activeThread?.title}>
           {activeThread?.title ?? m.layout_chiefCard_startThread_label()}
         </h2>
       {/if}
     </div>
-    {#if contextUsageMenu}
+    {#if contextUsageMenu && !tabClosed}
       <ContextUsageMenuButton content={contextUsageMenu} />
     {/if}
-    {#if activeThread && !$hidesAgentLifecycleActions$}
+    {#if !benchTabs && activeThread && !$hidesAgentLifecycleActions$}
       <Button
         variant="ghost"
         size="icon-xs"
@@ -343,7 +524,7 @@
 
   <div class="min-h-0 flex-1 overflow-clip px-6 pt-4 pb-5 [overflow-clip-margin:0.5rem]">
     <section class="flex h-full min-h-0 flex-col">
-      {#if hasActivatedChat && activeAgentId}
+      {#if hasActivatedChat && activeAgentId && !tabClosed}
         {#key activeAgentId}
           <div class="min-h-0 flex-1">
             <ChatPanel

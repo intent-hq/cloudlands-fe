@@ -18,6 +18,7 @@ import {
 
 const STATUS = IPC_CHANNELS.BACKEND.STATUS;
 const NOTIFICATION = IPC_CHANNELS.BACKEND.NOTIFICATION;
+const NOTIFICATION_BATCH = IPC_CHANNELS.BACKEND.NOTIFICATION_BATCH;
 
 /** Minimal preload-bridge fake tracking per-channel listener registrations. */
 function createFakeApi() {
@@ -320,6 +321,71 @@ describe('electron-ipc-transport onNotification fan-out', () => {
     const dispose = transport.onNotification(vi.fn());
     expect(() => dispose()).not.toThrow();
   });
+
+  it('unwraps backend:notification-batch in strict FIFO order while keeping single-notification compatibility', () => {
+    const api = installFakeApi();
+    const transport = createElectronIpcBackendTransport();
+    const receivedA: BackendNotification[] = [];
+    const receivedB: BackendNotification[] = [];
+
+    const disposeA = transport.onNotification((n) => receivedA.push(n));
+    const disposeB = transport.onNotification((n) => receivedB.push(n));
+
+    expect(api.listenerCount(NOTIFICATION)).toBe(1);
+    expect(api.listenerCount(NOTIFICATION_BATCH)).toBe(1);
+    expect(inspectChannelFanoutSubscribers()).toEqual({ [NOTIFICATION]: 2 });
+
+    const n1 = notification('events.first');
+    const n2 = notification('events.second');
+    const n3 = notification('events.third');
+    const single = notification('intent.drafts.changed');
+
+    api.emit(NOTIFICATION_BATCH, [n1, n2, n3]);
+    api.emit(NOTIFICATION, single);
+
+    expect(receivedA).toEqual([n1, n2, n3, single]);
+    expect(receivedB).toEqual([n1, n2, n3, single]);
+
+    disposeA();
+    expect(api.listenerCount(NOTIFICATION)).toBe(1);
+    expect(api.listenerCount(NOTIFICATION_BATCH)).toBe(1);
+
+    disposeB();
+    expect(api.listenerCount(NOTIFICATION)).toBe(0);
+    expect(api.listenerCount(NOTIFICATION_BATCH)).toBe(0);
+    expect(inspectChannelFanoutSubscribers()).toEqual({});
+  });
+
+  it('stops delivering remaining batch items to a handler that disposes mid-batch and isolates errors', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const api = installFakeApi();
+    const transport = createElectronIpcBackendTransport();
+
+    const seenOneShot: string[] = [];
+    const seenOther: string[] = [];
+    let disposeOneShot!: () => void;
+    disposeOneShot = transport.onNotification((n) => {
+      seenOneShot.push(n.method);
+      disposeOneShot();
+    });
+    const disposeThrowing = transport.onNotification(() => {
+      throw new Error('batch-boom');
+    });
+    const disposeOther = transport.onNotification((n) => {
+      seenOther.push(n.method);
+    });
+
+    api.emit(NOTIFICATION_BATCH, [notification('m1'), notification('m2'), notification('m3')]);
+
+    expect(seenOneShot).toEqual(['m1']);
+    expect(seenOther).toEqual(['m1', 'm2', 'm3']);
+    expect(warn).toHaveBeenCalledTimes(3);
+
+    disposeThrowing();
+    disposeOther();
+    expect(api.listenerCount(NOTIFICATION)).toBe(0);
+    expect(api.listenerCount(NOTIFICATION_BATCH)).toBe(0);
+  });
 });
 
 describe('electron-ipc-transport listener counts across mount/unmount cycles', () => {
@@ -496,6 +562,90 @@ describe('electron-ipc-transport param serialization (structured clone)', () => 
     await transport.subscribe(proxied({ events: proxied(['task:*']) }));
 
     expect(received).toEqual([{ events: ['task:*'] }]);
+  });
+
+  it('request(): sends pre-encoded paramsJson with zero JSON.parse when preload advertises paramsJson', async () => {
+    const { api, received } = installCloningApi();
+    Object.assign(api, { paramsJson: 1 });
+    const transport = createElectronIpcBackendTransport();
+
+    const params = proxied({
+      id: 'spec',
+      omitted: undefined,
+      items: proxied([1, undefined, 'line1\n"quoted"\\🚀']),
+    });
+    expect(() => structuredClone(params)).toThrow();
+
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    try {
+      await transport.request('note.setContent', params, { timeoutMs: 5000 });
+      expect(parseSpy).not.toHaveBeenCalled();
+    } finally {
+      parseSpy.mockRestore();
+    }
+
+    expect(received).toEqual([
+      {
+        method: 'note.setContent',
+        paramsJson: '{"id":"spec","items":[1,null,"line1\\n\\"quoted\\"\\\\🚀"]}',
+        timeoutMs: 5000,
+      },
+    ]);
+    expect(received[0]).not.toHaveProperty('params');
+  });
+
+  it('request(): keeps omitted params undefined even when preload advertises paramsJson', async () => {
+    const { api, received } = installCloningApi();
+    Object.assign(api, { paramsJson: 1 });
+    const transport = createElectronIpcBackendTransport();
+
+    await transport.request('system.status');
+
+    expect(received).toEqual([{ method: 'system.status', params: undefined }]);
+  });
+
+  it('request(): keeps plain object params for main-process inspected methods when paramsJson is enabled', async () => {
+    const { api, received } = installCloningApi();
+    Object.assign(api, { paramsJson: 1, reviewMonitoring: 1 });
+    const transport = createElectronIpcBackendTransport({ reviewMonitoring: 1 });
+
+    const inspected: Array<[string, Record<string, unknown>]> = [
+      ['accept-changes.prepare', { review: { id: 'r1' } }],
+      ['accept-changes.execute', { review: { id: 'r1' } }],
+      ['workspace.create', { repositoryCheckout: { id: 'c1' } }],
+      ['client.hello', {}],
+      ['intent.drafts.sync', { op: 'get' }],
+      ['agent.getConversation', { agentId: 'a1' }],
+      ['file.read', { workspaceId: 'w1', path: 'a.ts', gitRootId: 'g1' }],
+      ['file.readChunk', { workspaceId: 'w1', path: 'a.ts', gitRootId: 'g1' }],
+      ['sourceControl.authStatus', { provider: 'gitlab', instanceBaseUrl: 'https://gl.test' }],
+    ];
+
+    for (const [method, params] of inspected) {
+      await transport.request(method, proxied(params));
+    }
+
+    for (let i = 0; i < inspected.length; i += 1) {
+      const [method, params] = inspected[i];
+      expect(received[i]).toMatchObject({ method, params });
+      expect(received[i]).not.toHaveProperty('paramsJson');
+    }
+  });
+
+  it('subscribe(): sends pre-encoded JSON string with zero JSON.parse when preload advertises paramsJson', async () => {
+    const { api, received } = installCloningApi();
+    Object.assign(api, { paramsJson: 1 });
+    const transport = createElectronIpcBackendTransport();
+
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    try {
+      await transport.subscribe(proxied({ events: proxied(['task:*']), extra: undefined }));
+      expect(parseSpy).not.toHaveBeenCalled();
+    } finally {
+      parseSpy.mockRestore();
+    }
+
+    expect(received).toEqual(['{"events":["task:*"]}']);
   });
 });
 

@@ -239,7 +239,71 @@ describe('getWorkspaceOwnedCheckoutPaths', () => {
     expect(owned).toEqual(new Set(['/ws/standalone']));
   });
 
-  it('ignores workspaces missing either path', () => {
+  it('recognizes imported Direct checkouts both with and without worktreePath', () => {
+    const owned = getWorkspaceOwnedCheckoutPaths([
+      {
+        id: 'ws-imported-legacy',
+        repositoryPath: '/Users/clem/intent/workspaces/ws-imported-legacy/ios',
+        checkoutMode: 'direct',
+      },
+      {
+        id: 'ws-imported-new',
+        repositoryPath: '/custom/worktrees/ws-imported-new/ios',
+        worktreePath: '/custom/worktrees/ws-imported-new/ios',
+        checkoutMode: 'direct',
+      },
+      {
+        id: 'ws-cow',
+        repositoryPath: '/Users/clem/intent/workspaces/ws-cow/app',
+        worktreePath: '/Users/clem/intent/workspaces/ws-cow/app',
+        checkoutMode: 'cow',
+      },
+    ]);
+    expect(owned).toEqual(
+      new Set([
+        '/Users/clem/intent/workspaces/ws-imported-legacy/ios',
+        '/custom/worktrees/ws-imported-new/ios',
+        '/Users/clem/intent/workspaces/ws-cow/app',
+      ]),
+    );
+  });
+
+  it('does not classify user-owned Direct, skipWorktree, or plain-folder workspaces as owned', () => {
+    const owned = getWorkspaceOwnedCheckoutPaths([
+      {
+        id: 'ws-new-repo',
+        repositoryPath: '/Users/clem/code/my-new-app',
+        worktreePath: '/Users/clem/code/my-new-app',
+        checkoutMode: 'direct',
+      },
+      {
+        id: 'ws-direct-user',
+        repositoryPath: '/Users/clem/code/existing-app',
+        worktreePath: '/Users/clem/code/existing-app',
+        skipWorktree: true,
+      },
+      {
+        id: 'ws-plain',
+        repositoryPath: '/Users/clem/notes/ws-plain/folder',
+        plainFolder: true,
+      },
+      {
+        id: 'code',
+        repositoryPath: '/Users/clem/code/monorepo',
+        worktreePath: '/Users/clem/intent/workspaces/code/monorepo',
+        checkoutMode: 'worktree',
+      },
+      {
+        id: 'ws-cow-legacy',
+        repositoryPath: '/Users/clem/code/my-cow-repo',
+        worktreePath: '/Users/clem/intent/workspaces/ws-cow-legacy/my-cow-repo',
+        checkoutMode: 'cow',
+      },
+    ]);
+    expect(owned).toEqual(new Set());
+  });
+
+  it('ignores workspaces missing either path when not a daemon-owned Direct checkout', () => {
     expect(
       getWorkspaceOwnedCheckoutPaths([
         { repositoryPath: '/ws/only-repo' },

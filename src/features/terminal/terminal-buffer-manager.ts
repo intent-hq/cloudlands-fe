@@ -94,7 +94,7 @@ function removeFromBufferIndex(key: string): void {
 
 export class TerminalBufferManager {
   private static readonly BUFFER_VERSION = 1;
-  private static readonly MAX_BUFFER_SIZE = 10000; // lines
+  public static readonly MAX_BUFFER_SIZE = 2000; // lines
   private static readonly MAX_LINE_LENGTH = 1000; // characters
   private static readonly RETENTION_PERIOD = 24 * 60 * 60 * 1000; // 24 hours
   private static readonly STORAGE_QUOTA_BUFFER = 100 * 1024; // 100KB safety buffer
@@ -110,54 +110,92 @@ export class TerminalBufferManager {
   }
 
   /**
-   * Save buffer snapshot with error handling and size limits
+   * Update the terminal ID (and derived storageKey) once the daemon assigns a PTY ID.
+   */
+  setTerminalId(terminalId: string): void {
+    if (!terminalId || terminalId === this.terminalId) return;
+    const previousKey = this.storageKey;
+    const previousFallback = this.fallbackStorage.get(previousKey);
+    this.terminalId = terminalId;
+    this.storageKey = `terminal-buffer-${this.workspaceId}-${terminalId}`;
+    if (previousFallback) {
+      this.fallbackStorage.delete(previousKey);
+      this.fallbackStorage.set(this.storageKey, previousFallback);
+    }
+  }
+
+  getStorageKey(): string {
+    return this.storageKey;
+  }
+
+  private buildSnapshot(
+    lines: string[],
+    cursorX: number,
+    cursorY: number,
+  ): { snapshot: BufferSnapshot; serialized: string } {
+    const trimmedLines = this.trimBuffer([...lines]);
+    const snapshot: BufferSnapshot = {
+      lines: trimmedLines,
+      cursorX,
+      cursorY,
+      timestamp: Date.now(),
+      version: TerminalBufferManager.BUFFER_VERSION,
+    };
+    return { snapshot, serialized: JSON.stringify(snapshot) };
+  }
+
+  /**
+   * Save buffer snapshot with error handling and size limits.
+   * Serializes the snapshot once and reuses the JSON string for quota checks and writes.
    */
   async saveBuffer(lines: string[], cursorX: number, cursorY: number): Promise<boolean> {
     try {
-      // Trim lines to max buffer size
-      const trimmedLines = this.trimBuffer(lines);
+      const { snapshot, serialized } = this.buildSnapshot(lines, cursorX, cursorY);
 
-      // Create snapshot
-      const snapshot: BufferSnapshot = {
-        lines: trimmedLines,
-        cursorX,
-        cursorY,
-        timestamp: Date.now(),
-        version: TerminalBufferManager.BUFFER_VERSION,
-      };
-
-      // Check storage quota before saving
-      if (await this.hasStorageSpace(snapshot)) {
+      if (await this.hasStorageSpace(serialized.length)) {
         try {
-          localStorage.setItem(this.storageKey, JSON.stringify(snapshot));
-          // PERF: Register in index for fast cleanup lookups
+          localStorage.setItem(this.storageKey, serialized);
           addToBufferIndex(this.storageKey, snapshot.timestamp);
           logger.debug(`Saved buffer for terminal ${this.terminalId}`);
           return true;
         } catch (error) {
-          // Fall back to in-memory storage
           logger.warn('localStorage failed, using fallback storage:', error);
           this.fallbackStorage.set(this.storageKey, snapshot);
           return true;
         }
       } else {
-        // Storage quota exceeded, try to clean up old buffers
         await this.cleanupOldBuffers();
 
-        // Try one more time
         try {
-          localStorage.setItem(this.storageKey, JSON.stringify(snapshot));
-          // PERF: Register in index for fast cleanup lookups
+          localStorage.setItem(this.storageKey, serialized);
           addToBufferIndex(this.storageKey, snapshot.timestamp);
           return true;
         } catch {
-          // Use fallback storage
           this.fallbackStorage.set(this.storageKey, snapshot);
           return true;
         }
       }
     } catch (error) {
       logger.error('Failed to save buffer:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Synchronous best-effort save for page unload handlers.
+   */
+  saveBufferSync(lines: string[], cursorX: number, cursorY: number): boolean {
+    try {
+      const { snapshot, serialized } = this.buildSnapshot(lines, cursorX, cursorY);
+      try {
+        localStorage.setItem(this.storageKey, serialized);
+        addToBufferIndex(this.storageKey, snapshot.timestamp);
+      } catch {
+        this.fallbackStorage.set(this.storageKey, snapshot);
+      }
+      return true;
+    } catch (error) {
+      logger.error('Failed to save buffer synchronously:', error);
       return false;
     }
   }
@@ -254,12 +292,10 @@ export class TerminalBufferManager {
   }
 
   /**
-   * Check available storage space
+   * Check available storage space for a pre-serialized payload size.
    */
-  private async hasStorageSpace(snapshot: BufferSnapshot): Promise<boolean> {
+  private async hasStorageSpace(size: number): Promise<boolean> {
     try {
-      const size = JSON.stringify(snapshot).length;
-
       // Check if navigator.storage.estimate is available
       if ('storage' in navigator && 'estimate' in navigator.storage) {
         const estimate = await navigator.storage.estimate();

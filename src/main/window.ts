@@ -1174,6 +1174,14 @@ export async function openOrFocusWindowsForBackend(backendId: string): Promise<v
   await openOrFocusMachine(backendId, true);
 }
 
+export async function openOrFocusBench(backendId: string, workspaceId: string): Promise<void> {
+  const opened = await openMachineFrame({
+    machineId: backendId,
+    route: routeForView(`/workspace/${encodeURIComponent(workspaceId)}`, 'bench'),
+  });
+  bringToFront(opened.window);
+}
+
 /**
  * The last window is about to close and holds no local machine: open (or
  * focus) local in a frame of its own. It must not join the closing frame,
@@ -1375,7 +1383,7 @@ export async function createWindow(
   const { window, contents } = await createFrameWindow({
     bounds: windowBounds,
     machines: [
-      startup === 'restore' || startup === 'default'
+      startup === 'restore' || startup === 'both' || startup === 'default'
         ? { id: backendId }
         : { id: backendId, route: routeForView('/', startup) },
     ],
@@ -1383,6 +1391,9 @@ export async function createWindow(
     setAsMain: true,
     setDockIcon: true,
   });
+
+  if (startup === 'both')
+    await openMachineFrame({ machineId: backendId, route: routeForView('/', 'bench') });
 
   window.once('show', () => {
     logger.info('Window shown with bounds:', window.getBounds());

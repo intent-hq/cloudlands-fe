@@ -618,15 +618,37 @@ export function flattenCondensedTimelineMessages(
     seen.add(message.id);
     result.push(message);
   };
+  let pendingLiveMessage: AgentMessage | null = null;
+  let pendingSurfacedIds: ReadonlySet<string> | null = null;
+  const flushPendingLive = () => {
+    if (!pendingLiveMessage) return;
+    push(pendingLiveMessage);
+    pendingLiveMessage = null;
+    pendingSurfacedIds = null;
+  };
   for (const item of items) {
+    if (
+      pendingLiveMessage &&
+      !(
+        item.kind === 'reply' &&
+        item.surfacedFrom &&
+        (pendingSurfacedIds === null || pendingSurfacedIds.has(item.surfacedFrom))
+      )
+    ) {
+      flushPendingLive();
+    }
     if (item.kind === 'request' || item.kind === 'notice') {
       push(item.message);
     } else if (item.kind === 'reply') {
       for (const message of item.messages) push(message);
     } else if (item.kind === 'updates' && item.liveSection) {
-      push(item.liveSection.message);
+      pendingLiveMessage = item.liveSection.message;
+      pendingSurfacedIds = item.surfacedSectionIds?.length
+        ? new Set(item.surfacedSectionIds)
+        : null;
     }
   }
+  flushPendingLive();
   return result;
 }
 

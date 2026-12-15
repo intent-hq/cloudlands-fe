@@ -47,9 +47,10 @@ export function connectionAccentOptions(current?: ConnectionAccent): readonly Co
 export function connectionShellTintColor(
   accent: ConnectionAccent | undefined,
   isLocal: boolean,
+  bench = false,
 ): string {
-  const resolved = resolveConnectionAccent(accent);
-  if (isLocal || resolved === null) return 'transparent';
+  const resolved = isLocal ? (bench ? 'blue' : null) : resolveConnectionAccent(accent);
+  if (resolved === null) return 'transparent';
   return `color-mix(in srgb, ${CONNECTION_ACCENT_COLORS[resolved]} 7%, transparent)`;
 }
 
@@ -57,7 +58,8 @@ export function connectionShellTintColor(
 export function connectionShellTint(
   accent: ConnectionAccent | undefined,
   isLocal: boolean,
+  bench = false,
 ): string | undefined {
-  const color = connectionShellTintColor(accent, isLocal);
+  const color = connectionShellTintColor(accent, isLocal, bench);
   return color === 'transparent' ? undefined : `linear-gradient(${color} 0 0)`;
 }

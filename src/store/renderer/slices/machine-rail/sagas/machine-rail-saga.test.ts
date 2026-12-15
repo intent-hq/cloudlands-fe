@@ -13,10 +13,12 @@ import type { ConnectionRecord } from '$shared/types/connections';
 import type { MachineRailState } from '$shared/types/machine-rail';
 import {
   addRailMachineRequested,
+  benchRenameRequested,
   machineRailReducer,
   removeRailMachineRequested,
   reorderRailMachinesRequested,
   selectRailMachineRequested,
+  setCustomViewsRequested,
   setMachineRailEnabledRequested,
 } from '../machine-rail-slice';
 import { MACHINE_HIDDEN_ATTRIBUTE, MACHINE_RAIL_MAX_SCRIMS } from '$shared/types/machine-rail';
@@ -125,6 +127,23 @@ describe('machineRailSaga', () => {
     document.getElementById('splash')?.remove();
   });
 
+  it('renames on the chosen host and ignores stale renderer requests', async () => {
+    const main = installMain(railState());
+    const { dispatch, task } = createHarness();
+    await settle();
+    main.invoke.mockClear();
+    dispatch(benchRenameRequested('b', 'ws', 'New title', 'local'));
+    dispatch(benchRenameRequested('b', 'ws', 'Stale', 'previous'));
+    await settle();
+    expect(main.invoke).toHaveBeenCalledTimes(1);
+    expect(main.invoke).toHaveBeenCalledWith('connections:bench-rename', {
+      id: 'b',
+      workspaceId: 'ws',
+      title: 'New title',
+    });
+    task.cancel();
+  });
+
   it('reads the rail from main on start', async () => {
     const main = installMain(railState({ machineIds: ['local', 'b'] }));
     const { task, getState } = createHarness();
@@ -135,6 +154,12 @@ describe('machineRailSaga', () => {
   });
 
   it.each([
+    [
+      'custom views',
+      setCustomViewsRequested(true),
+      'machine-rail:set-custom-views',
+      { enabled: true },
+    ],
     ['select', selectRailMachineRequested('b'), 'machine-rail:select', { id: 'b' }],
     ['add', addRailMachineRequested('b'), 'machine-rail:add', { id: 'b' }],
     ['remove', removeRailMachineRequested('b'), 'machine-rail:remove', { id: 'b' }],

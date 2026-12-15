@@ -17,6 +17,8 @@
     "/test/*": ["./test/*"],
   },
   "entry": [
+    // Public module namespaces consumed by separately compiled desktop view releases.
+    "src/features/desktop-views/sdk/{assistant,contracts,home,icons,navigation,platform,preferences,state,ui,workspace}.ts!",
     // Electron main process (tsconfig.main.json; package.json "main" points at its build output)
     "src/main/index.ts!",
     // Electron preload (tsconfig.preload.json). The compiled entry, src/preload/index.ts, is
@@ -31,6 +33,8 @@
     "src/preload/frame.ts!",
     // Browser-panel passkey frame preload (session.registerPreloadScript in passkeys.ipc.ts).
     "src/preload/passkey-page.ts!",
+    // Browser-panel dialog suppressor frame preload (session.registerPreloadScript in webview-security.ts).
+    "src/preload/browser-dialog-suppressor.ts!",
     // Intent app window preload (window.intent only; BrowserWindow preload in app-host.ts).
     "src/preload/intent-app.ts!",
     // Host-owned chrome of a level 3 app window (pill, Revoke & Close, prompts; app-host.ts).

@@ -21,6 +21,7 @@
     wakeMessage,
     activity,
     activityBlocks,
+    quotedMessageIds,
     input,
     enabled = false,
     reasoningAsText = false,
@@ -47,6 +48,7 @@
     wakeMessage: AgentMessage | null;
     activity: ResponseActivity;
     activityBlocks: ContentBlock[];
+    quotedMessageIds?: ReadonlySet<string>;
     input: AgentMessage | null;
     enabled?: boolean;
     reasoningAsText?: boolean;
@@ -134,6 +136,29 @@
       activityBlocks.length > 0,
   );
   const livePreview = $derived(liveSurface && !expanded);
+  const preservedExpandedIds = new Set<string>();
+  const preservedAnswerIds = new Set<string>();
+  $effect.pre(() => {
+    const quoted = quotedMessageIds;
+    const currentExpanded = (expanded || livePreview) && !eventsCollapsed;
+    const currentAnswerId = activity.answerMessageId;
+    if (!quoted?.size) {
+      preservedExpandedIds.clear();
+      preservedAnswerIds.clear();
+      return;
+    }
+    for (const id of preservedExpandedIds) {
+      if (!quoted.has(id)) preservedExpandedIds.delete(id);
+    }
+    for (const id of preservedAnswerIds) {
+      if (!quoted.has(id)) preservedAnswerIds.delete(id);
+    }
+    for (const message of messages) {
+      if (!quoted.has(message.id)) continue;
+      if (currentExpanded) preservedExpandedIds.add(message.id);
+      if (message.id === currentAnswerId) preservedAnswerIds.add(message.id);
+    }
+  });
   const view: ResponseActivityContext = {
     get flushProse() {
       return !!summaryContent;
@@ -159,6 +184,16 @@
         ((expanded || livePreview) && !eventsCollapsed) ||
         activity.visibleMessageIds.has(messageId)
       );
+    },
+    isExpanded(messageId) {
+      if ((expanded || livePreview) && !eventsCollapsed) return true;
+      return (
+        !!messageId && !!quotedMessageIds?.has(messageId) && preservedExpandedIds.has(messageId)
+      );
+    },
+    isAnswerMessage(messageId) {
+      if (messageId === activity.answerMessageId) return true;
+      return !!messageId && !!quotedMessageIds?.has(messageId) && preservedAnswerIds.has(messageId);
     },
   };
   provideResponseActivity(view);

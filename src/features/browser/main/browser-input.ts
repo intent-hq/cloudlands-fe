@@ -9,6 +9,17 @@
 
 export type CdpSend = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
+/**
+ * Host-isolated keyboard dispatch for `<webview>` guests: CDP key events on an
+ * unfocused `<webview>` leak into the embedder window's focused input, whereas
+ * `webContents.sendInputEvent` / `insertText` / `selectAll` stay inside the guest.
+ */
+export interface InputKeyTarget {
+  sendKey(key: string, modifiers: readonly string[], text?: string): Promise<void>;
+  insertText(text: string): Promise<void>;
+  selectAll?(): Promise<void>;
+}
+
 export type InputErrorCode =
   | 'element-not-found'
   | 'element-not-visible'
@@ -247,6 +258,7 @@ async function pressKey(
   requestedKey: string,
   modifiers: InputModifier[],
   platform: string,
+  keyTarget?: InputKeyTarget,
 ): Promise<void> {
   const shift = modifiers.includes('Shift');
   const key = shift ? shiftedKey(requestedKey) : requestedKey;
@@ -257,6 +269,10 @@ async function pressKey(
   );
   const shortcut = mods.names.some((m) => m !== 'Shift');
   const text = shortcut ? undefined : definition.text;
+  if (keyTarget) {
+    await keyTarget.sendKey(key, mods.names, text);
+    return;
+  }
   const command =
     platform === 'darwin'
       ? MAC_EDITING_COMMANDS[[...mods.names, baseKey(key)].join('+')]
@@ -457,6 +473,7 @@ export async function runInputAction(
   action: InputAction,
   platform: string = process.platform,
   scale = 1,
+  keyTarget?: InputKeyTarget,
 ): Promise<unknown> {
   if (action.action === 'press') keyDefinition(action.key);
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -506,13 +523,21 @@ export async function runInputAction(
         if (page.status !== 'ok') failForStatus(page, action.selector);
       }
       if (action.clear) {
-        await pressKey(send, 'a', ['ControlOrMeta'], platform);
-        await pressKey(send, 'Backspace', [], platform);
+        if (keyTarget?.selectAll) {
+          await keyTarget.selectAll();
+        } else {
+          await pressKey(send, 'a', ['ControlOrMeta'], platform, keyTarget);
+        }
+        await pressKey(send, 'Backspace', [], platform, keyTarget);
       }
       const text = action.text.replace(/\r\n?/g, '\n');
       const chars = Array.from(text);
       if (action.mode === 'insert') {
-        await send('Input.insertText', { text });
+        if (keyTarget) {
+          await keyTarget.insertText(text);
+        } else {
+          await send('Input.insertText', { text });
+        }
       } else {
         for (const [typed, char] of chars.entries()) {
           try {
@@ -521,6 +546,7 @@ export async function runInputAction(
               char === '\n' ? 'Enter' : char === '\t' ? 'Tab' : char,
               [],
               platform,
+              keyTarget,
             );
           } catch (error) {
             throw Object.assign(
@@ -537,7 +563,7 @@ export async function runInputAction(
     }
 
     case 'press':
-      await pressKey(send, action.key, action.modifiers ?? [], platform);
+      await pressKey(send, action.key, action.modifiers ?? [], platform, keyTarget);
       return { key: action.key };
 
     case 'selectOption': {

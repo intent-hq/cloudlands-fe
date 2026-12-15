@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
+  import { getContext, onDestroy, onMount, untrack } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
   import type { Proposal } from '$shared/types/proposal';
@@ -108,6 +109,44 @@
 
   const launchError = $derived(isApplied ? lifecycleEntry?.result?.launchError : undefined);
 
+  const prepareOpen =
+    getContext<() => ((id: string) => void) | undefined>('bench-workspace-created');
+  let pendingOpen = $state.raw<{
+    key: string;
+    previous: typeof lifecycleEntry;
+    open: (id: string) => void;
+  }>();
+  $effect(() => {
+    if (!pendingOpen) return;
+    const { key, open } = pendingOpen;
+    const entry = $lifecycleMap$[key];
+    // A retry may render once before the saga replaces the previous failure.
+    if (key === localProposalId && entry === pendingOpen.previous && !isDismissed) return;
+    if (
+      key !== localProposalId ||
+      isDismissed ||
+      entry?.status === 'failed' ||
+      entry?.status === 'dismissed' ||
+      (entry?.status === 'idle' && entry.completedAt != null)
+    ) {
+      pendingOpen = undefined;
+      return;
+    }
+    if (entry?.status !== 'applied') return;
+    pendingOpen = undefined;
+    const result = entry.result;
+    if (
+      !result?.workspaceId ||
+      result.launchError ||
+      (result.proposalOrigin &&
+        (result.proposalOrigin.outcome !== 'applied' ||
+          result.proposalOrigin.proposalId !== proposalId))
+    )
+      return;
+    const id = result.workspaceId;
+    untrack(() => open(id));
+  });
+
   function flushDraft(): void {
     if (draftSaveTimer !== null) clearTimeout(draftSaveTimer);
     draftSaveTimer = null;
@@ -197,7 +236,21 @@
             suppressLocalDiscard
             {initialDraft}
             onDraftChange={handleDraftChange}
-            onApply={(detail) => applyProposal(agentId, detail, messageId)}
+            onApply={(detail) => {
+              if (
+                workspaceId === CHIEF_WORKSPACE_ID &&
+                detail.proposal.kind === 'workspace-create'
+              ) {
+                const open = prepareOpen?.();
+                if (open)
+                  pendingOpen = {
+                    key: localProposalId,
+                    previous: $lifecycleMap$[localProposalId],
+                    open,
+                  };
+              }
+              applyProposal(agentId, detail, messageId);
+            }}
             onDiscard={() =>
               proposal.kind === 'workspace-transfer'
                 ? handleConfirmDismiss()

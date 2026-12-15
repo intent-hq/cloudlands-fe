@@ -843,4 +843,34 @@ describe('BrowserViewService page owners (passkeys)', () => {
     await Promise.resolve();
     expect(views[0].bounds).toEqual({ x: 15, y: 30, width: 450, height: 300 });
   });
+
+  it('does not re-add an already-shown view on bounds updates and ignores focus when not shown', () => {
+    const { service, views, sent } = setup();
+    const window = new FakeWindow();
+    const { webContentsId } = service.create(KEY, windowLike(window), 'https://a.test/');
+
+    // Detached view focus must not notify the renderer.
+    views[0].webContents.emit('focus');
+    expect(sent.filter((m) => m.message.event.type === 'focused')).toEqual([]);
+
+    // Parked view focus must not notify the renderer.
+    const release = service.holdDrawing(webContentsId);
+    views[0].webContents.emit('focus');
+    expect(sent.filter((m) => m.message.event.type === 'focused')).toEqual([]);
+    release?.();
+
+    // First show adds the view once.
+    window.contentView.addChildView.mockClear();
+    service.setPlacement('tab-1', RECT, true);
+    expect(window.contentView.addChildView).toHaveBeenCalledTimes(1);
+
+    // Subsequent bounds-only updates while already shown update bounds without re-adding.
+    service.setPlacement('tab-1', { ...RECT, width: 500 }, true);
+    expect(window.contentView.addChildView).toHaveBeenCalledTimes(1);
+    expect(views[0].bounds).toEqual({ x: 10, y: 20, width: 500, height: 200 });
+
+    // Shown view focus does notify the renderer.
+    views[0].webContents.emit('focus');
+    expect(sent.filter((m) => m.message.event.type === 'focused')).toHaveLength(1);
+  });
 });

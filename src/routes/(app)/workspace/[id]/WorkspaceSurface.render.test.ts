@@ -35,7 +35,10 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ state: () => mocks.state, dispatch: mocks.dispatch });
 });
 // The registry also imports Home, which this workspace-only fixture never renders.
+vi.mock('$features/desktop-views/InstalledHome.svelte', () => ({ default: vi.fn() }));
+// This Default workspace fixture never renders Home or the experimental Bench shell.
 vi.mock('$features/desktop-views/StandardHome.svelte', () => ({ default: vi.fn() }));
+vi.mock('$features/desktop-views/InstalledShell.svelte', () => ({ default: vi.fn() }));
 vi.mock('$lib/utils/client-logger', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
