@@ -5706,7 +5706,7 @@
       ? new Set([...livePromotedMessageIds, ...activeSelectionQuote.messageIds])
       : livePromotedMessageIds,
   );
-  const liveExpandedMessageIds = $derived(
+  const liveQuotedMessageIds = $derived(
     activeSelectionQuote?.messageIds.length ? new Set(activeSelectionQuote.messageIds) : undefined,
   );
   const inlinePendingQuestionMessageId = $derived(
@@ -8716,8 +8716,21 @@
     return true;
   }
 
+  function releaseSelectionQuoteScrollPause() {
+    const container = scrollContainer;
+    if (!container || !shouldFollowBottom || container.clientHeight <= 0) return;
+    const distance = Math.max(
+      0,
+      container.scrollHeight - container.clientHeight - container.scrollTop,
+    );
+    if (distance > 2) {
+      shouldFollowBottom = false;
+    }
+  }
+
   function cancelSelectionQuote() {
     if (untrack(() => activeSelectionQuote) !== null) {
+      releaseSelectionQuoteScrollPause();
       activeSelectionQuote = null;
       clearSelectionQuoteHighlight();
     }
@@ -8756,6 +8769,7 @@
   function commitSelectionQuote(comment: string) {
     const quote = untrack(() => activeSelectionQuote);
     if (!quote) return;
+    releaseSelectionQuoteScrollPause();
     activeSelectionQuote = null;
     clearSelectionQuoteHighlight();
     window.getSelection()?.removeAllRanges();
@@ -10021,7 +10035,7 @@
                   messageIndex={getMessageIndex}
                   turnNumber={getMessageTurnNumber}
                   visibleMessageIds={liveVisibleMessageIds}
-                  expandedMessageIds={liveExpandedMessageIds}
+                  quotedMessageIds={liveQuotedMessageIds}
                   hiddenAppMessageIds={pendingSendMessageIds}
                   onCollapse={preserveCollapsedResponse}
                   onRequestGroupHeaders={daemonCondensedActive

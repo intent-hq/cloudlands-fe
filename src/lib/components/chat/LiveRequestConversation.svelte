@@ -69,7 +69,7 @@
     messageIndex,
     turnNumber,
     visibleMessageIds,
-    expandedMessageIds,
+    quotedMessageIds,
     hiddenAppMessageIds,
     onRequestGroupHeaders,
     onLoadMoreGroupHeaders,
@@ -93,7 +93,7 @@
     messageIndex?: (messageId: string) => number;
     turnNumber?: (messageId: string) => number;
     visibleMessageIds?: ReadonlySet<string>;
-    expandedMessageIds?: ReadonlySet<string>;
+    quotedMessageIds?: ReadonlySet<string>;
     hiddenAppMessageIds?: ReadonlySet<string>;
     onRequestGroupHeaders?: (startSeq: number, endSeq: number) => void;
     onLoadMoreGroupHeaders?: (startSeq: number, endSeq: number) => void;
@@ -360,7 +360,7 @@
       {messageIndex}
       {turnNumber}
       {visibleMessageIds}
-      {expandedMessageIds}
+      {quotedMessageIds}
     >
       {#snippet updateMeta()}
         <span class="type-body text-muted-foreground"
@@ -440,7 +440,7 @@
         {messageIndex}
         {turnNumber}
         {visibleMessageIds}
-        {expandedMessageIds}
+        {quotedMessageIds}
       />
     </div>
   {:else if entry.kind === 'reply'}
@@ -485,7 +485,7 @@
       {messageIndex}
       {turnNumber}
       {visibleMessageIds}
-      {expandedMessageIds}
+      {quotedMessageIds}
     />
   {:else if entry.kind === 'updates' && entry.daemonGroup}
     {@const daemonGroup = entry.daemonGroup}
@@ -532,7 +532,7 @@
             {messageIndex}
             {turnNumber}
             {visibleMessageIds}
-            {expandedMessageIds}
+            {quotedMessageIds}
           >
             {#snippet updateMeta()}
               <span class="type-body text-muted-foreground"
@@ -573,7 +573,7 @@
           {messageIndex}
           {turnNumber}
           {visibleMessageIds}
-          {expandedMessageIds}
+          {quotedMessageIds}
         />
       {/snippet}
     </DaemonUpdatesGroup>
@@ -713,7 +713,7 @@
                 {messageIndex}
                 {turnNumber}
                 {visibleMessageIds}
-                {expandedMessageIds}
+                {quotedMessageIds}
                 activityDetail={getUpdateRowPresentation(
                   livePeekTail.section.input,
                   updatePresentationContext,
@@ -739,7 +739,7 @@
                 {messageIndex}
                 {turnNumber}
                 {visibleMessageIds}
-                {expandedMessageIds}
+                {quotedMessageIds}
                 activityDetail={livePeekTail.senderLabel}
               />
             {/if}
