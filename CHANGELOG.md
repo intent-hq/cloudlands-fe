@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.475.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.474.0...v2.475.0) (2026-12-15)
+
+
+### 🚀 Features
+
+* import Bench from a ZIP or GitHub in Intent Web ([#5924](https://github.com/intent-hq/cloudlands-fe/issues/5924)) ([cad03e1](https://github.com/intent-hq/cloudlands-fe/commit/cad03e19fc1db367446aeb157bd370e8049aefae))
+
 ## [2.474.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.473.0...v2.474.0) (2026-12-15)
 
 
