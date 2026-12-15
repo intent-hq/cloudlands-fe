@@ -106,6 +106,7 @@
           {
             questionId: question.attachmentId,
             selectedIds: answer.sel.map(String),
+            modifierMultiSelect: answer.modifierMultiSelect,
             otherText: answer.text || undefined,
             hasAttachments: (answerImages[question.attachmentId]?.length ?? 0) > 0,
             skipped: answer.skipped,
@@ -145,6 +146,7 @@
         );
       return {
         sel: !question.multiSelect && (text.length > 0 || answer.hasAttachments) ? [] : sel,
+        ...(answer.modifierMultiSelect && { modifierMultiSelect: true }),
         text,
         skipped: false,
       };
@@ -214,6 +216,18 @@
   function handleComplete(next: Record<string, AskUserAnswer>) {
     if (completed) return;
     const completedAnswers = toDraftAnswers(next);
+    // The tray can jump directly to the last question.
+    const unanswered = completedAnswers.findIndex(
+      (answer, index) =>
+        !answer.skipped &&
+        !answer.sel.length &&
+        !answer.text.trim() &&
+        !answerImages[questions[index].attachmentId]?.length,
+    );
+    if (unanswered !== -1) {
+      updateDraft({ idx: unanswered, answers: completedAnswers });
+      return;
+    }
     updateDraft({ idx, answers: completedAnswers });
     if (onComplete?.(buildAnswers(completedAnswers)) === false) return;
     completed = true;
@@ -375,6 +389,7 @@
         alwaysShowSkip
         showOtherSubmit
         exclusiveOther
+        allowModifierMultiSelect
         clearOnSkip
         globalKeyboardShortcuts
         restoreFocusOnNavigate

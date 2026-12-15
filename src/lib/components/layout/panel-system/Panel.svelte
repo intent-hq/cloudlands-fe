@@ -15,6 +15,7 @@
   import { cn } from '$lib/utils';
   import PanelTabBar from './PanelTabBar.svelte';
   import PanelContentRenderer from './PanelContentRenderer.svelte';
+  import { panelSnapshot } from './panel-snapshot';
   import PanelEmptyState from './PanelEmptyState.svelte';
   import { createPanelHeaderContext } from './panel-header-context.svelte';
   import { createPanelFileDropContext } from './panel-file-drop-context.svelte';
@@ -211,6 +212,12 @@
 
   let activeTab = $derived(panel.tabs.find((t) => t.id === panel.activeTabId) ?? null);
   let panelRef = $state.raw<HTMLDivElement | null>(null);
+
+  function exposePanelSnapshot(node: HTMLDivElement) {
+    Object.assign(node, {
+      readPanelSnapshot: () => panelSnapshot(node, panel.tabs, panel.activeTabId, active),
+    });
+  }
 
   // Keep recently-visited tabs mounted for faster switching
   // Non-browser tabs expire after PANEL_TAB_CACHE_TTL_MS; live browser pages persist.
@@ -479,6 +486,7 @@
 
 <div
   bind:this={panelRef}
+  use:exposePanelSnapshot
   class={cn(
     'panel group/panel relative flex flex-col h-full min-h-0 overflow-clip rounded-(--panel-shell-radius) text-foreground',
   )}
