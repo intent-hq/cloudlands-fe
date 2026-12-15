@@ -3059,3 +3059,138 @@ describe('M original producer admission and member drain', () => {
     expect(() => client.beginMemberRetirement()).toThrow('not enrolled');
   });
 });
+
+describe('JsonRpcClient pre-encoded paramsJson outbound framing', () => {
+  it('produces byte-for-byte identical NDJSON frames across objects, undefined, arrays, null, and special chars', async () => {
+    const cases: Array<{ method: string; params: unknown }> = [
+      {
+        method: 'note.setContent',
+        params: {
+          id: 'spec',
+          omitted: undefined,
+          text: 'line1\nline2\r\t"quoted"\\slash\u2028🚀',
+          list: [1, undefined, null, true, 'x'],
+        },
+      },
+      { method: 'settings.update', params: [{ path: 'a', value: ['1', '2'] }] },
+      { method: 'method."with\\special\nchars', params: { nested: { empty: {} } } },
+      { method: 'ping.null', params: null },
+      { method: 'ping.primitive', params: 42 },
+    ];
+
+    for (const { method, params } of cases) {
+      const a = makeClient();
+      const b = makeClient();
+      a.client.start();
+      a.socket.open();
+      b.client.start();
+      b.socket.open();
+
+      const p1 = a.client.request(method, params);
+      const p2 = b.client.request(method, undefined, { paramsJson: JSON.stringify(params) });
+
+      expect(b.socket.writes).toEqual(a.socket.writes);
+
+      a.socket.receive(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n`);
+      b.socket.receive(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n`);
+      await expect(p1).resolves.toEqual({ ok: true });
+      await expect(p2).resolves.toEqual({ ok: true });
+      a.client.dispose();
+      b.client.dispose();
+    }
+  });
+
+  it('does not call JSON.parse on outbound paramsJson when no traffic observer is attached', async () => {
+    const { client, socket } = makeClient();
+    client.start();
+    socket.open();
+
+    const paramsJson = JSON.stringify({ id: 'n1', body: 'payload' });
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    try {
+      const pending = client.request('note.update', undefined, { paramsJson });
+      expect(parseSpy).not.toHaveBeenCalled();
+      parseSpy.mockRestore();
+
+      socket.receive(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n`);
+      await expect(pending).resolves.toEqual({ ok: true });
+    } finally {
+      parseSpy.mockRestore();
+      client.dispose();
+    }
+  });
+
+  it('preserves traffic observer payload decoding and redaction with paramsJson', async () => {
+    const { client, socket } = makeClient();
+    const observer = vi.fn();
+    client.observeTraffic(observer);
+    client.start();
+    socket.open();
+
+    const normal = client.request('note.update', undefined, {
+      paramsJson: JSON.stringify({ id: 'spec', text: 'hello' }),
+    });
+    const redacted = client.request('remoteMachines.add', undefined, {
+      paramsJson: JSON.stringify({ token: 'secret-token', uri: 'intent://secret' }),
+    });
+
+    socket.receive(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n`);
+    socket.receive(`{"jsonrpc":"2.0","id":2,"result":{"machine":null}}\n`);
+    await Promise.all([normal, redacted]);
+
+    const outboundRequests = observer.mock.calls
+      .map(([event]) => event)
+      .filter((event) => event.type === 'request');
+    expect(outboundRequests).toEqual([
+      expect.objectContaining({
+        method: 'note.update',
+        payload: { id: 'spec', text: 'hello' },
+      }),
+      expect.objectContaining({
+        method: 'remoteMachines.add',
+        payload: { redacted: true },
+      }),
+    ]);
+    client.dispose();
+  });
+
+  it('rejects empty or multiline paramsJson to prevent NDJSON frame smuggling', async () => {
+    const { client, socket } = makeClient();
+    client.start();
+    socket.open();
+
+    for (const bad of ['', '{"a":1}\n{"jsonrpc":"2.0","id":99,"method":"evil"}', '{"a":1}\r{}']) {
+      await expect(client.request('note.get', undefined, { paramsJson: bad })).rejects.toThrow(
+        'Invalid pre-encoded JSON-RPC params',
+      );
+    }
+    expect(socket.writes).toHaveLength(0);
+    client.dispose();
+  });
+
+  it('still enforces scoped file.read and GitLab instance checks when paramsJson is passed directly', async () => {
+    const { client, socket } = makeClient();
+    client.start();
+    socket.open();
+
+    // Older / unnegotiated protocol version rejects scoped file.read with gitRootId.
+    await expect(
+      client.request('file.read', undefined, {
+        paramsJson: JSON.stringify({ workspaceId: 'w1', path: 'a.txt', gitRootId: 'root-2' }),
+      }),
+    ).rejects.toThrow();
+
+    // GitLab instanceBaseUrl without gitlabCheckout capability still rejects.
+    await expect(
+      client.request('sourceControl.authStatus', undefined, {
+        paramsJson: JSON.stringify({
+          provider: 'gitlab',
+          instanceBaseUrl: 'https://gitlab.example',
+        }),
+      }),
+    ).rejects.toMatchObject({ code: 'gitlab-instance-unsupported' });
+
+    expect(socket.writes).toHaveLength(0);
+    client.dispose();
+  });
+});

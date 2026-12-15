@@ -1272,6 +1272,7 @@ export const IPC_CHANNELS = {
     NODE_CAPABILITIES: 'backend:node-capabilities',
     READ_PRINCIPAL: 'backend:read-principal',
     NOTIFICATION: 'backend:notification',
+    NOTIFICATION_BATCH: 'backend:notification-batch',
     STATUS: 'backend:status',
     SPAWN_SIDECAR: 'backend:spawn-sidecar',
     // Open-only recovery from a remote window's stopped overlay: spawn the
@@ -1791,6 +1792,7 @@ export const EVENT_CHANNELS = [
   // Daemon-link capture changed (start, stop or new records) for one console session.
   'dev-console:links-changed',
   'backend:notification',
+  'backend:notification-batch',
   'backend:status',
   // Hardware console shutdown handshake (main → renderer)
   'hardware-console:clear-lighting',
