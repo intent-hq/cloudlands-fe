@@ -13,10 +13,11 @@ import type { Snippet } from 'svelte';
 const PANEL_BANNER_CONTEXT_KEY = Symbol('panel-banner-context');
 
 export interface PanelBannerContext {
-  /** Register the active tab's banner. */
-  register: (banner: Snippet) => void;
-  /** Unregister; a no-op unless `banner` is the currently registered one. */
-  unregister: (banner: Snippet) => void;
+  /**
+   * Register the active tab's banner. Returns its unregister function, a no-op
+   * once a newer registration replaced it.
+   */
+  register: (banner: Snippet) => () => void;
 }
 
 /** Create and set the panel banner context (called by Panel.svelte). */
@@ -24,18 +25,22 @@ export function createPanelBannerContext(): {
   context: PanelBannerContext;
   banner: { readonly current: Snippet | null };
 } {
-  let current = $state.raw<Snippet | null>(null);
+  let current = $state.raw<{ banner: Snippet } | null>(null);
+  // Effect teardowns read $state as it was before the current flush, so the
+  // owner check uses a plain variable: a deactivated tab's late cleanup must
+  // not clear the banner the newly active tab registered in the same flush.
+  let owner: { banner: Snippet } | null = null;
 
   const context: PanelBannerContext = {
-    register(newBanner: Snippet) {
-      current = newBanner;
-    },
-    unregister(oldBanner: Snippet) {
-      // Identity-checked so a late cleanup from a deactivated tab cannot
-      // clobber the banner the newly active tab just registered.
-      if (current === oldBanner) {
+    register(banner: Snippet) {
+      const entry = { banner };
+      owner = entry;
+      current = entry;
+      return () => {
+        if (owner !== entry) return;
+        owner = null;
         current = null;
-      }
+      };
     },
   };
 
@@ -45,7 +50,7 @@ export function createPanelBannerContext(): {
     context,
     banner: {
       get current() {
-        return current;
+        return current?.banner ?? null;
       },
     },
   };

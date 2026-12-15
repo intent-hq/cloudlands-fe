@@ -99,6 +99,22 @@ export function updatePanelTabCache(
   return nextCache;
 }
 
+/**
+ * Tabs a panel mounts: cached tabs plus, while the panel is active, its
+ * selected tab. The cache is updated by an effect that can lag the selection;
+ * the selected tab must never wait on it, or the panel shows an empty body.
+ */
+export function getPanelTabsToRender<T extends PanelTabCacheTab>(
+  tabs: readonly T[],
+  cache: Map<string, number>,
+  activeTabId: string | null | undefined,
+  panelActive: boolean,
+): T[] {
+  return tabs.filter(
+    (tab) => cache.has(tab.id) || (panelActive && activeTabId != null && tab.id === activeTabId),
+  );
+}
+
 export function getNextPanelTabCacheExpiryDelay(
   cache: Map<string, number>,
   activeTabId: string | null | undefined,
