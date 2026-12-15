@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.471.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.7...v2.471.8) (2026-12-15)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** keep pending user message and working indicator visible in daemon-condensed view ([#5903](https://github.com/intent-hq/cloudlands-fe/issues/5903)) ([3d24a72](https://github.com/intent-hq/cloudlands-fe/commit/3d24a72679f3de23dbbae1a0a7d9d29476efb7f8))
+* **test:** serialize full-app request-budget suites and guard teardown ([#5892](https://github.com/intent-hq/cloudlands-fe/issues/5892)) ([ccc42ae](https://github.com/intent-hq/cloudlands-fe/commit/ccc42ae01a87c8e2edcabc6195766aeff98b7104))
+
 ## [2.471.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.6...v2.471.7) (2026-12-15)
 
 
