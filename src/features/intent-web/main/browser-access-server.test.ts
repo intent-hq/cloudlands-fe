@@ -223,10 +223,26 @@ describe('Browser access server: access control', () => {
     const page = await request(port, { headers: { accept: 'text/html' } });
     expect(page.status).toBe(401);
     expect(page.body.toString()).toContain('Sign in to Intent');
+    expect(page.body.toString()).toContain('rel="icon" type="image/png" href="/favicon.png"');
     expect(page.headers['set-cookie']).toBeUndefined();
     const script = await request(port, { path: '/app/immutable/entry.js' });
     expect(script.status).toBe(401);
     expect(script.body.length).toBe(0);
+  });
+
+  it('serves the login icon without a session only for GET and HEAD', async () => {
+    const { port } = await start();
+    const path = '/favicon.png';
+    const icon = await request(port, { path });
+    expect(icon.status).toBe(200);
+    expect(icon.headers['content-type']).toBe('image/png');
+    expect(icon.headers['set-cookie']).toBeUndefined();
+    expect(icon.body).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const head = await request(port, { path, method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.body.length).toBe(0);
+    expect((await request(port, { path, method: 'POST' })).status).toBe(401);
+    expect((await request(port, { path: '/index.html' })).status).toBe(401);
   });
 
   it('signs in with ?key=, drops the key from the URL and sets a session cookie', async () => {
