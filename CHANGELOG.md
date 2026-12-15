@@ -4,6 +4,15 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.470.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.470.2...v2.470.3) (2026-12-15)
+
+
+### ⚡ Performance
+
+* eliminate ChatPanel cascade, selector over-tracking, terminal freeze, and highlight timers ([#5878](https://github.com/intent-hq/cloudlands-fe/issues/5878)) ([8a214d6](https://github.com/intent-hq/cloudlands-fe/commit/8a214d6f834bd6b41b3b3ff338831903d1e36e60))
+* **ipc:** batch inbound notifications and pass pre-encoded outbound paramsJson ([#5876](https://github.com/intent-hq/cloudlands-fe/issues/5876)) ([1b0b3df](https://github.com/intent-hq/cloudlands-fe/commit/1b0b3df89cde54e7b8ea9427aa36325a4b2a87e7))
+* optimize frontend streaming hot path (LiveChatClient, saga & dedup) ([#5875](https://github.com/intent-hq/cloudlands-fe/issues/5875)) ([78f6d6c](https://github.com/intent-hq/cloudlands-fe/commit/78f6d6c781b524668529c2295a6af40672cb3619))
+
 ## [2.470.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.470.1...v2.470.2) (2026-12-15)
 
 
