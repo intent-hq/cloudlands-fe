@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.471.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.470.4...v2.471.0) (2026-12-15)
+
+
+### 🚀 Features
+
+* **main:** add disk LRU cache for immutable workspace assets ([#5884](https://github.com/intent-hq/cloudlands-fe/issues/5884)) ([4b7b641](https://github.com/intent-hq/cloudlands-fe/commit/4b7b641cdc4d721a3b88083921b824880ec1547b))
+
+
+### 🐛 Bug Fixes
+
+* **chat:** keep selection comment box open during streaming ([#5881](https://github.com/intent-hq/cloudlands-fe/issues/5881)) ([f45b722](https://github.com/intent-hq/cloudlands-fe/commit/f45b7222a600023d4e1b26ac28f5903a9b85f4a2))
+* gate host file paths on local non-orchestrator backend ([#5885](https://github.com/intent-hq/cloudlands-fe/issues/5885)) ([6f03a52](https://github.com/intent-hq/cloudlands-fe/commit/6f03a52941112a6e6e8374ec132359d69b16b418))
+
 ## [2.470.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.470.3...v2.470.4) (2026-12-15)
 
 
