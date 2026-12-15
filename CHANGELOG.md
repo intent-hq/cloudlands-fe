@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.471.10](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.9...v2.471.10) (2026-12-15)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.474 ([#5913](https://github.com/intent-hq/cloudlands-fe/issues/5913)) ([1c1eb59](https://github.com/intent-hq/cloudlands-fe/commit/1c1eb5921d9390c2543460e15a0564a740674647))
+* **panel:** always render the selected tab of an active panel ([#5864](https://github.com/intent-hq/cloudlands-fe/issues/5864)) ([f24f401](https://github.com/intent-hq/cloudlands-fe/commit/f24f4019ec709a26d4b0b53b1c0c3890b72fad38))
+
 ## [2.471.9](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.8...v2.471.9) (2026-12-15)
 
 
