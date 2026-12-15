@@ -5,6 +5,7 @@ import {
   groupLiveRequestSections,
   isTimelineRequestMessage,
   projectLiveRequestTimeline,
+  resolveLivePeekTail,
   surfaceUpdateReplies,
   type LiveRequestTimelineEntry,
 } from './live-request-timeline';
@@ -867,5 +868,164 @@ describe('surfacing update replies', () => {
       'updates:w1(r1),lineage-1^',
       'surfaced:returned,r2',
     ]);
+  });
+});
+
+describe('resolveLivePeekTail', () => {
+  const daemonUpdatesEntry = (
+    overrides: Partial<
+      NonNullable<Extract<LiveRequestTimelineEntry, { kind: 'updates' }>['daemonGroup']>['item']
+    > = {},
+  ): Extract<LiveRequestTimelineEntry, { kind: 'updates' }> => ({
+    kind: 'updates',
+    id: 'updates-daemon-1',
+    sections: [],
+    daemonGroup: {
+      item: {
+        kind: 'updates',
+        id: 'updates-daemon-1',
+        startSeq: 3,
+        endSeq: 6,
+        totalSectionCount: 2,
+        visibleUpdateCount: 2,
+        failureCount: 0,
+        recentSenders: [
+          { kind: 'agent', label: 'iOS app core', count: 1 },
+          { kind: 'pr', label: 'panghy/lull #166', count: 1 },
+        ],
+        otherSenderCount: 0,
+        firstTimestamp: '2026-12-15T07:00:00Z',
+        lastTimestamp: '2026-12-15T07:02:00Z',
+        surfacedSectionIds: ['update-pr166'],
+        ...overrides,
+      },
+      sectionMessagesByKey: {},
+    },
+  });
+
+  const surfacedReplyEntry = (
+    id: string,
+    surfacedFrom: string,
+    msgId: string,
+  ): Extract<LiveRequestTimelineEntry, { kind: 'reply' }> => ({
+    kind: 'reply',
+    id,
+    input: null,
+    messages: [message(msgId, 'assistant')],
+    surfacedFrom,
+  });
+
+  it('moves a daemon liveSection below following surfaced replies of the same updates group', () => {
+    const liveMsg = { ...message('live-duo', 'assistant'), isStreaming: true };
+    const updates = daemonUpdatesEntry({
+      liveSection: {
+        id: 'update-duo',
+        inputMessageId: 'u-duo',
+        startSeq: 5,
+        endSeq: 6,
+        sender: { kind: 'agent', label: 'iOS app core' },
+        message: liveMsg,
+      },
+    });
+    const surfaced = surfacedReplyEntry('surfaced-update-pr166', 'update-pr166', 'm-pr166');
+    const entries: LiveRequestTimelineEntry[] = [updates, surfaced];
+
+    const tail = resolveLivePeekTail(entries, { isStreaming: true, liveTail: updates });
+    expect(tail).toEqual({
+      kind: 'daemon',
+      rowId: 'updates-daemon-1',
+      afterEntry: surfaced,
+      sectionId: 'update-duo',
+      replyId: 'surfaced-update-duo',
+      messages: [liveMsg],
+      senderLabel: 'iOS app core',
+    });
+  });
+
+  it('keeps a daemon liveSection inside its updates row when no surfaced reply follows it', () => {
+    const liveMsg = { ...message('live-duo', 'assistant'), isStreaming: true };
+    const updates = daemonUpdatesEntry({
+      surfacedSectionIds: [],
+      liveSection: {
+        id: 'update-duo',
+        inputMessageId: 'u-duo',
+        startSeq: 5,
+        endSeq: 6,
+        sender: { kind: 'agent', label: 'iOS app core' },
+        message: liveMsg,
+      },
+    });
+    expect(resolveLivePeekTail([updates], { isStreaming: true, liveTail: updates })).toBeNull();
+  });
+
+  it('shows a pending daemon live tail after surfaced replies before the first streaming chunk arrives', () => {
+    const updates = daemonUpdatesEntry({
+      totalSectionCount: 2,
+      surfacedSectionIds: ['update-pr166'],
+    });
+    const surfaced = surfacedReplyEntry('surfaced-update-pr166', 'update-pr166', 'm-pr166');
+    const tail = resolveLivePeekTail([updates, surfaced], {
+      isStreaming: true,
+      liveTail: updates,
+    });
+    expect(tail).toMatchObject({
+      kind: 'daemon',
+      rowId: 'updates-daemon-1',
+      afterEntry: surfaced,
+      messages: [],
+      senderLabel: 'iOS app core',
+    });
+
+    // Once a provisional direct reply is already appended after surfaced replies, liveTail is that
+    // reply rather than the updates row, so no duplicate tail is created.
+    const provisional: Extract<LiveRequestTimelineEntry, { kind: 'reply' }> = {
+      kind: 'reply',
+      id: 'reply-live',
+      input: null,
+      messages: [{ ...message('live-duo', 'assistant'), isStreaming: true }],
+      isStreaming: true,
+    };
+    expect(
+      resolveLivePeekTail([updates, surfaced, provisional], {
+        isStreaming: true,
+        liveTail: provisional,
+      }),
+    ).toBeNull();
+  });
+
+  it('places a client-projected streaming update after its group surfaced reply', () => {
+    const entries = surfaceUpdateReplies(
+      projectLiveRequestTimeline([
+        human('u1'),
+        message('a1', 'assistant'),
+        wake('w1'),
+        {
+          ...message('r1', 'assistant'),
+          contentBlocks: [{ type: 'text', text: 'Merged #166.' }],
+        },
+        wake('w2'),
+        {
+          ...message('r2', 'assistant'),
+          isStreaming: true,
+          contentBlocks: [{ type: 'text', text: 'Checking Duo layout...' }],
+        },
+      ]),
+      { streaming: true },
+    );
+    const updates = entries.find((e) => e.kind === 'updates')!;
+    const surfaced = entries.find((e) => e.kind === 'reply' && e.surfacedFrom)!;
+    const tail = resolveLivePeekTail(entries, {
+      isStreaming: true,
+      liveTail: updates,
+      streamingUpdateId: 'update-w2',
+    });
+    expect(tail).toMatchObject({
+      kind: 'client',
+      rowId: updates.id,
+      afterEntry: surfaced,
+    });
+    if (tail?.kind === 'client') {
+      expect(tail.section.id).toBe('update-w2');
+    }
   });
 });

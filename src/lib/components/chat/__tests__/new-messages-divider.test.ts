@@ -521,6 +521,23 @@ describe('turn-boundary divider placement (rendered ChatPanel)', () => {
     },
   );
 
+  it('does not render a dangling divider below a surfaced reply when newer updates stay folded above it', async () => {
+    layout.condensed = true;
+    const { container, dividers } = await renderTranscript(
+      [
+        message('user-1', 'user'),
+        message('assistant-1', 'assistant', { text: 'Tracking the work.' }),
+        eventWake('wake-1'),
+        message('update-1', 'assistant', { text: 'I merged #166, the side rail.' }),
+        eventWake('wake-2'),
+        message('update-2', 'assistant', { text: 'Noted, still waiting on Duo.' }),
+      ],
+      'update-1',
+    );
+    expect(container.querySelector('[data-surfaced-update-reply]')).not.toBeNull();
+    expect(dividers).toHaveLength(0);
+  });
+
   it('derives isLastTurnInConversation from rendered turns, not raw date groups', async () => {
     // The trailing day holds only rows the turn grouper skips, so it renders no
     // turn: the anchor's turn is still the LAST rendered one and the divider

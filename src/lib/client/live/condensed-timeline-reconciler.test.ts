@@ -1587,4 +1587,59 @@ describe('condensed timeline reconciler & ChatTranscriptReconciler', () => {
     expect(findLastDaemonCondensedHumanRequestBeforeSeq(condensedState, 20)?.id).toBe('u-10');
     expect(findLastDaemonCondensedHumanRequestBeforeSeq(condensedState, 10)).toBeNull();
   });
+
+  it('orders updates.liveSection.message after surfaced replies belonging to the same updates group', () => {
+    const req = makeMsg('u-1', 1, 'user', 'Track PRs and Duo work');
+    const surfaced = makeMsg('a-4', 4, 'assistant', 'I merged #166, the side rail.');
+    const live = {
+      ...makeMsg('a-6', 6, 'assistant', 'Reviewing folded Duo screenshots...'),
+      isStreaming: true,
+    };
+    const nextReq = makeMsg('u-7', 7, 'user', 'Follow-up prompt');
+
+    const items: CondensedTimelineItem[] = [
+      { kind: 'request', id: 'req-1', startSeq: 1, endSeq: 1, message: req },
+      {
+        kind: 'updates',
+        id: 'updates-3',
+        startSeq: 3,
+        endSeq: 6,
+        totalSectionCount: 2,
+        visibleUpdateCount: 2,
+        failureCount: 0,
+        recentSenders: [
+          { kind: 'agent', label: 'iOS app core', count: 1 },
+          { kind: 'pr', label: 'panghy/lull #166', count: 1 },
+        ],
+        otherSenderCount: 0,
+        firstTimestamp: '2026-12-15T07:00:00Z',
+        lastTimestamp: '2026-12-15T07:02:00Z',
+        surfacedSectionIds: ['update-pr166'],
+        liveSection: {
+          id: 'update-duo',
+          inputMessageId: 'u-5',
+          startSeq: 5,
+          endSeq: 6,
+          sender: { kind: 'agent', label: 'iOS app core' },
+          message: live,
+        },
+      },
+      {
+        kind: 'reply',
+        id: 'surfaced-update-pr166',
+        startSeq: 4,
+        endSeq: 4,
+        surfacedFrom: 'update-pr166',
+        messages: [surfaced],
+      },
+    ];
+
+    expect(flattenCondensedTimelineMessages(items).map((m) => m.id)).toEqual(['u-1', 'a-4', 'a-6']);
+    expect(
+      flattenCondensedTimelineMessages([
+        ...items,
+        { kind: 'request', id: 'req-7', startSeq: 7, endSeq: 7, message: nextReq },
+      ]).map((m) => m.id),
+    ).toEqual(['u-1', 'a-4', 'a-6', 'u-7']);
+  });
 });

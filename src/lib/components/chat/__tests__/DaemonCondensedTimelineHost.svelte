@@ -19,8 +19,19 @@
   import { appClient } from '$lib/client';
   import ChatMessage from '../ChatMessage.svelte';
   import LiveRequestConversation from '../LiveRequestConversation.svelte';
+  import NewMessagesDivider from '../NewMessagesDivider.svelte';
   import TurnFailureNotice from '../TurnFailureNotice.svelte';
   import { adaptDaemonCondensedTimeline } from '../condensed-timeline-adapter';
+
+  let {
+    customItems,
+    dividerAnchorId = null,
+    isStreaming = false,
+  }: {
+    customItems?: CondensedTimelineItem[];
+    dividerAnchorId?: string | null;
+    isStreaming?: boolean;
+  } = $props();
 
   const workspaceId = 'ws-daemon-condensed';
   const agentId = 'agent-daemon-condensed';
@@ -257,6 +268,20 @@
     };
 
     stopSaga = startDaemonCondensedTestSaga();
+    if (customItems) {
+      store.dispatch(
+        condensedTimelineStreamEventApplied(agentId, {
+          kind: 'snapshot',
+          classifierVersion: 1,
+          items: customItems,
+          hasOlder: false,
+          nextToken: null,
+          totalMessages: 20,
+          turnInFlight: isStreaming,
+        }),
+      );
+      return;
+    }
     store.dispatch(
       condensedTimelineStreamEventApplied(agentId, {
         kind: 'snapshot',
@@ -302,6 +327,21 @@
     );
   });
 
+  $effect(() => {
+    if (!customItems) return;
+    store.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: customItems,
+        hasOlder: false,
+        nextToken: null,
+        totalMessages: 20,
+        turnInFlight: isStreaming,
+      }),
+    );
+  });
+
   onDestroy(() => {
     stopSaga?.();
     store.dispatch(condensedTimelineCleared(agentId));
@@ -316,6 +356,7 @@
     entries={adapted.entries}
     {agentId}
     {workspaceId}
+    {isStreaming}
     onRequestGroupHeaders={(startSeq, endSeq) =>
       store.dispatch(condensedGroupHeadersRequested(workspaceId, agentId, startSeq, endSeq))}
     onLoadMoreGroupHeaders={(startSeq, endSeq) =>
@@ -347,6 +388,11 @@
           requestLayout
           readOnly
         />
+      {/if}
+    {/snippet}
+    {#snippet afterMessage(messageId)}
+      {#if dividerAnchorId === messageId}
+        <NewMessagesDivider />
       {/if}
     {/snippet}
   </LiveRequestConversation>

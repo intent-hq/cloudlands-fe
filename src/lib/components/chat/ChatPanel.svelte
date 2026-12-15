@@ -5934,8 +5934,20 @@
             }
           }
           if (item.liveSection && !keys.has(item.liveSection.message.id)) {
+            const nextEntry = liveTimeline[index + 1];
+            const surfacedIds = item.surfacedSectionIds?.length
+              ? new Set(item.surfacedSectionIds)
+              : null;
+            const liveTailBelowSurfaced =
+              nextEntry?.kind === 'reply' &&
+              Boolean(nextEntry.surfacedFrom) &&
+              (surfacedIds === null || surfacedIds.has(nextEntry.surfacedFrom!));
             keys.set(item.liveSection.message.id, {
-              activity: responseDisclosurePath(liveUpdateReplyId(item.id)),
+              activity: responseDisclosurePath(
+                liveTailBelowSurfaced
+                  ? `surfaced-${item.liveSection.id}`
+                  : liveUpdateReplyId(item.id),
+              ),
               history,
             });
           }
@@ -10002,6 +10014,7 @@
                   workspaceId={resolvedWorkspaceId}
                   isStreaming={liveTimelineStreaming}
                   {trailingReplyTruncated}
+                  hasNewerRows={transcriptDetached}
                   streamingStartedAt={$chatStreamingStartTime$ ?? undefined}
                   liveMessageId={lastGroupedAssistantMessageId}
                   requestAnchor={attachPinnedPromptMessage}
