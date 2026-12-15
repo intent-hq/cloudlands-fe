@@ -121,7 +121,10 @@
   }
 </script>
 
-<div class="panel-content-renderer h-full w-full overflow-clip">
+<div
+  class="panel-content-renderer h-full w-full overflow-clip"
+  data-component-loaded={Boolean(mountGate.ready && tabTypeDef && RenderedTabComponent)}
+>
   {#if !mountGate.ready}
     <!-- Staged first mount: the panel chrome is already painted. -->
   {:else if tabTypeDef}
