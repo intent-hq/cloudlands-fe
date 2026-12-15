@@ -2129,6 +2129,7 @@
   const selectedModelEffortLevels = $derived.by<string[]>(() => {
     if (
       !onReasoningChange &&
+      (!remoteScoped || (boundSession?.effortLevels?.length ?? 0) > 0) &&
       Array.isArray($agentModelEffortLevels$) &&
       $agentModelEffortLevels$.length > 0
     ) {

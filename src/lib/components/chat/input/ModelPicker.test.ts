@@ -1306,6 +1306,54 @@ describe('ModelPicker guest / collaborator lock', () => {
       expect(selectTrigger.disabled).toBe(false);
     });
 
+    it('uses remote machine effortLevels for an existing remote agent before live session effortLevels arrive', async () => {
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [
+              {
+                id: 'codex',
+                status: 'ready',
+                models: ['gpt-5'],
+                modelLabels: { 'gpt-5': 'GPT-5' },
+                modelEffortLevels: { 'gpt-5': ['low', 'medium', 'high', 'xhigh'] },
+              },
+            ],
+          },
+        }),
+      );
+      // Local backend catalog advertises a narrower set than the remote machine.
+      agentModelEffortLevels$.set(['low', 'high']);
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+        providerId === 'codex'
+          ? {
+              models: [{ value: 'gpt-5', label: 'GPT-5', effortLevels: ['low', 'high'] }],
+            }
+          : { models: [] },
+      );
+      render(ModelPicker, {
+        props: {
+          selectedModel: 'gpt-5',
+          workspaceId: 'ws-1',
+          agentId: 'agent-1',
+          showReasoning: true,
+          updateGlobalStore: false,
+          updateGlobalDefault: false,
+          portal: false,
+        },
+      });
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByTestId('model-reasoning-section')).toBeTruthy();
+      await fireEvent.click(screen.getByTestId('effort-picker-trigger'));
+      const listboxes = await screen.findAllByRole('listbox');
+      const listbox = listboxes[listboxes.length - 1];
+      expect(
+        within(listbox)
+          .getAllByRole('option')
+          .map((o) => o.textContent?.trim()),
+      ).toEqual(['Auto', 'Low', 'Medium', 'High', 'Extra high']);
+    });
+
     it("never lists another machine's models in a machine's own picker", async () => {
       // On an orchestrator, an API-key Default on Mac mini whose list isn't in
       // yet must not borrow the models another machine reports.

@@ -337,8 +337,9 @@
     const split = splitLegacyCompoundId(model);
     const providerId = split.providerId ?? (selectedProvider || $defaultProviderId$);
     const normalizedProviderId = selectNormalizedProviderId.select(appStore.state, providerId);
-    // A bare model name from another provider is not capability evidence.
-    if (normalizedProviderId === $availableModelsProviderId$) {
+    // A bare model name from another provider is not capability evidence, and
+    // a remote machine's own report overrides the local host's availableModels.
+    if (!startOnMachine && normalizedProviderId === $availableModelsProviderId$) {
       void $availableModels$;
       const levels = selectModelEffortLevels.select(appStore.state, model);
       if (levels !== undefined) return levels.length > 0 ? levels : undefined;
@@ -676,7 +677,8 @@
       return machineReportedModels(startOnMachine, providerId, Date.now())?.map((value) => {
         const effortLevels =
           machineReportedModelEffortLevels(startOnMachine, providerId, value) ??
-          cachedModels?.find((row) => row.value === value)?.effortLevels;
+          cachedModels?.find((row) => splitLegacyCompoundId(row.value).modelId === value)
+            ?.effortLevels;
         return effortLevels?.length ? { value, effortLevels } : { value };
       });
     }
