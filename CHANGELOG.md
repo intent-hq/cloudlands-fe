@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.470.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.469.1...v2.470.0) (2026-12-15)
+
+
+### 🚀 Features
+
+* **desktop-views:** expose device icons and Tooltip to custom views ([#5872](https://github.com/intent-hq/cloudlands-fe/issues/5872)) ([4ffadc4](https://github.com/intent-hq/cloudlands-fe/commit/4ffadc49864509e50827c696d56fab80035c6e8f))
+
 ## [2.469.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.469.0...v2.469.1) (2026-12-15)
 
 
