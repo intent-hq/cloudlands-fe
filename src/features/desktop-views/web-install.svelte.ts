@@ -43,16 +43,6 @@ export function webInstaller(refresh: () => void) {
     }
   }
   return {
-    chooseZip() {
-      const picker = document.createElement('input');
-      picker.type = 'file';
-      picker.accept = '.zip';
-      picker.onchange = () => {
-        const file = picker.files?.[0];
-        if (file) void inspect(file);
-      };
-      picker.click();
-    },
     inspect,
     commit,
     clear() {

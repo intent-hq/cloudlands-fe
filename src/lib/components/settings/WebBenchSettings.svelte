@@ -1,6 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { SettingsForm, defineSettings } from '$lib/components/patterns/settings';
+  import { FileInput } from '$lib/components/patterns/settings/custom-controls';
+  import {
+    SettingsForm,
+    defineSettingsCustomControls,
+    defineSettings,
+  } from '$lib/components/patterns/settings';
   import { webInstaller } from '$features/desktop-views/web-install.svelte';
   import { benchRepo } from '$features/desktop-views/web-package';
   import { m } from '$shared/paraglide/messages.js';
@@ -42,12 +47,9 @@
               action: () => manager.inspect(repositoryUrl.trim() || benchRepo),
             },
             {
-              kind: 'action',
+              kind: 'custom',
               id: 'web-view-file',
               label: 'intent-view.zip',
-              actionLabel: m.ui_fileInput_chooseFile_label(),
-              disabled: busy,
-              action: manager.chooseZip,
             },
             ...(preview
               ? [
@@ -92,7 +94,22 @@
   );
 </script>
 
-<SettingsForm {schema} compact={false} />
+{#snippet zipPicker()}
+  <FileInput
+    id="web-view-zip"
+    accept=".zip"
+    disabled={busy}
+    onFilesChange={(files) => {
+      if (files?.[0]) void manager.inspect(files[0]);
+      else manager.clear();
+    }}
+  />
+{/snippet}
+<SettingsForm
+  {schema}
+  compact={false}
+  custom={defineSettingsCustomControls({ 'web-view-file': zipPicker })}
+/>
 {#if failed}<p role="alert">{m.installed_view_load_error()}</p>{:else if current}<p role="status">
     {m.ui_updateToast_upToDate_label()}
   </p>{/if}
