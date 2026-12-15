@@ -4,6 +4,15 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.471.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.0...v2.471.1) (2026-12-15)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.465 ([#5891](https://github.com/intent-hq/cloudlands-fe/issues/5891)) ([2724e3c](https://github.com/intent-hq/cloudlands-fe/commit/2724e3ca02c8210e04eda3a309fc75127f7783e5))
+* **chat:** keep daemon live update tails below New messages in collapsed view ([#5888](https://github.com/intent-hq/cloudlands-fe/issues/5888)) ([79c5f48](https://github.com/intent-hq/cloudlands-fe/commit/79c5f48165d0688bcfcbf3f13345405e0139cfd2))
+* **workspace:** detect imported Direct checkouts as workspace-owned ([#5850](https://github.com/intent-hq/cloudlands-fe/issues/5850)) ([feac4a3](https://github.com/intent-hq/cloudlands-fe/commit/feac4a3d2b49a309c195f7f0a1a7fbe2f1a772f6))
+
 ## [2.471.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.470.4...v2.471.0) (2026-12-15)
 
 
