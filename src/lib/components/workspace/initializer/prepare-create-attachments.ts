@@ -5,10 +5,11 @@
  * Builds `WorkspaceCreateAttachment[]` from the initializer's staged items
  * BEFORE calling `workspace.create`, so the FE never makes post-create
  * `file.placeAttachment` or `agent.sendMessage` follow-ups:
- * - Local backend (`!isRemoteBackend()`): non-image files pass `sourcePath`
- *   (zero wire bytes, any size up to 1 GiB); images pass inline `data` (or
- *   pre-uploaded `uploadId` if an image itself exceeds the frame budget).
- * - Remote backend / orchestrator (`isRemoteBackend()`): files and images
+ * - Local non-orchestrator backend (`canUseHostFilePaths()`): non-image files
+ *   pass `sourcePath` (zero wire bytes, any size up to 1 GiB); images pass
+ *   inline `data` (or pre-uploaded `uploadId` if an image itself exceeds the
+ *   frame budget).
+ * - Remote backend / orchestrator (`!canUseHostFilePaths()`): files and images
  *   fitting inside the remaining single-frame budget (24 MiB decoded → ~32 MiB
  *   base64, safely under the 40 MiB JSON-RPC frame cap) ride inline as `data`;
  *   oversized items pre-upload via `file.attachmentUpload.begin { purpose:
@@ -20,7 +21,7 @@ import { m } from '$shared/paraglide/messages.js';
 import type { WorkspaceCreateAttachment } from '$shared/types';
 import {
   assertPlacementCurrent,
-  isRemoteBackend,
+  canUseHostFilePaths,
   MAX_REMOTE_ATTACHMENT_TOTAL_BYTES,
   UPLOAD_CHUNK_BYTES,
 } from '$lib/components/chat/input/attachment-placement';
@@ -32,8 +33,6 @@ import {
 } from '$lib/components/chat/input/context-api';
 import { imageAttachmentName } from '$lib/components/chat/input/image-attachment-format';
 import { base64DecodedBytes } from '$lib/components/chat/input/image-attachment-placement';
-import { store as appStore } from '$store/renderer/store';
-import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
 
 /**
  * Total decoded byte budget carried inline across all `data` attachments in a
@@ -120,7 +119,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 export interface PrepareCreateAttachmentsDeps {
-  isRemote: typeof isRemoteBackend;
+  canUseHostFilePaths: typeof canUseHostFilePaths;
   beginUpload: typeof beginWorkspaceCreateAttachmentUpload;
   sendChunk: typeof sendAttachmentUploadChunk;
   abortUpload: typeof abortAttachmentUpload;
@@ -129,12 +128,8 @@ export interface PrepareCreateAttachmentsDeps {
   hashFileSha256: typeof hashFileSha256;
 }
 
-function mustUploadAttachmentBytes(): boolean {
-  return isRemoteBackend() || selectIsOrchestratorBackend.select(appStore.state);
-}
-
 const defaultDeps: PrepareCreateAttachmentsDeps = {
-  isRemote: mustUploadAttachmentBytes,
+  canUseHostFilePaths,
   beginUpload: beginWorkspaceCreateAttachmentUpload,
   sendChunk: sendAttachmentUploadChunk,
   abortUpload: abortAttachmentUpload,
@@ -234,7 +229,7 @@ export async function prepareWorkspaceCreateAttachments(
   const openedUploads: string[] = [];
   let inlineBytesRemaining = MAX_CREATE_INLINE_BYTES;
   let imageIndex = 0;
-  const remote = deps.isRemote();
+  const allowHostPaths = deps.canUseHostFilePaths();
 
   try {
     for (const item of items) {
@@ -278,7 +273,7 @@ export async function prepareWorkspaceCreateAttachments(
         throw new Error(m.workspace_compactInitializer_attachmentPlacementFailed_error());
       }
 
-      if (!remote) {
+      if (allowHostPaths) {
         attachments.push({
           kind: 'file',
           fileName: item.label,

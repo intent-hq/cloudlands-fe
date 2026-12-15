@@ -213,7 +213,7 @@
   import { store as appStore } from '$store/renderer/store';
   import { m } from '$shared/paraglide/messages.js';
   import { hasBlockingAttachments, type ContextItem } from '$lib/components/chat/input/context-api';
-  import { isRemoteBackend } from '$lib/components/chat/input/attachment-placement';
+  import { canUseHostFilePaths } from '$lib/components/chat/input/attachment-placement';
   import { splitDroppedItems } from '$lib/utils/drop-split';
   import {
     imageFilesToContextItems,
@@ -3282,10 +3282,10 @@
 
     if (folderFiles.length > 0) {
       // Folders are path-only references — the agent reads them off the
-      // host filesystem, which a remote daemon cannot do. Any folder in the
-      // drop rejects the WHOLE drop when remote (files included). Mirrors
-      // OnboardingPromptStep's folder-drop behavior.
-      if (isRemoteBackend()) {
+      // host filesystem, which remote daemons and orchestrators cannot do.
+      // Any folder in the drop rejects the WHOLE drop when host paths are
+      // unavailable (files included). Mirrors OnboardingPromptStep's behavior.
+      if (!canUseHostFilePaths()) {
         notify.error(m.chat_richInput_folderDropRemote_error());
         return;
       }

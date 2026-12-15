@@ -54,9 +54,9 @@ vi.mock('$lib/components/ui/RichTextarea.svelte', async () => ({
 vi.mock('$lib/components/chat/AttachmentPreview.svelte', async () => ({
   default: (await import('./__tests__/mocks/MockAttachmentPill.svelte')).default,
 }));
-const placementMocks = vi.hoisted(() => ({ isRemote: false }));
+const placementMocks = vi.hoisted(() => ({ canUseHostFilePaths: true }));
 vi.mock('$lib/components/chat/input/attachment-placement', () => ({
-  isRemoteBackend: () => placementMocks.isRemote,
+  canUseHostFilePaths: () => placementMocks.canUseHostFilePaths,
   mintPlacementIdempotencyKey: () => undefined,
 }));
 vi.mock('$lib/components/patterns/notify', () => ({
@@ -349,7 +349,7 @@ describe('OnboardingPromptStep folder drop (path references, local daemon only)'
 
   beforeEach(() => {
     vi.clearAllMocks();
-    placementMocks.isRemote = false;
+    placementMocks.canUseHostFilePaths = true;
   });
 
   it('local folder drop stages a folder pill carrying the absolute host path', async () => {
@@ -370,7 +370,7 @@ describe('OnboardingPromptStep folder drop (path references, local daemon only)'
   });
 
   it('remote drop containing a folder rejects the WHOLE drop with one error toast', async () => {
-    placementMocks.isRemote = true;
+    placementMocks.canUseHostFilePaths = false;
     (window as any).electronAPI.getPathForFile = vi.fn(() => '/home/user/projects/my-folder');
     const result = render(OnboardingPromptStep, { props: props() });
 

@@ -52,9 +52,9 @@ vi.mock('$lib/components/ui/RichTextarea.svelte', async () => ({
 vi.mock('$lib/components/chat/AttachmentPreview.svelte', async () => ({
   default: (await import('./__tests__/mocks/MockAttachmentPill.svelte')).default,
 }));
-const placementMocks = vi.hoisted(() => ({ isRemote: false }));
+const placementMocks = vi.hoisted(() => ({ canUseHostFilePaths: true }));
 vi.mock('$lib/components/chat/input/attachment-placement', () => ({
-  isRemoteBackend: () => placementMocks.isRemote,
+  canUseHostFilePaths: () => placementMocks.canUseHostFilePaths,
   mintPlacementIdempotencyKey: () => undefined,
 }));
 vi.mock('$lib/components/patterns/notify', () => ({

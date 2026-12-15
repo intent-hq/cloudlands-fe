@@ -37,7 +37,7 @@ function makeDeps(
   overrides: Partial<PrepareCreateAttachmentsDeps> = {},
 ): PrepareCreateAttachmentsDeps {
   return {
-    isRemote: vi.fn(() => false),
+    canUseHostFilePaths: vi.fn(() => true),
     beginUpload: vi.fn(async () => ({ uploadId: 'upload-1', maxChunkBytes: 16 * 1024 * 1024 })),
     sendChunk: vi.fn(async () => ({ uploadId: 'upload-1', seq: 0, receivedBytes: 1 })),
     abortUpload: vi.fn(async () => ({ uploadId: 'upload-1', aborted: true })),
@@ -50,7 +50,7 @@ function makeDeps(
 
 describe('prepareWorkspaceCreateAttachments', () => {
   it('uses sourcePath for local files and inline data for images with zero extra RPCs', async () => {
-    const deps = makeDeps({ isRemote: () => false });
+    const deps = makeDeps({ canUseHostFilePaths: () => true });
     const attachments = await prepareWorkspaceCreateAttachments(
       [fileItem(), imageItem()],
       () => true,
@@ -76,7 +76,7 @@ describe('prepareWorkspaceCreateAttachments', () => {
   });
 
   it('inlines small files as base64 data on remote backends / orchestrators with zero extra RPCs', async () => {
-    const deps = makeDeps({ isRemote: () => true });
+    const deps = makeDeps({ canUseHostFilePaths: () => false });
     const attachments = await prepareWorkspaceCreateAttachments(
       [fileItem(), imageItem()],
       () => true,
@@ -104,7 +104,7 @@ describe('prepareWorkspaceCreateAttachments', () => {
   it('pre-uploads oversized remote files via workspace-create uploadId before workspace.create', async () => {
     const oversized = MAX_CREATE_INLINE_BYTES + 1024;
     const deps = makeDeps({
-      isRemote: () => true,
+      canUseHostFilePaths: () => false,
       readFileChunkBase64: vi.fn(async (_path, _offset, _length) => ({
         content: btoa('chunk-bytes'),
         bytesRead: 11,
@@ -131,7 +131,7 @@ describe('prepareWorkspaceCreateAttachments', () => {
   it('aborts already-opened uploads when a later attachment fails preparation', async () => {
     const oversized = MAX_CREATE_INLINE_BYTES + 1024;
     const deps = makeDeps({
-      isRemote: () => true,
+      canUseHostFilePaths: () => false,
       readFileChunkBase64: vi.fn(async (path) => {
         if (path === '/bad/path') throw new Error('ENOENT');
         return { content: btoa('chunk'), bytesRead: 5, size: oversized };
@@ -176,6 +176,29 @@ describe('prepareWorkspaceCreateAttachments', () => {
         },
       ]);
       expect(readFileBase64).toHaveBeenCalledWith('/Users/dev/notes.txt');
+    } finally {
+      dispose();
+    }
+  });
+
+  it('uses sourcePath by default against a local non-orchestrator backend', async () => {
+    const dispose = startRootStoreLifecycle(appStore, { startSagas: () => [] });
+    try {
+      admitLegacyPrincipal('owner', { workspaceCreateAtomic: 1 }, 'regular');
+      const readFileBase64 = vi.fn(async () => 'aGVsbG8=');
+      const result = await prepareWorkspaceCreateAttachments([fileItem()], () => true, {
+        readFileBase64,
+      });
+
+      expect(result).toEqual([
+        {
+          kind: 'file',
+          fileName: 'notes.txt',
+          mimeType: 'text/plain',
+          sourcePath: '/Users/dev/notes.txt',
+        },
+      ]);
+      expect(readFileBase64).not.toHaveBeenCalled();
     } finally {
       dispose();
     }
