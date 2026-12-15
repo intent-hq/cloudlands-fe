@@ -23,7 +23,6 @@
   import GitHubLinkSettings from '$lib/components/settings/GitHubLinkSettings.svelte';
   import TerminalLinkSettings from '$lib/components/settings/TerminalLinkSettings.svelte';
   import KeyboardShortcutsSettings from '$lib/components/settings/KeyboardShortcutsSettings.svelte';
-  import ForceSendSteersSettings from '$lib/components/settings/ForceSendSteersSettings.svelte';
   import NotificationSettings from '$lib/components/settings/NotificationSettings.svelte';
   import RtkSettings from '$lib/components/settings/RtkSettings.svelte';
   import HardwareConsoleSettings from '$lib/components/settings/HardwareConsoleSettings.svelte';
@@ -640,8 +639,6 @@
     </div>
   {:else if id === 'autocomplete'}
     <AutocompleteSettings />
-  {:else if id === 'chat'}
-    <ForceSendSteersSettings />
   {:else if id === 'keyboard-shortcuts'}
     <div id="keyboard-shortcuts" data-highlight-id="keyboard-shortcuts" use:highlightTarget>
       <h2 class="type-title mb-3 text-foreground">

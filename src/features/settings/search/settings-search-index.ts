@@ -173,11 +173,6 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_section_autocomplete(),
   },
   {
-    id: 'chat',
-    tab: 'input',
-    title: () => m.ui_shortcuts_chatCategory_title(),
-  },
-  {
     id: 'keyboard-shortcuts',
     tab: 'input',
     title: () => m.settings_section_keyboardShortcuts(),

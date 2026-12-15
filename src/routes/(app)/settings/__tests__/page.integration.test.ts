@@ -867,7 +867,6 @@ describe('settings hash target integration', () => {
     ['mobile', 'mobile', 'Mobile', 'page'],
     ['websocket-api', 'websocket-api', 'Mobile', 'page'],
     ['remote-access', 'websocket-api', 'Mobile', 'page'],
-    ['chat', 'chat', 'Inputs', 'page'],
     ['keyboard-shortcuts', 'keyboard-shortcuts', 'Inputs', 'page'],
     ['voice', 'voice', 'Inputs', 'page'],
     ['language', 'language', 'Appearance', 'page'],

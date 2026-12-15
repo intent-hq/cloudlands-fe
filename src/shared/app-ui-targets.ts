@@ -140,7 +140,6 @@ const APP_UI_TARGETS: AppUiTarget[] = [
   // exactly, and settings-hash-tab.ts sends #workspace-api to Token Savings either way.
   ...[
     ['voice', 'Voice Dictation', 'Voice dictation settings.', 'input'],
-    ['chat', 'Chat', 'Steering and queueing messages during a response.', 'input'],
     ['keyboard-shortcuts', 'Keyboard Shortcuts', 'Keyboard shortcuts reference.', 'input'],
     ['autocomplete', 'Autocomplete', 'Suggest as you type: service, model and API keys.', 'input'],
     ['mcp-servers', 'MCP Servers', 'MCP server configuration.', 'connections'],

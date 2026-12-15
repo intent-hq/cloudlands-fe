@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { highlightTarget } from '$lib/components/ui/highlight/highlight-target';
   import { SettingsForm, defineSettings } from '$lib/components/patterns/settings';
   import { m } from '$shared/paraglide/messages.js';
   import {
@@ -64,9 +63,4 @@
   );
 </script>
 
-<section id="chat" data-highlight-id="chat" use:highlightTarget>
-  <h2 class="type-title mb-3 text-foreground">{m.ui_shortcuts_chatCategory_title()}</h2>
-  <div data-slot="settings-section-body" class="rounded-xl bg-card px-6 py-4">
-    <SettingsForm {schema} embedded compact={false} />
-  </div>
-</section>
+<SettingsForm {schema} embedded compact={false} />
