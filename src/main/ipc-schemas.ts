@@ -907,6 +907,14 @@ const BenchSidebarRowSchema = z
     connection: z.string().max(256),
     host: z.string().max(256),
     isShownMachine: z.boolean().optional(),
+    device: z
+      .object({
+        deviceIcon: z.union([z.literal('auto'), z.enum(DEVICE_KINDS)]).optional(),
+        detectedDeviceKind: z.enum(DETECTED_DEVICE_KINDS).nullable().optional(),
+        os: z.string().max(64).nullable().optional(),
+      })
+      .strict()
+      .optional(),
     title: z.string().max(2048),
     label: z.string().max(128).nullable().optional(),
     repository: z.string().max(1024),

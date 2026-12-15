@@ -623,15 +623,25 @@ function buildFrameBenchSnapshot(
     : undefined;
   const seenConnections = new Set<string>();
   const mergedRows: BenchSidebarRow[] = [];
+  const recordsById = new Map(directory.connections.map((c) => [c.id, c]));
   const pushRows = (connectionId: string, rows: BenchSidebarRow[], hostName: string) => {
     seenConnections.add(connectionId);
     const isShown = connectionId === shownConnectionId;
+    const record = recordsById.get(connectionId);
+    const device: BenchSidebarRow['device'] = record
+      ? {
+          deviceIcon: record.deviceIcon,
+          detectedDeviceKind: record.detectedDeviceKind ?? null,
+          os: record.hostOs ?? null,
+        }
+      : undefined;
     for (const row of rows) {
       mergedRows.push({
         ...row,
         connection: connectionId,
         host: row.host || hostName,
         isShownMachine: isShown,
+        ...(device ? { device } : {}),
         waiting:
           !isShown && remoteUnread
             ? remoteUnread.has(JSON.stringify([connectionId, row.id]))

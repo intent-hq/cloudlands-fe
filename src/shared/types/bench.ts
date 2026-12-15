@@ -1,3 +1,5 @@
+import type { DetectedDeviceKind, DeviceIconChoice } from './connections';
+
 export const BENCH_SIDEBAR_DEFAULT_WIDTH = 240;
 export const BENCH_SIDEBAR_MIN_WIDTH = 180;
 export const BENCH_SIDEBAR_MAX_WIDTH = 520;
@@ -72,6 +74,12 @@ export interface BenchSidebarRow extends BenchWorkspace {
   host: string;
   /** True when the workspace belongs to the window's currently shown machine. */
   isShownMachine?: boolean;
+  /** Device-icon inputs of the hosting machine's connection record. */
+  device?: {
+    deviceIcon?: DeviceIconChoice;
+    detectedDeviceKind?: DetectedDeviceKind | null;
+    os?: string | null;
+  };
   pinned: boolean;
   directAgents?: { id: string; name: string }[];
 }
