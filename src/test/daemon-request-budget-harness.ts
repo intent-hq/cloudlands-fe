@@ -25,6 +25,13 @@ import { isCiEnv } from '../../scripts/vitest-timeouts.mjs';
 /** The backend id a web build's window uses; its persisted keys are `backend:<id>:<key>`. */
 export const WEB_BUILD_BACKEND_ID = 'browser-websocket';
 
+/**
+ * Dedicated `warmImport` budget for full-app boot suites. `+layout.svelte` compiles
+ * ~4,000 renderer modules (~55-70s cold unloaded), which exceeds the default 120s
+ * `warmImport` timeout under 4x CPU starvation (`pnpm test:loaded` / busy hosts).
+ */
+export const FULL_APP_WARM_IMPORT_TIMEOUT_MS = 300_000;
+
 /** A dev web build talking to `daemon`, with the browser mock answering Electron-only IPC. */
 export function stubWebBuild(daemon: FakeDaemon): void {
   vi.stubEnv('DEV', true);
@@ -42,28 +49,46 @@ export type BootedApp = {
   dispose(): void;
 };
 
+/**
+ * Tears down a booted app if `bootApp` completed, and still clears top-level
+ * web-build stubs when `warmImport` or `beforeAll` failed before boot finished.
+ */
+export function disposeBootedApp(app: BootedApp | undefined): void {
+  if (app) {
+    app.dispose();
+    return;
+  }
+  cleanup();
+  disableDaemonRequestCounter();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+}
+
 /** Start the store and its sagas, then render the root layout. */
 export async function bootApp(layout: () => Promise<{ default: Component }>): Promise<BootedApp> {
   const counter = enableDaemonRequestCounter()!;
-  const { store } = await import('$store/renderer/store');
-  const { startRootStoreLifecycle } = await import('$store/renderer/root-store-lifecycle');
-  const stopRoot = startRootStoreLifecycle(store, { startSagas: () => [] });
-  render((await layout()).default, {
-    props: { children: createRawSnippet(() => ({ render: () => '<div></div>' })) },
-  });
-  return {
-    counter,
-    store,
-    dispose() {
-      cleanup();
-      stopRoot();
-      // Close the cached transport's socket and polls before the WebSocket stub goes.
-      (resolveBackendTransport() as { dispose?: () => void }).dispose?.();
-      disableDaemonRequestCounter();
-      vi.unstubAllEnvs();
-      vi.unstubAllGlobals();
-    },
+  let stopRoot: (() => void) | undefined;
+  const dispose = () => {
+    cleanup();
+    stopRoot?.();
+    // Close the cached transport's socket and polls before the WebSocket stub goes.
+    (resolveBackendTransport() as { dispose?: () => void }).dispose?.();
+    disableDaemonRequestCounter();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   };
+  try {
+    const { store } = await import('$store/renderer/store');
+    const { startRootStoreLifecycle } = await import('$store/renderer/root-store-lifecycle');
+    stopRoot = startRootStoreLifecycle(store, { startSagas: () => [] });
+    render((await layout()).default, {
+      props: { children: createRawSnippet(() => ({ render: () => '<div></div>' })) },
+    });
+    return { counter, store, dispose };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
 }
 
 /** Timer polls (the 10 s daemon-health read): their count follows wall time, not the flow. */

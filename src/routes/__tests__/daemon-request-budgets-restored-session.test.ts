@@ -42,6 +42,8 @@ import type { Component } from 'svelte';
 import type { DaemonRequestBudgets } from '$lib/client/live/daemon-request-counter';
 import {
   bootApp,
+  disposeBootedApp,
+  FULL_APP_WARM_IMPORT_TIMEOUT_MS,
   settle,
   stubWebBuild,
   unbudgeted,
@@ -171,10 +173,10 @@ localStorage.setItem(
 
 const layout = () => import('../(app)/+layout.svelte') as Promise<{ default: Component }>;
 const home = () => import('../(app)/+page.svelte') as Promise<{ default: Component }>;
-warmImport(() => import('../(app)/+layout.svelte'));
-warmImport(() => import('../(app)/+page.svelte'));
+warmImport(() => import('../(app)/+layout.svelte'), FULL_APP_WARM_IMPORT_TIMEOUT_MS);
+warmImport(() => import('../(app)/+page.svelte'), FULL_APP_WARM_IMPORT_TIMEOUT_MS);
 
-let app: BootedApp;
+let app: BootedApp | undefined;
 let counts: Record<string, number> = {};
 
 beforeAll(async () => {
@@ -188,11 +190,12 @@ afterAll(() => {
       process.env.REQUEST_BUDGETS_REPORT,
       JSON.stringify({ 'restored session startup': counts }, null, 2),
     );
-  app.dispose();
+  disposeBootedApp(app);
 });
 
 describe('daemon request budget for a restored session', () => {
   it('startup with many workspaces and restored tabs sends a fixed number of requests', async () => {
+    if (!app) throw new Error('bootApp did not complete');
     await settle(daemon, 60_000);
     counts = app.counter.counts();
     const { tabState, panelLayout, workspace } = app.store.state;

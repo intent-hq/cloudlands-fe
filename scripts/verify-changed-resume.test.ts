@@ -665,4 +665,63 @@ try {
     expect(ran).not.toContain('src/b.test.ts');
     expect(statuses(resumed.coverage)['vitest-related src/b.test.ts']).toBe('resumed-passed');
   });
+
+  it('isolates and serializes full-app request-budget suites across vitest-related and vitest-direct with complete receipts', async () => {
+    const { root, write } = fixture();
+    const budget1 = 'src/routes/__tests__/daemon-request-budgets.test.ts';
+    const budget2 = 'src/routes/__tests__/daemon-request-budgets-restored-session.test.ts';
+    const timelinePath = join(root, 'budget-timeline.jsonl');
+    write('.gitignore', 'node_modules\n.dev/\nbodies.jsonl\nbudget-timeline.jsonl\n');
+    const budgetSuiteSource = (name: string) =>
+      `import { appendFileSync } from 'node:fs';
+import { it, expect } from 'vitest';
+import { a } from '../../a';
+it('runs serially', async () => {
+  appendFileSync(${JSON.stringify(timelinePath)}, JSON.stringify({ file: ${JSON.stringify(name)}, event: 'start' }) + '\\n');
+  await new Promise((done) => setTimeout(done, 150));
+  appendFileSync(${JSON.stringify(timelinePath)}, JSON.stringify({ file: ${JSON.stringify(name)}, event: 'end' }) + '\\n');
+  expect(a).toBe(1);
+});`;
+    write(budget1, budgetSuiteSource(budget1));
+    write(budget2, budgetSuiteSource(budget2));
+
+    // Related lane with a regular file plus both full-app suites: both budget suites must
+    // run strictly one at a time after the parallel batch, and every file gets a passing receipt.
+    const related = await verify(root, ['src/a.ts']);
+    expect(related.error).toBeUndefined();
+    expect(related.coverage?.complete).toBe(true);
+    expect(statuses(related.coverage)[`vitest-related ${budget1}`]).toBe('executed-passed');
+    expect(statuses(related.coverage)[`vitest-related ${budget2}`]).toBe('executed-passed');
+    expect(statuses(related.coverage)['vitest-related src/a.test.ts']).toBe('executed-passed');
+
+    const events = readFileSync(timelinePath, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { file: string; event: 'start' | 'end' });
+    expect(events).toHaveLength(4);
+    expect(events[0].event).toBe('start');
+    expect(events[1]).toEqual({ file: events[0].file, event: 'end' });
+    expect(events[2].event).toBe('start');
+    expect(events[2].file).not.toBe(events[0].file);
+    expect(events[3]).toEqual({ file: events[2].file, event: 'end' });
+
+    // Direct lane editing both budget suites also routes through serial execution.
+    rmSync(timelinePath, { force: true });
+    const direct = await verify(root, [budget1, budget2]);
+    expect(direct.error).toBeUndefined();
+    expect(direct.coverage?.complete).toBe(true);
+    expect(statuses(direct.coverage)[`vitest-direct ${budget1}`]).toBe('executed-passed');
+    expect(statuses(direct.coverage)[`vitest-direct ${budget2}`]).toBe('executed-passed');
+
+    const directEvents = readFileSync(timelinePath, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { file: string; event: 'start' | 'end' });
+    expect(directEvents).toHaveLength(4);
+    expect(directEvents[0].event).toBe('start');
+    expect(directEvents[1]).toEqual({ file: directEvents[0].file, event: 'end' });
+    expect(directEvents[2].event).toBe('start');
+    expect(directEvents[2].file).not.toBe(directEvents[0].file);
+    expect(directEvents[3]).toEqual({ file: directEvents[2].file, event: 'end' });
+  });
 });
