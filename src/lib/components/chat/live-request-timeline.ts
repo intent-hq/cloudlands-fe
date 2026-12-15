@@ -685,3 +685,60 @@ export function resolveLivePeekTail(
     section,
   };
 }
+
+/**
+ * True when `LiveRequestConversation` is already rendering a live Working
+ * indicator for the active turn, so `ChatPanel` should suppress its separate
+ * end-of-list `StreamingStatus` thinking row to avoid duplicates.
+ *
+ * Mirrors `LiveRequestConversation.svelte`'s exact `liveTail`, synthetic
+ * `pending-reply`, `streamingUpdateId`, `livePeekTail`, and `liveReplyId`
+ * conditions: when the timeline ends at a settled surfaced update reply (or
+ * another tail that renders no working row), this returns `false` so
+ * `StreamingStatus` remains visible instead of leaving blank space.
+ */
+export function hasLiveRequestTimelineWorkingIndicator(
+  entries: readonly LiveRequestTimelineEntry[],
+  options: {
+    isStreaming: boolean;
+    liveMessageId?: string;
+  },
+): boolean {
+  if (!options.isStreaming || entries.length === 0) return false;
+
+  const liveTail = entries.findLast((entry) => entry.kind !== 'reply' || !entry.surfacedFrom);
+  if (
+    liveTail?.kind === 'request' ||
+    (liveTail?.kind === 'updates' && liveTail.pendingInput !== undefined)
+  ) {
+    return true;
+  }
+
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i];
+    if (entry.kind === 'updates' && entry.daemonGroup?.item.liveSection) {
+      return true;
+    }
+  }
+
+  if (liveTail?.kind === 'updates' && !liveTail.pendingInput && liveTail.sections.length > 0) {
+    return true;
+  }
+
+  if (resolveLivePeekTail(entries, { isStreaming: true, liveTail }) !== null) {
+    return true;
+  }
+
+  const last = entries.findLast(
+    (entry) => entry.kind !== 'notice' && (entry.kind !== 'reply' || !entry.surfacedFrom),
+  );
+  if (last?.kind === 'reply') {
+    return Boolean(
+      last.isStreaming ||
+      last.messages.some((message) => message.id === options.liveMessageId) ||
+      last.messages.every((message) => message.role !== 'assistant'),
+    );
+  }
+
+  return false;
+}

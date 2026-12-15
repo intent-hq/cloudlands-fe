@@ -1,7 +1,11 @@
 import { ensureAgentSession } from './agent-read-service';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentStatus } from '$shared/types/agent.types';
-import type { AgentSession, AgentMessage } from '$shared/types';
+import type { AgentId, AgentSession, AgentMessage, Workspace } from '$shared/types';
+import type { SubmissionScope } from '$store/renderer/slices/pending-submissions/pending-submissions-types';
+import { createAdmittedLegacyPrincipal } from '../../test/fixtures/admitted-legacy-principal';
+import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
+import { selectWorkspaceParticipationContext } from '$store/renderer/slices/workspace/workspace-selectors';
 
 const reconnectCallbacks = vi.hoisted(() => new Set<() => void>());
 vi.mock('$lib/client/live/backend-transport', async (importOriginal) => ({
@@ -28,6 +32,7 @@ vi.mock('$lib/client', () => ({
           nextToken: null as string | null,
         }),
       ),
+      getCondensedTimeline: vi.fn(),
     },
     chat: {},
   },
@@ -59,6 +64,20 @@ import {
 import { selectHasHistorySegment } from '$store/renderer/slices/agent-session/agent-session-selectors';
 import { loadChatTranscript } from './chat-read-service';
 import { chatInitialHistoryProgressed } from '$store/renderer/slices/chat-state/chat-state-slice';
+import {
+  condensedTimelineCleared,
+  condensedTimelineSeekSettled,
+  condensedTimelineStreamEventApplied,
+} from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
+import { selectCondensedTimelineAgentState } from '$store/renderer/slices/condensed-timeline/condensed-timeline-selectors';
+import {
+  pendingScopeActivated,
+  pendingSubmissionAccepted,
+  pendingSubmissionSettled,
+} from '$store/renderer/slices/pending-submissions/pending-submissions-slice';
+import { selectAgentSubmissionDisplay } from '$store/renderer/slices/pending-submissions/pending-submissions-selectors';
+import { getItems } from '@themislib/themis/utils/collections/collection-utils';
+import type { CondensedTimelinePage } from '$shared/types/condensed-timeline';
 import {
   clearPendingAgentDeletions,
   removePendingAgentDeletion,
@@ -108,6 +127,7 @@ describe('chatReadService (fake seam, real store)', () => {
     clearPendingAgentDeletions();
     agentsApi.get.mockReset().mockResolvedValue(null as never);
     agentsApi.getConversation.mockReset().mockResolvedValue(conversation([]) as never);
+    agentsApi.getCondensedTimeline.mockReset();
   });
 
   it('does not start a competing event-driven history read during progressive delivery', async () => {
@@ -1011,4 +1031,342 @@ it('uses known metadata for transcript recovery and preserves pushes received du
   expect(selectAgentMessages.select(appStore.state, agentId).map((message) => message.id)).toEqual([
     'pushed-page',
   ]);
+});
+
+describe('daemon-condensed transcript recovery in loadChatTranscript', () => {
+  beforeEach(() => {
+    appStore.init(createAdmittedLegacyPrincipal());
+    appStore.dispatch(
+      setWorkspaceEntity({ id: WS, title: 'Chat Read WS', myRole: 'owner' } as Workspace),
+    );
+    agentsApi.get.mockReset().mockResolvedValue(null as never);
+    agentsApi.getConversation.mockReset().mockResolvedValue(conversation([]) as never);
+    agentsApi.getCondensedTimeline.mockReset();
+  });
+
+  function makeScope(agentId: string): SubmissionScope {
+    return {
+      workspaceId: WS,
+      agentId,
+      authority: 'authority-1',
+      principalId: 'principal',
+      participation: selectWorkspaceParticipationContext.select(appStore.state, WS) ?? '',
+      owner: 'owner-1',
+    };
+  }
+
+  it('reconciles condensedTimeline via getCondensedTimeline, preserves older pages, and retires pending submissions from condensed evidence', async () => {
+    const agentId = 'condensed-read-reconcile' as AgentId;
+    const scope = makeScope(agentId);
+    const u0: AgentMessage = {
+      id: 'u0',
+      seq: 0,
+      role: 'user',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      contentBlocks: [{ type: 'text', text: 'older prompt' }],
+    };
+    const u1: AgentMessage = {
+      id: 'u1',
+      seq: 1,
+      role: 'user',
+      timestamp: '2026-01-01T00:00:01.000Z',
+      contentBlocks: [{ type: 'text', text: 'previous prompt' }],
+    };
+    const u2: AgentMessage = {
+      id: 'u2',
+      seq: 2,
+      appMessageId: 'app-u2',
+      role: 'user',
+      timestamp: '2026-01-01T00:00:02.000Z',
+      contentBlocks: [{ type: 'text', text: 'suggested prompt click' }],
+      metadata: { submissionIds: ['sub-u2'] },
+      author: { principalId: 'principal', displayName: 'User', login: null, avatarUrl: null },
+    };
+
+    appStore.dispatch(bulkUpsertSessions([makeSession({ id: agentId, messages: [u0, u1] })]));
+    appStore.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [
+          { kind: 'request', id: 'req-0', startSeq: 0, endSeq: 0, message: u0 },
+          { kind: 'request', id: 'req-1', startSeq: 1, endSeq: 1, message: u1 },
+        ],
+        hasOlder: true,
+        nextToken: 'tok-older',
+        totalMessages: 2,
+        turnInFlight: false,
+      }),
+    );
+    appStore.dispatch(pendingScopeActivated(scope, 1, { myRole: 'owner' }));
+    appStore.dispatch(
+      pendingSubmissionAccepted(scope, {
+        id: 'sub-u2',
+        destination: 'conversation',
+        content: 'suggested prompt click',
+        appMessageId: 'app-u2',
+        createdAt: 2,
+      }),
+    );
+    appStore.dispatch(pendingSubmissionSettled(scope, 'sub-u2', 'accepted', Date.now()));
+    expect(
+      selectAgentSubmissionDisplay
+        .select(appStore.state, agentId, WS)
+        .conversation.map((r) => r.id),
+    ).toEqual(['sub-u2']);
+
+    const condensedPage: CondensedTimelinePage = {
+      agentId,
+      classifierVersion: 1,
+      items: [
+        { kind: 'request', id: 'req-1', startSeq: 1, endSeq: 1, message: u1 },
+        { kind: 'request', id: 'req-2', startSeq: 2, endSeq: 2, message: u2 },
+      ],
+      totalMessages: 3,
+      hasOlder: true,
+      nextToken: 'tok-from-1',
+      prevToken: null,
+      turnInFlight: true,
+      lastStreamActivityAt: null,
+    };
+    agentsApi.getCondensedTimeline.mockResolvedValueOnce(condensedPage as never);
+
+    await loadChatTranscript(agentId, WS);
+
+    expect(agentsApi.getCondensedTimeline).toHaveBeenCalledWith(agentId, {
+      workspaceId: WS,
+      limit: 20,
+      includeInProgress: true,
+    });
+    expect(agentsApi.getConversation).not.toHaveBeenCalled();
+
+    const condensed = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+    expect(getItems(condensed.items).map((item) => item.id)).toEqual(['req-0', 'req-1', 'req-2']);
+    expect(condensed.nextToken).toBe('tok-older');
+    expect(condensed.hasOlder).toBe(true);
+    expect(selectAgentSubmissionDisplay.select(appStore.state, agentId, WS).conversation).toEqual(
+      [],
+    );
+
+    appStore.dispatch(condensedTimelineCleared(agentId));
+  });
+
+  it('preserves a fresher live streaming reply received while getCondensedTimeline is in flight', async () => {
+    const agentId = 'condensed-read-preserves-live' as AgentId;
+    const u1: AgentMessage = {
+      id: 'u1',
+      seq: 1,
+      role: 'user',
+      timestamp: '2026-01-01T00:00:01.000Z',
+      contentBlocks: [{ type: 'text', text: 'prompt' }],
+    };
+    const u2: AgentMessage = {
+      id: 'u2',
+      seq: 2,
+      role: 'user',
+      timestamp: '2026-01-01T00:00:02.000Z',
+      contentBlocks: [{ type: 'text', text: 'next prompt' }],
+    };
+    const liveReply: AgentMessage = {
+      id: 'a-live',
+      seq: 3,
+      role: 'assistant',
+      isStreaming: true,
+      timestamp: '2026-01-01T00:00:03.000Z',
+      contentBlocks: [{ type: 'text', text: 'Streaming answer...' }],
+    };
+
+    appStore.dispatch(bulkUpsertSessions([makeSession({ id: agentId, messages: [u1] })]));
+    appStore.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [{ kind: 'request', id: 'req-1', startSeq: 1, endSeq: 1, message: u1 }],
+        hasOlder: false,
+        nextToken: null,
+        totalMessages: 1,
+        turnInFlight: false,
+      }),
+    );
+
+    let resolvePage!: (page: CondensedTimelinePage) => void;
+    agentsApi.getCondensedTimeline.mockImplementationOnce(
+      () => new Promise((resolve) => (resolvePage = resolve)),
+    );
+
+    const read = loadChatTranscript(agentId, WS);
+    await flush();
+
+    // Live stream delivers both the request and an in-flight assistant reply before the read returns.
+    appStore.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'timeline_delta',
+        classifierVersion: 1,
+        replaceFromSeq: 2,
+        items: [{ kind: 'request', id: 'req-2', startSeq: 2, endSeq: 2, message: u2 }],
+        hasOlder: false,
+        nextToken: null,
+        totalMessages: 2,
+        turnInFlight: true,
+      }),
+    );
+    appStore.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'live_delta',
+        classifierVersion: 1,
+        items: [],
+        updatedMessages: [liveReply],
+        totalMessages: 3,
+        turnInFlight: true,
+      }),
+    );
+
+    // The in-flight getCondensedTimeline resolves with a pre-streaming page containing only u1, u2.
+    resolvePage({
+      agentId,
+      classifierVersion: 1,
+      items: [
+        { kind: 'request', id: 'req-1', startSeq: 1, endSeq: 1, message: u1 },
+        { kind: 'request', id: 'req-2', startSeq: 2, endSeq: 2, message: u2 },
+      ],
+      totalMessages: 2,
+      hasOlder: false,
+      nextToken: null,
+      prevToken: null,
+      turnInFlight: true,
+      lastStreamActivityAt: null,
+    });
+    await read;
+
+    const items = getItems(selectCondensedTimelineAgentState.select(appStore.state, agentId).items);
+    expect(items.map((item) => item.kind)).toEqual(['request', 'request', 'reply']);
+    const tail = items.at(-1);
+    expect(tail?.kind === 'reply' && tail.messages[0]?.id).toBe('a-live');
+
+    appStore.dispatch(condensedTimelineCleared(agentId));
+  });
+
+  it('does not overwrite a detached historical condensed slice during loadChatTranscript', async () => {
+    const agentId = 'condensed-read-detached' as AgentId;
+    const oldReq: AgentMessage = {
+      id: 'u-old',
+      seq: 1,
+      role: 'user',
+      timestamp: '2026-01-01T00:00:01.000Z',
+      contentBlocks: [{ type: 'text', text: 'old' }],
+    };
+    const newReq: AgentMessage = {
+      id: 'u-new',
+      seq: 50,
+      role: 'user',
+      timestamp: '2026-01-01T00:00:50.000Z',
+      contentBlocks: [{ type: 'text', text: 'new' }],
+    };
+
+    appStore.dispatch(bulkUpsertSessions([makeSession({ id: agentId, messages: [oldReq] })]));
+    appStore.dispatch(
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [{ kind: 'request', id: 'req-1', startSeq: 1, endSeq: 1, message: oldReq }],
+          totalMessages: 50,
+          hasOlder: false,
+          nextToken: null,
+          prevToken: 'tok-forward',
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        0,
+      ),
+    );
+
+    agentsApi.getCondensedTimeline.mockResolvedValueOnce({
+      agentId,
+      classifierVersion: 1,
+      items: [{ kind: 'request', id: 'req-50', startSeq: 50, endSeq: 50, message: newReq }],
+      totalMessages: 51,
+      hasOlder: true,
+      nextToken: 'tok-back',
+      prevToken: null,
+      turnInFlight: true,
+      lastStreamActivityAt: null,
+    } as never);
+
+    await loadChatTranscript(agentId, WS);
+
+    const condensed = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+    expect(condensed.prevToken).toBe('tok-forward');
+    expect(getItems(condensed.items).map((item) => item.id)).toEqual(['req-1']);
+
+    appStore.dispatch(condensedTimelineCleared(agentId));
+  });
+
+  it('does not retire a pending submission from a raw fallback read when condensedTimeline lacks the row', async () => {
+    const agentId = 'condensed-read-raw-fallback' as AgentId;
+    const scope = makeScope(agentId);
+    const u1: AgentMessage = {
+      id: 'u1',
+      seq: 1,
+      role: 'user',
+      timestamp: '2026-01-01T00:00:01.000Z',
+      contentBlocks: [{ type: 'text', text: 'first' }],
+    };
+    const u2: AgentMessage = {
+      id: 'u2',
+      seq: 2,
+      appMessageId: 'app-u2',
+      role: 'user',
+      timestamp: '2026-01-01T00:00:02.000Z',
+      contentBlocks: [{ type: 'text', text: 'sent via suggested prompt' }],
+      metadata: { submissionIds: ['sub-u2'] },
+      author: { principalId: 'principal', displayName: 'User', login: null, avatarUrl: null },
+    };
+
+    appStore.dispatch(bulkUpsertSessions([makeSession({ id: agentId, messages: [u1] })]));
+    appStore.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [{ kind: 'request', id: 'req-1', startSeq: 1, endSeq: 1, message: u1 }],
+        hasOlder: false,
+        nextToken: null,
+        totalMessages: 1,
+        turnInFlight: false,
+      }),
+    );
+    appStore.dispatch(pendingScopeActivated(scope, 1, { myRole: 'owner' }));
+    appStore.dispatch(
+      pendingSubmissionAccepted(scope, {
+        id: 'sub-u2',
+        destination: 'conversation',
+        content: 'sent via suggested prompt',
+        appMessageId: 'app-u2',
+        createdAt: 2,
+      }),
+    );
+    appStore.dispatch(pendingSubmissionSettled(scope, 'sub-u2', 'accepted', Date.now()));
+    expect(
+      selectAgentSubmissionDisplay
+        .select(appStore.state, agentId, WS)
+        .conversation.map((r) => r.id),
+    ).toEqual(['sub-u2']);
+
+    agentsApi.getCondensedTimeline.mockRejectedValueOnce(new Error('unsupported'));
+    agentsApi.getConversation.mockResolvedValueOnce(conversation([u1, u2]) as never);
+
+    await loadChatTranscript(agentId, WS);
+
+    // Raw fallback populated agentSessions, but condensedTimeline still does not have u2,
+    // so the pending submission must remain visible until condensedTimeline receives it.
+    const pendingRows = selectAgentSubmissionDisplay.select(
+      appStore.state,
+      agentId,
+      WS,
+    ).conversation;
+    expect(pendingRows.map((row) => row.id)).toEqual(['sub-u2']);
+
+    appStore.dispatch(condensedTimelineCleared(agentId));
+  });
 });
