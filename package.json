@@ -1,6 +1,6 @@
 {
   "name": "intent",
-  "version": "2.470.1",
+  "version": "2.470.2",
   "description": "Intent",
   "type": "module",
   "main": "dist/main/index.js",
