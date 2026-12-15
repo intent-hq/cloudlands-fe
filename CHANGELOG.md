@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.472.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.11...v2.472.0) (2026-12-15)
+
+
+### 🚀 Features
+
+* include panel render state in debug bundles ([#5920](https://github.com/intent-hq/cloudlands-fe/issues/5920)) ([89bd628](https://github.com/intent-hq/cloudlands-fe/commit/89bd62865d512f1295f7282e3ca0b2339507bb88))
+
 ## [2.471.11](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.10...v2.471.11) (2026-12-15)
 
 
