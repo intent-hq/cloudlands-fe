@@ -214,6 +214,18 @@
   function handleComplete(next: Record<string, AskUserAnswer>) {
     if (completed) return;
     const completedAnswers = toDraftAnswers(next);
+    // The tray can jump directly to the last question.
+    const unanswered = completedAnswers.findIndex(
+      (answer, index) =>
+        !answer.skipped &&
+        !answer.sel.length &&
+        !answer.text.trim() &&
+        !answerImages[questions[index].attachmentId]?.length,
+    );
+    if (unanswered !== -1) {
+      updateDraft({ idx: unanswered, answers: completedAnswers });
+      return;
+    }
     updateDraft({ idx, answers: completedAnswers });
     if (onComplete?.(buildAnswers(completedAnswers)) === false) return;
     completed = true;

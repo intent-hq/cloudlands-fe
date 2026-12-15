@@ -115,7 +115,7 @@
     /** Pending questions answered in the transcript; the tray lists one row per question. */
     questions?: Array<{ key: string; title: string }>;
     /** Bring the pending questions into view. */
-    onRevealQuestions?: () => void;
+    onRevealQuestions?: (key: string) => void;
     attention?: boolean;
     forceExpanded?: boolean;
     revealKey?: string;
@@ -805,7 +805,7 @@
       label={question.title}
       watchId={`question-${question.key}`}
       closesTray
-      onclick={() => onRevealQuestions?.()}
+      onclick={() => onRevealQuestions?.(question.key)}
     />
   {/each}
 {/snippet}
