@@ -43,6 +43,8 @@ interface RemoteMachineProvider {
   models: string[];
   /** Display names by model id, when the machine named them; absent from older machines. */
   modelLabels?: Record<string, string>;
+  /** Supported reasoning effort levels by model id, when reported; absent from older machines. */
+  modelEffortLevels?: Record<string, string[]>;
   /**
    * Present only when true: the list is not the machine's real one yet (its
    * cheap first report, before model listing lands) or a cached one it could
@@ -302,6 +304,24 @@ function parseModelLabels(value: unknown): { modelLabels?: Record<string, string
   return entries.length > 0 ? { modelLabels: Object.fromEntries(entries) } : {};
 }
 
+function parseModelEffortLevels(value: unknown): {
+  modelEffortLevels?: Record<string, string[]>;
+} {
+  if (!record(value)) return {};
+  const entries: Array<[string, string[]]> = [];
+  for (const [model, raw] of Object.entries(value)) {
+    if (!Array.isArray(raw)) continue;
+    const levels: string[] = [];
+    for (const item of raw) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (trimmed && !levels.includes(trimmed)) levels.push(trimmed);
+    }
+    if (levels.length > 0) entries.push([model, levels]);
+  }
+  return entries.length > 0 ? { modelEffortLevels: Object.fromEntries(entries) } : {};
+}
+
 function parseCapabilities(value: unknown): RemoteMachineCapabilities | undefined {
   if (!record(value)) return undefined;
   const providers = Array.isArray(value.providers)
@@ -316,6 +336,7 @@ function parseCapabilities(value: unknown): RemoteMachineCapabilities | undefine
                   ? provider.models.filter((model): model is string => text(model))
                   : [],
                 ...parseModelLabels(provider.modelLabels),
+                ...parseModelEffortLevels(provider.modelEffortLevels),
                 ...(provider.modelsStale === true ? { modelsStale: true as const } : {}),
               },
             ]

@@ -99,6 +99,7 @@
   import { remoteMachinesRefreshRequested } from '$features/remote-machines/remote-machines-slice';
   import {
     machineReportFreshness,
+    machineReportedModelEffortLevels,
     machineReportedModels,
   } from '$features/remote-machines/remote-model-picker';
   import {
@@ -336,8 +337,9 @@
     const split = splitLegacyCompoundId(model);
     const providerId = split.providerId ?? (selectedProvider || $defaultProviderId$);
     const normalizedProviderId = selectNormalizedProviderId.select(appStore.state, providerId);
-    // A bare model name from another provider is not capability evidence.
-    if (normalizedProviderId === $availableModelsProviderId$) {
+    // A bare model name from another provider is not capability evidence, and
+    // a remote machine's own report overrides the local host's availableModels.
+    if (!startOnMachine && normalizedProviderId === $availableModelsProviderId$) {
       void $availableModels$;
       const levels = selectModelEffortLevels.select(appStore.state, model);
       if (levels !== undefined) return levels.length > 0 ? levels : undefined;
@@ -667,10 +669,19 @@
     providerId: string,
   ): Array<{ value: string; effortLevels?: string[] }> | undefined {
     // A machine as model source (chosen, or an orchestrator's first) is the evidence.
-    if (startOnMachine)
-      return machineReportedModels(startOnMachine, providerId, Date.now())?.map((value) => ({
-        value,
-      }));
+    if (startOnMachine) {
+      const normalizedProviderId = selectNormalizedProviderId.select(appStore.state, providerId);
+      const cachedModels =
+        $providerModelsCacheMap$[normalizedProviderId]?.models ??
+        ($availableModelsProviderId$ === normalizedProviderId ? $availableModels$ : undefined);
+      return machineReportedModels(startOnMachine, providerId, Date.now())?.map((value) => {
+        const effortLevels =
+          machineReportedModelEffortLevels(startOnMachine, providerId, value) ??
+          cachedModels?.find((row) => splitLegacyCompoundId(row.value).modelId === value)
+            ?.effortLevels;
+        return effortLevels?.length ? { value, effortLevels } : { value };
+      });
+    }
     const normalizedProviderId = selectNormalizedProviderId.select(appStore.state, providerId);
     const cachedModels = $providerModelsCacheMap$[normalizedProviderId]?.models;
     if (cachedModels) return cachedModels;
