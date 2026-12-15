@@ -117,16 +117,22 @@ export const selectCurrentCommits: AppSelector<CommitInfo[], [wsId: string | nul
 // Derived line-stats selectors (replaces lineChanges workspace-level state)
 // ---------------------------------------------------------------------------
 
+const workspaceFileChangesCache = new WeakMap<TrackedChange[], FileLineChange[]>();
+
 /** Derive FileLineChange[] from file-tracking changes[] for a workspace */
 export const selectWorkspaceFileChanges: AppSelector<FileLineChange[], [wsId: string]> =
   store.createSelector((state, wsId: string): FileLineChange[] => {
     const ws = getWs(state, wsId);
-    return ws.changes.map((c) => ({
+    const cached = workspaceFileChangesCache.get(ws.changes);
+    if (cached) return cached;
+    const result = ws.changes.map((c) => ({
       path: c.relativePath,
       additions: c.stats.additions,
       deletions: c.stats.deletions,
       action: mapStatusToAction(c.status),
     }));
+    workspaceFileChangesCache.set(ws.changes, result);
+    return result;
   });
 
 function mapStatusToAction(status?: string): 'create' | 'modify' | 'delete' {

@@ -11,8 +11,80 @@ export type HighlightTargetParams = {
 
 const HIGHLIGHT_CLASS = 'ui-highlight-pulse-ring';
 
+type UiHighlightSlice = (typeof appStore.state)['uiHighlight'];
+
+const listenersById = new Map<string, Set<() => void>>();
+let unsubscribeStore: (() => void) | null = null;
+let prevUiHighlight: UiHighlightSlice | undefined;
+
 function normalizeHighlightId(id: string | null | undefined): string {
   return (id ?? '').trim();
+}
+
+function handleStoreState(state: typeof appStore.state | undefined): void {
+  const uiHighlight = state?.uiHighlight;
+  if (uiHighlight === prevUiHighlight) return;
+  const prevActive = prevUiHighlight?.activeById;
+  prevUiHighlight = uiHighlight;
+
+  const nextActive = uiHighlight?.activeById;
+  if (!nextActive) return;
+
+  for (const id of Object.keys(nextActive)) {
+    const token = nextActive[id] ?? 0;
+    if (token > 0 && token !== prevActive?.[id]) {
+      const callbacks = listenersById.get(id);
+      if (callbacks) {
+        for (const callback of callbacks) callback();
+      }
+    }
+  }
+}
+
+function ensureStoreSubscription(): void {
+  if (unsubscribeStore || listenersById.size === 0) return;
+  if (typeof appStore.getReadableState !== 'function') return;
+  try {
+    unsubscribeStore = appStore.getReadableState().subscribe(handleStoreState);
+  } catch {
+    // Preserve fail-soft behavior when appStore is uninitialized in isolated tests.
+    unsubscribeStore = null;
+  }
+}
+
+function teardownStoreSubscriptionIfEmpty(): void {
+  if (listenersById.size > 0) return;
+  if (unsubscribeStore) {
+    try {
+      unsubscribeStore();
+    } catch {
+      // Ignore unsubscribe errors during test teardown.
+    }
+    unsubscribeStore = null;
+  }
+  prevUiHighlight = undefined;
+}
+
+function registerListener(id: string, callback: () => void): void {
+  if (!id) return;
+  let callbacks = listenersById.get(id);
+  if (!callbacks) {
+    callbacks = new Set();
+    listenersById.set(id, callbacks);
+  }
+  callbacks.add(callback);
+  ensureStoreSubscription();
+}
+
+function unregisterListener(id: string, callback: () => void): void {
+  if (!id) return;
+  const callbacks = listenersById.get(id);
+  if (!callbacks) return;
+  callbacks.delete(callback);
+  if (callbacks.size === 0) {
+    listenersById.delete(id);
+  }
+  teardownStoreSubscriptionIfEmpty();
 }
 
 export function highlightTarget(node: HTMLElement, params: HighlightTargetParams = {}) {
@@ -41,6 +113,7 @@ export function highlightTarget(node: HTMLElement, params: HighlightTargetParams
     } catch {
       return;
     }
+    if (!state?.uiHighlight) return;
     const token = selectUiHighlightToken.select(state, highlightId);
     if (token > 0 && token !== lastToken) {
       lastToken = token;
@@ -48,22 +121,26 @@ export function highlightTarget(node: HTMLElement, params: HighlightTargetParams
     }
   }
 
-  // Use a Svelte effect to react to state changes
-  // Since this is used in a Svelte action, we use a simple interval poll
-  const interval = setInterval(syncHighlight, 100);
-  syncHighlight();
+  if (highlightId) {
+    registerListener(highlightId, syncHighlight);
+    syncHighlight();
+  }
 
   return {
     update(nextParams: HighlightTargetParams = {}) {
       const nextId = normalizeHighlightId(nextParams.id ?? node.dataset.highlightId);
       if (nextId === highlightId) return;
+      unregisterListener(highlightId, syncHighlight);
       highlightId = nextId;
       lastToken = 0;
       clearPulse();
-      syncHighlight();
+      if (highlightId) {
+        registerListener(highlightId, syncHighlight);
+        syncHighlight();
+      }
     },
     destroy() {
-      clearInterval(interval);
+      unregisterListener(highlightId, syncHighlight);
       if (timeout) clearTimeout(timeout);
       clearPulse();
     },

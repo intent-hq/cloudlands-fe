@@ -831,9 +831,6 @@
       "shouldChainOlderHistoryOnSettle",
       "smoothRowHeightEstimate"
     ],
-    "src/lib/components/chat/chat-transcript-structure.ts": [
-      "getLiveStreamingAssistantMessage"
-    ],
     "src/lib/components/chat/chat-turn-virtualization.ts": [
       "FORCE_VISIBLE_TURN_COUNT",
       "LAZY_MESSAGE_THRESHOLD",

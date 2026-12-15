@@ -7,6 +7,7 @@ import {
   escapeCodeHtml,
   getCachedHighlight,
   highlightAsync,
+  normalizeHighlightLanguage,
 } from '../code-highlighter';
 
 const CODE = 'const x: number = 42;';
@@ -57,10 +58,48 @@ describe('highlightAsync', () => {
     expect(highlightSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to highlightAuto for unknown languages', async () => {
+  it('falls back to escaped code without calling highlightAuto for unknown languages', async () => {
     const autoSpy = vi.spyOn(hljs, 'highlightAuto');
-    await highlightAsync('hello world', 'not-a-language');
-    expect(autoSpy).toHaveBeenCalledTimes(1);
+    const html = await highlightAsync('<b>hello & world</b>', 'not-a-language');
+    expect(autoSpy).not.toHaveBeenCalled();
+    expect(html).toBe('&lt;b&gt;hello &amp; world&lt;/b&gt;');
+  });
+
+  it('normalizes fence aliases and strips metadata without invoking highlightAuto', async () => {
+    const highlightSpy = vi.spyOn(hljs, 'highlight');
+    const autoSpy = vi.spyOn(hljs, 'highlightAuto');
+
+    expect(normalizeHighlightLanguage('svelte')).toBe('xml');
+    expect(normalizeHighlightLanguage('vue')).toBe('xml');
+    expect(normalizeHighlightLanguage('tsx')).toBe('typescript');
+    expect(normalizeHighlightLanguage('jsx')).toBe('javascript');
+    expect(normalizeHighlightLanguage('toml')).toBe('ini');
+    expect(normalizeHighlightLanguage('ts title="foo.ts" {1,3}')).toBe('ts');
+
+    const svelteHtml = await highlightAsync('<div>{name}</div>', 'svelte');
+    const tsxHtml = await highlightAsync('const el = <App />;', 'tsx title="App.tsx"');
+    const tomlHtml = await highlightAsync('[section]\nkey = "val"', 'toml');
+
+    expect(svelteHtml).toContain('hljs-');
+    expect(tsxHtml).toContain('hljs-');
+    expect(tomlHtml).toContain('hljs-');
+    expect(autoSpy).not.toHaveBeenCalled();
+    expect(highlightSpy).toHaveBeenCalledWith('<div>{name}</div>', { language: 'xml' });
+    expect(highlightSpy).toHaveBeenCalledWith('const el = <App />;', { language: 'typescript' });
+    expect(highlightSpy).toHaveBeenCalledWith('[section]\nkey = "val"', { language: 'ini' });
+  });
+
+  it('ignores inherited Object.prototype keys when normalizing fence languages', async () => {
+    const autoSpy = vi.spyOn(hljs, 'highlightAuto');
+
+    expect(normalizeHighlightLanguage('constructor')).toBe('constructor');
+    expect(normalizeHighlightLanguage('toString')).toBe('tostring');
+    expect(normalizeHighlightLanguage('valueOf')).toBe('valueof');
+    expect(normalizeHighlightLanguage('__proto__')).toBe('__proto__');
+
+    const html = await highlightAsync('<b>safe</b>', 'constructor');
+    expect(autoSpy).not.toHaveBeenCalled();
+    expect(html).toBe('&lt;b&gt;safe&lt;/b&gt;');
   });
 
   it('falls back to escaped code when highlight.js throws', async () => {

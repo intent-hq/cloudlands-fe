@@ -215,6 +215,42 @@ export function isTimelineRequestMessage(
   return !promoted && message.role === 'user' && !automatic;
 }
 
+const assistantHasAnswerCache = new WeakMap<
+  AgentMessage,
+  { contentBlocks: unknown; isStreaming: boolean; result: boolean }
+>();
+
+function hasAssistantAnswer(message: AgentMessage): boolean {
+  if (message.role !== 'assistant') return false;
+  const isStreaming = !!message.isStreaming;
+  const cached = assistantHasAnswerCache.get(message);
+  if (
+    cached &&
+    cached.contentBlocks === message.contentBlocks &&
+    cached.isStreaming === isStreaming
+  ) {
+    return cached.result;
+  }
+  const result = Boolean(
+    getAnswerBoundary(
+      groupMessageBlocks(
+        prepareMessageBlocks(message.contentBlocks ?? [], {
+          role: message.role,
+          isStreaming,
+        }),
+        isStreaming,
+        false,
+      ),
+    ).lastAnswerBlock,
+  );
+  assistantHasAnswerCache.set(message, {
+    contentBlocks: message.contentBlocks,
+    isStreaming,
+    result,
+  });
+  return result;
+}
+
 /**
  * Presentation-only chronological siblings for transcripts without request
  * provenance. An update group has no inferred request owner or semantic state.
@@ -268,20 +304,7 @@ export function projectLiveRequestTimeline(
         ...(fromParent ? { fromAgent: true as const } : {}),
       });
     } else if (message.role === 'assistant' || message.role === 'tool') {
-      const hasAnswer =
-        message.role === 'assistant' &&
-        Boolean(
-          getAnswerBoundary(
-            groupMessageBlocks(
-              prepareMessageBlocks(message.contentBlocks ?? [], {
-                role: message.role,
-                isStreaming: !!message.isStreaming,
-              }),
-              !!message.isStreaming,
-              false,
-            ),
-          ).lastAnswerBlock,
-        );
+      const hasAnswer = hasAssistantAnswer(message);
       // Interrupting automatic deliveries do not answer the human. Keep their
       // first authored response visible without splitting tool-only wakes out
       // of the updates group.

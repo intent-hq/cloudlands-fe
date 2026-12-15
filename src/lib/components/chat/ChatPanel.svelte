@@ -593,7 +593,11 @@
     getConversationTurnKey,
     type ConversationTurn,
   } from './conversation-turns';
-  import { createChatTranscriptStructureProjector } from './chat-transcript-structure';
+  import {
+    createActiveTranscriptLatch,
+    createChatTranscriptStructureProjector,
+    getLiveStreamingAssistantMessage,
+  } from './chat-transcript-structure';
   import {
     collectSearchRanges,
     createRangeForSpan,
@@ -749,6 +753,40 @@
   const agentMessages$ = selectAgentMessages(agentIdStore);
   // Scrollback history segment (older rows hydrated on demand) + paging state.
   const agentHistoryMessages$ = selectAgentHistoryMessages(agentIdStore);
+  const transcriptSnapshotMeta$ = selectTranscriptSnapshotMeta(agentIdStore);
+  // Freeze live transcript inputs while inactive (retained workspace surfaces and
+  // cached inactive tabs) and flush in one pass on reactivation or agent switch.
+  const latchActiveTranscript = createActiveTranscriptLatch();
+  const activeTranscript = $derived(
+    latchActiveTranscript({
+      messages: $agentMessages$,
+      historyMessages: $agentHistoryMessages$,
+      isActive,
+      agentId,
+    }),
+  );
+  const activeMessages = $derived(activeTranscript.messages);
+  const activeHistoryMessages = $derived(activeTranscript.historyMessages);
+  // Structural transcript metadata is derived in one pass. During a live turn,
+  // replacing only the final assistant row's content reuses this projection;
+  // ChatMessage keeps subscribing to that row by id, so volatile text stays live.
+  const projectTranscriptStructure = createChatTranscriptStructureProjector();
+  const transcriptStructure = $derived(
+    projectTranscriptStructure({
+      messages: activeMessages,
+      isStreaming: $agentSessionIsStreaming$,
+      isActive,
+      agentId,
+      snapshotSequence: $transcriptSnapshotMeta$?.seq,
+    }),
+  );
+  const liveStreamingTailMessage = $derived(
+    getLiveStreamingAssistantMessage(
+      activeMessages,
+      transcriptStructure,
+      $agentSessionIsStreaming$,
+    ),
+  );
   const admittedPrincipal$ = selectPrincipalSnapshot();
   const queuePrincipalId = $derived($admittedPrincipal$?.principal.id ?? null);
   const autocompleteActive$ = selectAutocompleteActive();
@@ -785,7 +823,7 @@
     daemonCondensedActive ? adaptDaemonCondensedTimeline($condensedTimeline$) : null,
   );
   const hasTranscriptContent = $derived(
-    $agentMessages$.length > 0 ||
+    activeMessages.length > 0 ||
       (daemonCondensedActive && (daemonCondensedProjection?.entries.length ?? 0) > 0),
   );
   const confirmedPendingIdentities = $derived.by(() => {
@@ -810,7 +848,10 @@
         }
       }
     };
-    for (const confirmed of [...$agentHistoryMessages$, ...$agentMessages$]) {
+    for (const confirmed of activeHistoryMessages) {
+      addConfirmed(confirmed);
+    }
+    for (const confirmed of transcriptStructure.structuralMessages) {
       addConfirmed(confirmed);
     }
     if (daemonCondensedActive) {
@@ -909,7 +950,6 @@
   const initialHistory$ = selectInitialChatHistory(agentIdStore);
   const initialHistoryPending$ = selectInitialChatHistoryPending(agentIdStore);
   const transcriptHydration$ = selectTranscriptHydration(agentIdStore);
-  const transcriptSnapshotMeta$ = selectTranscriptSnapshotMeta(agentIdStore);
   // First-hydration latch: false until the initial hydration settles, then
   // true for the agent's lifetime — gates the indeterminate skeleton so a
   // partially-loaded transcript never renders as if complete.
@@ -937,7 +977,7 @@
   // messages. A fresh mount over a still-hydrating conversation must not be
   // mistaken for an empty chat.
   const transcriptSettledEmpty = $derived(
-    $agentMessages$.length === 0 &&
+    activeMessages.length === 0 &&
       $transcriptHydration$ === 'settled' &&
       !$awaitingSwitchBackSnapshot$ &&
       !authoritativeConversationEvidence,
@@ -978,31 +1018,41 @@
   const cloudWaking = $derived(agentCloudWaking($agentSession$, $agentMachine$));
 
   const latestAssistantForTelemetry = $derived.by(() => {
-    for (let index = $agentMessages$.length - 1; index >= 0; index -= 1) {
-      const message = $agentMessages$[index];
+    for (let index = activeMessages.length - 1; index >= 0; index -= 1) {
+      const message = activeMessages[index];
       if (message.role === 'assistant') return message;
     }
     return undefined;
   });
+  const latestAssistantTelemetryId = $derived(transcriptStructure.lastAssistantMessageId);
+  const latestAssistantTelemetryBlockCount = $derived(
+    latestAssistantForTelemetry?.contentBlocks?.length ?? 0,
+  );
 
   // Confirm the primary transcript boundary from DOM that exists after the
-  // update. Redux values identify the expected row only; they never stand in
-  // for a rendered row or error surface.
+  // update. Track only message identity, block count, and stream state so
+  // token-by-token streaming updates do not run querySelectorAll every frame.
   $effect(() => {
-    const message = latestAssistantForTelemetry;
-    if (!message) return;
+    const messageId = latestAssistantTelemetryId;
+    void latestAssistantTelemetryBlockCount;
+    if (!isActive || !messageId) return;
     const storeStreamState = $agentSessionIsStreaming$ ? 'streaming' : 'idle';
     let cancelled = false;
     void (async () => {
       await tick();
       if (cancelled) return;
-      const assistantRow = Array.from(
-        panelElement?.querySelectorAll<HTMLElement>('[data-message-role="assistant"]') ?? [],
-      ).find((row) => row.dataset.messageId === message.id);
+      const assistantRow =
+        (typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? panelElement?.querySelector<HTMLElement>(
+              `[data-message-role="assistant"][data-message-id="${CSS.escape(messageId)}"]`,
+            )
+          : Array.from(
+              panelElement?.querySelectorAll<HTMLElement>('[data-message-role="assistant"]') ?? [],
+            ).find((row) => row.dataset.messageId === messageId)) ?? null;
       reportStreamLifecycle({
         stage: 'render',
         event: assistantRow ? 'assistant-message-committed' : 'assistant-message-not-committed',
-        turnCorrelation: streamTurnCorrelation(message.id),
+        turnCorrelation: streamTurnCorrelation(messageId),
         correlationBasis: 'assistant-message',
         blockCount: assistantRow?.querySelectorAll('[data-message-content-block]').length ?? 0,
         storeStreamState,
@@ -1207,7 +1257,7 @@
   const userMessageNavigationItems = $derived(
     mergeUserMessageNavigationItems(
       userMessageIndexItems ?? [],
-      getUserMessageNavigationItems($agentMessages$, workspace?.ownerPrincipalId),
+      getUserMessageNavigationItems(transcriptStructure.userMessages, workspace?.ownerPrincipalId),
     ),
   );
 
@@ -1442,38 +1492,47 @@
     }
   });
 
+  const EMPTY_SUGGESTED_PROMPTS: SuggestedPrompt[] = [];
+
   // Hoist suggested prompts so keyboard handlers can reference them
   const suggestedPrompts = $derived.by((): SuggestedPrompt[] => {
-    if ($agentIsRunning$ || pendingQuestionRecoveryLoading || $agentMessages$.length === 0) {
-      return [];
+    if ($agentIsRunning$ || pendingQuestionRecoveryLoading || activeMessages.length === 0) {
+      return EMPTY_SUGGESTED_PROMPTS;
     }
     // Hide the moment the user submits a new prompt — before `agentIsRunning$`
     // flips true there is a window where the last assistant message (carrying
     // the prompts block) is still the last *assistant* message even though a
     // user message now trails it, or an optimistic pending user bubble is shown.
-    const hasUserMessage = $agentMessages$.some((m) => m.role === 'user');
+    const hasUserMessage = transcriptStructure.hasUserMessage;
     const showingPendingUserMessage =
       (!!pendingMessage && !hasUserMessage) || pendingConversationMessages.length > 0;
-    const lastMessage = $agentMessages$[$agentMessages$.length - 1];
+    const lastMessage = activeMessages[activeMessages.length - 1];
     if (lastMessage?.role === 'user' || showingPendingUserMessage) {
-      return [];
+      return EMPTY_SUGGESTED_PROMPTS;
     }
     // A closing answer lifted above a later no-change note keeps its prompts.
     const liveTail = $condensed$ ? liveTimeline.at(-1) : undefined;
     const lastAssistantMessage =
       (liveTail?.kind === 'reply' && liveTail.surfacedFrom
         ? liveTail.messages.findLast((m) => m.role === 'assistant')
-        : undefined) ?? [...$agentMessages$].reverse().find((m) => m.role === 'assistant');
-    if (!lastAssistantMessage) {
-      return [];
+        : undefined) ??
+      (transcriptStructure.lastAssistantMessageIndex >= 0
+        ? activeMessages[transcriptStructure.lastAssistantMessageIndex]
+        : undefined);
+    if (!lastAssistantMessage || lastAssistantMessage.role !== 'assistant') {
+      return EMPTY_SUGGESTED_PROMPTS;
     }
     // Suggested prompts stay hidden whenever the turn has pending Agent Q&A
     // questions — including while the wizard is Ignore-collapsed. Only
     // answering, dismissing, or a newer question set brings them back.
     if (pendingQuestions) {
-      return [];
+      return EMPTY_SUGGESTED_PROMPTS;
     }
-    return suggestedPromptsFromBlocks(lastAssistantMessage.contentBlocks ?? [], reasoningAsText);
+    const prompts = suggestedPromptsFromBlocks(
+      lastAssistantMessage.contentBlocks ?? [],
+      reasoningAsText,
+    );
+    return prompts.length === 0 ? EMPTY_SUGGESTED_PROMPTS : prompts;
   });
 
   // Composer autocomplete context (Contract §6.2): read lazily, only when a request fires.
@@ -1494,9 +1553,10 @@
   // deriveWizardPendingQuestions so the regression suite exercises the real
   // production gate.
   const markedQuestionRecovery = $derived.by(() => {
-    void $agentMessages$;
-    void $agentHistoryMessages$;
-    void $agentSession$?.metadata?.pendingQuestionsMessageId;
+    const markerId = $agentSession$?.metadata?.pendingQuestionsMessageId;
+    if (!markerId) return null;
+    void activeMessages;
+    void activeHistoryMessages;
     void $pendingQuestionRecovery$;
     void $hydratedBlocks$;
     void $submissionDisplay$;
@@ -1520,7 +1580,7 @@
     }
     if ($transcriptHydration$ === 'settled') {
       const marked =
-        $agentMessages$.find((message) => message.id === marker.messageId) ??
+        activeMessages.find((message) => message.id === marker.messageId) ??
         selectAgentMessageById.select(appStore.state, agentId, marker.messageId);
       for (const blockId of unrequestedOmittedResourceBlockIds(marked, $hydratedBlocks$)) {
         appStore.dispatch(messageBlockHydrationRequested(agentId, marked!.id, blockId));
@@ -1529,7 +1589,7 @@
   });
 
   const pendingQuestions = $derived.by(() => {
-    const hasUserMessage = $agentMessages$.some((m) => m.role === 'user');
+    const hasUserMessage = transcriptStructure.hasUserMessage;
     const showingPendingUserMessage =
       (!!pendingMessage && !hasUserMessage) || pendingConversationMessages.length > 0;
     // Reading $agentIsResponding$ keeps this $derived reactive to gate flips
@@ -1548,7 +1608,7 @@
     return deriveWizardPendingQuestions(
       appStore.state,
       agentId,
-      $agentMessages$,
+      activeMessages,
       showingPendingUserMessage,
     );
   });
@@ -1661,7 +1721,7 @@
   const secretRequestsSupported = $derived($admittedPrincipal$?.capabilities.secretRequests === 1);
   const secretRequestTranscript = $derived(
     secretRequestsSupported
-      ? deriveSecretRequestTranscript(hydrateMessagesContent($agentMessages$, $hydratedBlocks$))
+      ? deriveSecretRequestTranscript(hydrateMessagesContent(activeMessages, $hydratedBlocks$))
       : null,
   );
   const visibleQueuedMessages = $derived(
@@ -1701,7 +1761,7 @@
   // the transcript's projections are the fallback for daemons that stamp
   // `fromPrincipalId` only.
   const queuedMessageAuthors = $derived(
-    getQueueSurfaceAuthors(workspace?.memberCount, $agentMessages$),
+    getQueueSurfaceAuthors(workspace?.memberCount, transcriptStructure.userMessages),
   );
   // The viewer's own rows carry no author identity (transcript and queue).
   const presenceOwnPrincipalId$ = selectPresenceOwnPrincipalId();
@@ -1778,6 +1838,27 @@
     return true;
   }
 
+  const EMPTY_PENDING_PROPOSAL_REFS: PendingProposalRef[] = [];
+  let prevOpenPendingProposalRefs: PendingProposalRef[] = EMPTY_PENDING_PROPOSAL_REFS;
+  function stabilizePendingProposalRefs(next: PendingProposalRef[]): PendingProposalRef[] {
+    if (next.length === 0) {
+      prevOpenPendingProposalRefs = EMPTY_PENDING_PROPOSAL_REFS;
+      return EMPTY_PENDING_PROPOSAL_REFS;
+    }
+    if (
+      next.length === prevOpenPendingProposalRefs.length &&
+      next.every(
+        (ref, index) =>
+          ref.messageId === prevOpenPendingProposalRefs[index].messageId &&
+          ref.proposalId === prevOpenPendingProposalRefs[index].proposalId,
+      )
+    ) {
+      return prevOpenPendingProposalRefs;
+    }
+    prevOpenPendingProposalRefs = next;
+    return next;
+  }
+
   const pendingProposalRefs = $derived(
     classifyPendingProposalRefs($agentSession$?.metadata?.pendingProposals),
   );
@@ -1785,18 +1866,21 @@
   // id already has an applied/dismissed outcome (local lifecycle or daemon
   // `proposalResolutions`) renders as settled, so the pill must ignore it.
   const openPendingProposalRefs = $derived.by(() => {
-    void $agentMessages$;
-    void $agentHistoryMessages$;
+    if (pendingProposalRefs.length === 0) return EMPTY_PENDING_PROPOSAL_REFS;
+    void activeMessages;
+    void activeHistoryMessages;
     void $pendingProposalRecovery$;
     void $hydratedBlocks$;
-    return effectivelyPendingProposalRefs(
-      agentId,
-      pendingProposalRefs,
-      {
-        lifecycle: $proposalLifecycleMap$ ?? {},
-        resolutions: $agentSession$?.metadata?.proposalResolutions,
-      },
-      pendingProposalLocalIdResolver(appStore.state, agentId),
+    return stabilizePendingProposalRefs(
+      effectivelyPendingProposalRefs(
+        agentId,
+        pendingProposalRefs,
+        {
+          lifecycle: $proposalLifecycleMap$ ?? {},
+          resolutions: $agentSession$?.metadata?.proposalResolutions,
+        },
+        pendingProposalLocalIdResolver(appStore.state, agentId),
+      ),
     );
   });
 
@@ -1805,8 +1889,9 @@
   // once the transcript settles; prune cache entries for refs that left the
   // metadata so resolved proposals do not pin stale recoveries.
   const pendingProposalRecoveryRequests = $derived.by(() => {
-    void $agentMessages$;
-    void $agentHistoryMessages$;
+    if (pendingProposalRefs.length === 0) return [];
+    void activeMessages;
+    void activeHistoryMessages;
     void $agentSession$?.metadata?.pendingProposals;
     void $pendingProposalRecovery$;
     void $proposalLifecycleMap$;
@@ -1824,7 +1909,7 @@
     if ($transcriptHydration$ === 'settled') {
       for (const messageId of keep) {
         const carrying =
-          $agentMessages$.find((message) => message.id === messageId) ??
+          activeMessages.find((message) => message.id === messageId) ??
           selectAgentMessageById.select(appStore.state, agentId, messageId);
         for (const blockId of unrequestedOmittedResourceBlockIds(carrying, $hydratedBlocks$)) {
           appStore.dispatch(messageBlockHydrationRequested(agentId, carrying!.id, blockId));
@@ -1965,9 +2050,11 @@
     workspaceId: workspace?.id ? String(workspace.id) : undefined,
     reasoningAsText,
   });
+  const EMPTY_SEARCH_MATCHES: ReturnType<typeof findChatSearchMatches> = [];
   const allSearchMatches = $derived.by(() => {
+    if (!debouncedSearchQuery.trim()) return EMPTY_SEARCH_MATCHES;
     return findChatSearchMatches(
-      $agentMessages$,
+      activeMessages,
       debouncedSearchQuery,
       messageIdToTurnKey,
       workspace?.ownerPrincipalId,
@@ -3156,8 +3243,9 @@
   );
   // Cache each segment by its selector reference. Live text and session/task
   // updates must not rescan unchanged scrollback history for a native plan.
-  const historyNativePlan = $derived(selectNativeExecutionPlan([$agentHistoryMessages$]));
-  const liveNativePlan = $derived(selectNativeExecutionPlan([$agentMessages$]));
+  const EMPTY_TASK_PROGRESS_ITEMS: TaskProgressItem[] = [];
+  const historyNativePlan = $derived(selectNativeExecutionPlan([activeHistoryMessages]));
+  const liveNativePlan = $derived(selectNativeExecutionPlan([activeMessages]));
   const taskProgressItems = $derived(
     showTranscriptUtilityCard
       ? deriveTaskProgressFromNativePlan(
@@ -3168,10 +3256,33 @@
           },
           liveNativePlan.present ? liveNativePlan : historyNativePlan,
         )
-      : [],
+      : EMPTY_TASK_PROGRESS_ITEMS,
   );
 
+  let lastReportedTaskProgressItems: TaskProgressItem[] | null = null;
+  function sameTaskProgressItems(a: TaskProgressItem[], b: TaskProgressItem[]): boolean {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    for (let index = 0; index < a.length; index++) {
+      if (
+        a[index].id !== b[index].id ||
+        a[index].title !== b[index].title ||
+        a[index].status !== b[index].status
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   $effect(() => {
+    if (
+      lastReportedTaskProgressItems !== null &&
+      sameTaskProgressItems(lastReportedTaskProgressItems, taskProgressItems)
+    ) {
+      return;
+    }
+    lastReportedTaskProgressItems = taskProgressItems;
     onTaskProgressChange?.(taskProgressItems);
   });
 
@@ -3179,7 +3290,7 @@
   let canChangeProvider = $derived(
     resolveCanChangeAgentProvider({
       session: $agentSession$ ?? null,
-      messages: $agentMessages$,
+      messages: activeMessages,
       pendingInitialPrompt,
       pendingContextReferenceCount: pendingInitialData.contextReferences?.length ?? 0,
     }),
@@ -3264,14 +3375,17 @@
   // are not indexed by those features.
   const windowDetached = $derived($historySegmentMeta$.detachedFromTail);
   const composedTranscript = $derived(
-    composeTranscript($agentHistoryMessages$, $agentMessages$, windowDetached),
+    composeTranscript(
+      activeHistoryMessages,
+      transcriptStructure.structuralMessages,
+      windowDetached,
+    ),
   );
   const setupCardPrompted = $derived(
     setupCardHasPrompt({
       onboardingPrompt: onboardingContext?.prompt,
       hasUserMessage:
-        $agentMessages$.some((m) => m.role === 'user') ||
-        $agentHistoryMessages$.some((m) => m.role === 'user'),
+        transcriptStructure.hasUserMessage || activeHistoryMessages.some((m) => m.role === 'user'),
       hasPendingUserMessage: Boolean(pendingMessage),
       hasPendingConversationMessage: pendingConversationMessages.length > 0,
     }),
@@ -3309,6 +3423,15 @@
       groupKey: group.groupKey ?? dateKeys[index],
     }));
   });
+  const lastGroupedAssistantMessageId = $derived.by((): string | undefined => {
+    for (let groupIndex = groupedMessages.length - 1; groupIndex >= 0; groupIndex -= 1) {
+      const messages = groupedMessages[groupIndex].messages;
+      for (let msgIndex = messages.length - 1; msgIndex >= 0; msgIndex -= 1) {
+        if (messages[msgIndex].role === 'assistant') return messages[msgIndex].id;
+      }
+    }
+    return undefined;
+  });
   // A detached window renders alone: no rendered turn is the conversation's
   // last one, and the forward edge renders after the window.
   const transcriptDetached = $derived(
@@ -3324,8 +3447,8 @@
       : !$initialHistoryPending$ &&
           isConversationStartLoaded({
             exhausted: $historyExhausted$,
-            historyCount: $agentHistoryMessages$.length,
-            tailCount: $agentMessages$.length,
+            historyCount: activeHistoryMessages.length,
+            tailCount: activeMessages.length,
             tailTruncated: $transcriptSnapshotMeta$?.truncated === true || $agentTailCapPruned$,
             totalMessages: $transcriptSnapshotMeta$?.totalMessages ?? 0,
           }),
@@ -5431,18 +5554,6 @@
     }
     return true;
   }
-  // Structural transcript metadata is derived in one pass. During a live turn,
-  // replacing only the final assistant row's content reuses this projection;
-  // ChatMessage keeps subscribing to that row by id, so volatile text stays live.
-  const projectTranscriptStructure = createChatTranscriptStructureProjector();
-  const transcriptStructure = $derived(
-    projectTranscriptStructure({
-      messages: $agentMessages$,
-      isStreaming: $agentSessionIsStreaming$,
-      isActive,
-      snapshotSequence: $transcriptSnapshotMeta$?.seq,
-    }),
-  );
   const auggieSessionId = $derived(transcriptStructure.latestAuggieSessionId);
   const totalTurnCount = $derived(transcriptStructure.userTurnCount);
 
@@ -5459,8 +5570,9 @@
   // pre-latch behavior. Do not make the tracker stateful.
   let lazyModeTracker = INITIAL_LAZY_MODE_TRACKER;
   const shouldUseLazyLoading = $derived.by(() => {
-    const currentCount = $agentMessages$.length;
-    const currentNewestId = $agentMessages$[currentCount - 1]?.id;
+    const structural = transcriptStructure.structuralMessages;
+    const currentCount = structural.length;
+    const currentNewestId = structural[currentCount - 1]?.id;
     const messageThreshold = isChiefWorkspace ? CHIEF_LAZY_MESSAGE_THRESHOLD : undefined;
     lazyModeTracker = nextLazyMode(
       lazyModeTracker,
@@ -5489,8 +5601,8 @@
 
   // Auto-scroll to bottom when new messages are added and shouldFollowBottom is true
   $effect(() => {
-    const currentCount = $agentMessages$.length;
-    const currentNewestId = $agentMessages$[currentCount - 1]?.id;
+    const currentCount = activeMessages.length;
+    const currentNewestId = activeMessages[currentCount - 1]?.id;
     // Scroll to bottom when:
     // 1. New message added AND following is enabled, OR
     // 2. First message added (transition from empty to non-empty) - always scroll to show the new content
@@ -5620,12 +5732,14 @@
               !failureTranscript.collapsedMessageIds.has(entry.message.id),
           );
     }
+    const liveTail = liveStreamingTailMessage;
     const entries = projectLiveRequestTimeline(
       uniqueByKey(
         'ChatPanel.liveTimelineMessages',
         groupedMessages
           .flatMap((group) => group.messages)
-          .filter((message) => !failureTranscript.collapsedMessageIds.has(message.id)),
+          .filter((message) => !failureTranscript.collapsedMessageIds.has(message.id))
+          .map((message) => (liveTail && message.id === liveTail.id ? liveTail : message)),
         (message) => message.id,
       ),
       {
@@ -5716,14 +5830,14 @@
   // turn's per-turn row (same set of changed file paths)
   const showAggregateFileChangesSummary = $derived.by(() => {
     return (
-      $agentMessages$.filter((message) => message.role === 'assistant').length > 1 &&
-      !isAggregateFileChangesRedundant($agentMessages$)
+      transcriptStructure.assistantMessageIds.length > 1 &&
+      !isAggregateFileChangesRedundant(activeMessages)
     );
   });
 
   const showEndOfListStreamingStatus = $derived(
     $condensed$
-      ? $agentMessages$.length > 0 &&
+      ? activeMessages.length > 0 &&
           shouldShowPendingAssistantStatus({
             isStreaming: $agentSessionIsStreaming$,
             isProcessing: $agentIsResponding$,
@@ -5735,7 +5849,7 @@
           isProcessing: $agentIsResponding$,
           error: $chatError$,
           modelUnavailable: $chatModelUnavailable$,
-          hasMessages: $agentMessages$.length > 0,
+          hasMessages: activeMessages.length > 0,
           lastTurnHasAssistantMessages: (lastConversationTurn?.assistantMessages.length ?? 0) > 0,
           lastAssistantMessageIsStreaming:
             $agentSessionIsStreaming$ && (lastConversationTurn?.assistantMessages.length ?? 0) > 0,
@@ -5856,15 +5970,20 @@
   const watchTrayShown = $derived($condensed$ && !!workspace?.id && showTranscriptUtilityCard);
   const trayProposalKey = (ref: PendingProposalRef) => `${ref.messageId}:${ref.proposalId}`;
   const trayProposalTitles$ = $derived(
-    selectPendingProposalTitles(agentId, watchTrayShown ? openPendingProposalRefs : []),
+    selectPendingProposalTitles(
+      agentId,
+      watchTrayShown ? openPendingProposalRefs : EMPTY_PENDING_PROPOSAL_REFS,
+    ),
   );
   const trayProposals = $derived(
     uniqueByKey(
       'ChatPanel.trayProposals',
-      (watchTrayShown ? openPendingProposalRefs : []).map((ref, index) => ({
-        key: trayProposalKey(ref),
-        title: $trayProposalTitles$[index] || m.chat_watchTray_proposalFallback_label(),
-      })),
+      (watchTrayShown ? openPendingProposalRefs : EMPTY_PENDING_PROPOSAL_REFS).map(
+        (ref, index) => ({
+          key: trayProposalKey(ref),
+          title: $trayProposalTitles$[index] || m.chat_watchTray_proposalFallback_label(),
+        }),
+      ),
       (proposal) => proposal.key,
     ),
   );
@@ -5889,13 +6008,13 @@
   $effect(() => {
     const refs = openPendingProposalRefs;
     const root = scrollContainer;
-    void $agentMessages$;
-    void $pendingProposalRecovery$;
-    void $proposalLifecycleMap$;
     if (!isActive || !root || refs.length === 0) {
       offscreenPendingProposalMessageId = null;
       return;
     }
+    void activeMessages;
+    void $pendingProposalRecovery$;
+    void $proposalLifecycleMap$;
 
     const retainedMessageId = untrack(() => offscreenPendingProposalMessageId);
     if (retainedMessageId && !refs.some((ref) => ref.messageId === retainedMessageId)) {
@@ -7635,8 +7754,8 @@
 
   // Notify parent of chat state updates (replaces the old store subscription callback)
   $effect(() => {
-    if (typeof onChatUpdate !== 'function' || $agentMessages$.length === 0) return;
-    const messages = $agentMessages$;
+    if (typeof onChatUpdate !== 'function' || activeMessages.length === 0) return;
+    const messages = activeMessages;
     const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user');
     const lastAgentMessage = [...messages].reverse().find((m) => m.role === 'assistant');
 
@@ -9833,9 +9952,7 @@
                   isStreaming={liveTimelineStreaming}
                   {trailingReplyTruncated}
                   streamingStartedAt={$chatStreamingStartTime$ ?? undefined}
-                  liveMessageId={groupedMessages
-                    .flatMap((group) => group.messages)
-                    .findLast((message) => message.role === 'assistant')?.id}
+                  liveMessageId={lastGroupedAssistantMessageId}
                   requestAnchor={attachPinnedPromptMessage}
                   messageIndex={getMessageIndex}
                   turnNumber={getMessageTurnNumber}
@@ -9947,10 +10064,7 @@
                                   !liveAgentRequestIds.has(message.id)}
                                 suppressAutomatedWakeTopSpacing
                                 isLastConversationMessage={!transcriptDetached &&
-                                  message.id ===
-                                    groupedMessages
-                                      .flatMap((group) => group.messages)
-                                      .findLast((source) => source.role === 'assistant')?.id}
+                                  message.id === lastGroupedAssistantMessageId}
                                 onEditSubmit={isRetiredSession || isAutomaticMessage(message)
                                   ? undefined
                                   : (text, model, blocks) =>
@@ -9979,7 +10093,9 @@
                               <div class="w-full" data-after-assistant-message={message.id}>
                                 <ChatFileChangesSummary
                                   workspaceId={resolvedWorkspaceId}
-                                  {message}
+                                  message={liveStreamingTailMessage?.id === message.id
+                                    ? liveStreamingTailMessage
+                                    : message}
                                   isStreaming={streaming}
                                   {agentId}
                                   turnNumber={getMessageTurnNumber(message.id)}
@@ -10402,7 +10518,9 @@
                               >
                                 <ChatFileChangesSummary
                                   workspaceId={resolvedWorkspaceId}
-                                  {message}
+                                  message={liveStreamingTailMessage?.id === message.id
+                                    ? liveStreamingTailMessage
+                                    : message}
                                   isStreaming={isCurrentlyStreaming}
                                   {agentId}
                                   {turnNumber}
@@ -10533,7 +10651,7 @@
           <div class="w-full">
             <ChatFileChangesSummary
               workspaceId={resolvedWorkspaceId}
-              messages={$agentMessages$}
+              messages={activeMessages}
               suffix={m.chat_chatPanel_fileChangesAggregate_suffix()}
               isAggregate={true}
               isStreaming={$agentSessionIsStreaming$}

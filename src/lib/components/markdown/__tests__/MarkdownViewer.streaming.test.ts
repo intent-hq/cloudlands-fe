@@ -264,4 +264,24 @@ describe('streaming text selection stability', () => {
       view.unmount();
     }
   });
+
+  it('splits workspace-relative mp4 embeds into ChatVideoBlock once finalized', async () => {
+    const view = render(MarkdownViewer, {
+      content: '![Demo](videos/demo.mp4)',
+      workspaceId: 'workspace-1',
+      isStreaming: true,
+      skipVideoSplit: true,
+    });
+    await settle();
+    expect(view.container.querySelector('[data-chat-video]')).toBeNull();
+
+    await view.rerender({
+      content: '![Demo](videos/demo.mp4)',
+      workspaceId: 'workspace-1',
+      isStreaming: false,
+      skipVideoSplit: false,
+    });
+    await settle();
+    expect(view.container.querySelector('[data-chat-video]')).toBeTruthy();
+  });
 });
