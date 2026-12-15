@@ -217,7 +217,8 @@
     sharedResponse && !(responseActivity?.isExpanded?.(messageId) ?? responseActivity?.expanded)
       ? getResponseVisibleLeaves(
           groupedBlocks,
-          messageId === responseActivity?.answerMessageId,
+          responseActivity?.isAnswerMessage?.(messageId) ??
+            messageId === responseActivity?.answerMessageId,
           messageId === responseActivity?.latestToolMessageId,
         )
       : undefined,
