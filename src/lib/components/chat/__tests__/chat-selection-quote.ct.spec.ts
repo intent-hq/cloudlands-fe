@@ -1,6 +1,6 @@
 import type { Locator } from '@playwright/test';
 import type { AgentMessage } from '$shared/types';
-import { expect, test } from '../../../../test/ct-test';
+import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
 import { failOnConsoleErrors } from '../../../../test/ct-console-errors';
 import ChatPanelComposerGeometryHost from './ChatPanelComposerGeometryHost.svelte';
 
@@ -584,4 +584,326 @@ test('allows commenting on agent discussion-request reason text while ignoring i
   await expect(quotePreview).toContainText('Native accessibility checks');
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
+});
+
+test('pauses auto-scroll and survives workspace updates, streaming tokens, and new messages while typing in the comment box', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const baseTime = Date.parse('2026-08-23T12:00:00.000Z');
+  const at = (offsetMs: number) => new Date(baseTime + offsetMs).toISOString();
+  const filler = (label: string) =>
+    `${label}: ${Array.from({ length: 6 }, (_, i) => `Detail sentence ${i + 1} keeping the transcript tall enough to scroll cleanly.`).join(' ')}`;
+
+  const initialMessages: AgentMessage[] = [
+    {
+      id: 'stream-user-1',
+      role: 'user',
+      timestamp: at(0),
+      metadata: { fromPrincipalId: 'local-user' },
+      contentBlocks: [{ type: 'text', text: filler('Initial request') }],
+    },
+    {
+      id: 'stream-assistant-1',
+      role: 'assistant',
+      timestamp: at(5_000),
+      contentBlocks: [{ type: 'text', text: filler('Earlier response') }],
+    },
+    {
+      id: 'stream-user-2',
+      role: 'user',
+      timestamp: at(10_000),
+      metadata: { fromPrincipalId: 'local-user' },
+      contentBlocks: [{ type: 'text', text: filler('Follow-up request') }],
+    },
+    {
+      id: 'stream-assistant-live',
+      role: 'assistant',
+      timestamp: at(15_000),
+      isStreaming: true,
+      contentBlocks: [
+        {
+          type: 'text',
+          text: `${filler('Streaming intro')} We should verify the cache key before writing the entry.`,
+        },
+      ],
+    },
+  ];
+
+  const hostProps = {
+    width: 660,
+    height: 460,
+    fullTranscript: true,
+    streaming: true,
+    queueLifecycle: true,
+    submissionSupport: true,
+    messages: initialMessages,
+  };
+
+  const component = await mount(ChatPanelComposerGeometryHost, {
+    hooksConfig,
+    props: hostProps,
+  });
+  await page.evaluate(() => document.fonts.ready);
+
+  const viewport = component.getByTestId('chat-transcript-scroll-viewport');
+  const liveMessage = component.locator('[data-message-id="stream-assistant-live"]');
+  await expect(liveMessage).toBeVisible();
+
+  // Wait for initial follow-to-bottom to settle at the bottom of the transcript.
+  await expect
+    .poll(async () =>
+      viewport.evaluate((el) => Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop)),
+    )
+    .toBeLessThanOrEqual(4);
+
+  const snippet = 'verify the cache key';
+  await selectSubstring(liveMessage, snippet);
+
+  const popover = page.getByTestId('chat-selection-quote-popover');
+  const quoteInput = page.getByTestId('chat-selection-quote-input');
+  await expect(popover).toBeVisible();
+  await expect(quoteInput).toBeFocused();
+  await page.keyboard.type('First half');
+  await expect(quoteInput).toHaveValue('First half');
+
+  const scrollTopBeforeStream = await viewport.evaluate((el) => el.scrollTop);
+  const popoverBoxBefore = await popover.boundingBox();
+  expect(popoverBoxBefore).not.toBeNull();
+
+  // 1. Workspace metadata updates (activity / displayStatus) must NOT dismiss the popover.
+  // 2. Streaming additional tokens into the quoted message and appending tall new messages
+  //    below must NOT scroll the viewport away, blur the input, or drop the highlight.
+  const streamedMessages: AgentMessage[] = [
+    ...initialMessages.slice(0, 3),
+    {
+      id: 'stream-assistant-live',
+      role: 'assistant',
+      timestamp: at(15_000),
+      isStreaming: false,
+      contentBlocks: [
+        {
+          type: 'text',
+          text: `${filler('Streaming intro')} We should **verify the cache key** before writing the entry. Additional streamed conclusion text.`,
+        },
+      ],
+    },
+    {
+      id: 'stream-assistant-next-1',
+      role: 'assistant',
+      timestamp: at(20_000),
+      contentBlocks: [{ type: 'text', text: filler('New message one while typing') }],
+    },
+    {
+      id: 'stream-assistant-next-2',
+      role: 'assistant',
+      timestamp: at(25_000),
+      contentBlocks: [{ type: 'text', text: filler('New message two while typing') }],
+    },
+  ];
+
+  await page.evaluate((nextMessages) => {
+    window.__queueLifecycle?.emit('workspace:activity-changed', { activity: 'agent_running' });
+    window.__queueLifecycle?.emit('workspace:displayStatus-changed', { displayStatus: 'working' });
+    window.__queueLifecycle?.replaceTranscript(nextMessages);
+  }, streamedMessages);
+
+  await component.update({
+    props: {
+      ...hostProps,
+      streaming: false,
+    },
+  });
+
+  await expect(component.locator('[data-message-id="stream-assistant-next-2"]')).toBeAttached();
+  // Popover survived workspace updates, markdown DOM replacement, and new messages.
+  await expect(popover).toBeVisible();
+  await expect(quoteInput).toBeFocused();
+  await expect(quoteInput).toHaveValue('First half');
+
+  // Auto-scroll stayed paused while the comment box is open (viewport did not jump to the new bottom).
+  const scrollMetricsDuringComment = await viewport.evaluate((el) => ({
+    scrollTop: el.scrollTop,
+    distanceFromBottom: Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop),
+  }));
+  expect(
+    Math.abs(scrollMetricsDuringComment.scrollTop - scrollTopBeforeStream),
+  ).toBeLessThanOrEqual(24);
+  expect(scrollMetricsDuringComment.distanceFromBottom).toBeGreaterThan(80);
+
+  // Highlight survived the streaming-to-markdown DOM replacement via re-anchoring.
+  await expect
+    .poll(() => page.evaluate(() => CSS.highlights?.has('chat-quote-selection') ?? false))
+    .toBe(true);
+
+  // Continue typing and commit the quote into the composer.
+  await page.keyboard.type(' and second half');
+  await expect(quoteInput).toHaveValue('First half and second half');
+  await page.keyboard.press('Enter');
+
+  await expect(popover).toHaveCount(0);
+  const editor = component.getByTestId('message-input').locator('.tiptap-editor');
+  await expect(editor).toBeFocused();
+  await expect(editor).toContainText(`> ${snippet}`);
+  await expect(editor).toContainText('First half and second half');
+
+  // Closing the comment box resumes auto-follow to the latest messages.
+  await expect
+    .poll(async () =>
+      viewport.evaluate((el) => Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop)),
+    )
+    .toBeLessThanOrEqual(4);
+
+  // If the user manually wheels UP while the comment box is open, closing it does NOT yank back to bottom.
+  const latestMessage = component.locator('[data-message-id="stream-assistant-next-2"]');
+  await selectSubstring(latestMessage, 'New message two while typing');
+  await expect(popover).toBeVisible();
+  await expect(quoteInput).toBeFocused();
+
+  const viewportBox = await viewport.boundingBox();
+  const secondPopoverBox = await popover.boundingBox();
+  expect(viewportBox).not.toBeNull();
+  expect(secondPopoverBox).not.toBeNull();
+  const wheelX =
+    secondPopoverBox!.x - viewportBox!.x > 24
+      ? viewportBox!.x + 12
+      : viewportBox!.x + viewportBox!.width - 12;
+  const wheelY =
+    secondPopoverBox!.y - viewportBox!.y > 24
+      ? viewportBox!.y + 12
+      : viewportBox!.y + viewportBox!.height - 12;
+  await wheelUntilScrolled(viewport, { deltaY: -180, pointer: { x: wheelX, y: wheelY } });
+  await expect
+    .poll(async () =>
+      viewport.evaluate((el) => Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop)),
+    )
+    .toBeGreaterThan(40);
+
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  const distanceAfterManualScrollUp = await viewport.evaluate((el) =>
+    Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop),
+  );
+  expect(distanceAfterManualScrollUp).toBeGreaterThan(40);
+});
+
+test('keeps the quoted progress message visible in condensed mode when newer tool calls and messages arrive', async ({
+  mount,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const baseTime = Date.parse('2026-08-23T12:00:00.000Z');
+  const at = (offsetMs: number) => new Date(baseTime + offsetMs).toISOString();
+
+  const initialMessages: AgentMessage[] = [
+    {
+      id: 'cond-user-1',
+      role: 'user',
+      timestamp: at(0),
+      metadata: { fromPrincipalId: 'local-user' },
+      contentBlocks: [{ type: 'text', text: 'Investigate the slow query.' }],
+    },
+    {
+      id: 'cond-assistant-progress',
+      role: 'assistant',
+      timestamp: at(4_000),
+      isStreaming: true,
+      contentBlocks: [
+        {
+          type: 'text',
+          text: 'Inspecting the index definitions before changing the query planner.',
+        },
+      ],
+    },
+  ];
+
+  const condensedHostProps = {
+    width: 660,
+    height: 520,
+    fullTranscript: false,
+    streaming: true,
+    queueLifecycle: true,
+    submissionSupport: true,
+    messages: initialMessages,
+  };
+
+  const component = await mount(ChatPanelComposerGeometryHost, {
+    hooksConfig,
+    props: condensedHostProps,
+  });
+  await page.evaluate(() => document.fonts.ready);
+
+  const progressMessage = component.locator('[data-message-id="cond-assistant-progress"]');
+  await expect(progressMessage).toBeVisible();
+  const snippet = 'index definitions';
+  await selectSubstring(progressMessage, snippet);
+
+  const popover = page.getByTestId('chat-selection-quote-popover');
+  const quoteInput = page.getByTestId('chat-selection-quote-input');
+  await expect(popover).toBeVisible();
+  await expect(quoteInput).toBeFocused();
+  await page.keyboard.type('Check composite index too');
+
+  // A newer tool turn and assistant message arrive and streaming finishes — condensed mode
+  // collapses `ConversationResponseSegment` and would normally hide and empty
+  // `cond-assistant-progress`, which must wait until the comment box closes.
+  const updatedMessages: AgentMessage[] = [
+    initialMessages[0],
+    {
+      ...initialMessages[1],
+      isStreaming: false,
+    },
+    {
+      id: 'cond-assistant-tools',
+      role: 'assistant',
+      timestamp: at(8_000),
+      contentBlocks: [
+        {
+          type: 'tool_use',
+          id: 'cond-tool-1',
+          name: 'bash',
+          input: { command: 'explain query' },
+        },
+        {
+          type: 'tool_result',
+          tool_use_id: 'cond-tool-1',
+          content: 'Index scan confirmed',
+        },
+        {
+          type: 'text',
+          text: 'The composite index is ready and cuts latency in half.',
+        },
+      ],
+    },
+  ];
+
+  await page.evaluate((nextMessages) => {
+    window.__queueLifecycle?.emit('workspace:activity-changed', { activity: 'idle' });
+    window.__queueLifecycle?.replaceTranscript(nextMessages);
+  }, updatedMessages);
+
+  await component.update({
+    props: {
+      ...condensedHostProps,
+      streaming: false,
+    },
+  });
+
+  await expect(component.locator('[data-message-id="cond-assistant-tools"]')).toBeVisible();
+  await expect(progressMessage).toBeVisible();
+  await expect(progressMessage).toContainText(snippet);
+  await expect(popover).toBeVisible();
+  await expect(quoteInput).toBeFocused();
+  await expect(quoteInput).toHaveValue('Check composite index too');
+  await expect
+    .poll(() => page.evaluate(() => CSS.highlights?.has('chat-quote-selection') ?? false))
+    .toBe(true);
+
+  await page.keyboard.press('Enter');
+  await expect(popover).toHaveCount(0);
+  const editor = component.getByTestId('message-input').locator('.tiptap-editor');
+  await expect(editor).toBeFocused();
+  await expect(editor).toContainText(`> ${snippet}`);
+  await expect(editor).toContainText('Check composite index too');
 });

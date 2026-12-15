@@ -67,6 +67,7 @@
     messageIndex,
     turnNumber,
     visibleMessageIds,
+    expandedMessageIds,
     hiddenAppMessageIds,
     onRequestGroupHeaders,
     onLoadMoreGroupHeaders,
@@ -88,6 +89,7 @@
     messageIndex?: (messageId: string) => number;
     turnNumber?: (messageId: string) => number;
     visibleMessageIds?: ReadonlySet<string>;
+    expandedMessageIds?: ReadonlySet<string>;
     hiddenAppMessageIds?: ReadonlySet<string>;
     onRequestGroupHeaders?: (startSeq: number, endSeq: number) => void;
     onLoadMoreGroupHeaders?: (startSeq: number, endSeq: number) => void;
@@ -355,6 +357,7 @@
       {messageIndex}
       {turnNumber}
       {visibleMessageIds}
+      {expandedMessageIds}
     >
       {#snippet updateMeta()}
         <span class="type-body text-muted-foreground"
@@ -428,6 +431,7 @@
         {messageIndex}
         {turnNumber}
         {visibleMessageIds}
+        {expandedMessageIds}
       />
     </div>
   {:else if entry.kind === 'reply'}
@@ -472,6 +476,7 @@
       {messageIndex}
       {turnNumber}
       {visibleMessageIds}
+      {expandedMessageIds}
     />
   {:else if entry.kind === 'updates' && entry.daemonGroup}
     {@const daemonGroup = entry.daemonGroup}
@@ -517,6 +522,7 @@
             {messageIndex}
             {turnNumber}
             {visibleMessageIds}
+            {expandedMessageIds}
           >
             {#snippet updateMeta()}
               <span class="type-body text-muted-foreground"
@@ -557,6 +563,7 @@
           {messageIndex}
           {turnNumber}
           {visibleMessageIds}
+          {expandedMessageIds}
         />
       {/snippet}
     </DaemonUpdatesGroup>
@@ -686,6 +693,7 @@
               {messageIndex}
               {turnNumber}
               {visibleMessageIds}
+              {expandedMessageIds}
               activityDetail={getUpdateRowPresentation(
                 livePeekTail.section.input,
                 updatePresentationContext,
