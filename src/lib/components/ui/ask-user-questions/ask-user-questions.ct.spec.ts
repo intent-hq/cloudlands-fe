@@ -1,6 +1,36 @@
 import { expect, test } from '../../../../test/ct-test';
 import AskUserQuestions from './ask-user-questions.svelte';
 
+test('Cmd-click keeps an agent question open for multiple answers', async ({ mount }, testInfo) => {
+  let selected: string[] = [];
+  const card = await mount(AskUserQuestions, {
+    props: {
+      allowModifierMultiSelect: true,
+      questions: [
+        {
+          id: 'areas',
+          title: 'Which areas should we update?',
+          options: ['Navigation', 'Composer', 'Settings'].map((title) => ({ id: title, title })),
+        },
+      ],
+      onComplete: (answers) => {
+        selected = answers.areas.selectedIds;
+      },
+    },
+  });
+  await card.screenshot({ path: testInfo.outputPath('before.png') });
+  const click = { modifiers: ['Meta'] as ['Meta'] };
+  await card.getByText('Navigation').click(click);
+  await card.getByText('Composer').click(click);
+  await card.getByText('Settings').click(click);
+  await card.getByText('Settings').click(click);
+  await expect(card.getByRole('checkbox', { checked: true })).toHaveCount(2);
+  expect(selected).toEqual([]);
+  await card.screenshot({ path: testInfo.outputPath('after.png') });
+  await card.getByRole('button').click();
+  await expect.poll(() => selected).toEqual(['Navigation', 'Composer']);
+});
+
 for (const theme of ['light', 'dark']) {
   test(`free-text focus preserves the card fill in ${theme}`, async ({ mount, page }) => {
     await page.evaluate((value) => {

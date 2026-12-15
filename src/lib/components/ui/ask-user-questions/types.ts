@@ -40,6 +40,7 @@ export interface AskUserAnswer {
 }
 
 export interface AskUserQuestionsProps {
+  allowModifierMultiSelect?: boolean;
   questions: AskUserQuestion[];
   currentIndex?: number;
   defaultCurrentIndex?: number;

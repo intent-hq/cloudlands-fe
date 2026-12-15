@@ -375,6 +375,7 @@
         alwaysShowSkip
         showOtherSubmit
         exclusiveOther
+        allowModifierMultiSelect
         clearOnSkip
         globalKeyboardShortcuts
         restoreFocusOnNavigate

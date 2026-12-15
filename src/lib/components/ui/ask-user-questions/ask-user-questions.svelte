@@ -50,6 +50,7 @@
     alwaysShowSkip = false,
     showOtherSubmit = false,
     exclusiveOther = false,
+    allowModifierMultiSelect = false,
     clearOnSkip = false,
     globalKeyboardShortcuts = false,
     restoreFocusOnNavigate = false,
@@ -91,7 +92,11 @@
   const otherText = $derived(currentAnswer?.otherText ?? '');
   const hasOtherAnswer = $derived(otherText.trim().length > 0 || currentAnswer?.hasAttachments);
   const options = $derived(question?.options ?? []);
-  const isMulti = $derived(Boolean(question?.multiSelect));
+  let multiQuestionId = $state<string>();
+  const isMulti = $derived(
+    Boolean(question?.multiSelect) ||
+      (allowModifierMultiSelect && (multiQuestionId === questionId || selectedIds.length > 1)),
+  );
   const isFreeText = $derived(Boolean(question?.freeText));
   const multiline = $derived(question?.freeTextMultiline !== false);
   const allowOther = $derived(!isFreeText && Boolean(question?.allowOther));
@@ -115,7 +120,9 @@
   );
   const optionsLocked = $derived(
     disabled ||
-      (exclusiveOther && !isMulti && (otherText.length > 0 || currentAnswer?.hasAttachments)),
+      (exclusiveOther &&
+        !question?.multiSelect &&
+        (otherText.length > 0 || currentAnswer?.hasAttachments)),
   );
   const showSkip = $derived(
     (alwaysShowSkip || questions.length > 1) && question?.skippable !== false,
@@ -307,7 +314,7 @@
       [questionId]: {
         questionId,
         selectedIds:
-          exclusiveOther && !isMulti && text.length > 0
+          exclusiveOther && !question?.multiSelect && text.length > 0
             ? []
             : (previous[questionId]?.selectedIds ?? []),
         otherText: text,
@@ -757,9 +764,12 @@
                         'rounded-(--radius-small)',
                       )}
                       onmousedown={handleRowMousedown}
-                      onclick={() => {
+                      onclick={(event) => {
                         if (optionsLocked) return;
-                        if (isMulti) toggleMulti(id);
+                        if (allowModifierMultiSelect && event.metaKey) {
+                          multiQuestionId = questionId;
+                          toggleMulti(id);
+                        } else if (isMulti) toggleMulti(id);
                         else selectSingle(id);
                       }}
                       onkeydown={(event) => {
