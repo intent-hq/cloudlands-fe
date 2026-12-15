@@ -923,6 +923,59 @@ describe('chat return-landing state machine', () => {
       ).toBe('none');
     });
 
+    it('suppresses evaluateDividerEntryScroll after user scrolls during a retained workspace hold', () => {
+      let { state } = mountRetainedWorkspaceRemount();
+      expect(isHoldingRetainedWorkspaceReturn(state)).toBe(true);
+
+      // User scrolls (e.g., to bottom / presses End) while the switch-back snapshot is still in flight.
+      state = recordReturnLandingUserInput(state, { initialHistoryPending: false });
+      expect(state.dividerEntryScrollApplied).toBe(true);
+
+      // Snapshot arrives, latches a divider anchor, and reveals.
+      state = evaluateDividerSessionLatch(state, {
+        isActive: true,
+        agentId: AGENT_A,
+        snapshotPresent: true,
+        awaitingSwitchBack: false,
+        hydration: 'settled',
+        historyPending: false,
+        unreadEntryPhase: 'none',
+      }).state;
+      const revealed = stepReturnLandingReveal(state, {
+        isActive: true,
+        agentId: AGENT_A,
+        hasContainer: true,
+        hasTranscriptContent: true,
+        switchBackRevealPending: false,
+        awaitingSwitchBack: false,
+        snapshotPresent: true,
+        historyPending: false,
+        hydration: 'settled',
+        dividerSessionInSelector: { anchorId: 'm1' },
+        dividerSessionInStore: { anchorId: 'm1' },
+      });
+      expect(revealed.revealed).toBe(true);
+      state = revealed.state;
+
+      // Neither post-tick landing nor the one-shot divider entry scroll may yank the user back up.
+      expect(
+        resolveRevealedReturnLanding(state, revealed.landing!.id, {
+          newMessagesDividerAnchorId: 'm1',
+          showSearch: false,
+          transcriptDetached: false,
+        }).action,
+      ).toBe('none');
+      expect(
+        evaluateDividerEntryScroll(state, {
+          initialHistoryComplete: true,
+          anchorId: 'm1',
+          hasCachedScrollRestore: false,
+          shouldFollowBottom: true,
+          showSearch: false,
+        }).shouldScroll,
+      ).toBe(false);
+    });
+
     it('caps breadcrumbs at two per landing and handles empty/hydrating initial scroll', () => {
       let { state } = mountRetainedWorkspaceRemount();
       const id = state.landing!.id;

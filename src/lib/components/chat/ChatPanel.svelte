@@ -5220,6 +5220,7 @@
       if (!step.revealed) return;
       const landingId = step.landing.id;
       void tick().then(() => {
+        if (isComponentDestroyed || !isActive) return;
         const resolved = resolveRevealedReturnLanding(returnLanding, landingId, {
           newMessagesDividerAnchorId,
           showSearch,

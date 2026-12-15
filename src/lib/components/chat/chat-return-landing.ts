@@ -691,7 +691,9 @@ export function recordReturnLandingUserInput(
   input?: { initialHistoryPending?: boolean },
 ): ChatReturnLandingState {
   const nextDividerApplied =
-    state.dividerEntryScrollApplied || Boolean(input?.initialHistoryPending);
+    state.dividerEntryScrollApplied ||
+    Boolean(input?.initialHistoryPending) ||
+    isHoldingRetainedWorkspaceReturn(state);
   const nextLanding =
     state.landing && !state.landing.userScrolled
       ? { ...state.landing, userScrolled: true }
