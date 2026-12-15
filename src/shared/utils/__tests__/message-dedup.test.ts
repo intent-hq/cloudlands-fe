@@ -850,4 +850,61 @@ describe('normalizeAgentMessage identity preservation & dedup memoization', () =
     });
     expect(deduplicateAgentMessages([turnA, diffTurn])).toHaveLength(2);
   });
+
+  it('re-indexes surviving prevIdx when a streaming merge copies turnNumber onto a turn-less finalized row', () => {
+    const base = 'Detailed explanation '.repeat(15); // > 300 chars
+    const finalizedNoTurn = makeAssistant('msg_final_no_turn', base, {
+      timestamp: '2024-01-01T00:00:00.000Z',
+      isStreaming: false,
+    });
+    const streamingTurn7 = makeAssistant('msg_stream_t7', `${base} part`, {
+      timestamp: '2024-01-01T00:00:02.000Z',
+      isStreaming: true,
+      turnNumber: 7,
+    });
+    const finalizedTurn7 = makeAssistant('msg_final_t7', `${base} part!`, {
+      timestamp: '2024-01-01T00:00:04.000Z',
+      isStreaming: false,
+      turnNumber: 7,
+    });
+
+    const deduped = deduplicateAgentMessages([finalizedNoTurn, streamingTurn7, finalizedTurn7]);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].id).toBe('msg_final_no_turn');
+    expect(deduped[0].turnNumber).toBe(7);
+  });
+
+  it('inserts re-indexed prevIdx in ascending sorted order when the turn bucket already holds a higher index', () => {
+    const base = 'Detailed explanation '.repeat(15); // > 300 chars
+    const row0 = makeAssistant('msg_0', `${base} A`, {
+      timestamp: '2024-01-01T00:00:00.000Z',
+      isStreaming: false,
+    });
+    // Distinct finalized row already in turn 9 at index 1; does not merge with row0 at i=1 because row0 has no turnNumber.
+    const row1 = makeAssistant('msg_1', `${base} B`, {
+      timestamp: '2024-01-01T00:00:01.000Z',
+      isStreaming: false,
+      turnNumber: 9,
+      metadata: { source: 'row1' },
+    });
+    // Streaming row in turn 9 merges into row0 (index 0), giving row0 turnNumber 9 while index 1 is already in turn 9's bucket.
+    const row2 = makeAssistant('msg_2', `${base} A2`, {
+      timestamp: '2024-01-01T00:00:02.000Z',
+      isStreaming: true,
+      turnNumber: 9,
+    });
+    // Finalized row in turn 9 must visit index 0 before index 1 (matching O(N^2) ascending prevIdx order) and merge into msg_0, leaving msg_1 untouched.
+    const row3 = makeAssistant('msg_3', `${base} A3`, {
+      timestamp: '2024-01-01T00:00:03.000Z',
+      isStreaming: false,
+      turnNumber: 9,
+      metadata: { mergedFromRow3: true },
+    });
+
+    const deduped = deduplicateAgentMessages([row0, row1, row2, row3]);
+    expect(deduped.map((m) => m.id)).toEqual(['msg_0', 'msg_1']);
+    expect(deduped[0].turnNumber).toBe(9);
+    expect(deduped[0].metadata).toMatchObject({ mergedFromRow3: true });
+    expect(deduped[1].metadata).toEqual({ source: 'row1' });
+  });
 });

@@ -686,6 +686,18 @@ export function deduplicateAgentMessages(messages: AgentMessage[]): AgentMessage
     return { tsMs, trimmed };
   };
 
+  const insertSortedUnique = (list: number[], idx: number): void => {
+    let pos = list.length;
+    while (pos > 0 && list[pos - 1] > idx) pos--;
+    if (pos > 0 && list[pos - 1] === idx) return;
+    list.splice(pos, 0, idx);
+  };
+
+  const removeSortedValue = (list: number[], idx: number): void => {
+    const pos = list.indexOf(idx);
+    if (pos !== -1) list.splice(pos, 1);
+  };
+
   for (let i = 0; i < result.length; i++) {
     if (toRemove.has(i)) continue;
     let currMeta = cacheAssistantCandidate(i);
@@ -731,20 +743,48 @@ export function deduplicateAgentMessages(messages: AgentMessage[]): AgentMessage
       if (Math.abs(prevTs - currMeta.tsMs) > DEFAULT_TIMESTAMP_TOLERANCE_MS) continue;
       if (!isNearDuplicateTrimmedContent(prevTrimmed, currMeta.trimmed)) continue;
 
+      const prevTurnBefore = prev.turnNumber;
+      const prevStreamingBefore = prev.isStreaming === true;
+      const currTurnBefore = liveCurr.turnNumber;
+
       currRemoved = mergeDuplicateAtIndices(result, toRemove, prevIdx, i);
       if (currRemoved) {
         cacheAssistantCandidate(prevIdx);
+        const mergedPrev = result[prevIdx];
+        const mergedPrevTurn = mergedPrev.turnNumber;
+        if (mergedPrevTurn !== prevTurnBefore) {
+          if (prevTurnBefore !== undefined) {
+            const oldTurnList = assistantIndicesByTurn.get(prevTurnBefore);
+            if (oldTurnList) removeSortedValue(oldTurnList, prevIdx);
+          }
+          if (mergedPrevTurn !== undefined) {
+            const nextTurnList = assistantIndicesByTurn.get(mergedPrevTurn);
+            if (nextTurnList) insertSortedUnique(nextTurnList, prevIdx);
+            else assistantIndicesByTurn.set(mergedPrevTurn, [prevIdx]);
+          }
+        }
+        const mergedPrevStreaming = mergedPrev.isStreaming === true;
+        if (mergedPrevStreaming !== prevStreamingBefore) {
+          if (prevStreamingBefore) {
+            removeSortedValue(streamingAssistantIndices, prevIdx);
+            insertSortedUnique(finalizedAssistantIndices, prevIdx);
+          } else {
+            removeSortedValue(finalizedAssistantIndices, prevIdx);
+            insertSortedUnique(streamingAssistantIndices, prevIdx);
+          }
+        }
         break;
       }
       const refreshed = cacheAssistantCandidate(i);
       if (!refreshed) break;
       currMeta = refreshed;
       const mergedTurnNumber = result[i].turnNumber;
-      if (mergedTurnNumber !== initialCurr.turnNumber && mergedTurnNumber !== undefined) {
-        const nextTurnList = assistantIndicesByTurn.get(mergedTurnNumber);
-        if (nextTurnList) {
-          sameTurnList = nextTurnList;
-          bPos = 0;
+      if (mergedTurnNumber !== currTurnBefore) {
+        const nextTurnList =
+          mergedTurnNumber !== undefined ? assistantIndicesByTurn.get(mergedTurnNumber) : undefined;
+        sameTurnList = nextTurnList;
+        bPos = 0;
+        if (sameTurnList) {
           while (bPos < sameTurnList.length && sameTurnList[bPos] <= prevIdx) bPos++;
         }
       }
