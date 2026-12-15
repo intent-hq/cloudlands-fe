@@ -10191,6 +10191,7 @@
   "settings_views_chooseDirectory": "从本地文件夹安装",
   "settings_views_developmentTrust": "信任此文件夹并自动加载后续构建版本吗？",
   "settings_views_developmentFull": "每个构建版本都将获得应用的完整访问权限，包括文件、帐户和已连接的计算机。任何能写入此文件夹的人都可以使用这些权限运行代码。",
+  "settings_views_webBench": "Experimental. Trust this site’s Bench build with full access to your Intent account, files and connected machines. Save your work and reload to apply changes. New builds require approval.",
   "settings_views_title": "已安装的视图",
   "settings_views_experimental": "Labs 实验性功能。请仅从可信仓库安装视图。",
   "settings_views_repository": "公开的 GitHub 仓库",

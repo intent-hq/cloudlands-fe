@@ -10191,6 +10191,7 @@
   "settings_views_chooseDirectory": "Installer depuis un dossier local",
   "settings_views_developmentTrust": "Faire confiance à ce dossier et charger automatiquement les prochaines compilations ?",
   "settings_views_developmentFull": "Chaque compilation aura un accès complet à l’application, y compris aux fichiers, aux comptes et aux ordinateurs connectés. Toute personne pouvant écrire dans ce dossier pourra exécuter du code avec ces privilèges.",
+  "settings_views_webBench": "Experimental. Trust this site’s Bench build with full access to your Intent account, files and connected machines. Save your work and reload to apply changes. New builds require approval.",
   "settings_views_title": "Vues installées",
   "settings_views_experimental": "Fonction expérimentale de Labs. Installez uniquement des vues provenant de dépôts fiables.",
   "settings_views_repository": "Dépôt GitHub public",

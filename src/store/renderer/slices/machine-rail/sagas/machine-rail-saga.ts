@@ -1,3 +1,4 @@
+import { approvedWebView } from '$features/desktop-views/web-bench';
 import { syncAppShell } from '$features/desktop-views/app-shell';
 /**
  * Machine Rail Saga
@@ -421,6 +422,22 @@ function* mirrorPushes(channel: EventChannel<MachineRailState>) {
 }
 
 export function* machineRailSaga() {
+  const webView = approvedWebView();
+  if (webView) {
+    yield* publishRailState({
+      enabled: false,
+      machineIds: [],
+      selectedId: '',
+      shownId: '',
+      pendingId: '',
+      degradedIds: [],
+      customViews: true,
+      viewId: 'bench',
+      bench: true,
+      installedViews: [webView],
+    });
+    return;
+  }
   // The rail needs main-owned views: it exists in the desktop app only.
   if (!getApi()?.on) return;
 

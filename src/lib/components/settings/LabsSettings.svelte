@@ -28,6 +28,8 @@
   import { selectCustomViews } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
   import { setCustomViewsRequested } from '$store/renderer/slices/machine-rail/machine-rail-slice';
   const customViews = selectCustomViews();
+  import { webBench, approveWebBench } from '$features/desktop-views/web-bench';
+  let deployment = $state(webBench());
   const desktop = isElectronPlatform();
   const browserPagesLab$ = browserViewsLab;
   const intentAppsLab$ = selectIntentAppsLabEnabled();
@@ -40,6 +42,19 @@
           title: m.settings_labs_title_label(),
           description: m.settings_labs_disclaimer_description(),
           entries: [
+            {
+              kind: 'switch',
+              id: 'labs-web-bench',
+              size: 'sm',
+              label: m.bench_startup_bench() + ' ' + (deployment?.version ?? ''),
+              description: m.settings_views_webBench(),
+              when: () => !!deployment,
+              get: () => deployment?.enabled ?? false,
+              set: (enabled) => {
+                approveWebBench(enabled);
+                deployment = webBench();
+              },
+            },
             {
               kind: 'switch',
               id: 'labs-custom-views',

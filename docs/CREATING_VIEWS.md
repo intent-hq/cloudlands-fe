@@ -118,3 +118,13 @@ main and preload. Check Labs off, two windows with different views, restart
 and restore, Settings navigation, and switching back to Default. Confirm a
 workspace deep link still opens the requested conversation. Record what you
 tested and distinguish local commits from published pins.
+
+### Experimental Bench on Intent Web
+
+After `pnpm build:web`, download `intent-view.zip` from a [trusted Bench release](https://github.com/intent-hq/intent-bench/releases). Inspect the release before deploying it. It runs with the privileges of the web app.
+
+```sh
+node scripts/install-web-bench.mjs /path/to/intent-view.zip dist/web
+```
+
+Serve the resulting directory together, including the new script at the site root. In Settings → Advanced → Labs, enable Bench, save your work and reload. Disable it and reload to return to Default. Approval is local to this browser origin and code digest. Redeploy after rebuilding the site or updating Bench. A fresh web build omits Bench by default. Web uses the in-page sidebar and the browser's available connections and capabilities. Native window controls and desktop update checks remain desktop-only.
