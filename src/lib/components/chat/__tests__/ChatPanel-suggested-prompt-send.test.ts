@@ -1,13 +1,25 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import { store } from '$store/renderer/store';
 import { AgentStatus, type AgentSession, type Workspace } from '$shared/types';
 import { createAdmittedLegacyPrincipal } from '../../../../test/fixtures/admitted-legacy-principal';
 import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
-import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-session-slice';
+import { selectWorkspaceParticipationContext } from '$store/renderer/slices/workspace/workspace-selectors';
+import {
+  bulkUpsertSessions,
+  replaceMessages,
+  setAgentStreaming,
+} from '$store/renderer/slices/agent-session/agent-session-slice';
 import { transcriptHydrationSettled } from '$store/renderer/slices/chat-state/chat-state-slice';
+import { condensedTimelineStreamEventApplied } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
+import { setCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+import {
+  pendingScopeActivated,
+  pendingSubmissionAccepted,
+} from '$store/renderer/slices/pending-submissions/pending-submissions-slice';
+import type { SubmissionScope } from '$store/renderer/slices/pending-submissions/pending-submissions-types';
 import { setComposerContextItems } from '$store/renderer/slices/transient-ui/transient-ui-slice';
 import { selectComposerContextItems } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
 import {
@@ -187,6 +199,196 @@ describe('suggested prompt selection (ChatPanel)', () => {
     ]);
     expect(selectCheckedPanels.select(store.state)).toHaveLength(1);
     expect(screen.getByTestId('mock-rich-input').dataset.value).toBe('my draft');
+  });
+
+  it('keeps a pending user row visible in daemon-condensed mode even when raw agentSessions already contains it', async () => {
+    store.dispatch(setCondensedConversation(true));
+    const u1 = session().messages[0];
+    const a1 = session().messages[1];
+    store.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [
+          { kind: 'request', id: 'req-u1', startSeq: 0, endSeq: 0, message: { ...u1, seq: 0 } },
+          {
+            kind: 'reply',
+            id: 'reply-a1',
+            startSeq: 1,
+            endSeq: 1,
+            inputMessageId: u1.id,
+            inputSeq: 0,
+            messages: [{ ...a1, seq: 1 }],
+          },
+        ],
+        hasOlder: false,
+        nextToken: null,
+        totalMessages: 2,
+        turnInFlight: false,
+      }),
+    );
+
+    const scope: SubmissionScope = {
+      workspaceId: workspace.id,
+      agentId,
+      authority: 'authority-1',
+      principalId: 'principal',
+      participation: selectWorkspaceParticipationContext.select(store.state, workspace.id) ?? '',
+      owner: 'owner-1',
+    };
+    store.dispatch(pendingScopeActivated(scope, 1, { myRole: 'owner' }));
+    store.dispatch(
+      pendingSubmissionAccepted(scope, {
+        id: 'sub-suggested-1',
+        destination: 'conversation',
+        content: PROMPT,
+        appMessageId: 'app-suggested-1',
+        createdAt: 2,
+      }),
+    );
+
+    await mount();
+    expect(document.querySelector('[data-send-app-message-id="app-suggested-1"]')).not.toBeNull();
+
+    // Simulate a raw agentSessions update arriving ahead of the condensed timeline_delta.
+    const echoedUser = {
+      id: 'u-echoed',
+      seq: 2,
+      appMessageId: 'app-suggested-1',
+      role: 'user' as const,
+      content: PROMPT,
+      contentBlocks: [{ type: 'text' as const, text: PROMPT }],
+      timestamp: '2026-11-05T00:00:02Z',
+      metadata: { submissionIds: ['sub-suggested-1'] },
+      author: { principalId: 'principal', displayName: null, login: null, avatarUrl: null },
+    };
+    store.dispatch(replaceMessages(agentId, [...session().messages, echoedUser]));
+    await tick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
+
+    // Pending row must remain visible because condensedTimeline does not have it yet.
+    expect(document.querySelector('[data-send-app-message-id="app-suggested-1"]')).not.toBeNull();
+
+    // Once condensedTimeline receives the request item, the pending duplicate clears.
+    store.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'timeline_delta',
+        classifierVersion: 1,
+        replaceFromSeq: 2,
+        items: [
+          { kind: 'request', id: 'req-u-echoed', startSeq: 2, endSeq: 2, message: echoedUser },
+        ],
+        hasOlder: false,
+        nextToken: null,
+        totalMessages: 3,
+        turnInFlight: true,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-message-id="u-echoed"]')).toHaveLength(1);
+      expect(document.querySelector('[data-message-id="sub-suggested-1"]')).toBeNull();
+    });
+  });
+
+  it('shows StreamingStatus when streaming starts after a surfaced update reply in daemon-condensed mode', async () => {
+    store.dispatch(setCondensedConversation(true));
+    const u1 = { ...session().messages[0], seq: 0 };
+    const a1 = { ...session().messages[1], seq: 1 };
+    const surfacedReply = {
+      id: 'a-surfaced',
+      seq: 3,
+      role: 'assistant' as const,
+      content: 'Quick update from Monetization Developer.',
+      contentBlocks: [{ type: 'text' as const, text: 'Quick update from Monetization Developer.' }],
+      timestamp: '2026-11-05T00:00:03Z',
+    };
+    store.dispatch(replaceMessages(agentId, [u1, a1, surfacedReply]));
+    store.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [
+          { kind: 'request', id: 'req-u1', startSeq: 0, endSeq: 0, message: u1 },
+          {
+            kind: 'reply',
+            id: 'reply-a1',
+            startSeq: 1,
+            endSeq: 1,
+            inputMessageId: u1.id,
+            inputSeq: 0,
+            messages: [a1],
+          },
+          {
+            kind: 'updates',
+            id: 'updates-1',
+            startSeq: 2,
+            endSeq: 3,
+            totalSectionCount: 1,
+            visibleUpdateCount: 1,
+            failureCount: 0,
+            recentSenders: [{ kind: 'agent', label: 'Monetization Developer', count: 1 }],
+            otherSenderCount: 0,
+            firstTimestamp: '2026-11-05T00:00:02Z',
+            lastTimestamp: '2026-11-05T00:00:03Z',
+            surfacedSectionIds: ['sec-1'],
+          },
+          {
+            kind: 'reply',
+            id: 'surfaced-sec-1',
+            startSeq: 3,
+            endSeq: 3,
+            messages: [surfacedReply],
+            surfacedFrom: 'sec-1',
+          },
+        ],
+        hasOlder: false,
+        nextToken: null,
+        totalMessages: 4,
+        turnInFlight: false,
+      }),
+    );
+
+    await mount();
+
+    // Agent begins streaming before condensedTimeline receives the new request item.
+    store.dispatch(setAgentStreaming(agentId, true));
+
+    const endStatus = await screen.findByTestId('end-of-list-streaming-status');
+    const thinkingRow = endStatus.querySelector('[data-streaming-typing-row]');
+    expect(thinkingRow).not.toBeNull();
+    expect(thinkingRow?.getAttribute('aria-hidden')).toBe('false');
+
+    // Once condensedTimeline appends the new request item, LiveRequestConversation owns the
+    // Working indicator and StreamingStatus hides its thinking row to avoid duplicates.
+    const uNew = {
+      id: 'u-new',
+      seq: 4,
+      role: 'user' as const,
+      content: PROMPT,
+      contentBlocks: [{ type: 'text' as const, text: PROMPT }],
+      timestamp: '2026-11-05T00:00:04Z',
+    };
+    store.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'timeline_delta',
+        classifierVersion: 1,
+        replaceFromSeq: 4,
+        items: [{ kind: 'request', id: 'req-u-new', startSeq: 4, endSeq: 4, message: uNew }],
+        hasOlder: false,
+        nextToken: null,
+        totalMessages: 5,
+        turnInFlight: true,
+      }),
+    );
+
+    await waitFor(() => {
+      const updatedThinkingRow = endStatus.querySelector('[data-streaming-typing-row]');
+      expect(
+        updatedThinkingRow === null || updatedThinkingRow.getAttribute('aria-hidden') === 'true',
+      ).toBe(true);
+    });
   });
 
   it('normal composer send still carries and clears the composer context', async () => {

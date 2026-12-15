@@ -29,8 +29,14 @@ import { claimAgentReadOwnership } from './agent-read-ownership';
  * the logger.
  */
 import type { AgentMessage } from '$shared/types';
+import type {
+  CondensedTimelineItem,
+  CondensedTimelinePage,
+} from '$shared/types/condensed-timeline';
+import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { appClient } from '$lib/client';
 import { onBackendReconnected } from '$lib/client/live/backend-transport';
+import { flattenCondensedTimelineMessages } from '$lib/client/live/condensed-timeline-reconciler';
 import { store as appStore } from '$store/renderer/store';
 import {
   transcriptHydrationStarted,
@@ -42,6 +48,9 @@ import {
   MAX_MESSAGES_PER_AGENT,
   upsertSession,
 } from '$store/renderer/slices/agent-session/agent-session-slice';
+import { condensedTimelineStreamEventApplied } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
+import { selectCondensedTimelineAgentState } from '$store/renderer/slices/condensed-timeline/condensed-timeline-selectors';
+import type { CondensedTimelineAgentState } from '$store/renderer/slices/condensed-timeline/condensed-timeline-types';
 import { deduplicateAgentMessages } from '$shared/utils/message-dedup';
 import { createLogger } from '$lib/utils/client-logger';
 import { isAgentDeletionPending } from './utils/pending-agent-deletions';
@@ -49,6 +58,7 @@ import { readAgentSession } from './agent-read-service';
 import { selectInitialChatHistoryPending } from '$store/renderer/slices/chat-state/chat-state-selectors';
 
 const logger = createLogger('ChatReadService');
+const DEFAULT_CONDENSED_PAGE_LIMIT = 20;
 let connectionGeneration = 0;
 let lifecycleInstalled = false;
 
@@ -112,6 +122,234 @@ function connectedOlderRows(
     }
   }
   return { kept: kept.reverse(), dropped: kept.length < olderCount };
+}
+
+type CondensedUpdatesItem = Extract<CondensedTimelineItem, { kind: 'updates' }>;
+type LiveUpdateSectionRecord = {
+  id: string;
+  startSeq: number;
+  endSeq: number;
+  liveSection: NonNullable<CondensedUpdatesItem['liveSection']>;
+};
+
+function collectDirectLiveReplyMessages(items: readonly CondensedTimelineItem[]): AgentMessage[] {
+  const live: AgentMessage[] = [];
+  for (const item of items) {
+    if (item.kind !== 'reply') continue;
+    for (const message of item.messages) {
+      if (message.isStreaming === true) live.push(message);
+    }
+  }
+  return live;
+}
+
+function collectLiveUpdateSections(
+  items: readonly CondensedTimelineItem[],
+): LiveUpdateSectionRecord[] {
+  const live: LiveUpdateSectionRecord[] = [];
+  for (const item of items) {
+    if (item.kind === 'updates' && item.liveSection?.message.isStreaming === true) {
+      live.push({
+        id: item.id,
+        startSeq: item.startSeq,
+        endSeq: item.endSeq,
+        liveSection: item.liveSection,
+      });
+    }
+  }
+  return live;
+}
+
+function restoreLiveUpdateSections(
+  incomingItems: readonly CondensedTimelineItem[],
+  liveSections: readonly LiveUpdateSectionRecord[],
+): { items: CondensedTimelineItem[]; restoredCount: number } {
+  if (liveSections.length === 0) {
+    return { items: [...incomingItems], restoredCount: 0 };
+  }
+  let restoredCount = 0;
+  const next = incomingItems.map((item) => {
+    if (item.kind !== 'updates') return item;
+    const match = liveSections.find(
+      (saved) =>
+        saved.id === item.id || (item.startSeq <= saved.endSeq && item.endSeq >= saved.startSeq),
+    );
+    if (!match) return item;
+    restoredCount += 1;
+    return {
+      ...item,
+      endSeq: Math.max(item.endSeq, match.endSeq),
+      liveSection: match.liveSection,
+    };
+  });
+  return { items: next, restoredCount };
+}
+
+function sameItemsFromSeq(
+  baselineItems: readonly CondensedTimelineItem[],
+  residentItems: readonly CondensedTimelineItem[],
+  minEndSeq: number,
+): boolean {
+  const baselineTail = baselineItems.filter((item) => item.endSeq >= minEndSeq);
+  const residentTail = residentItems.filter((item) => item.endSeq >= minEndSeq);
+  if (baselineTail.length !== residentTail.length) return false;
+  return baselineTail.every((item, index) => item === residentTail[index]);
+}
+
+function reconcileCondensedTimelinePage(
+  agentId: string,
+  page: CondensedTimelinePage,
+  baseline: CondensedTimelineAgentState,
+): void {
+  const latest = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+  if (!latest.active || latest.prevToken !== null) return;
+
+  const residentItems = getItems(latest.items);
+  const incomingItems = page.items;
+  if (incomingItems.length === 0) {
+    const streamMutatedDuringRead =
+      latest.items !== baseline.items ||
+      latest.discardEpoch !== baseline.discardEpoch ||
+      latest.totalMessages !== baseline.totalMessages ||
+      latest.turnInFlight !== baseline.turnInFlight;
+    if (streamMutatedDuringRead) return;
+    if (
+      page.totalMessages === 0 &&
+      (residentItems.length > 0 ||
+        latest.totalMessages > 0 ||
+        latest.turnInFlight !== page.turnInFlight)
+    ) {
+      appStore.dispatch(
+        condensedTimelineStreamEventApplied(agentId, {
+          kind: 'snapshot',
+          classifierVersion: page.classifierVersion,
+          items: [],
+          hasOlder: false,
+          nextToken: null,
+          totalMessages: 0,
+          turnInFlight: page.turnInFlight,
+          resetsCachedHistory: true,
+        }),
+      );
+    }
+    return;
+  }
+
+  const oldestIncomingSeq = incomingItems[0].startSeq;
+  const baselineItems = getItems(baseline.items);
+  const tailMutatedDuringRead =
+    latest.discardEpoch !== baseline.discardEpoch ||
+    latest.totalMessages !== baseline.totalMessages ||
+    latest.turnInFlight !== baseline.turnInFlight ||
+    !sameItemsFromSeq(baselineItems, residentItems, oldestIncomingSeq);
+
+  const residentMessages = flattenCondensedTimelineMessages(residentItems);
+  const residentMessageIds = new Set(residentMessages.map((message) => message.id));
+  const incomingMessages = flattenCondensedTimelineMessages(incomingItems);
+  const incomingById = new Map(incomingMessages.map((message) => [message.id, message]));
+
+  const residentMaxEndSeq = residentItems.reduce((max, item) => Math.max(max, item.endSeq), -1);
+  const newestPersistedResidentEndSeq = residentItems.reduce((max, item) => {
+    if (item.kind === 'reply' && item.isStreaming) return max;
+    if (item.kind === 'updates' && item.liveSection) return max;
+    return Math.max(max, item.endSeq);
+  }, -1);
+  const incomingMaxEndSeq = incomingItems.reduce((max, item) => Math.max(max, item.endSeq), -1);
+  const hasMissingIncoming =
+    incomingMessages.some((message) => !residentMessageIds.has(message.id)) ||
+    incomingItems.some(
+      (incoming) =>
+        !residentItems.some(
+          (resident) => resident.id === incoming.id && resident.endSeq >= incoming.endSeq,
+        ),
+    );
+  // When the live stream updated the tail while this read was in flight, never
+  // roll back newer persisted state (e.g. folded surfaced replies or a newer
+  // turn) or overwrite fresher content when the page adds nothing missing.
+  // When the tail did not move during the read, always apply the recovery page
+  // so completed/corrected content, turnInFlight, and truncations converge.
+  if (
+    tailMutatedDuringRead &&
+    (incomingMaxEndSeq < newestPersistedResidentEndSeq ||
+      page.totalMessages < latest.totalMessages ||
+      (!hasMissingIncoming && incomingMaxEndSeq <= residentMaxEndSeq))
+  ) {
+    return;
+  }
+
+  const baselineById = new Map(
+    flattenCondensedTimelineMessages(baselineItems).map((message) => [message.id, message]),
+  );
+  const liveUpdateSectionsToPreserve = tailMutatedDuringRead
+    ? collectLiveUpdateSections(residentItems).filter(({ liveSection }) => {
+        const incoming = incomingById.get(liveSection.message.id);
+        if (!incoming) return true;
+        return (
+          incoming.isStreaming === true &&
+          baselineById.get(liveSection.message.id) !== liveSection.message
+        );
+      })
+    : [];
+  const { items: itemsToApply, restoredCount: restoredUpdateSections } = restoreLiveUpdateSections(
+    incomingItems,
+    liveUpdateSectionsToPreserve,
+  );
+  const preservedDirectLiveReplies = tailMutatedDuringRead
+    ? collectDirectLiveReplyMessages(residentItems).filter((message) => {
+        const incoming = incomingById.get(message.id);
+        if (!incoming) return true;
+        return incoming.isStreaming === true && baselineById.get(message.id) !== message;
+      })
+    : [];
+
+  const contiguous =
+    residentItems.length > 0 && oldestIncomingSeq <= newestPersistedResidentEndSeq + 1;
+  const turnInFlight =
+    page.turnInFlight || preservedDirectLiveReplies.length > 0 || restoredUpdateSections > 0;
+  const totalMessages = tailMutatedDuringRead
+    ? Math.max(page.totalMessages, latest.totalMessages)
+    : page.totalMessages;
+
+  if (contiguous) {
+    appStore.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'timeline_delta',
+        classifierVersion: page.classifierVersion,
+        replaceFromSeq: oldestIncomingSeq,
+        items: itemsToApply,
+        hasOlder: page.hasOlder,
+        nextToken: page.nextToken,
+        totalMessages,
+        turnInFlight,
+      }),
+    );
+  } else {
+    appStore.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: page.classifierVersion,
+        items: itemsToApply,
+        hasOlder: page.hasOlder,
+        nextToken: page.nextToken,
+        totalMessages,
+        turnInFlight,
+        resetsCachedHistory: true,
+      }),
+    );
+  }
+
+  if (preservedDirectLiveReplies.length > 0) {
+    appStore.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'live_delta',
+        classifierVersion: page.classifierVersion,
+        items: [],
+        updatedMessages: preservedDirectLiveReplies,
+        totalMessages: Math.max(totalMessages, latest.totalMessages),
+        turnInFlight: true,
+      }),
+    );
+  }
 }
 
 /**
@@ -220,14 +458,40 @@ export async function loadChatTranscript(agentId: string, workspaceId?: string):
 
       // On-demand reads take the same newest window as the live subscription.
       // Older history is fetched only by the visible panel's scrollback driver.
-      const page = await appClient.agents.getConversation(
-        agentId,
-        CHAT_PAGE_SIZE,
-        undefined,
-        undefined,
-        undefined,
-        workspaceId ?? session.workspaceId,
-      );
+      const resolvedWorkspaceId = workspaceId ?? session.workspaceId;
+      const condensedAtStart = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+      let condensedPage: CondensedTimelinePage | null = null;
+      if (condensedAtStart.active && typeof appClient.agents.getCondensedTimeline === 'function') {
+        try {
+          const fetched = await appClient.agents.getCondensedTimeline(agentId, {
+            workspaceId: resolvedWorkspaceId,
+            limit: DEFAULT_CONDENSED_PAGE_LIMIT,
+            includeInProgress: true,
+          });
+          if (fetched && Array.isArray(fetched.items)) {
+            condensedPage = fetched;
+          }
+        } catch (condensedError) {
+          logger.debug('Condensed timeline recovery read failed; falling back to getConversation', {
+            agentId,
+            error: condensedError,
+          });
+        }
+      }
+
+      const page = condensedPage
+        ? {
+            messages: flattenCondensedTimelineMessages(condensedPage.items),
+            nextToken: condensedPage.nextToken,
+          }
+        : await appClient.agents.getConversation(
+            agentId,
+            CHAT_PAGE_SIZE,
+            undefined,
+            undefined,
+            undefined,
+            resolvedWorkspaceId,
+          );
       if (connection !== connectionGeneration || !ownership.isCurrent()) return;
       if (!submissionRead.isCurrent()) {
         void loadChatTranscript(agentId, workspaceId);
@@ -242,6 +506,10 @@ export async function loadChatTranscript(agentId: string, workspaceId?: string):
         selectInitialChatHistoryPending.select(appStore.state, agentId)
       )
         return;
+
+      if (condensedPage) {
+        reconcileCondensedTimelinePage(agentId, condensedPage, condensedAtStart);
+      }
 
       // NOTE: no in-flight assistant merge here — the standing
       // `chat.subscribe` subscription (chat-subscribe saga) is the sole
@@ -294,7 +562,18 @@ export async function loadChatTranscript(agentId: string, workspaceId?: string):
         ...(current?.workspaceId === session.workspaceId ? current : session),
         messages: mergedMessages,
       };
-      submissionRead.complete(submissionHistoryEvidence(allMessages));
+      const latestCondensed = selectCondensedTimelineAgentState.select(appStore.state, agentId);
+      if (latestCondensed.active && latestCondensed.prevToken === null) {
+        if (condensedPage) {
+          submissionRead.complete(
+            submissionHistoryEvidence(
+              flattenCondensedTimelineMessages(getItems(latestCondensed.items)),
+            ),
+          );
+        }
+      } else {
+        submissionRead.complete(submissionHistoryEvidence(allMessages));
+      }
       appStore.dispatch(bulkUpsertSessions([sessionWithMessages]));
       appStore.dispatch(upsertSession(sessionWithMessages));
       // The tail no longer reaches the older history segment, which would

@@ -278,6 +278,7 @@
   import ChatMessage from './ChatMessage.svelte';
   import LiveRequestConversation from './LiveRequestConversation.svelte';
   import {
+    hasLiveRequestTimelineWorkingIndicator,
     isTimelineRequestMessage,
     projectLiveRequestTimeline,
     surfaceUpdateReplies,
@@ -850,14 +851,15 @@
         }
       }
     };
-    for (const confirmed of activeHistoryMessages) {
-      addConfirmed(confirmed);
-    }
-    for (const confirmed of transcriptStructure.structuralMessages) {
-      addConfirmed(confirmed);
-    }
     if (daemonCondensedActive) {
       for (const confirmed of collectDaemonCondensedMessages($condensedTimeline$)) {
+        addConfirmed(confirmed);
+      }
+    } else {
+      for (const confirmed of activeHistoryMessages) {
+        addConfirmed(confirmed);
+      }
+      for (const confirmed of transcriptStructure.structuralMessages) {
         addConfirmed(confirmed);
       }
     }
@@ -5847,9 +5849,13 @@
   });
   const sharedResponseIsWorking = $derived(
     $condensed$ &&
-      lastConversationTurn !== null &&
+      !transcriptDetached &&
       $agentSessionIsStreaming$ &&
-      !pendingStatusMessageId,
+      !pendingStatusMessageId &&
+      hasLiveRequestTimelineWorkingIndicator(liveTimeline, {
+        isStreaming: liveTimelineStreaming,
+        liveMessageId: lastGroupedAssistantMessageId,
+      }),
   );
 
   // Hide the aggregate file-changes row when it merely duplicates the last
@@ -5863,7 +5869,7 @@
 
   const showEndOfListStreamingStatus = $derived(
     $condensed$
-      ? activeMessages.length > 0 &&
+      ? hasTranscriptContent &&
           shouldShowPendingAssistantStatus({
             isStreaming: $agentSessionIsStreaming$,
             isProcessing: $agentIsResponding$,
