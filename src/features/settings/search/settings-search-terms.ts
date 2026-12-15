@@ -351,6 +351,10 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
   ],
   'color-theme': () => [m.settings_colorTheme_title()],
   'chat-appearance': () => [
+    m.settings_chat_steerFirst_label(),
+    m.settings_chat_steerFirst_description({ shortcut: '' }),
+    m.settings_chat_forceSendSteers_label({ shortcut: '' }).trim(),
+    m.settings_chat_forceSendSteers_description(),
     m.settings_appearance_chatContentWidth_description(),
     m.settings_appearance_chatContentWidth_label(),
     m.settings_appearance_contextUsage_label(),
@@ -444,12 +448,7 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
     m.settings_autocomplete_apiKey_openrouter_description(),
     m.settings_autocomplete_kiloConfirm_title(),
   ],
-  'keyboard-shortcuts': () => [
-    m.settings_keyboardShortcuts_dockOff_description(),
-    // The shortcut is user-specific; match on the rest of the label.
-    m.settings_chat_forceSendSteers_label({ shortcut: '' }).trim(),
-    m.settings_chat_forceSendSteers_description(),
-  ],
+  'keyboard-shortcuts': () => [m.settings_keyboardShortcuts_dockOff_description()],
   hardware: () => [
     m.settings_hardware_actionKeys_description(),
     m.settings_hardware_actionKeys_label(),

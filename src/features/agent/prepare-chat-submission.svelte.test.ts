@@ -199,6 +199,32 @@ describe('prepareChatHandOffCarry', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps immediate delivery and prepared screen evidence together', async () => {
+    const { items, screens } = makeEvidenceFixture();
+    const text = 'Look at [[mark:1]]';
+    const dispatch = vi.spyOn(appStore, 'dispatch');
+    await submitPreparedChatMessage({
+      capture: makeCapture(text, items, screens),
+      drafts: { isCurrentDraft: () => true, flushDraft: async () => true },
+      items,
+      payload: { wsId: workspaceId, text, forceSubmit: true },
+      signal: new AbortController().signal,
+    });
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'chatState/sendMessage',
+        payload: {
+          agentId,
+          payload: expect.objectContaining({
+            forceSubmit: true,
+            imageBlocks: [{ type: 'image', attachmentId: 'placed-1', mimeType: 'image/jpeg' }],
+            workspaceContextStr: expect.stringContaining(DOCK_EVIDENCE_CONTEXT_HEADER),
+          }),
+        },
+      }),
+    );
+  });
+
   it('prepares screen evidence, hands off fully through the modal, and clears the composer', async () => {
     cleanups.push(appStore.runSaga(resumeCostSaga));
     const { items, screens } = makeEvidenceFixture();

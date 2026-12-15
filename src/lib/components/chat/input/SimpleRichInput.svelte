@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { selectForceSendSteersAgent } from '$features/agent-steer/agent-steer-selectors';
+  import {
+    selectForceSendSteersAgent,
+    selectSteerByDefaultAgent,
+  } from '$features/agent-steer/agent-steer-selectors';
   import { forceSendHintLabel } from '$features/agent-steer/force-send-hint';
   import { GOAL_COMMAND_NAME } from '$features/conversation-goal/utils/goal-command';
   import type { SlashBuiltinCommand } from './slash-skill-command';
@@ -921,6 +924,11 @@
   });
   // ⌘Enter steers instead of interrupting when the user opted in and this
   // busy agent can take a steer (`agentSteer: 1`, `steerable`); the hint follows.
+  const defaultSteer$ = selectSteerByDefaultAgent(providerAgentIdStore);
+  const steerFirst = $derived(showStopButton && !editMode && !!onforcesubmit && $defaultSteer$);
+  const busyLabel = $derived(
+    steerFirst ? m.chat_queuedMessages_steer_label() : m.chat_richInput_queueMessage_ariaLabel(),
+  );
   const forceSendSteers$ = selectForceSendSteersAgent(providerAgentIdStore);
 
   const hydratedPropProviderId = $derived.by(() => {
@@ -1064,7 +1072,7 @@
     // Clear any model fallback warning since user is sending a message with the new model
     modelPickerRef?.clearFallbackWarning();
     // Allow submission even if processing - the parent will handle stopping the current message
-    onsubmit?.(value);
+    (steerFirst ? onforcesubmit : onsubmit)?.(value);
   }
 
   function handleForceSubmit() {
@@ -1074,8 +1082,7 @@
     }
     if (canSend) {
       handleCancelEnhance();
-      // Force submit interrupts streaming and sends immediately
-      onforcesubmit?.(value);
+      (steerFirst ? onsubmit : onforcesubmit)?.(value);
       return;
     }
     if (
@@ -1959,7 +1966,7 @@
       : buttonMode === 'stop'
         ? m.chat_richInput_stopStreaming_ariaLabel()
         : buttonMode === 'queue'
-          ? m.chat_richInput_queueMessage_ariaLabel()
+          ? busyLabel
           : m.chat_richInput_sendMessage_ariaLabel(),
   );
   // The disabled button passes hover to the tooltip's trigger wrapper, so the reason is reachable.
@@ -1972,7 +1979,7 @@
       : buttonMode === 'stop'
         ? m.chat_richInput_stop_label()
         : buttonMode === 'queue'
-          ? m.chat_richInput_queueMessage_ariaLabel()
+          ? busyLabel
           : editMode
             ? m.chat_richInput_saveAndResend_label()
             : m.chat_richInput_send_label(),
@@ -2515,7 +2522,9 @@
         shortcut={buttonMode === 'stop' || showSendDisabledReason ? undefined : $sendShortcut$}
         secondary={buttonMode === 'queue' && onforcesubmit && $forceSendShortcut$
           ? {
-              label: forceSendHintLabel($forceSendSteers$),
+              label: steerFirst
+                ? m.chat_richInput_queueMessage_ariaLabel()
+                : forceSendHintLabel($forceSendSteers$),
               shortcut: $forceSendShortcut$,
             }
           : undefined}

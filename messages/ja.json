@@ -9908,6 +9908,8 @@
   "intentApps_launcher_stop_ariaLabel": "{name} を停止",
   "chat_queuedMessages_steer_label": "誘導",
   "chat_queuedMessages_steer_tooltip": "誘導（現在のターンに追加）",
+  "settings_chat_steerFirst_label": "デフォルトで方向を指示",
+  "settings_chat_steerFirst_description": "対応している場合、現在のターンにメッセージを送信します。{shortcut} でキューに追加します。",
   "settings_chat_forceSendSteers_label": "{shortcut} で実行中のエージェントを誘導",
   "settings_chat_forceSendSteers_description": "エージェントを停止せず、現在のターンにメッセージを追加します。",
   "settings_chat_forceSendSteers_info": "対応していないエージェントは従来どおり中断されます。",

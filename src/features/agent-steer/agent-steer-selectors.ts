@@ -1,6 +1,9 @@
 import { selectAgentIsResponding } from '$store/renderer/slices/agent-session/agent-session-selectors';
 import { selectAgentSteerSupported } from '$store/renderer/slices/principal/principal-selectors';
-import { selectForceSendSteers } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+import {
+  selectSteerByDefault,
+  selectForceSendSteers,
+} from '$store/renderer/slices/user-preferences/user-preferences-selectors';
 import { store } from '$store/renderer/store';
 
 /**
@@ -13,6 +16,11 @@ export const selectAgentCanSteer = store.createSelector(
     selectAgentSteerSupported.select(state) &&
     state.agentSessions?.byAgentId[agentId]?.steerable === true &&
     selectAgentIsResponding.select(state, agentId),
+);
+
+export const selectSteerByDefaultAgent = store.createSelector(
+  (state, agentId: string): boolean =>
+    selectSteerByDefault.select(state) && selectAgentCanSteer.select(state, agentId),
 );
 
 /**

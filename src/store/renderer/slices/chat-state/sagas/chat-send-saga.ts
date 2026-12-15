@@ -1,4 +1,7 @@
-import { selectForceSendSteersAgent } from '$features/agent-steer/agent-steer-selectors';
+import {
+  selectForceSendSteersAgent,
+  selectSteerByDefaultAgent,
+} from '$features/agent-steer/agent-steer-selectors';
 import { selectQueueMutationBlocked } from '../../pending-submissions/pending-submissions-selectors';
 import { remoteAttachmentFailure } from '$features/remote-machines/agent-location';
 import { prepareSubmissionRetry } from '$features/agent/chat-submission-retry';
@@ -757,10 +760,10 @@ function* handleSend(action: SendAction): SagaGenerator<void> {
   }
   if (!hasSendableMessageContent(payload.text, payload)) return;
   const forceSubmit = payload.forceSubmit === true;
-  // ⌘Enter steers a busy steerable agent when the user opted in; otherwise it
-  // interrupts as before. Read at send time so a flip of `steerable` since
-  // the keypress picks the right priority.
-  const steer = forceSubmit && (yield* selectForceSendSteersAgent.effect(agentId));
+  const steer =
+    forceSubmit &&
+    ((yield* selectSteerByDefaultAgent.effect(agentId)) ||
+      (yield* selectForceSendSteersAgent.effect(agentId)));
   const view =
     payload.wsId === CHIEF_WORKSPACE_ID && !payload.text.trimStart().startsWith('/')
       ? desktopView(yield* selectDesktopViewId.effect())
