@@ -1,6 +1,20 @@
 import { expect, test } from '../../../../../test/ct-test';
 import QuestionPreview from '../question-card.preview.svelte';
 
+test('keeps Cmd-click selection mode after hiding and reopening a question', async ({ mount }) => {
+  const card = await mount(QuestionPreview);
+  await card
+    .getByRole('radio')
+    .first()
+    .click({ modifiers: ['Meta'] });
+  await card.getByRole('button', { name: 'Hide', exact: true }).click();
+  await card.getByRole('button', { name: /Click to expand/i }).click();
+  const choices = card.getByRole('checkbox');
+  await expect(choices.first()).toBeChecked();
+  await choices.nth(1).click();
+  await expect(card.getByRole('checkbox', { checked: true })).toHaveCount(2);
+});
+
 for (const width of [280, 960]) {
   test(`keeps left-aligned questions and bottom actions within ${width}px`, async ({
     mount,

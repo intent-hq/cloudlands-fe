@@ -1,6 +1,7 @@
 import type { Collection } from '@themislib/themis/utils/collections/collection-utils';
 
 export interface QuestionWizardDraftAnswer {
+  modifierMultiSelect?: boolean;
   sel: number[];
   text: string;
   skipped: boolean;
