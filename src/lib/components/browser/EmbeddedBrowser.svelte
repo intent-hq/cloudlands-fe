@@ -215,6 +215,7 @@
   // The Input component exports focus, blur, select methods
   let urlInputRef: { focus: () => void; blur: () => void; select: () => void } | null =
     $state(null);
+  let browserRootRef: HTMLDivElement | null = $state(null);
 
   // Electron webview types are unavailable in the renderer build.
   let webviewRef: EmbeddedBrowserWebview | null = $state(null);
@@ -359,11 +360,22 @@
         : m.browser_embedded_url_placeholder()),
   );
 
-  async function focusUrlInput() {
+  function hasExternalTextFocus(): boolean {
+    const active = document.activeElement;
+    if (!active || !isTextEntryTarget(active)) return false;
+    return !browserRootRef || !browserRootRef.contains(active);
+  }
+
+  async function focusUrlInput(options?: { onlyIfNoExternalTextFocus?: boolean }) {
+    if (options?.onlyIfNoExternalTextFocus && hasExternalTextFocus()) return;
     urlDraft = displayUrl;
     isEditingUrl = true;
     await tick();
     requestAnimationFrame(() => {
+      if (options?.onlyIfNoExternalTextFocus && hasExternalTextFocus()) {
+        exitUrlEditMode();
+        return;
+      }
       urlInputRef?.focus();
       urlInputRef?.select();
     });
@@ -543,7 +555,7 @@
   });
 
   onMount(() => {
-    if (focusUrlBarOnMount) void focusUrlInput();
+    if (focusUrlBarOnMount) void focusUrlInput({ onlyIfNoExternalTextFocus: true });
 
     // Keyboard shortcuts - use capture phase to intercept before panel shortcuts
     const handleKeydown = (e: KeyboardEvent) => {
@@ -825,9 +837,16 @@
       isLoading = false;
     });
 
-    // Focus event - notify parent when webview gains focus
-    // This allows the panel system to mark this panel as focused
+    // Focus event - notify parent when an active webview gains focus
+    // (skip inactive cached tabs and guarded programmatic CDP input).
     addWebviewListener('focus', () => {
+      if (!isActive) return;
+      if (
+        (window as unknown as { __intentSuppressWebviewFocusCount?: number })
+          .__intentSuppressWebviewFocusCount
+      ) {
+        return;
+      }
       onFocus?.();
     });
 
@@ -1011,7 +1030,7 @@
     }
   }
 
-  function refresh() {
+  function refresh(options?: { preserveFocus?: boolean }) {
     // A destroyed guest has no element to reload; mount a fresh one instead.
     if (isGuestDestroyed) {
       const targetUrl = currentWebviewUrl !== 'about:blank' ? currentWebviewUrl : displayUrl;
@@ -1024,7 +1043,7 @@
     try {
       beginNavigation();
       webviewRef.reload?.();
-      if (!errorMessage) webviewRef.focus?.();
+      if (!errorMessage && !options?.preserveFocus) webviewRef.focus?.();
     } catch {
       // WebView not yet attached to DOM
     }
@@ -1035,11 +1054,11 @@
     if (reloadToken === lastReloadToken) return;
     lastReloadToken = reloadToken;
     const targetUrl = untrack(() => reloadTargetUrl);
-    if (untrack(() => errorMessage)) retryLoadError(targetUrl);
+    if (untrack(() => errorMessage)) retryLoadError(targetUrl, { preserveFocus: true });
   });
 
-  function retryLoadError(overrideTargetUrl?: string) {
-    refreshButtonRef?.focus();
+  function retryLoadError(overrideTargetUrl?: string, options?: { preserveFocus?: boolean }) {
+    if (!options?.preserveFocus) refreshButtonRef?.focus();
     const targetRequested = overrideTargetUrl ?? requestedUrl;
     if (targetRequested && isValidBrowserUrl(targetRequested)) {
       void loadResolvedAliasUrl(targetRequested, {
@@ -1048,12 +1067,12 @@
       return;
     }
     if (webviewReady || isGuestDestroyed) {
-      refresh();
+      refresh(options);
       return;
     }
     const targetUrl = safeWebviewUrl() || displayUrl || currentWebviewUrl;
     if (isValidBrowserUrl(targetUrl)) void loadUrl(targetUrl);
-    else void focusUrlInput();
+    else if (!options?.preserveFocus) void focusUrlInput();
   }
 
   function currentLoadedUrl(): string {
@@ -1361,7 +1380,7 @@
   ></webview>
 {/snippet}
 
-<div class="flex flex-col h-full bg-background">
+<div bind:this={browserRootRef} class="flex flex-col h-full bg-background">
   <!-- Browser Toolbar -->
   <div
     class="browser-toolbar flex h-12 shrink-0 items-center gap-1 border-b border-border bg-muted/30 px-2"
@@ -1399,7 +1418,7 @@
       <Button
         variant="ghost-light"
         size="icon-xs"
-        onclick={refresh}
+        onclick={() => refresh()}
         bind:ref={refreshButtonRef}
         disabled={isLoading}
         tooltip={m.browser_embedded_refresh_tooltip()}
