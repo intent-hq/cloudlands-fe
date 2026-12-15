@@ -10,7 +10,7 @@ import { benchRelease } from './bench-release';
  * - `/intentd/ws/<connectionId>`: a WebSocket bridged to that backend
  *   through the host's `openUpstream`. Tokens stay here.
  *
- * Every request needs the access-key session cookie (see browser-access-auth).
+ * The login page and its favicon are public. App assets and APIs require a session.
  * Dependencies are injected so hosts and tests supply their own backends.
  */
 import fs from 'node:fs';
@@ -184,6 +184,7 @@ function loginPageHtml(
 <html lang="${escapeHtml(text.lang)}">
 <head>
 <meta charset="utf-8">
+<link rel="icon" type="image/png" href="/favicon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>${escapeHtml(text.title)}</title>
@@ -520,6 +521,10 @@ export function createBrowserAccessServer(deps: BrowserAccessServerDeps): Browse
       // Never redirect off-site: `//host` and `/\host` are protocol-relative to browsers.
       const target = /^\/[/\\]/.test(url.pathname) ? '/' : `${url.pathname}${url.search}`;
       return redirect(response, target, result.cookie);
+    }
+
+    if (pathname === '/favicon.png' && (request.method === 'GET' || request.method === 'HEAD')) {
+      return sendFile(request, response, path.join(webRoot, 'favicon.png'), 'no-cache');
     }
 
     const accessKey = deps.getAccessKey();
