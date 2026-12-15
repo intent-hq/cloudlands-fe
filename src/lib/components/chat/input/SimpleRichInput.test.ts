@@ -1,4 +1,7 @@
-import { withLegacyPrincipal } from '../../../../test/fixtures/principal-state';
+import {
+  withBackendDaemonMode,
+  withLegacyPrincipal,
+} from '../../../../test/fixtures/principal-state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   configuredVisualStates,
@@ -2633,6 +2636,46 @@ describe('SimpleRichInput folder drop (path references, local daemon only)', () 
       expect(notify.error).toHaveBeenCalledTimes(1);
     });
     // Nothing attaches — not even the file in the same drop.
+    expect(insertMentionCalls()).toHaveLength(0);
+    expect(placeAttachmentMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole('img', { name: 'photo.png' })).toBeNull();
+  });
+
+  it('local orchestrator drop containing a folder rejects the WHOLE drop with one error toast', async () => {
+    const orchestrator = withBackendDaemonMode(
+      withLegacyPrincipal({
+        ...mockReduxState,
+        daemonHealth: {
+          ...mockReduxState.daemonHealth,
+          hostLocality: 'local',
+          transport: null,
+        },
+      }),
+      'orchestrator',
+    );
+    Object.assign(mockReduxState, {
+      principal: orchestrator.principal,
+      connections: orchestrator.connections,
+      daemonHealth: orchestrator.daemonHealth,
+      workspaceEvents: orchestrator.workspaceEvents,
+    });
+    (window as any).electronAPI.getPathForFile = vi.fn(() => '/home/user/projects/my-folder');
+
+    render(SimpleRichInput, { props: baseProps() });
+    const folder = makeFile('my-folder', '');
+    const image = makeFile('photo.png', 'image/png');
+    await fireEvent.drop(
+      screen.getByTestId('message-input'),
+      makeItemsDropEvent([
+        { file: image, isDirectory: false },
+        { file: folder, isDirectory: true },
+      ]),
+    );
+
+    const { notify } = await import('$lib/components/patterns/notify');
+    await waitFor(() => {
+      expect(notify.error).toHaveBeenCalledTimes(1);
+    });
     expect(insertMentionCalls()).toHaveLength(0);
     expect(placeAttachmentMock).not.toHaveBeenCalled();
     expect(screen.queryByRole('img', { name: 'photo.png' })).toBeNull();

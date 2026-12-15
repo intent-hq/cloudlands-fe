@@ -277,9 +277,9 @@
   // Import ContextItem from context-api.ts
   import { hasBlockingAttachments, type ContextItem } from './context-api';
   import {
+    canUseHostFilePaths,
     extractPlacementErrorDetail,
     isPlacementCancellation,
-    isRemoteBackend,
     mintPlacementIdempotencyKey,
     placeAttachmentViaTransport,
   } from './attachment-placement';
@@ -1431,9 +1431,10 @@
 
     if (folderFiles.length > 0) {
       // Folders are path-only references — the agent reads them off the
-      // host filesystem, which a remote daemon cannot do. Any folder in the
-      // drop rejects the WHOLE drop when remote (files included).
-      if (isRemoteBackend()) {
+      // host filesystem, which remote daemons and orchestrators cannot do.
+      // Any folder in the drop rejects the WHOLE drop when host paths are
+      // unavailable (files included).
+      if (!canUseHostFilePaths()) {
         notify.error(m.chat_richInput_folderDropRemote_error());
         return;
       }

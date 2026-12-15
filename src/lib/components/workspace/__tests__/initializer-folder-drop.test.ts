@@ -59,7 +59,7 @@ const mocks = vi.hoisted(() => {
     initializationResume: undefined as WorkspaceInitializationResume | undefined,
     hydrated$: writable(false),
     compactFormState$: writable<Record<string, unknown> | null>(null),
-    isRemote: false,
+    canUseHostFilePaths: true,
   };
 });
 
@@ -276,7 +276,7 @@ vi.mock('$lib/components/chat/AttachmentPreview.svelte', async () => ({
 }));
 
 vi.mock('$lib/components/chat/input/attachment-placement', () => ({
-  isRemoteBackend: () => mocks.isRemote,
+  canUseHostFilePaths: () => mocks.canUseHostFilePaths,
   placeAttachmentViaTransport: (...args: unknown[]) => mocks.placeAttachment(...args),
   extractPlacementErrorDetail: (error: unknown) => String(error),
   // Daemon without keyed placement: no placement idempotencyKey is minted.
@@ -362,7 +362,7 @@ describe('CompactWorkspaceInitializer folder drop (path references, local daemon
     sessionStorage.clear();
     mocks.hydrated$.set(false);
     mocks.compactFormState$.set(null);
-    mocks.isRemote = false;
+    mocks.canUseHostFilePaths = true;
     mocks.setReasoningEffort.mockResolvedValue({ success: true });
     mocks.goto.mockReset();
     mocks.draftClear.mockResolvedValue(undefined);
@@ -393,7 +393,7 @@ describe('CompactWorkspaceInitializer folder drop (path references, local daemon
   });
 
   it('remote drop containing a folder rejects the WHOLE drop with one error toast', async () => {
-    mocks.isRemote = true;
+    mocks.canUseHostFilePaths = false;
     (window as any).electronAPI.getPathForFile = vi.fn(() => '/home/user/projects/my-folder');
     const result = render(CompactWorkspaceInitializer, { props: { isExpanded: true } });
 

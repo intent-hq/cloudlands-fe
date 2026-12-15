@@ -44,7 +44,7 @@
   } from '$lib/components/chat/input/image-context-items';
   import { splitDroppedItems } from '$lib/utils/drop-split';
   import { ActionRow } from '$lib/components/ui/menu';
-  import { isRemoteBackend } from '$lib/components/chat/input/attachment-placement';
+  import { canUseHostFilePaths } from '$lib/components/chat/input/attachment-placement';
   import { shouldTreatAsNewRepo } from '$features/onboarding/utils/treat-as-new-repo';
   import { DEFAULT_NEW_WORKSPACE_SPECIALIST_ID } from '$lib/constants/specialists';
   import { sourcePathForFile } from '$lib/in-app-file-inputs';
@@ -444,10 +444,10 @@
 
     if (folderFiles.length > 0) {
       // Folders are path-only references — the agent reads them off the
-      // host filesystem, which a remote daemon cannot do. Any folder in the
-      // drop rejects the WHOLE drop when remote (files included). Mirrors
-      // SimpleRichInput's folder-drop behavior.
-      if (isRemoteBackend()) {
+      // host filesystem, which remote daemons and orchestrators cannot do.
+      // Any folder in the drop rejects the WHOLE drop when host paths are
+      // unavailable (files included). Mirrors SimpleRichInput's behavior.
+      if (!canUseHostFilePaths()) {
         notify.error(m.chat_richInput_folderDropRemote_error());
         return;
       }

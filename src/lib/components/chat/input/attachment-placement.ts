@@ -2,11 +2,12 @@
  * Transport-aware attachment placement (`file.placeAttachment` +
  * `file.attachmentUpload.*`, PROTOCOL §5.9). The daemon's `sourcePath` arm
  * copies from a path on the DAEMON's host, so it only works when the FE and
- * daemon share a machine (local UDS sidecar). Against a remote backend the
- * FE reads the file bytes off its own disk and sends them over the wire
- * instead — single-shot `data` arm up to 25 MB (the 2.27.0
- * remote-attachment regression, monorepo#2144), and the staged chunked
- * upload session (`file.attachmentUpload.begin` → sequential `chunk`s → `commit`) above
+ * a non-orchestrator daemon share a machine (local UDS sidecar). Against a
+ * remote backend or any orchestrator (even one running locally), the FE reads
+ * the file bytes off its own disk and sends them over the wire instead —
+ * single-shot `data` arm up to 25 MB (the 2.27.0 remote-attachment
+ * regression, monorepo#2144), and the staged chunked upload session
+ * (`file.attachmentUpload.begin` → sequential `chunk`s → `commit`) above
  * that, up to the daemon's 1 GiB attachment cap.
  *
  * Idempotent placement (`idempotencyKey`, intent-hq/intent#4691): callers mint one
@@ -21,6 +22,7 @@ import { invoke } from '$lib/electron-bridge';
 import { m } from '$shared/paraglide/messages.js';
 import { store as appStore } from '$store/renderer/store';
 import { selectIsDaemonLocal } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
+import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
 import {
   abortAttachmentUpload,
   beginAttachmentUpload,
@@ -80,14 +82,15 @@ function throwIfAborted(signal?: AbortSignal): void {
 }
 
 /**
- * True when the daemon host is NOT the user's machine, i.e. `sourcePath`
- * placement cannot work because the daemon has no access to the FE host's
- * filesystem. Uses the daemon-reported locality (transport heuristic before
- * the first status poll) — same signal that gates other host-local
- * affordances like reveal-in-file-manager.
+ * True only when the connected backend is a local, non-orchestrator daemon
+ * that can directly read paths on this machine's filesystem (`sourcePath`
+ * attachment placement and path-only folder drops). Uses the daemon-reported
+ * locality (transport heuristic before the first status poll) and rejects
+ * orchestrator backends even when running locally on the user's machine.
  */
-export function isRemoteBackend(): boolean {
-  return !selectIsDaemonLocal.select(appStore.state);
+export function canUseHostFilePaths(): boolean {
+  const state = appStore.state;
+  return selectIsDaemonLocal.select(state) && !selectIsOrchestratorBackend.select(state);
 }
 
 /**
@@ -304,11 +307,12 @@ const GENERIC_PLACEMENT_MESSAGES = new Set([
 ]);
 
 /**
- * Place an attachment picking the arm by backend locality: `sourcePath`
- * (daemon copies directly, no bytes on the wire) against the local sidecar,
- * bytes read off the FE host against a remote backend — the single-shot
- * `data` arm up to 25 MB, the chunked `file.attachmentUpload.*` session
- * above that (up to the daemon's 1 GiB cap). Signature matches
+ * Place an attachment picking the arm by host-path eligibility: `sourcePath`
+ * (daemon copies directly, no bytes on the wire) against a local
+ * non-orchestrator daemon, bytes read off the FE host against a remote
+ * backend or orchestrator — the single-shot `data` arm up to 25 MB, the
+ * chunked `file.attachmentUpload.*` session above that (up to the daemon's
+ * 1 GiB cap). Signature matches
  * `placeAttachment` minus the `data` field so call sites and their retry
  * paths swap in without change; `onProgress` (optional) receives the
  * chunk-acknowledged fraction during a chunked upload only; `signal`
@@ -333,7 +337,7 @@ export async function placeAttachmentViaTransport(
   assertPlacementCurrent(current);
   const idempotencyKey = daemonSupportsIdempotentPlacement() ? source.idempotencyKey : undefined;
   const keyed = idempotencyKey !== undefined ? { idempotencyKey } : {};
-  if (!isRemoteBackend()) {
+  if (canUseHostFilePaths()) {
     return placeWithRecovery(
       workspaceId,
       idempotencyKey,
