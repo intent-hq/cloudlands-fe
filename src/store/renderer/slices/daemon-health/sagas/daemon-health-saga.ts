@@ -9,6 +9,7 @@ import {
   join,
   put,
   race,
+  select,
   take,
   takeEvery,
   takeLeading,
@@ -20,6 +21,8 @@ import { m } from '$shared/paraglide/messages.js';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { createElectronChannel } from '$store/renderer/utils/ipc-channel';
 import { takeWithBackoff } from '$store/renderer/utils/take-with-backoff';
+import { selectOtherRailMachine } from '../../machine-rail/machine-rail-selectors';
+import { selectRailMachineRequested } from '../../machine-rail/machine-rail-slice';
 import { selectDaemonConnectionGeneration } from '../daemon-health-selectors';
 import {
   agentMemoryBreakdownClosed,
@@ -467,6 +470,13 @@ function* openLocalAndSpawnSaga() {
 }
 
 function* closeWindowSaga() {
+  // A window with other hosts in its rail shows one of them instead of closing,
+  // which would drop them all; this host stays there and reconnects on its own.
+  const other = yield* select(selectOtherRailMachine.select);
+  if (other) {
+    yield* put(selectRailMachineRequested(other));
+    return;
+  }
   try {
     yield* call(invokeCloseWindow);
   } catch {

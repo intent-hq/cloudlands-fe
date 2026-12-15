@@ -1734,6 +1734,7 @@
   "daemonStatus_overlay_gaveUpWithReason_description": "El daemon intentd administrado por la aplicación se detuvo y no pudo reiniciarse tras varios intentos ({reason}).",
   "daemonStatus_overlay_gaveUp_description": "El daemon intentd administrado por la aplicación se detuvo y no pudo reiniciarse tras varios intentos.",
   "daemonStatus_overlay_guestOfflineClose_label": "Cerrar ventana",
+  "daemonStatus_overlay_guestOfflineSwitch_label": "Cambiar de host",
   "daemonStatus_overlay_guestOfflineTitle_label": "El host está sin conexión",
   "daemonStatus_overlay_guestOffline_description": "{host} no está accesible en este momento. Es posible que el equipo esté apagado, en reposo o sin conexión. Mantén esta ventana abierta para reconectar automáticamente cuando el host vuelva, o ciérrala. Abandonar el host lo quita de esta aplicación.",
   "daemonStatus_overlay_guestRevokedTitle_label": "Ya no tienes acceso",

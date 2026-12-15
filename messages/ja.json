@@ -1734,6 +1734,7 @@
   "daemonStatus_overlay_gaveUpWithReason_description": "アプリ管理の intentd デーモンが停止し、繰り返し試行しても再起動できませんでした（{reason}）。",
   "daemonStatus_overlay_gaveUp_description": "アプリ管理の intentd デーモンが停止し、繰り返し試行しても再起動できませんでした。",
   "daemonStatus_overlay_guestOfflineClose_label": "ウィンドウを閉じる",
+  "daemonStatus_overlay_guestOfflineSwitch_label": "ホストを切り替え",
   "daemonStatus_overlay_guestOfflineTitle_label": "ホストはオフラインです",
   "daemonStatus_overlay_guestOffline_description": "{host} に現在接続できません。マシンの電源が切れているか、スリープ中またはオフラインの可能性があります。このウィンドウを開いたままにするとホストが復帰したときに自動的に再接続します。閉じることもできます。ホストから退出すると、このアプリから削除されます。",
   "daemonStatus_overlay_guestRevokedTitle_label": "アクセス権がなくなりました",

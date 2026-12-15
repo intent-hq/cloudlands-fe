@@ -1732,6 +1732,7 @@
   "daemonStatus_overlay_gaveUpWithReason_description": "The app-managed intentd daemon stopped and could not be restarted after repeated attempts ({reason}).",
   "daemonStatus_overlay_gaveUp_description": "The app-managed intentd daemon stopped and could not be restarted after repeated attempts.",
   "daemonStatus_overlay_guestOfflineClose_label": "Close window",
+  "daemonStatus_overlay_guestOfflineSwitch_label": "Switch host",
   "daemonStatus_overlay_guestOfflineTitle_label": "Host is offline",
   "daemonStatus_overlay_guestOffline_description": "{host} is not reachable right now. The machine may be off, asleep, or offline. Keep this window open to reconnect automatically when the host is back, or close it. Leaving the host removes it from this app.",
   "daemonStatus_overlay_guestRevokedTitle_label": "You no longer have access",
