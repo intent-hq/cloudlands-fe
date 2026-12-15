@@ -246,7 +246,6 @@
   import { hydrateMessagesContent, unrequestedOmittedResourceBlockIds } from './block-hydration';
   import {
     extractAttachmentBlocks,
-    buildWorkspaceContextString,
     planChatSend,
     type ChatSendSource,
   } from './composer-submission';
@@ -8127,7 +8126,7 @@
       openHandOffFromDraft(held.text, held.source);
       return;
     }
-    handleSend(held.text, held.source, choice);
+    handleSend(held.text, held.source, { resumeChoice: choice });
   }
 
   function handleContextCompact() {
@@ -8174,7 +8173,14 @@
   }
 
   // Handle sending messages
-  function handleSend(text: string, source: ChatSendSource, resumeChoice?: 'send' | 'compact') {
+  function handleSend(
+    text: string,
+    source: ChatSendSource,
+    {
+      resumeChoice,
+      forceSubmit = false,
+    }: { resumeChoice?: 'send' | 'compact'; forceSubmit?: boolean } = {},
+  ) {
     // Gather DOM state only. Validation, queue decisions, serialization,
     // shared/domain cleanup, and send side effects live in sagas.
     if (!workspace || !isActive) {
@@ -8187,7 +8193,7 @@
     }
     flushPendingDraftWrite();
     if (source === 'composer' && sendGoalCommand(text)) return;
-    if (!resumeChoice) {
+    if (!forceSubmit && !resumeChoice) {
       const resume = resumePromptForSend(appStore.state, agentId);
       if (resume) {
         resumePrompt = { agentId, text, source, info: resume };
@@ -8200,8 +8206,19 @@
     // composer submit reads (and afterwards clears) the composer's context.
     const plan = planChatSend(source, text, readComposerForSend);
     const userAppMessageId = createAppMessageId();
-    const animateSend = !$agentIsResponding$ && !plan.hasAttachments;
+    const animateSend = (forceSubmit || !$agentIsResponding$) && !plan.hasAttachments;
 
+    const payload = {
+      wsId: workspace.id,
+      text,
+      userAppMessageId,
+      ...plan.fields,
+      agentName,
+      agentModel,
+      isInitialWorkspaceAgent,
+      ...compactFirst,
+      ...(forceSubmit ? { forceSubmit: true } : {}),
+    };
     const capture = source === 'composer' ? draftManager.captureDraft() : null;
     if (capture?.attachments.some((attachment) => attachment.screen !== undefined)) {
       if (pendingEvidenceSend) return;
@@ -8213,16 +8230,7 @@
         capture,
         drafts: draftManager,
         items: 'contextItems' in plan.fields ? plan.fields.contextItems : [],
-        payload: {
-          wsId: workspace.id,
-          text,
-          userAppMessageId,
-          ...plan.fields,
-          agentName,
-          agentModel,
-          isInitialWorkspaceAgent,
-          ...compactFirst,
-        },
+        payload,
         signal: pending.controller.signal,
         warm: recordingWarm,
       })
@@ -8243,22 +8251,11 @@
     }
 
     // Dispatch all orchestration to the send-message saga
-    if (
-      !submitChatMessage(appStore, agentId, {
-        wsId: workspace.id,
-        text,
-        userAppMessageId,
-        ...plan.fields,
-        agentName,
-        agentModel,
-        isInitialWorkspaceAgent,
-        ...compactFirst,
-      })
-    )
-      return;
+    if (!submitChatMessage(appStore, agentId, payload)) return;
 
     prepareMessageSendTransition(text, {
       enabled: animateSend,
+      allowOverlap: forceSubmit,
       followBottom: true,
       userAppMessageId,
     });
@@ -8464,63 +8461,6 @@
       newModel,
       hasBehaviorPrompt: !!behaviorPrompt,
       behaviorPromptLength: behaviorPrompt?.length || 0,
-    });
-  }
-
-  // Handle force submit - interrupt streaming and send immediately (⌘Enter)
-  function handleForceSubmit(text: string) {
-    // Gather DOM state only; validation and stop/send orchestration live in sagas.
-    const inlineImageItems = inputComponent?.getInlineImageContextItems?.() ?? [];
-    const mentionContextItems = inputComponent?.getMentionContextItems?.() ?? [];
-    const pickedMentions = inputComponent?.getPickedMentionsMetadata?.();
-    if (!workspace || !isActive) return;
-    flushPendingDraftWrite();
-    // A command never interrupts the running turn: it applies at once.
-    if (sendGoalCommand(text)) return;
-
-    logger.info('Force submit triggered', { agentId });
-
-    const allContextItems = [...getContextItems(), ...inlineImageItems, ...mentionContextItems];
-    const workspaceContextStr = buildWorkspaceContextString(
-      allContextItems,
-      selectCheckedPanels.select(appStore.state),
-      selectCheckedSelections.select(appStore.state),
-    );
-    const noteIds = selectCheckedNoteIds.select(appStore.state);
-
-    const { imageBlocks, fileBlocks } = extractAttachmentBlocks(allContextItems);
-    const userAppMessageId = createAppMessageId();
-
-    if (
-      !submitChatMessage(appStore, agentId, {
-        wsId: workspace.id,
-        text,
-        userAppMessageId,
-        contextItems: allContextItems,
-        workspaceContextStr,
-        noteIds,
-        ...(imageBlocks.length > 0 ? { imageBlocks } : {}),
-        ...(fileBlocks.length > 0 ? { fileBlocks } : {}),
-        ...(pickedMentions ? { messageMetadata: pickedMentions } : {}),
-        forceSubmit: true,
-        agentName,
-        agentModel,
-        isInitialWorkspaceAgent,
-      })
-    )
-      return;
-
-    prepareMessageSendTransition(text, {
-      enabled: imageBlocks.length === 0 && fileBlocks.length === 0,
-      followBottom: true,
-      userAppMessageId,
-      allowOverlap: true,
-    });
-
-    void performLocalSendCleanup({
-      clearInput: true,
-      followBottom: true,
-      historyText: text,
     });
   }
 
@@ -11134,7 +11074,8 @@
                       reportTypingActivity(value);
                     }}
                     onsubmit={(text: string) => handleSend(text, 'composer')}
-                    onforcesubmit={(text: string) => handleForceSubmit(text)}
+                    onforcesubmit={(text: string) =>
+                      handleSend(text, 'composer', { forceSubmit: true })}
                     onforcesubmitqueued={handleForceSubmitQueued}
                     onstop={handleStop}
                     onHistoryPrev={handleHistoryPrev}
