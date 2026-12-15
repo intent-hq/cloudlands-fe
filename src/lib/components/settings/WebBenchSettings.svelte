@@ -1,0 +1,121 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { FileInput } from '$lib/components/patterns/settings/custom-controls';
+  import {
+    SettingsForm,
+    defineSettingsCustomControls,
+    defineSettings,
+  } from '$lib/components/patterns/settings';
+  import { webInstaller } from '$features/desktop-views/web-install.svelte';
+  import { benchRepo } from '$features/desktop-views/web-package';
+  import { m } from '$shared/paraglide/messages.js';
+  let { onChange }: { onChange: () => void } = $props();
+  const manager = webInstaller(() => onChange());
+  let pickerRevision = $state(0);
+  let repositoryUrl = $state('');
+  const { busy, failed, current, preview, installed, source } = $derived(manager);
+  onMount(() => {
+    if (manager.installed?.github) void manager.inspect(benchRepo);
+  });
+  const schema = $derived(
+    defineSettings({
+      sections: [
+        {
+          id: 'web-view-import',
+          title: m.bench_startup_bench(),
+          description: m.settings_views_experimental(),
+          entries: [
+            {
+              kind: 'input',
+              id: 'web-view-url',
+              label: m.settings_views_repository(),
+              inputType: 'url',
+              placeholder: benchRepo,
+              get: () => repositoryUrl,
+              set: (value) => {
+                repositoryUrl = value;
+                manager.clear();
+              },
+              disabled: busy,
+            },
+            {
+              kind: 'action',
+              id: 'web-view-check',
+              label: installed?.github ? m.settings_views_update() : m.settings_views_preview(),
+              actionLabel: m.settings_views_preview(),
+              busy,
+              disabled: busy || (!repositoryUrl.trim() && !installed?.github),
+              action: () => manager.inspect(repositoryUrl.trim() || benchRepo),
+            },
+            {
+              kind: 'custom',
+              id: 'web-view-file',
+              label: 'intent-view.zip',
+            },
+            ...(preview
+              ? [
+                  {
+                    kind: 'action' as const,
+                    id: 'web-view-approve',
+                    label: m.settings_views_shellTrustTitle(),
+                    description: m.settings_views_shellTrustDetail({
+                      repository: source,
+                      version: preview.version,
+                      digest: preview.digest,
+                    }),
+                    actionLabel: m.settings_views_shellTrustApprove(),
+                    action: () => manager.commit(),
+                  },
+                  {
+                    kind: 'action' as const,
+                    id: 'web-view-cancel',
+                    label: m.settings_views_shellTrustCancel(),
+                    actionLabel: m.settings_views_shellTrustCancel(),
+                    action: () => manager.clear(),
+                  },
+                ]
+              : []),
+            ...(installed
+              ? [
+                  {
+                    kind: 'action' as const,
+                    id: 'web-view-remove',
+                    label: m.bench_startup_bench() + ' ' + installed.version,
+                    description: m.settings_views_webBench(),
+                    disabled: busy,
+                    actionLabel: m.settings_views_remove(),
+                    action: () => manager.commit(true),
+                  },
+                ]
+              : []),
+          ],
+        },
+      ],
+    }),
+  );
+</script>
+
+{#snippet zipPicker()}
+  {#key pickerRevision}
+    <FileInput
+      id="web-view-zip"
+      accept=".zip"
+      disabled={busy}
+      onFilesChange={(files) => {
+        const file = files?.[0];
+        if (!file) return manager.clear();
+        // A native picker only reports a change when the selection differs.
+        pickerRevision++;
+        void manager.inspect(file);
+      }}
+    />
+  {/key}
+{/snippet}
+<SettingsForm
+  {schema}
+  compact={false}
+  custom={defineSettingsCustomControls({ 'web-view-file': zipPicker })}
+/>
+{#if failed}<p role="alert">{m.installed_view_load_error()}</p>{:else if current}<p role="status">
+    {m.ui_updateToast_upToDate_label()}
+  </p>{/if}

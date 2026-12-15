@@ -29,3 +29,15 @@ it('binds web approval and script integrity to the deployed code', async () => {
     meta.remove();
   }
 });
+
+it('rejects changed browser code even when the stored digest still matches approval', async () => {
+  const { installWebBench, removeWebBench } = await import('./web-bench');
+  const digest = 'b'.repeat(64);
+  try {
+    installWebBench({ digest, script: 'changed', version: '0.4.9', github: false });
+    await expect(readWebShell(digest)).rejects.toThrow('Modified shell');
+    expect(document.querySelector('script[data-digest]')).toBeNull();
+  } finally {
+    removeWebBench();
+  }
+});

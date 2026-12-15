@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WebBenchSettings from './WebBenchSettings.svelte';
   import InstalledViewsSettings from './InstalledViewsSettings.svelte';
   import { SettingsForm, defineSettings } from '$lib/components/patterns/settings';
   import { m } from '$shared/paraglide/messages.js';
@@ -148,4 +149,10 @@
 
 {#if desktop && $customViews}
   <InstalledViewsSettings />
+{:else if !desktop}
+  <WebBenchSettings
+    onChange={() => {
+      deployment = webBench();
+    }}
+  />
 {/if}

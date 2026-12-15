@@ -7,6 +7,10 @@
 // on does not belong here: move it onto `sharedPreference` / `sharedPreferenceSaga`.
 export const DECLARED_WRITES = Object.freeze({
   'src/features/desktop-views/web-bench.ts': {
+    packageKey: [
+      'app',
+      'Browser-only package read on startup and replaced only on explicit installation or removal.',
+    ],
     approval: [
       'app',
       'Origin-wide code approval is read on each load. Only explicit user actions write it, and open tabs must reload to change shells safely.',
