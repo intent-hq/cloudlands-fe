@@ -14,3 +14,4 @@ export { Input } from '$lib/components/ui/input';
 export { formatCompactRelativeTime, formatTime } from '$lib/i18n/format';
 export { isTextEntryTarget } from '$lib/utils/text-entry';
 export { Select } from '$lib/components/ui/select';
+export { Tooltip } from '$lib/components/ui/tooltip';
