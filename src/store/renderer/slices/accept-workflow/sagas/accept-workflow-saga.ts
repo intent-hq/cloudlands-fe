@@ -13,7 +13,10 @@ import type { AcceptChangesResult, UndoCommitMetadata } from '$features/accept-c
 import { closeWorkspaceTabAndNavigateAway } from '$features/workspace/navigate-away-if-viewing';
 import { appClient } from '$lib/client';
 import { notify } from '$lib/components/patterns/notify';
-import { isDaemonManagedRepoPath } from '$lib/components/workspace/initializer/recent-repo-display';
+import {
+  isDaemonManagedRepoPath,
+  isWorkspaceOwnedCheckout,
+} from '$lib/components/workspace/initializer/recent-repo-display';
 import { formatInteger } from '$lib/i18n/format';
 import { m } from '$shared/paraglide/messages.js';
 import type { WorkspaceId } from '$shared/types/branded-ids';
@@ -449,7 +452,7 @@ function* archiveWorkflow(
   // the page after New Workspace opens, and a page change closes it.
   yield* call(closeWorkspaceTabAndNavigateAway, workspace.id);
   const repo = workspace.repositoryPath;
-  if (repo && repo !== workspace.worktreePath && !isDaemonManagedRepoPath(repo)) {
+  if (repo && !isWorkspaceOwnedCheckout(workspace) && !isDaemonManagedRepoPath(repo)) {
     yield* call(
       [sessionStorage, sessionStorage.setItem],
       'workspace-prefill',
