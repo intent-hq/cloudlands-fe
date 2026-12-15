@@ -625,6 +625,62 @@ describe('trusted input (intent#9266)', () => {
       [50, 20],
     ]);
   });
+
+  it('auto-dismisses Page.javascriptDialogOpening when debugger is attached', async () => {
+    const service = await loadService();
+    const messageListeners: Array<(...args: unknown[]) => void> = [];
+    const wc = fakeCdpWebview(73, {});
+    wc.debugger.on.mockImplementation((event: string, listener: (...args: unknown[]) => void) => {
+      if (event === 'message') messageListeners.push(listener);
+    });
+    mocks.fromId.mockReturnValue(wc);
+    service.registerTab('tab-dialog', 73);
+
+    await service.ensureAttached(73);
+    expect(messageListeners.length).toBeGreaterThan(0);
+
+    for (const listener of messageListeners) {
+      listener({}, 'Page.javascriptDialogOpening', { type: 'alert', message: 'hi' });
+    }
+    expect(wc.debugger.sendCommand).toHaveBeenCalledWith('Page.handleJavaScriptDialog', {
+      accept: false,
+    });
+  });
+
+  it('routes webview keyboard input through sendInputEvent/insertText and guards host focus on click', async () => {
+    const service = await loadService();
+    const sendInputEvent = vi.fn();
+    const insertText = vi.fn(async () => undefined);
+    const selectAll = vi.fn();
+    const hostExecuteJavaScript = vi.fn(async () => 'guard-token-1');
+    const wc = {
+      ...fakeCdpWebview(74, {}),
+      sendInputEvent,
+      insertText,
+      selectAll,
+      hostWebContents: {
+        isDestroyed: () => false,
+        executeJavaScript: hostExecuteJavaScript,
+      },
+    };
+    mocks.fromId.mockReturnValue(wc);
+    service.registerTab('tab-wv-isolated', 74);
+
+    await service.input('tab-wv-isolated', { action: 'type', text: 'ab', clear: true });
+    await service.input('tab-wv-isolated', { action: 'type', text: '!', mode: 'insert' });
+    expect(inputCalls(wc)).toEqual([]);
+    expect(selectAll).toHaveBeenCalledOnce();
+    expect(sendInputEvent).toHaveBeenCalled();
+    expect(insertText).toHaveBeenCalledWith('!');
+
+    await service.input('tab-wv-isolated', { action: 'click', x: 10, y: 20 });
+    expect(hostExecuteJavaScript).toHaveBeenCalledTimes(2);
+    expect(inputCalls(wc).map(([, params]) => params?.type)).toEqual([
+      'mouseMoved',
+      'mousePressed',
+      'mouseReleased',
+    ]);
+  });
 });
 
 describe('viewport emulation modes', () => {

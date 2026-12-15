@@ -26,7 +26,8 @@ import {
 // owning backend id through would let these sends target one host.
 import { getWindowIdsForWorkspace, sendToWorkspaceWindows } from '../../system/main/system.ipc';
 import { ANY_HOST } from '../../system/main/window-workspace-tracking';
-import { runInputAction, type InputAction } from './browser-input';
+import { type InputAction } from './browser-input';
+import { runWebviewIsolatedInput } from './browser-webview-input';
 import {
   answerFileChooser,
   enableFileChooserInterception,
@@ -365,6 +366,8 @@ class EmbeddedBrowserCdpService {
 
   /** WebContents whose debugger 'detach' event is already observed. */
   private debuggerDetachListeners = new Set<number>();
+  /** WebContents whose CDP JS dialog suppressor listener is already installed. */
+  private dialogSuppressorListeners = new Set<number>();
 
   /**
    * Agents whose owned tabs were destroyed via {@link clearAgentTabs}
@@ -1408,11 +1411,28 @@ class EmbeddedBrowserCdpService {
 
   /** Clean up when the session ends, whoever attached it (once per webContents). */
   private observeDebuggerDetach(wc: WebContents, webContentsId: number): void {
+    this.observeJavaScriptDialogs(wc, webContentsId);
     if (this.debuggerDetachListeners.has(webContentsId)) return;
     this.debuggerDetachListeners.add(webContentsId);
     wc.debugger.on('detach', (_event, reason) => {
       logger.info('Debugger detached', { webContentsId, reason });
       this.onDebuggerDetached(webContentsId);
+    });
+  }
+
+  /** Auto-dismiss any CDP-visible JS dialog (defense-in-depth for srcdoc iframes). */
+  private observeJavaScriptDialogs(wc: WebContents, webContentsId: number): void {
+    if (this.dialogSuppressorListeners.has(webContentsId)) return;
+    if (typeof wc.debugger.on !== 'function') return;
+    this.dialogSuppressorListeners.add(webContentsId);
+    wc.debugger.on('message', (_event, method) => {
+      if (method !== 'Page.javascriptDialogOpening') return;
+      wc.debugger.sendCommand('Page.handleJavaScriptDialog', { accept: false }).catch(() => {
+        // Dialog may already be closed or the guest destroyed.
+      });
+    });
+    wc.once('destroyed', () => {
+      this.dialogSuppressorListeners.delete(webContentsId);
     });
   }
 
@@ -2794,13 +2814,18 @@ class EmbeddedBrowserCdpService {
     options: CaptureOptions = {},
   ): Promise<unknown> {
     const webContentsId = this.resolveActionTarget(tabId);
+    const wc = webContents.fromId(webContentsId);
+    if (!wc || wc.isDestroyed()) {
+      throw new Error(`WebContents ${webContentsId} not found or destroyed`);
+    }
     // Same rule as the screenshot clip: only an applied override draws scaled.
     const scale =
       tabId !== undefined && this.tabsWithDeviceMetricsOverride.has(tabId)
         ? this.resolveEmulationGeometry(tabId).scale
         : 1;
     const { deadline } = options;
-    return runInputAction(
+    return runWebviewIsolatedInput(
+      wc,
       async (method, params) => {
         // Releasing a pressed button is cleanup, never new input: it ignores
         // the deadline so an expired request cannot leave the button held,

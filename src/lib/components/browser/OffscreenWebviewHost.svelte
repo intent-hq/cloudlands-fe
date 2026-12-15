@@ -267,6 +267,9 @@
   inert
   style:opacity={anyAgentDrawing ? undefined : PARKED_OPACITY}
   data-offscreen-webview-host
+  onfocusin={(event) => {
+    if (event.target instanceof HTMLElement) event.target.blur();
+  }}
   use:closeClosedTabPages={{ enabled: mainOwned, presentTabIds }}
   data-offscreen-excluded-workspaces={[...excludedWorkspaceIds].join(' ')}
 >

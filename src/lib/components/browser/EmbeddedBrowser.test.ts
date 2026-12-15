@@ -1570,4 +1570,110 @@ describe('EmbeddedBrowser', () => {
       });
     });
   });
+
+  describe('focus preservation', () => {
+    it('does not call onFocus when an inactive cached browser webview fires focus', () => {
+      const onFocus = vi.fn();
+      const { container } = render(EmbeddedBrowser, {
+        props: {
+          url: 'https://example.com',
+          workspaceId: 'ws-1',
+          tabId: 'tab-inactive',
+          isActive: false,
+          onFocus,
+        },
+      });
+      const webview = container.querySelector('webview');
+      expect(webview).toBeTruthy();
+
+      webview!.dispatchEvent(new Event('focus'));
+      expect(onFocus).not.toHaveBeenCalled();
+    });
+
+    it('does not steal focus from an active external textbox on automatic reloadToken retry', async () => {
+      const external = document.createElement('textarea');
+      document.body.appendChild(external);
+      try {
+        const { container, rerender } = render(EmbeddedBrowser, {
+          props: {
+            url: 'http://127.0.0.1:55481/app',
+            workspaceId: 'ws-1',
+            tabId: 'tab-auto-retry',
+            reloadToken: 0,
+          },
+        });
+        const webview = container.querySelector('webview') as HTMLElement & {
+          loadURL: ReturnType<typeof vi.fn>;
+          reload: ReturnType<typeof vi.fn>;
+          getURL: () => string;
+          getWebContentsId: () => number;
+          canGoBack: () => boolean;
+          canGoForward: () => boolean;
+          executeJavaScript: ReturnType<typeof vi.fn>;
+          focus: ReturnType<typeof vi.fn>;
+        };
+        Object.assign(webview, {
+          loadURL: vi.fn().mockResolvedValue(undefined),
+          reload: vi.fn(),
+          getURL: () => 'http://127.0.0.1:55481/app',
+          getWebContentsId: () => 55,
+          canGoBack: () => false,
+          canGoForward: () => false,
+          executeJavaScript: vi.fn().mockResolvedValue(undefined),
+          focus: vi.fn(),
+        });
+        webview.dispatchEvent(new Event('dom-ready'));
+        const failEvent = new Event('did-fail-load') as Event & {
+          errorCode: number;
+          errorDescription: string;
+          validatedURL: string;
+          isMainFrame: boolean;
+        };
+        failEvent.errorCode = -102;
+        failEvent.errorDescription = 'ERR_CONNECTION_REFUSED';
+        failEvent.validatedURL = 'http://127.0.0.1:55481/app';
+        failEvent.isMainFrame = true;
+        webview.dispatchEvent(failEvent);
+
+        external.focus();
+        expect(document.activeElement).toBe(external);
+
+        await rerender({
+          url: 'http://127.0.0.1:55481/app',
+          workspaceId: 'ws-1',
+          tabId: 'tab-auto-retry',
+          reloadToken: 1,
+        });
+
+        expect(webview.reload).toHaveBeenCalledOnce();
+        expect(webview.focus).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(external);
+      } finally {
+        external.remove();
+      }
+    });
+
+    it('does not steal focus on focusUrlBarOnMount when an external textbox already holds focus', async () => {
+      const external = document.createElement('textarea');
+      document.body.appendChild(external);
+      external.focus();
+      try {
+        render(EmbeddedBrowser, {
+          props: {
+            url: 'https://example.com',
+            workspaceId: 'ws-1',
+            tabId: 'tab-mount-focus',
+            isActive: true,
+            isFocused: true,
+            focusUrlBarOnMount: true,
+          },
+        });
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        expect(document.activeElement).toBe(external);
+      } finally {
+        external.remove();
+      }
+    });
+  });
 });

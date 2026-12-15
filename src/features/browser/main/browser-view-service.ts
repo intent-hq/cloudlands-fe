@@ -278,7 +278,7 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
     if (rect) entry.rect = { ...rect };
     entry.visible = visible;
     entry.slotMounted = true;
-    this.place(entry, true);
+    this.place(entry, false);
   }
 
   /** Take a tab's page off screen (the renderer unmounted it). The page stays alive. */
@@ -741,7 +741,12 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
             canSelectAll: params.editFlags.canSelectAll,
           }),
       ],
-      ['focus', () => this.emit(entry, { type: 'focused' })],
+      [
+        'focus',
+        () => {
+          if (entry.placement === 'shown') this.emit(entry, { type: 'focused' });
+        },
+      ],
       [
         'console-message',
         (details: { level?: unknown; message?: unknown }) => {
