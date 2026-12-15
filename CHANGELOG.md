@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.475.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.475.1...v2.475.2) (2026-12-15)
+
+
+### 🐛 Bug Fixes
+
+* show the Intent favicon before web sign-in ([#5930](https://github.com/intent-hq/cloudlands-fe/issues/5930)) ([88aa0a2](https://github.com/intent-hq/cloudlands-fe/commit/88aa0a2bab4a9f6adce0fb0763aa9a2640c5c208))
+
 ## [2.475.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.475.0...v2.475.1) (2026-12-15)
 
 
