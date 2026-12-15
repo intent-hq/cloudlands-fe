@@ -34,6 +34,7 @@ import {
   selectChatAuroraEnabled,
   selectChatContentWidth,
   selectCondensedConversation,
+  selectSteerByDefault,
   selectForceSendSteers,
   selectCodeFontFamily,
   selectGroupByRepo,
@@ -71,6 +72,7 @@ import {
   setChatAuroraEnabled,
   setChatContentWidth,
   setCondensedConversation,
+  setSteerByDefault,
   setForceSendSteers,
   setCodeFontFamily,
   setGroupByRepo,
@@ -325,6 +327,12 @@ const PREFERENCES: readonly PersistedPreference[] = [
     setShowContextUsageInPromptBox,
     setShowContextUsageInPromptBox,
     selectShowContextUsageInPromptBox.effect,
+  ),
+  booleanPreference(
+    'chat:steerByDefault',
+    setSteerByDefault,
+    setSteerByDefault,
+    selectSteerByDefault.effect,
   ),
   booleanPreference(
     FORCE_SEND_STEERS_STORAGE_KEY,

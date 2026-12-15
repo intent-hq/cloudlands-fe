@@ -9909,6 +9909,8 @@
   "intentApps_launcher_stop_ariaLabel": "Stop {name}",
   "chat_queuedMessages_steer_label": "Steer",
   "chat_queuedMessages_steer_tooltip": "Steer (adds to the current turn)",
+  "settings_chat_steerFirst_label": "Steer by default",
+  "settings_chat_steerFirst_description": "When supported, send messages into the current turn. Use {shortcut} to queue instead.",
   "settings_chat_forceSendSteers_label": "{shortcut} steers a running agent",
   "settings_chat_forceSendSteers_description": "Add your message to the agent's current turn instead of stopping it.",
   "settings_chat_forceSendSteers_info": "Agents that cannot take a steer stop and start a new turn, as before.",

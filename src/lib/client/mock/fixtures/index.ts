@@ -245,6 +245,7 @@ export const mockUserPreferences: UserPreferencesState = {
   chatAuroraEnabled: true,
   chatContentWidth: 'full',
   showContextUsageInPromptBox: false,
+  steerByDefault: true,
   forceSendSteers: false,
   shellTransparencyEnabled: true,
   menuBarAutoHide: false,

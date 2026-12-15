@@ -84,6 +84,10 @@ export const selectShowContextUsageInPromptBox = store.createSelector(
   (state) => state.userPreferences?.showContextUsageInPromptBox ?? false,
 );
 
+export const selectSteerByDefault = store.createSelector(
+  (state) => state.userPreferences?.steerByDefault ?? true,
+);
+
 export const selectForceSendSteers = store.createSelector((state) => {
   return state.userPreferences?.forceSendSteers ?? false;
 });

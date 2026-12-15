@@ -71,6 +71,7 @@ export type UserPreferencesState = {
   chatAuroraEnabled: boolean;
   chatContentWidth: ChatContentWidth;
   showContextUsageInPromptBox: boolean;
+  steerByDefault: boolean;
   /** ⌘Enter (`chat.force-send`) steers a busy steerable agent instead of interrupting it. */
   forceSendSteers: boolean;
   shellTransparencyEnabled: boolean;
@@ -179,6 +180,7 @@ export const initialState: UserPreferencesStoreState = {
   chatAuroraEnabled: true,
   chatContentWidth: 'full',
   showContextUsageInPromptBox: false,
+  steerByDefault: true,
   forceSendSteers: false,
   shellTransparencyEnabled: true,
   // Unsaved, on for Intent OS (main mirrors the same default).
@@ -424,6 +426,10 @@ export const setChatContentWidth = createAction<[width: ChatContentWidth]>(
 
 export const setShowContextUsageInPromptBox = createAction<[enabled: boolean]>(
   'userPreferences/setShowContextUsageInPromptBox',
+);
+
+export const setSteerByDefault = createAction<[enabled: boolean]>(
+  'userPreferences/setSteerByDefault',
 );
 
 const forceSendSteersPreference = createBooleanPreference<UserPreferencesStoreState>({
@@ -731,6 +737,10 @@ userPreferencesReducer.with(setShowContextUsageInPromptBox, (state, { payload: [
     ? state
     : { ...state, showContextUsageInPromptBox: enabled },
 );
+userPreferencesReducer.with(setSteerByDefault, (state, { payload: [steerByDefault] }) => ({
+  ...state,
+  steerByDefault,
+}));
 forceSendSteersPreference.register(userPreferencesReducer);
 shellTransparencyPreference.register(userPreferencesReducer);
 menuBarAutoHidePreference.register(userPreferencesReducer);

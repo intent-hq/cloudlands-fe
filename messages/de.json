@@ -9908,6 +9908,8 @@
   "intentApps_launcher_stop_ariaLabel": "{name} beenden",
   "chat_queuedMessages_steer_label": "Lenken",
   "chat_queuedMessages_steer_tooltip": "Lenken (ergänzt den laufenden Zug)",
+  "settings_chat_steerFirst_label": "Standardmäßig steuern",
+  "settings_chat_steerFirst_description": "Wenn möglich, Nachrichten in den laufenden Schritt senden. Mit {shortcut} zur Warteschlange hinzufügen.",
   "settings_chat_forceSendSteers_label": "{shortcut} lenkt einen laufenden Agenten",
   "settings_chat_forceSendSteers_description": "Fügt Ihre Nachricht dem laufenden Zug des Agenten hinzu, statt ihn zu stoppen.",
   "settings_chat_forceSendSteers_info": "Agenten, die das nicht unterstützen, werden wie bisher unterbrochen.",
