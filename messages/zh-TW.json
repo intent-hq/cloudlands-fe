@@ -10191,7 +10191,7 @@
   "settings_views_chooseDirectory": "從本機資料夾安裝",
   "settings_views_developmentTrust": "要信任此資料夾並自動載入後續建置版本嗎？",
   "settings_views_developmentFull": "每個建置版本都會取得應用程式的完整存取權，包括檔案、帳號和已連線的電腦。任何能寫入此資料夾的人都能以這些權限執行程式碼。",
-  "settings_views_webBench": "Experimental. Trust this site’s Bench build with full access to your Intent account, files and connected machines. Save your work and reload to apply changes. New builds require approval.",
+  "settings_views_webBench": "實驗功能。允許此網站的 Bench 版本完整存取你的 Intent 帳戶、檔案和已連線的裝置。請儲存工作並重新載入頁面以套用變更。新版本需要重新核准。",
   "settings_views_title": "已安裝的檢視",
   "settings_views_experimental": "Labs 實驗性功能。請只從信任的儲存庫安裝檢視。",
   "settings_views_repository": "公開的 GitHub 儲存庫",

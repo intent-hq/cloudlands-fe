@@ -6,6 +6,12 @@
 // Scopes are defined in the check (`SCOPES`). A preference every host view must agree
 // on does not belong here: move it onto `sharedPreference` / `sharedPreferenceSaga`.
 export const DECLARED_WRITES = Object.freeze({
+  'src/features/desktop-views/web-bench.ts': {
+    approval: [
+      'app',
+      'Origin-wide code approval is read on each load. Only explicit user actions write it, and open tabs must reload to change shells safely.',
+    ],
+  },
   'src/features/desktop-views/remote-workspace-preferences.ts': {
     muteStorageKey: ['app', 'One-time import of profile mutes keyed by machine and workspace.'],
   },

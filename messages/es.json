@@ -10191,7 +10191,7 @@
   "settings_views_chooseDirectory": "Instalar desde una carpeta local",
   "settings_views_developmentTrust": "¿Confiar en esta carpeta y cargar automáticamente las próximas compilaciones?",
   "settings_views_developmentFull": "Cada compilación tendrá acceso completo a la aplicación, incluidos los archivos, las cuentas y los equipos conectados. Cualquier persona con permiso de escritura en esta carpeta podrá ejecutar código con esos privilegios.",
-  "settings_views_webBench": "Experimental. Trust this site’s Bench build with full access to your Intent account, files and connected machines. Save your work and reload to apply changes. New builds require approval.",
+  "settings_views_webBench": "Experimental. Esta versión de Bench tendrá acceso completo a tu cuenta de Intent, tus archivos y los equipos conectados. Guarda tu trabajo y recarga la página para aplicar los cambios. Cada versión nueva requiere aprobación.",
   "settings_views_title": "Vistas instaladas",
   "settings_views_experimental": "Función experimental de Labs. Instala vistas solo de repositorios de confianza.",
   "settings_views_repository": "Repositorio público de GitHub",
