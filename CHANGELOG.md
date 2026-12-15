@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.471.9](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.8...v2.471.9) (2026-12-15)
+
+
+### 🐛 Bug Fixes
+
+* **browser:** suppress embedded browser dialogs and preserve focus ([#5907](https://github.com/intent-hq/cloudlands-fe/issues/5907)) ([b264363](https://github.com/intent-hq/cloudlands-fe/commit/b26436316d9f5f00d3d8098e644a1efb2e8e50a2))
+* bump intentd sidecar to v0.11.472 ([#5910](https://github.com/intent-hq/cloudlands-fe/issues/5910)) ([a1fe1ca](https://github.com/intent-hq/cloudlands-fe/commit/a1fe1ca21f539b495b701e010cee045594a7951f))
+
 ## [2.471.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.471.7...v2.471.8) (2026-12-15)
 
 
