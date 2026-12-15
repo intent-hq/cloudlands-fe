@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.476.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.476.0...v2.476.1) (2026-12-15)
+
+
+### 🐛 Bug Fixes
+
+* **daemon-status:** keep the host rail when closing an offline host's window ([#5933](https://github.com/intent-hq/cloudlands-fe/issues/5933)) ([cd78085](https://github.com/intent-hq/cloudlands-fe/commit/cd7808586679842f294f4546618b0d282c25955d))
+
 ## [2.476.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.475.2...v2.476.0) (2026-12-15)
 
 
