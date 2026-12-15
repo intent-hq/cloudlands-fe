@@ -10191,6 +10191,7 @@
   "settings_views_chooseDirectory": "ローカルフォルダからインストール",
   "settings_views_developmentTrust": "このフォルダを信頼し、今後のビルドを自動的に読み込みますか？",
   "settings_views_developmentFull": "各ビルドには、ファイル、アカウント、接続中のコンピュータを含むアプリへの完全なアクセス権が付与されます。このフォルダに書き込める人は誰でも、この権限でコードを実行できます。",
+  "settings_views_webBench": "試験機能です。このサイトの Bench に Intent アカウント、ファイル、接続中のマシンへの完全なアクセスを許可します。作業を保存してページを再読み込みすると変更が反映されます。新しいビルドには再承認が必要です。",
   "settings_views_title": "インストール済みのビュー",
   "settings_views_experimental": "Labs の試験的機能です。信頼できるリポジトリのビューのみインストールしてください。",
   "settings_views_repository": "公開 GitHub リポジトリ",

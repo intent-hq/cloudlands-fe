@@ -10191,6 +10191,7 @@
   "settings_views_chooseDirectory": "Aus lokalem Ordner installieren",
   "settings_views_developmentTrust": "Diesem Ordner vertrauen und künftige Builds automatisch laden?",
   "settings_views_developmentFull": "Jeder Build erhält vollen App-Zugriff, auch auf Dateien, Konten und verbundene Computer. Wer in diesen Ordner schreiben kann, kann Code mit diesen Rechten ausführen.",
+  "settings_views_webBench": "Experimentell. Dieser Bench-Build erhält vollen Zugriff auf dein Intent-Konto, deine Dateien und verbundene Geräte. Speichere deine Arbeit und lade die Seite neu. Neue Builds erfordern eine erneute Zustimmung.",
   "settings_views_title": "Installierte Ansichten",
   "settings_views_experimental": "Experimentelle Labs-Funktion. Installiere Ansichten nur aus vertrauenswürdigen Repositorys.",
   "settings_views_repository": "Öffentliches GitHub-Repository",

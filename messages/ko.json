@@ -10191,6 +10191,7 @@
   "settings_views_chooseDirectory": "로컬 폴더에서 설치",
   "settings_views_developmentTrust": "이 폴더를 신뢰하고 향후 빌드를 자동으로 불러올까요?",
   "settings_views_developmentFull": "모든 빌드에 파일, 계정 및 연결된 컴퓨터를 포함한 앱 전체에 대한 접근 권한이 부여됩니다. 이 폴더에 쓸 수 있는 사람은 누구나 이 권한으로 코드를 실행할 수 있습니다.",
+  "settings_views_webBench": "실험 기능입니다. 이 사이트의 Bench 빌드에 Intent 계정, 파일 및 연결된 컴퓨터에 대한 전체 접근 권한을 부여합니다. 작업을 저장한 후 페이지를 새로 고쳐 변경 사항을 적용하세요. 새 빌드에는 다시 승인이 필요합니다.",
   "settings_views_title": "설치된 보기",
   "settings_views_experimental": "Labs 실험 기능입니다. 신뢰하는 저장소에서만 보기를 설치하세요.",
   "settings_views_repository": "공개 GitHub 저장소",

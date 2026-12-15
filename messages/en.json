@@ -10191,6 +10191,7 @@
   "settings_views_chooseDirectory": "Install from local directory",
   "settings_views_developmentTrust": "Trust this directory and automatically load future builds?",
   "settings_views_developmentFull": "Every build gets full app access, including files, accounts and connected machines. Anyone who can write to this directory can run code with these privileges.",
+  "settings_views_webBench": "Experimental. Trust this site’s Bench build with full access to your Intent account, files and connected machines. Save your work and reload to apply changes. New builds require approval.",
   "settings_views_title": "Installed views",
   "settings_views_experimental": "Experimental Labs feature. Install views only from repositories you trust.",
   "settings_views_repository": "Public GitHub repository",

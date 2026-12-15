@@ -40,6 +40,8 @@ export const SHOWN_SWITCH_GATES = Object.freeze(['desktop']);
 // Labs switches that deliberately have no labs schema entry: switch `id` → one-line
 // reason. Stale entries (no such switch, or one that now has an entry) fail the check.
 export const UNLISTED_LABS_SWITCHES = Object.freeze({
+  'labs-web-bench':
+    'browser-local trust for deployed code requires an explicit user choice and cannot be granted by a settings proposal',
   'labs-custom-views':
     'saved by Electron main before window restoration, outside the settings proposal store',
   'labs-browser-pages-in-main':
