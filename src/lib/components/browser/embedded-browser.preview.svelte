@@ -167,7 +167,7 @@
 <section class="grid w-full gap-3" bind:this={root} data-embedded-browser-fixture={ready}>
   <div
     class="overflow-hidden rounded-lg border border-border {annotate
-      ? 'h-[560px]'
+      ? 'h-140'
       : error === 'long'
         ? 'h-48'
         : 'h-80'}"

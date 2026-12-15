@@ -1106,12 +1106,23 @@
     return { data, mimeType };
   }
 
+  function captureContext(page: EmbeddedBrowserWebview, pageUrl = currentLoadedUrl()) {
+    return {
+      pageUrl,
+      title: pageTitle || getHostname(pageUrl) || pageUrl,
+      viewport:
+        viewport.mode === 'fit'
+          ? { width: page.clientWidth, height: page.clientHeight }
+          : { width: viewport.width, height: viewport.height },
+    };
+  }
+
   function dispatchBrowserCapture(
     image: { data: string; mimeType: string },
     element?: BrowserElement,
+    context?: ReturnType<typeof captureContext>,
   ) {
     if (!tabId || !webviewRef) return false;
-    const pageUrl = element?.pageUrl || currentLoadedUrl();
     const targetAgentId =
       selectMostRecentAgentTab.select(appStore.state, _workspaceId)?.agentId ?? ownerAgentId;
     if (!targetAgentId) {
@@ -1123,12 +1134,7 @@
         tabId,
         ownerAgentId,
         targetAgentId,
-        pageUrl,
-        title: pageTitle || getHostname(pageUrl) || pageUrl,
-        viewport:
-          viewport.mode === 'fit'
-            ? { width: webviewRef.clientWidth, height: webviewRef.clientHeight }
-            : { width: viewport.width, height: viewport.height },
+        ...(context ?? captureContext(webviewRef, element?.pageUrl || currentLoadedUrl())),
         image,
         ...(element ? { element } : {}),
       }),
@@ -1136,17 +1142,23 @@
     return true;
   }
 
-  let annotation = $state.raw<HTMLImageElement | null>(null);
+  let annotation = $state.raw<{
+    image: HTMLImageElement;
+    context: ReturnType<typeof captureContext>;
+  } | null>(null);
   let preparing = $state(false);
   async function annotate() {
     const page = composerCapturablePage();
     if (!page?.capturePage || preparing) return;
     preparing = true;
     try {
+      const context = captureContext(page);
       const image = new Image();
       image.src = (await page.capturePage()).toDataURL();
       await image.decode();
-      if (composerCapturablePage() === page) annotation = image;
+      if (composerCapturablePage() === page && currentLoadedUrl() === context.pageUrl) {
+        annotation = { image, context };
+      }
     } catch (error) {
       logger.error('Failed to prepare browser annotation', error);
       notify.error(m.browser_embedded_screenshotFailed_error());
@@ -1387,10 +1399,12 @@
 <div class="relative flex flex-col h-full bg-background">
   {#if annotation}
     <BrowserAnnotation
-      image={annotation}
+      image={annotation.image}
       onCancel={() => (annotation = null)}
       onSend={(image) => {
-        if (dispatchBrowserCapture(image)) annotation = null;
+        if (annotation && dispatchBrowserCapture(image, undefined, annotation.context)) {
+          annotation = null;
+        }
       }}
     />
   {/if}

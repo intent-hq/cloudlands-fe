@@ -258,6 +258,8 @@
   "browser_embedded_refresh_tooltip": "Actualizar",
   "browser_embedded_resolveFailed_error": "No se puede acceder a esta URL en el host del daemon remoto",
   "browser_embedded_screenshotCopied_label": "Captura de pantalla copiada al portapapeles",
+  "browser_embedded_annotate_label": "Anotar",
+  "browser_embedded_sendToChat_label": "Enviar al chat",
   "browser_embedded_screenshotFailed_error": "Error al capturar la pantalla",
   "browser_embedded_selectElement_ariaLabel": "Seleccionar un elemento de la página",
   "browser_embedded_selectElement_tooltip": "Seleccionar un elemento",

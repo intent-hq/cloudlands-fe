@@ -258,6 +258,8 @@
   "browser_embedded_refresh_tooltip": "새로 고침",
   "browser_embedded_resolveFailed_error": "원격 데몬 호스트에서 이 URL에 연결할 수 없습니다",
   "browser_embedded_screenshotCopied_label": "스크린샷이 클립보드에 복사되었습니다",
+  "browser_embedded_annotate_label": "주석 달기",
+  "browser_embedded_sendToChat_label": "채팅으로 보내기",
   "browser_embedded_screenshotFailed_error": "스크린샷을 캡처하지 못했습니다",
   "browser_embedded_selectElement_ariaLabel": "페이지에서 요소 선택",
   "browser_embedded_selectElement_tooltip": "요소 선택",

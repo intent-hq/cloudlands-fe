@@ -258,6 +258,8 @@
   "browser_embedded_refresh_tooltip": "Aktualisieren",
   "browser_embedded_resolveFailed_error": "Diese URL ist auf dem Remote-Daemon-Host nicht erreichbar",
   "browser_embedded_screenshotCopied_label": "Screenshot in die Zwischenablage kopiert",
+  "browser_embedded_annotate_label": "Kommentieren",
+  "browser_embedded_sendToChat_label": "An Chat senden",
   "browser_embedded_screenshotFailed_error": "Screenshot konnte nicht aufgenommen werden",
   "browser_embedded_selectElement_ariaLabel": "Element auf der Seite auswählen",
   "browser_embedded_selectElement_tooltip": "Element auswählen",
