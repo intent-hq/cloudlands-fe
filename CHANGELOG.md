@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.476.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.476.2...v2.476.3) (2026-12-16)
+
+
+### 🐛 Bug Fixes
+
+* focus the renderer for Bench rename prompts ([#5883](https://github.com/intent-hq/cloudlands-fe/issues/5883)) ([d56575f](https://github.com/intent-hq/cloudlands-fe/commit/d56575fa72174fbb6e69ca7cf71c6b837ce4fa4a))
+
+
+### ⚡ Performance
+
+* index selectAgentMessageById, memoize selectFlattenedNodes, and reuse TextEncoder ([#5911](https://github.com/intent-hq/cloudlands-fe/issues/5911)) ([ce9fe56](https://github.com/intent-hq/cloudlands-fe/commit/ce9fe56eabec58437f74fecbd0758664f6b79b97))
+
 ## [2.476.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.476.1...v2.476.2) (2026-12-16)
 
 
