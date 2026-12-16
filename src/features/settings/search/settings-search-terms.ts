@@ -182,6 +182,9 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
     m.settings_toolApprovals_description(),
     m.settings_toolApprovals_default_label(),
     m.settings_section_toolApprovals(),
+    m.settings_section_delegation(),
+    m.settings_delegation_description(),
+    m.settings_delegation_maxDepth_label(),
   ],
   devices: () => [
     m.settings_backendSync_toggle_label(),

@@ -63,6 +63,13 @@ describe('notify', () => {
 
     notify.warning('Something else');
     expect(forwardToastWhenHidden).toHaveBeenCalledWith('warning', 'Something else');
+
+    notify.warning('Version mismatch', { description: 'Running v0.11.478 instead of v0.11.475.' });
+    expect(forwardToastWhenHidden).toHaveBeenLastCalledWith(
+      'warning',
+      'Version mismatch',
+      'Running v0.11.478 instead of v0.11.475.',
+    );
   });
 
   it('renders structured error details with disclosure and copy affordance', async () => {

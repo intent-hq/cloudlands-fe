@@ -199,9 +199,16 @@ const flattenedNodeCache = new WeakMap<FileExplorerTreeNode, FlattenedNodeCacheE
  * compactedExpandedPaths) are unchanged. The Store-created readable shallow-retains
  * the outer array when every row retains its identity.
  */
+const flattenedNodesByWsCache = new WeakMap<
+  ReturnType<typeof selectFileExplorerState.select>,
+  FlattenedFileNode[]
+>();
+
 export const selectFlattenedNodes = store.createSelector<[wsId: string], FlattenedFileNode[]>(
   (state, wsId) => {
     const ws = selectFileExplorerState.select(state, wsId);
+    const cachedResult = flattenedNodesByWsCache.get(ws);
+    if (cachedResult !== undefined) return cachedResult;
     if (!ws.rootPath) return [];
     const rootNode = getItem(ws.nodes, ws.rootPath);
     if (!rootNode) return [];
@@ -221,7 +228,7 @@ export const selectFlattenedNodes = store.createSelector<[wsId: string], Flatten
       }
     }
 
-    return flattened.map((flatNode) => {
+    const result = flattened.map((flatNode) => {
       let relativePath = flatNode.node.path;
       if (workspacePath) {
         const stripped = stripWorkspacePrefix(flatNode.node.path, workspacePath);
@@ -268,5 +275,7 @@ export const selectFlattenedNodes = store.createSelector<[wsId: string], Flatten
       flattenedNodeCache.set(flatNode.node, { inputs: nextInputs, result: enriched });
       return enriched;
     });
+    flattenedNodesByWsCache.set(ws, result);
+    return result;
   },
 );

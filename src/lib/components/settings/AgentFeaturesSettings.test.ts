@@ -1121,3 +1121,137 @@ describe('AgentFeaturesSettings tool approvals default (agents.permissionPolicy)
     );
   });
 });
+
+describe('AgentFeaturesSettings delegation depth (agents.maxDelegationDepth)', () => {
+  const INPUT_NAME = 'Maximum sub-agent delegation depth';
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    cleanup();
+  });
+
+  function listWith(depth?: unknown) {
+    const entries: Record<string, unknown>[] = FEATURE_PATHS.map((path) => ({
+      path,
+      value: true,
+    }));
+    if (depth !== undefined) {
+      entries.push({
+        path: 'agents.maxDelegationDepth',
+        value: depth,
+        defaultValue: 2,
+        min: 0,
+        max: 10,
+        origin: 'default',
+      });
+    }
+    mocks.mockSettingsList.mockResolvedValue(entries);
+  }
+
+  it('renders disabled while settings.list is pending, then enables with the stored value', async () => {
+    let resolveList!: (entries: unknown[]) => void;
+    mocks.mockSettingsList.mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+    render(AgentFeaturesSettings);
+    const pending = (await screen.findByRole('spinbutton', {
+      name: INPUT_NAME,
+    })) as HTMLInputElement;
+    expect(pending.disabled).toBe(true);
+
+    resolveList([
+      ...FEATURE_PATHS.map((path) => ({ path, value: true })),
+      { path: 'agents.maxDelegationDepth', value: 4, defaultValue: 2, min: 0, max: 10 },
+    ]);
+    await waitFor(() => {
+      const input = screen.getByRole('spinbutton', { name: INPUT_NAME }) as HTMLInputElement;
+      expect(input.disabled).toBe(false);
+      expect(input.value).toBe('4');
+    });
+  });
+
+  it('hides the Delegation section when the daemon omits agents.maxDelegationDepth', async () => {
+    listWith();
+    await renderReady();
+    expect(screen.queryByRole('spinbutton', { name: INPUT_NAME })).toBeNull();
+    expect(screen.queryByText('Delegation')).toBeNull();
+  });
+
+  it.each([0, 5])('saves a valid delegation depth (%s) via settings.update', async (nextDepth) => {
+    listWith(2);
+    mocks.mockSettingsUpdate.mockResolvedValueOnce([
+      { path: 'agents.maxDelegationDepth', value: nextDepth },
+    ]);
+
+    await renderReady();
+    const input = await screen.findByRole('spinbutton', { name: INPUT_NAME });
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe('2'));
+
+    await fireEvent.input(input, { target: { value: String(nextDepth) } });
+    const save = await screen.findByRole('button', { name: 'Save' });
+    await fireEvent.click(save);
+
+    await waitFor(() => {
+      expect(mocks.mockSettingsUpdate).toHaveBeenCalledWith([
+        { path: 'agents.maxDelegationDepth', value: nextDepth },
+      ]);
+    });
+    expect(mockToast.error).not.toHaveBeenCalled();
+  });
+
+  it.each(['', '-1', '11', '2.5'])(
+    'rejects invalid delegation depth input %j without calling settings.update',
+    async (bad) => {
+      listWith(2);
+      await renderReady();
+      const input = await screen.findByRole('spinbutton', { name: INPUT_NAME });
+      await fireEvent.input(input, { target: { value: bad } });
+
+      const save = (await screen.findByRole('button', { name: 'Save' })) as HTMLButtonElement;
+      expect(save.disabled).toBe(true);
+      expect(screen.getByText('Enter a whole number between 0 and 10.')).toBeTruthy();
+      expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
+    },
+  );
+
+  it('locks an unsaved delegation depth draft after joining as a guest', async () => {
+    listWith(2);
+    await renderReady();
+    const input = (await screen.findByRole('spinbutton', {
+      name: INPUT_NAME,
+    })) as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: '3' } });
+    const save = (await screen.findByRole('button', { name: 'Save' })) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+
+    admitLegacyPrincipal('guest');
+    await waitFor(() => expect(input.disabled).toBe(true));
+    expect(save.disabled).toBe(true);
+    await fireEvent.click(save);
+    expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
+  });
+
+  it('reverts the delegation depth input when the daemon rolls the value back', async () => {
+    listWith(2);
+    mocks.mockSettingsUpdate.mockResolvedValueOnce([
+      { path: 'agents.maxDelegationDepth', value: 2 },
+    ]);
+
+    await renderReady();
+    const input = (await screen.findByRole('spinbutton', {
+      name: INPUT_NAME,
+    })) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe('2'));
+    await fireEvent.input(input, { target: { value: '7' } });
+    const save = await screen.findByRole('button', { name: 'Save' });
+    await fireEvent.click(save);
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalled();
+      expect(input.value).toBe('2');
+    });
+  });
+});

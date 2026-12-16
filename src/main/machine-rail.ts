@@ -2102,7 +2102,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
     MACHINE_RAIL.FORWARD_TOAST,
     createValidatedHandler(
       MachineRailForwardToastSchema,
-      async (event, { kind, message }) => {
+      async (event, { kind, message, description }) => {
         const window = windowOf(event.sender);
         if (!isMachineRailEnabled() || isShownRenderer(window, event.sender)) {
           return { forwarded: false };
@@ -2110,6 +2110,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         const toast: MachineRailToastEvent = {
           kind,
           message,
+          ...(description !== undefined ? { description } : {}),
           machineId: getBackendIdForWebContents(event.sender),
         };
         getShownRendererWebContents(window).send(MACHINE_RAIL.TOAST, toast);
@@ -2424,6 +2425,14 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
                     checked: item.checked,
                     enabled: item.enabled ?? true,
                     click: () => {
+                      // Rename and New label open a text prompt in the machine view;
+                      // move keyboard focus off the frame page so the field takes
+                      // typing. The click comes from this window, so raising it is fine.
+                      if (item.id === 'rename' || item.id === 'label-new') {
+                        const contents = getShownRendererWebContents(window);
+                        if (contents !== window.webContents && !contents.isDestroyed())
+                          contents.focus();
+                      }
                       sendBenchCommand(window, {
                         type: 'workspaceMenuAction',
                         connection: action.connection,

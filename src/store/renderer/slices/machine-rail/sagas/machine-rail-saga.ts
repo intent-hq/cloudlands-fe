@@ -390,7 +390,10 @@ function* showForwardedToasts(channel: EventChannel<MachineRailToastEvent>) {
     const toastId = yield* call(
       notify[toast.kind],
       m.machineRail_toast_message({ machine, message: toast.message }),
-      { class: `cursor-pointer ${FORWARDED_TOAST_CLASS} ${FORWARDED_TOAST_CLASS}-${serial}` },
+      {
+        ...(toast.description ? { description: toast.description } : {}),
+        class: `cursor-pointer ${FORWARDED_TOAST_CLASS} ${FORWARDED_TOAST_CLASS}-${serial}`,
+      },
     );
     shown.set(serial, { machineId: toast.machineId, toastId });
   }

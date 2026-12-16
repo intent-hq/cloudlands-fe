@@ -17,6 +17,7 @@ for (const state of [
   'limited',
   'updating',
   'guest-offline',
+  'guest-offline-rail',
   'guest-revoked',
   'auth-rejected',
   'auth-disabled',
@@ -31,6 +32,11 @@ for (const state of [
     await expect(overlay).toBeVisible();
     if (state.startsWith('guest-')) {
       await expect(page.getByTestId('daemon-stopped-guest-leave')).toBeVisible();
+      if (state.startsWith('guest-offline')) {
+        await expect(page.getByTestId('daemon-stopped-close-window')).toHaveText(
+          state === 'guest-offline-rail' ? 'Switch host' : 'Close window',
+        );
+      }
       await expect(page.getByTestId('daemon-stopped-spawn-sidecar')).toHaveCount(0);
       await expect(page.getByTestId('daemon-stopped-repair')).toHaveCount(0);
     } else if (state.startsWith('daemon-') && state !== 'daemon-start-failed') {

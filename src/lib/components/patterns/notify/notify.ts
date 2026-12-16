@@ -83,13 +83,23 @@ function errorDetails(error: NotifyError): { message: string; details?: string }
   return error;
 }
 
+function forwardIfHidden(
+  kind: 'success' | 'info' | 'warning' | 'error',
+  message: string,
+  options?: NotifyOptions,
+): void {
+  const description = typeof options?.description === 'string' ? options.description : undefined;
+  if (description !== undefined) forwardToastWhenHidden(kind, message, description);
+  else forwardToastWhenHidden(kind, message);
+}
+
 function showError(error: string | NotifyError, options: NotifyOptions = {}): NotifyId {
   if (typeof error === 'string') {
-    forwardToastWhenHidden('error', error);
+    forwardIfHidden('error', error, options);
     return toast.error(error, withPolicy('error', options));
   }
   const normalized = errorDetails(error);
-  forwardToastWhenHidden('error', normalized.message);
+  forwardIfHidden('error', normalized.message, options);
   if (!normalized.details) {
     return toast.error(normalized.message, withPolicy('error', options));
   }
@@ -192,15 +202,15 @@ function lazyCustom<T extends AnyComponent>(
 
 export const notify = {
   success: (message: string, options?: NotifyOptions) => {
-    forwardToastWhenHidden('success', message);
+    forwardIfHidden('success', message, options);
     return toast.success(message, withPolicy('success', options));
   },
   info: (message: string, options?: NotifyOptions) => {
-    if (!options?.stayOnMachine) forwardToastWhenHidden('info', message);
+    if (!options?.stayOnMachine) forwardIfHidden('info', message, options);
     return toast.info(message, withPolicy('info', options));
   },
   warning: (message: string, options?: NotifyOptions) => {
-    if (!options?.stayOnMachine) forwardToastWhenHidden('warning', message);
+    if (!options?.stayOnMachine) forwardIfHidden('warning', message, options);
     return toast.warning(message, withPolicy('warning', options));
   },
   error: showError,

@@ -329,14 +329,34 @@ export const selectHistorySegmentMeta = store.createSelector(
  * older condensed pages, and expanded update sections resolve too (without
  * these fallbacks, `ChatMessage` renders the "Loading..." placeholder).
  */
+const messageByIdIndexCache = new WeakMap<readonly AgentMessage[], Map<string, AgentMessage>>();
+
+function findMessageByIdIndexed(
+  messages: readonly AgentMessage[] | undefined,
+  messageId: string,
+): AgentMessage | undefined {
+  if (!messages || messages.length === 0) return undefined;
+  let index = messageByIdIndexCache.get(messages);
+  if (index === undefined) {
+    index = new Map<string, AgentMessage>();
+    for (const message of messages) {
+      if (!index.has(message.id)) {
+        index.set(message.id, message);
+      }
+    }
+    messageByIdIndexCache.set(messages, index);
+  }
+  return index.get(messageId);
+}
+
 export const selectAgentMessageById = store.createSelector(
   (state, agentId: string, messageId: string): AgentMessage | undefined => {
     if (!agentId || !messageId) return undefined;
     const stored = state.agentSessions?.byAgentId[agentId];
-    const tailMatch = stored?.messages.find((message) => message.id === messageId);
+    const tailMatch = findMessageByIdIndexed(stored?.messages, messageId);
     if (tailMatch) return tailMatch;
     const segment = state.agentSessions?.historySegmentsByAgentId?.[agentId];
-    const historyMatch = segment?.messages.find((message) => message.id === messageId);
+    const historyMatch = findMessageByIdIndexed(segment?.messages, messageId);
     if (historyMatch) return historyMatch;
     return selectCondensedTimelineMessageById.select(state, agentId, messageId);
   },
