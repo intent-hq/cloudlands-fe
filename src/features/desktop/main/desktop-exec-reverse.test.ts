@@ -76,7 +76,19 @@ describe('desktop reverse RPC wire and private diagnostics', () => {
     expect(JSON.parse(socket.writes.at(-1)!)).toEqual({
       jsonrpc: '2.0',
       id: 'rev-1',
-      result: { computerId: 'computer', computerName: 'Desk', platform: 'windows' },
+      result: {
+        computerId: 'computer',
+        computerName: 'Desk',
+        platform: 'windows',
+        capabilities: {
+          executeCommand: true,
+          batch: true,
+          inlineScreenshot: true,
+          uiTree: false,
+          semanticActions: false,
+          warmCapture: false,
+        },
+      },
     });
     socket.receive({
       jsonrpc: '2.0',

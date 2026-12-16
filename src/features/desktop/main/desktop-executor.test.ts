@@ -1424,3 +1424,316 @@ describe('native frontmost pid', () => {
     expect(reply).toHaveBeenCalledWith('frontmost');
   });
 });
+
+describe('fast desktop execution (1-RTT, inline JPEG, scaling, batch, AX, compound IPC)', () => {
+  it('advertises additive capabilities on prepare and executes inline JPEG screenshot in 1 RTT without saveAsset', async () => {
+    const t = setup();
+    t.native.waitForChange = vi.fn(async () => ({ changed: true, settledMs: 120 }));
+    t.native.uiTree = vi.fn(async () => ({
+      handle: '1',
+      pid: 411,
+      appName: 'Safari',
+      title: 'Docs',
+      nodes: [{ elementId: 'el-1', role: 'AXButton', title: 'Save', enabled: true, depth: 1 }],
+      truncated: false,
+    }));
+    t.native.clickElement = vi.fn(async () => ({ ok: true as const, method: 'ax' as const }));
+    t.native.setValue = vi.fn(async () => ({ ok: true as const }));
+    t.native.pressMenu = vi.fn(async () => ({ ok: true as const }));
+
+    const prepared = await t.handle({ operation: 'prepare', ...binding });
+    expect(prepared).toEqual({
+      computerId: 'computer',
+      computerName: 'Mac',
+      platform: 'macos',
+      capabilities: {
+        executeCommand: true,
+        batch: true,
+        inlineScreenshot: true,
+        uiTree: true,
+        semanticActions: true,
+        warmCapture: true,
+      },
+    });
+    await t.handle(start);
+
+    vi.mocked(t.native.capture).mockResolvedValueOnce([
+      {
+        ...display,
+        data: 'ZmFrZWpwZWc=',
+        mimeType: 'image/jpeg',
+        imageWidth: 1280,
+        imageHeight: 720,
+        captureMs: 5,
+        encodeMs: 9,
+      },
+    ]);
+    const res = (await t.handle({
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'fast-1',
+      sequence: 1,
+      ttlMs: 10000,
+      action: {
+        kind: 'screenshot',
+        format: 'jpeg',
+        quality: 78,
+        maxEdge: 1280,
+        inline: true,
+        saveAsset: false,
+      },
+    })) as {
+      result: {
+        layoutId: string;
+        displays: {
+          mimeType: string;
+          data?: string;
+          assetId?: string;
+          imageWidth?: number;
+          imageHeight?: number;
+        }[];
+      };
+      telemetry?: { totalMs: number; captureMs?: number; encodeMs?: number };
+    };
+    expect(t.connection.saveAsset).not.toHaveBeenCalled();
+    expect(res.result.displays[0]).toMatchObject({
+      mimeType: 'image/jpeg',
+      data: 'ZmFrZWpwZWc=',
+      imageWidth: 1280,
+      imageHeight: 720,
+    });
+    expect(res.result.displays[0].assetId).toBeUndefined();
+    expect(res.telemetry).toMatchObject({ captureMs: 5, encodeMs: 9 });
+    expect(t.overlay.pulse).toHaveBeenCalledTimes(1);
+
+    // Click using downscaled image coordinates maps accurately into native 3840x2160 space.
+    await t.handle({
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'fast-2',
+      sequence: 2,
+      ttlMs: 10000,
+      action: {
+        kind: 'click',
+        layoutId: res.result.layoutId,
+        x: 640,
+        y: 360,
+        imageWidth: 1280,
+        imageHeight: 720,
+      },
+    });
+    expect(t.native.input).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'click', x: 1920, y: 1080 }),
+      display,
+      expect.any(Function),
+      expect.any(AbortSignal),
+      [display],
+      undefined,
+    );
+    await t.executor.invalidate('agent_end');
+  });
+
+  it('executes atomic batch with waitForChange and trailing inline screenshot, and halts cleanly on mid-batch target mismatch', async () => {
+    const t = setup();
+    t.native.waitForChange = vi.fn(async () => ({ changed: true, settledMs: 80 }));
+    await t.activate();
+    const list = (await t.handle({
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'b-0',
+      sequence: 1,
+      ttlMs: 10000,
+      action: { kind: 'listDisplay' },
+    })) as { result: { layoutId: string } };
+
+    vi.mocked(t.native.capture).mockResolvedValueOnce([
+      { ...display, data: 'anBlZw==', mimeType: 'image/jpeg', imageWidth: 1280, imageHeight: 720 },
+    ]);
+    const batchRes = (await t.handle({
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'b-1',
+      sequence: 2,
+      ttlMs: 30000,
+      action: {
+        kind: 'batch',
+        layoutId: list.result.layoutId,
+        captureAfter: true,
+        captureOptions: { format: 'jpeg', maxEdge: 1280, inline: true, saveAsset: false },
+        steps: [
+          { kind: 'click', x: 100, y: 200 },
+          { kind: 'type', text: 'hello' },
+          { kind: 'keypress', key: 'Enter' },
+          { kind: 'waitForChange', timeoutMs: 1000, settleMs: 80 },
+        ],
+      },
+    })) as {
+      result: { ok: true; completedSteps: number; screenshot?: { displays: { data?: string }[] } };
+    };
+    expect(batchRes.result.ok).toBe(true);
+    expect(batchRes.result.completedSteps).toBe(4);
+    expect(batchRes.result.screenshot?.displays[0].data).toBe('anBlZw==');
+    expect(t.native.waitForChange).toHaveBeenCalledTimes(1);
+
+    // Mid-batch target mismatch stops with execution: partial and preserves session.
+    const state: NativeWindowState = {
+      frontmost: { appName: 'Safari', pid: 411, focusedHandle: '1' },
+      windows: [{ handle: '1', pid: 411, appName: 'Safari', x: 0, y: 0, width: 1000, height: 800 }],
+    };
+    vi.mocked(t.native.windows).mockResolvedValueOnce(state);
+    const shot = (await t.handle({
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'b-2',
+      sequence: 3,
+      ttlMs: 10000,
+      action: { kind: 'screenshot', inline: true, saveAsset: false },
+    })) as { result: { windows: { windowId: string }[] } };
+    const winId = shot.result.windows[0].windowId;
+    vi.mocked(t.native.input).mockImplementationOnce(async (_a, _d, check, _sig, _lay, target) => {
+      await target?.({ x: 10, y: 10 });
+      check(true);
+    });
+    vi.mocked(t.native.input).mockImplementationOnce(async (_a, _d, _check, _sig, _lay, target) => {
+      await target?.();
+    });
+    vi.mocked(t.native.windows)
+      .mockResolvedValueOnce(state)
+      .mockResolvedValueOnce({
+        frontmost: { appName: 'Finder', pid: 999, focusedHandle: '9' },
+        windows: state.windows,
+      });
+    await expect(
+      t.handle({
+        operation: 'executeCommand',
+        ...session,
+        commandId: 'b-3',
+        sequence: 4,
+        ttlMs: 30000,
+        action: {
+          kind: 'batch',
+          layoutId: list.result.layoutId,
+          windowId: winId,
+          steps: [
+            { kind: 'click', x: 10, y: 10 },
+            { kind: 'type', text: 'must-not-land' },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({
+      data: { code: 'desktop-target-mismatch', reason: 'not_frontmost', execution: 'partial' },
+    });
+    // Session stays active after recoverable target mismatch.
+    await expect(
+      t.handle({
+        operation: 'executeCommand',
+        ...session,
+        commandId: 'b-4',
+        sequence: 5,
+        ttlMs: 10000,
+        action: { kind: 'listDisplay' },
+      }),
+    ).resolves.toMatchObject({ result: { layoutId: list.result.layoutId } });
+    await t.executor.invalidate('agent_end');
+  });
+
+  it('dispatches uiTree and semantic AX actions and enforces compound single-IPC native input with cancel', async () => {
+    const t = setup();
+    t.native.uiTree = vi.fn(async () => ({
+      handle: '42',
+      pid: 411,
+      appName: 'Notes',
+      title: 'Draft',
+      nodes: [{ elementId: 'el-1', role: 'AXTextField', label: 'Title', enabled: true, depth: 2 }],
+      truncated: false,
+    }));
+    t.native.clickElement = vi.fn(async () => ({ ok: true as const, method: 'ax' as const }));
+    t.native.setValue = vi.fn(async () => ({ ok: true as const }));
+    t.native.pressMenu = vi.fn(async () => ({ ok: true as const }));
+    await t.activate();
+
+    const tree = (await t.handle({
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'ax-1',
+      sequence: 1,
+      ttlMs: 10000,
+      action: { kind: 'uiTree', maxDepth: 6, interactiveOnly: true },
+    })) as { result: { windowId: string; appName: string; nodes: { elementId: string }[] } };
+    expect(tree.result.appName).toBe('Notes');
+    expect(tree.result.nodes[0].elementId).toBe('el-1');
+
+    await expect(
+      t.handle({
+        operation: 'executeCommand',
+        ...session,
+        commandId: 'ax-2',
+        sequence: 2,
+        ttlMs: 10000,
+        action: { kind: 'clickElement', elementId: 'el-1' },
+      }),
+    ).resolves.toMatchObject({ result: { ok: true, method: 'ax' } });
+    await expect(
+      t.handle({
+        operation: 'executeCommand',
+        ...session,
+        commandId: 'ax-3',
+        sequence: 3,
+        ttlMs: 10000,
+        action: { kind: 'setValue', elementId: 'el-1', value: 'Hello' },
+      }),
+    ).resolves.toMatchObject({ result: { ok: true } });
+    await expect(
+      t.handle({
+        operation: 'executeCommand',
+        ...session,
+        commandId: 'ax-4',
+        sequence: 4,
+        ttlMs: 10000,
+        action: { kind: 'pressMenu', path: ['File', 'Save'] },
+      }),
+    ).resolves.toMatchObject({ result: { ok: true } });
+    await t.executor.invalidate('agent_end');
+
+    // Compound native adapter collapses 100-char type, click, drag, and keypress into 1 IPC each.
+    const ops: string[] = [];
+    const cancel = vi.fn();
+    const request = vi.fn(async (op: string) => {
+      ops.push(op);
+      return { ok: true };
+    });
+    const adapter = new DesktopNativeAdapter(request, { cancel, compoundInput: true });
+    const abort = new AbortController();
+    await adapter.input(
+      { kind: 'type', text: 'a'.repeat(100) },
+      undefined,
+      () => {},
+      abort.signal,
+      undefined,
+      undefined,
+      411,
+    );
+    await adapter.input(
+      { kind: 'click', layoutId: 'l', x: 50, y: 60, button: 'left', clickCount: 2 },
+      display,
+      () => {},
+      abort.signal,
+      [display],
+    );
+    await adapter.input(
+      { kind: 'drag', layoutId: 'l', from: { x: 1, y: 2 }, to: { x: 100, y: 200 } },
+      display,
+      () => {},
+      abort.signal,
+      [display],
+    );
+    await adapter.input(
+      { kind: 'keypress', key: 's', modifiers: ['Meta'] },
+      undefined,
+      () => {},
+      abort.signal,
+    );
+    expect(ops).toEqual(['typeText', 'click', 'drag', 'keypress']);
+    expect(request).toHaveBeenCalledWith('typeText', { text: 'a'.repeat(100), targetPid: 411 });
+  });
+});

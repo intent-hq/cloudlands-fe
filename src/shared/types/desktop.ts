@@ -73,32 +73,137 @@ export interface DesktopPermissionChangedEvent {
   permission: DesktopPermissionState;
 }
 type DesktopModifier = 'Shift' | 'Control' | 'Alt' | 'Meta';
-interface DesktopPoint {
+export interface DesktopExecutorCapabilities {
+  executeCommand?: boolean;
+  batch?: boolean;
+  inlineScreenshot?: boolean;
+  uiTree?: boolean;
+  semanticActions?: boolean;
+  warmCapture?: boolean;
+}
+export interface DesktopTelemetry {
+  totalMs: number;
+  validateMs?: number;
+  rpcMs?: number;
+  captureMs?: number;
+  encodeMs?: number;
+  inputMs?: number;
+  assetMs?: number;
+}
+export interface DesktopPoint {
   x: number;
   y: number;
 }
-interface DesktopPosition extends DesktopPoint {
+export interface DesktopRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface DesktopCoordScaling {
+  imageWidth?: number;
+  imageHeight?: number;
+  cropOffset?: DesktopPoint;
+}
+interface DesktopPosition extends DesktopPoint, DesktopCoordScaling {
   displayId?: string;
   layoutId: string;
   windowId?: string;
 }
+export interface DesktopScreenshotOptions {
+  displayId?: string;
+  layoutId?: string;
+  maxEdge?: number;
+  format?: 'jpeg' | 'png';
+  quality?: number;
+  inline?: boolean;
+  saveAsset?: boolean;
+  cropWindowId?: string;
+  region?: DesktopRegion;
+}
+export type DesktopBatchStep =
+  | ({ kind: 'screenshot' } & DesktopScreenshotOptions)
+  | ({ kind: 'move'; displayId?: string; layoutId?: string; windowId?: string } & DesktopPoint &
+      DesktopCoordScaling)
+  | ({
+      kind: 'click';
+      displayId?: string;
+      layoutId?: string;
+      windowId?: string;
+      button?: 'left' | 'right';
+      clickCount?: 1 | 2;
+    } & DesktopPoint &
+      DesktopCoordScaling)
+  | { kind: 'type'; text: string; windowId?: string }
+  | { kind: 'keypress'; key: string; modifiers?: DesktopModifier[]; windowId?: string }
+  | ({
+      kind: 'scroll';
+      displayId?: string;
+      layoutId?: string;
+      windowId?: string;
+      deltaX: number;
+      deltaY: number;
+    } & DesktopPoint &
+      DesktopCoordScaling)
+  | ({
+      kind: 'drag';
+      displayId?: string;
+      layoutId?: string;
+      from: DesktopPoint;
+      to: DesktopPoint;
+      windowId?: string;
+    } & DesktopCoordScaling)
+  | { kind: 'focusWindow'; windowId: string }
+  | { kind: 'wait'; ms: number }
+  | {
+      kind: 'waitForChange';
+      timeoutMs?: number;
+      settleMs?: number;
+      displayId?: string;
+      layoutId?: string;
+      windowId?: string;
+    }
+  | { kind: 'clickElement'; elementId: string; windowId?: string }
+  | { kind: 'setValue'; elementId: string; value: string; windowId?: string }
+  | { kind: 'pressMenu'; path: string[]; windowId?: string };
 export type DesktopAction =
   | { kind: 'listDisplay' }
-  | { kind: 'screenshot'; displayId?: string; layoutId?: string }
+  | ({ kind: 'screenshot' } & DesktopScreenshotOptions)
   | ({ kind: 'move' } & DesktopPosition)
   | ({ kind: 'click'; button?: 'left' | 'right'; clickCount?: 1 | 2 } & DesktopPosition)
   | { kind: 'type'; text: string; windowId?: string }
   | { kind: 'keypress'; key: string; modifiers?: DesktopModifier[]; windowId?: string }
   | ({ kind: 'scroll'; deltaX: number; deltaY: number } & DesktopPosition)
-  | {
+  | ({
       kind: 'drag';
       displayId?: string;
       layoutId: string;
       from: DesktopPoint;
       to: DesktopPoint;
       windowId?: string;
+    } & DesktopCoordScaling)
+  | { kind: 'focusWindow'; windowId: string }
+  | {
+      kind: 'batch';
+      steps: DesktopBatchStep[];
+      layoutId?: string;
+      displayId?: string;
+      windowId?: string;
+      captureAfter?: boolean;
+      settleMs?: number;
+      captureOptions?: DesktopScreenshotOptions;
     }
-  | { kind: 'focusWindow'; windowId: string };
+  | {
+      kind: 'uiTree';
+      windowId?: string;
+      maxDepth?: number;
+      maxNodes?: number;
+      interactiveOnly?: boolean;
+      query?: string;
+    }
+  | { kind: 'clickElement'; elementId: string; windowId?: string }
+  | { kind: 'setValue'; elementId: string; value: string; windowId?: string }
+  | { kind: 'pressMenu'; path: string[]; windowId?: string };
 /** Application receiving keyboard input when a screenshot was taken. */
 export interface DesktopFrontmostApp {
   appName: string;
@@ -132,11 +237,54 @@ export interface DesktopDisplay {
 export interface DesktopDisplayList {
   layoutId: string;
   displays: DesktopDisplay[];
+  telemetry?: DesktopTelemetry;
+}
+export interface DesktopDisplayCapture extends DesktopDisplay {
+  mimeType: 'image/png' | 'image/jpeg';
+  assetId?: string;
+  url?: string;
+  data?: string;
+  imageWidth?: number;
+  imageHeight?: number;
+  cropOffset?: DesktopPoint;
 }
 export interface DesktopScreenshotResult {
   capturedAt: string;
   layoutId: string;
-  displays: (DesktopDisplay & { assetId: string; url: string; mimeType: 'image/png' })[];
+  displays: DesktopDisplayCapture[];
   frontmost?: DesktopFrontmostApp;
   windows: DesktopWindowMetadata[];
+  telemetry?: DesktopTelemetry;
+}
+export interface DesktopBatchResult {
+  ok: true;
+  completedSteps: number;
+  screenshot?: DesktopScreenshotResult;
+  telemetry?: DesktopTelemetry;
+}
+export interface DesktopUiTreeNode {
+  elementId: string;
+  role: string;
+  title?: string;
+  label?: string;
+  value?: string;
+  enabled: boolean;
+  focused?: boolean;
+  bounds?: DesktopRegion;
+  actions?: string[];
+  depth: number;
+}
+export interface DesktopUiTreeResult {
+  windowId: string;
+  appName: string;
+  title?: string;
+  capturedAt: string;
+  nodes: DesktopUiTreeNode[];
+  truncated: boolean;
+  telemetry?: DesktopTelemetry;
+}
+export interface DesktopClickElementResult {
+  ok: true;
+  method: 'ax' | 'coordinate';
+  telemetry?: DesktopTelemetry;
 }

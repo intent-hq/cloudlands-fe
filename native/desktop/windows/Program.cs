@@ -1,8 +1,13 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Windows.Automation;
 using Microsoft.Win32;
 
 // Private, line-delimited JSON protocol over inherited pipes. No TCP endpoint,
@@ -12,21 +17,21 @@ static class Program {
     [StructLayout(LayoutKind.Sequential)] struct Keyboard { public ushort vk,scan; public uint flags,time; public UIntPtr extra; }
     [StructLayout(LayoutKind.Explicit)] struct Union { [FieldOffset(0)] public Mouse mouse; [FieldOffset(0)] public Keyboard keyboard; }
     [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public Union value; }
-    [StructLayout(LayoutKind.Sequential)] struct Point { public int x,y; }
+    [StructLayout(LayoutKind.Sequential)] struct WinPoint { public int x,y; }
     [DllImport("user32.dll", SetLastError=true)] static extern uint SendInput(uint n, Input[] inputs, int size);
     [DllImport("user32.dll", SetLastError=true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
     [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr h,int index,StringBuilder info,uint length,out uint needed);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
-    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
-    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(WinPoint p);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out WinPoint p);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [DllImport("wtsapi32.dll")] static extern bool WTSQuerySessionInformation(IntPtr server,int session,int info,out IntPtr buffer,out int bytes);
     [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr buffer);
     [DllImport("user32.dll")] static extern short VkKeyScan(char c);
     [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h,out uint affinity);
-    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point p,uint flags);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(WinPoint p,uint flags);
     [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor,int type,out uint x,out uint y);
     [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
@@ -52,17 +57,10 @@ static class Program {
     [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool SetProp(IntPtr h,string name,IntPtr data);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetProp(IntPtr h,string name);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr RemoveProp(IntPtr h,string name);
-    // HWNDs can be recycled, even within one process. Each window is tagged once
-    // with a unique identity property; the system deletes a window's properties
-    // when it is destroyed, so a replacement reusing the HWND has no tag (or gets
-    // a new one) and can never match an old "<hwnd>.<identity>" handle. Unlike a
-    // destroy hook, this does not depend on asynchronous event delivery.
     const string IdentityProperty="IntentDesktopWindowIdentity";
     static readonly long identityNonce=(long)RandomNumberGenerator.GetInt32(1,int.MaxValue)<<31;
     static long identityCounter;
     static readonly HashSet<IntPtr> tagged=new();
-    /// Null when the identity cannot be established (UIPI blocks tagging a
-    /// higher-integrity window); such windows are listed but never targetable.
     static string? WindowIdentity(IntPtr h,bool assign) {
         var value=GetProp(h,IdentityProperty).ToInt64();
         if(value==0 && assign) {
@@ -81,26 +79,46 @@ static class Program {
     static bool owned;
     static bool cleanupFailed;
     static long lastStep;
+    static volatile bool cancelled;
     static readonly HashSet<ushort> heldKeys = new();
     static readonly HashSet<string> heldButtons = new();
     static readonly object gate = new();
+    static readonly Dictionary<string, (AutomationElement Element, int Pid)> uiElements = new();
+    static int nextElementId = 1;
+    static readonly ImageCodecInfo? jpegCodec = ImageCodecInfo.GetImageEncoders().FirstOrDefault(c => c.MimeType == "image/jpeg");
     sealed class Refusal(string code,string detail,string execution="not_started",string? reason=null) : Exception(detail) { public string Code=code; public string Execution=execution; public string? Reason=reason; }
     static Refusal Unsupported(string detail) => new("desktop-unsupported-operation",detail);
+
     static void Main() {
-        // Only this thread owns/releases the Mutex. Read on a worker so an open
-        // but silent parent pipe cannot prevent lease cleanup on the owner thread.
-        // Console.In.ReadLineAsync may execute synchronously on its synchronized
-        // reader, so Task.Run is intentional here.
+        var commands = new BlockingCollection<string>();
+        // Out-of-band reader processes `cancel` immediately so compound ops stop in <1 ms.
+        var reader = Task.Run(() => {
+            try {
+                while (true) {
+                    var line = Console.ReadLine();
+                    if (line is null) { cancelled = true; break; }
+                    if (line.Contains("\"cancel\"", StringComparison.Ordinal)) {
+                        try {
+                            using var doc = JsonDocument.Parse(line);
+                            if (doc.RootElement.TryGetProperty("operation", out var op) && op.GetString() == "cancel") {
+                                cancelled = true;
+                                continue;
+                            }
+                        } catch { }
+                    }
+                    commands.Add(line);
+                }
+            } finally {
+                commands.CompleteAdding();
+            }
+        });
         try {
-            Task<string?>? read=null;
-            while (true) {
-                read ??= Task.Run(() => Console.ReadLine());
-                if(!read.Wait(250)) {
+            while (!commands.IsCompleted) {
+                if (!commands.TryTake(out var line, 250)) {
                     lock(gate) { if(owned && Environment.TickCount64-lastStep>=15000) Release(); }
                     continue;
                 }
-                var line=read.GetAwaiter().GetResult(); read=null;
-                if(line is null) break;
+                cancelled = false;
                 long id=0;
                 try {
                     using var doc=JsonDocument.Parse(line); var p=doc.RootElement; id=p.GetProperty("id").GetInt64();
@@ -114,7 +132,17 @@ static class Program {
                     Console.WriteLine(JsonSerializer.Serialize(new { id,error }));
                 }
             }
-        } finally { lock(gate) { Release(); } }
+        } finally { lock(gate) { Release(); } try { reader.Wait(200); } catch { } }
+    }
+    static void CheckNotCancelled(bool executed=false) {
+        if (cancelled) throw new Refusal("desktop-not-active","Desktop action was cancelled",executed?"partial":"not_started");
+    }
+    static void CheckTargetPid(int? targetPid, bool executed) {
+        if (targetPid is null) return;
+        var fg = GetForegroundWindow(); uint pid = 0;
+        if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out pid);
+        if ((int)pid != targetPid.Value)
+            throw new Refusal("desktop-target-mismatch", TargetDetail, executed?"partial":"not_started", "not_frontmost");
     }
     static void Ready() {
         if(!WTSQuerySessionInformation(IntPtr.Zero,-1,8,out var state,out _)) { Release(); throw Unsupported("Cannot verify the interactive Windows session"); }
@@ -153,6 +181,12 @@ static class Program {
             else throw new Refusal("desktop-os-permission-required","Windows rejected native input (possibly a protected or elevated target)","unknown");
         }
     }
+    static void SendBatch(Input[] inputs) {
+        if(inputs.Length==0) return;
+        Ready();
+        if(SendInput((uint)inputs.Length,inputs,Marshal.SizeOf<Input>())!=(uint)inputs.Length)
+            throw new Refusal("desktop-os-permission-required","Windows rejected native input (possibly a protected or elevated target)","unknown");
+    }
     static void MouseEvent(uint flags,uint data=0,bool cleanup=false) => Send(new Input {type=0,value=new Union {mouse=new Mouse {flags=flags,data=data}}},cleanup);
     static void Key(ushort key,bool down,bool cleanup=false) {
         uint extended=key is 0x21 or 0x22 or 0x23 or 0x24 or 0x25 or 0x26 or 0x27 or 0x28 or 0x2D or 0x2E or 0x5B ? 1u : 0u;
@@ -166,8 +200,8 @@ static class Program {
         if(key.Length==1) { short v=VkKeyScan(key[0]); if(v!=-1 && (v>>8)==0) return (ushort)(v&255); }
         throw Unsupported("This key has no unambiguous mapping in the active keyboard layout; use type for text");
     }
-    static object[] Layout() => Screen.AllScreens.OrderBy(s=>s.DeviceName,StringComparer.Ordinal).Select(s => {
-        var r=s.Bounds; var monitor=MonitorFromPoint(new Point{x=r.X,y=r.Y},2);
+    static object[] Layout() => System.Windows.Forms.Screen.AllScreens.OrderBy(s=>s.DeviceName,StringComparer.Ordinal).Select(s => {
+        var r=s.Bounds; var monitor=MonitorFromPoint(new WinPoint{x=r.X,y=r.Y},2);
         if(GetDpiForMonitor(monitor,0,out uint dpi,out _)!=0) throw Unsupported("Monitor scaling could not be read");
         return (object)new {displayId=s.DeviceName,width=r.Width,height=r.Height,originX=r.X,originY=r.Y,scaleFactor=dpi/96.0};
     }).ToArray();
@@ -180,9 +214,6 @@ static class Program {
     static readonly HashSet<string> shellClasses=new(StringComparer.Ordinal){"Progman","WorkerW","Shell_TrayWnd","Shell_SecondaryTrayWnd"};
     static HashSet<long> Exclusions(JsonElement p) =>
         p.TryGetProperty("excludedWindows",out var e) ? e.EnumerateArray().Select(x=>long.TryParse(x.GetString(),out var v)?v:0).ToHashSet() : new();
-    // Eligible: visible top-level app windows on this virtual desktop. Excludes
-    // minimized, cloaked (other virtual desktop or hidden UWP), tool/no-activate
-    // popups, shell surfaces, fully transparent layered windows and Intent's overlay.
     static bool Eligible(IntPtr h,HashSet<long> excluded,out Rect frame) {
         frame=default;
         if(excluded.Contains(h.ToInt64()) || !IsWindowVisible(h) || IsIconic(h)) return false;
@@ -198,15 +229,15 @@ static class Program {
     static List<IntPtr> TopLevelWindows() {
         var list=new List<IntPtr>();
         if(!EnumWindows((h,_)=>{ list.Add(h); return true; },IntPtr.Zero)) throw new Refusal("desktop-execution-failed","Window enumeration failed");
-        return list; // Z-order, topmost first.
+        return list;
     }
     static string AppName(uint pid,Dictionary<uint,string> cache) {
         if(cache.TryGetValue(pid,out var cached)) return cached;
         var name="Unknown application";
         try {
-            using var process=System.Diagnostics.Process.GetProcessById((int)pid);
+            using var process=Process.GetProcessById((int)pid);
             try { var description=process.MainModule?.FileVersionInfo.FileDescription; name=string.IsNullOrWhiteSpace(description)?process.ProcessName:description; }
-            catch { name=process.ProcessName; } // elevated or protected process
+            catch { name=process.ProcessName; }
         } catch { }
         return cache[pid]=string.IsNullOrWhiteSpace(name)?"Unknown application":name;
     }
@@ -225,7 +256,6 @@ static class Program {
             if(!Eligible(h,excluded,out var r)) continue;
             GetWindowThreadProcessId(h,out uint pid);
             if(pid==0) continue;
-            // PerMonitorV2: DWM frame bounds are physical virtual-desktop pixels.
             var entry=new Dictionary<string,object>{["handle"]=WindowHandle(h),["pid"]=(int)pid,["appName"]=AppName(pid,names),
                 ["x"]=r.left-ox,["y"]=r.top-oy,["width"]=r.right-r.left,["height"]=r.bottom-r.top};
             int length=GetWindowTextLength(h);
@@ -240,8 +270,6 @@ static class Program {
         }
         return result;
     }
-    // Activation only: never synthesizes input (no Alt-key foreground-lock trick).
-    // Windows may decline; the executor verifies the outcome with a new snapshot.
     static void FocusWindow(JsonElement p) {
         var handle=p.GetProperty("handle").GetString() ?? "";
         var h=new IntPtr(long.TryParse(handle.Split('.')[0],out var v)?v:0);
@@ -249,14 +277,169 @@ static class Program {
         if(h!=IntPtr.Zero && IsWindow(h)) GetWindowThreadProcessId(h,out owner);
         if(owner==0 || owner!=pid || WindowIdentity(h,false)!=handle || !Eligible(h,Exclusions(p),out _)) throw new Refusal("desktop-target-mismatch",TargetDetail,"not_started","window_unavailable");
         SetForegroundWindow(h); BringWindowToTop(h);
-        for(int i=0;i<20 && GetForegroundWindow()!=h;i++) Thread.Sleep(50);
+        for(int i=0;i<40 && GetForegroundWindow()!=h;i++) { CheckNotCancelled(true); Thread.Sleep(25); }
+    }
+    static void MoveTo(JsonElement d, double xCoord, double yCoord) {
+        var screen=System.Windows.Forms.Screen.AllScreens.SingleOrDefault(s=>s.DeviceName==d.GetProperty("displayId").GetString()) ?? throw new Refusal("desktop-stale-layout","Display disconnected");
+        var r=screen.Bounds;
+        if(r.Width!=d.GetProperty("width").GetInt32()||r.Height!=d.GetProperty("height").GetInt32()||r.X!=d.GetProperty("originX").GetInt32()||r.Y!=d.GetProperty("originY").GetInt32()) throw new Refusal("desktop-stale-layout","Display geometry changed");
+        int x=r.X+(int)Math.Round(xCoord),y=r.Y+(int)Math.Round(yCoord);
+        if(!r.Contains(x,y)) throw Unsupported("Pointer is outside display");
+        Target(WindowFromPoint(new WinPoint{x=x,y=y}));
+        int vx=GetSystemMetrics(76),vy=GetSystemMetrics(77),vw=GetSystemMetrics(78),vh=GetSystemMetrics(79);
+        Send(new Input {type=0,value=new Union {mouse=new Mouse {x=(int)Math.Round((x-vx)*65535.0/(vw-1)),y=(int)Math.Round((y-vy)*65535.0/(vh-1)),flags=0xC001}}});
+    }
+    static ulong StrideHashBitmap(Bitmap bmp) {
+        var data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try {
+            int total = Math.Abs(data.Stride) * bmp.Height;
+            int step = Math.Max(4, total / 1024);
+            ulong hash = 14695981039346656037UL;
+            for (int i = 0; i + 4 <= total; i += step) {
+                uint v = unchecked((uint)Marshal.ReadInt32(data.Scan0, i));
+                hash ^= v;
+                hash *= 1099511628211UL;
+            }
+            return hash;
+        } finally {
+            bmp.UnlockBits(data);
+        }
+    }
+    static Bitmap CaptureScreenBitmap(int x, int y, int w, int h) {
+        var bitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.CopyFromScreen(x, y, 0, 0, new System.Drawing.Size(w, h), CopyPixelOperation.SourceCopy);
+        return bitmap;
+    }
+    static Bitmap DownscaleBitmap(Bitmap src, int maxEdge) {
+        int longest = Math.Max(src.Width, src.Height);
+        if (maxEdge <= 0 || longest <= maxEdge) return src;
+        double ratio = (double)maxEdge / longest;
+        int nw = Math.Max(1, (int)Math.Round(src.Width * ratio));
+        int nh = Math.Max(1, (int)Math.Round(src.Height * ratio));
+        var dst = new Bitmap(nw, nh, PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(dst);
+        g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+        g.DrawImage(src, 0, 0, nw, nh);
+        return dst;
+    }
+    static (byte[] Bytes, string MimeType) EncodeBitmap(Bitmap bmp, string format, int quality) {
+        using var stream = new MemoryStream();
+        if (format == "jpeg" && jpegCodec is not null) {
+            using var encParams = new EncoderParameters(1);
+            encParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)Math.Clamp(quality, 1, 100));
+            bmp.Save(stream, jpegCodec, encParams);
+            return (stream.ToArray(), "image/jpeg");
+        }
+        bmp.Save(stream, ImageFormat.Png);
+        return (stream.ToArray(), "image/png");
+    }
+    static readonly HashSet<ControlType> interactiveControls = new() {
+        ControlType.Button, ControlType.CheckBox, ControlType.ComboBox, ControlType.Edit,
+        ControlType.Hyperlink, ControlType.ListItem, ControlType.MenuItem, ControlType.RadioButton,
+        ControlType.Slider, ControlType.TabItem, ControlType.TreeItem, ControlType.Text, ControlType.DataItem,
+    };
+    static object BuildUiTree(JsonElement p) {
+        var excluded = Exclusions(p);
+        int maxDepth = p.TryGetProperty("maxDepth", out var md) ? Math.Clamp(md.GetInt32(), 1, 20) : 6;
+        int maxNodes = p.TryGetProperty("maxNodes", out var mn) ? Math.Clamp(mn.GetInt32(), 1, 500) : 120;
+        bool interactiveOnly = !p.TryGetProperty("interactiveOnly", out var io) || io.GetBoolean();
+        string? query = p.TryGetProperty("query", out var q) ? q.GetString()?.Trim().ToLowerInvariant() : null;
+        IntPtr hwnd;
+        uint pid;
+        if (p.TryGetProperty("handle", out var hProp) && p.TryGetProperty("pid", out var pidProp)) {
+            var hStr = hProp.GetString() ?? "";
+            hwnd = new IntPtr(long.TryParse(hStr.Split('.')[0], out var v) ? v : 0);
+            pid = (uint)pidProp.GetInt32();
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd) || WindowIdentity(hwnd, false) != hStr || !Eligible(hwnd, excluded, out _))
+                throw new Refusal("desktop-target-mismatch", TargetDetail, "not_started", "window_unavailable");
+        } else {
+            hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero || !Eligible(hwnd, excluded, out _))
+                throw new Refusal("desktop-target-mismatch", TargetDetail, "not_started", "window_unavailable");
+            GetWindowThreadProcessId(hwnd, out pid);
+        }
+        int ox = 0, oy = 0;
+        if (p.TryGetProperty("display", out var dProp)) {
+            ox = dProp.GetProperty("originX").GetInt32();
+            oy = dProp.GetProperty("originY").GetInt32();
+        }
+        var root = AutomationElement.FromHandle(hwnd) ?? throw new Refusal("desktop-target-mismatch", TargetDetail, "not_started", "window_unavailable");
+        var nodes = new List<Dictionary<string, object>>();
+        var queue = new Queue<(AutomationElement El, int Depth)>();
+        queue.Enqueue((root, 0));
+        var sw = Stopwatch.StartNew();
+        int visited = 0;
+        int maxVisited = Math.Max(600, maxNodes * 8);
+        while (queue.Count > 0 && nodes.Count < maxNodes && visited < maxVisited && sw.ElapsedMilliseconds < 450) {
+            var (el, depth) = queue.Dequeue();
+            visited++;
+            try {
+                var cur = el.Current;
+                if (cur.IsOffscreen) continue;
+                var role = cur.ControlType.ProgrammaticName.Replace("ControlType.", "");
+                var name = cur.Name?.Trim();
+                string? val = null;
+                if (el.TryGetCurrentPattern(ValuePattern.Pattern, out var vpObj) && vpObj is ValuePattern vp) {
+                    val = vp.Current.Value;
+                    if (val is not null && val.Length > 200) val = val[..200];
+                }
+                bool isInteractive = interactiveControls.Contains(cur.ControlType);
+                bool hasText = !string.IsNullOrEmpty(name) || !string.IsNullOrEmpty(val);
+                bool matchesQuery = string.IsNullOrEmpty(query)
+                    || (name?.ToLowerInvariant().Contains(query) == true)
+                    || (val?.ToLowerInvariant().Contains(query) == true)
+                    || role.ToLowerInvariant().Contains(query);
+                if (depth > 0 && (!interactiveOnly || (isInteractive && hasText)) && matchesQuery) {
+                    var eid = $"el-{nextElementId++}";
+                    uiElements[eid] = (el, (int)pid);
+                    var node = new Dictionary<string, object> {
+                        ["elementId"] = eid,
+                        ["role"] = role,
+                        ["enabled"] = cur.IsEnabled,
+                        ["depth"] = depth,
+                    };
+                    if (!string.IsNullOrEmpty(name)) node["title"] = name.Length > 200 ? name[..200] : name;
+                    if (!string.IsNullOrEmpty(val)) node["value"] = val;
+                    if (cur.HasKeyboardFocus) node["focused"] = true;
+                    var rect = cur.BoundingRectangle;
+                    if (!rect.IsEmpty && double.IsFinite(rect.X) && rect.Width > 0 && rect.Height > 0) {
+                        node["bounds"] = new Dictionary<string, int> {
+                            ["x"] = (int)Math.Round(rect.X) - ox,
+                            ["y"] = (int)Math.Round(rect.Y) - oy,
+                            ["width"] = Math.Max(1, (int)Math.Round(rect.Width)),
+                            ["height"] = Math.Max(1, (int)Math.Round(rect.Height)),
+                        };
+                    }
+                    nodes.Add(node);
+                }
+                if (depth < maxDepth) {
+                    var child = TreeWalker.ControlViewWalker.GetFirstChild(el);
+                    while (child is not null && visited + queue.Count < maxVisited) {
+                        queue.Enqueue((child, depth + 1));
+                        child = TreeWalker.ControlViewWalker.GetNextSibling(child);
+                    }
+                }
+            } catch { }
+        }
+        var names = new Dictionary<uint, string>();
+        var res = new Dictionary<string, object> {
+            ["handle"] = WindowHandle(hwnd),
+            ["pid"] = (int)pid,
+            ["appName"] = AppName(pid, names),
+            ["nodes"] = nodes,
+            ["truncated"] = queue.Count > 0,
+        };
+        int len = GetWindowTextLength(hwnd);
+        if (len > 0) { var sb = new StringBuilder(len + 1); GetWindowText(hwnd, sb, sb.Capacity); if (sb.Length > 0) res["title"] = sb.ToString(); }
+        return res;
     }
     static void ReleaseInput() {
         foreach(var key in heldKeys.ToArray()) Key(key,false,true);
         foreach(var button in heldButtons.ToArray()) MouseEvent(button=="right"?0x10u:4u,0,true);
         heldButtons.Clear();
     }
-    static void Release() { ReleaseInput(); Untag(); if(owned) { owned=false; desktopLock?.ReleaseMutex(); } desktopLock?.Dispose(); desktopLock=null; }
+    static void Release() { ReleaseInput(); Untag(); uiElements.Clear(); if(owned) { owned=false; desktopLock?.ReleaseMutex(); } desktopLock?.Dispose(); desktopLock=null; }
     static object Run(JsonElement p) {
         var op=p.GetProperty("operation").GetString();
         if(op=="identity") {
@@ -264,8 +447,6 @@ static class Program {
             var sid=System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? throw Unsupported("User identity unavailable");
             return new {computerId=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(guid+":"+sid))).ToLowerInvariant(),computerName=Environment.MachineName,platform="windows"};
         }
-        // Lock-free and pid-only (no titles): read at session end, after release,
-        // to tell whether the user switched apps during the session.
         if(op=="foregroundContext" || op=="foregroundApp") {
             var foreground=GetForegroundWindow(); uint pid=0;
             if(foreground!=IntPtr.Zero) GetWindowThreadProcessId(foreground,out pid);
@@ -273,7 +454,7 @@ static class Program {
             if(pid==0) return result;
             result["pid"]=(int)pid;
             result["appName"]=AppName(pid,new Dictionary<uint,string>());
-            try { using var process=System.Diagnostics.Process.GetProcessById((int)pid); if(process.MainModule?.FileName is string executable) result["appId"]=executable; } catch { }
+            try { using var process=Process.GetProcessById((int)pid); if(process.MainModule?.FileName is string executable) result["appId"]=executable; } catch { }
             if(op=="foregroundApp") return result;
             result["urlStatus"]="unavailable";
             int length=GetWindowTextLength(foreground);
@@ -315,42 +496,223 @@ static class Program {
             if(current.ValueKind==JsonValueKind.Undefined) throw new Refusal("desktop-display-unavailable","The selected display is unavailable");
             if(!System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(current.GetRawText()),System.Text.Json.Nodes.JsonNode.Parse(selected.GetRawText())))
                 throw new Refusal("desktop-stale-layout","Display geometry changed");
-            var result=new List<object>();
-            foreach(var d in new[]{current}) {
-                Ready(); var e=JsonSerializer.SerializeToElement(d); int x=e.GetProperty("originX").GetInt32(),y=e.GetProperty("originY").GetInt32(),w=e.GetProperty("width").GetInt32(),h=e.GetProperty("height").GetInt32();
-                using var bitmap=new Bitmap(w,h,PixelFormat.Format32bppArgb); using(var graphics=Graphics.FromImage(bitmap)) graphics.CopyFromScreen(x,y,0,0,new Size(w,h),CopyPixelOperation.SourceCopy);
-                CheckLayout(p);
-                using var stream=new MemoryStream(); bitmap.Save(stream,ImageFormat.Png);
-                var map=JsonSerializer.Deserialize<Dictionary<string,object>>(e.GetRawText())!; map["data"]=Convert.ToBase64String(stream.ToArray()); result.Add(map);
+            string format = p.TryGetProperty("format", out var fp) ? (fp.GetString() ?? "png") : "png";
+            int quality = p.TryGetProperty("quality", out var qp) ? qp.GetInt32() : 78;
+            int maxEdge = p.TryGetProperty("maxEdge", out var mp) ? mp.GetInt32() : 0;
+            var swCap = Stopwatch.StartNew();
+            Ready();
+            int ox = current.GetProperty("originX").GetInt32(), oy = current.GetProperty("originY").GetInt32();
+            int cx = ox, cy = oy, cw = current.GetProperty("width").GetInt32(), ch = current.GetProperty("height").GetInt32();
+            Dictionary<string, int>? cropOffset = null;
+            if (p.TryGetProperty("region", out var reg)) {
+                int rx = reg.GetProperty("x").GetInt32(), ry = reg.GetProperty("y").GetInt32();
+                int rw = reg.GetProperty("width").GetInt32(), rh = reg.GetProperty("height").GetInt32();
+                cx = ox + rx; cy = oy + ry; cw = rw; ch = rh;
+                cropOffset = new Dictionary<string, int> { ["x"] = rx, ["y"] = ry };
             }
-            return result;
+            using var raw = CaptureScreenBitmap(cx, cy, cw, ch);
+            CheckLayout(p);
+            long captureMs = swCap.ElapsedMilliseconds;
+            var swEnc = Stopwatch.StartNew();
+            Bitmap scaled = DownscaleBitmap(raw, maxEdge);
+            try {
+                var (bytes, mimeType) = EncodeBitmap(scaled, format, quality);
+                long encodeMs = swEnc.ElapsedMilliseconds;
+                var map=JsonSerializer.Deserialize<Dictionary<string,object>>(current.GetRawText())!;
+                map["data"]=Convert.ToBase64String(bytes);
+                map["mimeType"]=mimeType;
+                map["imageWidth"]=scaled.Width;
+                map["imageHeight"]=scaled.Height;
+                map["captureMs"]=captureMs;
+                map["encodeMs"]=encodeMs;
+                if (cropOffset is not null) map["cropOffset"]=cropOffset;
+                return new object[] { map };
+            } finally {
+                if (!ReferenceEquals(scaled, raw)) scaled.Dispose();
+            }
+        }
+        if (op == "waitForChange") {
+            var selected = p.GetProperty("display");
+            int ox = selected.GetProperty("originX").GetInt32(), oy = selected.GetProperty("originY").GetInt32();
+            int w = selected.GetProperty("width").GetInt32(), h = selected.GetProperty("height").GetInt32();
+            int timeoutMs = p.TryGetProperty("timeoutMs", out var tp) ? Math.Clamp(tp.GetInt32(), 50, 5000) : 2000;
+            int settleMs = p.TryGetProperty("settleMs", out var sp) ? Math.Clamp(sp.GetInt32(), 0, 2000) : 120;
+            var sw = Stopwatch.StartNew();
+            ulong initialHash;
+            using (var initBmp = CaptureScreenBitmap(ox, oy, w, h)) initialHash = StrideHashBitmap(initBmp);
+            ulong lastHash = initialHash;
+            long lastChangeMs = 0;
+            bool changed = false;
+            while (sw.ElapsedMilliseconds < timeoutMs) {
+                CheckNotCancelled(true);
+                Ready();
+                Thread.Sleep(40);
+                ulong currentHash;
+                using (var curBmp = CaptureScreenBitmap(ox, oy, w, h)) currentHash = StrideHashBitmap(curBmp);
+                if (currentHash != initialHash) changed = true;
+                if (currentHash != lastHash) {
+                    lastHash = currentHash;
+                    lastChangeMs = sw.ElapsedMilliseconds;
+                } else if (changed && sw.ElapsedMilliseconds - lastChangeMs >= settleMs) {
+                    return new { changed = true, settledMs = sw.ElapsedMilliseconds };
+                }
+            }
+            return new { changed, settledMs = sw.ElapsedMilliseconds };
         }
         if(op=="move") {
-            var d=p.GetProperty("display"); var screen=Screen.AllScreens.SingleOrDefault(s=>s.DeviceName==d.GetProperty("displayId").GetString()) ?? throw new Refusal("desktop-stale-layout","Display disconnected");
-            var r=screen.Bounds;
             CheckLayout(p);
-            if(r.Width!=d.GetProperty("width").GetInt32()||r.Height!=d.GetProperty("height").GetInt32()||r.X!=d.GetProperty("originX").GetInt32()||r.Y!=d.GetProperty("originY").GetInt32()) throw new Refusal("desktop-stale-layout","Display geometry changed");
-            int x=r.X+(int)p.GetProperty("x").GetDouble(),y=r.Y+(int)p.GetProperty("y").GetDouble();
-            if(!r.Contains(x,y)) throw Unsupported("Pointer is outside display"); Target(WindowFromPoint(new Point{x=x,y=y}));
-            int vx=GetSystemMetrics(76),vy=GetSystemMetrics(77),vw=GetSystemMetrics(78),vh=GetSystemMetrics(79);
-            Send(new Input {type=0,value=new Union {mouse=new Mouse {x=(int)Math.Round((x-vx)*65535.0/(vw-1)),y=(int)Math.Round((y-vy)*65535.0/(vh-1)),flags=0xC001}}});
+            MoveTo(p.GetProperty("display"), p.GetProperty("x").GetDouble(), p.GetProperty("y").GetDouble());
+        } else if (op == "click") {
+            int? targetPid = p.TryGetProperty("targetPid", out var tp) ? tp.GetInt32() : null;
+            CheckTargetPid(targetPid, false);
+            CheckNotCancelled(false);
+            var btn = p.TryGetProperty("button", out var bp) ? (bp.GetString() ?? "left") : "left";
+            int count = p.TryGetProperty("clickCount", out var cp) ? Math.Clamp(cp.GetInt32(), 1, 2) : 1;
+            try {
+                MoveTo(p.GetProperty("display"), p.GetProperty("x").GetDouble(), p.GetProperty("y").GetDouble());
+                for (int i = 1; i <= count; i++) {
+                    CheckNotCancelled(i > 1);
+                    MouseEvent(btn=="right"?8u:2u); heldButtons.Add(btn);
+                    MouseEvent(btn=="right"?16u:4u); heldButtons.Remove(btn);
+                }
+            } finally { ReleaseInput(); }
+        } else if (op == "drag") {
+            int? targetPid = p.TryGetProperty("targetPid", out var tp) ? tp.GetInt32() : null;
+            CheckTargetPid(targetPid, false);
+            CheckNotCancelled(false);
+            var d = p.GetProperty("display");
+            var from = p.GetProperty("from"); var to = p.GetProperty("to");
+            double fx = from.GetProperty("x").GetDouble(), fy = from.GetProperty("y").GetDouble();
+            double tx = to.GetProperty("x").GetDouble(), ty = to.GetProperty("y").GetDouble();
+            int steps = p.TryGetProperty("steps", out var sp) ? Math.Clamp(sp.GetInt32(), 2, 30) : 12;
+            try {
+                MoveTo(d, fx, fy);
+                MouseEvent(2u); heldButtons.Add("left");
+                for (int i = 1; i <= steps; i++) {
+                    CheckNotCancelled(true);
+                    double t = (double)i / steps;
+                    MoveTo(d, fx + (tx - fx) * t, fy + (ty - fy) * t);
+                    Thread.Sleep(4);
+                }
+                MouseEvent(4u); heldButtons.Remove("left");
+            } finally { ReleaseInput(); }
         } else if(op=="button") {
             GetCursorPos(out var cursor); Target(WindowFromPoint(cursor));
             var button=p.GetProperty("button").GetString()!; bool down=p.GetProperty("down").GetBoolean();
             MouseEvent(button=="right"?(down?8u:16u):(down?2u:4u)); if(down) heldButtons.Add(button); else heldButtons.Remove(button);
         } else if(op=="key" || op=="validateKey") {
             Target(GetForegroundWindow()); var key=Mapping(p.GetProperty("key").GetString()!); if(op=="key") Key(key,p.GetProperty("down").GetBoolean());
+        } else if (op == "keypress") {
+            int? targetPid = p.TryGetProperty("targetPid", out var tp) ? tp.GetInt32() : null;
+            Target(GetForegroundWindow());
+            var mainKey = Mapping(p.GetProperty("key").GetString()!);
+            var mods = p.TryGetProperty("modifiers", out var mp)
+                ? mp.EnumerateArray().Select(m => Mapping(m.GetString()!)).ToArray()
+                : Array.Empty<ushort>();
+            CheckTargetPid(targetPid, false);
+            CheckNotCancelled(false);
+            try {
+                foreach (var m in mods) Key(m, true);
+                if (mods.Length > 0) CheckTargetPid(targetPid, true);
+                CheckNotCancelled(mods.Length > 0);
+                Key(mainKey, true);
+                Key(mainKey, false);
+                foreach (var m in mods.Reverse()) Key(m, false);
+            } finally { ReleaseInput(); }
         } else if(op=="text") {
             Target(GetForegroundWindow());
             foreach(char c in p.GetProperty("text").GetString()!) {
                 Send(new Input {type=1,value=new Union {keyboard=new Keyboard {scan=c,flags=4}}});
                 Send(new Input {type=1,value=new Union {keyboard=new Keyboard {scan=c,flags=6}}});
             }
+        } else if (op == "typeText") {
+            int? targetPid = p.TryGetProperty("targetPid", out var tp) ? tp.GetInt32() : null;
+            var text = p.GetProperty("text").GetString()!;
+            bool injected = false;
+            const int chunkSize = 16;
+            for (int i = 0; i < text.Length; i += chunkSize) {
+                CheckNotCancelled(injected);
+                CheckTargetPid(targetPid, injected);
+                Target(GetForegroundWindow());
+                int len = Math.Min(chunkSize, text.Length - i);
+                var batch = new Input[len * 2];
+                for (int j = 0; j < len; j++) {
+                    char c = text[i + j];
+                    batch[j * 2] = new Input { type = 1, value = new Union { keyboard = new Keyboard { scan = c, flags = 4 } } };
+                    batch[j * 2 + 1] = new Input { type = 1, value = new Union { keyboard = new Keyboard { scan = c, flags = 6 } } };
+                }
+                SendBatch(batch);
+                injected = true;
+            }
         } else if(op=="scroll") {
             GetCursorPos(out var cursor); Target(WindowFromPoint(cursor));
-            // Windows wheel units are 120 per detent. Preserve fractional deltas
-            // across calls (one detent conventionally scrolls 3 x 16px lines).
             Wheel(p.GetProperty("deltaX").GetDouble(),true); Wheel(-p.GetProperty("deltaY").GetDouble(),false);
+        } else if (op == "uiTree") {
+            return BuildUiTree(p);
+        } else if (op == "clickElement") {
+            var eid = p.GetProperty("elementId").GetString() ?? "";
+            if (!uiElements.TryGetValue(eid, out var entry))
+                throw new Refusal("desktop-target-mismatch", TargetDetail, "not_started", "window_unavailable");
+            int? targetPid = p.TryGetProperty("targetPid", out var tp) ? tp.GetInt32() : null;
+            CheckTargetPid(targetPid, false);
+            if (entry.Element.TryGetCurrentPattern(InvokePattern.Pattern, out var invObj) && invObj is InvokePattern inv) {
+                inv.Invoke();
+                return new { ok = true, method = "ax" };
+            }
+            var rect = entry.Element.Current.BoundingRectangle;
+            if (rect.IsEmpty || !double.IsFinite(rect.X) || rect.Width <= 0 || rect.Height <= 0)
+                throw new Refusal("desktop-execution-failed", "Element cannot be invoked and has no bounds", "not_started");
+            int cx = (int)Math.Round(rect.X + rect.Width / 2.0), cy = (int)Math.Round(rect.Y + rect.Height / 2.0);
+            Target(WindowFromPoint(new WinPoint { x = cx, y = cy }));
+            int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+            try {
+                Send(new Input { type = 0, value = new Union { mouse = new Mouse { x = (int)Math.Round((cx - vx) * 65535.0 / (vw - 1)), y = (int)Math.Round((cy - vy) * 65535.0 / (vh - 1)), flags = 0xC001 } } });
+                MouseEvent(2u); heldButtons.Add("left");
+                MouseEvent(4u); heldButtons.Remove("left");
+            } finally { ReleaseInput(); }
+            return new { ok = true, method = "coordinate" };
+        } else if (op == "setValue") {
+            var eid = p.GetProperty("elementId").GetString() ?? "";
+            var val = p.GetProperty("value").GetString() ?? "";
+            if (!uiElements.TryGetValue(eid, out var entry))
+                throw new Refusal("desktop-target-mismatch", TargetDetail, "not_started", "window_unavailable");
+            int? targetPid = p.TryGetProperty("targetPid", out var tp) ? tp.GetInt32() : null;
+            CheckTargetPid(targetPid, false);
+            if (entry.Element.TryGetCurrentPattern(ValuePattern.Pattern, out var vpObj) && vpObj is ValuePattern vp && !vp.Current.IsReadOnly) {
+                vp.SetValue(val);
+            } else {
+                throw new Refusal("desktop-execution-failed", "Element value is not directly settable via UI Automation", "not_started");
+            }
+        } else if (op == "pressMenu") {
+            var path = p.GetProperty("path").EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
+            int? targetPid = p.TryGetProperty("targetPid", out var tp) ? tp.GetInt32() : null;
+            CheckTargetPid(targetPid, false);
+            var fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) throw new Refusal("desktop-target-mismatch", TargetDetail, "not_started", "window_unavailable");
+            var root = AutomationElement.FromHandle(fg) ?? throw new Refusal("desktop-execution-failed", "Application window unavailable", "not_started");
+            AutomationElement current = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuBar))
+                ?? throw new Refusal("desktop-execution-failed", "Application menu bar is unavailable", "not_started");
+            AutomationElement? matched = null;
+            foreach (var seg in path) {
+                var needle = seg.Trim().ToLowerInvariant();
+                var items = current.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem));
+                AutomationElement? found = null;
+                for (int i = 0; i < items.Count; i++) {
+                    if (items[i].Current.Name?.Trim().ToLowerInvariant() == needle) { found = items[i]; break; }
+                }
+                if (found is null) throw new Refusal("desktop-execution-failed", $"Menu item '{seg}' not found", "not_started");
+                matched = found;
+                if (found.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expObj) && expObj is ExpandCollapsePattern exp) {
+                    exp.Expand();
+                    Thread.Sleep(30);
+                }
+                current = found;
+            }
+            if (matched is not null && matched.TryGetCurrentPattern(InvokePattern.Pattern, out var invObj) && invObj is InvokePattern inv) {
+                inv.Invoke();
+            } else {
+                throw new Refusal("desktop-execution-failed", "Menu item could not be triggered", "not_started");
+            }
         } else throw Unsupported("Unknown helper operation");
         return new {ok=true};
     }

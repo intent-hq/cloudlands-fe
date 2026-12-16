@@ -10,7 +10,12 @@ import type {
   DesktopOsChecklist,
   DesktopTargetMismatchReason,
 } from '../../../shared/types/desktop';
-import type { DesktopNative, DesktopTargetCheck } from './desktop-executor';
+import type {
+  DesktopNative,
+  DesktopTargetCheck,
+  NativeCaptureOptions,
+  NativeUiTreeResult,
+} from './desktop-executor';
 import { desktopFailure } from './desktop-validation';
 import { nativeWindowStateSchema, type NativeWindowState } from './desktop-windows';
 import { ReverseRpcHandlerError } from '../../backend/main/json-rpc-client';
@@ -23,6 +28,50 @@ const displaySchema = z
     originX: z.number().int(),
     originY: z.number().int(),
     scaleFactor: z.number().finite().positive(),
+  })
+  .strict();
+const captureResultSchema = displaySchema.extend({
+  data: z.string().min(1),
+  mimeType: z.enum(['image/png', 'image/jpeg']).optional(),
+  imageWidth: z.number().int().positive().optional(),
+  imageHeight: z.number().int().positive().optional(),
+  cropOffset: z
+    .object({ x: z.number().int().nonnegative(), y: z.number().int().nonnegative() })
+    .strict()
+    .optional(),
+  captureMs: z.number().finite().nonnegative().optional(),
+  encodeMs: z.number().finite().nonnegative().optional(),
+});
+const uiTreeNodeSchema = z
+  .object({
+    elementId: z.string().min(1),
+    role: z.string().min(1),
+    title: z.string().optional(),
+    label: z.string().optional(),
+    value: z.string().optional(),
+    enabled: z.boolean(),
+    focused: z.boolean().optional(),
+    bounds: z
+      .object({
+        x: z.number().finite(),
+        y: z.number().finite(),
+        width: z.number().finite().nonnegative(),
+        height: z.number().finite().nonnegative(),
+      })
+      .strict()
+      .optional(),
+    actions: z.array(z.string().min(1)).optional(),
+    depth: z.number().int().nonnegative(),
+  })
+  .strict();
+const uiTreeResultSchema = z
+  .object({
+    handle: z.string().min(1),
+    pid: z.number().int().positive(),
+    appName: z.string().min(1),
+    title: z.string().optional(),
+    nodes: z.array(uiTreeNodeSchema),
+    truncated: z.boolean(),
   })
   .strict();
 export type NativeRequest = (
@@ -52,11 +101,19 @@ export function desktopNativeAvailable(): boolean {
 // Permission requests and execution share the same signed child and its lifetime.
 let nativeAdapter: DesktopNativeAdapter | undefined;
 export function getDesktopNativeAdapter(): DesktopNativeAdapter {
-  return (nativeAdapter ??= new DesktopNativeAdapter(new DesktopHelperTransport().request));
+  if (!nativeAdapter) {
+    const transport = new DesktopHelperTransport();
+    nativeAdapter = new DesktopNativeAdapter(transport.request, {
+      cancel: transport.cancel,
+      compoundInput: true,
+    });
+  }
+  return nativeAdapter;
 }
 
 /** Private stdin/stdout protocol: never accept native operations directly from RPC.
- * One bounded OS step per request lets main invalidate between every down/up. */
+ * Compound native steps honor an out-of-band atomic `cancel` signal so Stop still
+ * interrupts between sub-steps without paying per-character IPC round-trips. */
 class DesktopHelperTransport {
   private child?: ChildProcessWithoutNullStreams;
   private sequence = 0;
@@ -68,6 +125,15 @@ class DesktopHelperTransport {
       timer: ReturnType<typeof setTimeout>;
     }
   >();
+  cancel = (): void => {
+    const child = this.child;
+    if (!child || child.killed || child.stdin.destroyed) return;
+    try {
+      child.stdin.write(JSON.stringify({ id: 0, operation: 'cancel' }) + '\n');
+    } catch {
+      // Best-effort out-of-band interrupt; EOF/release handles fallback.
+    }
+  };
   request: NativeRequest = async (operation, params = {}) => {
     if (!this.child) this.launch();
     const child = this.child;
@@ -79,7 +145,7 @@ class DesktopHelperTransport {
       );
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.fail(), 9000);
+      const timer = setTimeout(() => this.fail(), 29000);
       this.pending.set(id, { resolve, reject, timer });
       child.stdin.write(JSON.stringify({ id, operation, ...params }) + '\n', (error) => {
         if (error) this.fail();
@@ -264,7 +330,15 @@ export class DesktopNativeAdapter implements DesktopNative {
       await this.request('requestPermissions', { computerId, requestId }),
     );
   }
-  constructor(private readonly request: NativeRequest) {}
+  private readonly cancelSignal?: () => void;
+  private readonly compoundInput: boolean;
+  constructor(
+    private readonly request: NativeRequest,
+    options?: { cancel?: () => void; compoundInput?: boolean },
+  ) {
+    this.cancelSignal = options?.cancel;
+    this.compoundInput = options?.compoundInput ?? false;
+  }
   async identity() {
     return z
       .object({
@@ -363,14 +437,132 @@ export class DesktopNativeAdapter implements DesktopNative {
     signal: AbortSignal,
     display: DesktopDisplay,
     layout: DesktopDisplay[],
+    options?: NativeCaptureOptions,
   ) {
     signal.throwIfAborted();
-    const result = z
-      .array(displaySchema.extend({ data: z.string().min(1) }))
-      .min(1)
-      .parse(await this.request('capture', { excludedWindows, display, layout }));
+    const onAbort = () => this.cancelSignal?.();
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const result = z
+        .array(captureResultSchema)
+        .min(1)
+        .parse(
+          await this.request('capture', {
+            excludedWindows,
+            display,
+            layout,
+            ...(options?.format ? { format: options.format } : {}),
+            ...(options?.quality !== undefined ? { quality: options.quality } : {}),
+            ...(options?.maxEdge !== undefined ? { maxEdge: options.maxEdge } : {}),
+            ...(options?.region ? { region: options.region } : {}),
+          }),
+        );
+      signal.throwIfAborted();
+      return result;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+  async waitForChange(
+    excludedWindows: string[],
+    signal: AbortSignal,
+    display: DesktopDisplay,
+    options: { timeoutMs: number; settleMs: number },
+  ): Promise<{ changed: boolean; settledMs: number }> {
     signal.throwIfAborted();
-    return result;
+    const onAbort = () => this.cancelSignal?.();
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const result = z
+        .object({ changed: z.boolean(), settledMs: z.number().finite().nonnegative() })
+        .strict()
+        .parse(
+          await this.request('waitForChange', {
+            excludedWindows,
+            display,
+            timeoutMs: options.timeoutMs,
+            settleMs: options.settleMs,
+          }),
+        );
+      signal.throwIfAborted();
+      return result;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+  async uiTree(
+    window: { handle: string; pid: number } | undefined,
+    excludedWindows: string[],
+    options: { maxDepth?: number; maxNodes?: number; interactiveOnly?: boolean; query?: string },
+    display?: DesktopDisplay,
+  ): Promise<NativeUiTreeResult> {
+    return uiTreeResultSchema.parse(
+      await this.request('uiTree', {
+        excludedWindows,
+        ...(window ? { handle: window.handle, pid: window.pid } : {}),
+        ...(display ? { display } : {}),
+        ...(options.maxDepth !== undefined ? { maxDepth: options.maxDepth } : {}),
+        ...(options.maxNodes !== undefined ? { maxNodes: options.maxNodes } : {}),
+        ...(options.interactiveOnly !== undefined
+          ? { interactiveOnly: options.interactiveOnly }
+          : {}),
+        ...(options.query !== undefined ? { query: options.query } : {}),
+      }),
+    );
+  }
+  async clickElement(
+    params: { elementId: string; targetPid?: number },
+    signal: AbortSignal,
+  ): Promise<{ ok: true; method: 'ax' | 'coordinate' }> {
+    signal.throwIfAborted();
+    const onAbort = () => this.cancelSignal?.();
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const result = z
+        .object({ ok: z.literal(true), method: z.enum(['ax', 'coordinate']) })
+        .strict()
+        .parse(await this.request('clickElement', params));
+      signal.throwIfAborted();
+      return result;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+  async setValue(
+    params: { elementId: string; value: string; targetPid?: number },
+    signal: AbortSignal,
+  ): Promise<{ ok: true }> {
+    signal.throwIfAborted();
+    const onAbort = () => this.cancelSignal?.();
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const result = z
+        .object({ ok: z.literal(true) })
+        .strict()
+        .parse(await this.request('setValue', params));
+      signal.throwIfAborted();
+      return result;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+  async pressMenu(
+    params: { path: string[]; targetPid?: number },
+    signal: AbortSignal,
+  ): Promise<{ ok: true }> {
+    signal.throwIfAborted();
+    const onAbort = () => this.cancelSignal?.();
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const result = z
+        .object({ ok: z.literal(true) })
+        .strict()
+        .parse(await this.request('pressMenu', params));
+      signal.throwIfAborted();
+      return result;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
   }
   async input(
     action: DesktopAction,
@@ -379,8 +571,12 @@ export class DesktopNativeAdapter implements DesktopNative {
     signal: AbortSignal,
     layout?: DesktopDisplay[],
     target?: DesktopTargetCheck,
+    targetPid?: number,
   ): Promise<void> {
     let completedInput = false;
+    let failed = false;
+    const onAbort = () => this.cancelSignal?.();
+    signal.addEventListener('abort', onAbort, { once: true });
     // Window-target check (contract: before the first native input, before each
     // later typed scalar, before the keypress key-down and the drag press).
     const aim = async (point?: { x: number; y: number }) => {
@@ -409,23 +605,44 @@ export class DesktopNativeAdapter implements DesktopNative {
           break;
         case 'click':
           await aim(action);
-          await move(action.x, action.y);
-          for (let i = 1; i <= (action.clickCount ?? 1); i++) {
-            await step('button', { button: action.button ?? 'left', down: true, clickCount: i });
-            await step('button', { button: action.button ?? 'left', down: false, clickCount: i });
+          if (this.compoundInput) {
+            await step('click', {
+              display,
+              x: action.x,
+              y: action.y,
+              button: action.button ?? 'left',
+              clickCount: action.clickCount ?? 1,
+              ...(targetPid !== undefined ? { targetPid } : {}),
+            });
+          } else {
+            await move(action.x, action.y);
+            for (let i = 1; i <= (action.clickCount ?? 1); i++) {
+              await step('button', { button: action.button ?? 'left', down: true, clickCount: i });
+              await step('button', { button: action.button ?? 'left', down: false, clickCount: i });
+            }
           }
           break;
         case 'drag':
           await aim(action.from);
-          await move(action.from.x, action.from.y);
-          await aim(action.from);
-          await step('button', { button: 'left', down: true });
-          for (let i = 1; i <= 20; i++)
-            await move(
-              action.from.x + ((action.to.x - action.from.x) * i) / 20,
-              action.from.y + ((action.to.y - action.from.y) * i) / 20,
-            );
-          await step('button', { button: 'left', down: false });
+          if (this.compoundInput) {
+            await step('drag', {
+              display,
+              from: action.from,
+              to: action.to,
+              steps: 12,
+              ...(targetPid !== undefined ? { targetPid } : {}),
+            });
+          } else {
+            await move(action.from.x, action.from.y);
+            await aim(action.from);
+            await step('button', { button: 'left', down: true });
+            for (let i = 1; i <= 20; i++)
+              await move(
+                action.from.x + ((action.to.x - action.from.x) * i) / 20,
+                action.from.y + ((action.to.y - action.from.y) * i) / 20,
+              );
+            await step('button', { button: 'left', down: false });
+          }
           break;
         case 'scroll':
           await aim(action);
@@ -433,28 +650,46 @@ export class DesktopNativeAdapter implements DesktopNative {
           await step('scroll', { deltaX: action.deltaX, deltaY: action.deltaY });
           break;
         case 'type':
-          for (const scalar of action.text) {
+          if (this.compoundInput) {
             await aim();
-            await step('text', { text: scalar });
+            if (action.text.length > 0) {
+              await step('typeText', {
+                text: action.text,
+                ...(targetPid !== undefined ? { targetPid } : {}),
+              });
+            }
+          } else {
+            for (const scalar of action.text) {
+              await aim();
+              await step('text', { text: scalar });
+            }
           }
           break;
         case 'keypress':
-          // Validate mapping before holding any modifiers.
-          await step('validateKey', { key: action.key });
-          await aim();
-          for (const key of action.modifiers ?? []) await step('key', { key, down: true });
-          if (action.modifiers?.length) await aim();
-          await step('key', { key: action.key, down: true });
-          await step('key', { key: action.key, down: false });
-          for (const key of [...(action.modifiers ?? [])].reverse())
-            await step('key', { key, down: false });
+          if (this.compoundInput) {
+            await aim();
+            await step('keypress', {
+              key: action.key,
+              modifiers: action.modifiers ?? [],
+              ...(targetPid !== undefined ? { targetPid } : {}),
+            });
+          } else {
+            // Validate mapping before holding any modifiers.
+            await step('validateKey', { key: action.key });
+            await aim();
+            for (const key of action.modifiers ?? []) await step('key', { key, down: true });
+            if (action.modifiers?.length) await aim();
+            await step('key', { key: action.key, down: true });
+            await step('key', { key: action.key, down: false });
+            for (const key of [...(action.modifiers ?? [])].reverse())
+              await step('key', { key, down: false });
+          }
           break;
-        case 'listDisplay':
-        case 'screenshot':
-        case 'focusWindow':
+        default:
           throw desktopFailure('invalid-params', 'Capture is not an input step', 'not_started');
       }
     } catch (error) {
+      failed = true;
       if (completedInput && error instanceof ReverseRpcHandlerError) {
         const data = error.data as {
           code: string;
@@ -467,8 +702,9 @@ export class DesktopNativeAdapter implements DesktopNative {
       }
       throw error;
     } finally {
+      signal.removeEventListener('abort', onAbort);
       // Release is cleanup, deliberately allowed after cancellation/deadline.
-      await this.request('releaseInput');
+      if (!this.compoundInput || failed || signal.aborted) await this.request('releaseInput');
     }
   }
 }
