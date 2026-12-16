@@ -10245,5 +10245,12 @@
   "settings_views_shellTrustDetail": "Publisher: {repository}\nVersion: {version}\nCode digest: {digest}\n\nThis install or update runs code with full app privileges, including access to files, accounts, and connected machines. Only approve code you trust.",
   "settings_views_shellRestart": "Save your work, then quit and reopen Intent to fully unload the previous view. Its code may still run in open windows until you quit.",
   "settings_views_shellTrustCancel": "Cancel",
-  "settings_views_shellTrustApprove": "Trust this code"
+  "settings_views_shellTrustApprove": "Trust this code",
+  "settings_section_delegation": "Delegation",
+  "settings_delegation_description": "Applies immediately to the next delegation. Set to 0 to disable sub-agent delegation.",
+  "settings_delegation_maxDepth_label": "Max delegation depth",
+  "settings_delegation_maxDepth_ariaLabel": "Maximum sub-agent delegation depth",
+  "settings_delegation_maxDepth_invalid": "Enter a whole number between 0 and 10.",
+  "settings_delegation_maxDepth_save": "Save",
+  "settings_delegation_maxDepth_saving": "Saving…"
 }

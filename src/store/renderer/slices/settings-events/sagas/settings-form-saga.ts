@@ -40,6 +40,7 @@ const paths = {
     ...FEATURE_PATHS,
     'prMonitor.debounceSeconds',
     'agents.maxTopLevelAgents',
+    'agents.maxDelegationDepth',
     'agents.permissionPolicy',
     // Resume cost (`agentCompact: 1`); older daemons list none of these.
     'agents.resumePromptEnabled',

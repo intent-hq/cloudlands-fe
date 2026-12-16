@@ -10245,5 +10245,12 @@
   "settings_views_shellTrustDetail": "発行元: {repository}\nバージョン: {version}\nコードのダイジェスト: {digest}\n\nこのインストールまたは更新は、ファイル、アカウント、接続されたマシンへのアクセスを含む、アプリの全権限でコードを実行します。Navigatorのサンドボックス権限はこのコードを制限しません。信頼するコードのみ承認してください。",
   "settings_views_shellRestart": "作業を保存し、Intent を終了してから再度開いて、以前のビューを完全に解除してください。終了するまで、開いているウィンドウで以前のコードが実行される場合があります。",
   "settings_views_shellTrustCancel": "キャンセル",
-  "settings_views_shellTrustApprove": "このコードを信頼"
+  "settings_views_shellTrustApprove": "このコードを信頼",
+  "settings_section_delegation": "委任",
+  "settings_delegation_description": "次の委任からすぐに適用されます。0 を設定するとサブエージェントへの委任が無効になります。",
+  "settings_delegation_maxDepth_label": "最大委任深度",
+  "settings_delegation_maxDepth_ariaLabel": "サブエージェントの最大委任深度",
+  "settings_delegation_maxDepth_invalid": "0 から 10 までの整数を入力してください。",
+  "settings_delegation_maxDepth_save": "保存",
+  "settings_delegation_maxDepth_saving": "保存中…"
 }
