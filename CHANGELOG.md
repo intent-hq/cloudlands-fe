@@ -4,6 +4,20 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.478.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.477.4...v2.478.0) (2026-12-16)
+
+
+### 🚀 Features
+
+* **settings:** add Cross-workspace search toggle under Token Savings Agent Features ([#5955](https://github.com/intent-hq/cloudlands-fe/issues/5955)) ([bcec911](https://github.com/intent-hq/cloudlands-fe/commit/bcec911adc1d9ade1687a157e012de4613f9b9fb))
+* **settings:** expose max delegation depth in Token Savings ([#5949](https://github.com/intent-hq/cloudlands-fe/issues/5949)) ([ffbb923](https://github.com/intent-hq/cloudlands-fe/commit/ffbb923c81eb9eb756b4f46faa70f164b1db4e05))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.483 ([#5964](https://github.com/intent-hq/cloudlands-fe/issues/5964)) ([db6fa7f](https://github.com/intent-hq/cloudlands-fe/commit/db6fa7ffffc84349b8bc82481864cdd182c9f60f))
+* **toast:** split workspace create failure toast into title and description ([#5961](https://github.com/intent-hq/cloudlands-fe/issues/5961)) ([0c9aa46](https://github.com/intent-hq/cloudlands-fe/commit/0c9aa46f8106b33ada2eae67003be75adde3e3e9))
+
 ## [2.477.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.477.3...v2.477.4) (2026-12-16)
 
 
