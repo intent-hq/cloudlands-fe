@@ -6,6 +6,7 @@
   } from '$features/inline-html/inline-visual-handoff';
   import { isInlineVisualSnapshot } from '$features/inline-html/inline-visual-types';
   import { isTextEntryTarget } from '$lib/utils/text-entry';
+  import { containSelection } from '$lib/actions/contain-selection';
   import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { selectInlineVisualDrafts } from '$store/renderer/slices/inline-visuals/inline-visuals-selectors';
   import {
@@ -9399,6 +9400,7 @@
     <div
       bind:this={scrollContainer}
       data-lightbox-gallery
+      use:containSelection
       use:fillChatViewport={{
         enabled:
           isActive &&
