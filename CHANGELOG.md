@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.479.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.478.1...v2.479.0) (2026-12-16)
+
+
+### 🚀 Features
+
+* **desktop:** add 1-RTT executeCommand, fast screenshots, batching, warm SCStream capture, and accessibility actions ([#5957](https://github.com/intent-hq/cloudlands-fe/issues/5957)) ([56c65ee](https://github.com/intent-hq/cloudlands-fe/commit/56c65eee2aff3a8651fd3ddf3fb5819e152e8126))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.485 ([#5968](https://github.com/intent-hq/cloudlands-fe/issues/5968)) ([70f4b57](https://github.com/intent-hq/cloudlands-fe/commit/70f4b57e5c262f4b9970b013e456303b5269f871))
+
 ## [2.478.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.478.0...v2.478.1) (2026-12-16)
 
 
