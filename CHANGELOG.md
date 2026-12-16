@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.479.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.479.4...v2.479.5) (2026-12-16)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** keep the specialist picker's hover shade on its rows ([#5976](https://github.com/intent-hq/cloudlands-fe/issues/5976)) ([e2cfb48](https://github.com/intent-hq/cloudlands-fe/commit/e2cfb482cb648d1409215912154b069c36088203))
+
 ## [2.479.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.479.3...v2.479.4) (2026-12-16)
 
 
