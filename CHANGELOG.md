@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.479.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.479.0...v2.479.1) (2026-12-16)
+
+
+### 🐛 Bug Fixes
+
+* **voice:** keep new-workspace dictation audio and show its errors in the modal ([#5935](https://github.com/intent-hq/cloudlands-fe/issues/5935)) ([cc620fe](https://github.com/intent-hq/cloudlands-fe/commit/cc620fe697872cff3e9b583ade70586cabfe4860))
+
 ## [2.479.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.478.1...v2.479.0) (2026-12-16)
 
 
