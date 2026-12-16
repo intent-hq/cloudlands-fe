@@ -3934,7 +3934,13 @@
           </div>
         {/if}
 
-        <DictationNotice issue={micIssue} silent={micSilent} onDismiss={() => (micIssue = null)} />
+        {#if isExpanded}
+          <DictationNotice
+            issue={micIssue}
+            silent={micSilent}
+            onDismiss={() => (micIssue = null)}
+          />
+        {/if}
 
         {#if isExpanded}
           <div class="prompt-footer" transition:slide={{ axis: 'y', tier: 'moderate' }}>
