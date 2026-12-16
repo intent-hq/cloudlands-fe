@@ -252,6 +252,29 @@ for (const environment of [
     expect(clipped).toEqual([]);
   });
 
+  test(`shows the workspace-create-failed title and detail: ${environment.name}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize(environment);
+    await open(page, 'workspace-create-failed', 'dark');
+    const card = cards(page).first();
+    await expect(card.locator('[data-title]')).toContainText('Failed to create workspace');
+    await expect(card.locator('[data-description]')).toContainText(
+      "git clone failed: Cloning into 'clementos'",
+    );
+    await expect(card.locator('[data-description]')).not.toContainText(
+      'workspace.create clone failed',
+    );
+    await bounded(page, info, `workspace-create-failed-${environment.name}`);
+    await expect(card.locator('[data-title], [data-description]')).toHaveCount(2);
+    const clippedTitle = await card
+      .locator('[data-title]')
+      .evaluateAll((elements) =>
+        elements.filter((el) => el.scrollHeight > el.clientHeight + 1).map((el) => el.textContent),
+      );
+    expect(clippedTitle).toEqual([]);
+  });
+
   // Regression: the external intentd version-mismatch toast once put the whole
   // sentence in the 2-line title and dropped descriptions on machine-rail forwarding.
   for (const scenario of [

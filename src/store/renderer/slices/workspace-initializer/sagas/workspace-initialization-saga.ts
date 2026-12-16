@@ -47,6 +47,10 @@ import {
 import { hydrateWorkspaceNavigation } from '../../workspace-navigation/workspace-navigation-slice';
 import { setWorkspaceEntity } from '../../workspace/workspace-slice';
 import { createWorkspaceWithLayout } from '../../workspace/sagas/create-workspace-saga';
+import {
+  formatWorkspaceCreateErrorToast,
+  type WorkspaceCreateErrorToast,
+} from '../../workspace/utils/workspace-create-error-toast';
 import { workspaceClient } from '../../workspace/utils/workspace.client';
 import { recordLastUsedSetupScript } from '$features/setup-scripts/last-used';
 import { importSession } from '$features/session-import/importable-sessions.client';
@@ -165,21 +169,47 @@ function* finish(
   yield* finishAttempt(action.seq, action.consumer, action.request.entrypoint, outcome);
 }
 
-function detachedFailureMessage(
+function detachedFailureToast(
   stage: WorkspaceInitializationOutcome['stage'],
   error: unknown,
-): string {
-  const detail = error instanceof Error ? error.message.trim() : String(error ?? '').trim();
-  if (stage === 'pull') return detail || m.workspace_compactInitializer_pullFailed_error();
+): WorkspaceCreateErrorToast {
+  const detail = (error instanceof Error ? error.message : String(error ?? ''))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (stage === 'pull') {
+    const title = m.workspace_compactInitializer_pullFailed_error();
+    return detail && detail !== 'pull-failed' && detail !== title
+      ? { title, description: detail }
+      : { title };
+  }
   if (stage === 'attachments') {
-    return m.workspace_compactInitializer_attachmentPlacementFailed_error();
+    return {
+      title: m.workspace_compactInitializer_attachmentPlacementFailed_title(),
+      description: m.workspace_compactInitializer_attachmentPlacementFailed_error(),
+    };
   }
   if (stage === 'first-message') {
-    return detail && detail !== 'first-message-send-failed'
-      ? m.workspace_compactInitializer_firstMessageSendFailedDetail_error({ detail })
-      : m.workspace_compactInitializer_firstMessageSendFailed_error();
+    return {
+      title: m.workspace_compactInitializer_firstMessageSendFailed_title(),
+      description:
+        detail && detail !== 'first-message-send-failed'
+          ? m.workspace_compactInitializer_firstMessageSendFailedDetail_description({ detail })
+          : m.workspace_compactInitializer_firstMessageSendFailed_description(),
+    };
   }
-  return detail || m.workspace_compactInitializer_createFailed_error();
+  return formatWorkspaceCreateErrorToast(error);
+}
+
+function* notifyDetachedFailure(
+  stage: WorkspaceInitializationOutcome['stage'],
+  error: unknown,
+): SagaGenerator<void> {
+  const { title, description } = detachedFailureToast(stage, error);
+  if (description) {
+    yield* call(notify.error, title, { description });
+  } else {
+    yield* call(notify.error, title);
+  }
 }
 
 function* complete(
@@ -420,7 +450,7 @@ function* runBackgroundFirstMessageDelivery(
         retryImageBlocks: delivery.retryImageBlocks ?? retryImageBlocks,
       }),
     );
-    yield* call(notify.error, detachedFailureMessage(failureStage, delivery.error));
+    yield* notifyDetachedFailure(failureStage, delivery.error);
   } catch (error) {
     if (!isAdmitted()) return;
     const message = errorMessage(error);
@@ -437,7 +467,7 @@ function* runBackgroundFirstMessageDelivery(
         retryImageBlocks,
       }),
     );
-    yield* call(notify.error, detachedFailureMessage('first-message', error));
+    yield* notifyDetachedFailure('first-message', error);
   }
 }
 
@@ -679,7 +709,7 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
               }),
             );
           }
-          yield* call(notify.error, detachedFailureMessage(delivery.stage, delivery.error));
+          yield* notifyDetachedFailure(delivery.stage, delivery.error);
         }
         yield* finish(action, {
           status: 'failure',
@@ -793,7 +823,7 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
       yield* put(clearWorkspaceInitializationResume(action.consumer.id));
     }
     if (detached) {
-      yield* call(notify.error, detachedFailureMessage(stage, error));
+      yield* notifyDetachedFailure(stage, error);
     }
     yield* finish(action, {
       status: cancelledAttempt ? 'cancelled' : 'failure',
@@ -883,7 +913,7 @@ function* submit(action: SubmittedAction): SagaGenerator<void> {
     if (!cancelledAttempt)
       logger.error('Workspace initialization preparation failed', error as Error);
     if (detached) {
-      yield* call(notify.error, detachedFailureMessage('prepare', error));
+      yield* notifyDetachedFailure('prepare', error);
     }
     yield* finishAttempt(action.seq, consumer, submission.entrypoint, {
       status: cancelledAttempt ? 'cancelled' : 'failure',
