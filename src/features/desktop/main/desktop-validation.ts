@@ -5,8 +5,66 @@ import type { DesktopError, DesktopTargetMismatchReason } from '../../../shared/
 const id = z.string().min(1).max(512);
 const finite = z.number().finite();
 const point = z.object({ x: finite.nonnegative(), y: finite.nonnegative() }).strict();
+const region = z
+  .object({
+    x: finite.nonnegative(),
+    y: finite.nonnegative(),
+    width: finite.positive(),
+    height: finite.positive(),
+  })
+  .strict();
 const windowId = id.optional();
-const position = { displayId: id.optional(), layoutId: id, ...point.shape, windowId };
+const coordScaling = {
+  imageWidth: finite.positive().optional(),
+  imageHeight: finite.positive().optional(),
+  cropOffset: point.optional(),
+  cropWidth: finite.positive().optional(),
+  cropHeight: finite.positive().optional(),
+};
+const withPairedImageDims = <
+  T extends z.ZodType<{
+    imageWidth?: number;
+    imageHeight?: number;
+    cropOffset?: { x: number; y: number };
+    cropWidth?: number;
+    cropHeight?: number;
+  }>,
+>(
+  schema: T,
+) =>
+  schema.refine(
+    (v) =>
+      (v.imageWidth === undefined) === (v.imageHeight === undefined) &&
+      (v.cropWidth === undefined) === (v.cropHeight === undefined) &&
+      (v.cropWidth === undefined || v.cropOffset !== undefined) &&
+      (v.cropOffset === undefined || v.imageWidth === undefined || v.cropWidth !== undefined),
+    'Invalid coordinate scaling or crop dimension pairing',
+  );
+const position = {
+  displayId: id.optional(),
+  layoutId: id,
+  ...point.shape,
+  windowId,
+  ...coordScaling,
+};
+const batchPosition = {
+  displayId: id.optional(),
+  layoutId: id.optional(),
+  ...point.shape,
+  windowId,
+  ...coordScaling,
+};
+const screenshotOptions = {
+  displayId: id.optional(),
+  layoutId: id.optional(),
+  maxEdge: z.number().int().min(0).max(8192).optional(),
+  format: z.enum(['jpeg', 'png']).optional(),
+  quality: z.number().int().min(1).max(100).optional(),
+  inline: z.boolean().optional(),
+  saveAsset: z.boolean().optional(),
+  cropWindowId: id.optional(),
+  region: region.optional(),
+};
 const namedKeys = new Set([
   'Enter',
   'Tab',
@@ -25,59 +83,151 @@ const namedKeys = new Set([
   'Space',
   ...Array.from({ length: 24 }, (_, i) => `F${i + 1}`),
 ]);
-const desktopActionSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('listDisplay') }).strict(),
-  z
-    .object({ kind: z.literal('screenshot'), displayId: id.optional(), layoutId: id.optional() })
-    .strict(),
-  z.object({ kind: z.literal('move'), ...position }).strict(),
-  z
-    .object({
-      kind: z.literal('click'),
-      ...position,
-      button: z.enum(['left', 'right']).optional(),
-      clickCount: z.union([z.literal(1), z.literal(2)]).optional(),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('type'),
-      windowId,
-      text: z
-        .string()
-        .refine(
-          (t) =>
-            Buffer.byteLength(t, 'utf8') <= 16384 &&
-            !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(t),
-        ),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('keypress'),
-      windowId,
-      key: z
-        .string()
-        .refine((k) => namedKeys.has(k) || ([...k].length === 1 && !/[\p{C}\p{Z}]/u.test(k))),
-      modifiers: z
-        .array(z.enum(['Shift', 'Control', 'Alt', 'Meta']))
-        .max(4)
-        .refine((m) => new Set(m).size === m.length)
-        .optional(),
-    })
-    .strict(),
-  z.object({ kind: z.literal('scroll'), ...position, deltaX: finite, deltaY: finite }).strict(),
-  z
-    .object({
-      kind: z.literal('drag'),
-      displayId: id.optional(),
-      layoutId: id,
-      from: point,
-      to: point,
-      windowId,
-    })
-    .strict(),
+const unicodeText = z
+  .string()
+  .refine(
+    (t) =>
+      Buffer.byteLength(t, 'utf8') <= 16384 &&
+      !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(t),
+  );
+const keypressFields = {
+  windowId,
+  key: z
+    .string()
+    .refine((k) => namedKeys.has(k) || ([...k].length === 1 && !/[\p{C}\p{Z}]/u.test(k))),
+  modifiers: z
+    .array(z.enum(['Shift', 'Control', 'Alt', 'Meta']))
+    .max(4)
+    .refine((m) => new Set(m).size === m.length)
+    .optional(),
+};
+const clickElementSchema = z
+  .object({ kind: z.literal('clickElement'), elementId: id, windowId })
+  .strict();
+const setValueSchema = z
+  .object({ kind: z.literal('setValue'), elementId: id, value: unicodeText, windowId })
+  .strict();
+const pressMenuSchema = z
+  .object({
+    kind: z.literal('pressMenu'),
+    path: z.array(z.string().min(1).max(256)).min(1).max(8),
+    windowId,
+  })
+  .strict();
+const batchStepSchema = z.union([
+  z.object({ kind: z.literal('screenshot'), ...screenshotOptions }).strict(),
+  withPairedImageDims(z.object({ kind: z.literal('move'), ...batchPosition }).strict()),
+  withPairedImageDims(
+    z
+      .object({
+        kind: z.literal('click'),
+        ...batchPosition,
+        button: z.enum(['left', 'right']).optional(),
+        clickCount: z.union([z.literal(1), z.literal(2)]).optional(),
+      })
+      .strict(),
+  ),
+  z.object({ kind: z.literal('type'), windowId, text: unicodeText }).strict(),
+  z.object({ kind: z.literal('keypress'), ...keypressFields }).strict(),
+  withPairedImageDims(
+    z
+      .object({ kind: z.literal('scroll'), ...batchPosition, deltaX: finite, deltaY: finite })
+      .strict(),
+  ),
+  withPairedImageDims(
+    z
+      .object({
+        kind: z.literal('drag'),
+        displayId: id.optional(),
+        layoutId: id.optional(),
+        from: point,
+        to: point,
+        windowId,
+        ...coordScaling,
+      })
+      .strict(),
+  ),
   z.object({ kind: z.literal('focusWindow'), windowId: id }).strict(),
+  z.object({ kind: z.literal('wait'), ms: z.number().int().min(10).max(5000) }).strict(),
+  z
+    .object({
+      kind: z.literal('waitForChange'),
+      timeoutMs: z.number().int().min(50).max(5000).optional(),
+      settleMs: z.number().int().min(0).max(2000).optional(),
+      displayId: id.optional(),
+      layoutId: id.optional(),
+      windowId,
+    })
+    .strict(),
+  clickElementSchema,
+  setValueSchema,
+  pressMenuSchema,
+]);
+const desktopActionSchema = z.union([
+  z.object({ kind: z.literal('listDisplay') }).strict(),
+  z.object({ kind: z.literal('screenshot'), ...screenshotOptions }).strict(),
+  withPairedImageDims(z.object({ kind: z.literal('move'), ...position }).strict()),
+  withPairedImageDims(
+    z
+      .object({
+        kind: z.literal('click'),
+        ...position,
+        button: z.enum(['left', 'right']).optional(),
+        clickCount: z.union([z.literal(1), z.literal(2)]).optional(),
+      })
+      .strict(),
+  ),
+  z.object({ kind: z.literal('type'), windowId, text: unicodeText }).strict(),
+  z.object({ kind: z.literal('keypress'), ...keypressFields }).strict(),
+  withPairedImageDims(
+    z.object({ kind: z.literal('scroll'), ...position, deltaX: finite, deltaY: finite }).strict(),
+  ),
+  withPairedImageDims(
+    z
+      .object({
+        kind: z.literal('drag'),
+        displayId: id.optional(),
+        layoutId: id,
+        from: point,
+        to: point,
+        windowId,
+        ...coordScaling,
+      })
+      .strict(),
+  ),
+  z.object({ kind: z.literal('focusWindow'), windowId: id }).strict(),
+  z
+    .object({
+      kind: z.literal('batch'),
+      steps: z.array(batchStepSchema).min(1).max(32),
+      layoutId: id.optional(),
+      displayId: id.optional(),
+      windowId,
+      captureAfter: z.boolean().optional(),
+      settleMs: z.number().int().min(0).max(2000).optional(),
+      captureOptions: z.object(screenshotOptions).strict().optional(),
+    })
+    .strict()
+    .refine(
+      (b) =>
+        b.steps.every(
+          (step) => !('x' in step || 'from' in step) || Boolean(step.layoutId ?? b.layoutId),
+        ),
+      'Coordinate batch steps require layoutId on the step or batch',
+    ),
+  z
+    .object({
+      kind: z.literal('uiTree'),
+      windowId,
+      maxDepth: z.number().int().min(1).max(20).optional(),
+      maxNodes: z.number().int().min(1).max(500).optional(),
+      interactiveOnly: z.boolean().optional(),
+      query: z.string().max(256).optional(),
+    })
+    .strict(),
+  clickElementSchema,
+  setValueSchema,
+  pressMenuSchema,
 ]);
 const binding = { workspaceId: id, agentId: id, principalId: id, connectionEpoch: id };
 const session = { ...binding, computerId: id, sessionId: id };
@@ -103,6 +253,14 @@ const desktopRequestSchema = z.discriminatedUnion('operation', [
     .object({ operation: z.literal('prepareCommand'), ...command, action: desktopActionSchema })
     .strict(),
   z.object({ operation: z.literal('execute'), ...command, deadlineId: id }).strict(),
+  z
+    .object({
+      operation: z.literal('executeCommand'),
+      ...command,
+      ttlMs: z.number().int().min(1000).max(30000),
+      action: desktopActionSchema,
+    })
+    .strict(),
 ]);
 export type DesktopRequest = z.infer<typeof desktopRequestSchema>;
 export function desktopFailure(

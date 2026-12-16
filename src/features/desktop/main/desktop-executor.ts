@@ -1,10 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import type {
   DesktopAction,
+  DesktopBatchResult,
+  DesktopBatchStep,
+  DesktopClickElementResult,
+  DesktopCoordScaling,
   DesktopDisplay,
+  DesktopDisplayCapture,
   DesktopDisplayList,
   DesktopEndReason,
+  DesktopExecutorCapabilities,
+  DesktopPoint,
+  DesktopRegion,
   DesktopScreenshotResult,
+  DesktopTelemetry,
+  DesktopUiTreeNode,
+  DesktopUiTreeResult,
 } from '../../../shared/types/desktop';
 import { ReverseRpcHandlerError } from '../../backend/main/json-rpc-client';
 import {
@@ -46,8 +57,31 @@ export interface DesktopOverlay {
   restoreFocus(sessionId: string): Promise<void>;
   excludedWindows(): string[];
 }
-/** Throws `desktop-target-mismatch` when a targeted window is not ready. */
-export type DesktopTargetCheck = (point?: { x: number; y: number }) => Promise<void>;
+/** Throws `desktop-target-mismatch` when a targeted window is not ready; may return the verified target PID. */
+export type DesktopTargetCheck = (point?: { x: number; y: number }) => Promise<number | void>;
+export interface NativeCaptureOptions {
+  format?: 'jpeg' | 'png';
+  quality?: number;
+  maxEdge?: number;
+  region?: DesktopRegion;
+}
+type NativeCaptureResult = DesktopDisplay & {
+  data: string;
+  mimeType?: 'image/png' | 'image/jpeg';
+  imageWidth?: number;
+  imageHeight?: number;
+  cropOffset?: DesktopPoint;
+  captureMs?: number;
+  encodeMs?: number;
+};
+export interface NativeUiTreeResult {
+  handle: string;
+  pid: number;
+  appName: string;
+  title?: string;
+  nodes: DesktopUiTreeNode[];
+  truncated: boolean;
+}
 export interface DesktopNative {
   identity(): Promise<{ computerId: string; computerName: string; platform: 'macos' | 'windows' }>;
   acquire(signal: AbortSignal): Promise<void>;
@@ -60,7 +94,8 @@ export interface DesktopNative {
     signal: AbortSignal,
     display: DesktopDisplay,
     layout: DesktopDisplay[],
-  ): Promise<(DesktopDisplay & { data: string })[]>;
+    options?: NativeCaptureOptions,
+  ): Promise<NativeCaptureResult[]>;
   windows(
     excludedWindows: string[],
     display?: DesktopDisplay,
@@ -76,7 +111,32 @@ export interface DesktopNative {
     signal: AbortSignal,
     layout?: DesktopDisplay[],
     target?: DesktopTargetCheck,
+    targetPid?: number,
   ): Promise<void>;
+  waitForChange?(
+    excludedWindows: string[],
+    signal: AbortSignal,
+    display: DesktopDisplay,
+    options: { timeoutMs: number; settleMs: number },
+  ): Promise<{ changed: boolean; settledMs: number }>;
+  uiTree?(
+    window: { handle: string; pid: number } | undefined,
+    excludedWindows: string[],
+    options: { maxDepth?: number; maxNodes?: number; interactiveOnly?: boolean; query?: string },
+    display?: DesktopDisplay,
+  ): Promise<NativeUiTreeResult>;
+  clickElement?(
+    params: { elementId: string; targetPid?: number },
+    signal: AbortSignal,
+  ): Promise<{ ok: true; method: 'ax' | 'coordinate' }>;
+  setValue?(
+    params: { elementId: string; value: string; targetPid?: number },
+    signal: AbortSignal,
+  ): Promise<{ ok: true }>;
+  pressMenu?(
+    params: { path: string[]; targetPid?: number },
+    signal: AbortSignal,
+  ): Promise<{ ok: true }>;
 }
 export interface DesktopCredential {
   backendId: string;
@@ -97,7 +157,7 @@ export interface DesktopConnection {
   saveAsset(params: {
     workspaceId: string;
     data: string;
-    mimeType: 'image/png';
+    mimeType: 'image/png' | 'image/jpeg';
     originalName: string;
   }): Promise<{ assetId: string; url: string }>;
   revoke(params: { workspaceId: string; sessionId: string; reason: string }): Promise<unknown>;
@@ -128,6 +188,93 @@ interface Session {
 }
 const bindingKeys = ['workspaceId', 'agentId', 'principalId', 'connectionEpoch'] as const;
 
+type ExecutionResult =
+  | DesktopScreenshotResult
+  | DesktopDisplayList
+  | DesktopBatchResult
+  | DesktopUiTreeResult
+  | DesktopClickElementResult
+  | { ok: true; telemetry?: DesktopTelemetry };
+
+function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function mapPoint(
+  pt: DesktopPoint,
+  display: DesktopDisplay,
+  scaling: DesktopCoordScaling,
+  started: boolean,
+): DesktopPoint {
+  const { imageWidth, imageHeight, cropOffset, cropWidth, cropHeight } = scaling;
+  let x = pt.x;
+  let y = pt.y;
+  if (cropOffset) {
+    if (
+      cropOffset.x >= display.width ||
+      cropOffset.y >= display.height ||
+      (cropWidth !== undefined &&
+        cropHeight !== undefined &&
+        (cropOffset.x + cropWidth > display.width || cropOffset.y + cropHeight > display.height))
+    ) {
+      throw desktopFailure(
+        'invalid-params',
+        'Crop bounds exceed the selected display',
+        started ? 'partial' : 'not_started',
+      );
+    }
+    if (imageWidth !== undefined && imageHeight !== undefined) {
+      if (cropWidth === undefined || cropHeight === undefined) {
+        throw desktopFailure(
+          'invalid-params',
+          'cropWidth and cropHeight are required when scaling cropped coordinates',
+          started ? 'partial' : 'not_started',
+        );
+      }
+      x = cropOffset.x + (pt.x * cropWidth) / imageWidth;
+      y = cropOffset.y + (pt.y * cropHeight) / imageHeight;
+    } else {
+      x = cropOffset.x + pt.x;
+      y = cropOffset.y + pt.y;
+    }
+  } else if (imageWidth !== undefined && imageHeight !== undefined) {
+    x = (pt.x * display.width) / imageWidth;
+    y = (pt.y * display.height) / imageHeight;
+  }
+  return { x, y };
+}
+
+function clampRegion(region: DesktopRegion, display: DesktopDisplay): DesktopRegion {
+  const x = Math.max(0, Math.min(display.width - 1, Math.floor(region.x)));
+  const y = Math.max(0, Math.min(display.height - 1, Math.floor(region.y)));
+  const right = Math.min(display.width, Math.ceil(region.x + region.width));
+  const bottom = Math.min(display.height, Math.ceil(region.y + region.height));
+  const width = right - x;
+  const height = bottom - y;
+  if (width <= 0 || height <= 0)
+    throw desktopFailure(
+      'invalid-params',
+      'Capture region does not intersect the selected display',
+      'not_started',
+    );
+  return { x, y, width, height };
+}
+
 /** One instance in Electron main for ALL pooled backend connections. Native acquire
  * also takes the OS-wide lock, covering other running Intent installations. */
 export class DesktopExecutor {
@@ -150,6 +297,18 @@ export class DesktopExecutor {
     private readonly foreground?: DesktopForegroundTracker,
   ) {}
 
+  private capabilities(): DesktopExecutorCapabilities {
+    return {
+      executeCommand: true,
+      batch: true,
+      inlineScreenshot: true,
+      uiTree: Boolean(this.native.uiTree),
+      semanticActions: Boolean(
+        this.native.clickElement && this.native.setValue && this.native.pressMenu,
+      ),
+      warmCapture: Boolean(this.native.waitForChange),
+    };
+  }
   private clock(): number {
     const value = this.now();
     if (!Number.isFinite(value) || value < this.lastClock) {
@@ -201,6 +360,85 @@ export class DesktopExecutor {
     );
     this.timer.unref?.();
   }
+  private async resolveDisplay(
+    s: Session,
+    ticket: Ticket,
+    reqLayoutId: string | undefined,
+    reqDisplayId: string | undefined,
+    started = false,
+  ): Promise<{ layout: DesktopDisplayList; display: DesktopDisplay }> {
+    const displays = await this.native.layout();
+    this.check(s, ticket, started);
+    const previous = s.layout;
+    const layout =
+      !previous || JSON.stringify(previous.displays) !== JSON.stringify(displays)
+        ? { id: randomUUID(), displays }
+        : previous;
+    s.layout = layout;
+    const list: DesktopDisplayList = { layoutId: layout.id, displays: layout.displays };
+    if (reqLayoutId !== undefined && reqLayoutId !== list.layoutId)
+      throw desktopFailure(
+        'desktop-stale-layout',
+        'List displays again after a display change',
+        started ? 'partial' : 'not_started',
+      );
+    if (
+      !displays.length ||
+      (reqDisplayId !== undefined && !displays.some((d) => d.displayId === reqDisplayId))
+    )
+      throw desktopFailure(
+        'desktop-display-unavailable',
+        'The selected display is unavailable; call ws.desktop.listDisplay()',
+        started ? 'partial' : 'not_started',
+      );
+    if (reqDisplayId === undefined && displays.length > 1)
+      throw desktopFailure(
+        'desktop-display-selection-required',
+        'Multiple displays are available. Call ws.desktop.listDisplay() and ask the user which screen to use, then retry with displayId.',
+        started ? 'partial' : 'not_started',
+      );
+    const target =
+      reqDisplayId === undefined ? displays[0] : displays.find((d) => d.displayId === reqDisplayId);
+    if (!target)
+      throw desktopFailure(
+        'desktop-display-unavailable',
+        'The selected display is unavailable',
+        started ? 'partial' : 'not_started',
+      );
+    return { layout: list, display: target };
+  }
+  private mapAndValidateAction(
+    action: DesktopAction,
+    display: DesktopDisplay,
+    started = false,
+  ): DesktopAction {
+    if (action.kind === 'move' || action.kind === 'click' || action.kind === 'scroll') {
+      const mapped = mapPoint(action, display, action, started);
+      if (mapped.x < 0 || mapped.y < 0 || mapped.x >= display.width || mapped.y >= display.height)
+        throw desktopFailure(
+          'invalid-params',
+          'Coordinates are outside the selected display',
+          started ? 'partial' : 'not_started',
+        );
+      return { ...action, x: mapped.x, y: mapped.y };
+    }
+    if (action.kind === 'drag') {
+      const from = mapPoint(action.from, display, action, started);
+      const to = mapPoint(action.to, display, action, started);
+      if (
+        [from, to].some(
+          (pt) => pt.x < 0 || pt.y < 0 || pt.x >= display.width || pt.y >= display.height,
+        )
+      )
+        throw desktopFailure(
+          'invalid-params',
+          'Coordinates are outside the selected display',
+          started ? 'partial' : 'not_started',
+        );
+      return { ...action, from, to };
+    }
+    return action;
+  }
   async handle(connection: DesktopConnection, raw: unknown): Promise<unknown> {
     const p = parseDesktopRequest(raw);
     if (p.operation === 'prepare') {
@@ -214,7 +452,7 @@ export class DesktopExecutor {
       let bindings = this.prepared.get(connection);
       if (!bindings) this.prepared.set(connection, (bindings = new Set()));
       bindings.add(this.key(p));
-      return identity;
+      return { ...identity, capabilities: this.capabilities() };
     }
     if (p.operation === 'startControl') return this.start(connection, p);
     const s = this.session;
@@ -278,60 +516,22 @@ export class DesktopExecutor {
       };
       const ticket = s.ticket;
       try {
-        if (p.action.kind === 'screenshot' || 'layoutId' in p.action) {
-          const displays = await this.native.layout();
-          this.check(s, ticket);
-          const previous = s.layout;
-          const layout =
-            !previous || JSON.stringify(previous.displays) !== JSON.stringify(displays)
-              ? { id: randomUUID(), displays }
-              : previous;
-          s.layout = layout;
-          ticket.layout = { layoutId: layout.id, displays: layout.displays };
-          if (
-            'layoutId' in p.action &&
-            p.action.layoutId !== undefined &&
-            p.action.layoutId !== ticket.layout.layoutId
-          )
-            throw desktopFailure(
-              'desktop-stale-layout',
-              'List displays again after a display change',
-              'not_started',
-            );
-          const selected = p.action.displayId;
-          if (
-            !displays.length ||
-            (selected !== undefined && !displays.some((d) => d.displayId === selected))
-          )
-            throw desktopFailure(
-              'desktop-display-unavailable',
-              'The selected display is unavailable; call ws.desktop.listDisplay()',
-              'not_started',
-            );
-          if (selected === undefined && displays.length > 1)
-            throw desktopFailure(
-              'desktop-display-selection-required',
-              'Multiple displays are available. Call ws.desktop.listDisplay() and ask the user which screen to use, then retry with displayId.',
-              'not_started',
-            );
-          const target =
-            selected === undefined ? displays[0] : displays.find((d) => d.displayId === selected);
-          if (!target)
-            throw desktopFailure(
-              'desktop-display-unavailable',
-              'The selected display is unavailable',
-              'not_started',
-            );
-          ticket.display = target;
-          if (p.action.kind !== 'screenshot') {
-            const points = p.action.kind === 'drag' ? [p.action.from, p.action.to] : [p.action];
-            if (points.some((pt) => pt.x >= target.width || pt.y >= target.height))
-              throw desktopFailure(
-                'invalid-params',
-                'Coordinates are outside the selected display',
-                'not_started',
-              );
-          }
+        if (
+          p.action.kind === 'screenshot' ||
+          p.action.kind === 'move' ||
+          p.action.kind === 'click' ||
+          p.action.kind === 'scroll' ||
+          p.action.kind === 'drag'
+        ) {
+          const resolved = await this.resolveDisplay(
+            s,
+            ticket,
+            p.action.layoutId,
+            p.action.displayId,
+          );
+          ticket.layout = resolved.layout;
+          ticket.display = resolved.display;
+          ticket.action = this.mapAndValidateAction(p.action, resolved.display);
         }
       } catch (error) {
         if (s.ticket === ticket) s.ticket = undefined;
@@ -343,6 +543,26 @@ export class DesktopExecutor {
         deadlineId: ticket.deadlineId,
         expiresInMs: 10000,
       };
+    }
+    if (p.operation === 'executeCommand') {
+      if (p.sequence <= s.sequence || s.commandIds.has(p.commandId))
+        throw desktopFailure(
+          'desktop-stale-command',
+          'Command sequence was already used',
+          'not_started',
+        );
+      if (s.executing || (s.ticket && this.clock() < s.ticket.deadline))
+        throw desktopFailure('desktop-busy', 'A desktop command is already pending', 'not_started');
+      s.sequence = p.sequence;
+      s.commandIds.add(p.commandId);
+      const ticket: Ticket = {
+        commandId: p.commandId,
+        sequence: p.sequence,
+        deadlineId: randomUUID(),
+        deadline: this.clock() + p.ttlMs,
+        action: p.action,
+      };
+      return this.runTicket(s, connection, p, ticket, true);
     }
     const expired = s.expiredTickets.get(p.deadlineId);
     if (expired?.commandId === p.commandId && expired.sequence === p.sequence)
@@ -368,10 +588,26 @@ export class DesktopExecutor {
       throw desktopFailure('desktop-command-expired', 'The command ticket expired', 'not_started');
     }
     s.ticket = undefined;
+    return this.runTicket(s, connection, p, ticket, false);
+  }
+  private async runTicket(
+    s: Session,
+    connection: DesktopConnection,
+    p: Extract<DesktopRequest, { operation: 'execute' | 'executeCommand' }>,
+    ticket: Ticket,
+    includeTelemetry: boolean,
+  ): Promise<{
+    commandId: string;
+    sequence: number;
+    result: ExecutionResult;
+    telemetry?: DesktopTelemetry;
+  }> {
     this.check(s, ticket);
     s.executing = true;
     this.inFlight.add(s);
     let started = false;
+    const opStart = this.clock();
+    const telemetry: DesktopTelemetry = { totalMs: 0 };
     const guard = () => this.check(s, ticket, started);
     const deadlineTimer = setTimeout(
       () => {
@@ -382,156 +618,25 @@ export class DesktopExecutor {
     try {
       await this.native.check();
       guard();
-      const action = ticket.action;
-      let result: DesktopScreenshotResult | DesktopDisplayList | { ok: true };
-      const checkLayout = async () => {
-        if (!ticket.layout) return;
-        const current = await this.native.layout();
-        guard();
-        if (JSON.stringify(current) !== JSON.stringify(ticket.layout.displays))
-          throw desktopFailure(
-            'desktop-stale-layout',
-            'List displays again after a display change',
-            started ? 'partial' : 'not_started',
-          );
+      const result = await this.executeSingleAction(
+        s,
+        connection,
+        p,
+        ticket,
+        ticket.action,
+        () => started,
+        (v) => {
+          if (v) started = true;
+        },
+        telemetry,
+      );
+      telemetry.totalMs = Math.max(0, Math.round(this.clock() - opStart));
+      return {
+        commandId: p.commandId,
+        sequence: p.sequence,
+        result,
+        ...(includeTelemetry ? { telemetry } : {}),
       };
-      await checkLayout();
-      if (action.kind === 'listDisplay') {
-        const displays = await this.native.layout();
-        guard();
-        if (!s.layout || JSON.stringify(s.layout.displays) !== JSON.stringify(displays))
-          s.layout = { id: randomUUID(), displays };
-        result = { layoutId: s.layout.id, displays };
-      } else if (action.kind === 'screenshot') {
-        const selected = ticket.display;
-        const layout = ticket.layout;
-        if (!selected || !layout)
-          throw desktopFailure(
-            'desktop-stale-command',
-            'Screenshot selection was not prepared',
-            'not_started',
-          );
-        started = true;
-        const captures = await this.native.capture(
-          this.overlay.excludedWindows(),
-          s.abort.signal,
-          selected,
-          layout.displays,
-        );
-        guard();
-        // Sampled in the same step as the capture; a failure fails the screenshot.
-        const windowState = await this.native.windows(
-          this.overlay.excludedWindows(),
-          selected,
-          layout.displays,
-        );
-        guard();
-        await checkLayout();
-        if (
-          captures.length !== 1 ||
-          JSON.stringify(captures.map(({ data: _data, ...d }) => d)) !== JSON.stringify([selected])
-        )
-          throw desktopFailure(
-            'desktop-execution-failed',
-            'Native capture did not return exactly the selected display',
-            'partial',
-          );
-        const { data, ...display } = captures[0];
-        const asset = await connection.saveAsset({
-          workspaceId: p.workspaceId,
-          data,
-          mimeType: 'image/png',
-          originalName: 'desktop.png',
-        });
-        guard();
-        await checkLayout();
-        if (!asset.assetId || asset.url !== `workspace-asset://${p.workspaceId}/${asset.assetId}`)
-          throw desktopFailure(
-            'desktop-execution-failed',
-            'Asset persistence returned an invalid screenshot reference',
-            'partial',
-          );
-        result = {
-          capturedAt: new Date().toISOString(),
-          layoutId: layout.layoutId,
-          displays: [{ ...display, assetId: asset.assetId, url: asset.url, mimeType: 'image/png' }],
-          ...describeWindows(windowState, s.windowIds, selected),
-        };
-        guard();
-        this.overlay.pulse(p.sessionId);
-      } else if (action.kind === 'focusWindow') {
-        const key = s.windowIds.keyFor(action.windowId);
-        const before = await this.native.windows(this.overlay.excludedWindows());
-        guard();
-        const target = key ? before.windows.find((w) => windowKey(w) === key) : undefined;
-        if (!target) throw targetMismatch('window_unavailable', 'not_started');
-        await this.foreground?.beforeAgentAction(p.sessionId);
-        guard();
-        started = true;
-        // Activating another app is an agent-caused switch, not the user's.
-        this.overlay.agentInput(p.sessionId, true);
-        try {
-          await this.native.focusWindow(
-            { handle: target.handle, pid: target.pid },
-            this.overlay.excludedWindows(),
-          );
-        } finally {
-          this.overlay.agentInput(p.sessionId, false);
-          await this.foreground?.afterAgentAction(p.sessionId);
-        }
-        guard();
-        // Verify the window, not just the process.
-        const after = await this.native.windows(this.overlay.excludedWindows());
-        guard();
-        if (after.frontmost?.pid !== target.pid) throw targetMismatch('not_frontmost', 'partial');
-        if (focusedKey(after) !== key) throw targetMismatch('not_focused', 'partial');
-        result = { ok: true };
-      } else {
-        guard();
-        const windowId = 'windowId' in action ? action.windowId : undefined;
-        const target =
-          windowId === undefined
-            ? undefined
-            : async (point?: { x: number; y: number }) => {
-                const key = s.windowIds.keyFor(windowId);
-                const reason = key
-                  ? targetReason(
-                      await this.native.windows(
-                        this.overlay.excludedWindows(),
-                        point ? ticket.display : undefined,
-                        point ? ticket.layout?.displays : undefined,
-                      ),
-                      key,
-                      point,
-                    )
-                  : 'window_unavailable';
-                guard();
-                if (reason) throw targetMismatch(reason, started ? 'partial' : 'not_started');
-              };
-        await this.foreground?.beforeAgentAction(p.sessionId);
-        guard();
-        this.overlay.agentInput(p.sessionId, true);
-        try {
-          await this.native.input(
-            action,
-            ticket.display,
-            (executed = false) => {
-              if (executed) started = true;
-              guard();
-            },
-            s.abort.signal,
-            ticket.layout?.displays,
-            target,
-          );
-        } finally {
-          this.overlay.agentInput(p.sessionId, false);
-          await this.foreground?.afterAgentAction(p.sessionId);
-        }
-        guard();
-        await checkLayout();
-        result = { ok: true };
-      }
-      return { commandId: p.commandId, sequence: p.sequence, result };
     } catch (error) {
       const code =
         error instanceof ReverseRpcHandlerError
@@ -544,7 +649,8 @@ export class DesktopExecutor {
           (started || !(error instanceof ReverseRpcHandlerError))) ||
         code === 'desktop-os-permission-required' ||
         code === 'desktop-unsupported-operation' ||
-        code === 'desktop-not-active'
+        code === 'desktop-not-active' ||
+        code === 'desktop-outcome-unknown'
       )
         await this.invalidate(
           code === 'desktop-os-permission-required' ? 'os_permission_lost' : 'executor_failed',
@@ -560,6 +666,615 @@ export class DesktopExecutor {
       s.executing = false;
       this.inFlight.delete(s);
     }
+  }
+  private async executeScreenshot(
+    s: Session,
+    connection: DesktopConnection,
+    p: Extract<DesktopRequest, { operation: 'execute' | 'executeCommand' }>,
+    ticket: Ticket,
+    action: Extract<DesktopAction, { kind: 'screenshot' }>,
+    getStarted: () => boolean,
+    setStarted: (v: boolean) => void,
+    telemetry: DesktopTelemetry,
+    preparedDisplay?: DesktopDisplay,
+    preparedLayout?: DesktopDisplayList,
+  ): Promise<DesktopScreenshotResult> {
+    const guard = () => this.check(s, ticket, getStarted());
+    let selected = preparedDisplay;
+    let layout = preparedLayout;
+    if (!selected || !layout) {
+      const resolved = await this.resolveDisplay(
+        s,
+        ticket,
+        action.layoutId,
+        action.displayId,
+        getStarted(),
+      );
+      selected = resolved.display;
+      layout = resolved.layout;
+    } else {
+      const current = await this.native.layout();
+      guard();
+      if (JSON.stringify(current) !== JSON.stringify(layout.displays))
+        throw desktopFailure(
+          'desktop-stale-layout',
+          'List displays again after a display change',
+          getStarted() ? 'partial' : 'not_started',
+        );
+    }
+    const checkLayout = async () => {
+      if (!layout) return;
+      const current = await this.native.layout();
+      guard();
+      if (JSON.stringify(current) !== JSON.stringify(layout.displays))
+        throw desktopFailure(
+          'desktop-stale-layout',
+          'List displays again after a display change',
+          getStarted() ? 'partial' : 'not_started',
+        );
+    };
+    let captureRegion: DesktopRegion | undefined = action.region
+      ? clampRegion(action.region, selected)
+      : undefined;
+    if (action.cropWindowId) {
+      const key = s.windowIds.keyFor(action.cropWindowId);
+      const winSnapshot = await this.native.windows(
+        this.overlay.excludedWindows(),
+        selected,
+        layout.displays,
+      );
+      guard();
+      const targetWin = key ? winSnapshot.windows.find((w) => windowKey(w) === key) : undefined;
+      if (!targetWin)
+        throw targetMismatch('window_unavailable', getStarted() ? 'partial' : 'not_started');
+      captureRegion = clampRegion(
+        { x: targetWin.x, y: targetWin.y, width: targetWin.width, height: targetWin.height },
+        selected,
+      );
+    }
+    setStarted(true);
+    const captureOpts: NativeCaptureOptions | undefined =
+      action.format !== undefined ||
+      action.quality !== undefined ||
+      action.maxEdge !== undefined ||
+      captureRegion !== undefined
+        ? {
+            ...(action.format !== undefined ? { format: action.format } : {}),
+            ...(action.quality !== undefined ? { quality: action.quality } : {}),
+            ...(action.maxEdge !== undefined ? { maxEdge: action.maxEdge } : {}),
+            ...(captureRegion !== undefined ? { region: captureRegion } : {}),
+          }
+        : undefined;
+    const capStart = this.clock();
+    const captures = captureOpts
+      ? await this.native.capture(
+          this.overlay.excludedWindows(),
+          s.abort.signal,
+          selected,
+          layout.displays,
+          captureOpts,
+        )
+      : await this.native.capture(
+          this.overlay.excludedWindows(),
+          s.abort.signal,
+          selected,
+          layout.displays,
+        );
+    const capElapsed = Math.max(0, Math.round(this.clock() - capStart));
+    guard();
+    const windowState = await this.native.windows(
+      this.overlay.excludedWindows(),
+      selected,
+      layout.displays,
+    );
+    guard();
+    await checkLayout();
+    const stripped = captures.map(
+      ({
+        data: _d,
+        mimeType: _m,
+        imageWidth: _iw,
+        imageHeight: _ih,
+        cropOffset: _co,
+        captureMs: _cm,
+        encodeMs: _em,
+        ...d
+      }) => d,
+    );
+    if (captures.length !== 1 || JSON.stringify(stripped) !== JSON.stringify([selected]))
+      throw desktopFailure(
+        'desktop-execution-failed',
+        'Native capture did not return exactly the selected display',
+        'partial',
+      );
+    const cap = captures[0];
+    if (cap.captureMs !== undefined)
+      telemetry.captureMs = (telemetry.captureMs ?? 0) + cap.captureMs;
+    else telemetry.captureMs = (telemetry.captureMs ?? 0) + capElapsed;
+    if (cap.encodeMs !== undefined) telemetry.encodeMs = (telemetry.encodeMs ?? 0) + cap.encodeMs;
+    const mimeType: 'image/png' | 'image/jpeg' =
+      cap.mimeType ?? (action.format === 'jpeg' ? 'image/jpeg' : 'image/png');
+    const inline = action.inline === true;
+    const shouldSaveAsset = action.saveAsset ?? !inline;
+    let assetId: string | undefined;
+    let url: string | undefined;
+    if (shouldSaveAsset) {
+      const assetStart = this.clock();
+      const asset = await connection.saveAsset({
+        workspaceId: p.workspaceId,
+        data: cap.data,
+        mimeType,
+        originalName: mimeType === 'image/jpeg' ? 'desktop.jpg' : 'desktop.png',
+      });
+      telemetry.assetMs =
+        (telemetry.assetMs ?? 0) + Math.max(0, Math.round(this.clock() - assetStart));
+      guard();
+      await checkLayout();
+      if (!asset.assetId || asset.url !== `workspace-asset://${p.workspaceId}/${asset.assetId}`)
+        throw desktopFailure(
+          'desktop-execution-failed',
+          'Asset persistence returned an invalid screenshot reference',
+          'partial',
+        );
+      assetId = asset.assetId;
+      url = asset.url;
+    }
+    const {
+      data,
+      mimeType: _capMime,
+      imageWidth,
+      imageHeight,
+      cropOffset,
+      captureMs: _cm,
+      encodeMs: _em,
+      ...display
+    } = cap;
+    const effectiveOffset =
+      cropOffset ?? (captureRegion ? { x: captureRegion.x, y: captureRegion.y } : undefined);
+    const cropDims =
+      effectiveOffset && captureRegion
+        ? {
+            cropOffset: effectiveOffset,
+            cropWidth: captureRegion.width,
+            cropHeight: captureRegion.height,
+          }
+        : undefined;
+    const displayCapture: DesktopDisplayCapture = {
+      ...display,
+      mimeType,
+      ...(assetId !== undefined ? { assetId, url } : {}),
+      ...(inline ? { data } : {}),
+      ...(imageWidth !== undefined && imageHeight !== undefined ? { imageWidth, imageHeight } : {}),
+      ...(cropDims ?? {}),
+    };
+    const result: DesktopScreenshotResult = {
+      capturedAt: new Date().toISOString(),
+      layoutId: layout.layoutId,
+      displays: [displayCapture],
+      ...describeWindows(windowState, s.windowIds, selected),
+    };
+    guard();
+    this.overlay.pulse(p.sessionId);
+    return result;
+  }
+  private async executeSingleAction(
+    s: Session,
+    connection: DesktopConnection,
+    p: Extract<DesktopRequest, { operation: 'execute' | 'executeCommand' }>,
+    ticket: Ticket,
+    action: DesktopAction,
+    getStarted: () => boolean,
+    setStarted: (v: boolean) => void,
+    telemetry: DesktopTelemetry,
+  ): Promise<ExecutionResult> {
+    const guard = () => this.check(s, ticket, getStarted());
+    const checkLayout = async (layout?: DesktopDisplayList) => {
+      if (!layout) return;
+      const current = await this.native.layout();
+      guard();
+      if (JSON.stringify(current) !== JSON.stringify(layout.displays))
+        throw desktopFailure(
+          'desktop-stale-layout',
+          'List displays again after a display change',
+          getStarted() ? 'partial' : 'not_started',
+        );
+    };
+    await checkLayout(ticket.layout);
+    if (action.kind === 'listDisplay') {
+      const displays = await this.native.layout();
+      guard();
+      if (!s.layout || JSON.stringify(s.layout.displays) !== JSON.stringify(displays))
+        s.layout = { id: randomUUID(), displays };
+      return { layoutId: s.layout.id, displays };
+    }
+    if (action.kind === 'screenshot') {
+      return this.executeScreenshot(
+        s,
+        connection,
+        p,
+        ticket,
+        action,
+        getStarted,
+        setStarted,
+        telemetry,
+        ticket.display,
+        ticket.layout,
+      );
+    }
+    if (action.kind === 'focusWindow') {
+      const key = s.windowIds.keyFor(action.windowId);
+      const before = await this.native.windows(this.overlay.excludedWindows());
+      guard();
+      const target = key ? before.windows.find((w) => windowKey(w) === key) : undefined;
+      if (!target)
+        throw targetMismatch('window_unavailable', getStarted() ? 'partial' : 'not_started');
+      await this.foreground?.beforeAgentAction(p.sessionId);
+      guard();
+      setStarted(true);
+      const inputStart = this.clock();
+      this.overlay.agentInput(p.sessionId, true);
+      try {
+        await this.native.focusWindow(
+          { handle: target.handle, pid: target.pid },
+          this.overlay.excludedWindows(),
+        );
+      } finally {
+        telemetry.inputMs =
+          (telemetry.inputMs ?? 0) + Math.max(0, Math.round(this.clock() - inputStart));
+        this.overlay.agentInput(p.sessionId, false);
+        await this.foreground?.afterAgentAction(p.sessionId);
+      }
+      guard();
+      const after = await this.native.windows(this.overlay.excludedWindows());
+      guard();
+      if (after.frontmost?.pid !== target.pid) throw targetMismatch('not_frontmost', 'partial');
+      if (focusedKey(after) !== key) throw targetMismatch('not_focused', 'partial');
+      return { ok: true };
+    }
+    if (action.kind === 'uiTree') {
+      if (!this.native.uiTree)
+        throw desktopFailure(
+          'desktop-unsupported-operation',
+          'Accessibility tree inspection is unavailable on this client',
+          getStarted() ? 'partial' : 'not_started',
+        );
+      let target: { handle: string; pid: number } | undefined;
+      if (action.windowId) {
+        const key = s.windowIds.keyFor(action.windowId);
+        const before = await this.native.windows(this.overlay.excludedWindows());
+        guard();
+        const found = key ? before.windows.find((w) => windowKey(w) === key) : undefined;
+        if (!found)
+          throw targetMismatch('window_unavailable', getStarted() ? 'partial' : 'not_started');
+        target = { handle: found.handle, pid: found.pid };
+      }
+      const capStart = this.clock();
+      const tree = await this.native.uiTree(
+        target,
+        this.overlay.excludedWindows(),
+        {
+          maxDepth: action.maxDepth,
+          maxNodes: action.maxNodes,
+          interactiveOnly: action.interactiveOnly,
+          query: action.query,
+        },
+        s.layout?.displays.length === 1 ? s.layout.displays[0] : undefined,
+      );
+      telemetry.captureMs =
+        (telemetry.captureMs ?? 0) + Math.max(0, Math.round(this.clock() - capStart));
+      guard();
+      const windowId = s.windowIds.idFor({ pid: tree.pid, handle: tree.handle });
+      return {
+        windowId,
+        appName: tree.appName,
+        ...(tree.title ? { title: tree.title } : {}),
+        capturedAt: new Date().toISOString(),
+        nodes: tree.nodes,
+        truncated: tree.truncated,
+      };
+    }
+    if (
+      action.kind === 'clickElement' ||
+      action.kind === 'setValue' ||
+      action.kind === 'pressMenu'
+    ) {
+      const supported =
+        action.kind === 'clickElement'
+          ? Boolean(this.native.clickElement)
+          : action.kind === 'setValue'
+            ? Boolean(this.native.setValue)
+            : Boolean(this.native.pressMenu);
+      if (!supported)
+        throw desktopFailure(
+          'desktop-unsupported-operation',
+          'Semantic accessibility actions are unavailable on this client',
+          getStarted() ? 'partial' : 'not_started',
+        );
+      let targetPid: number | undefined;
+      if (action.windowId) {
+        const key = s.windowIds.keyFor(action.windowId);
+        const state = await this.native.windows(this.overlay.excludedWindows());
+        guard();
+        const reason = key ? targetReason(state, key) : 'window_unavailable';
+        if (reason) throw targetMismatch(reason, getStarted() ? 'partial' : 'not_started');
+        targetPid = state.windows.find((w) => windowKey(w) === key)?.pid;
+      }
+      await this.foreground?.beforeAgentAction(p.sessionId);
+      guard();
+      setStarted(true);
+      const inputStart = this.clock();
+      this.overlay.agentInput(p.sessionId, true);
+      try {
+        if (action.kind === 'clickElement' && this.native.clickElement) {
+          return await this.native.clickElement(
+            { elementId: action.elementId, ...(targetPid !== undefined ? { targetPid } : {}) },
+            s.abort.signal,
+          );
+        }
+        if (action.kind === 'setValue' && this.native.setValue) {
+          return await this.native.setValue(
+            {
+              elementId: action.elementId,
+              value: action.value,
+              ...(targetPid !== undefined ? { targetPid } : {}),
+            },
+            s.abort.signal,
+          );
+        }
+        if (action.kind === 'pressMenu' && this.native.pressMenu) {
+          return await this.native.pressMenu(
+            { path: action.path, ...(targetPid !== undefined ? { targetPid } : {}) },
+            s.abort.signal,
+          );
+        }
+        throw desktopFailure(
+          'desktop-unsupported-operation',
+          'Semantic accessibility actions are unavailable on this client',
+          'not_started',
+        );
+      } finally {
+        telemetry.inputMs =
+          (telemetry.inputMs ?? 0) + Math.max(0, Math.round(this.clock() - inputStart));
+        this.overlay.agentInput(p.sessionId, false);
+        await this.foreground?.afterAgentAction(p.sessionId);
+      }
+    }
+    if (action.kind === 'batch') {
+      let completedSteps = 0;
+      let lastShot: DesktopScreenshotResult | undefined;
+      for (const rawStep of action.steps) {
+        guard();
+        const step = this.hydrateBatchStep(rawStep, action);
+        if (step.kind === 'wait') {
+          await abortableDelay(step.ms, s.abort.signal);
+          guard();
+        } else if (step.kind === 'waitForChange') {
+          const targetWindowId = step.windowId ?? action.windowId;
+          if (targetWindowId) {
+            const key = s.windowIds.keyFor(targetWindowId);
+            const state = await this.native.windows(this.overlay.excludedWindows());
+            guard();
+            const reason = key ? targetReason(state, key) : 'window_unavailable';
+            if (reason) throw targetMismatch(reason, getStarted() ? 'partial' : 'not_started');
+          }
+          const timeoutMs = step.timeoutMs ?? 2000;
+          const settleMs = step.settleMs ?? 120;
+          if (this.native.waitForChange) {
+            const resolved = await this.resolveDisplay(
+              s,
+              ticket,
+              step.layoutId ?? action.layoutId,
+              step.displayId ?? action.displayId,
+              getStarted(),
+            );
+            await this.native.waitForChange(
+              this.overlay.excludedWindows(),
+              s.abort.signal,
+              resolved.display,
+              {
+                timeoutMs,
+                settleMs,
+              },
+            );
+          } else {
+            await abortableDelay(Math.min(settleMs || 120, timeoutMs), s.abort.signal);
+          }
+          guard();
+        } else if (step.kind === 'screenshot') {
+          lastShot = await this.executeScreenshot(
+            s,
+            connection,
+            p,
+            ticket,
+            step,
+            getStarted,
+            setStarted,
+            telemetry,
+          );
+        } else {
+          const stepTicket: Ticket = {
+            ...ticket,
+            action: step,
+            display: undefined,
+            layout: undefined,
+          };
+          await this.executeSingleAction(
+            s,
+            connection,
+            p,
+            stepTicket,
+            step,
+            getStarted,
+            setStarted,
+            telemetry,
+          );
+        }
+        completedSteps += 1;
+      }
+      if (action.captureAfter) {
+        guard();
+        if (action.settleMs && action.settleMs > 0) {
+          if (this.native.waitForChange) {
+            const resolved = await this.resolveDisplay(
+              s,
+              ticket,
+              action.captureOptions?.layoutId ?? action.layoutId,
+              action.captureOptions?.displayId ?? action.displayId,
+              getStarted(),
+            );
+            await this.native.waitForChange(
+              this.overlay.excludedWindows(),
+              s.abort.signal,
+              resolved.display,
+              {
+                timeoutMs: Math.max(action.settleMs, 600),
+                settleMs: action.settleMs,
+              },
+            );
+          } else {
+            await abortableDelay(action.settleMs, s.abort.signal);
+          }
+          guard();
+        }
+        const shotAction: Extract<DesktopAction, { kind: 'screenshot' }> = {
+          kind: 'screenshot',
+          ...(action.displayId ? { displayId: action.displayId } : {}),
+          ...(action.layoutId ? { layoutId: action.layoutId } : {}),
+          ...(action.captureOptions ?? {}),
+        };
+        lastShot = await this.executeScreenshot(
+          s,
+          connection,
+          p,
+          ticket,
+          shotAction,
+          getStarted,
+          setStarted,
+          telemetry,
+        );
+      }
+      return {
+        ok: true,
+        completedSteps,
+        ...(lastShot ? { screenshot: lastShot } : {}),
+      };
+    }
+    // Pointer / keyboard input action
+    let display = ticket.display;
+    let layout = ticket.layout;
+    let effectiveAction: DesktopAction = action;
+    if (
+      action.kind === 'move' ||
+      action.kind === 'click' ||
+      action.kind === 'scroll' ||
+      action.kind === 'drag'
+    ) {
+      if (!display || !layout) {
+        const resolved = await this.resolveDisplay(
+          s,
+          ticket,
+          action.layoutId,
+          action.displayId,
+          getStarted(),
+        );
+        display = resolved.display;
+        layout = resolved.layout;
+        effectiveAction = this.mapAndValidateAction(action, display, getStarted());
+      }
+    }
+    guard();
+    const windowId = 'windowId' in effectiveAction ? effectiveAction.windowId : undefined;
+    const target: DesktopTargetCheck | undefined =
+      windowId === undefined
+        ? undefined
+        : async (point?: { x: number; y: number }) => {
+            const key = s.windowIds.keyFor(windowId);
+            const state = key
+              ? await this.native.windows(
+                  this.overlay.excludedWindows(),
+                  point ? display : undefined,
+                  point ? layout?.displays : undefined,
+                )
+              : undefined;
+            const reason = key && state ? targetReason(state, key, point) : 'window_unavailable';
+            const resolvedPid =
+              key && state && !reason
+                ? state.windows.find((w) => windowKey(w) === key)?.pid
+                : undefined;
+            guard();
+            if (reason) throw targetMismatch(reason, getStarted() ? 'partial' : 'not_started');
+            return resolvedPid;
+          };
+    await this.foreground?.beforeAgentAction(p.sessionId);
+    guard();
+    const inputStart = this.clock();
+    this.overlay.agentInput(p.sessionId, true);
+    try {
+      const checkCb = (executed = false) => {
+        if (executed) setStarted(true);
+        guard();
+      };
+      await this.native.input(
+        effectiveAction,
+        display,
+        checkCb,
+        s.abort.signal,
+        layout?.displays,
+        target,
+      );
+    } finally {
+      telemetry.inputMs =
+        (telemetry.inputMs ?? 0) + Math.max(0, Math.round(this.clock() - inputStart));
+      this.overlay.agentInput(p.sessionId, false);
+      await this.foreground?.afterAgentAction(p.sessionId);
+    }
+    guard();
+    await checkLayout(layout);
+    return { ok: true };
+  }
+  private hydrateBatchStep(
+    step: DesktopBatchStep,
+    batch: Extract<DesktopAction, { kind: 'batch' }>,
+  ): DesktopAction | Extract<DesktopBatchStep, { kind: 'wait' | 'waitForChange' }> {
+    if (step.kind === 'wait' || step.kind === 'waitForChange' || step.kind === 'focusWindow') {
+      return step;
+    }
+    const windowId = 'windowId' in step ? (step.windowId ?? batch.windowId) : batch.windowId;
+    if (step.kind === 'screenshot') {
+      return {
+        ...step,
+        ...((step.displayId ?? batch.displayId)
+          ? { displayId: step.displayId ?? batch.displayId }
+          : {}),
+        ...((step.layoutId ?? batch.layoutId) ? { layoutId: step.layoutId ?? batch.layoutId } : {}),
+      };
+    }
+    if (
+      step.kind === 'move' ||
+      step.kind === 'click' ||
+      step.kind === 'scroll' ||
+      step.kind === 'drag'
+    ) {
+      const effectiveLayoutId = step.layoutId ?? batch.layoutId;
+      if (!effectiveLayoutId)
+        throw desktopFailure(
+          'invalid-params',
+          'Batch coordinate step missing layoutId',
+          'not_started',
+        );
+      return {
+        ...step,
+        layoutId: effectiveLayoutId,
+        ...((step.displayId ?? batch.displayId)
+          ? { displayId: step.displayId ?? batch.displayId }
+          : {}),
+        ...(windowId ? { windowId } : {}),
+      } as DesktopAction;
+    }
+    return {
+      ...step,
+      ...(windowId ? { windowId } : {}),
+    } as DesktopAction;
   }
   private async start(connection: DesktopConnection, p: Start): Promise<unknown> {
     if (!this.prepared.get(connection)?.has(this.key(p)))
