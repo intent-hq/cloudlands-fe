@@ -1,4 +1,11 @@
+// @verify-changed-triggers: scripts/pnpm-run.mjs, scripts/pnpm-launcher.mjs, pnpm-workspace.yaml
+// @vitest-environment node
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { pnpmInvocation } from './pnpm-launcher.mjs';
 import { parseArgs, planInvocation } from './pnpm-run.mjs';
 
 const PNPM_ENV = {
@@ -107,5 +114,54 @@ describe('planInvocation', () => {
       args: ['^"run^"', '^"dev:web^"'],
       shell: true,
     });
+  });
+});
+
+describe('nested pnpm workspace-state isolation', () => {
+  it('skips pnpm checkDepsStatus across multi-level nested pnpm-run invocations', () => {
+    const root = mkdtempSync(join(tmpdir(), 'pnpm-run-nested-'));
+    try {
+      mkdirSync(join(root, 'scripts'), { recursive: true });
+      mkdirSync(join(root, 'node_modules'), { recursive: true });
+      copyFileSync(resolve('scripts/pnpm-run.mjs'), join(root, 'scripts/pnpm-run.mjs'));
+      copyFileSync(resolve('scripts/pnpm-launcher.mjs'), join(root, 'scripts/pnpm-launcher.mjs'));
+      copyFileSync(resolve('pnpm-workspace.yaml'), join(root, 'pnpm-workspace.yaml'));
+
+      const { packageManager } = JSON.parse(readFileSync(resolve('package.json'), 'utf8'));
+      writeFileSync(
+        join(root, 'package.json'),
+        JSON.stringify({
+          name: 'pnpm-run-nested-fixture',
+          private: true,
+          packageManager,
+          scripts: {
+            outer: 'node scripts/pnpm-run.mjs middle',
+            middle: 'node scripts/pnpm-run.mjs leaf',
+            leaf: 'node -e "process.stdout.write(\'LEAF_OK\\n\')"',
+          },
+        }),
+      );
+      // A truncated state file simulates another process mid-writeFile; any nested
+      // pnpm invocation that runs checkDepsStatus -> loadWorkspaceState crashes in JSON.parse.
+      writeFileSync(join(root, 'node_modules/.pnpm-workspace-state-v1.json'), '');
+
+      const env = { ...process.env, TMPDIR: root, TEMP: root, TMP: root };
+      delete env.pnpm_config_verify_deps_before_run;
+      delete env.npm_config_verify_deps_before_run;
+
+      const command = pnpmInvocation(['run', 'outer'], { env });
+      const result = spawnSync(command.executable, command.args, {
+        cwd: root,
+        env,
+        encoding: 'utf8',
+        shell: command.shell,
+        windowsVerbatimArguments: command.shell,
+      });
+
+      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+      expect(result.stdout).toContain('LEAF_OK');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
