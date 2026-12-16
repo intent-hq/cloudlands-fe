@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.476.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.476.6...v2.476.7) (2026-12-16)
+
+
+### 🐛 Bug Fixes
+
+* **toast:** split daemon version mismatch toast into title and description ([#5943](https://github.com/intent-hq/cloudlands-fe/issues/5943)) ([05e5cec](https://github.com/intent-hq/cloudlands-fe/commit/05e5cec0cad2ec3d186cc9df985e8d28cdbb668e))
+
 ## [2.476.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.476.5...v2.476.6) (2026-12-16)
 
 
