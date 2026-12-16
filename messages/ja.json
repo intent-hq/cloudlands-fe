@@ -10252,5 +10252,7 @@
   "settings_delegation_maxDepth_ariaLabel": "サブエージェントの最大委任深度",
   "settings_delegation_maxDepth_invalid": "0 から 10 までの整数を入力してください。",
   "settings_delegation_maxDepth_save": "保存",
-  "settings_delegation_maxDepth_saving": "保存中…"
+  "settings_delegation_maxDepth_saving": "保存中…",
+  "settings_agentFeatures_crossWorkspaceSearch_label": "ワークスペース横断検索",
+  "settings_agentFeatures_crossWorkspaceSearch_description": "エージェントがすべてのワークスペースのノートや会話を読み取り専用で検索・閲覧できるようにし、関連情報を探せることを案内します。"
 }

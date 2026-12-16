@@ -10252,5 +10252,7 @@
   "settings_delegation_maxDepth_ariaLabel": "Maximale Sub-Agent-Delegationstiefe",
   "settings_delegation_maxDepth_invalid": "Geben Sie eine ganze Zahl zwischen 0 und 10 ein.",
   "settings_delegation_maxDepth_save": "Speichern",
-  "settings_delegation_maxDepth_saving": "Speichern…"
+  "settings_delegation_maxDepth_saving": "Speichern…",
+  "settings_agentFeatures_crossWorkspaceSearch_label": "Workspace-übergreifende Suche",
+  "settings_agentFeatures_crossWorkspaceSearch_description": "Erlaubt Agenten, Notizen und Unterhaltungen über alle Workspaces hinweg schreibgeschützt zu durchsuchen und zu lesen, und weist sie auf diese Möglichkeit hin."
 }

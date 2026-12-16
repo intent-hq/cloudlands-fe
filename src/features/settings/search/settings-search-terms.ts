@@ -152,6 +152,8 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
     m.settings_agentFeatures_backgroundHooks_label(),
     m.settings_agentFeatures_browserAutomation_description(),
     m.settings_agentFeatures_browserAutomation_label(),
+    m.settings_agentFeatures_crossWorkspaceSearch_description(),
+    m.settings_agentFeatures_crossWorkspaceSearch_label(),
     m.settings_agentFeatures_hostExec_description(),
     m.settings_agentFeatures_hostExec_label(),
     m.settings_agentFeatures_maxTopLevelAgents_label(),

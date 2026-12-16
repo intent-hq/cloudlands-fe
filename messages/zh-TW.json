@@ -10252,5 +10252,7 @@
   "settings_delegation_maxDepth_ariaLabel": "子代理最大委派深度",
   "settings_delegation_maxDepth_invalid": "請輸入 0 到 10 之間的整數。",
   "settings_delegation_maxDepth_save": "儲存",
-  "settings_delegation_maxDepth_saving": "儲存中…"
+  "settings_delegation_maxDepth_saving": "儲存中…",
+  "settings_agentFeatures_crossWorkspaceSearch_label": "跨工作區搜尋",
+  "settings_agentFeatures_crossWorkspaceSearch_description": "允許代理唯讀搜尋並檢視所有工作區的筆記與對話，並提示代理可跨工作區查找相關脈絡。"
 }

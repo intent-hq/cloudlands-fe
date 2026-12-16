@@ -135,6 +135,9 @@
   const secretRequestsAvailable = $derived(
     secretRequestsSupported && values['agentFeatures.hostExec'],
   );
+  const crossWorkspaceSearchSupported = $derived(
+    $entries$['agentFeatures.crossWorkspaceSearch'] !== undefined,
+  );
   // Daemon-provided approximate token cost per toggle (§5.12 `tokenImpact`);
   // absent on older daemons or unannotated entries → no line rendered.
   const tokenImpacts = $derived(
@@ -206,6 +209,7 @@
       !selectCanAdministerHost.select(appStore.state) ||
       !form?.loaded ||
       (path === 'agentFeatures.peerAgents' && !entries[path]) ||
+      (path === 'agentFeatures.crossWorkspaceSearch' && !entries[path]) ||
       (path === 'agentFeatures.secretRequests' &&
         (!entries[path] ||
           !coerceValue(
@@ -338,7 +342,9 @@
           ? peerAgentsEnabled
           : feature.path === 'agentFeatures.secretRequests'
             ? secretRequestsAvailable && values[feature.path]
-            : values[feature.path];
+            : feature.path === 'agentFeatures.crossWorkspaceSearch'
+              ? crossWorkspaceSearchSupported && values[feature.path]
+              : values[feature.path];
       const needsHostExec =
         feature.path === 'agentFeatures.secretRequests' &&
         secretRequestsSupported &&
@@ -353,7 +359,8 @@
         disabled:
           loading ||
           (feature.path === 'agentFeatures.peerAgents' && !peerAgentsSupported) ||
-          (feature.path === 'agentFeatures.secretRequests' && !secretRequestsAvailable),
+          (feature.path === 'agentFeatures.secretRequests' && !secretRequestsAvailable) ||
+          (feature.path === 'agentFeatures.crossWorkspaceSearch' && !crossWorkspaceSearchSupported),
         status: needsHostExec
           ? m.settings_agentFeatures_secretRequests_needsHostExec_hint()
           : // i18n-ignore (daemon-provided wire text, PROTOCOL §5.12 tokenImpact)
