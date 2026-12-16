@@ -34,6 +34,7 @@
   import SimpleRichInput from './input/SimpleRichInput.svelte';
   import type { AgentMessage, Workspace } from '$shared/types';
   import { extractAllContent } from '$shared/types';
+  import { replyCopyText } from './reply-copy-text';
   import RulesInspector from './RulesInspector.svelte';
   import InterruptionNotice from './InterruptionNotice.svelte';
   import ModelChangeNotice from './ModelChangeNotice.svelte';
@@ -1706,9 +1707,10 @@
     return parts.join('\n\n');
   }
 
-  // Handle copy action
+  // Copy on an agent reply takes only its text; the full transcript is the fallback.
   async function handleCopy() {
-    const text = getFullMessageText();
+    const text =
+      (role === 'assistant' && message && replyCopyText(message)) || getFullMessageText();
     await navigator.clipboard.writeText(text);
     onCopy?.();
   }
