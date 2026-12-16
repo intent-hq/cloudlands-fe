@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.479.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.479.6...v2.479.7) (2026-12-16)
+
+
+### 🐛 Bug Fixes
+
+* **sidebar:** show the selected agent row and rail tab in the light theme ([#5980](https://github.com/intent-hq/cloudlands-fe/issues/5980)) ([7911f20](https://github.com/intent-hq/cloudlands-fe/commit/7911f2053e8d05ae981e204063ac9d2b070d5a0f))
+
 ## [2.479.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.479.5...v2.479.6) (2026-12-16)
 
 
