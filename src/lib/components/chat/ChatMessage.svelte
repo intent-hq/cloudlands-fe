@@ -67,7 +67,10 @@
     selectSpec,
   } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
   import { specDisplayTitle } from '$lib/notes/spec-title';
-  import { selectAgentMessageById } from '$store/renderer/slices/agent-session/agent-session-selectors';
+  import {
+    selectAgentMessageById,
+    selectAgentRendersReasoningAsText,
+  } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { hydratedBlockKey } from '$store/renderer/slices/chat-state/chat-state-types';
@@ -1707,10 +1710,16 @@
     return parts.join('\n\n');
   }
 
-  // Copy on an agent reply takes only its text; the full transcript is the fallback.
+  // Copy on an agent reply takes only the text it shows as the answer, read from the
+  // same content and reasoning choice as StreamingMessageContent; the full transcript
+  // is the fallback.
   async function handleCopy() {
+    const reasoningAsText = responseActivity?.enabled
+      ? (responseActivity.reasoningAsText ?? false)
+      : selectAgentRendersReasoningAsText.select(appStore.state, agentId ?? '');
     const text =
-      (role === 'assistant' && message && replyCopyText(message)) || getFullMessageText();
+      (role === 'assistant' && replyCopyText(combinedContent, { reasoningAsText })) ||
+      getFullMessageText();
     await navigator.clipboard.writeText(text);
     onCopy?.();
   }

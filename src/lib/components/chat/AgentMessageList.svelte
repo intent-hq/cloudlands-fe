@@ -208,7 +208,8 @@
             <!-- ChatMessage writes the reply text to the clipboard; only report it here. -->
             <ChatMessage
               {message}
-              onCopy={() => onCopy?.(replyCopyText(message) ?? extractAllContent(message))}
+              onCopy={() =>
+                onCopy?.(replyCopyText(message.contentBlocks ?? []) ?? extractAllContent(message))}
             />
           {/if}
         </div>
