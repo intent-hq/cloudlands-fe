@@ -27,7 +27,7 @@ import { SKIP_WORKFLOW_LINT_ENV } from './check-workflows.mjs';
 import { isCtContractPath } from './ct-contract-paths.mjs';
 import { gitignoreDirExcludes } from './gitignore-dir-excludes.mjs';
 import { isEnforcedFile } from './hardcoded-strings-scope.mjs';
-import { pnpmInvocation } from './pnpm-launcher.mjs';
+import { pnpmChildEnv, pnpmInvocation } from './pnpm-launcher.mjs';
 import { hasSingleWorkerArg, isSerialUnitSuite } from './verify-changed-run-files.mjs';
 import { resolveUnitSelections } from './verify-unit-selection.mjs';
 import {
@@ -1660,7 +1660,8 @@ async function runCheck(
   // A locked check spawns the CT launcher, which takes the same `ct-<port>`
   // lock for direct runs; tell it the lock is already held so it does not
   // wait on its own parent.
-  const env = checkEnvironment(check, { heldLock });
+  const rawEnv = checkEnvironment(check, { heldLock });
+  const env = check.executable === 'pnpm' ? pnpmChildEnv(rawEnv) : rawEnv;
   // A piped child no longer sees a terminal; keep the colors the terminal showed.
   if (piped && !capture && process.stdout.isTTY && env.NO_COLOR === undefined)
     env.FORCE_COLOR ??= '1';

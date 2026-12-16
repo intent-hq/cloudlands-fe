@@ -13,7 +13,7 @@ import { spawn, spawnSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { existsSync, readdirSync, statSync, rmSync } from 'fs';
-import { pnpmInvocation } from './pnpm-launcher.mjs';
+import { pnpmChildEnv, pnpmInvocation } from './pnpm-launcher.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -152,7 +152,7 @@ function runDev(ports, cdpMode = false, devName = '') {
   const launcher = pnpmInvocation(['run', script]);
   const child = spawn(launcher.executable, launcher.args, {
     cwd: dirname(__dirname),
-    env: process.env,
+    env: pnpmChildEnv(process.env),
     stdio: 'inherit',
     shell: launcher.shell,
     windowsVerbatimArguments: launcher.shell,
