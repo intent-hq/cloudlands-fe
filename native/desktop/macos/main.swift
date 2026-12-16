@@ -117,7 +117,7 @@ private let figmaAccessibility = FigmaAccessibilityReadiness<FigmaForegroundOwne
 /// Persistent ScreenCaptureKit stream keeping the latest display frame and a
 /// fast 64-bit stride hash in memory for <10 ms capture and instant waitForChange.
 @available(macOS 14.0, *)
-private final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private let outputQueue = DispatchQueue(label: "intent.desktop.warmstream", qos: .userInteractive)
@@ -129,10 +129,9 @@ private final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     private var latestTimeMs: UInt64 = 0
 
     func ensureStarted(display: SCDisplay, excluded: [SCWindow], exclusionIds: Set<UInt32>, width: Int, height: Int) async throws {
-        let alreadyRunning: Bool = {
-            lock.lock(); defer { lock.unlock() }
-            return stream != nil && displayId == display.displayID && exclusions == exclusionIds
-        }()
+        let alreadyRunning = lock.withLock {
+            stream != nil && displayId == display.displayID && exclusions == exclusionIds
+        }
         if alreadyRunning { return }
         await stop()
         let filter = SCContentFilter(display: display, excludingWindows: excluded)
@@ -146,19 +145,18 @@ private final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         let sc = SCStream(filter: filter, configuration: config, delegate: self)
         try sc.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
         try await sc.startCapture()
-        lock.lock()
-        stream = sc
-        displayId = display.displayID
-        exclusions = exclusionIds
-        latestImage = nil
-        latestHash = 0
-        latestTimeMs = 0
-        lock.unlock()
+        lock.withLock {
+            stream = sc
+            displayId = display.displayID
+            exclusions = exclusionIds
+            latestImage = nil
+            latestHash = 0
+            latestTimeMs = 0
+        }
     }
 
     func stop() async {
-        let current: SCStream? = {
-            lock.lock(); defer { lock.unlock() }
+        let current: SCStream? = lock.withLock {
             let s = stream
             stream = nil
             latestImage = nil
@@ -167,7 +165,7 @@ private final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unc
             displayId = 0
             exclusions = []
             return s
-        }()
+        }
         if let current {
             try? await current.stopCapture()
         }
@@ -475,7 +473,9 @@ actor Desktop {
         running.activate(options: [])
         var raisedInFront = false
         for _ in 0..<40 {
-            if sharedState.frontmostPid() == pid || (await frontmostPid()) == pid {
+            var isFront = sharedState.frontmostPid() == pid
+            if !isFront { isFront = (await frontmostPid()) == pid }
+            if isFront {
                 if focusedWindow(pid) == handle { return }
                 if !raisedInFront { raise(); raisedInFront = true }
             }
