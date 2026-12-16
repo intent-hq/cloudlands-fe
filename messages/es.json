@@ -10252,5 +10252,7 @@
   "settings_delegation_maxDepth_ariaLabel": "Profundidad máxima de delegación de subagentes",
   "settings_delegation_maxDepth_invalid": "Introduce un número entero entre 0 y 10.",
   "settings_delegation_maxDepth_save": "Guardar",
-  "settings_delegation_maxDepth_saving": "Guardando…"
+  "settings_delegation_maxDepth_saving": "Guardando…",
+  "settings_agentFeatures_crossWorkspaceSearch_label": "Búsqueda entre espacios de trabajo",
+  "settings_agentFeatures_crossWorkspaceSearch_description": "Permite a los agentes buscar y leer notas y conversaciones en todos los espacios de trabajo (solo lectura) y les sugiere buscar contexto en otros espacios."
 }

@@ -85,6 +85,7 @@ const FEATURE_PATHS = [
   'agentFeatures.taskGraph',
   'agentFeatures.peerAgents',
   'agentFeatures.mcpTools',
+  'agentFeatures.crossWorkspaceSearch',
 ];
 
 describe('AgentFeaturesSettings', () => {
@@ -132,11 +133,11 @@ describe('AgentFeaturesSettings', () => {
     expect(getItems(form.operations).some((operation) => operation.resource === path)).toBe(false);
   });
 
-  it('renders fifteen toggles; all on when the daemon reports every path true', async () => {
+  it('renders sixteen toggles; all on when the daemon reports every path true', async () => {
     await renderReady();
 
     await waitFor(() => {
-      expect(screen.getAllByRole('switch')).toHaveLength(15);
+      expect(screen.getAllByRole('switch')).toHaveLength(16);
     });
     for (const toggle of screen.getAllByRole('switch')) {
       expect(toggle.getAttribute('aria-checked')).toBe('true');
@@ -150,7 +151,7 @@ describe('AgentFeaturesSettings', () => {
     await renderReady();
 
     await waitFor(() => {
-      expect(screen.getAllByRole('switch')).toHaveLength(15);
+      expect(screen.getAllByRole('switch')).toHaveLength(16);
       expect((screen.getAllByRole('switch')[0] as HTMLButtonElement).disabled).toBe(false);
     });
     for (const toggle of screen.getAllByRole('switch')) {
@@ -159,12 +160,58 @@ describe('AgentFeaturesSettings', () => {
         screen.getByRole('switch', {
           name: 'Top-level agent spawning & retirement',
         });
-      // Secret requests, like peer agents, needs a registered settings.list entry.
+      // Secret requests and cross-workspace search, like peer agents, need a registered settings.list entry.
       const secretRequests = toggle === screen.getByRole('switch', { name: 'Secret requests' });
-      const unregistered = peerAgents || secretRequests;
+      const crossWorkspaceSearch =
+        toggle === screen.getByRole('switch', { name: 'Cross-workspace search' });
+      const unregistered = peerAgents || secretRequests || crossWorkspaceSearch;
       expect(toggle.getAttribute('aria-checked')).toBe(String(!unregistered));
       expect((toggle as HTMLButtonElement).disabled).toBe(unregistered);
     }
+  });
+
+  it('keeps cross-workspace search off and unavailable when the daemon does not register it', async () => {
+    mocks.mockSettingsList.mockResolvedValue(
+      FEATURE_PATHS.filter((path) => path !== 'agentFeatures.crossWorkspaceSearch').map((path) => ({
+        path,
+        value: true,
+      })),
+    );
+
+    await renderReady();
+
+    const toggle = await screen.findByRole('switch', { name: 'Cross-workspace search' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect((toggle as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(toggle);
+    expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
+  });
+
+  it('toggles cross-workspace search on when registered off by default', async () => {
+    mocks.mockSettingsList.mockResolvedValue(
+      FEATURE_PATHS.map((path) => ({
+        path,
+        value: path !== 'agentFeatures.crossWorkspaceSearch',
+      })),
+    );
+    mocks.mockSettingsUpdate.mockResolvedValueOnce([
+      { path: 'agentFeatures.crossWorkspaceSearch', value: true },
+    ]);
+
+    await renderReady();
+
+    const toggle = await screen.findByRole('switch', { name: 'Cross-workspace search' });
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+    expect((toggle as HTMLButtonElement).disabled).toBe(false);
+
+    await fireEvent.click(toggle);
+
+    await waitFor(() =>
+      expect(mocks.mockSettingsUpdate).toHaveBeenCalledWith([
+        { path: 'agentFeatures.crossWorkspaceSearch', value: true },
+      ]),
+    );
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
   });
 
   it('keeps secret requests off and unavailable when the daemon does not register it', async () => {
@@ -590,7 +637,7 @@ describe('AgentFeaturesSettings', () => {
     await renderReady();
 
     await waitFor(() => {
-      expect(screen.getAllByText('~620 tokens/session')).toHaveLength(14);
+      expect(screen.getAllByText('~620 tokens/session')).toHaveLength(15);
     });
     expect(screen.getByText('~50 tokens/turn')).toBeTruthy();
   });
@@ -599,7 +646,7 @@ describe('AgentFeaturesSettings', () => {
     await renderReady();
 
     await waitFor(() => {
-      expect(screen.getAllByRole('switch')).toHaveLength(15);
+      expect(screen.getAllByRole('switch')).toHaveLength(16);
     });
     expect(screen.queryByText(/tokens\/(session|turn)/)).toBeNull();
   });

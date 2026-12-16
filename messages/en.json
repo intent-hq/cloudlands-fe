@@ -10252,5 +10252,7 @@
   "settings_delegation_maxDepth_ariaLabel": "Maximum sub-agent delegation depth",
   "settings_delegation_maxDepth_invalid": "Enter a whole number between 0 and 10.",
   "settings_delegation_maxDepth_save": "Save",
-  "settings_delegation_maxDepth_saving": "Saving…"
+  "settings_delegation_maxDepth_saving": "Saving…",
+  "settings_agentFeatures_crossWorkspaceSearch_label": "Cross-workspace search",
+  "settings_agentFeatures_crossWorkspaceSearch_description": "Let agents search and read notes and conversations across all workspaces (read-only), and hint them to look across workspaces for context."
 }

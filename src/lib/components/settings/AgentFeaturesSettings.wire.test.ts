@@ -71,6 +71,7 @@ const FEATURE_PATHS = [
   'agentFeatures.taskGraph',
   'agentFeatures.peerAgents',
   'agentFeatures.mcpTools',
+  'agentFeatures.crossWorkspaceSearch',
 ];
 
 // PROTOCOL §5.12 settings.list response with the agentFeatures.* entries
@@ -87,9 +88,11 @@ function listResponse() {
         description: '',
         category: 'agentFeatures',
         type: 'boolean',
-        // agentFeatures.secretRequests is the one feature the daemon defaults off.
-        defaultValue: path !== 'agentFeatures.secretRequests',
-        value: path !== 'agentFeatures.secretRequests',
+        // secretRequests (historic mock) and crossWorkspaceSearch default off.
+        defaultValue:
+          path !== 'agentFeatures.secretRequests' && path !== 'agentFeatures.crossWorkspaceSearch',
+        value:
+          path !== 'agentFeatures.secretRequests' && path !== 'agentFeatures.crossWorkspaceSearch',
         origin: 'default',
       })),
       {
