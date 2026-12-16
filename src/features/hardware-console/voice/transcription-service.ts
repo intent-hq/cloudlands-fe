@@ -264,6 +264,13 @@ export interface TranscriptionDeps {
   copyToClipboard?: (text: string) => Promise<void>;
 }
 
+/** The destination a dictation resolved on its first attempt, reused by Retry. */
+interface PinnedRoute {
+  workspaceId: string | null;
+  targetAgentId: string | null;
+  dialogFocused: boolean;
+}
+
 /** Per-run flow options (gesture-decided, orthogonal to the injected deps). */
 export interface TranscriptionFlowOptions {
   /** Trigger the composer's send after insertion (double-press gestures). */
@@ -697,6 +704,8 @@ export async function handleFinishedRecording(
   recording: VoiceRecordingResult,
   deps: TranscriptionDeps = {},
   options: TranscriptionFlowOptions = {},
+  /** @internal A retry reuses the first run's destination instead of re-resolving it. */
+  pinnedRoute?: PinnedRoute,
 ): Promise<void> {
   const dispatch = deps.dispatch ?? ((action: unknown) => appStore.dispatch(action as never));
   const transcribe = deps.transcribe ?? transcribeWithSelectedEngine;
@@ -708,16 +717,20 @@ export async function handleFinishedRecording(
   const composerAgentId = explicitTarget ? null : consumeComposerDictationTarget();
   // Captured synchronously at recording-finish time, before any await —
   // the modal is what holds focus right now, whatever happens later.
-  const dialogFocused = isFocusInsideDialog();
+  const dialogFocused = pinnedRoute?.dialogFocused ?? isFocusInsideDialog();
 
   const state = appStore.state as unknown as VoiceContextState;
-  const routeWorkspaceId =
-    explicitTarget?.workspaceId ?? (deps.getCurrentWorkspaceId ?? getVisibleWorkspaceId)();
+  const getCurrentWorkspaceId = deps.getCurrentWorkspaceId ?? getVisibleWorkspaceId;
+  const routeWorkspaceId = pinnedRoute
+    ? pinnedRoute.workspaceId
+    : (explicitTarget?.workspaceId ?? getCurrentWorkspaceId());
   // A focused modal keeps the insertion: null target → focused-editable
   // caret path, never `focusAgentComposer` stealing focus from the modal.
-  const targetAgentId = dialogFocused
-    ? null
-    : (composerAgentId ?? resolveTargetAgentId(state, routeWorkspaceId));
+  const targetAgentId = pinnedRoute
+    ? pinnedRoute.targetAgentId
+    : dialogFocused
+      ? null
+      : (composerAgentId ?? resolveTargetAgentId(state, routeWorkspaceId));
   const context = gatherTranscriptionContext(state, routeWorkspaceId);
   // The active workspace (chief excluded, same rule as the context) opts the
   // call into workspace-vocabulary biasing on both engines (§5.41
@@ -775,10 +788,16 @@ export async function handleFinishedRecording(
   // A prompt that reports issues inline sits in a modal, whose scrim hides
   // toasts; its spinner covers the retries.
   const reportIssue = promptTarget?.onIssue;
-  // Run the same audio again into the same destination.
+  // Run the same audio again into the same destination. A retry never
+  // auto-sends: the user may have moved on since the first attempt.
   const retry = () => {
     if (promptTarget) setPromptDictationTarget(promptTarget);
-    void handleFinishedRecording(recording, deps, options);
+    void handleFinishedRecording(
+      recording,
+      deps,
+      { ...options, autoSend: false },
+      { workspaceId: routeWorkspaceId, targetAgentId, dialogFocused },
+    );
   };
   const keptRecording = { blob: recording.blob, mimeType: recording.mimeType };
   const transcribeWithRetries = async (): Promise<{ text: string }> => {
@@ -891,15 +910,28 @@ export async function handleFinishedRecording(
       return;
     }
     const insertStartedAt = Date.now();
-    const inserted = promptTarget
-      ? await insertTranscriptIntoPrompt(text, promptTarget, deps)
-      : await insertTranscript(text, targetAgentId, deps);
+    // A retry inserts only where the first attempt was headed: its prompt, or
+    // its agent while that agent is still the visible active one. Anything
+    // else (another agent, a focused editable that may have changed) falls
+    // back to the clipboard below.
+    const retryRouteGone =
+      pinnedRoute !== undefined &&
+      !promptTarget &&
+      (targetAgentId === null ||
+        getCurrentWorkspaceId() !== routeWorkspaceId ||
+        resolveTargetAgentId(appStore.state as unknown as VoiceContextState, routeWorkspaceId) !==
+          targetAgentId);
+    const inserted = retryRouteGone
+      ? false
+      : promptTarget
+        ? await insertTranscriptIntoPrompt(text, promptTarget, deps)
+        : await insertTranscript(text, targetAgentId, deps);
     logDictationEvent(inserted ? 'insert.succeeded' : 'insert.failed', {
       requestId: recording.requestId,
       target: insertTarget,
       textChars: text.trim().length,
       waitedMs: Date.now() - insertStartedAt,
-      reason: inserted ? undefined : 'no-focused-editable',
+      reason: inserted ? undefined : retryRouteGone ? 'retry-target-gone' : 'no-focused-editable',
       autoSend: options.autoSend === true,
     });
     if (!inserted) {
