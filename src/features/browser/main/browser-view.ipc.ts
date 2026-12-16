@@ -6,7 +6,7 @@
  * must come from the renderer of the window and machine that own the page.
  */
 
-import { ipcMain, View, WebContentsView, type IpcMainInvokeEvent } from 'electron';
+import { BaseWindow, ipcMain, WebContentsView, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
 import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { deleteLocalPref, getLocalPref, setLocalPref } from '../../../main/local-prefs';
@@ -155,7 +155,18 @@ export function registerBrowserViewHandlers(): void {
 
   const views = new BrowserViewService({
     createView: (webPreferences) => new WebContentsView({ webPreferences }),
-    createParkingHolder: () => new View(),
+    createParkingWindow: ({ width, height }) =>
+      new BaseWindow({
+        width,
+        height,
+        show: false,
+        focusable: false,
+        skipTaskbar: true,
+        useContentSize: true,
+        frame: false,
+        hasShadow: false,
+        hiddenInMissionControl: true,
+      }),
     webPreferences: buildBrowserViewWebPreferences,
     secureContents: secureMainOwnedBrowserContents,
     isNavigationAllowed: isBrowserGuestNavigationAllowed,

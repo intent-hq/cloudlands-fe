@@ -16,15 +16,25 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('electron', () => {
-  class View {
-    addChildView = vi.fn();
-    removeChildView = vi.fn();
-    setBounds = vi.fn();
+  const { EventEmitter: MockEventEmitter } = require('events') as typeof import('events');
+  class BaseWindow extends MockEventEmitter {
+    destroyed = false;
+    contentView = {
+      addChildView: vi.fn(),
+      removeChildView: vi.fn(),
+    };
+    setContentSize = vi.fn();
+    isDestroyed = () => this.destroyed;
+    destroy = vi.fn(() => {
+      if (this.destroyed) return;
+      this.destroyed = true;
+      this.emit('closed');
+    });
   }
   class WebContentsView {
     webContents: any;
     constructor() {
-      const contents = Object.assign(new (require('events').EventEmitter)(), {
+      const contents = Object.assign(new MockEventEmitter(), {
         id: 300 + mocks.views.length,
         isDestroyed: () => false,
         loadURL: vi.fn(async () => undefined),
@@ -42,11 +52,11 @@ vi.mock('electron', () => {
     setVisible = vi.fn();
   }
   return {
-    app: new (require('events').EventEmitter)(),
+    app: new MockEventEmitter(),
     ipcMain: {
       handle: vi.fn((channel: string, handler: any) => mocks.handlers.set(channel, handler)),
     },
-    View,
+    BaseWindow,
     WebContentsView,
   };
 });

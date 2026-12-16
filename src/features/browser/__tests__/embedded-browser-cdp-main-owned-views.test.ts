@@ -132,6 +132,55 @@ describe('embedded browser CDP with main-owned browser views', () => {
     service.unregisterTab('tab-parked');
     service.setMainOwnedBrowserViews(null);
   });
+
+  it('captures a parked main-owned page directly via capturePage and retries once on UnknownVizError', async () => {
+    const service = await loadService();
+    const captureImage = {
+      isEmpty: () => false,
+      getSize: () => ({ width: 800, height: 600 }),
+      toJPEG: () => Buffer.from(JPEG_1PX, 'base64'),
+    };
+    const page = {
+      ...fakeMainOwnedPage(52),
+      executeJavaScript: vi.fn(async () => true),
+      capturePage: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('UnknownVizError'))
+        .mockResolvedValueOnce(captureImage),
+    };
+    const machine = fakeMachineView();
+    mocks.getAllWebContents.mockReturnValue([page]);
+    let parked = false;
+    service.setMainOwnedBrowserViews({
+      owns: (id) => id === 52,
+      hostFor: (id) => (id === 52 ? (machine as unknown as Electron.WebContents) : undefined),
+      holdDrawing: (id) => {
+        if (id !== 52) return undefined;
+        parked = true;
+        return () => {
+          parked = false;
+        };
+      },
+      isParked: (id) => id === 52 && parked,
+    });
+    service.registerTab('tab-hidden-park', 52, 'ws-1');
+
+    await expect(service.screenshot('tab-hidden-park')).resolves.toEqual({
+      base64: JPEG_1PX,
+      width: 800,
+      height: 600,
+    });
+    expect(page.debugger.sendCommand).not.toHaveBeenCalledWith(
+      'Page.captureScreenshot',
+      expect.anything(),
+    );
+    expect(page.capturePage).toHaveBeenCalledTimes(2);
+    expect(page.executeJavaScript).toHaveBeenCalledTimes(1);
+    expect(parked).toBe(false);
+    service.unregisterTab('tab-hidden-park');
+    service.setMainOwnedBrowserViews(null);
+  });
+
   it('moves an agent drawing hold to the new host when the page moves to another window', async () => {
     const service = await loadService();
     const page = fakeMainOwnedPage(61);
