@@ -113,16 +113,8 @@
     faStop,
     faExclamationTriangle,
     faCodeBranch,
-    faXmark,
   } from '@fortawesome/free-solid-svg-icons';
-  import { Select } from '$lib/components/ui/select';
   import type { PromptDictationIssue } from '$features/hardware-console/voice/prompt-dictation-target';
-  import { voiceSettingsToastAction } from '$features/hardware-console/voice/voice-setup-toast';
-  import { changeVoiceInputDevice } from '$store/renderer/slices/voice-settings/voice-settings-slice';
-  import {
-    selectVoiceInputDeviceId,
-    selectVoiceInputDevices,
-  } from '$store/renderer/slices/voice-settings/voice-settings-selectors';
   import { selectPttInputSilent } from '$store/renderer/slices/hardware-console/hardware-console-selectors';
   import {
     selectPttRecording,
@@ -150,6 +142,7 @@
   import { fade, slide } from '$lib/motion';
   import Button from '../ui/button/button.svelte';
   import DictationStopButton from '$features/voice/components/DictationStopButton.svelte';
+  import DictationNotice from '$features/voice/components/DictationNotice.svelte';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import CreateButtonProgress from './initializer/CreateButtonProgress.svelte';
   import WorkspaceCreateButton from './initializer/WorkspaceCreateButton.svelte';
@@ -3757,51 +3750,15 @@
   let micIssue = $state<PromptDictationIssue | null>(null);
   const micInputSilent$ = selectPttInputSilent();
   const micSilent = $derived(micRecording && $micInputSilent$);
-  const micDeviceId$ = selectVoiceInputDeviceId();
-  const micDevices$ = selectVoiceInputDevices();
-  const micDeviceLabel = $derived.by(() => {
-    const index = $micDevices$.findIndex((device) => device.deviceId === $micDeviceId$);
-    if (index < 0) return m.settings_voice_inputDevice_default();
-    return $micDevices$[index].label || m.settings_voice_inputDevice_unnamed({ number: index + 1 });
-  });
-
   /** Dispatch + hint context for the shared PTT session API. */
   const micContext: PttContext = {
     dispatch: (action) => appStore.dispatch(action as { type: string }),
     showHint: (message) => (micIssue = { message }),
   };
 
-  function handleMicDeviceChange(next: string) {
-    appStore.dispatch(changeVoiceInputDevice(next === '' ? null : next));
-  }
-
-  function handleMicOpenSettings() {
-    micIssue = null;
-    voiceSettingsToastAction().onClick();
-  }
-
-  function handleMicRetry() {
-    const retry = micIssue?.retry;
-    micIssue = null;
-    retry?.();
-  }
-
-  function handleMicSaveAudio() {
-    const recording = micIssue?.recording;
-    if (!recording) return;
-    const extension = recording.mimeType.match(/^audio\/([a-z0-9]+)/i)?.[1] ?? 'webm';
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const url = URL.createObjectURL(recording.blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `dictation-${stamp}.${extension}`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  }
-
   function handleMicClick() {
     // No engine can transcribe (daemon selected, key missing, no OS
-    // fallback): surface the actionable setup toast instead of recording
+    // fallback): show the setup notice instead of recording
     // audio that could never be transcribed. A live recording is never
     // gated — its stop-click must always land.
     if (!micRecording && selectEffectiveVoiceEngine.select(appStore.state) === 'unavailable') {
@@ -3977,82 +3934,7 @@
           </div>
         {/if}
 
-        {#if micSilent || micIssue}
-          <div
-            class="dictation-notice"
-            role="alert"
-            data-testid="initializer-dictation-notice"
-            transition:slide={{ axis: 'y', tier: 'fast' }}
-          >
-            <Fa icon={faExclamationTriangle} class="dictation-notice-icon" />
-            <div class="dictation-notice-text">
-              <span class="dictation-notice-message">
-                {micSilent ? m.hardwareConsole_voice_silentInput_warning() : micIssue?.message}
-              </span>
-              {#if !micSilent && micIssue?.detail}
-                <span class="dictation-notice-detail">{micIssue.detail}</span>
-              {/if}
-            </div>
-            <div class="dictation-notice-actions">
-              {#if micSilent}
-                <Select.Root value={$micDeviceId$ ?? ''} onchange={handleMicDeviceChange}>
-                  <Select.Trigger
-                    class="h-7 max-w-48 type-body"
-                    aria-label={m.settings_voice_inputDevice_ariaLabel()}
-                  >
-                    <span class="truncate">{micDeviceLabel}</span>
-                  </Select.Trigger>
-                  <Select.Content class="z-(--layer-modal)">
-                    <Select.Item value="">
-                      <span class="type-body">{m.settings_voice_inputDevice_default()}</span>
-                    </Select.Item>
-                    {#each $micDevices$ as device, index (device.deviceId)}
-                      <Select.Item value={device.deviceId}>
-                        <span class="type-body">
-                          {device.label || m.settings_voice_inputDevice_unnamed({ number: index + 1 })}
-                        </span>
-                      </Select.Item>
-                    {/each}
-                  </Select.Content>
-                </Select.Root>
-              {:else if micIssue}
-                {#if micIssue.needsSettings}
-                  <Button
-                    type="button"
-                    size="compact"
-                    variant="outline"
-                    onclick={handleMicOpenSettings}
-                  >
-                    {m.hardwareConsole_voice_openSettings_label()}
-                  </Button>
-                {:else if micIssue.retry}
-                  <Button type="button" size="compact" variant="outline" onclick={handleMicRetry}>
-                    {m.hardwareConsole_voice_retry_label()}
-                  </Button>
-                {/if}
-                {#if micIssue.recording}
-                  <Button
-                    type="button"
-                    size="compact"
-                    variant="ghost"
-                    onclick={handleMicSaveAudio}
-                  >
-                    {m.hardwareConsole_voice_saveAudio_label()}
-                  </Button>
-                {/if}
-                <Button
-                  type="button"
-                  size="icon-compact"
-                  variant="ghost"
-                  onclick={() => (micIssue = null)}
-                  aria-label={m.hardwareConsole_voice_dismissIssue_ariaLabel()}
-                >
-                  <Fa icon={faXmark} />
-                </Button>
-              {/if}
-            </div>
-          </div>
-        {/if}
+        <DictationNotice issue={micIssue} silent={micSilent} onDismiss={() => (micIssue = null)} />
 
         {#if isExpanded}
           <div class="prompt-footer" transition:slide={{ axis: 'y', tier: 'moderate' }}>
@@ -4552,46 +4434,6 @@
 
   :global(.dark) .settings-pane {
     background: var(--color-background);
-  }
-
-  .dictation-notice {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin: var(--space-1) var(--space-2) 0;
-    padding: 0.375rem 0.375rem 0.375rem 0.625rem;
-    border-radius: var(--radius);
-    background: hsl(var(--warning) / 0.1);
-  }
-
-  .dictation-notice :global(.dictation-notice-icon) {
-    flex: none;
-    color: hsl(var(--warning));
-  }
-
-  .dictation-notice-text {
-    display: flex;
-    flex: 1;
-    min-width: 0;
-    flex-direction: column;
-  }
-
-  .dictation-notice-message {
-    color: hsl(var(--foreground));
-  }
-
-  .dictation-notice-detail {
-    overflow: hidden;
-    color: hsl(var(--muted-foreground));
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .dictation-notice-actions {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: var(--space-1);
   }
 
   .prompt-footer {

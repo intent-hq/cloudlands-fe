@@ -20,10 +20,10 @@ import { startInputLevelMeter } from './input-level-meter';
 export const PTT_MAX_RECORDING_MS = 120_000;
 
 /** Waveform peak at or below this is digital silence (about -80 dBFS): no audio reaches us. */
-export const SILENT_INPUT_PEAK = 1e-4;
+const SILENT_INPUT_PEAK = 1e-4;
 
 /** How long a recording may receive only digital silence before it is flagged. */
-export const SILENT_INPUT_WARN_MS = 2_000;
+const SILENT_INPUT_WARN_MS = 2_000;
 
 /** Preferred container/codec, most-specific first. */
 const PTT_PREFERRED_MIME_TYPES = ['audio/webm;codecs=opus', 'audio/webm'] as const;
