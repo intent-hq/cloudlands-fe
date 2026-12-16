@@ -2102,7 +2102,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
     MACHINE_RAIL.FORWARD_TOAST,
     createValidatedHandler(
       MachineRailForwardToastSchema,
-      async (event, { kind, message }) => {
+      async (event, { kind, message, description }) => {
         const window = windowOf(event.sender);
         if (!isMachineRailEnabled() || isShownRenderer(window, event.sender)) {
           return { forwarded: false };
@@ -2110,6 +2110,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         const toast: MachineRailToastEvent = {
           kind,
           message,
+          ...(description !== undefined ? { description } : {}),
           machineId: getBackendIdForWebContents(event.sender),
         };
         getShownRendererWebContents(window).send(MACHINE_RAIL.TOAST, toast);

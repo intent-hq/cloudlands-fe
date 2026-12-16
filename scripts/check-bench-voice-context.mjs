@@ -20,7 +20,7 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
   await bar.getByText('Coordinator', { exact: true }).click({ timeout: 12000 });
   const warning = page
     .locator('[data-sonner-toast]')
-    .filter({ hasText: 'Connected to an external intentd daemon' });
+    .filter({ hasText: 'intentd version mismatch' });
   if (await warning.isVisible()) await warning.locator('[data-close-button]').click();
   await bench.getByRole('button', { name: 'Talk to Assistant' }).click({ timeout: 10000 });
   const review = bench.getByRole('region', { name: 'Talk to Assistant' });

@@ -22,6 +22,8 @@
     'update-downloaded',
     'update-error',
     'daemon-behind',
+    'daemon-version-mismatch',
+    'daemon-version-mismatch-forwarded',
     'backend-update-failed',
     'mixed',
     'burst',
@@ -175,6 +177,21 @@
           pinnedVersion: '0.12.0',
         }),
         action: { label: m.layout_daemonStatus_update_action(), onClick: () => record('update') },
+      });
+    } else if (kind === 'daemon-version-mismatch' || kind === 'daemon-version-mismatch-forwarded') {
+      const title =
+        kind === 'daemon-version-mismatch-forwarded'
+          ? m.machineRail_toast_message({
+              machine: m.layout_daemonStatus_localConnection_label(),
+              message: m.daemonStatus_versionMismatch_title(),
+            })
+          : m.daemonStatus_versionMismatch_title();
+      toast.warning(title, {
+        ...common,
+        description: m.daemonStatus_versionMismatch_versions_description({
+          daemonVersion: '0.11.478',
+          pinnedVersion: '0.11.475',
+        }),
       });
     } else if (kind === 'backend-update-failed') {
       // Mirrors connections-saga's showUpdateBackendToast: short title + full-width

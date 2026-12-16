@@ -112,6 +112,7 @@ export type MachineRailToastKind = 'success' | 'info' | 'warning' | 'error';
 export interface MachineRailForwardToastParams {
   kind: MachineRailToastKind;
   message: string;
+  description?: string;
 }
 
 /** `machine-rail:toast` payload, delivered to the renderer the window shows. */

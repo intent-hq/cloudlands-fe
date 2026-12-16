@@ -21,10 +21,19 @@ export function isMachineShown(): boolean {
  * visible machine's renderer. Does nothing in a shown renderer or outside the
  * desktop app.
  */
-export function forwardToastWhenHidden(kind: MachineRailToastKind, message: string): void {
+export function forwardToastWhenHidden(
+  kind: MachineRailToastKind,
+  message: string,
+  description?: string,
+): void {
   if (typeof window === 'undefined' || isMachineShown()) return;
   const text = message.trim();
   if (!text) return;
-  const params: MachineRailForwardToastParams = { kind, message: text.slice(0, 2000) };
+  const trimmedDescription = description?.trim();
+  const params: MachineRailForwardToastParams = {
+    kind,
+    message: text.slice(0, 2000),
+    ...(trimmedDescription ? { description: trimmedDescription.slice(0, 2000) } : {}),
+  };
   void window.electronAPI?.invoke(IPC_CHANNELS.MACHINE_RAIL.FORWARD_TOAST, params)?.catch(() => {});
 }

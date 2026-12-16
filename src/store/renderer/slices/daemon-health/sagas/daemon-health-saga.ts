@@ -122,10 +122,19 @@ async function invokeSidecarRunLog(): Promise<SidecarRunLog> {
 async function notifyVersionMismatch(transport: BackendTransportInfo): Promise<boolean> {
   try {
     const { notify } = await import('$lib/components/patterns/notify');
-    const daemonVersion = transport.daemonVersion
-      ? ` (v${transport.daemonVersion.replace(/^v/, '')})`
-      : '';
-    notify.warning(m.daemonStatus_versionMismatch_warning({ version: daemonVersion }), {
+    const cleanDaemonVersion = transport.daemonVersion?.replace(/^v/, '');
+    const cleanPinnedVersion = transport.pinnedVersion?.replace(/^v/, '');
+    const description =
+      cleanDaemonVersion && cleanPinnedVersion
+        ? m.daemonStatus_versionMismatch_versions_description({
+            daemonVersion: cleanDaemonVersion,
+            pinnedVersion: cleanPinnedVersion,
+          })
+        : m.daemonStatus_versionMismatch_description({
+            version: cleanDaemonVersion ? ` (v${cleanDaemonVersion})` : '',
+          });
+    notify.warning(m.daemonStatus_versionMismatch_title(), {
+      description,
       duration: 15_000,
     });
     return true;
