@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.477.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.477.1...v2.477.2) (2026-12-16)
+
+
+### 🐛 Bug Fixes
+
+* **browser:** park hidden browser views in off-screen BaseWindow ([#5950](https://github.com/intent-hq/cloudlands-fe/issues/5950)) ([547b105](https://github.com/intent-hq/cloudlands-fe/commit/547b105e97997c0e22b61418771dab05c0e50b6c))
+
 ## [2.477.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.477.0...v2.477.1) (2026-12-16)
 
 
