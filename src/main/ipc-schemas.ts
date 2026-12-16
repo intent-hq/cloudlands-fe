@@ -843,6 +843,7 @@ export const MachineRailForwardToastSchema = z
   .object({
     kind: z.enum(['success', 'info', 'warning', 'error']),
     message: z.string().min(1).max(2000),
+    description: z.string().min(1).max(2000).optional(),
   })
   .strict();
 

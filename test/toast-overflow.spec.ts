@@ -251,6 +251,32 @@ for (const environment of [
       );
     expect(clipped).toEqual([]);
   });
+
+  // Regression: the external intentd version-mismatch toast once put the whole
+  // sentence in the 2-line title and dropped descriptions on machine-rail forwarding.
+  for (const scenario of [
+    'daemon-version-mismatch',
+    'daemon-version-mismatch-forwarded',
+  ] as const) {
+    test(`shows the full ${scenario} message: ${environment.name}`, async ({ page }, info) => {
+      await page.setViewportSize(environment);
+      await open(page, scenario);
+      const card = cards(page).first();
+      await expect(card.locator('[data-title]')).toBeVisible();
+      await expect(card.locator('[data-description]')).toContainText('0.11.478');
+      await expect(card.locator('[data-description]')).toContainText('0.11.475');
+      await bounded(page, info, `${scenario}-${environment.name}`);
+      await expect(card.locator('[data-title], [data-description]')).toHaveCount(2);
+      const clipped = await card
+        .locator('[data-title], [data-description]')
+        .evaluateAll((elements) =>
+          elements
+            .filter((el) => el.scrollHeight > el.clientHeight + 1)
+            .map((el) => el.textContent),
+        );
+      expect(clipped).toEqual([]);
+    });
+  }
 }
 
 test('keeps Undo, long actions, custom callbacks, copy, details and close usable', async ({

@@ -219,7 +219,13 @@ describe('daemonHealthSaga', () => {
     await settle();
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.toastWarning).toHaveBeenCalledTimes(1);
-    expect(mocks.toastWarning.mock.calls[0]![0]).toContain('v2.0.0');
+    const [firstTitle, firstOptions] = mocks.toastWarning.mock.calls[0] as [
+      string,
+      { description?: string },
+    ];
+    expect(firstTitle).toBeTruthy();
+    expect(firstTitle).not.toContain('v2.0.0');
+    expect(String(firstOptions.description)).toContain('v2.0.0');
 
     // A repeated mismatch payload does not re-toast.
     statusHandler!({
@@ -247,7 +253,13 @@ describe('daemonHealthSaga', () => {
     await settle();
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.toastWarning).toHaveBeenCalledTimes(2);
-    expect(mocks.toastWarning.mock.calls[1]![0]).toContain('v3.0.0');
+    const [secondTitle, secondOptions] = mocks.toastWarning.mock.calls[1] as [
+      string,
+      { description?: string },
+    ];
+    expect(secondTitle).toBeTruthy();
+    expect(secondTitle).not.toContain('v3.0.0');
+    expect(String(secondOptions.description)).toContain('v3.0.0');
 
     task.cancel();
     await task.toPromise();
@@ -317,7 +329,11 @@ describe('daemonHealthSaga', () => {
     await vi.advanceTimersByTimeAsync(0);
     // Newer than the pin is not the behind-pin toast's case: warn passively.
     expect(mocks.toastWarning).toHaveBeenCalledTimes(1);
-    expect(mocks.toastWarning.mock.calls[0]![0]).toContain('v3.0.0');
+    const [title, options] = mocks.toastWarning.mock.calls[0] as [string, { description?: string }];
+    expect(title).toBeTruthy();
+    expect(title).not.toContain('v3.0.0');
+    expect(String(options.description)).toContain('v3.0.0');
+    expect(String(options.description)).toContain('v2.0.0');
 
     task.cancel();
     await task.toPromise();
