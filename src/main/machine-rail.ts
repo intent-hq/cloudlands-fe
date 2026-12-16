@@ -2424,6 +2424,14 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
                     checked: item.checked,
                     enabled: item.enabled ?? true,
                     click: () => {
+                      // Rename and New label open a text prompt in the machine view;
+                      // move keyboard focus off the frame page so the field takes
+                      // typing. The click comes from this window, so raising it is fine.
+                      if (item.id === 'rename' || item.id === 'label-new') {
+                        const contents = getShownRendererWebContents(window);
+                        if (contents !== window.webContents && !contents.isDestroyed())
+                          contents.focus();
+                      }
                       sendBenchCommand(window, {
                         type: 'workspaceMenuAction',
                         connection: action.connection,

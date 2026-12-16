@@ -420,6 +420,45 @@ describe('a frame open on the local machine', () => {
     }
   });
 
+  it('gives the machine keyboard focus only for Bench row menu items that open a text prompt', async () => {
+    setCustomViewsEnabled(true);
+    try {
+      await invoke(RAIL.SET_DESKTOP_VIEW, local());
+      await invoke(RAIL.BENCH_ACTION, framePage(), {
+        type: 'openWorkspaceMenu',
+        connection: 'local',
+        workspaceId: 'ws',
+        title: 'Workspace',
+        x: 10,
+        y: 20,
+        items: ['follow', 'mute', 'label:Bugs', 'rename', 'label-new'].map((id) => ({
+          id,
+          label: id,
+        })),
+      });
+      const template = fakes.menuPopups[0].template as Array<{ click: () => void }>;
+      const choose = (index: number) => {
+        local().focus.mockClear();
+        local().send.mockClear();
+        template[index].click();
+        return local().focus.mock.calls.length > 0;
+      };
+      expect([0, 1, 2].map(choose)).toEqual([false, false, false]);
+      expect(choose(3)).toBe(true);
+      expect(local().send).toHaveBeenCalledWith(
+        RAIL.BENCH_COMMAND,
+        expect.objectContaining({ type: 'workspaceMenuAction', action: 'rename' }),
+      );
+      expect(local().focus.mock.invocationCallOrder[0]).toBeLessThan(
+        local().send.mock.invocationCallOrder[0],
+      );
+      expect(choose(4)).toBe(true);
+      expect(framePage().focus).not.toHaveBeenCalled();
+    } finally {
+      setCustomViewsEnabled(false);
+    }
+  });
+
   it('routes Assistant to local from a remote workspace and supports a cold remote choice', async () => {
     setCustomViewsEnabled(true);
     try {
