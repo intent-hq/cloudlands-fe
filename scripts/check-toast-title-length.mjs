@@ -53,16 +53,18 @@ export const INCIDENTS = Object.freeze([
 export const MAX_TITLE_CHARS = 65;
 export const MAX_TITLE_WITH_ACTION_CHARS = 50;
 
-export const NOTIFY_METHODS = new Set(['warning', 'info', 'success', 'error']);
+export const NOTIFY_METHODS = new Set(['warning', 'info', 'success', 'error', 'undoable']);
 
 const CALL_EFFECTS = new Set(['call', 'fork', 'spawn']);
 const SKIPPED_DIRECTORIES = new Set(['node_modules', 'dist', 'build', '.git', 'paraglide']);
 const TEST_OR_PREVIEW_PATTERN =
   /(?:^|\/)(?:__tests__|test|test-helpers|__mocks__|mocks|__fixtures__|(?:test-)?fixtures)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|\.(?:ct|visual)\.spec\.|\.preview\.svelte$|\.test-harness\.|[.-]fixtures?\.[cm]?[jt]s$/;
 const PARAGLIDE_SPECIFIER = /(?:^|\/)paraglide\/messages(?:\.[cm]?js)?$/;
+const NOTIFY_SPECIFIER = /(?:^|\/)patterns\/notify(?:\/notify)?(?:\.[cm]?[jt]s)?$/;
 const CANDIDATE_PATTERN = /\bnotify\b/;
-const MARKUP_NOTIFY_PATTERN = /\bnotify\??\.\s*(?:warning|info|success|error)\b/;
 const MAX_CANDIDATE_COMBINATIONS = 8;
+
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const normalize = (value) => value.split(path.sep).join('/').replace(/^\.\//, '');
@@ -120,6 +122,19 @@ function collectBindings(sourceFile) {
     }
     return binding;
   };
+  const declarePattern = (scope, nameNode, initializers = []) => {
+    if (ts.isIdentifier(nameNode)) {
+      const binding = declare(scope, nameNode.text);
+      binding.expressions.push(...initializers);
+      return;
+    }
+    if (ts.isObjectBindingPattern(nameNode) || ts.isArrayBindingPattern(nameNode)) {
+      for (const element of nameNode.elements) {
+        if (!ts.isBindingElement(element)) continue;
+        declarePattern(scope, element.name, element.initializer ? [element.initializer] : []);
+      }
+    }
+  };
   const lookup = (scope, name) => {
     for (let current = scope; current; current = current.parent) {
       const binding = current.declarations.get(name);
@@ -138,13 +153,11 @@ function collectBindings(sourceFile) {
       assignments.push({ name: node.left.text, expression: node.right, scope });
     }
     const inner = opensScope(node) ? createScope(scope, ts.isFunctionLike(node)) : scope;
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+    if (ts.isVariableDeclaration(node)) {
       const target = isBlockScoped(parent) ? inner : inner.functionScope;
-      const binding = declare(target, node.name.text);
-      if (node.initializer) binding.expressions.push(node.initializer);
-    } else if (ts.isParameter(node) && ts.isIdentifier(node.name)) {
-      const binding = declare(inner, node.name.text);
-      if (node.initializer) binding.expressions.push(node.initializer);
+      declarePattern(target, node.name, node.initializer ? [node.initializer] : []);
+    } else if (ts.isParameter(node)) {
+      declarePattern(inner, node.name, node.initializer ? [node.initializer] : []);
     }
     ts.forEachChild(node, (child) => visit(child, inner, node));
   };
@@ -184,25 +197,102 @@ function paraglideNamespaces(sourceFile) {
   return namespaces;
 }
 
-function getNotifyMethod(node) {
+// Local identifiers bound to the `notify` helper via static imports
+// (`import { notify as notifyService } from '$lib/components/patterns/notify'`)
+// or dynamic import destructuring (`const { notify: toastLib } = await import(...)`).
+function notifyAliases(sourceFile) {
+  const aliases = new Set(['notify']);
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) {
+      continue;
+    }
+    if (!NOTIFY_SPECIFIER.test(statement.moduleSpecifier.text)) continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    for (const element of bindings.elements) {
+      const imported = (element.propertyName ?? element.name).text;
+      if (imported === 'notify') aliases.add(element.name.text);
+    }
+  }
+  walk(sourceFile, (node) => {
+    if (
+      ts.isBindingElement(node) &&
+      node.propertyName &&
+      ts.isIdentifier(node.propertyName) &&
+      node.propertyName.text === 'notify' &&
+      ts.isIdentifier(node.name)
+    ) {
+      aliases.add(node.name.text);
+    }
+  });
+  return aliases;
+}
+
+function resolveMethodNames(node, context, seen = new Set()) {
   const expr = unwrapExpression(node);
-  if (!expr) return null;
-  if (
-    ts.isPropertyAccessExpression(expr) &&
-    ts.isIdentifier(unwrapExpression(expr.expression)) &&
-    unwrapExpression(expr.expression).text === 'notify' &&
-    NOTIFY_METHODS.has(expr.name.text)
-  ) {
-    return expr.name.text;
+  if (!expr) return [];
+  const literal = stringValue(expr);
+  if (literal !== null) return NOTIFY_METHODS.has(literal) ? [literal] : [];
+  if (ts.isConditionalExpression(expr)) {
+    return [
+      ...resolveMethodNames(expr.whenTrue, context, seen),
+      ...resolveMethodNames(expr.whenFalse, context, seen),
+    ];
+  }
+  if (ts.isBinaryExpression(expr)) {
+    const op = expr.operatorToken.kind;
+    if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
+      return [
+        ...resolveMethodNames(expr.left, context, seen),
+        ...resolveMethodNames(expr.right, context, seen),
+      ];
+    }
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      return resolveMethodNames(expr.right, context, seen);
+    }
+  }
+  if (ts.isIdentifier(expr)) {
+    const binding = lookupBinding(expr, context);
+    if (!binding || seen.has(binding)) return [];
+    const nextSeen = new Set(seen);
+    nextSeen.add(binding);
+    const out = [];
+    for (const assigned of binding.expressions) {
+      out.push(...resolveMethodNames(assigned, context, nextSeen));
+    }
+    return out;
+  }
+  return [];
+}
+
+function getNotifyMethods(node, context) {
+  const expr = unwrapExpression(node);
+  if (!expr) return [];
+  if (ts.isPropertyAccessExpression(expr)) {
+    const receiver = unwrapExpression(expr.expression);
+    if (
+      receiver &&
+      ts.isIdentifier(receiver) &&
+      context.notifyAliases.has(receiver.text) &&
+      NOTIFY_METHODS.has(expr.name.text)
+    ) {
+      return [expr.name.text];
+    }
+  }
+  if (ts.isElementAccessExpression(expr)) {
+    const receiver = unwrapExpression(expr.expression);
+    if (receiver && ts.isIdentifier(receiver) && context.notifyAliases.has(receiver.text)) {
+      return [...new Set(resolveMethodNames(expr.argumentExpression, context))];
+    }
   }
   if (ts.isArrayLiteralExpression(expr) && expr.elements.length === 2) {
-    return getNotifyMethod(expr.elements[1]);
+    return getNotifyMethods(expr.elements[1], context);
   }
   if (ts.isObjectLiteralExpression(expr)) {
     const fn = propertyValue(expr, 'fn');
-    return fn ? getNotifyMethod(fn) : null;
+    return fn ? getNotifyMethods(fn, context) : [];
   }
-  return null;
+  return [];
 }
 
 function calleeName(node) {
@@ -213,16 +303,16 @@ function calleeName(node) {
   return null;
 }
 
-// Extracts `{ method, messageNode, optionsNode }` from a `notify.*` call expression
+// Extracts `{ methods, messageNode, optionsNode }` from a `notify.*` / `notify[...]` call
 // (direct, optional-chained, `.call`/`.apply`, or redux-saga `call`/`fork`/`spawn`/`apply`).
-function extractNotifyCall(node) {
+function extractNotifyCall(node, context) {
   const callee = unwrapExpression(node.expression);
   if (!callee) return null;
 
-  const directMethod = getNotifyMethod(callee);
-  if (directMethod) {
+  const directMethods = getNotifyMethods(callee, context);
+  if (directMethods.length) {
     return {
-      method: directMethod,
+      methods: directMethods,
       messageNode: node.arguments[0],
       optionsNode: node.arguments[1],
     };
@@ -230,19 +320,19 @@ function extractNotifyCall(node) {
 
   // `notify.warning.call(ctx, msg, opts)` / `notify.warning.apply(ctx, [msg, opts])`
   if (ts.isPropertyAccessExpression(callee)) {
-    const targetMethod = getNotifyMethod(callee.expression);
-    if (targetMethod && callee.name.text === 'call') {
+    const targetMethods = getNotifyMethods(callee.expression, context);
+    if (targetMethods.length && callee.name.text === 'call') {
       return {
-        method: targetMethod,
+        methods: targetMethods,
         messageNode: node.arguments[1],
         optionsNode: node.arguments[2],
       };
     }
-    if (targetMethod && callee.name.text === 'apply') {
+    if (targetMethods.length && callee.name.text === 'apply') {
       const argList = unwrapExpression(node.arguments[1]);
       if (argList && ts.isArrayLiteralExpression(argList)) {
         return {
-          method: targetMethod,
+          methods: targetMethods,
           messageNode: argList.elements[0],
           optionsNode: argList.elements[1],
         };
@@ -254,21 +344,21 @@ function extractNotifyCall(node) {
   // Saga effects: `call(notify.warning, msg, opts)`, `fork(...)`, `spawn(...)`, `apply(notify, notify.warning, [msg, opts])`
   const name = calleeName(callee);
   if (name && CALL_EFFECTS.has(name) && node.arguments.length >= 2) {
-    const effectMethod = getNotifyMethod(node.arguments[0]);
-    if (effectMethod) {
+    const effectMethods = getNotifyMethods(node.arguments[0], context);
+    if (effectMethods.length) {
       return {
-        method: effectMethod,
+        methods: effectMethods,
         messageNode: node.arguments[1],
         optionsNode: node.arguments[2],
       };
     }
   }
   if (name === 'apply' && node.arguments.length >= 3) {
-    const effectMethod = getNotifyMethod(node.arguments[1]);
+    const effectMethods = getNotifyMethods(node.arguments[1], context);
     const argList = unwrapExpression(node.arguments[2]);
-    if (effectMethod && argList && ts.isArrayLiteralExpression(argList)) {
+    if (effectMethods.length && argList && ts.isArrayLiteralExpression(argList)) {
       return {
-        method: effectMethod,
+        methods: effectMethods,
         messageNode: argList.elements[0],
         optionsNode: argList.elements[1],
       };
@@ -349,15 +439,14 @@ function resolveTitleCandidates(node, context, seen = new Set()) {
 
   if (ts.isBinaryExpression(expr)) {
     const op = expr.operatorToken.kind;
-    if (
-      op === ts.SyntaxKind.BarBarToken ||
-      op === ts.SyntaxKind.QuestionQuestionToken ||
-      op === ts.SyntaxKind.AmpersandAmpersandToken
-    ) {
+    if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
       return [
         ...resolveTitleCandidates(expr.left, context, seen),
         ...resolveTitleCandidates(expr.right, context, seen),
       ];
+    }
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      return resolveTitleCandidates(expr.right, context, seen);
     }
     if (op === ts.SyntaxKind.PlusToken) {
       const left = resolveTitleCandidates(expr.left, context, seen);
@@ -482,11 +571,11 @@ function collectViolationsFromAst(sourceFile, filePath, context) {
 
   walk(sourceFile, (node) => {
     if (!ts.isCallExpression(node)) return;
-    const call = extractNotifyCall(node);
+    const call = extractNotifyCall(node, context);
     if (!call || !call.messageNode) return;
 
     let titleNode = call.messageNode;
-    if (call.method === 'error') {
+    if (call.methods.includes('error')) {
       const unwrapped = unwrapExpression(titleNode);
       if (
         unwrapped &&
@@ -498,7 +587,10 @@ function collectViolationsFromAst(sourceFile, filePath, context) {
     }
     if (!titleNode) return;
 
-    const { hasDescription, hasAction } = inspectOptions(call.optionsNode, context);
+    const options = inspectOptions(call.optionsNode, context);
+    const hasAction = options.hasAction || call.methods.includes('undoable');
+    const hasDescription = options.hasDescription;
+    const method = call.methods.includes('undoable') ? 'undoable' : call.methods[0];
     const budget = hasAction ? MAX_TITLE_WITH_ACTION_CHARS : MAX_TITLE_CHARS;
     const line = lineOf(node);
 
@@ -506,13 +598,13 @@ function collectViolationsFromAst(sourceFile, filePath, context) {
       const text = candidate.text.trim();
       const length = charLength(text);
       if (length <= budget) continue;
-      const dedupKey = `${line}\0${call.method}\0${candidate.key ?? ''}\0${text}`;
+      const dedupKey = `${line}\0${method}\0${candidate.key ?? ''}\0${text}`;
       if (seenAtCall.has(dedupKey)) continue;
       seenAtCall.add(dedupKey);
       violations.push({
         file: filePath,
         line,
-        method: call.method,
+        method,
         key: candidate.key,
         text,
         length,
@@ -526,9 +618,37 @@ function collectViolationsFromAst(sourceFile, filePath, context) {
   return violations;
 }
 
-function scanSvelteMarkup(content, filePath, messages, namespaces, outerDeclarations) {
+function buildMarkupNotifyPattern(aliases) {
+  const escaped = [...aliases].map(escapeRegex).join('|');
+  return new RegExp(
+    `\\b(?:${escaped})\\s*(?:\\??\\.\\s*(?:warning|info|success|error|undoable)\\b|\\??\\[)`,
+  );
+}
+
+function wrapSvelteMarkupTag(inner, leadingNewlines) {
+  const trimmed = inner.trimStart();
+  if (/^\.\.\./.test(trimmed)) {
+    return `${leadingNewlines}({${inner}});`;
+  }
+  if (/^@const\b/.test(trimmed)) {
+    return `${leadingNewlines}${inner.replace(/@const\b/, ' const')};`;
+  }
+  if (/^@(?:render|attach|html|debug)\b/.test(trimmed)) {
+    return `${leadingNewlines}(${inner.replace(/@(?:render|attach|html|debug)\b/, ' ')});`;
+  }
+  if (/^#snippet\b/.test(trimmed)) {
+    return `${leadingNewlines}${inner.replace(/^(\s*)#snippet\b/, '$1function')} {}`;
+  }
+  if (/^(?:#if|:else\s+if|#key|#await)\b/.test(trimmed)) {
+    return `${leadingNewlines}(${inner.replace(/^(\s*)(?:#if|:else\s+if|#key|#await)\b/, '$1')});`;
+  }
+  return `${leadingNewlines}(${inner});`;
+}
+
+function scanSvelteMarkup(content, filePath, messages, namespaces, aliases, outerDeclarations) {
   const markup = svelteMarkupText(content);
-  if (!MARKUP_NOTIFY_PATTERN.test(markup)) return { violations: [], parseError: null };
+  const markupPattern = buildMarkupNotifyPattern(aliases);
+  if (!markupPattern.test(markup)) return { violations: [], parseError: null };
 
   const violations = [];
   for (let index = 0; index < markup.length; index++) {
@@ -542,17 +662,9 @@ function scanSvelteMarkup(content, filePath, messages, namespaces, outerDeclarat
       };
     }
     const inner = markup.slice(index + 1, close);
-    if (MARKUP_NOTIFY_PATTERN.test(inner)) {
+    if (markupPattern.test(inner)) {
       const leadingNewlines = markup.slice(0, index).replace(/[^\n]/g, '');
-      const trimmed = inner.trimStart();
-      let snippet;
-      if (/^@const\b/.test(trimmed)) {
-        snippet = `${leadingNewlines}${inner.replace(/@const\b/, ' const')};`;
-      } else if (/^@(?:render|attach|html|debug)\b/.test(trimmed)) {
-        snippet = `${leadingNewlines}(${inner.replace(/@(?:render|attach|html|debug)\b/, ' ')});`;
-      } else {
-        snippet = `${leadingNewlines}(${inner});`;
-      }
+      const snippet = wrapSvelteMarkupTag(inner, leadingNewlines);
       const source = parseSource(snippet, `${filePath}.markup.ts`);
       const error = parseErrors(source)[0];
       if (error) return { violations, parseError: error };
@@ -561,6 +673,7 @@ function scanSvelteMarkup(content, filePath, messages, namespaces, outerDeclarat
         ...collectViolationsFromAst(source, filePath, {
           messages,
           namespaces,
+          notifyAliases: aliases,
           references,
           outerDeclarations,
         }),
@@ -580,10 +693,12 @@ export function scanFile(content, filePath, messages) {
   if (parseError) return { violations: [], parseError };
 
   const namespaces = paraglideNamespaces(source);
+  const aliases = notifyAliases(source);
   const { root, references } = collectBindings(source);
   const violations = collectViolationsFromAst(source, filePath, {
     messages,
     namespaces,
+    notifyAliases: aliases,
     references,
     outerDeclarations: undefined,
   });
@@ -594,6 +709,7 @@ export function scanFile(content, filePath, messages) {
       filePath,
       messages,
       namespaces,
+      aliases,
       root.declarations,
     );
     if (markupResult.parseError) return { violations, parseError: markupResult.parseError };

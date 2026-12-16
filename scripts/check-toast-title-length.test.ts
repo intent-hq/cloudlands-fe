@@ -184,12 +184,76 @@ describe('toast title length scanner', () => {
       '</script>',
       '<button onclick={() => notify.error(longTitle)}>Go</button>',
       '<button onclick={() => notify.info(m.short_title())}>Ok</button>',
+      '<Button {...{ onclick: () => notify.info(m.short_title()) }} />',
+      '<Button {...{ onclick: () => notify.error(m.over_standard()) }} />',
+      '{#snippet btn(onClick = () => notify.info(m.short_title()))}',
+      '  <button onclick={onClick}>Ok</button>',
+      '{/snippet}',
+      '<button onclick={() => notify',
+      '  .warning(m.over_standard())}>Multi</button>',
     ];
     const { violations, parseError } = scan(component, 'src/Component.svelte');
     expect(parseError).toBeNull();
     expect(violations.map((v) => [v.line, v.method, v.key])).toEqual([
       [4, 'warning', 'over_standard'],
       [6, 'error', 'over_standard'],
+      [9, 'error', 'over_standard'],
+      [13, 'warning', 'over_standard'],
+    ]);
+  });
+
+  it('does not treat the left operand of && as a toast title candidate', () => {
+    const { violations } = scan([
+      "import { m } from '$shared/paraglide/messages.js';",
+      'const detail = m.long_warning();',
+      "notify.info(`Done${detail && ' (details)'}`);",
+      'notify.warning(detail && m.short_title());',
+      'notify.warning(flag && m.over_standard());',
+    ]);
+    expect(violations.map((v) => [v.line, v.key])).toEqual([[5, 'over_standard']]);
+  });
+
+  it('tracks destructured bindings for shadowing and default initializers', () => {
+    const { violations } = scan([
+      "import { m } from '$shared/paraglide/messages.js';",
+      'const title = m.long_warning();',
+      'function shadowedParam({ title }: { title: string }) {',
+      '  notify.warning(title);',
+      '}',
+      'function shadowedLocal(obj: { title: string }, arr: string[]) {',
+      '  const { title } = obj;',
+      '  notify.info(title);',
+      '  const [first = m.over_standard()] = arr;',
+      '  notify.error(first);',
+      '}',
+      'function defaultedParam({ title = m.over_standard() }: { title?: string }) {',
+      '  notify.warning(title);',
+      '}',
+    ]);
+    expect(violations.map((v) => [v.line, v.key])).toEqual([
+      [10, 'over_standard'],
+      [13, 'over_standard'],
+    ]);
+  });
+
+  it('detects aliased notify imports, bracket-accessed calls, and notify.undoable', () => {
+    const { violations } = scan([
+      "import { notify as notifyService } from '$lib/components/patterns/notify';",
+      "import { m } from '$shared/paraglide/messages.js';",
+      'notifyService.warning(m.over_standard());',
+      'async function dynamicAlias() {',
+      "  const { notify: toastLib } = await import('$lib/components/patterns/notify');",
+      '  toastLib.error(m.over_standard());',
+      '}',
+      "notify[count > 0 ? 'success' : 'info'](m.over_standard());",
+      'notify.undoable(m.exact_action(), { undoLabel: "Undo", onUndo });',
+      'notify.undoable(m.over_action(), { undoLabel: "Undo", onUndo });',
+    ]);
+    expect(violations.map((v) => [v.line, v.method, v.budget, v.hasAction])).toEqual([
+      [3, 'warning', MAX_TITLE_CHARS, false],
+      [6, 'error', MAX_TITLE_CHARS, false],
+      [8, 'success', MAX_TITLE_CHARS, false],
+      [10, 'undoable', MAX_TITLE_WITH_ACTION_CHARS, true],
     ]);
   });
 
