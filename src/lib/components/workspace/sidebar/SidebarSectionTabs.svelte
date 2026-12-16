@@ -244,7 +244,7 @@
               )
             : cn(
                 'size-8 rounded-(--radius-medium) border-0',
-                selectedIds.includes(tab.id) && 'bg-selected dark:bg-surface-4',
+                selectedIds.includes(tab.id) && 'bg-active dark:bg-surface-4',
               ),
         )}
         data-sidebar-section-tab={tab.id}
