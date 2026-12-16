@@ -7285,7 +7285,6 @@
   "workspace_contextPicker_sentryIssues_label": "Sentry 议题",
   "workspace_contextPicker_useBrowserUrls_label": "目前请使用浏览器 URL 链接到 GitHub 议题。",
   "workspace_createAgentSection_createNewAgent_label": "创建新智能体",
-  "workspace_createAgentSection_specialists_description": "是预先配置的智能体类型。",
   "workspace_createAgentSection_specialists_label": "专家",
   "workspace_creating_configuring_label": "正在配置空间",
   "workspace_creating_initRepo_label": "正在初始化仓库",

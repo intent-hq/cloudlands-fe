@@ -7285,7 +7285,6 @@
   "workspace_contextPicker_sentryIssues_label": "Sentry 이슈",
   "workspace_contextPicker_useBrowserUrls_label": "지금은 브라우저 URL을 사용하여 GitHub 이슈에 연결하세요.",
   "workspace_createAgentSection_createNewAgent_label": "새 에이전트 생성",
-  "workspace_createAgentSection_specialists_description": "은(는) 사전 구성된 에이전트 유형입니다.",
   "workspace_createAgentSection_specialists_label": "전문가",
   "workspace_creating_configuring_label": "스페이스 구성 중",
   "workspace_creating_initRepo_label": "저장소 초기화 중",

@@ -7285,7 +7285,6 @@
   "workspace_contextPicker_sentryIssues_label": "Sentry 議題",
   "workspace_contextPicker_useBrowserUrls_label": "目前請使用瀏覽器 URL 連結到 GitHub 議題。",
   "workspace_createAgentSection_createNewAgent_label": "建立新智慧體",
-  "workspace_createAgentSection_specialists_description": "是預先設定的智慧體型別。",
   "workspace_createAgentSection_specialists_label": "專家",
   "workspace_creating_configuring_label": "正在設定空間",
   "workspace_creating_initRepo_label": "正在初始化儲存庫",
