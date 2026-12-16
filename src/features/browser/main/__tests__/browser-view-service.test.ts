@@ -951,4 +951,79 @@ describe('BrowserViewService page owners (passkeys)', () => {
     views[0].webContents.emit('focus');
     expect(sent.filter((m) => m.message.event.type === 'focused')).toHaveLength(1);
   });
+
+  it('destroys an empty parking window when reparenting throws during place or unpark', () => {
+    const { service, parkingWindows } = setup();
+    const window = new FakeWindow();
+    const { webContentsId } = service.create(KEY, windowLike(window), 'https://a.test/');
+
+    // Throwing during unpark still destroys the now-empty parking window.
+    const release = service.holdDrawing(webContentsId);
+    expect(parkingWindows).toHaveLength(1);
+    parkingWindows[0].contentView.removeChildView.mockImplementationOnce(() => {
+      throw new Error('view already removed');
+    });
+    release?.();
+    expect(parkingWindows[0].destroyed).toBe(true);
+
+    // Throwing during initial park after creating a fresh parking window destroys it too.
+    const failedParkingWindows: FakeParkingWindow[] = [];
+    const nextSetup = setup({
+      createParkingWindow: (size) => {
+        const pw = new FakeParkingWindow(size);
+        pw.contentView.addChildView.mockImplementationOnce(() => {
+          throw new Error('failed to attach');
+        });
+        failedParkingWindows.push(pw);
+        return pw as unknown as ReturnType<BrowserViewServiceDeps['createParkingWindow']>;
+      },
+    });
+    const nextWin = new FakeWindow();
+    const created = nextSetup.service.create(KEY, windowLike(nextWin), 'https://a.test/');
+    const releaseFailed = nextSetup.service.holdDrawing(created.webContentsId);
+    expect(failedParkingWindows).toHaveLength(1);
+    expect(failedParkingWindows[0].destroyed).toBe(true);
+    expect(nextSetup.service.isParked(created.webContentsId)).toBe(false);
+    releaseFailed?.();
+  });
+
+  it('resets parked placement when the hidden parking window closes unexpectedly', () => {
+    const { service, views, parkingWindows } = setup();
+    const window = new FakeWindow();
+    const { webContentsId } = service.create(KEY, windowLike(window), 'https://a.test/');
+
+    const release = service.holdDrawing(webContentsId);
+    expect(service.placementOf('tab-1')).toBe('parked');
+    expect(service.isParked(webContentsId)).toBe(true);
+
+    parkingWindows[0].destroy();
+    expect(service.placementOf('tab-1')).toBe('detached');
+    expect(service.isParked(webContentsId)).toBe(false);
+    expect(views[0].webContents.backgroundThrottling).toBe(false);
+
+    // Holding again lazily creates a fresh parking window.
+    const secondHold = service.holdDrawing(webContentsId);
+    expect(parkingWindows).toHaveLength(2);
+    expect(service.placementOf('tab-1')).toBe('parked');
+    secondHold?.();
+    release?.();
+    expect(parkingWindows[1].destroyed).toBe(true);
+    expect(views[0].webContents.backgroundThrottling).toBe(true);
+  });
+
+  it('aborts the UnknownVizError capture retry if the page is destroyed while waiting for frames', async () => {
+    const { service, views } = setup();
+    const window = new FakeWindow();
+    service.create(KEY, windowLike(window), 'https://a.test/');
+
+    const contents = views[0].webContents;
+    contents.capturePage.mockRejectedValueOnce(new Error('UnknownVizError'));
+    contents.executeJavaScript.mockImplementationOnce(async () => {
+      contents.destroy();
+      return 'ok';
+    });
+
+    await expect(service.command('tab-1', { type: 'capture' })).rejects.toThrow('UnknownVizError');
+    expect(contents.capturePage).toHaveBeenCalledTimes(1);
+  });
 });

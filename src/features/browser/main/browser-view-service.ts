@@ -457,6 +457,7 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
       } catch (error) {
         if (!release || !isUnknownVizError(error) || entry.contents.isDestroyed()) throw error;
         await waitTwoFrames(entry.contents);
+        if (entry.contents.isDestroyed()) throw error;
         image = await runCapture();
       }
       return { dataUrl: image.isEmpty() ? '' : image.toDataURL() };
@@ -592,6 +593,7 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
         this.enforceDetachedCap(entry);
       }
     } catch (error) {
+      this.destroyParkingWindowIfEmpty();
       logger.warn('Could not place a browser view', {
         tabId: entry.key.tabId,
         placement: next,
@@ -642,9 +644,16 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
       this.parkingWindowSize = { width, height };
       created.once('closed', () => {
         if (this.parkingWindow === created) {
+          const orphaned = [...this.parked];
           this.parkingWindow = null;
           this.parkingWindowSize = null;
           this.parked.clear();
+          for (const parked of orphaned) {
+            if (parked.placement === 'parked') parked.placement = 'detached';
+            if (parked.holds === 0 && !parked.contents.isDestroyed()) {
+              parked.contents.backgroundThrottling = true;
+            }
+          }
         }
       });
       return created;
@@ -667,11 +676,23 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
     this.parked.delete(entry);
     const parking = this.parkingWindow;
     if (!parking || parking.isDestroyed()) return;
-    parking.contentView.removeChildView(entry.view);
-    if (this.parked.size === 0) {
-      this.parkingWindow = null;
-      this.parkingWindowSize = null;
+    try {
+      parking.contentView.removeChildView(entry.view);
+    } finally {
+      this.destroyParkingWindowIfEmpty();
+    }
+  }
+
+  private destroyParkingWindowIfEmpty(): void {
+    if (this.parked.size > 0) return;
+    const parking = this.parkingWindow;
+    this.parkingWindow = null;
+    this.parkingWindowSize = null;
+    if (!parking || parking.isDestroyed()) return;
+    try {
       parking.destroy();
+    } catch {
+      // The parking window is already closing.
     }
   }
 

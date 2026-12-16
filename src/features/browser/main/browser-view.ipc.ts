@@ -163,6 +163,7 @@ export function registerBrowserViewHandlers(): void {
         focusable: false,
         skipTaskbar: true,
         useContentSize: true,
+        enableLargerThanScreen: true,
         frame: false,
         hasShadow: false,
         hiddenInMissionControl: true,
