@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { pnpmInvocation } from './pnpm-launcher.mjs';
+import { pnpmChildEnv, pnpmInvocation } from './pnpm-launcher.mjs';
 import { parseArgs, planInvocation } from './pnpm-run.mjs';
 
 const PNPM_ENV = {
@@ -145,9 +145,7 @@ describe('nested pnpm workspace-state isolation', () => {
       // pnpm invocation that runs checkDepsStatus -> loadWorkspaceState crashes in JSON.parse.
       writeFileSync(join(root, 'node_modules/.pnpm-workspace-state-v1.json'), '');
 
-      const env = { ...process.env, TMPDIR: root, TEMP: root, TMP: root };
-      delete env.pnpm_config_verify_deps_before_run;
-      delete env.npm_config_verify_deps_before_run;
+      const env = pnpmChildEnv({ ...process.env, TMPDIR: root, TEMP: root, TMP: root });
 
       const command = pnpmInvocation(['run', 'outer'], { env });
       const result = spawnSync(command.executable, command.args, {

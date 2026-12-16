@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { pnpmInvocation } from './pnpm-launcher.mjs';
+import { pnpmChildEnv, pnpmInvocation } from './pnpm-launcher.mjs';
 import { labelForCommand, parseArgs, runParallel } from './run-parallel.mjs';
 
 describe('run-parallel', () => {
@@ -175,15 +175,13 @@ describe('run-parallel', () => {
         }),
       );
 
-      const env = {
+      const env = pnpmChildEnv({
         ...process.env,
         CI: 'true',
         TMPDIR: root,
         TEMP: root,
         TMP: root,
-      };
-      delete env.pnpm_config_verify_deps_before_run;
-      delete env.npm_config_verify_deps_before_run;
+      });
 
       // Fresh install creates node_modules/.pnpm-workspace-state-v1.json and lockfile.
       const installCmd = pnpmInvocation(['install', '--store-dir', join(root, 'store')], { env });
