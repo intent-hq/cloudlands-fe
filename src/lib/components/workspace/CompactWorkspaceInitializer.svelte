@@ -114,6 +114,8 @@
     faExclamationTriangle,
     faCodeBranch,
   } from '@fortawesome/free-solid-svg-icons';
+  import type { PromptDictationIssue } from '$features/hardware-console/voice/prompt-dictation-target';
+  import { selectPttInputSilent } from '$store/renderer/slices/hardware-console/hardware-console-selectors';
   import {
     selectPttRecording,
     selectVoiceTranscribing,
@@ -126,7 +128,6 @@
   } from '$features/hardware-console/voice/prompt-mic-controller';
   import { cancelActiveTranscription } from '$features/hardware-console/voice/transcription-cancellation';
   import type { PttContext } from '$features/hardware-console/voice/ptt-controller';
-  import { showVoiceSetupToast } from '$features/hardware-console/voice/voice-setup-toast';
   import { invoke } from '$lib/electron-bridge';
   import {
     enhancePrompt,
@@ -141,6 +142,7 @@
   import { fade, slide } from '$lib/motion';
   import Button from '../ui/button/button.svelte';
   import DictationStopButton from '$features/voice/components/DictationStopButton.svelte';
+  import DictationNotice from '$features/voice/components/DictationNotice.svelte';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import CreateButtonProgress from './initializer/CreateButtonProgress.svelte';
   import WorkspaceCreateButton from './initializer/WorkspaceCreateButton.svelte';
@@ -3744,22 +3746,36 @@
   const micRecording = $derived($pttRecording$ && isPromptMicRecording());
   const micTranscribing = $derived($voiceTranscribing$);
 
+  // Dictation problems show inline: app toasts render under the modal scrim.
+  let micIssue = $state<PromptDictationIssue | null>(null);
+  const micInputSilent$ = selectPttInputSilent();
+  const micSilent = $derived(micRecording && $micInputSilent$);
   /** Dispatch + hint context for the shared PTT session API. */
   const micContext: PttContext = {
     dispatch: (action) => appStore.dispatch(action as { type: string }),
-    showHint: (message) => notify.info(message),
+    showHint: (message) => (micIssue = { message }),
   };
 
   function handleMicClick() {
     // No engine can transcribe (daemon selected, key missing, no OS
-    // fallback): surface the actionable setup toast instead of recording
+    // fallback): show the setup notice instead of recording
     // audio that could never be transcribed. A live recording is never
     // gated — its stop-click must always land.
     if (!micRecording && selectEffectiveVoiceEngine.select(appStore.state) === 'unavailable') {
-      showVoiceSetupToast();
+      micIssue = {
+        message:
+          appStore.state.voiceSettings?.provider === 'whisper'
+            ? m.hardwareConsole_voice_whisperModelMissing_error()
+            : m.hardwareConsole_voice_noKey_error(),
+        needsSettings: true,
+      };
       return;
     }
-    togglePromptMicRecording(micContext, { focus: () => richTextarea?.focusEnd() });
+    if (!micRecording) micIssue = null;
+    togglePromptMicRecording(micContext, {
+      focus: () => richTextarea?.focusEnd(),
+      onIssue: (issue) => (micIssue = issue),
+    });
   }
 
   function handleMicEscape(event: KeyboardEvent) {
@@ -3916,6 +3932,14 @@
               />
             {/each}
           </div>
+        {/if}
+
+        {#if isExpanded}
+          <DictationNotice
+            issue={micIssue}
+            silent={micSilent}
+            onDismiss={() => (micIssue = null)}
+          />
         {/if}
 
         {#if isExpanded}
