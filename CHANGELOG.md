@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.477.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.476.7...v2.477.0) (2026-12-16)
+
+
+### 🚀 Features
+
+* **lint:** reject oversized toast notification titles ([#5947](https://github.com/intent-hq/cloudlands-fe/issues/5947)) ([5a5befe](https://github.com/intent-hq/cloudlands-fe/commit/5a5befe3307d5f759859976f4f2e46d58facc026))
+
 ## [2.476.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.476.6...v2.476.7) (2026-12-16)
 
 
