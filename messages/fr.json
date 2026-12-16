@@ -7285,7 +7285,6 @@
   "workspace_contextPicker_sentryIssues_label": "Tickets Sentry",
   "workspace_contextPicker_useBrowserUrls_label": "Pour l'instant, utilisez des URL de navigateur pour lier des tickets GitHub.",
   "workspace_createAgentSection_createNewAgent_label": "Créer un nouvel agent",
-  "workspace_createAgentSection_specialists_description": "sont des types d'agents préconfigurés.",
   "workspace_createAgentSection_specialists_label": "Spécialistes",
   "workspace_creating_configuring_label": "Configuration de l'espace",
   "workspace_creating_initRepo_label": "Initialisation du dépôt",

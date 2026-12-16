@@ -7286,7 +7286,6 @@
   "workspace_contextPicker_sentryIssues_label": "Sentry Issues",
   "workspace_contextPicker_useBrowserUrls_label": "Use browser URLs to link to GitHub issues for now.",
   "workspace_createAgentSection_createNewAgent_label": "Create new agent",
-  "workspace_createAgentSection_specialists_description": "are pre-configured agent types.",
   "workspace_createAgentSection_specialists_label": "Specialists",
   "workspace_creating_configuring_label": "Configuring workspace",
   "workspace_creating_initRepo_label": "Initializing repository",

@@ -135,46 +135,29 @@
         {/snippet}
 
         {#snippet content()}
-          <div>
-            <div class="border-b border-border bg-muted/20 px-4 py-3">
-              <p class="type-body font-medium text-foreground">
-                {m.workspace_createAgentSection_specialists_label()}
-              </p>
-              <p class="type-caption mt-0.5 text-muted-foreground">
-                {m.workspace_createAgentSection_specialists_description()}
-              </p>
-            </div>
-
-            <div class="max-h-[21rem] overflow-y-auto p-2">
-              <SpecialistOptions
-                specialists={customSpecialists}
-                value={specialistInfo?.id ?? null}
-                onchange={(id) => {
-                  pickerOpen = false;
-                  onSpecialistChange?.(id);
-                }}
-              />
-            </div>
-
-            <div class="border-t border-border bg-popover p-2">
-              <Menu.Item
-                class="flex h-auto w-full cursor-pointer items-center gap-3 whitespace-normal rounded-md px-3 py-2 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onSelect={() => {
-                  pickerOpen = false;
-                  void openSpecialistSettings();
-                }}
-              >
-                <div
-                  class="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted/50"
-                >
-                  <Fa icon={faPlus} size={12} />
-                </div>
-                <span class="type-body font-medium"
-                  >{m.chat_regularAgentWelcome_createSpecialist_label()}</span
-                >
-              </Menu.Item>
-            </div>
-          </div>
+          <SpecialistOptions
+            specialists={customSpecialists}
+            value={specialistInfo?.id ?? null}
+            onchange={(id) => {
+              pickerOpen = false;
+              onSpecialistChange?.(id);
+            }}
+          />
+          <Menu.Separator />
+          <Menu.Item
+            class="h-auto min-h-(--control-height-medium) gap-2 py-2"
+            onSelect={() => {
+              pickerOpen = false;
+              void openSpecialistSettings();
+            }}
+          >
+            <span class="first-line-icon flex w-5 justify-center text-muted-foreground">
+              <Fa icon={faPlus} size={12} />
+            </span>
+            <span class="type-caption min-w-0 flex-1 text-foreground"
+              >{m.chat_regularAgentWelcome_createSpecialist_label()}</span
+            >
+          </Menu.Item>
         {/snippet}
       </DropdownMenu>
     </div>

@@ -7285,7 +7285,6 @@
   "workspace_contextPicker_sentryIssues_label": "Sentry Issue",
   "workspace_contextPicker_useBrowserUrls_label": "現時点では、GitHub Issue へのリンクにはブラウザーの URL を使用してください。",
   "workspace_createAgentSection_createNewAgent_label": "新しいエージェントを作成",
-  "workspace_createAgentSection_specialists_description": "は事前設定されたエージェントタイプです。",
   "workspace_createAgentSection_specialists_label": "スペシャリスト",
   "workspace_creating_configuring_label": "スペースを構成中",
   "workspace_creating_initRepo_label": "リポジトリを初期化中",
