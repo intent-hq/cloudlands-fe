@@ -10241,5 +10241,12 @@
   "settings_views_shellTrustDetail": "發布者：{repository}\n版本：{version}\n程式碼摘要：{digest}\n\n此次安裝或更新將以完整應用程式權限執行程式碼，包括存取檔案、帳戶和已連線的電腦。Navigator 的沙盒權限不限制此程式碼。請僅核准您信任的程式碼。",
   "settings_views_shellRestart": "請儲存工作，然後結束並重新開啟 Intent，以完全卸載先前的檢視。結束前，其程式碼仍可能在開啟的視窗中執行。",
   "settings_views_shellTrustCancel": "取消",
-  "settings_views_shellTrustApprove": "信任此程式碼"
+  "settings_views_shellTrustApprove": "信任此程式碼",
+  "settings_section_delegation": "委派",
+  "settings_delegation_description": "立即套用於下一次委派。設為 0 可停用子代理委派。",
+  "settings_delegation_maxDepth_label": "最大委派深度",
+  "settings_delegation_maxDepth_ariaLabel": "子代理最大委派深度",
+  "settings_delegation_maxDepth_invalid": "請輸入 0 到 10 之間的整數。",
+  "settings_delegation_maxDepth_save": "儲存",
+  "settings_delegation_maxDepth_saving": "儲存中…"
 }

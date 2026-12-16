@@ -10241,5 +10241,12 @@
   "settings_views_shellTrustDetail": "Éditeur : {repository}\nVersion : {version}\nEmpreinte du code : {digest}\n\nCette installation ou mise à jour exécute du code avec tous les droits de l’application, y compris l’accès aux fichiers, comptes et machines connectées. Les permissions de Navigator ne limitent pas ce code. Autorisez uniquement du code de confiance.",
   "settings_views_shellRestart": "Enregistrez votre travail, quittez Intent et rouvrez-le pour décharger entièrement la vue précédente. Son code peut rester actif dans les fenêtres ouvertes jusque-là.",
   "settings_views_shellTrustCancel": "Annuler",
-  "settings_views_shellTrustApprove": "Faire confiance à ce code"
+  "settings_views_shellTrustApprove": "Faire confiance à ce code",
+  "settings_section_delegation": "Délégation",
+  "settings_delegation_description": "S'applique immédiatement à la prochaine délégation. Définissez sur 0 pour désactiver la délégation aux sous-agents.",
+  "settings_delegation_maxDepth_label": "Profondeur maximale de délégation",
+  "settings_delegation_maxDepth_ariaLabel": "Profondeur maximale de délégation des sous-agents",
+  "settings_delegation_maxDepth_invalid": "Saisissez un nombre entier entre 0 et 10.",
+  "settings_delegation_maxDepth_save": "Enregistrer",
+  "settings_delegation_maxDepth_saving": "Enregistrement…"
 }
