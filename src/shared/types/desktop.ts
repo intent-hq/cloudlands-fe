@@ -112,7 +112,7 @@ interface DesktopPosition extends DesktopPoint, DesktopCoordScaling {
   layoutId: string;
   windowId?: string;
 }
-export interface DesktopScreenshotOptions {
+interface DesktopScreenshotOptions {
   displayId?: string;
   layoutId?: string;
   maxEdge?: number;

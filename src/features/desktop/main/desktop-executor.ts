@@ -65,7 +65,7 @@ export interface NativeCaptureOptions {
   maxEdge?: number;
   region?: DesktopRegion;
 }
-export type NativeCaptureResult = DesktopDisplay & {
+type NativeCaptureResult = DesktopDisplay & {
   data: string;
   mimeType?: 'image/png' | 'image/jpeg';
   imageWidth?: number;
