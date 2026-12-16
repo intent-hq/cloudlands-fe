@@ -8,6 +8,8 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Automation;
 using Microsoft.Win32;
 
@@ -80,7 +82,8 @@ static class Program {
     static bool owned;
     static bool cleanupFailed;
     static long lastStep;
-    static volatile bool cancelled;
+    static long cancelEpoch;
+    static long currentCommandEpoch;
     static readonly HashSet<ushort> heldKeys = new();
     static readonly HashSet<string> heldButtons = new();
     static readonly object gate = new();
@@ -91,23 +94,23 @@ static class Program {
     static Refusal Unsupported(string detail) => new("desktop-unsupported-operation",detail);
 
     static void Main() {
-        var commands = new BlockingCollection<string>();
+        var commands = new BlockingCollection<(string Line, long Epoch)>();
         // Out-of-band reader processes `cancel` immediately so compound ops stop in <1 ms.
         var reader = Task.Run(() => {
             try {
                 while (true) {
                     var line = Console.ReadLine();
-                    if (line is null) { cancelled = true; break; }
+                    if (line is null) { Interlocked.Increment(ref cancelEpoch); break; }
                     if (line.Contains("\"cancel\"", StringComparison.Ordinal)) {
                         try {
                             using var doc = JsonDocument.Parse(line);
                             if (doc.RootElement.TryGetProperty("operation", out var op) && op.GetString() == "cancel") {
-                                cancelled = true;
+                                Interlocked.Increment(ref cancelEpoch);
                                 continue;
                             }
                         } catch { }
                     }
-                    commands.Add(line);
+                    commands.Add((line, Interlocked.Read(ref cancelEpoch)));
                 }
             } finally {
                 commands.CompleteAdding();
@@ -115,15 +118,14 @@ static class Program {
         });
         try {
             while (!commands.IsCompleted) {
-                if (!commands.TryTake(out var line, 250)) {
+                if (!commands.TryTake(out var item, 250)) {
                     lock(gate) { if(owned && Environment.TickCount64-lastStep>=15000) Release(); }
                     continue;
                 }
-                cancelled = false;
                 long id=0;
                 try {
-                    using var doc=JsonDocument.Parse(line); var p=doc.RootElement; id=p.GetProperty("id").GetInt64();
-                    object result; lock(gate) { result=Run(p); }
+                    using var doc=JsonDocument.Parse(item.Line); var p=doc.RootElement; id=p.GetProperty("id").GetInt64();
+                    object result; lock(gate) { currentCommandEpoch = item.Epoch; result=Run(p); }
                     Console.WriteLine(JsonSerializer.Serialize(new { id,result }));
                 } catch(Exception ex) {
                     var e=ex as Refusal ?? new Refusal("desktop-execution-failed","The native Windows operation failed","unknown");
@@ -136,7 +138,7 @@ static class Program {
         } finally { lock(gate) { Release(); } try { reader.Wait(200); } catch { } }
     }
     static void CheckNotCancelled(bool executed=false) {
-        if (cancelled) throw new Refusal("desktop-not-active","Desktop action was cancelled",executed?"partial":"not_started");
+        if (Interlocked.Read(ref cancelEpoch) != currentCommandEpoch) throw new Refusal("desktop-not-active","Desktop action was cancelled",executed?"partial":"not_started");
     }
     static void CheckTargetPid(int? targetPid, bool executed) {
         if (targetPid is null) return;
@@ -366,6 +368,7 @@ static class Program {
             oy = dProp.GetProperty("originY").GetInt32();
         }
         var root = AutomationElement.FromHandle(hwnd) ?? throw new Refusal("desktop-target-mismatch", TargetDetail, "not_started", "window_unavailable");
+        uiElements.Clear();
         var nodes = new List<Dictionary<string, object>>();
         var queue = new Queue<(AutomationElement El, int Depth)>();
         queue.Enqueue((root, 0));
@@ -631,11 +634,13 @@ static class Program {
             var text = p.GetProperty("text").GetString()!;
             bool injected = false;
             const int chunkSize = 16;
-            for (int i = 0; i < text.Length; i += chunkSize) {
+            for (int i = 0; i < text.Length;) {
                 CheckNotCancelled(injected);
                 CheckTargetPid(targetPid, injected);
                 Target(GetForegroundWindow());
                 int len = Math.Min(chunkSize, text.Length - i);
+                if (len > 1 && i + len < text.Length && char.IsHighSurrogate(text[i + len - 1])) len--;
+                else if (len == 1 && i + 1 < text.Length && char.IsHighSurrogate(text[i])) len = 2;
                 var batch = new Input[len * 2];
                 for (int j = 0; j < len; j++) {
                     char c = text[i + j];
@@ -644,6 +649,7 @@ static class Program {
                 }
                 SendBatch(batch);
                 injected = true;
+                i += len;
             }
         } else if(op=="scroll") {
             GetCursorPos(out var cursor); Target(WindowFromPoint(cursor));
@@ -655,7 +661,10 @@ static class Program {
             if (!uiElements.TryGetValue(eid, out var entry))
                 throw new Refusal("desktop-target-mismatch", TargetDetail, "not_started", "window_unavailable");
             int? targetPid = p.TryGetProperty("targetPid", out var tp) ? tp.GetInt32() : null;
-            CheckTargetPid(targetPid, false);
+            if (targetPid.HasValue && entry.Pid != targetPid.Value)
+                throw new Refusal("desktop-target-mismatch", TargetDetail, "not_started", "window_unavailable");
+            CheckTargetPid(targetPid ?? entry.Pid, false);
+            CheckNotCancelled(false);
             if (entry.Element.TryGetCurrentPattern(InvokePattern.Pattern, out var invObj) && invObj is InvokePattern inv) {
                 inv.Invoke();
                 return new { ok = true, method = "ax" };
@@ -663,6 +672,8 @@ static class Program {
             var rect = entry.Element.Current.BoundingRectangle;
             if (rect.IsEmpty || !double.IsFinite(rect.X) || rect.Width <= 0 || rect.Height <= 0)
                 throw new Refusal("desktop-execution-failed", "Element cannot be invoked and has no bounds", "not_started");
+            CheckTargetPid(targetPid ?? entry.Pid, false);
+            CheckNotCancelled(false);
             int cx = (int)Math.Round(rect.X + rect.Width / 2.0), cy = (int)Math.Round(rect.Y + rect.Height / 2.0);
             Target(WindowFromPoint(new WinPoint { x = cx, y = cy }));
             int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
@@ -678,7 +689,10 @@ static class Program {
             if (!uiElements.TryGetValue(eid, out var entry))
                 throw new Refusal("desktop-target-mismatch", TargetDetail, "not_started", "window_unavailable");
             int? targetPid = p.TryGetProperty("targetPid", out var tp) ? tp.GetInt32() : null;
-            CheckTargetPid(targetPid, false);
+            if (targetPid.HasValue && entry.Pid != targetPid.Value)
+                throw new Refusal("desktop-target-mismatch", TargetDetail, "not_started", "window_unavailable");
+            CheckTargetPid(targetPid ?? entry.Pid, false);
+            CheckNotCancelled(false);
             if (entry.Element.TryGetCurrentPattern(ValuePattern.Pattern, out var vpObj) && vpObj is ValuePattern vp && !vp.Current.IsReadOnly) {
                 vp.SetValue(val);
             } else {

@@ -104,6 +104,8 @@ export interface DesktopCoordScaling {
   imageWidth?: number;
   imageHeight?: number;
   cropOffset?: DesktopPoint;
+  cropWidth?: number;
+  cropHeight?: number;
 }
 interface DesktopPosition extends DesktopPoint, DesktopCoordScaling {
   displayId?: string;
@@ -247,6 +249,8 @@ export interface DesktopDisplayCapture extends DesktopDisplay {
   imageWidth?: number;
   imageHeight?: number;
   cropOffset?: DesktopPoint;
+  cropWidth?: number;
+  cropHeight?: number;
 }
 export interface DesktopScreenshotResult {
   capturedAt: string;

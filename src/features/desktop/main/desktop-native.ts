@@ -579,11 +579,13 @@ export class DesktopNativeAdapter implements DesktopNative {
     signal.addEventListener('abort', onAbort, { once: true });
     // Window-target check (contract: before the first native input, before each
     // later typed scalar, before the keypress key-down and the drag press).
+    let resolvedTargetPid = targetPid;
     const aim = async (point?: { x: number; y: number }) => {
       if (!target) return;
       signal.throwIfAborted();
       check(completedInput);
-      await target(point);
+      const pid = await target(point);
+      if (typeof pid === 'number') resolvedTargetPid = pid;
       check(completedInput);
     };
     const step = async (operation: string, params: Record<string, unknown> = {}) => {
@@ -612,7 +614,7 @@ export class DesktopNativeAdapter implements DesktopNative {
               y: action.y,
               button: action.button ?? 'left',
               clickCount: action.clickCount ?? 1,
-              ...(targetPid !== undefined ? { targetPid } : {}),
+              ...(resolvedTargetPid !== undefined ? { targetPid: resolvedTargetPid } : {}),
             });
           } else {
             await move(action.x, action.y);
@@ -630,7 +632,7 @@ export class DesktopNativeAdapter implements DesktopNative {
               from: action.from,
               to: action.to,
               steps: 12,
-              ...(targetPid !== undefined ? { targetPid } : {}),
+              ...(resolvedTargetPid !== undefined ? { targetPid: resolvedTargetPid } : {}),
             });
           } else {
             await move(action.from.x, action.from.y);
@@ -655,7 +657,7 @@ export class DesktopNativeAdapter implements DesktopNative {
             if (action.text.length > 0) {
               await step('typeText', {
                 text: action.text,
-                ...(targetPid !== undefined ? { targetPid } : {}),
+                ...(resolvedTargetPid !== undefined ? { targetPid: resolvedTargetPid } : {}),
               });
             }
           } else {
@@ -671,7 +673,7 @@ export class DesktopNativeAdapter implements DesktopNative {
             await step('keypress', {
               key: action.key,
               modifiers: action.modifiers ?? [],
-              ...(targetPid !== undefined ? { targetPid } : {}),
+              ...(resolvedTargetPid !== undefined ? { targetPid: resolvedTargetPid } : {}),
             });
           } else {
             // Validate mapping before holding any modifiers.

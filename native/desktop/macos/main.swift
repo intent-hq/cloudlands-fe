@@ -36,17 +36,20 @@ private func monotonicMs() -> UInt64 {
 /// callback, and NSWorkspace activation observer so hot loops stay lock-minimal.
 private final class SharedState: @unchecked Sendable {
     private let lock = NSLock()
-    private var cancelled = false
+    private var cancelEpochValue: UInt64 = 0
     private var frontmostPidValue: pid_t = 0
     private var displaysDirty = true
     private var cachedDisplayIds: [CGDirectDisplayID] = []
     private var cachedDescriptions: [CGDirectDisplayID: [String: Any]] = [:]
 
-    func setCancelled(_ value: Bool) {
-        lock.lock(); cancelled = value; lock.unlock()
+    func bumpCancel() {
+        lock.lock(); cancelEpochValue &+= 1; lock.unlock()
     }
-    func isCancelled() -> Bool {
-        lock.lock(); defer { lock.unlock() }; return cancelled
+    func cancelEpoch() -> UInt64 {
+        lock.lock(); defer { lock.unlock() }; return cancelEpochValue
+    }
+    func isCancelled(since epoch: UInt64) -> Bool {
+        lock.lock(); defer { lock.unlock() }; return cancelEpochValue != epoch
     }
     func setFrontmostPid(_ pid: pid_t) {
         lock.lock(); frontmostPidValue = pid; lock.unlock()
@@ -124,13 +127,15 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var stream: SCStream?
     private var displayId: CGDirectDisplayID = 0
     private var exclusions: Set<UInt32> = []
+    private var streamWidth: Int = 0
+    private var streamHeight: Int = 0
     private var latestImage: CGImage?
     private var latestHash: UInt64 = 0
     private var latestTimeMs: UInt64 = 0
 
     func ensureStarted(display: SCDisplay, excluded: [SCWindow], exclusionIds: Set<UInt32>, width: Int, height: Int) async throws {
         let alreadyRunning = lock.withLock {
-            stream != nil && displayId == display.displayID && exclusions == exclusionIds
+            stream != nil && displayId == display.displayID && exclusions == exclusionIds && streamWidth == width && streamHeight == height
         }
         if alreadyRunning { return }
         await stop()
@@ -144,14 +149,29 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         config.pixelFormat = kCVPixelFormatType_32BGRA
         let sc = SCStream(filter: filter, configuration: config, delegate: self)
         try sc.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
-        try await sc.startCapture()
         lock.withLock {
             stream = sc
             displayId = display.displayID
             exclusions = exclusionIds
+            streamWidth = width
+            streamHeight = height
             latestImage = nil
             latestHash = 0
             latestTimeMs = 0
+        }
+        do {
+            try await sc.startCapture()
+        } catch {
+            lock.withLock {
+                if stream === sc {
+                    stream = nil
+                    displayId = 0
+                    exclusions = []
+                    streamWidth = 0
+                    streamHeight = 0
+                }
+            }
+            throw error
         }
     }
 
@@ -164,6 +184,8 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             latestTimeMs = 0
             displayId = 0
             exclusions = []
+            streamWidth = 0
+            streamHeight = 0
             return s
         }
         if let current {
@@ -171,10 +193,12 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         }
     }
 
-    func snapshot(for targetDisplay: CGDirectDisplayID, exclusions targetExclusions: Set<UInt32>, maxAgeMs: UInt64) -> (CGImage, UInt64)? {
+    func snapshot(for targetDisplay: CGDirectDisplayID, exclusions targetExclusions: Set<UInt32>, width: Int, height: Int, minTimestampMs: UInt64, maxAgeMs: UInt64) -> (CGImage, UInt64)? {
         lock.lock(); defer { lock.unlock() }
         guard stream != nil, displayId == targetDisplay, exclusions == targetExclusions,
-              let image = latestImage, monotonicMs() &- latestTimeMs <= maxAgeMs else { return nil }
+              streamWidth == width, streamHeight == height,
+              let image = latestImage, latestTimeMs >= minTimestampMs,
+              monotonicMs() &- latestTimeMs <= maxAgeMs else { return nil }
         return (image, latestHash)
     }
 
@@ -254,6 +278,8 @@ actor Desktop {
     let warmStream = WarmStream()
     var axElements: [String: (element: AXUIElement, pid: pid_t)] = [:]
     var nextElementId = 1
+    var currentCommandEpoch: UInt64 = 0
+    var lastMutatingInputMs: UInt64 = 0
 
     func milliseconds() -> UInt64 { monotonicMs() }
     func identity() throws -> [String: Any] {
@@ -265,7 +291,7 @@ actor Desktop {
         return ["computerId": id, "computerName": Host.current().localizedName ?? ProcessInfo.processInfo.hostName, "platform": "macos"]
     }
     func checkNotCancelled(executed: Bool = false) throws {
-        if sharedState.isCancelled() {
+        if sharedState.isCancelled(since: currentCommandEpoch) {
             throw Refusal(code: "desktop-not-active", detail: "Desktop action was cancelled", execution: executed ? "partial" : "not_started")
         }
     }
@@ -379,8 +405,6 @@ actor Desktop {
     }
     func checkTargetPid(_ targetPid: pid_t?, executed: Bool) async throws {
         guard let targetPid else { return }
-        let current = sharedState.frontmostPid()
-        if current == targetPid { return }
         let live = await frontmostPid()
         if live != targetPid {
             throw Refusal(code: "desktop-target-mismatch", detail: targetDetail, execution: executed ? "partial" : "not_started", reason: "not_frontmost")
@@ -573,6 +597,7 @@ actor Desktop {
         }
 
         let deadline = monotonicMs() + 450
+        axElements.removeAll(keepingCapacity: true)
         var nodes = [[String: Any]]()
         var queue: [(AXUIElement, Int)] = [(axWin, 0)]
         var visited = 0
@@ -648,7 +673,8 @@ actor Desktop {
         releaseSync()
         await warmStream.stop()
     }
-    func run(_ p: [String: Any]) async throws -> Any {
+    func run(_ p: [String: Any], commandEpoch: UInt64) async throws -> Any {
+        currentCommandEpoch = commandEpoch
         guard let op = p["operation"] as? String else { throw refused("Missing operation") }
         if op == "identity" { return try identity() }
         if op == "requestPermissions" {
@@ -762,8 +788,6 @@ actor Desktop {
             }
         }
         if op == "frontmost" {
-            let cached = sharedState.frontmostPid()
-            if cached > 0 { return ["pid": Int(cached)] }
             guard let pid = await frontmostPid() else { return [String: Any]() }
             return ["pid": Int(pid)]
         }
@@ -786,7 +810,9 @@ actor Desktop {
             let (ids, descs) = try displaysAndDescriptions()
             return ids.compactMap { descs[$0] }
         case "windows": return try await windowState(p)
-        case "focusWindow": try await focus(p)
+        case "focusWindow":
+            try await focus(p)
+            lastMutatingInputMs = milliseconds()
         case "validateExclusion":
             let exclusions = Set((p["excludedWindows"] as? [String] ?? []).compactMap(UInt32.init))
             guard !exclusions.isEmpty else { throw refused("Desktop indicator exclusion is unavailable") }
@@ -818,7 +844,7 @@ actor Desktop {
             let nativeW = info["width"] as! Int
             let nativeH = info["height"] as! Int
             let cgImage: CGImage
-            if let (warmImg, _) = warmStream.snapshot(for: selectedId, exclusions: exclusions, maxAgeMs: 250) {
+            if let (warmImg, _) = warmStream.snapshot(for: selectedId, exclusions: exclusions, width: nativeW, height: nativeH, minTimestampMs: lastMutatingInputMs, maxAgeMs: 250) {
                 cgImage = warmImg
             } else {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -826,7 +852,7 @@ actor Desktop {
                 guard Set(excluded.map(\.windowID)) == exclusions else { throw refused("Cannot identify every desktop indicator window") }
                 guard let display = content.displays.first(where: { $0.displayID == selectedId }) else { throw refused("Display changed during capture") }
                 try? await warmStream.ensureStarted(display: display, excluded: excluded, exclusionIds: exclusions, width: nativeW, height: nativeH)
-                if let (warmImg, _) = warmStream.snapshot(for: selectedId, exclusions: exclusions, maxAgeMs: 250) {
+                if let (warmImg, _) = warmStream.snapshot(for: selectedId, exclusions: exclusions, width: nativeW, height: nativeH, minTimestampMs: lastMutatingInputMs, maxAgeMs: 250) {
                     cgImage = warmImg
                 } else {
                     let config = SCStreamConfiguration()
@@ -845,10 +871,11 @@ actor Desktop {
                let rw = (region["width"] as? NSNumber)?.intValue,
                let rh = (region["height"] as? NSNumber)?.intValue {
                 let rect = CGRect(x: rx, y: ry, width: rw, height: rh)
-                if let cropped = processed.cropping(to: rect) {
-                    processed = cropped
-                    info["cropOffset"] = ["x": rx, "y": ry]
+                guard let cropped = processed.cropping(to: rect) else {
+                    throw refused("Failed to crop captured display region")
                 }
+                processed = cropped
+                info["cropOffset"] = ["x": rx, "y": ry]
             }
             if maxEdge > 0 {
                 processed = downscaleImage(processed, maxEdge: maxEdge)
@@ -878,7 +905,7 @@ actor Desktop {
                 }
             }
             let startMs = milliseconds()
-            let initialHash = warmStream.currentHash(for: selectedId, exclusions: exclusions)
+            var initialHash = warmStream.currentHash(for: selectedId, exclusions: exclusions)
             var lastHash = initialHash
             var lastChangeMs = startMs
             var changed = false
@@ -886,7 +913,13 @@ actor Desktop {
                 try checkNotCancelled(executed: true)
                 try ready()
                 if let current = warmStream.currentHash(for: selectedId, exclusions: exclusions) {
-                    if let initH = initialHash, current != initH { changed = true }
+                    if initialHash == nil {
+                        initialHash = current
+                        lastHash = current
+                        lastChangeMs = milliseconds()
+                    } else if let initH = initialHash, current != initH {
+                        changed = true
+                    }
                     if lastHash != current {
                         lastHash = current
                         lastChangeMs = milliseconds()
@@ -914,6 +947,7 @@ actor Desktop {
                 try button(btn, true, Int64(i))
                 try button(btn, false, Int64(i))
             }
+            lastMutatingInputMs = milliseconds()
         case "drag":
             guard let d = p["display"] as? [String: Any],
                   let from = p["from"] as? [String: Any], let fx = from["x"] as? Double, let fy = from["y"] as? Double,
@@ -933,9 +967,14 @@ actor Desktop {
                 try await Task.sleep(nanoseconds: 4_000_000)
             }
             try button("left", false, 1)
-        case "button": try button(p["button"] as? String ?? "left", p["down"] as? Bool == true, (p["clickCount"] as? NSNumber)?.int64Value ?? 1)
+            lastMutatingInputMs = milliseconds()
+        case "button":
+            try button(p["button"] as? String ?? "left", p["down"] as? Bool == true, (p["clickCount"] as? NSNumber)?.int64Value ?? 1)
+            lastMutatingInputMs = milliseconds()
         case "validateKey": _ = try mapping(p["key"] as? String ?? "")
-        case "key": try key(mapping(p["key"] as? String ?? ""), p["down"] as? Bool == true)
+        case "key":
+            try key(mapping(p["key"] as? String ?? ""), p["down"] as? Bool == true)
+            lastMutatingInputMs = milliseconds()
         case "keypress":
             let keyName = p["key"] as? String ?? ""
             let modifiers = p["modifiers"] as? [String] ?? []
@@ -951,6 +990,7 @@ actor Desktop {
             try key(keyCode, true)
             try key(keyCode, false)
             for mc in modCodes.reversed() { try key(mc, false) }
+            lastMutatingInputMs = milliseconds()
         case "text":
             guard let text = p["text"] as? String, text.unicodeScalars.count == 1,
                   let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
@@ -959,6 +999,7 @@ actor Desktop {
             down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
             up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
             down.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap)
+            lastMutatingInputMs = milliseconds()
         case "typeText":
             guard let text = p["text"] as? String else { throw refused("Invalid Unicode input") }
             let targetPid = (p["targetPid"] as? NSNumber)?.int32Value
@@ -986,12 +1027,14 @@ actor Desktop {
                 up.post(tap: .cghidEventTap)
                 injected = true
             }
+            if injected { lastMutatingInputMs = milliseconds() }
         case "scroll":
             let x = p["deltaX"] as? Double ?? 0, y = p["deltaY"] as? Double ?? 0
             guard abs(x) <= Double(Int32.max), abs(y) <= Double(Int32.max), let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 0, wheel3: 0) else { throw refused("Scroll delta is unsupported") }
             event.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: -y)
             event.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: -x)
             event.post(tap: .cghidEventTap)
+            lastMutatingInputMs = milliseconds()
         case "uiTree":
             return try await buildUiTree(p)
         case "clickElement":
@@ -999,13 +1042,20 @@ actor Desktop {
                 throw Refusal(code: "desktop-target-mismatch", detail: targetDetail, reason: "window_unavailable")
             }
             let targetPid = (p["targetPid"] as? NSNumber)?.int32Value
-            try await checkTargetPid(targetPid, executed: false)
+            if let tp = targetPid, entry.pid != tp {
+                throw Refusal(code: "desktop-target-mismatch", detail: targetDetail, reason: "window_unavailable")
+            }
+            try await checkTargetPid(targetPid ?? entry.pid, executed: false)
+            try checkNotCancelled(executed: false)
             if AXUIElementPerformAction(entry.element, kAXPressAction as CFString) == .success {
+                lastMutatingInputMs = milliseconds()
                 return ["ok": true, "method": "ax"]
             }
             guard let bounds = axBounds(entry.element) else {
                 throw Refusal(code: "desktop-execution-failed", detail: "Element cannot be pressed and has no bounds", execution: "not_started")
             }
+            try checkNotCancelled(executed: false)
+            try await checkTargetPid(targetPid ?? entry.pid, executed: false)
             defer { releaseInput() }
             position = CGPoint(x: bounds.midX, y: bounds.midY)
             if let moveEv = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: position, mouseButton: .left) {
@@ -1013,17 +1063,23 @@ actor Desktop {
             }
             try button("left", true, 1)
             try button("left", false, 1)
+            lastMutatingInputMs = milliseconds()
             return ["ok": true, "method": "coordinate"]
         case "setValue":
             guard let eid = p["elementId"] as? String, let val = p["value"] as? String, let entry = axElements[eid] else {
                 throw Refusal(code: "desktop-target-mismatch", detail: targetDetail, reason: "window_unavailable")
             }
             let targetPid = (p["targetPid"] as? NSNumber)?.int32Value
-            try await checkTargetPid(targetPid, executed: false)
+            if let tp = targetPid, entry.pid != tp {
+                throw Refusal(code: "desktop-target-mismatch", detail: targetDetail, reason: "window_unavailable")
+            }
+            try await checkTargetPid(targetPid ?? entry.pid, executed: false)
+            try checkNotCancelled(executed: false)
             let err = AXUIElementSetAttributeValue(entry.element, kAXValueAttribute as CFString, val as CFString)
             guard err == .success else {
                 throw Refusal(code: "desktop-execution-failed", detail: "Element value is not directly settable via accessibility", execution: "not_started")
             }
+            lastMutatingInputMs = milliseconds()
         case "pressMenu":
             guard let path = p["path"] as? [String], !path.isEmpty else { throw refused("Missing menu path") }
             let targetPid = (p["targetPid"] as? NSNumber)?.int32Value
@@ -1062,6 +1118,7 @@ actor Desktop {
             guard let leaf = matched, AXUIElementPerformAction(leaf, kAXPressAction as CFString) == .success else {
                 throw Refusal(code: "desktop-execution-failed", detail: "Menu item could not be triggered", execution: "not_started")
             }
+            lastMutatingInputMs = milliseconds()
         default: throw refused("Unknown helper operation")
         }
         return ["ok": true]
@@ -1090,8 +1147,8 @@ if #available(macOS 14.0, *) {
     Task.detached {
         while true { try? await Task.sleep(nanoseconds: 500_000_000); await desktop.watchdog() }
     }
-    var queueContinuation: AsyncStream<String?>.Continuation!
-    let commandStream = AsyncStream<String?> { continuation in
+    var queueContinuation: AsyncStream<(String, UInt64)?>.Continuation!
+    let commandStream = AsyncStream<(String, UInt64)?> { continuation in
         queueContinuation = continuation
     }
     // Dedicated reader processes out-of-band `cancel` immediately without blocking on actor work.
@@ -1101,25 +1158,24 @@ if #available(macOS 14.0, *) {
                let data = line.data(using: .utf8),
                let p = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                (p["operation"] as? String) == "cancel" {
-                sharedState.setCancelled(true)
+                sharedState.bumpCancel()
                 continue
             }
-            queueContinuation.yield(line)
+            queueContinuation.yield((line, sharedState.cancelEpoch()))
         }
-        sharedState.setCancelled(true)
+        sharedState.bumpCancel()
         queueContinuation.yield(nil)
         queueContinuation.finish()
     }
     Task.detached {
-        for await maybeLine in commandStream {
-            guard let line = maybeLine else { break }
-            sharedState.setCancelled(false)
+        for await maybeItem in commandStream {
+            guard let (line, epoch) = maybeItem else { break }
             var id: Any = 0
             let reply: [String: Any]
             do {
                 guard let p = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { throw refused("Invalid helper request") }
                 id = p["id"] ?? 0
-                reply = ["id": id, "result": try await desktop.run(p)]
+                reply = ["id": id, "result": try await desktop.run(p, commandEpoch: epoch)]
             } catch {
                 await desktop.releaseInput()
                 let failure = error as? Refusal ?? Refusal(code: "desktop-execution-failed", detail: "The native macOS operation failed", execution: "unknown")

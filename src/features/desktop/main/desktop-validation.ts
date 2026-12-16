@@ -18,13 +18,27 @@ const coordScaling = {
   imageWidth: finite.positive().optional(),
   imageHeight: finite.positive().optional(),
   cropOffset: point.optional(),
+  cropWidth: finite.positive().optional(),
+  cropHeight: finite.positive().optional(),
 };
-const withPairedImageDims = <T extends z.ZodType<{ imageWidth?: number; imageHeight?: number }>>(
+const withPairedImageDims = <
+  T extends z.ZodType<{
+    imageWidth?: number;
+    imageHeight?: number;
+    cropOffset?: { x: number; y: number };
+    cropWidth?: number;
+    cropHeight?: number;
+  }>,
+>(
   schema: T,
 ) =>
   schema.refine(
-    (v) => (v.imageWidth === undefined) === (v.imageHeight === undefined),
-    'imageWidth and imageHeight must be provided together',
+    (v) =>
+      (v.imageWidth === undefined) === (v.imageHeight === undefined) &&
+      (v.cropWidth === undefined) === (v.cropHeight === undefined) &&
+      (v.cropWidth === undefined || v.cropOffset !== undefined) &&
+      (v.cropOffset === undefined || v.imageWidth === undefined || v.cropWidth !== undefined),
+    'Invalid coordinate scaling or crop dimension pairing',
   );
 const position = {
   displayId: id.optional(),

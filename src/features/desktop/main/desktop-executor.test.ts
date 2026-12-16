@@ -1736,4 +1736,201 @@ describe('fast desktop execution (1-RTT, inline JPEG, scaling, batch, AX, compou
     expect(ops).toEqual(['typeText', 'click', 'drag', 'keypress']);
     expect(request).toHaveBeenCalledWith('typeText', { text: 'a'.repeat(100), targetPid: 411 });
   });
+
+  it('preserves DesktopNativeAdapter receiver for semantic actions, forwards resolved targetPid into compound input, and maps cropped+scaled coordinates via cropWidth/cropHeight', async () => {
+    const calls: { op: string; params?: Record<string, unknown> }[] = [];
+    const safariState: NativeWindowState = {
+      frontmost: { appName: 'Safari', pid: 411, focusedHandle: '1' },
+      windows: [
+        { handle: '1', pid: 411, appName: 'Safari', x: 400, y: 200, width: 1600, height: 1000 },
+      ],
+    };
+    const request = vi.fn(async (op: string, params?: Record<string, unknown>) => {
+      calls.push({ op, params });
+      if (op === 'identity')
+        return { computerId: 'computer', computerName: 'Mac', platform: 'macos' };
+      if (op === 'layout') return [display];
+      if (op === 'windows') return safariState;
+      if (op === 'capture')
+        return [
+          {
+            ...display,
+            data: 'Y3JvcA==',
+            mimeType: 'image/jpeg',
+            imageWidth: 800,
+            imageHeight: 500,
+            cropOffset: { x: 400, y: 200 },
+          },
+        ];
+      if (op === 'clickElement') return { ok: true, method: 'ax' };
+      return { ok: true };
+    });
+    const adapter = new DesktopNativeAdapter(request, { compoundInput: true });
+    const overlay = {
+      activate: vi.fn(async () => {}),
+      deactivate: vi.fn(async () => {}),
+      pulse: vi.fn(),
+      agentInput: vi.fn(),
+      restoreFocus: vi.fn(async () => {}),
+      excludedWindows: vi.fn(() => ['123']),
+    };
+    const reports = { retain: vi.fn(async () => {}), queue: vi.fn(async () => {}) };
+    const connection = {
+      backendId: 'b',
+      saveAsset: vi.fn(async () => ({ assetId: 'a', url: 'workspace-asset://w/a' })),
+      revoke: vi.fn(async () => {}),
+    };
+    const executor = new DesktopExecutor(adapter, overlay, reports, () => 1000);
+    await executor.handle(connection, { operation: 'prepare', ...binding });
+    await executor.handle(connection, start);
+
+    // Cropped + downscaled capture carries cropOffset, cropWidth, cropHeight.
+    const shot = (await executor.handle(connection, {
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'r-1',
+      sequence: 1,
+      ttlMs: 10000,
+      action: {
+        kind: 'screenshot',
+        inline: true,
+        saveAsset: false,
+        region: { x: 400, y: 200, width: 1600, height: 1000 },
+        maxEdge: 800,
+      },
+    })) as {
+      result: {
+        layoutId: string;
+        windows: { windowId: string }[];
+        displays: {
+          cropOffset?: { x: number; y: number };
+          cropWidth?: number;
+          cropHeight?: number;
+        }[];
+      };
+    };
+    expect(shot.result.displays[0]).toMatchObject({
+      cropOffset: { x: 400, y: 200 },
+      cropWidth: 1600,
+      cropHeight: 1000,
+    });
+    const winId = shot.result.windows[0].windowId;
+
+    // Cropped+scaled click without cropWidth/cropHeight is rejected.
+    await expect(
+      executor.handle(connection, {
+        operation: 'executeCommand',
+        ...session,
+        commandId: 'r-bad',
+        sequence: 2,
+        ttlMs: 10000,
+        action: {
+          kind: 'click',
+          layoutId: shot.result.layoutId,
+          x: 200,
+          y: 100,
+          imageWidth: 800,
+          imageHeight: 500,
+          cropOffset: { x: 400, y: 200 },
+        },
+      }),
+    ).rejects.toMatchObject({ data: { code: 'invalid-params' } });
+
+    // Window-targeted cropped+scaled click and compound type/keypress forward resolved targetPid (411).
+    await executor.handle(connection, {
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'r-2',
+      sequence: 2,
+      ttlMs: 10000,
+      action: {
+        kind: 'click',
+        layoutId: shot.result.layoutId,
+        windowId: winId,
+        x: 200,
+        y: 100,
+        imageWidth: 800,
+        imageHeight: 500,
+        cropOffset: { x: 400, y: 200 },
+        cropWidth: 1600,
+        cropHeight: 1000,
+      },
+    });
+    await executor.handle(connection, {
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'r-3',
+      sequence: 3,
+      ttlMs: 10000,
+      action: { kind: 'type', text: 'hello', windowId: winId },
+    });
+    await executor.handle(connection, {
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'r-4',
+      sequence: 4,
+      ttlMs: 10000,
+      action: { kind: 'keypress', key: 'Enter', windowId: winId },
+    });
+
+    // Prototype semantic methods on DesktopNativeAdapter preserve `this` receiver and forward targetPid.
+    await expect(
+      executor.handle(connection, {
+        operation: 'executeCommand',
+        ...session,
+        commandId: 'r-5',
+        sequence: 5,
+        ttlMs: 10000,
+        action: { kind: 'clickElement', elementId: 'el-1', windowId: winId },
+      }),
+    ).resolves.toMatchObject({ result: { ok: true, method: 'ax' } });
+    await expect(
+      executor.handle(connection, {
+        operation: 'executeCommand',
+        ...session,
+        commandId: 'r-6',
+        sequence: 6,
+        ttlMs: 10000,
+        action: { kind: 'setValue', elementId: 'el-1', value: 'hi', windowId: winId },
+      }),
+    ).resolves.toMatchObject({ result: { ok: true } });
+    await expect(
+      executor.handle(connection, {
+        operation: 'executeCommand',
+        ...session,
+        commandId: 'r-7',
+        sequence: 7,
+        ttlMs: 10000,
+        action: { kind: 'pressMenu', path: ['File', 'New'], windowId: winId },
+      }),
+    ).resolves.toMatchObject({ result: { ok: true } });
+
+    expect(calls.find((c) => c.op === 'click')?.params).toMatchObject({
+      x: 800,
+      y: 400,
+      targetPid: 411,
+    });
+    expect(calls.find((c) => c.op === 'typeText')?.params).toMatchObject({
+      text: 'hello',
+      targetPid: 411,
+    });
+    expect(calls.find((c) => c.op === 'keypress')?.params).toMatchObject({
+      key: 'Enter',
+      targetPid: 411,
+    });
+    expect(calls.find((c) => c.op === 'clickElement')?.params).toMatchObject({
+      elementId: 'el-1',
+      targetPid: 411,
+    });
+    expect(calls.find((c) => c.op === 'setValue')?.params).toMatchObject({
+      elementId: 'el-1',
+      value: 'hi',
+      targetPid: 411,
+    });
+    expect(calls.find((c) => c.op === 'pressMenu')?.params).toMatchObject({
+      path: ['File', 'New'],
+      targetPid: 411,
+    });
+    await executor.invalidate('agent_end');
+  });
 });

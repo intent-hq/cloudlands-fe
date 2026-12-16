@@ -57,8 +57,8 @@ export interface DesktopOverlay {
   restoreFocus(sessionId: string): Promise<void>;
   excludedWindows(): string[];
 }
-/** Throws `desktop-target-mismatch` when a targeted window is not ready. */
-export type DesktopTargetCheck = (point?: { x: number; y: number }) => Promise<void>;
+/** Throws `desktop-target-mismatch` when a targeted window is not ready; may return the verified target PID. */
+export type DesktopTargetCheck = (point?: { x: number; y: number }) => Promise<number | void>;
 export interface NativeCaptureOptions {
   format?: 'jpeg' | 'png';
   quality?: number;
@@ -163,15 +163,6 @@ export interface DesktopConnection {
   revoke(params: { workspaceId: string; sessionId: string; reason: string }): Promise<unknown>;
 }
 type Start = Extract<DesktopRequest, { operation: 'startControl' }>;
-interface CropScaleRecord {
-  displayId: string;
-  offsetX: number;
-  offsetY: number;
-  sourceWidth: number;
-  sourceHeight: number;
-  imageWidth: number;
-  imageHeight: number;
-}
 interface Ticket {
   commandId: string;
   sequence: number;
@@ -194,7 +185,6 @@ interface Session {
   executing: boolean;
   layout?: { id: string; displays: DesktopDisplay[] };
   windowIds: DesktopWindowIds;
-  lastCrop?: CropScaleRecord;
 }
 const bindingKeys = ['workspaceId', 'agentId', 'principalId', 'connectionEpoch'] as const;
 
@@ -229,24 +219,35 @@ function mapPoint(
   pt: DesktopPoint,
   display: DesktopDisplay,
   scaling: DesktopCoordScaling,
-  lastCrop?: CropScaleRecord,
+  started: boolean,
 ): DesktopPoint {
-  const { imageWidth, imageHeight, cropOffset } = scaling;
+  const { imageWidth, imageHeight, cropOffset, cropWidth, cropHeight } = scaling;
   let x = pt.x;
   let y = pt.y;
   if (cropOffset) {
     if (
-      imageWidth !== undefined &&
-      imageHeight !== undefined &&
-      lastCrop &&
-      lastCrop.displayId === display.displayId &&
-      lastCrop.offsetX === cropOffset.x &&
-      lastCrop.offsetY === cropOffset.y &&
-      lastCrop.imageWidth === imageWidth &&
-      lastCrop.imageHeight === imageHeight
+      cropOffset.x >= display.width ||
+      cropOffset.y >= display.height ||
+      (cropWidth !== undefined &&
+        cropHeight !== undefined &&
+        (cropOffset.x + cropWidth > display.width || cropOffset.y + cropHeight > display.height))
     ) {
-      x = cropOffset.x + (pt.x * lastCrop.sourceWidth) / imageWidth;
-      y = cropOffset.y + (pt.y * lastCrop.sourceHeight) / imageHeight;
+      throw desktopFailure(
+        'invalid-params',
+        'Crop bounds exceed the selected display',
+        started ? 'partial' : 'not_started',
+      );
+    }
+    if (imageWidth !== undefined && imageHeight !== undefined) {
+      if (cropWidth === undefined || cropHeight === undefined) {
+        throw desktopFailure(
+          'invalid-params',
+          'cropWidth and cropHeight are required when scaling cropped coordinates',
+          started ? 'partial' : 'not_started',
+        );
+      }
+      x = cropOffset.x + (pt.x * cropWidth) / imageWidth;
+      y = cropOffset.y + (pt.y * cropHeight) / imageHeight;
     } else {
       x = cropOffset.x + pt.x;
       y = cropOffset.y + pt.y;
@@ -407,13 +408,12 @@ export class DesktopExecutor {
     return { layout: list, display: target };
   }
   private mapAndValidateAction(
-    s: Session,
     action: DesktopAction,
     display: DesktopDisplay,
     started = false,
   ): DesktopAction {
     if (action.kind === 'move' || action.kind === 'click' || action.kind === 'scroll') {
-      const mapped = mapPoint(action, display, action, s.lastCrop);
+      const mapped = mapPoint(action, display, action, started);
       if (mapped.x < 0 || mapped.y < 0 || mapped.x >= display.width || mapped.y >= display.height)
         throw desktopFailure(
           'invalid-params',
@@ -423,8 +423,8 @@ export class DesktopExecutor {
       return { ...action, x: mapped.x, y: mapped.y };
     }
     if (action.kind === 'drag') {
-      const from = mapPoint(action.from, display, action, s.lastCrop);
-      const to = mapPoint(action.to, display, action, s.lastCrop);
+      const from = mapPoint(action.from, display, action, started);
+      const to = mapPoint(action.to, display, action, started);
       if (
         [from, to].some(
           (pt) => pt.x < 0 || pt.y < 0 || pt.x >= display.width || pt.y >= display.height,
@@ -531,7 +531,7 @@ export class DesktopExecutor {
           );
           ticket.layout = resolved.layout;
           ticket.display = resolved.display;
-          ticket.action = this.mapAndValidateAction(s, p.action, resolved.display);
+          ticket.action = this.mapAndValidateAction(p.action, resolved.display);
         }
       } catch (error) {
         if (s.ticket === ticket) s.ticket = undefined;
@@ -649,7 +649,8 @@ export class DesktopExecutor {
           (started || !(error instanceof ReverseRpcHandlerError))) ||
         code === 'desktop-os-permission-required' ||
         code === 'desktop-unsupported-operation' ||
-        code === 'desktop-not-active'
+        code === 'desktop-not-active' ||
+        code === 'desktop-outcome-unknown'
       )
         await this.invalidate(
           code === 'desktop-os-permission-required' ? 'os_permission_lost' : 'executor_failed',
@@ -830,26 +831,21 @@ export class DesktopExecutor {
     } = cap;
     const effectiveOffset =
       cropOffset ?? (captureRegion ? { x: captureRegion.x, y: captureRegion.y } : undefined);
-    if (effectiveOffset && captureRegion) {
-      s.lastCrop = {
-        displayId: selected.displayId,
-        offsetX: effectiveOffset.x,
-        offsetY: effectiveOffset.y,
-        sourceWidth: captureRegion.width,
-        sourceHeight: captureRegion.height,
-        imageWidth: imageWidth ?? captureRegion.width,
-        imageHeight: imageHeight ?? captureRegion.height,
-      };
-    } else {
-      s.lastCrop = undefined;
-    }
+    const cropDims =
+      effectiveOffset && captureRegion
+        ? {
+            cropOffset: effectiveOffset,
+            cropWidth: captureRegion.width,
+            cropHeight: captureRegion.height,
+          }
+        : undefined;
     const displayCapture: DesktopDisplayCapture = {
       ...display,
       mimeType,
       ...(assetId !== undefined ? { assetId, url } : {}),
       ...(inline ? { data } : {}),
       ...(imageWidth !== undefined && imageHeight !== undefined ? { imageWidth, imageHeight } : {}),
-      ...(effectiveOffset ? { cropOffset: effectiveOffset } : {}),
+      ...(cropDims ?? {}),
     };
     const result: DesktopScreenshotResult = {
       capturedAt: new Date().toISOString(),
@@ -982,15 +978,12 @@ export class DesktopExecutor {
       action.kind === 'setValue' ||
       action.kind === 'pressMenu'
     ) {
-      const clickElement = this.native.clickElement;
-      const setValue = this.native.setValue;
-      const pressMenu = this.native.pressMenu;
       const supported =
         action.kind === 'clickElement'
-          ? clickElement
+          ? Boolean(this.native.clickElement)
           : action.kind === 'setValue'
-            ? setValue
-            : pressMenu;
+            ? Boolean(this.native.setValue)
+            : Boolean(this.native.pressMenu);
       if (!supported)
         throw desktopFailure(
           'desktop-unsupported-operation',
@@ -1012,14 +1005,14 @@ export class DesktopExecutor {
       const inputStart = this.clock();
       this.overlay.agentInput(p.sessionId, true);
       try {
-        if (action.kind === 'clickElement' && clickElement) {
-          return await clickElement(
+        if (action.kind === 'clickElement' && this.native.clickElement) {
+          return await this.native.clickElement(
             { elementId: action.elementId, ...(targetPid !== undefined ? { targetPid } : {}) },
             s.abort.signal,
           );
         }
-        if (action.kind === 'setValue' && setValue) {
-          return await setValue(
+        if (action.kind === 'setValue' && this.native.setValue) {
+          return await this.native.setValue(
             {
               elementId: action.elementId,
               value: action.value,
@@ -1028,8 +1021,8 @@ export class DesktopExecutor {
             s.abort.signal,
           );
         }
-        if (action.kind === 'pressMenu' && pressMenu) {
-          return await pressMenu(
+        if (action.kind === 'pressMenu' && this.native.pressMenu) {
+          return await this.native.pressMenu(
             { path: action.path, ...(targetPid !== undefined ? { targetPid } : {}) },
             s.abort.signal,
           );
@@ -1056,6 +1049,14 @@ export class DesktopExecutor {
           await abortableDelay(step.ms, s.abort.signal);
           guard();
         } else if (step.kind === 'waitForChange') {
+          const targetWindowId = step.windowId ?? action.windowId;
+          if (targetWindowId) {
+            const key = s.windowIds.keyFor(targetWindowId);
+            const state = await this.native.windows(this.overlay.excludedWindows());
+            guard();
+            const reason = key ? targetReason(state, key) : 'window_unavailable';
+            if (reason) throw targetMismatch(reason, getStarted() ? 'partial' : 'not_started');
+          }
           const timeoutMs = step.timeoutMs ?? 2000;
           const settleMs = step.settleMs ?? 120;
           if (this.native.waitForChange) {
@@ -1178,13 +1179,12 @@ export class DesktopExecutor {
         );
         display = resolved.display;
         layout = resolved.layout;
-        effectiveAction = this.mapAndValidateAction(s, action, display, getStarted());
+        effectiveAction = this.mapAndValidateAction(action, display, getStarted());
       }
     }
     guard();
     const windowId = 'windowId' in effectiveAction ? effectiveAction.windowId : undefined;
-    let targetPid: number | undefined;
-    const target =
+    const target: DesktopTargetCheck | undefined =
       windowId === undefined
         ? undefined
         : async (point?: { x: number; y: number }) => {
@@ -1197,11 +1197,13 @@ export class DesktopExecutor {
                 )
               : undefined;
             const reason = key && state ? targetReason(state, key, point) : 'window_unavailable';
-            if (key && state && !reason) {
-              targetPid = state.windows.find((w) => windowKey(w) === key)?.pid;
-            }
+            const resolvedPid =
+              key && state && !reason
+                ? state.windows.find((w) => windowKey(w) === key)?.pid
+                : undefined;
             guard();
             if (reason) throw targetMismatch(reason, getStarted() ? 'partial' : 'not_started');
+            return resolvedPid;
           };
     await this.foreground?.beforeAgentAction(p.sessionId);
     guard();
@@ -1212,26 +1214,14 @@ export class DesktopExecutor {
         if (executed) setStarted(true);
         guard();
       };
-      if (targetPid !== undefined) {
-        await this.native.input(
-          effectiveAction,
-          display,
-          checkCb,
-          s.abort.signal,
-          layout?.displays,
-          target,
-          targetPid,
-        );
-      } else {
-        await this.native.input(
-          effectiveAction,
-          display,
-          checkCb,
-          s.abort.signal,
-          layout?.displays,
-          target,
-        );
-      }
+      await this.native.input(
+        effectiveAction,
+        display,
+        checkCb,
+        s.abort.signal,
+        layout?.displays,
+        target,
+      );
     } finally {
       telemetry.inputMs =
         (telemetry.inputMs ?? 0) + Math.max(0, Math.round(this.clock() - inputStart));
