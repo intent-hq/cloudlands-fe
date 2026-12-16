@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.477.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.477.3...v2.477.4) (2026-12-16)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.482 ([#5962](https://github.com/intent-hq/cloudlands-fe/issues/5962)) ([1e5c3fe](https://github.com/intent-hq/cloudlands-fe/commit/1e5c3fe608ae7fda52d531adaa5a07dcfcc56539))
+* **scripts:** stop nested pnpm runs from racing on workspace state ([#5953](https://github.com/intent-hq/cloudlands-fe/issues/5953)) ([e4c420b](https://github.com/intent-hq/cloudlands-fe/commit/e4c420b27a22315ce351fa99690a900b56f195bd))
+
 ## [2.477.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.477.2...v2.477.3) (2026-12-16)
 
 
