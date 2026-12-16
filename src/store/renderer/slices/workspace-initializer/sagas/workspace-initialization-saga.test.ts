@@ -2015,9 +2015,12 @@ describe('background held-message delivery and detached modal exit', () => {
     await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
     await vi.waitFor(() => expect(notify.error).toHaveBeenCalledOnce());
     expect(notify.error).toHaveBeenCalledWith(
-      m.workspace_compactInitializer_firstMessageSendFailedDetail_error({
-        detail: 'attachment too large',
-      }),
+      m.workspace_compactInitializer_firstMessageSendFailed_title(),
+      {
+        description: m.workspace_compactInitializer_firstMessageSendFailedDetail_description({
+          detail: 'attachment too large',
+        }),
+      },
     );
 
     expect(
@@ -2084,6 +2087,12 @@ describe('background held-message delivery and detached modal exit', () => {
         stage: 'attachments',
         stagedItems: [failedFileItem],
       }),
+    );
+    expect(notify.error).toHaveBeenCalledWith(
+      m.workspace_compactInitializer_attachmentPlacementFailed_title(),
+      {
+        description: m.workspace_compactInitializer_attachmentPlacementFailed_error(),
+      },
     );
 
     mocks.redeem.mockResolvedValueOnce({
@@ -2162,7 +2171,33 @@ describe('background held-message delivery and detached modal exit', () => {
     expect(outcome()).toBeUndefined();
   });
 
-  it('notifies via toast and cleans up when a detached create fails', async () => {
+  it('notifies via toast with title and description and cleans up when a detached create fails', async () => {
+    const heldCreate = deferred<
+      typeof created | { ok: false; error: string; errorCode?: string }
+    >();
+    create.mockReturnValueOnce(heldCreate.promise as ReturnType<typeof workspaceClient.create>);
+
+    const action = workspaceInitializationSubmitted(compactSubmission(), consumer);
+    appStore.dispatch(action);
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+
+    appStore.dispatch(workspaceInitializationDetached(consumer.id, action.seq));
+    heldCreate.resolve({
+      ok: false,
+      error:
+        "workspace.create clone failed (network): git clone failed: Cloning into 'clementos'... fatal: unable to access 'https://github.com/org/clementos.git/': Could not resolve host: github.com",
+      errorCode: 'network',
+    });
+
+    await expect(action.promise).rejects.toThrow('workspace.create clone failed (network)');
+    expect(notify.error).toHaveBeenCalledWith(m.workspace_compactInitializer_createFailed_error(), {
+      description:
+        "git clone failed: Cloning into 'clementos'... fatal: unable to access 'https://github.com/org/clementos.git/': Could not resolve host: github.com",
+    });
+    expect(outcome()).toBeUndefined();
+  });
+
+  it('omits description on detached create failure when detail duplicates the title', async () => {
     const heldCreate = deferred<typeof created | { ok: false; error: string }>();
     create.mockReturnValueOnce(heldCreate.promise as ReturnType<typeof workspaceClient.create>);
 
@@ -2171,10 +2206,12 @@ describe('background held-message delivery and detached modal exit', () => {
     await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
 
     appStore.dispatch(workspaceInitializationDetached(consumer.id, action.seq));
-    heldCreate.resolve({ ok: false, error: 'clone failed: repository not found' });
+    heldCreate.resolve({ ok: false, error: m.workspace_compactInitializer_createFailed_error() });
 
-    await expect(action.promise).rejects.toThrow('clone failed: repository not found');
-    expect(notify.error).toHaveBeenCalledWith('clone failed: repository not found');
+    await expect(action.promise).rejects.toThrow(
+      m.workspace_compactInitializer_createFailed_error(),
+    );
+    expect(notify.error).toHaveBeenCalledWith(m.workspace_compactInitializer_createFailed_error());
     expect(outcome()).toBeUndefined();
   });
 
