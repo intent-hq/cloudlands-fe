@@ -14,6 +14,7 @@ import type {
   DesktopNative,
   DesktopTargetCheck,
   NativeCaptureOptions,
+  NativeCaptureResult,
   NativeUiTreeResult,
 } from './desktop-executor';
 import { desktopFailure } from './desktop-validation';
@@ -30,18 +31,41 @@ const displaySchema = z
     scaleFactor: z.number().finite().positive(),
   })
   .strict();
-const captureResultSchema = displaySchema.extend({
-  data: z.string().min(1),
-  mimeType: z.enum(['image/png', 'image/jpeg']).optional(),
-  imageWidth: z.number().int().positive().optional(),
-  imageHeight: z.number().int().positive().optional(),
-  cropOffset: z
-    .object({ x: z.number().int().nonnegative(), y: z.number().int().nonnegative() })
-    .strict()
-    .optional(),
-  captureMs: z.number().finite().nonnegative().optional(),
-  encodeMs: z.number().finite().nonnegative().optional(),
-});
+const regionSchema = z
+  .object({
+    x: z.number().int().nonnegative(),
+    y: z.number().int().nonnegative(),
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+  })
+  .strict();
+const captureResultSchema = displaySchema
+  .extend({
+    data: z.string().min(1).optional(),
+    mimeType: z.enum(['image/png', 'image/jpeg']).optional(),
+    imageWidth: z.number().int().positive().optional(),
+    imageHeight: z.number().int().positive().optional(),
+    cropOffset: z
+      .object({ x: z.number().int().nonnegative(), y: z.number().int().nonnegative() })
+      .strict()
+      .optional(),
+    cropWidth: z.number().int().positive().optional(),
+    cropHeight: z.number().int().positive().optional(),
+    frameId: z.string().min(1).optional(),
+    unchanged: z.boolean().optional(),
+    diffOf: z.string().min(1).optional(),
+    changedRect: regionSchema.optional(),
+    changedRatio: z.number().finite().min(0).max(1).optional(),
+    diffFallback: z.enum(['full', 'stale_base', 'area_threshold']).optional(),
+    frontmost: nativeWindowStateSchema.shape.frontmost,
+    windows: nativeWindowStateSchema.shape.windows.optional(),
+    captureMs: z.number().finite().nonnegative().optional(),
+    encodeMs: z.number().finite().nonnegative().optional(),
+  })
+  .refine(
+    (v) => v.unchanged === true || (typeof v.data === 'string' && v.data.length > 0),
+    'Capture must include image data unless unchanged',
+  );
 const uiTreeNodeSchema = z
   .object({
     elementId: z.string().min(1),
@@ -106,6 +130,7 @@ export function getDesktopNativeAdapter(): DesktopNativeAdapter {
     nativeAdapter = new DesktopNativeAdapter(transport.request, {
       cancel: transport.cancel,
       compoundInput: true,
+      onFrame: transport.onFrame,
     });
   }
   return nativeAdapter;
@@ -117,6 +142,7 @@ export function getDesktopNativeAdapter(): DesktopNativeAdapter {
 class DesktopHelperTransport {
   private child?: ChildProcessWithoutNullStreams;
   private sequence = 0;
+  private frameListener?: (frame: unknown) => void;
   private readonly pending = new Map<
     number,
     {
@@ -125,6 +151,9 @@ class DesktopHelperTransport {
       timer: ReturnType<typeof setTimeout>;
     }
   >();
+  onFrame = (listener: ((frame: unknown) => void) | undefined): void => {
+    this.frameListener = listener;
+  };
   cancel = (): void => {
     const child = this.child;
     if (!child || child.killed || child.stdin.destroyed) return;
@@ -170,7 +199,9 @@ class DesktopHelperTransport {
     lines.on('line', (line) => {
       try {
         const reply = JSON.parse(line) as {
-          id: number;
+          id?: number;
+          event?: string;
+          frame?: unknown;
           result?: unknown;
           error?: {
             code: string;
@@ -179,6 +210,15 @@ class DesktopHelperTransport {
             reason?: DesktopTargetMismatchReason;
           };
         };
+        if (reply.event === 'frame' && reply.id === undefined) {
+          try {
+            this.frameListener?.(reply.frame);
+          } catch {
+            // Stream frames are best-effort; never disrupt RPCs.
+          }
+          return;
+        }
+        if (typeof reply.id !== 'number') return;
         const pending = this.pending.get(reply.id);
         if (!pending) return;
         this.pending.delete(reply.id);
@@ -332,12 +372,48 @@ export class DesktopNativeAdapter implements DesktopNative {
   }
   private readonly cancelSignal?: () => void;
   private readonly compoundInput: boolean;
+  private readonly onFrameRegister?: (listener: ((frame: unknown) => void) | undefined) => void;
   constructor(
     private readonly request: NativeRequest,
-    options?: { cancel?: () => void; compoundInput?: boolean },
+    options?: {
+      cancel?: () => void;
+      compoundInput?: boolean;
+      onFrame?: (listener: ((frame: unknown) => void) | undefined) => void;
+    },
   ) {
     this.cancelSignal = options?.cancel;
     this.compoundInput = options?.compoundInput ?? false;
+    this.onFrameRegister = options?.onFrame;
+  }
+  setFrameHandler(handler: ((frame: NativeCaptureResult) => void) | undefined): void {
+    if (!this.onFrameRegister) return;
+    if (!handler) {
+      this.onFrameRegister(undefined);
+      return;
+    }
+    this.onFrameRegister((raw) => {
+      const parsed = captureResultSchema.safeParse(raw);
+      if (!parsed.success || parsed.data.unchanged === true || !parsed.data.data) return;
+      handler(parsed.data);
+    });
+  }
+  async startStream(
+    excludedWindows: string[],
+    display: DesktopDisplay,
+    layout: DesktopDisplay[],
+    options: { maxEdge: number; quality: number; fps: number },
+  ): Promise<void> {
+    await this.request('startStream', {
+      excludedWindows,
+      display,
+      layout,
+      maxEdge: options.maxEdge,
+      quality: options.quality,
+      fps: options.fps,
+    });
+  }
+  async stopStream(): Promise<void> {
+    await this.request('stopStream');
   }
   async identity() {
     return z
@@ -455,6 +531,9 @@ export class DesktopNativeAdapter implements DesktopNative {
             ...(options?.quality !== undefined ? { quality: options.quality } : {}),
             ...(options?.maxEdge !== undefined ? { maxEdge: options.maxEdge } : {}),
             ...(options?.region ? { region: options.region } : {}),
+            ...(options?.diffFrom ? { diffFrom: options.diffFrom } : {}),
+            ...(options?.diffMode ? { diffMode: options.diffMode } : {}),
+            ...(options?.includeWindows ? { includeWindows: true } : {}),
           }),
         );
       signal.throwIfAborted();

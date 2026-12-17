@@ -1453,6 +1453,8 @@ describe('fast desktop execution (1-RTT, inline JPEG, scaling, batch, AX, compou
         uiTree: true,
         semanticActions: true,
         warmCapture: true,
+        frameDiff: true,
+        frameStream: false,
       },
     });
     await t.handle(start);
@@ -1932,5 +1934,261 @@ describe('fast desktop execution (1-RTT, inline JPEG, scaling, batch, AX, compou
       targetPid: 411,
     });
     await executor.invalidate('agent_end');
+  });
+
+  it('supports Phase 3 frameDiff (unchanged + dirty-rect crop + combined includeWindows) and automatic latest-wins frameStream pushes', async () => {
+    let onFrameListener: ((raw: unknown) => void) | undefined;
+    const calls: { op: string; params?: Record<string, unknown> }[] = [];
+    const safariState: NativeWindowState = {
+      frontmost: { appName: 'Safari', pid: 411, focusedHandle: '1' },
+      windows: [{ handle: '1', pid: 411, appName: 'Safari', x: 0, y: 0, width: 1200, height: 800 }],
+    };
+    let captureStep = 0;
+    const request = vi.fn(async (op: string, params?: Record<string, unknown>) => {
+      calls.push({ op, params });
+      if (op === 'identity')
+        return { computerId: 'computer', computerName: 'Mac', platform: 'macos' };
+      if (op === 'layout') return [display];
+      if (op === 'windows') return safariState;
+      if (op === 'capture') {
+        captureStep += 1;
+        if (captureStep === 1) {
+          return [
+            {
+              ...display,
+              unchanged: true,
+              frameId: 'f-1',
+              diffOf: 'f-1',
+              changedRatio: 0,
+              frontmost: safariState.frontmost,
+              windows: safariState.windows,
+              captureMs: 2,
+              encodeMs: 0,
+            },
+          ];
+        }
+        return [
+          {
+            ...display,
+            data: 'ZGlmZmNyb3A=',
+            mimeType: 'image/jpeg',
+            imageWidth: 320,
+            imageHeight: 240,
+            cropOffset: { x: 128, y: 64 },
+            cropWidth: 320,
+            cropHeight: 240,
+            frameId: 'f-2',
+            diffOf: 'f-1',
+            changedRect: { x: 128, y: 64, width: 320, height: 240 },
+            changedRatio: 0.01,
+            frontmost: safariState.frontmost,
+            windows: safariState.windows,
+            captureMs: 3,
+            encodeMs: 4,
+          },
+        ];
+      }
+      return { ok: true };
+    });
+    const adapter = new DesktopNativeAdapter(request, {
+      compoundInput: true,
+      onFrame: (listener) => {
+        onFrameListener = listener;
+      },
+    });
+    const overlay = {
+      activate: vi.fn(async () => {}),
+      deactivate: vi.fn(async () => {}),
+      pulse: vi.fn(),
+      agentInput: vi.fn(),
+      restoreFocus: vi.fn(async () => {}),
+      excludedWindows: vi.fn(() => ['123']),
+    };
+    const reports = { retain: vi.fn(async () => {}), queue: vi.fn(async () => {}) };
+    const pushedFrames: {
+      workspaceId: string;
+      sessionId: string;
+      frame: { afterSequence: number; displays: { frameId?: string; data?: string }[] };
+    }[] = [];
+    let releasePush: (() => void) | undefined;
+    let holdNextPush = true;
+    const pushFrame = vi.fn(async (params: (typeof pushedFrames)[number]) => {
+      pushedFrames.push(params);
+      if (holdNextPush) {
+        holdNextPush = false;
+        await new Promise<void>((resolve) => {
+          releasePush = resolve;
+        });
+      }
+      return { accepted: true };
+    });
+    const connection = {
+      backendId: 'b',
+      saveAsset: vi.fn(async () => ({ assetId: 'a', url: 'workspace-asset://w/a' })),
+      revoke: vi.fn(async () => {}),
+      pushFrame,
+    };
+    const executor = new DesktopExecutor(adapter, overlay, reports, () => 1000);
+    const prepared = (await executor.handle(connection, {
+      operation: 'prepare',
+      ...binding,
+    })) as { capabilities: Record<string, boolean> };
+    expect(prepared.capabilities).toMatchObject({ frameDiff: true, frameStream: true });
+
+    // Without daemon startControl.frameStream opt-in, executor never starts streaming or calls pushFrame.
+    await executor.handle(connection, { ...start, sessionId: 'no-stream-session' });
+    await executor.handle(connection, {
+      operation: 'executeCommand',
+      ...session,
+      sessionId: 'no-stream-session',
+      commandId: 'ns-1',
+      sequence: 1,
+      ttlMs: 10000,
+      action: { kind: 'screenshot', inline: true, saveAsset: false, diffFrom: 'f-1' },
+    });
+    expect(calls.filter((c) => c.op === 'startStream')).toHaveLength(0);
+    expect(onFrameListener).toBeUndefined();
+    expect(pushFrame).not.toHaveBeenCalled();
+    await executor.invalidate('agent_end');
+    calls.length = 0;
+    captureStep = 0;
+
+    // With daemon startControl.frameStream: true, executor negotiates streaming.
+    await executor.handle(connection, { ...start, frameStream: true });
+
+    // 1. Unchanged diff skips asset persistence, skips separate native.windows call (includeWindows), and starts stream.
+    const unchangedRes = (await executor.handle(connection, {
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'p3-1',
+      sequence: 1,
+      ttlMs: 10000,
+      action: {
+        kind: 'screenshot',
+        inline: true,
+        saveAsset: true,
+        diffFrom: 'f-1',
+        diffMode: 'auto',
+      },
+    })) as {
+      result: {
+        displays: { unchanged?: boolean; frameId?: string; data?: string; mimeType?: string }[];
+        windows: { appName: string }[];
+      };
+    };
+    expect(unchangedRes.result.displays[0]).toMatchObject({
+      unchanged: true,
+      frameId: 'f-1',
+      diffOf: 'f-1',
+      changedRatio: 0,
+    });
+    expect(unchangedRes.result.displays[0].data).toBeUndefined();
+    expect(unchangedRes.result.displays[0].mimeType).toBeUndefined();
+    expect(unchangedRes.result.windows).toHaveLength(1);
+    expect(connection.saveAsset).not.toHaveBeenCalled();
+    expect(calls.filter((c) => c.op === 'windows')).toHaveLength(0);
+    expect(calls.find((c) => c.op === 'capture')?.params).toMatchObject({
+      diffFrom: 'f-1',
+      diffMode: 'auto',
+      includeWindows: true,
+    });
+    expect(calls.find((c) => c.op === 'startStream')?.params).toMatchObject({
+      maxEdge: 1280,
+      quality: 78,
+      fps: 3,
+    });
+
+    // 2. Dirty-rect diff returns cropOffset + cropWidth + cropHeight + changedRect + changedRatio.
+    const cropRes = (await executor.handle(connection, {
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'p3-2',
+      sequence: 2,
+      ttlMs: 10000,
+      action: {
+        kind: 'screenshot',
+        inline: true,
+        saveAsset: false,
+        diffFrom: 'f-1',
+        diffMode: 'crop',
+      },
+    })) as {
+      result: {
+        displays: {
+          frameId?: string;
+          diffOf?: string;
+          cropOffset?: { x: number; y: number };
+          cropWidth?: number;
+          cropHeight?: number;
+          changedRect?: { x: number; y: number; width: number; height: number };
+          changedRatio?: number;
+        }[];
+      };
+    };
+    expect(cropRes.result.displays[0]).toMatchObject({
+      frameId: 'f-2',
+      diffOf: 'f-1',
+      cropOffset: { x: 128, y: 64 },
+      cropWidth: 320,
+      cropHeight: 240,
+      changedRect: { x: 128, y: 64, width: 320, height: 240 },
+      changedRatio: 0.01,
+    });
+
+    // 3. Automatic frame stream enforces latest-wins backpressure and tags afterSequence=2.
+    expect(onFrameListener).toBeDefined();
+    const mkFrame = (frameId: string) => ({
+      ...display,
+      data: 'anBlZw==',
+      mimeType: 'image/jpeg',
+      imageWidth: 1280,
+      imageHeight: 720,
+      frameId,
+      changedRatio: 0.12,
+      frontmost: safariState.frontmost,
+      windows: safariState.windows,
+    });
+    onFrameListener?.(mkFrame('s-1'));
+    onFrameListener?.(mkFrame('s-2')); // superseded while s-1 is in-flight
+    onFrameListener?.(mkFrame('s-3')); // becomes latest pending
+    expect(pushedFrames).toHaveLength(1);
+    expect(pushedFrames[0].frame.afterSequence).toBe(2);
+    expect(pushedFrames[0].frame.displays[0].frameId).toBe('s-1');
+
+    releasePush?.();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(pushedFrames.map((p) => p.frame.displays[0].frameId)).toEqual(['s-1', 's-3']);
+
+    // 4. Queued pendingFrame is fenced/discarded across command execution so pre-input pixels
+    // are never relabeled with the post-input lastCompletedSequence.
+    holdNextPush = true;
+    onFrameListener?.(mkFrame('s-4'));
+    onFrameListener?.(mkFrame('s-5-stale')); // queued while s-4 push is in flight
+    expect(pushedFrames.map((p) => p.frame.displays[0].frameId)).toEqual(['s-1', 's-3', 's-4']);
+    await executor.handle(connection, {
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'p3-3',
+      sequence: 3,
+      ttlMs: 10000,
+      action: { kind: 'type', text: 'abc' },
+    });
+    releasePush?.();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(pushedFrames.map((p) => p.frame.displays[0].frameId)).toEqual(['s-1', 's-3', 's-4']);
+    // Post-input frame after sequence 3 pushes cleanly with afterSequence=3.
+    onFrameListener?.(mkFrame('s-6-fresh'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(pushedFrames.map((p) => p.frame.displays[0].frameId)).toEqual([
+      's-1',
+      's-3',
+      's-4',
+      's-6-fresh',
+    ]);
+    expect(pushedFrames.at(-1)?.frame.afterSequence).toBe(3);
+
+    // Invalidate clears the native frame handler so late frames cannot push.
+    await executor.invalidate('agent_end');
+    expect(onFrameListener).toBeUndefined();
   });
 });

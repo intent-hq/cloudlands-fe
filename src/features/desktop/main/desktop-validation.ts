@@ -64,6 +64,9 @@ const screenshotOptions = {
   saveAsset: z.boolean().optional(),
   cropWindowId: id.optional(),
   region: region.optional(),
+  diffFrom: id.optional(),
+  diffMode: z.enum(['auto', 'crop', 'skip']).optional(),
+  maxAgeMs: z.number().int().min(0).max(10000).optional(),
 };
 const namedKeys = new Set([
   'Enter',
@@ -245,6 +248,7 @@ const desktopRequestSchema = z.discriminatedUnion('operation', [
       agentName: id,
       leaseMs: z.literal(15000),
       stopReportToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+      frameStream: z.boolean().optional(),
     })
     .strict(),
   z.object({ operation: z.literal('renew'), ...session, leaseMs: z.literal(15000) }).strict(),
