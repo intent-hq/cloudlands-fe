@@ -70,8 +70,18 @@ export const selectWorkspaceBrowserSelectionKnown = store.createSelector(
   },
 );
 
-function clientDisplayName(client: ClientIdentityFields): string | undefined {
-  for (const candidate of [client.prettyHostname, client.hostname, client.name]) {
+function clientDisplayName(
+  primary?: ClientIdentityFields,
+  fallback?: ClientIdentityFields,
+): string | undefined {
+  for (const candidate of [
+    primary?.prettyHostname,
+    fallback?.prettyHostname,
+    primary?.hostname,
+    fallback?.hostname,
+    primary?.name,
+    fallback?.name,
+  ]) {
     const trimmed = candidate?.trim();
     if (trimmed) return trimmed;
   }
@@ -123,19 +133,15 @@ export const selectWorkspaceDrivingClient = store.createSelector(
     let driving: BrowserClientSummary | null = null;
     if (browserClient?.resolved) {
       const live = getItem(clients, browserClient.resolved.clientId);
-      if (live) {
-        driving = liveClientSummary(live);
-      } else {
-        const name = clientDisplayName(browserClient.resolved);
-        driving = {
-          clientId: browserClient.resolved.clientId,
-          ...(name !== undefined ? { name } : {}),
-          connected: true,
-        };
-      }
+      const name = clientDisplayName(live, browserClient.resolved);
+      driving = {
+        clientId: browserClient.resolved.clientId,
+        ...(name !== undefined ? { name } : {}),
+        connected: true,
+      };
     } else if (browserClient?.source === 'workspace') {
       const live = getItem(clients, browserClient.clientId);
-      const name = (live ? clientDisplayName(live) : undefined) ?? clientDisplayName(browserClient);
+      const name = clientDisplayName(live, browserClient);
       driving = {
         clientId: browserClient.clientId,
         ...(name !== undefined ? { name } : {}),
@@ -144,7 +150,7 @@ export const selectWorkspaceDrivingClient = store.createSelector(
     } else if (target) {
       // Unpinned but routed (desktop session / claimed tabs) to a client that is gone.
       const live = getItem(clients, target.clientId);
-      const name = (live ? clientDisplayName(live) : undefined) ?? clientDisplayName(target);
+      const name = clientDisplayName(live, target);
       driving = {
         clientId: target.clientId,
         ...(name !== undefined ? { name } : {}),

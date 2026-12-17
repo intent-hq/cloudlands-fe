@@ -424,6 +424,26 @@ describe('browserClientsReducer', () => {
       name: 'Viewer Mac',
       connected: false,
     });
+
+    // Live row with generic product name merges per-tier with backfilled resolved host triple.
+    state = browserClientsReducer(state, liveClientsReceived([desk, laptop], 'ws-1'));
+    state = browserClientsReducer(
+      state,
+      workspaceBrowserClientReceived('ws-1', {
+        source: 'default',
+        resolved: {
+          clientId: 'cli-laptop',
+          name: 'Intent Desktop',
+          hostname: 'laptop.local',
+          prettyHostname: 'Travel MacBook',
+        },
+      }),
+    );
+    expect(selectWorkspaceDrivingClient.select(asState(state), 'ws-1').driving).toEqual({
+      clientId: 'cli-laptop',
+      name: 'Travel MacBook',
+      connected: true,
+    });
   });
 
   it('advances the per-workspace tabsRevision on every browser:tab-* event', () => {
