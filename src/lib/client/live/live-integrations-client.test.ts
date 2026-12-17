@@ -117,6 +117,20 @@ describe('LiveIntegrationsClient (fake transport)', () => {
     expect(mockedRequest).toHaveBeenCalledWith('linear.authStatus');
   });
 
+  it('linearIssue calls linear.getIssue with identifier and optional workspaceId and propagates failures (§5.28)', async () => {
+    mockedRequest.mockResolvedValueOnce(LINEAR_ISSUE);
+    const client = new LiveIntegrationsClient();
+
+    expect(await client.linearIssue('ENG-42', 'ws-1')).toEqual(LINEAR_ISSUE);
+    expect(mockedRequest).toHaveBeenCalledWith('linear.getIssue', {
+      identifier: 'ENG-42',
+      workspaceId: 'ws-1',
+    });
+
+    mockedRequest.mockRejectedValueOnce(new Error('Linear is not configured.'));
+    await expect(client.linearIssue('ENG-42')).rejects.toThrow('Linear is not configured.');
+  });
+
   it('sentryIssues gates on sentry.authStatus and unwraps the sentry.listIssues { issues, nextToken } envelope (§5.29)', async () => {
     mockedRequest
       .mockResolvedValueOnce({ authenticated: true, organization: 'acme' })

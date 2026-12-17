@@ -24,6 +24,7 @@ import type {
   WorkspaceInitializerRecentRepoRefresh,
   WorkspaceInitializerRemoteSetup,
   WorkspaceInitializerPendingGitHubPrefill,
+  WorkspaceInitializerPendingLinearPrefill,
   WorkspaceInitializerRepoSelection,
   WorkspaceInitializerState,
   WorkspaceInitializerOnboardingFormState,
@@ -62,6 +63,7 @@ export const initialState: WorkspaceInitializerState = {
   agentByRepo: {},
   recentSpecialistIds: [],
   pendingGitHubPrefill: null,
+  pendingLinearPrefill: null,
   recentRepoRefreshes: createCollection<WorkspaceInitializerRecentRepoRefresh, 'id'>('id'),
   directoryStatusChecks: createCollection<WorkspaceInitializerDirectoryStatusCheck, 'id'>('id'),
   initializationOutcomes: createCollection<WorkspaceInitializationOutcome, 'id'>('id'),
@@ -186,6 +188,14 @@ export const setWorkspaceInitializerPendingGitHubPrefill = createAction<
 
 export const clearWorkspaceInitializerPendingGitHubPrefill = createAction(
   'workspaceInitializer/clearPendingGitHubPrefill',
+);
+
+export const setWorkspaceInitializerPendingLinearPrefill = createAction<
+  [prefill: WorkspaceInitializerPendingLinearPrefill]
+>('workspaceInitializer/setPendingLinearPrefill');
+
+export const clearWorkspaceInitializerPendingLinearPrefill = createAction(
+  'workspaceInitializer/clearPendingLinearPrefill',
 );
 
 export const workspaceInitializerDraftRestoreRequested = createAction<
@@ -608,6 +618,17 @@ workspaceInitializerReducer.with(
 workspaceInitializerReducer.with(clearWorkspaceInitializerPendingGitHubPrefill, (state) => ({
   ...state,
   pendingGitHubPrefill: null,
+}));
+workspaceInitializerReducer.with(
+  setWorkspaceInitializerPendingLinearPrefill,
+  (state, { payload: [pendingLinearPrefill] }) => ({
+    ...state,
+    pendingLinearPrefill,
+  }),
+);
+workspaceInitializerReducer.with(clearWorkspaceInitializerPendingLinearPrefill, (state) => ({
+  ...state,
+  pendingLinearPrefill: null,
 }));
 workspaceInitializerReducer.with(
   workspaceInitializerDraftRestoreRequested,

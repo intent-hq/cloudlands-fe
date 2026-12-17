@@ -51,6 +51,7 @@
     workspaceInitializerGitCheckRequested,
     setCompactWorkspaceInitializerFormState,
     clearWorkspaceInitializerPendingGitHubPrefill,
+    clearWorkspaceInitializerPendingLinearPrefill,
     setWorkspaceInitializerLastSelectedRepo,
     workspaceInitializerDraftClearRequested,
     workspaceInitializerDraftFlushRequested,
@@ -70,6 +71,7 @@
     selectWorkspaceInitializerLastSubmittedAgent,
     selectWorkspaceInitializerAgentForRepo,
     selectWorkspaceInitializerPendingGitHubPrefill,
+    selectWorkspaceInitializerPendingLinearPrefill,
     selectWorkspaceInitializerRecentRepos,
     selectWorkspaceInitializerDefaultParentPath,
     selectWorkspaceInitializerDraftAuthority,
@@ -238,6 +240,7 @@
   } from './initializer/new-workspace-draft';
   import { deserializeDraftAttachments } from '$lib/components/chat/chat-draft-attachments';
   import { resolveGitHubPrefillSelection } from './initializer/github-prefill';
+  import { resolveLinearPrefillSelection } from './initializer/linear-prefill';
   import { createRepoCacheWarmer } from './initializer/warm-repo-cache';
   import { sourcePathForFile } from '$lib/in-app-file-inputs';
   import {
@@ -584,6 +587,7 @@
   const recentRepos$ = selectWorkspaceInitializerRecentRepos();
   const defaultParentPath$ = selectWorkspaceInitializerDefaultParentPath();
   const pendingGitHubPrefill$ = selectWorkspaceInitializerPendingGitHubPrefill();
+  const pendingLinearPrefill$ = selectWorkspaceInitializerPendingLinearPrefill();
 
   const sidebarRepo = untrack(() =>
     defaultToSidebarRepository &&
@@ -1767,6 +1771,30 @@
           if (autoFocus) richTextarea?.focus();
         } catch (err) {
           logger.error('Failed to apply GitHub prefill', err);
+        }
+      })();
+    }
+  });
+
+  // Apply a pending Linear issue prefill (set by a link action menu or default
+  // action): clear immediately, enrich via linear.getIssue (degrading to a
+  // minimal mention on failure), then insert the linear-issue context mention.
+  let linearPrefillGeneration = 0;
+  $effect(() => {
+    const prefill = $pendingLinearPrefill$;
+    if (prefill && richTextarea) {
+      appStore.dispatch(clearWorkspaceInitializerPendingLinearPrefill());
+      const generation = ++linearPrefillGeneration;
+      const isStale = () => generation !== linearPrefillGeneration;
+      void (async () => {
+        try {
+          const snapshot = $state.snapshot(prefill);
+          const selection = await resolveLinearPrefillSelection(snapshot);
+          if (isStale()) return;
+          handleIssueSelect(snapshot.identifier, selection);
+          if (autoFocus) richTextarea?.focus();
+        } catch (err) {
+          logger.error('Failed to apply Linear prefill', err);
         }
       })();
     }

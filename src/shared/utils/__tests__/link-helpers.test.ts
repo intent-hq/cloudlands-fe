@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   isAuthUrl,
   isCmdClickModifier,
+  isLinearLinkDefaultAction,
   parseFilePathLineSuffix,
   parseGitHubIssueOrPrUrl,
+  parseLinearIssueUrl,
 } from '../link-helpers';
 
 describe('link-helpers', () => {
@@ -98,5 +100,67 @@ describe('link-helpers', () => {
       ).toBeNull();
       expect(parseGitHubIssueOrPrUrl('not a url')).toBeNull();
     });
+  });
+
+  describe('parseLinearIssueUrl', () => {
+    it('parses workspace-scoped Linear issue URLs with or without a slug', () => {
+      expect(parseLinearIssueUrl('https://linear.app/acme/issue/ENG-123')).toEqual({
+        workspace: 'acme',
+        identifier: 'ENG-123',
+      });
+      expect(
+        parseLinearIssueUrl('https://linear.app/acme/issue/ENG-123/dark-mode-toggle-flickers'),
+      ).toEqual({
+        workspace: 'acme',
+        identifier: 'ENG-123',
+      });
+    });
+
+    it('parses short Linear issue URLs without a workspace slug', () => {
+      expect(parseLinearIssueUrl('https://linear.app/issue/WEB-42')).toEqual({
+        identifier: 'WEB-42',
+      });
+      expect(parseLinearIssueUrl('https://linear.app/issue/WEB-42/some-slug')).toEqual({
+        identifier: 'WEB-42',
+      });
+    });
+
+    it('accepts www.linear.app, normalizes lowercase identifiers, and tolerates query and hash', () => {
+      expect(
+        parseLinearIssueUrl('https://www.linear.app/acme/issue/eng-7/slug?view=full#comment-1'),
+      ).toEqual({
+        workspace: 'acme',
+        identifier: 'ENG-7',
+      });
+      expect(parseLinearIssueUrl('https://linear.app/acme/issue/2FA-9')).toEqual({
+        workspace: 'acme',
+        identifier: '2FA-9',
+      });
+    });
+
+    it('returns null for non-issue Linear URLs, UUIDs, other hosts, and invalid URLs', () => {
+      expect(parseLinearIssueUrl('https://linear.app/acme/team/ENG/active')).toBeNull();
+      expect(parseLinearIssueUrl('https://linear.app/acme/project/dark-mode-abc')).toBeNull();
+      expect(parseLinearIssueUrl('https://linear.app/acme/inbox')).toBeNull();
+      expect(parseLinearIssueUrl('https://linear.app/acme/issue')).toBeNull();
+      expect(parseLinearIssueUrl('https://linear.app/acme/issue/new')).toBeNull();
+      expect(
+        parseLinearIssueUrl('https://linear.app/acme/issue/550e8400-e29b-41d4-a716-446655440000'),
+      ).toBeNull();
+      expect(parseLinearIssueUrl('https://linear.app/oauth/authorize')).toBeNull();
+      expect(parseLinearIssueUrl('https://api.linear.app/acme/issue/ENG-123')).toBeNull();
+      expect(parseLinearIssueUrl('https://example.com/acme/issue/ENG-123')).toBeNull();
+      expect(parseLinearIssueUrl('mailto:eng@linear.app')).toBeNull();
+      expect(parseLinearIssueUrl('not a url')).toBeNull();
+    });
+  });
+
+  it('validates Linear link default actions', () => {
+    expect(isLinearLinkDefaultAction('show-choices')).toBe(true);
+    expect(isLinearLinkDefaultAction('open-in-browser')).toBe(true);
+    expect(isLinearLinkDefaultAction('open-in-app')).toBe(true);
+    expect(isLinearLinkDefaultAction('copy-link')).toBe(true);
+    expect(isLinearLinkDefaultAction('start-workspace')).toBe(true);
+    expect(isLinearLinkDefaultAction('invalid')).toBe(false);
   });
 });

@@ -3,7 +3,11 @@
   import { isMacPlatform } from '$lib/utils/shortcuts';
   import Portal from '$lib/components/ui/Portal.svelte';
   import { m } from '$shared/paraglide/messages.js';
-  import { isExplicitLoopbackAliasUrl, parseGitHubIssueOrPrUrl } from '$shared/utils/link-helpers';
+  import {
+    isExplicitLoopbackAliasUrl,
+    parseGitHubIssueOrPrUrl,
+    parseLinearIssueUrl,
+  } from '$shared/utils/link-helpers';
   import GitHubLinkCard from './GitHubLinkCard.svelte';
   import { crispOut, springIn } from '$lib/motion';
 
@@ -36,14 +40,16 @@
 
   const displayUrl = $derived(formatUrlForDisplay(tooltip.url));
   const isMailto = $derived(tooltip.url.startsWith('mailto:'));
-  // GitHub issue/PR links open the action menu on plain click, not the browser
-  const isGitHubIssueOrPr = $derived(parseGitHubIssueOrPrUrl(tooltip.url) !== null);
-  // Keep the GitHub card through loading, success, and failure.
+  // GitHub issue/PR and Linear issue links open the action menu on plain click, not the browser
+  const hasLinkActions = $derived(
+    parseGitHubIssueOrPrUrl(tooltip.url) !== null || parseLinearIssueUrl(tooltip.url) !== null,
+  );
+  // Keep the preview card through loading, success, and failure.
   const cardPreview = $derived(tooltip.preview.status !== 'idle' ? tooltip.preview : null);
   const hintText = $derived(
     isMailto
       ? m.ui_linkTooltip_copyHint_tooltip({ key: modifierKey })
-      : isGitHubIssueOrPr
+      : hasLinkActions
         ? m.ui_linkTooltip_gitHubActionsHint_tooltip({ key: modifierKey })
         : isExplicitLoopbackAliasUrl(tooltip.url)
           ? m.ui_linkTooltip_openInAppHint_tooltip()

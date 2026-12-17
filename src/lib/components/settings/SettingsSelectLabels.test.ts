@@ -8,7 +8,11 @@ vi.mock('$store/renderer/store', async () => {
     await import('$store/renderer/utils/test-helpers/store-mock');
   return createAppStoreMockModule({
     state: () => ({
-      userPreferences: { languagePreference: 'system', githubLinkDefaultAction: 'show-choices' },
+      userPreferences: {
+        languagePreference: 'system',
+        githubLinkDefaultAction: 'show-choices',
+        linearLinkDefaultAction: 'show-choices',
+      },
     }),
     dispatch: mocks.dispatch,
   });
@@ -16,9 +20,11 @@ vi.mock('$store/renderer/store', async () => {
 
 import LanguageSettings from './LanguageSettings.svelte';
 import GitHubLinkSettings from './GitHubLinkSettings.svelte';
+import LinearLinkSettings from './LinearLinkSettings.svelte';
 import {
   setLanguagePreference,
   setGithubLinkDefaultAction,
+  setLinearLinkDefaultAction,
 } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 
 afterEach(() => {
@@ -57,5 +63,24 @@ describe('custom settings Select labels', () => {
       { pointerType: 'mouse' },
     );
     expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith(setGithubLinkDefaultAction('copy-link'));
+  });
+
+  it('changes the Linear link preference without executing a link command', async () => {
+    render(LinearLinkSettings);
+    const trigger = screen.getByRole('combobox', {
+      name: m.settings_linearLinks_issues_label(),
+    });
+    expect(
+      document.getElementById(trigger.getAttribute('aria-describedby')!)?.textContent?.trim(),
+    ).toBeTruthy();
+    trigger.focus();
+    await fireEvent.keyDown(trigger, { key: 'Enter' });
+    await fireEvent.pointerUp(
+      screen.getByRole('option', { name: m.settings_githubLinks_startWorkspace_option() }),
+      { pointerType: 'mouse' },
+    );
+    expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith(
+      setLinearLinkDefaultAction('start-workspace'),
+    );
   });
 });

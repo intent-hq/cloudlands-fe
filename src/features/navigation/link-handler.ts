@@ -27,6 +27,8 @@ import { notify } from '$lib/components/patterns/notify';
 import {
   type GithubLinkDefaultAction,
   type GitHubIssueOrPrRef,
+  type LinearIssueRef,
+  type LinearLinkDefaultAction,
   type TerminalLinkDefaultAction,
   type LinkHandlerOptions,
   isAuthUrl,
@@ -34,13 +36,18 @@ import {
   isExplicitLoopbackAliasUrl,
   parseFilePathLineSuffix,
   parseGitHubIssueOrPrUrl,
+  parseLinearIssueUrl,
 } from '$shared/utils/link-helpers';
 import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 import {
   selectGithubLinkDefaultAction,
+  selectLinearLinkDefaultAction,
   selectTerminalLinkDefaultAction,
 } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
-import { setWorkspaceInitializerPendingGitHubPrefill } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
+import {
+  setWorkspaceInitializerPendingGitHubPrefill,
+  setWorkspaceInitializerPendingLinearPrefill,
+} from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
 import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
 import {
@@ -134,12 +141,19 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
     }
 
     const gitHubRef = parseGitHubIssueOrPrUrl(url);
+    const linearRef = gitHubRef ? null : parseLinearIssueUrl(url);
     const { event } = options;
     const githubAction =
       gitHubRef && event && !isCmdClickModifier(options)
         ? (options.githubLinkDefaultAction ?? selectGithubLinkDefaultAction.select(appStore.state))
         : undefined;
-    const useHomeBrowser = !githubAction || githubAction === 'open-in-app';
+    const linearAction =
+      linearRef && event && !isCmdClickModifier(options)
+        ? (options.linearLinkDefaultAction ?? selectLinearLinkDefaultAction.select(appStore.state))
+        : undefined;
+    const useHomeBrowser =
+      (!githubAction || githubAction === 'open-in-app') &&
+      (!linearAction || linearAction === 'open-in-app');
 
     if (options.workspaceId === CHIEF_WORKSPACE_ID && !options.forceExternal && useHomeBrowser) {
       const { showAssistantContent } = await import('$features/home/assistant-panels');
@@ -176,14 +190,21 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
       }
 
       // Terminals and script output: plain click runs the terminal link default action
-      // (a saved GitHub preference wins for issue/PR links), Cmd/Ctrl+Click opens in app,
-      // and right-click (`showLinkChoices`) shows the menu.
+      // (a saved GitHub or Linear preference wins for matching links), Cmd/Ctrl+Click
+      // opens in app, and right-click (`showLinkChoices`) shows the menu.
       if (options.showActionMenuForWebLinks && event) {
         const terminalAction =
           options.terminalLinkDefaultAction ??
           selectTerminalLinkDefaultAction.select(appStore.state);
         if (options.showLinkChoices) {
-          return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
+          return await openLinkActionMenu(
+            url,
+            gitHubRef,
+            linearRef,
+            event,
+            options,
+            assistantLayoutId,
+          );
         }
         if (isCmdClickModifier(options)) {
           if (options.workspaceId) {
@@ -202,10 +223,27 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
             assistantLayoutId,
           );
         }
+        if (linearRef && linearAction && linearAction !== 'show-choices') {
+          return await runLinearDefaultAction(
+            url,
+            linearRef,
+            linearAction,
+            event,
+            options,
+            assistantLayoutId,
+          );
+        }
         if (terminalAction !== 'show-choices') {
           return await runTerminalDefaultAction(url, terminalAction, options, assistantLayoutId);
         }
-        return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
+        return await openLinkActionMenu(
+          url,
+          gitHubRef,
+          linearRef,
+          event,
+          options,
+          assistantLayoutId,
+        );
       }
 
       // Only the app resolves Intent's loopback aliases (daemon.localhost → daemon host)
@@ -234,6 +272,18 @@ export async function handleLink(url: string, options: LinkHandlerOptions): Prom
           url,
           gitHubRef,
           githubAction,
+          event,
+          options,
+          assistantLayoutId,
+        );
+      }
+
+      // Linear issue links (plain click) → configured default action
+      if (linearRef && event && linearAction) {
+        return await runLinearDefaultAction(
+          url,
+          linearRef,
+          linearAction,
           event,
           options,
           assistantLayoutId,
@@ -571,7 +621,41 @@ async function runGithubDefaultAction(
       return true;
     }
     case 'show-choices':
-      return await openLinkActionMenu(url, gitHubRef, event, options, assistantLayoutId);
+      return await openLinkActionMenu(url, gitHubRef, null, event, options, assistantLayoutId);
+  }
+}
+
+async function runLinearDefaultAction(
+  url: string,
+  linearRef: LinearIssueRef,
+  action: LinearLinkDefaultAction,
+  event: MouseEvent | KeyboardEvent,
+  options: LinkHandlerOptions,
+  assistantLayoutId?: string,
+): Promise<boolean> {
+  switch (action) {
+    case 'open-in-browser':
+      return await openInExternalBrowser(url);
+    case 'open-in-app':
+      return options.workspaceId
+        ? await openLinkInApp(url, options.workspaceId, { ...options, assistantLayoutId })
+        : await openInExternalBrowser(url);
+    case 'copy-link':
+      await writeTextToClipboard(url);
+      return true;
+    case 'start-workspace': {
+      appStore.dispatch(
+        setWorkspaceInitializerPendingLinearPrefill({
+          ...(linearRef.workspace ? { workspace: linearRef.workspace } : {}),
+          identifier: linearRef.identifier,
+          url,
+        }),
+      );
+      appStore.dispatch(setShowCreateModal(true));
+      return true;
+    }
+    case 'show-choices':
+      return await openLinkActionMenu(url, null, linearRef, event, options, assistantLayoutId);
   }
 }
 
@@ -601,6 +685,7 @@ async function runTerminalDefaultAction(
 async function openLinkActionMenu(
   url: string,
   gitHubRef: GitHubIssueOrPrRef | null,
+  linearRef: LinearIssueRef | null,
   event: MouseEvent | KeyboardEvent,
   { workspaceId, openInWorkspace, sourcePanelId, returnFocusElement }: LinkHandlerOptions,
   assistantLayoutId?: string,
@@ -622,6 +707,7 @@ async function openLinkActionMenu(
     const openingId = showLinkActionMenu({
       url,
       gitHubRef,
+      ...(linearRef ? { linearRef } : {}),
       x,
       y,
       workspaceId,

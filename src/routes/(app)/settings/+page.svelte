@@ -21,6 +21,7 @@
   import OpenInAppsSettings from '$lib/components/settings/OpenInAppsSettings.svelte';
   import LanguageSettings from '$lib/components/settings/LanguageSettings.svelte';
   import GitHubLinkSettings from '$lib/components/settings/GitHubLinkSettings.svelte';
+  import LinearLinkSettings from '$lib/components/settings/LinearLinkSettings.svelte';
   import TerminalLinkSettings from '$lib/components/settings/TerminalLinkSettings.svelte';
   import KeyboardShortcutsSettings from '$lib/components/settings/KeyboardShortcutsSettings.svelte';
   import NotificationSettings from '$lib/components/settings/NotificationSettings.svelte';
@@ -569,6 +570,9 @@
         </section>
         <section data-slot="settings-section-body" class="px-6 py-4">
           <GitHubLinkSettings />
+        </section>
+        <section data-slot="settings-section-body" class="px-6 py-4">
+          <LinearLinkSettings />
         </section>
       </div>
     </div>
