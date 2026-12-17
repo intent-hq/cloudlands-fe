@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/svelte';
 import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
-import { setWorkspaceInitializerPendingGitHubPrefill } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
+import {
+  setWorkspaceInitializerPendingGitHubPrefill,
+  setWorkspaceInitializerPendingLinearPrefill,
+} from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
 import { CHIEF_WORKSPACE_ID, type WorkspaceId } from '$shared/types/branded-ids';
 import LinkActionMenu from './LinkActionMenu.svelte';
 import { m } from '$shared/paraglide/messages.js';
@@ -413,5 +416,78 @@ describe('LinkActionMenu', () => {
     await fireEvent.keyDown(menu, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(document.activeElement).toBe(anchor);
+  });
+
+  describe('Linear issue links', () => {
+    const LINEAR_URL = 'https://linear.app/acme/issue/ENG-123/dark-mode-flicker';
+
+    it('renders Start new workspace from identifier, Open in browser, Open in app, and Copy link without PR items', async () => {
+      render(LinkActionMenu);
+      const openingId = showLinkActionMenu({
+        url: LINEAR_URL,
+        gitHubRef: null,
+        linearRef: { workspace: 'acme', identifier: 'ENG-123' },
+        x: 50,
+        y: 60,
+        workspaceId: TEST_WORKSPACE_ID,
+      });
+      await waitFor(() => expect(screen.getByRole('menu')).toBeTruthy());
+      setLinkActionMenuLinkedWorkspaces(openingId, [linked('ws-x', 'X')]);
+
+      const items = screen.getAllByRole('menuitem');
+      expect(items).toHaveLength(4);
+      expect(items[0].textContent).toContain('ENG-123');
+      expect(
+        screen.getByRole('menuitem', { name: m.navigation_linkActionMenu_openInBrowser_label() }),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole('menuitem', { name: m.navigation_linkActionMenu_openInApp_label() }),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole('menuitem', { name: m.navigation_linkActionMenu_copyLink_label() }),
+      ).toBeTruthy();
+      expect(screen.queryByRole('menuitem', { name: ORIGINAL })).toBeNull();
+    });
+
+    it('hides Open in app for Linear links without a workspaceId', async () => {
+      render(LinkActionMenu);
+      showLinkActionMenu({
+        url: LINEAR_URL,
+        gitHubRef: null,
+        linearRef: { workspace: 'acme', identifier: 'ENG-123' },
+        x: 50,
+        y: 60,
+      });
+      await waitFor(() => expect(screen.getByRole('menu')).toBeTruthy());
+      expect(screen.getAllByRole('menuitem')).toHaveLength(3);
+      expect(
+        screen.queryByRole('menuitem', { name: m.navigation_linkActionMenu_openInApp_label() }),
+      ).toBeNull();
+    });
+
+    it('start new workspace dispatches pending Linear prefill and opens create modal', async () => {
+      render(LinkActionMenu);
+      showLinkActionMenu({
+        url: LINEAR_URL,
+        gitHubRef: null,
+        linearRef: { workspace: 'acme', identifier: 'ENG-123' },
+        x: 50,
+        y: 60,
+        workspaceId: TEST_WORKSPACE_ID,
+      });
+      await waitFor(() => expect(screen.getByRole('menu')).toBeTruthy());
+
+      await fireEvent.click(screen.getAllByRole('menuitem')[0]);
+
+      expect(reduxDispatchMock).toHaveBeenCalledWith(
+        setWorkspaceInitializerPendingLinearPrefill({
+          workspace: 'acme',
+          identifier: 'ENG-123',
+          url: LINEAR_URL,
+        }),
+      );
+      expect(reduxDispatchMock).toHaveBeenCalledWith(setShowCreateModal(true));
+      expect(linkActionMenuState.visible).toBe(false);
+    });
   });
 });

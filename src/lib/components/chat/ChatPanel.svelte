@@ -6,6 +6,7 @@
   } from '$features/inline-html/inline-visual-handoff';
   import { isInlineVisualSnapshot } from '$features/inline-html/inline-visual-types';
   import { isTextEntryTarget } from '$lib/utils/text-entry';
+  import { containSelection } from '$lib/actions/contain-selection';
   import { uniqueByKey } from '$lib/utils/unique-by-key';
   import { selectInlineVisualDrafts } from '$store/renderer/slices/inline-visuals/inline-visuals-selectors';
   import {
@@ -81,7 +82,7 @@
   import { selectComposerContextItems } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
   import { setComposerContextItems } from '$store/renderer/slices/transient-ui/transient-ui-slice';
   import { onMount, onDestroy, untrack, tick, type Snippet } from 'svelte';
-  import { deepEqual } from 'fast-equals';
+  import { deepEqual, shallowEqual } from 'fast-equals';
   import { writable } from 'svelte/store';
   import { WorkspaceRebindTracker } from './workspace-rebind-tracker';
   import { shouldHandleChatFocusRequest, type ChatFocusRequest } from './chat-focus-ownership';
@@ -278,6 +279,7 @@
   import LiveRequestConversation from './LiveRequestConversation.svelte';
   import {
     hasLiveRequestTimelineWorkingIndicator,
+    isMessageRenderedInlineInLiveTimeline,
     isTimelineRequestMessage,
     projectLiveRequestTimeline,
     surfaceUpdateReplies,
@@ -389,6 +391,7 @@
     hasActiveFollowBottomMutation,
     restoreScrollAnchor,
     type FollowBottomState,
+    type ScrollAnchor,
   } from '$lib/utils/smartScroll';
   import { getCachedChatScroll, setCachedChatScroll } from './chat-scroll-cache';
   import {
@@ -412,6 +415,7 @@
     scheduleReturnSafetyNet,
     shouldDeferTranscriptRevealForPanel,
     stepReturnLandingReveal,
+    syncReturnLandingScrollTop,
     type ChatReturnLandingState,
     type ReturnDividerPosition,
   } from './chat-return-landing';
@@ -3684,7 +3688,12 @@
   });
 
   function scrollbackHistoryViewIsCurrent(): boolean {
-    return $agentHistoryMessages$ === selectAgentHistoryMessages.select(appStore.state, agentId);
+    // Themis selectors deduplicate emissions with `shallowEqual`, so an unchanged
+    // ordered row list can hold a distinct array reference from the store.
+    return shallowEqual(
+      $agentHistoryMessages$,
+      selectAgentHistoryMessages.select(appStore.state, agentId),
+    );
   }
 
   function condensedTimelineViewIsCurrent(): boolean {
@@ -3856,6 +3865,7 @@
     clearScrollbarDragTracking();
     seekLandingPending = false;
     pendingSeek = null;
+    clearPendingSpacerCompensation();
     virtualSpacerHeight = 0;
     virtualSpacerBelowHeight = 0;
     historyScrollDirection = null;
@@ -4101,9 +4111,9 @@
       if (discardReanchorPending) return;
       seekLandingPending = false;
       const startOrdinal = $historySegmentMeta$.startOrdinalEstimate;
-      // seedHistoryAround replaces the immutable history array on success.
+      // seedHistoryAround replaces the history rows on success.
       // A failed/unsupported request leaves its old ordinal and rows intact.
-      const landed = request && $agentHistoryMessages$ !== request.history;
+      const landed = request && !shallowEqual($agentHistoryMessages$, request.history);
       if (!landed || startOrdinal === null) {
         // Failed or unsupported seek: nothing landed. Fall back to the
         // serial walk from the current position.
@@ -4114,6 +4124,7 @@
       const rowHeight = spacerRowHeightEma ?? VIRTUAL_ROW_HEIGHT_MIN_PX;
       const above = $condensed$ ? 0 : Math.round(split.above * rowHeight);
       const below = $condensed$ ? 0 : Math.round(split.below * rowHeight);
+      clearPendingSpacerCompensation();
       virtualSpacerHeight = above;
       virtualSpacerBelowHeight = below;
       tick().then(() => {
@@ -4162,6 +4173,7 @@
       if (currentAgentId !== discardBaselineAgentId) {
         discardBaselineAgentId = currentAgentId;
         discardBaselineMeta = meta;
+        clearPendingSpacerCompensation();
         cancelSeekDebounce();
         seekLandingPending = false;
         pendingSeek = null;
@@ -4193,6 +4205,7 @@
       seekLandingPending = false;
       pendingSeek = null;
       discardReanchorPending = true;
+      clearPendingSpacerCompensation();
       virtualSpacerHeight = 0;
       virtualSpacerBelowHeight = 0;
       shouldFollowBottom = true;
@@ -4243,6 +4256,134 @@
   let spacerRowHeightEma: number | null = null;
   let spacerReconcileTimer: ReturnType<typeof setTimeout> | null = null;
   let lastScrollActivityAt = 0;
+  type PendingSpacerCompensation = {
+    container: HTMLElement;
+    anchor: ScrollAnchor | null;
+    previousScrollTop: number;
+    compensation: number;
+    navigationId: number;
+    wasNearBottom: boolean;
+    deferredAcrossDeactivate: boolean;
+  };
+  let pendingSpacerCompensation: PendingSpacerCompensation | null = null;
+  let spacerCompensationFrame: number | null = null;
+
+  function clearPendingSpacerCompensation() {
+    pendingSpacerCompensation = null;
+    if (spacerCompensationFrame !== null) {
+      cancelAnimationFrame(spacerCompensationFrame);
+      spacerCompensationFrame = null;
+    }
+  }
+
+  function applyPendingSpacerCompensation() {
+    const pending = pendingSpacerCompensation;
+    if (!pending) return;
+    if (
+      isComponentDestroyed ||
+      scrollContainer !== pending.container ||
+      pending.navigationId !== scrollNavigationId ||
+      $condensed$
+    ) {
+      clearPendingSpacerCompensation();
+      return;
+    }
+    if (!isActive) {
+      // Keep the compensation pending while hidden so reactivation applies it
+      // instead of leaving scrollTop stranded inside the resized spacer.
+      pending.deferredAcrossDeactivate = true;
+      return;
+    }
+    if (pending.container.clientHeight <= 0) {
+      if (spacerCompensationFrame === null) {
+        spacerCompensationFrame = requestAnimationFrame(() => {
+          spacerCompensationFrame = null;
+          applyPendingSpacerCompensation();
+        });
+      }
+      return;
+    }
+    clearPendingSpacerCompensation();
+    if (
+      pending.wasNearBottom &&
+      !pending.deferredAcrossDeactivate &&
+      shouldFollowBottom &&
+      !transcriptDetached &&
+      !pauseAutoFollow
+    ) {
+      followToBottom(pending.container);
+      return;
+    }
+    // Restore the visible row so native anchoring isn't counted twice.
+    if (pending.anchor && canRestoreScrollAnchor(pending.container, pending.anchor)) {
+      restoreScrollAnchor(pending.container, pending.anchor);
+    } else {
+      pending.container.scrollTop = Math.max(0, pending.previousScrollTop + pending.compensation);
+    }
+    if (pending.deferredAcrossDeactivate) {
+      returnLanding = syncReturnLandingScrollTop(returnLanding, pending.container.scrollTop);
+      if (workspace?.id && agentId && !shouldFollowBottom && canRecordChatScroll(false)) {
+        setCachedChatScroll(workspace.id, agentId, {
+          scrollTop: pending.container.scrollTop,
+          shouldFollowBottom: false,
+        });
+      }
+    }
+  }
+
+  function queueSpacerCompensation(params: {
+    container: HTMLElement;
+    anchor: ScrollAnchor | null;
+    previousScrollTop: number;
+    compensation: number;
+    navigationId: number;
+    wasNearBottom: boolean;
+    waitForFrame: boolean;
+  }) {
+    const existing = pendingSpacerCompensation;
+    if (
+      existing &&
+      existing.container === params.container &&
+      existing.navigationId === params.navigationId
+    ) {
+      pendingSpacerCompensation = {
+        ...existing,
+        compensation: existing.compensation + params.compensation,
+      };
+    } else {
+      pendingSpacerCompensation = {
+        container: params.container,
+        anchor: params.anchor,
+        previousScrollTop: params.previousScrollTop,
+        compensation: params.compensation,
+        navigationId: params.navigationId,
+        wasNearBottom: params.wasNearBottom,
+        deferredAcrossDeactivate: false,
+      };
+    }
+    if (spacerCompensationFrame !== null) {
+      cancelAnimationFrame(spacerCompensationFrame);
+      spacerCompensationFrame = null;
+    }
+    void tick().then(() => {
+      if (!pendingSpacerCompensation || isComponentDestroyed) return;
+      if (!isActive) {
+        pendingSpacerCompensation.deferredAcrossDeactivate = true;
+        return;
+      }
+      if (!params.waitForFrame) {
+        applyPendingSpacerCompensation();
+        return;
+      }
+      if (spacerCompensationFrame !== null) {
+        cancelAnimationFrame(spacerCompensationFrame);
+      }
+      spacerCompensationFrame = requestAnimationFrame(() => {
+        spacerCompensationFrame = null;
+        applyPendingSpacerCompensation();
+      });
+    });
+  }
 
   function scheduleSpacerReconcile() {
     if (spacerReconcileTimer !== null) clearTimeout(spacerReconcileTimer);
@@ -4333,28 +4474,23 @@
         container.scrollTop;
       if (previousScrollTop > spacerTopDoc) compensation += belowResult.scrollTopDelta;
     }
-    const anchor = captureScrollAnchor(container);
+    const anchor = captureScrollAnchor(container, undefined, { isFollowingBottom: false });
     const navigationId = scrollNavigationId;
+    const wasNearBottom = shouldFollowBottom && !transcriptDetached && !pauseAutoFollow;
     if (result.applied) virtualSpacerHeight = result.spacerHeight;
     if (belowResult.applied) virtualSpacerBelowHeight = belowResult.spacerHeight;
     if (compensation === 0) return;
-    tick().then(() => {
-      requestAnimationFrame(() => {
-        if (
-          !isActive ||
-          isComponentDestroyed ||
-          scrollContainer !== container ||
-          navigationId !== scrollNavigationId ||
-          $condensed$
-        )
-          return;
-        // Wait for the resized spacer to reach layout before compensating.
-        // A tick-only write can clamp against the old extent, land in the
-        // tail, and discard the very history page navigation just opened.
-        // Restore the visible row so native anchoring isn't counted twice.
-        if (canRestoreScrollAnchor(container, anchor)) restoreScrollAnchor(container, anchor);
-        else container.scrollTop = Math.max(0, previousScrollTop + compensation);
-      });
+    // Wait for the resized spacer to reach layout before compensating.
+    // A tick-only write can clamp against the old extent, land in the
+    // tail, and discard the very history page navigation just opened.
+    queueSpacerCompensation({
+      container,
+      anchor,
+      previousScrollTop,
+      compensation,
+      navigationId,
+      wasNearBottom,
+      waitForFrame: true,
     });
   }
 
@@ -4376,6 +4512,7 @@
     if (!scrollContainer) return;
     untrack(() => {
       if (condensed) {
+        clearPendingSpacerCompensation();
         virtualSpacerHeight = 0;
         virtualSpacerBelowHeight = 0;
         if (spacerReconcileTimer !== null) clearTimeout(spacerReconcileTimer);
@@ -4460,32 +4597,52 @@
       // painted one frame shifted by their height (the scroll-up flicker).
       const anchor =
         compensation !== 0 && previousScrollTop >= previousAbove
-          ? captureScrollAnchor(container)
+          ? captureScrollAnchor(container, undefined, { isFollowingBottom: false })
           : null;
+      const navigationId = scrollNavigationId;
+      const wasNearBottom = shouldFollowBottom && !transcriptDetached && !pauseAutoFollow;
       virtualSpacerHeight = restated.above;
       virtualSpacerBelowHeight = restated.below;
       if (compensation === 0) return;
-      tick().then(() => {
-        if (!isActive || isComponentDestroyed || scrollContainer !== container) return;
-        if (anchor && canRestoreScrollAnchor(container, anchor)) {
-          restoreScrollAnchor(container, anchor);
-          return;
-        }
-        container.scrollTop = Math.max(0, previousScrollTop + compensation);
+      queueSpacerCompensation({
+        container,
+        anchor,
+        previousScrollTop,
+        compensation,
+        navigationId,
+        wasNearBottom,
+        waitForFrame: false,
       });
     });
   });
 
-  // Clear deferred viewport work on deactivate as well as destroy.
+  // Clear deferred viewport work on deactivate and flush any spacer
+  // compensation that was interrupted by deactivation when reactivating.
   $effect(() => {
-    if (isActive) return;
+    if (isActive) {
+      untrack(() => {
+        if (pendingSpacerCompensation) applyPendingSpacerCompensation();
+      });
+      return;
+    }
     if (spacerReconcileTimer !== null) {
       clearTimeout(spacerReconcileTimer);
       spacerReconcileTimer = null;
     }
+    if (pendingSpacerCompensation) {
+      pendingSpacerCompensation.deferredAcrossDeactivate = true;
+    }
+    if (spacerCompensationFrame !== null) {
+      cancelAnimationFrame(spacerCompensationFrame);
+      spacerCompensationFrame = null;
+    }
     cancelSeekDebounce();
     return () => {
       if (spacerReconcileTimer !== null) clearTimeout(spacerReconcileTimer);
+      if (spacerCompensationFrame !== null) {
+        cancelAnimationFrame(spacerCompensationFrame);
+        spacerCompensationFrame = null;
+      }
       cancelSeekDebounce();
     };
   });
@@ -5710,15 +5867,6 @@
   const liveQuotedMessageIds = $derived(
     activeSelectionQuote?.messageIds.length ? new Set(activeSelectionQuote.messageIds) : undefined,
   );
-  const inlinePendingQuestionMessageId = $derived(
-    $condensed$ &&
-      pendingQuestions &&
-      groupedMessages.some((group) =>
-        group.messages.some((message) => message.id === pendingQuestions.messageId),
-      )
-      ? pendingQuestions.messageId
-      : null,
-  );
   const liveTimelineStreaming = $derived(
     !transcriptDetached && $agentSessionIsStreaming$ && !pendingStatusMessageId,
   );
@@ -5794,6 +5942,29 @@
       reasoningAsText,
       hasNewerRows: trailingScopeOpen,
     });
+  });
+  // Runtime fallback when a tray click cannot reach an inline question card.
+  let inlineQuestionFallbackMessageId = $state<string | null>(null);
+  $effect(() => {
+    void agentId;
+    if (
+      inlineQuestionFallbackMessageId &&
+      (!$condensed$ || pendingQuestions?.messageId !== inlineQuestionFallbackMessageId)
+    ) {
+      inlineQuestionFallbackMessageId = null;
+    }
+  });
+  const inlinePendingQuestionMessageId = $derived.by(() => {
+    if (!$condensed$ || !pendingQuestions) return null;
+    const messageId = pendingQuestions.messageId;
+    if (inlineQuestionFallbackMessageId === messageId) return null;
+    if (
+      daemonCondensedProjection?.failureRunsByAnchor.has(messageId) ||
+      failureTranscript.runsByAnchor.has(messageId)
+    ) {
+      return null;
+    }
+    return isMessageRenderedInlineInLiveTimeline(liveTimeline, messageId) ? messageId : null;
   });
   const liveAgentRequestIds = $derived(
     new Set(
@@ -6779,6 +6950,7 @@
 
   function isMessageForceVisible(messageId: string): boolean {
     if (!shouldUseLazyLoading) return true;
+    if (messageId === inlinePendingQuestionMessageId) return true;
     if (activeSelectionQuote?.messageIds.includes(messageId)) return true;
     const turnKey = messageIdToTurnKey.get(messageId);
     if (!turnKey) return true;
@@ -6836,7 +7008,13 @@
 
   $effect(() => {
     if (isActive) return;
+    const previousNavigationId = scrollNavigationId;
     scrollNavigationId++;
+    if (pendingSpacerCompensation?.navigationId === previousNavigationId) {
+      pendingSpacerCompensation.navigationId = scrollNavigationId;
+    }
+    trayQuestionRevealRequestId++;
+    trayQuestionReveal = null;
     cancelPreviousMessageLoad?.();
     if (deepOpenReleaseTimer !== null) clearTimeout(deepOpenReleaseTimer);
     deepOpenReleaseTimer = null;
@@ -6946,20 +7124,119 @@
     if (ref) void showPendingProposal(ref);
   }
 
-  function showInlineQuestions(): void {
-    const getContainer = beginScrollNavigation();
-    const wizard = getContainer()?.querySelector<HTMLElement>('[data-question-wizard]');
-    if (!wizard) return;
+  type InlineQuestionRevealOutcome =
+    'shown' | 'cancelled' | 'seek-failed' | 'message-not-rendered' | 'card-not-found';
+
+  function findVisibleInlineQuestionWizard(container: HTMLElement | null): HTMLElement | null {
+    if (!container) return null;
+    const wizard = container.querySelector<HTMLElement>('[data-question-wizard]');
+    if (!wizard || !wizard.isConnected) return null;
+    if (wizard.closest('[hidden]')) return null;
+    if (typeof getComputedStyle === 'function' && getComputedStyle(wizard).display === 'none') {
+      return null;
+    }
+    if (container.clientHeight > 0 && wizard.getClientRects().length === 0) return null;
+    return wizard;
+  }
+
+  async function revealInlineQuestions(
+    messageId: string,
+    getContainer: () => HTMLElement | null,
+    isCurrent: () => boolean,
+  ): Promise<InlineQuestionRevealOutcome> {
+    if (!isCurrent()) return 'cancelled';
+    const initialContainer = getContainer();
+    if (!initialContainer) return 'card-not-found';
+    let wizard = findVisibleInlineQuestionWizard(initialContainer);
+    if (wizard) {
+      smoothScrollTo(wizard, 'center', undefined, getContainer);
+      questionWizard?.focusQuestion();
+      return 'shown';
+    }
+
+    if (!isMessageRenderedInCurrentWindow(messageId)) {
+      const found = await seekConversationToMessage(agentId, messageId, workspace?.id);
+      if (!isCurrent() || !getContainer()) return 'cancelled';
+      if (!found) return 'seek-failed';
+      if (isDaemonCondensedActiveOrActivating()) {
+        while (isCurrent() && getContainer() && !condensedTimelineViewIsCurrent()) {
+          if (!(await waitForActiveFrame())) return 'cancelled';
+        }
+        if (!isCurrent() || !getContainer()) return 'cancelled';
+      }
+      await tick();
+      if (!isCurrent() || !getContainer()) return 'cancelled';
+    }
+
+    await revealResponseActivity(messageId, () => isCurrent() && Boolean(getContainer()));
+    if (!isCurrent() || !getContainer()) return 'cancelled';
+
+    const message = await forceRenderAndFindMessage(messageId, getContainer);
+    if (!isCurrent() || !getContainer()) return 'cancelled';
+    if (!message) return 'message-not-rendered';
+
+    for (let attempt = 0; attempt < 5 && !wizard; attempt++) {
+      if (attempt > 0) await new Promise(requestAnimationFrame);
+      else await tick();
+      if (!isCurrent() || !getContainer()) return 'cancelled';
+      wizard = findVisibleInlineQuestionWizard(getContainer());
+    }
+    if (!wizard) {
+      scheduleDeepOpenRelease();
+      return 'card-not-found';
+    }
+
     smoothScrollTo(wizard, 'center', undefined, getContainer);
     questionWizard?.focusQuestion();
+    scheduleDeepOpenRelease();
+    return 'shown';
+  }
+
+  function fallbackInlineQuestionsToComposer(
+    messageId: string,
+    key: string,
+    reason: Exclude<InlineQuestionRevealOutcome, 'shown' | 'cancelled'>,
+    requestId: number,
+  ): void {
+    logger.warn(
+      '[ChatPanel] Inline pending question card not reachable from the tray; falling back to composer',
+      {
+        agentId,
+        messageId,
+        questionKey: key,
+        reason,
+      },
+    );
+    // If the question resolved while we looked, leave the composer alone.
+    if (!isActive || pendingQuestions?.messageId !== messageId) return;
+    inlineQuestionFallbackMessageId = messageId;
+    if (questionWizardCollapsed) handleQuestionWizardCollapsed(false);
+    trayQuestionReveal = { messageId, key, target: 'composer', requestId };
+  }
+
+  async function showInlineQuestions(
+    messageId: string,
+    key: string,
+    requestId: number,
+  ): Promise<void> {
+    const getContainer = beginScrollNavigation();
+    const isCurrent = () =>
+      isActive && !isComponentDestroyed && trayQuestionRevealRequestId === requestId;
+    const outcome = await revealInlineQuestions(messageId, getContainer, isCurrent);
+    if (outcome === 'shown' || outcome === 'cancelled' || !isCurrent()) return;
+    fallbackInlineQuestionsToComposer(messageId, key, outcome, requestId);
   }
 
   function revealTrayQuestions(key: string): void {
     const messageId = inlinePendingQuestionMessageId;
     if (!messageId) return;
-    // A hidden card that cannot reopen is still worth scrolling to.
-    if (questionWizardCollapsed && !handleQuestionWizardCollapsed(false)) showInlineQuestions();
-    else trayQuestionReveal = { messageId, key };
+    const requestId = ++trayQuestionRevealRequestId;
+    // A hidden card that cannot reopen is still worth revealing or recovering in the composer.
+    if (questionWizardCollapsed && !handleQuestionWizardCollapsed(false)) {
+      void showInlineQuestions(messageId, key, requestId);
+      return;
+    }
+    trayQuestionReveal = { messageId, key, target: 'inline', requestId };
   }
 
   async function showPendingProposal(ref: PendingProposalRef): Promise<void> {
@@ -7439,6 +7716,7 @@
         if (!current()) return;
         const split = currentUnloadedSplit();
         const rowHeight = spacerRowHeightEma ?? VIRTUAL_ROW_HEIGHT_MIN_PX;
+        clearPendingSpacerCompensation();
         virtualSpacerHeight = $condensed$ ? 0 : Math.round(split.above * rowHeight);
         virtualSpacerBelowHeight = $condensed$ ? 0 : Math.round(split.below * rowHeight);
         await tick();
@@ -7748,6 +8026,7 @@
       cancelAnimationFrame(cachedScrollRestoreRetryFrame);
       cachedScrollRestoreRetryFrame = null;
     }
+    clearPendingSpacerCompensation();
     cancelReturnLanding();
     for (const timer of highlightRemovalTimers) clearTimeout(timer);
     highlightRemovalTimers.clear();
@@ -8598,32 +8877,53 @@
 
   // The question a tray row asked to show. A hidden card reopens on a later
   // store tick, so scrolling and focus wait until it is open.
-  let trayQuestionReveal = $state<{ messageId: string; key: string } | null>(null);
+  let trayQuestionRevealRequestId = 0;
+  let trayQuestionReveal = $state<{
+    messageId: string;
+    key: string;
+    target: 'inline' | 'composer';
+    requestId: number;
+  } | null>(null);
   $effect(() => {
     const reveal = trayQuestionReveal;
     if (!reveal) return;
     const idx = pendingQuestions?.questions.findIndex((q) => q.attachmentId === reveal.key) ?? -1;
-    if (!isActive || inlinePendingQuestionMessageId !== reveal.messageId || idx < 0) {
+    const targetValid =
+      reveal.target === 'inline'
+        ? inlinePendingQuestionMessageId === reveal.messageId
+        : pendingQuestions?.messageId === reveal.messageId &&
+          inlinePendingQuestionMessageId === null;
+    if (!isActive || !targetValid || idx < 0) {
       trayQuestionReveal = null;
       return;
     }
-    const draft = questionWizardDraft;
-    if (
-      questionWizardCollapsed ||
-      !questionWizard ||
-      !draft ||
-      $questionUiConsumer$?.status !== 'ready'
-    )
+    if (questionWizardCollapsed) {
+      handleQuestionWizardCollapsed(false);
       return;
+    }
+    const draft = questionWizardDraft;
+    if (!draft || $questionUiConsumer$?.status !== 'ready') return;
     if (draft.idx !== idx) {
       handleQuestionWizardDraftChanged({ ...draft, idx });
       return;
     }
+    if (reveal.target === 'composer') {
+      if (!questionWizard) return;
+      let cancelled = false;
+      void tick().then(() => {
+        if (cancelled || trayQuestionRevealRequestId !== reveal.requestId) return;
+        trayQuestionReveal = null;
+        questionWizard?.focusQuestion();
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     let cancelled = false;
     void tick().then(() => {
-      if (cancelled) return;
+      if (cancelled || trayQuestionRevealRequestId !== reveal.requestId) return;
       trayQuestionReveal = null;
-      showInlineQuestions();
+      void showInlineQuestions(reveal.messageId, reveal.key, reveal.requestId);
     });
     return () => {
       cancelled = true;
@@ -9399,6 +9699,7 @@
     <div
       bind:this={scrollContainer}
       data-lightbox-gallery
+      use:containSelection
       use:fillChatViewport={{
         enabled:
           isActive &&

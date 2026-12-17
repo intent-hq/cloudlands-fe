@@ -3,7 +3,7 @@
  * Call `showLinkTooltip` / `hideLinkTooltip` from anywhere to control it.
  */
 import { captureIntegrationContext } from '$features/integrations-request-context';
-import { parseGitHubIssueOrPrUrl } from '$shared/utils/link-helpers';
+import { parseGitHubIssueOrPrUrl, parseLinearIssueUrl } from '$shared/utils/link-helpers';
 import {
   classifyGitHubLinkPreviewError,
   createPreviewRequest,
@@ -13,13 +13,19 @@ import {
   type GitHubLinkPreview,
   type GitHubLinkPreviewFailure,
 } from './github-link-preview';
+import {
+  classifyLinearLinkPreviewError,
+  loadLinearLinkPreview,
+  type LinearPreviewUpdate,
+} from './linear-link-preview';
 
 /**
- * Hover-card preview for GitHub issue/PR links. `idle` keeps every other URL
- * on the plain tooltip; failures retain the GitHub card and its reference.
+ * Hover-card preview for GitHub, GitLab, and Linear links. `idle` keeps every
+ * other URL on the plain tooltip; failures retain the card and its reference.
  */
 export type LinkTooltipPreview =
   | GitLabPreviewUpdate
+  | LinearPreviewUpdate
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'ready'; data: GitHubLinkPreview }
@@ -63,24 +69,46 @@ function startPreview(url: string, workspaceId?: string): void {
   closeResource?.();
   closeResource = undefined;
   const ticket = previewRequest.next();
-  if (!parseGitHubIssueOrPrUrl(url)) {
-    state.preview = { status: 'idle' };
-    closeResource = observeGitLabLinkPreview(url, workspaceId, (update) => {
-      if (ticket.isCurrent) state.preview = update;
-    });
+  if (parseGitHubIssueOrPrUrl(url)) {
+    state.preview = { status: 'loading' };
+    loadGitHubLinkPreview(url, { workspaceId }).then(
+      (data) => {
+        if (!ticket.isCurrent || !context.isCurrent()) return;
+        state.preview = data ? { status: 'ready', data } : { status: 'idle' };
+      },
+      (error: unknown) => {
+        if (!ticket.isCurrent || !context.isCurrent()) return;
+        state.preview = { status: 'error', reason: classifyGitHubLinkPreviewError(error) };
+      },
+    );
     return;
   }
-  state.preview = { status: 'loading' };
-  loadGitHubLinkPreview(url, { workspaceId }).then(
-    (data) => {
-      if (!ticket.isCurrent || !context.isCurrent()) return;
-      state.preview = data ? { status: 'ready', data } : { status: 'idle' };
-    },
-    (error: unknown) => {
-      if (!ticket.isCurrent || !context.isCurrent()) return;
-      state.preview = { status: 'error', reason: classifyGitHubLinkPreviewError(error) };
-    },
-  );
+  const linearRef = parseLinearIssueUrl(url);
+  if (linearRef) {
+    state.preview = { status: 'loading', provider: 'linear', ref: linearRef };
+    loadLinearLinkPreview(url, { workspaceId }).then(
+      (data) => {
+        if (!ticket.isCurrent || !context.isCurrent()) return;
+        state.preview = data
+          ? { status: 'ready', provider: 'linear', ref: linearRef, data }
+          : { status: 'idle' };
+      },
+      (error: unknown) => {
+        if (!ticket.isCurrent || !context.isCurrent()) return;
+        state.preview = {
+          status: 'error',
+          provider: 'linear',
+          ref: linearRef,
+          reason: classifyLinearLinkPreviewError(error),
+        };
+      },
+    );
+    return;
+  }
+  state.preview = { status: 'idle' };
+  closeResource = observeGitLabLinkPreview(url, workspaceId, (update) => {
+    if (ticket.isCurrent) state.preview = update;
+  });
 }
 
 /**

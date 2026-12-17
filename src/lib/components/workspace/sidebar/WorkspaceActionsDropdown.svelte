@@ -449,7 +449,9 @@
 {#if pendingPrimaryClient}
   <SetPrimaryClientConfirmDialog
     open
-    currentHost={primaryClient.mode === 'here' ? undefined : primaryClient.hostName}
+    currentHost={primaryClient.mode === 'here'
+      ? undefined
+      : $drivingClient$.driving?.name?.trim() || undefined}
     onConfirm={handleConfirmSetPrimaryClient}
     onCancel={() => (pendingPrimaryClient = null)}
   />

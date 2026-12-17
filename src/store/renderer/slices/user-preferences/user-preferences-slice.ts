@@ -11,6 +11,7 @@ import { SYSTEM_LANGUAGE_PREFERENCE } from '$shared/i18n/locale-matcher';
 import { isChatContentWidth, type ChatContentWidth } from '$shared/chat-content-width';
 import type {
   GithubLinkDefaultAction,
+  LinearLinkDefaultAction,
   TerminalLinkDefaultAction,
 } from '$shared/utils/link-helpers';
 import type { UpdateChannel } from '$features/auto-update/types';
@@ -127,6 +128,7 @@ export type UserPreferencesState = {
   /** BCP-47 locale tag of an available catalog, or "system" to follow the OS. */
   languagePreference: string;
   githubLinkDefaultAction: GithubLinkDefaultAction;
+  linearLinkDefaultAction: LinearLinkDefaultAction;
   terminalLinkDefaultAction: TerminalLinkDefaultAction;
   shortcutOverrides: ShortcutOverrides;
 };
@@ -207,6 +209,7 @@ export const initialState: UserPreferencesStoreState = {
   activityLogPresets: [],
   languagePreference: SYSTEM_LANGUAGE_PREFERENCE,
   githubLinkDefaultAction: 'show-choices',
+  linearLinkDefaultAction: 'show-choices',
   terminalLinkDefaultAction: 'open-in-browser',
   shortcutOverrides: {},
 };
@@ -324,6 +327,10 @@ export const setLanguagePreference = createAction<[preference: string]>(
 
 export const setGithubLinkDefaultAction = createAction<[action: GithubLinkDefaultAction]>(
   'userPreferences/setGithubLinkDefaultAction',
+);
+
+export const setLinearLinkDefaultAction = createAction<[action: LinearLinkDefaultAction]>(
+  'userPreferences/setLinearLinkDefaultAction',
 );
 
 export const setTerminalLinkDefaultAction = createAction<[action: TerminalLinkDefaultAction]>(
@@ -872,6 +879,10 @@ userPreferencesReducer.with(setLanguagePreference, (state, { payload: [preferenc
 userPreferencesReducer.with(setGithubLinkDefaultAction, (state, { payload: [action] }) => ({
   ...state,
   githubLinkDefaultAction: action,
+}));
+userPreferencesReducer.with(setLinearLinkDefaultAction, (state, { payload: [action] }) => ({
+  ...state,
+  linearLinkDefaultAction: action,
 }));
 userPreferencesReducer.with(setTerminalLinkDefaultAction, (state, { payload: [action] }) => ({
   ...state,

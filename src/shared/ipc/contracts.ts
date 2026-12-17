@@ -255,6 +255,18 @@ export namespace FileIpc {
   export interface SaveMarkdownResponse {
     filePath: string;
   }
+
+  export interface OpenInDefaultAppRequest {
+    workspaceId: WorkspaceId;
+    path?: string;
+    assetId?: string;
+    gitRootId?: string;
+    fileName: string;
+  }
+
+  export interface OpenInDefaultAppResponse {
+    filePath: string;
+  }
 }
 
 // ============================================================================
@@ -301,6 +313,7 @@ export interface IpcContractMap {
     FileIpc.DownloadAttachmentRequest,
     FileIpc.DownloadAttachmentResponse,
   ];
+  'file:open-in-default-app': [FileIpc.OpenInDefaultAppRequest, FileIpc.OpenInDefaultAppResponse];
   'file:save-markdown': [FileIpc.SaveMarkdownRequest, FileIpc.SaveMarkdownResponse];
   'file:hash': [FileIpc.HashRequest, FileIpc.HashResponse];
   'file:write': [FileIpc.WriteRequest, FileIpc.WriteResponse];

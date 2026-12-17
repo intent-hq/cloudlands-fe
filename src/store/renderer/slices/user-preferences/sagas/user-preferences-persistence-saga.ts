@@ -10,8 +10,10 @@ import { applyLanguagePreference } from '$lib/i18n/locale';
 import { SYSTEM_CHANNELS } from '$shared/ipc/channels';
 import {
   isGithubLinkDefaultAction,
+  isLinearLinkDefaultAction,
   isTerminalLinkDefaultAction,
   type GithubLinkDefaultAction,
+  type LinearLinkDefaultAction,
   type TerminalLinkDefaultAction,
 } from '$shared/utils/link-helpers';
 import { isChatContentWidth, type ChatContentWidth } from '$shared/chat-content-width';
@@ -39,6 +41,7 @@ import {
   selectCodeFontFamily,
   selectGroupByRepo,
   selectGithubLinkDefaultAction,
+  selectLinearLinkDefaultAction,
   selectTerminalLinkDefaultAction,
   selectHasCompletedProviderSetup,
   selectLabsSettingsVisible,
@@ -77,6 +80,7 @@ import {
   setCodeFontFamily,
   setGroupByRepo,
   setGithubLinkDefaultAction,
+  setLinearLinkDefaultAction,
   setTerminalLinkDefaultAction,
   setHasCompletedProviderSetup,
   providerSetupHydrated,
@@ -144,6 +148,7 @@ const CODE_STORAGE_KEY = 'code-font-settings';
 const ACTIVITY_LOG_PRESETS_STORAGE_KEY = 'activityLogPresets';
 const LANGUAGE_PREFERENCE_STORAGE_KEY = 'language-preference';
 const GITHUB_LINK_DEFAULT_ACTION_STORAGE_KEY = 'github-links:defaultAction';
+const LINEAR_LINK_DEFAULT_ACTION_STORAGE_KEY = 'linear-links:defaultAction';
 const TERMINAL_LINK_DEFAULT_ACTION_STORAGE_KEY = 'terminal-links:defaultAction';
 const SHORTCUT_OVERRIDES_STORAGE_KEY = 'keyboard-shortcut-overrides';
 
@@ -453,6 +458,14 @@ const PREFERENCES: readonly PersistedPreference[] = [
     hydrate: (action) => (action === undefined ? null : setGithubLinkDefaultAction(action)),
     persistOn: setGithubLinkDefaultAction,
     select: selectGithubLinkDefaultAction.effect,
+  }),
+  persisted<LinearLinkDefaultAction>({
+    key: LINEAR_LINK_DEFAULT_ACTION_STORAGE_KEY,
+    scope: 'app',
+    parse: (stored) => (isLinearLinkDefaultAction(stored) ? stored : undefined),
+    hydrate: (action) => (action === undefined ? null : setLinearLinkDefaultAction(action)),
+    persistOn: setLinearLinkDefaultAction,
+    select: selectLinearLinkDefaultAction.effect,
   }),
   persisted<TerminalLinkDefaultAction>({
     key: TERMINAL_LINK_DEFAULT_ACTION_STORAGE_KEY,

@@ -3017,6 +3017,12 @@ export interface IntegrationsClient {
     workspaceId?: string,
   ): Promise<GitHubRepoConfigResult>;
   linearIssues(workspaceId?: string): Promise<LinearIssueResult[]>;
+  /**
+   * `linear.getIssue` (§5.28) — one Linear issue by identifier (e.g. `ENG-123`)
+   * or UUID, for the link hover card and workspace prefill. Propagates daemon
+   * errors so callers can surface unavailable / rate-limited states.
+   */
+  linearIssue(identifier: string, workspaceId?: string): Promise<LinearIssueResult>;
   sentryIssues(workspaceId?: string): Promise<SentryIssueResult[]>;
   subscribe(handler: SubscriptionHandler<{ githubUser: GitHubUser | null }>): Unsubscribe;
 }

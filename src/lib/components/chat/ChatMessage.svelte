@@ -34,6 +34,7 @@
   import SimpleRichInput from './input/SimpleRichInput.svelte';
   import type { AgentMessage, Workspace } from '$shared/types';
   import { extractAllContent } from '$shared/types';
+  import { replyCopyText } from './reply-copy-text';
   import RulesInspector from './RulesInspector.svelte';
   import InterruptionNotice from './InterruptionNotice.svelte';
   import ModelChangeNotice from './ModelChangeNotice.svelte';
@@ -66,7 +67,10 @@
     selectSpec,
   } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
   import { specDisplayTitle } from '$lib/notes/spec-title';
-  import { selectAgentMessageById } from '$store/renderer/slices/agent-session/agent-session-selectors';
+  import {
+    selectAgentMessageById,
+    selectAgentRendersReasoningAsText,
+  } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { hydratedBlockKey } from '$store/renderer/slices/chat-state/chat-state-types';
@@ -1706,9 +1710,16 @@
     return parts.join('\n\n');
   }
 
-  // Handle copy action
+  // Copy on an agent reply takes only the text it shows as the answer, read from the
+  // same content and reasoning choice as StreamingMessageContent; the full transcript
+  // is the fallback.
   async function handleCopy() {
-    const text = getFullMessageText();
+    const reasoningAsText = responseActivity?.enabled
+      ? (responseActivity.reasoningAsText ?? false)
+      : selectAgentRendersReasoningAsText.select(appStore.state, agentId ?? '');
+    const text =
+      (role === 'assistant' && replyCopyText(combinedContent, { reasoningAsText })) ||
+      getFullMessageText();
     await navigator.clipboard.writeText(text);
     onCopy?.();
   }

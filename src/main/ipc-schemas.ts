@@ -434,6 +434,18 @@ export const FileSaveMarkdownSchema = z.object({
   fileName: z.string().min(1, 'File name is required').max(255, 'File name too long'),
 });
 
+export const FileOpenInDefaultAppSchema = z
+  .object({
+    workspaceId: z.string().min(1, 'Workspace ID is required'),
+    path: z.string().min(1, 'Path is required').optional(),
+    assetId: WorkspaceAssetIdSchema.optional(),
+    gitRootId: z.string().min(1, 'Git root ID is required').optional(),
+    fileName: z.string().min(1, 'File name is required').max(255, 'File name too long'),
+  })
+  .refine((data) => Boolean(data.path || data.assetId), {
+    message: 'Path or assetId is required',
+  });
+
 export const FileReadDirWithStatsSchema = z.object({
   path: z.string().min(1, 'Path is required'),
 });

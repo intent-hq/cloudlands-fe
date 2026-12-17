@@ -712,6 +712,32 @@ export function cancelChatReturnLanding(state: ChatReturnLandingState): ChatRetu
   return withLanding(state, null);
 }
 
+/**
+ * Aligns a same-instance tab return's captured scroll target after a spacer
+ * compensation that was deferred across deactivation finishes on reactivation.
+ */
+export function syncReturnLandingScrollTop(
+  state: ChatReturnLandingState,
+  scrollTop: number,
+): ChatReturnLandingState {
+  const nextDeactivatedScroll =
+    state.deactivatedScroll && !state.deactivatedScroll.shouldFollowBottom
+      ? { ...state.deactivatedScroll, scrollTop }
+      : state.deactivatedScroll;
+  const nextLanding =
+    state.landing && state.landing.restoreTop !== null
+      ? { ...state.landing, restoreTop: scrollTop }
+      : state.landing;
+  if (nextDeactivatedScroll === state.deactivatedScroll && nextLanding === state.landing) {
+    return state;
+  }
+  return {
+    ...state,
+    deactivatedScroll: nextDeactivatedScroll,
+    landing: nextLanding,
+  };
+}
+
 export function consumeReturnLandingBreadcrumb(
   state: ChatReturnLandingState,
   landingId: number,

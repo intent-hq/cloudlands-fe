@@ -107,6 +107,8 @@ export interface HardwareConsoleState {
   pttRecordingStartedAt: number | null;
   /** Newest microphone bar levels (0–1, low → high frequency) of the live recording (transient). */
   pttInputLevels: number[];
+  /** True while the live recording's microphone delivers only digital silence (transient). */
+  pttInputSilent: boolean;
   /** True while a `voice.transcribe` request is in flight (transient, never persisted). */
   voiceTranscribing: boolean;
   /**

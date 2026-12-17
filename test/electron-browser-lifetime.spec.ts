@@ -7,6 +7,7 @@ import './electron-browser-capture.fixture';
 import './electron-browser-input.fixture';
 import './electron-browser-dialogs-and-focus.fixture';
 import './electron-browser-screenshot.fixture';
+import './electron-browser-view-parking.fixture';
 import './electron-inline-html-preview.fixture';
 import './electron-browser-lifetime-media.fixture';
 import './electron-machine-rail-drag-region.fixture';

@@ -90,6 +90,7 @@ const hashToTab: Record<string, SettingsTab> = {
   'workspace-api': 'token-savings',
   'agent-features': 'token-savings',
   'tool-approvals': 'token-savings',
+  delegation: 'token-savings',
   'agent-backend': 'performance',
   performance: 'performance',
   'notch-dock': 'input',

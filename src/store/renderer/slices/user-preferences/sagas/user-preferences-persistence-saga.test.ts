@@ -50,6 +50,7 @@ import {
   setCodeFontFamily,
   setGroupByRepo,
   setGithubLinkDefaultAction,
+  setLinearLinkDefaultAction,
   setTerminalLinkDefaultAction,
   setHasCompletedProviderSetup,
   providerSetupHydrated,
@@ -241,6 +242,7 @@ describe('userPreferencesPersistenceSaga', () => {
       activityLogPresets: [preset],
       'language-preference': 'de',
       'github-links:defaultAction': 'copy-link',
+      'linear-links:defaultAction': 'start-workspace',
       'terminal-links:defaultAction': 'open-in-browser',
     };
     // Retired when the condensed conversation became the default: never read, so an old
@@ -286,6 +288,7 @@ describe('userPreferencesPersistenceSaga', () => {
       [hydrateActivityLogPresets([preset])],
       [setLanguagePreference('de')],
       [setGithubLinkDefaultAction('copy-link')],
+      [setLinearLinkDefaultAction('start-workspace')],
       [setTerminalLinkDefaultAction('open-in-browser')],
       [userPreferencesHydrated()],
     ]);
@@ -530,6 +533,7 @@ describe('userPreferencesPersistenceSaga', () => {
       if (key === 'activityLogPresets') return [{ name: 1, filters: null }];
       if (key === 'language-preference') return ' ';
       if (key === 'github-links:defaultAction') return 'launch-missiles';
+      if (key === 'linear-links:defaultAction') return 'launch-missiles';
       return undefined;
     });
     const dispatch = vi.fn();
@@ -624,6 +628,7 @@ describe('userPreferencesPersistenceSaga', () => {
         activityLogPresets: [preset],
         languagePreference: 'de',
         githubLinkDefaultAction: 'start-workspace',
+        linearLinkDefaultAction: 'open-in-app',
       },
     };
     const channel = stdChannel();
@@ -666,6 +671,7 @@ describe('userPreferencesPersistenceSaga', () => {
       deleteActivityLogPreset(0),
       setLanguagePreference('de'),
       setGithubLinkDefaultAction('start-workspace'),
+      setLinearLinkDefaultAction('open-in-app'),
     ];
     for (const action of actions) {
       channel.put(action);
@@ -701,6 +707,7 @@ describe('userPreferencesPersistenceSaga', () => {
       ['activityLogPresets', [preset]],
       ['language-preference', 'de'],
       ['github-links:defaultAction', 'start-workspace'],
+      ['linear-links:defaultAction', 'open-in-app'],
     ]);
     expect(mocks.applyLanguagePreference.mock.calls).toEqual([['de']]);
     expect(vi.mocked(window.electronAPI.invoke).mock.calls).toEqual([

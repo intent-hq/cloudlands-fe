@@ -14,6 +14,20 @@ export function isGithubLinkDefaultAction(value: unknown): value is GithubLinkDe
   return GITHUB_LINK_DEFAULT_ACTIONS.includes(value as GithubLinkDefaultAction);
 }
 
+export const LINEAR_LINK_DEFAULT_ACTIONS = [
+  'show-choices',
+  'open-in-browser',
+  'open-in-app',
+  'copy-link',
+  'start-workspace',
+] as const;
+
+export type LinearLinkDefaultAction = (typeof LINEAR_LINK_DEFAULT_ACTIONS)[number];
+
+export function isLinearLinkDefaultAction(value: unknown): value is LinearLinkDefaultAction {
+  return LINEAR_LINK_DEFAULT_ACTIONS.includes(value as LinearLinkDefaultAction);
+}
+
 export const TERMINAL_LINK_DEFAULT_ACTIONS = [
   'show-choices',
   'open-in-browser',
@@ -63,6 +77,8 @@ export interface LinkHandlerOptions {
   openInWorkspace?: boolean;
   /** Override the persisted plain-click action for GitHub issue and PR links. */
   githubLinkDefaultAction?: GithubLinkDefaultAction;
+  /** Override the persisted plain-click action for Linear issue links. */
+  linearLinkDefaultAction?: LinearLinkDefaultAction;
   /** Element to restore focus to when a link action menu closes (overrides `event.target`). */
   returnFocusElement?: HTMLElement | null;
   /** Custom handler for specific link types */
@@ -113,6 +129,7 @@ const AUTH_PATH_PATTERNS = ['/oauth', '/authorize', '/login/oauth', '/auth/'];
 
 /** Detect whether a URL is an OAuth / authentication URL. */
 export function isAuthUrl(url: string): boolean {
+  if (parseLinearIssueUrl(url) !== null) return false;
   try {
     const { pathname } = new URL(url);
     const lower = pathname.toLowerCase();
@@ -170,6 +187,51 @@ export function parseGitHubIssueOrPrUrl(url: string): GitHubIssueOrPrRef | null 
     if (!kind) return null;
     if (!/^\d+$/.test(numberSegment)) return null;
     return { owner, repo, number: Number.parseInt(numberSegment, 10), kind };
+  } catch {
+    return null;
+  }
+}
+
+/** A Linear issue reference parsed from a linear.app URL. */
+export interface LinearIssueRef {
+  /** Workspace slug from the URL when present (e.g. `acme` in `linear.app/acme/issue/ENG-123`). */
+  workspace?: string;
+  /** Normalized uppercase team key + issue number (e.g. `ENG-123`). */
+  identifier: string;
+}
+
+const LINEAR_ISSUE_IDENTIFIER_PATTERN = /^[A-Za-z0-9]+-\d+$/;
+
+/**
+ * Parse a Linear issue URL.
+ *
+ * Matches `linear.app/{workspace}/issue/{IDENTIFIER}` and
+ * `linear.app/issue/{IDENTIFIER}` (plus `www.linear.app`), tolerating trailing
+ * title slugs, query strings, and anchors. Normalizes the identifier to
+ * uppercase to match `linear.getIssue`. Returns null for non-issue Linear URLs
+ * (teams, projects, settings, OAuth, UUIDs) and any other host.
+ */
+export function parseLinearIssueUrl(url: string): LinearIssueRef | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.hostname !== 'linear.app' && parsed.hostname !== 'www.linear.app') return null;
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    let workspace: string | undefined;
+    let identifierSegment: string | undefined;
+    if (segments.length >= 2 && segments[0] === 'issue') {
+      identifierSegment = segments[1];
+    } else if (segments.length >= 3 && segments[1] === 'issue') {
+      workspace = segments[0];
+      identifierSegment = segments[2];
+    } else {
+      return null;
+    }
+    if (!identifierSegment || !LINEAR_ISSUE_IDENTIFIER_PATTERN.test(identifierSegment)) return null;
+    return {
+      ...(workspace ? { workspace } : {}),
+      identifier: identifierSegment.toUpperCase(),
+    };
   } catch {
     return null;
   }

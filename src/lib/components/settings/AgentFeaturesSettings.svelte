@@ -83,6 +83,12 @@
   const DEFAULT_MAX_TOP_LEVEL_AGENTS = 20;
 
   // i18n-ignore (wire setting path, not user-facing text)
+  const MAX_DELEGATION_DEPTH_PATH = 'agents.maxDelegationDepth';
+  const MIN_MAX_DELEGATION_DEPTH = 0;
+  const MAX_MAX_DELEGATION_DEPTH = 10;
+  const DEFAULT_MAX_DELEGATION_DEPTH = 2;
+
+  // i18n-ignore (wire setting path, not user-facing text)
   const PERMISSION_POLICY_PATH = 'agents.permissionPolicy';
   const PERMISSION_POLICIES = ['interactive', 'allow', 'auto', 'deny'] as const;
   type PermissionPolicy = (typeof PERMISSION_POLICIES)[number];
@@ -109,6 +115,10 @@
   const entries$ = selectSettingsFormEntries(identity);
   const debounceOperation$ = selectSettingsFormOperation(identity, DEBOUNCE_PATH);
   const maxAgentsOperation$ = selectSettingsFormOperation(identity, MAX_AGENTS_PATH);
+  const maxDelegationDepthOperation$ = selectSettingsFormOperation(
+    identity,
+    MAX_DELEGATION_DEPTH_PATH,
+  );
   const loading = $derived(!$canEdit$ || !$form$?.loaded);
   const values = $derived(
     Object.fromEntries(
@@ -124,6 +134,9 @@
   const secretRequestsSupported = $derived($entries$['agentFeatures.secretRequests'] !== undefined);
   const secretRequestsAvailable = $derived(
     secretRequestsSupported && values['agentFeatures.hostExec'],
+  );
+  const crossWorkspaceSearchSupported = $derived(
+    $entries$['agentFeatures.crossWorkspaceSearch'] !== undefined,
   );
   // Daemon-provided approximate token cost per toggle (§5.12 `tokenImpact`);
   // absent on older daemons or unannotated entries → no line rendered.
@@ -142,6 +155,24 @@
   );
   const editedMaxAgents = $derived(String($form$?.drafts[MAX_AGENTS_PATH] ?? persistedMaxAgents));
   const maxAgentsSaving = $derived($maxAgentsOperation$?.status === 'pending');
+
+  // Sub-agent delegation depth cap: persisted depth + input mirror (0-10);
+  // hidden when an older daemon omits the setting.
+  const maxDelegationDepthSupported = $derived(
+    !$form$?.loaded || $entries$[MAX_DELEGATION_DEPTH_PATH] !== undefined,
+  );
+  const persistedMaxDelegationDepth = $derived(
+    Number($entries$[MAX_DELEGATION_DEPTH_PATH]?.value ?? DEFAULT_MAX_DELEGATION_DEPTH),
+  );
+  const editedMaxDelegationDepth = $derived(
+    String($form$?.drafts[MAX_DELEGATION_DEPTH_PATH] ?? persistedMaxDelegationDepth),
+  );
+  const maxDelegationDepthSaving = $derived($maxDelegationDepthOperation$?.status === 'pending');
+
+  function parseIntegerInput(raw: string): number {
+    if (raw.trim() === '') return Number.NaN;
+    return Number(raw);
+  }
 
   // Daemon-wide tool approval default; hidden when the daemon has no entry.
   const permissionPolicyOperation$ = selectSettingsFormOperation(identity, PERMISSION_POLICY_PATH);
@@ -178,6 +209,7 @@
       !selectCanAdministerHost.select(appStore.state) ||
       !form?.loaded ||
       (path === 'agentFeatures.peerAgents' && !entries[path]) ||
+      (path === 'agentFeatures.crossWorkspaceSearch' && !entries[path]) ||
       (path === 'agentFeatures.secretRequests' &&
         (!entries[path] ||
           !coerceValue(
@@ -272,6 +304,36 @@
     );
   }
 
+  function handleMaxDelegationDepthSave() {
+    const form = selectSettingsForm.select(appStore.state, identity);
+    const entries = selectSettingsFormEntries.select(appStore.state, identity);
+    if (
+      !selectCanAdministerHost.select(appStore.state) ||
+      !form?.loaded ||
+      !entries[MAX_DELEGATION_DEPTH_PATH]
+    )
+      return;
+    const newValue = parseIntegerInput(
+      String(
+        form.drafts[MAX_DELEGATION_DEPTH_PATH] ?? entries[MAX_DELEGATION_DEPTH_PATH].value ?? '',
+      ),
+    );
+    if (
+      !Number.isInteger(newValue) ||
+      newValue < MIN_MAX_DELEGATION_DEPTH ||
+      newValue > MAX_MAX_DELEGATION_DEPTH
+    ) {
+      return;
+    }
+
+    appStore.dispatch(
+      settingsFormSaveRequested(
+        { ...identity, resource: MAX_DELEGATION_DEPTH_PATH, requestId: crypto.randomUUID() },
+        [{ path: MAX_DELEGATION_DEPTH_PATH, value: newValue }],
+      ),
+    );
+  }
+
   const schema = $derived.by(() => {
     const entries: SettingEntry[] = [];
     for (const feature of FEATURES) {
@@ -280,7 +342,9 @@
           ? peerAgentsEnabled
           : feature.path === 'agentFeatures.secretRequests'
             ? secretRequestsAvailable && values[feature.path]
-            : values[feature.path];
+            : feature.path === 'agentFeatures.crossWorkspaceSearch'
+              ? crossWorkspaceSearchSupported && values[feature.path]
+              : values[feature.path];
       const needsHostExec =
         feature.path === 'agentFeatures.secretRequests' &&
         secretRequestsSupported &&
@@ -295,7 +359,8 @@
         disabled:
           loading ||
           (feature.path === 'agentFeatures.peerAgents' && !peerAgentsSupported) ||
-          (feature.path === 'agentFeatures.secretRequests' && !secretRequestsAvailable),
+          (feature.path === 'agentFeatures.secretRequests' && !secretRequestsAvailable) ||
+          (feature.path === 'agentFeatures.crossWorkspaceSearch' && !crossWorkspaceSearchSupported),
         status: needsHostExec
           ? m.settings_agentFeatures_secretRequests_needsHostExec_hint()
           : // i18n-ignore (daemon-provided wire text, PROTOCOL §5.12 tokenImpact)
@@ -355,6 +420,22 @@
             })),
             get: () => permissionPolicy,
             set: handlePermissionPolicyChange,
+          },
+        ],
+      });
+    }
+    if (maxDelegationDepthSupported) {
+      sections.push({
+        id: 'delegation',
+        title: m.settings_section_delegation(),
+        description: m.settings_delegation_description(),
+        entries: [
+          {
+            kind: 'custom',
+            id: 'max-delegation-depth',
+            label: m.settings_delegation_maxDepth_label(),
+            disabled: loading || maxDelegationDepthSaving,
+            busy: maxDelegationDepthSaving,
           },
         ],
       });
@@ -463,12 +544,59 @@
   </div>
 {/snippet}
 
+{#snippet maxDelegationDepthControl()}
+  <!-- i18n-ignore (template expression, not user-facing text) -->
+  {@const parsedDepth = parseIntegerInput(editedMaxDelegationDepth)}
+  <!-- i18n-ignore (template expression, not user-facing text) -->
+  {@const valid =
+    Number.isInteger(parsedDepth) &&
+    parsedDepth >= MIN_MAX_DELEGATION_DEPTH &&
+    parsedDepth <= MAX_MAX_DELEGATION_DEPTH}
+  <div class="flex flex-col items-end gap-1">
+    <div class="flex items-center gap-2">
+      <Input
+        type="number"
+        min={MIN_MAX_DELEGATION_DEPTH}
+        max={MAX_MAX_DELEGATION_DEPTH}
+        value={editedMaxDelegationDepth}
+        oninput={(event) =>
+          appStore.dispatch(
+            settingsFormDraftChanged(
+              identity,
+              MAX_DELEGATION_DEPTH_PATH,
+              event.currentTarget.value,
+            ),
+          )}
+        disabled={loading || maxDelegationDepthSaving}
+        aria-label={m.settings_delegation_maxDepth_ariaLabel()}
+        class="w-24"
+      />
+      {#if parsedDepth !== persistedMaxDelegationDepth}
+        <Button
+          variant="secondary"
+          size="xs"
+          onclick={handleMaxDelegationDepthSave}
+          disabled={loading || maxDelegationDepthSaving || !valid}
+        >
+          {maxDelegationDepthSaving
+            ? m.settings_delegation_maxDepth_saving()
+            : m.settings_delegation_maxDepth_save()}
+        </Button>
+      {/if}
+    </div>
+    {#if !valid}<p class="type-caption text-warning-ink">
+        {m.settings_delegation_maxDepth_invalid()}
+      </p>{/if}
+  </div>
+{/snippet}
+
 <SettingsForm
   {schema}
   compact={false}
   custom={defineSettingsCustomControls({
     'pr-monitor-debounce': debounceControl,
     'max-top-level-agents': maxAgentsControl,
+    'max-delegation-depth': maxDelegationDepthControl,
     'desktop-os-permissions': osPermissionsControl,
   })}
 />

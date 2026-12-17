@@ -257,6 +257,10 @@ export const selectGithubLinkDefaultAction = store.createSelector((state) => {
   return state.userPreferences?.githubLinkDefaultAction ?? 'show-choices';
 });
 
+export const selectLinearLinkDefaultAction = store.createSelector((state) => {
+  return state.userPreferences?.linearLinkDefaultAction ?? 'show-choices';
+});
+
 export const selectTerminalLinkDefaultAction = store.createSelector((state) => {
   return state.userPreferences?.terminalLinkDefaultAction ?? 'open-in-browser';
 });

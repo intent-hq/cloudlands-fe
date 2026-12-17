@@ -1,22 +1,30 @@
 import { expect, test } from '@playwright/test';
 import { createServer, type ViteDevServer } from 'vite';
-import { viteHarnessCacheDir } from './vite-harness-cache.mjs';
+import { settleDepsOptimizer, viteHarnessCacheDir } from './vite-harness-cache.mjs';
 
 const externalBaseUrl = process.env.UI_PREVIEW_BASE_URL;
 let baseUrl = externalBaseUrl ?? '';
 let server: ViteDevServer | undefined;
 
-test.describe.configure({ mode: 'default' });
+// Cold in-process Vite startup for `/sandbox/diagram-embedding` compiles ~1,950
+// unbundled modules (the sandbox shell plus `MessageContent`), which can exceed
+// Playwright's default 30 s budget on CI runners (intent-hq/intent#11502).
+const PREVIEW_READY_TIMEOUT_MS = 90_000;
+test.describe.configure({ mode: 'default', timeout: 120_000 });
 
-test.beforeAll(async () => {
+test.beforeAll(async ({}, workerInfo) => {
+  test.setTimeout(120_000);
   if (externalBaseUrl) return;
   const ownedServer = await createServer({
-    cacheDir: viteHarnessCacheDir('diagram-stateful-presentation'),
+    cacheDir: viteHarnessCacheDir('diagram-stateful-presentation', {
+      workerIndex: workerInfo.workerIndex,
+    }),
     server: { host: '127.0.0.1', port: 0, strictPort: false, watch: { ignored: ['**/*'] } },
   });
   server = ownedServer;
   try {
     await ownedServer.listen();
+    await settleDepsOptimizer(ownedServer, { timeoutMs: 90_000 });
     baseUrl = ownedServer.resolvedUrls?.local[0]?.replace(/\/$/, '') ?? '';
     expect(baseUrl).not.toBe('');
   } catch (error) {
@@ -40,9 +48,10 @@ for (const width of [960, 420]) {
     await page.setViewportSize({ width: 1280, height: 1000 });
     await page.goto(
       `${baseUrl}/sandbox/diagram-embedding?state=note&theme=light&width=${width}&motion=reduced`,
+      { waitUntil: 'domcontentloaded' },
     );
     await expect(page.getByTestId('catalog-scene')).toHaveAttribute('data-preview-ready', 'true', {
-      timeout: 30_000,
+      timeout: PREVIEW_READY_TIMEOUT_MS,
     });
     await page.evaluate(() => document.fonts.ready);
     await page.keyboard.press('Escape');

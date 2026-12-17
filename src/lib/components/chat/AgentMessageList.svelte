@@ -25,6 +25,7 @@
   import { m } from '$shared/paraglide/messages.js';
   import { getPresentedUserMessageText } from '$lib/utils/user-message-presentation';
   import { extractSearchableContent } from './chat-search';
+  import { replyCopyText } from './reply-copy-text';
 
   interface Props {
     messages?: AgentMessage[];
@@ -204,7 +205,12 @@
             />
           {:else}
             <!-- Completed message -->
-            <ChatMessage {message} onCopy={() => handleCopy(extractAllContent(message))} />
+            <!-- ChatMessage writes the reply text to the clipboard; only report it here. -->
+            <ChatMessage
+              {message}
+              onCopy={() =>
+                onCopy?.(replyCopyText(message.contentBlocks ?? []) ?? extractAllContent(message))}
+            />
           {/if}
         </div>
       {:else if message.role === 'system'}
