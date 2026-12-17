@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.480.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.480.1...v2.480.2) (2026-12-17)
+
+
+### 🐛 Bug Fixes
+
+* **desktop:** omit Phase 3 frameId/diff fields for older daemons ([#6009](https://github.com/intent-hq/cloudlands-fe/issues/6009)) ([1995551](https://github.com/intent-hq/cloudlands-fe/commit/1995551958c1f69b3c9b6be87e2de6e8c54019ba))
+
 ## [2.480.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.480.0...v2.480.1) (2026-12-17)
 
 
