@@ -1010,8 +1010,9 @@ export class DesktopExecutor {
       encodeMs: _em,
       ...display
     } = cap;
+    const includeDiffMeta = s.request.frameStream === true || action.diffFrom !== undefined;
     let displayCapture: DesktopDisplayCapture;
-    if (unchanged === true) {
+    if (includeDiffMeta && unchanged === true) {
       displayCapture = {
         ...display,
         unchanged: true,
@@ -1074,11 +1075,11 @@ export class DesktopExecutor {
           ? { imageWidth, imageHeight }
           : {}),
         ...(cropDims ?? {}),
-        ...(frameId !== undefined ? { frameId } : {}),
-        ...(diffOf !== undefined ? { diffOf } : {}),
-        ...(changedRect !== undefined ? { changedRect } : {}),
-        ...(changedRatio !== undefined ? { changedRatio } : {}),
-        ...(diffFallback !== undefined ? { diffFallback } : {}),
+        ...(includeDiffMeta && frameId !== undefined ? { frameId } : {}),
+        ...(includeDiffMeta && diffOf !== undefined ? { diffOf } : {}),
+        ...(includeDiffMeta && changedRect !== undefined ? { changedRect } : {}),
+        ...(includeDiffMeta && changedRatio !== undefined ? { changedRatio } : {}),
+        ...(includeDiffMeta && diffFallback !== undefined ? { diffFallback } : {}),
       };
     }
     const result: DesktopScreenshotResult = {
