@@ -1,11 +1,20 @@
 import { fetchRelease } from './web-release';
-import { benchRepo, parseBenchZip, type WebPackage } from './web-package';
-import { importedBench, installWebBench, removeWebBench } from './web-bench';
+import { parseBenchZip, type WebPackage } from './web-package';
+import {
+  webViews,
+  selectedId,
+  selectWebView,
+  importedBench,
+  installWebBench,
+  removeWebBench,
+} from './web-bench';
 export function webInstaller(refresh: () => void) {
   let preview = $state<WebPackage>();
   let busy = $state(false);
   let failed = $state(false);
-  let installed = $state(importedBench());
+  let installed = $state(importedBench('intent-bench'));
+  let views = $state(webViews());
+  let active = $state(selectedId());
   let source = $state('');
   let current = $state(false);
   async function inspect(input: File | string) {
@@ -19,9 +28,17 @@ export function webInstaller(refresh: () => void) {
       if (typeof input === 'string') {
         file = await fetchRelease(input);
       } else file = input;
-      const pkg = await parseBenchZip(file, typeof input === 'string');
-      source = typeof input === 'string' ? benchRepo : input.name;
-      if (pkg.digest === installed?.digest && pkg.github === installed.github) current = true;
+      source = typeof input === 'string' ? input.trim().replace(/\/$/, '') : input.name;
+      const pkg = await parseBenchZip(file, typeof input === 'string', source);
+      const prior = importedBench(pkg.id);
+      if (prior?.repository && prior.repository !== pkg.repository)
+        throw new Error('Remove the previous source first');
+      if (
+        pkg.digest === prior?.digest &&
+        pkg.github === prior.github &&
+        webViews().some((v) => v.id === pkg.id && v.enabled)
+      )
+        current = true;
       else preview = pkg;
     } catch {
       failed = true;
@@ -29,14 +46,17 @@ export function webInstaller(refresh: () => void) {
       busy = false;
     }
   }
-  function commit(remove = false) {
+  function commit(remove = false, id?: string) {
     try {
-      if (remove) removeWebBench();
+      if (remove) removeWebBench(id);
+      else if (id) selectWebView(id);
       else if (preview) installWebBench(preview);
       preview = undefined;
       failed = false;
       current = false;
-      installed = importedBench();
+      installed = importedBench('intent-bench');
+      views = webViews();
+      active = selectedId();
       refresh();
     } catch {
       failed = true;
@@ -44,6 +64,12 @@ export function webInstaller(refresh: () => void) {
   }
   return {
     inspect,
+    get views() {
+      return views;
+    },
+    get active() {
+      return active;
+    },
     commit,
     clear() {
       preview = undefined;

@@ -19,7 +19,9 @@ function loadAppShell(digest: string) {
 export let activeShell: { digest: string; pending: Promise<LoadedShell> } | undefined;
 export function syncAppShell(state: MachineRailState) {
   const digest =
-    state.customViews && state.viewId === 'bench' && trustedShellDigest(state.installedViews ?? []);
+    state.customViews &&
+    state.viewId &&
+    trustedShellDigest(state.installedViews ?? [], state.viewId);
   if (!digest) {
     activeShell = undefined;
     return;

@@ -11,7 +11,7 @@ let installedViews: InstalledView[] = [];
 // Unmounting cannot revoke callbacks already registered by privileged code.
 const activatedShells = new Set<string>();
 function refreshInstalledViews(views: InstalledView[], rebuilding = false): void {
-  const previous = trustedShellDigest(installedViews);
+  const previous = installedViews;
   installedViews = views;
   setInstalledViews(views);
   for (const frame of getAppWindows()) {
@@ -23,12 +23,16 @@ function refreshInstalledViews(views: InstalledView[], rebuilding = false): void
     broadcastState(frame);
   }
   deps?.refreshViewMenu?.();
-  if (
-    previous &&
-    previous !== trustedShellDigest(views) &&
-    activatedShells.delete(previous) &&
-    !rebuilding
-  ) {
+  let unloaded = false;
+  for (const { shellDigest } of previous) {
+    if (
+      shellDigest &&
+      !views.some((next) => next.shellDigest === shellDigest) &&
+      activatedShells.delete(shellDigest)
+    )
+      unloaded = true;
+  }
+  if (unloaded && !rebuilding) {
     // A forced reload can discard unsaved work in any connected machine.
     void dialog.showMessageBox({ type: 'warning', message: m.settings_views_shellRestart() });
   }
@@ -718,7 +722,7 @@ function buildFrameBenchSnapshot(
 
   return {
     shown: true,
-    shellDigest: trustedShellDigest(installedViews),
+    shellDigest: trustedShellDigest(installedViews, getWindowViewId(window)),
     sidebarWidth,
     shownConnectionId,
     hostLabel,
@@ -2212,7 +2216,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
           !event.senderFrame ||
           event.senderFrame !== event.sender.mainFrame ||
           !isTrustedRendererUrl(event.senderFrame.url) ||
-          trustedShellDigest(installedViews) !== digest
+          trustedShellDigest(installedViews, getWindowViewId(window)) !== digest
         )
           throw new Error('Trusted shells require an active approved Bench window');
         const frame = event.senderFrame;
@@ -2223,7 +2227,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
           !isTrustedRendererUrl(frame.url) ||
           !customViewsEnabled() ||
           !hasWorkspaceSidebar(window) ||
-          trustedShellDigest(installedViews) !== digest
+          trustedShellDigest(installedViews, getWindowViewId(window)) !== digest
         )
           throw new Error('Shell no longer active');
         // Register only the approved factory in the requesting document. No

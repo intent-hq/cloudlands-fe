@@ -25,3 +25,21 @@ it('rejects redirects outside release assets, drops failed requests and shares a
     'https://github.com/intent-hq/intent-bench/releases/latest/download/intent-view.zip',
   );
 });
+
+it('builds GitHub asset paths only from validated repository names', async () => {
+  const fetcher = vi.fn().mockResolvedValue(new Response('zip'));
+  vi.stubGlobal('fetch', fetcher);
+  for (const slug of [
+    '../bad',
+    'owner/..',
+    'owner/name?bad',
+    'localhost:8000/a',
+    'owner/name/more',
+  ])
+    await expect(benchRelease(slug)).rejects.toThrow();
+  expect(fetcher).not.toHaveBeenCalled();
+  await benchRelease('team/board');
+  expect(fetcher.mock.calls[0][0]).toBe(
+    'https://github.com/team/board/releases/latest/download/intent-view.zip',
+  );
+});

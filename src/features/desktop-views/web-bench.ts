@@ -1,71 +1,122 @@
 import { hashShell, type WebPackage } from './web-package';
-const packageKey = 'intent.web.bench.package';
-export function importedBench(): WebPackage | undefined {
+import { safeLocalStorage } from '$lib/utils/safe-storage';
+import { isElectronPlatform } from '$lib/utils/platform-capabilities';
+import { viewManifestSchema, type InstalledView } from '$shared/installed-views';
+
+const bench = 'intent-bench';
+const selection = 'intent.web.activeShell';
+const prefix = 'intent.web.shell.';
+const packageKey = (id: string) => (id === bench ? 'intent.web.bench.package' : prefix + id);
+const approval = (id: string) =>
+  id === bench ? 'intent.web.bench.approved' : 'intent.web.approved.' + id;
+export function selectedId() {
+  const id = safeLocalStorage.getItem(selection);
+  if (
+    id === 'default' &&
+    !safeLocalStorage.keysWithPrefix(prefix).length &&
+    !safeLocalStorage.getItem(packageKey(bench))
+  )
+    return bench;
+  return id || bench;
+}
+export function importedBench(id = selectedId()): WebPackage | undefined {
   if (typeof document === 'undefined' || isElectronPlatform()) return;
-  const item = safeLocalStorage.getItem(packageKey);
+  const item = safeLocalStorage.getItem(packageKey(id));
   if (!item) return;
   try {
     const value = JSON.parse(item);
     if (
-      typeof value?.script === 'string' &&
-      typeof value.digest === 'string' &&
-      /^[a-f0-9]{64}$/.test(value.digest) &&
-      typeof value.version === 'string' &&
-      /^\d+\.\d+\.\d+$/.test(value.version)
+      (value.id ?? bench) !== id ||
+      !viewManifestSchema.shape.id.safeParse(id).success ||
+      !viewManifestSchema.shape.name.safeParse(value.name ?? 'Bench').success ||
+      typeof value.script !== 'string' ||
+      typeof value.digest !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(value.digest) ||
+      !viewManifestSchema.shape.version.safeParse(value.version).success
     )
-      return value;
+      return;
+    return { ...value, id, name: value.name ?? 'Bench' };
   } catch {
     return;
   }
 }
+export function webViews() {
+  if (typeof document === 'undefined' || isElectronPlatform()) return [];
+  return [
+    bench,
+    ...safeLocalStorage
+      .keysWithPrefix(prefix)
+      .map((k) => k.slice(prefix.length))
+      .filter((id) => id !== bench),
+  ].flatMap((id) => {
+    const view = webBench(id);
+    return view ? [{ ...view, id }] : [];
+  });
+}
+export function selectWebView(id: string) {
+  if (!webBench(id)) throw new Error('Unapproved view');
+  safeLocalStorage.setItem(selection, id);
+  if (selectedId() !== id) throw new Error('Selection unavailable');
+}
 export function installWebBench(value: WebPackage) {
+  const id = value.id ?? bench;
   const encoded = JSON.stringify(value);
-  safeLocalStorage.setItem(packageKey, encoded);
-  if (safeLocalStorage.getItem(packageKey) !== encoded) throw new Error('Storage unavailable');
-  safeLocalStorage.setItem(approval, value.digest);
-  if (!webBench()?.enabled) throw new Error('Approval unavailable');
+  safeLocalStorage.setItem(packageKey(id), encoded);
+  if (safeLocalStorage.getItem(packageKey(id)) !== encoded) throw new Error('Storage unavailable');
+  safeLocalStorage.setItem(approval(id), value.digest);
+  if (!webBench(id)?.enabled) throw new Error('Approval unavailable');
+  selectWebView(id);
 }
-export function removeWebBench() {
-  approveWebBench(false);
-  safeLocalStorage.removeItem(packageKey);
+export function removeWebBench(id = selectedId()) {
+  safeLocalStorage.removeItem(approval(id));
+  safeLocalStorage.removeItem(packageKey(id));
+  if (selectedId() === id) safeLocalStorage.setItem(selection, 'default');
 }
-import { safeLocalStorage } from '$lib/utils/safe-storage';
-import { isElectronPlatform } from '$lib/utils/platform-capabilities';
-import type { InstalledView } from '$shared/installed-views';
-
-const approval = 'intent.web.bench.approved';
-export function webBench() {
+export function webBench(id = selectedId()) {
   if (typeof document === 'undefined' || isElectronPlatform()) return;
-  const local = importedBench();
+  const local = importedBench(id);
   if (local)
     return {
+      repository: local.github
+        ? (local.repository ?? 'https://github.com/intent-hq/intent-bench')
+        : undefined,
+      imported: true,
+      name: local.name ?? 'Bench',
       version: local.version,
       digest: local.digest,
-      enabled: safeLocalStorage.getItem(approval) === local.digest,
+      enabled: safeLocalStorage.getItem(approval(id)) === local.digest,
     };
+  if (id !== bench) return;
   const content = document.head.querySelector<HTMLMetaElement>(
     'meta[name="intent-web-bench"]',
   )?.content;
   const match = content?.match(/^(\d{1,9}\.\d{1,9}\.\d{1,9}):([a-f0-9]{64})$/);
   if (!match) return;
   const [, version, digest] = match;
-  return { version, digest, enabled: safeLocalStorage.getItem(approval) === digest };
+  return {
+    imported: false,
+    repository: undefined,
+    name: 'Bench',
+    version,
+    digest,
+    enabled: safeLocalStorage.getItem(approval(id)) === digest,
+  };
 }
 
 export function approveWebBench(enabled: boolean) {
   const view = webBench();
   if (!view) return;
-  if (enabled) safeLocalStorage.setItem(approval, view.digest);
-  else safeLocalStorage.removeItem(approval);
+  if (enabled) safeLocalStorage.setItem(approval(selectedId()), view.digest);
+  else safeLocalStorage.removeItem(approval(selectedId()));
 }
 
 export function approvedWebView(): InstalledView | undefined {
   const view = webBench();
   if (!view?.enabled) return;
   return {
-    id: 'intent-bench',
-    name: 'Bench',
-    desktopShell: 'bench',
+    id: selectedId(),
+    name: view.name,
+    desktopShell: selectedId() === bench ? 'bench' : 'custom',
     sdkVersion: 1,
     shellApi: 1,
     version: view.version,
@@ -73,7 +124,9 @@ export function approvedWebView(): InstalledView | undefined {
     permissions: [],
     autoUpdate: false,
     canRollback: false,
-    repository: 'https://github.com/intent-hq/intent-bench',
+    repository:
+      view.repository ??
+      (view.imported ? 'file:///browser-upload' : 'https://github.com/intent-hq/intent-bench'),
   };
 }
 
