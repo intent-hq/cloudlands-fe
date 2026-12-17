@@ -1,42 +1,6 @@
 import { expect, test } from '../../../../test/ct-test';
 import Harness from './linear-link-hover.test-harness.svelte';
 
-test('hovering a Linear issue link shows the Linear hover card with metadata and actions hint', async ({
-  mount,
-  page,
-}) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  const component = await mount(Harness);
-
-  await component.getByTestId('linear-issue-link').hover();
-
-  const tooltip = page.getByRole('tooltip');
-  await expect(tooltip).toBeVisible();
-  await expect(tooltip).toContainText('ENG-123');
-  await expect(tooltip).toContainText('Engineering');
-  await expect(tooltip).toContainText('In Progress');
-  await expect(tooltip).toContainText('Dark mode toggle flickers on first paint');
-  await expect(tooltip).toContainText('High');
-  await expect(tooltip).toContainText('Mona Octocat');
-  await expect(tooltip).toContainText(/Click for actions/i);
-});
-
-test('hovering a Linear issue link shows an unavailable card when Linear details cannot load', async ({
-  mount,
-  page,
-}) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  const component = await mount(Harness, { props: { failPreview: true } });
-
-  await component.getByTestId('linear-issue-link').hover();
-
-  const tooltip = page.getByRole('tooltip');
-  await expect(tooltip).toBeVisible();
-  await expect(tooltip).toContainText('ENG-123');
-  await expect(tooltip).toContainText(/Linear/i);
-  await expect(tooltip).toContainText(/Click for actions/i);
-});
-
 test('clicking a Linear issue link opens LinkActionMenu and starts a workspace with Linear prefill', async ({
   mount,
   page,

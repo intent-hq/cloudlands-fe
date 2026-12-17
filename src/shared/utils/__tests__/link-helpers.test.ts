@@ -10,10 +10,13 @@ import {
 } from '../link-helpers';
 
 describe('link-helpers', () => {
-  it('detects auth URLs by pathname', () => {
+  it('detects auth URLs by pathname without misclassifying Linear issue slugs', () => {
     expect(isAuthUrl('https://example.com/oauth/authorize')).toBe(true);
     expect(isAuthUrl('https://example.com/login/oauth/callback')).toBe(true);
+    expect(isAuthUrl('https://linear.app/oauth/authorize')).toBe(true);
     expect(isAuthUrl('https://example.com/docs/authentication')).toBe(false);
+    expect(isAuthUrl('https://linear.app/acme/issue/ENG-123/oauth-token-refresh')).toBe(false);
+    expect(isAuthUrl('https://linear.app/acme/issue/ENG-123/authorize-webhooks')).toBe(false);
   });
 
   it('uses metaKey on mac platforms', () => {

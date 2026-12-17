@@ -1914,4 +1914,41 @@ describe('Linear issue link handling', () => {
     expect(showLinkActionMenuMock).not.toHaveBeenCalled();
     expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url: LINEAR_URL });
   });
+
+  it('does not treat Linear issue title slugs containing oauth/authorize as auth URLs', async () => {
+    const oauthSlugUrl = 'https://linear.app/acme/issue/ENG-123/oauth-token-refresh';
+    const event = new MouseEvent('click', { clientX: 30, clientY: 60 });
+
+    expect(
+      await handleLink(oauthSlugUrl, {
+        workspaceId: TEST_WORKSPACE_ID,
+        event,
+        linearLinkDefaultAction: 'show-choices',
+      }),
+    ).toBe(true);
+    expect(showLinkActionMenuMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: oauthSlugUrl,
+        linearRef: { workspace: 'acme', identifier: 'ENG-123' },
+      }),
+    );
+    expect(invokeIpcMock).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    const cmdEvent = new MouseEvent('click', {
+      clientX: 5,
+      clientY: 5,
+      metaKey: true,
+      ctrlKey: true,
+    });
+    expect(
+      await handleLink(oauthSlugUrl, { workspaceId: TEST_WORKSPACE_ID, event: cmdEvent }),
+    ).toBe(true);
+    expect(openBrowserPanelMock).toHaveBeenCalledWith(
+      oauthSlugUrl,
+      undefined,
+      undefined,
+      undefined,
+    );
+  });
 });

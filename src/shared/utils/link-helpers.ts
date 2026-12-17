@@ -129,6 +129,7 @@ const AUTH_PATH_PATTERNS = ['/oauth', '/authorize', '/login/oauth', '/auth/'];
 
 /** Detect whether a URL is an OAuth / authentication URL. */
 export function isAuthUrl(url: string): boolean {
+  if (parseLinearIssueUrl(url) !== null) return false;
   try {
     const { pathname } = new URL(url);
     const lower = pathname.toLowerCase();
