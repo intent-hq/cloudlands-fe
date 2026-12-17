@@ -82,7 +82,7 @@
   import { selectComposerContextItems } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
   import { setComposerContextItems } from '$store/renderer/slices/transient-ui/transient-ui-slice';
   import { onMount, onDestroy, untrack, tick, type Snippet } from 'svelte';
-  import { deepEqual } from 'fast-equals';
+  import { deepEqual, shallowEqual } from 'fast-equals';
   import { writable } from 'svelte/store';
   import { WorkspaceRebindTracker } from './workspace-rebind-tracker';
   import { shouldHandleChatFocusRequest, type ChatFocusRequest } from './chat-focus-ownership';
@@ -3685,7 +3685,12 @@
   });
 
   function scrollbackHistoryViewIsCurrent(): boolean {
-    return $agentHistoryMessages$ === selectAgentHistoryMessages.select(appStore.state, agentId);
+    // Themis selectors deduplicate emissions with `shallowEqual`, so an unchanged
+    // ordered row list can hold a distinct array reference from the store.
+    return shallowEqual(
+      $agentHistoryMessages$,
+      selectAgentHistoryMessages.select(appStore.state, agentId),
+    );
   }
 
   function condensedTimelineViewIsCurrent(): boolean {
@@ -4102,9 +4107,9 @@
       if (discardReanchorPending) return;
       seekLandingPending = false;
       const startOrdinal = $historySegmentMeta$.startOrdinalEstimate;
-      // seedHistoryAround replaces the immutable history array on success.
+      // seedHistoryAround replaces the history rows on success.
       // A failed/unsupported request leaves its old ordinal and rows intact.
-      const landed = request && $agentHistoryMessages$ !== request.history;
+      const landed = request && !shallowEqual($agentHistoryMessages$, request.history);
       if (!landed || startOrdinal === null) {
         // Failed or unsupported seek: nothing landed. Fall back to the
         // serial walk from the current position.
