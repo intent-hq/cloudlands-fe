@@ -2010,12 +2010,14 @@ describe('fast desktop execution (1-RTT, inline JPEG, scaling, batch, AX, compou
       sessionId: string;
       frame: { afterSequence: number; displays: { frameId?: string; data?: string }[] };
     }[] = [];
-    let releaseFirstPush: (() => void) | undefined;
+    let releasePush: (() => void) | undefined;
+    let holdNextPush = true;
     const pushFrame = vi.fn(async (params: (typeof pushedFrames)[number]) => {
       pushedFrames.push(params);
-      if (pushedFrames.length === 1) {
+      if (holdNextPush) {
+        holdNextPush = false;
         await new Promise<void>((resolve) => {
-          releaseFirstPush = resolve;
+          releasePush = resolve;
         });
       }
       return { accepted: true };
@@ -2153,9 +2155,37 @@ describe('fast desktop execution (1-RTT, inline JPEG, scaling, batch, AX, compou
     expect(pushedFrames[0].frame.afterSequence).toBe(2);
     expect(pushedFrames[0].frame.displays[0].frameId).toBe('s-1');
 
-    releaseFirstPush?.();
+    releasePush?.();
     await new Promise((r) => setTimeout(r, 10));
     expect(pushedFrames.map((p) => p.frame.displays[0].frameId)).toEqual(['s-1', 's-3']);
+
+    // 4. Queued pendingFrame is fenced/discarded across command execution so pre-input pixels
+    // are never relabeled with the post-input lastCompletedSequence.
+    holdNextPush = true;
+    onFrameListener?.(mkFrame('s-4'));
+    onFrameListener?.(mkFrame('s-5-stale')); // queued while s-4 push is in flight
+    expect(pushedFrames.map((p) => p.frame.displays[0].frameId)).toEqual(['s-1', 's-3', 's-4']);
+    await executor.handle(connection, {
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'p3-3',
+      sequence: 3,
+      ttlMs: 10000,
+      action: { kind: 'type', text: 'abc' },
+    });
+    releasePush?.();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(pushedFrames.map((p) => p.frame.displays[0].frameId)).toEqual(['s-1', 's-3', 's-4']);
+    // Post-input frame after sequence 3 pushes cleanly with afterSequence=3.
+    onFrameListener?.(mkFrame('s-6-fresh'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(pushedFrames.map((p) => p.frame.displays[0].frameId)).toEqual([
+      's-1',
+      's-3',
+      's-4',
+      's-6-fresh',
+    ]);
+    expect(pushedFrames.at(-1)?.frame.afterSequence).toBe(3);
 
     // Invalidate clears the native frame handler so late frames cannot push.
     await executor.invalidate('agent_end');

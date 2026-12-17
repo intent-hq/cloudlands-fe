@@ -215,8 +215,9 @@ interface Session {
   streamKey?: string;
   streamDisplay?: DesktopDisplay;
   streamLayoutId?: string;
+  streamEpoch: number;
   pushInFlight: boolean;
-  pendingFrame?: NativeCaptureResult;
+  pendingFrame?: { frame: NativeCaptureResult; afterSequence: number; epoch: number };
 }
 const bindingKeys = ['workspaceId', 'agentId', 'principalId', 'connectionEpoch'] as const;
 
@@ -384,23 +385,30 @@ export class DesktopExecutor {
       frame.data.length > 524_288
     )
       return;
+    const queued = { frame, afterSequence: s.lastCompletedSequence, epoch: s.streamEpoch };
     if (s.pushInFlight) {
-      s.pendingFrame = frame;
+      s.pendingFrame = queued;
       return;
     }
-    void this.flushStreamFrame(s, frame);
+    void this.flushStreamFrame(s, queued);
   }
-  private async flushStreamFrame(s: Session, initial: NativeCaptureResult): Promise<void> {
+  private async flushStreamFrame(
+    s: Session,
+    initial: { frame: NativeCaptureResult; afterSequence: number; epoch: number },
+  ): Promise<void> {
     s.pushInFlight = true;
-    let current: NativeCaptureResult | undefined = initial;
+    let current: { frame: NativeCaptureResult; afterSequence: number; epoch: number } | undefined =
+      initial;
     try {
       while (current) {
-        const frame = current;
+        const { frame, afterSequence, epoch } = current;
         current = undefined;
         if (
           this.session !== s ||
           s.phase !== 'active' ||
           s.abort.signal.aborted ||
+          s.executing ||
+          epoch !== s.streamEpoch ||
           !s.connection.pushFrame ||
           !s.streamDisplay ||
           !s.streamLayoutId ||
@@ -445,7 +453,7 @@ export class DesktopExecutor {
           ...(changedRatio !== undefined ? { changedRatio } : {}),
         };
         const payload: DesktopScreenshotResult & { afterSequence: number } = {
-          afterSequence: s.lastCompletedSequence,
+          afterSequence,
           capturedAt: new Date().toISOString(),
           layoutId: s.streamLayoutId,
           displays: [displayCapture],
@@ -537,6 +545,7 @@ export class DesktopExecutor {
     if (previous && previous !== layout) {
       s.streamKey = undefined;
       s.streamLayoutId = undefined;
+      s.streamEpoch += 1;
       s.pendingFrame = undefined;
     }
     s.layout = layout;
@@ -769,6 +778,8 @@ export class DesktopExecutor {
   }> {
     this.check(s, ticket);
     s.executing = true;
+    s.streamEpoch += 1;
+    s.pendingFrame = undefined;
     this.inFlight.add(s);
     let started = false;
     const opStart = this.clock();
@@ -1110,6 +1121,7 @@ export class DesktopExecutor {
         if (s.layout) {
           s.streamKey = undefined;
           s.streamLayoutId = undefined;
+          s.streamEpoch += 1;
           s.pendingFrame = undefined;
         }
         s.layout = { id: randomUUID(), displays };
@@ -1527,6 +1539,7 @@ export class DesktopExecutor {
       expiredTickets: new Map(),
       executing: false,
       windowIds: new DesktopWindowIds(),
+      streamEpoch: 0,
       pushInFlight: false,
     };
     this.session = s;
@@ -1601,6 +1614,7 @@ export class DesktopExecutor {
     s.abort.abort();
     s.ticket = undefined;
     s.streamKey = undefined;
+    s.streamEpoch += 1;
     s.pendingFrame = undefined;
     this.native.setFrameHandler?.(undefined);
     clearTimeout(this.timer);
