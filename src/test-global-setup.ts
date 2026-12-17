@@ -23,7 +23,7 @@ let originalEnv: Partial<Record<(typeof TMP_ENV_KEYS)[number], string | undefine
 
 // Per-user caches that tools spawned by tests (tsx, Playwright CLI) create
 // under TMPDIR on their own; they are not test leaks.
-const TOOL_CACHE_ENTRY = /^(tsx|playwright-transform-cache)-\d+$/;
+const TOOL_CACHE_ENTRY = /^(tsx(?:-cache)?|playwright-transform-cache)-\d+$/;
 
 // The root must stay short: tests bind Unix sockets under os.tmpdir(), and
 // sun_path is capped at 104 bytes (103 usable) on macOS. `mkdtemp` appends 6

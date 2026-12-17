@@ -63,7 +63,9 @@ describe('temp-dir hygiene failure diagnostics', () => {
   });
 
   it('keeps allowed tool caches silent and removes them', () => {
-    const result = runGuard(`fs.mkdirSync(join(root, 'tsx-1000'));`);
+    const result = runGuard(
+      `fs.mkdirSync(join(root, 'tsx-1000')); fs.mkdirSync(join(root, 'tsx-cache-1000'));`,
+    );
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).toBe('');
     expect(result.state).toMatchObject({ failed: false, removed: true, restored: true });

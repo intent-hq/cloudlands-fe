@@ -23,8 +23,15 @@ const PRELOAD_TEMPLATE = 'src/preload/index.template.ts';
 
 const eslint = new ESLint({ cwd: process.cwd() });
 
-function parserProjects(config: Awaited<ReturnType<ESLint['calculateConfigForFile']>>) {
-  const project = config?.languageOptions?.parserOptions?.project;
+function parserOptions(
+  config: ESLint.CalculatedConfig | undefined,
+): Record<string, unknown> | undefined {
+  const options = config?.languageOptions?.parserOptions;
+  return options && typeof options === 'object' ? (options as Record<string, unknown>) : undefined;
+}
+
+function parserProjects(config: ESLint.CalculatedConfig | undefined): unknown[] {
+  const project = parserOptions(config)?.project;
   return Array.isArray(project) ? project : [project];
 }
 
@@ -36,10 +43,11 @@ describe('no-floating-promises on the preload template under the real eslint.con
 
   it('type-lints the template through the lint-only preload project', async () => {
     const config = await eslint.calculateConfigForFile(PRELOAD_TEMPLATE);
+    expect(config).toBeDefined();
     const projects = parserProjects(config).map((entry) => String(entry).replace(/^\.\//, ''));
     expect(projects).toContain(LINT_PROJECT);
-    expect(config.languageOptions?.parserOptions?.tsconfigRootDir).toBe(process.cwd());
-    expect(config.rules?.[RULE_ID]?.[0]).toBe(2);
+    expect(parserOptions(config)?.tsconfigRootDir).toBe(process.cwd());
+    expect(config?.rules?.[RULE_ID]?.[0]).toBe(2);
   });
 
   it('resolves the template as a root file of the lint-only project without emitting', () => {
