@@ -1,4 +1,4 @@
-import { benchRelease } from './bench-release';
+import { benchRelease, validViewRepository } from './bench-release';
 /**
  * Browser access HTTP server, the core of `intent-web` (intent-web-server.ts).
  *
@@ -551,7 +551,13 @@ export function createBrowserAccessServer(deps: BrowserAccessServerDeps): Browse
       response.setHeader('Content-Type', 'application/zip');
       response.setHeader('X-Content-Type-Options', 'nosniff');
       try {
-        const bytes = await benchRelease();
+        const slug = url.searchParams.get('repo') ?? 'intent-hq/intent-bench';
+        if (!validViewRepository(slug)) {
+          response.statusCode = 400;
+          response.end();
+          return;
+        }
+        const bytes = await benchRelease(slug);
         response.end(request.method === 'HEAD' ? undefined : bytes);
       } catch {
         response.statusCode = 502;

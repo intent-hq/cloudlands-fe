@@ -2,15 +2,15 @@
 import { it, expect } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
 import { parseBenchZip, limit } from './web-package';
-function zip(id = 'intent-bench', extra = {}) {
+function zip(id = 'intent-bench', extra = {}, custom = false) {
   const bytes = zipSync({
     'intent-view.json': strToU8(
       JSON.stringify({
         id,
-        name: 'Bench',
+        name: custom ? 'Board' : 'Bench',
         permissions: [],
         sdkVersion: 1,
-        desktopShell: 'bench',
+        desktopShell: custom ? 'custom' : 'bench',
         shellApi: 1,
         version: '0.4.9',
       }),
@@ -36,4 +36,12 @@ it('rejects other identities, extra files and oversized content', async () => {
     zip(undefined, { 'shell.js': new Uint8Array(limit + 1) }),
   ])
     await expect(parseBenchZip(file)).rejects.toThrow();
+});
+
+it('supports custom ZIPs and pins the Bench identity to its official repository', async () => {
+  const file = zip('board', {}, true);
+  expect((await parseBenchZip(file)).id).toBe('board');
+  expect((await parseBenchZip(file, true, 'https://github.com/team/board')).id).toBe('board');
+  await expect(parseBenchZip(zip(), true, 'https://github.com/team/board')).rejects.toThrow();
+  await expect(parseBenchZip(zip('intent-bench', {}, true))).rejects.toThrow();
 });

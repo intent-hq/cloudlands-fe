@@ -66,3 +66,29 @@ describe('desktop views', () => {
     expect(routeForView('/?q=a%20b', 'default')).toBe('/?q=a%20b');
   });
 });
+
+it('routes each approved custom shell independently of Bench', async () => {
+  const { trustedShellDigest } = await import('./desktop-views');
+  const other = {
+    ...benchInstallation,
+    desktopShell: 'custom' as const,
+    id: 'team-board',
+    name: 'Team Board',
+    repository: 'https://github.com/team/board',
+    permissions: [],
+    shellDigest: 'b'.repeat(64),
+  };
+  const views = [benchInstallation, other];
+  try {
+    setInstalledViews(views);
+    expect(viewFromRoute(routeForView('/home', 'team-board'))).toBe('team-board');
+    expect(desktopView('team-board').sidebar).toBe('workspaces');
+    expect(trustedShellDigest(views, 'team-board')).toBe(other.shellDigest);
+    expect(trustedShellDigest(views, 'bench')).toBe(benchInstallation.shellDigest);
+    setInstalledViews([other]);
+    expect(desktopView('bench').id).toBe('default');
+    expect(desktopView('team-board').id).toBe('team-board');
+  } finally {
+    setInstalledViews([]);
+  }
+});

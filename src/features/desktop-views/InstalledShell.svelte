@@ -1,7 +1,11 @@
 <script lang="ts">
   import { activeShell } from './app-shell';
-  import { selectInstalledViews } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
+  import {
+    selectInstalledViews,
+    selectDesktopViewId,
+  } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
   import { trustedShellDigest } from '$shared/desktop-views';
+  const viewId = selectDesktopViewId();
   const views = selectInstalledViews();
   import ShellSurface from './ShellSurface.svelte';
   import type { ShellProps } from './trusted-runtime';
@@ -15,7 +19,9 @@
 </script>
 
 <ShellSurface
-  pending={trustedShellDigest($views) === activeShell?.digest ? activeShell?.pending : undefined}
+  pending={trustedShellDigest($views, $viewId ?? 'default') === activeShell?.digest
+    ? activeShell?.pending
+    : undefined}
 >
   {#snippet children(shell)}<shell.BenchShell
       {workspaceId}

@@ -47,7 +47,7 @@
               kind: 'switch',
               id: 'labs-web-bench',
               size: 'sm',
-              label: m.bench_startup_bench() + ' ' + (deployment?.version ?? ''),
+              label: (deployment?.name ?? 'Bench') + ' ' + (deployment?.version ?? ''),
               description: m.settings_views_webBench(),
               when: () => !!deployment,
               get: () => deployment?.enabled ?? false,

@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { unzipSync } from 'fflate';
 import {
   permission,
-  isBenchPackage,
+  isShellPackage,
   viewManifestSchema,
   installedSource,
   viewRequestSchema,
@@ -142,11 +142,11 @@ function decodeBundle(repository: string, zip: Uint8Array): Entry['current'] {
   if (!names.has('intent-view.json')) throw new Error('Incomplete view bundle');
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const manifest = viewManifestSchema.parse(JSON.parse(decoder.decode(files['intent-view.json'])));
-  if (manifest.desktopShell && !isBenchPackage({ ...manifest, repository }))
+  if (manifest.desktopShell && !isShellPackage({ ...manifest, repository }))
     throw new Error('Only the official Intent Bench repository may request the Bench layout');
   const hasShell = manifest.shellApi === 1;
-  if (hasShell && !isBenchPackage({ ...manifest, repository }))
-    throw new Error('Only official Bench may include shell code');
+  if (hasShell && !isShellPackage({ ...manifest, repository }))
+    throw new Error('Invalid shell identity');
   if (
     names.size !== 3 ||
     (hasShell
@@ -200,7 +200,7 @@ export class InstalledViewService {
     if (
       !shell ||
       bundle.manifest.shellApi !== 1 ||
-      !isBenchPackage({ ...bundle.manifest, repository: bundle.repository }) ||
+      !isShellPackage({ ...bundle.manifest, repository: bundle.repository }) ||
       bundle.approvedDigest !== shell.digest ||
       digestShell(shell.js, shell.css) !== shell.digest
     )

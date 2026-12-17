@@ -1170,7 +1170,7 @@ const bootFlow = app.whenReady().then(async () => {
                   ['restore', m.desktop_startup_restore()],
                   ...desktopViews.map((view): [StartupView, string] => [view.id, view.label()]),
                   ...desktopViews
-                    .filter((view) => view.shell === 'bench')
+                    .filter((view) => view.id === 'bench')
                     .map((): [StartupView, string] => ['both', m.bench_startup_both()]),
                 ] satisfies [StartupView, string][]
               ).map(([mode, label]) => ({

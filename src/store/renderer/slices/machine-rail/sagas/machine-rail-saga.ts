@@ -435,7 +435,7 @@ export function* machineRailSaga() {
       pendingId: '',
       degradedIds: [],
       customViews: true,
-      viewId: 'bench',
+      viewId: webView.id === 'intent-bench' ? 'bench' : webView.id,
       bench: true,
       installedViews: [webView],
     });

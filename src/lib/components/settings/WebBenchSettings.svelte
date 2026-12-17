@@ -13,7 +13,7 @@
   const manager = webInstaller(() => onChange());
   let pickerRevision = $state(0);
   let repositoryUrl = $state('');
-  const { busy, failed, current, preview, installed, source } = $derived(manager);
+  const { busy, failed, current, preview, views, active, source } = $derived(manager);
   onMount(() => {
     if (manager.installed?.github) void manager.inspect(benchRepo);
   });
@@ -22,7 +22,7 @@
       sections: [
         {
           id: 'web-view-import',
-          title: m.bench_startup_bench(),
+          title: m.settings_views_title(),
           description: m.settings_views_experimental(),
           entries: [
             {
@@ -41,10 +41,10 @@
             {
               kind: 'action',
               id: 'web-view-check',
-              label: installed?.github ? m.settings_views_update() : m.settings_views_preview(),
+              label: repositoryUrl.trim() || benchRepo,
               actionLabel: m.settings_views_preview(),
               busy,
-              disabled: busy || (!repositoryUrl.trim() && !installed?.github),
+              disabled: busy,
               action: () => manager.inspect(repositoryUrl.trim() || benchRepo),
             },
             {
@@ -57,7 +57,7 @@
                   {
                     kind: 'action' as const,
                     id: 'web-view-approve',
-                    label: m.settings_views_shellTrustTitle(),
+                    label: m.settings_views_shellTrustMessage({ name: preview.name ?? 'Bench' }),
                     description: m.settings_views_shellTrustDetail({
                       repository: source,
                       version: preview.version,
@@ -75,19 +75,45 @@
                   },
                 ]
               : []),
-            ...(installed
-              ? [
-                  {
-                    kind: 'action' as const,
-                    id: 'web-view-remove',
-                    label: m.bench_startup_bench() + ' ' + installed.version,
-                    description: m.settings_views_webBench(),
-                    disabled: busy,
-                    actionLabel: m.settings_views_remove(),
-                    action: () => manager.commit(true),
-                  },
-                ]
-              : []),
+            ...(views ?? []).flatMap((view) => [
+              ...(view.id !== active
+                ? [
+                    {
+                      kind: 'action' as const,
+                      id: 'switch-' + view.id,
+                      label: view.name + ' ' + view.version,
+                      description: m.settings_views_webBench(),
+                      disabled: busy,
+                      actionLabel: m.settings_views_switch(),
+                      action: () => manager.commit(false, view.id),
+                    },
+                  ]
+                : []),
+              ...(view.repository
+                ? [
+                    {
+                      kind: 'action' as const,
+                      id: 'update-' + view.id,
+                      label: view.repository,
+                      disabled: busy,
+                      actionLabel: m.settings_views_update(),
+                      action: () => manager.inspect(view.repository ?? ''),
+                    },
+                  ]
+                : []),
+              ...(view.imported
+                ? [
+                    {
+                      kind: 'action' as const,
+                      id: 'remove-' + view.id,
+                      label: view.name + ' ' + view.version + ' · ' + view.id,
+                      disabled: busy,
+                      actionLabel: m.settings_views_remove(),
+                      action: () => manager.commit(true, view.id),
+                    },
+                  ]
+                : []),
+            ]),
           ],
         },
       ],

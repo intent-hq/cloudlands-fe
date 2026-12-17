@@ -28,7 +28,7 @@ export const viewManifestSchema = z
       .refine((value) => value.trim() === value && value.toLowerCase() !== 'default'),
     version: z.string().regex(/^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/),
     sdkVersion: z.literal(1),
-    desktopShell: z.literal('bench').optional(),
+    desktopShell: z.enum(['bench', 'custom']).optional(),
     shellApi: z.literal(1).optional(),
     permissions: z
       .array(permission)
@@ -45,6 +45,16 @@ export function isBenchPackage(
     view.id === 'intent-bench' &&
     (view.repository === 'https://github.com/intent-hq/intent-bench' ||
       view.repository.startsWith('file:///'))
+  );
+}
+export function isShellPackage(view: ViewManifest & { repository: string }) {
+  return (
+    isBenchPackage(view) ||
+    (view.desktopShell === 'custom' &&
+      view.shellApi === 1 &&
+      view.id !== 'intent-bench' &&
+      view.name.toLowerCase() !== 'bench' &&
+      !view.permissions.length)
   );
 }
 export type TrustedShell = { js: string; css: string; digest: string };

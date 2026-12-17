@@ -8,7 +8,7 @@ import type { FrameMachineSession, FrameSession } from '../shared/types/machine-
 
 export type StartupView = 'restore' | DesktopViewId | 'both';
 export function startupView(value: unknown): StartupView {
-  return value === 'both' && desktopViews.some((view) => view.shell === 'bench')
+  return value === 'both' && desktopViews.some((view) => view.id === 'bench')
     ? value
     : (desktopViews.find((view) => view.id === value)?.id ?? 'restore');
 }
