@@ -329,6 +329,103 @@ describe('browserClientsReducer', () => {
     });
   });
 
+  it('prefers friendly host identity on offline pins, offline targets, and unlisted resolved clients', () => {
+    let state = browserClientsReducer(initialState, ownClientIdReceived('cli-desk'));
+    state = browserClientsReducer(state, liveClientsReceived([desk], 'ws-1'));
+
+    // Offline pin carrying persisted host triple: prettyHostname wins over hostname and name.
+    state = browserClientsReducer(
+      state,
+      workspaceBrowserClientReceived('ws-1', {
+        source: 'workspace',
+        clientId: 'aaccc21a-ec23-43b2-8aeb-68d812f9faa9',
+        name: 'Intent Desktop',
+        hostname: 'studio.local',
+        prettyHostname: "Clement's Mac Studio",
+        deviceKind: 'desktop',
+        resolved: null,
+      }),
+    );
+    const offlinePinned = selectWorkspaceDrivingClient.select(asState(state), 'ws-1');
+    expect(offlinePinned.driving).toEqual({
+      clientId: 'aaccc21a-ec23-43b2-8aeb-68d812f9faa9',
+      name: "Clement's Mac Studio",
+      connected: false,
+    });
+    expect(resolveDrivingClientSwitch(offlinePinned)).toEqual({
+      mode: 'offline',
+      hostName: "Clement's Mac Studio",
+      canSwitchHere: true,
+    });
+
+    // Offline routed target carrying hostname fallback when prettyHostname is blank.
+    state = browserClientsReducer(
+      state,
+      workspaceBrowserClientReceived('ws-1', {
+        source: 'default',
+        resolved: null,
+        target: {
+          clientId: 'aaccc21a-ec23-43b2-8aeb-68d812f9faa9',
+          via: 'tabs',
+          name: 'Intent Desktop',
+          hostname: 'studio.local',
+          prettyHostname: '   ',
+        },
+      }),
+    );
+    const offlineTarget = selectWorkspaceDrivingClient.select(asState(state), 'ws-1');
+    expect(offlineTarget.driving).toEqual({
+      clientId: 'aaccc21a-ec23-43b2-8aeb-68d812f9faa9',
+      name: 'studio.local',
+      connected: false,
+    });
+
+    // Online resolved client missing from liveClients uses resolved.prettyHostname.
+    state = browserClientsReducer(
+      state,
+      workspaceBrowserClientReceived('ws-1', {
+        source: 'default',
+        resolved: {
+          clientId: 'cli-remote',
+          name: 'Intent Desktop',
+          hostname: 'remote.local',
+          prettyHostname: 'Remote Studio',
+        },
+      }),
+    );
+    expect(selectWorkspaceDrivingClient.select(asState(state), 'ws-1').driving).toEqual({
+      clientId: 'cli-remote',
+      name: 'Remote Studio',
+      connected: true,
+    });
+
+    // Connected client lacking browserExec (resolved: null) still takes live host name.
+    const viewerWithHost: LiveClient = {
+      clientId: 'cli-viewer',
+      name: 'Intent Desktop',
+      hostname: 'viewer.local',
+      prettyHostname: 'Viewer Mac',
+      capabilities: { browserExec: false },
+      connections: 1,
+      transports: ['wss'],
+      connectedAt: '2026-09-07T00:00:05.000Z',
+    };
+    state = browserClientsReducer(state, liveClientsReceived([desk, viewerWithHost], 'ws-1'));
+    state = browserClientsReducer(
+      state,
+      workspaceBrowserClientReceived('ws-1', {
+        source: 'workspace',
+        clientId: 'cli-viewer',
+        resolved: null,
+      }),
+    );
+    expect(selectWorkspaceDrivingClient.select(asState(state), 'ws-1').driving).toEqual({
+      clientId: 'cli-viewer',
+      name: 'Viewer Mac',
+      connected: false,
+    });
+  });
+
   it('advances the per-workspace tabsRevision on every browser:tab-* event', () => {
     expect(selectWorkspaceBrowserTabsRevision.select(asState(initialState), 'ws-1')).toBe(0);
 
