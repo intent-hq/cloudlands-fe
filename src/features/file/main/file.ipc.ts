@@ -4,13 +4,14 @@
  * IPC layer for file operations.
  */
 
-import { ipcMain } from 'electron';
+import { ipcMain, shell } from 'electron';
 import { showSaveDialog } from '../../../main/file-dialogs';
 import { promises as fs, createReadStream } from 'fs';
 import { createHash } from 'crypto';
 import path from 'path';
-import { homedir } from 'os';
+import { homedir, tmpdir } from 'os';
 import { Logger } from '../../../shared/logger';
+import { isIntentOs } from '../../../shared/intent-os';
 import { m } from '$shared/paraglide/messages.js';
 import { getBackendClientForIpcEvent } from '../../backend/main/backend.ipc';
 import {
@@ -35,6 +36,7 @@ import {
   FileGetTreeWithSizesSchema,
   FileDownloadSchema,
   FileDownloadAttachmentSchema,
+  FileOpenInDefaultAppSchema,
   FileSaveMarkdownSchema,
 } from '../../../main/ipc-schemas';
 import { execAsync } from '../../../shared/git/git-env';
@@ -80,6 +82,24 @@ function expandPath(filePath: string): string {
 // against the local filesystem only. Remote-configured workspaces surface
 // underlying fs errors through the existing try/catch → { success: false }
 // contract rather than routing through the legacy remote stack.
+
+function buildSafeStagedFileName(requestedName: string, trustedSource: string): string {
+  const rawTrustedExt = path.extname(trustedSource).toLowerCase();
+  const trustedExt = /^\.[a-z0-9]{1,12}$/.test(rawTrustedExt) ? rawTrustedExt : '';
+  const cleaned = path
+    .basename(requestedName.replace(/[\\/]+/g, '-'))
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .trim();
+  let stem = cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned : 'document';
+  if (trustedExt) {
+    if (stem.toLowerCase().endsWith(trustedExt)) {
+      stem = stem.slice(0, -trustedExt.length) || 'document';
+    }
+    return `${stem}${trustedExt}`;
+  }
+  const stripped = stem.replace(/(\.[^.]+)+$/, '');
+  return stripped && stripped !== '.' && stripped !== '..' ? stripped : 'document';
+}
 
 export function setupFileIPC() {
   // Read file
@@ -1066,6 +1086,218 @@ export function setupFileIPC() {
         }
       },
       FILE_CHANNELS.SAVE_MARKDOWN,
+    ),
+  );
+
+  ipcMain.handle(
+    FILE_CHANNELS.OPEN_IN_DEFAULT_APP,
+    createValidatedHandler(
+      FileOpenInDefaultAppSchema,
+      async (event, validated): Promise<IpcResponse<FileIpc.OpenInDefaultAppResponse>> => {
+        const { workspaceId, path: sourcePath, assetId, gitRootId, fileName } = validated;
+        if (isIntentOs()) {
+          return {
+            success: false,
+            error: {
+              code: 'OPEN_IN_DEFAULT_APP_FAILED',
+              message: m.system_ipc_openPathFailed_error(),
+            },
+          };
+        }
+        try {
+          const { backendId, client } = getBackendClientForIpcEvent(event);
+          const config = client.getConfig();
+
+          // Local primary-checkout workspace files can be opened directly in place.
+          if (
+            sourcePath &&
+            !assetId &&
+            !gitRootId &&
+            !shouldUseTransferConnection('file.readChunk', config)
+          ) {
+            const response = await client.request<{
+              workspace?: { path?: string; worktreePath?: string; repositoryPath?: string };
+            }>('workspace.get', { workspaceId });
+            const workspacePath = getWorkspaceRootPath(response?.workspace);
+            if (!workspacePath) {
+              throw new Error(`workspace ${workspaceId} has no path`);
+            }
+            const root = path.resolve(workspacePath);
+            const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+            const resolved = path.resolve(root, sourcePath);
+            if (resolved !== root && !resolved.startsWith(rootPrefix)) {
+              throw new Error(`path escapes workspace root: ${sourcePath}`);
+            }
+            const realRoot = await fs.realpath(root);
+            const realRootPrefix = realRoot.endsWith(path.sep)
+              ? realRoot
+              : `${realRoot}${path.sep}`;
+            const realTarget = await fs.realpath(resolved);
+            if (realTarget !== realRoot && !realTarget.startsWith(realRootPrefix)) {
+              throw new Error(`path escapes workspace root via symlink: ${sourcePath}`);
+            }
+            const stats = await fs.stat(realTarget);
+            if (stats.isDirectory()) {
+              throw new Error(`cannot open directory as file: ${sourcePath}`);
+            }
+            const openError = await shell.openPath(realTarget);
+            if (openError) {
+              throw new Error(openError);
+            }
+            logger.info('Opened workspace file in default app', {
+              workspaceId,
+              source: sourcePath,
+              filePath: realTarget,
+            });
+            return { success: true, data: { filePath: realTarget } };
+          }
+
+          // Saved assets, secondary git roots, and remote workspaces stage into a temporary
+          // directory so the local desktop OS app can open them with the expected filename.
+          // Enforce the extension from the trusted source so untrusted display names cannot
+          // substitute executable suffixes when handed to shell.openPath.
+          const safeName = buildSafeStagedFileName(fileName, assetId ?? sourcePath ?? '');
+          const stagedDir = await fs.mkdtemp(path.join(tmpdir(), 'intent-open-default-'));
+          const stagedPath = path.join(stagedDir, safeName);
+
+          const streamChunksToStaged = async (
+            readChunk: (offset: number) => Promise<FileIpc.ReadChunkResponse>,
+            methodLabel: string,
+          ) => {
+            const handle = await fs.open(stagedPath, 'w');
+            try {
+              let offset = 0;
+              for (;;) {
+                const chunk = await readChunk(offset);
+                const buffer = Buffer.from(chunk.content, 'base64');
+                if (buffer.length !== chunk.bytesRead) {
+                  throw new Error(
+                    `${methodLabel} content/bytesRead mismatch (${buffer.length} vs ${chunk.bytesRead})`,
+                  );
+                }
+                if (buffer.length > 0) {
+                  let written = 0;
+                  while (written < buffer.length) {
+                    const { bytesWritten } = await handle.write(buffer, written);
+                    written += bytesWritten;
+                  }
+                  offset += buffer.length;
+                }
+                if (buffer.length < DOWNLOAD_CHUNK_BYTES || offset >= chunk.size) break;
+              }
+            } finally {
+              await handle.close();
+            }
+          };
+
+          try {
+            if (assetId) {
+              if (shouldUseTransferConnection('note.readAssetChunk', config)) {
+                await withTransferConnection(
+                  config,
+                  async (connection) => {
+                    await streamChunksToStaged(
+                      (offset) =>
+                        connection.request<FileIpc.ReadChunkResponse>('note.readAssetChunk', {
+                          workspaceId,
+                          asset: assetId,
+                          offset,
+                          length: DOWNLOAD_CHUNK_BYTES,
+                        }),
+                      'note.readAssetChunk',
+                    );
+                  },
+                  backendId,
+                );
+              } else {
+                await streamChunksToStaged(
+                  (offset) =>
+                    client.request<FileIpc.ReadChunkResponse>('note.readAssetChunk', {
+                      workspaceId,
+                      asset: assetId,
+                      offset,
+                      length: DOWNLOAD_CHUNK_BYTES,
+                    }),
+                  'note.readAssetChunk',
+                );
+              }
+            } else if (sourcePath) {
+              const params = {
+                workspaceId,
+                path: sourcePath,
+                ...(gitRootId ? { gitRootId } : {}),
+              };
+              if (shouldUseTransferConnection('file.readChunk', config)) {
+                await withTransferConnection(
+                  config,
+                  async (connection) => {
+                    if (gitRootId) {
+                      await connection.request('client.hello', {}, { timeoutMs: 5_000 });
+                    }
+                    await streamChunksToStaged(
+                      (offset) =>
+                        connection.request<FileIpc.ReadChunkResponse>('file.readChunk', {
+                          ...params,
+                          offset,
+                          length: DOWNLOAD_CHUNK_BYTES,
+                        }),
+                      'file.readChunk',
+                    );
+                  },
+                  backendId,
+                );
+              } else {
+                await streamChunksToStaged(
+                  (offset) =>
+                    client.request<FileIpc.ReadChunkResponse>('file.readChunk', {
+                      ...params,
+                      offset,
+                      length: DOWNLOAD_CHUNK_BYTES,
+                    }),
+                  'file.readChunk',
+                );
+              }
+            } else {
+              throw new Error('Open in default app requires path or assetId');
+            }
+
+            const openError = await shell.openPath(stagedPath);
+            if (openError) {
+              throw new Error(openError);
+            }
+          } catch (error) {
+            try {
+              await fs.rm(stagedDir, { recursive: true, force: true });
+            } catch {
+              // Ignore cleanup errors
+            }
+            throw error;
+          }
+
+          logger.info('Opened staged file in default app', {
+            workspaceId,
+            source: assetId ?? sourcePath,
+            filePath: stagedPath,
+          });
+          return { success: true, data: { filePath: stagedPath } };
+        } catch (error) {
+          logger.error('Failed to open file in default app', error as Error, {
+            workspaceId,
+            path: sourcePath,
+            assetId,
+            gitRootId,
+            errorMsg: error instanceof Error ? error.message : String(error),
+          });
+          return {
+            success: false,
+            error: {
+              code: 'OPEN_IN_DEFAULT_APP_FAILED',
+              message: m.file_pdf_openDefaultAppFailed_error(),
+            },
+          };
+        }
+      },
+      FILE_CHANNELS.OPEN_IN_DEFAULT_APP,
     ),
   );
 }

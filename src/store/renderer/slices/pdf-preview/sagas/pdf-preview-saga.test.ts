@@ -1,12 +1,16 @@
 import { runSaga, stdChannel, type Task } from 'redux-saga';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readPdf, PdfReadError } from '$features/file/services/read-pdf';
+import { openWorkspaceFileInDefaultApp } from '$features/file/services/open-in-default-app';
+import { notify } from '$lib/components/patterns/notify';
 import { workspaceUnmounted } from '../../workspace-lifecycle/workspace-lifecycle-slice';
 import {
   pdfPreviewRequested as request,
   pdfPreviewReady as ready,
   pdfPreviewFailed as failed,
   pdfPreviewReleased as release,
+  pdfOpenInDefaultAppRequested as openDefault,
+  pdfOpenInDefaultAppFinished as openDefaultDone,
 } from '../pdf-preview-slice';
 import { pdfPreviewSaga } from './pdf-preview-saga';
 
@@ -14,7 +18,14 @@ vi.mock('$features/file/services/read-pdf', async (original) => ({
   ...(await original<typeof import('$features/file/services/read-pdf')>()),
   readPdf: vi.fn(),
 }));
+vi.mock('$features/file/services/open-in-default-app', () => ({
+  openWorkspaceFileInDefaultApp: vi.fn(),
+}));
+vi.mock('$lib/components/patterns/notify', () => ({
+  notify: { error: vi.fn() },
+}));
 const read = vi.mocked(readPdf);
+const openDefaultApp = vi.mocked(openWorkspaceFileInDefaultApp);
 let task: Task;
 let channel: ReturnType<typeof stdChannel>;
 let dispatched: { type: string }[];
@@ -131,4 +142,26 @@ it('forwards assetId when loading a saved PDF asset', async () => {
   );
   channel.put(release('view', 'req-asset'));
   expect(revokeUrl).toHaveBeenCalledWith('blob:pdf');
+});
+
+it('opens the PDF in the default app and reports failures via notify + finish action', async () => {
+  openDefaultApp.mockResolvedValueOnce({
+    success: false,
+    error: { code: 'OPEN_IN_DEFAULT_APP_FAILED', message: 'Viewer unavailable' },
+  });
+  channel.put(
+    openDefault('view', 'ws', 'docs/report.pdf', {
+      fileName: 'report.pdf',
+    }),
+  );
+  await settle();
+  expect(openDefaultApp).toHaveBeenCalledWith({
+    workspaceId: 'ws',
+    path: 'docs/report.pdf',
+    assetId: undefined,
+    gitRootId: undefined,
+    fileName: 'report.pdf',
+  });
+  expect(notify.error).toHaveBeenCalledWith('Viewer unavailable');
+  expect(dispatched).toEqual([openDefaultDone('view')]);
 });
