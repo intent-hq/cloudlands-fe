@@ -13,6 +13,7 @@ const PREVIEW_READY_TIMEOUT_MS = 90_000;
 test.describe.configure({ mode: 'default', timeout: 120_000 });
 
 test.beforeAll(async ({}, workerInfo) => {
+  test.setTimeout(120_000);
   if (externalBaseUrl) return;
   const ownedServer = await createServer({
     cacheDir: viteHarnessCacheDir('diagram-stateful-presentation', {
