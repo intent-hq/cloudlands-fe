@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.481.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.481.1...v2.481.2) (2026-12-17)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.498 ([#6023](https://github.com/intent-hq/cloudlands-fe/issues/6023)) ([17c3c46](https://github.com/intent-hq/cloudlands-fe/commit/17c3c46905de250f132f870310b87ab3add3dc44))
+* **desktop:** hide Intent windows during desktop control and unhide on end ([#6018](https://github.com/intent-hq/cloudlands-fe/issues/6018)) ([29a1215](https://github.com/intent-hq/cloudlands-fe/commit/29a1215cab5eee37918bdb83e4e8d635c1ee44aa))
+
 ## [2.481.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.481.0...v2.481.1) (2026-12-17)
 
 
