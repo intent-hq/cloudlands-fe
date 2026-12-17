@@ -4,6 +4,20 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.479.14](https://github.com/intent-hq/cloudlands-fe/compare/v2.479.13...v2.479.14) (2026-12-17)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** recover when a question tray row's inline card is missing ([#5999](https://github.com/intent-hq/cloudlands-fe/issues/5999)) ([0e63dfe](https://github.com/intent-hq/cloudlands-fe/commit/0e63dfed34deea24c0f1602381169c8a7ca9f509))
+
+## [2.479.13](https://github.com/intent-hq/cloudlands-fe/compare/v2.479.12...v2.479.13) (2026-12-17)
+
+
+### 🐛 Bug Fixes
+
+* **file:** recover desktop PDF viewer from worker stalls and blank failures ([#5995](https://github.com/intent-hq/cloudlands-fe/issues/5995)) ([6dde952](https://github.com/intent-hq/cloudlands-fe/commit/6dde9522dea254c3033580be58cadbfe10acb157))
+
 ## [2.479.12](https://github.com/intent-hq/cloudlands-fe/compare/v2.479.11...v2.479.12) (2026-12-17)
 
 
