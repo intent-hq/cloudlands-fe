@@ -391,6 +391,7 @@
     hasActiveFollowBottomMutation,
     restoreScrollAnchor,
     type FollowBottomState,
+    type ScrollAnchor,
   } from '$lib/utils/smartScroll';
   import { getCachedChatScroll, setCachedChatScroll } from './chat-scroll-cache';
   import {
@@ -414,6 +415,7 @@
     scheduleReturnSafetyNet,
     shouldDeferTranscriptRevealForPanel,
     stepReturnLandingReveal,
+    syncReturnLandingScrollTop,
     type ChatReturnLandingState,
     type ReturnDividerPosition,
   } from './chat-return-landing';
@@ -3863,6 +3865,7 @@
     clearScrollbarDragTracking();
     seekLandingPending = false;
     pendingSeek = null;
+    clearPendingSpacerCompensation();
     virtualSpacerHeight = 0;
     virtualSpacerBelowHeight = 0;
     historyScrollDirection = null;
@@ -4121,6 +4124,7 @@
       const rowHeight = spacerRowHeightEma ?? VIRTUAL_ROW_HEIGHT_MIN_PX;
       const above = $condensed$ ? 0 : Math.round(split.above * rowHeight);
       const below = $condensed$ ? 0 : Math.round(split.below * rowHeight);
+      clearPendingSpacerCompensation();
       virtualSpacerHeight = above;
       virtualSpacerBelowHeight = below;
       tick().then(() => {
@@ -4169,6 +4173,7 @@
       if (currentAgentId !== discardBaselineAgentId) {
         discardBaselineAgentId = currentAgentId;
         discardBaselineMeta = meta;
+        clearPendingSpacerCompensation();
         cancelSeekDebounce();
         seekLandingPending = false;
         pendingSeek = null;
@@ -4200,6 +4205,7 @@
       seekLandingPending = false;
       pendingSeek = null;
       discardReanchorPending = true;
+      clearPendingSpacerCompensation();
       virtualSpacerHeight = 0;
       virtualSpacerBelowHeight = 0;
       shouldFollowBottom = true;
@@ -4250,6 +4256,134 @@
   let spacerRowHeightEma: number | null = null;
   let spacerReconcileTimer: ReturnType<typeof setTimeout> | null = null;
   let lastScrollActivityAt = 0;
+  type PendingSpacerCompensation = {
+    container: HTMLElement;
+    anchor: ScrollAnchor | null;
+    previousScrollTop: number;
+    compensation: number;
+    navigationId: number;
+    wasNearBottom: boolean;
+    deferredAcrossDeactivate: boolean;
+  };
+  let pendingSpacerCompensation: PendingSpacerCompensation | null = null;
+  let spacerCompensationFrame: number | null = null;
+
+  function clearPendingSpacerCompensation() {
+    pendingSpacerCompensation = null;
+    if (spacerCompensationFrame !== null) {
+      cancelAnimationFrame(spacerCompensationFrame);
+      spacerCompensationFrame = null;
+    }
+  }
+
+  function applyPendingSpacerCompensation() {
+    const pending = pendingSpacerCompensation;
+    if (!pending) return;
+    if (
+      isComponentDestroyed ||
+      scrollContainer !== pending.container ||
+      pending.navigationId !== scrollNavigationId ||
+      $condensed$
+    ) {
+      clearPendingSpacerCompensation();
+      return;
+    }
+    if (!isActive) {
+      // Keep the compensation pending while hidden so reactivation applies it
+      // instead of leaving scrollTop stranded inside the resized spacer.
+      pending.deferredAcrossDeactivate = true;
+      return;
+    }
+    if (pending.container.clientHeight <= 0) {
+      if (spacerCompensationFrame === null) {
+        spacerCompensationFrame = requestAnimationFrame(() => {
+          spacerCompensationFrame = null;
+          applyPendingSpacerCompensation();
+        });
+      }
+      return;
+    }
+    clearPendingSpacerCompensation();
+    if (
+      pending.wasNearBottom &&
+      !pending.deferredAcrossDeactivate &&
+      shouldFollowBottom &&
+      !transcriptDetached &&
+      !pauseAutoFollow
+    ) {
+      followToBottom(pending.container);
+      return;
+    }
+    // Restore the visible row so native anchoring isn't counted twice.
+    if (pending.anchor && canRestoreScrollAnchor(pending.container, pending.anchor)) {
+      restoreScrollAnchor(pending.container, pending.anchor);
+    } else {
+      pending.container.scrollTop = Math.max(0, pending.previousScrollTop + pending.compensation);
+    }
+    if (pending.deferredAcrossDeactivate) {
+      returnLanding = syncReturnLandingScrollTop(returnLanding, pending.container.scrollTop);
+      if (workspace?.id && agentId && !shouldFollowBottom && canRecordChatScroll(false)) {
+        setCachedChatScroll(workspace.id, agentId, {
+          scrollTop: pending.container.scrollTop,
+          shouldFollowBottom: false,
+        });
+      }
+    }
+  }
+
+  function queueSpacerCompensation(params: {
+    container: HTMLElement;
+    anchor: ScrollAnchor | null;
+    previousScrollTop: number;
+    compensation: number;
+    navigationId: number;
+    wasNearBottom: boolean;
+    waitForFrame: boolean;
+  }) {
+    const existing = pendingSpacerCompensation;
+    if (
+      existing &&
+      existing.container === params.container &&
+      existing.navigationId === params.navigationId
+    ) {
+      pendingSpacerCompensation = {
+        ...existing,
+        compensation: existing.compensation + params.compensation,
+      };
+    } else {
+      pendingSpacerCompensation = {
+        container: params.container,
+        anchor: params.anchor,
+        previousScrollTop: params.previousScrollTop,
+        compensation: params.compensation,
+        navigationId: params.navigationId,
+        wasNearBottom: params.wasNearBottom,
+        deferredAcrossDeactivate: false,
+      };
+    }
+    if (spacerCompensationFrame !== null) {
+      cancelAnimationFrame(spacerCompensationFrame);
+      spacerCompensationFrame = null;
+    }
+    void tick().then(() => {
+      if (!pendingSpacerCompensation || isComponentDestroyed) return;
+      if (!isActive) {
+        pendingSpacerCompensation.deferredAcrossDeactivate = true;
+        return;
+      }
+      if (!params.waitForFrame) {
+        applyPendingSpacerCompensation();
+        return;
+      }
+      if (spacerCompensationFrame !== null) {
+        cancelAnimationFrame(spacerCompensationFrame);
+      }
+      spacerCompensationFrame = requestAnimationFrame(() => {
+        spacerCompensationFrame = null;
+        applyPendingSpacerCompensation();
+      });
+    });
+  }
 
   function scheduleSpacerReconcile() {
     if (spacerReconcileTimer !== null) clearTimeout(spacerReconcileTimer);
@@ -4340,28 +4474,23 @@
         container.scrollTop;
       if (previousScrollTop > spacerTopDoc) compensation += belowResult.scrollTopDelta;
     }
-    const anchor = captureScrollAnchor(container);
+    const anchor = captureScrollAnchor(container, undefined, { isFollowingBottom: false });
     const navigationId = scrollNavigationId;
+    const wasNearBottom = shouldFollowBottom && !transcriptDetached && !pauseAutoFollow;
     if (result.applied) virtualSpacerHeight = result.spacerHeight;
     if (belowResult.applied) virtualSpacerBelowHeight = belowResult.spacerHeight;
     if (compensation === 0) return;
-    tick().then(() => {
-      requestAnimationFrame(() => {
-        if (
-          !isActive ||
-          isComponentDestroyed ||
-          scrollContainer !== container ||
-          navigationId !== scrollNavigationId ||
-          $condensed$
-        )
-          return;
-        // Wait for the resized spacer to reach layout before compensating.
-        // A tick-only write can clamp against the old extent, land in the
-        // tail, and discard the very history page navigation just opened.
-        // Restore the visible row so native anchoring isn't counted twice.
-        if (canRestoreScrollAnchor(container, anchor)) restoreScrollAnchor(container, anchor);
-        else container.scrollTop = Math.max(0, previousScrollTop + compensation);
-      });
+    // Wait for the resized spacer to reach layout before compensating.
+    // A tick-only write can clamp against the old extent, land in the
+    // tail, and discard the very history page navigation just opened.
+    queueSpacerCompensation({
+      container,
+      anchor,
+      previousScrollTop,
+      compensation,
+      navigationId,
+      wasNearBottom,
+      waitForFrame: true,
     });
   }
 
@@ -4383,6 +4512,7 @@
     if (!scrollContainer) return;
     untrack(() => {
       if (condensed) {
+        clearPendingSpacerCompensation();
         virtualSpacerHeight = 0;
         virtualSpacerBelowHeight = 0;
         if (spacerReconcileTimer !== null) clearTimeout(spacerReconcileTimer);
@@ -4467,32 +4597,52 @@
       // painted one frame shifted by their height (the scroll-up flicker).
       const anchor =
         compensation !== 0 && previousScrollTop >= previousAbove
-          ? captureScrollAnchor(container)
+          ? captureScrollAnchor(container, undefined, { isFollowingBottom: false })
           : null;
+      const navigationId = scrollNavigationId;
+      const wasNearBottom = shouldFollowBottom && !transcriptDetached && !pauseAutoFollow;
       virtualSpacerHeight = restated.above;
       virtualSpacerBelowHeight = restated.below;
       if (compensation === 0) return;
-      tick().then(() => {
-        if (!isActive || isComponentDestroyed || scrollContainer !== container) return;
-        if (anchor && canRestoreScrollAnchor(container, anchor)) {
-          restoreScrollAnchor(container, anchor);
-          return;
-        }
-        container.scrollTop = Math.max(0, previousScrollTop + compensation);
+      queueSpacerCompensation({
+        container,
+        anchor,
+        previousScrollTop,
+        compensation,
+        navigationId,
+        wasNearBottom,
+        waitForFrame: false,
       });
     });
   });
 
-  // Clear deferred viewport work on deactivate as well as destroy.
+  // Clear deferred viewport work on deactivate and flush any spacer
+  // compensation that was interrupted by deactivation when reactivating.
   $effect(() => {
-    if (isActive) return;
+    if (isActive) {
+      untrack(() => {
+        if (pendingSpacerCompensation) applyPendingSpacerCompensation();
+      });
+      return;
+    }
     if (spacerReconcileTimer !== null) {
       clearTimeout(spacerReconcileTimer);
       spacerReconcileTimer = null;
     }
+    if (pendingSpacerCompensation) {
+      pendingSpacerCompensation.deferredAcrossDeactivate = true;
+    }
+    if (spacerCompensationFrame !== null) {
+      cancelAnimationFrame(spacerCompensationFrame);
+      spacerCompensationFrame = null;
+    }
     cancelSeekDebounce();
     return () => {
       if (spacerReconcileTimer !== null) clearTimeout(spacerReconcileTimer);
+      if (spacerCompensationFrame !== null) {
+        cancelAnimationFrame(spacerCompensationFrame);
+        spacerCompensationFrame = null;
+      }
       cancelSeekDebounce();
     };
   });
@@ -6858,7 +7008,11 @@
 
   $effect(() => {
     if (isActive) return;
+    const previousNavigationId = scrollNavigationId;
     scrollNavigationId++;
+    if (pendingSpacerCompensation?.navigationId === previousNavigationId) {
+      pendingSpacerCompensation.navigationId = scrollNavigationId;
+    }
     trayQuestionRevealRequestId++;
     trayQuestionReveal = null;
     cancelPreviousMessageLoad?.();
@@ -7562,6 +7716,7 @@
         if (!current()) return;
         const split = currentUnloadedSplit();
         const rowHeight = spacerRowHeightEma ?? VIRTUAL_ROW_HEIGHT_MIN_PX;
+        clearPendingSpacerCompensation();
         virtualSpacerHeight = $condensed$ ? 0 : Math.round(split.above * rowHeight);
         virtualSpacerBelowHeight = $condensed$ ? 0 : Math.round(split.below * rowHeight);
         await tick();
@@ -7871,6 +8026,7 @@
       cancelAnimationFrame(cachedScrollRestoreRetryFrame);
       cachedScrollRestoreRetryFrame = null;
     }
+    clearPendingSpacerCompensation();
     cancelReturnLanding();
     for (const timer of highlightRemovalTimers) clearTimeout(timer);
     highlightRemovalTimers.clear();

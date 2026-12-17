@@ -17,6 +17,7 @@ import {
   resolveRevealedReturnLanding,
   shouldDeferTranscriptRevealForPanel,
   stepReturnLandingReveal,
+  syncReturnLandingScrollTop,
   type ChatReturnLandingState,
 } from '../chat-return-landing';
 
@@ -1079,6 +1080,67 @@ describe('chat return-landing state machine', () => {
           newMessagesDividerAnchorId: null,
         }).action,
       ).toBe('suppress');
+    });
+
+    it('syncs captured tab-return scrollTop when deferred spacer compensation finishes on reactivation', () => {
+      const { state: initial } = createChatReturnLandingState({
+        isActive: true,
+        agentId: AGENT_A,
+        transcriptHydratedOnce: false,
+        hasTranscriptContent: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: true,
+        dividerSessionInStore: { anchorId: null },
+        cachedScroll: undefined,
+      });
+      const deactivated = deactivateChatReturnLanding(initial, {
+        agentId: AGENT_A,
+        hasTranscriptContent: true,
+        deferTranscriptReveal: false,
+        now: 1000,
+        cachedScroll: { scrollTop: 600, shouldFollowBottom: false },
+      }).state;
+
+      // Case 1: compensation runs before activateChatReturnLanding.
+      const syncedBeforeActivate = syncReturnLandingScrollTop(deactivated, 58_584);
+      const activatedAfterSync = activateChatReturnLanding(syncedBeforeActivate, {
+        agentId: AGENT_A,
+        hasTranscriptContent: true,
+        transcriptHydratedOnce: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: false,
+        hasMountCachedScroll: false,
+        dividerSessionInStore: { anchorId: null },
+        transcriptDetached: false,
+        now: 1200,
+      }).state;
+      expect(activatedAfterSync.landing?.restoreTop).toBe(58_584);
+
+      // Case 2: compensation runs after activateChatReturnLanding (e.g. deferred until layout).
+      const activatedBeforeSync = activateChatReturnLanding(deactivated, {
+        agentId: AGENT_A,
+        hasTranscriptContent: true,
+        transcriptHydratedOnce: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: false,
+        hasMountCachedScroll: false,
+        dividerSessionInStore: { anchorId: null },
+        transcriptDetached: false,
+        now: 1200,
+      }).state;
+      expect(activatedBeforeSync.landing?.restoreTop).toBe(600);
+      const syncedAfterActivate = syncReturnLandingScrollTop(activatedBeforeSync, 58_584);
+      expect(syncedAfterActivate.landing?.restoreTop).toBe(58_584);
+
+      // Case 3: following-bottom or workspace returns are untouched.
+      const followingDeactivated = deactivateChatReturnLanding(initial, {
+        agentId: AGENT_A,
+        hasTranscriptContent: true,
+        deferTranscriptReveal: false,
+        now: 1000,
+        cachedScroll: { scrollTop: 1622, shouldFollowBottom: true },
+      }).state;
+      expect(syncReturnLandingScrollTop(followingDeactivated, 59_606)).toBe(followingDeactivated);
     });
   });
 });
