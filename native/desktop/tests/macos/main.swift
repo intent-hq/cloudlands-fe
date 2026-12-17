@@ -139,3 +139,50 @@ precondition(flags[1] == true && writes.count == orderedWrites, "An older observ
 figma.validate(now: 23100)
 precondition(flags[1] == false && writes.count == orderedWrites + 1, "Expiry remains relative to the latest observation")
 print("PASS: out-of-order validator and observer timestamps preserve monotonic expiry without unsigned underflow")
+
+// Session-scoped ManualAccessibilityLeases for uiTree on Electron/Chromium apps.
+var manualFlags: [Int: Bool] = [10: false, 11: true, 12: false]
+var manualSettable: Set<Int> = [10, 11]
+var manualAlive: Set<Int> = [10, 11, 12]
+var manualWrites: [(Int, Bool)] = []
+var manualWriteSucceeds = true
+let manualLeases = ManualAccessibilityLeases<Int>(
+    alive: { manualAlive.contains($0) },
+    read: { manualFlags[$0] },
+    settable: { manualSettable.contains($0) },
+    write: { pid, enabled in
+        manualWrites.append((pid, enabled))
+        if manualWriteSucceeds { manualFlags[pid] = enabled }
+        return manualWriteSucceeds
+    })
+precondition(manualLeases.enable(10) == true && manualFlags[10] == true, "Flips false -> true and signals justEnabled")
+precondition(manualLeases.enable(10) == false && manualWrites.count == 1, "Repeat enable in same session is a no-op")
+precondition(manualLeases.enable(11) == false && manualFlags[11] == true && manualWrites.count == 1, "Preexisting true is never rewritten")
+precondition(manualLeases.enable(12) == false && manualFlags[12] == false && manualWrites.count == 1, "Unsettable app is never written")
+precondition(manualLeases.enable(99) == false && manualWrites.count == 1, "Unknown attribute app is never written")
+manualLeases.retireAll()
+precondition(manualFlags[10] == false && manualFlags[11] == true, "retireAll restores owned flips and preserves preexisting true")
+manualWriteSucceeds = false
+precondition(manualLeases.enable(10) == false && manualFlags[10] == false, "Failed write does not claim enable")
+manualWriteSucceeds = true
+precondition(manualLeases.enable(10) == true && manualFlags[10] == true, "Retry succeeds after transient write failure")
+manualAlive.remove(10)
+let writesBeforeDeadRetire = manualWrites.count
+manualLeases.retireAll()
+precondition(manualWrites.count == writesBeforeDeadRetire, "Terminated process lease is dropped without writing")
+var manualReadable = true
+var manualUnreadableFlag = false
+var manualUnreadableWrites: [Bool] = []
+let unreadableManual = ManualAccessibilityLeases<Int>(
+    alive: { _ in true },
+    read: { _ in manualReadable ? manualUnreadableFlag : nil },
+    settable: { _ in true },
+    write: { _, v in manualUnreadableWrites.append(v); manualUnreadableFlag = v; return true })
+precondition(unreadableManual.enable(1) == true && manualUnreadableFlag == true)
+manualReadable = false
+unreadableManual.retireAll()
+precondition(manualUnreadableWrites == [true], "Unreadable setting is never overwritten during retireAll")
+manualReadable = true
+unreadableManual.retireAll()
+precondition(manualUnreadableWrites == [true, false] && manualUnreadableFlag == false, "Retained lease restores once readable again")
+print("PASS: ManualAccessibilityLeases enable, preserve preexisting AT, skip unsettable/unknown, handle failure, and restore on retireAll")

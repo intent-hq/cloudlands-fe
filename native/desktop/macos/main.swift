@@ -116,6 +116,29 @@ private let figmaAccessibility = FigmaAccessibilityReadiness<FigmaForegroundOwne
     write: { owner, enabled in
         AXUIElementSetAttributeValue(owner.element, "AXManualAccessibility" as CFString, enabled ? kCFBooleanTrue : kCFBooleanFalse) == .success
     })
+private let manualAccessibility = ManualAccessibilityLeases<pid_t>(
+    alive: { pid in
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        return !app.isTerminated
+    },
+    read: { pid in
+        let element = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(element, 0.06)
+        guard let value = figmaAttribute(element, "AXManualAccessibility"),
+              CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+        return value as? Bool
+    },
+    settable: { pid in
+        let element = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(element, 0.06)
+        var settable: DarwinBoolean = false
+        return AXUIElementIsAttributeSettable(element, "AXManualAccessibility" as CFString, &settable) == .success && settable.boolValue
+    },
+    write: { pid, enabled in
+        let element = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(element, 0.06)
+        return AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, enabled ? kCFBooleanTrue : kCFBooleanFalse) == .success
+    })
 
 /// Persistent ScreenCaptureKit stream keeping the latest display frame and a
 /// fast 64-bit stride hash in memory for <10 ms capture and instant waitForChange.
@@ -559,6 +582,22 @@ actor Desktop {
         guard AXUIElementCopyActionNames(element, &names) == .success, let list = names as? [String] else { return [] }
         return list
     }
+    private func hasPopulatedWebArea(_ root: AXUIElement) -> Bool {
+        var q: [(AXUIElement, Int)] = [(root, 0)]
+        var seen = 0
+        while !q.isEmpty && seen < 40 {
+            let (el, d) = q.removeFirst()
+            seen += 1
+            if (axAttr(el, kAXRoleAttribute) as? String) == "AXWebArea",
+               let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement], !kids.isEmpty {
+                return true
+            }
+            if d < 4, let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement] {
+                for k in kids { q.append((k, d + 1)) }
+            }
+        }
+        return false
+    }
     private func buildUiTree(_ p: [String: Any]) async throws -> [String: Any] {
         let exclusions = Set((p["excludedWindows"] as? [String] ?? []).compactMap(UInt32.init))
         let maxDepth = min(20, max(1, (p["maxDepth"] as? NSNumber)?.intValue ?? 6))
@@ -586,6 +625,14 @@ actor Desktop {
         guard let axWin = axWindows(appEl).first(where: { windowNumber($0) == handle }) else {
             throw Refusal(code: "desktop-target-mismatch", detail: targetDetail, reason: "window_unavailable")
         }
+        if manualAccessibility.enable(pid) {
+            let settleDeadline = monotonicMs() + 250
+            while monotonicMs() < settleDeadline {
+                try checkNotCancelled(executed: false)
+                if hasPopulatedWebArea(axWin) { break }
+                try? await Task.sleep(nanoseconds: 30_000_000)
+            }
+        }
 
         var origin = CGPoint.zero, scale = 1.0
         if let d = p["display"] as? [String: Any], let text = d["displayId"] as? String, let id = UInt32(text) {
@@ -596,16 +643,20 @@ actor Desktop {
             scale = (try description(firstId)["scaleFactor"] as? Double) ?? 1
         }
 
+        let transparentContainers: Set<String> = [
+            "AXGroup", "AXWebArea", "AXScrollArea", "AXSplitGroup", "AXLayoutArea", "AXGenericElement",
+        ]
+        let maxRawDepth = min(32, max(maxDepth * 4, 16))
         let deadline = monotonicMs() + 450
         axElements.removeAll(keepingCapacity: true)
         var nodes = [[String: Any]]()
-        var queue: [(AXUIElement, Int)] = [(axWin, 0)]
+        var queue: [(AXUIElement, Int, Int)] = [(axWin, 0, 0)]
         var visited = 0
         var truncated = false
-        let maxVisited = max(600, maxNodes * 8)
+        let maxVisited = max(1200, maxNodes * 10)
 
         while !queue.isEmpty && nodes.count < maxNodes && visited < maxVisited && monotonicMs() < deadline {
-            let (el, depth) = queue.removeFirst()
+            let (el, semanticDepth, rawDepth) = queue.removeFirst()
             visited += 1
             if (axAttr(el, "AXHidden") as? Bool) == true { continue }
             let role = (axAttr(el, kAXRoleAttribute) as? String) ?? ""
@@ -625,11 +676,11 @@ actor Desktop {
                     || (valStr?.lowercased().contains(q) == true)
                     || role.lowercased().contains(q)
             }()
-            if depth > 0 && !role.isEmpty && (!interactiveOnly || (isInteractive && (hasText || actions.contains(kAXPressAction)))) && matchesQuery {
+            if rawDepth > 0 && !role.isEmpty && (!interactiveOnly || (isInteractive && (hasText || actions.contains(kAXPressAction)))) && matchesQuery {
                 let eid = "el-\(nextElementId)"
                 nextElementId += 1
                 axElements[eid] = (el, pid)
-                var node: [String: Any] = ["elementId": eid, "role": role, "enabled": enabled, "depth": depth]
+                var node: [String: Any] = ["elementId": eid, "role": role, "enabled": enabled, "depth": rawDepth]
                 if let t = title, !t.isEmpty { node["title"] = String(t.prefix(200)) }
                 if let d = desc, !d.isEmpty { node["label"] = String(d.prefix(200)) }
                 if let v = valStr, !v.isEmpty { node["value"] = v }
@@ -640,9 +691,12 @@ actor Desktop {
                 if !actions.isEmpty { node["actions"] = Array(actions.prefix(8)) }
                 nodes.append(node)
             }
-            if depth < maxDepth, let children = axAttr(el, kAXChildrenAttribute) as? [AXUIElement] {
+            let isTransparent = interactiveOnly && rawDepth > 0 && !isInteractive
+                && (role == "AXWebArea" || (transparentContainers.contains(role) && !hasText))
+            let nextSemanticDepth = isTransparent ? semanticDepth : semanticDepth + 1
+            if nextSemanticDepth <= maxDepth && rawDepth < maxRawDepth, let children = axAttr(el, kAXChildrenAttribute) as? [AXUIElement] {
                 for child in children {
-                    queue.append((child, depth + 1))
+                    queue.append((child, nextSemanticDepth, rawDepth + 1))
                 }
             }
         }
@@ -665,6 +719,7 @@ actor Desktop {
     }
     func releaseSync() {
         figmaAccessibility.retire()
+        manualAccessibility.retireAll()
         releaseInput()
         axElements.removeAll()
         if lockFD >= 0 { flock(lockFD, LOCK_UN); close(lockFD); lockFD = -1 }

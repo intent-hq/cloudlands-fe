@@ -129,3 +129,50 @@ final class FigmaAccessibilityReadiness<Owner: Equatable> {
     }
     func retire() { lock.lock(); defer { lock.unlock() }; restore() }
 }
+
+// Session-scoped AXManualAccessibility leases for active desktop uiTree calls.
+// Enables Chromium/Electron accessibility trees on demand, never disables a
+// preexisting assistive-technology setting, and restores owned flips on release.
+final class ManualAccessibilityLeases<Pid: Hashable>: @unchecked Sendable {
+    private var leases: [Pid: Bool] = [:]
+    private let lock = NSLock()
+    private let alive: (Pid) -> Bool
+    private let read: (Pid) -> Bool?
+    private let settable: (Pid) -> Bool
+    private let write: (Pid, Bool) -> Bool
+    init(alive: @escaping (Pid) -> Bool,
+         read: @escaping (Pid) -> Bool?,
+         settable: @escaping (Pid) -> Bool,
+         write: @escaping (Pid, Bool) -> Bool) {
+        self.alive = alive; self.read = read; self.settable = settable; self.write = write
+    }
+    /// Returns true only when this call flipped AXManualAccessibility from false to true.
+    func enable(_ pid: Pid) -> Bool {
+        lock.withLock {
+            if leases[pid] != nil { return false }
+            guard let original = read(pid) else { return false }
+            if original { leases[pid] = false; return false }
+            guard settable(pid) else { return false }
+            leases[pid] = true
+            if !write(pid, true) {
+                restoreLocked(pid)
+                return false
+            }
+            return true
+        }
+    }
+    func retireAll() {
+        lock.withLock {
+            for pid in Array(leases.keys) {
+                restoreLocked(pid)
+            }
+        }
+    }
+    private func restoreLocked(_ pid: Pid) {
+        guard let changed = leases[pid] else { return }
+        if !changed || !alive(pid) { leases.removeValue(forKey: pid); return }
+        guard let enabled = read(pid) else { return }
+        if !enabled { leases.removeValue(forKey: pid); return }
+        if write(pid, false), read(pid) == false { leases.removeValue(forKey: pid) }
+    }
+}
