@@ -39,6 +39,7 @@ private final class SharedState: @unchecked Sendable {
     private var cancelEpochValue: UInt64 = 0
     private var frontmostPidValue: pid_t = 0
     private var displaysDirty = true
+    private var displayEpochValue: UInt64 = 0
     private var cachedDisplayIds: [CGDirectDisplayID] = []
     private var cachedDescriptions: [CGDirectDisplayID: [String: Any]] = [:]
 
@@ -58,7 +59,10 @@ private final class SharedState: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }; return frontmostPidValue
     }
     func markDisplaysDirty() {
-        lock.lock(); displaysDirty = true; lock.unlock()
+        lock.lock(); displaysDirty = true; displayEpochValue &+= 1; lock.unlock()
+    }
+    func displayEpoch() -> UInt64 {
+        lock.lock(); defer { lock.unlock() }; return displayEpochValue
     }
     func cachedDisplays() -> ([CGDirectDisplayID], [CGDirectDisplayID: [String: Any]])? {
         lock.lock(); defer { lock.unlock() }
@@ -197,10 +201,12 @@ private func encodeCGImage(_ image: CGImage, format: String, quality: Int) throw
 private func hashCGImageTiles(_ image: CGImage) -> (cols: Int, rows: Int, hashes: [UInt64]) {
     let w = image.width, h = image.height
     guard w > 0, h > 0 else { return (0, 0, []) }
-    let bgraInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    let bgraPremul = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    let bgraSkip = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
     let mask = CGBitmapInfo.alphaInfoMask.rawValue | CGBitmapInfo.byteOrderMask.rawValue
+    let rawInfo = image.bitmapInfo.rawValue & mask
     if image.bitsPerPixel == 32, image.bitsPerComponent == 8,
-       (image.bitmapInfo.rawValue & mask) == bgraInfo,
+       (rawInfo == bgraPremul || rawInfo == bgraSkip),
        let provider = image.dataProvider, let cfData = provider.data,
        let ptr = CFDataGetBytePtr(cfData),
        CFDataGetLength(cfData) >= image.bytesPerRow * h {
@@ -208,10 +214,10 @@ private func hashCGImageTiles(_ image: CGImage) -> (cols: Int, rows: Int, hashes
     }
     let bpr = w * 4
     var buf = [UInt8](repeating: 0, count: bpr * h)
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
     guard let ctx = CGContext(
         data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bpr,
-        space: colorSpace, bitmapInfo: bgraInfo
+        space: colorSpace, bitmapInfo: bgraPremul
     ) else { return (0, 0, []) }
     ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
     return buf.withUnsafeBufferPointer { ptr in
@@ -277,6 +283,7 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         let maxEdge: Int
         let quality: Int
         let minIntervalMs: UInt64
+        let displayEpoch: UInt64
     }
 
     private let lock = NSLock()
@@ -291,6 +298,7 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var latestHash: UInt64 = 0
     private var latestTiles: (cols: Int, rows: Int, hashes: [UInt64]) = (0, 0, [])
     private var latestTimeMs: UInt64 = 0
+    private var latestPts: CMTime = .invalid
     private var differ = TileGridDiffer()
     private var mutationSeq: UInt64 = 0
     private var minPostMutationHostTime: CMTime = .zero
@@ -337,7 +345,8 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             exclusions: exclusions,
             maxEdge: max(320, min(4096, maxEdge)),
             quality: max(30, min(95, quality)),
-            minIntervalMs: UInt64(1000 / clampedFps)
+            minIntervalMs: UInt64(1000 / clampedFps),
+            displayEpoch: sharedState.displayEpoch()
         )
         lock.withLock {
             streamConfig = cfg
@@ -402,6 +411,7 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             latestHash = 0
             latestTiles = (0, 0, [])
             latestTimeMs = 0
+            latestPts = .invalid
         }
         do {
             try await sc.startCapture()
@@ -427,6 +437,7 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             latestHash = 0
             latestTiles = (0, 0, [])
             latestTimeMs = 0
+            latestPts = .invalid
             displayId = 0
             exclusions = []
             streamWidth = 0
@@ -445,6 +456,7 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         guard stream != nil, displayId == targetDisplay, exclusions == targetExclusions,
               streamWidth == width, streamHeight == height,
               let image = latestImage, latestTimeMs >= minTimestampMs,
+              !(latestPts.isValid && minPostMutationHostTime.isValid && CMTimeCompare(latestPts, minPostMutationHostTime) < 0),
               monotonicMs() &- latestTimeMs <= maxAgeMs else { return nil }
         return (image, latestHash, latestTiles)
     }
@@ -462,20 +474,22 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return }
         let now = monotonicMs()
-        var pendingPush: (StreamConfig, String, TileRect?, Double, UInt64)?
+        var pendingPush: (StreamConfig, TileGridDiffer.StreamCandidate, UInt64)?
         lock.lock()
         if self.stream === stream {
             latestImage = cgImage
             latestHash = hash
             latestTiles = tiles
             latestTimeMs = now
+            latestPts = pts
             if let cfg = streamConfig,
                cfg.displayId == displayId,
                cfg.exclusions == exclusions,
+               sharedState.displayEpoch() == cfg.displayEpoch,
                !streamPushing,
                now &- lastStreamPushMs >= cfg.minIntervalMs,
                !(pts.isValid && minPostMutationHostTime.isValid && CMTimeCompare(pts, minPostMutationHostTime) < 0) {
-                if let diff = differ.recordStreamFrame(
+                if let candidate = differ.prepareStreamCandidate(
                     displayId: String(cfg.displayId),
                     width: cgImage.width,
                     height: cgImage.height,
@@ -485,13 +499,13 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
                 ) {
                     lastStreamPushMs = now
                     streamPushing = true
-                    pendingPush = (cfg, diff.frameId, diff.changedRect, diff.changedRatio, mutationSeq)
+                    pendingPush = (cfg, candidate, mutationSeq)
                 }
             }
         }
         lock.unlock()
 
-        guard let (cfg, frameId, changedRect, changedRatio, pushMutationSeq) = pendingPush else { return }
+        guard let (cfg, candidate, pushMutationSeq) = pendingPush else { return }
         defer {
             lock.withLock { streamPushing = false }
         }
@@ -511,22 +525,23 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             "mimeType": mimeType,
             "imageWidth": scaled.width,
             "imageHeight": scaled.height,
-            "frameId": frameId,
-            "changedRatio": changedRatio,
+            "frameId": candidate.frameId,
+            "changedRatio": candidate.changedRatio,
             "windows": winState["windows"] ?? [[String: Any]](),
         ]
         if let fm = winState["frontmost"] { frame["frontmost"] = fm }
-        if let r = changedRect {
+        if let r = candidate.changedRect {
             frame["changedRect"] = ["x": r.x, "y": r.y, "width": r.width, "height": r.height]
         }
         // Strict lock hierarchy (stdoutLock -> WarmStream.lock) guarantees no
-        // pre-mutation frame is ever written after a mutation's command reply.
+        // pre-mutation or stale-topology frame is written after a command reply,
+        // and streamHistory only commits frames that are actually emitted.
         stdoutLock.withLock {
             let stillValid = lock.withLock {
-                self.stream === stream && streamConfig != nil && mutationSeq == pushMutationSeq
+                self.stream === stream && streamConfig != nil && mutationSeq == pushMutationSeq && sharedState.displayEpoch() == cfg.displayEpoch
             }
-            if stillValid {
-                _ = writeStdoutLineLocked(["event": "frame", "frame": frame])
+            if stillValid, writeStdoutLineLocked(["event": "frame", "frame": frame]) {
+                lock.withLock { differ.commitStreamCandidate(candidate) }
             }
         }
     }
@@ -538,6 +553,7 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             latestImage = nil
             latestTiles = (0, 0, [])
             latestTimeMs = 0
+            latestPts = .invalid
         }
         lock.unlock()
     }
@@ -1253,7 +1269,7 @@ actor Desktop {
                     tileGrid = warmTiles
                 } else {
                     let config = SCStreamConfiguration()
-                    config.width = nativeW; config.height = nativeH; config.showsCursor = false
+                    config.width = nativeW; config.height = nativeH; config.showsCursor = false; config.pixelFormat = kCVPixelFormatType_32BGRA
                     cgImage = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: excluded), configuration: config)
                 }
             }
@@ -1383,6 +1399,8 @@ actor Desktop {
         case "move":
             guard let d = p["display"] as? [String: Any], let x = p["x"] as? Double, let y = p["y"] as? Double else { throw refused("Invalid pointer coordinates") }
             try movePointer(d, x: x, y: y)
+            lastMutatingInputMs = milliseconds()
+            warmStream.noteMutation()
         case "click":
             guard let d = p["display"] as? [String: Any], let x = p["x"] as? Double, let y = p["y"] as? Double else { throw refused("Invalid pointer coordinates") }
             let btn = p["button"] as? String ?? "left"
@@ -1462,6 +1480,12 @@ actor Desktop {
             let scalars = Array(text.unicodeScalars)
             var idx = 0
             var injected = false
+            defer {
+                if injected {
+                    lastMutatingInputMs = milliseconds()
+                    warmStream.noteMutation()
+                }
+            }
             while idx < scalars.count {
                 try checkNotCancelled(executed: injected)
                 try ready()
@@ -1483,7 +1507,6 @@ actor Desktop {
                 up.post(tap: .cghidEventTap)
                 injected = true
             }
-            if injected { lastMutatingInputMs = milliseconds(); warmStream.noteMutation() }
         case "scroll":
             let x = p["deltaX"] as? Double ?? 0, y = p["deltaY"] as? Double ?? 0
             guard abs(x) <= Double(Int32.max), abs(y) <= Double(Int32.max), let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 0, wheel3: 0) else { throw refused("Scroll delta is unsupported") }

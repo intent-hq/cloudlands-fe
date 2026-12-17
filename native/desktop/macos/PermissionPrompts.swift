@@ -193,11 +193,27 @@ enum TileDiffOutcome: Equatable, Sendable {
     case fallback(frameId: String, diffOf: String?, reason: String, changedRect: TileRect?, changedRatio: Double?)
 }
 
-/// Pure 32x32 tile-hash differ with a bounded per-session frame ring buffer.
-/// Shared by capture(diffFrom:) and changed-only frame streaming.
+/// Pure 32x32 tile-hash differ with separate bounded capture and stream histories.
+/// Capture diffs ("latest") compare only against captureHistory so unobserved
+/// background stream ticks cannot mask screen changes or evict capture bases,
+/// while explicit diffFrom:<frameId> resolves against both captureHistory and
+/// committed streamHistory entries.
 struct TileGridDiffer: Sendable {
     static let defaultTileSize = 32
     static let areaThreshold = 0.55
+
+    struct StreamCandidate: Sendable {
+        let frameId: String
+        let displayId: String
+        let width: Int
+        let height: Int
+        let tileSize: Int
+        let cols: Int
+        let rows: Int
+        let hashes: [UInt64]
+        let changedRect: TileRect?
+        let changedRatio: Double
+    }
 
     private struct Entry: Sendable {
         let frameId: String
@@ -213,7 +229,8 @@ struct TileGridDiffer: Sendable {
     private let maxHistory: Int
     private let tileSize: Int
     private var nextSeq: UInt64 = 0
-    private var history: [Entry] = []
+    private var captureHistory: [Entry] = []
+    private var streamHistory: [Entry] = []
 
     init(maxHistory: Int = 8, tileSize: Int = TileGridDiffer.defaultTileSize) {
         self.maxHistory = max(1, maxHistory)
@@ -221,7 +238,8 @@ struct TileGridDiffer: Sendable {
     }
 
     mutating func clear() {
-        history.removeAll(keepingCapacity: false)
+        captureHistory.removeAll(keepingCapacity: false)
+        streamHistory.removeAll(keepingCapacity: false)
     }
 
     static func hashTiles(
@@ -265,7 +283,7 @@ struct TileGridDiffer: Sendable {
         return (cols, rows, hashes)
     }
 
-    private mutating func record(
+    private mutating func recordCapture(
         displayId: String,
         width: Int,
         height: Int,
@@ -273,7 +291,7 @@ struct TileGridDiffer: Sendable {
         rows: Int,
         hashes: [UInt64]
     ) -> String {
-        if let last = history.last,
+        if let last = captureHistory.last,
            last.displayId == displayId,
            last.width == width,
            last.height == height,
@@ -284,7 +302,7 @@ struct TileGridDiffer: Sendable {
         }
         nextSeq &+= 1
         let frameId = "f-\(nextSeq)"
-        history.append(Entry(
+        captureHistory.append(Entry(
             frameId: frameId,
             displayId: displayId,
             width: width,
@@ -294,8 +312,8 @@ struct TileGridDiffer: Sendable {
             rows: rows,
             hashes: hashes
         ))
-        if history.count > maxHistory {
-            history.removeFirst(history.count - maxHistory)
+        if captureHistory.count > maxHistory {
+            captureHistory.removeFirst(captureHistory.count - maxHistory)
         }
         return frameId
     }
@@ -352,15 +370,16 @@ struct TileGridDiffer: Sendable {
         let resolvedBase: Entry?
         if let diffFrom {
             if diffFrom == "latest" {
-                resolvedBase = history.last(where: { $0.displayId == displayId })
+                resolvedBase = captureHistory.last(where: { $0.displayId == displayId })
             } else {
-                resolvedBase = history.last(where: { $0.frameId == diffFrom })
+                resolvedBase = captureHistory.last(where: { $0.frameId == diffFrom })
+                    ?? streamHistory.last(where: { $0.frameId == diffFrom })
             }
         } else {
             resolvedBase = nil
         }
 
-        let frameId = record(displayId: displayId, width: width, height: height, cols: cols, rows: rows, hashes: hashes)
+        let frameId = recordCapture(displayId: displayId, width: width, height: height, cols: cols, rows: rows, hashes: hashes)
 
         guard let diffFrom else {
             return .full(frameId: frameId)
@@ -377,7 +396,7 @@ struct TileGridDiffer: Sendable {
 
         let diff = computeDiff(base: base, width: width, height: height, cols: cols, rows: rows, hashes: hashes)
         if !diff.changed {
-            return .unchanged(frameId: frameId, diffOf: base.frameId)
+            return .unchanged(frameId: base.frameId, diffOf: base.frameId)
         }
         guard let rect = diff.rect else {
             return .fallback(frameId: frameId, diffOf: base.frameId, reason: "full", changedRect: nil, changedRatio: diff.ratio)
@@ -391,17 +410,18 @@ struct TileGridDiffer: Sendable {
         return .cropped(frameId: frameId, diffOf: base.frameId, rect: rect, changedRatio: diff.ratio)
     }
 
-    /// Used by the background frame stream: returns nil when identical to the last
-    /// recorded frame for `displayId`, otherwise records the new frame and returns its metadata.
-    mutating func recordStreamFrame(
+    /// Evaluates whether a background stream tick changed relative to the last
+    /// *committed* stream frame without mutating streamHistory. Call
+    /// `commitStreamCandidate` only after encoding and stdout write fencing succeed.
+    mutating func prepareStreamCandidate(
         displayId: String,
         width: Int,
         height: Int,
         cols: Int,
         rows: Int,
         hashes: [UInt64]
-    ) -> (frameId: String, changedRect: TileRect?, changedRatio: Double)? {
-        let prev = history.last(where: { $0.displayId == displayId })
+    ) -> StreamCandidate? {
+        let prev = streamHistory.last(where: { $0.displayId == displayId })
         if let prev,
            prev.width == width,
            prev.height == height,
@@ -412,10 +432,49 @@ struct TileGridDiffer: Sendable {
             if !diff.changed {
                 return nil
             }
-            let frameId = record(displayId: displayId, width: width, height: height, cols: cols, rows: rows, hashes: hashes)
-            return (frameId, diff.rect, diff.ratio)
+            nextSeq &+= 1
+            return StreamCandidate(
+                frameId: "f-\(nextSeq)",
+                displayId: displayId,
+                width: width,
+                height: height,
+                tileSize: tileSize,
+                cols: cols,
+                rows: rows,
+                hashes: hashes,
+                changedRect: diff.rect,
+                changedRatio: diff.ratio
+            )
         }
-        let frameId = record(displayId: displayId, width: width, height: height, cols: cols, rows: rows, hashes: hashes)
-        return (frameId, nil, 1.0)
+        nextSeq &+= 1
+        return StreamCandidate(
+            frameId: "f-\(nextSeq)",
+            displayId: displayId,
+            width: width,
+            height: height,
+            tileSize: tileSize,
+            cols: cols,
+            rows: rows,
+            hashes: hashes,
+            changedRect: nil,
+            changedRatio: 1.0
+        )
+    }
+
+    /// Commits a previously prepared stream candidate once it is actually written.
+    mutating func commitStreamCandidate(_ candidate: StreamCandidate) {
+        streamHistory.append(Entry(
+            frameId: candidate.frameId,
+            displayId: candidate.displayId,
+            width: candidate.width,
+            height: candidate.height,
+            tileSize: candidate.tileSize,
+            cols: candidate.cols,
+            rows: candidate.rows,
+            hashes: candidate.hashes
+        ))
+        if streamHistory.count > maxHistory {
+            streamHistory.removeFirst(streamHistory.count - maxHistory)
+        }
     }
 }

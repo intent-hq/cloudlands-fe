@@ -543,6 +543,7 @@ export class DesktopExecutor {
         ? { id: randomUUID(), displays }
         : previous;
     if (previous && previous !== layout) {
+      if (s.streamKey !== undefined) void this.native.stopStream?.().catch(() => {});
       s.streamKey = undefined;
       s.streamLayoutId = undefined;
       s.streamEpoch += 1;
@@ -1119,6 +1120,7 @@ export class DesktopExecutor {
       guard();
       if (!s.layout || JSON.stringify(s.layout.displays) !== JSON.stringify(displays)) {
         if (s.layout) {
+          if (s.streamKey !== undefined) void this.native.stopStream?.().catch(() => {});
           s.streamKey = undefined;
           s.streamLayoutId = undefined;
           s.streamEpoch += 1;

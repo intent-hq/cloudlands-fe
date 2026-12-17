@@ -99,6 +99,7 @@ static class Program {
     static readonly ImageCodecInfo? jpegCodec = ImageCodecInfo.GetImageEncoders().FirstOrDefault(c => c.MimeType == "image/jpeg");
     static readonly TileGridDiffer tileDiffer = new();
     static CancellationTokenSource? streamCts;
+    static Task? streamTask;
     sealed class Refusal(string code,string detail,string execution="not_started",string? reason=null) : Exception(detail) { public string Code=code; public string Execution=execution; public string? Reason=reason; }
     static Refusal Unsupported(string detail) => new("desktop-unsupported-operation",detail);
     static void NoteMutation() => Interlocked.Increment(ref mutationSeq);
@@ -455,13 +456,15 @@ static class Program {
         const int DefaultTileSize = 32;
         const double AreaThreshold = 0.55;
         const int MaxHistory = 8;
+        public sealed record StreamCandidate(string FrameId, string DisplayId, int Width, int Height, int TileSize, int Cols, int Rows, ulong[] Hashes, Rectangle? ChangedRect, double ChangedRatio);
         sealed record Entry(string FrameId, string DisplayId, int Width, int Height, int TileSize, int Cols, int Rows, ulong[] Hashes);
         readonly object diffLock = new();
-        readonly List<Entry> history = new();
+        readonly List<Entry> captureHistory = new();
+        readonly List<Entry> streamHistory = new();
         long nextSeq;
 
         public void Clear() {
-            lock (diffLock) { history.Clear(); }
+            lock (diffLock) { captureHistory.Clear(); streamHistory.Clear(); }
         }
 
         public static (int Cols, int Rows, ulong[] Hashes) HashTiles(Bitmap bmp, int tileSize = DefaultTileSize) {
@@ -511,9 +514,9 @@ static class Program {
             return true;
         }
 
-        string RecordLocked(string displayId, int width, int height, int cols, int rows, ulong[] hashes) {
-            if (history.Count > 0) {
-                var last = history[^1];
+        string RecordCaptureLocked(string displayId, int width, int height, int cols, int rows, ulong[] hashes) {
+            if (captureHistory.Count > 0) {
+                var last = captureHistory[^1];
                 if (last.DisplayId == displayId && last.Width == width && last.Height == height &&
                     last.Cols == cols && last.Rows == rows && HashesEqual(last.Hashes, hashes)) {
                     return last.FrameId;
@@ -521,8 +524,8 @@ static class Program {
             }
             nextSeq++;
             var fid = $"f-{nextSeq}";
-            history.Add(new Entry(fid, displayId, width, height, DefaultTileSize, cols, rows, hashes));
-            if (history.Count > MaxHistory) history.RemoveRange(0, history.Count - MaxHistory);
+            captureHistory.Add(new Entry(fid, displayId, width, height, DefaultTileSize, cols, rows, hashes));
+            if (captureHistory.Count > MaxHistory) captureHistory.RemoveRange(0, captureHistory.Count - MaxHistory);
             return fid;
         }
 
@@ -556,14 +559,22 @@ static class Program {
             lock (diffLock) {
                 Entry? resolvedBase = null;
                 if (!string.IsNullOrEmpty(diffFrom)) {
-                    for (int i = history.Count - 1; i >= 0; i--) {
-                        if (diffFrom == "latest" ? history[i].DisplayId == displayId : history[i].FrameId == diffFrom) {
-                            resolvedBase = history[i];
-                            break;
+                    if (diffFrom == "latest") {
+                        for (int i = captureHistory.Count - 1; i >= 0; i--) {
+                            if (captureHistory[i].DisplayId == displayId) { resolvedBase = captureHistory[i]; break; }
+                        }
+                    } else {
+                        for (int i = captureHistory.Count - 1; i >= 0; i--) {
+                            if (captureHistory[i].FrameId == diffFrom) { resolvedBase = captureHistory[i]; break; }
+                        }
+                        if (resolvedBase is null) {
+                            for (int i = streamHistory.Count - 1; i >= 0; i--) {
+                                if (streamHistory[i].FrameId == diffFrom) { resolvedBase = streamHistory[i]; break; }
+                            }
                         }
                     }
                 }
-                string fid = RecordLocked(displayId, width, height, cols, rows, hashes);
+                string fid = RecordCaptureLocked(displayId, width, height, cols, rows, hashes);
                 if (string.IsNullOrEmpty(diffFrom)) return ("full", fid, null, null, null, null);
                 if (resolvedBase is null || resolvedBase.DisplayId != displayId ||
                     resolvedBase.Width != width || resolvedBase.Height != height ||
@@ -572,7 +583,7 @@ static class Program {
                     return ("fallback", fid, diffFrom == "latest" ? null : diffFrom, "stale_base", null, null);
                 }
                 var (changed, rect, ratio) = ComputeDiff(resolvedBase, width, height, cols, rows, hashes);
-                if (!changed) return ("unchanged", fid, resolvedBase.FrameId, null, null, 0.0);
+                if (!changed) return ("unchanged", resolvedBase.FrameId, resolvedBase.FrameId, null, null, 0.0);
                 if (rect is null) return ("fallback", fid, resolvedBase.FrameId, "full", null, ratio);
                 if (diffMode == "skip") return ("fallback", fid, resolvedBase.FrameId, "full", rect, ratio);
                 if (ratio >= AreaThreshold) return ("fallback", fid, resolvedBase.FrameId, "area_threshold", rect, ratio);
@@ -580,22 +591,29 @@ static class Program {
             }
         }
 
-        public (string FrameId, Rectangle? Rect, double Ratio)? RecordStreamFrame(
+        public StreamCandidate? PrepareStreamCandidate(
             string displayId, int width, int height, int cols, int rows, ulong[] hashes) {
             lock (diffLock) {
                 Entry? prev = null;
-                for (int i = history.Count - 1; i >= 0; i--) {
-                    if (history[i].DisplayId == displayId) { prev = history[i]; break; }
+                for (int i = streamHistory.Count - 1; i >= 0; i--) {
+                    if (streamHistory[i].DisplayId == displayId) { prev = streamHistory[i]; break; }
                 }
                 if (prev is not null && prev.Width == width && prev.Height == height &&
                     prev.Cols == cols && prev.Rows == rows && prev.Hashes.Length == hashes.Length) {
                     var (changed, rect, ratio) = ComputeDiff(prev, width, height, cols, rows, hashes);
                     if (!changed) return null;
-                    string fid = RecordLocked(displayId, width, height, cols, rows, hashes);
-                    return (fid, rect, ratio);
+                    nextSeq++;
+                    return new StreamCandidate($"f-{nextSeq}", displayId, width, height, DefaultTileSize, cols, rows, hashes, rect, ratio);
                 }
-                string firstId = RecordLocked(displayId, width, height, cols, rows, hashes);
-                return (firstId, null, 1.0);
+                nextSeq++;
+                return new StreamCandidate($"f-{nextSeq}", displayId, width, height, DefaultTileSize, cols, rows, hashes, null, 1.0);
+            }
+        }
+
+        public void CommitStreamCandidate(StreamCandidate candidate) {
+            lock (diffLock) {
+                streamHistory.Add(new Entry(candidate.FrameId, candidate.DisplayId, candidate.Width, candidate.Height, candidate.TileSize, candidate.Cols, candidate.Rows, candidate.Hashes));
+                if (streamHistory.Count > MaxHistory) streamHistory.RemoveRange(0, streamHistory.Count - MaxHistory);
             }
         }
     }
@@ -626,8 +644,14 @@ static class Program {
 
     static void StopStream() {
         var cts = Interlocked.Exchange(ref streamCts, null);
+        var task = Interlocked.Exchange(ref streamTask, null);
         if (cts is not null) {
             try { cts.Cancel(); } catch { }
+        }
+        if (task is not null) {
+            try { task.Wait(500); } catch { }
+        }
+        if (cts is not null) {
             try { cts.Dispose(); } catch { }
         }
     }
@@ -656,16 +680,15 @@ static class Program {
         var cts = new CancellationTokenSource();
         streamCts = cts;
         var token = cts.Token;
-        _ = Task.Run(() => {
+        streamTask = Task.Run(() => {
             while (!token.IsCancellationRequested && owned) {
                 var sw = Stopwatch.StartNew();
                 try {
                     long seqBefore = Interlocked.Read(ref mutationSeq);
                     using var bmp = CaptureScreenBitmap(ox, oy, w, h);
                     var (cols, rows, hashes) = TileGridDiffer.HashTiles(bmp);
-                    var diff = tileDiffer.RecordStreamFrame(selectedId, w, h, cols, rows, hashes);
-                    if (diff is not null && !token.IsCancellationRequested && owned) {
-                        var (frameId, changedRect, changedRatio) = diff.Value;
+                    var candidate = tileDiffer.PrepareStreamCandidate(selectedId, w, h, cols, rows, hashes);
+                    if (candidate is not null && !token.IsCancellationRequested && owned) {
                         Bitmap scaled = DownscaleBitmap(bmp, maxEdge);
                         try {
                             var (bytes, mimeType) = EncodeBitmap(scaled, "jpeg", quality);
@@ -683,12 +706,12 @@ static class Program {
                                     ["mimeType"] = mimeType,
                                     ["imageWidth"] = scaled.Width,
                                     ["imageHeight"] = scaled.Height,
-                                    ["frameId"] = frameId,
-                                    ["changedRatio"] = changedRatio,
+                                    ["frameId"] = candidate.FrameId,
+                                    ["changedRatio"] = candidate.ChangedRatio,
                                     ["windows"] = winState["windows"],
                                 };
                                 if (winState.TryGetValue("frontmost", out var fm)) frame["frontmost"] = fm;
-                                if (changedRect is Rectangle r) {
+                                if (candidate.ChangedRect is Rectangle r) {
                                     frame["changedRect"] = new Dictionary<string, int> { ["x"] = r.X, ["y"] = r.Y, ["width"] = r.Width, ["height"] = r.Height };
                                 }
                                 lock (stdoutLock) {
@@ -697,6 +720,7 @@ static class Program {
                                             ["event"] = "frame",
                                             ["frame"] = frame,
                                         }));
+                                        tileDiffer.CommitStreamCandidate(candidate);
                                     }
                                 }
                             }
@@ -891,6 +915,7 @@ static class Program {
         if(op=="move") {
             CheckLayout(p);
             MoveTo(p.GetProperty("display"), p.GetProperty("x").GetDouble(), p.GetProperty("y").GetDouble());
+            NoteMutation();
         } else if (op == "click") {
             int? targetPid = p.TryGetProperty("targetPid", out var tp) ? tp.GetInt32() : null;
             CheckTargetPid(targetPid, false);
@@ -964,24 +989,27 @@ static class Program {
             var text = p.GetProperty("text").GetString()!;
             bool injected = false;
             const int chunkSize = 16;
-            for (int i = 0; i < text.Length;) {
-                CheckNotCancelled(injected);
-                CheckTargetPid(targetPid, injected);
-                Target(GetForegroundWindow());
-                int len = Math.Min(chunkSize, text.Length - i);
-                if (len > 1 && i + len < text.Length && char.IsHighSurrogate(text[i + len - 1])) len--;
-                else if (len == 1 && i + 1 < text.Length && char.IsHighSurrogate(text[i])) len = 2;
-                var batch = new Input[len * 2];
-                for (int j = 0; j < len; j++) {
-                    char c = text[i + j];
-                    batch[j * 2] = new Input { type = 1, value = new Union { keyboard = new Keyboard { scan = c, flags = 4 } } };
-                    batch[j * 2 + 1] = new Input { type = 1, value = new Union { keyboard = new Keyboard { scan = c, flags = 6 } } };
+            try {
+                for (int i = 0; i < text.Length;) {
+                    CheckNotCancelled(injected);
+                    CheckTargetPid(targetPid, injected);
+                    Target(GetForegroundWindow());
+                    int len = Math.Min(chunkSize, text.Length - i);
+                    if (len > 1 && i + len < text.Length && char.IsHighSurrogate(text[i + len - 1])) len--;
+                    else if (len == 1 && i + 1 < text.Length && char.IsHighSurrogate(text[i])) len = 2;
+                    var batch = new Input[len * 2];
+                    for (int j = 0; j < len; j++) {
+                        char c = text[i + j];
+                        batch[j * 2] = new Input { type = 1, value = new Union { keyboard = new Keyboard { scan = c, flags = 4 } } };
+                        batch[j * 2 + 1] = new Input { type = 1, value = new Union { keyboard = new Keyboard { scan = c, flags = 6 } } };
+                    }
+                    SendBatch(batch);
+                    injected = true;
+                    i += len;
                 }
-                SendBatch(batch);
-                injected = true;
-                i += len;
+            } finally {
+                if (injected) NoteMutation();
             }
-            if (injected) NoteMutation();
         } else if(op=="scroll") {
             GetCursorPos(out var cursor); Target(WindowFromPoint(cursor));
             Wheel(p.GetProperty("deltaX").GetDouble(),true); Wheel(-p.GetProperty("deltaY").GetDouble(),false);

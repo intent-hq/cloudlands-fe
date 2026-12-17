@@ -222,13 +222,37 @@ guard case .full(let id1) = full1 else { preconditionFailure("Expected initial f
 // Identical frame with diffFrom -> unchanged, same frameId
 let unchanged = differ.recordAndDiff(displayId: "1", width: w, height: h, cols: h1.cols, rows: h1.rows, hashes: h1.hashes, diffFrom: id1)
 precondition(unchanged == .unchanged(frameId: id1, diffOf: id1), "Identical frame must return unchanged")
-// Idle-silent stream returns nil on identical frame
-precondition(differ.recordStreamFrame(displayId: "1", width: w, height: h, cols: h1.cols, rows: h1.rows, hashes: h1.hashes) == nil, "Stream must stay silent on unchanged frame")
+// Uncommitted stream candidate does not silence next stream tick
+let droppedCandidate = differ.prepareStreamCandidate(displayId: "1", width: w, height: h, cols: h1.cols, rows: h1.rows, hashes: h1.hashes)
+precondition(droppedCandidate != nil, "Initial stream frame produces candidate")
+let retryCandidate = differ.prepareStreamCandidate(displayId: "1", width: w, height: h, cols: h1.cols, rows: h1.rows, hashes: h1.hashes)
+precondition(retryCandidate != nil, "Dropped/uncommitted stream candidate must not silence subsequent ticks")
+differ.commitStreamCandidate(retryCandidate!)
+precondition(differ.prepareStreamCandidate(displayId: "1", width: w, height: h, cols: h1.cols, rows: h1.rows, hashes: h1.hashes) == nil, "Committed identical stream frame must stay silent")
 // Mutate a single pixel in tile (4, 3) -> padded dirty rect covers tiles [3..5] x [2..4] = (96, 64, 96, 96)
 buf[(3 * 32 + 4) * bpr + (4 * 32 + 4) * 4] = 200
 let h2 = buf.withUnsafeBufferPointer { ptr in
     TileGridDiffer.hashTiles(bytes: ptr.baseAddress!, width: w, height: h, bytesPerRow: bpr, tileSize: 32)
 }
+// Background stream committing h2 must NOT cause diffFrom:"latest" to falsely return unchanged!
+let streamH2 = differ.prepareStreamCandidate(displayId: "1", width: w, height: h, cols: h2.cols, rows: h2.rows, hashes: h2.hashes)!
+differ.commitStreamCandidate(streamH2)
+// Explicit diffFrom pointing to committed stream frameId resolves cleanly (unchanged vs streamH2).
+let explicitStreamDiff = differ.recordAndDiff(displayId: "1", width: w, height: h, cols: h2.cols, rows: h2.rows, hashes: h2.hashes, diffFrom: streamH2.frameId, diffMode: "auto")
+precondition(explicitStreamDiff == .unchanged(frameId: streamH2.frameId, diffOf: streamH2.frameId), "Explicit diffFrom must resolve against committed streamHistory")
+// Reset capture check with fresh differ so diffFrom:"latest" proves isolation from streamHistory:
+var isolated = TileGridDiffer(maxHistory: 3, tileSize: 32)
+guard case .full(_) = isolated.recordAndDiff(displayId: "1", width: w, height: h, cols: h1.cols, rows: h1.rows, hashes: h1.hashes, diffFrom: nil) else {
+    preconditionFailure("Expected full frame")
+}
+let bgCand = isolated.prepareStreamCandidate(displayId: "1", width: w, height: h, cols: h2.cols, rows: h2.rows, hashes: h2.hashes)!
+isolated.commitStreamCandidate(bgCand)
+let latestAfterBg = isolated.recordAndDiff(displayId: "1", width: w, height: h, cols: h2.cols, rows: h2.rows, hashes: h2.hashes, diffFrom: "latest", diffMode: "auto")
+guard case .cropped(_, _, let latestRect, _) = latestAfterBg else {
+    preconditionFailure("Background stream must not mask diffFrom:latest changes, got \(latestAfterBg)")
+}
+precondition(latestRect == TileRect(x: 96, y: 64, width: 96, height: 96))
+
 let cropped = differ.recordAndDiff(displayId: "1", width: w, height: h, cols: h2.cols, rows: h2.rows, hashes: h2.hashes, diffFrom: id1, diffMode: "auto")
 guard case .cropped(let id2, let diffOf2, let rect2, let ratio2) = cropped else {
     preconditionFailure("Expected cropped diff outcome, got \(cropped)")
@@ -252,23 +276,35 @@ guard case .fallback(let id3, let bigBase, let bigReason, _, let bigRatio) = big
     preconditionFailure("Expected area_threshold fallback")
 }
 precondition(id3 != id2 && bigBase == id1 && bigReason == "area_threshold" && (bigRatio ?? 0) >= TileGridDiffer.areaThreshold)
-// Evict id1 by pushing one more unique frame (maxHistory = 3 keeps id2, id3, id4)
+// Evict id1 by pushing one more unique capture (maxHistory = 3 keeps id2, id3, id4)
 bufBig[4 * bpr + 4 * 4] = 77
 let h4 = bufBig.withUnsafeBufferPointer { ptr in
     TileGridDiffer.hashTiles(bytes: ptr.baseAddress!, width: w, height: h, bytesPerRow: bpr, tileSize: 32)
 }
-let stream4 = differ.recordStreamFrame(displayId: "1", width: w, height: h, cols: h4.cols, rows: h4.rows, hashes: h4.hashes)
+let stream4 = differ.prepareStreamCandidate(displayId: "1", width: w, height: h, cols: h4.cols, rows: h4.rows, hashes: h4.hashes)
 precondition(stream4 != nil && stream4!.changedRect != nil && stream4!.changedRatio > 0)
-let stale = differ.recordAndDiff(displayId: "1", width: w, height: h, cols: h4.cols, rows: h4.rows, hashes: h4.hashes, diffFrom: id1)
+differ.commitStreamCandidate(stream4!)
+// Stream commit must NOT have evicted id1 from captureHistory!
+let stillPresent = differ.recordAndDiff(displayId: "1", width: w, height: h, cols: h4.cols, rows: h4.rows, hashes: h4.hashes, diffFrom: id1)
+guard case .fallback(_, let stillBase, let stillReason, _, _) = stillPresent else {
+    preconditionFailure("Stream commits must not evict captureHistory bases")
+}
+precondition(stillBase == id1 && stillReason == "area_threshold")
+// Now capture one more unique frame to evict id1 from captureHistory (maxHistory = 3).
+bufBig[8 * bpr + 8 * 4] = 33
+let h5 = bufBig.withUnsafeBufferPointer { ptr in
+    TileGridDiffer.hashTiles(bytes: ptr.baseAddress!, width: w, height: h, bytesPerRow: bpr, tileSize: 32)
+}
+let stale = differ.recordAndDiff(displayId: "1", width: w, height: h, cols: h5.cols, rows: h5.rows, hashes: h5.hashes, diffFrom: id1)
 guard case .fallback(_, _, let staleReason, nil, nil) = stale else {
-    preconditionFailure("Expected stale_base fallback after eviction")
+    preconditionFailure("Expected stale_base fallback after captureHistory eviction")
 }
 precondition(staleReason == "stale_base")
-// clear() resets history so previous frameIds become stale_base
+// clear() resets both histories so previous frameIds become stale_base
 differ.clear()
 let afterClear = differ.recordAndDiff(displayId: "1", width: w, height: h, cols: h4.cols, rows: h4.rows, hashes: h4.hashes, diffFrom: id3)
 guard case .fallback(_, _, let clearReason, nil, nil) = afterClear else {
     preconditionFailure("Expected stale_base after clear()")
 }
 precondition(clearReason == "stale_base")
-print("PASS: TileGridDiffer hashing, unchanged, padded dirty-rect crops, skip/area_threshold/stale_base fallbacks, ring eviction, clear, and idle-silent stream")
+print("PASS: TileGridDiffer separated capture/stream histories, commit-on-write, unchanged, padded dirty-rect crops, skip/area_threshold/stale_base fallbacks, ring eviction, clear, and idle-silent stream")
