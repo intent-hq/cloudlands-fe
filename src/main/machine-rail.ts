@@ -307,7 +307,48 @@ export function updateBenchRemoteRow(
     pushFrameBench(frame);
   }
 }
-const benchRemotePending = new Set<string>();
+// Track removals during each list request so an older reply cannot undo them.
+const benchRemotePending = new Map<string, Set<string>>();
+
+export function handleBenchWorkspaceEvent(
+  id: string,
+  notification: { method: string; params?: unknown },
+) {
+  if (notification.method !== 'events.event') return;
+  const event = (
+    notification.params as
+      | {
+          event?: {
+            type?: string;
+            data?: { workspaceId?: unknown; changes?: { archived?: boolean; retired?: boolean } };
+          };
+        }
+      | undefined
+  )?.event;
+  const changes = event?.data?.changes;
+  if (
+    event?.type !== 'workspace:deleted' &&
+    event?.type !== 'workspace:retired' &&
+    !(
+      event?.type === 'workspace:updated' &&
+      (changes?.archived === true || changes?.retired === true)
+    )
+  )
+    return;
+  const workspaceId = event.data?.workspaceId;
+  if (typeof workspaceId !== 'string') return;
+  benchRemotePending.get(id)?.add(workspaceId);
+  const keep = (row: BenchSidebarRow) => row.id !== workspaceId;
+  const cached = benchRemoteCache.get(id);
+  if (cached) cached.rows = cached.rows.filter(keep);
+  for (const frame of getAppWindows()) {
+    if (frame.isDestroyed() || !hasWorkspaceSidebar(frame)) continue;
+    const view = viewsOf(frame).get(id)?.webContents;
+    const report = view && benchReports.get(view);
+    if (view && report) benchReports.set(view, { ...report, rows: report.rows.filter(keep) });
+    pushFrameBench(frame);
+  }
+}
 const benchRemoteUnavailable = new Map<string, string>();
 const benchPollTimers = new WeakMap<BrowserWindowType, ReturnType<typeof setInterval>>();
 const BENCH_REMOTE_TTL_MS = 60_000;
@@ -655,11 +696,13 @@ function buildFrameBenchSnapshot(
     if (seenConnections.has(connection.id)) continue;
     const label = connectionDisplayLabel(connection);
     const live = liveByConnection.get(connection.id);
-    if (live) {
+    // A retained renderer may be asleep. For background hosts the latest
+    // successful list owns membership, including an empty result.
+    const cached = benchRemoteCache.get(connection.id);
+    if (live && (connection.id === shownConnectionId || !cached)) {
       pushRows(connection.id, live.rows, live.hostLabel || label);
       continue;
     }
-    const cached = benchRemoteCache.get(connection.id);
     if (cached) pushRows(connection.id, cached.rows, cached.host || label);
   }
   if (activeReport && !seenConnections.has(shownConnectionId)) {
@@ -736,18 +779,21 @@ function refreshBenchRemoteHosts(window: BrowserWindowType, force = false): void
         if (existing && now - existing.updatedAt < BENCH_REMOTE_TTL_MS) continue;
         if (existing && existing.retryAfter > now) continue;
       }
-      benchRemotePending.add(connection.id);
+      const removed = new Set<string>();
+      benchRemotePending.set(connection.id, removed);
       const label = connectionDisplayLabel(connection);
       const summaryOnly = !existing?.rows.length;
       void fetchWorkspaces(sender, connection.id, summaryOnly)
         .then((rawRows) => {
           benchRemoteUnavailable.delete(connection.id);
-          const rows: BenchSidebarRow[] = rawRows.map((row) => ({
-            ...row,
-            connection: connection.id,
-            host: label,
-            pinned: row.label === 'pinned',
-          }));
+          const rows: BenchSidebarRow[] = rawRows
+            .filter((row) => !removed.has(row.id))
+            .map((row) => ({
+              ...row,
+              connection: connection.id,
+              host: label,
+              pinned: row.label === 'pinned',
+            }));
           benchRemoteCache.set(connection.id, {
             rows,
             host: label,
@@ -2273,7 +2319,10 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         };
         benchReports.set(event.sender, normalized);
         deliverAssistant(window, event.sender);
-        if (normalized.connectionId) {
+        if (
+          normalized.connectionId &&
+          normalized.connectionId === readWindowRail(window).selectedId
+        ) {
           benchRemoteCache.set(normalized.connectionId, {
             rows: normalized.rows.map((row) => ({
               ...row,

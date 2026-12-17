@@ -198,6 +198,7 @@ import {
   coalesceMachineToLocal,
   loadMachineRailEnabled,
   openInvitedMachineInWindow,
+  handleBenchWorkspaceEvent,
   registerMachineRailHandlers,
   removeMachineFromAllRails,
   selectMachineInFrame,
@@ -544,7 +545,7 @@ describe('a frame open on the local machine', () => {
           guestConnectedIds: [],
           updatingIds: [],
         }),
-        fetchBenchWorkspaces: async () => [row('remote')],
+        fetchBenchWorkspaces: async (_, id) => (id === 'b' ? [row('remote')] : [row('home')]),
       });
       await invoke(RAIL.SET_DESKTOP_VIEW, local());
       const report = {
@@ -608,6 +609,44 @@ describe('a frame open on the local machine', () => {
         inboxCount: 0,
       });
       expect(await snapshot()).toMatchObject({ principalId: 'next', rows: [{ id: 'home' }] });
+      const retained = {
+        ...report,
+        connectionId: 'b',
+        hostLabel: 'B',
+        isLocalHost: false,
+        rows: ['remote', 'archived', 'missed'].map((id) => ({
+          ...row(id),
+          connection: 'b',
+          host: 'B',
+          pinned: false,
+        })),
+      };
+      await invoke(RAIL.BENCH_REPORT, remote, retained);
+      await invoke(RAIL.SELECT, local(), { id: 'local' });
+      await invoke(RAIL.SHOWN, local());
+      await vi.advanceTimersByTimeAsync(4100);
+      handleBenchWorkspaceEvent('b', {
+        method: 'events.event',
+        params: {
+          event: {
+            type: 'workspace:updated',
+            data: { workspaceId: 'archived', changes: { archived: true } },
+          },
+        },
+      });
+      await invoke(RAIL.BENCH_REPORT, remote, retained);
+      expect(await snapshot()).toMatchObject({
+        rows: [{ id: 'home' }, { id: 'remote' }, { id: 'missed' }],
+      });
+      await vi.advanceTimersByTimeAsync(61000);
+      expect(await snapshot()).toMatchObject(stable);
+      handleBenchWorkspaceEvent('b', {
+        method: 'events.event',
+        params: {
+          event: { type: 'workspace:deleted', data: { workspaceId: 'remote' } },
+        },
+      });
+      expect(await snapshot()).toMatchObject({ rows: [{ id: 'home' }] });
     } finally {
       setCustomViewsEnabled(false);
     }
