@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.481.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.481.3...v2.481.4) (2026-12-17)
+
+
+### 🐛 Bug Fixes
+
+* remove archived remote workspaces from the Bench sidebar ([#5985](https://github.com/intent-hq/cloudlands-fe/issues/5985)) ([62d366c](https://github.com/intent-hq/cloudlands-fe/commit/62d366c90be213e0fbdc7aa759004f4c6c5e47ca))
+
 ## [2.481.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.481.2...v2.481.3) (2026-12-17)
 
 
