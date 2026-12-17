@@ -6,7 +6,9 @@ import { stampWindowWithBackend } from '../../../main/window-backend';
 import { registerDesktopOverlayWindow } from '../../../shared/main/desktop-overlay-window';
 import {
   focusDesktopOwningWindow,
+  hideIntentWindowsForDesktopControl,
   openDesktopControllingAgent,
+  unhideIntentWindows,
 } from './desktop-overlay-navigation';
 
 import type { DesktopLocalSession, DesktopOverlay } from './desktop-executor';
@@ -26,6 +28,8 @@ interface OverlayWindow {
  * a few seconds to land.
  */
 export const DESKTOP_AGENT_SWITCH_GRACE_MS = 5_000;
+/** OS blur delivered right after hiding Intent's own windows is not a user app switch. */
+export const DESKTOP_HIDE_BLUR_GRACE_MS = 500;
 
 /** Whether control should hand the desktop back to Intent when it ends. */
 interface FocusTrack {
@@ -37,6 +41,7 @@ interface FocusTrack {
   blurPending: boolean;
   agentInputs: number;
   lastAgentInput: number;
+  ignoreBlurUntil: number;
 }
 
 interface ActiveOverlay {
@@ -45,6 +50,7 @@ interface ActiveOverlay {
   stop: () => void;
   invalidate: (reason: DesktopEndReason) => void;
   windows: OverlayWindow[];
+  hiddenWindows: BrowserWindow[];
   cleanup: (() => void)[];
 }
 
@@ -61,6 +67,8 @@ export class DesktopControlOverlay implements DesktopOverlay {
       platform?: NodeJS.Platform;
       navigate?: typeof openDesktopControllingAgent;
       refocus?: typeof focusDesktopOwningWindow;
+      hideWindows?: typeof hideIntentWindowsForDesktopControl;
+      unhideWindows?: typeof unhideIntentWindows;
       /**
        * Optional native check: did the user, not the agent, change the
        * frontmost app during the session? `undefined` means it cannot tell.
@@ -75,6 +83,10 @@ export class DesktopControlOverlay implements DesktopOverlay {
     invalidate: (reason: DesktopEndReason) => void,
   ): Promise<void> {
     if (this.active) throw new Error('Desktop overlay is already active');
+    if (this.ended) {
+      this.unhideEntry(this.ended);
+      this.ended = undefined;
+    }
     const platform = this.options.platform ?? process.platform;
     if (platform !== 'darwin' && platform !== 'win32')
       throw new Error('Desktop overlay is unsupported on this platform');
@@ -86,10 +98,12 @@ export class DesktopControlOverlay implements DesktopOverlay {
         blurPending: false,
         agentInputs: 0,
         lastAgentInput: -Infinity,
+        ignoreBlurUntil: -Infinity,
       },
       stop,
       invalidate,
       windows: [],
+      hiddenWindows: [],
       cleanup: [],
     };
     this.active = entry;
@@ -104,7 +118,7 @@ export class DesktopControlOverlay implements DesktopOverlay {
     powerMonitor.on('suspend', screenLocked);
     let blurCheck: ReturnType<typeof setTimeout> | undefined;
     const windowBlurred = () => {
-      if (this.agentActing(entry)) return;
+      if (this.agentActing(entry) || Date.now() < entry.focus.ignoreBlurUntil) return;
       // Blur also fires when focus moves between Intent windows; only a blur
       // that leaves no Intent window focused is an app switch.
       clearTimeout(blurCheck);
@@ -158,6 +172,23 @@ export class DesktopControlOverlay implements DesktopOverlay {
         window.showInactive();
         if (!window.isVisible()) throw new Error('Desktop overlay could not be shown');
       }
+      const focusedBeforeHide = intentFocused();
+      entry.focus.ignoreBlurUntil = Date.now() + DESKTOP_HIDE_BLUR_GRACE_MS;
+      try {
+        entry.hiddenWindows = (this.options.hideWindows ?? hideIntentWindowsForDesktopControl)(
+          platform,
+        );
+      } catch {
+        // Hiding Intent windows is best-effort; never fail desktop control startup over it.
+      }
+      if (entry.hiddenWindows.length > 0) {
+        if (focusedBeforeHide) {
+          clearTimeout(blurCheck);
+          entry.focus.blurPending = false;
+        }
+      } else {
+        entry.focus.ignoreBlurUntil = -Infinity;
+      }
     } catch (error) {
       this.cancel(entry, 'executor_failed');
       // Window creation can fail synchronously after earlier windows began loading.
@@ -203,7 +234,10 @@ export class DesktopControlOverlay implements DesktopOverlay {
     stampWindowWithBackend(window, entry.identity.backendId);
     window.setAlwaysOnTop(true, 'screen-saver');
     if (platform === 'darwin')
-      window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      window.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
     window.setIgnoreMouseEvents(true, { forward: kind === 'controls' });
     // Defense in depth only on macOS: the native ScreenCaptureKit filter MUST
     // exclude excludedWindows(). On Windows the native helper verifies WDA + DWM.
@@ -247,8 +281,9 @@ export class DesktopControlOverlay implements DesktopOverlay {
       };
       const onNavigate = (event: IpcMainEvent) => {
         if (kind !== 'controls' || !authorized(event)) return;
-        void (this.options.navigate ?? openDesktopControllingAgent)(entry.identity).catch(() =>
-          this.cancel(entry, 'executor_failed'),
+        this.unhideEntry(entry);
+        void (this.options.navigate ?? openDesktopControllingAgent)(entry.identity, platform).catch(
+          () => this.cancel(entry, 'executor_failed'),
         );
       };
       const onInteractive = (event: IpcMainEvent, interactive: unknown) => {
@@ -304,12 +339,16 @@ export class DesktopControlOverlay implements DesktopOverlay {
     const { startedFocused, userSwitched, blurPending } = entry.focus;
     // Teardown cancelled any pending blur check; with no Intent window focused
     // now, that blur was the user's own app switch.
-    if (!startedFocused || userSwitched || blurPending || intentFocused()) return;
-    const check = this.options.userSwitchedForeground;
-    if (check) {
-      const switched = await check(entry.identity).catch(() => undefined);
-      if (switched === true || intentFocused()) return;
+    let shouldRefocus = startedFocused && !userSwitched && !blurPending && !intentFocused();
+    if (shouldRefocus) {
+      const check = this.options.userSwitchedForeground;
+      if (check) {
+        const switched = await check(entry.identity).catch(() => undefined);
+        if (switched === true || intentFocused()) shouldRefocus = false;
+      }
     }
+    this.unhideEntry(entry);
+    if (!shouldRefocus) return;
     try {
       (this.options.refocus ?? focusDesktopOwningWindow)(
         entry.identity,
@@ -317,6 +356,29 @@ export class DesktopControlOverlay implements DesktopOverlay {
       );
     } catch {
       // Refocus is a courtesy; it must never turn a clean end into a failure.
+    }
+  }
+
+  unhideWindows(sessionId: string): void {
+    const entry =
+      this.ended?.identity.sessionId === sessionId
+        ? this.ended
+        : this.active?.identity.sessionId === sessionId
+          ? this.active
+          : undefined;
+    if (!entry) return;
+    if (this.ended === entry) this.ended = undefined;
+    this.unhideEntry(entry);
+  }
+
+  private unhideEntry(entry: ActiveOverlay): void {
+    const windows = entry.hiddenWindows;
+    if (!windows.length) return;
+    entry.hiddenWindows = [];
+    try {
+      (this.options.unhideWindows ?? unhideIntentWindows)(windows);
+    } catch {
+      // Restoring windows is best-effort; never turn teardown into a failure.
     }
   }
 

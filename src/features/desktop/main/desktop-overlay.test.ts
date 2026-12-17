@@ -70,10 +70,16 @@ vi.mock('electron', async () => {
 vi.mock('./desktop-overlay-navigation', () => ({
   openDesktopControllingAgent: vi.fn(),
   focusDesktopOwningWindow: vi.fn(),
+  hideIntentWindowsForDesktopControl: vi.fn(() => []),
+  unhideIntentWindows: vi.fn(),
 }));
 vi.mock('../../../main/window-backend', () => ({ stampWindowWithBackend: vi.fn() }));
 import { app, ipcMain, powerMonitor, screen } from 'electron';
-import { DESKTOP_AGENT_SWITCH_GRACE_MS, DesktopControlOverlay } from './desktop-overlay';
+import {
+  DESKTOP_AGENT_SWITCH_GRACE_MS,
+  DESKTOP_HIDE_BLUR_GRACE_MS,
+  DesktopControlOverlay,
+} from './desktop-overlay';
 import { DesktopNativeAdapter } from './desktop-native';
 import { DesktopExecutor, type DesktopNative } from './desktop-executor';
 import type { DesktopEndReason } from '../../../shared/types/desktop';
@@ -168,6 +174,7 @@ describe('desktop overlay native lifecycle', () => {
         if (platform === 'darwin')
           expect(window.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, {
             visibleOnFullScreen: true,
+            skipTransformProcessType: true,
           });
         else expect(window.setVisibleOnAllWorkspaces).not.toHaveBeenCalled();
       }
@@ -188,7 +195,7 @@ describe('desktop overlay native lifecycle', () => {
     send(controls, 'interactive', false);
     expect(controls.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
     send(controls, 'open-agent');
-    expect(navigate).toHaveBeenCalledWith(session);
+    expect(navigate).toHaveBeenCalledWith(session, 'darwin');
   });
 
   it('stops locally before destroying windows without any network dependency', async () => {
@@ -681,5 +688,128 @@ describe('desktop overlay hands focus back to Intent', () => {
     await overlay.deactivate(session.sessionId);
     await expect(overlay.restoreFocus(session.sessionId)).resolves.toBeUndefined();
     expect(mocks.windows.every((w) => w.dead)).toBe(true);
+  });
+});
+
+describe('desktop overlay hides Intent windows on start and unhides on end', () => {
+  const intentWindow = { isDestroyed: () => false };
+  const hiddenPair = [{ id: 'w1' }, { id: 'w2' }] as any[];
+
+  it('ignores synchronous and immediate blur caused by hiding Intent windows at start and unhides + refocuses on end', async () => {
+    const hideWindows = vi.fn(() => {
+      // Electron emits browser-window-blur synchronously inside window.hide().
+      mocks.focused = null;
+      app.emit('browser-window-blur');
+      return hiddenPair;
+    });
+    const unhideWindows = vi.fn();
+    overlay = new DesktopControlOverlay({
+      url: 'app://workspaces/desktop-overlay',
+      preload: '/preload.js',
+      platform: 'darwin',
+      navigate,
+      refocus,
+      hideWindows,
+      unhideWindows,
+    });
+    mocks.focused = intentWindow;
+    await activate();
+    expect(hideWindows).toHaveBeenCalledExactlyOnceWith('darwin');
+    // Also ignore an async follow-up blur inside the grace window.
+    app.emit('browser-window-blur');
+    vi.advanceTimersByTime(DESKTOP_HIDE_BLUR_GRACE_MS + 100);
+    await overlay.deactivate(session.sessionId);
+    expect(unhideWindows).not.toHaveBeenCalled();
+    await overlay.restoreFocus(session.sessionId);
+    expect(unhideWindows).toHaveBeenCalledExactlyOnceWith(hiddenPair);
+    expect(refocus).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['Intent was not focused at start', false, false],
+    ['user switched apps natively', true, true],
+  ])(
+    'still unhides hidden windows without stealing focus when %s',
+    async (_name, focused, switched) => {
+      const hideWindows = vi.fn(() => hiddenPair);
+      const unhideWindows = vi.fn();
+      overlay = new DesktopControlOverlay({
+        url: 'app://workspaces/desktop-overlay',
+        preload: '/preload.js',
+        platform: 'darwin',
+        navigate,
+        refocus,
+        hideWindows,
+        unhideWindows,
+        userSwitchedForeground: vi.fn().mockResolvedValue(switched),
+      });
+      mocks.focused = focused ? intentWindow : null;
+      await activate();
+      mocks.focused = null;
+      await overlay.deactivate(session.sessionId);
+      await overlay.restoreFocus(session.sessionId);
+      expect(unhideWindows).toHaveBeenCalledExactlyOnceWith(hiddenPair);
+      expect(refocus).not.toHaveBeenCalled();
+    },
+  );
+
+  it('unhides hidden windows immediately when the user clicks Open Agent', async () => {
+    const hideWindows = vi.fn(() => hiddenPair);
+    const unhideWindows = vi.fn();
+    overlay = new DesktopControlOverlay({
+      url: 'app://workspaces/desktop-overlay',
+      preload: '/preload.js',
+      platform: 'darwin',
+      navigate,
+      refocus,
+      hideWindows,
+      unhideWindows,
+    });
+    await activate();
+    send(
+      mocks.windows.find((w) => w.url.endsWith('controls')),
+      'open-agent',
+    );
+    expect(unhideWindows).toHaveBeenCalledExactlyOnceWith(hiddenPair);
+    expect(navigate).toHaveBeenCalledWith(session, 'darwin');
+    await overlay.deactivate(session.sessionId);
+    await overlay.restoreFocus(session.sessionId);
+    expect(unhideWindows).toHaveBeenCalledOnce();
+  });
+
+  it('unhides without refocusing when unhideWindows is called after cleanup failure', async () => {
+    const hideWindows = vi.fn(() => hiddenPair);
+    const unhideWindows = vi.fn();
+    overlay = new DesktopControlOverlay({
+      url: 'app://workspaces/desktop-overlay',
+      preload: '/preload.js',
+      platform: 'darwin',
+      navigate,
+      refocus,
+      hideWindows,
+      unhideWindows,
+    });
+    mocks.focused = intentWindow;
+    await activate();
+    mocks.focused = null;
+    await overlay.deactivate(session.sessionId);
+    overlay.unhideWindows('wrong-session');
+    expect(unhideWindows).not.toHaveBeenCalled();
+    overlay.unhideWindows(session.sessionId);
+    expect(unhideWindows).toHaveBeenCalledExactlyOnceWith(hiddenPair);
+    expect(refocus).not.toHaveBeenCalled();
+  });
+
+  it('does not hide Intent windows if overlay startup fails', async () => {
+    const hideWindows = vi.fn(() => hiddenPair);
+    overlay = new DesktopControlOverlay({
+      url: 'app://workspaces/desktop-overlay',
+      preload: '/preload.js',
+      platform: 'darwin',
+      hideWindows,
+    });
+    mocks.failLoad = true;
+    await expect(overlay.activate(session, stop, invalidate)).rejects.toThrow('failed to load');
+    expect(hideWindows).not.toHaveBeenCalled();
   });
 });

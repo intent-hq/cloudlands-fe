@@ -3,10 +3,16 @@ const mocks = vi.hoisted(() => ({
   windows: [] as any[],
   create: vi.fn(),
   focus: vi.fn(),
+  show: vi.fn(),
   showRailMachine: vi.fn((_backendId: string): any => null),
+  overlayWindows: new WeakSet<object>(),
+  dockWindows: new WeakSet<object>(),
+  dockAnnotationWindows: new WeakSet<object>(),
+  dockCaptureEditorWindows: new WeakSet<object>(),
+  offscreenWindows: new WeakSet<object>(),
 }));
 vi.mock('electron', () => ({
-  app: { focus: mocks.focus },
+  app: { focus: mocks.focus, show: mocks.show },
   BrowserWindow: { getAllWindows: () => mocks.windows },
   screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }) },
 }));
@@ -18,23 +24,59 @@ vi.mock('../../../main/frames', () => ({
 }));
 vi.mock('../../../main/window', () => ({ createWindowForSession: mocks.create }));
 vi.mock('../../../main/machine-rail-state', () => ({ showRailMachine: mocks.showRailMachine }));
+vi.mock('../../../shared/main/desktop-overlay-window', () => ({
+  isDesktopOverlayWindow: (window: any) => mocks.overlayWindows.has(window),
+}));
+vi.mock('../../../main/dock-window', () => ({
+  isDockWindow: (window: any) => mocks.dockWindows.has(window),
+}));
+vi.mock('../../../main/dock-annotation-identity', () => ({
+  isDockAnnotationWindow: (window: any) => mocks.dockAnnotationWindows.has(window),
+}));
+vi.mock('../../../main/dock-capture-editor-identity', () => ({
+  isDockCaptureEditorWindow: (window: any) => mocks.dockCaptureEditorWindows.has(window),
+}));
+vi.mock('../../../main/offscreen-window', () => ({
+  isOffscreenWindow: (window: any) => mocks.offscreenWindows.has(window),
+}));
 import {
   focusDesktopOwningWindow,
+  hideIntentWindowsForDesktopControl,
   openDesktopControllingAgent,
+  unhideIntentWindows,
 } from './desktop-overlay-navigation';
 
-function window(backend: string, path: string) {
+function window(
+  backend: string,
+  path: string,
+  opts: { visible?: boolean; minimized?: boolean; fullScreen?: boolean; destroyed?: boolean } = {},
+) {
+  let visible = opts.visible ?? true;
+  let destroyed = opts.destroyed ?? false;
   return {
     backend,
     url: `app://workspaces${path}`,
-    isDestroyed: () => false,
-    isMinimized: () => true,
+    isDestroyed: () => destroyed,
+    isVisible: () => visible,
+    isMinimized: () => opts.minimized ?? true,
+    isFullScreen: () => opts.fullScreen ?? false,
     restore: vi.fn(),
-    show: vi.fn(),
+    hide: vi.fn(() => {
+      visible = false;
+    }),
+    show: vi.fn(() => {
+      visible = true;
+    }),
+    showInactive: vi.fn(() => {
+      visible = true;
+    }),
     focus: vi.fn(),
+    markDestroyed() {
+      destroyed = true;
+    },
     webContents: {
       getURL: () => `app://workspaces${path}`,
-      isDestroyed: () => false,
+      isDestroyed: () => destroyed,
       isLoadingMainFrame: () => false,
       send: vi.fn(),
     },
@@ -45,6 +87,7 @@ beforeEach(() => {
   mocks.windows.length = 0;
   mocks.create.mockReset();
   mocks.focus.mockReset();
+  mocks.show.mockReset();
   mocks.showRailMachine.mockReset().mockReturnValue(null);
 });
 
@@ -111,6 +154,7 @@ it('refocuses the owning workspace window without navigating, stealing focus on 
   mocks.windows.push(window('remote-b', '/workspace/space%2F%23a'), other, target);
   expect(focusDesktopOwningWindow(identity, 'darwin')).toBe(true);
   expect(target.restore).toHaveBeenCalledOnce();
+  expect(mocks.show).toHaveBeenCalledOnce();
   expect(mocks.focus).toHaveBeenCalledWith({ steal: true });
   expect(target.show).toHaveBeenCalledOnce();
   expect(target.focus).toHaveBeenCalledOnce();
@@ -121,6 +165,7 @@ it('refocuses without app-level focus stealing on Windows', () => {
   const target = window('remote-a', '/workspace/space%2F%23a');
   mocks.windows.push(target);
   expect(focusDesktopOwningWindow(identity, 'win32')).toBe(true);
+  expect(mocks.show).not.toHaveBeenCalled();
   expect(mocks.focus).not.toHaveBeenCalled();
   expect(target.focus).toHaveBeenCalledOnce();
 });
@@ -179,4 +224,84 @@ it('opens a window of its own when the rail machine does not start in time', asy
     false,
     'remote-a',
   );
+});
+
+it('calls app.show and app.focus on macOS when opening the controlling agent', async () => {
+  const target = window('remote-a', '/workspace/space%2F%23a');
+  mocks.windows.push(target);
+  await openDesktopControllingAgent(identity, 'darwin');
+  expect(mocks.show).toHaveBeenCalledOnce();
+  expect(mocks.focus).toHaveBeenCalledWith({ steal: true });
+  expect(target.show).toHaveBeenCalledOnce();
+  expect(target.focus).toHaveBeenCalledOnce();
+});
+
+it('hides only visible non-minimized non-fullscreen app windows and skips overlays, dock, and offscreen windows', () => {
+  const main = window('remote-a', '/workspace/a', { visible: true, minimized: false });
+  const secondary = window('remote-b', '/workspace/b', { visible: true, minimized: false });
+  const alreadyHidden = window('remote-a', '/workspace/c', { visible: false, minimized: false });
+  const minimized = window('remote-a', '/workspace/d', { visible: true, minimized: true });
+  const fullScreen = window('remote-a', '/workspace/e', {
+    visible: true,
+    minimized: false,
+    fullScreen: true,
+  });
+  const overlay = window('remote-a', '/desktop-overlay?kind=controls', {
+    visible: true,
+    minimized: false,
+  });
+  const dock = window('remote-a', '/dock', { visible: true, minimized: false });
+  const dockAnnotation = window('remote-a', '/dock-annotation', {
+    visible: true,
+    minimized: false,
+  });
+  const dockCapture = window('remote-a', '/dock-capture', { visible: true, minimized: false });
+  const offscreen = window('remote-a', '/offscreen', { visible: true, minimized: false });
+  mocks.overlayWindows.add(overlay);
+  mocks.dockWindows.add(dock);
+  mocks.dockAnnotationWindows.add(dockAnnotation);
+  mocks.dockCaptureEditorWindows.add(dockCapture);
+  mocks.offscreenWindows.add(offscreen);
+  mocks.windows.push(
+    main,
+    secondary,
+    alreadyHidden,
+    minimized,
+    fullScreen,
+    overlay,
+    dock,
+    dockAnnotation,
+    dockCapture,
+    offscreen,
+  );
+
+  const hidden = hideIntentWindowsForDesktopControl('darwin');
+  expect(hidden).toEqual([main, secondary]);
+  expect(main.hide).toHaveBeenCalledOnce();
+  expect(secondary.hide).toHaveBeenCalledOnce();
+  for (const skipped of [
+    alreadyHidden,
+    minimized,
+    fullScreen,
+    overlay,
+    dock,
+    dockAnnotation,
+    dockCapture,
+    offscreen,
+  ]) {
+    expect(skipped.hide).not.toHaveBeenCalled();
+  }
+});
+
+it('unhides still-hidden windows with showInactive and skips destroyed or already-visible ones', () => {
+  const stillHidden = window('remote-a', '/workspace/a', { visible: false, minimized: false });
+  const alreadyVisible = window('remote-a', '/workspace/b', { visible: true, minimized: false });
+  const destroyed = window('remote-a', '/workspace/c', { visible: false, minimized: false });
+  destroyed.markDestroyed();
+
+  unhideIntentWindows([stillHidden, alreadyVisible, destroyed] as any);
+  expect(stillHidden.showInactive).toHaveBeenCalledOnce();
+  expect(stillHidden.focus).not.toHaveBeenCalled();
+  expect(alreadyVisible.showInactive).not.toHaveBeenCalled();
+  expect(destroyed.showInactive).not.toHaveBeenCalled();
 });

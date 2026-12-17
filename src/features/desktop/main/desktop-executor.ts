@@ -55,6 +55,8 @@ export interface DesktopOverlay {
   agentInput(sessionId: string, active: boolean): void;
   /** Hand focus back after native cleanup confirmed no agent input remains queued. */
   restoreFocus(sessionId: string): Promise<void>;
+  /** Unhide Intent windows without stealing focus when native cleanup could not be confirmed. */
+  unhideWindows?(sessionId: string): void;
   excludedWindows(): string[];
 }
 /** Throws `desktop-target-mismatch` when a targeted window is not ready; may return the verified target PID. */
@@ -1631,6 +1633,7 @@ export class DesktopExecutor {
       // redirect an already-written key or text step into Intent.
       if (results[0].status === 'fulfilled')
         void this.overlay.restoreFocus(s.request.sessionId).catch(() => {});
+      else this.overlay.unhideWindows?.(s.request.sessionId);
       if (
         (report === true || (report === 'cleanup_failure' && cleanupFailed)) &&
         reason !== 'disconnected'

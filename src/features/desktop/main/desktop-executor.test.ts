@@ -71,6 +71,7 @@ function setup() {
     pulse: vi.fn(),
     agentInput: vi.fn(),
     restoreFocus: vi.fn(async () => {}),
+    unhideWindows: vi.fn(),
     excludedWindows: () => ['123'],
   };
   const reports: DesktopStopReports = {
@@ -1315,12 +1316,13 @@ describe('desktop focus hand-back ordering', () => {
     await ending;
     expect(t.overlay.restoreFocus).toHaveBeenCalledExactlyOnceWith('session');
   });
-  it('skips the refocus when native cleanup cannot be confirmed', async () => {
+  it('skips the refocus when native cleanup cannot be confirmed, but still unhides windows', async () => {
     const t = setup();
     await t.activate();
     vi.mocked(t.native.release).mockRejectedValueOnce(new Error('helper gone'));
     await expect(t.executor.invalidate('agent_end', false)).rejects.toThrow();
     expect(t.overlay.restoreFocus).not.toHaveBeenCalled();
+    expect(t.overlay.unhideWindows).toHaveBeenCalledExactlyOnceWith('session');
   });
 });
 
