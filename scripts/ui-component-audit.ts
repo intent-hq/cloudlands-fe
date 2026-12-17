@@ -10,6 +10,7 @@ import type {
 import { canonicalComponentManifest } from '../src/lib/components/ui/manifest';
 import { buttonVariants } from '../src/lib/components/ui/button/button.variants';
 import {
+  auditUiBarrelStoreImports,
   buildUiInternalImportLedger,
   buildUiMigrationLedger,
   countRawUiControls,
@@ -780,6 +781,7 @@ function checkFailures(
     ...unresolvedUiImports(root, inventory),
     ...boundaryFailures(root, inventory),
     ...(usesProjectManifest ? structuralGuardrailFailures(root) : []),
+    ...(usesProjectManifest ? auditUiBarrelStoreImports(root).failures : []),
   ].sort(sortText);
 }
 

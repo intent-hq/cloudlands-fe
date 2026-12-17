@@ -9,6 +9,7 @@ import { canonicalComponentManifest } from '../src/lib/components/ui/manifest';
 import { uiComponentGuardrails } from './ui-component-guardrails';
 import { buildUiComponentInventory } from './ui-component-inventory';
 import {
+  auditUiBarrelStoreImports,
   buildUiInternalImportLedger,
   buildUiMigrationLedger,
   countRawUiControls,
@@ -252,5 +253,228 @@ describe('Gate C structural ratchets', () => {
     expect(policy.exceptions).toEqual([]);
     expect(uiComponentGuardrails.rawControls).toEqual(zeroControls);
     expect(counts).toEqual(zeroControls);
+  });
+});
+
+describe('Gate C store-free UI barrels', () => {
+  function withSyntheticTree(files: Record<string, string>, run: (syntheticRoot: string) => void) {
+    const syntheticRoot = mkdtempSync(path.join(os.tmpdir(), 'ui-barrel-store-guardrail-'));
+    try {
+      for (const [relativePath, content] of Object.entries(files)) {
+        const absolute = path.join(syntheticRoot, relativePath);
+        mkdirSync(path.dirname(absolute), { recursive: true });
+        writeFileSync(absolute, content);
+      }
+      run(syntheticRoot);
+    } finally {
+      rmSync(syntheticRoot, { recursive: true, force: true });
+    }
+  }
+
+  it('keeps canonical UI barrels (including button and tooltip) free of transitive renderer store imports', () => {
+    const audit = auditUiBarrelStoreImports(root);
+    const expectedCanonicalBarrels = [...canonicalImports, ...canonicalFileImports].map(
+      (component) => `$lib/components/ui/${component}`,
+    );
+
+    expect(audit.checkedBarrels).toEqual(expect.arrayContaining(expectedCanonicalBarrels));
+    expect(Object.keys(uiComponentGuardrails.storeImportingBarrels)).not.toContain(
+      '$lib/components/ui/button',
+    );
+    expect(Object.keys(uiComponentGuardrails.storeImportingBarrels)).not.toContain(
+      '$lib/components/ui/tooltip',
+    );
+    expect(audit.parseFailures).toEqual([]);
+    expect(audit.findings).toEqual([]);
+    expect(audit.staleAllowlist).toEqual([]);
+    expect(audit.failures).toEqual([]);
+    expect(audit.allowlisted.map(({ barrel }) => barrel).sort()).toEqual(
+      Object.keys(uiComponentGuardrails.storeImportingBarrels).sort(),
+    );
+  });
+
+  it('fails with the offending barrel and import chain when a guarded barrel transitively imports the store', () => {
+    withSyntheticTree(
+      {
+        'src/lib/components/ui/button/index.ts':
+          "export { default as Button } from './button.svelte';\n",
+        'src/lib/components/ui/button/button.svelte':
+          '<script lang="ts">\nimport { Tooltip } from \'$lib/components/ui/tooltip\';\n</script>\n<Tooltip />\n',
+        'src/lib/components/ui/tooltip/index.ts':
+          "export { default as Tooltip } from './GitHubLinkCard.svelte';\n",
+        'src/lib/components/ui/tooltip/GitHubLinkCard.svelte':
+          '<script lang="ts">\nimport LinearIcon from \'$lib/components/icons/LinearIcon.svelte\';\n</script>\n<LinearIcon />\n',
+        'src/lib/components/icons/LinearIcon.svelte':
+          '<script lang="ts">\nimport { selectIsDarkTheme } from \'$store/renderer/slices/theme/theme-selectors\';\nvoid selectIsDarkTheme;\n</script>\n',
+        'src/store/renderer/slices/theme/theme-selectors.ts':
+          "import { store } from '../../store';\nexport const selectIsDarkTheme = store;\n",
+        'src/store/renderer/store.ts': "export { store } from './configured-store';\n",
+        'src/store/renderer/configured-store.ts': 'export const store = {};\n',
+      },
+      (syntheticRoot) => {
+        const audit = auditUiBarrelStoreImports(syntheticRoot, { allowlist: {} });
+        expect(audit.findings).toEqual([
+          {
+            barrel: '$lib/components/ui/button',
+            entry: 'src/lib/components/ui/button/index.ts',
+            chain: [
+              'src/lib/components/ui/button/index.ts',
+              'src/lib/components/ui/button/button.svelte',
+              'src/lib/components/ui/tooltip/index.ts',
+              'src/lib/components/ui/tooltip/GitHubLinkCard.svelte',
+              'src/lib/components/icons/LinearIcon.svelte',
+              'src/store/renderer/slices/theme/theme-selectors.ts',
+              'src/store/renderer/store.ts',
+            ],
+          },
+          {
+            barrel: '$lib/components/ui/tooltip',
+            entry: 'src/lib/components/ui/tooltip/index.ts',
+            chain: [
+              'src/lib/components/ui/tooltip/index.ts',
+              'src/lib/components/ui/tooltip/GitHubLinkCard.svelte',
+              'src/lib/components/icons/LinearIcon.svelte',
+              'src/store/renderer/slices/theme/theme-selectors.ts',
+              'src/store/renderer/store.ts',
+            ],
+          },
+        ]);
+        expect(audit.failures).toHaveLength(2);
+        expect(audit.failures[0]).toContain('$lib/components/ui/button:');
+        expect(audit.failures[0]).toContain(
+          'src/lib/components/ui/button/index.ts -> src/lib/components/ui/button/button.svelte -> src/lib/components/ui/tooltip/index.ts -> src/lib/components/ui/tooltip/GitHubLinkCard.svelte -> src/lib/components/icons/LinearIcon.svelte -> src/store/renderer/slices/theme/theme-selectors.ts -> src/store/renderer/store.ts',
+        );
+        expect(audit.failures[0]).toMatch(/store-free icon.*pure SVG.*lazy dynamic import\(\)/);
+        expect(audit.failures[1]).toContain('$lib/components/ui/tooltip:');
+      },
+    );
+  });
+
+  it('catches direct configured-store, re-export, and mixed value-and-type imports', () => {
+    withSyntheticTree(
+      {
+        'src/lib/components/ui/direct/index.ts':
+          "export { store } from '$store/renderer/configured-store';\n",
+        'src/lib/components/ui/reexport/index.ts': "export * from './helper';\n",
+        'src/lib/components/ui/reexport/helper.ts':
+          "import { type ThemeName, selectIsDarkTheme } from '$store/renderer/slices/theme/theme-selectors';\nexport type { ThemeName };\nexport { selectIsDarkTheme };\n",
+        'src/store/renderer/slices/theme/theme-selectors.ts':
+          "import { store } from '../../store';\nexport type ThemeName = 'dark';\nexport const selectIsDarkTheme = store;\n",
+      },
+      (syntheticRoot) => {
+        const audit = auditUiBarrelStoreImports(syntheticRoot, { allowlist: {} });
+        expect(audit.findings).toEqual([
+          {
+            barrel: '$lib/components/ui/direct',
+            entry: 'src/lib/components/ui/direct/index.ts',
+            chain: [
+              'src/lib/components/ui/direct/index.ts',
+              'src/store/renderer/configured-store.ts',
+            ],
+          },
+          {
+            barrel: '$lib/components/ui/reexport',
+            entry: 'src/lib/components/ui/reexport/index.ts',
+            chain: [
+              'src/lib/components/ui/reexport/index.ts',
+              'src/lib/components/ui/reexport/helper.ts',
+              'src/store/renderer/slices/theme/theme-selectors.ts',
+              'src/store/renderer/store.ts',
+            ],
+          },
+        ]);
+      },
+    );
+  });
+
+  it('allows type-only store imports, lazy dynamic imports, and non-executable asset imports', () => {
+    withSyntheticTree(
+      {
+        'src/lib/components/ui/tooltip/index.ts': [
+          "import type { StoreState } from '$store/renderer/store';",
+          "export { type ThemeName } from '$store/renderer/slices/theme/theme-selectors';",
+          "export { loadPreview } from './preview';",
+          "import './tooltip.css';",
+          "import rawStore from '$store/renderer/store.ts?raw';",
+          'export type TooltipState = StoreState;',
+          'export const rawLength = rawStore.length;',
+        ].join('\n'),
+        'src/lib/components/ui/tooltip/tooltip.css': '.tooltip { opacity: 1; }\n',
+        'src/lib/components/ui/tooltip/preview.ts': [
+          "import { type Client } from '$lib/client';",
+          'export async function loadPreview(): Promise<Client> {',
+          "  return (await import('$lib/client')).appClient;",
+          '}',
+        ].join('\n'),
+        'src/lib/client/index.ts':
+          "import { store } from '$store/renderer/store';\nexport type Client = typeof store;\nexport const appClient = store;\n",
+        'src/store/renderer/slices/theme/theme-selectors.ts':
+          "import { store } from '../../store';\nexport type ThemeName = 'dark';\nexport const selectIsDarkTheme = store;\n",
+        'src/store/renderer/store.ts': 'export type StoreState = {};\nexport const store = {};\n',
+      },
+      (syntheticRoot) => {
+        const audit = auditUiBarrelStoreImports(syntheticRoot, { allowlist: {} });
+        expect(audit.parseFailures).toEqual([]);
+        expect(audit.findings).toEqual([]);
+        expect(audit.failures).toEqual([]);
+      },
+    );
+  });
+
+  it('enforces a shrink-only allowlist and fails on stale allowlist entries', () => {
+    withSyntheticTree(
+      {
+        'src/lib/components/ui/toast/index.ts':
+          "export { default as Toast } from './Toast.svelte';\n",
+        'src/lib/components/ui/toast/Toast.svelte':
+          '<script lang="ts">\nimport { store } from \'$store/renderer/store\';\nvoid store;\n</script>\n',
+        'src/lib/components/ui/badge/index.ts': 'export const Badge = "badge";\n',
+      },
+      (syntheticRoot) => {
+        const clean = auditUiBarrelStoreImports(syntheticRoot, {
+          allowlist: {
+            '$lib/components/ui/toast': 'legacy stateful toast',
+          },
+        });
+        expect(clean.failures).toEqual([]);
+        expect(clean.allowlisted.map(({ barrel }) => barrel)).toEqual(['$lib/components/ui/toast']);
+
+        const stale = auditUiBarrelStoreImports(syntheticRoot, {
+          allowlist: {
+            '$lib/components/ui/toast': 'legacy stateful toast',
+            '$lib/components/ui/badge': 'no longer stateful',
+            '$lib/components/ui/deleted': 'removed barrel',
+          },
+        });
+        expect(stale.staleAllowlist).toEqual([
+          '$lib/components/ui/badge',
+          '$lib/components/ui/deleted',
+        ]);
+        expect(stale.failures).toEqual([
+          '$lib/components/ui/badge: listed in uiComponentGuardrails.storeImportingBarrels but no longer imports the renderer Redux store; remove this stale allowlist entry',
+          '$lib/components/ui/deleted: listed in uiComponentGuardrails.storeImportingBarrels but no longer imports the renderer Redux store; remove this stale allowlist entry',
+        ]);
+      },
+    );
+  });
+
+  it('fails closed when a reachable file has a syntax error', () => {
+    withSyntheticTree(
+      {
+        'src/lib/components/ui/tooltip/index.ts':
+          "export { default as Broken } from './Broken.svelte';\n",
+        'src/lib/components/ui/tooltip/Broken.svelte':
+          '<script lang="ts">\nconst broken = ;\n</script>\n',
+      },
+      (syntheticRoot) => {
+        const audit = auditUiBarrelStoreImports(syntheticRoot, { allowlist: {} });
+        expect(audit.parseFailures).toEqual([
+          expect.stringMatching(
+            /^src\/lib\/components\/ui\/tooltip\/Broken\.svelte:2: failed to parse while checking UI barrel store imports:/,
+          ),
+        ]);
+        expect(audit.failures).toEqual(audit.parseFailures);
+      },
+    );
   });
 });
