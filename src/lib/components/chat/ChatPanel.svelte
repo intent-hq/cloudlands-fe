@@ -279,6 +279,7 @@
   import LiveRequestConversation from './LiveRequestConversation.svelte';
   import {
     hasLiveRequestTimelineWorkingIndicator,
+    isMessageRenderedInlineInLiveTimeline,
     isTimelineRequestMessage,
     projectLiveRequestTimeline,
     surfaceUpdateReplies,
@@ -5716,15 +5717,6 @@
   const liveQuotedMessageIds = $derived(
     activeSelectionQuote?.messageIds.length ? new Set(activeSelectionQuote.messageIds) : undefined,
   );
-  const inlinePendingQuestionMessageId = $derived(
-    $condensed$ &&
-      pendingQuestions &&
-      groupedMessages.some((group) =>
-        group.messages.some((message) => message.id === pendingQuestions.messageId),
-      )
-      ? pendingQuestions.messageId
-      : null,
-  );
   const liveTimelineStreaming = $derived(
     !transcriptDetached && $agentSessionIsStreaming$ && !pendingStatusMessageId,
   );
@@ -5800,6 +5792,29 @@
       reasoningAsText,
       hasNewerRows: trailingScopeOpen,
     });
+  });
+  // Runtime fallback when a tray click cannot reach an inline question card.
+  let inlineQuestionFallbackMessageId = $state<string | null>(null);
+  $effect(() => {
+    void agentId;
+    if (
+      inlineQuestionFallbackMessageId &&
+      (!$condensed$ || pendingQuestions?.messageId !== inlineQuestionFallbackMessageId)
+    ) {
+      inlineQuestionFallbackMessageId = null;
+    }
+  });
+  const inlinePendingQuestionMessageId = $derived.by(() => {
+    if (!$condensed$ || !pendingQuestions) return null;
+    const messageId = pendingQuestions.messageId;
+    if (inlineQuestionFallbackMessageId === messageId) return null;
+    if (
+      daemonCondensedProjection?.failureRunsByAnchor.has(messageId) ||
+      failureTranscript.runsByAnchor.has(messageId)
+    ) {
+      return null;
+    }
+    return isMessageRenderedInlineInLiveTimeline(liveTimeline, messageId) ? messageId : null;
   });
   const liveAgentRequestIds = $derived(
     new Set(
@@ -6785,6 +6800,7 @@
 
   function isMessageForceVisible(messageId: string): boolean {
     if (!shouldUseLazyLoading) return true;
+    if (messageId === inlinePendingQuestionMessageId) return true;
     if (activeSelectionQuote?.messageIds.includes(messageId)) return true;
     const turnKey = messageIdToTurnKey.get(messageId);
     if (!turnKey) return true;
@@ -6843,6 +6859,8 @@
   $effect(() => {
     if (isActive) return;
     scrollNavigationId++;
+    trayQuestionRevealRequestId++;
+    trayQuestionReveal = null;
     cancelPreviousMessageLoad?.();
     if (deepOpenReleaseTimer !== null) clearTimeout(deepOpenReleaseTimer);
     deepOpenReleaseTimer = null;
@@ -6952,20 +6970,119 @@
     if (ref) void showPendingProposal(ref);
   }
 
-  function showInlineQuestions(): void {
-    const getContainer = beginScrollNavigation();
-    const wizard = getContainer()?.querySelector<HTMLElement>('[data-question-wizard]');
-    if (!wizard) return;
+  type InlineQuestionRevealOutcome =
+    'shown' | 'cancelled' | 'seek-failed' | 'message-not-rendered' | 'card-not-found';
+
+  function findVisibleInlineQuestionWizard(container: HTMLElement | null): HTMLElement | null {
+    if (!container) return null;
+    const wizard = container.querySelector<HTMLElement>('[data-question-wizard]');
+    if (!wizard || !wizard.isConnected) return null;
+    if (wizard.closest('[hidden]')) return null;
+    if (typeof getComputedStyle === 'function' && getComputedStyle(wizard).display === 'none') {
+      return null;
+    }
+    if (container.clientHeight > 0 && wizard.getClientRects().length === 0) return null;
+    return wizard;
+  }
+
+  async function revealInlineQuestions(
+    messageId: string,
+    getContainer: () => HTMLElement | null,
+    isCurrent: () => boolean,
+  ): Promise<InlineQuestionRevealOutcome> {
+    if (!isCurrent()) return 'cancelled';
+    const initialContainer = getContainer();
+    if (!initialContainer) return 'card-not-found';
+    let wizard = findVisibleInlineQuestionWizard(initialContainer);
+    if (wizard) {
+      smoothScrollTo(wizard, 'center', undefined, getContainer);
+      questionWizard?.focusQuestion();
+      return 'shown';
+    }
+
+    if (!isMessageRenderedInCurrentWindow(messageId)) {
+      const found = await seekConversationToMessage(agentId, messageId, workspace?.id);
+      if (!isCurrent() || !getContainer()) return 'cancelled';
+      if (!found) return 'seek-failed';
+      if (isDaemonCondensedActiveOrActivating()) {
+        while (isCurrent() && getContainer() && !condensedTimelineViewIsCurrent()) {
+          if (!(await waitForActiveFrame())) return 'cancelled';
+        }
+        if (!isCurrent() || !getContainer()) return 'cancelled';
+      }
+      await tick();
+      if (!isCurrent() || !getContainer()) return 'cancelled';
+    }
+
+    await revealResponseActivity(messageId, () => isCurrent() && Boolean(getContainer()));
+    if (!isCurrent() || !getContainer()) return 'cancelled';
+
+    const message = await forceRenderAndFindMessage(messageId, getContainer);
+    if (!isCurrent() || !getContainer()) return 'cancelled';
+    if (!message) return 'message-not-rendered';
+
+    for (let attempt = 0; attempt < 5 && !wizard; attempt++) {
+      if (attempt > 0) await new Promise(requestAnimationFrame);
+      else await tick();
+      if (!isCurrent() || !getContainer()) return 'cancelled';
+      wizard = findVisibleInlineQuestionWizard(getContainer());
+    }
+    if (!wizard) {
+      scheduleDeepOpenRelease();
+      return 'card-not-found';
+    }
+
     smoothScrollTo(wizard, 'center', undefined, getContainer);
     questionWizard?.focusQuestion();
+    scheduleDeepOpenRelease();
+    return 'shown';
+  }
+
+  function fallbackInlineQuestionsToComposer(
+    messageId: string,
+    key: string,
+    reason: Exclude<InlineQuestionRevealOutcome, 'shown' | 'cancelled'>,
+    requestId: number,
+  ): void {
+    logger.warn(
+      '[ChatPanel] Inline pending question card not reachable from the tray; falling back to composer',
+      {
+        agentId,
+        messageId,
+        questionKey: key,
+        reason,
+      },
+    );
+    // If the question resolved while we looked, leave the composer alone.
+    if (!isActive || pendingQuestions?.messageId !== messageId) return;
+    inlineQuestionFallbackMessageId = messageId;
+    if (questionWizardCollapsed) handleQuestionWizardCollapsed(false);
+    trayQuestionReveal = { messageId, key, target: 'composer', requestId };
+  }
+
+  async function showInlineQuestions(
+    messageId: string,
+    key: string,
+    requestId: number,
+  ): Promise<void> {
+    const getContainer = beginScrollNavigation();
+    const isCurrent = () =>
+      isActive && !isComponentDestroyed && trayQuestionRevealRequestId === requestId;
+    const outcome = await revealInlineQuestions(messageId, getContainer, isCurrent);
+    if (outcome === 'shown' || outcome === 'cancelled' || !isCurrent()) return;
+    fallbackInlineQuestionsToComposer(messageId, key, outcome, requestId);
   }
 
   function revealTrayQuestions(key: string): void {
     const messageId = inlinePendingQuestionMessageId;
     if (!messageId) return;
-    // A hidden card that cannot reopen is still worth scrolling to.
-    if (questionWizardCollapsed && !handleQuestionWizardCollapsed(false)) showInlineQuestions();
-    else trayQuestionReveal = { messageId, key };
+    const requestId = ++trayQuestionRevealRequestId;
+    // A hidden card that cannot reopen is still worth revealing or recovering in the composer.
+    if (questionWizardCollapsed && !handleQuestionWizardCollapsed(false)) {
+      void showInlineQuestions(messageId, key, requestId);
+      return;
+    }
+    trayQuestionReveal = { messageId, key, target: 'inline', requestId };
   }
 
   async function showPendingProposal(ref: PendingProposalRef): Promise<void> {
@@ -8604,32 +8721,53 @@
 
   // The question a tray row asked to show. A hidden card reopens on a later
   // store tick, so scrolling and focus wait until it is open.
-  let trayQuestionReveal = $state<{ messageId: string; key: string } | null>(null);
+  let trayQuestionRevealRequestId = 0;
+  let trayQuestionReveal = $state<{
+    messageId: string;
+    key: string;
+    target: 'inline' | 'composer';
+    requestId: number;
+  } | null>(null);
   $effect(() => {
     const reveal = trayQuestionReveal;
     if (!reveal) return;
     const idx = pendingQuestions?.questions.findIndex((q) => q.attachmentId === reveal.key) ?? -1;
-    if (!isActive || inlinePendingQuestionMessageId !== reveal.messageId || idx < 0) {
+    const targetValid =
+      reveal.target === 'inline'
+        ? inlinePendingQuestionMessageId === reveal.messageId
+        : pendingQuestions?.messageId === reveal.messageId &&
+          inlinePendingQuestionMessageId === null;
+    if (!isActive || !targetValid || idx < 0) {
       trayQuestionReveal = null;
       return;
     }
-    const draft = questionWizardDraft;
-    if (
-      questionWizardCollapsed ||
-      !questionWizard ||
-      !draft ||
-      $questionUiConsumer$?.status !== 'ready'
-    )
+    if (questionWizardCollapsed) {
+      handleQuestionWizardCollapsed(false);
       return;
+    }
+    const draft = questionWizardDraft;
+    if (!draft || $questionUiConsumer$?.status !== 'ready') return;
     if (draft.idx !== idx) {
       handleQuestionWizardDraftChanged({ ...draft, idx });
       return;
     }
+    if (reveal.target === 'composer') {
+      if (!questionWizard) return;
+      let cancelled = false;
+      void tick().then(() => {
+        if (cancelled || trayQuestionRevealRequestId !== reveal.requestId) return;
+        trayQuestionReveal = null;
+        questionWizard?.focusQuestion();
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     let cancelled = false;
     void tick().then(() => {
-      if (cancelled) return;
+      if (cancelled || trayQuestionRevealRequestId !== reveal.requestId) return;
       trayQuestionReveal = null;
-      showInlineQuestions();
+      void showInlineQuestions(reveal.messageId, reveal.key, reveal.requestId);
     });
     return () => {
       cancelled = true;

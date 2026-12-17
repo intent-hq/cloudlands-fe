@@ -4,6 +4,7 @@ import {
   classifyUpdateReply,
   groupLiveRequestSections,
   hasLiveRequestTimelineWorkingIndicator,
+  isMessageRenderedInlineInLiveTimeline,
   isTimelineRequestMessage,
   projectLiveRequestTimeline,
   resolveLivePeekTail,
@@ -1223,5 +1224,78 @@ describe('hasLiveRequestTimelineWorkingIndicator', () => {
       message: message('n1', 'system'),
     };
     expect(hasLiveRequestTimelineWorkingIndicator([notice], { isStreaming: true })).toBe(false);
+  });
+});
+
+describe('isMessageRenderedInlineInLiveTimeline', () => {
+  it('returns true only when the message mounts directly in a non-tool top-level entry', () => {
+    const entries: LiveRequestTimelineEntry[] = [
+      { kind: 'request', id: 'req-u1', message: human('u1') },
+      {
+        kind: 'reply',
+        id: 'reply-a1',
+        input: human('u1'),
+        messages: [message('tool-1', 'tool'), message('a1', 'assistant')],
+      },
+      {
+        kind: 'reply',
+        id: 'surfaced-sec-1',
+        input: wake('w1'),
+        messages: [message('a-surfaced', 'assistant')],
+        surfacedFrom: 'sec-1',
+      },
+      { kind: 'notice', id: 'notice-1', message: message('n1', 'system') },
+    ];
+
+    expect(isMessageRenderedInlineInLiveTimeline(entries, 'a1')).toBe(true);
+    expect(isMessageRenderedInlineInLiveTimeline(entries, 'a-surfaced')).toBe(true);
+    expect(isMessageRenderedInlineInLiveTimeline(entries, 'n1')).toBe(true);
+    expect(isMessageRenderedInlineInLiveTimeline(entries, 'tool-1')).toBe(false);
+    expect(isMessageRenderedInlineInLiveTimeline(entries, 'missing-id')).toBe(false);
+    expect(isMessageRenderedInlineInLiveTimeline(entries, 'a1', new Set(['a1']))).toBe(false);
+  });
+
+  it('returns false for messages folded into client or daemon updates groups', () => {
+    const clientUpdates: LiveRequestTimelineEntry = {
+      kind: 'updates',
+      id: 'updates-1',
+      sections: [{ id: 'update-w1', input: wake('w1'), messages: [message('a-folded')] }],
+    };
+    const daemonUpdates: LiveRequestTimelineEntry = {
+      kind: 'updates',
+      id: 'updates-2',
+      sections: [],
+      daemonGroup: {
+        item: {
+          kind: 'updates',
+          id: 'updates-2',
+          startSeq: 1,
+          endSeq: 2,
+          totalSectionCount: 1,
+          visibleUpdateCount: 1,
+          failureCount: 0,
+          recentSenders: [{ kind: 'agent', label: 'Builder', count: 1 }],
+          otherSenderCount: 0,
+          firstTimestamp: '2026-11-06T00:00:01Z',
+          lastTimestamp: '2026-11-06T00:00:02Z',
+          liveSection: {
+            id: 'update-live',
+            inputMessageId: 'w2',
+            startSeq: 1,
+            endSeq: 2,
+            sender: { kind: 'agent', label: 'Builder' },
+            message: message('a-live-update'),
+          },
+        },
+        sectionMessagesByKey: {},
+      },
+    };
+
+    expect(isMessageRenderedInlineInLiveTimeline([clientUpdates, daemonUpdates], 'a-folded')).toBe(
+      false,
+    );
+    expect(
+      isMessageRenderedInlineInLiveTimeline([clientUpdates, daemonUpdates], 'a-live-update'),
+    ).toBe(false);
   });
 });

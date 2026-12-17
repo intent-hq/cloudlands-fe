@@ -6,8 +6,13 @@
   import { dispatchWindowEvent } from '$lib/utils/window-events';
   import { isFollowingBottom } from '$lib/utils/smartScroll';
   import type { AgentMessage, AgentSession, Workspace } from '$shared/types';
+  import type { CondensedTimelineItem } from '$shared/types/condensed-timeline';
   import { WorkspaceStatus } from '$shared/types';
   import { WorkspaceId } from '$shared/types/branded-ids';
+  import {
+    condensedTimelineCleared,
+    condensedTimelineStreamEventApplied,
+  } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
   import { startRootStoreLifecycle } from '$store/renderer/root-store-lifecycle';
   import { startChatFixtureSagas } from '../../../../test/chat-fixture-sagas';
   import { store } from '$store/renderer/store';
@@ -74,6 +79,7 @@
     lastSeen,
     advanceSeenTo,
     condensed = false,
+    daemonCondensedItems,
     liveMessages,
     openMessageId,
     pendingQuestionMessageId,
@@ -108,6 +114,7 @@
       | 'long-updates'
       | 'seek';
     condensed?: boolean;
+    daemonCondensedItems?: CondensedTimelineItem[];
     liveMessages?: AgentMessage[];
     openMessageId?: string;
     pendingQuestionMessageId?: string;
@@ -492,6 +499,23 @@
       );
     });
   });
+  $effect(() => {
+    const items = daemonCondensedItems;
+    if (items === undefined) return;
+    untrack(() => {
+      store.dispatch(
+        condensedTimelineStreamEventApplied('primary', {
+          kind: 'snapshot',
+          classifierVersion: 1,
+          items: [...items],
+          hasOlder: false,
+          nextToken: null,
+          totalMessages: liveMessages?.length ?? items.length,
+          turnInFlight: false,
+        }),
+      );
+    });
+  });
   let openMessageSequence = 0;
   $effect(() => {
     const messageId = openMessageId;
@@ -607,7 +631,10 @@
       });
     }
   }
-  onDestroy(dispose);
+  onDestroy(() => {
+    store.dispatch(condensedTimelineCleared('primary'));
+    dispose();
+  });
 </script>
 
 {#if fixture === 'seek'}
