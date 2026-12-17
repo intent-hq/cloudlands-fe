@@ -42,10 +42,17 @@ export interface LiveClientTransition {
   capabilities: ClientCapabilities;
 }
 
-/** The client an agent `browser.exec` would reach right now. */
-interface ResolvedBrowserClient {
-  clientId: string;
+/** Optional client identity fields mirrored from `client.hello` (§5.17). */
+export interface ClientIdentityFields {
   name?: string;
+  hostname?: string;
+  prettyHostname?: string;
+  deviceKind?: string;
+}
+
+/** The client an agent `browser.exec` would reach right now. */
+interface ResolvedBrowserClient extends ClientIdentityFields {
+  clientId: string;
 }
 
 /**
@@ -53,7 +60,7 @@ interface ResolvedBrowserClient {
  * claimed-tab rule chose it (§5.1, additive: detect by presence). `via` may
  * carry a rule this app does not know yet.
  */
-export interface BrowserClientRouteTarget {
+export interface BrowserClientRouteTarget extends ClientIdentityFields {
   clientId: string;
   via: 'desktop' | 'tabs' | 'focus' | (string & {});
 }
@@ -67,12 +74,12 @@ export interface BrowserClientRouteTarget {
  * `target` with `resolved: null` reads "routed to a client that is offline".
  */
 export type WorkspaceBrowserClient =
-  | {
+  | ({
       source: 'workspace';
       clientId: string;
       resolved: ResolvedBrowserClient | null;
       target?: BrowserClientRouteTarget;
-    }
+    } & ClientIdentityFields)
   | {
       source: 'default';
       clientId?: undefined;
@@ -80,17 +87,35 @@ export type WorkspaceBrowserClient =
       target?: BrowserClientRouteTarget;
     };
 
+function pickOptionalString(record: Record<string, unknown>, key: string): string | undefined {
+  return typeof record[key] === 'string' ? record[key] : undefined;
+}
+
 /** The routed client of `browserClient`, or undefined when absent or malformed. */
 export function browserClientRouteTarget(
   browserClient: WorkspaceBrowserClient | null | undefined,
 ): BrowserClientRouteTarget | undefined {
   const target: unknown = browserClient?.target;
-  return isRecord(target) &&
-    typeof target.clientId === 'string' &&
-    target.clientId.length > 0 &&
-    typeof target.via === 'string'
-    ? { clientId: target.clientId, via: target.via }
-    : undefined;
+  if (
+    !isRecord(target) ||
+    typeof target.clientId !== 'string' ||
+    target.clientId.length === 0 ||
+    typeof target.via !== 'string'
+  ) {
+    return undefined;
+  }
+  const name = pickOptionalString(target, 'name');
+  const hostname = pickOptionalString(target, 'hostname');
+  const prettyHostname = pickOptionalString(target, 'prettyHostname');
+  const deviceKind = pickOptionalString(target, 'deviceKind');
+  return {
+    clientId: target.clientId,
+    via: target.via,
+    ...(name !== undefined ? { name } : {}),
+    ...(hostname !== undefined ? { hostname } : {}),
+    ...(prettyHostname !== undefined ? { prettyHostname } : {}),
+    ...(deviceKind !== undefined ? { deviceKind } : {}),
+  };
 }
 
 type BrowserTabVisibility = 'visible' | 'hidden';
