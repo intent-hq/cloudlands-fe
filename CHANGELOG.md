@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.479.12](https://github.com/intent-hq/cloudlands-fe/compare/v2.479.11...v2.479.12) (2026-12-17)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** keep scrollback history view sync compatible with shallowEqual selectors ([#5992](https://github.com/intent-hq/cloudlands-fe/issues/5992)) ([89dc16a](https://github.com/intent-hq/cloudlands-fe/commit/89dc16ae1baa63276618e7064d8725ac954e78f6))
+* **test:** stabilize cold Vite startup in diagram-stateful-presentation spec ([#5990](https://github.com/intent-hq/cloudlands-fe/issues/5990)) ([c17de63](https://github.com/intent-hq/cloudlands-fe/commit/c17de6386b875b35b13c26a89508f19f884887b2))
+
 ## [2.479.11](https://github.com/intent-hq/cloudlands-fe/compare/v2.479.10...v2.479.11) (2026-12-17)
 
 
