@@ -4366,9 +4366,17 @@
       spacerCompensationFrame = null;
     }
     void tick().then(() => {
+      if (!pendingSpacerCompensation || isComponentDestroyed) return;
+      if (!isActive) {
+        pendingSpacerCompensation.deferredAcrossDeactivate = true;
+        return;
+      }
       if (!params.waitForFrame) {
         applyPendingSpacerCompensation();
         return;
+      }
+      if (spacerCompensationFrame !== null) {
+        cancelAnimationFrame(spacerCompensationFrame);
       }
       spacerCompensationFrame = requestAnimationFrame(() => {
         spacerCompensationFrame = null;

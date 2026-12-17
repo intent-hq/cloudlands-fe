@@ -359,72 +359,64 @@ test('deactivating before spacer reconcile finishes compensating does not strand
   mount,
   page,
 }) => {
+  // Register the observer before mount() so even a slow mount (>400 ms on
+  // loaded CI) cannot miss the virtual scrollback spacer mounting.
+  await page.evaluate(() => {
+    const win = window as unknown as {
+      chatReturn?: Harness;
+      returnFrames?: string[][];
+      __leftOnSpacerAttach?: Promise<boolean>;
+    };
+    win.__leftOnSpacerAttach = new Promise<boolean>((resolve) => {
+      const timer = window.setTimeout(() => {
+        observer.disconnect();
+        resolve(false);
+      }, 10_000);
+      const observer = new MutationObserver(() => {
+        const scroller = document.querySelector<HTMLElement>(
+          '[data-testid="chat-transcript-scroll-viewport"]',
+        );
+        if (
+          scroller?.querySelector('[data-testid="chat-virtual-scrollback-spacer"]') &&
+          win.chatReturn
+        ) {
+          window.clearTimeout(timer);
+          observer.disconnect();
+          const log: string[][] = [];
+          win.returnFrames = log;
+          const sample = () => {
+            const node = document.querySelector<HTMLElement>(
+              '[data-testid="chat-transcript-scroll-viewport"]',
+            );
+            if (node) {
+              const box = node.getBoundingClientRect();
+              log.push(
+                [...node.querySelectorAll<HTMLElement>('[data-message-id]')]
+                  .filter((row) => {
+                    const rect = row.getBoundingClientRect();
+                    return (
+                      rect.height > 0 && rect.bottom > box.top + 1 && rect.top < box.bottom - 1
+                    );
+                  })
+                  .map((row) => row.dataset.messageId!),
+              );
+            }
+            if (log.length < 600) requestAnimationFrame(sample);
+          };
+          requestAnimationFrame(sample);
+          win.chatReturn.leave('workspace-quick', 4);
+          resolve(true);
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+  });
   const component = await mount(ChatReturnHost);
   const viewport = component.getByTestId('chat-transcript-scroll-viewport');
-  // Trigger deactivation in the exact microtask after the virtual scrollback
-  // spacer mounts, before its animation-frame scrollTop compensation runs.
   const leftOnSpacerAttach = await page.evaluate(
     () =>
-      new Promise<boolean>((resolve) => {
-        const deadline = performance.now() + 5000;
-        const watchSpacer = () => {
-          const scroller = document.querySelector<HTMLElement>(
-            '[data-testid="chat-transcript-scroll-viewport"]',
-          );
-          const newest = scroller?.querySelector<HTMLElement>('[data-message-id="m-999"]');
-          const atBottom =
-            scroller !== null &&
-            scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 3;
-          if (!scroller || !newest || !atBottom) {
-            if (performance.now() > deadline) {
-              resolve(false);
-              return;
-            }
-            requestAnimationFrame(watchSpacer);
-            return;
-          }
-          if (scroller.querySelector('[data-testid="chat-virtual-scrollback-spacer"]')) {
-            resolve(false);
-            return;
-          }
-          const timer = window.setTimeout(() => {
-            observer.disconnect();
-            resolve(false);
-          }, 3000);
-          const observer = new MutationObserver(() => {
-            if (scroller.querySelector('[data-testid="chat-virtual-scrollback-spacer"]')) {
-              window.clearTimeout(timer);
-              observer.disconnect();
-              const log: string[][] = [];
-              (window as unknown as { returnFrames: string[][] }).returnFrames = log;
-              const sample = () => {
-                const node = document.querySelector<HTMLElement>(
-                  '[data-testid="chat-transcript-scroll-viewport"]',
-                );
-                if (node) {
-                  const box = node.getBoundingClientRect();
-                  log.push(
-                    [...node.querySelectorAll<HTMLElement>('[data-message-id]')]
-                      .filter((row) => {
-                        const rect = row.getBoundingClientRect();
-                        return (
-                          rect.height > 0 && rect.bottom > box.top + 1 && rect.top < box.bottom - 1
-                        );
-                      })
-                      .map((row) => row.dataset.messageId!),
-                  );
-                }
-                if (log.length < 600) requestAnimationFrame(sample);
-              };
-              requestAnimationFrame(sample);
-              (window as unknown as { chatReturn: Harness }).chatReturn.leave('workspace-quick', 4);
-              resolve(true);
-            }
-          });
-          observer.observe(scroller, { childList: true, subtree: true });
-        };
-        watchSpacer();
-      }),
+      (window as unknown as { __leftOnSpacerAttach?: Promise<boolean> }).__leftOnSpacerAttach ??
+      false,
   );
   expect(leftOnSpacerAttach).toBe(true);
   await reactivateAndDeliver(page, viewport);
