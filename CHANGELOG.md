@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.482.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.481.4...v2.482.0) (2026-12-17)
+
+
+### 🚀 Features
+
+* install and switch multiple approved views on desktop and web ([#6026](https://github.com/intent-hq/cloudlands-fe/issues/6026)) ([3706047](https://github.com/intent-hq/cloudlands-fe/commit/37060478b24c94f97b548a9d199da93e084d745f))
+
 ## [2.481.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.481.3...v2.481.4) (2026-12-17)
 
 
