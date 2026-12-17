@@ -2563,9 +2563,6 @@
     "src/features/backend/main/backend-connection.ts": [
       "RaceAttempt"
     ],
-    "src/features/backend/main/desktop-connections-store.ts": [
-      "connectionsStore.ConnectionRecord"
-    ],
     "src/features/backend/main/intentd-orphan.ts": [
       "ProcessExecutable"
     ],

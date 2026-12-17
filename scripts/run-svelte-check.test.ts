@@ -317,7 +317,7 @@ describe('non-TS size limit', () => {
     const server = readFileSync(
       path.join(
         path.dirname(path.resolve('node_modules/svelte-check/package.json')),
-        'dist/src/index.js',
+        'dist/src/ts6.js',
       ),
       'utf8',
     );
