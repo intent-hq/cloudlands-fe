@@ -7,11 +7,19 @@
 // on does not belong here: move it onto `sharedPreference` / `sharedPreferenceSaga`.
 export const DECLARED_WRITES = Object.freeze({
   'src/features/desktop-views/web-bench.ts': {
-    packageKey: [
+    selection: [
+      'app',
+      'The browser selects one installed view for the next reload across workspaces.',
+    ],
+    'packageKey(id)': [
       'app',
       'Browser-only package read on startup and replaced only on explicit installation or removal.',
     ],
-    approval: [
+    'approval(selectedId())': [
+      'app',
+      'The active view approval applies across workspaces on this origin.',
+    ],
+    'approval(id)': [
       'app',
       'Origin-wide code approval is read on each load. Only explicit user actions write it, and open tabs must reload to change shells safely.',
     ],
