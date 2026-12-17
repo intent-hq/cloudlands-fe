@@ -54,4 +54,12 @@ export const uiComponentGuardrails = {
   // hand-rolled avatar image has no load-failure fallback (cloudlands-fe#2774 review), so every
   // principal avatar renders through the shared PrincipalAvatar component.
   rawPrincipalAvatarImages: 0,
+  // Canonical UI barrels that currently pull `$store/renderer/store` (or `configured-store`)
+  // at module load time. Shrink-only: never add a barrel here (shared primitives like button
+  // and tooltip must stay store-free so unrelated unit tests never fail with localStorage errors),
+  // and remove an entry as soon as its barrel stops importing the store.
+  storeImportingBarrels: {
+    '$lib/components/ui/toast':
+      'Toast.svelte reads selectIsDarkTheme and UpdateToast.svelte reads auto-update store state',
+  },
 } as const;
