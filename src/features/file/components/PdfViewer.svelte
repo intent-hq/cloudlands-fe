@@ -352,18 +352,21 @@
       }
       page = undefined;
     };
+    let crashedError: Error | null = null;
     let rejectOnWorkerError: ((error: Error) => void) | undefined;
     const workerCrashPromise = new Promise<never>((_resolve, reject) => {
       rejectOnWorkerError = reject;
     });
     workerCrashPromise.catch(() => {});
     const unsubscribeWorkerError = handle?.onWorkerError?.((workerErr) => {
+      crashedError = workerErr;
       rejectOnWorkerError?.(workerErr);
     });
 
     rendering = true;
     void (async () => {
       try {
+        if (crashedError) throw crashedError;
         page = await withTimeout(
           Promise.race([document.getPage(number), workerCrashPromise]),
           timeoutMs,

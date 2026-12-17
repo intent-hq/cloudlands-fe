@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   openPath: vi.fn(),
   isIntentOs: vi.fn(() => false),
   stat: vi.fn(),
+  realpath: vi.fn(),
   copyFile: vi.fn(),
   writeFile: vi.fn(),
   open: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock('fs', () => ({
   default: {
     promises: {
       stat: mocks.stat,
+      realpath: mocks.realpath,
       copyFile: mocks.copyFile,
       writeFile: mocks.writeFile,
       open: mocks.open,
@@ -54,6 +56,7 @@ vi.mock('fs', () => ({
   },
   promises: {
     stat: mocks.stat,
+    realpath: mocks.realpath,
     copyFile: mocks.copyFile,
     writeFile: mocks.writeFile,
     open: mocks.open,
@@ -89,6 +92,7 @@ vi.mock('../../../debug-export/main/zip-utils', () => ({
 }));
 
 import { IPC_CHANNELS } from '../../../../shared/ipc-registry';
+import { CURRENT_PROTOCOL_VERSION } from '../../../../test/current-protocol-version';
 import { setupFileIPC } from '../file.ipc';
 
 function getDownloadHandler(): Function {
@@ -760,6 +764,7 @@ describe('file:open-in-default-app IPC handler', () => {
     mocks.isIntentOs.mockReturnValue(false);
     mocks.openPath.mockResolvedValue('');
     mocks.stat.mockResolvedValue({ isDirectory: () => false });
+    mocks.realpath.mockImplementation(async (p: string) => p);
     mocks.mkdtemp.mockResolvedValue('/tmp/intent-open-default-abc');
     mocks.rm.mockResolvedValue(undefined);
     mocks.shouldUseTransferConnection.mockReturnValue(false);
@@ -886,6 +891,150 @@ describe('file:open-in-default-app IPC handler', () => {
     expect(result).toMatchObject({
       success: false,
       error: { code: 'OPEN_IN_DEFAULT_APP_FAILED' },
+    });
+  });
+
+  it('rejects a local workspace symlink that resolves outside the workspace root', async () => {
+    mocks.backendRequest.mockResolvedValue({
+      workspace: { worktreePath: '/repo/ws-1' },
+    });
+    mocks.realpath.mockImplementation(async (p: string) =>
+      p === '/repo/ws-1/docs/escape.pdf' ? '/etc/secrets/outside.pdf' : p,
+    );
+
+    const result = await getOpenInDefaultAppHandler()(
+      {},
+      { workspaceId: 'ws-1', path: 'docs/escape.pdf', fileName: 'escape.pdf' },
+    );
+
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      success: false,
+      error: { code: 'OPEN_IN_DEFAULT_APP_FAILED' },
+    });
+  });
+
+  it.each([
+    ['report.terminal', 'report.terminal.pdf'],
+    ['report.bat', 'report.bat.pdf'],
+    ['report.vbs', 'report.vbs.pdf'],
+    ['Report v1.2', 'Report v1.2.pdf'], // protocol-version-ok: versioned PDF name
+  ])(
+    'enforces trusted .pdf extension for staged asset name %s -> %s',
+    async (requestedName, expectedStagedName) => {
+      mocks.open.mockResolvedValue({
+        write: vi.fn(async (buf: Buffer) => ({ bytesWritten: buf.length })),
+        close: vi.fn().mockResolvedValue(undefined),
+      });
+      const pdfBytes = Buffer.from('%PDF-1.4');
+      mocks.backendRequest.mockResolvedValue({
+        content: pdfBytes.toString('base64'),
+        bytesRead: pdfBytes.length,
+        size: pdfBytes.length,
+      });
+
+      const result = await getOpenInDefaultAppHandler()(
+        {},
+        { workspaceId: 'ws-1', assetId: 'm1-abcd.pdf', fileName: requestedName },
+      );
+
+      expect(mocks.openPath).toHaveBeenCalledExactlyOnceWith(
+        `/tmp/intent-open-default-abc/${expectedStagedName}`,
+      );
+      expect(result).toEqual({
+        success: true,
+        data: { filePath: `/tmp/intent-open-default-abc/${expectedStagedName}` },
+      });
+    },
+  );
+
+  it('strips untrusted extensions when staging an extensionless trusted source', async () => {
+    mocks.shouldUseTransferConnection.mockReturnValue(true);
+    mocks.open.mockResolvedValue({
+      write: vi.fn(async (buf: Buffer) => ({ bytesWritten: buf.length })),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+    const bytes = Buffer.from('plain');
+    mocks.withTransferConnection.mockImplementation(
+      async (_cfg: unknown, fn: (conn: { request: Function }) => Promise<void>) => {
+        await fn({
+          request: vi.fn().mockResolvedValue({
+            content: bytes.toString('base64'),
+            bytesRead: bytes.length,
+            size: bytes.length,
+          }),
+        });
+      },
+    );
+
+    const result = await getOpenInDefaultAppHandler()(
+      {},
+      { workspaceId: 'ws-1', path: 'docs/README', fileName: 'payload.exe.bat' },
+    );
+
+    expect(mocks.openPath).toHaveBeenCalledExactlyOnceWith('/tmp/intent-open-default-abc/payload');
+    expect(result).toEqual({
+      success: true,
+      data: { filePath: '/tmp/intent-open-default-abc/payload' },
+    });
+  });
+
+  it('negotiates client.hello before streaming a remote secondary gitRootId file', async () => {
+    mocks.shouldUseTransferConnection.mockReturnValue(true);
+    mocks.open.mockResolvedValue({
+      write: vi.fn(async (buf: Buffer) => ({ bytesWritten: buf.length })),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+    const pdfBytes = Buffer.from('%PDF-1.4 remote');
+    const calls: Array<{ method: string; params: unknown; options?: unknown }> = [];
+    mocks.withTransferConnection.mockImplementation(
+      async (_cfg: unknown, fn: (conn: { request: Function }) => Promise<void>) => {
+        await fn({
+          request: vi.fn(async (method: string, params: unknown, options?: unknown) => {
+            calls.push({ method, params, options });
+            if (method === 'client.hello') return { protocolVersion: CURRENT_PROTOCOL_VERSION };
+            return {
+              content: pdfBytes.toString('base64'),
+              bytesRead: pdfBytes.length,
+              size: pdfBytes.length,
+            };
+          }),
+        });
+      },
+    );
+
+    const result = await getOpenInDefaultAppHandler()(
+      {},
+      {
+        workspaceId: 'ws-1',
+        path: 'sub/report.pdf',
+        gitRootId: 'root-2',
+        fileName: 'report.pdf',
+      },
+    );
+
+    expect(calls[0]).toEqual({
+      method: 'client.hello',
+      params: {},
+      options: { timeoutMs: 5_000 },
+    });
+    expect(calls[1]).toEqual({
+      method: 'file.readChunk',
+      params: {
+        workspaceId: 'ws-1',
+        path: 'sub/report.pdf',
+        gitRootId: 'root-2',
+        offset: 0,
+        length: 16 * 1024 * 1024,
+      },
+      options: undefined,
+    });
+    expect(mocks.openPath).toHaveBeenCalledExactlyOnceWith(
+      '/tmp/intent-open-default-abc/report.pdf',
+    );
+    expect(result).toEqual({
+      success: true,
+      data: { filePath: '/tmp/intent-open-default-abc/report.pdf' },
     });
   });
 });

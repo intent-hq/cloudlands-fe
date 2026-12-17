@@ -83,6 +83,24 @@ function expandPath(filePath: string): string {
 // underlying fs errors through the existing try/catch → { success: false }
 // contract rather than routing through the legacy remote stack.
 
+function buildSafeStagedFileName(requestedName: string, trustedSource: string): string {
+  const rawTrustedExt = path.extname(trustedSource).toLowerCase();
+  const trustedExt = /^\.[a-z0-9]{1,12}$/.test(rawTrustedExt) ? rawTrustedExt : '';
+  const cleaned = path
+    .basename(requestedName.replace(/[\\/]+/g, '-'))
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .trim();
+  let stem = cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned : 'document';
+  if (trustedExt) {
+    if (stem.toLowerCase().endsWith(trustedExt)) {
+      stem = stem.slice(0, -trustedExt.length) || 'document';
+    }
+    return `${stem}${trustedExt}`;
+  }
+  const stripped = stem.replace(/(\.[^.]+)+$/, '');
+  return stripped && stripped !== '.' && stripped !== '..' ? stripped : 'document';
+}
+
 export function setupFileIPC() {
   // Read file
   ipcMain.handle(
@@ -1110,32 +1128,35 @@ export function setupFileIPC() {
             if (resolved !== root && !resolved.startsWith(rootPrefix)) {
               throw new Error(`path escapes workspace root: ${sourcePath}`);
             }
-            const stats = await fs.stat(resolved);
+            const realRoot = await fs.realpath(root);
+            const realRootPrefix = realRoot.endsWith(path.sep)
+              ? realRoot
+              : `${realRoot}${path.sep}`;
+            const realTarget = await fs.realpath(resolved);
+            if (realTarget !== realRoot && !realTarget.startsWith(realRootPrefix)) {
+              throw new Error(`path escapes workspace root via symlink: ${sourcePath}`);
+            }
+            const stats = await fs.stat(realTarget);
             if (stats.isDirectory()) {
               throw new Error(`cannot open directory as file: ${sourcePath}`);
             }
-            const openError = await shell.openPath(resolved);
+            const openError = await shell.openPath(realTarget);
             if (openError) {
               throw new Error(openError);
             }
             logger.info('Opened workspace file in default app', {
               workspaceId,
               source: sourcePath,
-              filePath: resolved,
+              filePath: realTarget,
             });
-            return { success: true, data: { filePath: resolved } };
+            return { success: true, data: { filePath: realTarget } };
           }
 
           // Saved assets, secondary git roots, and remote workspaces stage into a temporary
           // directory so the local desktop OS app can open them with the expected filename.
-          const cleanedName = path
-            .basename(fileName.replace(/[\\/]+/g, '-'))
-            .replace(/[\x00-\x1f\x7f]/g, '')
-            .trim();
-          const safeName =
-            cleanedName && cleanedName !== '.' && cleanedName !== '..'
-              ? cleanedName
-              : 'document.pdf';
+          // Enforce the extension from the trusted source so untrusted display names cannot
+          // substitute executable suffixes when handed to shell.openPath.
+          const safeName = buildSafeStagedFileName(fileName, assetId ?? sourcePath ?? '');
           const stagedDir = await fs.mkdtemp(path.join(tmpdir(), 'intent-open-default-'));
           const stagedPath = path.join(stagedDir, safeName);
 
@@ -1210,6 +1231,9 @@ export function setupFileIPC() {
                 await withTransferConnection(
                   config,
                   async (connection) => {
+                    if (gitRootId) {
+                      await connection.request('client.hello', {}, { timeoutMs: 5_000 });
+                    }
                     await streamChunksToStaged(
                       (offset) =>
                         connection.request<FileIpc.ReadChunkResponse>('file.readChunk', {

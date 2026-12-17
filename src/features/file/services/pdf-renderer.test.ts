@@ -79,6 +79,7 @@ describe('pdf-renderer worker lifecycle and recovery', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     errorSpy.mockRestore();
     warnSpy.mockRestore();
     Object.defineProperty(globalThis, 'Worker', {
@@ -88,12 +89,23 @@ describe('pdf-renderer worker lifecycle and recovery', () => {
     });
   });
 
-  it('spawns a dedicated module Web Worker per load and tears it down on destroy even if pdf.js destroy stalls', async () => {
-    const neverEndingDestroy = vi.fn(() => new Promise<void>(() => {}));
+  it('spawns a dedicated module Web Worker per load and completes task.destroy() before terminating on normal close', async () => {
+    const order: string[] = [];
+    let resolveTaskDestroy!: () => void;
+    const taskDestroy = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          order.push('task.destroy:start');
+          resolveTaskDestroy = () => {
+            order.push('task.destroy:done');
+            resolve();
+          };
+        }),
+    );
     const doc = { numPages: 1 };
     mocks.getDocument.mockReturnValue({
       promise: Promise.resolve(doc),
-      destroy: neverEndingDestroy,
+      destroy: taskDestroy,
     });
 
     const handle = loadPdfDocument('blob:first');
@@ -111,10 +123,43 @@ describe('pdf-renderer worker lifecycle and recovery', () => {
     );
     expect(await handle.promise).toBe(doc);
 
-    await handle.destroy();
+    FakeWebWorker.instances[0].terminate.mockImplementation(() => {
+      order.push('worker.terminate');
+    });
+
+    const destroyPromise = handle.destroy();
+    expect(taskDestroy).toHaveBeenCalledOnce();
+    expect(FakeWebWorker.instances[0].terminate).not.toHaveBeenCalled();
+
+    resolveTaskDestroy();
+    await destroyPromise;
+
+    expect(order).toEqual(['task.destroy:start', 'task.destroy:done', 'worker.terminate']);
     expect(FakeWebWorker.instances[0].terminate).toHaveBeenCalledOnce();
     expect(mocks.pdfWorkerInstances[0].destroy).toHaveBeenCalledOnce();
+  });
+
+  it('terminates the worker promptly after the grace timeout when task.destroy() stalls', async () => {
+    vi.useFakeTimers();
+    const neverEndingDestroy = vi.fn(() => new Promise<void>(() => {}));
+    const doc = { numPages: 1 };
+    mocks.getDocument.mockReturnValue({
+      promise: Promise.resolve(doc),
+      destroy: neverEndingDestroy,
+    });
+
+    const handle = loadPdfDocument('blob:stalled-destroy', { destroyGraceMs: 250 });
+    expect(await handle.promise).toBe(doc);
+
+    const destroyPromise = handle.destroy();
     expect(neverEndingDestroy).toHaveBeenCalledOnce();
+    expect(FakeWebWorker.instances[0].terminate).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(250);
+    await destroyPromise;
+
+    expect(FakeWebWorker.instances[0].terminate).toHaveBeenCalledOnce();
+    expect(mocks.pdfWorkerInstances[0].destroy).toHaveBeenCalledOnce();
   });
 
   it('rejects immediately, terminates the worker, and logs when the worker emits an error', async () => {
@@ -157,6 +202,28 @@ describe('pdf-renderer worker lifecycle and recovery', () => {
     expect(listener).toHaveBeenCalledOnce();
     expect(listener.mock.calls[0][0]).toBeInstanceOf(PdfWorkerError);
     expect(FakeWebWorker.instances[0].terminate).toHaveBeenCalledOnce();
+  });
+
+  it('latches idle post-load worker crashes and notifies late onWorkerError subscribers immediately', async () => {
+    const doc = { numPages: 3 };
+    mocks.getDocument.mockReturnValue({
+      promise: Promise.resolve(doc),
+      destroy: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const handle = loadPdfDocument('blob:idle-crash');
+    expect(await handle.promise).toBe(doc);
+
+    // Crash occurs while no render listener is subscribed
+    FakeWebWorker.instances[0].emitError('Worker killed while idle');
+    expect(FakeWebWorker.instances[0].terminate).toHaveBeenCalledOnce();
+
+    // A later subscriber (next page turn or zoom) is notified immediately
+    const lateListener = vi.fn();
+    handle.onWorkerError?.(lateListener);
+    expect(lateListener).toHaveBeenCalledOnce();
+    expect(lateListener.mock.calls[0][0]).toBeInstanceOf(PdfWorkerError);
+    expect((lateListener.mock.calls[0][0] as Error).message).toContain('Worker killed while idle');
   });
 
   it('resets global worker options and logs when resetPdfWorker is called', () => {

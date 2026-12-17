@@ -420,6 +420,56 @@ describe('PDF viewer recovery, timeout, logging, and open-in-default-app', () =>
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('recovers immediately on the next page turn when a worker crash was latched while idle', async () => {
+    vi.useFakeTimers();
+    read.mockResolvedValue(new Uint8Array([37, 80, 68, 70]));
+    const firstDoc = document();
+    let latchedError: Error | null = null;
+    const listeners = new Set<(err: Error) => void>();
+    const recoveredDoc = document();
+
+    load
+      .mockReturnValueOnce({
+        promise: Promise.resolve(firstDoc),
+        destroy: vi.fn().mockResolvedValue(undefined),
+        onWorkerError: (listener: (err: Error) => void) => {
+          if (latchedError) {
+            listener(latchedError);
+            return () => {};
+          }
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      } as unknown as ReturnType<typeof loadPdfDocument>)
+      .mockReturnValueOnce({
+        promise: Promise.resolve(recoveredDoc),
+        destroy: vi.fn().mockResolvedValue(undefined),
+      } as unknown as ReturnType<typeof loadPdfDocument>);
+
+    render(PdfViewer, {
+      workspaceId: 'ws',
+      filePath: 'docs/idle-crash.pdf',
+      renderTimeoutMs: 15_000,
+    });
+
+    await vi.advanceTimersByTimeAsync(10);
+    expect(firstDoc.renderPage).toHaveBeenCalledOnce();
+    expect(listeners.size).toBe(0);
+
+    // Worker crashes while idle between page turns
+    latchedError = new PdfWorkerError('Worker died while idle');
+    firstDoc.getPage.mockReturnValueOnce(new Promise(() => {}));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    // Only advance 10ms — well below the 15s renderTimeoutMs
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(resetWorker).toHaveBeenCalledOnce();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(recoveredDoc.renderPage).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('times out and logs if the binary preview read stalls without settling', async () => {
     vi.useFakeTimers();
     read.mockReturnValue(new Promise(() => {}));

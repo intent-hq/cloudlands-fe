@@ -9,6 +9,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createLogger } from '$lib/utils/client-logger';
 
 const logger = createLogger('PdfRenderer');
+const DEFAULT_DESTROY_GRACE_MS = 750;
 
 // Vite emits these as local, hashed assets, including in the packaged app.
 // No PDF content or font request goes to a third-party CDN.
@@ -76,7 +77,11 @@ export function resetPdfWorker(): void {
   logger.warn('Reset PDF.js worker state', { workerUrl });
 }
 
-export function loadPdfDocument(url: string): PdfDocumentHandle {
+export function loadPdfDocument(
+  url: string,
+  options?: { destroyGraceMs?: number },
+): PdfDocumentHandle {
+  const destroyGraceMs = options?.destroyGraceMs ?? DEFAULT_DESTROY_GRACE_MS;
   GlobalWorkerOptions.workerSrc = workerUrl;
 
   let webWorker = createDedicatedWebWorker();
@@ -115,6 +120,7 @@ export function loadPdfDocument(url: string): PdfDocumentHandle {
 
   let destroyed = false;
   let settled = false;
+  let workerError: PdfWorkerError | null = null;
   const workerErrorListeners = new Set<(error: Error) => void>();
   let rejectWorkerPromise!: (error: Error) => void;
   const workerFailurePromise = new Promise<never>((_resolve, reject) => {
@@ -145,7 +151,8 @@ export function loadPdfDocument(url: string): PdfDocumentHandle {
   };
 
   const failWorker = (error: PdfWorkerError) => {
-    if (destroyed) return;
+    if (destroyed || workerError) return;
+    workerError = error;
     logger.error('PDF worker failed', error, { workerUrl });
     teardownWorkers();
     void task.promise.catch(() => {});
@@ -156,6 +163,7 @@ export function loadPdfDocument(url: string): PdfDocumentHandle {
     for (const listener of workerErrorListeners) {
       listener(error);
     }
+    workerErrorListeners.clear();
   };
 
   const handleWorkerError = (event: Event) => {
@@ -193,13 +201,36 @@ export function loadPdfDocument(url: string): PdfDocumentHandle {
       if (destroyed) return;
       destroyed = true;
       workerErrorListeners.clear();
-      // Terminate the owned worker immediately so a hung pdf.js setup promise
-      // can never block teardown or leak the OS worker thread.
-      teardownWorkers();
       void task.promise.catch(() => {});
-      void task.destroy().catch(() => {});
+      try {
+        // Let WorkerTransport.destroy() complete its "Terminate" handshake so
+        // FontLoader and DOMFilterFactory release DOM/font resources on normal
+        // closes, while bounding teardown with a grace timer if the worker hangs.
+        if (!workerError && webWorker) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              task.destroy().catch(() => {}),
+              new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, destroyGraceMs);
+              }),
+            ]);
+          } finally {
+            if (timer !== undefined) clearTimeout(timer);
+          }
+        } else {
+          void task.destroy().catch(() => {});
+        }
+      } finally {
+        teardownWorkers();
+      }
     },
     onWorkerError: (listener) => {
+      if (workerError) {
+        listener(workerError);
+        return () => {};
+      }
+      if (destroyed) return () => {};
       workerErrorListeners.add(listener);
       return () => {
         workerErrorListeners.delete(listener);
