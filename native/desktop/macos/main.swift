@@ -332,6 +332,7 @@ actor Desktop {
     }
     func watchdog() async {
         figmaAccessibility.validate(now: UInt64(ProcessInfo.processInfo.systemUptime * 1000))
+        if lockFD < 0 { manualAccessibility.retireAll() }
         if permissionReadiness.expire(now: milliseconds()) {
             permissionProbe?.cancel()
         }
@@ -584,13 +585,15 @@ actor Desktop {
     }
     private func hasPopulatedWebArea(_ root: AXUIElement, deadline: UInt64) throws -> Bool {
         var q: [(AXUIElement, Int)] = [(root, 0)]
+        var head = 0
         var seen = 0
-        while !q.isEmpty && seen < 40 {
+        while head < q.count && seen < 40 {
             try checkNotCancelled(executed: false)
             let now = monotonicMs()
             guard now < deadline else { return false }
             let remainingSec = max(0.01, min(0.08, Double(deadline - now) / 1000.0))
-            let (el, d) = q.removeFirst()
+            let (el, d) = q[head]
+            head += 1
             seen += 1
             AXUIElementSetMessagingTimeout(el, Float(remainingSec))
             if (axAttr(el, kAXRoleAttribute) as? String) == "AXWebArea" {
@@ -601,8 +604,7 @@ actor Desktop {
                 if let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement], !kids.isEmpty {
                     return true
                 }
-            }
-            if d < 4 {
+            } else if d < 4 {
                 try checkNotCancelled(executed: false)
                 let afterCheck = monotonicMs()
                 guard afterCheck < deadline else { return false }
@@ -651,6 +653,8 @@ actor Desktop {
                 let sleepMs = min(30, settleDeadline - now)
                 try? await Task.sleep(nanoseconds: sleepMs * 1_000_000)
             }
+            try checkNotCancelled(executed: false)
+            AXUIElementSetMessagingTimeout(axWin, 0.08)
         }
 
         var origin = CGPoint.zero, scale = 1.0
@@ -670,13 +674,19 @@ actor Desktop {
         axElements.removeAll(keepingCapacity: true)
         var nodes = [[String: Any]]()
         var queue: [(AXUIElement, Int, Int)] = [(axWin, 0, 0)]
+        var head = 0
         var visited = 0
         var truncated = false
         let maxVisited = max(1200, maxNodes * 10)
 
-        while !queue.isEmpty && nodes.count < maxNodes && visited < maxVisited && monotonicMs() < deadline {
-            let (el, semanticDepth, rawDepth) = queue.removeFirst()
+        while head < queue.count && nodes.count < maxNodes && visited < maxVisited {
+            try checkNotCancelled(executed: false)
+            let now = monotonicMs()
+            guard now < deadline else { break }
+            let (el, semanticDepth, rawDepth) = queue[head]
+            head += 1
             visited += 1
+            AXUIElementSetMessagingTimeout(el, Float(max(0.01, min(0.08, Double(deadline - now) / 1000.0))))
             if (axAttr(el, "AXHidden") as? Bool) == true { continue }
             let role = (axAttr(el, kAXRoleAttribute) as? String) ?? ""
             let title = (axAttr(el, kAXTitleAttribute) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -719,7 +729,7 @@ actor Desktop {
                 }
             }
         }
-        if !queue.isEmpty { truncated = true }
+        if head < queue.count { truncated = true }
         let running = NSRunningApplication(processIdentifier: pid)
         var res: [String: Any] = [
             "handle": String(handle),
