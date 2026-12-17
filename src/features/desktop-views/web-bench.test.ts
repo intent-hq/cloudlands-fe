@@ -12,6 +12,9 @@ it('binds web approval and script integrity to the deployed code', async () => {
   document.head.append(meta);
   try {
     expect(approvedWebView()).toBeUndefined();
+    expect(webBench()?.name).toBe('Bench');
+    meta.dataset.viewName = 'Research';
+    expect(webBench()?.name).toBe('Research');
     approveWebBench(true);
     expect(approvedWebView()?.shellDigest).toBe(digest);
     const load = readWebShell(digest);
@@ -58,6 +61,9 @@ it('keeps separate approvals and removes only the selected installation', async 
     expect(approvedWebView()?.shellDigest).toBe(next.digest);
     removeWebBench('intent-bench');
     expect(webViews().map((v) => v.id)).toEqual(['team']);
+    removeWebBench('team');
+    expect(webViews()).toEqual([]);
+    expect(approvedWebView()).toBeUndefined();
   } finally {
     removeWebBench('team');
     removeWebBench('intent-bench');

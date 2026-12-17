@@ -10249,6 +10249,7 @@
   "settings_views_shellTrustTitle": "Trust this view?",
   "settings_views_shellTrustMessage": "Allow {name} full app access?",
   "settings_views_shellTrustDetail": "Publisher: {repository}\nVersion: {version}\nCode digest: {digest}\n\nThis install or update runs code with full app privileges, including access to files, accounts, and connected machines. Only approve code you trust.",
+  "settings_views_reloadRemoved": "Save your work and reload each open tab to fully unload the removed view.",
   "settings_views_shellRestart": "Save your work, then quit and reopen Intent to fully unload the previous view. Its code may still run in open windows until you quit.",
   "settings_views_shellTrustCancel": "Cancel",
   "settings_views_shellTrustApprove": "Trust this code",

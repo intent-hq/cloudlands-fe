@@ -10249,6 +10249,7 @@
   "settings_views_shellTrustTitle": "Faire confiance à cette vue ?",
   "settings_views_shellTrustMessage": "Autoriser un accès complet à {name} ?",
   "settings_views_shellTrustDetail": "Éditeur : {repository}\nVersion : {version}\nEmpreinte du code : {digest}\n\nCette installation ou mise à jour exécute du code avec tous les droits de l’application, y compris l’accès aux fichiers, comptes et machines connectées. Les permissions de Navigator ne limitent pas ce code. Autorisez uniquement du code de confiance.",
+  "settings_views_reloadRemoved": "Enregistrez votre travail et rechargez chaque onglet ouvert pour décharger entièrement la vue supprimée.",
   "settings_views_shellRestart": "Enregistrez votre travail, quittez Intent et rouvrez-le pour décharger entièrement la vue précédente. Son code peut rester actif dans les fenêtres ouvertes jusque-là.",
   "settings_views_shellTrustCancel": "Annuler",
   "settings_views_shellTrustApprove": "Faire confiance à ce code",

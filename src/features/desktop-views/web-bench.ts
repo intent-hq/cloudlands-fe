@@ -71,6 +71,11 @@ export function removeWebBench(id = selectedId()) {
   safeLocalStorage.removeItem(approval(id));
   safeLocalStorage.removeItem(packageKey(id));
   if (selectedId() === id) safeLocalStorage.setItem(selection, 'default');
+  if (
+    safeLocalStorage.getItem(packageKey(id)) !== null ||
+    safeLocalStorage.getItem(approval(id)) !== null
+  )
+    throw new Error('Removal failed');
 }
 export function webBench(id = selectedId()) {
   if (typeof document === 'undefined' || isElectronPlatform()) return;
@@ -87,16 +92,14 @@ export function webBench(id = selectedId()) {
       enabled: safeLocalStorage.getItem(approval(id)) === local.digest,
     };
   if (id !== bench) return;
-  const content = document.head.querySelector<HTMLMetaElement>(
-    'meta[name="intent-web-bench"]',
-  )?.content;
-  const match = content?.match(/^(\d{1,9}\.\d{1,9}\.\d{1,9}):([a-f0-9]{64})$/);
+  const meta = document.head.querySelector<HTMLMetaElement>('meta[name="intent-web-bench"]');
+  const match = meta?.content.match(/^(\d{1,9}\.\d{1,9}\.\d{1,9}):([a-f0-9]{64})$/);
   if (!match) return;
   const [, version, digest] = match;
   return {
     imported: false,
     repository: undefined,
-    name: 'Bench',
+    name: viewManifestSchema.shape.name.safeParse(meta?.dataset.viewName).data ?? 'Bench',
     version,
     digest,
     enabled: safeLocalStorage.getItem(approval(id)) === digest,
@@ -130,6 +133,11 @@ export function approvedWebView(): InstalledView | undefined {
   };
 }
 
+const loadedViews = new Set<string>();
+export function needsViewReload(id: string) {
+  return loadedViews.has(id);
+}
+
 export async function readWebShell(digest: string) {
   if (approvedWebView()?.shellDigest !== digest) throw new Error('Unapproved web shell');
   const script: HTMLScriptElement & { intentCss?: string } = document.createElement('script');
@@ -137,7 +145,8 @@ export async function readWebShell(digest: string) {
   script.integrity =
     'sha256-' +
     btoa(String.fromCharCode(...(digest.match(/../g) ?? []).map((pair) => parseInt(pair, 16))));
-  const local = importedBench();
+  const id = selectedId();
+  const local = importedBench(id);
   if (local && (await hashShell(local.script)) !== digest) throw new Error('Modified shell');
   const url = local
     ? URL.createObjectURL(new Blob([local.script], { type: 'text/javascript' }))
@@ -147,6 +156,9 @@ export async function readWebShell(digest: string) {
     await new Promise<void>((resolve, reject) => {
       script.onload = () => resolve();
       script.onerror = () => reject(new Error('Failed to load Bench'));
+      if (selectedId() !== id || approvedWebView()?.shellDigest !== digest)
+        throw new Error('Unapproved web shell');
+      loadedViews.add(id);
       document.head.append(script);
     });
     if (typeof script.intentCss !== 'string') throw new Error('Incomplete web shell');

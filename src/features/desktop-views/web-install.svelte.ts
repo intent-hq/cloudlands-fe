@@ -35,6 +35,8 @@ export function webInstaller(refresh: () => void) {
         throw new Error('Remove the previous source first');
       if (
         pkg.digest === prior?.digest &&
+        pkg.name === prior.name &&
+        pkg.version === prior.version &&
         pkg.github === prior.github &&
         webViews().some((v) => v.id === pkg.id && v.enabled)
       )

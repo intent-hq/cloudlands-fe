@@ -10249,6 +10249,7 @@
   "settings_views_shellTrustTitle": "信任此檢視？",
   "settings_views_shellTrustMessage": "允許 {name} 完整存取應用程式？",
   "settings_views_shellTrustDetail": "發布者：{repository}\n版本：{version}\n程式碼摘要：{digest}\n\n此次安裝或更新將以完整應用程式權限執行程式碼，包括存取檔案、帳戶和已連線的電腦。Navigator 的沙盒權限不限制此程式碼。請僅核准您信任的程式碼。",
+  "settings_views_reloadRemoved": "請儲存工作並重新載入每個開啟的分頁，以完全卸載已移除的檢視。",
   "settings_views_shellRestart": "請儲存工作，然後結束並重新開啟 Intent，以完全卸載先前的檢視。結束前，其程式碼仍可能在開啟的視窗中執行。",
   "settings_views_shellTrustCancel": "取消",
   "settings_views_shellTrustApprove": "信任此程式碼",

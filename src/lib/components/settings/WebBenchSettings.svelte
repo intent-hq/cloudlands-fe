@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { needsViewReload } from '$features/desktop-views/web-bench';
+  let reloadNeeded = $state(false);
   import { onMount } from 'svelte';
   import { FileInput } from '$lib/components/patterns/settings/custom-controls';
   import {
@@ -25,6 +27,14 @@
           title: m.settings_views_title(),
           description: m.settings_views_experimental(),
           entries: [
+            {
+              kind: 'action',
+              id: 'reload-removed-view',
+              label: m.settings_views_reloadRemoved(),
+              when: () => reloadNeeded,
+              actionLabel: m.menu_reload(),
+              action: () => window.location.reload(),
+            },
             {
               kind: 'input',
               id: 'web-view-url',
@@ -109,7 +119,10 @@
                       label: view.name + ' ' + view.version + ' · ' + view.id,
                       disabled: busy,
                       actionLabel: m.settings_views_remove(),
-                      action: () => manager.commit(true, view.id),
+                      action: () => {
+                        manager.commit(true, view.id);
+                        if (!manager.failed && needsViewReload(view.id)) reloadNeeded = true;
+                      },
                     },
                   ]
                 : []),
