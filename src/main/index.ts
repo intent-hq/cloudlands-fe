@@ -380,6 +380,7 @@ import { registerDockMediaClipboardIPC } from '../features/hud/main/dock-media-c
 import {
   loadMachineRailEnabled,
   initializeInstalledViews,
+  handleBenchWorkspaceEvent,
   registerMachineRailHandlers,
   windowViewOptions,
 } from './machine-rail';
@@ -423,6 +424,7 @@ import {
   listMachineRailCandidateIds,
   listSavedMachineIds,
   listSelfMachineIds,
+  onAnyBackendNotification,
   onAnyBackendStatus,
   readMachineRailDirectory,
   fetchBenchWorkspacesForMachine,
@@ -1861,6 +1863,7 @@ const bootFlow = app.whenReady().then(async () => {
     fetchBenchWorkspaces: fetchBenchWorkspacesForMachine,
     updateBackend: triggerMachineRailBackendUpdate,
   });
+  onAnyBackendNotification(handleBenchWorkspaceEvent);
   await initializeAssistantGlobalShortcut();
   markRendererWindowsAllowed();
   await startDockLab();
