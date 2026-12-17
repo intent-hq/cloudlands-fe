@@ -78,11 +78,6 @@
     ),
   );
 
-  function handleClick(event: MouseEvent & { currentTarget: EventTarget & HTMLButtonElement }) {
-    if (event.detail === 0 && !select.open) select.open = true;
-    onclick?.(event);
-  }
-
   function comboboxProps(props: Record<string, unknown>): Record<string, unknown> {
     const {
       'aria-activedescendant': activeDescendant,
@@ -92,6 +87,7 @@
     return {
       ...triggerProps,
       role: 'combobox',
+      'aria-controls': select.open ? select.listboxId : undefined,
       'aria-label': typeof ariaLabel === 'string' ? ariaLabel : contentLabel,
       'aria-activedescendant':
         select.open && typeof activeDescendant === 'string' ? activeDescendant : undefined,
@@ -103,10 +99,9 @@
   {...restProps}
   bind:ref
   id={select.triggerId}
-  aria-controls={select.open ? select.listboxId : undefined}
   class={triggerClass}
   aria-invalid={select.invalid || undefined}
-  onclick={handleClick}
+  {onclick}
   child={comboboxTrigger}
 ></SelectPrimitive.Trigger>
 

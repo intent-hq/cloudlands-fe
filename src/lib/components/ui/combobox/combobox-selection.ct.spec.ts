@@ -13,7 +13,7 @@ test('filtering a scrolled constrained popover commits immediately and returns f
   await trigger.click();
   const input = page.getByRole('combobox', { name: 'Branches' });
   await expect(input).toBeFocused();
-  await input.press('End');
+  await input.press('PageDown');
   await expect
     .poll(() => page.getByRole('listbox').evaluate((node) => node.scrollTop))
     .toBeGreaterThan(0);
