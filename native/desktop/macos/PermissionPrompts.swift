@@ -149,9 +149,11 @@ final class ManualAccessibilityLeases<Pid: Hashable>: @unchecked Sendable {
     /// Returns true only when this call flipped AXManualAccessibility from false to true.
     func enable(_ pid: Pid) -> Bool {
         lock.withLock {
-            if leases[pid] != nil { return false }
-            guard let original = read(pid) else { return false }
-            if original { leases[pid] = false; return false }
+            guard let current = read(pid) else { return false }
+            if current {
+                if leases[pid] == nil { leases[pid] = false }
+                return false
+            }
             guard settable(pid) else { return false }
             leases[pid] = true
             if !write(pid, true) {

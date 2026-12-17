@@ -185,4 +185,25 @@ precondition(manualUnreadableWrites == [true], "Unreadable setting is never over
 manualReadable = true
 unreadableManual.retireAll()
 precondition(manualUnreadableWrites == [true, false] && manualUnreadableFlag == false, "Retained lease restores once readable again")
-print("PASS: ManualAccessibilityLeases enable, preserve preexisting AT, skip unsettable/unknown, handle failure, and restore on retireAll")
+// Interaction with FigmaAccessibilityReadiness: if Figma turns off a preexisting true, manualLeases revalidates and takes ownership.
+var sharedFocus: Int? = 50
+var sharedFlags: [Int: Bool] = [50: false]
+let sharedFigma = FigmaAccessibilityReadiness<Int>(
+    current: { sharedFocus }, alive: { sharedFlags[$0] != nil },
+    read: { sharedFlags[$0] }, settable: { _ in true },
+    write: { pid, v in sharedFlags[pid] = v; return true })
+let sharedManual = ManualAccessibilityLeases<Int>(
+    alive: { sharedFlags[$0] != nil },
+    read: { sharedFlags[$0] },
+    settable: { _ in true },
+    write: { pid, v in sharedFlags[pid] = v; return true })
+sharedFigma.observe(50, now: 0)
+precondition(sharedFlags[50] == true)
+precondition(sharedManual.enable(50) == false, "Sees Figma's active true as preexisting")
+sharedFocus = nil
+sharedFigma.validate(now: 3001)
+precondition(sharedFlags[50] == false, "Figma expiry restores false")
+precondition(sharedManual.enable(50) == true && sharedFlags[50] == true, "Revalidates cached lease and acquires ownership when attribute flipped back to false")
+sharedManual.retireAll()
+precondition(sharedFlags[50] == false, "Re-acquired manual lease restores cleanly on retireAll")
+print("PASS: ManualAccessibilityLeases enable, revalidate after external restore, preserve preexisting AT, skip unsettable/unknown, handle failure, and restore on retireAll")

@@ -582,18 +582,34 @@ actor Desktop {
         guard AXUIElementCopyActionNames(element, &names) == .success, let list = names as? [String] else { return [] }
         return list
     }
-    private func hasPopulatedWebArea(_ root: AXUIElement) -> Bool {
+    private func hasPopulatedWebArea(_ root: AXUIElement, deadline: UInt64) throws -> Bool {
         var q: [(AXUIElement, Int)] = [(root, 0)]
         var seen = 0
         while !q.isEmpty && seen < 40 {
+            try checkNotCancelled(executed: false)
+            let now = monotonicMs()
+            guard now < deadline else { return false }
+            let remainingSec = max(0.01, min(0.08, Double(deadline - now) / 1000.0))
             let (el, d) = q.removeFirst()
             seen += 1
-            if (axAttr(el, kAXRoleAttribute) as? String) == "AXWebArea",
-               let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement], !kids.isEmpty {
-                return true
+            AXUIElementSetMessagingTimeout(el, Float(remainingSec))
+            if (axAttr(el, kAXRoleAttribute) as? String) == "AXWebArea" {
+                try checkNotCancelled(executed: false)
+                let afterRole = monotonicMs()
+                guard afterRole < deadline else { return false }
+                AXUIElementSetMessagingTimeout(el, Float(max(0.01, min(0.08, Double(deadline - afterRole) / 1000.0))))
+                if let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement], !kids.isEmpty {
+                    return true
+                }
             }
-            if d < 4, let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement] {
-                for k in kids { q.append((k, d + 1)) }
+            if d < 4 {
+                try checkNotCancelled(executed: false)
+                let afterCheck = monotonicMs()
+                guard afterCheck < deadline else { return false }
+                AXUIElementSetMessagingTimeout(el, Float(max(0.01, min(0.08, Double(deadline - afterCheck) / 1000.0))))
+                if let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement] {
+                    for k in kids { q.append((k, d + 1)) }
+                }
             }
         }
         return false
@@ -629,8 +645,11 @@ actor Desktop {
             let settleDeadline = monotonicMs() + 250
             while monotonicMs() < settleDeadline {
                 try checkNotCancelled(executed: false)
-                if hasPopulatedWebArea(axWin) { break }
-                try? await Task.sleep(nanoseconds: 30_000_000)
+                if try hasPopulatedWebArea(axWin, deadline: settleDeadline) { break }
+                let now = monotonicMs()
+                guard now < settleDeadline else { break }
+                let sleepMs = min(30, settleDeadline - now)
+                try? await Task.sleep(nanoseconds: sleepMs * 1_000_000)
             }
         }
 
