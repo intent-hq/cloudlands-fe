@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.480.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.479.17...v2.480.0) (2026-12-17)
+
+
+### 🚀 Features
+
+* **desktop:** add tile-hash frameDiff, combined capture windows, and changed-only frameStream ([#5991](https://github.com/intent-hq/cloudlands-fe/issues/5991)) ([71c2886](https://github.com/intent-hq/cloudlands-fe/commit/71c288677637810c69f039853e4366a0076577b3))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.493 ([#6008](https://github.com/intent-hq/cloudlands-fe/issues/6008)) ([ab78cdb](https://github.com/intent-hq/cloudlands-fe/commit/ab78cdb140fa9d51c03f2cf38df5f8335fd07d32))
+
 ## [2.479.17](https://github.com/intent-hq/cloudlands-fe/compare/v2.479.16...v2.479.17) (2026-12-17)
 
 
