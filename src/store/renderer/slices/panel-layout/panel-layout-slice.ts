@@ -1119,6 +1119,25 @@ function activateEquivalentTab(
   return next;
 }
 
+function setTabOpener(
+  ws: WorkspacePanelLayoutState,
+  panelId: string,
+  tabId: string,
+  openerTabId: string,
+): WorkspacePanelLayoutState {
+  const panel = ws.panels[panelId];
+  return {
+    ...ws,
+    panels: {
+      ...ws.panels,
+      [panelId]: {
+        ...panel,
+        tabs: panel.tabs.map((tab) => (tab.id === tabId ? { ...tab, openerTabId } : tab)),
+      },
+    },
+  };
+}
+
 function createPanelRevealRequest(
   panelId: string,
   tabId: string | null,
@@ -2524,10 +2543,18 @@ panelLayoutReducer.with(openTab, (state, { payload }) => {
     return next === ws ? state : setWorkspaceState(state, wsId, next);
   }
   if (existing) {
+    const reused = activateEquivalentTab(ws, existing, tab, newTabId, timestamp);
+    const opener = ws.panels[existing.panelId]?.activeTabId;
+    // Reopened from another pane in the same stack: close returns to that pane.
+    const repointOpener =
+      payload.insertAfterActiveTab &&
+      existing.panelId === targetPanelId &&
+      opener &&
+      opener !== existing.tab.id;
     return setWorkspaceState(
       state,
       wsId,
-      activateEquivalentTab(ws, existing, tab, newTabId, timestamp),
+      repointOpener ? setTabOpener(reused, existing.panelId, existing.tab.id, opener) : reused,
     );
   }
   if (!targetPanelId || !ws.panels[targetPanelId]) return state;

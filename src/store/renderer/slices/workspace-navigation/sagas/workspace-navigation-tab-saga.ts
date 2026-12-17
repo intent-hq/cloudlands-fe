@@ -98,8 +98,25 @@ function* openWorkspaceTab(
     );
     return;
   }
-  const targetPanelId =
-    sourcePanelId ?? (yield* selectFocusedPanelId.effect(workspaceId)) ?? undefined;
+  if (sourcePanelId) {
+    // A click inside a pane opens after that pane and returns to it on close,
+    // so closing a file opened from an agent shows that agent again (intent#11692).
+    yield* put(
+      openTab(
+        workspaceId,
+        tab,
+        sourcePanelId,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    );
+    return;
+  }
+  const targetPanelId = (yield* selectFocusedPanelId.effect(workspaceId)) ?? undefined;
   yield* put(
     targetPanelId
       ? openTab(workspaceId, tab, targetPanelId, undefined, true)
