@@ -58,10 +58,18 @@ index 0006e13..307193a 100644
  			{forceMount}
  			{ref}
 diff --git a/dist/internal/body-scroll-lock.svelte.js b/dist/internal/body-scroll-lock.svelte.js
-index 6251a80..fee659f 100644
+index 6251a80..c3a6b94 100644
 --- a/dist/internal/body-scroll-lock.svelte.js
 +++ b/dist/internal/body-scroll-lock.svelte.js
-@@ -69,7 +69,7 @@ const bodyLockStackCount = new SharedState(() => {
+@@ -59,6 +59,7 @@ const anyPointerBlocking = boxWith(() => {
+  */
+ let cleanupScheduledAt = null;
+ const bodyLockStackCount = new SharedState(() => {
++    let disposed = false;
+     function restoreProperty(documentObj, prop) {
+         const initial = initialProperties?.get(prop);
+         if (initial?.value) {
+@@ -69,7 +70,7 @@ const bodyLockStackCount = new SharedState(() => {
          }
      }
      function resetBodyStyle(documentObj) {
@@ -70,7 +78,7 @@ index 6251a80..fee659f 100644
              return;
          // without a snapshot, still remove what we set so the body is never left locked
          for (const prop of MANAGED_PROPERTIES) {
-@@ -92,6 +92,8 @@ const bodyLockStackCount = new SharedState(() => {
+@@ -92,6 +93,8 @@ const bodyLockStackCount = new SharedState(() => {
       * reference: https://github.com/huntabyte/bits-ui/issues/2202
       */
      function restorePointerEvents(documentObj) {
@@ -79,18 +87,52 @@ index 6251a80..fee659f 100644
          if (!modifiedProperties.delete("pointer-events"))
              return;
          restoreProperty(documentObj, "pointer-events");
-@@ -216,6 +218,7 @@ const bodyLockStackCount = new SharedState(() => {
+@@ -192,6 +195,8 @@ const bodyLockStackCount = new SharedState(() => {
+          * focus/interaction.
+          */
+         afterTick(() => {
++            if (disposed || !anyLocked.current)
++                return;
+             if (anyPointerBlocking.current) {
+                 setManagedProperty(document.body.style, "pointer-events", "none");
+             }
+@@ -204,7 +209,7 @@ const bodyLockStackCount = new SharedState(() => {
+         if (!anyLocked.current)
+             return;
+         afterTick(() => {
+-            if (!anyLocked.current)
++            if (disposed || !anyLocked.current)
+                 return;
+             if (anyPointerBlocking.current) {
+                 setManagedProperty(document.body.style, "pointer-events", "none");
+@@ -215,14 +220,17 @@ const bodyLockStackCount = new SharedState(() => {
+         });
      }, { lazy: true });
      onDestroyEffect(() => {
 -        return () => {
 -            stopTouchMoveListener?.();
 -        };
++        disposed = true;
 +        cancelPendingCleanup();
 +        isInCleanupTransition = false;
 +        resetBodyStyle(typeof document === "undefined" ? undefined : document);
 +        stopTouchMoveListener?.();
      });
-@@ -262,7 +265,7 @@ export class BodyScrollLock {
+     return {
+         get lockMap() {
+             return lockMap;
+         },
++        isDisposed: () => disposed,
+         resetBodyStyle,
+         restorePointerEvents,
+         scheduleCleanupIfNoNewLocks,
+@@ -258,11 +266,13 @@ export class BodyScrollLock {
+         onDestroyEffect(() => {
+             this.#countState.lockMap.delete(this.#id);
+             pointerBlockers.delete(this.#id);
++            if (this.#countState.isDisposed())
++                return;
+             // if not the last lock, we don't need to do anything
              if (isAnyLocked(this.#countState.lockMap))
                  return;
              const restoreScrollDelay = this.#restoreScrollDelay();

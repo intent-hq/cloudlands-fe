@@ -19,7 +19,7 @@ overrides:
 
 patchedDependencies:
   bits-ui:
-    hash: 8cf92531d4cc9f48e97dd5c9c18ceec1d0bebb6e9316b8fe20ba10058bb3de5b
+    hash: d6bcc68b71e5bc8dd61dd2a73bcf3ac63ded5a019d17bd227f0a6955ac2cb9a9
     path: patches/bits-ui@2.24.1.patch
   brace-expansion@5.0.12:
     hash: 967b2d32098c7edd6b1b8bf4e4535b7a31a64d568114dd894e6e1c490a50d92e
@@ -299,7 +299,7 @@ importers:
         version: 4.13.0
       bits-ui:
         specifier: ^2.24.1
-        version: 2.24.1(patch_hash=8cf92531d4cc9f48e97dd5c9c18ceec1d0bebb6e9316b8fe20ba10058bb3de5b)(@internationalized/date@3.12.4)(@sveltejs/kit@2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.60.0(patch_hash=aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642)(@typescript-eslint/types@8.75.0))(vite@6.4.6(@types/node@26.6.12)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)(yaml@2.9.1)))(svelte@5.60.0(patch_hash=aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642)(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@6.4.6(@types/node@26.6.12)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)(yaml@2.9.1)))(svelte@5.60.0(patch_hash=aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642)(@typescript-eslint/types@8.75.0))
+        version: 2.24.1(patch_hash=d6bcc68b71e5bc8dd61dd2a73bcf3ac63ded5a019d17bd227f0a6955ac2cb9a9)(@internationalized/date@3.12.4)(@sveltejs/kit@2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.60.0(patch_hash=aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642)(@typescript-eslint/types@8.75.0))(vite@6.4.6(@types/node@26.6.12)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)(yaml@2.9.1)))(svelte@5.60.0(patch_hash=aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642)(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@6.4.6(@types/node@26.6.12)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)(yaml@2.9.1)))(svelte@5.60.0(patch_hash=aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642)(@typescript-eslint/types@8.75.0))
       canvas-confetti:
         specifier: ^1.9.4
         version: 1.9.4
@@ -8609,7 +8609,7 @@ snapshots:
 
   binaryen@130.0.0: {}
 
-  bits-ui@2.24.1(patch_hash=8cf92531d4cc9f48e97dd5c9c18ceec1d0bebb6e9316b8fe20ba10058bb3de5b)(@internationalized/date@3.12.4)(@sveltejs/kit@2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.60.0(patch_hash=aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642)(@typescript-eslint/types@8.75.0))(vite@6.4.6(@types/node@26.6.12)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)(yaml@2.9.1)))(svelte@5.60.0(patch_hash=aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642)(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@6.4.6(@types/node@26.6.12)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)(yaml@2.9.1)))(svelte@5.60.0(patch_hash=aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642)(@typescript-eslint/types@8.75.0)):
+  bits-ui@2.24.1(patch_hash=d6bcc68b71e5bc8dd61dd2a73bcf3ac63ded5a019d17bd227f0a6955ac2cb9a9)(@internationalized/date@3.12.4)(@sveltejs/kit@2.70.4(@opentelemetry/api@1.9.1)(@sveltejs/vite-plugin-svelte@6.2.4(svelte@5.60.0(patch_hash=aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642)(@typescript-eslint/types@8.75.0))(vite@6.4.6(@types/node@26.6.12)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)(yaml@2.9.1)))(svelte@5.60.0(patch_hash=aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642)(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@6.4.6(@types/node@26.6.12)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.16)(yaml@2.9.1)))(svelte@5.60.0(patch_hash=aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642)(@typescript-eslint/types@8.75.0)):
     dependencies:
       '@floating-ui/core': 1.8.0
       '@floating-ui/dom': 1.8.0
