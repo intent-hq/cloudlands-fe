@@ -3,7 +3,10 @@
   import { writeTextToClipboard } from '$lib/utils/clipboard';
   import { m } from '$shared/paraglide/messages.js';
   import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
-  import { setWorkspaceInitializerPendingGitHubPrefill } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
+  import {
+    setWorkspaceInitializerPendingGitHubPrefill,
+    setWorkspaceInitializerPendingLinearPrefill,
+  } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
   import { store as appStore } from '$store/renderer/store';
   import { hideLinkActionMenu, linkActionMenuState } from './link-action-menu-state.svelte';
   import type { PullRequestWorkspace } from '$lib/client/app-client';
@@ -60,13 +63,17 @@
   });
 
   const startWorkspaceLabel = $derived(
-    linkActionMenuState.gitHubRef?.kind === 'pr'
-      ? m.navigation_linkActionMenu_startWorkspacePr_label({
-          number: linkActionMenuState.gitHubRef.number,
+    linkActionMenuState.linearRef
+      ? m.navigation_linkActionMenu_startWorkspaceLinearIssue_label({
+          identifier: linkActionMenuState.linearRef.identifier,
         })
-      : m.navigation_linkActionMenu_startWorkspaceIssue_label({
-          number: linkActionMenuState.gitHubRef?.number ?? 0,
-        }),
+      : linkActionMenuState.gitHubRef?.kind === 'pr'
+        ? m.navigation_linkActionMenu_startWorkspacePr_label({
+            number: linkActionMenuState.gitHubRef.number,
+          })
+        : m.navigation_linkActionMenu_startWorkspaceIssue_label({
+            number: linkActionMenuState.gitHubRef?.number ?? 0,
+          }),
   );
 
   // The workspace the click came from is never offered: the user is already there.
@@ -88,16 +95,28 @@
   }
 
   function handleStartWorkspace() {
-    const ref = linkActionMenuState.gitHubRef;
+    const gitHubRef = linkActionMenuState.gitHubRef;
+    const linearRef = linkActionMenuState.linearRef;
     const { url } = linkActionMenuState;
     hideLinkActionMenu();
-    if (!ref) return;
+    if (linearRef) {
+      appStore.dispatch(
+        setWorkspaceInitializerPendingLinearPrefill({
+          ...(linearRef.workspace ? { workspace: linearRef.workspace } : {}),
+          identifier: linearRef.identifier,
+          url,
+        }),
+      );
+      appStore.dispatch(setShowCreateModal(true));
+      return;
+    }
+    if (!gitHubRef) return;
     appStore.dispatch(
       setWorkspaceInitializerPendingGitHubPrefill({
-        owner: ref.owner,
-        repo: ref.repo,
-        number: ref.number,
-        kind: ref.kind,
+        owner: gitHubRef.owner,
+        repo: gitHubRef.repo,
+        number: gitHubRef.number,
+        kind: gitHubRef.kind,
         url,
       }),
     );
@@ -153,7 +172,7 @@
       class="min-w-40"
       aria-label={m.navigation_linkActionMenu_menu_ariaLabel()}
     >
-      {#if linkActionMenuState.gitHubRef}
+      {#if linkActionMenuState.gitHubRef || linkActionMenuState.linearRef}
         <Menu.Item onSelect={handleStartWorkspace}>{startWorkspaceLabel}</Menu.Item>
         <Menu.Separator />
       {/if}

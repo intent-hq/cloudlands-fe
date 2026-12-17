@@ -28,6 +28,7 @@ import {
   captureBackendRepositoryResource,
 } from '$lib/client/live/backend-transport';
 import { clearGitHubLinkPreviewCache } from './github-link-preview';
+import { clearLinearLinkPreviewCache } from './linear-link-preview';
 import { hideLinkTooltip, showLinkTooltip, state } from './link-tooltip-state.svelte';
 
 const request = vi.mocked(backendRequest);
@@ -74,6 +75,7 @@ describe('repository previews with the live integrations seam', () => {
     request.mockReset();
     vi.mocked(captureBackendRepositoryResource).mockReset();
     clearGitHubLinkPreviewCache();
+    clearLinearLinkPreviewCache();
     hideLinkTooltip();
   });
 
@@ -182,5 +184,55 @@ describe('repository previews with the live integrations seam', () => {
 
     expect(request).toHaveBeenCalledWith(method, { owner: 'octo', repo: 'intent', number: 42 });
     expect(state.preview).toEqual({ status: 'error', reason: 'unavailable' });
+  });
+
+  it('loads and isolates Linear issue previews through linear.getIssue', async () => {
+    const LINEAR_URL = 'https://linear.app/acme/issue/ENG-42/fix-widget';
+    const LINEAR_ISSUE = {
+      id: 'linear-42',
+      identifier: 'ENG-42',
+      title: 'Fix widget',
+      state: 'In Progress',
+      teamName: 'Engineering',
+      teamKey: 'ENG',
+      url: LINEAR_URL,
+    };
+    let resolveOld!: (value: unknown) => void;
+    request.mockReturnValueOnce(new Promise((resolve) => (resolveOld = resolve)));
+    await hover(LINEAR_URL, 'a');
+    expect(request).toHaveBeenLastCalledWith('linear.getIssue', {
+      identifier: 'ENG-42',
+      workspaceId: 'a',
+    });
+
+    for (const handler of reconnect) handler();
+    request.mockResolvedValueOnce({ ...LINEAR_ISSUE, title: 'Workspace B Linear' });
+    await hover(LINEAR_URL, 'b');
+    expect(request).toHaveBeenLastCalledWith('linear.getIssue', {
+      identifier: 'ENG-42',
+      workspaceId: 'b',
+    });
+
+    resolveOld({ ...LINEAR_ISSUE, title: 'Late workspace A Linear' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.preview).toMatchObject({
+      status: 'ready',
+      provider: 'linear',
+      data: { title: 'Workspace B Linear' },
+    });
+  });
+
+  it('classifies Linear failure as unavailable and retries on the next hover', async () => {
+    const LINEAR_URL = 'https://linear.app/acme/issue/ENG-99';
+    request.mockRejectedValueOnce(new Error('Linear is not configured.'));
+    await hover(LINEAR_URL);
+
+    expect(request).toHaveBeenCalledWith('linear.getIssue', { identifier: 'ENG-99' });
+    expect(state.preview).toEqual({
+      status: 'error',
+      provider: 'linear',
+      ref: { workspace: 'acme', identifier: 'ENG-99' },
+      reason: 'unavailable',
+    });
   });
 });

@@ -333,6 +333,8 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
     m.settings_githubLinks_defaultAction_label(),
     m.settings_githubLinks_section_title(),
     m.settings_githubLinks_issuesAndPrs_label(),
+    m.settings_linearLinks_issues_label(),
+    m.settings_linearLinks_defaultAction_description(),
     m.settings_links_section_title(),
     m.settings_terminalLinks_defaultAction_description(),
     m.settings_terminalLinks_defaultAction_label(),

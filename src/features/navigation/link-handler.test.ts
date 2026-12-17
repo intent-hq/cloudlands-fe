@@ -7,19 +7,27 @@ import {
 } from './link-handler';
 import { openWorkspaceFile } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
 import { CHIEF_WORKSPACE_ID, type WorkspaceId } from '$shared/types/branded-ids';
-import type { GithubLinkDefaultAction, LinkHandlerOptions } from '$shared/utils/link-helpers';
+import type {
+  GithubLinkDefaultAction,
+  LinearLinkDefaultAction,
+  LinkHandlerOptions,
+} from '$shared/utils/link-helpers';
 import type { ResolvedBrowserLinkTarget } from '$lib/utils/browser-link-open';
 import type { Workspace } from '$shared/types';
 import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
 import { openAgentTabRequested } from '$store/renderer/slices/app-layout/app-layout-slice';
 import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
-import { setWorkspaceInitializerPendingGitHubPrefill } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
+import {
+  setWorkspaceInitializerPendingGitHubPrefill,
+  setWorkspaceInitializerPendingLinearPrefill,
+} from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
 
 const TEST_WORKSPACE_ID = 'ws-1' as WorkspaceId;
 const TEST_WORKTREE_ROOT = '/repo/root';
 
 const preferences = vi.hoisted(() => ({
   githubLinkDefaultAction: 'show-choices' as GithubLinkDefaultAction,
+  linearLinkDefaultAction: 'show-choices' as LinearLinkDefaultAction,
   terminalLinkDefaultAction: 'show-choices',
 }));
 const showAssistantContentMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
@@ -1742,5 +1750,205 @@ describe('openLinkInApp', () => {
 
     expect(openBrowserPanelMock).not.toHaveBeenCalled();
     expect(invokeIpcMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('Linear issue link handling', () => {
+  const LINEAR_URL = 'https://linear.app/acme/issue/ENG-123/dark-mode-flicker';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    preferences.linearLinkDefaultAction = 'show-choices';
+  });
+
+  afterEach(() => {
+    preferences.linearLinkDefaultAction = 'show-choices';
+  });
+
+  it('plain click on a Linear issue link shows LinkActionMenu with linearRef and does not load PR workspaces', async () => {
+    const event = new MouseEvent('click', { clientX: 40, clientY: 80 });
+    const result = await handleLink(LINEAR_URL, {
+      workspaceId: TEST_WORKSPACE_ID,
+      event,
+      linearLinkDefaultAction: 'show-choices',
+    });
+
+    expect(result).toBe(true);
+    expect(showLinkActionMenuMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: LINEAR_URL,
+        gitHubRef: null,
+        linearRef: { workspace: 'acme', identifier: 'ENG-123' },
+        workspaceId: TEST_WORKSPACE_ID,
+        x: 40,
+        y: 80,
+      }),
+    );
+  });
+
+  it('supports open-in-browser, open-in-app, copy-link, and start-workspace default actions for Linear links', async () => {
+    const event = new MouseEvent('click');
+
+    expect(
+      await handleLink(LINEAR_URL, {
+        workspaceId: TEST_WORKSPACE_ID,
+        event,
+        linearLinkDefaultAction: 'open-in-browser',
+      }),
+    ).toBe(true);
+    expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url: LINEAR_URL });
+
+    vi.clearAllMocks();
+    expect(
+      await handleLink(LINEAR_URL, {
+        workspaceId: TEST_WORKSPACE_ID,
+        event,
+        linearLinkDefaultAction: 'open-in-app',
+      }),
+    ).toBe(true);
+    expect(openBrowserPanelMock).toHaveBeenCalledWith(LINEAR_URL, undefined, undefined, undefined);
+
+    vi.clearAllMocks();
+    expect(
+      await handleLink(LINEAR_URL, {
+        event,
+        linearLinkDefaultAction: 'open-in-app',
+      }),
+    ).toBe(true);
+    expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url: LINEAR_URL });
+
+    vi.clearAllMocks();
+    expect(
+      await handleLink(LINEAR_URL, {
+        event,
+        linearLinkDefaultAction: 'copy-link',
+      }),
+    ).toBe(true);
+    expect(writeTextToClipboardMock).toHaveBeenCalledWith(LINEAR_URL);
+
+    vi.clearAllMocks();
+    expect(
+      await handleLink(LINEAR_URL, {
+        event,
+        linearLinkDefaultAction: 'start-workspace',
+      }),
+    ).toBe(true);
+    expect(reduxDispatchMock).toHaveBeenCalledWith(
+      setWorkspaceInitializerPendingLinearPrefill({
+        workspace: 'acme',
+        identifier: 'ENG-123',
+        url: LINEAR_URL,
+      }),
+    );
+    expect(reduxDispatchMock).toHaveBeenCalledWith(setShowCreateModal(true));
+  });
+
+  it('Cmd+Click on a Linear link bypasses the menu and opens in the app browser', async () => {
+    const event = new MouseEvent('click', { clientX: 5, clientY: 5, metaKey: true, ctrlKey: true });
+    const result = await handleLink(LINEAR_URL, { workspaceId: TEST_WORKSPACE_ID, event });
+
+    expect(result).toBe(true);
+    expect(showLinkActionMenuMock).not.toHaveBeenCalled();
+    expect(openBrowserPanelMock).toHaveBeenCalledWith(LINEAR_URL, undefined, undefined, undefined);
+  });
+
+  it('respects Linear link choices on Home surfaces instead of overriding into Home browser', async () => {
+    const container = document.createElement('div');
+    container.dataset.assistantLayoutId = 'assistant-thread-1';
+    const anchor = document.createElement('a');
+    container.append(anchor);
+    const event = new MouseEvent('click', { clientX: 100, clientY: 200 });
+    Object.defineProperty(event, 'target', { value: anchor });
+
+    expect(
+      await handleLink(LINEAR_URL, {
+        workspaceId: CHIEF_WORKSPACE_ID,
+        event,
+        linearLinkDefaultAction: 'show-choices',
+      }),
+    ).toBe(true);
+    expect(showAssistantContentMock).not.toHaveBeenCalled();
+    expect(showLinkActionMenuMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: LINEAR_URL,
+        linearRef: { workspace: 'acme', identifier: 'ENG-123' },
+        workspaceId: CHIEF_WORKSPACE_ID,
+        assistantLayoutId: 'assistant-thread-1',
+      }),
+    );
+  });
+
+  it('honors saved linearLinkDefaultAction and right-click menu in terminals', async () => {
+    const event = new MouseEvent('click', { clientX: 25, clientY: 35 });
+
+    expect(
+      await handleLink(LINEAR_URL, {
+        workspaceId: TEST_WORKSPACE_ID,
+        event,
+        showActionMenuForWebLinks: true,
+        linearLinkDefaultAction: 'copy-link',
+      }),
+    ).toBe(true);
+    expect(writeTextToClipboardMock).toHaveBeenCalledWith(LINEAR_URL);
+
+    vi.clearAllMocks();
+    expect(
+      await handleLink(LINEAR_URL, {
+        workspaceId: TEST_WORKSPACE_ID,
+        event,
+        showActionMenuForWebLinks: true,
+        showLinkChoices: true,
+        linearLinkDefaultAction: 'copy-link',
+      }),
+    ).toBe(true);
+    expect(showLinkActionMenuMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: LINEAR_URL,
+        linearRef: { workspace: 'acme', identifier: 'ENG-123' },
+      }),
+    );
+  });
+
+  it('Linear issue link without an event falls back to the external browser', async () => {
+    expect(await handleLink(LINEAR_URL, { workspaceId: TEST_WORKSPACE_ID })).toBe(true);
+    expect(showLinkActionMenuMock).not.toHaveBeenCalled();
+    expect(invokeIpcMock).toHaveBeenCalledWith('shell:openExternal', { url: LINEAR_URL });
+  });
+
+  it('does not treat Linear issue title slugs containing oauth/authorize as auth URLs', async () => {
+    const oauthSlugUrl = 'https://linear.app/acme/issue/ENG-123/oauth-token-refresh';
+    const event = new MouseEvent('click', { clientX: 30, clientY: 60 });
+
+    expect(
+      await handleLink(oauthSlugUrl, {
+        workspaceId: TEST_WORKSPACE_ID,
+        event,
+        linearLinkDefaultAction: 'show-choices',
+      }),
+    ).toBe(true);
+    expect(showLinkActionMenuMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: oauthSlugUrl,
+        linearRef: { workspace: 'acme', identifier: 'ENG-123' },
+      }),
+    );
+    expect(invokeIpcMock).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    const cmdEvent = new MouseEvent('click', {
+      clientX: 5,
+      clientY: 5,
+      metaKey: true,
+      ctrlKey: true,
+    });
+    expect(
+      await handleLink(oauthSlugUrl, { workspaceId: TEST_WORKSPACE_ID, event: cmdEvent }),
+    ).toBe(true);
+    expect(openBrowserPanelMock).toHaveBeenCalledWith(
+      oauthSlugUrl,
+      undefined,
+      undefined,
+      undefined,
+    );
   });
 });

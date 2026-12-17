@@ -1,7 +1,11 @@
 import type { AppSettingApplyPlan, AppSettingDefinition } from '$shared/app-settings-schema';
 import { m } from '$shared/paraglide/messages.js';
 import type { ProposalActionDetail, SettingsChangeProposal } from '$shared/types/proposal';
-import { isGithubLinkDefaultAction, isTerminalLinkDefaultAction } from '$shared/utils/link-helpers';
+import {
+  isGithubLinkDefaultAction,
+  isLinearLinkDefaultAction,
+  isTerminalLinkDefaultAction,
+} from '$shared/utils/link-helpers';
 import { splitLegacyCompoundId } from '$shared/utils/legacy-model-id';
 import { isUpdateChannel } from '$features/auto-update/types';
 import { appClient } from '$lib/client';
@@ -42,6 +46,7 @@ import {
   selectCodeFontFamily,
   selectGroupByRepo,
   selectGithubLinkDefaultAction,
+  selectLinearLinkDefaultAction,
   selectTerminalLinkDefaultAction,
   selectHasCompletedProviderSetup,
   selectLabsPlainFolderWorkspacesEnabled,
@@ -103,6 +108,7 @@ import {
   setCodeFontFamily,
   setGroupByRepo,
   setGithubLinkDefaultAction,
+  setLinearLinkDefaultAction,
   setTerminalLinkDefaultAction,
   setHasCompletedProviderSetup,
   setLabsPlainFolderWorkspacesEnabled,
@@ -401,6 +407,8 @@ async function readCurrentSettingValue(
       return selectEditorOrder.select(state);
     case 'githubLinks.defaultAction':
       return selectGithubLinkDefaultAction.select(state);
+    case 'linearLinks.defaultAction':
+      return selectLinearLinkDefaultAction.select(state);
     case 'terminalLinks.defaultAction':
       return selectTerminalLinkDefaultAction.select(state);
     case 'openIn.hiddenEditors':
@@ -606,6 +614,10 @@ function dispatchReduxAction(path: string, value: unknown): boolean {
     case 'githubLinks.defaultAction':
       if (!isGithubLinkDefaultAction(value)) return false;
       appStore.dispatch(setGithubLinkDefaultAction(value));
+      return true;
+    case 'linearLinks.defaultAction':
+      if (!isLinearLinkDefaultAction(value)) return false;
+      appStore.dispatch(setLinearLinkDefaultAction(value));
       return true;
     case 'terminalLinks.defaultAction':
       if (!isTerminalLinkDefaultAction(value)) return false;

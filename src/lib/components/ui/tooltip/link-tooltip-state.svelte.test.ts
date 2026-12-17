@@ -7,11 +7,13 @@ import {
   RepositoryResourceResultSchema,
   type RepositoryResourceSession,
 } from '$shared/types/repository-resource-read';
+import type { LinearIssueResult } from '$features/linear-auth/renderer/linear-auth.client';
 import type { GitHubIssueDetails, GitHubPullRequestDetails } from '$lib/client';
 
 const integrations = vi.hoisted(() => ({
   githubPullRequest: vi.fn(),
   githubIssue: vi.fn(),
+  linearIssue: vi.fn(),
   captureRepositoryResource: vi.fn(),
 }));
 
@@ -20,6 +22,7 @@ vi.mock('$lib/client', () => ({
 }));
 
 import { clearGitHubLinkPreviewCache } from './github-link-preview';
+import { clearLinearLinkPreviewCache } from './linear-link-preview';
 import { hideLinkTooltip, showLinkTooltip, state } from './link-tooltip-state.svelte';
 
 const SHOW_DELAY_MS = 300;
@@ -85,8 +88,10 @@ describe('link tooltip GitHub preview state', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     clearGitHubLinkPreviewCache();
+    clearLinearLinkPreviewCache();
     integrations.githubPullRequest.mockReset();
     integrations.githubIssue.mockReset();
+    integrations.linearIssue.mockReset();
     hideLinkTooltip();
   });
 
@@ -223,6 +228,96 @@ describe('link tooltip GitHub preview state', () => {
     failing.reject({ data: { code: 'rate-limited' } });
     await flush();
     expect(state.preview).toEqual({ status: 'ready', data: { kind: 'pr', ...pr(2) } });
+  });
+});
+
+describe('link tooltip Linear preview state', () => {
+  const LINEAR_URL = 'https://linear.app/acme/issue/ENG-123/dark-mode-toggle';
+  const LINEAR_ISSUE: LinearIssueResult = {
+    id: 'linear-1',
+    identifier: 'ENG-123',
+    title: 'Dark mode toggle flickers on first paint',
+    url: LINEAR_URL,
+    teamName: 'Engineering',
+    teamKey: 'ENG',
+    state: 'In Progress',
+    priority: 2,
+    assignee: 'Mona Octocat',
+    updatedAt: '2026-01-02T14:00:00Z',
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    clearLinearLinkPreviewCache();
+    integrations.linearIssue.mockReset();
+    integrations.githubPullRequest.mockReset();
+    integrations.githubIssue.mockReset();
+    integrations.captureRepositoryResource.mockReset();
+    hideLinkTooltip();
+  });
+
+  afterEach(() => {
+    hideLinkTooltip();
+    document.querySelectorAll('[data-test-hover-anchor]').forEach((anchor) => anchor.remove());
+    vi.useRealTimers();
+  });
+
+  it('loads Linear issue details through the linearIssue endpoint', async () => {
+    const request = deferred<LinearIssueResult>();
+    integrations.linearIssue.mockReturnValue(request.promise);
+
+    showLinkTooltip(anchorFor(LINEAR_URL), LINEAR_URL);
+    vi.advanceTimersByTime(SHOW_DELAY_MS);
+    expect(state.preview).toEqual({
+      status: 'loading',
+      provider: 'linear',
+      ref: { workspace: 'acme', identifier: 'ENG-123' },
+    });
+    await flush();
+    expect(integrations.linearIssue).toHaveBeenCalledWith('ENG-123');
+    expect(integrations.githubIssue).not.toHaveBeenCalled();
+    expect(integrations.captureRepositoryResource).not.toHaveBeenCalled();
+
+    request.resolve(LINEAR_ISSUE);
+    await flush();
+    expect(state.preview).toEqual({
+      status: 'ready',
+      provider: 'linear',
+      ref: { workspace: 'acme', identifier: 'ENG-123' },
+      data: LINEAR_ISSUE,
+    });
+  });
+
+  it('keeps an unavailable Linear preview when Linear is not configured and retries next hover', async () => {
+    integrations.linearIssue.mockRejectedValueOnce(new Error('Linear is not configured.'));
+    await hover(LINEAR_URL);
+    expect(state.preview).toEqual({
+      status: 'error',
+      provider: 'linear',
+      ref: { workspace: 'acme', identifier: 'ENG-123' },
+      reason: 'unavailable',
+    });
+
+    hideLinkTooltip();
+    integrations.linearIssue.mockResolvedValueOnce(LINEAR_ISSUE);
+    await hover(LINEAR_URL);
+    expect(integrations.linearIssue).toHaveBeenCalledTimes(2);
+    expect(state.preview).toMatchObject({
+      status: 'ready',
+      provider: 'linear',
+      data: LINEAR_ISSUE,
+    });
+  });
+
+  it('ignores a late Linear response after hiding or moving to another hover', async () => {
+    const slow = deferred<LinearIssueResult>();
+    integrations.linearIssue.mockReturnValueOnce(slow.promise);
+
+    await hover(LINEAR_URL);
+    hideLinkTooltip();
+    slow.resolve(LINEAR_ISSUE);
+    await flush();
+    expect(state.preview).toEqual({ status: 'idle' });
   });
 });
 
