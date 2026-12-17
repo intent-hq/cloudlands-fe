@@ -554,7 +554,6 @@
       aria-labelledby={accessibleLabelId}
       aria-describedby={ariaDescribedby}
       aria-busy={busy}
-      aria-controls={open ? listboxId : undefined}
       aria-invalid={invalid || undefined}
       placeholder={open ? searchPlaceholder : placeholder}
       onfocus={handleFocus}
@@ -577,6 +576,7 @@
       {#snippet child({ props })}
         <input
           {...props}
+          aria-controls={open ? listboxId : undefined}
           value={visibleInputValue}
           onkeydown={(event) => handleInputKeydown(event, props.onkeydown)}
         />

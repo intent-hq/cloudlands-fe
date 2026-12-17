@@ -1,0 +1,101 @@
+diff --git a/dist/bits/utilities/dismissible-layer/use-dismissable-layer.svelte.js b/dist/bits/utilities/dismissible-layer/use-dismissable-layer.svelte.js
+index dec5bdb..d02cb70 100644
+--- a/dist/bits/utilities/dismissible-layer/use-dismissable-layer.svelte.js
++++ b/dist/bits/utilities/dismissible-layer/use-dismissable-layer.svelte.js
+@@ -90,7 +90,9 @@ export class DismissibleLayerState {
+             if (!this.#nodeSnapshot || this.#isTargetWithinLayer(event.target))
+                 return;
+             if (event.target && !this.#isFocusInsideDOMTree) {
+-                this.#onFocusOutsideSnapshot?.(event);
++                if (typeof this.#onFocusOutsideSnapshot !== "function")
++                    return;
++                this.#onFocusOutsideSnapshot(event);
+             }
+         });
+     };
+@@ -133,6 +135,8 @@ export class DismissibleLayerState {
+         if (event.defaultPrevented) {
+             event = createWrappedEvent(e);
+         }
++        if (typeof this.#interactOutsideSnapshot !== "function")
++            return;
+         this.#interactOutsideSnapshot(e);
+     };
+     #interactOutside = (e) => {
+@@ -140,6 +144,10 @@ export class DismissibleLayerState {
+             this.#unsubClickListener();
+             return;
+         }
++        if (typeof this.#isValidEventSnapshot !== "function") {
++            this.#unsubClickListener();
++            return;
++        }
+         const isEventValid = this.#isValidEventSnapshot(e, this.#nodeSnapshot) ||
+             isValidEvent(e, this.#nodeSnapshot);
+         if (!this.#isResponsibleLayer || this.#isAnyEventIntercepted() || !isEventValid) {
+@@ -178,6 +186,10 @@ export class DismissibleLayerState {
+             this.#unsubClickListener = unsubClick;
+         }
+         else {
++            if (typeof this.#interactOutsideSnapshot !== "function") {
++                this.#unsubClickListener();
++                return;
++            }
+             this.#interactOutsideSnapshot(event);
+         }
+     };
+diff --git a/dist/bits/utilities/popper-layer/popper-layer-inner.svelte b/dist/bits/utilities/popper-layer/popper-layer-inner.svelte
+index 0006e13..307193a 100644
+--- a/dist/bits/utilities/popper-layer/popper-layer-inner.svelte
++++ b/dist/bits/utilities/popper-layer/popper-layer-inner.svelte
+@@ -91,7 +91,7 @@
+ 			{onOpenAutoFocus}
+ 			{onCloseAutoFocus}
+ 			{loop}
+-			{enabled}
++			enabled={enabled && !tooltip}
+ 			{trapFocus}
+ 			{forceMount}
+ 			{ref}
+diff --git a/dist/internal/body-scroll-lock.svelte.js b/dist/internal/body-scroll-lock.svelte.js
+index 6251a80..fee659f 100644
+--- a/dist/internal/body-scroll-lock.svelte.js
++++ b/dist/internal/body-scroll-lock.svelte.js
+@@ -69,7 +69,7 @@ const bodyLockStackCount = new SharedState(() => {
+         }
+     }
+     function resetBodyStyle(documentObj) {
+-        if (!BROWSER)
++        if (!BROWSER || !documentObj?.body)
+             return;
+         // without a snapshot, still remove what we set so the body is never left locked
+         for (const prop of MANAGED_PROPERTIES) {
+@@ -92,6 +92,8 @@ const bodyLockStackCount = new SharedState(() => {
+      * reference: https://github.com/huntabyte/bits-ui/issues/2202
+      */
+     function restorePointerEvents(documentObj) {
++        if (!documentObj?.body)
++            return;
+         if (!modifiedProperties.delete("pointer-events"))
+             return;
+         restoreProperty(documentObj, "pointer-events");
+@@ -216,6 +218,7 @@ const bodyLockStackCount = new SharedState(() => {
+     }, { lazy: true });
+     onDestroyEffect(() => {
+-        return () => {
+-            stopTouchMoveListener?.();
+-        };
++        cancelPendingCleanup();
++        isInCleanupTransition = false;
++        resetBodyStyle(typeof document === "undefined" ? undefined : document);
++        stopTouchMoveListener?.();
+     });
+@@ -262,7 +265,7 @@ export class BodyScrollLock {
+             if (isAnyLocked(this.#countState.lockMap))
+                 return;
+             const restoreScrollDelay = this.#restoreScrollDelay();
+-            const documentObj = document;
++            const documentObj = typeof document === "undefined" ? undefined : document;
+             this.#countState.restorePointerEvents(documentObj);
+             /**
+              * We schedule the cleanup to run after a delay to handle same-tick

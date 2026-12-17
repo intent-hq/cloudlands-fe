@@ -5,7 +5,7 @@
  * bits-ui's DismissibleLayerState reads its callback prop boxes from deferred
  * callbacks (afterTick / debounce), so a box whose `.current` is transiently a
  * non-function crashed the renderer with "n.call is not a function". The local
- * patch (patches/bits-ui@2.18.1.patch) type-guards those reads.
+ * patch (patches/bits-ui@2.24.1.patch) type-guards those reads.
  *
  * The failures surface asynchronously (afterTick microtask, debounce timer), so
  * they are captured via process-level handlers rather than `expect().toThrow()`.
@@ -125,13 +125,11 @@ describe('bits-ui DismissibleLayerState patch (monorepo#1605)', () => {
     const source = readFileSync(patchedModulePath, 'utf8');
 
     // #handleFocus → onFocusOutside
-    expect(source).toContain('typeof this.#onFocusOutside?.current !== "function"');
-    // #handleDismiss (touch/click deferred path) and #handleInteractOutside direct path
-    const interactGuards = source.match(
-      /typeof this\.#interactOutsideProp\?\.current !== "function"/g,
-    );
+    expect(source).toContain('typeof this.#onFocusOutsideSnapshot !== "function"');
+    // #handleDismiss (touch/click deferred path) and #interactOutside direct path
+    const interactGuards = source.match(/typeof this\.#interactOutsideSnapshot !== "function"/g);
     expect(interactGuards).toHaveLength(2);
     // Pre-existing guard must be preserved.
-    expect(source).toContain('typeof this.opts.isValidEvent?.current !== "function"');
+    expect(source).toContain('typeof this.#isValidEventSnapshot !== "function"');
   });
 });
