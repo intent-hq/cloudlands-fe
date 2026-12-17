@@ -71,6 +71,7 @@ function setup() {
     pulse: vi.fn(),
     agentInput: vi.fn(),
     restoreFocus: vi.fn(async () => {}),
+    unhideWindows: vi.fn(),
     excludedWindows: () => ['123'],
   };
   const reports: DesktopStopReports = {
@@ -1315,12 +1316,48 @@ describe('desktop focus hand-back ordering', () => {
     await ending;
     expect(t.overlay.restoreFocus).toHaveBeenCalledExactlyOnceWith('session');
   });
-  it('skips the refocus when native cleanup cannot be confirmed', async () => {
+  it('skips the refocus when native cleanup cannot be confirmed, but still unhides windows', async () => {
     const t = setup();
     await t.activate();
     vi.mocked(t.native.release).mockRejectedValueOnce(new Error('helper gone'));
     await expect(t.executor.invalidate('agent_end', false)).rejects.toThrow();
     expect(t.overlay.restoreFocus).not.toHaveBeenCalled();
+    expect(t.overlay.unhideWindows).toHaveBeenCalledExactlyOnceWith('session');
+  });
+  it('tears down and restores hidden windows if startup fails after overlay.activate()', async () => {
+    const t = setup();
+    vi.mocked(t.native.validateExclusion).mockRejectedValueOnce(new Error('exclusion failed'));
+    await expect(t.activate()).rejects.toMatchObject({
+      data: { code: 'desktop-execution-failed' },
+    });
+    expect(t.overlay.deactivate).toHaveBeenCalledExactlyOnceWith('session');
+    expect(t.overlay.restoreFocus).toHaveBeenCalledExactlyOnceWith('session');
+  });
+  it('activates the overlay (hiding Intent windows) before baselining foreground tracking', async () => {
+    const base = setup();
+    const order: string[] = [];
+    vi.mocked(base.overlay.activate).mockImplementation(async () => {
+      order.push('overlay.activate');
+    });
+    const foreground = {
+      begin: vi.fn(async () => {
+        order.push('foreground.begin');
+      }),
+      beforeAgentAction: vi.fn(async () => {}),
+      afterAgentAction: vi.fn(async () => {}),
+      userSwitched: vi.fn(async () => undefined),
+    };
+    const executor = new DesktopExecutor(
+      base.native,
+      base.overlay,
+      base.reports,
+      () => 100,
+      foreground as unknown as DesktopForegroundTracker,
+    );
+    await executor.handle(base.connection, { operation: 'prepare', ...binding });
+    await executor.handle(base.connection, start);
+    expect(order).toEqual(['overlay.activate', 'foreground.begin']);
+    await executor.invalidate('agent_end', false);
   });
 });
 
