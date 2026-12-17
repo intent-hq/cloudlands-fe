@@ -37,9 +37,7 @@ export const viewManifestSchema = z
   })
   .strict();
 export type ViewManifest = z.infer<typeof viewManifestSchema>;
-export function isBenchPackage(
-  view: Pick<ViewManifest, 'id' | 'desktopShell'> & { repository: string },
-) {
+function isBenchPackage(view: Pick<ViewManifest, 'id' | 'desktopShell'> & { repository: string }) {
   return (
     view.desktopShell === 'bench' &&
     view.id === 'intent-bench' &&
