@@ -2191,4 +2191,84 @@ describe('fast desktop execution (1-RTT, inline JPEG, scaling, batch, AX, compou
     await executor.invalidate('agent_end');
     expect(onFrameListener).toBeUndefined();
   });
+
+  it('omits Phase 3 frameId/diff fields on screenshots for older daemons without frameStream opt-in', async () => {
+    const legacyAllowedDisplayKeys = new Set([
+      'displayId',
+      'width',
+      'height',
+      'originX',
+      'originY',
+      'scaleFactor',
+      'mimeType',
+      'assetId',
+      'url',
+      'data',
+      'imageWidth',
+      'imageHeight',
+      'cropOffset',
+      'cropWidth',
+      'cropHeight',
+    ]);
+    const t = setup();
+    vi.mocked(t.native.capture).mockResolvedValue([
+      {
+        ...display,
+        data: 'anBlZw==',
+        mimeType: 'image/jpeg',
+        imageWidth: 1280,
+        imageHeight: 720,
+        frameId: 'f-1',
+        changedRatio: 0.25,
+        diffFallback: 'full',
+      },
+    ]);
+
+    // Legacy daemon: startControl does NOT include frameStream: true.
+    await t.activate();
+    const legacyShot = (await t.handle({
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'leg-1',
+      sequence: 1,
+      ttlMs: 10000,
+      action: { kind: 'screenshot', inline: true, saveAsset: false },
+    })) as { result: { displays: Record<string, unknown>[] } };
+    const legacyKeys = Object.keys(legacyShot.result.displays[0]);
+    for (const key of legacyKeys) {
+      expect(legacyAllowedDisplayKeys.has(key), `unexpected legacy display key: ${key}`).toBe(true);
+    }
+    expect(legacyShot.result.displays[0].frameId).toBeUndefined();
+    expect(legacyShot.result.displays[0].changedRatio).toBeUndefined();
+    expect(legacyShot.result.displays[0].diffFallback).toBeUndefined();
+
+    // Same for batch captureAfter against a legacy daemon.
+    const legacyBatch = (await t.handle({
+      operation: 'executeCommand',
+      ...session,
+      commandId: 'leg-2',
+      sequence: 2,
+      ttlMs: 10000,
+      action: { kind: 'batch', steps: [{ kind: 'wait', ms: 10 }], captureAfter: true },
+    })) as { result: { screenshot: { displays: Record<string, unknown>[] } } };
+    for (const key of Object.keys(legacyBatch.result.screenshot.displays[0])) {
+      expect(legacyAllowedDisplayKeys.has(key), `unexpected legacy batch key: ${key}`).toBe(true);
+    }
+    await t.executor.invalidate('agent_end');
+
+    // Phase 3 daemon: startControl includes frameStream: true, so plain screenshots emit frameId.
+    await t.handle({ operation: 'prepare', ...binding });
+    await t.handle({ ...start, sessionId: 'p3-session', frameStream: true });
+    const modernShot = (await t.handle({
+      operation: 'executeCommand',
+      ...session,
+      sessionId: 'p3-session',
+      commandId: 'mod-1',
+      sequence: 1,
+      ttlMs: 10000,
+      action: { kind: 'screenshot', inline: true, saveAsset: false },
+    })) as { result: { displays: Record<string, unknown>[] } };
+    expect(modernShot.result.displays[0].frameId).toBe('f-1');
+    await t.executor.invalidate('agent_end');
+  });
 });
