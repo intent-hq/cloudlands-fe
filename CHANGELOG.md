@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.481.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.480.4...v2.481.0) (2026-12-17)
+
+
+### 🚀 Features
+
+* **links:** add Linear issue hover cards and click actions ([#6014](https://github.com/intent-hq/cloudlands-fe/issues/6014)) ([823a2ab](https://github.com/intent-hq/cloudlands-fe/commit/823a2abddeae4ffdd67fa9fa0a96370741b7af3f))
+
 ## [2.480.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.480.3...v2.480.4) (2026-12-17)
 
 
