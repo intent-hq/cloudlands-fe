@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.481.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.481.2...v2.481.3) (2026-12-17)
+
+
+### 🐛 Bug Fixes
+
+* return to the opener pane when closing a file opened from it ([#6024](https://github.com/intent-hq/cloudlands-fe/issues/6024)) ([117f923](https://github.com/intent-hq/cloudlands-fe/commit/117f92340cee981d3ea71d3b8c1c2d207e0940bd))
+
 ## [2.481.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.481.1...v2.481.2) (2026-12-17)
 
 
