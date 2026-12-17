@@ -64,13 +64,26 @@ export interface NativeCaptureOptions {
   quality?: number;
   maxEdge?: number;
   region?: DesktopRegion;
+  diffFrom?: string;
+  diffMode?: 'auto' | 'crop' | 'skip';
+  includeWindows?: boolean;
 }
-type NativeCaptureResult = DesktopDisplay & {
-  data: string;
+export type NativeCaptureResult = DesktopDisplay & {
+  data?: string;
   mimeType?: 'image/png' | 'image/jpeg';
   imageWidth?: number;
   imageHeight?: number;
   cropOffset?: DesktopPoint;
+  cropWidth?: number;
+  cropHeight?: number;
+  frameId?: string;
+  unchanged?: boolean;
+  diffOf?: string;
+  changedRect?: DesktopRegion;
+  changedRatio?: number;
+  diffFallback?: 'full' | 'stale_base' | 'area_threshold';
+  frontmost?: NativeWindowState['frontmost'];
+  windows?: NativeWindowState['windows'];
   captureMs?: number;
   encodeMs?: number;
 };
@@ -137,6 +150,14 @@ export interface DesktopNative {
     params: { path: string[]; targetPid?: number },
     signal: AbortSignal,
   ): Promise<{ ok: true }>;
+  startStream?(
+    excludedWindows: string[],
+    display: DesktopDisplay,
+    layout: DesktopDisplay[],
+    options: { maxEdge: number; quality: number; fps: number },
+  ): Promise<void>;
+  stopStream?(): Promise<void>;
+  setFrameHandler?(handler: ((frame: NativeCaptureResult) => void) | undefined): void;
 }
 export interface DesktopCredential {
   backendId: string;
@@ -161,6 +182,11 @@ export interface DesktopConnection {
     originalName: string;
   }): Promise<{ assetId: string; url: string }>;
   revoke(params: { workspaceId: string; sessionId: string; reason: string }): Promise<unknown>;
+  pushFrame?(params: {
+    workspaceId: string;
+    sessionId: string;
+    frame: DesktopScreenshotResult & { afterSequence: number };
+  }): Promise<unknown>;
 }
 type Start = Extract<DesktopRequest, { operation: 'startControl' }>;
 interface Ticket {
@@ -179,12 +205,18 @@ interface Session {
   lease: number;
   phase: 'starting' | 'active';
   sequence: number;
+  lastCompletedSequence: number;
   commandIds: Set<string>;
   expiredTickets: Map<string, { commandId: string; sequence: number }>;
   ticket?: Ticket;
   executing: boolean;
   layout?: { id: string; displays: DesktopDisplay[] };
   windowIds: DesktopWindowIds;
+  streamKey?: string;
+  streamDisplay?: DesktopDisplay;
+  streamLayoutId?: string;
+  pushInFlight: boolean;
+  pendingFrame?: NativeCaptureResult;
 }
 const bindingKeys = ['workspaceId', 'agentId', 'principalId', 'connectionEpoch'] as const;
 
@@ -307,7 +339,135 @@ export class DesktopExecutor {
         this.native.clickElement && this.native.setValue && this.native.pressMenu,
       ),
       warmCapture: Boolean(this.native.waitForChange),
+      frameDiff: Boolean(this.native.waitForChange),
+      frameStream: Boolean(
+        this.native.startStream && this.native.stopStream && this.native.setFrameHandler,
+      ),
     };
+  }
+  private ensureStreamStarted(s: Session, display: DesktopDisplay, layout: DesktopDisplayList) {
+    if (
+      this.session !== s ||
+      s.phase !== 'active' ||
+      s.abort.signal.aborted ||
+      s.request.frameStream !== true ||
+      !this.native.startStream ||
+      !this.native.setFrameHandler ||
+      !s.connection.pushFrame
+    )
+      return;
+    const excluded = this.overlay.excludedWindows();
+    const key = JSON.stringify([layout.layoutId, display.displayId, excluded]);
+    if (s.streamKey === key) return;
+    s.streamKey = key;
+    s.streamDisplay = display;
+    s.streamLayoutId = layout.layoutId;
+    this.native.setFrameHandler((frame) => this.handleStreamFrame(s, frame));
+    void this.native
+      .startStream(excluded, display, layout.displays, { maxEdge: 1280, quality: 78, fps: 3 })
+      .catch(() => {
+        if (s.streamKey === key) s.streamKey = undefined;
+      });
+  }
+  private handleStreamFrame(s: Session, frame: NativeCaptureResult) {
+    if (
+      this.session !== s ||
+      s.phase !== 'active' ||
+      s.abort.signal.aborted ||
+      s.executing ||
+      !s.connection.pushFrame ||
+      !s.streamDisplay ||
+      !s.streamLayoutId ||
+      frame.displayId !== s.streamDisplay.displayId ||
+      frame.unchanged === true ||
+      !frame.data ||
+      frame.data.length > 524_288
+    )
+      return;
+    if (s.pushInFlight) {
+      s.pendingFrame = frame;
+      return;
+    }
+    void this.flushStreamFrame(s, frame);
+  }
+  private async flushStreamFrame(s: Session, initial: NativeCaptureResult): Promise<void> {
+    s.pushInFlight = true;
+    let current: NativeCaptureResult | undefined = initial;
+    try {
+      while (current) {
+        const frame = current;
+        current = undefined;
+        if (
+          this.session !== s ||
+          s.phase !== 'active' ||
+          s.abort.signal.aborted ||
+          !s.connection.pushFrame ||
+          !s.streamDisplay ||
+          !s.streamLayoutId ||
+          frame.displayId !== s.streamDisplay.displayId ||
+          !frame.data ||
+          frame.data.length > 524_288
+        )
+          break;
+        const windowState: NativeWindowState = {
+          windows: frame.windows ?? [],
+          ...(frame.frontmost ? { frontmost: frame.frontmost } : {}),
+        };
+        const {
+          data,
+          mimeType,
+          imageWidth,
+          imageHeight,
+          cropOffset: _co,
+          cropWidth: _cw,
+          cropHeight: _ch,
+          frameId,
+          unchanged: _u,
+          diffOf: _do,
+          changedRect,
+          changedRatio,
+          diffFallback: _df,
+          frontmost: _fm,
+          windows: _ws,
+          captureMs: _cm,
+          encodeMs: _em,
+          ...display
+        } = frame;
+        const displayCapture: DesktopDisplayCapture = {
+          ...display,
+          mimeType: mimeType ?? 'image/jpeg',
+          data,
+          ...(imageWidth !== undefined && imageHeight !== undefined
+            ? { imageWidth, imageHeight }
+            : {}),
+          ...(frameId ? { frameId } : {}),
+          ...(changedRect ? { changedRect } : {}),
+          ...(changedRatio !== undefined ? { changedRatio } : {}),
+        };
+        const payload: DesktopScreenshotResult & { afterSequence: number } = {
+          afterSequence: s.lastCompletedSequence,
+          capturedAt: new Date().toISOString(),
+          layoutId: s.streamLayoutId,
+          displays: [displayCapture],
+          ...describeWindows(windowState, s.windowIds, s.streamDisplay),
+        };
+        try {
+          await s.connection.pushFrame({
+            workspaceId: s.request.workspaceId,
+            sessionId: s.request.sessionId,
+            frame: payload,
+          });
+        } catch {
+          // Best-effort volatile push; next changed frame will refresh.
+        }
+        if (s.pendingFrame) {
+          current = s.pendingFrame;
+          s.pendingFrame = undefined;
+        }
+      }
+    } finally {
+      s.pushInFlight = false;
+    }
   }
   private clock(): number {
     const value = this.now();
@@ -374,6 +534,11 @@ export class DesktopExecutor {
       !previous || JSON.stringify(previous.displays) !== JSON.stringify(displays)
         ? { id: randomUUID(), displays }
         : previous;
+    if (previous && previous !== layout) {
+      s.streamKey = undefined;
+      s.streamLayoutId = undefined;
+      s.pendingFrame = undefined;
+    }
     s.layout = layout;
     const list: DesktopDisplayList = { layoutId: layout.id, displays: layout.displays };
     if (reqLayoutId !== undefined && reqLayoutId !== list.layoutId)
@@ -631,6 +796,7 @@ export class DesktopExecutor {
         telemetry,
       );
       telemetry.totalMs = Math.max(0, Math.round(this.clock() - opStart));
+      s.lastCompletedSequence = Math.max(s.lastCompletedSequence, p.sequence);
       return {
         commandId: p.commandId,
         sequence: p.sequence,
@@ -733,16 +899,23 @@ export class DesktopExecutor {
       );
     }
     setStarted(true);
+    const wantsCombinedWindows = Boolean(this.native.startStream);
     const captureOpts: NativeCaptureOptions | undefined =
       action.format !== undefined ||
       action.quality !== undefined ||
       action.maxEdge !== undefined ||
-      captureRegion !== undefined
+      captureRegion !== undefined ||
+      action.diffFrom !== undefined ||
+      action.diffMode !== undefined ||
+      wantsCombinedWindows
         ? {
             ...(action.format !== undefined ? { format: action.format } : {}),
             ...(action.quality !== undefined ? { quality: action.quality } : {}),
             ...(action.maxEdge !== undefined ? { maxEdge: action.maxEdge } : {}),
             ...(captureRegion !== undefined ? { region: captureRegion } : {}),
+            ...(action.diffFrom !== undefined ? { diffFrom: action.diffFrom } : {}),
+            ...(action.diffMode !== undefined ? { diffMode: action.diffMode } : {}),
+            ...(wantsCombinedWindows ? { includeWindows: true } : {}),
           }
         : undefined;
     const capStart = this.clock();
@@ -762,11 +935,14 @@ export class DesktopExecutor {
         );
     const capElapsed = Math.max(0, Math.round(this.clock() - capStart));
     guard();
-    const windowState = await this.native.windows(
-      this.overlay.excludedWindows(),
-      selected,
-      layout.displays,
-    );
+    const firstCap = captures[0];
+    const windowState: NativeWindowState =
+      firstCap?.windows !== undefined
+        ? {
+            windows: firstCap.windows,
+            ...(firstCap.frontmost ? { frontmost: firstCap.frontmost } : {}),
+          }
+        : await this.native.windows(this.overlay.excludedWindows(), selected, layout.displays);
     guard();
     await checkLayout();
     const stripped = captures.map(
@@ -776,6 +952,16 @@ export class DesktopExecutor {
         imageWidth: _iw,
         imageHeight: _ih,
         cropOffset: _co,
+        cropWidth: _cw,
+        cropHeight: _ch,
+        frameId: _fi,
+        unchanged: _u,
+        diffOf: _do,
+        changedRect: _cr,
+        changedRatio: _crt,
+        diffFallback: _df,
+        frontmost: _fm,
+        windows: _ws,
         captureMs: _cm,
         encodeMs: _em,
         ...d
@@ -792,61 +978,97 @@ export class DesktopExecutor {
       telemetry.captureMs = (telemetry.captureMs ?? 0) + cap.captureMs;
     else telemetry.captureMs = (telemetry.captureMs ?? 0) + capElapsed;
     if (cap.encodeMs !== undefined) telemetry.encodeMs = (telemetry.encodeMs ?? 0) + cap.encodeMs;
-    const mimeType: 'image/png' | 'image/jpeg' =
-      cap.mimeType ?? (action.format === 'jpeg' ? 'image/jpeg' : 'image/png');
-    const inline = action.inline === true;
-    const shouldSaveAsset = action.saveAsset ?? !inline;
-    let assetId: string | undefined;
-    let url: string | undefined;
-    if (shouldSaveAsset) {
-      const assetStart = this.clock();
-      const asset = await connection.saveAsset({
-        workspaceId: p.workspaceId,
-        data: cap.data,
-        mimeType,
-        originalName: mimeType === 'image/jpeg' ? 'desktop.jpg' : 'desktop.png',
-      });
-      telemetry.assetMs =
-        (telemetry.assetMs ?? 0) + Math.max(0, Math.round(this.clock() - assetStart));
-      guard();
-      await checkLayout();
-      if (!asset.assetId || asset.url !== `workspace-asset://${p.workspaceId}/${asset.assetId}`)
-        throw desktopFailure(
-          'desktop-execution-failed',
-          'Asset persistence returned an invalid screenshot reference',
-          'partial',
-        );
-      assetId = asset.assetId;
-      url = asset.url;
-    }
     const {
       data,
-      mimeType: _capMime,
+      mimeType: capMime,
       imageWidth,
       imageHeight,
       cropOffset,
+      cropWidth,
+      cropHeight,
+      frameId,
+      unchanged,
+      diffOf,
+      changedRect,
+      changedRatio,
+      diffFallback,
+      frontmost: _fm,
+      windows: _ws,
       captureMs: _cm,
       encodeMs: _em,
       ...display
     } = cap;
-    const effectiveOffset =
-      cropOffset ?? (captureRegion ? { x: captureRegion.x, y: captureRegion.y } : undefined);
-    const cropDims =
-      effectiveOffset && captureRegion
-        ? {
-            cropOffset: effectiveOffset,
-            cropWidth: captureRegion.width,
-            cropHeight: captureRegion.height,
-          }
-        : undefined;
-    const displayCapture: DesktopDisplayCapture = {
-      ...display,
-      mimeType,
-      ...(assetId !== undefined ? { assetId, url } : {}),
-      ...(inline ? { data } : {}),
-      ...(imageWidth !== undefined && imageHeight !== undefined ? { imageWidth, imageHeight } : {}),
-      ...(cropDims ?? {}),
-    };
+    let displayCapture: DesktopDisplayCapture;
+    if (unchanged === true) {
+      displayCapture = {
+        ...display,
+        unchanged: true,
+        ...(frameId !== undefined ? { frameId } : {}),
+        ...(diffOf !== undefined ? { diffOf } : {}),
+        changedRatio: changedRatio ?? 0,
+      };
+    } else {
+      if (!data)
+        throw desktopFailure(
+          'desktop-execution-failed',
+          'Native capture omitted image data for a changed frame',
+          'partial',
+        );
+      const mimeType: 'image/png' | 'image/jpeg' =
+        capMime ?? (action.format === 'jpeg' ? 'image/jpeg' : 'image/png');
+      const inline = action.inline === true;
+      const shouldSaveAsset = action.saveAsset ?? !inline;
+      let assetId: string | undefined;
+      let url: string | undefined;
+      if (shouldSaveAsset) {
+        const assetStart = this.clock();
+        const asset = await connection.saveAsset({
+          workspaceId: p.workspaceId,
+          data,
+          mimeType,
+          originalName: mimeType === 'image/jpeg' ? 'desktop.jpg' : 'desktop.png',
+        });
+        telemetry.assetMs =
+          (telemetry.assetMs ?? 0) + Math.max(0, Math.round(this.clock() - assetStart));
+        guard();
+        await checkLayout();
+        if (!asset.assetId || asset.url !== `workspace-asset://${p.workspaceId}/${asset.assetId}`)
+          throw desktopFailure(
+            'desktop-execution-failed',
+            'Asset persistence returned an invalid screenshot reference',
+            'partial',
+          );
+        assetId = asset.assetId;
+        url = asset.url;
+      }
+      const effectiveOffset =
+        cropOffset ?? (captureRegion ? { x: captureRegion.x, y: captureRegion.y } : undefined);
+      const effectiveCropWidth = cropWidth ?? captureRegion?.width;
+      const effectiveCropHeight = cropHeight ?? captureRegion?.height;
+      const cropDims =
+        effectiveOffset && effectiveCropWidth !== undefined && effectiveCropHeight !== undefined
+          ? {
+              cropOffset: effectiveOffset,
+              cropWidth: effectiveCropWidth,
+              cropHeight: effectiveCropHeight,
+            }
+          : undefined;
+      displayCapture = {
+        ...display,
+        mimeType,
+        ...(assetId !== undefined ? { assetId, url } : {}),
+        ...(inline ? { data } : {}),
+        ...(imageWidth !== undefined && imageHeight !== undefined
+          ? { imageWidth, imageHeight }
+          : {}),
+        ...(cropDims ?? {}),
+        ...(frameId !== undefined ? { frameId } : {}),
+        ...(diffOf !== undefined ? { diffOf } : {}),
+        ...(changedRect !== undefined ? { changedRect } : {}),
+        ...(changedRatio !== undefined ? { changedRatio } : {}),
+        ...(diffFallback !== undefined ? { diffFallback } : {}),
+      };
+    }
     const result: DesktopScreenshotResult = {
       capturedAt: new Date().toISOString(),
       layoutId: layout.layoutId,
@@ -855,6 +1077,7 @@ export class DesktopExecutor {
     };
     guard();
     this.overlay.pulse(p.sessionId);
+    this.ensureStreamStarted(s, selected, layout);
     return result;
   }
   private async executeSingleAction(
@@ -883,8 +1106,14 @@ export class DesktopExecutor {
     if (action.kind === 'listDisplay') {
       const displays = await this.native.layout();
       guard();
-      if (!s.layout || JSON.stringify(s.layout.displays) !== JSON.stringify(displays))
+      if (!s.layout || JSON.stringify(s.layout.displays) !== JSON.stringify(displays)) {
+        if (s.layout) {
+          s.streamKey = undefined;
+          s.streamLayoutId = undefined;
+          s.pendingFrame = undefined;
+        }
         s.layout = { id: randomUUID(), displays };
+      }
       return { layoutId: s.layout.id, displays };
     }
     if (action.kind === 'screenshot') {
@@ -1293,10 +1522,12 @@ export class DesktopExecutor {
       lease: this.clock() + 15000,
       phase: 'starting',
       sequence: 0,
+      lastCompletedSequence: 0,
       commandIds: new Set(),
       expiredTickets: new Map(),
       executing: false,
       windowIds: new DesktopWindowIds(),
+      pushInFlight: false,
     };
     this.session = s;
     this.inFlight.add(s);
@@ -1369,6 +1600,9 @@ export class DesktopExecutor {
     this.session = undefined;
     s.abort.abort();
     s.ticket = undefined;
+    s.streamKey = undefined;
+    s.pendingFrame = undefined;
+    this.native.setFrameHandler?.(undefined);
     clearTimeout(this.timer);
     this.cleanup = (async () => {
       const results = await Promise.allSettled([

@@ -140,10 +140,145 @@ private let manualAccessibility = ManualAccessibilityLeases<pid_t>(
         return AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, enabled ? kCFBooleanTrue : kCFBooleanFalse) == .success
     })
 
-/// Persistent ScreenCaptureKit stream keeping the latest display frame and a
-/// fast 64-bit stride hash in memory for <10 ms capture and instant waitForChange.
+private let stdoutLock = NSLock()
+private func writeStdoutLineLocked(_ obj: [String: Any]) -> Bool {
+    guard let data = try? JSONSerialization.data(withJSONObject: obj) else { return true }
+    let outLine = data + Data([10])
+    return outLine.withUnsafeBytes { buf in
+        guard let base = buf.baseAddress else { return true }
+        var written = 0
+        while written < outLine.count {
+            let n = Darwin.write(STDOUT_FILENO, base.advanced(by: written), outLine.count - written)
+            if n < 0 {
+                if errno == EINTR { continue }
+                return false
+            }
+            written += n
+        }
+        return true
+    }
+}
+private func writeStdoutLine(_ obj: [String: Any]) -> Bool {
+    stdoutLock.withLock { writeStdoutLineLocked(obj) }
+}
+
+private func downscaleCGImage(_ image: CGImage, maxEdge: Int) -> CGImage {
+    let w = image.width, h = image.height
+    let longest = max(w, h)
+    guard maxEdge > 0, longest > maxEdge else { return image }
+    let ratio = Double(maxEdge) / Double(longest)
+    let nw = max(1, Int((Double(w) * ratio).rounded()))
+    let nh = max(1, Int((Double(h) * ratio).rounded()))
+    let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+        data: nil, width: nw, height: nh, bitsPerComponent: 8, bytesPerRow: 0,
+        space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else { return image }
+    ctx.interpolationQuality = .medium
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: nw, height: nh))
+    return ctx.makeImage() ?? image
+}
+
+private func encodeCGImage(_ image: CGImage, format: String, quality: Int) throws -> (Data, String) {
+    let data = NSMutableData()
+    let isJpeg = format == "jpeg"
+    let uti = (isJpeg ? UTType.jpeg.identifier : UTType.png.identifier) as CFString
+    guard let output = CGImageDestinationCreateWithData(data, uti, 1, nil) else {
+        throw refused("Image encoder unavailable")
+    }
+    let props: CFDictionary? = isJpeg
+        ? ([kCGImageDestinationLossyCompressionQuality: Double(max(1, min(100, quality))) / 100.0] as CFDictionary)
+        : nil
+    CGImageDestinationAddImage(output, image, props)
+    guard CGImageDestinationFinalize(output) else { throw refused("Image encoding failed") }
+    return (data as Data, isJpeg ? "image/jpeg" : "image/png")
+}
+
+private func hashCGImageTiles(_ image: CGImage) -> (cols: Int, rows: Int, hashes: [UInt64]) {
+    let w = image.width, h = image.height
+    guard w > 0, h > 0 else { return (0, 0, []) }
+    let bgraInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    let mask = CGBitmapInfo.alphaInfoMask.rawValue | CGBitmapInfo.byteOrderMask.rawValue
+    if image.bitsPerPixel == 32, image.bitsPerComponent == 8,
+       (image.bitmapInfo.rawValue & mask) == bgraInfo,
+       let provider = image.dataProvider, let cfData = provider.data,
+       let ptr = CFDataGetBytePtr(cfData),
+       CFDataGetLength(cfData) >= image.bytesPerRow * h {
+        return TileGridDiffer.hashTiles(bytes: ptr, width: w, height: h, bytesPerRow: image.bytesPerRow)
+    }
+    let bpr = w * 4
+    var buf = [UInt8](repeating: 0, count: bpr * h)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+        data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bpr,
+        space: colorSpace, bitmapInfo: bgraInfo
+    ) else { return (0, 0, []) }
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return buf.withUnsafeBufferPointer { ptr in
+        guard let base = ptr.baseAddress else { return (0, 0, []) }
+        return TileGridDiffer.hashTiles(bytes: base, width: w, height: h, bytesPerRow: bpr)
+    }
+}
+
+private func resolvedAppName(_ app: NSRunningApplication?, _ fallback: String?) -> String {
+    for name in [app?.localizedName, fallback, app?.executableURL?.lastPathComponent] {
+        if let name, !name.isEmpty { return name }
+    }
+    return "Unknown application"
+}
+
+private func snapshotStreamWindows(exclusions: Set<UInt32>, displayId: CGDirectDisplayID, scale: Double) -> ([String: Any]) {
+    guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+        return ["windows": [[String: Any]]()]
+    }
+    let origin = CGDisplayBounds(displayId).origin
+    var apps = [pid_t: NSRunningApplication]()
+    let windows = WindowList.eligible(info, excluding: exclusions).map { w -> [String: Any] in
+        let app = apps[w.pid] ?? NSRunningApplication(processIdentifier: w.pid)
+        apps[w.pid] = app
+        var entry: [String: Any] = ["handle": String(w.handle), "pid": Int(w.pid), "appName": resolvedAppName(app, w.ownerName)]
+        for (key, value) in WindowList.pixels(w.bounds, displayOrigin: origin, scale: scale) { entry[key] = value }
+        if let bundle = app?.bundleIdentifier, !bundle.isEmpty { entry["bundleId"] = bundle }
+        if let title = w.title { entry["title"] = title }
+        return entry
+    }
+    var result: [String: Any] = ["windows": windows]
+    let frontPid = sharedState.frontmostPid()
+    if frontPid > 0, let front = NSRunningApplication(processIdentifier: frontPid) {
+        var app: [String: Any] = ["appName": resolvedAppName(front, nil), "pid": Int(front.processIdentifier)]
+        if let bundle = front.bundleIdentifier, !bundle.isEmpty { app["bundleId"] = bundle }
+        let axApp = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, 0.04)
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &value) == .success,
+           let value, CFGetTypeID(value) == AXUIElementGetTypeID() {
+            var wid: CGWindowID = 0
+            if _AXUIElementGetWindow(unsafeBitCast(value, to: AXUIElement.self), &wid) == .success, wid != 0 {
+                app["focusedHandle"] = String(wid)
+            }
+        }
+        result["frontmost"] = app
+    }
+    return result
+}
+
+/// Persistent ScreenCaptureKit stream keeping the latest display frame, tile-hash
+/// diff history, and optional changed-only frame streaming for 0-RTT reads.
 @available(macOS 14.0, *)
 final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private struct StreamConfig {
+        let displayId: CGDirectDisplayID
+        let width: Int
+        let height: Int
+        let originX: Int
+        let originY: Int
+        let scaleFactor: Double
+        let exclusions: Set<UInt32>
+        let maxEdge: Int
+        let quality: Int
+        let minIntervalMs: UInt64
+    }
+
     private let lock = NSLock()
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private let outputQueue = DispatchQueue(label: "intent.desktop.warmstream", qos: .userInteractive)
@@ -154,7 +289,92 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var streamHeight: Int = 0
     private var latestImage: CGImage?
     private var latestHash: UInt64 = 0
+    private var latestTiles: (cols: Int, rows: Int, hashes: [UInt64]) = (0, 0, [])
     private var latestTimeMs: UInt64 = 0
+    private var differ = TileGridDiffer()
+    private var mutationSeq: UInt64 = 0
+    private var minPostMutationHostTime: CMTime = .zero
+    private var streamConfig: StreamConfig?
+    private var lastStreamPushMs: UInt64 = 0
+    private var streamPushing = false
+
+    func noteMutation() {
+        let nowHost = CMClockGetTime(CMClockGetHostTimeClock())
+        lock.withLock {
+            mutationSeq &+= 1
+            minPostMutationHostTime = nowHost
+        }
+    }
+
+    func clearDiffHistory() {
+        lock.withLock {
+            differ.clear()
+            streamConfig = nil
+            lastStreamPushMs = 0
+        }
+    }
+
+    func configureStreaming(
+        displayId: CGDirectDisplayID,
+        width: Int,
+        height: Int,
+        originX: Int,
+        originY: Int,
+        scaleFactor: Double,
+        exclusions: Set<UInt32>,
+        maxEdge: Int,
+        quality: Int,
+        fps: Int
+    ) {
+        let clampedFps = max(1, min(5, fps))
+        let cfg = StreamConfig(
+            displayId: displayId,
+            width: width,
+            height: height,
+            originX: originX,
+            originY: originY,
+            scaleFactor: scaleFactor,
+            exclusions: exclusions,
+            maxEdge: max(320, min(4096, maxEdge)),
+            quality: max(30, min(95, quality)),
+            minIntervalMs: UInt64(1000 / clampedFps)
+        )
+        lock.withLock {
+            streamConfig = cfg
+            lastStreamPushMs = 0
+        }
+    }
+
+    func stopStreaming() {
+        lock.withLock {
+            streamConfig = nil
+            lastStreamPushMs = 0
+        }
+    }
+
+    func recordAndDiff(
+        displayId: String,
+        width: Int,
+        height: Int,
+        cols: Int,
+        rows: Int,
+        hashes: [UInt64],
+        diffFrom: String?,
+        diffMode: String
+    ) -> TileDiffOutcome {
+        lock.withLock {
+            differ.recordAndDiff(
+                displayId: displayId,
+                width: width,
+                height: height,
+                cols: cols,
+                rows: rows,
+                hashes: hashes,
+                diffFrom: diffFrom,
+                diffMode: diffMode
+            )
+        }
+    }
 
     func ensureStarted(display: SCDisplay, excluded: [SCWindow], exclusionIds: Set<UInt32>, width: Int, height: Int) async throws {
         let alreadyRunning = lock.withLock {
@@ -180,6 +400,7 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             streamHeight = height
             latestImage = nil
             latestHash = 0
+            latestTiles = (0, 0, [])
             latestTimeMs = 0
         }
         do {
@@ -204,11 +425,14 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             stream = nil
             latestImage = nil
             latestHash = 0
+            latestTiles = (0, 0, [])
             latestTimeMs = 0
             displayId = 0
             exclusions = []
             streamWidth = 0
             streamHeight = 0
+            streamConfig = nil
+            lastStreamPushMs = 0
             return s
         }
         if let current {
@@ -216,13 +440,13 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         }
     }
 
-    func snapshot(for targetDisplay: CGDirectDisplayID, exclusions targetExclusions: Set<UInt32>, width: Int, height: Int, minTimestampMs: UInt64, maxAgeMs: UInt64) -> (CGImage, UInt64)? {
+    func snapshot(for targetDisplay: CGDirectDisplayID, exclusions targetExclusions: Set<UInt32>, width: Int, height: Int, minTimestampMs: UInt64, maxAgeMs: UInt64) -> (CGImage, UInt64, (cols: Int, rows: Int, hashes: [UInt64]))? {
         lock.lock(); defer { lock.unlock() }
         guard stream != nil, displayId == targetDisplay, exclusions == targetExclusions,
               streamWidth == width, streamHeight == height,
               let image = latestImage, latestTimeMs >= minTimestampMs,
               monotonicMs() &- latestTimeMs <= maxAgeMs else { return nil }
-        return (image, latestHash)
+        return (image, latestHash, latestTiles)
     }
 
     func currentHash(for targetDisplay: CGDirectDisplayID, exclusions targetExclusions: Set<UInt32>) -> UInt64? {
@@ -233,17 +457,78 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let hash = Self.strideHash(pixelBuffer)
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let (hash, tiles) = Self.hashBuffer(pixelBuffer)
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return }
         let now = monotonicMs()
+        var pendingPush: (StreamConfig, String, TileRect?, Double, UInt64)?
         lock.lock()
         if self.stream === stream {
             latestImage = cgImage
             latestHash = hash
+            latestTiles = tiles
             latestTimeMs = now
+            if let cfg = streamConfig,
+               cfg.displayId == displayId,
+               cfg.exclusions == exclusions,
+               !streamPushing,
+               now &- lastStreamPushMs >= cfg.minIntervalMs,
+               !(pts.isValid && minPostMutationHostTime.isValid && CMTimeCompare(pts, minPostMutationHostTime) < 0) {
+                if let diff = differ.recordStreamFrame(
+                    displayId: String(cfg.displayId),
+                    width: cgImage.width,
+                    height: cgImage.height,
+                    cols: tiles.cols,
+                    rows: tiles.rows,
+                    hashes: tiles.hashes
+                ) {
+                    lastStreamPushMs = now
+                    streamPushing = true
+                    pendingPush = (cfg, diff.frameId, diff.changedRect, diff.changedRatio, mutationSeq)
+                }
+            }
         }
         lock.unlock()
+
+        guard let (cfg, frameId, changedRect, changedRatio, pushMutationSeq) = pendingPush else { return }
+        defer {
+            lock.withLock { streamPushing = false }
+        }
+        let scaled = downscaleCGImage(cgImage, maxEdge: cfg.maxEdge)
+        guard let (encoded, mimeType) = try? encodeCGImage(scaled, format: "jpeg", quality: cfg.quality) else { return }
+        let b64 = encoded.base64EncodedString()
+        guard b64.utf8.count <= 524_288 else { return }
+        let winState = snapshotStreamWindows(exclusions: cfg.exclusions, displayId: cfg.displayId, scale: cfg.scaleFactor)
+        var frame: [String: Any] = [
+            "displayId": String(cfg.displayId),
+            "width": cfg.width,
+            "height": cfg.height,
+            "originX": cfg.originX,
+            "originY": cfg.originY,
+            "scaleFactor": cfg.scaleFactor,
+            "data": b64,
+            "mimeType": mimeType,
+            "imageWidth": scaled.width,
+            "imageHeight": scaled.height,
+            "frameId": frameId,
+            "changedRatio": changedRatio,
+            "windows": winState["windows"] ?? [[String: Any]](),
+        ]
+        if let fm = winState["frontmost"] { frame["frontmost"] = fm }
+        if let r = changedRect {
+            frame["changedRect"] = ["x": r.x, "y": r.y, "width": r.width, "height": r.height]
+        }
+        // Strict lock hierarchy (stdoutLock -> WarmStream.lock) guarantees no
+        // pre-mutation frame is ever written after a mutation's command reply.
+        stdoutLock.withLock {
+            let stillValid = lock.withLock {
+                self.stream === stream && streamConfig != nil && mutationSeq == pushMutationSeq
+            }
+            if stillValid {
+                _ = writeStdoutLineLocked(["event": "frame", "frame": frame])
+            }
+        }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -251,19 +536,21 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         if self.stream === stream {
             self.stream = nil
             latestImage = nil
+            latestTiles = (0, 0, [])
             latestTimeMs = 0
         }
         lock.unlock()
     }
 
-    private static func strideHash(_ buffer: CVPixelBuffer) -> UInt64 {
+    private static func hashBuffer(_ buffer: CVPixelBuffer) -> (UInt64, (cols: Int, rows: Int, hashes: [UInt64])) {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return 0 }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return (0, (0, 0, [])) }
         let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+        let width = CVPixelBufferGetWidth(buffer)
         let height = CVPixelBufferGetHeight(buffer)
         let total = bytesPerRow * height
-        if total <= 0 { return 0 }
+        if total <= 0 { return (0, (0, 0, [])) }
         let ptr = base.assumingMemoryBound(to: UInt64.self)
         let count = total / MemoryLayout<UInt64>.size
         let step = max(1, count / 1024)
@@ -274,7 +561,9 @@ final class WarmStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
             hash &*= 1099511628211
             i += step
         }
-        return hash
+        let u8 = base.assumingMemoryBound(to: UInt8.self)
+        let tiles = TileGridDiffer.hashTiles(bytes: u8, width: width, height: height, bytesPerRow: bytesPerRow)
+        return (hash, tiles)
     }
 }
 
@@ -533,34 +822,10 @@ actor Desktop {
         }
     }
     private func downscaleImage(_ image: CGImage, maxEdge: Int) -> CGImage {
-        let w = image.width, h = image.height
-        let longest = max(w, h)
-        guard maxEdge > 0, longest > maxEdge else { return image }
-        let ratio = Double(maxEdge) / Double(longest)
-        let nw = max(1, Int((Double(w) * ratio).rounded()))
-        let nh = max(1, Int((Double(h) * ratio).rounded()))
-        let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil, width: nw, height: nh, bitsPerComponent: 8, bytesPerRow: 0,
-            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return image }
-        ctx.interpolationQuality = .medium
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: nw, height: nh))
-        return ctx.makeImage() ?? image
+        downscaleCGImage(image, maxEdge: maxEdge)
     }
     private func encodeImage(_ image: CGImage, format: String, quality: Int) throws -> (Data, String) {
-        let data = NSMutableData()
-        let isJpeg = format == "jpeg"
-        let uti = (isJpeg ? UTType.jpeg.identifier : UTType.png.identifier) as CFString
-        guard let output = CGImageDestinationCreateWithData(data, uti, 1, nil) else {
-            throw refused("Image encoder unavailable")
-        }
-        let props: CFDictionary? = isJpeg
-            ? ([kCGImageDestinationLossyCompressionQuality: Double(max(1, min(100, quality))) / 100.0] as CFDictionary)
-            : nil
-        CGImageDestinationAddImage(output, image, props)
-        guard CGImageDestinationFinalize(output) else { throw refused("Image encoding failed") }
-        return (data as Data, isJpeg ? "image/jpeg" : "image/png")
+        try encodeCGImage(image, format: format, quality: quality)
     }
     private func axAttr(_ element: AXUIElement, _ name: String) -> AnyObject? {
         var value: CFTypeRef?
@@ -749,6 +1014,7 @@ actor Desktop {
     func releaseSync() {
         figmaAccessibility.retire()
         manualAccessibility.retireAll()
+        warmStream.clearDiffHistory()
         releaseInput()
         axElements.removeAll()
         if lockFD >= 0 { flock(lockFD, LOCK_UN); close(lockFD); lockFD = -1 }
@@ -897,6 +1163,47 @@ actor Desktop {
         case "focusWindow":
             try await focus(p)
             lastMutatingInputMs = milliseconds()
+            warmStream.noteMutation()
+        case "startStream":
+            let exclusions = Set((p["excludedWindows"] as? [String] ?? []).compactMap(UInt32.init))
+            guard !exclusions.isEmpty else { throw refused("Desktop indicator exclusion is unavailable") }
+            guard let selected = p["display"] as? [String: Any], let text = selected["displayId"] as? String,
+                  let selectedId = UInt32(text), try displays().contains(selectedId) else {
+                throw Refusal(code: "desktop-display-unavailable", detail: "The selected display is unavailable")
+            }
+            let info = try description(selectedId)
+            guard NSDictionary(dictionary: info).isEqual(to: selected) else {
+                throw Refusal(code: "desktop-stale-layout", detail: "Display geometry changed")
+            }
+            let nativeW = info["width"] as! Int
+            let nativeH = info["height"] as! Int
+            let originX = info["originX"] as! Int
+            let originY = info["originY"] as! Int
+            let scaleFactor = info["scaleFactor"] as! Double
+            let maxEdge = (p["maxEdge"] as? NSNumber)?.intValue ?? 1280
+            let quality = (p["quality"] as? NSNumber)?.intValue ?? 78
+            let fps = (p["fps"] as? NSNumber)?.intValue ?? 3
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            let excluded = content.windows.filter { exclusions.contains($0.windowID) }
+            guard Set(excluded.map(\.windowID)) == exclusions else { throw refused("Cannot identify every desktop indicator window") }
+            guard let display = content.displays.first(where: { $0.displayID == selectedId }) else { throw refused("Display changed during stream start") }
+            try await warmStream.ensureStarted(display: display, excluded: excluded, exclusionIds: exclusions, width: nativeW, height: nativeH)
+            warmStream.configureStreaming(
+                displayId: selectedId,
+                width: nativeW,
+                height: nativeH,
+                originX: originX,
+                originY: originY,
+                scaleFactor: scaleFactor,
+                exclusions: exclusions,
+                maxEdge: maxEdge,
+                quality: quality,
+                fps: fps
+            )
+            return ["ok": true]
+        case "stopStream":
+            warmStream.stopStreaming()
+            return ["ok": true]
         case "validateExclusion":
             let exclusions = Set((p["excludedWindows"] as? [String] ?? []).compactMap(UInt32.init))
             guard !exclusions.isEmpty else { throw refused("Desktop indicator exclusion is unavailable") }
@@ -924,20 +1231,26 @@ actor Desktop {
             let format = (p["format"] as? String) ?? "png"
             let quality = (p["quality"] as? NSNumber)?.intValue ?? 78
             let maxEdge = (p["maxEdge"] as? NSNumber)?.intValue ?? 0
+            let diffFrom = p["diffFrom"] as? String
+            let diffMode = (p["diffMode"] as? String) ?? "auto"
+            let includeWindows = (p["includeWindows"] as? Bool) ?? false
             var info = try description(selectedId)
             let nativeW = info["width"] as! Int
             let nativeH = info["height"] as! Int
             let cgImage: CGImage
-            if let (warmImg, _) = warmStream.snapshot(for: selectedId, exclusions: exclusions, width: nativeW, height: nativeH, minTimestampMs: lastMutatingInputMs, maxAgeMs: 250) {
+            var tileGrid: (cols: Int, rows: Int, hashes: [UInt64])?
+            if let (warmImg, _, warmTiles) = warmStream.snapshot(for: selectedId, exclusions: exclusions, width: nativeW, height: nativeH, minTimestampMs: lastMutatingInputMs, maxAgeMs: 250) {
                 cgImage = warmImg
+                tileGrid = warmTiles
             } else {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
                 let excluded = content.windows.filter { exclusions.contains($0.windowID) }
                 guard Set(excluded.map(\.windowID)) == exclusions else { throw refused("Cannot identify every desktop indicator window") }
                 guard let display = content.displays.first(where: { $0.displayID == selectedId }) else { throw refused("Display changed during capture") }
                 try? await warmStream.ensureStarted(display: display, excluded: excluded, exclusionIds: exclusions, width: nativeW, height: nativeH)
-                if let (warmImg, _) = warmStream.snapshot(for: selectedId, exclusions: exclusions, width: nativeW, height: nativeH, minTimestampMs: lastMutatingInputMs, maxAgeMs: 250) {
+                if let (warmImg, _, warmTiles) = warmStream.snapshot(for: selectedId, exclusions: exclusions, width: nativeW, height: nativeH, minTimestampMs: lastMutatingInputMs, maxAgeMs: 250) {
                     cgImage = warmImg
+                    tileGrid = warmTiles
                 } else {
                     let config = SCStreamConfiguration()
                     config.width = nativeW; config.height = nativeH; config.showsCursor = false
@@ -947,6 +1260,11 @@ actor Desktop {
             try ready()
             try checkLayout(p)
             let captureMs = milliseconds() &- capStart
+            if includeWindows {
+                let ws = try await windowState(["excludedWindows": p["excludedWindows"] as? [String] ?? [], "display": selected])
+                if let wins = ws["windows"] { info["windows"] = wins }
+                if let fm = ws["frontmost"] { info["frontmost"] = fm }
+            }
             let encStart = milliseconds()
             var processed = cgImage
             if let region = p["region"] as? [String: Any],
@@ -960,6 +1278,54 @@ actor Desktop {
                 }
                 processed = cropped
                 info["cropOffset"] = ["x": rx, "y": ry]
+                info["cropWidth"] = rw
+                info["cropHeight"] = rh
+            } else {
+                let grid = tileGrid ?? hashCGImageTiles(cgImage)
+                if !grid.hashes.isEmpty {
+                    let outcome = warmStream.recordAndDiff(
+                        displayId: String(selectedId),
+                        width: cgImage.width,
+                        height: cgImage.height,
+                        cols: grid.cols,
+                        rows: grid.rows,
+                        hashes: grid.hashes,
+                        diffFrom: diffFrom,
+                        diffMode: diffMode
+                    )
+                    switch outcome {
+                    case .full(let fid):
+                        info["frameId"] = fid
+                    case .unchanged(let fid, let baseId):
+                        info["frameId"] = fid
+                        info["diffOf"] = baseId
+                        info["unchanged"] = true
+                        info["changedRatio"] = 0.0
+                        info["captureMs"] = Int(captureMs)
+                        info["encodeMs"] = 0
+                        return [info]
+                    case .cropped(let fid, let baseId, let rect, let ratio):
+                        let cgRect = CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+                        if let cropped = processed.cropping(to: cgRect) {
+                            processed = cropped
+                            info["cropOffset"] = ["x": rect.x, "y": rect.y]
+                            info["cropWidth"] = rect.width
+                            info["cropHeight"] = rect.height
+                            info["changedRect"] = ["x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height]
+                            info["changedRatio"] = ratio
+                        }
+                        info["frameId"] = fid
+                        info["diffOf"] = baseId
+                    case .fallback(let fid, let baseId, let reason, let rect, let ratio):
+                        info["frameId"] = fid
+                        if let baseId { info["diffOf"] = baseId }
+                        info["diffFallback"] = reason
+                        if let rect {
+                            info["changedRect"] = ["x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height]
+                        }
+                        if let ratio { info["changedRatio"] = ratio }
+                    }
+                }
             }
             if maxEdge > 0 {
                 processed = downscaleImage(processed, maxEdge: maxEdge)
@@ -1032,6 +1398,7 @@ actor Desktop {
                 try button(btn, false, Int64(i))
             }
             lastMutatingInputMs = milliseconds()
+            warmStream.noteMutation()
         case "drag":
             guard let d = p["display"] as? [String: Any],
                   let from = p["from"] as? [String: Any], let fx = from["x"] as? Double, let fy = from["y"] as? Double,
@@ -1052,13 +1419,16 @@ actor Desktop {
             }
             try button("left", false, 1)
             lastMutatingInputMs = milliseconds()
+            warmStream.noteMutation()
         case "button":
             try button(p["button"] as? String ?? "left", p["down"] as? Bool == true, (p["clickCount"] as? NSNumber)?.int64Value ?? 1)
             lastMutatingInputMs = milliseconds()
+            warmStream.noteMutation()
         case "validateKey": _ = try mapping(p["key"] as? String ?? "")
         case "key":
             try key(mapping(p["key"] as? String ?? ""), p["down"] as? Bool == true)
             lastMutatingInputMs = milliseconds()
+            warmStream.noteMutation()
         case "keypress":
             let keyName = p["key"] as? String ?? ""
             let modifiers = p["modifiers"] as? [String] ?? []
@@ -1075,6 +1445,7 @@ actor Desktop {
             try key(keyCode, false)
             for mc in modCodes.reversed() { try key(mc, false) }
             lastMutatingInputMs = milliseconds()
+            warmStream.noteMutation()
         case "text":
             guard let text = p["text"] as? String, text.unicodeScalars.count == 1,
                   let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
@@ -1084,6 +1455,7 @@ actor Desktop {
             up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
             down.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap)
             lastMutatingInputMs = milliseconds()
+            warmStream.noteMutation()
         case "typeText":
             guard let text = p["text"] as? String else { throw refused("Invalid Unicode input") }
             let targetPid = (p["targetPid"] as? NSNumber)?.int32Value
@@ -1111,7 +1483,7 @@ actor Desktop {
                 up.post(tap: .cghidEventTap)
                 injected = true
             }
-            if injected { lastMutatingInputMs = milliseconds() }
+            if injected { lastMutatingInputMs = milliseconds(); warmStream.noteMutation() }
         case "scroll":
             let x = p["deltaX"] as? Double ?? 0, y = p["deltaY"] as? Double ?? 0
             guard abs(x) <= Double(Int32.max), abs(y) <= Double(Int32.max), let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 0, wheel3: 0) else { throw refused("Scroll delta is unsupported") }
@@ -1119,6 +1491,7 @@ actor Desktop {
             event.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: -x)
             event.post(tap: .cghidEventTap)
             lastMutatingInputMs = milliseconds()
+            warmStream.noteMutation()
         case "uiTree":
             return try await buildUiTree(p)
         case "clickElement":
@@ -1133,6 +1506,7 @@ actor Desktop {
             try checkNotCancelled(executed: false)
             if AXUIElementPerformAction(entry.element, kAXPressAction as CFString) == .success {
                 lastMutatingInputMs = milliseconds()
+                warmStream.noteMutation()
                 return ["ok": true, "method": "ax"]
             }
             guard let bounds = axBounds(entry.element) else {
@@ -1148,6 +1522,7 @@ actor Desktop {
             try button("left", true, 1)
             try button("left", false, 1)
             lastMutatingInputMs = milliseconds()
+            warmStream.noteMutation()
             return ["ok": true, "method": "coordinate"]
         case "setValue":
             guard let eid = p["elementId"] as? String, let val = p["value"] as? String, let entry = axElements[eid] else {
@@ -1164,6 +1539,7 @@ actor Desktop {
                 throw Refusal(code: "desktop-execution-failed", detail: "Element value is not directly settable via accessibility", execution: "not_started")
             }
             lastMutatingInputMs = milliseconds()
+            warmStream.noteMutation()
         case "pressMenu":
             guard let path = p["path"] as? [String], !path.isEmpty else { throw refused("Missing menu path") }
             let targetPid = (p["targetPid"] as? NSNumber)?.int32Value
@@ -1203,6 +1579,7 @@ actor Desktop {
                 throw Refusal(code: "desktop-execution-failed", detail: "Menu item could not be triggered", execution: "not_started")
             }
             lastMutatingInputMs = milliseconds()
+            warmStream.noteMutation()
         default: throw refused("Unknown helper operation")
         }
         return ["ok": true]
@@ -1267,11 +1644,7 @@ if #available(macOS 14.0, *) {
                 if let reason = failure.reason { detail["reason"] = reason }
                 reply = ["id": id, "error": detail]
             }
-            if let data = try? JSONSerialization.data(withJSONObject: reply) {
-                let outLine = data + Data([10])
-                let sent = outLine.withUnsafeBytes { Darwin.write(STDOUT_FILENO, $0.baseAddress!, outLine.count) }
-                if sent < 0 { await desktop.release(); exit(0) }
-            }
+            if !writeStdoutLine(reply) { await desktop.release(); exit(0) }
         }
         await desktop.release(); exit(0)
     }

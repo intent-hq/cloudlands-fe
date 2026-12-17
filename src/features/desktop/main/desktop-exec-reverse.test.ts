@@ -87,6 +87,8 @@ describe('desktop reverse RPC wire and private diagnostics', () => {
           uiTree: false,
           semanticActions: false,
           warmCapture: false,
+          frameDiff: false,
+          frameStream: false,
         },
       },
     });

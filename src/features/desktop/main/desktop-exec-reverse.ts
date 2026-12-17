@@ -70,6 +70,7 @@ export function registerDesktopExecReverseHandler(
     backendId,
     saveAsset: (params) => client.request('note.saveAsset', params),
     revoke: (params) => client.request('desktop.revoke', params),
+    pushFrame: (params) => client.request('desktop.pushFrame', params),
   };
   const sendReport = (
     params: Parameters<DesktopReportStore['connect']>[2] extends (p: infer P) => unknown

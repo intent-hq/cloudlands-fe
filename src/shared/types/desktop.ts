@@ -80,6 +80,8 @@ export interface DesktopExecutorCapabilities {
   uiTree?: boolean;
   semanticActions?: boolean;
   warmCapture?: boolean;
+  frameDiff?: boolean;
+  frameStream?: boolean;
 }
 export interface DesktopTelemetry {
   totalMs: number;
@@ -122,6 +124,9 @@ interface DesktopScreenshotOptions {
   saveAsset?: boolean;
   cropWindowId?: string;
   region?: DesktopRegion;
+  diffFrom?: string;
+  diffMode?: 'auto' | 'crop' | 'skip';
+  maxAgeMs?: number;
 }
 export type DesktopBatchStep =
   | ({ kind: 'screenshot' } & DesktopScreenshotOptions)
@@ -242,7 +247,7 @@ export interface DesktopDisplayList {
   telemetry?: DesktopTelemetry;
 }
 export interface DesktopDisplayCapture extends DesktopDisplay {
-  mimeType: 'image/png' | 'image/jpeg';
+  mimeType?: 'image/png' | 'image/jpeg';
   assetId?: string;
   url?: string;
   data?: string;
@@ -251,6 +256,12 @@ export interface DesktopDisplayCapture extends DesktopDisplay {
   cropOffset?: DesktopPoint;
   cropWidth?: number;
   cropHeight?: number;
+  frameId?: string;
+  unchanged?: boolean;
+  diffOf?: string;
+  changedRect?: DesktopRegion;
+  changedRatio?: number;
+  diffFallback?: 'full' | 'stale_base' | 'area_threshold';
 }
 export interface DesktopScreenshotResult {
   capturedAt: string;
