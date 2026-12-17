@@ -7213,6 +7213,24 @@ describe('history segment (scrollback)', () => {
       );
       expect(state).toBe(initialState);
     });
+
+    it('preserves segment.messages identity when an anchor page yields identical message refs', () => {
+      const existingRow = histMsg(0);
+      let state = withSession('a1', [makeUniqueMessage('tail-1', 'user', ts(1000))]);
+      state = agentSessionReducer(state, seedHistoryAround('a1', [existingRow], 0));
+      const initialMessages = getHistory(state, 'a1')!.messages;
+
+      // Appending the already-resident anchor row leaves every message ref unchanged;
+      // keeping the array reference avoids selector shallowEqual suppression vs === checks.
+      state = agentSessionReducer(state, appendHistoryMessages('a1', [existingRow]));
+      expect(getHistory(state, 'a1')!.messages).toBe(initialMessages);
+
+      state = agentSessionReducer(state, prependHistoryMessages('a1', [existingRow]));
+      expect(getHistory(state, 'a1')!.messages).toBe(initialMessages);
+
+      state = agentSessionReducer(state, seedHistoryAround('a1', [existingRow], 0));
+      expect(getHistory(state, 'a1')!.messages).toBe(initialMessages);
+    });
   });
 
   describe('seedHistoryAround (far-flick seek landing)', () => {
