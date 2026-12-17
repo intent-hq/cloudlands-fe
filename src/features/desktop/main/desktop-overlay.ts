@@ -28,7 +28,10 @@ interface OverlayWindow {
  * a few seconds to land.
  */
 export const DESKTOP_AGENT_SWITCH_GRACE_MS = 5_000;
-/** OS blur delivered right after hiding Intent's own windows is not a user app switch. */
+/**
+ * OS blur delivered right after hiding Intent's own windows is not a user app switch.
+ * @internal
+ */
 export const DESKTOP_HIDE_BLUR_GRACE_MS = 500;
 
 /** Whether control should hand the desktop back to Intent when it ends. */
@@ -172,8 +175,12 @@ export class DesktopControlOverlay implements DesktopOverlay {
         window.showInactive();
         if (!window.isVisible()) throw new Error('Desktop overlay could not be shown');
       }
-      const focusedBeforeHide = intentFocused();
-      entry.focus.ignoreBlurUntil = Date.now() + DESKTOP_HIDE_BLUR_GRACE_MS;
+      const focusedWindow = BrowserWindow.getFocusedWindow();
+      const focusedBeforeHide =
+        focusedWindow && !focusedWindow.isDestroyed() ? focusedWindow : null;
+      if (focusedBeforeHide) {
+        entry.focus.ignoreBlurUntil = Date.now() + DESKTOP_HIDE_BLUR_GRACE_MS;
+      }
       try {
         entry.hiddenWindows = (this.options.hideWindows ?? hideIntentWindowsForDesktopControl)(
           platform,
@@ -181,11 +188,14 @@ export class DesktopControlOverlay implements DesktopOverlay {
       } catch {
         // Hiding Intent windows is best-effort; never fail desktop control startup over it.
       }
-      if (entry.hiddenWindows.length > 0) {
-        if (focusedBeforeHide) {
-          clearTimeout(blurCheck);
-          entry.focus.blurPending = false;
-        }
+      if (this.active !== entry) {
+        this.unhideEntry(entry);
+        throw new Error('Desktop overlay start was cancelled');
+      }
+      const hidFocused = !!focusedBeforeHide && entry.hiddenWindows.includes(focusedBeforeHide);
+      if (hidFocused) {
+        clearTimeout(blurCheck);
+        entry.focus.blurPending = false;
       } else {
         entry.focus.ignoreBlurUntil = -Infinity;
       }
@@ -318,9 +328,21 @@ export class DesktopControlOverlay implements DesktopOverlay {
   }
 
   private destroy(entry: ActiveOverlay): void {
-    for (const cleanup of entry.cleanup) cleanup();
-    for (const { window } of entry.windows) if (!window.isDestroyed()) window.destroy();
     this.ended = entry;
+    for (const cleanup of entry.cleanup) {
+      try {
+        cleanup();
+      } catch {
+        // Run every remaining cleanup even if one throws.
+      }
+    }
+    for (const { window } of entry.windows) {
+      try {
+        if (!window.isDestroyed()) window.destroy();
+      } catch {
+        // Best-effort per window.
+      }
+    }
   }
 
   /**
@@ -340,14 +362,16 @@ export class DesktopControlOverlay implements DesktopOverlay {
     // Teardown cancelled any pending blur check; with no Intent window focused
     // now, that blur was the user's own app switch.
     let shouldRefocus = startedFocused && !userSwitched && !blurPending && !intentFocused();
+    // Unhide synchronously before any async check so a successor session never
+    // observes stale hidden windows or races with this teardown.
+    this.unhideEntry(entry);
     if (shouldRefocus) {
       const check = this.options.userSwitchedForeground;
       if (check) {
         const switched = await check(entry.identity).catch(() => undefined);
-        if (switched === true || intentFocused()) shouldRefocus = false;
+        if (this.active || switched === true || intentFocused()) shouldRefocus = false;
       }
     }
-    this.unhideEntry(entry);
     if (!shouldRefocus) return;
     try {
       (this.options.refocus ?? focusDesktopOwningWindow)(

@@ -36,6 +36,14 @@ import type {
 import { DOCK_BACKEND_SWITCH_FAILED_QUERY } from '../shared/dock-connection';
 import { getLocalPref, setLocalPref, deleteLocalPref } from './local-prefs';
 import { LOCAL_CONNECTION_ID } from '../shared/types/connections';
+import {
+  isDockRoute,
+  isDockWindow,
+  registerDockWindow,
+  unregisterDockWindow,
+} from './dock-window-identity';
+
+export { isDockRoute, isDockWindow };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -122,22 +130,6 @@ function updateNativeCursor(window: BrowserWindow, interactive: boolean): void {
       !captureHiddenWindows.has(window) &&
       window.isVisible(),
   });
-}
-
-export function isDockRoute(route: string): boolean {
-  return route === DOCK_ROUTE_PREFIX || route.startsWith(`${DOCK_ROUTE_PREFIX}/`);
-}
-
-export function isDockWindow(window: BrowserWindow | null | undefined): boolean {
-  if (!window) return false;
-  if (dockWindowRef === window) return true;
-  try {
-    if (window.isDestroyed() || window.webContents.isDestroyed?.()) return false;
-    const url = window.webContents.getURL();
-    return url ? isDockRoute(new URL(url).pathname) : false;
-  } catch {
-    return false;
-  }
 }
 
 function getDockBounds(workArea: Rectangle): Rectangle {
@@ -284,6 +276,7 @@ function clearTrackedWindow(window: BrowserWindow): void {
   removeLifecycleListeners?.();
   removeLifecycleListeners = null;
   dockWindowRef = null;
+  unregisterDockWindow(window);
 }
 
 function resetDockPointerRouting(window: BrowserWindow): void {
@@ -1030,6 +1023,7 @@ export function createDockWindow(): BrowserWindow {
   });
 
   dockWindowRef = window;
+  registerDockWindow(window);
   // Keep the title when the dock page sets its own.
   window.on('page-title-updated', (event) => event.preventDefault());
   // A hidden dock (a capture or system selection) can change while hidden, e.g.

@@ -693,7 +693,7 @@ describe('desktop overlay hands focus back to Intent', () => {
 
 describe('desktop overlay hides Intent windows on start and unhides on end', () => {
   const intentWindow = { isDestroyed: () => false };
-  const hiddenPair = [{ id: 'w1' }, { id: 'w2' }] as any[];
+  const hiddenPair = [intentWindow, { id: 'w2' }] as any[];
 
   it('ignores synchronous and immediate blur caused by hiding Intent windows at start and unhides + refocuses on end', async () => {
     const hideWindows = vi.fn(() => {
@@ -725,6 +725,56 @@ describe('desktop overlay hides Intent windows on start and unhides on end', () 
     expect(refocus).toHaveBeenCalledOnce();
   });
 
+  it('still treats a blur after the hide grace window as a user switch, unhiding without refocusing', async () => {
+    const hideWindows = vi.fn(() => hiddenPair);
+    const unhideWindows = vi.fn();
+    overlay = new DesktopControlOverlay({
+      url: 'app://workspaces/desktop-overlay',
+      preload: '/preload.js',
+      platform: 'darwin',
+      navigate,
+      refocus,
+      hideWindows,
+      unhideWindows,
+    });
+    mocks.focused = intentWindow;
+    await activate();
+    vi.advanceTimersByTime(DESKTOP_HIDE_BLUR_GRACE_MS + 1);
+    mocks.focused = null;
+    app.emit('browser-window-blur');
+    vi.advanceTimersByTime(200);
+    await overlay.deactivate(session.sessionId);
+    await overlay.restoreFocus(session.sessionId);
+    expect(unhideWindows).toHaveBeenCalledExactlyOnceWith(hiddenPair);
+    expect(refocus).not.toHaveBeenCalled();
+  });
+
+  it('does not arm the blur grace window when the focused window was not hidden', async () => {
+    const fullscreenWindow = { isDestroyed: () => false };
+    const secondaryWindow = { id: 'secondary' } as any;
+    const hideWindows = vi.fn(() => [secondaryWindow]);
+    const unhideWindows = vi.fn();
+    overlay = new DesktopControlOverlay({
+      url: 'app://workspaces/desktop-overlay',
+      preload: '/preload.js',
+      platform: 'darwin',
+      navigate,
+      refocus,
+      hideWindows,
+      unhideWindows,
+    });
+    mocks.focused = fullscreenWindow;
+    await activate();
+    // User switches away immediately from the still-visible fullscreen window.
+    mocks.focused = null;
+    app.emit('browser-window-blur');
+    vi.advanceTimersByTime(200);
+    await overlay.deactivate(session.sessionId);
+    await overlay.restoreFocus(session.sessionId);
+    expect(unhideWindows).toHaveBeenCalledExactlyOnceWith([secondaryWindow]);
+    expect(refocus).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['Intent was not focused at start', false, false],
     ['user switched apps natively', true, true],
@@ -752,6 +802,87 @@ describe('desktop overlay hides Intent windows on start and unhides on end', () 
       expect(refocus).not.toHaveBeenCalled();
     },
   );
+
+  it('unhides synchronously before awaiting userSwitchedForeground and skips refocus if a successor session starts', async () => {
+    const hideWindows = vi.fn(() => hiddenPair);
+    const unhideWindows = vi.fn();
+    let resolveCheck!: (v: boolean | undefined) => void;
+    const userSwitchedForeground = vi.fn(
+      () => new Promise<boolean | undefined>((resolve) => (resolveCheck = resolve)),
+    );
+    overlay = new DesktopControlOverlay({
+      url: 'app://workspaces/desktop-overlay',
+      preload: '/preload.js',
+      platform: 'darwin',
+      navigate,
+      refocus,
+      hideWindows,
+      unhideWindows,
+      userSwitchedForeground,
+    });
+    mocks.focused = intentWindow;
+    await activate();
+    mocks.focused = null;
+    await overlay.deactivate(session.sessionId);
+
+    const restoring = overlay.restoreFocus(session.sessionId);
+    // Windows are unhidden synchronously before the async native check settles.
+    expect(unhideWindows).toHaveBeenCalledExactlyOnceWith(hiddenPair);
+    // Successor session starts while Session A's check is still in flight.
+    const nextSession = { ...session, sessionId: 'session-b' };
+    const startingB = overlay.activate(nextSession, stop, invalidate);
+    ready();
+    await startingB;
+    resolveCheck(false);
+    await restoring;
+    expect(refocus).not.toHaveBeenCalled();
+    await overlay.deactivate(nextSession.sessionId);
+  });
+
+  it('still unhides windows if a window destroy throws during teardown', async () => {
+    const hideWindows = vi.fn(() => hiddenPair);
+    const unhideWindows = vi.fn();
+    overlay = new DesktopControlOverlay({
+      url: 'app://workspaces/desktop-overlay',
+      preload: '/preload.js',
+      platform: 'darwin',
+      navigate,
+      refocus,
+      hideWindows,
+      unhideWindows,
+    });
+    mocks.focused = intentWindow;
+    await activate();
+    mocks.windows[0].destroy.mockImplementationOnce(() => {
+      throw new Error('destroy boom');
+    });
+    mocks.focused = null;
+    await overlay.deactivate(session.sessionId);
+    await overlay.restoreFocus(session.sessionId);
+    expect(unhideWindows).toHaveBeenCalledExactlyOnceWith(hiddenPair);
+    expect(refocus).toHaveBeenCalledOnce();
+  });
+
+  it('unhides and rejects if cancelled synchronously while hiding Intent windows', async () => {
+    const hideWindows = vi.fn(() => {
+      screen.emit('display-removed');
+      return hiddenPair;
+    });
+    const unhideWindows = vi.fn();
+    overlay = new DesktopControlOverlay({
+      url: 'app://workspaces/desktop-overlay',
+      preload: '/preload.js',
+      platform: 'darwin',
+      navigate,
+      refocus,
+      hideWindows,
+      unhideWindows,
+    });
+    const starting = overlay.activate(session, stop, invalidate);
+    ready();
+    await expect(starting).rejects.toThrow('cancelled');
+    expect(unhideWindows).toHaveBeenCalledExactlyOnceWith(hiddenPair);
+  });
 
   it('unhides hidden windows immediately when the user clicks Open Agent', async () => {
     const hideWindows = vi.fn(() => hiddenPair);
@@ -795,6 +926,7 @@ describe('desktop overlay hides Intent windows on start and unhides on end', () 
     await overlay.deactivate(session.sessionId);
     overlay.unhideWindows('wrong-session');
     expect(unhideWindows).not.toHaveBeenCalled();
+    overlay.unhideWindows(session.sessionId);
     overlay.unhideWindows(session.sessionId);
     expect(unhideWindows).toHaveBeenCalledExactlyOnceWith(hiddenPair);
     expect(refocus).not.toHaveBeenCalled();

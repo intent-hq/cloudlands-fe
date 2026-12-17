@@ -349,6 +349,7 @@ import {
   isDockCaptureEditorWindow,
 } from './dock-capture-editor-identity';
 import { isDockAnnotationWindow } from './dock-annotation-identity';
+import { isDesktopOverlayWindow } from '../shared/main/desktop-overlay-window';
 import {
   closeDockWindow,
   createDockWindow,
@@ -1252,6 +1253,7 @@ const bootFlow = app.whenReady().then(async () => {
         !isDockWindow(w) &&
         !isDockAnnotationWindow(w) &&
         !isDockCaptureEditorWindow(w) &&
+        !isDesktopOverlayWindow(w) &&
         !isIntentAppWindow(w),
     );
     if (liveWindows.length > 0) {
@@ -2476,6 +2478,7 @@ function activateIntent(fromDock: boolean) {
           !isDockWindow(window) &&
           !isDockAnnotationWindow(window) &&
           !isDockCaptureEditorWindow(window) &&
+          !isDesktopOverlayWindow(window) &&
           !isIntentAppWindow(window),
       ),
     getMainWindow,

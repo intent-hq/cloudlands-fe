@@ -1632,7 +1632,7 @@ export class DesktopExecutor {
       // Only once release has drained queued input: refocusing earlier could
       // redirect an already-written key or text step into Intent.
       if (results[0].status === 'fulfilled')
-        void this.overlay.restoreFocus(s.request.sessionId).catch(() => {});
+        await this.overlay.restoreFocus(s.request.sessionId).catch(() => {});
       else this.overlay.unhideWindows?.(s.request.sessionId);
       if (
         (report === true || (report === 'cleanup_failure' && cleanupFailed)) &&

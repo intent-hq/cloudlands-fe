@@ -1,9 +1,10 @@
 import { app, BrowserWindow, screen } from 'electron';
 import { isFrame, rendererFor, shownMachine } from '../../../main/frames';
 import { showRailMachine } from '../../../main/machine-rail-state';
-import { isDockWindow } from '../../../main/dock-window';
+import { isDockWindow } from '../../../main/dock-window-identity';
 import { isDockAnnotationWindow } from '../../../main/dock-annotation-identity';
 import { isDockCaptureEditorWindow } from '../../../main/dock-capture-editor-identity';
+import { isIntentAppWindow } from '../../../main/intent-app-windows';
 import { isOffscreenWindow } from '../../../main/offscreen-window';
 import { isDesktopOverlayWindow } from '../../../shared/main/desktop-overlay-window';
 import { isDevConsoleRoute } from '../../../shared/dev-console-route';
@@ -114,7 +115,7 @@ export function focusDesktopOwningWindow(
   // reorders Intent's own windows on macOS.
   if (platform === 'darwin') {
     app.show?.();
-    app.focus({ steal: true });
+    app.focus?.({ steal: true });
   }
   target.show();
   target.focus();
@@ -140,7 +141,8 @@ export function hideIntentWindowsForDesktopControl(
       isOffscreenWindow(window) ||
       isDockWindow(window) ||
       isDockAnnotationWindow(window) ||
-      isDockCaptureEditorWindow(window)
+      isDockCaptureEditorWindow(window) ||
+      isIntentAppWindow(window)
     ) {
       continue;
     }

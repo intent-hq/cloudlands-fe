@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   dockWindows: new WeakSet<object>(),
   dockAnnotationWindows: new WeakSet<object>(),
   dockCaptureEditorWindows: new WeakSet<object>(),
+  intentAppWindows: new WeakSet<object>(),
   offscreenWindows: new WeakSet<object>(),
 }));
 vi.mock('electron', () => ({
@@ -27,7 +28,7 @@ vi.mock('../../../main/machine-rail-state', () => ({ showRailMachine: mocks.show
 vi.mock('../../../shared/main/desktop-overlay-window', () => ({
   isDesktopOverlayWindow: (window: any) => mocks.overlayWindows.has(window),
 }));
-vi.mock('../../../main/dock-window', () => ({
+vi.mock('../../../main/dock-window-identity', () => ({
   isDockWindow: (window: any) => mocks.dockWindows.has(window),
 }));
 vi.mock('../../../main/dock-annotation-identity', () => ({
@@ -35,6 +36,9 @@ vi.mock('../../../main/dock-annotation-identity', () => ({
 }));
 vi.mock('../../../main/dock-capture-editor-identity', () => ({
   isDockCaptureEditorWindow: (window: any) => mocks.dockCaptureEditorWindows.has(window),
+}));
+vi.mock('../../../main/intent-app-windows', () => ({
+  isIntentAppWindow: (window: any) => mocks.intentAppWindows.has(window),
 }));
 vi.mock('../../../main/offscreen-window', () => ({
   isOffscreenWindow: (window: any) => mocks.offscreenWindows.has(window),
@@ -226,7 +230,7 @@ it('opens a window of its own when the rail machine does not start in time', asy
   );
 });
 
-it('calls app.show and app.focus on macOS when opening the controlling agent', async () => {
+it('calls app.show and app.focus on macOS when opening the controlling agent (frame and rail)', async () => {
   const target = window('remote-a', '/workspace/space%2F%23a');
   mocks.windows.push(target);
   await openDesktopControllingAgent(identity, 'darwin');
@@ -234,13 +238,33 @@ it('calls app.show and app.focus on macOS when opening the controlling agent', a
   expect(mocks.focus).toHaveBeenCalledWith({ steal: true });
   expect(target.show).toHaveBeenCalledOnce();
   expect(target.focus).toHaveBeenCalledOnce();
+
+  mocks.windows.length = 0;
+  mocks.show.mockReset();
+  mocks.focus.mockReset();
+  const { rail } = railMachine();
+  await openDesktopControllingAgent(identity, 'darwin');
+  expect(mocks.show).toHaveBeenCalledOnce();
+  expect(mocks.focus).toHaveBeenCalledWith({ steal: true });
+  expect(rail.show).toHaveBeenCalledOnce();
+
+  mocks.show.mockReset();
+  mocks.focus.mockReset();
+  await openDesktopControllingAgent(identity, 'win32');
+  expect(mocks.show).not.toHaveBeenCalled();
+  expect(mocks.focus).not.toHaveBeenCalled();
 });
 
-it('hides only visible non-minimized non-fullscreen app windows and skips overlays, dock, and offscreen windows', () => {
+it('hides only visible non-minimized non-fullscreen app windows and skips overlays, dock, intent apps, and offscreen windows', () => {
   const main = window('remote-a', '/workspace/a', { visible: true, minimized: false });
   const secondary = window('remote-b', '/workspace/b', { visible: true, minimized: false });
   const alreadyHidden = window('remote-a', '/workspace/c', { visible: false, minimized: false });
   const minimized = window('remote-a', '/workspace/d', { visible: true, minimized: true });
+  const destroyed = window('remote-a', '/workspace/dead', {
+    visible: true,
+    minimized: false,
+    destroyed: true,
+  });
   const fullScreen = window('remote-a', '/workspace/e', {
     visible: true,
     minimized: false,
@@ -256,22 +280,31 @@ it('hides only visible non-minimized non-fullscreen app windows and skips overla
     minimized: false,
   });
   const dockCapture = window('remote-a', '/dock-capture', { visible: true, minimized: false });
+  const intentApp = window('remote-a', '/intent-app', { visible: true, minimized: false });
   const offscreen = window('remote-a', '/offscreen', { visible: true, minimized: false });
+  const throwing = window('remote-a', '/workspace/throws', { visible: true, minimized: false });
+  throwing.hide.mockImplementation(() => {
+    throw new Error('cannot hide');
+  });
   mocks.overlayWindows.add(overlay);
   mocks.dockWindows.add(dock);
   mocks.dockAnnotationWindows.add(dockAnnotation);
   mocks.dockCaptureEditorWindows.add(dockCapture);
+  mocks.intentAppWindows.add(intentApp);
   mocks.offscreenWindows.add(offscreen);
   mocks.windows.push(
     main,
+    throwing,
     secondary,
     alreadyHidden,
     minimized,
+    destroyed,
     fullScreen,
     overlay,
     dock,
     dockAnnotation,
     dockCapture,
+    intentApp,
     offscreen,
   );
 
@@ -282,26 +315,42 @@ it('hides only visible non-minimized non-fullscreen app windows and skips overla
   for (const skipped of [
     alreadyHidden,
     minimized,
+    destroyed,
     fullScreen,
     overlay,
     dock,
     dockAnnotation,
     dockCapture,
+    intentApp,
     offscreen,
   ]) {
     expect(skipped.hide).not.toHaveBeenCalled();
   }
+
+  // On Windows, borderless fullscreen windows are hidden as normal windows.
+  const winHidden = hideIntentWindowsForDesktopControl('win32');
+  expect(winHidden).toEqual([fullScreen]);
+  expect(fullScreen.hide).toHaveBeenCalledOnce();
 });
 
-it('unhides still-hidden windows with showInactive and skips destroyed or already-visible ones', () => {
+it('unhides still-hidden windows with showInactive, skips destroyed or already-visible ones, and tolerates per-window errors', () => {
   const stillHidden = window('remote-a', '/workspace/a', { visible: false, minimized: false });
+  const throwing = window('remote-a', '/workspace/throws', { visible: false, minimized: false });
+  throwing.showInactive.mockImplementation(() => {
+    throw new Error('cannot show');
+  });
+  const afterThrowing = window('remote-a', '/workspace/after', {
+    visible: false,
+    minimized: false,
+  });
   const alreadyVisible = window('remote-a', '/workspace/b', { visible: true, minimized: false });
   const destroyed = window('remote-a', '/workspace/c', { visible: false, minimized: false });
   destroyed.markDestroyed();
 
-  unhideIntentWindows([stillHidden, alreadyVisible, destroyed] as any);
+  unhideIntentWindows([stillHidden, throwing, afterThrowing, alreadyVisible, destroyed] as any);
   expect(stillHidden.showInactive).toHaveBeenCalledOnce();
   expect(stillHidden.focus).not.toHaveBeenCalled();
+  expect(afterThrowing.showInactive).toHaveBeenCalledOnce();
   expect(alreadyVisible.showInactive).not.toHaveBeenCalled();
   expect(destroyed.showInactive).not.toHaveBeenCalled();
 });
