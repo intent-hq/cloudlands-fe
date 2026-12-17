@@ -106,6 +106,13 @@ const saveMarkdownUnavailable = () => ({
   success: false,
   unsupported: true,
 });
+const openInDefaultAppUnavailable = () => ({
+  success: false,
+  error: {
+    code: 'OPEN_IN_DEFAULT_APP_UNAVAILABLE',
+    message: 'Opening files in the default app is not available in this build',
+  },
+});
 
 export const IPC_CHANNELS = {
   ASSISTANT_VOICE: {
@@ -345,6 +352,7 @@ export const IPC_CHANNELS = {
     GET_DIRECTORY_STATUS: 'file:getDirectoryStatus',
     DOWNLOAD: 'file:download',
     DOWNLOAD_ATTACHMENT: 'file:download-attachment',
+    OPEN_IN_DEFAULT_APP: forwarded('file:open-in-default-app', openInDefaultAppUnavailable),
     SAVE_MARKDOWN: forwarded('file:save-markdown', saveMarkdownUnavailable),
   },
 

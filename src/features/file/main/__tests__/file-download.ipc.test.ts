@@ -3,11 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, Function>(),
   showSaveDialog: vi.fn(),
+  openPath: vi.fn(),
+  isIntentOs: vi.fn(() => false),
   stat: vi.fn(),
   copyFile: vi.fn(),
   writeFile: vi.fn(),
   open: vi.fn(),
   unlink: vi.fn(),
+  mkdtemp: vi.fn(),
+  rm: vi.fn(),
   renameWithRetry: vi.fn(),
   createZipFromPaths: vi.fn(),
   backendRequest: vi.fn(),
@@ -26,6 +30,14 @@ vi.mock('electron', () => ({
   dialog: {
     showSaveDialog: mocks.showSaveDialog,
   },
+  shell: {
+    openPath: mocks.openPath,
+  },
+}));
+
+vi.mock('../../../../shared/intent-os', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../shared/intent-os')>()),
+  isIntentOs: mocks.isIntentOs,
 }));
 
 vi.mock('fs', () => ({
@@ -36,6 +48,8 @@ vi.mock('fs', () => ({
       writeFile: mocks.writeFile,
       open: mocks.open,
       unlink: mocks.unlink,
+      mkdtemp: mocks.mkdtemp,
+      rm: mocks.rm,
     },
   },
   promises: {
@@ -44,6 +58,8 @@ vi.mock('fs', () => ({
     writeFile: mocks.writeFile,
     open: mocks.open,
     unlink: mocks.unlink,
+    mkdtemp: mocks.mkdtemp,
+    rm: mocks.rm,
   },
 }));
 
@@ -726,6 +742,150 @@ describe('file:save-markdown IPC handler', () => {
         code: 'SAVE_MARKDOWN_FAILED',
         message: expect.stringContaining('Spec.md'),
       },
+    });
+  });
+});
+
+function getOpenInDefaultAppHandler(): Function {
+  setupFileIPC();
+  const handler = mocks.handlers.get(IPC_CHANNELS.FILE.OPEN_IN_DEFAULT_APP);
+  expect(handler).toBeDefined();
+  return handler as Function;
+}
+
+describe('file:open-in-default-app IPC handler', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.handlers.clear();
+    mocks.isIntentOs.mockReturnValue(false);
+    mocks.openPath.mockResolvedValue('');
+    mocks.stat.mockResolvedValue({ isDirectory: () => false });
+    mocks.mkdtemp.mockResolvedValue('/tmp/intent-open-default-abc');
+    mocks.rm.mockResolvedValue(undefined);
+    mocks.shouldUseTransferConnection.mockReturnValue(false);
+    mocks.getConfig.mockReturnValue({ mode: 'local' });
+    mocks.getBackendClientForIpcEvent.mockReturnValue({
+      backendId: 'local',
+      client: {
+        request: mocks.backendRequest,
+        getConfig: mocks.getConfig,
+      },
+    });
+  });
+
+  it('opens a local workspace PDF directly in place via shell.openPath', async () => {
+    mocks.backendRequest.mockResolvedValue({
+      workspace: { worktreePath: '/repo/ws-1' },
+    });
+
+    const result = await getOpenInDefaultAppHandler()(
+      {},
+      { workspaceId: 'ws-1', path: 'output/pdf/report.pdf', fileName: 'report.pdf' },
+    );
+
+    expect(mocks.openPath).toHaveBeenCalledExactlyOnceWith('/repo/ws-1/output/pdf/report.pdf');
+    expect(result).toEqual({
+      success: true,
+      data: { filePath: '/repo/ws-1/output/pdf/report.pdf' },
+    });
+  });
+
+  it('rejects a local workspace path that escapes the workspace root', async () => {
+    mocks.backendRequest.mockResolvedValue({
+      workspace: { worktreePath: '/repo/ws-1' },
+    });
+
+    const result = await getOpenInDefaultAppHandler()(
+      {},
+      { workspaceId: 'ws-1', path: '../../etc/passwd', fileName: 'passwd' },
+    );
+
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      success: false,
+      error: { code: 'OPEN_IN_DEFAULT_APP_FAILED' },
+    });
+  });
+
+  it('stages a saved workspace asset to a temp directory and opens it with the sanitized name', async () => {
+    const writes: Buffer[] = [];
+    const close = vi.fn().mockResolvedValue(undefined);
+    mocks.open.mockResolvedValue({
+      write: vi.fn(async (buf: Buffer) => {
+        writes.push(buf);
+        return { bytesWritten: buf.length };
+      }),
+      close,
+    });
+    const pdfBytes = Buffer.from('%PDF-1.4 test');
+    mocks.backendRequest.mockResolvedValue({
+      content: pdfBytes.toString('base64'),
+      bytesRead: pdfBytes.length,
+      size: pdfBytes.length,
+    });
+
+    const result = await getOpenInDefaultAppHandler()(
+      {},
+      { workspaceId: 'ws-1', assetId: 'm1-abcd.pdf', fileName: 'Quarterly Report.pdf' },
+    );
+
+    expect(mocks.backendRequest).toHaveBeenCalledWith('note.readAssetChunk', {
+      workspaceId: 'ws-1',
+      asset: 'm1-abcd.pdf',
+      offset: 0,
+      length: 16 * 1024 * 1024,
+    });
+    expect(Buffer.concat(writes).toString()).toBe('%PDF-1.4 test');
+    expect(close).toHaveBeenCalledOnce();
+    expect(mocks.openPath).toHaveBeenCalledExactlyOnceWith(
+      '/tmp/intent-open-default-abc/Quarterly Report.pdf',
+    );
+    expect(result).toEqual({
+      success: true,
+      data: { filePath: '/tmp/intent-open-default-abc/Quarterly Report.pdf' },
+    });
+  });
+
+  it('cleans up the staged directory and reports failure when shell.openPath returns an error string', async () => {
+    mocks.open.mockResolvedValue({
+      write: vi.fn(async (buf: Buffer) => ({ bytesWritten: buf.length })),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+    const pdfBytes = Buffer.from('%PDF-1.4');
+    mocks.backendRequest.mockResolvedValue({
+      content: pdfBytes.toString('base64'),
+      bytesRead: pdfBytes.length,
+      size: pdfBytes.length,
+    });
+    mocks.openPath.mockResolvedValue('No application registered');
+
+    const result = await getOpenInDefaultAppHandler()(
+      {},
+      { workspaceId: 'ws-1', assetId: 'm1-abcd.pdf', fileName: 'report.pdf' },
+    );
+
+    expect(mocks.rm).toHaveBeenCalledWith('/tmp/intent-open-default-abc', {
+      recursive: true,
+      force: true,
+    });
+    expect(result).toMatchObject({
+      success: false,
+      error: { code: 'OPEN_IN_DEFAULT_APP_FAILED' },
+    });
+  });
+
+  it('refuses on Intent OS without calling shell.openPath', async () => {
+    mocks.isIntentOs.mockReturnValue(true);
+
+    const result = await getOpenInDefaultAppHandler()(
+      {},
+      { workspaceId: 'ws-1', path: 'report.pdf', fileName: 'report.pdf' },
+    );
+
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      success: false,
+      error: { code: 'OPEN_IN_DEFAULT_APP_FAILED' },
     });
   });
 });

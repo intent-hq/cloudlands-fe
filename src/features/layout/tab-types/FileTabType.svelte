@@ -996,7 +996,12 @@
         <p class="text-xs">{tab.filePath}</p>
       </div>
     {:else if assetId && isPdfPath}
-      {#if isActive}<PdfViewer {workspaceId} filePath={assetId} {assetId} />{/if}
+      {#if isActive}<PdfViewer
+          {workspaceId}
+          filePath={assetId}
+          {assetId}
+          fileName={assetDownloadName}
+        />{/if}
     {:else if gitRootId && isPdfPath && rootRelativePath}
       {#if isActive}<PdfViewer {workspaceId} filePath={rootRelativePath} {gitRootId} />{/if}
     {:else if gitRootId && isAllowlistedMediaPath}
