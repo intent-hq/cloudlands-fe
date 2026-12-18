@@ -133,11 +133,6 @@ export function approvedWebView(): InstalledView | undefined {
   };
 }
 
-const loadedViews = new Set<string>();
-export function needsViewReload(id: string) {
-  return loadedViews.has(id);
-}
-
 export async function readWebShell(digest: string) {
   if (approvedWebView()?.shellDigest !== digest) throw new Error('Unapproved web shell');
   const script: HTMLScriptElement & { intentCss?: string } = document.createElement('script');
@@ -158,7 +153,6 @@ export async function readWebShell(digest: string) {
       script.onerror = () => reject(new Error('Failed to load Bench'));
       if (selectedId() !== id || approvedWebView()?.shellDigest !== digest)
         throw new Error('Unapproved web shell');
-      loadedViews.add(id);
       document.head.append(script);
     });
     if (typeof script.intentCss !== 'string') throw new Error('Incomplete web shell');

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { needsViewReload } from '$features/desktop-views/web-bench';
   let reloadNeeded = $state(false);
   import { onMount } from 'svelte';
   import { FileInput } from '$lib/components/patterns/settings/custom-controls';
@@ -124,7 +123,8 @@
                       actionLabel: m.settings_views_remove(),
                       action: () => {
                         manager.commit(true, view.id);
-                        if (!manager.failed && needsViewReload(view.id)) reloadNeeded = true;
+                        // Another tab may still be running the removed shell.
+                        if (!manager.failed) reloadNeeded = true;
                       },
                     },
                   ]
