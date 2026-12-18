@@ -10270,5 +10270,8 @@
   "settings_delegation_maxDepth_save": "Save",
   "settings_delegation_maxDepth_saving": "Saving…",
   "settings_agentFeatures_crossWorkspaceSearch_label": "Cross-workspace search",
-  "settings_agentFeatures_crossWorkspaceSearch_description": "Let agents search and read notes and conversations across all workspaces (read-only), and hint them to look across workspaces for context."
+  "settings_agentFeatures_crossWorkspaceSearch_description": "Let agents search and read notes and conversations across all workspaces (read-only), and hint them to look across workspaces for context.",
+  "machineUsage_title_label": "Usage",
+  "machineUsage_unavailable_label": "Unavailable",
+  "machineUsage_partial_label": "Total includes {count} of {total} machines"
 }

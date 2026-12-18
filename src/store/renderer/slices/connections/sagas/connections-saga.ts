@@ -123,6 +123,7 @@ import {
   openConnectionRequested,
   benchMarkReadRequested,
   benchWorkspacesRequested,
+  machineUsageRequested,
   openOperationFailed,
   openOperationSettled,
   openOperationStarted,
@@ -1334,6 +1335,20 @@ function* loadBenchWorkspaces(
   }
 }
 
+async function readMachineUsage([id, params]: ReturnType<typeof machineUsageRequested>['payload']) {
+  return ((await getApi()?.invoke(CONNECTIONS.MACHINE_USAGE, { id, ...params })) ?? null) as
+    import('$shared/types/usage-stats').MachineUsageReading | null;
+}
+
+function* loadMachineUsage(action: ReturnType<typeof machineUsageRequested>): SagaGenerator<void> {
+  try {
+    const reading = yield* call(readMachineUsage, action.payload);
+    yield* put(action.success(reading));
+  } catch (error) {
+    yield* put(action.failure(toError(error)));
+  }
+}
+
 async function markBenchRead([target]: ReturnType<typeof benchMarkReadRequested>['payload']) {
   const { connection, workspaceId, agentId, messageId } = target;
   if (connection) {
@@ -1363,6 +1378,7 @@ export function* connectionsSaga(): SagaGenerator<void> {
     },
   );
   yield* takeEvery(benchWorkspacesRequested, loadBenchWorkspaces);
+  yield* takeEvery(machineUsageRequested, loadMachineUsage);
   const pageHost = getPageHost();
   if (pageHost) {
     // Normally already seeded at store creation (withPageBrowserHost); this

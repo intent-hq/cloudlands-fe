@@ -21,4 +21,5 @@ export {
 } from '$shared/types/bench';
 export { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 export { type ConnectionRecord } from '$shared/types/connections';
+export { type MachineUsageReading, type UsageStatsResult } from '$shared/types/usage-stats';
 export { classifyAgentScope } from '$shared/utils/agent-scope';

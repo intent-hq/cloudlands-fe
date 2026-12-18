@@ -15,7 +15,7 @@ export function clampBenchSidebarWidth(width: number, viewportWidth?: number): n
   return Math.round(Math.max(BENCH_SIDEBAR_MIN_WIDTH, Math.min(maxWidth, width)));
 }
 
-export type BenchViewMode = 'assistant' | 'workspace' | 'inbox';
+export type BenchViewMode = 'assistant' | 'workspace' | 'inbox' | 'usage';
 
 type BenchDisplayStatus =
   | 'failed'
@@ -128,7 +128,7 @@ export interface FrameBenchSnapshot {
 export type FrameBenchAction =
   | { type: 'openAssistant'; connection?: string }
   | { type: 'openWorkspace'; connection: string; workspaceId: string; agentId?: string }
-  | { type: 'setView'; view: 'assistant' | 'inbox' }
+  | { type: 'setView'; view: 'assistant' | 'inbox' | 'usage' }
   | { type: 'setSidebarWidth'; width: number }
   | { type: 'newWorkspace' }
   | { type: 'openSettings' }
@@ -157,7 +157,7 @@ export type FrameBenchAction =
 
 export type BenchFrameCommand =
   | { type: 'openWorkspace'; workspaceId: string; agentId?: string }
-  | { type: 'setView'; view: 'assistant' | 'inbox' }
+  | { type: 'setView'; view: 'assistant' | 'inbox' | 'usage' }
   | { type: 'newWorkspace' }
   | { type: 'openSettings' }
   | { type: 'zoomToggle' }

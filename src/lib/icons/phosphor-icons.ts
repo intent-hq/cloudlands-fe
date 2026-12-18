@@ -37,6 +37,7 @@ import CaretLeftIcon from 'phosphor-svelte/lib/CaretLeftIcon';
 import CaretRightIcon from 'phosphor-svelte/lib/CaretRightIcon';
 import CaretUpIcon from 'phosphor-svelte/lib/CaretUpIcon';
 import ChalkboardTeacherIcon from 'phosphor-svelte/lib/ChalkboardTeacherIcon';
+import ChartBarIcon from 'phosphor-svelte/lib/ChartBarIcon';
 import ChartLineUpIcon from 'phosphor-svelte/lib/ChartLineUpIcon';
 import ChatDotsIcon from 'phosphor-svelte/lib/ChatDotsIcon';
 import ChatIcon from 'phosphor-svelte/lib/ChatIcon';
@@ -257,6 +258,7 @@ const iconComponents: Record<string, Component<any>> = {
   camera: CameraIcon,
   'chalkboard-user': ChalkboardTeacherIcon,
   'chart-line': ChartLineUpIcon,
+  'chart-simple': ChartBarIcon,
   check: CheckIcon,
   'circle-check': CheckCircleIcon,
   'circle-exclamation': WarningCircleIcon,
@@ -476,6 +478,7 @@ export const faCalendar = icon('calendar');
 export const faCamera = icon('camera');
 export const faChalkboardTeacher = icon('chalkboard-user');
 export const faChartLine = icon('chart-line');
+export const faChartSimple = icon('chart-simple');
 export const faCheck = icon('check');
 export const faCheckCircle = icon('circle-check');
 export const faCheckSquare = icon('square-check');
