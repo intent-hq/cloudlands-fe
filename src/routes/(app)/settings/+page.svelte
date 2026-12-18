@@ -86,7 +86,8 @@
   import SettingsSearchResults from '$features/settings/search/SettingsSearchResults.svelte';
   import {
     SETTINGS_SEARCH_SECTIONS,
-    searchSettings,
+    buildSettingsSearchIndex,
+    type SettingsSearch,
   } from '$features/settings/search/settings-search-index';
   import { onMount, untrack, type Snippet } from 'svelte';
   import { store as appStore } from '$store/renderer/store';
@@ -419,7 +420,22 @@
     }
   }
 
-  const searchGroups = $derived(searching ? searchSettings(searchQuery, isAvailable) : []);
+  let searchSettings = $state.raw<SettingsSearch>();
+  let searchFailed = $state(false);
+  async function prepareSearch() {
+    searchFailed = false;
+    try {
+      searchSettings = await buildSettingsSearchIndex();
+    } catch {
+      searchFailed = true;
+    }
+  }
+  onMount(() => {
+    void prepareSearch();
+  });
+  const searchGroups = $derived(
+    searching && searchSettings ? searchSettings(searchQuery, isAvailable) : [],
+  );
   const tabSections = $derived(
     SETTINGS_SEARCH_SECTIONS.filter((entry) => entry.tab === activeTab && isAvailable(entry.id)),
   );
@@ -752,7 +768,11 @@
         aria-labelledby="settings-page-title"
       >
         <h1 id="settings-page-title" class="sr-only">{m.settings_page_title()}</h1>
-        {#if searching}
+        {#if searching && searchFailed}
+          <Button onclick={prepareSearch}>{m.settings_devices_retry_label()}</Button>
+        {:else if searching && !searchSettings}
+          <p role="status">{m.settings_agentRules_loading()}</p>
+        {:else if searching}
           <SettingsSearchResults groups={searchGroups} onOpen={openSearchResult}>
             {#snippet section(hit)}
               {@render settingsSection(

@@ -3,7 +3,6 @@ import { getLocale } from '$shared/paraglide/runtime.js';
 import { matchesSettingsSearchText } from '$lib/components/patterns/settings';
 import type { SettingsTab } from '$lib/components/patterns/settings';
 import { SETTINGS_NAV_GROUPS } from '$lib/components/settings/settings-nav-items';
-import { SETTINGS_SEARCH_TERMS } from './settings-search-terms';
 
 /** Search text for each row lives in `SETTINGS_SEARCH_TERMS` under the row id. */
 interface SettingsSearchRow {
@@ -238,62 +237,73 @@ export interface SettingsSearchGroup {
   hits: SettingsSearchHit[];
 }
 
-let textCache: { locale: string; texts: Map<string, string> } | undefined;
-
-/** Search text for a section or row id, cached per locale. */
-function termsText(id: string): string {
-  const locale = getLocale();
-  if (textCache?.locale !== locale) textCache = { locale, texts: new Map() };
-  let text = textCache.texts.get(id);
-  if (text === undefined) {
-    text = SETTINGS_SEARCH_TERMS[id]?.().join('\n') ?? '';
-    textCache.texts.set(id, text);
-  }
-  return text;
-}
-
 function tabLabels(): Map<SettingsTab, string> {
   return new Map(
     SETTINGS_NAV_GROUPS.flatMap((group) => group.items.map((item) => [item.id, item.label])),
   );
 }
 
-/**
- * Settings sections that match `query`, grouped by tab. A match on the tab or section
- * title shows the whole section; otherwise only the matching rows, when it has any.
- */
-export function searchSettings(
+/** Build a complete snapshot before exposing a search function to the page. */
+export type SettingsSearch = (
   query: string,
   isAvailable: (id: string) => boolean,
+) => SettingsSearchGroup[];
+
+export async function buildSettingsSearchIndex(
   sections: readonly SettingsSearchSection[] = SETTINGS_SEARCH_SECTIONS,
-): SettingsSearchGroup[] {
-  if (!query.trim()) return [];
+): Promise<SettingsSearch> {
+  const { SETTINGS_SEARCH_TERMS } = await import('./settings-search-terms');
+  const locale = getLocale();
   const labels = tabLabels();
-  const groups: SettingsSearchGroup[] = [];
-
+  const entries: {
+    section: SettingsSearchSection;
+    tabLabel: string;
+    heading: string;
+    text: string;
+    rows: { id: string; text: string }[];
+  }[] = [];
+  const terms = (id: string) => SETTINGS_SEARCH_TERMS[id]?.().join('\n') ?? '';
   for (const section of sections) {
-    if (!isAvailable(section.id)) continue;
-    const tabLabel = labels.get(section.tab) ?? section.tab;
-    const rows = section.rows?.filter((row) => isAvailable(row.id)) ?? [];
-    let hit: SettingsSearchHit | undefined;
-
-    if (matchesSettingsSearchText(`${tabLabel}\n${section.title()}`, query)) {
-      hit = { section, rows: null, rowQuery: '' };
-    } else {
-      const matchedRows = rows
-        .filter((row) => matchesSettingsSearchText(termsText(row.id), query))
-        .map((row) => row.id);
-      if (matchedRows.length > 0) {
-        hit = { section, rows: matchedRows, rowQuery: query };
-      } else if (matchesSettingsSearchText(termsText(section.id), query)) {
-        hit = { section, rows: null, rowQuery: query };
-      }
+    // Yield between batches so opening Settings and typing remain responsive.
+    if (entries.length && entries.length % 8 === 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
-    if (!hit) continue;
-
-    const group = groups.at(-1);
-    if (group?.tab === section.tab) group.hits.push(hit);
-    else groups.push({ tab: section.tab, label: tabLabel, hits: [hit] });
+    const tabLabel = labels.get(section.tab) ?? section.tab;
+    entries.push({
+      section,
+      tabLabel,
+      heading: tabLabel + '\n' + section.title(),
+      text: terms(section.id),
+      rows: (section.rows ?? []).map(({ id }) => ({ id, text: terms(id) })),
+    });
   }
-  return groups;
+  if (locale !== getLocale()) return buildSettingsSearchIndex(sections);
+  return (query: string, isAvailable: (id: string) => boolean): SettingsSearchGroup[] => {
+    if (!query.trim()) return [];
+    const groups: SettingsSearchGroup[] = [];
+
+    for (const { section, tabLabel, heading, text, rows } of entries) {
+      if (!isAvailable(section.id)) continue;
+      let hit: SettingsSearchHit | undefined;
+
+      if (matchesSettingsSearchText(heading, query)) {
+        hit = { section, rows: null, rowQuery: '' };
+      } else {
+        const matchedRows = rows
+          .filter((row) => isAvailable(row.id) && matchesSettingsSearchText(row.text, query))
+          .map((row) => row.id);
+        if (matchedRows.length > 0) {
+          hit = { section, rows: matchedRows, rowQuery: query };
+        } else if (matchesSettingsSearchText(text, query)) {
+          hit = { section, rows: null, rowQuery: query };
+        }
+      }
+      if (!hit) continue;
+
+      const group = groups.at(-1);
+      if (group?.tab === section.tab) group.hits.push(hit);
+      else groups.push({ tab: section.tab, label: tabLabel, hits: [hit] });
+    }
+    return groups;
+  };
 }

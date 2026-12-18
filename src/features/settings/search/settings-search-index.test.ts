@@ -1,11 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { m } from '$shared/paraglide/messages.js';
 import { SETTINGS_SEARCH_TERMS } from './settings-search-terms';
 import {
   SETTINGS_SEARCH_SECTIONS,
-  searchSettings,
+  buildSettingsSearchIndex,
+  type SettingsSearch,
   type SettingsSearchSection,
 } from './settings-search-index';
+
+let searchSettings: SettingsSearch;
+beforeAll(async () => {
+  searchSettings = await buildSettingsSearchIndex();
+});
 
 const everything = () => true;
 
@@ -113,17 +119,37 @@ describe('searchSettings', () => {
     ).not.toContain('voice');
   });
 
-  it('groups hits by tab in section order', () => {
+  it('groups hits by tab in section order', async () => {
     const sections: SettingsSearchSection[] = [
       { id: 'a', tab: 'display', title: () => 'Alpha shared' },
       { id: 'b', tab: 'display', title: () => 'Beta shared' },
       { id: 'c', tab: 'input', title: () => 'Gamma shared' },
       { id: 'd', tab: 'input', title: () => 'Delta' },
     ];
-    const groups = searchSettings('shared', everything, sections);
+    const search = await buildSettingsSearchIndex(sections);
+    const groups = search('shared', everything);
     expect(groups.map((group) => [group.tab, group.hits.map((hit) => hit.section.id)])).toEqual([
       ['display', ['a', 'b']],
       ['input', ['c']],
     ]);
   });
+});
+
+it('builds every section before resolving and reuses the snapshot for later queries', async () => {
+  let calls = 0;
+  const sections = Array.from({ length: 17 }, (_, i): SettingsSearchSection => ({
+    id: String(i),
+    tab: 'input',
+    title: () => {
+      calls++;
+      return 'Indexed ' + i;
+    },
+  }));
+  const pending = buildSettingsSearchIndex(sections);
+  expect(calls).toBe(0);
+  const search = await pending;
+  expect(calls).toBe(17);
+  expect(search('Indexed 16', everything)[0].hits[0].section.id).toBe('16');
+  expect(search('Indexed 16', () => false)).toEqual([]);
+  expect(calls).toBe(17);
 });
