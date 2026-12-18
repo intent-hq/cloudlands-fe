@@ -599,19 +599,21 @@ export interface WorkspacesClient {
    */
   updateContext(workspaceId: string, items: ContextItem[]): Promise<ContextItem[]>;
   /**
-   * `workspace.getBrowserClient` (REV-2, PROTOCOL §5.1): the workspace's
-   * effective browser client — the persisted pin (`clientId` + `source:
-   * "workspace"`, else `source: "default"`) plus `resolved`, the client an
-   * agent `browser.exec` would reach right now (`null` when none).
+   * `workspace.getPrimaryClient` (falling back to `workspace.getBrowserClient`
+   * on older daemons; PROTOCOL §5.1): the workspace's effective primary client —
+   * the persisted pin (`clientId` + `source: "workspace"`, else `source:
+   * "default"`) plus `resolved`, the client an agent `browser.exec` or desktop
+   * session would reach right now (`null` when none).
    */
-  getBrowserClient(workspaceId: string): Promise<WorkspaceBrowserClient>;
+  getPrimaryClient(workspaceId: string): Promise<WorkspaceBrowserClient>;
   /**
-   * `workspace.setBrowserClient` (REV-2, PROTOCOL §5.1): persist (`clientId`)
-   * or clear (`null`) the per-workspace browser-client pin. The daemon emits
+   * `workspace.setPrimaryClient` (falling back to `workspace.setBrowserClient`
+   * on older daemons; PROTOCOL §5.1): persist (`clientId`) or clear (`null`)
+   * the per-workspace primary-client pin. The daemon emits
    * `workspace:updated { changes: { browserClientId } }` and echoes the
-   * `getBrowserClient` shape.
+   * `getPrimaryClient` shape.
    */
-  setBrowserClient(workspaceId: string, clientId: string | null): Promise<WorkspaceBrowserClient>;
+  setPrimaryClient(workspaceId: string, clientId: string | null): Promise<WorkspaceBrowserClient>;
   /**
    * `workspace.setHome` (PROTOCOL `methods/nodes.md` → "Moving the home"):
    * start moving the workspace's home to `to`. Resolves with the home in
