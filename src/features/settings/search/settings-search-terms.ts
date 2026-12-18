@@ -536,6 +536,12 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
   labs: () => [
     m.settings_labs_title_label(),
     m.settings_labs_disclaimer_description(),
+    m.settings_labs_customViews_label(),
+    m.settings_labs_customViews_description(),
+    m.settings_views_title(),
+    m.settings_views_experimental(),
+    m.settings_views_repository(),
+    m.settings_views_webBench(),
     m.settings_labs_sshMachineSetup_label(),
     m.settings_labs_sshMachineSetup_description(),
     m.settings_labs_plainFolders_label(),

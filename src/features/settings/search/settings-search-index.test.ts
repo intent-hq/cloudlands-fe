@@ -60,6 +60,18 @@ describe('searchSettings', () => {
     expect(hitsOf(query)).toContainEqual({ tab: 'input', id: 'voice', rows: null, rowQuery: '' });
   });
 
+  it.each(['views', m.settings_labs_customViews_label(), m.settings_views_title()])(
+    'finds custom view settings in Labs for "%s"',
+    (query) => {
+      expect(hitsOf(query)).toContainEqual({
+        tab: 'advanced',
+        id: 'labs',
+        rows: null,
+        rowQuery: query,
+      });
+    },
+  );
+
   it('passes the query to nested forms when only the section content matches', () => {
     const query = m.settings_labs_tabGroups_label();
     expect(hitsOf(query)).toContainEqual({
