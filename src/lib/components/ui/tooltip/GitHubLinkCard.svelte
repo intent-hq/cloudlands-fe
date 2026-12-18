@@ -26,9 +26,10 @@
   interface Props {
     url: string;
     preview: Exclude<LinkTooltipPreview, { status: 'idle' }>;
+    onConnectLinear?: () => void;
   }
 
-  let { url, preview }: Props = $props();
+  let { url, preview, onConnectLinear }: Props = $props();
 
   function isLinearPreview(
     value: Exclude<LinkTooltipPreview, { status: 'idle' }>,
@@ -234,11 +235,33 @@
         </div>
       {/if}
     {:else if linearPreview.status === 'error'}
-      <div class="type-caption text-muted-foreground" role="status">
-        {linearPreview.reason === 'rate-limited'
-          ? m.ui_linkTooltip_resourceRateLimited_description({ provider: linearBrand })
-          : m.ui_linkTooltip_resourceUnavailable_description({ provider: linearBrand })}
-      </div>
+      {#if linearPreview.reason === 'not-configured'}
+        <div
+          class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 type-caption text-muted-foreground"
+          role="status"
+        >
+          <span>{m.ui_linkTooltip_linearNotConfigured_description()}</span>
+          {#if onConnectLinear}
+            <a
+              href="/settings?tab=connections"
+              class="shrink-0 rounded-xs font-medium text-primary-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              onclick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onConnectLinear();
+              }}
+            >
+              {m.ui_linkTooltip_linearConnect_label()}
+            </a>
+          {/if}
+        </div>
+      {:else}
+        <div class="type-caption text-muted-foreground" role="status">
+          {linearPreview.reason === 'rate-limited'
+            ? m.ui_linkTooltip_resourceRateLimited_description({ provider: linearBrand })
+            : m.ui_linkTooltip_resourceUnavailable_description({ provider: linearBrand })}
+        </div>
+      {/if}
       <div class="link-tooltip-url">{formatUrlForDisplay(url)}</div>
     {:else}
       <div

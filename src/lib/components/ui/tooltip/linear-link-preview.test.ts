@@ -34,12 +34,41 @@ const ISSUE: LinearIssueResult = {
 };
 
 describe('classifyLinearLinkPreviewError', () => {
-  it('uses the structured rate-limit code without depending on error text', () => {
-    expect(classifyLinearLinkPreviewError({ data: { code: 'rate-limited' } })).toBe('rate-limited');
+  it.each([
+    { data: { code: 'not-configured' } },
+    new Error('Linear is not configured.'),
+    Object.assign(new Error('Internal error'), {
+      data: 'linear not configured: linear: no API key found (set linear.token or LINEAR_API_KEY)',
+    }),
+    Object.assign(new Error('Internal error'), {
+      data: {
+        code: 'INTERNAL_ERROR',
+        detail:
+          'linear not configured: linear: no API key found (set linear.token or LINEAR_API_KEY)',
+      },
+    }),
+  ])('classifies missing Linear credentials as not-configured: %j', (error) => {
+    expect(classifyLinearLinkPreviewError(error)).toBe('not-configured');
   });
 
   it.each([
-    new Error('linear rate limited: 429'),
+    { data: { code: 'rate-limited' } },
+    new Error('linear rate limited: linear returned 429 Too Many Requests'),
+    Object.assign(new Error('Internal error'), {
+      data: {
+        code: 'INTERNAL_ERROR',
+        detail: 'linear rate limited: linear returned 429 Too Many Requests',
+      },
+    }),
+  ])('classifies Linear rate limits as rate-limited: %j', (error) => {
+    expect(classifyLinearLinkPreviewError(error)).toBe('rate-limited');
+  });
+
+  it.each([
+    new Error('not found: issue LUL-10 not found'),
+    Object.assign(new Error('Internal error'), {
+      data: { code: 'INTERNAL_ERROR', detail: 'linear auth error: linear returned 401' },
+    }),
     { data: { code: 'not-found' } },
     { data: 'rate-limited' },
     null,

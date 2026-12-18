@@ -288,14 +288,22 @@ describe('link tooltip Linear preview state', () => {
     });
   });
 
-  it('keeps an unavailable Linear preview when Linear is not configured and retries next hover', async () => {
-    integrations.linearIssue.mockRejectedValueOnce(new Error('Linear is not configured.'));
+  it('classifies unconfigured Linear as not-configured and retries on the next hover', async () => {
+    integrations.linearIssue.mockRejectedValueOnce(
+      Object.assign(new Error('Internal error'), {
+        data: {
+          code: 'INTERNAL_ERROR',
+          detail:
+            'linear not configured: linear: no API key found (set linear.token or LINEAR_API_KEY)',
+        },
+      }),
+    );
     await hover(LINEAR_URL);
     expect(state.preview).toEqual({
       status: 'error',
       provider: 'linear',
       ref: { workspace: 'acme', identifier: 'ENG-123' },
-      reason: 'unavailable',
+      reason: 'not-configured',
     });
 
     hideLinkTooltip();
@@ -306,6 +314,17 @@ describe('link tooltip Linear preview state', () => {
       status: 'ready',
       provider: 'linear',
       data: LINEAR_ISSUE,
+    });
+  });
+
+  it('classifies other Linear failures as unavailable', async () => {
+    integrations.linearIssue.mockRejectedValueOnce(new Error('not found: issue ENG-123 not found'));
+    await hover(LINEAR_URL);
+    expect(state.preview).toEqual({
+      status: 'error',
+      provider: 'linear',
+      ref: { workspace: 'acme', identifier: 'ENG-123' },
+      reason: 'unavailable',
     });
   });
 

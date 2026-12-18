@@ -6751,6 +6751,8 @@
   "ui_linkTooltip_gitHubUnavailable_description": "GitHub details are unavailable. Hover again to retry.",
   "ui_linkTooltip_gitHubUpdated_before": "updated ",
   "ui_linkTooltip_inAppHint_tooltip": "Click to open · Hold {key} to open in app",
+  "ui_linkTooltip_linearConnect_label": "Connect in Settings",
+  "ui_linkTooltip_linearNotConfigured_description": "Linear isn’t connected.",
   "ui_linkTooltip_openInAppHint_tooltip": "Click to open in app",
   "ui_linkTooltip_resourceIssue_label": "Issue",
   "ui_linkTooltip_resourceLoading_ariaLabel": "Loading {provider} details",

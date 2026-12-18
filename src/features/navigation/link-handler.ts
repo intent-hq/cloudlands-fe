@@ -902,6 +902,7 @@ export function createGlobalLinkClickHandler(
 ): () => void {
   const clickHandler = async (event: MouseEvent) => {
     const target = event.target as HTMLElement;
+    if (target.closest('[data-link-tooltip]')) return;
     const anchor = target.closest('a');
 
     if (anchor?.href) {
@@ -981,17 +982,20 @@ export function createLinkTooltipHandler(
   let showFn: ((anchor: HTMLAnchorElement, url: string, workspaceId?: string) => void) | null =
     null;
   let hideFn: (() => void) | null = null;
+  let scheduleHideFn: (() => void) | null = null;
 
   async function ensureImported() {
-    if (!showFn || !hideFn) {
+    if (!showFn || !hideFn || !scheduleHideFn) {
       const mod = await import('$lib/components/ui/tooltip/link-tooltip-state.svelte');
       showFn = mod.showLinkTooltip;
       hideFn = mod.hideLinkTooltip;
+      scheduleHideFn = mod.scheduleHideLinkTooltip ?? mod.hideLinkTooltip;
     }
   }
 
   function handleMouseOver(event: MouseEvent) {
     const target = event.target as HTMLElement;
+    if (target.closest('[data-link-tooltip]')) return;
     const anchor = target.closest('a');
 
     if (
@@ -1015,12 +1019,13 @@ export function createLinkTooltipHandler(
     } else if (currentAnchor) {
       // Mouse moved to a non-link element
       currentAnchor = null;
-      hideFn?.();
+      scheduleHideFn?.();
     }
   }
 
   function handleMouseOut(event: MouseEvent) {
     const target = event.target as HTMLElement;
+    if (target.closest('[data-link-tooltip]')) return;
     const anchor = target.closest('a');
 
     if (anchor && anchor === currentAnchor) {
@@ -1029,11 +1034,13 @@ export function createLinkTooltipHandler(
       if (related && anchor.contains(related)) return;
 
       currentAnchor = null;
-      hideFn?.();
+      scheduleHideFn?.();
     }
   }
 
-  function handleClick() {
+  function handleClick(event: MouseEvent) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('[data-link-tooltip]')) return;
     // Hide tooltip on any click
     if (currentAnchor) {
       currentAnchor = null;

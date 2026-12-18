@@ -182,13 +182,29 @@
         'https://linear.app/acme/issue/WEB-128',
         { linearIssue: () => new Promise(() => {}) },
       ),
+      'linear-not-configured': linearScenario(
+        'Linear — not connected',
+        'Prompts the user to connect Linear in Settings when no Linear API key is configured.',
+        'https://linear.app/acme/issue/WEB-10',
+        {
+          linearIssue: async () => {
+            throw Object.assign(new Error('Internal error'), {
+              data: {
+                code: 'INTERNAL_ERROR',
+                detail:
+                  'linear not configured: linear: no API key found (set linear.token or LINEAR_API_KEY)',
+              },
+            });
+          },
+        },
+      ),
       'linear-error': linearScenario(
         'Linear — unavailable',
         'Keeps the Linear issue identifier, unavailable explanation, URL, and actions hint.',
         'https://linear.app/acme/issue/WEB-404',
         {
           linearIssue: async () => {
-            throw new Error('Linear is not configured.');
+            throw new Error('not found: issue WEB-404 not found');
           },
         },
       ),
@@ -389,7 +405,7 @@
   >
     <div class="link-tooltip link-tooltip--static" class:link-tooltip--card={cardPreview !== null}>
       {#if cardPreview}
-        <GitHubLinkCard {url} preview={cardPreview} />
+        <GitHubLinkCard {url} preview={cardPreview} onConnectLinear={() => {}} />
       {:else}
         <div class="link-tooltip-url">{formatUrlForDisplay(url)}</div>
       {/if}
