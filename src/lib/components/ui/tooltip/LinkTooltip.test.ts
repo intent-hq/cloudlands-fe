@@ -222,12 +222,34 @@ describe('repository previews with the live integrations seam', () => {
     });
   });
 
-  it('classifies Linear failure as unavailable and retries on the next hover', async () => {
+  it('classifies missing Linear credentials as not-configured and other failures as unavailable', async () => {
     const LINEAR_URL = 'https://linear.app/acme/issue/ENG-99';
-    request.mockRejectedValueOnce(new Error('Linear is not configured.'));
+    request.mockRejectedValueOnce(
+      new BackendError({
+        code: 'INTERNAL_ERROR',
+        rpcCode: -32603,
+        message: 'Internal error',
+        data: {
+          code: 'INTERNAL_ERROR',
+          detail:
+            'linear not configured: linear: no API key found (set linear.token or LINEAR_API_KEY)',
+        },
+      }),
+    );
     await hover(LINEAR_URL);
 
     expect(request).toHaveBeenCalledWith('linear.getIssue', { identifier: 'ENG-99' });
+    expect(state.preview).toEqual({
+      status: 'error',
+      provider: 'linear',
+      ref: { workspace: 'acme', identifier: 'ENG-99' },
+      reason: 'not-configured',
+    });
+
+    hideLinkTooltip();
+    request.mockRejectedValueOnce(new Error('not found: issue ENG-99 not found'));
+    await hover(LINEAR_URL);
+
     expect(state.preview).toEqual({
       status: 'error',
       provider: 'linear',

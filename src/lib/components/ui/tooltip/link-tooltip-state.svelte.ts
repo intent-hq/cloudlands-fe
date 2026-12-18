@@ -54,11 +54,31 @@ export const state = $state<LinkTooltipState>({
   preview: { status: 'idle' },
 });
 
+const INTERACTIVE_HIDE_DELAY_MS = 180;
+
 let showTimeout: ReturnType<typeof setTimeout> | null = null;
+let hideTimeout: ReturnType<typeof setTimeout> | null = null;
 let copiedTimeout: ReturnType<typeof setTimeout> | null = null;
 const previewRequest = createPreviewRequest();
 let closeResource: (() => void) | undefined;
 let stopAnchor: (() => void) | undefined;
+let activeAnchor: HTMLAnchorElement | null = null;
+
+function isInteractivePreview(preview: LinkTooltipPreview): boolean {
+  return (
+    preview.status === 'error' &&
+    'provider' in preview &&
+    preview.provider === 'linear' &&
+    preview.reason === 'not-configured'
+  );
+}
+
+function clearHideTimeout(): void {
+  if (hideTimeout) {
+    clearTimeout(hideTimeout);
+    hideTimeout = null;
+  }
+}
 
 /**
  * Start loading the GitHub hover card for `url`. A newer hover (or a hide)
@@ -147,12 +167,20 @@ export function showLinkTooltip(
   url: string,
   workspaceId?: string,
 ): void {
-  // Clear any pending show
+  // Re-entering the same anchor during an interactive hover card's hide grace period keeps it open
+  if (state.visible && activeAnchor === anchor && state.url === url && hideTimeout) {
+    clearHideTimeout();
+    return;
+  }
+
+  // Clear any pending show or hide
   if (showTimeout) clearTimeout(showTimeout);
+  clearHideTimeout();
   previewRequest.invalidate();
   closeResource?.();
   closeResource = undefined;
   stopAnchor?.();
+  activeAnchor = anchor;
   state.preview = { status: 'idle' };
 
   const surface = anchor.closest<HTMLElement>('[data-workspace-surface]');
@@ -201,6 +229,8 @@ export function showLinkTooltip(
  * No-ops while a "Copied!" flash is active — the flash has its own auto-hide timer.
  */
 export function hideLinkTooltip(): void {
+  clearHideTimeout();
+  activeAnchor = null;
   stopAnchor?.();
   stopAnchor = undefined;
   closeResource?.();
@@ -217,4 +247,26 @@ export function hideLinkTooltip(): void {
   state.visible = false;
   previewRequest.invalidate();
   state.preview = { status: 'idle' };
+}
+
+/**
+ * Hide the tooltip after a brief grace delay when the active preview offers an
+ * inline action (such as connecting Linear), so moving the pointer from the link
+ * onto the card does not dismiss it. Non-interactive tooltips hide immediately.
+ */
+export function scheduleHideLinkTooltip(): void {
+  if (!state.visible || !isInteractivePreview(state.preview)) {
+    hideLinkTooltip();
+    return;
+  }
+  clearHideTimeout();
+  hideTimeout = setTimeout(() => {
+    hideTimeout = null;
+    hideLinkTooltip();
+  }, INTERACTIVE_HIDE_DELAY_MS);
+}
+
+/** Keep an interactive hover card open while the pointer or focus is inside it. */
+export function cancelHideLinkTooltip(): void {
+  clearHideTimeout();
 }

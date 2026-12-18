@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { state as tooltip, formatUrlForDisplay } from './link-tooltip-state.svelte';
+  import {
+    cancelHideLinkTooltip,
+    formatUrlForDisplay,
+    hideLinkTooltip,
+    scheduleHideLinkTooltip,
+    state as tooltip,
+  } from './link-tooltip-state.svelte';
   import { isMacPlatform } from '$lib/utils/shortcuts';
   import Portal from '$lib/components/ui/Portal.svelte';
   import { m } from '$shared/paraglide/messages.js';
@@ -10,6 +16,12 @@
   } from '$shared/utils/link-helpers';
   import GitHubLinkCard from './GitHubLinkCard.svelte';
   import { crispOut, springIn } from '$lib/motion';
+
+  interface Props {
+    onConnectLinear?: () => void;
+  }
+
+  let { onConnectLinear }: Props = $props();
 
   const isMac = isMacPlatform();
   const modifierKey = isMac ? '⌘' : 'Ctrl';
@@ -46,6 +58,18 @@
   );
   // Keep the preview card through loading, success, and failure.
   const cardPreview = $derived(tooltip.preview.status !== 'idle' ? tooltip.preview : null);
+  const isInteractive = $derived(
+    Boolean(onConnectLinear) &&
+      cardPreview !== null &&
+      'provider' in cardPreview &&
+      cardPreview.provider === 'linear' &&
+      cardPreview.status === 'error' &&
+      cardPreview.reason === 'not-configured',
+  );
+  function handleConnectLinear() {
+    hideLinkTooltip();
+    onConnectLinear?.();
+  }
   const hintText = $derived(
     isMailto
       ? m.ui_linkTooltip_copyHint_tooltip({ key: modifierKey })
@@ -59,19 +83,39 @@
 
 <Portal layer="tooltip">
   {#if tooltip.visible}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="link-tooltip overlay-surface"
       class:link-tooltip--card={cardPreview !== null}
       class:link-tooltip--below={placeBelow}
+      class:link-tooltip--interactive={isInteractive}
       style={tooltipStyle}
-      role="tooltip"
+      role={isInteractive ? undefined : 'tooltip'}
       bind:offsetWidth={tooltipWidth}
       bind:offsetHeight={tooltipHeight}
+      onmouseenter={() => {
+        if (isInteractive) cancelHideLinkTooltip();
+      }}
+      onmouseleave={() => {
+        if (isInteractive) scheduleHideLinkTooltip();
+      }}
+      onfocusin={() => {
+        if (isInteractive) cancelHideLinkTooltip();
+      }}
+      onfocusout={(event) => {
+        if (isInteractive && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          scheduleHideLinkTooltip();
+        }
+      }}
       in:springIn={{ tier: 'fast', y: 4, scale: 0.96 }}
       out:crispOut={{ tier: 'fast' }}
     >
       {#if cardPreview}
-        <GitHubLinkCard url={tooltip.url} preview={cardPreview} />
+        <GitHubLinkCard
+          url={tooltip.url}
+          preview={cardPreview}
+          onConnectLinear={isInteractive ? handleConnectLinear : undefined}
+        />
       {:else}
         <div class="link-tooltip-url">{displayUrl}</div>
       {/if}
@@ -108,6 +152,25 @@
 
   :global(.link-tooltip--below) {
     transform: translateX(-50%);
+  }
+
+  :global(.link-tooltip--interactive) {
+    pointer-events: auto;
+  }
+
+  /* Bridge the 8px gap to the link so moving the pointer onto the card keeps it open. */
+  :global(.link-tooltip--interactive::after) {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 12px;
+    top: 100%;
+  }
+
+  :global(.link-tooltip--interactive.link-tooltip--below::after) {
+    top: auto;
+    bottom: 100%;
   }
 
   /* Inline rendering (sandbox): no fixed positioning or entrance motion. */

@@ -6750,6 +6750,8 @@
   "ui_linkTooltip_gitHubUnavailable_description": "无法获取 GitHub 详情。请再次将鼠标悬停在链接上重试。",
   "ui_linkTooltip_gitHubUpdated_before": "更新于 ",
   "ui_linkTooltip_inAppHint_tooltip": "点击打开 · 按住 {key} 在应用内打开",
+  "ui_linkTooltip_linearConnect_label": "在设置中连接",
+  "ui_linkTooltip_linearNotConfigured_description": "尚未连接 Linear。",
   "ui_linkTooltip_openInAppHint_tooltip": "点击在应用内打开",
   "ui_linkTooltip_resourceIssue_label": "议题",
   "ui_linkTooltip_resourceLoading_ariaLabel": "正在加载 {provider} 详情",

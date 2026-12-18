@@ -23,7 +23,13 @@ vi.mock('$lib/client', () => ({
 
 import { clearGitHubLinkPreviewCache } from './github-link-preview';
 import { clearLinearLinkPreviewCache } from './linear-link-preview';
-import { hideLinkTooltip, showLinkTooltip, state } from './link-tooltip-state.svelte';
+import {
+  cancelHideLinkTooltip,
+  hideLinkTooltip,
+  scheduleHideLinkTooltip,
+  showLinkTooltip,
+  state,
+} from './link-tooltip-state.svelte';
 
 const SHOW_DELAY_MS = 300;
 
@@ -288,17 +294,37 @@ describe('link tooltip Linear preview state', () => {
     });
   });
 
-  it('keeps an unavailable Linear preview when Linear is not configured and retries next hover', async () => {
-    integrations.linearIssue.mockRejectedValueOnce(new Error('Linear is not configured.'));
+  it('classifies unconfigured Linear as not-configured, delays hide for interactive action, and retries next hover', async () => {
+    integrations.linearIssue.mockRejectedValueOnce(
+      Object.assign(new Error('Internal error'), {
+        data: {
+          code: 'INTERNAL_ERROR',
+          detail:
+            'linear not configured: linear: no API key found (set linear.token or LINEAR_API_KEY)',
+        },
+      }),
+    );
     await hover(LINEAR_URL);
     expect(state.preview).toEqual({
       status: 'error',
       provider: 'linear',
       ref: { workspace: 'acme', identifier: 'ENG-123' },
-      reason: 'unavailable',
+      reason: 'not-configured',
     });
 
-    hideLinkTooltip();
+    // Moving from the link toward the card keeps it open during the grace period.
+    scheduleHideLinkTooltip();
+    expect(state.visible).toBe(true);
+    cancelHideLinkTooltip();
+    vi.advanceTimersByTime(500);
+    expect(state.visible).toBe(true);
+
+    // Leaving the card dismisses it once the grace period elapses.
+    scheduleHideLinkTooltip();
+    vi.advanceTimersByTime(200);
+    expect(state.visible).toBe(false);
+    expect(state.preview).toEqual({ status: 'idle' });
+
     integrations.linearIssue.mockResolvedValueOnce(LINEAR_ISSUE);
     await hover(LINEAR_URL);
     expect(integrations.linearIssue).toHaveBeenCalledTimes(2);
@@ -306,6 +332,21 @@ describe('link tooltip Linear preview state', () => {
       status: 'ready',
       provider: 'linear',
       data: LINEAR_ISSUE,
+    });
+
+    // Non-interactive ready previews still hide synchronously.
+    scheduleHideLinkTooltip();
+    expect(state.visible).toBe(false);
+  });
+
+  it('classifies other Linear failures as unavailable', async () => {
+    integrations.linearIssue.mockRejectedValueOnce(new Error('not found: issue ENG-123 not found'));
+    await hover(LINEAR_URL);
+    expect(state.preview).toEqual({
+      status: 'error',
+      provider: 'linear',
+      ref: { workspace: 'acme', identifier: 'ENG-123' },
+      reason: 'unavailable',
     });
   });
 

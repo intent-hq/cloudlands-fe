@@ -15,7 +15,7 @@ import { captureIntegrationContext } from '$features/integrations-request-contex
 import type { IntegrationsClient } from '$lib/client';
 import { parseLinearIssueUrl, type LinearIssueRef } from '$shared/utils/link-helpers';
 
-export type LinearLinkPreviewFailure = 'rate-limited' | 'unavailable';
+export type LinearLinkPreviewFailure = 'not-configured' | 'rate-limited' | 'unavailable';
 
 export type LinearPreviewUpdate =
   | { status: 'loading'; provider: 'linear'; ref: LinearIssueRef }
@@ -27,14 +27,59 @@ export type LinearPreviewUpdate =
       reason: LinearLinkPreviewFailure;
     };
 
-/** Use the daemon's structured discriminator, never its raw error prose. */
-export function classifyLinearLinkPreviewError(error: unknown): LinearLinkPreviewFailure {
-  if (error && typeof error === 'object' && 'data' in error) {
-    const data = error.data;
-    if (data && typeof data === 'object' && 'code' in data && data.code === 'rate-limited') {
-      return 'rate-limited';
+// i18n-ignore (JSON-RPC -32603 wire error message from intentd)
+const INTERNAL_RPC_ERROR_MESSAGE = 'Internal error';
+
+function extractDaemonErrorText(error: unknown): string {
+  if (!error) return '';
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+        ? error.message
+        : typeof error === 'string'
+          ? error
+          : '';
+  if (typeof error === 'object' && 'data' in error) {
+    const data = (error as { data?: unknown }).data;
+    if (typeof data === 'string' && data.length > 0) {
+      return message === INTERNAL_RPC_ERROR_MESSAGE || !message ? data : `${message}: ${data}`;
+    }
+    if (data && typeof data === 'object' && 'detail' in data) {
+      const detail = (data as { detail?: unknown }).detail;
+      if (typeof detail === 'string' && detail.length > 0) {
+        return message === INTERNAL_RPC_ERROR_MESSAGE || !message
+          ? detail
+          : `${message}: ${detail}`;
+      }
     }
   }
+  return message;
+}
+
+const LINEAR_NOT_CONFIGURED_RE = /^(?:Internal error:\s*)?linear(?: is)? not configured(?::|\.|$)/i;
+const LINEAR_RATE_LIMITED_RE = /^(?:Internal error:\s*)?linear rate limited(?::|\.|$)/i;
+
+/**
+ * Classify daemon errors for Linear hover cards.
+ *
+ * Uses structured `data.code` when present and also recognizes the installed
+ * daemon's `Error::Internal` detail for missing Linear credentials (matching
+ * `home-integrations-saga.ts`) so the card can prompt the user to connect
+ * Linear in Settings.
+ */
+export function classifyLinearLinkPreviewError(error: unknown): LinearLinkPreviewFailure {
+  if (error && typeof error === 'object' && 'data' in error) {
+    const data = (error as { data?: unknown }).data;
+    if (data && typeof data === 'object' && 'code' in data) {
+      const code = (data as { code?: unknown }).code;
+      if (code === 'rate-limited') return 'rate-limited';
+      if (code === 'not-configured') return 'not-configured';
+    }
+  }
+  const text = extractDaemonErrorText(error).trim();
+  if (LINEAR_NOT_CONFIGURED_RE.test(text)) return 'not-configured';
+  if (LINEAR_RATE_LIMITED_RE.test(text)) return 'rate-limited';
   return 'unavailable';
 }
 
