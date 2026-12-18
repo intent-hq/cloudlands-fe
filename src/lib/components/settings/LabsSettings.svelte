@@ -31,6 +31,7 @@
   const customViews = selectCustomViews();
   import { webBench, approveWebBench } from '$features/desktop-views/web-bench';
   let deployment = $state(webBench());
+  let { repository }: { repository?: string } = $props();
   const desktop = isElectronPlatform();
   const browserPagesLab$ = browserViewsLab;
   const intentAppsLab$ = selectIntentAppsLabEnabled();
@@ -61,7 +62,9 @@
               id: 'labs-custom-views',
               size: 'sm',
               label: m.settings_labs_customViews_label(),
-              description: m.settings_labs_customViews_description(),
+              description: [m.settings_labs_customViews_description(), repository]
+                .filter(Boolean)
+                .join(' '),
               when: () => desktop,
               get: () => $customViews,
               set: (enabled) => {
@@ -147,12 +150,15 @@
 
 <SettingsForm {schema} compact={false} />
 
-{#if desktop && $customViews}
-  <InstalledViewsSettings />
-{:else if !desktop}
-  <WebBenchSettings
-    onChange={() => {
-      deployment = webBench();
-    }}
-  />
-{/if}
+{#key repository}
+  {#if desktop && $customViews}
+    <InstalledViewsSettings {repository} />
+  {:else if !desktop}
+    <WebBenchSettings
+      {repository}
+      onChange={() => {
+        deployment = webBench();
+      }}
+    />
+  {/if}
+{/key}

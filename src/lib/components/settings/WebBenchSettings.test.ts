@@ -18,3 +18,13 @@ it('provides an empty picker for retrying the same Bench ZIP', async () => {
   await fireEvent.change(picker(), { target: { files: [file] } });
   expect(inspect).toHaveBeenCalledTimes(2);
 });
+
+it('previews the linked repository without installing it', async () => {
+  inspect.mockClear();
+  const repository = 'https://github.com/acme/research';
+  const onChange = vi.fn();
+  const { container } = render(WebBenchSettings, { onChange, repository });
+  expect(inspect).toHaveBeenCalledExactlyOnceWith(repository);
+  expect(container.querySelector<HTMLInputElement>('input[type="url"]')?.value).toBe(repository);
+  expect(onChange).not.toHaveBeenCalled();
+});

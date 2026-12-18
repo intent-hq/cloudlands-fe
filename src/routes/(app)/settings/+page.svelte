@@ -68,6 +68,7 @@
   import DockLabSettings from '$lib/components/settings/DockLabSettings.svelte';
   import { isDockLabAvailable } from '$lib/utils/dock-lab-availability';
   import SidebarIconsSettings from '$lib/components/settings/SidebarIconsSettings.svelte';
+  import { viewInstallRepository } from '$shared/view-install-link';
   import LabsSettings from '$lib/components/settings/LabsSettings.svelte';
   import IntentAppsSettings from '$features/intent-apps/IntentAppsSettings.svelte';
   import { selectIntentAppsLibraryShown } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
@@ -356,7 +357,8 @@
       const target = resolveHashToTarget(targetId);
       const targetEl = target?.scrollSelector
         ? document.querySelector<HTMLElement>(target.scrollSelector)
-        : document.getElementById(targetId);
+        : (document.getElementById(targetId) ??
+          (targetId === 'install-view' ? document.getElementById('labs') : null));
       if (targetEl) {
         const scrollContainer = targetEl.closest('.overflow-auto');
         if (scrollContainer) {
@@ -689,7 +691,7 @@
       </div>
     </div>
   {:else if id === 'labs'}
-    <LabsSettings />
+    <LabsSettings repository={viewInstallRepository(page.url.searchParams.get('installView'))} />
   {:else if id === 'intent-apps'}
     <div id="intent-apps" class="scroll-mt-20">
       <IntentAppsSettings />

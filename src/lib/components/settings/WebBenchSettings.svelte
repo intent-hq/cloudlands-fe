@@ -11,13 +11,16 @@
   import { webInstaller } from '$features/desktop-views/web-install.svelte';
   import { benchRepo } from '$features/desktop-views/web-package';
   import { m } from '$shared/paraglide/messages.js';
-  let { onChange }: { onChange: () => void } = $props();
+  let { onChange, repository }: { onChange: () => void; repository?: string } = $props();
   const manager = webInstaller(() => onChange());
   let pickerRevision = $state(0);
   let repositoryUrl = $state('');
   const { busy, failed, current, preview, views, active, source } = $derived(manager);
   onMount(() => {
-    if (manager.installed?.github) void manager.inspect(benchRepo);
+    if (repository) {
+      repositoryUrl = repository;
+      void manager.inspect(repository);
+    } else if (manager.installed?.github) void manager.inspect(benchRepo);
   });
   const schema = $derived(
     defineSettings({

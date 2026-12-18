@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { createViewManagement } from '$features/desktop-views/view-management.svelte';
   import { selectInstalledViews } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
   import { SettingsForm, defineSettings } from '$lib/components/patterns/settings';
@@ -12,7 +12,13 @@
   };
   const manager = createViewManagement();
   const views = selectInstalledViews();
+  let { repository }: { repository?: string } = $props();
   let repositoryUrl = $state('');
+  onMount(() => {
+    if (!repository) return;
+    repositoryUrl = repository;
+    void manager.submit({ action: 'preview', repository });
+  });
   const { preview, previewRepository, busy, error } = $derived(manager);
   let selected: ViewPermission[] = $derived.by(() => {
     if (!preview) return [];
