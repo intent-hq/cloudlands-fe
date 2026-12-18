@@ -1058,6 +1058,9 @@
 
   <!-- Link Hover Tooltip (singleton — shows URL + Cmd+Click hint on link hover) -->
   <LinkTooltip
+    onConnectGitHub={!$isCollaboratorOnlyClient$
+      ? () => void navigateToSettings({ tab: 'connections' })
+      : undefined}
     onConnectLinear={!$isCollaboratorOnlyClient$
       ? () => appStore.dispatch(startLinearAuth())
       : undefined}

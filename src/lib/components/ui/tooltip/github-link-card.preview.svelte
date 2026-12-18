@@ -271,16 +271,41 @@
           }),
         },
       ),
+      'github-not-configured': scenario(
+        'GitHub — not connected',
+        'Prompts the user to connect GitHub in Settings when no GitHub token is configured.',
+        `${REPO_URL}/pull/42`,
+        {
+          githubPullRequest: async () => {
+            throw Object.assign(new Error('Internal error'), {
+              data: {
+                code: 'INTERNAL_ERROR',
+                detail:
+                  'source control not configured: github: no token found (set sourceControl.github.token, GITHUB_TOKEN/GH_TOKEN, or authenticate with `gh auth login`)',
+              },
+            });
+          },
+          githubIssue: async () => {
+            throw Object.assign(new Error('Internal error'), {
+              data: {
+                code: 'INTERNAL_ERROR',
+                detail:
+                  'source control not configured: github: no token found (set sourceControl.github.token, GITHUB_TOKEN/GH_TOKEN, or authenticate with `gh auth login`)',
+              },
+            });
+          },
+        },
+      ),
       error: scenario(
-        'Error (not configured / not found)',
+        'Error (unavailable / not found)',
         'Keeps the PR reference, unavailable explanation, URL, and link actions.',
         `${REPO_URL}/pull/404`,
         {
           githubPullRequest: async () => {
-            throw new Error('GitHub is not configured.');
+            throw new Error('not found: pull request #404 not found');
           },
           githubIssue: async () => {
-            throw new Error('GitHub is not configured.');
+            throw new Error('not found: issue #404 not found');
           },
         },
       ),
@@ -405,7 +430,12 @@
   >
     <div class="link-tooltip link-tooltip--static" class:link-tooltip--card={cardPreview !== null}>
       {#if cardPreview}
-        <GitHubLinkCard {url} preview={cardPreview} onConnectLinear={() => {}} />
+        <GitHubLinkCard
+          {url}
+          preview={cardPreview}
+          onConnectGitHub={() => {}}
+          onConnectLinear={() => {}}
+        />
       {:else}
         <div class="link-tooltip-url">{formatUrlForDisplay(url)}</div>
       {/if}

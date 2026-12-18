@@ -18,10 +18,11 @@
   import { crispOut, springIn } from '$lib/motion';
 
   interface Props {
+    onConnectGitHub?: () => void;
     onConnectLinear?: () => void;
   }
 
-  let { onConnectLinear }: Props = $props();
+  let { onConnectGitHub, onConnectLinear }: Props = $props();
 
   const isMac = isMacPlatform();
   const modifierKey = isMac ? '⌘' : 'Ctrl';
@@ -58,14 +59,28 @@
   );
   // Keep the preview card through loading, success, and failure.
   const cardPreview = $derived(tooltip.preview.status !== 'idle' ? tooltip.preview : null);
-  const isInteractive = $derived(
-    Boolean(onConnectLinear) &&
-      cardPreview !== null &&
+  const isLinearNotConfigured = $derived(
+    cardPreview !== null &&
+      cardPreview.status === 'error' &&
       'provider' in cardPreview &&
       cardPreview.provider === 'linear' &&
-      cardPreview.status === 'error' &&
       cardPreview.reason === 'not-configured',
   );
+  const isGitHubNotConfigured = $derived(
+    cardPreview !== null &&
+      cardPreview.status === 'error' &&
+      !('provider' in cardPreview && cardPreview.provider === 'linear') &&
+      !('resource' in cardPreview && cardPreview.resource !== undefined) &&
+      cardPreview.reason === 'not-configured',
+  );
+  const isInteractive = $derived(
+    (Boolean(onConnectLinear) && isLinearNotConfigured) ||
+      (Boolean(onConnectGitHub) && isGitHubNotConfigured),
+  );
+  function handleConnectGitHub() {
+    hideLinkTooltip();
+    onConnectGitHub?.();
+  }
   function handleConnectLinear() {
     hideLinkTooltip();
     onConnectLinear?.();
@@ -115,7 +130,12 @@
         <GitHubLinkCard
           url={tooltip.url}
           preview={cardPreview}
-          onConnectLinear={isInteractive ? handleConnectLinear : undefined}
+          onConnectGitHub={onConnectGitHub && isGitHubNotConfigured
+            ? handleConnectGitHub
+            : undefined}
+          onConnectLinear={onConnectLinear && isLinearNotConfigured
+            ? handleConnectLinear
+            : undefined}
         />
       {:else}
         <div class="link-tooltip-url">{displayUrl}</div>

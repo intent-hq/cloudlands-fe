@@ -186,6 +186,28 @@ describe('repository previews with the live integrations seam', () => {
     expect(state.preview).toEqual({ status: 'error', reason: 'unavailable' });
   });
 
+  it.each([
+    ['pull', 'github.pulls.get'],
+    ['issues', 'github.issues.get'],
+  ])('classifies missing GitHub credentials on %s as not-configured', async (path, method) => {
+    request.mockRejectedValueOnce(
+      new BackendError({
+        code: 'INTERNAL_ERROR',
+        rpcCode: -32603,
+        message: 'Internal error',
+        data: {
+          code: 'INTERNAL_ERROR',
+          detail:
+            'source control not configured: github: no token found (set sourceControl.github.token, GITHUB_TOKEN/GH_TOKEN, or authenticate with `gh auth login`)',
+        },
+      }),
+    );
+    await hover(`https://github.com/octo/intent/${path}/42`);
+
+    expect(request).toHaveBeenCalledWith(method, { owner: 'octo', repo: 'intent', number: 42 });
+    expect(state.preview).toEqual({ status: 'error', reason: 'not-configured' });
+  });
+
   it('loads and isolates Linear issue previews through linear.getIssue', async () => {
     const LINEAR_URL = 'https://linear.app/acme/issue/ENG-42/fix-widget';
     const LINEAR_ISSUE = {

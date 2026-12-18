@@ -33,7 +33,7 @@ import type {
 export type GitHubLinkPreview =
   ({ kind: 'pr' } & GitHubPullRequestDetails) | ({ kind: 'issue' } & GitHubIssueDetails);
 
-export type GitHubLinkPreviewFailure = 'rate-limited' | 'unavailable';
+export type GitHubLinkPreviewFailure = 'not-configured' | 'rate-limited' | 'unavailable';
 
 interface GitLabLinkPreview {
   provider: 'gitlab';
@@ -150,14 +150,72 @@ export function observeGitLabLinkPreview(
   return close;
 }
 
-/** Use the daemon's structured discriminator, never its raw error prose. */
-export function classifyGitHubLinkPreviewError(error: unknown): GitHubLinkPreviewFailure {
-  if (error && typeof error === 'object' && 'data' in error) {
-    const data = error.data;
-    if (data && typeof data === 'object' && 'code' in data && data.code === 'rate-limited') {
-      return 'rate-limited';
+// i18n-ignore (JSON-RPC -32603 wire error message from intentd)
+const INTERNAL_RPC_ERROR_MESSAGE = 'Internal error';
+
+function extractDaemonErrorText(error: unknown): string {
+  if (!error) return '';
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+        ? error.message
+        : typeof error === 'string'
+          ? error
+          : '';
+  if (typeof error === 'object' && 'data' in error) {
+    const data = (error as { data?: unknown }).data;
+    if (typeof data === 'string' && data.length > 0) {
+      return message === INTERNAL_RPC_ERROR_MESSAGE || !message ? data : `${message}: ${data}`;
+    }
+    if (data && typeof data === 'object' && 'detail' in data) {
+      const detail = (data as { detail?: unknown }).detail;
+      if (typeof detail === 'string' && detail.length > 0) {
+        return message === INTERNAL_RPC_ERROR_MESSAGE || !message
+          ? detail
+          : `${message}: ${detail}`;
+      }
     }
   }
+  return message;
+}
+
+const GITHUB_NOT_CONFIGURED_RE = /^(?:Internal error:\s*)?source control not configured(?::|\.|$)/i;
+
+function isMissingGitHubExecutionAuth(data: Record<string, unknown>): boolean {
+  const auth = data.executionAuthorization;
+  if (!auth || typeof auth !== 'object') return false;
+  const record = auth as Record<string, unknown>;
+  if (record.resource !== 'git' || record.reason !== 'missing') return false;
+  return (
+    record.providerId === undefined || record.providerId === null || record.providerId === 'github'
+  );
+}
+
+/**
+ * Classify daemon errors for GitHub hover cards.
+ *
+ * Rate limits use only the daemon's structured `data.code`. Missing GitHub
+ * credentials recognize structured codes (`not-configured`, `github-not-connected`,
+ * `host-execution-authorization` missing GitHub credential) as well as the
+ * installed daemon's `Error::Internal` detail for `NotConfigured`.
+ */
+export function classifyGitHubLinkPreviewError(error: unknown): GitHubLinkPreviewFailure {
+  if (error && typeof error === 'object' && 'data' in error) {
+    const data = (error as { data?: unknown }).data;
+    if (data && typeof data === 'object') {
+      const record = data as Record<string, unknown>;
+      if (record.code === 'rate-limited') return 'rate-limited';
+      if (record.code === 'not-configured' || record.code === 'github-not-connected') {
+        return 'not-configured';
+      }
+      if (record.code === 'host-execution-authorization' && isMissingGitHubExecutionAuth(record)) {
+        return 'not-configured';
+      }
+    }
+  }
+  const text = extractDaemonErrorText(error).trim();
+  if (GITHUB_NOT_CONFIGURED_RE.test(text)) return 'not-configured';
   return 'unavailable';
 }
 

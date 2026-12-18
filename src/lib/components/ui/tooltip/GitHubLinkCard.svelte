@@ -26,10 +26,11 @@
   interface Props {
     url: string;
     preview: Exclude<LinkTooltipPreview, { status: 'idle' }>;
+    onConnectGitHub?: () => void;
     onConnectLinear?: () => void;
   }
 
-  let { url, preview, onConnectLinear }: Props = $props();
+  let { url, preview, onConnectGitHub, onConnectLinear }: Props = $props();
 
   function isLinearPreview(
     value: Exclude<LinkTooltipPreview, { status: 'idle' }>,
@@ -49,7 +50,7 @@
   const ref = $derived(parseGitHubIssueOrPrUrl(url));
   const data = $derived(repoPreview?.status === 'ready' ? repoPreview.data : null);
   const resource = $derived(
-    repoPreview && 'resource' in repoPreview
+    repoPreview && 'resource' in repoPreview && repoPreview.resource
       ? repoPreview.resource
       : data && 'resource' in data
         ? data.resource
@@ -331,22 +332,44 @@
         </div>
       {/if}
     {:else if preview.status === 'error'}
-      <div class="type-caption text-muted-foreground" role="status">
-        {resource
-          ? preview.reason === 'rate-limited'
-            ? m.ui_linkTooltip_resourceRateLimited_description({ provider: gitlabBrand })
-            : [
-                  'authentication',
-                  'project-denied',
-                  'resource-denied',
-                  'optional-restricted',
-                ].includes(preview.reason)
-              ? m.ui_linkTooltip_resourceRestricted_description({ provider: gitlabBrand })
-              : m.ui_linkTooltip_resourceUnavailable_description({ provider: gitlabBrand })
-          : preview.reason === 'rate-limited'
-            ? m.ui_linkTooltip_gitHubRateLimited_description()
-            : m.ui_linkTooltip_gitHubUnavailable_description()}
-      </div>
+      {#if !resource && preview.reason === 'not-configured'}
+        <div
+          class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 type-caption text-muted-foreground"
+          role="status"
+        >
+          <span>{m.ui_linkTooltip_gitHubNotConfigured_description()}</span>
+          {#if onConnectGitHub}
+            <a
+              href="/settings?tab=connections"
+              class="shrink-0 rounded-xs font-medium text-primary-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              onclick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onConnectGitHub();
+              }}
+            >
+              {m.ui_linkTooltip_gitHubConnect_label()}
+            </a>
+          {/if}
+        </div>
+      {:else}
+        <div class="type-caption text-muted-foreground" role="status">
+          {resource
+            ? preview.reason === 'rate-limited'
+              ? m.ui_linkTooltip_resourceRateLimited_description({ provider: gitlabBrand })
+              : [
+                    'authentication',
+                    'project-denied',
+                    'resource-denied',
+                    'optional-restricted',
+                  ].includes(preview.reason)
+                ? m.ui_linkTooltip_resourceRestricted_description({ provider: gitlabBrand })
+                : m.ui_linkTooltip_resourceUnavailable_description({ provider: gitlabBrand })
+            : preview.reason === 'rate-limited'
+              ? m.ui_linkTooltip_gitHubRateLimited_description()
+              : m.ui_linkTooltip_gitHubUnavailable_description()}
+        </div>
+      {/if}
       <div class="link-tooltip-url">{formatUrlForDisplay(url)}</div>
     {:else}
       <div

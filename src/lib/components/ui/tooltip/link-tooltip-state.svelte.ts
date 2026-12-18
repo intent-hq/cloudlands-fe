@@ -27,9 +27,14 @@ export type LinkTooltipPreview =
   | GitLabPreviewUpdate
   | LinearPreviewUpdate
   | { status: 'idle' }
-  | { status: 'loading' }
-  | { status: 'ready'; data: GitHubLinkPreview }
-  | { status: 'error'; reason: GitHubLinkPreviewFailure };
+  | { status: 'loading'; provider?: undefined; resource?: undefined }
+  | { status: 'ready'; data: GitHubLinkPreview; provider?: undefined; resource?: undefined }
+  | {
+      status: 'error';
+      reason: GitHubLinkPreviewFailure;
+      provider?: undefined;
+      resource?: undefined;
+    };
 
 export interface LinkTooltipState {
   visible: boolean;
@@ -67,8 +72,7 @@ let activeAnchor: HTMLAnchorElement | null = null;
 function isInteractivePreview(preview: LinkTooltipPreview): boolean {
   return (
     preview.status === 'error' &&
-    'provider' in preview &&
-    preview.provider === 'linear' &&
+    !('resource' in preview && preview.resource !== undefined) &&
     preview.reason === 'not-configured'
   );
 }
