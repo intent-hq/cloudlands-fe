@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.482.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.482.5...v2.482.6) (2026-12-18)
+
+
+### 🐛 Bug Fixes
+
+* **links:** prompt to connect Linear in hover card when unconfigured ([#6040](https://github.com/intent-hq/cloudlands-fe/issues/6040)) ([b611bc7](https://github.com/intent-hq/cloudlands-fe/commit/b611bc7a5c943eb208d8d2789f2cb005c4cff485))
+
 ## [2.482.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.482.4...v2.482.5) (2026-12-18)
 
 
