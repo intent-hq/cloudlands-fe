@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.483.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.482.10...v2.483.0) (2026-12-18)
+
+
+### 🚀 Features
+
+* **desktop-views:** read token usage for every saved machine ([#6052](https://github.com/intent-hq/cloudlands-fe/issues/6052)) ([7ba2101](https://github.com/intent-hq/cloudlands-fe/commit/7ba210161db5b9aa5ed3b3f8572f4677940752d1))
+* preview view install links and improve view removal and settings search ([#6036](https://github.com/intent-hq/cloudlands-fe/issues/6036)) ([0f52f62](https://github.com/intent-hq/cloudlands-fe/commit/0f52f62f17459c96ce66e31f8f8b49cd53947617))
+
 ## [2.482.10](https://github.com/intent-hq/cloudlands-fe/compare/v2.482.9...v2.482.10) (2026-12-18)
 
 
