@@ -3,6 +3,7 @@ import { openExternalUrl } from '$lib/utils/open-external';
 import { backendRequest } from '$lib/client/live/backend-transport';
 import { m } from '$shared/paraglide/messages.js';
 import { mutationErrorMessage } from '$lib/client/live/live-support';
+import { linearRpcErrorCode } from '$shared/utils/linear-error';
 import {
   captureIntegrationContext,
   integrationReconnectSettled,
@@ -118,10 +119,10 @@ function issueItem(issue: LinearIssueResult): HomeIntegrationItem {
 }
 const message = mutationErrorMessage;
 
-// Installed daemons report absent Linear credentials as an Internal error whose
-// data/detail names the missing configuration, rather than authenticated: false.
+// Daemon `linear.*` methods return structured `data.code: "not-configured"`
+// (§5.28, §9); `linearRpcErrorCode` also recognizes older daemons' prose shape.
 function isLinearNotConfigured(error: unknown): boolean {
-  return /^(?:Internal error: )?linear(?: is)? not configured(?::|\.|$)/i.test(message(error));
+  return linearRpcErrorCode(error) === 'not-configured';
 }
 function repositories(state: HomeIntegrationsState) {
   const unique = new Map<string, { owner: string; repo: string }>();
