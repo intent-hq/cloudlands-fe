@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.482.10](https://github.com/intent-hq/cloudlands-fe/compare/v2.482.9...v2.482.10) (2026-12-18)
+
+
+### 🐛 Bug Fixes
+
+* **deps:** patch dompurify, semver, and minimatch for Dependabot alerts ([#6049](https://github.com/intent-hq/cloudlands-fe/issues/6049)) ([2de109a](https://github.com/intent-hq/cloudlands-fe/commit/2de109ad5ca2bc047fc57d9a8ceeede7fd3c034b))
+
 ## [2.482.9](https://github.com/intent-hq/cloudlands-fe/compare/v2.482.8...v2.482.9) (2026-12-18)
 
 
