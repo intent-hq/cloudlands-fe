@@ -10269,5 +10269,8 @@
   "settings_delegation_maxDepth_save": "Enregistrer",
   "settings_delegation_maxDepth_saving": "Enregistrement…",
   "settings_agentFeatures_crossWorkspaceSearch_label": "Recherche inter-espaces de travail",
-  "settings_agentFeatures_crossWorkspaceSearch_description": "Autorise les agents à rechercher et lire les notes et conversations dans tous les espaces de travail (en lecture seule) et leur indique qu'ils peuvent y chercher du contexte."
+  "settings_agentFeatures_crossWorkspaceSearch_description": "Autorise les agents à rechercher et lire les notes et conversations dans tous les espaces de travail (en lecture seule) et leur indique qu'ils peuvent y chercher du contexte.",
+  "machineUsage_title_label": "Utilisation",
+  "machineUsage_unavailable_label": "Indisponible",
+  "machineUsage_partial_label": "Le total inclut {count} ordinateurs sur {total}"
 }

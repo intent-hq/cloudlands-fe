@@ -9,6 +9,7 @@ import { DRAFT_SYNC_METHOD, DRAFT_SYNC_CHANGED } from '../../../shared/types/cha
 import { buildConfigForRecord, ConnectionSecretUnavailableError } from './connection-config';
 import { collectListPages } from '$shared/paged-list';
 import type { BenchWorkspace } from '../../../shared/types/bench';
+import type { MachineUsageReading, UsageStatsResult } from '../../../shared/types/usage-stats';
 import { rankBenchWorkspaces } from './bench-recency';
 import {
   invalidateSharedProviderDiscovery,
@@ -230,6 +231,7 @@ import {
   BenchRenameSchema,
   BenchSetLabelSchema,
   BenchWorkspacesSchema,
+  MachineUsageSchema,
   ConnectionsForgetSchema,
   ConnectionsGetTunnelSchema,
   ConnectionsSetTunnelSchema,
@@ -6107,6 +6109,39 @@ function registerConnectionsHandlers(): void {
     ),
   );
 
+  // Reads of one machine can overlap. The last one drops a client that none of
+  // them found open, so a finished read never disconnects a running one.
+  const machineReads = new Map<string, { active: number; held: boolean }>();
+  const withMachineClient = async <T>(
+    id: string,
+    run: (client: JsonRpcClient) => Promise<T>,
+  ): Promise<T> => {
+    const reads = machineReads.get(id) ?? {
+      active: 0,
+      held: getBackendClientForConnection(id) !== undefined,
+    };
+    reads.active++;
+    machineReads.set(id, reads);
+    let client: JsonRpcClient | undefined;
+    try {
+      client = await assistantRelayDeps.clientFor(id);
+      return await run(client);
+    } finally {
+      reads.active--;
+      if (reads.active === 0) {
+        machineReads.delete(id);
+        if (
+          client &&
+          !reads.held &&
+          id !== LOCAL_CONNECTION_ID &&
+          !isMachineInUse(id) &&
+          getBackendClientForConnection(id) === client
+        )
+          disconnectBackendClient(id);
+      }
+    }
+  };
+
   const loadBenchWorkspaces = async (
     sender: Electron.WebContents,
     id: string,
@@ -6115,9 +6150,7 @@ function registerConnectionsHandlers(): void {
   ): Promise<BenchWorkspace[]> => {
     const saved = await connectionsStore.list();
     if (!saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)) return [];
-    const held = getBackendClientForConnection(id);
-    const client = await assistantRelayDeps.clientFor(id);
-    try {
+    return withMachineClient(id, async (client) => {
       const result = await collectListPages(
         (params) =>
           client.request<Record<string, unknown>>('workspace.list', params, {
@@ -6131,15 +6164,7 @@ function registerConnectionsHandlers(): void {
       const active = rows.filter((row) => row?.status === 'Active');
       if (!extractWorkspaceRefs({ workspaces: active })) return [];
       return await rankBenchWorkspaces(sender, id, client, active, summaryOnly, includePreviews);
-    } finally {
-      if (
-        !held &&
-        id !== LOCAL_CONNECTION_ID &&
-        !isMachineInUse(id) &&
-        getBackendClientForConnection(id) === client
-      )
-        disconnectBackendClient(id);
-    }
+    });
   };
   benchWorkspacesFetcher = loadBenchWorkspaces;
   const mutateBenchWorkspace = async (
@@ -6160,9 +6185,7 @@ function registerConnectionsHandlers(): void {
       !saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)
     )
       throw new Error('Unknown Bench machine');
-    const held = getBackendClientForConnection(id);
-    const client = await assistantRelayDeps.clientFor(id);
-    try {
+    return withMachineClient(id, async (client) => {
       if (change.type === 'read') {
         const { workspace } = await client.request<{
           workspace: { id: string; attention?: string };
@@ -6206,15 +6229,7 @@ function registerConnectionsHandlers(): void {
         pinned: label === 'pinned',
       }));
       return true;
-    } finally {
-      if (
-        !held &&
-        id !== LOCAL_CONNECTION_ID &&
-        !isMachineInUse(id) &&
-        getBackendClientForConnection(id) === client
-      )
-        disconnectBackendClient(id);
-    }
+    });
   };
   ipcMain.handle(
     CONNECTIONS.BENCH_MARK_READ,
@@ -6255,6 +6270,38 @@ function registerConnectionsHandlers(): void {
         return loadBenchWorkspaces(event.sender, id, summaryOnly, true);
       },
       CONNECTIONS.BENCH_WORKSPACES,
+    ),
+  );
+
+  // Usage of one saved machine, the caller's own included. A machine that
+  // cannot answer reads as null, never as zero usage.
+  ipcMain.handle(
+    CONNECTIONS.MACHINE_USAGE,
+    createValidatedHandler(
+      MachineUsageSchema,
+      async (event, { id, ...params }): Promise<MachineUsageReading | null> => {
+        const source = getBackendIdForWebContents(event.sender);
+        const saved = await connectionsStore.list();
+        const machine = saved.find((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly);
+        if (!source || !machine || !saved.some((c) => c.id === source)) return null;
+        try {
+          const usage = await withMachineClient(id, (client) =>
+            client.request<UsageStatsResult>('stats.getUsage', params, { timeoutMs: 10000 }),
+          );
+          // Same rule as the usage overlay: without these the daemon is too old.
+          if (!Array.isArray(usage?.byModel) || !Array.isArray(usage.byProvider)) return null;
+          if (id === LOCAL_CONNECTION_ID && !localBackendFacts) await refreshLocalBackendFacts();
+          const fingerprint =
+            id === LOCAL_CONNECTION_ID
+              ? (localBackendFacts?.fingerprint ?? null)
+              : normalizeFingerprint(machine.fingerprint);
+          return { fingerprint, usage };
+        } catch (error) {
+          logger.debug('Machine usage read failed', { id, error });
+          return null;
+        }
+      },
+      CONNECTIONS.MACHINE_USAGE,
     ),
   );
 

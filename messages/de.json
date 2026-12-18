@@ -10269,5 +10269,8 @@
   "settings_delegation_maxDepth_save": "Speichern",
   "settings_delegation_maxDepth_saving": "Speichern…",
   "settings_agentFeatures_crossWorkspaceSearch_label": "Workspace-übergreifende Suche",
-  "settings_agentFeatures_crossWorkspaceSearch_description": "Erlaubt Agenten, Notizen und Unterhaltungen über alle Workspaces hinweg schreibgeschützt zu durchsuchen und zu lesen, und weist sie auf diese Möglichkeit hin."
+  "settings_agentFeatures_crossWorkspaceSearch_description": "Erlaubt Agenten, Notizen und Unterhaltungen über alle Workspaces hinweg schreibgeschützt zu durchsuchen und zu lesen, und weist sie auf diese Möglichkeit hin.",
+  "machineUsage_title_label": "Nutzung",
+  "machineUsage_unavailable_label": "Nicht verfügbar",
+  "machineUsage_partial_label": "Gesamtwert umfasst {count} von {total} Maschinen"
 }

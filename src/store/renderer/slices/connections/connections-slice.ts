@@ -250,6 +250,12 @@ export const benchWorkspacesRequested = createAsyncAction<
   import('$shared/types/bench').BenchWorkspace[]
 >('connections/benchWorkspaces', 'connections/benchWorkspacesRequested');
 
+/** Token usage of one saved machine; null when that machine cannot be read. */
+export const machineUsageRequested = createAsyncAction<
+  [id: string, params: import('$shared/types/usage-stats').MachineUsageParams],
+  import('$shared/types/usage-stats').MachineUsageReading | null
+>('connections/machineUsage', 'connections/machineUsageRequested');
+
 export const openConnectionRequested = createAsyncAction<
   [id: string, agent?: ConnectionAgentTarget, switchTo?: true, bench?: string],
   OpenConnectionResult

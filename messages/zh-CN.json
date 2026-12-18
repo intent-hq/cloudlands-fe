@@ -10269,5 +10269,8 @@
   "settings_delegation_maxDepth_save": "保存",
   "settings_delegation_maxDepth_saving": "保存中…",
   "settings_agentFeatures_crossWorkspaceSearch_label": "跨工作区搜索",
-  "settings_agentFeatures_crossWorkspaceSearch_description": "允许代理只读搜索并查看所有工作区的笔记和对话，并提示代理可跨工作区查找相关上下文。"
+  "settings_agentFeatures_crossWorkspaceSearch_description": "允许代理只读搜索并查看所有工作区的笔记和对话，并提示代理可跨工作区查找相关上下文。",
+  "machineUsage_title_label": "用量",
+  "machineUsage_unavailable_label": "不可用",
+  "machineUsage_partial_label": "总计包含 {total} 台机器中的 {count} 台"
 }

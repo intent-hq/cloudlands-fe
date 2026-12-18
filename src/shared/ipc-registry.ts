@@ -1326,6 +1326,7 @@ export const IPC_CHANNELS = {
     BENCH_RENAME: forwarded('connections:bench-rename', () => false),
     BENCH_SET_LABEL: forwarded('connections:bench-set-label', () => false),
     BENCH_WORKSPACES: forwarded('connections:bench-workspaces', () => []),
+    MACHINE_USAGE: forwarded('connections:machine-usage', () => null),
     WORKSPACE_CARDS: forwarded('connections:workspace-cards', unknownBackend),
     OPEN_WORKSPACE: forwarded('connections:open-workspace', unknownBackend),
     FORGET: 'connections:forget',

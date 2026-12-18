@@ -10269,5 +10269,8 @@
   "settings_delegation_maxDepth_save": "保存",
   "settings_delegation_maxDepth_saving": "保存中…",
   "settings_agentFeatures_crossWorkspaceSearch_label": "ワークスペース横断検索",
-  "settings_agentFeatures_crossWorkspaceSearch_description": "エージェントがすべてのワークスペースのノートや会話を読み取り専用で検索・閲覧できるようにし、関連情報を探せることを案内します。"
+  "settings_agentFeatures_crossWorkspaceSearch_description": "エージェントがすべてのワークスペースのノートや会話を読み取り専用で検索・閲覧できるようにし、関連情報を探せることを案内します。",
+  "machineUsage_title_label": "使用量",
+  "machineUsage_unavailable_label": "利用不可",
+  "machineUsage_partial_label": "合計には {total} 台中 {count} 台のマシンが含まれます"
 }
