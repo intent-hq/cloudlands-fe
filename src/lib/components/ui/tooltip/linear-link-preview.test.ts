@@ -70,6 +70,7 @@ describe('classifyLinearLinkPreviewError', () => {
       data: { code: 'INTERNAL_ERROR', detail: 'linear auth error: linear returned 401' },
     }),
     { data: { code: 'not-found' } },
+    { data: { code: 'unauthorized' } },
     { data: 'rate-limited' },
     null,
     undefined,
