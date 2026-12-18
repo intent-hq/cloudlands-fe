@@ -172,6 +172,26 @@ describe('link tooltip GitHub preview state', () => {
     expect(state.preview).toEqual({ status: 'error', reason: 'rate-limited' });
   });
 
+  it('classifies unconfigured GitHub as not-configured and retries on the next hover', async () => {
+    integrations.githubPullRequest.mockRejectedValueOnce(
+      Object.assign(new Error('Internal error'), {
+        data: {
+          code: 'INTERNAL_ERROR',
+          detail:
+            'source control not configured: github: no token found (set sourceControl.github.token, GITHUB_TOKEN/GH_TOKEN, or authenticate with `gh auth login`)',
+        },
+      }),
+    );
+    await hover(pr(42).url);
+    expect(state.preview).toEqual({ status: 'error', reason: 'not-configured' });
+
+    hideLinkTooltip();
+    integrations.githubPullRequest.mockResolvedValueOnce(pr(42));
+    await hover(pr(42).url);
+    expect(integrations.githubPullRequest).toHaveBeenCalledTimes(2);
+    expect(state.preview).toEqual({ status: 'ready', data: { kind: 'pr', ...pr(42) } });
+  });
+
   it('does not call the daemon for non-GitHub links', async () => {
     await hover('https://example.com/docs');
     await flush();
