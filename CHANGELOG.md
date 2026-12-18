@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.482.9](https://github.com/intent-hq/cloudlands-fe/compare/v2.482.8...v2.482.9) (2026-12-18)
+
+
+### 🐛 Bug Fixes
+
+* **links:** prompt to connect GitHub in hover card when unconfigured ([#6043](https://github.com/intent-hq/cloudlands-fe/issues/6043)) ([6915e3b](https://github.com/intent-hq/cloudlands-fe/commit/6915e3bfbd6ca2c70155e3485b3bb829f43802e0))
+
 ## [2.482.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.482.7...v2.482.8) (2026-12-18)
 
 
