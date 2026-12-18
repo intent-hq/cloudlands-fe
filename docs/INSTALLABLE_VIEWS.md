@@ -18,6 +18,20 @@ the shared Svelte runtime. The frame gets a smaller SDK. The package owns
 the UI and styles. Removing it restores Default. After replacing or removing an active shell,
 save your work and restart Intent to fully unload the previous code.
 
+## Link from a README
+
+Replace `owner/repo` with the public GitHub repository that publishes the release.
+
+```md
+[Install in Intent](intent://install-view?repo=owner/repo)
+```
+
+The link opens Advanced → Labs in Intent Desktop. If Show custom views is off,
+enable it to preview the release. The user must explicitly approve installation.
+Include the URL as plain text for readers that strip custom schemes. For a known
+Intent Web host, use an HTTPS link to
+`/settings?tab=advanced&installView=owner%2Frepo#web-view-import` on that host.
+
 ## Publish a sandboxed Home package
 
 Attach a single asset named `intent-view.zip` to the latest stable GitHub

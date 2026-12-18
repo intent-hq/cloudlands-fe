@@ -26,6 +26,7 @@ import { call, delay, put, race, take, type SagaGenerator } from 'typed-redux-sa
 import { notify } from '$lib/components/patterns/notify';
 import { invoke, isElectron } from '$lib/electron-bridge';
 import { createLogger } from '$lib/utils/client-logger';
+import { viewInstallRepository } from '$shared/view-install-link';
 import { navigateToRoute } from '$lib/utils/navigation.client';
 import { showWorkspaceSaga } from '$lib/utils/show-workspace';
 import { DEEP_LINK_CHANNELS } from '$shared/ipc/channels';
@@ -175,6 +176,14 @@ export function* handleDeepLinkAction(action: DeepLinkActionPayload): SagaGenera
       yield* call(notify.error, m.deeplink_links_cloneMissingRepo_error());
       return;
     case 'settings':
+      if (params.installView && viewInstallRepository(params.installView)) {
+        return yield* call(
+          navigateToRoute,
+          '/settings?tab=advanced&installView=' +
+            encodeURIComponent(params.installView) +
+            '#install-view',
+        );
+      }
       if (params.beta !== undefined) return yield* call(switchUpdateChannel, params.beta);
       // "Switch to" in Settings → Machines opens the same tab on the host it shows.
       if (params.tab === SWITCH_TO_SETTINGS_TAB)

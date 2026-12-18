@@ -57,9 +57,13 @@ export function trustedShellDigest(views: readonly InstalledView[], id = 'bench'
 }
 
 export function setInstalledViews(views: InstalledView[]): void {
+  const bench = views.find(
+    (view) =>
+      view.id === 'intent-bench' && isShellPackage(view) && view.shellApi === 1 && view.shellDigest,
+  );
   desktopViews = [
     definitions[0],
-    ...(trustedShellDigest(views) ? [definitions[1]] : []),
+    ...(bench ? [{ ...definitions[1], label: () => bench.name }] : []),
     ...views
       .filter((view) => view.desktopShell === 'custom' && trustedShellDigest(views, view.id))
       .map((view): DesktopView => ({

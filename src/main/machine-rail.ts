@@ -34,7 +34,18 @@ function refreshInstalledViews(views: InstalledView[], rebuilding = false): void
   }
   if (unloaded && !rebuilding) {
     // A forced reload can discard unsaved work in any connected machine.
-    void dialog.showMessageBox({ type: 'warning', message: m.settings_views_shellRestart() });
+    void dialog
+      .showMessageBox({
+        type: 'warning',
+        message: m.settings_views_shellRestart(),
+        buttons: [m.agent_attentionToast_later_label(), m.modals_featureCode_restartNow_label()],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      })
+      .then(({ response }) => {
+        if (response === 1) deps?.restartForViewChange?.();
+      });
   }
 }
 
@@ -233,6 +244,7 @@ export interface MachineRailDirectory {
 
 export interface MachineRailDeps {
   refreshViewMenu?: () => void;
+  restartForViewChange?: () => void;
   /** Ids of the machines a window may show: saved machines (no nodes) and guest hosts. */
   listMachineIds(): Promise<string[]>;
   /** Connect (or reuse) the pooled client of a saved machine. */

@@ -554,6 +554,7 @@ const logger = new Logger('Main');
 
 let cdpMcpServer: CdpMcpBridge | null = null;
 let isShuttingDown = false;
+let restartForViewChange = false;
 
 // Deep link handler for intent:// protocol URLs
 const deepLinkHandler = new DeepLinkHandler();
@@ -1850,6 +1851,11 @@ const bootFlow = app.whenReady().then(async () => {
   trackFrameFocus();
   registerMachineRailHandlers({
     refreshViewMenu: () => void rebuildMenu(),
+    restartForViewChange: () => {
+      if (isShuttingDown || isInstallingUpdate) return;
+      restartForViewChange = true;
+      app.quit();
+    },
     listMachineIds: listMachineRailCandidateIds,
     connect: connectBackendClient,
     isConnected: isBackendClientConnected,
@@ -2191,6 +2197,8 @@ void bootFlow.finally(() => {
 
 app.on('before-quit', async (event: Electron.Event) => {
   logger.info('App before-quit event triggered');
+  const restart = restartForViewChange;
+  restartForViewChange = false;
 
   // Only prevent default and run gracefulShutdown if we're not already shutting down
   if (!isShuttingDown) {
@@ -2212,6 +2220,7 @@ app.on('before-quit', async (event: Electron.Event) => {
       }
     }
 
+    if (restart && !isInstallingUpdate && !isShuttingDown) app.relaunch();
     await gracefulShutdown();
   }
 });

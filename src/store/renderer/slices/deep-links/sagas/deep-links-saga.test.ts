@@ -273,6 +273,13 @@ describe('intent://settings', () => {
     expect(mocks.notifyError).toHaveBeenCalledTimes(1);
   });
 
+  it('routes a README link to the Labs installer', async () => {
+    await run({ type: 'settings', params: { installView: 'acme/view' } });
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith(
+      '/settings?tab=advanced&installView=acme%2Fview#install-view',
+    );
+  });
+
   it('opens Settings for a settings link without a channel', async () => {
     await run({ type: 'settings', params: { section: 'general' } });
     expect(mocks.navigateToRoute).toHaveBeenCalledWith('/settings');

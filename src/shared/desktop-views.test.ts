@@ -18,6 +18,9 @@ describe('desktop views', () => {
     expect(desktopView('bench').id).toBe('default');
     setInstalledViews([benchInstallation]);
     expect(viewFromRoute('/?bench=1')).toBe('bench');
+    expect(desktopView('bench').label()).toBe(benchInstallation.name);
+    setInstalledViews([{ ...benchInstallation, name: 'Research' }]);
+    expect(desktopView('bench').label()).toBe('Research');
     expect(desktopView('bench').sidebar).toBe('workspaces');
     expect(desktopViews.map((v) => v.id)).toEqual(['default', 'bench']);
     setInstalledViews([]);

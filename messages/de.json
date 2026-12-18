@@ -10253,6 +10253,7 @@
   "settings_views_shellTrustTitle": "Dieser Ansicht vertrauen?",
   "settings_views_shellTrustMessage": "{name} vollen App-Zugriff erlauben?",
   "settings_views_shellTrustDetail": "Herausgeber: {repository}\nVersion: {version}\nCode-Prüfsumme: {digest}\n\nDiese Installation oder Aktualisierung führt Code mit allen App-Rechten aus, einschließlich Zugriff auf Dateien, Konten und verbundene Rechner. Die Sandbox-Berechtigungen von Navigator beschränken diesen Code nicht. Genehmigen Sie nur vertrauenswürdigen Code.",
+  "settings_views_reloadRemoved": "Speichere deine Arbeit und lade alle offenen Tabs neu, um die entfernte Ansicht vollständig zu entladen.",
   "settings_views_shellRestart": "Speichere deine Arbeit und starte Intent neu, um die vorherige Ansicht vollständig zu entladen. Ihr Code kann bis zum Beenden in offenen Fenstern weiterlaufen.",
   "settings_views_shellTrustCancel": "Abbrechen",
   "settings_views_shellTrustApprove": "Diesem Code vertrauen",

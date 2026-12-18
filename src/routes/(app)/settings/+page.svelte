@@ -68,6 +68,7 @@
   import DockLabSettings from '$lib/components/settings/DockLabSettings.svelte';
   import { isDockLabAvailable } from '$lib/utils/dock-lab-availability';
   import SidebarIconsSettings from '$lib/components/settings/SidebarIconsSettings.svelte';
+  import { viewInstallRepository } from '$shared/view-install-link';
   import LabsSettings from '$lib/components/settings/LabsSettings.svelte';
   import IntentAppsSettings from '$features/intent-apps/IntentAppsSettings.svelte';
   import { selectIntentAppsLibraryShown } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
@@ -86,7 +87,8 @@
   import SettingsSearchResults from '$features/settings/search/SettingsSearchResults.svelte';
   import {
     SETTINGS_SEARCH_SECTIONS,
-    searchSettings,
+    buildSettingsSearchIndex,
+    type SettingsSearch,
   } from '$features/settings/search/settings-search-index';
   import { onMount, untrack, type Snippet } from 'svelte';
   import { store as appStore } from '$store/renderer/store';
@@ -355,7 +357,8 @@
       const target = resolveHashToTarget(targetId);
       const targetEl = target?.scrollSelector
         ? document.querySelector<HTMLElement>(target.scrollSelector)
-        : document.getElementById(targetId);
+        : (document.getElementById(targetId) ??
+          (targetId === 'install-view' ? document.getElementById('labs') : null));
       if (targetEl) {
         const scrollContainer = targetEl.closest('.overflow-auto');
         if (scrollContainer) {
@@ -419,7 +422,22 @@
     }
   }
 
-  const searchGroups = $derived(searching ? searchSettings(searchQuery, isAvailable) : []);
+  let searchSettings = $state.raw<SettingsSearch>();
+  let searchFailed = $state(false);
+  async function prepareSearch() {
+    searchFailed = false;
+    try {
+      searchSettings = await buildSettingsSearchIndex();
+    } catch {
+      searchFailed = true;
+    }
+  }
+  onMount(() => {
+    void prepareSearch();
+  });
+  const searchGroups = $derived(
+    searching && searchSettings ? searchSettings(searchQuery, isAvailable) : [],
+  );
   const tabSections = $derived(
     SETTINGS_SEARCH_SECTIONS.filter((entry) => entry.tab === activeTab && isAvailable(entry.id)),
   );
@@ -673,7 +691,7 @@
       </div>
     </div>
   {:else if id === 'labs'}
-    <LabsSettings />
+    <LabsSettings repository={viewInstallRepository(page.url.searchParams.get('installView'))} />
   {:else if id === 'intent-apps'}
     <div id="intent-apps" class="scroll-mt-20">
       <IntentAppsSettings />
@@ -752,7 +770,11 @@
         aria-labelledby="settings-page-title"
       >
         <h1 id="settings-page-title" class="sr-only">{m.settings_page_title()}</h1>
-        {#if searching}
+        {#if searching && searchFailed}
+          <Button onclick={prepareSearch}>{m.settings_devices_retry_label()}</Button>
+        {:else if searching && !searchSettings}
+          <p role="status">{m.settings_agentRules_loading()}</p>
+        {:else if searching}
           <SettingsSearchResults groups={searchGroups} onOpen={openSearchResult}>
             {#snippet section(hit)}
               {@render settingsSection(

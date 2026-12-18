@@ -1,4 +1,5 @@
 <script lang="ts">
+  let reloadNeeded = $state(false);
   import { onMount } from 'svelte';
   import { FileInput } from '$lib/components/patterns/settings/custom-controls';
   import {
@@ -9,13 +10,16 @@
   import { webInstaller } from '$features/desktop-views/web-install.svelte';
   import { benchRepo } from '$features/desktop-views/web-package';
   import { m } from '$shared/paraglide/messages.js';
-  let { onChange }: { onChange: () => void } = $props();
+  let { onChange, repository }: { onChange: () => void; repository?: string } = $props();
   const manager = webInstaller(() => onChange());
   let pickerRevision = $state(0);
   let repositoryUrl = $state('');
   const { busy, failed, current, preview, views, active, source } = $derived(manager);
   onMount(() => {
-    if (manager.installed?.github) void manager.inspect(benchRepo);
+    if (repository) {
+      repositoryUrl = repository;
+      void manager.inspect(repository);
+    } else if (manager.installed?.github) void manager.inspect(benchRepo);
   });
   const schema = $derived(
     defineSettings({
@@ -25,6 +29,14 @@
           title: m.settings_views_title(),
           description: m.settings_views_experimental(),
           entries: [
+            {
+              kind: 'action',
+              id: 'reload-removed-view',
+              label: m.settings_views_reloadRemoved(),
+              when: () => reloadNeeded,
+              actionLabel: m.menu_reload(),
+              action: () => window.location.reload(),
+            },
             {
               kind: 'input',
               id: 'web-view-url',
@@ -109,7 +121,11 @@
                       label: view.name + ' ' + view.version + ' · ' + view.id,
                       disabled: busy,
                       actionLabel: m.settings_views_remove(),
-                      action: () => manager.commit(true, view.id),
+                      action: () => {
+                        manager.commit(true, view.id);
+                        // Another tab may still be running the removed shell.
+                        if (!manager.failed) reloadNeeded = true;
+                      },
                     },
                   ]
                 : []),
