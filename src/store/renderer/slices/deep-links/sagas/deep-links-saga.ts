@@ -179,7 +179,9 @@ export function* handleDeepLinkAction(action: DeepLinkActionPayload): SagaGenera
       if (params.installView && viewInstallRepository(params.installView)) {
         return yield* call(
           navigateToRoute,
-          '/settings?tab=advanced&installView=' + encodeURIComponent(params.installView) + '#install-view',
+          '/settings?tab=advanced&installView=' +
+            encodeURIComponent(params.installView) +
+            '#install-view',
         );
       }
       if (params.beta !== undefined) return yield* call(switchUpdateChannel, params.beta);
