@@ -106,10 +106,12 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
 }));
 
 // Mock the tooltip handler so createGlobalLinkClickHandler doesn't fail
-vi.mock('$lib/components/ui/tooltip/link-tooltip-state.svelte', () => ({
+const linkTooltipMocks = vi.hoisted(() => ({
   showLinkTooltip: vi.fn(),
   hideLinkTooltip: vi.fn(),
+  scheduleHideLinkTooltip: vi.fn(),
 }));
+vi.mock('$lib/components/ui/tooltip/link-tooltip-state.svelte', () => linkTooltipMocks);
 
 const reduxDispatchMock = vi.hoisted(() => vi.fn());
 vi.mock('$store/renderer/store', async () => {
@@ -1950,5 +1952,55 @@ describe('Linear issue link handling', () => {
       undefined,
       undefined,
     );
+  });
+
+  it('ignores portaled hover-card action anchors in body-level link handlers', async () => {
+    const cleanup = createGlobalLinkClickHandler(document.body, {
+      workspaceId: TEST_WORKSPACE_ID,
+    });
+    const issueLink = document.createElement('a');
+    issueLink.href = LINEAR_URL;
+    const portalCard = document.createElement('div');
+    portalCard.setAttribute('data-link-tooltip', '');
+    const connectLink = document.createElement('a');
+    connectLink.href = '/settings?tab=connections';
+    const onConnectClick = vi.fn((event: MouseEvent) => {
+      event.preventDefault();
+    });
+    connectLink.addEventListener('click', onConnectClick);
+    portalCard.append(connectLink);
+    document.body.append(issueLink, portalCard);
+
+    try {
+      issueLink.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
+      expect(linkTooltipMocks.showLinkTooltip).toHaveBeenCalledTimes(1);
+      expect(linkTooltipMocks.showLinkTooltip).toHaveBeenCalledWith(
+        issueLink,
+        LINEAR_URL,
+        TEST_WORKSPACE_ID,
+      );
+
+      issueLink.dispatchEvent(
+        new MouseEvent('mouseout', { bubbles: true, relatedTarget: connectLink }),
+      );
+      expect(linkTooltipMocks.scheduleHideLinkTooltip).toHaveBeenCalledTimes(1);
+
+      connectLink.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      await Promise.resolve();
+      expect(linkTooltipMocks.showLinkTooltip).toHaveBeenCalledTimes(1);
+
+      connectLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+      expect(onConnectClick).toHaveBeenCalledTimes(1);
+      expect(invokeIpcMock).not.toHaveBeenCalled();
+      expect(openBrowserPanelMock).not.toHaveBeenCalled();
+      expect(showLinkActionMenuMock).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      issueLink.remove();
+      portalCard.remove();
+    }
   });
 });

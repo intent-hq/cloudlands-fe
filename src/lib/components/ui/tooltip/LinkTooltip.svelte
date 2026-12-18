@@ -89,6 +89,7 @@
       class:link-tooltip--card={cardPreview !== null}
       class:link-tooltip--below={placeBelow}
       class:link-tooltip--interactive={isInteractive}
+      data-link-tooltip=""
       style={tooltipStyle}
       role={isInteractive ? undefined : 'tooltip'}
       bind:offsetWidth={tooltipWidth}
@@ -158,13 +159,13 @@
     pointer-events: auto;
   }
 
-  /* Bridge the 8px gap to the link so moving the pointer onto the card keeps it open. */
+  /* Bridge the 8px gap (+1px dark border) without overlapping the hovered link. */
   :global(.link-tooltip--interactive::after) {
     content: '';
     position: absolute;
     left: 0;
     right: 0;
-    height: 12px;
+    height: 9px;
     top: 100%;
   }
 

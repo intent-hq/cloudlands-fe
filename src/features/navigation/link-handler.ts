@@ -902,6 +902,7 @@ export function createGlobalLinkClickHandler(
 ): () => void {
   const clickHandler = async (event: MouseEvent) => {
     const target = event.target as HTMLElement;
+    if (target.closest('[data-link-tooltip]')) return;
     const anchor = target.closest('a');
 
     if (anchor?.href) {
@@ -994,6 +995,7 @@ export function createLinkTooltipHandler(
 
   function handleMouseOver(event: MouseEvent) {
     const target = event.target as HTMLElement;
+    if (target.closest('[data-link-tooltip]')) return;
     const anchor = target.closest('a');
 
     if (
@@ -1023,6 +1025,7 @@ export function createLinkTooltipHandler(
 
   function handleMouseOut(event: MouseEvent) {
     const target = event.target as HTMLElement;
+    if (target.closest('[data-link-tooltip]')) return;
     const anchor = target.closest('a');
 
     if (anchor && anchor === currentAnchor) {
@@ -1035,7 +1038,9 @@ export function createLinkTooltipHandler(
     }
   }
 
-  function handleClick() {
+  function handleClick(event: MouseEvent) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('[data-link-tooltip]')) return;
     // Hide tooltip on any click
     if (currentAnchor) {
       currentAnchor = null;

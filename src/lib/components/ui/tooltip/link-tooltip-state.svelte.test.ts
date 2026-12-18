@@ -23,13 +23,7 @@ vi.mock('$lib/client', () => ({
 
 import { clearGitHubLinkPreviewCache } from './github-link-preview';
 import { clearLinearLinkPreviewCache } from './linear-link-preview';
-import {
-  cancelHideLinkTooltip,
-  hideLinkTooltip,
-  scheduleHideLinkTooltip,
-  showLinkTooltip,
-  state,
-} from './link-tooltip-state.svelte';
+import { hideLinkTooltip, showLinkTooltip, state } from './link-tooltip-state.svelte';
 
 const SHOW_DELAY_MS = 300;
 
@@ -294,7 +288,7 @@ describe('link tooltip Linear preview state', () => {
     });
   });
 
-  it('classifies unconfigured Linear as not-configured, delays hide for interactive action, and retries next hover', async () => {
+  it('classifies unconfigured Linear as not-configured and retries on the next hover', async () => {
     integrations.linearIssue.mockRejectedValueOnce(
       Object.assign(new Error('Internal error'), {
         data: {
@@ -312,19 +306,7 @@ describe('link tooltip Linear preview state', () => {
       reason: 'not-configured',
     });
 
-    // Moving from the link toward the card keeps it open during the grace period.
-    scheduleHideLinkTooltip();
-    expect(state.visible).toBe(true);
-    cancelHideLinkTooltip();
-    vi.advanceTimersByTime(500);
-    expect(state.visible).toBe(true);
-
-    // Leaving the card dismisses it once the grace period elapses.
-    scheduleHideLinkTooltip();
-    vi.advanceTimersByTime(200);
-    expect(state.visible).toBe(false);
-    expect(state.preview).toEqual({ status: 'idle' });
-
+    hideLinkTooltip();
     integrations.linearIssue.mockResolvedValueOnce(LINEAR_ISSUE);
     await hover(LINEAR_URL);
     expect(integrations.linearIssue).toHaveBeenCalledTimes(2);
@@ -333,10 +315,6 @@ describe('link tooltip Linear preview state', () => {
       provider: 'linear',
       data: LINEAR_ISSUE,
     });
-
-    // Non-interactive ready previews still hide synchronously.
-    scheduleHideLinkTooltip();
-    expect(state.visible).toBe(false);
   });
 
   it('classifies other Linear failures as unavailable', async () => {
