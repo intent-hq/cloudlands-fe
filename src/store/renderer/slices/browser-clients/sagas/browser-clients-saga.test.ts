@@ -23,8 +23,8 @@ vi.mock('$lib/client', () => ({
   appClient: {
     clients: { list: mocks.list, ownClientId: mocks.ownClientId },
     workspaces: {
-      getBrowserClient: mocks.getBrowserClient,
-      setBrowserClient: mocks.setBrowserClient,
+      getPrimaryClient: mocks.getBrowserClient,
+      setPrimaryClient: mocks.setBrowserClient,
     },
     browser: {
       navigateTab: mocks.navigateTab,
