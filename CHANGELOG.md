@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.484.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.484.0...v2.484.1) (2026-12-19)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.509 ([#6061](https://github.com/intent-hq/cloudlands-fe/issues/6061)) ([1072d90](https://github.com/intent-hq/cloudlands-fe/commit/1072d908e74f3f10ef2b7764130c473a89ed6eea))
+* **test:** keep ratchet-lint and verify-unit-selection independent of shifted clock ([#6056](https://github.com/intent-hq/cloudlands-fe/issues/6056)) ([2f7af31](https://github.com/intent-hq/cloudlands-fe/commit/2f7af3172c72c74ec14f898537563b012fd20a7e))
+
 ## [2.484.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.483.1...v2.484.0) (2026-12-19)
 
 
