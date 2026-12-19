@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 525a282f6f29eb16ed1e85f1e7e5c1fdfefb983d..bae5df0a9701bddaa0f15a0c57c8e190d644ee92 100644
+index 525a282..400e4bb 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -3238,7 +3238,10 @@ editHandlers.keydown = function (view, _event) {
@@ -14,8 +14,26 @@ index 525a282f6f29eb16ed1e85f1e7e5c1fdfefb983d..bae5df0a9701bddaa0f15a0c57c8e190
  };
  editHandlers.keyup = function (view, event) {
    if (event.keyCode == 16) view.input.shiftKey = false;
+@@ -3979,7 +3982,7 @@ function handleDrop(view, event, dragging) {
+   view.dispatch(tr.setMeta("uiEvent", "drop"));
+ }
+ handlers.focus = function (view) {
+-  view.input.lastFocus = Date.now();
++  var focusTime = view.input.lastFocus = Date.now();
+   if (!view.focused) {
+     view.domObserver.stopped(function () {
+       return view.dom.classList.add("ProseMirror-focused");
+@@ -3990,7 +3993,7 @@ handlers.focus = function (view) {
+       var startSel = view.domSel.range;
+       setTimeout(function () {
+         var curSel = view.domSel.readRange();
+-        if (curSel && startSel.eq(curSel)) view.domSel.sync();
++        if (curSel && startSel.eq(curSel) && view.input.lastFocus == focusTime) view.domSel.sync();
+       }, 20);
+     }
+   }
 diff --git a/dist/index.js b/dist/index.js
-index e591db2ab5ed9051ce2de8e015707f5f46507c90..e58de95e61de0ec78534fed93a2dfe9c87522360 100644
+index e591db2..9e32266 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -3383,8 +3383,10 @@ editHandlers.keydown = (view, _event) => {
@@ -30,3 +48,21 @@ index e591db2ab5ed9051ce2de8e015707f5f46507c90..e58de95e61de0ec78534fed93a2dfe9c
  };
  editHandlers.keyup = (view, event) => {
      if (event.keyCode == 16)
+@@ -4182,7 +4184,7 @@ function handleDrop(view, event, dragging) {
+     view.dispatch(tr.setMeta("uiEvent", "drop"));
+ }
+ handlers.focus = view => {
+-    view.input.lastFocus = Date.now();
++    let focusTime = view.input.lastFocus = Date.now();
+     if (!view.focused) {
+         view.domObserver.stopped(() => view.dom.classList.add("ProseMirror-focused"));
+         view.focused = true;
+@@ -4191,7 +4193,7 @@ handlers.focus = view => {
+             let startSel = view.domSel.range;
+             setTimeout(() => {
+                 let curSel = view.domSel.readRange();
+-                if (curSel && startSel.eq(curSel))
++                if (curSel && startSel.eq(curSel) && view.input.lastFocus == focusTime)
+                     view.domSel.sync();
+             }, 20);
+         }
