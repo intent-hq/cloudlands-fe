@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { matchesTrigger, readTriggerHeader } from '../../scripts/verify-changed-triggers.mjs';
 import ratchetLintGlobalSetup from './ratchet-lint-global-setup.js';
 import {
@@ -128,7 +128,7 @@ describe('ratchetLintCounts with a shared run directory', () => {
     const dir = makeDir();
     const { lock } = sharedLintPaths(dir, cwd);
     fs.writeFileSync(lock, '');
-    const old = new Date(Date.now() - 120_000);
+    const old = new Date(vi.getRealSystemTime() - 120_000);
     fs.utimesSync(lock, old, old);
     const { calls, lint } = countingLint();
 
@@ -137,6 +137,45 @@ describe('ratchetLintCounts with a shared run directory', () => {
     );
     expect(calls).toHaveLength(0);
   });
+
+  it.each([
+    { direction: 'forward', offsetMs: 20 * 60 * 60 * 1000 },
+    { direction: 'backward', offsetMs: -20 * 60 * 60 * 1000 },
+  ])(
+    'checks pidless lock age against the real clock when Date.now is shifted $direction',
+    async ({ offsetMs }) => {
+      const spy = vi.spyOn(Date, 'now').mockImplementation(() => vi.getRealSystemTime() + offsetMs);
+      try {
+        const freshDir = makeDir();
+        const fresh = sharedLintPaths(freshDir, cwd);
+        fs.writeFileSync(fresh.lock, '');
+        const { calls: freshCalls, lint: freshLint } = countingLint();
+        const pending = ratchetLintCounts(ruleA, {
+          cwd,
+          dir: freshDir,
+          lint: freshLint,
+          pollMs: 5,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        fs.writeFileSync(fresh.result, JSON.stringify({ counts: { [ruleA]: {} } }));
+        await expect(pending).resolves.toEqual({ [ruleA]: {} });
+        expect(freshCalls).toHaveLength(0);
+
+        const staleDir = makeDir();
+        const stale = sharedLintPaths(staleDir, cwd);
+        fs.writeFileSync(stale.lock, '');
+        const old = new Date(vi.getRealSystemTime() - 120_000);
+        fs.utimesSync(stale.lock, old, old);
+        const { calls: staleCalls, lint: staleLint } = countingLint();
+        await expect(
+          ratchetLintCounts(ruleA, { cwd, dir: staleDir, lint: staleLint, pollMs: 5 }),
+        ).rejects.toThrow(/exited without writing counts/);
+        expect(staleCalls).toHaveLength(0);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
 
   it('keeps results for different package roots apart', async () => {
     const dir = makeDir();

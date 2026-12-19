@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { inject } from 'vitest';
+import { inject, vi } from 'vitest';
 import { designSystemRules } from '../design-system/index.js';
 import { lintRuleFromRepoConfig } from './baseline-ratchet.js';
 import { RATCHET_LINT_DIR_KEY } from './ratchet-lint-global-setup.js';
@@ -67,6 +67,15 @@ function writeResult(file, payload) {
 // A lock that never got a pid this long after it was created belongs to a dead leader.
 const pidlessLockGraceMs = 30_000;
 
+// Lock mtimes come from the OS clock, not a shifted or faked `Date`.
+function realNowMs() {
+  try {
+    return vi.getRealSystemTime();
+  } catch {
+    return Date.now();
+  }
+}
+
 /** The pid of a leader that is gone, or `undefined` while it may still be linting. */
 function exitedLeader(lock) {
   let contents;
@@ -80,7 +89,7 @@ function exitedLeader(lock) {
   }
   const pid = Number.parseInt(contents, 10);
   if (!Number.isInteger(pid)) {
-    return Date.now() - stat.mtimeMs > pidlessLockGraceMs ? 'unknown' : undefined;
+    return realNowMs() - stat.mtimeMs > pidlessLockGraceMs ? 'unknown' : undefined;
   }
   try {
     process.kill(pid, 0);
