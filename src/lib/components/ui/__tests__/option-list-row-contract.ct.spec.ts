@@ -144,8 +144,17 @@ for (const theme of ['light', 'dark'] as const) {
       const viewport = page.locator('[data-combobox-viewport]');
       const row = page.getByRole('option', { name: 'Option 0' });
       await expectHighlight(row, listbox.locator('.bg-selected'));
+      await expect(row).toHaveAttribute('data-highlighted', '');
       expect(await viewport.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
-      await input.press('End');
+      // bits-ui 2.24.1 reserves Home/End for the input caret per WAI-ARIA; PageDown steps 10 rows.
+      for (let step = 0; step < 3; step += 1) {
+        await input.press('PageDown');
+      }
+      await expect(page.getByRole('option', { name: 'Option 29' })).toHaveAttribute(
+        'data-highlighted',
+        '',
+      );
+      await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
       await input.press('Enter');
       await expect(input).toHaveValue('Option 29');
       await expect(input).toBeFocused();
