@@ -1,0 +1,32 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 525a282f6f29eb16ed1e85f1e7e5c1fdfefb983d..bae5df0a9701bddaa0f15a0c57c8e190d644ee92 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -3238,7 +3238,10 @@ editHandlers.keydown = function (view, _event) {
+     return;
+   }
+   if (event.keyCode != 229) view.domObserver.forceFlush(true);
+-  if (dispatchKey(view, event) || captureKeyDown(view, event)) event.preventDefault();else setSelectionOrigin(view, "key");
++  if (dispatchKey(view, event) || captureKeyDown(view, event)) event.preventDefault();else {
++    view.input.lastFocus = 0;
++    setSelectionOrigin(view, "key");
++  }
+ };
+ editHandlers.keyup = function (view, event) {
+   if (event.keyCode == 16) view.input.shiftKey = false;
+diff --git a/dist/index.js b/dist/index.js
+index e591db2ab5ed9051ce2de8e015707f5f46507c90..e58de95e61de0ec78534fed93a2dfe9c87522360 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -3383,8 +3383,10 @@ editHandlers.keydown = (view, _event) => {
+         view.domObserver.forceFlush(true);
+     if (dispatchKey(view, event) || captureKeyDown(view, event))
+         event.preventDefault();
+-    else
++    else {
++        view.input.lastFocus = 0;
+         setSelectionOrigin(view, "key");
++    }
+ };
+ editHandlers.keyup = (view, event) => {
+     if (event.keyCode == 16)
