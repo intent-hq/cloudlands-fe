@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.484.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.483.1...v2.484.0) (2026-12-19)
+
+
+### 🚀 Features
+
+* **browser-clients:** migrate to workspace primary client RPCs with &lt;18.2 fallback ([#6051](https://github.com/intent-hq/cloudlands-fe/issues/6051)) ([603c9fb](https://github.com/intent-hq/cloudlands-fe/commit/603c9fbb8726f59e7c2535741126086792425d6a))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.508 ([#6059](https://github.com/intent-hq/cloudlands-fe/issues/6059)) ([27697fb](https://github.com/intent-hq/cloudlands-fe/commit/27697fb8fbdbb155fa85d1c5f831786f38809e82))
+
 ## [2.483.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.483.0...v2.483.1) (2026-12-18)
 
 
