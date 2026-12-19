@@ -10021,6 +10021,7 @@
   "settings_storage_confirmDelete_many": "Entfernt {count} ausgewählte Einträge ({size}) vom Datenträger. Aktive Arbeit und Git-Dateien sind geschützt.",
   "settings_storage_confirmCleanup_title": "Priorisierte Bereinigung jetzt ausführen?",
   "settings_storage_confirmCleanup_description": "Löscht berechtigte temporäre Verzeichnisse bis zu {size} in Prioritätsreihenfolge.",
+  "settings_storage_showing_capped": "{shown} von {total} Elementen angezeigt.",
   "settings_storage_protection_summary": "Automatisch geschützt: {dirtyCount} Workspaces mit lokaler Arbeit und {trackedCount} Git-verwaltete Verzeichnisse.",
   "settings_storage_history_title": "Letzte Bereinigungen ({count})",
   "settings_storage_history_meta": "{date}, {category}",

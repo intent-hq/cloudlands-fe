@@ -10021,6 +10021,7 @@
   "settings_storage_confirmDelete_many": "从磁盘删除所选的 {count} 项（{size}）。活跃工作和 Git 跟踪文件受保护。",
   "settings_storage_confirmCleanup_title": "立即执行优先级清理？",
   "settings_storage_confirmCleanup_description": "按优先级删除符合条件的临时目录，最多释放 {size}。",
+  "settings_storage_showing_capped": "已显示 {shown} / {total} 项。",
   "settings_storage_protection_summary": "已自动保护：{dirtyCount} 个含本地更改的工作区和 {trackedCount} 个 Git 跟踪目录。",
   "settings_storage_history_title": "最近清理记录（{count}）",
   "settings_storage_history_meta": "{date}，{category}",

@@ -10021,6 +10021,7 @@
   "settings_storage_confirmDelete_many": "디스크에서 선택한 {count}개 항목 ({size})을 삭제합니다. 활성 작업과 Git 추적 파일은 보호됩니다.",
   "settings_storage_confirmCleanup_title": "우선순위 정리를 지금 실행할까요?",
   "settings_storage_confirmCleanup_description": "대상 임시 디렉터리를 우선순위 순서대로 최대 {size}까지 삭제합니다.",
+  "settings_storage_showing_capped": "총 {total}개 중 {shown}개 표시 중.",
   "settings_storage_protection_summary": "자동 보호: 로컬 작업이 있는 워크스페이스 {dirtyCount}개, Git 추적 디렉터리 {trackedCount}개.",
   "settings_storage_history_title": "최근 정리 내역 ({count})",
   "settings_storage_history_meta": "{date}, {category}",

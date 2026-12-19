@@ -40,6 +40,7 @@
   import type { StorageStatusResponse } from '$lib/client/app-client';
   import type { SettingsFormValue } from '$store/renderer/slices/settings-events/settings-events-types';
   import {
+    storageCategoryChanged,
     storageDeleteRequested,
     storagePageClosed,
     storagePageOpened,
@@ -49,6 +50,7 @@
     type StorageRangeHours,
   } from '$store/renderer/slices/storage/storage-slice';
   import {
+    selectStorageCategory,
     selectStorageDeletingIds,
     selectStorageError,
     selectStorageLoading,
@@ -84,6 +86,7 @@
 
   const status$ = selectStorageStatus();
   const rangeHours$ = selectStorageRangeHours();
+  const category$ = selectStorageCategory();
   const loading$ = selectStorageLoading();
   const scanning$ = selectStorageScanning();
   const runningCleanup$ = selectStorageRunningCleanup();
@@ -91,7 +94,8 @@
   const error$ = selectStorageError();
 
   const initialSelection = untrack(() => previewSelection);
-  let selectedCategory = $state<string>(initialSelection?.category ?? 'all');
+  let previewCategory = $state<string>(initialSelection?.category ?? 'all');
+  const selectedCategory = $derived(previewStatus ? previewCategory : $category$);
   let searchQuery = $state(initialSelection?.search ?? '');
   let selectedIds = $state<Set<string>>(new Set(initialSelection?.ids));
   let historyOpen = $state(false);
@@ -253,6 +257,26 @@
     return Math.min(100, Math.max(0, Math.round((volume.usedBytes / volume.totalBytes) * 100)));
   });
 
+  const totalItemCount = $derived.by(() => {
+    const byCat = inventory?.byCategory ?? [];
+    if (byCat.length > 0) {
+      return byCat.reduce((sum, cat) => sum + cat.count, 0);
+    }
+    return inventory?.items.length ?? 0;
+  });
+
+  const totalCategoryItemCount = $derived.by(() => {
+    if (!inventory) return 0;
+    if (selectedCategory === 'all') return totalItemCount;
+    return inventory.byCategory.find((cat) => cat.category === selectedCategory)?.count ?? 0;
+  });
+
+  const loadedCategoryItemCount = $derived.by(() => {
+    const items = inventory?.items ?? [];
+    if (selectedCategory === 'all') return items.length;
+    return items.filter((item) => item.category === selectedCategory).length;
+  });
+
   const filteredItems = $derived.by(() => {
     const items = inventory?.items ?? [];
     return items.filter((item) => {
@@ -352,6 +376,15 @@
     appStore.dispatch(storageRangeChanged(hours));
   }
 
+  function handleCategoryChange(category: string) {
+    if (previewStatus) {
+      previewCategory = category;
+      return;
+    }
+    if (category === $category$) return;
+    appStore.dispatch(storageCategoryChanged(category));
+  }
+
   function handleScan() {
     appStore.dispatch(storageScanRequested(true));
   }
@@ -431,7 +464,7 @@
         <Button
           variant="destructive"
           size="compact"
-          disabled={$runningCleanup$ || (inventory?.items.length ?? 0) === 0}
+          disabled={$runningCleanup$ || totalItemCount === 0}
           onclick={handleRunCleanup}
         >
           <BroomIcon class="size-3.5" />
@@ -506,7 +539,7 @@
           </span>
           <span class="type-caption text-muted-foreground">
             {m.settings_storage_card_itemCount({
-              count: formatInteger(inventory.items.length),
+              count: formatInteger(totalItemCount),
               activeSize: formatBytesBinary(inventory.activeWorkspacesBytes),
             })}
           </span>
@@ -544,7 +577,7 @@
       <Button
         variant={selectedCategory === 'all' ? 'secondary' : 'ghost'}
         size="compact"
-        onclick={() => (selectedCategory = 'all')}
+        onclick={() => handleCategoryChange('all')}
       >
         {m.settings_storage_filter_all()}
       </Button>
@@ -552,7 +585,7 @@
         <Button
           variant={selectedCategory === cat.category ? 'secondary' : 'ghost'}
           size="compact"
-          onclick={() => (selectedCategory = cat.category)}
+          onclick={() => handleCategoryChange(cat.category)}
         >
           {m.settings_storage_filter_category({
             label: categoryLabel(cat.category),
@@ -705,12 +738,22 @@
     </div>
 
     {#if inventory}
-      <p class="type-caption text-muted-foreground">
-        {m.settings_storage_protection_summary({
-          dirtyCount: formatInteger(inventory.protectedDirtyCount),
-          trackedCount: formatInteger(inventory.protectedTrackedCount),
-        })}
-      </p>
+      <div class="flex flex-col gap-0.5 type-caption text-muted-foreground">
+        {#if totalCategoryItemCount > loadedCategoryItemCount && loadedCategoryItemCount > 0}
+          <p>
+            {m.settings_storage_showing_capped({
+              shown: formatInteger(loadedCategoryItemCount),
+              total: formatInteger(totalCategoryItemCount),
+            })}
+          </p>
+        {/if}
+        <p>
+          {m.settings_storage_protection_summary({
+            dirtyCount: formatInteger(inventory.protectedDirtyCount),
+            trackedCount: formatInteger(inventory.protectedTrackedCount),
+          })}
+        </p>
+      </div>
     {/if}
   </div>
 

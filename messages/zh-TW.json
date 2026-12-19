@@ -10021,6 +10021,7 @@
   "settings_storage_confirmDelete_many": "從磁碟刪除所選的 {count} 項（{size}）。活躍工作與 Git 追蹤檔案受保護。",
   "settings_storage_confirmCleanup_title": "立即執行優先清理？",
   "settings_storage_confirmCleanup_description": "依優先順序刪除符合條件的暫存目錄，最多釋放 {size}。",
+  "settings_storage_showing_capped": "已顯示 {shown} / {total} 項。",
   "settings_storage_protection_summary": "已自動保護：{dirtyCount} 個含本機變更的工作區與 {trackedCount} 個 Git 追蹤目錄。",
   "settings_storage_history_title": "最近清理紀錄（{count}）",
   "settings_storage_history_meta": "{date}，{category}",

@@ -43,6 +43,20 @@ describe('LiveStorageClient wire contract', () => {
     backendRequestMock.mockResolvedValueOnce({});
     await client.status();
     expect(backendRequestMock).toHaveBeenCalledWith('storage.status', {});
+
+    backendRequestMock.mockClear();
+    backendRequestMock.mockResolvedValueOnce({});
+    await client.status({ rangeHours: 24, category: 'build_artifact', limit: 200 });
+    expect(backendRequestMock).toHaveBeenCalledWith('storage.status', {
+      rangeHours: 24,
+      category: 'build_artifact',
+      limit: 200,
+    });
+
+    backendRequestMock.mockClear();
+    backendRequestMock.mockResolvedValueOnce({});
+    await client.status({ rangeHours: 24, category: 'all' });
+    expect(backendRequestMock).toHaveBeenCalledWith('storage.status', { rangeHours: 24 });
   });
 
   it('sends storage.scan, storage.delete, and storage.runCleanup with exact wire keys', async () => {
