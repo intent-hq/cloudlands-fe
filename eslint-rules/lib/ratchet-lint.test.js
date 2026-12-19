@@ -144,7 +144,7 @@ describe('ratchetLintCounts with a shared run directory', () => {
   ])(
     'checks pidless lock age against the real clock when Date.now is shifted $direction',
     async ({ offsetMs }) => {
-      const spy = vi.spyOn(Date, 'now').mockImplementation(() => vi.getRealSystemTime() + offsetMs);
+      vi.setSystemTime(new Date(vi.getRealSystemTime() + offsetMs));
       try {
         const freshDir = makeDir();
         const fresh = sharedLintPaths(freshDir, cwd);
@@ -172,7 +172,7 @@ describe('ratchetLintCounts with a shared run directory', () => {
         ).rejects.toThrow(/exited without writing counts/);
         expect(staleCalls).toHaveLength(0);
       } finally {
-        spy.mockRestore();
+        vi.useRealTimers();
       }
     },
   );

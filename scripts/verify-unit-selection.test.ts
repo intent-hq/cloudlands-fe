@@ -751,7 +751,7 @@ it('body', () => appendFileSync(${JSON.stringify(join(root, 'bodies.jsonl'))}, $
   ])(
     'caches related dependencies against real filesystem and child-process clocks when Date.now is shifted $direction',
     async ({ offsetMs }) => {
-      const spy = vi.spyOn(Date, 'now').mockImplementation(() => vi.getRealSystemTime() + offsetMs);
+      vi.setSystemTime(new Date(vi.getRealSystemTime() + offsetMs));
       try {
         const { root } = fixture();
         const past = new Date(vi.getRealSystemTime() - 10_000);
@@ -773,7 +773,7 @@ it('body', () => appendFileSync(${JSON.stringify(join(root, 'bodies.jsonl'))}, $
         expect(cached.writtenAt).toBeLessThanOrEqual(afterScan);
         expect(cached.files[join(root, 'related.test.ts')]).toBeDefined();
       } finally {
-        spy.mockRestore();
+        vi.useRealTimers();
       }
     },
   );
