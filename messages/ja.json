@@ -290,6 +290,8 @@
   "browser_embedded_refresh_tooltip": "更新",
   "browser_embedded_resolveFailed_error": "リモートデーモンのホスト上でこの URL に到達できません",
   "browser_embedded_screenshotCopied_label": "スクリーンショットをクリップボードにコピーしました",
+  "browser_embedded_annotate_label": "注釈を追加",
+  "browser_embedded_sendToChat_label": "チャットに送信",
   "browser_embedded_screenshotFailed_error": "スクリーンショットを取得できませんでした",
   "browser_embedded_selectElement_ariaLabel": "ページから要素を選択",
   "browser_embedded_selectElement_tooltip": "要素を選択",

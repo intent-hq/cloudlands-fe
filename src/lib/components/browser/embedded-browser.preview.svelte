@@ -2,6 +2,7 @@
   import { definePreview } from '$lib/component-catalog/preview-definition';
 
   interface Props {
+    annotate?: boolean;
     loading?: boolean;
     brokenFavicon?: boolean;
     error?: 'connection' | 'long' | 'closed';
@@ -16,6 +17,7 @@
     defaultState: 'ready',
     states: {
       ready: { props: {} },
+      annotate: { props: { annotate: true } },
       loading: { props: { loading: true } },
       'broken-favicon': { props: { brokenFavicon: true } },
       'load-error': { props: { error: 'connection' } },
@@ -35,6 +37,7 @@
 
   let {
     loading = false,
+    annotate = false,
     brokenFavicon = false,
     error,
     showDetails = false,
@@ -47,6 +50,7 @@
 
   onMount(() => {
     let disposed = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
     // A guest's daemon.localhost alias resolves through main; the fixture
     // answers like main does for each refusal so the real copy renders.
     const refusal = guestRefusal;
@@ -61,15 +65,44 @@
       : null;
     void tick().then(async () => {
       if (disposed) return;
-      const webview = root.querySelector('webview');
+      const webview = root.querySelector<HTMLElement>('webview');
       if (!webview) throw new Error('Embedded browser fixture webview missing');
-      // The only native src is about:blank. No tabId, registration, transport, or remote page.
+      // The only native src is about:blank.
       // Fake guest events exercise the production toolbar without live browsing.
       let currentUrl =
         error === 'connection' ? 'http://localhost:5173' : 'https://example.invalid/docs';
       let guestClosed = false;
       const emit = (type: string, fields: Record<string, unknown> = {}) =>
         webview.dispatchEvent(Object.assign(new Event(type), fields));
+      if (annotate) {
+        webview.style.display = 'block';
+        const canvas = document.createElement('canvas');
+        canvas.className = 'block h-full w-full';
+        webview.append(canvas);
+        let captures = 0;
+        root.dataset.captures = '0';
+        let seconds = 0;
+        const paint = () => {
+          canvas.width = webview.clientWidth;
+          canvas.height = webview.clientHeight;
+          const ctx = canvas.getContext('2d')!;
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = '#202124';
+          ctx.font = 'bold 28px sans-serif';
+          ctx.fillText('Live preview', 32, 76);
+          ctx.font = '18px sans-serif';
+          ctx.fillText(`Elapsed time: ${seconds++}s`, 32, 120);
+        };
+        paint();
+        timer = setInterval(paint, 1000);
+        Object.assign(webview, {
+          capturePage: async () => {
+            root.dataset.captures = String(++captures);
+            return canvas;
+          },
+        });
+      }
       Object.assign(webview, {
         getWebContentsId: () => 1,
         getURL: () => {
@@ -95,6 +128,10 @@
       emit('did-navigate', { url: currentUrl });
       if (error !== 'connection') emit('page-title-updated', { title: 'Example docs' });
       emit('dom-ready');
+      if (annotate) {
+        await tick();
+        root.querySelector<HTMLButtonElement>('[data-browser-annotate]')?.click();
+      }
       if (brokenFavicon) {
         emit('page-favicon-updated', { favicons: ['data:image/png;base64,broken'] });
       }
@@ -138,14 +175,23 @@
     });
     return () => {
       disposed = true;
+      clearInterval(timer);
       restoreResolve?.();
     };
   });
 </script>
 
 <section class="grid w-full gap-3" bind:this={root} data-embedded-browser-fixture={ready}>
-  <div class="overflow-hidden rounded-lg border border-border {error === 'long' ? 'h-48' : 'h-80'}">
+  <div
+    class="overflow-hidden rounded-lg border border-border {annotate
+      ? 'h-140'
+      : error === 'long'
+        ? 'h-48'
+        : 'h-80'}"
+  >
     <EmbeddedBrowser
+      tabId={annotate ? 'preview-tab' : undefined}
+      ownerAgentId="preview-agent"
       {url}
       workspaceId="preview-browser-address"
       onNavigate={(next) => (url = next)}
