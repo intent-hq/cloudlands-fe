@@ -1575,6 +1575,24 @@ function handleAgentRenamedEvent(event: WorkspaceEvent): void {
 }
 
 /** Apply self-sufficient metadata mutations; keep scoped reads for partial invalidations. */
+/**
+ * The daemon seen marker only moves forward (§5.5), so a push naming a loaded
+ * message older than the current marker is a late echo of an earlier
+ * `agent.markSeen` and must not move an optimistic newer marker back.
+ */
+function isOlderLoadedMarker(
+  session: { metadata?: { lastSeenMessageId?: unknown }; messages?: readonly { id?: unknown }[] },
+  incoming: string,
+): boolean {
+  const current = session.metadata?.lastSeenMessageId;
+  if (typeof current !== 'string' || current === incoming) return false;
+  const messages = session.messages ?? [];
+  const currentIdx = messages.findIndex((m) => m.id === current);
+  if (currentIdx === -1) return false;
+  const incomingIdx = messages.findIndex((m) => m.id === incoming);
+  return incomingIdx !== -1 && incomingIdx < currentIdx;
+}
+
 function projectAgentMetadata(
   event: WorkspaceEvent,
   agentId: string,
@@ -1592,8 +1610,9 @@ function projectAgentMetadata(
     'lastSeenMessageId',
   ]) {
     if (typeof data[key] === 'string') {
-      metadataPatch[key] = { op: 'set', value: data[key] };
       consumed.add(key);
+      if (key === 'lastSeenMessageId' && isOlderLoadedMarker(session, data[key])) continue;
+      metadataPatch[key] = { op: 'set', value: data[key] };
     }
   }
   if (

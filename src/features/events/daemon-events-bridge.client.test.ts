@@ -3806,6 +3806,59 @@ describe('daemonEventsBridge (queue wire contract — agent:queue:updated → re
     expect(refreshAgentSessionAfterEventSpy).not.toHaveBeenCalled();
   });
 
+  describe('agent:updated lastSeenMessageId is forward-only', () => {
+    const row = (id: string, role: 'user' | 'assistant'): AgentMessage =>
+      ({
+        id,
+        role,
+        timestamp: '2026-01-02T00:00:00.000Z',
+        contentBlocks: [],
+      }) as unknown as AgentMessage;
+
+    async function seedMarker(marker: string): Promise<(data: Record<string, unknown>) => void> {
+      await primeBridge();
+      const handler = capturedHandlers[0]!;
+      appStore.dispatch(
+        replaceMessages(AGENT, [row('m1', 'user'), row('m2', 'assistant'), row('m3', 'assistant')]),
+      );
+      appStore.dispatch(
+        updateSession(AGENT, {
+          metadataPatch: { lastSeenMessageId: { op: 'set', value: marker } },
+        }),
+      );
+      return (data) => handler(notification('agent:updated', { agentId: AGENT, ...data }));
+    }
+
+    const marker = () => appStore.state.agentSessions.byAgentId[AGENT]?.metadata?.lastSeenMessageId;
+
+    it('ignores a late push naming an older loaded message', async () => {
+      const send = await seedMarker('m3');
+      send({ lastSeenMessageId: 'm2' });
+      expect(marker()).toBe('m3');
+    });
+
+    it('applies a push naming a newer loaded message', async () => {
+      const send = await seedMarker('m2');
+      send({ lastSeenMessageId: 'm3' });
+      expect(marker()).toBe('m3');
+    });
+
+    it('applies a push naming a message outside the loaded transcript', async () => {
+      const send = await seedMarker('m3');
+      send({ lastSeenMessageId: 'm9-not-loaded' });
+      expect(marker()).toBe('m9-not-loaded');
+    });
+
+    it('still applies the other fields of a push whose marker is ignored', async () => {
+      const send = await seedMarker('m3');
+      send({ lastSeenMessageId: 'm1', pendingQuestionsMessageId: 'q1' });
+      expect(marker()).toBe('m3');
+      expect(
+        appStore.state.agentSessions.byAgentId[AGENT]?.metadata?.pendingQuestionsMessageId,
+      ).toBe('q1');
+    });
+  });
+
   it('preserves portable queue projections through the real event bridge and scoped store replacement', async () => {
     await primeBridge();
     const author = {
