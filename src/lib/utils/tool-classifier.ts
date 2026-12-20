@@ -125,9 +125,20 @@ const CLEAN_SUFFIXES_TO_STRIP = [
 
 const RUN_RAW_MCP_TITLE_RE = /^(?:run(?:ning)?\s+)?(mcp(?:__|\.|_(?!_)[^_\s]+_)\S+?)\??$/i;
 
+// Claude Code titles MCP calls "<server>: <tool>" (e.g. "workspace-mcp: workspace_api").
+// Require an identifier-like tool with an underscore, or an *mcp server, so prose
+// titles such as "sub-agent-explore: go" stay readable.
+const SERVER_COLON_MCP_TITLE_RE = /^([A-Za-z0-9][\w.-]*):\s+([A-Za-z_][\w.-]*)$/;
+
 function unwrapRunMcpTitle(name: string): string {
-  const match = name.trim().match(RUN_RAW_MCP_TITLE_RE);
-  return match ? match[1] : name;
+  const trimmed = name.trim();
+  const match = trimmed.match(RUN_RAW_MCP_TITLE_RE);
+  if (match) return match[1];
+  const colon = trimmed.match(SERVER_COLON_MCP_TITLE_RE);
+  if (colon && (colon[2].includes('_') || /mcp$/i.test(colon[1]))) {
+    return `mcp__${colon[1]}__${colon[2]}`;
+  }
+  return name;
 }
 
 /**
