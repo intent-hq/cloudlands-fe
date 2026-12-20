@@ -4364,6 +4364,7 @@
   "navigation_linkActionMenu_openInApp_label": "앱에서 열기",
   "navigation_linkActionMenu_openInBrowser_label": "브라우저에서 열기",
   "navigation_linkActionMenu_openInOriginalWorkspace_label": "원래 워크스페이스에서 열기",
+  "navigation_linkActionMenu_rememberChoice_label": "내 선택 기억",
   "navigation_linkActionMenu_startWorkspaceIssue_label": "이슈 #{number}에서 새 작업 공간 시작",
   "navigation_linkActionMenu_startWorkspaceLinearIssue_label": "{identifier}에서 새 작업 공간 시작",
   "navigation_linkActionMenu_startWorkspacePr_label": "PR #{number}에서 새 작업 공간 시작",

@@ -4364,6 +4364,7 @@
   "navigation_linkActionMenu_openInApp_label": "Ouvrir dans l'application",
   "navigation_linkActionMenu_openInBrowser_label": "Ouvrir dans le navigateur",
   "navigation_linkActionMenu_openInOriginalWorkspace_label": "Ouvrir dans l'espace de travail d'origine",
+  "navigation_linkActionMenu_rememberChoice_label": "Mémoriser mon choix",
   "navigation_linkActionMenu_startWorkspaceIssue_label": "Démarrer un nouvel espace de travail depuis l'issue #{number}",
   "navigation_linkActionMenu_startWorkspaceLinearIssue_label": "Démarrer un nouvel espace de travail depuis {identifier}",
   "navigation_linkActionMenu_startWorkspacePr_label": "Démarrer un nouvel espace de travail depuis la PR #{number}",

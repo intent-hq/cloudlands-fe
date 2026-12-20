@@ -4364,6 +4364,7 @@
   "navigation_linkActionMenu_openInApp_label": "アプリ内で開く",
   "navigation_linkActionMenu_openInBrowser_label": "ブラウザーで開く",
   "navigation_linkActionMenu_openInOriginalWorkspace_label": "元のワークスペースで開く",
+  "navigation_linkActionMenu_rememberChoice_label": "この選択を記憶する",
   "navigation_linkActionMenu_startWorkspaceIssue_label": "Issue #{number} から新規ワークスペースを開始",
   "navigation_linkActionMenu_startWorkspaceLinearIssue_label": "{identifier} から新規ワークスペースを開始",
   "navigation_linkActionMenu_startWorkspacePr_label": "PR #{number} から新規ワークスペースを開始",
