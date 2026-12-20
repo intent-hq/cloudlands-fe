@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.485.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.485.3...v2.485.4) (2026-12-20)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** stop spurious New messages divider jumps on agent return ([#6076](https://github.com/intent-hq/cloudlands-fe/issues/6076)) ([e39d3fb](https://github.com/intent-hq/cloudlands-fe/commit/e39d3fb39f836f85d1388622b37d1fe8d5b07d36))
+
 ## [2.485.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.485.2...v2.485.3) (2026-12-20)
 
 
