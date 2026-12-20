@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.485.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.484.3...v2.485.0) (2026-12-20)
+
+
+### 🚀 Features
+
+* **chat:** open the script from a script monitor wake card ([#6067](https://github.com/intent-hq/cloudlands-fe/issues/6067)) ([65a1e51](https://github.com/intent-hq/cloudlands-fe/commit/65a1e51549e392d57da8d2a5b6240c8e1a0ffdd3))
+* **chat:** show a script wake card's script in the bottom bar ([#6071](https://github.com/intent-hq/cloudlands-fe/issues/6071)) ([969776a](https://github.com/intent-hq/cloudlands-fe/commit/969776a6cd5762da3797a775991217284db53f16))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.510 ([#6073](https://github.com/intent-hq/cloudlands-fe/issues/6073)) ([25d21d0](https://github.com/intent-hq/cloudlands-fe/commit/25d21d02eed11bb7c1e48c97d3af41b8c66d319c))
+
 ## [2.484.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.484.2...v2.484.3) (2026-12-20)
 
 
