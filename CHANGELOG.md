@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.484.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.484.2...v2.484.3) (2026-12-20)
+
+
+### 🐛 Bug Fixes
+
+* **scripts:** open a remote agent's run from its script monitor ([#6063](https://github.com/intent-hq/cloudlands-fe/issues/6063)) ([5896a86](https://github.com/intent-hq/cloudlands-fe/commit/5896a863d865c35048c425bd0771c59b843dded2))
+
 ## [2.484.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.484.1...v2.484.2) (2026-12-20)
 
 
