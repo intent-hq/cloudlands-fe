@@ -31,6 +31,7 @@
     getPrMonitorWakeUrl,
   } from '$lib/utils/pr-monitor-wake-attribution';
   import type { AutomatedWakePresentation } from './automated-wake-presentation';
+  import { openMonitoredScript } from '$features/script-monitor/open-monitored-script';
   import {
     SUBSCRIPTION_CHEVRON_CLASS,
     SUBSCRIPTION_CHEVRON_SIZE_CLASS,
@@ -135,6 +136,17 @@
       });
   }
 
+  function openScript(event: MouseEvent) {
+    if (presentation.kind !== 'script') return;
+    event.stopPropagation();
+    if (onPinnedActivate) {
+      onPinnedActivate();
+      return;
+    }
+    const { workspaceId, scriptId, scriptName, remoteAgentId } = presentation.attribution;
+    void openMonitoredScript(workspaceId, scriptId, scriptName, 'pane', remoteAgentId);
+  }
+
   function handleRowClick(event: MouseEvent) {
     // Sibling buttons (PR chip, chevron toggle) own their own clicks.
     if ((event.target as HTMLElement | null)?.closest('button')) return;
@@ -215,11 +227,20 @@
         {presentation.attribution.displayName}
       </span>
     {:else if presentation.kind === 'script'}
-      <span
-        class="{subtle && !plain ? 'font-medium' : ''} min-w-0 truncate text-muted-foreground"
-        use:truncatedTitle={presentation.attribution.scriptName}
-        >{presentation.attribution.scriptName}</span
+      <Button
+        type="button"
+        variant="plain"
+        class="{subtle && !plain
+          ? 'type-caption font-medium'
+          : 'type-body font-normal'} h-auto! min-w-0 max-w-full justify-start overflow-hidden whitespace-nowrap p-0! text-left font-inherit text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        data-testid="script-monitor-wake-open"
+        title={onPinnedActivate
+          ? m.chat_stickyMessageHeader_scrollToPrevious_title()
+          : m.workspace_shell_showInPanel_tooltip()}
+        onclick={openScript}
       >
+        <span class="min-w-0 truncate">{presentation.attribution.scriptName}</span>
+      </Button>
     {:else}
       {@const chipLabel = getPrMonitorWakeChipLabel(presentation.attribution, workspaceRepo)}
       <Button
