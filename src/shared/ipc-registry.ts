@@ -531,7 +531,7 @@ export const IPC_CHANNELS = {
     UPDATE_DOCK_PLACEMENT: 'window:update-dock-placement',
     // Dock right-click: main pops a native menu (move, hide) over the dock window.
     SHOW_DOCK_MENU: 'window:show-dock-menu',
-    SHOW_APPLICATION_MENU: 'window:show-application-menu',
+    SHOW_APPLICATION_MENU: forwarded('window:show-application-menu', none),
     // Dock header double-click: main brings Intent forward as it was, like a click
     // on the app icon (focus the last window, or restore the saved session) → { activated }.
     ACTIVATE_APP: 'window:activate-app',
