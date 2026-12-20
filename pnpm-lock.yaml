@@ -29,6 +29,9 @@ patchedDependencies:
   playwright-core@1.58.2:
     hash: caa2ef4ff2713cfcca71af2bc50d749d7f9d02c4cf79c6161183692cfac6add6
     path: patches/playwright-core@1.58.2.patch
+  prosemirror-view:
+    hash: 2b074a8927c105f8549412fd6924aa6e528695fab0f2bd58d1dcf5f864587196
+    path: patches/prosemirror-view@1.44.4.patch
   svelte:
     hash: aab689e0c363a70d3fa1a6b210c3c90f22937af893e1c92ad7f47edc79920642
     path: patches/svelte@5.60.0.patch
@@ -7874,7 +7877,7 @@ snapshots:
       prosemirror-state: 1.4.4
       prosemirror-tables: 1.8.5
       prosemirror-transform: 1.13.0
-      prosemirror-view: 1.44.4
+      prosemirror-view: 1.44.4(patch_hash=2b074a8927c105f8549412fd6924aa6e528695fab0f2bd58d1dcf5f864587196)
 
   '@tiptap/starter-kit@3.35.2':
     dependencies:
@@ -10751,20 +10754,20 @@ snapshots:
     dependencies:
       prosemirror-state: 1.4.4
       prosemirror-transform: 1.13.0
-      prosemirror-view: 1.44.4
+      prosemirror-view: 1.44.4(patch_hash=2b074a8927c105f8549412fd6924aa6e528695fab0f2bd58d1dcf5f864587196)
 
   prosemirror-gapcursor@1.4.1:
     dependencies:
       prosemirror-keymap: 1.2.3
       prosemirror-model: 1.25.13
       prosemirror-state: 1.4.4
-      prosemirror-view: 1.44.4
+      prosemirror-view: 1.44.4(patch_hash=2b074a8927c105f8549412fd6924aa6e528695fab0f2bd58d1dcf5f864587196)
 
   prosemirror-history@1.5.3:
     dependencies:
       prosemirror-state: 1.4.4
       prosemirror-transform: 1.13.0
-      prosemirror-view: 1.44.4
+      prosemirror-view: 1.44.4(patch_hash=2b074a8927c105f8549412fd6924aa6e528695fab0f2bd58d1dcf5f864587196)
       rope-sequence: 1.3.4
 
   prosemirror-inputrules@1.7.0:
@@ -10791,7 +10794,7 @@ snapshots:
     dependencies:
       prosemirror-model: 1.25.13
       prosemirror-transform: 1.13.0
-      prosemirror-view: 1.44.4
+      prosemirror-view: 1.44.4(patch_hash=2b074a8927c105f8549412fd6924aa6e528695fab0f2bd58d1dcf5f864587196)
 
   prosemirror-tables@1.8.5:
     dependencies:
@@ -10799,13 +10802,13 @@ snapshots:
       prosemirror-model: 1.25.13
       prosemirror-state: 1.4.4
       prosemirror-transform: 1.13.0
-      prosemirror-view: 1.44.4
+      prosemirror-view: 1.44.4(patch_hash=2b074a8927c105f8549412fd6924aa6e528695fab0f2bd58d1dcf5f864587196)
 
   prosemirror-transform@1.13.0:
     dependencies:
       prosemirror-model: 1.25.13
 
-  prosemirror-view@1.44.4:
+  prosemirror-view@1.44.4(patch_hash=2b074a8927c105f8549412fd6924aa6e528695fab0f2bd58d1dcf5f864587196):
     dependencies:
       prosemirror-model: 1.25.13
       prosemirror-state: 1.4.4
