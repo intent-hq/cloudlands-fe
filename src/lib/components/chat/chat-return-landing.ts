@@ -147,6 +147,10 @@ export function createChatReturnLandingState(input: CreateChatReturnLandingInput
   let landing: ChatReturnLanding | null = null;
   let nextLandingId = 1;
   let shouldFollowBottom = input.cachedScroll?.shouldFollowBottom ?? true;
+  // A remount into a latched divider session already landed on that divider.
+  const dividerEntryScrollApplied =
+    input.cachedScroll !== undefined &&
+    (input.dividerSessionInStore as { anchorId?: string | null } | null)?.anchorId != null;
 
   if (input.isActive && input.transcriptHydratedOnce) {
     const kind = classifyChatReturn({
@@ -180,7 +184,7 @@ export function createChatReturnLandingState(input: CreateChatReturnLandingInput
       initialMountedAgentId: input.agentId,
       retainedTranscriptAgentId,
       latchedDividerSessionAgentId: null,
-      dividerEntryScrollApplied: false,
+      dividerEntryScrollApplied,
       deactivatedAt: null,
       deactivatedScroll: undefined,
       landing,

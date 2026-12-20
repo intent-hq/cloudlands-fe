@@ -235,6 +235,151 @@ describe('chat return-landing state machine', () => {
       ).toBe('restore-cached');
     });
 
+    it('suppresses divider entry scroll on tab remount when the user left following the bottom', () => {
+      const init = createChatReturnLandingState({
+        isActive: true,
+        agentId: AGENT_A,
+        transcriptHydratedOnce: true,
+        hasTranscriptContent: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: false,
+        dividerSessionInStore: { anchorId: 'm-old' },
+        cachedScroll: { scrollTop: 5000, shouldFollowBottom: true },
+      });
+
+      expect(init.shouldFollowBottom).toBe(true);
+      expect(init.state.dividerEntryScrollApplied).toBe(true);
+      expect(init.state.landing).toMatchObject({
+        kind: 'tab',
+        path: 'remount',
+        retained: false,
+        phase: 'awaiting-reveal',
+      });
+
+      expect(
+        evaluateDividerEntryScroll(init.state, {
+          initialHistoryComplete: true,
+          anchorId: 'm-old',
+          hasCachedScrollRestore: false,
+          shouldFollowBottom: init.shouldFollowBottom,
+          showSearch: false,
+        }).shouldScroll,
+      ).toBe(false);
+
+      expect(
+        decideNewMessagesScroll(init.state, {
+          isFirstMessage: true,
+          shouldFollowBottom: init.shouldFollowBottom,
+          initialHistoryPending: false,
+          hasPendingCachedScrollRestore: false,
+          hasUnreadEntryHold: false,
+          newMessagesDividerAnchorId: 'm-old',
+        }),
+      ).toMatchObject({ action: 'follow-bottom', enableFollow: true });
+
+      const revealed = stepReturnLandingReveal(init.state, {
+        isActive: true,
+        agentId: AGENT_A,
+        hasContainer: true,
+        hasTranscriptContent: true,
+        switchBackRevealPending: false,
+        awaitingSwitchBack: false,
+        snapshotPresent: true,
+        historyPending: false,
+        hydration: 'settled',
+        dividerSessionInSelector: { anchorId: 'm-old' },
+        dividerSessionInStore: { anchorId: 'm-old' },
+      });
+      expect(revealed.revealed).toBe(true);
+      expect(
+        resolveRevealedReturnLanding(revealed.state, revealed.landing!.id, {
+          newMessagesDividerAnchorId: 'm-old',
+          showSearch: false,
+          transcriptDetached: false,
+        }).action,
+      ).toBe('apply-landing');
+    });
+
+    it('still follows the bottom on tab remount when the latched divider session has no anchor', () => {
+      const init = createChatReturnLandingState({
+        isActive: true,
+        agentId: AGENT_A,
+        transcriptHydratedOnce: true,
+        hasTranscriptContent: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: false,
+        dividerSessionInStore: { anchorId: null },
+        cachedScroll: { scrollTop: 5000, shouldFollowBottom: true },
+      });
+
+      expect(init.state.dividerEntryScrollApplied).toBe(false);
+      expect(
+        decideInitialScroll(init.state, {
+          isActive: true,
+          hasContainer: true,
+          hasTranscriptContent: true,
+          transcriptSettledEmpty: false,
+          hasCachedScrollRestore: false,
+          hasUnreadEntryHold: false,
+          hasCachedUnreadAnchor: false,
+          transcriptDetached: false,
+          newMessagesDividerAnchorId: null,
+        }),
+      ).toBe('follow-bottom');
+    });
+
+    it('keeps divider entry scroll armed when cached scroll exists but the divider session ended (e.g. chief reopen)', () => {
+      const init = createChatReturnLandingState({
+        isActive: true,
+        agentId: AGENT_A,
+        transcriptHydratedOnce: true,
+        hasTranscriptContent: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: false,
+        dividerSessionInStore: null,
+        cachedScroll: { scrollTop: 5000, shouldFollowBottom: true },
+      });
+
+      expect(init.state.dividerEntryScrollApplied).toBe(false);
+      expect(
+        evaluateDividerEntryScroll(init.state, {
+          initialHistoryComplete: true,
+          anchorId: 'm-new-unread',
+          hasCachedScrollRestore: false,
+          shouldFollowBottom: init.shouldFollowBottom,
+          showSearch: false,
+        }),
+      ).toMatchObject({ shouldScroll: true, anchorId: 'm-new-unread' });
+    });
+
+    it('preserves suppressed divider entry scroll across an initially inactive tab remount until activation', () => {
+      const init = createChatReturnLandingState({
+        isActive: false,
+        agentId: AGENT_A,
+        transcriptHydratedOnce: true,
+        hasTranscriptContent: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: false,
+        dividerSessionInStore: { anchorId: 'm-old' },
+        cachedScroll: { scrollTop: 5000, shouldFollowBottom: true },
+      });
+      expect(init.state.dividerEntryScrollApplied).toBe(true);
+
+      const activated = activateChatReturnLanding(init.state, {
+        agentId: AGENT_A,
+        hasTranscriptContent: true,
+        transcriptHydratedOnce: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: true,
+        hasMountCachedScroll: true,
+        dividerSessionInStore: { anchorId: 'm-old' },
+        transcriptDetached: false,
+        now: 1000,
+      });
+      expect(activated.state.landing?.kind).toBe('tab');
+      expect(activated.state.dividerEntryScrollApplied).toBe(true);
+    });
+
     it('does not retain transcript when awaitingSwitchBackSnapshot is already armed at mount', () => {
       const init = mountRetainedWorkspaceRemount({ awaitingSwitchBackSnapshot: true });
       expect(init.state.retainedTranscriptAgentId).toBeNull();
