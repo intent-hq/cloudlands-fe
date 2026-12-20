@@ -54,12 +54,22 @@ vi.mock('$store/renderer/store', async () => {
     await import('$store/renderer/utils/test-helpers/store-mock');
   const { initialState, providerCatalogLoaded, providerCatalogReducer } =
     await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
-  const { MOCK_CURSOR_PROVIDER, MOCK_DSH_PROVIDER, MOCK_PROVIDER_CATALOG } =
-    await import('../../../test/fixtures/provider-catalog.fixture');
+  const {
+    MOCK_CURSOR_PROVIDER,
+    MOCK_DSH_PROVIDER,
+    MOCK_PROVIDER_CATALOG,
+    MOCK_RETIRED_CORTEX_PROVIDER,
+  } = await import('../../../test/fixtures/provider-catalog.fixture');
+  // Hydrated as an older daemon would: its catalog still lists the retired Cortex.
   const providerCatalog = providerCatalogReducer(
     initialState,
     providerCatalogLoaded({
-      providers: [...MOCK_PROVIDER_CATALOG.providers, MOCK_CURSOR_PROVIDER, MOCK_DSH_PROVIDER],
+      providers: [
+        ...MOCK_PROVIDER_CATALOG.providers,
+        MOCK_CURSOR_PROVIDER,
+        MOCK_DSH_PROVIDER,
+        MOCK_RETIRED_CORTEX_PROVIDER,
+      ],
     }),
   );
   return createAppStoreMockModule({ state: () => ({ ...authority.state, providerCatalog }) });
@@ -1821,7 +1831,7 @@ describe('provider-status-bridge-seeder', () => {
       });
     });
 
-    it('rejects the removed cortex provider without probing its binary', async () => {
+    it('rejects the retired cortex provider an older daemon still lists, without probing it', async () => {
       routeDaemon({
         'host.findBinary': { available: true, path: '/usr/local/bin/cortex' },
       });

@@ -126,6 +126,20 @@ export const MOCK_CURSOR_PROVIDER: ProviderCatalogEntry = {
   visible: true,
 };
 
+/**
+ * The retired Cortex row as an older daemon still serves it (with its enable
+ * env var set, so visible). The FE must never offer or check it.
+ */
+export const MOCK_RETIRED_CORTEX_PROVIDER: ProviderCatalogEntry = {
+  id: 'cortex',
+  displayName: 'Snowflake Cortex',
+  shortName: 'Cortex',
+  command: 'cortex-acp',
+  canBeDisabled: true,
+  requiresEnvVar: 'INTENTD_ENABLE_CORTEX',
+  visible: true,
+};
+
 /** Mocked DeepSeek Harness catalog row, as the daemon registry serves it. */
 export const MOCK_DSH_PROVIDER: ProviderCatalogEntry = {
   id: 'dsh',

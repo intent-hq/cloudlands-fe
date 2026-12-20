@@ -45,9 +45,11 @@ const cursorStatus = { available: true, authenticated: true };
 async function buildState({
   cursorEnabled,
   cursor = cursorStatus,
+  retiredCortex = false,
 }: {
   cursorEnabled: boolean;
   cursor?: object;
+  retiredCortex?: boolean;
 }) {
   const { initialState: specialistsInitialState } =
     await import('$store/renderer/slices/specialists/specialists-slice');
@@ -62,7 +64,7 @@ async function buildState({
     providerCatalogLoaded,
     providerCatalogReducer,
   } = await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
-  const { MOCK_CURSOR_PROVIDER, MOCK_PROVIDER_CATALOG } =
+  const { MOCK_CURSOR_PROVIDER, MOCK_PROVIDER_CATALOG, MOCK_RETIRED_CORTEX_PROVIDER } =
     await import('../../../test/fixtures/provider-catalog.fixture');
   const { initialState: daemonHealthInitialState } =
     await import('$store/renderer/slices/daemon-health/daemon-health-slice');
@@ -75,7 +77,11 @@ async function buildState({
       providerCatalog: providerCatalogReducer(
         providerCatalogInitialState,
         providerCatalogLoaded({
-          providers: [...MOCK_PROVIDER_CATALOG.providers, MOCK_CURSOR_PROVIDER],
+          providers: [
+            ...MOCK_PROVIDER_CATALOG.providers,
+            MOCK_CURSOR_PROVIDER,
+            ...(retiredCortex ? [MOCK_RETIRED_CORTEX_PROVIDER] : []),
+          ],
         }),
       ),
       providerSettings: {
@@ -93,6 +99,7 @@ async function buildState({
         providerStatusMap: {
           codex: { available: true, authenticated: true },
           cursor,
+          ...(retiredCortex ? { cortex: { available: true } } : {}),
         },
         providerLoadingMap: { codex: false, cursor: false },
         providerUserInfoLoadingMap: {},
@@ -146,7 +153,11 @@ describe('ProviderSelector Cursor row', () => {
     cleanup();
   });
 
-  async function renderSelector(options: { cursorEnabled: boolean; cursor?: object }) {
+  async function renderSelector(options: {
+    cursorEnabled: boolean;
+    cursor?: object;
+    retiredCortex?: boolean;
+  }) {
     mocks.state.current = await buildState(options);
     const ProviderSelector = (await import('./ProviderSelector.svelte')).default;
     const result = render(ProviderSelector);
@@ -157,6 +168,14 @@ describe('ProviderSelector Cursor row', () => {
     });
     return result;
   }
+
+  it('never offers the retired Cortex an older daemon still lists', async () => {
+    const result = await renderSelector({ cursorEnabled: false, retiredCortex: true });
+    expect(result.container.querySelector('[data-provider-id="cortex"]')).toBeNull();
+    expect(
+      result.queryByRole('button', { name: 'Provider actions for Snowflake Cortex' }),
+    ).toBeNull();
+  });
 
   it('lists an installed Cursor under Available, not Enabled, until the user enables it', async () => {
     const result = await renderSelector({ cursorEnabled: false });

@@ -555,3 +555,28 @@ describe('named profile summaries (§5.54 catalog `profiles`)', () => {
     expect(selectProviderDisplayName.select(state, 'codex@pgone00000001')).toMatch(/^OpenAI Codex/);
   });
 });
+
+it('drops retired providers an older daemon still lists, globally and per workspace', async () => {
+  const { workspaceCatalogReceived } = await import('./provider-catalog-slice');
+  const { MOCK_RETIRED_CORTEX_PROVIDER } =
+    await import('../../../../test/fixtures/provider-catalog.fixture');
+  const olderDaemon: ProviderCatalogResult = {
+    providers: [...CATALOG.providers, MOCK_RETIRED_CORTEX_PROVIDER],
+  };
+  const global = providerCatalogReducer(initialState, providerCatalogLoaded(olderDaemon));
+  expect(selectAllCatalogProviderIds.select(storeWith(global))).not.toContain('cortex');
+  expect(selectProviderCatalogEntry.select(storeWith(global), 'cortex')).toBeUndefined();
+  expect(selectAllCatalogProviderIds.select(storeWith(global))).toContain('auggie');
+
+  const workspace = providerCatalogReducer(
+    initialState,
+    workspaceCatalogReceived(
+      'ws-1',
+      { catalog: olderDaemon, settings: [], specialists: [], readiness: {} },
+      0,
+    ),
+  );
+  expect(workspace.byWorkspaceId?.['ws-1']?.catalog.providers.map((row) => row.id)).not.toContain(
+    'cortex',
+  );
+});
