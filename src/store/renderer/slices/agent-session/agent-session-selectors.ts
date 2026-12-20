@@ -16,6 +16,7 @@ import { hasNodeOwnedAgentPath } from '$shared/utils/agent-node';
 import { providerRefBaseId } from '$shared/provider-profiles';
 import { isAgentBlockedWaitingState, isAgentRunningState } from '$shared/utils/agent-runtime-state';
 import { classifyTool } from '$lib/utils/tool-classifier';
+import { mcpIdentityOf } from '$shared/types/mcp-identity';
 import { deriveAgentCardPreview, type AgentCardPreview } from '$lib/utils/agent-preview';
 import { getLastMeaningfulLine, stripUserMessagePrefixes } from '$lib/utils/text-utils';
 import type { StoredAgentSession } from './agent-session-types';
@@ -745,7 +746,12 @@ export const selectAgentPreview = store.createSelector(
 
     const liveToolUse: ToolUseBlock | undefined = isLive && wireToolUse ? lastToolUse : undefined;
     const liveToolDisplay = liveToolUse
-      ? classifyTool(liveToolUse.name, (liveToolUse.input as Record<string, unknown>) || {})
+      ? classifyTool(
+          liveToolUse.name,
+          (liveToolUse.input as Record<string, unknown>) || {},
+          undefined,
+          { mcp: mcpIdentityOf(liveToolUse.metadata?.mcp) },
+        )
       : null;
     const hasRenderableLiveTool = !!liveToolUse && !liveToolDisplay?.hidden;
 

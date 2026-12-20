@@ -9,6 +9,7 @@
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { classifyTool, isContextEngineTool } from '$lib/utils/tool-classifier';
+  import { mcpIdentityOf } from '$shared/types/mcp-identity';
   import ContextEngineToolCall from './ContextEngineToolCall.svelte';
   import { noteUrl } from '$shared/constants/intent-links';
   import { handleIntentLink } from '$lib/utils/workspaces-link-handler';
@@ -140,7 +141,10 @@
   // Pass result to extract metadata (e.g., note title) for better display
   // Wrapped shell commands show their inner command, and every terminal row gets the terminal icon.
   const baseToolDisplay = $derived(
-    classifyTool(toolUse.name, toolUse.input || {}, result, { peelShell: true }),
+    classifyTool(toolUse.name, toolUse.input || {}, result, {
+      peelShell: true,
+      mcp: mcpIdentityOf(toolUse.metadata?.mcp),
+    }),
   );
 
   // Enhance tool display with parsed result data for task updates and delegate-task
