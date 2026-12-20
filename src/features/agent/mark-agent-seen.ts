@@ -270,28 +270,17 @@ type SeenStoreState = {
  */
 async function fire(agentId: string, gates: FireGates): Promise<void> {
   let recordedId: string | null = null;
-  let optimisticApplied = false;
-  let previousMarker: string | undefined;
+  let tracked = false;
   let resolvedStore: Awaited<ReturnType<typeof loadSeams>>['appStore'] | null = null;
 
-  const rollback = () => {
-    if (recordedId === null || lastSentByAgent.get(agentId) !== recordedId) return;
-    lastSentByAgent.delete(agentId);
-    if (!optimisticApplied || !resolvedStore) return;
-    const latest = (resolvedStore.state as SeenStoreState).agentSessions?.byAgentId[agentId];
-    if (latest?.metadata?.lastSeenMessageId !== recordedId) return;
-    const rollbackMetadata = { ...latest.metadata };
-    if (previousMarker !== undefined) rollbackMetadata.lastSeenMessageId = previousMarker;
-    else delete rollbackMetadata.lastSeenMessageId;
-    resolvedStore.dispatch(
-      updateSession(agentId, {
-        metadataPatch: {
-          lastSeenMessageId:
-            previousMarker !== undefined ? { op: 'set', value: previousMarker } : { op: 'clear' },
-        },
-        hasUnread: deriveAgentHasUnread({ ...latest, metadata: rollbackMetadata }),
-      }),
-    );
+  const settle = (success: boolean) => {
+    if (!success && recordedId !== null && lastSentByAgent.get(agentId) === recordedId) {
+      // Roll back the dedupe record so the next trigger retries naturally.
+      lastSentByAgent.delete(agentId);
+    }
+    if (tracked && resolvedStore && recordedId !== null) {
+      settleOptimisticMarker(resolvedStore, agentId, recordedId, success);
+    }
   };
 
   try {
@@ -341,14 +330,24 @@ async function fire(agentId: string, gates: FireGates): Promise<void> {
     // Monotonically advance the cached marker in Redux before awaiting the RPC
     // so a fast workspace switch-back cannot latch a stale divider while the
     // daemon's `agent:updated` push is still in flight.
-    previousMarker =
+    const storeMarker =
       typeof session.metadata?.lastSeenMessageId === 'string'
         ? session.metadata.lastSeenMessageId
         : undefined;
-    const previousIdx =
-      previousMarker !== undefined ? messages.findIndex((m) => m.id === previousMarker) : -1;
-    const targetIdx = messages.findIndex((m) => m.id === messageId);
-    if (previousMarker !== messageId && (previousIdx === -1 || targetIdx > previousIdx)) {
+    let entry = optimisticByAgent.get(agentId);
+    // While older rows load, the open panel may still latch its divider from
+    // the current marker; let the daemon push advance it instead.
+    const historyPending = state.chatState?.byAgentId[agentId]?.initialHistoryPending === true;
+    if (
+      !historyPending &&
+      storeMarker !== messageId &&
+      isNewerMarker(messages, messageId, storeMarker)
+    ) {
+      if (!entry) {
+        entry = { confirmed: storeMarker, written: messageId, pending: 0 };
+        optimisticByAgent.set(agentId, entry);
+      }
+      entry.written = messageId;
       const optimisticMetadata = { ...session.metadata, lastSeenMessageId: messageId };
       appStore.dispatch(
         updateSession(agentId, {
@@ -356,15 +355,72 @@ async function fire(agentId: string, gates: FireGates): Promise<void> {
           hasUnread: deriveAgentHasUnread({ ...session, metadata: optimisticMetadata }),
         }),
       );
-      optimisticApplied = true;
+    }
+    if (entry) {
+      entry.pending += 1;
+      tracked = true;
     }
 
     const result = await appClient.agents.markSeen({ workspaceId, agentId, messageId });
-    if (!result.success) {
-      rollback();
-    }
+    settle(result.success);
   } catch {
     // Fire-and-forget: the marker stays behind and the next trigger retries.
-    rollback();
+    settle(false);
   }
+}
+
+/**
+ * Optimistic marker bookkeeping per agent while `agent.markSeen` requests are
+ * in flight. `confirmed` is the newest marker the daemon is known to hold, so
+ * a failed optimistic value can never become a rollback baseline; the store is
+ * reconciled only once the last overlapping request settles.
+ */
+interface OptimisticMarker {
+  confirmed: string | undefined;
+  written: string;
+  pending: number;
+}
+
+const optimisticByAgent = new Map<string, OptimisticMarker>();
+
+function isNewerMarker(
+  messages: readonly AgentMessage[],
+  candidate: string,
+  baseline: string | undefined,
+): boolean {
+  if (baseline === undefined) return true;
+  const baselineIdx = messages.findIndex((m) => m.id === baseline);
+  return baselineIdx === -1 || messages.findIndex((m) => m.id === candidate) > baselineIdx;
+}
+
+function settleOptimisticMarker(
+  appStore: Awaited<ReturnType<typeof loadSeams>>['appStore'],
+  agentId: string,
+  messageId: string,
+  success: boolean,
+): void {
+  const entry = optimisticByAgent.get(agentId);
+  if (!entry) return;
+  const latest = (appStore.state as SeenStoreState).agentSessions?.byAgentId[agentId];
+  if (success && isNewerMarker(latest?.messages ?? [], messageId, entry.confirmed)) {
+    entry.confirmed = messageId;
+  }
+  entry.pending -= 1;
+  if (entry.pending > 0) return;
+  optimisticByAgent.delete(agentId);
+  if (entry.confirmed === entry.written) return;
+  // Leave a marker some other write (e.g. a daemon `agent:updated`) replaced.
+  if (!latest || latest.metadata?.lastSeenMessageId !== entry.written) return;
+  const rollbackMetadata = { ...latest.metadata };
+  if (entry.confirmed !== undefined) rollbackMetadata.lastSeenMessageId = entry.confirmed;
+  else delete rollbackMetadata.lastSeenMessageId;
+  appStore.dispatch(
+    updateSession(agentId, {
+      metadataPatch: {
+        lastSeenMessageId:
+          entry.confirmed !== undefined ? { op: 'set', value: entry.confirmed } : { op: 'clear' },
+      },
+      hasUnread: deriveAgentHasUnread({ ...latest, metadata: rollbackMetadata }),
+    }),
+  );
 }

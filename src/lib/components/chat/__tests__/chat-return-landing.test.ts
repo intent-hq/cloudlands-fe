@@ -300,6 +300,34 @@ describe('chat return-landing state machine', () => {
       ).toBe('apply-landing');
     });
 
+    it('still follows the bottom on tab remount when the latched divider session has no anchor', () => {
+      const init = createChatReturnLandingState({
+        isActive: true,
+        agentId: AGENT_A,
+        transcriptHydratedOnce: true,
+        hasTranscriptContent: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: false,
+        dividerSessionInStore: { anchorId: null },
+        cachedScroll: { scrollTop: 5000, shouldFollowBottom: true },
+      });
+
+      expect(init.state.dividerEntryScrollApplied).toBe(false);
+      expect(
+        decideInitialScroll(init.state, {
+          isActive: true,
+          hasContainer: true,
+          hasTranscriptContent: true,
+          transcriptSettledEmpty: false,
+          hasCachedScrollRestore: false,
+          hasUnreadEntryHold: false,
+          hasCachedUnreadAnchor: false,
+          transcriptDetached: false,
+          newMessagesDividerAnchorId: null,
+        }),
+      ).toBe('follow-bottom');
+    });
+
     it('keeps divider entry scroll armed when cached scroll exists but the divider session ended (e.g. chief reopen)', () => {
       const init = createChatReturnLandingState({
         isActive: true,

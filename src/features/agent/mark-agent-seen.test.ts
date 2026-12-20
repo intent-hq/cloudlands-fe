@@ -797,4 +797,130 @@ describe('optimistic metadata.lastSeenMessageId update and rollback', () => {
 
     expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('msg-3');
   });
+  it('defers the optimistic write to the daemon push while older history is still loading', async () => {
+    const agentId = nextAgentId();
+    seedSession(agentId, {
+      messages: [msg('msg-1', false, 'user'), msg('msg-2')],
+      metadata: { lastSeenMessageId: 'msg-1' },
+    });
+    mockState.chatState = { byAgentId: { [agentId]: { initialHistoryPending: true } } };
+    try {
+      markAgentSeenOnTurnFinish(agentId);
+      await fireDebounce();
+      await flushImmediate();
+
+      expect(mockMarkSeen).toHaveBeenCalledWith({
+        workspaceId: 'ws-1',
+        agentId,
+        messageId: 'msg-2',
+      });
+      expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('msg-1');
+      expect(mockDispatch).not.toHaveBeenCalled();
+    } finally {
+      mockState.chatState = undefined;
+    }
+  });
+
+  describe('overlapping optimistic writes', () => {
+    type Outcome = 'ok' | 'fail';
+
+    async function runOverlap(order: ['A' | 'B', Outcome][]): Promise<string | undefined> {
+      const agentId = nextAgentId();
+      seedSession(agentId, {
+        messages: [msg('m0', false, 'user'), msg('m1')],
+        metadata: { lastSeenMessageId: 'm0' },
+      });
+      const resolvers: Record<'A' | 'B', (value: { success: boolean }) => void> = {
+        A: () => {},
+        B: () => {},
+      };
+      for (const key of ['A', 'B'] as const) {
+        mockMarkSeen.mockImplementationOnce(
+          () =>
+            new Promise<{ success: boolean }>((resolve) => {
+              resolvers[key] = resolve;
+            }),
+        );
+      }
+
+      markAgentSeenAtBoundary([agentId]);
+      await flushImmediate();
+      mockState.agentSessions.byAgentId[agentId]!.messages = [
+        msg('m0', false, 'user'),
+        msg('m1'),
+        msg('m2'),
+      ];
+      markAgentSeenAtBoundary([agentId]);
+      await flushImmediate();
+      expect(mockMarkSeen).toHaveBeenCalledTimes(2);
+      expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('m2');
+
+      for (const [key, outcome] of order) {
+        resolvers[key]({ success: outcome === 'ok' });
+        await flushImmediate();
+      }
+      return mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId;
+    }
+
+    it.each([
+      [
+        'A fails, then B fails',
+        [
+          ['A', 'fail'],
+          ['B', 'fail'],
+        ],
+        'm0',
+      ],
+      [
+        'B fails, then A fails',
+        [
+          ['B', 'fail'],
+          ['A', 'fail'],
+        ],
+        'm0',
+      ],
+      [
+        'A succeeds, then B fails',
+        [
+          ['A', 'ok'],
+          ['B', 'fail'],
+        ],
+        'm1',
+      ],
+      [
+        'B fails, then A succeeds',
+        [
+          ['B', 'fail'],
+          ['A', 'ok'],
+        ],
+        'm1',
+      ],
+      [
+        'A fails, then B succeeds',
+        [
+          ['A', 'fail'],
+          ['B', 'ok'],
+        ],
+        'm2',
+      ],
+      [
+        'B succeeds, then A fails',
+        [
+          ['B', 'ok'],
+          ['A', 'fail'],
+        ],
+        'm2',
+      ],
+      [
+        'B succeeds, then A succeeds',
+        [
+          ['B', 'ok'],
+          ['A', 'ok'],
+        ],
+        'm2',
+      ],
+    ] as const)('%s leaves the newest confirmed marker', async (_label, order, expected) => {
+      expect(await runOverlap(order.map(([k, o]) => [k, o]))).toBe(expected);
+    });
+  });
 });
