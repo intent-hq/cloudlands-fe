@@ -10,6 +10,8 @@ export interface ScriptMonitorWakeAttribution {
   runId: string;
   monitorId: string;
   workspaceId: string;
+  /** Set when a remote agent's run on its own machine woke it. */
+  remoteAgentId?: string;
   reason: 'finished' | 'ttl-expired' | 'output-match' | 'line-count';
   matchedLine?: string;
   /** Only an attributable, well-formed terminal result; never inferred from output. */
@@ -75,6 +77,9 @@ export function getScriptMonitorWakeAttribution(
     runId,
     monitorId,
     workspaceId,
+    ...(typeof value.remoteAgentId === 'string' && value.remoteAgentId
+      ? { remoteAgentId: value.remoteAgentId }
+      : {}),
     reason,
     ...(result ? { result } : {}),
     ...(reason === 'output-match' && typeof trigger?.matchedLine === 'string'

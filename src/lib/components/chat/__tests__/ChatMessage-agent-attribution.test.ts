@@ -86,6 +86,10 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   ),
 }));
 
+const openMonitoredScriptMock = vi.hoisted(() => vi.fn());
+vi.mock('$features/script-monitor/open-monitored-script', () => ({
+  openMonitoredScript: openMonitoredScriptMock,
+}));
 vi.mock('$features/navigation/link-handler', () => ({
   handleLink: handleLinkMock,
 }));
@@ -1788,6 +1792,43 @@ describe('ChatMessage script monitor wake attribution', () => {
       expect(onEditSubmit).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ['the backend run', {}, undefined],
+    ["a remote agent's run", { remoteAgentId: 'agent-mac', nodeId: 'mac' }, 'agent-mac'],
+  ])('opens %s from the script name', async (_label, remote, remoteAgentId) => {
+    openMonitoredScriptMock.mockReset();
+    render(ChatMessage, {
+      props: {
+        message: {
+          id: 'msg-script-open',
+          role: 'user',
+          timestamp: new Date('2026-10-02T10:01:00Z'),
+          metadata: {
+            type: 'script_monitor_wake',
+            source: 'system',
+            monitorId: 'monitor-script',
+            workspaceId: 'ws-script',
+            scriptId: 'checks',
+            runId: 'run-1',
+            scriptName: 'Checks',
+            reason: 'finished',
+            ...remote,
+          },
+          contentBlocks: [{ type: 'text', text: 'Script "Checks" finished' }],
+        },
+      },
+    });
+    await fireEvent.click(screen.getByTestId('script-monitor-wake-open'));
+    expect(openMonitoredScriptMock).toHaveBeenCalledWith(
+      'ws-script',
+      'checks',
+      'Checks',
+      'pane',
+      remoteAgentId,
+    );
+    expect(screen.queryByTestId('automated-wake-details')).toBeNull();
+  });
 });
 
 // Backend38c1aa82 actual ACP prompts and stored typed wakes, including retained history.
