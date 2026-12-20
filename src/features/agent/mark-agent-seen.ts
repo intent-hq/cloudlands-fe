@@ -393,6 +393,37 @@ function isNewerMarker(
   return baselineIdx === -1 || messages.findIndex((m) => m.id === candidate) > baselineIdx;
 }
 
+/**
+ * True when both ids are in the loaded transcript and `incoming` comes before
+ * `current`. The daemon marker only moves forward (§5.5), so such an inbound
+ * marker is a late echo of an earlier `agent.markSeen`.
+ */
+export function isOlderLoadedMarker(
+  messages: readonly { id?: unknown }[],
+  incoming: string,
+  current: unknown,
+): boolean {
+  if (typeof current !== 'string' || current === incoming) return false;
+  const currentIdx = messages.findIndex((m) => m.id === current);
+  if (currentIdx === -1) return false;
+  const incomingIdx = messages.findIndex((m) => m.id === incoming);
+  return incomingIdx !== -1 && incomingIdx < currentIdx;
+}
+
+/**
+ * Record a marker the daemon confirmed (an inbound `agent:updated`) so a
+ * failed in-flight optimistic write never rolls back past it, even when the
+ * push itself was not applied to the store.
+ */
+export function recordConfirmedSeenMarker(
+  agentId: string,
+  messageId: string,
+  messages: readonly AgentMessage[],
+): void {
+  const entry = optimisticByAgent.get(agentId);
+  if (entry && isNewerMarker(messages, messageId, entry.confirmed)) entry.confirmed = messageId;
+}
+
 function settleOptimisticMarker(
   appStore: Awaited<ReturnType<typeof loadSeams>>['appStore'],
   agentId: string,

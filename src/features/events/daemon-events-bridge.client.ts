@@ -424,6 +424,7 @@ import { requestUiHighlight } from '$store/renderer/slices/ui-highlight/ui-highl
 import { resolveHashToTarget } from '$shared/app-ui-targets';
 import { invoke } from '$lib/electron-bridge';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
+import { isOlderLoadedMarker, recordConfirmedSeenMarker } from '$features/agent/mark-agent-seen';
 
 const logger = createLogger('DaemonEventsBridge');
 
@@ -1592,8 +1593,19 @@ function projectAgentMetadata(
     'lastSeenMessageId',
   ]) {
     if (typeof data[key] === 'string') {
-      metadataPatch[key] = { op: 'set', value: data[key] };
       consumed.add(key);
+      if (key === 'lastSeenMessageId') {
+        recordConfirmedSeenMarker(agentId, data[key], session.messages ?? []);
+        if (
+          isOlderLoadedMarker(
+            session.messages ?? [],
+            data[key],
+            session.metadata?.lastSeenMessageId,
+          )
+        )
+          continue;
+      }
+      metadataPatch[key] = { op: 'set', value: data[key] };
     }
   }
   if (
