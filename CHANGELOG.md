@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.486.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.485.4...v2.486.0) (2026-12-20)
+
+
+### 🚀 Features
+
+* **chat:** name MCP tool calls from the daemon's structured identity ([#6077](https://github.com/intent-hq/cloudlands-fe/issues/6077)) ([baf7aca](https://github.com/intent-hq/cloudlands-fe/commit/baf7aca10bd0f6caf9da1b151d5c172ede0c70c6))
+
+
+### 🐛 Bug Fixes
+
+* **remote-machines:** say which side to update on update-required ([#6083](https://github.com/intent-hq/cloudlands-fe/issues/6083)) ([c4adf22](https://github.com/intent-hq/cloudlands-fe/commit/c4adf220b49066dbcb4fe81a39776f81c55c0aa4))
+
 ## [2.485.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.485.3...v2.485.4) (2026-12-20)
 
 
