@@ -1829,6 +1829,45 @@ describe('ChatMessage script monitor wake attribution', () => {
     );
     expect(screen.queryByTestId('automated-wake-details')).toBeNull();
   });
+
+  it.each([
+    ['Show in a panel', 'pane'],
+    ['Show in bottom bar', 'bottom'],
+  ])("opens a remote agent's run from the card menu: %s", async (item, placement) => {
+    openMonitoredScriptMock.mockReset();
+    render(ChatMessage, {
+      props: {
+        message: {
+          id: 'msg-script-menu',
+          role: 'user',
+          timestamp: new Date('2026-10-02T10:01:00Z'),
+          metadata: {
+            type: 'script_monitor_wake',
+            source: 'system',
+            monitorId: 'monitor-script',
+            workspaceId: 'ws-script',
+            scriptId: 'checks',
+            runId: 'run-1',
+            scriptName: 'Checks',
+            reason: 'finished',
+            remoteAgentId: 'agent-mac',
+            nodeId: 'mac',
+          },
+          contentBlocks: [{ type: 'text', text: 'Script "Checks" finished' }],
+        },
+      },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Actions for Checks' }));
+    await fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+    expect(openMonitoredScriptMock).toHaveBeenCalledWith(
+      'ws-script',
+      'checks',
+      'Checks',
+      placement,
+      'agent-mac',
+    );
+    expect(screen.queryByTestId('automated-wake-details')).toBeNull();
+  });
 });
 
 // Backend38c1aa82 actual ACP prompts and stored typed wakes, including retained history.
