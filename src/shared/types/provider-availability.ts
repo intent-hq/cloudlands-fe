@@ -53,7 +53,6 @@ export interface ProviderAvailabilityResult {
     auggie: ProviderStatus;
     claudeCode: ProviderStatus;
     codex: ProviderStatus;
-    cortex: ProviderStatus;
     mock: ProviderStatus;
     opencode: ProviderStatus;
     pi: ProviderStatus;
@@ -94,7 +93,6 @@ export const PROVIDER_AVAILABILITY_KEY_TO_ID: Record<string, string> = {
   mock: 'mock',
   opencode: 'opencode',
   pi: 'pi',
-  cortex: 'cortex',
   droid: 'droid',
   grok: 'grok',
   unsloth: 'unsloth',

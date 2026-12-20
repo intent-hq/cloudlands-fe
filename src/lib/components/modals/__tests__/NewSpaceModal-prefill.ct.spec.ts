@@ -2,18 +2,9 @@ import { expect, test } from '../../../../test/ct-test';
 import Harness from './NewSpacePrefillHarness.svelte';
 
 const providers = Object.fromEntries(
-  [
-    'auggie',
-    'claudeCode',
-    'codex',
-    'mock',
-    'opencode',
-    'cortex',
-    'pi',
-    'droid',
-    'grok',
-    'unsloth',
-  ].map((id) => [id, { available: id === 'codex', authenticated: id === 'codex' }]),
+  ['auggie', 'claudeCode', 'codex', 'mock', 'opencode', 'pi', 'droid', 'grok', 'unsloth'].map(
+    (id) => [id, { available: id === 'codex', authenticated: id === 'codex' }],
+  ),
 );
 
 async function mountOpenForm(

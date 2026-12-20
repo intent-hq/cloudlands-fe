@@ -251,7 +251,7 @@
                 { id: 'grok', displayName: 'Grok' },
                 { id: 'pi', displayName: 'Pi' },
                 { id: 'droid', displayName: 'Droid' },
-                { id: 'cortex', displayName: 'Cortex' },
+                { id: 'cursor', displayName: 'Cursor' },
               ],
             }),
             remoteRow('offline', 'Old laptop', {
@@ -359,7 +359,7 @@
           setupPlatforms({
             local: ['codex', 'antigravity'],
             intent1: ['opencode', 'acme-agent'],
-            'lab-pc': ['grok', 'pi', 'droid', 'cortex'],
+            'lab-pc': ['grok', 'pi', 'droid', 'cursor'],
           }),
       },
       'platforms-local-available': { props: {}, setup: () => setupPlatforms({}, true) },

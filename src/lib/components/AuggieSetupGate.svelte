@@ -276,16 +276,6 @@
         requiresAuth: false,
         docsUrl: 'https://github.com/openai/codex',
       },
-      {
-        id: 'cortex',
-        name: catalogRow('cortex').displayName,
-        command: catalogRow('cortex').command,
-        installCommand: 'pip install snowflake-cli',
-        description: m.lib_auggieSetup_cortex_description(),
-        available: providerAvailability?.providers.cortex?.available ?? false,
-        requiresAuth: false,
-        docsUrl: 'https://docs.snowflake.com/en/developer-guide/cortex',
-      },
     ].filter((p) => (hidden ? !hidden.includes(p.id) : catalogRowVisible(p.id)));
   });
 

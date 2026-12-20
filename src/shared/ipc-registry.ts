@@ -308,7 +308,6 @@ export const IPC_CHANNELS = {
     UNINSTALL_MCP_CLAUDE_CODE: 'auggie:uninstall-mcp-claude-code',
     UNINSTALL_MCP_CODEX: 'auggie:uninstall-mcp-codex',
     UNINSTALL_MCP_OPENCODE: 'auggie:uninstall-mcp-opencode',
-    UNINSTALL_MCP_CORTEX: 'auggie:uninstall-mcp-cortex',
     UNINSTALL_MCP_PI: 'auggie:uninstall-mcp-pi',
     UNINSTALL_MCP_DROID: 'auggie:uninstall-mcp-droid',
   },

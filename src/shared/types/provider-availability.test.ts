@@ -11,7 +11,6 @@ const availability: ProviderAvailabilityResult = {
     auggie: { available: true },
     claudeCode: { available: true, authenticated: true },
     codex: { available: true, authenticated: false },
-    cortex: { available: false },
     mock: { available: false },
     opencode: { available: false },
     pi: { available: false },
@@ -46,7 +45,6 @@ describe('provider result helpers', () => {
     expect(isProviderReadyInResult(availability, 'auggie')).toBe(true);
     expect(isProviderReadyInResult(availability, 'claude-code')).toBe(true);
     expect(isProviderReadyInResult(availability, 'codex')).toBe(false);
-    expect(isProviderReadyInResult(availability, 'cortex')).toBe(false);
   });
 
   it.each([undefined, false, true])(

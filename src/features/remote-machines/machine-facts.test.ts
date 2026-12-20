@@ -136,7 +136,7 @@ describe('machineRowProviders', () => {
             ...report,
             providers: [
               ...report.providers,
-              { id: 'cortex', visible: false, status: 'signed-in', models: [] },
+              { id: 'droid', visible: false, status: 'signed-in', models: [] },
             ],
           },
         }),

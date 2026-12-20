@@ -104,7 +104,6 @@
     droid: { color1: '#F0822F', color2: '#E55A2B' },
     grok: { color1: '#000000', color2: '#252525' },
     unsloth: { color1: '#0FA47F', color2: '#106B55' },
-    cortex: { color1: '#FFA2A3', color2: '#FFA2A3' },
     cursor: { color1: '#14120B', color2: '#26251E' },
     dsh: { color1: '#4D6BFE', color2: '#3B55D9' },
   };
@@ -123,7 +122,6 @@
     unsloth: 'https://docs.unsloth.ai',
     cursor: 'https://cursor.com/docs/cli/installation',
     dsh: 'https://github.com/deepseek-ai/deepseek-harness',
-    cortex: 'https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code-cli',
   };
 
   const catalogEntries$ = selectProviderCatalogEntries();

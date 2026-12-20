@@ -112,7 +112,6 @@ const availability = {
     auggie: unavailable,
     claudeCode: unavailable,
     codex: { available: true, authenticated: true },
-    cortex: unavailable,
     mock: unavailable,
     opencode: unavailable,
     pi: unavailable,

@@ -491,12 +491,12 @@ describe('buildMachineModelGroups', () => {
         capabilities: {
           providers: [
             { id: 'claude-code', status: 'ready', models: ['opus'] },
-            { id: 'cortex', status: 'ready', models: ['cortex-1'], visible: false },
+            { id: 'droid', status: 'ready', models: ['droid-1'], visible: false },
             { id: 'opencode', status: 'cli-missing', models: ['oc-1'] },
           ],
         },
       }),
-      providerRefs: ['claude-code', 'cortex', 'opencode'],
+      providerRefs: ['claude-code', 'droid', 'opencode'],
       groupLabel: (ref) => ref,
       catalogModels: {},
       catalogProfiles: [],

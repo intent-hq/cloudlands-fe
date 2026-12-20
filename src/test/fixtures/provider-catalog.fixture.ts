@@ -43,14 +43,6 @@ export const MOCK_PROVIDER_CATALOG: ProviderCatalogResult = {
       visible: true,
     },
     {
-      id: 'cortex',
-      displayName: 'Snowflake Cortex',
-      shortName: 'Cortex',
-      command: 'cortex-acp',
-      canBeDisabled: true,
-      visible: true,
-    },
-    {
       id: 'opencode',
       displayName: 'OpenCode',
       shortName: 'OpenCode',
