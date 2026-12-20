@@ -76,6 +76,7 @@ import { captureDeletionExpiry } from '$store/renderer/slices/workspace/utils/wo
 import { hostExecutionAuthorizationMessage } from '$features/providers/host-execution-errors';
 import { hostExecutionInvalidated } from '$store/renderer/slices/host-execution/host-execution-slice';
 import { getMcpServerKey } from '$lib/components/settings/mcp/types';
+import { mcpIdentityOf } from '$shared/types/mcp-identity';
 import {
   claimAgentReadOwnership,
   isAgentReadWorkspaceCurrent,
@@ -924,6 +925,7 @@ function handleToolCallEvent(event: WorkspaceEvent, workspaceId: string): void {
   const toolKind = data.toolKind;
   const status = data.status;
   const input = data.input;
+  const mcp = mcpIdentityOf(data.mcp);
   if (
     typeof agentId !== 'string' ||
     typeof messageId !== 'string' ||
@@ -969,6 +971,8 @@ function handleToolCallEvent(event: WorkspaceEvent, workspaceId: string): void {
     : input !== undefined && input !== null
       ? (input as Record<string, unknown>)
       : undefined;
+  // §7.1 `mcp`: an update without it keeps the identity already on the block.
+  const nextMcp = mcp ?? mcpIdentityOf((priorMetadata as { mcp?: unknown }).mcp);
   const nextToolKind = isProgressOnlyUpdate
     ? (priorMetadata as { toolKind?: string }).toolKind
     : typeof toolKind === 'string' && toolKind.length > 0
@@ -984,6 +988,7 @@ function handleToolCallEvent(event: WorkspaceEvent, workspaceId: string): void {
     metadata: {
       ...(typeof nextToolKind === 'string' ? { toolKind: nextToolKind } : {}),
       ...(typeof status === 'string' ? { status } : {}),
+      ...(nextMcp ? { mcp: nextMcp } : {}),
     },
   } as ContentBlock;
   state.blocksByIndex.set(blockIndex, toolUseBlock);

@@ -7,6 +7,7 @@
  */
 
 import { cleanToolName, isDeferredToolLoad, isRawMcpName } from '$lib/utils/tool-classifier';
+import { mcpIdentityOf } from '$shared/types/mcp-identity';
 import { m } from '$shared/paraglide/messages.js';
 
 import type { WorkspaceEvent } from './types';
@@ -290,12 +291,16 @@ const labelGenerators: Record<string, LabelGenerator> = {
     // payloads only carry changed fields, so `title` is often empty there —
     // fall back to the `_acpTitle` echoed on the input, then the tool name,
     // then a toolKind-based phrase.
+    // A daemon-reported MCP identity (§7.1 `mcp`) names the tool; the title
+    // then only restates it, so it is never parsed or shown.
+    const mcp = mcpIdentityOf(data?.mcp);
     const rawTitle = String(data?.title || data?.input?._acpTitle || '').trim();
     const rawTitleIsMcp =
-      !!rawTitle &&
-      (isRawMcpName(rawTitle) ||
-        rawTitle.includes('//local/mcp/') ||
-        cleanToolName(rawTitle).toLowerCase() === 'workspace_api');
+      !!mcp ||
+      (!!rawTitle &&
+        (isRawMcpName(rawTitle) ||
+          rawTitle.includes('//local/mcp/') ||
+          cleanToolName(rawTitle).toLowerCase() === 'workspace_api'));
     const summary =
       (typeof data?.input?.summary === 'string' ? data.input.summary.trim() : '') ||
       (typeof data?.input?.toolSummary === 'string' ? data.input.toolSummary.trim() : '');
@@ -310,7 +315,7 @@ const labelGenerators: Record<string, LabelGenerator> = {
     // mcp.<server>.<tool>, mcp_<server>_<tool>) never display in the activity
     // feed. Unstrippable raw names and deferred tool-loading selectors
     // ("Search select:mcp__...") are dropped entirely.
-    const rawName = data?.toolName || data?.name || '';
+    const rawName = mcp?.tool || data?.toolName || data?.name || '';
     const cleaned = cleanToolName(rawName);
     if (cleaned.toLowerCase() === 'workspace_api' && summary) {
       return truncate(summary, 40);

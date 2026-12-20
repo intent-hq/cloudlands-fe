@@ -22,3 +22,35 @@ describe('agent:tool:call activity label', () => {
     },
   );
 });
+
+describe('agent:tool:call activity label with a daemon-reported MCP identity', () => {
+  function mcpCall(title: string, input: Record<string, unknown>, mcp: unknown): WorkspaceEvent {
+    return {
+      type: 'agent:tool:call',
+      data: { title, toolName: 'x', input, mcp },
+    } as unknown as WorkspaceEvent;
+  }
+
+  it.each(['Workspace API ⟨workspace-mcp⟩', 'workspace-mcp: workspace_api', ''])(
+    'uses the summary, not the title %j',
+    (title) => {
+      expect(
+        getActivityLabel(
+          mcpCall(
+            title,
+            { code: 'x', summary: 'Replace reviewer' },
+            { server: 'workspace-mcp', tool: 'workspace_api' },
+          ),
+        ),
+      ).toBe('Replace reviewer');
+    },
+  );
+
+  it('names a foreign tool by its MCP tool name, not the title', () => {
+    const label = getActivityLabel(
+      mcpCall('github → list_issues', {}, { server: 'github', tool: 'list_issues' }),
+    );
+    expect(label).toContain('list_issues');
+    expect(label).not.toContain('→');
+  });
+});

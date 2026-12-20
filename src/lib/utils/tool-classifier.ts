@@ -24,6 +24,7 @@ import {
 import { faNote } from '$lib/icons/faNote';
 import { m } from '$shared/paraglide/messages.js';
 import { specDisplayTitle } from '$lib/notes/spec-title';
+import { mcpIdentityOf, type McpIdentity } from '$shared/types/mcp-identity';
 
 export type ToolCategory =
   | 'file-read'
@@ -839,6 +840,11 @@ function extractResultMetadata(result: any): ResultMetadata | null {
 export interface ClassifyToolOptions {
   /** Show the command inside a complete `sh -c` wrapper (condensed transcript). */
   peelShell?: boolean;
+  /**
+   * The daemon-reported MCP identity (`metadata.mcp` / `agent:tool:call` `mcp`).
+   * When set it names the tool, and the ACP title is not parsed or shown.
+   */
+  mcp?: McpIdentity;
 }
 
 export function classifyTool(
@@ -850,8 +856,19 @@ export function classifyTool(
   // Guard against null/undefined tool names (can happen with malformed content blocks)
   toolName = toolName || '';
 
+  const mcp = mcpIdentityOf(options.mcp);
+  if (mcp) {
+    // The identity is authoritative: the title only restates it in whatever
+    // format the adapter uses today, so drop it rather than parse it.
+    toolName = mcp.server.includes('_') ? mcp.tool : `mcp__${mcp.server}__${mcp.tool}`;
+    if ('_acpTitle' in input) {
+      const { _acpTitle: _title, ...rest } = input;
+      input = rest;
+    }
+  }
+
   // Extract MCP source from the raw tool name BEFORE cleaning strips it
-  const mcpSource = extractMcpSource(toolName);
+  const mcpSource = mcp ? mcp.server.toLowerCase() : extractMcpSource(toolName);
 
   // Extract metadata from result for enhanced display
   const resultMetadata = extractResultMetadata(result);
