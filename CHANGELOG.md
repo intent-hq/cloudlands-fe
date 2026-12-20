@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.485.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.485.0...v2.485.1) (2026-12-20)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** show workspace_api summary for Claude Code tool titles ([#6074](https://github.com/intent-hq/cloudlands-fe/issues/6074)) ([cb7ed97](https://github.com/intent-hq/cloudlands-fe/commit/cb7ed974f6703c9ac207b8b99c7f827d989073f0))
+
 ## [2.485.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.484.3...v2.485.0) (2026-12-20)
 
 
