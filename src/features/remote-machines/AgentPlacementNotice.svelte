@@ -179,9 +179,11 @@
             </p>
           {/if}
           <p class="type-body text-muted-foreground">
-            {failure?.updateRequired
-              ? m.remoteAgent_notice_updateRequired_hint({ machine: location.name })
-              : m.remoteAgent_notice_failed_hint()}
+            {failure?.update === 'backend'
+              ? m.remoteAgent_notice_updateBackendRequired_hint({ backend: $backendLabel$ })
+              : failure?.updateRequired
+                ? m.remoteAgent_notice_updateRequired_hint({ machine: location.name })
+                : m.remoteAgent_notice_failed_hint()}
           </p>
         {:else if kind === 'unreachable'}
           <p class="type-body text-muted-foreground">
