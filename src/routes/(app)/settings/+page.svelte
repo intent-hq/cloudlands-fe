@@ -70,6 +70,13 @@
   import SidebarIconsSettings from '$lib/components/settings/SidebarIconsSettings.svelte';
   import { viewInstallRepository } from '$shared/view-install-link';
   import LabsSettings from '$lib/components/settings/LabsSettings.svelte';
+  import CloudAccountSettings from '$features/cloud-accounts/CloudAccountSettings.svelte';
+  import { selectCloudAccount } from '$store/renderer/slices/cloud-account/cloud-account-selectors';
+  import {
+    cloudAccountSignInCancelled,
+    cloudAccountSignInRequested,
+    cloudAccountSignOutRequested,
+  } from '$store/renderer/slices/cloud-account/cloud-account-slice';
   import IntentAppsSettings from '$features/intent-apps/IntentAppsSettings.svelte';
   import { selectIntentAppsLibraryShown } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
   import TunnelRelaySettings from '$lib/components/settings/TunnelRelaySettings.svelte';
@@ -276,6 +283,9 @@
     });
   });
 
+  // Intent account sign-in: shown only with Settings → Labs → Intent account on.
+  const cloudAccount$ = selectCloudAccount();
+
   // Check if we're in development mode
   const isDevMode = import.meta.env.DEV;
 
@@ -411,6 +421,8 @@
         return isElectronPlatform() && $intentAppsShown$;
       case 'plugins':
         return $pluginsSupported$;
+      case 'cloud-account':
+        return isElectronPlatform() && $cloudAccount$.labEnabled;
       case 'tunnel-relay':
         return !$hostManagesConnections$;
       case 'hardware':
@@ -695,6 +707,16 @@
   {:else if id === 'intent-apps'}
     <div id="intent-apps" class="scroll-mt-20">
       <IntentAppsSettings />
+    </div>
+  {:else if id === 'cloud-account'}
+    <div id="cloud-account" data-highlight-id="cloud-account" use:highlightTarget>
+      <CloudAccountSettings
+        account={$cloudAccount$.account}
+        signingOut={$cloudAccount$.signingOut}
+        onSignIn={(provider) => appStore.dispatch(cloudAccountSignInRequested(provider))}
+        onCancel={() => appStore.dispatch(cloudAccountSignInCancelled())}
+        onSignOut={() => appStore.dispatch(cloudAccountSignOutRequested())}
+      />
     </div>
   {:else if id === 'tunnel-relay'}
     <!-- Shown where Mobile is; a host that manages connections owns the relay too. -->

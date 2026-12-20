@@ -9,6 +9,7 @@
       default: { props: {} },
       mixed: { props: { enabled: ['tabGroups'] } },
       desktop: { props: { desktop: true, enabled: ['plainFolders'] } },
+      'desktop-cloud-account': { props: { desktop: true, cloudAccount: true } },
     },
   });
 </script>
@@ -21,11 +22,16 @@
     setLabsTabGroupsEnabled,
     setLabsRelatedWorkspacesEnabled,
   } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import { cloudAccountStateReceived } from '$store/renderer/slices/cloud-account/cloud-account-slice';
   import LabsSettings from './LabsSettings.svelte';
 
   type Lab = 'plainFolders' | 'tabGroups' | 'relatedWorkspaces';
 
-  let { enabled = [], desktop = false }: { enabled?: Lab[]; desktop?: boolean } = $props();
+  let {
+    enabled = [],
+    desktop = false,
+    cloudAccount = false,
+  }: { enabled?: Lab[]; desktop?: boolean; cloudAccount?: boolean } = $props();
 
   const setters = {
     plainFolders: setLabsPlainFolderWorkspacesEnabled,
@@ -34,6 +40,13 @@
   } as const;
   const previousPreferences = appStore.state.userPreferences;
   const previousApi = window.electronAPI;
+  const previousCloudAccount = appStore.state.cloudAccount;
+  appStore.dispatch(
+    cloudAccountStateReceived({
+      labEnabled: cloudAccount,
+      account: { status: 'signed-out', problem: null },
+    }),
+  );
 
   for (const [lab, set] of Object.entries(setters)) {
     appStore.dispatch(set(enabled.includes(lab as Lab)));
@@ -56,6 +69,12 @@
     appStore.dispatch(setLabsTabGroupsEnabled(previousPreferences.labsTabGroupsEnabled));
     appStore.dispatch(
       setLabsRelatedWorkspacesEnabled(previousPreferences.labsRelatedWorkspacesEnabled),
+    );
+    appStore.dispatch(
+      cloudAccountStateReceived({
+        labEnabled: previousCloudAccount.labEnabled,
+        account: previousCloudAccount.account,
+      }),
     );
     if (desktop) {
       window.electronAPI = previousApi;

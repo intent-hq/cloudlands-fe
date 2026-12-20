@@ -14,6 +14,7 @@
  */
 import type { ProviderAuthCallbackRelayResult } from './provider-auth-flow';
 import type { SshSetupDefaults, SshSetupStartResult } from './types/machine-setup';
+import type { CloudAccountSnapshot } from './types/cloud-account';
 import type { MachineRailState } from './types/machine-rail';
 import type { PairLinkCommitResult } from './types/pair-link';
 // Type-only: types/connections imports this module at runtime.
@@ -69,6 +70,11 @@ const intentAppsUnavailable = () => ({
   error: { code: 'not-supported', message: 'Intent apps need the desktop app' },
 });
 const ok = () => ({ ok: true });
+// Intent account sign-in is main-owned and desktop-only (Labs).
+const cloudAccountOff = (): CloudAccountSnapshot => ({
+  labEnabled: false,
+  account: { status: 'signed-out', problem: null },
+});
 const notOk = () => ({ ok: false });
 const emptyList = () => [];
 // No main process holds saved machines: every other machine reads as not added.
@@ -319,6 +325,16 @@ export const IPC_CHANNELS = {
     PREPARE_ADAPTERS: 'providers:prepare-adapters',
     GET_PATHS: 'providers:get-paths',
     CHECK_SINGLE: 'providers:check-single',
+  },
+  // Intent account (cloud) sign-in (Labs), docs/protocol/cloud-accounts.md. Each
+  // request answers the current CloudAccountSnapshot; CHANGED is main → every renderer.
+  CLOUD_ACCOUNT: {
+    GET_STATE: forwarded('cloud-account:get-state', cloudAccountOff),
+    SET_LAB: forwarded('cloud-account:set-lab', cloudAccountOff),
+    SIGN_IN: forwarded('cloud-account:sign-in', cloudAccountOff),
+    CANCEL_SIGN_IN: forwarded('cloud-account:cancel-sign-in', cloudAccountOff),
+    SIGN_OUT: forwarded('cloud-account:sign-out', cloudAccountOff),
+    CHANGED: 'cloud-account:changed',
   },
   PROVIDER_AUTH_FLOW: {
     /** Renderer → main: bind local loopback OAuth callback relay for a remote daemon. */
@@ -1616,6 +1632,7 @@ export const EVENT_CHANNELS = [
   'machine-rail:changed',
   'recent-agents:changed',
   'intent-apps:changed',
+  'cloud-account:changed',
   'intent-apps:open-launcher',
   'recent-agents:page-key',
   'machine-rail:toast',
