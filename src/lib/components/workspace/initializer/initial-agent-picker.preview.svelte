@@ -18,7 +18,6 @@
         codex: { available: true, authenticated: true },
         claudeCode: unavailable,
         auggie: unavailable,
-        cortex: unavailable,
         mock: unavailable,
         opencode: unavailable,
         pi: unavailable,

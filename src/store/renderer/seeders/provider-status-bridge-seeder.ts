@@ -25,7 +25,7 @@
  *                 adapter). When the CLI is present but neither a local
  *                 `codex-acp` nor npx (the pinned adapter fallback runner)
  *                 resolves, a warning is attached.
- *  - cortex / opencode / pi / droid / grok: binary presence via
+ *  - opencode / pi / droid / grok: binary presence via
  *                 `host.toolAvailability` / `host.findBinary`.
  *  - unsloth:     rides the opencode binary (the daemon injects the managed
  *                 local server's config via OPENCODE_CONFIG_CONTENT) AND the
@@ -104,7 +104,6 @@ interface HostToolAvailabilityResult {
  */
 const PROVIDER_BINARIES: Record<string, string> = {
   codex: 'codex',
-  cortex: 'cortex',
   opencode: 'opencode',
   pi: 'pi',
   droid: 'droid',
@@ -231,9 +230,6 @@ async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
     discovery,
     'codex',
   );
-  // cortex: presence of the `cortex` CLI; no auth surface probed (the
-  // daemon's providerAuthStatus sweep does not cover cortex).
-  const cortex: ProviderStatus = { available: tool(PROVIDER_BINARIES.cortex).available === true };
   // codex's ACP adapter is a local codex-acp binary or the pinned npx
   // fallback — warn when the CLI is present but neither can run.
   if (
@@ -273,7 +269,6 @@ async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
     auggie,
     claudeCode,
     codex,
-    cortex,
     mock,
     opencode,
     pi,
@@ -299,7 +294,6 @@ async function getProviderAvailability(): Promise<ProviderAvailabilityResult> {
       auggie.available ||
       claudeCode.available ||
       codex.available ||
-      cortex.available ||
       mock.available ||
       opencode.available ||
       pi.available ||
@@ -681,11 +675,6 @@ async function checkSingleProviderStatus(
     return status.available ? withAuth(status, await checkAuth()) : status;
   }
 
-  if (providerId === 'cortex') {
-    // No auth surface — the daemon's providerAuthStatus sweep does not
-    // cover cortex, so return presence alone.
-    return status;
-  }
   if (providerId === 'codex') {
     // Availability (and auth) key off the real `codex` CLI; the codex-acp
     // adapter (local binary or pinned npx fallback) is only probed for the

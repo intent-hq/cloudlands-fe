@@ -78,18 +78,9 @@ const mocks = vi.hoisted(() => {
     backendProbe: {
       hasAnyProvider: false,
       providers: Object.fromEntries(
-        [
-          'auggie',
-          'claudeCode',
-          'codex',
-          'cortex',
-          'mock',
-          'opencode',
-          'pi',
-          'droid',
-          'grok',
-          'unsloth',
-        ].map((key) => [key, { available: false }]),
+        ['auggie', 'claudeCode', 'codex', 'mock', 'opencode', 'pi', 'droid', 'grok', 'unsloth'].map(
+          (key) => [key, { available: false }],
+        ),
       ),
     },
   };

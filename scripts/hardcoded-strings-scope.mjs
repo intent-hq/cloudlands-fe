@@ -69,20 +69,18 @@ export const ENFORCED_DIRS = [
   'src/features/agent/interrupted-agents-service.ts',
   'src/features/agent/main/agent-missing.ipc.ts',
   // provider integrations. acp-official main/server, parsers, and plans emit
-  // agent-facing wire content; cortex/cortex-acp is a standalone stdio adapter
-  // subprocess — both intentionally not enforced.
+  // agent-facing wire content — intentionally not enforced.
   'src/features/acp-official/permissions',
   'src/features/acp-official/types',
   'src/features/acp-official/utils',
   'src/features/auggie',
   'src/features/codex',
-  'src/features/cortex/main',
   'src/features/droid',
   'src/features/opencode',
   'src/features/pi',
   'src/features/providers',
   // remaining feature dirs (final flip). agent/testing,
-  // acp-official main/server + parsers/plans, and cortex/cortex-acp emit
+  // acp-official main/server + parsers/plans emit
   // agent-facing prompt/wire content — intentionally not enforced.
   'src/features/accept-changes',
   'src/features/auto-update',

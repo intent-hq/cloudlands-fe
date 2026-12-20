@@ -110,6 +110,22 @@ export type ProviderProfileSummary = z.infer<typeof ProviderProfileSummarySchema
 export type ProviderCatalogEntry = z.infer<typeof ProviderCatalogEntrySchema>;
 export type ProviderCatalogResult = z.infer<typeof ProviderCatalogResponseSchema>;
 
+/**
+ * Providers this app no longer supports. An older daemon can still list them
+ * in its catalog; they are dropped on ingest so no picker offers them and no
+ * check runs for them. Stored agents that name one still render generically.
+ */
+const RETIRED_PROVIDER_IDS: ReadonlySet<string> = new Set(['cortex']);
+
+/** `catalog` without rows for retired providers (same object when none are listed). */
+export function withoutRetiredProviders(catalog: ProviderCatalogResult): ProviderCatalogResult {
+  if (!catalog.providers.some((row) => RETIRED_PROVIDER_IDS.has(row.id))) return catalog;
+  return {
+    ...catalog,
+    providers: catalog.providers.filter((row) => !RETIRED_PROVIDER_IDS.has(row.id)),
+  };
+}
+
 // The daemon's own sign-in failure for any provider (intentd
 // `not_authenticated_message`): `provider "<id>" (<name>) is not
 // authenticated — run "<command>" in a terminal, then retry.`

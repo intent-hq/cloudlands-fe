@@ -10,7 +10,6 @@
     'droid',
     'grok',
     'unsloth',
-    'cortex',
     'pi',
     'antigravity',
     'cursor',
@@ -187,28 +186,6 @@
       style={`font-size: ${monochrome ? size - 4 : size - 2}px; width: ${size}px; height: ${size}px;`}
       >🦥</span
     >
-  {:else if providerId === 'cortex'}
-    <svg
-      class={className}
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <path
-        d="M12 2L13.09 4.26L15.5 3.5L14.74 5.91L17 7L14.74 8.09L15.5 10.5L13.09 9.74L12 12L10.91 9.74L8.5 10.5L9.26 8.09L7 7L9.26 5.91L8.5 3.5L10.91 4.26L12 2Z"
-      />
-      <path
-        d="M12 12L13.09 14.26L15.5 13.5L14.74 15.91L17 17L14.74 18.09L15.5 20.5L13.09 19.74L12 22L10.91 19.74L8.5 20.5L9.26 18.09L7 17L9.26 15.91L8.5 13.5L10.91 14.26L12 12Z"
-      />
-      <path
-        d="M2 12L4.26 13.09L3.5 15.5L5.91 14.74L7 17L8.09 14.74L10.5 15.5L9.74 13.09L12 12L9.74 10.91L10.5 8.5L8.09 9.26L7 7L5.91 9.26L3.5 8.5L4.26 10.91L2 12Z"
-      />
-      <path
-        d="M12 12L14.26 13.09L13.5 15.5L15.91 14.74L17 17L18.09 14.74L20.5 15.5L19.74 13.09L22 12L19.74 10.91L20.5 8.5L18.09 9.26L17 7L15.91 9.26L13.5 8.5L14.26 10.91L12 12Z"
-      />
-    </svg>
   {:else if providerId === 'pi'}
     <svg
       class={className}

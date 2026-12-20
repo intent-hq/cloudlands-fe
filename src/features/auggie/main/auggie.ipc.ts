@@ -299,51 +299,6 @@ export function setupAuggieIPC() {
     }
   });
 
-  // Uninstall MCP from Cortex
-  ipcMain.handle(AUGGIE_CHANNELS.UNINSTALL_MCP_CORTEX, async () => {
-    try {
-      logger.info('Uninstalling MCP from Cortex');
-
-      const { getCortexPath } = await import('../../../features/cortex/main/cortex-resolver');
-      const cortexPath = await getCortexPath();
-
-      if (!cortexPath) {
-        return {
-          success: false,
-          error: m.auggie_ipc_cortexCliNotFound_error(),
-        };
-      }
-
-      const command = `${cortexPath} mcp remove augment-context-engine`;
-
-      logger.info('Executing Cortex MCP uninstall', { command });
-
-      const uninstallResult = await hostExec(cortexPath, {
-        args: ['mcp', 'remove', 'augment-context-engine'],
-        timeoutMs: 30000,
-      });
-      if (uninstallResult.timedOut || uninstallResult.exitCode !== 0) {
-        throw new Error(
-          uninstallResult.stderr || `host.exec exited with code ${uninstallResult.exitCode}`,
-        );
-      }
-      const { stdout, stderr } = uninstallResult;
-
-      logger.info('Cortex MCP uninstall completed', { stdout, stderr });
-
-      return {
-        success: true,
-      };
-    } catch (error) {
-      const errorMessage = (error as Error).message || m.auggie_ipc_unknown_error();
-      logger.error('Failed to uninstall MCP from Cortex', { error: errorMessage });
-      return {
-        success: false,
-        error: errorMessage,
-      };
-    }
-  });
-
   // Uninstall MCP from OpenCode
   ipcMain.handle(AUGGIE_CHANNELS.UNINSTALL_MCP_OPENCODE, async () => {
     try {

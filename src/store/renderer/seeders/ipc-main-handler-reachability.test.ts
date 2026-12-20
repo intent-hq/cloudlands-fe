@@ -209,7 +209,6 @@ const UNREACHABLE_LEGACY: ReadonlySet<string> = new Set([
   'auggie:get-user-info',
   'auggie:uninstall-mcp-claude-code',
   'auggie:uninstall-mcp-codex',
-  'auggie:uninstall-mcp-cortex',
   'auggie:uninstall-mcp-droid',
   'auggie:uninstall-mcp-opencode',
   'auggie:uninstall-mcp-pi',
@@ -327,7 +326,7 @@ const UNREACHABLE_LEGACY: ReadonlySet<string> = new Set([
 ]);
 
 /** Ceiling for UNREACHABLE_LEGACY — lower it as entries leave; never raise it. */
-const UNREACHABLE_LEGACY_CEILING = 131;
+const UNREACHABLE_LEGACY_CEILING = 130;
 
 const mainScan = await scanMainInvokeHandlers(path.join(PACKAGE_ROOT, 'src'));
 const bridgeSources = readBridgeCallerSources(PACKAGE_ROOT);
