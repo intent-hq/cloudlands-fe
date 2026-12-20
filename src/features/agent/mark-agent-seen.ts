@@ -40,6 +40,8 @@
  * imports are slice action types (no selector modules).
  */
 import type { AgentMessage } from '$shared/types';
+import { deriveAgentHasUnread } from '$shared/utils/agent-unread';
+import { updateSession } from '$store/renderer/slices/agent-session/agent-session-slice';
 
 /** Debounce window for coalescing turn-finish / user-send bursts. */
 export const MARK_AGENT_SEEN_DEBOUNCE_MS = 1000;
@@ -162,6 +164,16 @@ export function markAgentSeenOnView(agentId: string): void {
 }
 
 /**
+ * Window-focus retry of the view trigger: re-checks the viewed conversation
+ * when OS focus returns so a reply that finished while unfocused is marked
+ * seen once the user looks back. Never displaces an already-pending trigger.
+ */
+export function markAgentSeenOnWindowFocus(agentId: string): void {
+  if (pendingByAgent.has(agentId)) return;
+  scheduleDebounced(agentId, VIEW_GATES);
+}
+
+/**
  * Transcript-hydrated re-arm of the view trigger: the conversation's
  * transcript just landed in the store (`chat.subscribe` seq-0 snapshot /
  * hydration settled). Only re-fires for an agent whose view trigger already
@@ -238,26 +250,56 @@ function loadSeams(): NonNullable<typeof seamsPromise> {
   return seamsPromise;
 }
 
+type AgentUnreadInputs = Parameters<typeof deriveAgentHasUnread>[0];
+
+type SeenStoreState = {
+  unreadTracking?: { currentlyViewedAgentId: string | null };
+  chatState?: { byAgentId: Record<string, { initialHistoryPending?: boolean }> };
+  agentSessions?: {
+    byAgentId: Record<
+      string,
+      | (AgentUnreadInputs & { workspaceId?: unknown; messages?: readonly AgentMessage[] })
+      | undefined
+    >;
+  };
+};
+
 /**
  * Resolve the gates and the target message id from live store state, then
  * send at most one request. Never throws and never blocks the caller.
  */
 async function fire(agentId: string, gates: FireGates): Promise<void> {
   let recordedId: string | null = null;
+  let optimisticApplied = false;
+  let previousMarker: string | undefined;
+  let resolvedStore: Awaited<ReturnType<typeof loadSeams>>['appStore'] | null = null;
+
+  const rollback = () => {
+    if (recordedId === null || lastSentByAgent.get(agentId) !== recordedId) return;
+    lastSentByAgent.delete(agentId);
+    if (!optimisticApplied || !resolvedStore) return;
+    const latest = (resolvedStore.state as SeenStoreState).agentSessions?.byAgentId[agentId];
+    if (latest?.metadata?.lastSeenMessageId !== recordedId) return;
+    const rollbackMetadata = { ...latest.metadata };
+    if (previousMarker !== undefined) rollbackMetadata.lastSeenMessageId = previousMarker;
+    else delete rollbackMetadata.lastSeenMessageId;
+    resolvedStore.dispatch(
+      updateSession(agentId, {
+        metadataPatch: {
+          lastSeenMessageId:
+            previousMarker !== undefined ? { op: 'set', value: previousMarker } : { op: 'clear' },
+        },
+        hasUnread: deriveAgentHasUnread({ ...latest, metadata: rollbackMetadata }),
+      }),
+    );
+  };
+
   try {
     const { appStore, appClient } = await loadSeams();
+    resolvedStore = appStore;
 
     // Dependency-light one-time state read (no selector imports).
-    const state = appStore.state as {
-      unreadTracking?: { currentlyViewedAgentId: string | null };
-      chatState?: { byAgentId: Record<string, { initialHistoryPending?: boolean }> };
-      agentSessions?: {
-        byAgentId: Record<
-          string,
-          { workspaceId?: unknown; messages?: readonly AgentMessage[] } | undefined
-        >;
-      };
-    };
+    const state = appStore.state as SeenStoreState;
 
     if (gates.requireViewedAndFocused) {
       // Viewed gate: the conversation must still be the one on screen.
@@ -276,7 +318,8 @@ async function fire(agentId: string, gates: FireGates): Promise<void> {
       viewAwaitingTranscript = agentId;
       return;
     }
-    const target = newestPersistedMessage(session.messages ?? []);
+    const messages = session.messages ?? [];
+    const target = newestPersistedMessage(messages);
     if (!target) {
       // View trigger that beat the transcript: re-arm so the hydration
       // re-fire can target the newest persisted message once it lands.
@@ -295,15 +338,33 @@ async function fire(agentId: string, gates: FireGates): Promise<void> {
     recordLastSent(agentId, messageId);
     recordedId = messageId;
 
+    // Monotonically advance the cached marker in Redux before awaiting the RPC
+    // so a fast workspace switch-back cannot latch a stale divider while the
+    // daemon's `agent:updated` push is still in flight.
+    previousMarker =
+      typeof session.metadata?.lastSeenMessageId === 'string'
+        ? session.metadata.lastSeenMessageId
+        : undefined;
+    const previousIdx =
+      previousMarker !== undefined ? messages.findIndex((m) => m.id === previousMarker) : -1;
+    const targetIdx = messages.findIndex((m) => m.id === messageId);
+    if (previousMarker !== messageId && (previousIdx === -1 || targetIdx > previousIdx)) {
+      const optimisticMetadata = { ...session.metadata, lastSeenMessageId: messageId };
+      appStore.dispatch(
+        updateSession(agentId, {
+          metadataPatch: { lastSeenMessageId: { op: 'set', value: messageId } },
+          hasUnread: deriveAgentHasUnread({ ...session, metadata: optimisticMetadata }),
+        }),
+      );
+      optimisticApplied = true;
+    }
+
     const result = await appClient.agents.markSeen({ workspaceId, agentId, messageId });
-    if (!result.success && lastSentByAgent.get(agentId) === recordedId) {
-      // Roll back the dedupe record so the next trigger retries naturally.
-      lastSentByAgent.delete(agentId);
+    if (!result.success) {
+      rollback();
     }
   } catch {
     // Fire-and-forget: the marker stays behind and the next trigger retries.
-    if (recordedId !== null && lastSentByAgent.get(agentId) === recordedId) {
-      lastSentByAgent.delete(agentId);
-    }
+    rollback();
   }
 }

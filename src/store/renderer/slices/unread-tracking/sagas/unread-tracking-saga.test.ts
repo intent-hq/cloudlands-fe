@@ -7,6 +7,7 @@ import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
 const marks = vi.hoisted(() => ({
   boundary: vi.fn(),
   finish: vi.fn(),
+  focus: vi.fn(),
   hydrated: vi.fn(),
   release: vi.fn(),
   send: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock('$features/agent/mark-agent-seen', async (importOriginal) => {
     markAgentSeenOnTurnFinish: marks.finish,
     markAgentSeenOnUserSend: marks.send,
     markAgentSeenOnView: marks.view,
+    markAgentSeenOnWindowFocus: marks.focus,
     releaseViewAwaitingTranscript: marks.release,
   };
 });
@@ -40,7 +42,7 @@ import {
   resolveNewMessagesDividerAnchor,
 } from '$lib/components/chat/new-messages-divider';
 import { replaceMessages } from '../../agent-session/agent-session-slice';
-import { sendMessage } from '../../chat-state/chat-state-slice';
+import { chatTurnEnded, sendMessage } from '../../chat-state/chat-state-slice';
 import { closeTab } from '../../panel-layout/panel-layout-slice';
 import { closePanel, sidebarNavReducer } from '../../sidebar-nav/sidebar-nav-slice';
 import { openWorkspaceTab } from '../../tab-state/tab-state-slice';
@@ -185,6 +187,38 @@ describe('unreadTrackingSaga', () => {
     await settle();
     expect(marks.send).toHaveBeenCalledWith('a1');
     expect(marks.finish).toHaveBeenCalledWith('a1');
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('triggers markAgentSeenOnTurnFinish on chatTurnEnded (covers text-only turns without stream accumulator)', async () => {
+    const channel = stdChannel();
+    const current = snapshot();
+    const { task } = startSaga(channel, vi.fn(), () => state(current));
+    channel.put(chatTurnEnded('a1', false));
+    await settle();
+    expect(marks.finish).toHaveBeenCalledWith('a1');
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('triggers markAgentSeenOnWindowFocus for the currently viewed agent on window focus', async () => {
+    const channel = stdChannel();
+    const current = snapshot();
+    let viewedAgentId: string | null = 'a1';
+    const { task } = startSaga(channel, vi.fn(), () => state(current, {}, viewedAgentId));
+    await settle();
+
+    window.dispatchEvent(new Event('focus'));
+    await settle();
+    expect(marks.focus).toHaveBeenCalledTimes(1);
+    expect(marks.focus).toHaveBeenCalledWith('a1');
+
+    viewedAgentId = null;
+    window.dispatchEvent(new Event('focus'));
+    await settle();
+    expect(marks.focus).toHaveBeenCalledTimes(1);
+
     task.cancel();
     await task.toPromise();
   });

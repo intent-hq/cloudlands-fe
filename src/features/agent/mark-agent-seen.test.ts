@@ -17,6 +17,9 @@ vi.mock('$lib/client', () => ({
 interface MockSession {
   workspaceId?: string;
   messages: AgentMessage[];
+  metadata?: { lastSeenMessageId?: string };
+  lastMessageId?: string;
+  lastMessageRole?: string;
 }
 const mockState: {
   unreadTracking: { currentlyViewedAgentId: string | null };
@@ -26,11 +29,38 @@ const mockState: {
   unreadTracking: { currentlyViewedAgentId: null },
   agentSessions: { byAgentId: {} },
 };
+const mockDispatch = vi.fn((action: unknown) => {
+  const candidate = action as {
+    type?: string;
+    payload?: [
+      string,
+      {
+        metadataPatch?: {
+          lastSeenMessageId?: { op: 'set'; value: string } | { op: 'clear' };
+        };
+      },
+    ];
+  };
+  if (candidate?.type === 'agentSessions/updateSession' && Array.isArray(candidate.payload)) {
+    const [agentId, updates] = candidate.payload;
+    const session = mockState.agentSessions.byAgentId[agentId];
+    const op = updates?.metadataPatch?.lastSeenMessageId;
+    if (session && op) {
+      const nextMetadata = { ...session.metadata };
+      if (op.op === 'set') nextMetadata.lastSeenMessageId = op.value;
+      else delete nextMetadata.lastSeenMessageId;
+      session.metadata = nextMetadata;
+    }
+  }
+  return action;
+});
 // Loaded up front: the store seam's dynamic import must settle within the fake-timer flush.
 const { createAppStoreMockModule } = await vi.hoisted(
   () => import('$store/renderer/utils/test-helpers/store-mock'),
 );
-vi.mock('$store/renderer/store', () => createAppStoreMockModule({ state: () => mockState }));
+vi.mock('$store/renderer/store', () =>
+  createAppStoreMockModule({ state: () => mockState, dispatch: mockDispatch }),
+);
 
 import {
   MARK_AGENT_SEEN_DEBOUNCE_MS,
@@ -41,6 +71,7 @@ import {
   markAgentSeenOnTranscriptHydrated,
   markAgentSeenOnUserSend,
   markAgentSeenOnView,
+  markAgentSeenOnWindowFocus,
   newestPersistedMessageId,
   releaseViewAwaitingTranscript,
 } from './mark-agent-seen';
@@ -611,4 +642,159 @@ it('defers a viewed seen marker until initial history completes', async () => {
   await flushImmediate();
   expect(mockMarkSeen).toHaveBeenCalledWith({ workspaceId: 'ws-1', agentId, messageId: 'msg-1' });
   mockState.chatState = undefined;
+});
+
+describe('markAgentSeenOnWindowFocus (debounced retry when window regains focus)', () => {
+  it('advances a finished assistant reply after the turn ended while unfocused', async () => {
+    const agentId = nextAgentId();
+    seedSession(agentId, {
+      messages: [msg('user-1', false, 'user'), msg('reply-1')],
+      metadata: { lastSeenMessageId: 'user-1' },
+    });
+
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    markAgentSeenOnTurnFinish(agentId);
+    await fireDebounce();
+    expect(mockMarkSeen).not.toHaveBeenCalled();
+
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    markAgentSeenOnWindowFocus(agentId);
+    await fireDebounce();
+    expect(mockMarkSeen).toHaveBeenCalledTimes(1);
+    expect(mockMarkSeen).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      agentId,
+      messageId: 'reply-1',
+    });
+  });
+
+  it('does not displace an already-pending trigger (e.g. user send keeps its gates)', async () => {
+    const agentId = nextAgentId();
+    seedSession(agentId, { messages: [msg('user-1', false, 'user')] });
+
+    markAgentSeenOnUserSend(agentId);
+    markAgentSeenOnWindowFocus(agentId);
+    await fireDebounce();
+
+    expect(mockMarkSeen).toHaveBeenCalledTimes(1);
+    expect(mockMarkSeen).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      agentId,
+      messageId: 'user-1',
+    });
+  });
+});
+
+describe('optimistic metadata.lastSeenMessageId update and rollback', () => {
+  it('patches metadata.lastSeenMessageId and hasUnread in Redux before the RPC resolves', async () => {
+    const agentId = nextAgentId();
+    seedSession(agentId, {
+      messages: [msg('msg-1', false, 'user'), msg('msg-2', false, 'assistant')],
+      metadata: { lastSeenMessageId: 'msg-1' },
+      lastMessageId: 'msg-2',
+      lastMessageRole: 'assistant',
+    });
+
+    let resolveRpc!: (value: { success: boolean }) => void;
+    mockMarkSeen.mockImplementationOnce(
+      () =>
+        new Promise<{ success: boolean }>((resolve) => {
+          resolveRpc = resolve;
+        }),
+    );
+
+    markAgentSeenAtBoundary([agentId]);
+    await flushImmediate();
+
+    expect(mockMarkSeen).toHaveBeenCalledTimes(1);
+    expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('msg-2');
+    expect(mockDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'agentSessions/updateSession',
+        payload: [
+          agentId,
+          expect.objectContaining({
+            metadataPatch: { lastSeenMessageId: { op: 'set', value: 'msg-2' } },
+            hasUnread: false,
+          }),
+        ],
+      }),
+    );
+
+    resolveRpc({ success: true });
+    await flushImmediate();
+    expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('msg-2');
+  });
+
+  it('is monotonic: does not regress metadata.lastSeenMessageId when store marker is already newer', async () => {
+    const agentId = nextAgentId();
+    seedSession(agentId, {
+      messages: [msg('msg-1'), msg('msg-2', true)],
+      metadata: { lastSeenMessageId: 'msg-2' },
+    });
+
+    markAgentSeenAtBoundary([agentId]);
+    await flushImmediate();
+
+    expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('msg-2');
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  it('rolls back optimistic metadata.lastSeenMessageId on RPC failure when unchanged in store', async () => {
+    const agentId = nextAgentId();
+    seedSession(agentId, {
+      messages: [msg('msg-1', false, 'user'), msg('msg-2', false, 'assistant')],
+      metadata: { lastSeenMessageId: 'msg-1' },
+      lastMessageId: 'msg-2',
+      lastMessageRole: 'assistant',
+    });
+    mockMarkSeen.mockResolvedValueOnce({ success: false });
+
+    markAgentSeenAtBoundary([agentId]);
+    await flushImmediate();
+
+    expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('msg-1');
+  });
+
+  it('clears optimistic metadata.lastSeenMessageId on RPC failure when no prior marker existed', async () => {
+    const agentId = nextAgentId();
+    seedSession(agentId, {
+      messages: [msg('msg-1', false, 'assistant')],
+      lastMessageId: 'msg-1',
+      lastMessageRole: 'assistant',
+    });
+    mockMarkSeen.mockRejectedValueOnce(new Error('network error'));
+
+    markAgentSeenAtBoundary([agentId]);
+    await flushImmediate();
+
+    expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBeUndefined();
+  });
+
+  it('does not clobber a newer marker written while the failed RPC was in flight', async () => {
+    const agentId = nextAgentId();
+    seedSession(agentId, {
+      messages: [msg('msg-1', false, 'user'), msg('msg-2', false, 'assistant')],
+      metadata: { lastSeenMessageId: 'msg-1' },
+    });
+
+    let resolveRpc!: (value: { success: boolean }) => void;
+    mockMarkSeen.mockImplementationOnce(
+      () =>
+        new Promise<{ success: boolean }>((resolve) => {
+          resolveRpc = resolve;
+        }),
+    );
+
+    markAgentSeenAtBoundary([agentId]);
+    await flushImmediate();
+    expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('msg-2');
+
+    // Simulate another event advancing the marker further before the RPC fails.
+    mockState.agentSessions.byAgentId[agentId]!.metadata = { lastSeenMessageId: 'msg-3' };
+    resolveRpc({ success: false });
+    await flushImmediate();
+
+    expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('msg-3');
+  });
 });
