@@ -1,4 +1,7 @@
-import { selectForceSendSteersAgent } from '$features/agent-steer/agent-steer-selectors';
+import {
+  selectForceSendSteersAgent,
+  selectSteerByDefaultAgent,
+} from '$features/agent-steer/agent-steer-selectors';
 import { selectQueueMutationBlocked } from '../../pending-submissions/pending-submissions-selectors';
 import { remoteAttachmentFailure } from '$features/remote-machines/agent-location';
 import { prepareSubmissionRetry } from '$features/agent/chat-submission-retry';
@@ -87,6 +90,8 @@ import type {
 import { getModelsForProviderForLoadingState } from '../../model/model-utils';
 import { selectProviderModels } from '../../model/model-selectors';
 import { CHIEF_WORKSPACE_ID } from '../../sidebar-nav/sidebar-nav-types';
+import { selectDesktopViewId } from '../../machine-rail/machine-rail-selectors';
+import { desktopView } from '$shared/desktop-views';
 import { clearChatDraft } from '../../transient-ui/transient-ui-slice';
 import { selectWorkspaceById } from '../../workspace/workspace-selectors';
 import { createChiefVirtualWorkspace } from '../../workspace-agents/chief-virtual-workspace';
@@ -755,14 +760,18 @@ function* handleSend(action: SendAction): SagaGenerator<void> {
   }
   if (!hasSendableMessageContent(payload.text, payload)) return;
   const forceSubmit = payload.forceSubmit === true;
-  // ⌘Enter steers a busy steerable agent when the user opted in; otherwise it
-  // interrupts as before. Read at send time so a flip of `steerable` since
-  // the keypress picks the right priority.
-  const steer = forceSubmit && (yield* selectForceSendSteersAgent.effect(agentId));
+  const steer =
+    forceSubmit &&
+    ((yield* selectSteerByDefaultAgent.effect(agentId)) ||
+      (yield* selectForceSendSteersAgent.effect(agentId)));
+  const view =
+    payload.wsId === CHIEF_WORKSPACE_ID && !payload.text.trimStart().startsWith('/')
+      ? desktopView(yield* selectDesktopViewId.effect())
+      : undefined;
   yield* dispatchToLifecycle(
     agentId,
     payload.wsId,
-    payload.text,
+    view?.assistantContext ? payload.text.trimEnd() + view.assistantContext : payload.text,
     payload.workspaceContextStr,
     {
       submission: payload.submission,
@@ -770,7 +779,9 @@ function* handleSend(action: SendAction): SagaGenerator<void> {
       imageBlocks: payload.imageBlocks,
       fileBlocks: payload.fileBlocks,
       noteIds: payload.noteIds,
-      messageMetadata: payload.messageMetadata,
+      messageMetadata: view?.assistantContext
+        ? { ...payload.messageMetadata, desktopViewNote: view.id }
+        : payload.messageMetadata,
       userAppMessageId: payload.userAppMessageId,
       priority: steer ? 'steer' : forceSubmit ? 'interrupt' : undefined,
       ...(payload.compactFirst ? { compactFirst: true } : {}),

@@ -61,7 +61,7 @@ describe('extractInstalledProviders', () => {
     expect(
       extractInstalledProviders({
         providers: [
-          { id: 'cortex', displayName: 'Cortex', installed: true, gatedOff: 'disabled' },
+          { id: 'droid', displayName: 'Droid', installed: true, gatedOff: 'disabled' },
           { id: 'codex', displayName: 'Codex', installed: true },
         ],
       }),

@@ -503,9 +503,27 @@ describe('agent placement notice and status bar', () => {
     expect(text).toContain(
       'Mac mini needs a newer version of Intent to run agents for this workspace, because the workspace has submodules or a setup script.',
     );
-    expect(text).toContain('Update Intent on Mac mini, then start a new agent.');
+    expect(text).toContain('Update Intent on Mac mini, then send a message to try again.');
     expect(text).not.toContain('{');
     expect(text).not.toContain('Start a new agent to try again.');
+  });
+
+  it('says to update Intent on the backend when the machine is newer', () => {
+    seed(
+      session({
+        status: AgentStatus.Error,
+        placementError: {
+          code: 'machine-update-required',
+          detail:
+            'Update Intent on this backend (it runs 0.11.120; mac-mini needs 0.11.134 or newer). {"code":"machine-update-required","machineVersion":"0.11.134","backendVersion":"0.11.120","update":"backend"}',
+        },
+      }),
+    );
+    const { container } = render(AgentPlacementNotice, { agentId: AGENT });
+    const text = notice(container)?.textContent ?? '';
+    expect(text).toContain('Update Intent on this backend');
+    expect(text).toContain(', then send a message to try again.');
+    expect(text).not.toContain('Update Intent on Mac mini');
   });
 
   it('shows the placement error and says to start a new agent (no retry offered)', async () => {

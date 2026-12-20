@@ -95,8 +95,8 @@ for (const theme of ['light', 'dark'] as const) {
           );
           expect(new Set(styles.radii).size).toBe(1);
           expect(Number.parseFloat(styles.radii[0])).toBeGreaterThan(0);
-          expect(styles.overflow).toEqual(['hidden', 'hidden']);
-          expect(styles.contentOverflow).toEqual(['hidden', 'hidden']);
+          expect(styles.overflow).toEqual(['clip', 'clip']);
+          expect(styles.contentOverflow).toEqual(['clip', 'clip']);
           expect(styles.parentBackground).toBe('rgba(0, 0, 0, 0)');
           expect(styles.ownsEmptySurface).toBe('true');
         }

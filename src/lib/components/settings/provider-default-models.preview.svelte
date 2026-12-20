@@ -22,6 +22,14 @@
           commitModel: '',
         },
       },
+      'antigravity-quick-action-effort': {
+        props: {
+          quickActionProvider: 'antigravity',
+          quickActionDefaultModel: 'antigravity-preview-balanced',
+          quickActionEffort: 'medium',
+          commitModel: '',
+        },
+      },
       'quick-action-effort': { props: { commitModel: '' } },
       'legacy-shared-default': {
         props: {
@@ -94,14 +102,20 @@
     typeReasoningEffortOverrides: selectBgTypeReasoningEffortOverrides.select(appStore.state),
     typeOverrides: selectBgTypeOverrides.select(appStore.state),
   };
-  const previousAuggieStatus = selectProviderStatusMap.select(appStore.state).auggie;
+  // A provider outside the model preview's fixtures (codex, claude-code).
+  const extraId = ['codex', 'claude-code'].includes(quickActionProvider)
+    ? undefined
+    : quickActionProvider;
+  const previousExtraStatus = extraId
+    ? selectProviderStatusMap.select(appStore.state)[extraId]
+    : undefined;
   const restoreModels = modelPreview.states.reasoning.setup?.();
-  let restoreAuggie: (() => void) | undefined;
-  if (quickActionProvider === 'auggie') {
-    // Ordinary Auggie sessions advertise effort; --print quick actions cannot apply it.
+  let restoreExtra: (() => void) | undefined;
+  if (extraId) {
+    const name = extraId.charAt(0).toUpperCase() + extraId.slice(1);
     const rows = [
       {
-        value: 'auggie-preview-balanced',
+        value: `${extraId}-preview-balanced`,
         label: 'Balanced',
         isDefault: true,
         effortLevels: ['low', 'medium', 'high'],
@@ -112,10 +126,10 @@
         providers: [
           ...selectProviderCatalogEntries.select(appStore.state),
           {
-            id: 'auggie',
-            displayName: 'Auggie',
-            shortName: 'Auggie',
-            command: 'auggie',
+            id: extraId,
+            displayName: name,
+            shortName: name,
+            command: extraId,
             canBeDisabled: false,
             visible: true,
           },
@@ -123,24 +137,24 @@
       }),
     );
     appStore.dispatch(
-      checkSingleProviderSuccess('auggie', { available: true, authenticated: true }),
+      checkSingleProviderSuccess(extraId, { available: true, authenticated: true }),
     );
     // The host's list decides what is on; the model preview's restore resets it.
-    setHostEnabledProviders([...(appStore.state.hostExecution.enabledProviderIds ?? []), 'auggie']);
-    appStore.dispatch(hydrateDefaultProvider('auggie'));
+    setHostEnabledProviders([...(appStore.state.hostExecution.enabledProviderIds ?? []), extraId]);
+    appStore.dispatch(hydrateDefaultProvider(extraId));
     appStore.dispatch(
       providerModelsLoaded(
-        'auggie',
+        extraId,
         { models: rows },
         selectProviderModelsClearEpoch.select(appStore.state),
       ),
     );
-    appStore.dispatch(setAvailableModels(rows, 'auggie'));
+    appStore.dispatch(setAvailableModels(rows, extraId));
     appStore.dispatch(
-      loadProviderModelsFromStorage({ ...previous.models, auggie: 'auggie-preview-balanced' }),
+      loadProviderModelsFromStorage({ ...previous.models, [extraId]: rows[0].value }),
     );
     // eslint-disable-next-line intent/no-component-async-data-fetch -- Preview-only synchronous IPC fixture registration; no domain data is fetched.
-    restoreAuggie = setupModelPickerPreviewHandler('auggie', rows);
+    restoreExtra = setupModelPickerPreviewHandler(extraId, rows);
   }
   appStore.dispatch(
     loadProviderModelsFromStorage({
@@ -186,10 +200,10 @@
     appStore.dispatch(setFileSpecialists(previous.specialists));
     appStore.dispatch(loadDefaultReasoningEffortFromStorage(previous.effort));
     appStore.dispatch(loadProviderModelsFromStorage(previous.models));
-    restoreAuggie?.();
-    if (quickActionProvider === 'auggie')
+    restoreExtra?.();
+    if (extraId)
       appStore.dispatch(
-        checkSingleProviderSuccess('auggie', previousAuggieStatus ?? { available: false }),
+        checkSingleProviderSuccess(extraId, previousExtraStatus ?? { available: false }),
       );
     restoreModels?.();
   });

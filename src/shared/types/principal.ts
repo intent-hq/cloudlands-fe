@@ -43,6 +43,8 @@ interface HostCapabilities {
   remoteAgentSkills?: 1;
   /** `agent.importableSessions.list` / `agent.importSession`: New Workspace → Import a session. */
   sessionImport?: 1;
+  /** `specialist.list` `projectOnly: true`: project-tier specialists and diagnostics only (PROTOCOL §5.11). */
+  specialistProjectOnly?: 1;
   /** Conversation goal: `/goal`, `agent.setGoal`, `goal` on sessions (PROTOCOL `methods/agents.md`). */
   conversationGoal?: 1;
   /** Agent steer: `priority: "steer"`, `AgentLite.steerable` (PROTOCOL `methods/agents.md` "Steering a running turn"). */
@@ -57,6 +59,8 @@ interface HostCapabilities {
   repoCreate?: 1;
   /** `Workspace.parentWorkspaceId` + `workspace.create { parentWorkspaceId }` (workspace lineage). */
   workspaceLineage?: 1;
+  /** Single-RPC `workspace.create`: attachments, `importSession`, `prNumber`, `pullSourceBranch`, and `launch-failed` workspace. */
+  workspaceCreateAtomic?: 1;
   /** Only the daemon stamps `lineage_message` sender metadata (PROTOCOL `methods/client-hello.md`). */
   lineageSenderVerified?: 1;
   /** Local Whisper transcription: `voice.provider: "whisper"` and `voice.whisperModels.*` (PROTOCOL §5.41). */
@@ -123,6 +127,7 @@ export function parsePrincipalSnapshot(hello: unknown, value: unknown): Principa
     ...(bag.remoteScripts === 1 ? { remoteScripts: 1 as const } : {}),
     ...(bag.remoteAgentSkills === 1 ? { remoteAgentSkills: 1 as const } : {}),
     ...(bag.sessionImport === 1 ? { sessionImport: 1 as const } : {}),
+    ...(bag.specialistProjectOnly === 1 ? { specialistProjectOnly: 1 as const } : {}),
     ...(bag.conversationGoal === 1 ? { conversationGoal: 1 as const } : {}),
     ...(bag.agentSteer === 1 ? { agentSteer: 1 as const } : {}),
     ...(bag.remoteSetupRetry === 1 ? { remoteSetupRetry: 1 as const } : {}),
@@ -130,6 +135,7 @@ export function parsePrincipalSnapshot(hello: unknown, value: unknown): Principa
     ...(bag.agentHandOff === 1 ? { agentHandOff: 1 as const } : {}),
     ...(bag.repoCreate === 1 ? { repoCreate: 1 as const } : {}),
     ...(bag.workspaceLineage === 1 ? { workspaceLineage: 1 as const } : {}),
+    ...(bag.workspaceCreateAtomic === 1 ? { workspaceCreateAtomic: 1 as const } : {}),
     ...(bag.lineageSenderVerified === 1 ? { lineageSenderVerified: 1 as const } : {}),
     ...(bag.localWhisper === 1 ? { localWhisper: 1 as const } : {}),
     ...(bag.guestBrowserTabs === 1 ? { guestBrowserTabs: 1 as const } : {}),

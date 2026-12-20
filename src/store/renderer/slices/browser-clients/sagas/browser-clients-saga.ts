@@ -245,7 +245,7 @@ function* readWorkspaceBrowserClient(
     // The lane owns workspace teardown; racing it here would release a queued
     // trailing read before the lane processes its cancellation action.
     const read = yield* race({
-      result: call([appClient.workspaces, appClient.workspaces.getBrowserClient], wsId),
+      result: call([appClient.workspaces, appClient.workspaces.getPrimaryClient], wsId),
       invalidated: take(browserConnectionInvalidated),
     });
     if (read.result === undefined) return;
@@ -259,7 +259,7 @@ function* readWorkspaceBrowserClient(
     }
     yield* put(workspaceBrowserClientReceived(wsId, result));
   } catch (error) {
-    logger.warn('workspace.getBrowserClient failed', {
+    logger.warn('workspace.getPrimaryClient failed', {
       wsId,
       error: error instanceof Error ? error.message : error,
     });
@@ -279,7 +279,7 @@ function* writeWorkspaceBrowserClient(
   try {
     const write = yield* untilWorkspaceCleanup(
       wsId,
-      call([appClient.workspaces, appClient.workspaces.setBrowserClient], wsId, clientId),
+      call([appClient.workspaces, appClient.workspaces.setPrimaryClient], wsId, clientId),
     );
     if (write.cleanup) return;
     if (epochs[wsId] !== epoch) {
@@ -288,7 +288,7 @@ function* writeWorkspaceBrowserClient(
     }
     yield* put(workspaceBrowserClientReceived(wsId, write.result));
   } catch (error) {
-    logger.warn('workspace.setBrowserClient failed', {
+    logger.warn('workspace.setPrimaryClient failed', {
       wsId,
       clientId,
       error: error instanceof Error ? error.message : error,

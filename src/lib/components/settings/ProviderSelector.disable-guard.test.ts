@@ -108,14 +108,13 @@ const availability = {
     auggie: providerStatus,
     claudeCode: providerStatus,
     codex: providerStatus,
-    cortex: { available: false },
     mock: { available: false },
     opencode: { available: false },
     pi: { available: false },
     droid: { available: false },
     grok: { available: false },
   },
-  hiddenProviders: ['mock', 'cortex', 'opencode', 'pi', 'droid', 'grok'],
+  hiddenProviders: ['mock', 'opencode', 'pi', 'droid', 'grok'],
 };
 
 // Pre-warm the component module graph so the cold dynamic import is not

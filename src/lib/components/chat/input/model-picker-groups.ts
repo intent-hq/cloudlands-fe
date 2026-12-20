@@ -6,8 +6,10 @@ import {
   selectProviderCatalogProfilesLoaded,
   selectProviderDisplayName,
 } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
+import { selectContextProviderOrder } from '$store/renderer/slices/provider-catalog/workspace-catalog-selectors';
 import { store as appStore } from '$store/renderer/store';
 import { m } from '$shared/paraglide/messages.js';
+import { orderProviderIds } from '$shared/provider-order';
 import {
   expandProviderIdsWithProfiles,
   isProviderProfileRef,
@@ -73,6 +75,8 @@ interface BuildGroupedModelOptionsParams {
    * profiles its original configuration is labelled `<Provider> · Default`.
    */
   profiles?: readonly ProviderProfileRefInfo[];
+  /** Explicit display order for enabled base providers (`providers.order`, §5.12). */
+  providerOrder?: readonly string[];
 }
 
 export function buildGroupedModelOptions({
@@ -90,6 +94,7 @@ export function buildGroupedModelOptions({
   allProviderWarnings,
   allProviderWarningKinds,
   profiles = [],
+  providerOrder,
 }: BuildGroupedModelOptionsParams): DropdownGroup[] {
   const groups: DropdownGroup[] = [];
 
@@ -136,8 +141,9 @@ export function buildGroupedModelOptions({
       profilesLoaded,
     );
 
+  const effectiveOrder = providerOrder ?? selectContextProviderOrder.select(state, workspaceId);
   for (const pid of expandProviderIdsWithProfiles(
-    selectAllCatalogProviderIds.select(state, workspaceId),
+    orderProviderIds(selectAllCatalogProviderIds.select(state, workspaceId), effectiveOrder),
     profiles,
   )) {
     const isDisabledEffectiveProvider =
@@ -336,12 +342,17 @@ export function buildMachineModelGroups({
             .map((option) => splitLegacyCompoundId(option.value).modelId);
     const options = modelIds.map((modelId): DropdownOption => {
       const known = labelled.get(modelId);
-      return known
-        ? { ...known, value: modelId }
-        : {
-            value: modelId,
-            label: provider.modelLabels?.[modelId] ?? fallbackLabel?.(modelId, ref) ?? modelId,
-          };
+      const machineLevels = provider.modelEffortLevels?.[modelId];
+      if (known) {
+        return machineLevels?.length
+          ? { ...known, value: modelId, data: { ...known.data, effortLevels: machineLevels } }
+          : { ...known, value: modelId };
+      }
+      return {
+        value: modelId,
+        label: provider.modelLabels?.[modelId] ?? fallbackLabel?.(modelId, ref) ?? modelId,
+        ...(machineLevels?.length ? { data: { effortLevels: machineLevels } } : {}),
+      };
     });
     if (options.length === 0) {
       // Nothing to pick: no tab, unless the machine's list isn't in yet.

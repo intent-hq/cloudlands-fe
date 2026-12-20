@@ -85,6 +85,7 @@ const FEATURE_PATHS = [
   'agentFeatures.taskGraph',
   'agentFeatures.peerAgents',
   'agentFeatures.mcpTools',
+  'agentFeatures.crossWorkspaceSearch',
 ];
 
 describe('AgentFeaturesSettings', () => {
@@ -132,11 +133,11 @@ describe('AgentFeaturesSettings', () => {
     expect(getItems(form.operations).some((operation) => operation.resource === path)).toBe(false);
   });
 
-  it('renders fifteen toggles; all on when the daemon reports every path true', async () => {
+  it('renders sixteen toggles; all on when the daemon reports every path true', async () => {
     await renderReady();
 
     await waitFor(() => {
-      expect(screen.getAllByRole('switch')).toHaveLength(15);
+      expect(screen.getAllByRole('switch')).toHaveLength(16);
     });
     for (const toggle of screen.getAllByRole('switch')) {
       expect(toggle.getAttribute('aria-checked')).toBe('true');
@@ -150,7 +151,7 @@ describe('AgentFeaturesSettings', () => {
     await renderReady();
 
     await waitFor(() => {
-      expect(screen.getAllByRole('switch')).toHaveLength(15);
+      expect(screen.getAllByRole('switch')).toHaveLength(16);
       expect((screen.getAllByRole('switch')[0] as HTMLButtonElement).disabled).toBe(false);
     });
     for (const toggle of screen.getAllByRole('switch')) {
@@ -159,12 +160,58 @@ describe('AgentFeaturesSettings', () => {
         screen.getByRole('switch', {
           name: 'Top-level agent spawning & retirement',
         });
-      // Secret requests, like peer agents, needs a registered settings.list entry.
+      // Secret requests and cross-workspace search, like peer agents, need a registered settings.list entry.
       const secretRequests = toggle === screen.getByRole('switch', { name: 'Secret requests' });
-      const unregistered = peerAgents || secretRequests;
+      const crossWorkspaceSearch =
+        toggle === screen.getByRole('switch', { name: 'Cross-workspace search' });
+      const unregistered = peerAgents || secretRequests || crossWorkspaceSearch;
       expect(toggle.getAttribute('aria-checked')).toBe(String(!unregistered));
       expect((toggle as HTMLButtonElement).disabled).toBe(unregistered);
     }
+  });
+
+  it('keeps cross-workspace search off and unavailable when the daemon does not register it', async () => {
+    mocks.mockSettingsList.mockResolvedValue(
+      FEATURE_PATHS.filter((path) => path !== 'agentFeatures.crossWorkspaceSearch').map((path) => ({
+        path,
+        value: true,
+      })),
+    );
+
+    await renderReady();
+
+    const toggle = await screen.findByRole('switch', { name: 'Cross-workspace search' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect((toggle as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(toggle);
+    expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
+  });
+
+  it('toggles cross-workspace search on when registered off by default', async () => {
+    mocks.mockSettingsList.mockResolvedValue(
+      FEATURE_PATHS.map((path) => ({
+        path,
+        value: path !== 'agentFeatures.crossWorkspaceSearch',
+      })),
+    );
+    mocks.mockSettingsUpdate.mockResolvedValueOnce([
+      { path: 'agentFeatures.crossWorkspaceSearch', value: true },
+    ]);
+
+    await renderReady();
+
+    const toggle = await screen.findByRole('switch', { name: 'Cross-workspace search' });
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+    expect((toggle as HTMLButtonElement).disabled).toBe(false);
+
+    await fireEvent.click(toggle);
+
+    await waitFor(() =>
+      expect(mocks.mockSettingsUpdate).toHaveBeenCalledWith([
+        { path: 'agentFeatures.crossWorkspaceSearch', value: true },
+      ]),
+    );
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
   });
 
   it('keeps secret requests off and unavailable when the daemon does not register it', async () => {
@@ -590,7 +637,7 @@ describe('AgentFeaturesSettings', () => {
     await renderReady();
 
     await waitFor(() => {
-      expect(screen.getAllByText('~620 tokens/session')).toHaveLength(14);
+      expect(screen.getAllByText('~620 tokens/session')).toHaveLength(15);
     });
     expect(screen.getByText('~50 tokens/turn')).toBeTruthy();
   });
@@ -599,7 +646,7 @@ describe('AgentFeaturesSettings', () => {
     await renderReady();
 
     await waitFor(() => {
-      expect(screen.getAllByRole('switch')).toHaveLength(15);
+      expect(screen.getAllByRole('switch')).toHaveLength(16);
     });
     expect(screen.queryByText(/tokens\/(session|turn)/)).toBeNull();
   });
@@ -1119,5 +1166,139 @@ describe('AgentFeaturesSettings tool approvals default (agents.permissionPolicy)
         { path: 'agents.permissionPolicy', value: 'interactive' },
       ]),
     );
+  });
+});
+
+describe('AgentFeaturesSettings delegation depth (agents.maxDelegationDepth)', () => {
+  const INPUT_NAME = 'Maximum sub-agent delegation depth';
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    cleanup();
+  });
+
+  function listWith(depth?: unknown) {
+    const entries: Record<string, unknown>[] = FEATURE_PATHS.map((path) => ({
+      path,
+      value: true,
+    }));
+    if (depth !== undefined) {
+      entries.push({
+        path: 'agents.maxDelegationDepth',
+        value: depth,
+        defaultValue: 2,
+        min: 0,
+        max: 10,
+        origin: 'default',
+      });
+    }
+    mocks.mockSettingsList.mockResolvedValue(entries);
+  }
+
+  it('renders disabled while settings.list is pending, then enables with the stored value', async () => {
+    let resolveList!: (entries: unknown[]) => void;
+    mocks.mockSettingsList.mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+    render(AgentFeaturesSettings);
+    const pending = (await screen.findByRole('spinbutton', {
+      name: INPUT_NAME,
+    })) as HTMLInputElement;
+    expect(pending.disabled).toBe(true);
+
+    resolveList([
+      ...FEATURE_PATHS.map((path) => ({ path, value: true })),
+      { path: 'agents.maxDelegationDepth', value: 4, defaultValue: 2, min: 0, max: 10 },
+    ]);
+    await waitFor(() => {
+      const input = screen.getByRole('spinbutton', { name: INPUT_NAME }) as HTMLInputElement;
+      expect(input.disabled).toBe(false);
+      expect(input.value).toBe('4');
+    });
+  });
+
+  it('hides the Delegation section when the daemon omits agents.maxDelegationDepth', async () => {
+    listWith();
+    await renderReady();
+    expect(screen.queryByRole('spinbutton', { name: INPUT_NAME })).toBeNull();
+    expect(screen.queryByText('Delegation')).toBeNull();
+  });
+
+  it.each([0, 5])('saves a valid delegation depth (%s) via settings.update', async (nextDepth) => {
+    listWith(2);
+    mocks.mockSettingsUpdate.mockResolvedValueOnce([
+      { path: 'agents.maxDelegationDepth', value: nextDepth },
+    ]);
+
+    await renderReady();
+    const input = await screen.findByRole('spinbutton', { name: INPUT_NAME });
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe('2'));
+
+    await fireEvent.input(input, { target: { value: String(nextDepth) } });
+    const save = await screen.findByRole('button', { name: 'Save' });
+    await fireEvent.click(save);
+
+    await waitFor(() => {
+      expect(mocks.mockSettingsUpdate).toHaveBeenCalledWith([
+        { path: 'agents.maxDelegationDepth', value: nextDepth },
+      ]);
+    });
+    expect(mockToast.error).not.toHaveBeenCalled();
+  });
+
+  it.each(['', '-1', '11', '2.5'])(
+    'rejects invalid delegation depth input %j without calling settings.update',
+    async (bad) => {
+      listWith(2);
+      await renderReady();
+      const input = await screen.findByRole('spinbutton', { name: INPUT_NAME });
+      await fireEvent.input(input, { target: { value: bad } });
+
+      const save = (await screen.findByRole('button', { name: 'Save' })) as HTMLButtonElement;
+      expect(save.disabled).toBe(true);
+      expect(screen.getByText('Enter a whole number between 0 and 10.')).toBeTruthy();
+      expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
+    },
+  );
+
+  it('locks an unsaved delegation depth draft after joining as a guest', async () => {
+    listWith(2);
+    await renderReady();
+    const input = (await screen.findByRole('spinbutton', {
+      name: INPUT_NAME,
+    })) as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: '3' } });
+    const save = (await screen.findByRole('button', { name: 'Save' })) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+
+    admitLegacyPrincipal('guest');
+    await waitFor(() => expect(input.disabled).toBe(true));
+    expect(save.disabled).toBe(true);
+    await fireEvent.click(save);
+    expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
+  });
+
+  it('reverts the delegation depth input when the daemon rolls the value back', async () => {
+    listWith(2);
+    mocks.mockSettingsUpdate.mockResolvedValueOnce([
+      { path: 'agents.maxDelegationDepth', value: 2 },
+    ]);
+
+    await renderReady();
+    const input = (await screen.findByRole('spinbutton', {
+      name: INPUT_NAME,
+    })) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe('2'));
+    await fireEvent.input(input, { target: { value: '7' } });
+    const save = await screen.findByRole('button', { name: 'Save' });
+    await fireEvent.click(save);
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalled();
+      expect(input.value).toBe('2');
+    });
   });
 });

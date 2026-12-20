@@ -18,6 +18,7 @@
  * @internal
  */
 export const LOCAL_PREF_KEYS = [
+  'assistantVoiceShortcut',
   // Auto-update
   'updateChannel',
   /** Legacy boolean, migrated to `updateChannel` on first load. */
@@ -42,6 +43,9 @@ export const LOCAL_PREF_KEYS = [
   'dockMediaLastSavedChoice',
   'dockBackendId',
   'machineRailEnabled',
+  'labsCustomViews',
+  'desktopStartupView',
+  'benchStartupView',
   // Recent-agent switcher
   'recentAgents',
   // Main-owned browser views (Labs)
@@ -51,6 +55,8 @@ export const LOCAL_PREF_KEYS = [
   'browserWebsiteDarkMode',
   // Intent apps (Labs)
   'intentAppsLabEnabled',
+  // Intent account sign-in (Labs)
+  'cloudAccountsLabEnabled',
   // Window chrome, release notes, feature codes
   'menuBarAutoHide',
   'lastSeenReleaseNotesVersion',

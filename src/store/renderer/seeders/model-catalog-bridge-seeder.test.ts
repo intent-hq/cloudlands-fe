@@ -242,7 +242,7 @@ describe('model-catalog-bridge-seeder', () => {
   it('returns success: false on wire/transport failure', async () => {
     mockedRequest.mockRejectedValue(new Error('daemon unreachable'));
 
-    const response = await mockInvoke<Envelope>(MODELS, { providerId: 'cortex' });
+    const response = await mockInvoke<Envelope>(MODELS, { providerId: 'droid' });
 
     expect(response.success).toBe(false);
     expect(response.error).toBe('daemon unreachable');

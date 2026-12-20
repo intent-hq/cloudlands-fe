@@ -234,6 +234,26 @@ describe('terminalCreationSaga', () => {
     await task.toPromise();
   });
 
+  it('opens one new terminal beside the requested conversation even if focus moved', async () => {
+    mocks.create.mockResolvedValue({ success: true, id: 'term-side' });
+    const { channel, dispatched, task } = startSaga();
+    channel.put(createPanelTerminalRequested('ws-1', 'chat', 'adjacent'));
+    await settle();
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(dispatched.filter((action) => action.type.startsWith('panelLayout/'))).toEqual([
+      expect.objectContaining({
+        type: 'panelLayout/openTabInAdjacentOrSplit',
+        payload: expect.objectContaining({
+          wsId: 'ws-1',
+          sourcePanelId: 'chat',
+          tab: expect.objectContaining({ terminalId: 'term-side' }),
+        }),
+      }),
+    ]);
+    task.cancel();
+    await task.toPromise();
+  });
+
   it('opens in the requested panel even when another panel is focused', async () => {
     mocks.create.mockResolvedValue({ success: true, id: 'term-2' });
     const { channel, dispatched, task } = startSaga();

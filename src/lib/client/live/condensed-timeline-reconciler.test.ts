@@ -30,7 +30,13 @@ import {
   initialState,
 } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
 import { condensedRangeKey } from '$store/renderer/slices/condensed-timeline/condensed-timeline-types';
-import { adaptDaemonCondensedTimeline } from '$lib/components/chat/condensed-timeline-adapter';
+import {
+  adaptDaemonCondensedTimeline,
+  findDaemonCondensedMessageSeq,
+  findLastDaemonCondensedHumanRequestBeforeSeq,
+  indexDaemonCondensedPreviousUserMessages,
+  isCondensedTimelinePrepend,
+} from '$lib/components/chat/condensed-timeline-adapter';
 import { selectAgentMessageById } from '$store/renderer/slices/agent-session/agent-session-selectors';
 import type { StoreState } from '$store/renderer/types';
 
@@ -1027,5 +1033,613 @@ describe('condensed timeline reconciler & ChatTranscriptReconciler', () => {
       },
     } as unknown as StoreState;
     expect(selectAgentMessageById.select(inactive, agentId, 'm-reply')).toBeUndefined();
+  });
+
+  it('detects genuine older-page prepends vs tail appends and return-to-tail replacements', () => {
+    expect(isCondensedTimelinePrepend(undefined, { id: 'a', startSeq: 10 })).toBe(false);
+    expect(isCondensedTimelinePrepend({ id: 'a', startSeq: 10 }, null)).toBe(false);
+    // Older page prepended (startSeq moved strictly earlier) -> true
+    expect(isCondensedTimelinePrepend({ id: 'a', startSeq: 10 }, { id: 'b', startSeq: 2 })).toBe(
+      true,
+    );
+    // Streaming live_delta / tail append / forward newer page (same head startSeq) -> false
+    expect(isCondensedTimelinePrepend({ id: 'a', startSeq: 10 }, { id: 'a', startSeq: 10 })).toBe(
+      false,
+    );
+    // Return-to-tail replacement (newer head startSeq) -> false
+    expect(isCondensedTimelinePrepend({ id: 'a', startSeq: 10 }, { id: 'c', startSeq: 80 })).toBe(
+      false,
+    );
+
+    const adapted = adaptDaemonCondensedTimeline({
+      items: createCollection('id', [
+        {
+          kind: 'request',
+          id: 'req-12',
+          startSeq: 12,
+          endSeq: 12,
+          message: makeMsg('u12', 12, 'user', 'Head prompt'),
+        },
+        {
+          kind: 'reply',
+          id: 'rep-13',
+          startSeq: 13,
+          endSeq: 14,
+          messages: [makeMsg('a14', 14, 'assistant', 'Tail reply')],
+        },
+      ]),
+      groupsByKey: {},
+      messagesByRangeKey: {},
+      seekTarget: null,
+    });
+    expect(adapted.oldestItem).toEqual({ id: 'req-12', startSeq: 12 });
+  });
+
+  it('scopes seek settlements by requestId so an aborted or superseded seek cannot clear a newer return-to-tail', () => {
+    const agentId = 'agent-seek-race';
+    let state = condensedTimelineReducer(
+      initialState,
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            {
+              kind: 'request',
+              id: 'req-10',
+              startSeq: 10,
+              endSeq: 10,
+              message: makeMsg('m10', 10, 'user', 'Detached prompt'),
+            },
+          ],
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-10',
+          prevToken: 'after-10',
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        0,
+      ),
+    );
+    const epoch = state.byAgentId[agentId].discardEpoch;
+
+    // 1. An aroundMessageId seek starts.
+    state = condensedTimelineReducer(state, condensedTimelineSeekStarted(agentId, 'seek:old-req'));
+    expect(state.byAgentId[agentId].fetchingSeek).toBe(true);
+    expect(state.byAgentId[agentId].activeSeekId).toBe('seek:old-req');
+
+    // 2. Return-to-tail supersedes the in-flight seek.
+    state = condensedTimelineReducer(state, condensedTimelineSeekStarted(agentId, 'tail:new-req'));
+    expect(state.byAgentId[agentId].fetchingSeek).toBe(true);
+    expect(state.byAgentId[agentId].activeSeekId).toBe('tail:new-req');
+
+    // 3. The superseded seek settles (null/abort or stale page) and is ignored completely.
+    const beforeStaleSettle = state;
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineSeekSettled(agentId, null, epoch, 'seek:old-req'),
+    );
+    expect(state).toBe(beforeStaleSettle);
+    expect(state.byAgentId[agentId].fetchingSeek).toBe(true);
+    expect(state.byAgentId[agentId].activeSeekId).toBe('tail:new-req');
+
+    // 4. The return-to-tail settles and lands the live tail.
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            {
+              kind: 'reply',
+              id: 'rep-99',
+              startSeq: 99,
+              endSeq: 99,
+              messages: [makeMsg('m99', 99, 'assistant', 'Live tail')],
+            },
+          ],
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-99',
+          prevToken: null,
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        epoch,
+        'tail:new-req',
+      ),
+    );
+    expect(state.byAgentId[agentId].fetchingSeek).toBe(false);
+    expect(state.byAgentId[agentId].activeSeekId).toBeNull();
+    expect(state.byAgentId[agentId].prevToken).toBeNull();
+    expect(getItems(state.byAgentId[agentId].items).map((i) => i.id)).toEqual(['rep-99']);
+
+    // 5. Reject a superseded tagged seek even AFTER the superseding seek fails/aborts
+    //    and clears activeSeekId back to null without advancing discardEpoch.
+    let detachedState = condensedTimelineReducer(
+      initialState,
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            {
+              kind: 'request',
+              id: 'req-20',
+              startSeq: 20,
+              endSeq: 20,
+              message: makeMsg('m20', 20, 'user', 'Detached'),
+            },
+          ],
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-20',
+          prevToken: 'after-20',
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        0,
+      ),
+    );
+    const detachedEpoch = detachedState.byAgentId[agentId].discardEpoch;
+    detachedState = condensedTimelineReducer(
+      detachedState,
+      condensedTimelineSeekStarted(agentId, 'tail:old'),
+    );
+    detachedState = condensedTimelineReducer(
+      detachedState,
+      condensedTimelineSeekStarted(agentId, 'seek:new'),
+    );
+    // Superseding seek aborts/fails -> clears activeSeekId to null, keeps discardEpoch unchanged.
+    detachedState = condensedTimelineReducer(
+      detachedState,
+      condensedTimelineSeekSettled(agentId, null, detachedEpoch, 'seek:new'),
+    );
+    expect(detachedState.byAgentId[agentId].activeSeekId).toBeNull();
+    expect(detachedState.byAgentId[agentId].discardEpoch).toBe(detachedEpoch);
+
+    // Late response for `tail:old` must still be rejected so it cannot overwrite the detached view.
+    const afterAbort = detachedState;
+    detachedState = condensedTimelineReducer(
+      detachedState,
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            {
+              kind: 'reply',
+              id: 'rep-99',
+              startSeq: 99,
+              endSeq: 99,
+              messages: [makeMsg('m99', 99, 'assistant', 'Stale tail')],
+            },
+          ],
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-99',
+          prevToken: null,
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        detachedEpoch,
+        'tail:old',
+      ),
+    );
+    expect(detachedState).toBe(afterAbort);
+    expect(detachedState.byAgentId[agentId].prevToken).toBe('after-20');
+  });
+
+  it('preserves a detached condensed window on non-reset snapshots without replaceFromSeq and resets on hard reset', () => {
+    const agentId = 'agent-detached-snap';
+    let state = condensedTimelineReducer(
+      initialState,
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: [
+            {
+              kind: 'request',
+              id: 'req-10',
+              startSeq: 10,
+              endSeq: 10,
+              message: makeMsg('m10', 10, 'user', 'Detached prompt'),
+            },
+          ],
+          totalMessages: 50,
+          hasOlder: true,
+          nextToken: 'before-10',
+          prevToken: 'after-10',
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        0,
+      ),
+    );
+
+    // Non-reset snapshot (resumed !== false, no resetsCachedHistory) keeps the detached slice.
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [
+          {
+            kind: 'reply',
+            id: 'rep-55',
+            startSeq: 55,
+            endSeq: 55,
+            messages: [makeMsg('m55', 55, 'assistant', 'Tail')],
+          },
+        ],
+        hasOlder: true,
+        nextToken: 'before-55',
+        totalMessages: 56,
+        turnInFlight: true,
+        resumed: true,
+      }),
+    );
+    expect(state.byAgentId[agentId].prevToken).toBe('after-10');
+    expect(getItems(state.byAgentId[agentId].items).map((i) => i.id)).toEqual(['req-10']);
+    expect(state.byAgentId[agentId].totalMessages).toBe(56);
+    expect(state.byAgentId[agentId].turnInFlight).toBe(true);
+
+    // Hard reset (`resumed: false`) replaces the detached window with the fresh live tail.
+    state = condensedTimelineReducer(
+      state,
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: [
+          {
+            kind: 'reply',
+            id: 'rep-55',
+            startSeq: 55,
+            endSeq: 55,
+            messages: [makeMsg('m55', 55, 'assistant', 'Tail')],
+          },
+        ],
+        hasOlder: true,
+        nextToken: 'before-55',
+        totalMessages: 56,
+        turnInFlight: false,
+        resumed: false,
+      }),
+    );
+    expect(state.byAgentId[agentId].prevToken).toBeNull();
+    expect(getItems(state.byAgentId[agentId].items).map((i) => i.id)).toEqual(['rep-55']);
+  });
+
+  it('replaces a grown boundary item in applyCondensedNewerPageToWindow while appending newer items', () => {
+    const initial = {
+      items: [
+        {
+          kind: 'request' as const,
+          id: 'req-10',
+          startSeq: 10,
+          endSeq: 10,
+          message: makeMsg('m10', 10, 'user', 'Question'),
+        },
+        {
+          kind: 'reply' as const,
+          id: 'rep-11',
+          startSeq: 11,
+          endSeq: 12,
+          messages: [makeMsg('m11', 11, 'assistant', 'Partial')],
+        },
+      ],
+      hasOlder: true,
+      nextToken: 'before-10',
+      prevToken: 'after-12',
+      totalMessages: 20,
+      turnInFlight: true,
+      discardEpoch: 1,
+    };
+    const updatedBoundary = {
+      kind: 'reply' as const,
+      id: 'rep-11',
+      startSeq: 11,
+      endSeq: 14,
+      messages: [
+        makeMsg('m11', 11, 'assistant', 'Partial'),
+        makeMsg('m14', 14, 'assistant', 'Completed'),
+      ],
+    };
+    const tailRequest = {
+      kind: 'request' as const,
+      id: 'req-15',
+      startSeq: 15,
+      endSeq: 15,
+      message: makeMsg('m15', 15, 'user', 'Next'),
+    };
+    const { applied, window } = applyCondensedNewerPageToWindow(
+      initial,
+      {
+        items: [updatedBoundary, tailRequest],
+        prevToken: null,
+        totalMessages: 22,
+        turnInFlight: false,
+      },
+      'after-12',
+      1,
+    );
+    expect(applied).toBe(true);
+    expect(window.items.map((item) => [item.id, item.endSeq])).toEqual([
+      ['req-10', 10],
+      ['rep-11', 14],
+      ['req-15', 15],
+    ]);
+    expect(window.prevToken).toBeNull();
+
+    // Surfaced replies nested inside a grown boundary updates group must not be dropped.
+    const withUpdates = {
+      items: [
+        {
+          kind: 'updates' as const,
+          id: 'upd-1',
+          startSeq: 1,
+          endSeq: 8,
+          totalSectionCount: 2,
+          visibleUpdateCount: 2,
+          failureCount: 0,
+          recentSenders: [],
+          otherSenderCount: 0,
+          firstTimestamp: '2026-12-11T00:00:01Z',
+          lastTimestamp: '2026-12-11T00:00:08Z',
+        },
+      ],
+      hasOlder: false,
+      nextToken: null,
+      prevToken: 'after-8',
+      totalMessages: 20,
+      turnInFlight: false,
+      discardEpoch: 2,
+    };
+    const surfaced = applyCondensedNewerPageToWindow(
+      withUpdates,
+      {
+        items: [
+          {
+            ...withUpdates.items[0],
+            endSeq: 10,
+            totalSectionCount: 3,
+            visibleUpdateCount: 3,
+          },
+          {
+            kind: 'reply',
+            id: 'rep-surfaced-9',
+            startSeq: 9,
+            endSeq: 10,
+            messages: [makeMsg('m9', 9, 'assistant', 'Surfaced update answer')],
+            surfacedFrom: 'upd-1',
+          },
+          {
+            kind: 'request',
+            id: 'req-11',
+            startSeq: 11,
+            endSeq: 11,
+            message: makeMsg('m11', 11, 'user', 'Follow-up'),
+          },
+        ],
+        prevToken: null,
+        totalMessages: 20,
+        turnInFlight: false,
+      },
+      'after-8',
+      2,
+    );
+    expect(surfaced.applied).toBe(true);
+    expect(surfaced.window.items.map((item) => item.id)).toEqual([
+      'upd-1',
+      'rep-surfaced-9',
+      'req-11',
+    ]);
+  });
+
+  it('tracks renderedMessageIds for resident items and indexes previous human requests in condensed windows', () => {
+    const reqHuman1 = makeMsg('u-10', 10, 'user', 'First human prompt');
+    const reply1 = makeMsg('a-11', 11, 'assistant', 'First reply');
+    const omittedMsg = makeMsg('a-12', 12, 'assistant', 'Hydrated omitted activity');
+    const reqAgent = makeMsg('u-13', 13, 'user', 'Delegated agent request');
+    const liveUpdateMsg = makeMsg('a-14', 14, 'assistant', 'Live update');
+    const cachedSectionMsg = makeMsg('a-15', 15, 'assistant', 'Collapsed group section');
+    const reqHuman2 = makeMsg('u-20', 20, 'user', 'Second human prompt');
+    const noticeMsg = makeMsg('n-21', 21, 'system', 'Turn failure notice');
+
+    const items: CondensedTimelineItem[] = [
+      { kind: 'request', id: 'req-10', startSeq: 10, endSeq: 10, message: reqHuman1 },
+      {
+        kind: 'reply',
+        id: 'rep-11',
+        startSeq: 11,
+        endSeq: 12,
+        messages: [reply1],
+        omittedActivity: { startSeq: 12, endSeq: 12, messageCount: 1 },
+      },
+      {
+        kind: 'request',
+        id: 'req-13',
+        startSeq: 13,
+        endSeq: 13,
+        message: reqAgent,
+        fromAgent: true,
+      },
+      {
+        kind: 'updates',
+        id: 'upd-14',
+        startSeq: 14,
+        endSeq: 15,
+        totalSectionCount: 2,
+        visibleUpdateCount: 2,
+        recentSenders: [{ kind: 'agent', label: 'Worker', count: 2 }],
+        otherSenderCount: 0,
+        failureCount: 0,
+        firstTimestamp: '2026-08-16T04:00:14.000Z',
+        lastTimestamp: '2026-08-16T04:00:15.000Z',
+        liveSection: {
+          id: 'sec-live',
+          inputMessageId: 'u-13',
+          startSeq: 14,
+          endSeq: 14,
+          sender: { kind: 'agent', label: 'Worker' },
+          message: liveUpdateMsg,
+        },
+      },
+      { kind: 'request', id: 'req-20', startSeq: 20, endSeq: 20, message: reqHuman2 },
+      {
+        kind: 'notice',
+        id: 'notice-21',
+        startSeq: 21,
+        endSeq: 21,
+        noticeKind: 'turn-failure',
+        message: noticeMsg,
+      },
+    ];
+    const condensedState = {
+      items: createCollection('id', items),
+      hasOlder: true,
+      groupsByKey: {
+        [condensedRangeKey(14, 15)]: {
+          status: 'loaded' as const,
+          sections: createCollection('id', [
+            {
+              id: 'sec-15',
+              inputMessageId: 'u-15',
+              startSeq: 15,
+              endSeq: 15,
+              kind: 'agent' as const,
+              sender: { kind: 'agent' as const, label: 'Worker' },
+              preview: 'Collapsed group section',
+              timestamp: '2026-08-16T04:00:15.000Z',
+              hasFailure: false,
+              hasReply: true,
+              replySurfaced: false,
+              isBookkeeping: false,
+              messageCount: 1,
+            },
+          ]),
+          totalSections: 2,
+          nextToken: null,
+          includeBookkeeping: false,
+          seq: 1,
+        },
+      },
+      messagesByRangeKey: {
+        [condensedRangeKey(12, 12)]: {
+          status: 'loaded' as const,
+          messages: createCollection('id', [omittedMsg]),
+          nextToken: null,
+          truncated: false,
+          seq: 1,
+        },
+        [condensedRangeKey(15, 15)]: {
+          status: 'loaded' as const,
+          messages: createCollection('id', [cachedSectionMsg]),
+          nextToken: null,
+          truncated: false,
+          seq: 2,
+        },
+      },
+      seekTarget: null,
+    };
+
+    const projection = adaptDaemonCondensedTimeline(condensedState);
+    expect(projection.renderedMessageIds.has('u-10')).toBe(true);
+    expect(projection.renderedMessageIds.has('a-11')).toBe(true);
+    expect(projection.renderedMessageIds.has('a-12')).toBe(true);
+    expect(projection.renderedMessageIds.has('u-13')).toBe(true);
+    expect(projection.renderedMessageIds.has('a-14')).toBe(true);
+    expect(projection.renderedMessageIds.has('u-20')).toBe(true);
+    expect(projection.renderedMessageIds.has('n-21')).toBe(true);
+    // Collapsed section messages and live-tail messages outside `items` are not top-level rendered.
+    expect(projection.renderedMessageIds.has('a-15')).toBe(false);
+    expect(projection.renderedMessageIds.has('live-tail-99')).toBe(false);
+
+    const targetsWithOlder = indexDaemonCondensedPreviousUserMessages(condensedState);
+    // First human request has unknown predecessor while hasOlder is true.
+    expect(targetsWithOlder.get('u-10')).toBeUndefined();
+    expect(targetsWithOlder.get('a-11')?.id).toBe('u-10');
+    expect(targetsWithOlder.get('a-12')?.id).toBe('u-10');
+    // Agent-authored requests do not become human-prompt targets.
+    expect(targetsWithOlder.get('u-13')?.id).toBe('u-10');
+    expect(targetsWithOlder.get('a-14')?.id).toBe('u-10');
+    expect(targetsWithOlder.get('a-15')?.id).toBe('u-10');
+    expect(targetsWithOlder.get('u-20')?.id).toBe('u-10');
+    expect(targetsWithOlder.get('n-21')?.id).toBe('u-20');
+
+    const targetsAtStart = indexDaemonCondensedPreviousUserMessages({
+      ...condensedState,
+      hasOlder: false,
+    });
+    expect(targetsAtStart.get('u-10')).toBeNull();
+    expect(targetsAtStart.get('u-20')?.id).toBe('u-10');
+
+    expect(findDaemonCondensedMessageSeq(condensedState, 'u-20')).toBe(20);
+    expect(findDaemonCondensedMessageSeq(condensedState, 'a-15')).toBe(15);
+    expect(findLastDaemonCondensedHumanRequestBeforeSeq(condensedState, 20)?.id).toBe('u-10');
+    expect(findLastDaemonCondensedHumanRequestBeforeSeq(condensedState, 10)).toBeNull();
+  });
+
+  it('orders updates.liveSection.message after surfaced replies belonging to the same updates group', () => {
+    const req = makeMsg('u-1', 1, 'user', 'Track PRs and Duo work');
+    const surfaced = makeMsg('a-4', 4, 'assistant', 'I merged #166, the side rail.');
+    const live = {
+      ...makeMsg('a-6', 6, 'assistant', 'Reviewing folded Duo screenshots...'),
+      isStreaming: true,
+    };
+    const nextReq = makeMsg('u-7', 7, 'user', 'Follow-up prompt');
+
+    const items: CondensedTimelineItem[] = [
+      { kind: 'request', id: 'req-1', startSeq: 1, endSeq: 1, message: req },
+      {
+        kind: 'updates',
+        id: 'updates-3',
+        startSeq: 3,
+        endSeq: 6,
+        totalSectionCount: 2,
+        visibleUpdateCount: 2,
+        failureCount: 0,
+        recentSenders: [
+          { kind: 'agent', label: 'iOS app core', count: 1 },
+          { kind: 'pr', label: 'panghy/lull #166', count: 1 },
+        ],
+        otherSenderCount: 0,
+        firstTimestamp: '2026-12-15T07:00:00Z',
+        lastTimestamp: '2026-12-15T07:02:00Z',
+        surfacedSectionIds: ['update-pr166'],
+        liveSection: {
+          id: 'update-duo',
+          inputMessageId: 'u-5',
+          startSeq: 5,
+          endSeq: 6,
+          sender: { kind: 'agent', label: 'iOS app core' },
+          message: live,
+        },
+      },
+      {
+        kind: 'reply',
+        id: 'surfaced-update-pr166',
+        startSeq: 4,
+        endSeq: 4,
+        surfacedFrom: 'update-pr166',
+        messages: [surfaced],
+      },
+    ];
+
+    expect(flattenCondensedTimelineMessages(items).map((m) => m.id)).toEqual(['u-1', 'a-4', 'a-6']);
+    expect(
+      flattenCondensedTimelineMessages([
+        ...items,
+        { kind: 'request', id: 'req-7', startSeq: 7, endSeq: 7, message: nextReq },
+      ]).map((m) => m.id),
+    ).toEqual(['u-1', 'a-4', 'a-6', 'u-7']);
   });
 });

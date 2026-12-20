@@ -165,6 +165,7 @@
       )}
       data-operational-disclosure-row
       data-compact-tool-row
+      data-chat-commentable="false"
     >
       {#if interactive}
         <Button
@@ -174,7 +175,8 @@
           truncateLabel={false}
           labelClass={multiline ? 'type-body items-start!' : 'type-body'}
           class={cn(
-            'type-body col-span-2 flex h-auto min-w-0 w-full cursor-pointer items-center justify-start gap-[var(--operational-leading-gap)] border-0 bg-transparent p-0 text-left text-muted-foreground focus-visible:underline focus-visible:underline-offset-2',
+            // The label names folded work; keep it out of copied selections.
+            'type-body col-span-2 flex h-auto min-w-0 w-full cursor-pointer select-none items-center justify-start gap-[var(--operational-leading-gap)] border-0 bg-transparent p-0 text-left text-muted-foreground focus-visible:underline focus-visible:underline-offset-2',
             !leading && 'col-span-1',
             multiline && 'items-start',
             triggerClass,

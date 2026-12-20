@@ -831,9 +831,6 @@
       "shouldChainOlderHistoryOnSettle",
       "smoothRowHeightEstimate"
     ],
-    "src/lib/components/chat/chat-transcript-structure.ts": [
-      "getLiveStreamingAssistantMessage"
-    ],
     "src/lib/components/chat/chat-turn-virtualization.ts": [
       "FORCE_VISIBLE_TURN_COUNT",
       "LAZY_MESSAGE_THRESHOLD",
@@ -856,7 +853,6 @@
       "isSkippedMutation"
     ],
     "src/lib/components/chat/input/attachment-placement.ts": [
-      "MAX_REMOTE_ATTACHMENT_TOTAL_BYTES",
       "supportsIdempotentPlacementProtocol"
     ],
     "src/lib/components/chat/input/context-api.ts": [
@@ -864,8 +860,7 @@
       "searchSymbols"
     ],
     "src/lib/components/chat/input/image-attachment-placement.ts": [
-      "ImagePlacementError",
-      "base64DecodedBytes"
+      "ImagePlacementError"
     ],
     "src/lib/components/chat/input/model-picker-utils.ts": [
       "collapseCodexEffortModels"
@@ -2568,9 +2563,6 @@
     "src/features/backend/main/backend-connection.ts": [
       "RaceAttempt"
     ],
-    "src/features/backend/main/desktop-connections-store.ts": [
-      "connectionsStore.ConnectionRecord"
-    ],
     "src/features/backend/main/intentd-orphan.ts": [
       "ProcessExecutable"
     ],
@@ -2847,9 +2839,6 @@
     "src/shared/types/repository-context.ts": [
       "RepositoryAvailability",
       "RepositoryCapability"
-    ],
-    "src/shared/types/resource-block-identity.ts": [
-      "ResourceBlockContents"
     ],
     "src/shared/utils/message-dedup.ts": [
       "AgentSessionMessageMergeResult"

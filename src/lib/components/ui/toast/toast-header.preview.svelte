@@ -38,7 +38,6 @@
   import { Toast, ToastUndoAction, UpdateToast, toast } from '$lib/components/ui/toast';
   import { Button } from '$lib/components/ui/button';
   import { notify } from '$lib/components/patterns/notify';
-  import { m } from '$shared/paraglide/messages.js';
 
   let { status = 'downloaded', stacked = false }: Props = $props();
   let actions = $state(0);
@@ -53,7 +52,10 @@
   function show() {
     const options = { id, toasterId, duration: Number.POSITIVE_INFINITY };
     if (status === 'multiline-warning') {
-      notify.warning(m.daemonStatus_versionMismatch_warning({ version: ' (fixture)' }), options);
+      notify.warning(
+        'Fixture warning whose title wraps across two lines without a separate description',
+        options,
+      );
     } else if (status === 'details' || status === 'multiline-details') {
       notify.error(
         {

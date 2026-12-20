@@ -62,6 +62,7 @@
   import {
     selectActiveProviderId,
     selectEnabledProviders,
+    selectProviderOrder,
   } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
   import { createLogger } from '$lib/utils/client-logger';
   import { selectGitHubAuthIsAuthenticated } from '$store/renderer/slices/github-auth/github-auth-selectors';
@@ -80,6 +81,7 @@
   import { writable } from 'svelte/store';
   import { buildMachineModelGroups } from '$lib/components/chat/input/model-picker-groups';
   import { expandProviderIdsWithProfiles } from '$shared/provider-profiles';
+  import { orderProviderIds } from '$shared/provider-order';
   import {
     selectProviderCatalogDefaultRemoteIncompatibility,
     selectProviderCatalogDefaultRemoteLaunch,
@@ -97,6 +99,7 @@
   import { remoteMachinesRefreshRequested } from '$features/remote-machines/remote-machines-slice';
   import {
     machineReportFreshness,
+    machineReportedModelEffortLevels,
     machineReportedModels,
   } from '$features/remote-machines/remote-model-picker';
   import {
@@ -135,6 +138,7 @@
   const recentSpecialistIds$ = selectWorkspaceInitializerRecentSpecialistIds();
   const activeProviderId$ = selectActiveProviderId();
   const enabledProviders$ = selectEnabledProviders();
+  const providerOrder$ = selectProviderOrder();
   const selectedModel$ = selectSelectedModel();
   const configuredModels$ = selectProviderModels();
   const defaultReasoningEffort$ = selectDefaultReasoningEffort();
@@ -279,7 +283,10 @@
     const groups = buildMachineModelGroups({
       machine,
       providerRefs: expandProviderIdsWithProfiles(
-        $catalogEntries$.map((entry) => entry.id),
+        orderProviderIds(
+          $catalogEntries$.map((entry) => entry.id),
+          $providerOrder$,
+        ),
         $providerProfiles$,
       ).filter((ref) => isProviderTurnedOn($enabledProviders$, ref)),
       groupLabel: (ref) => ref,
@@ -330,8 +337,9 @@
     const split = splitLegacyCompoundId(model);
     const providerId = split.providerId ?? (selectedProvider || $defaultProviderId$);
     const normalizedProviderId = selectNormalizedProviderId.select(appStore.state, providerId);
-    // A bare model name from another provider is not capability evidence.
-    if (normalizedProviderId === $availableModelsProviderId$) {
+    // A bare model name from another provider is not capability evidence, and
+    // a remote machine's own report overrides the local host's availableModels.
+    if (!startOnMachine && normalizedProviderId === $availableModelsProviderId$) {
       void $availableModels$;
       const levels = selectModelEffortLevels.select(appStore.state, model);
       if (levels !== undefined) return levels.length > 0 ? levels : undefined;
@@ -661,10 +669,19 @@
     providerId: string,
   ): Array<{ value: string; effortLevels?: string[] }> | undefined {
     // A machine as model source (chosen, or an orchestrator's first) is the evidence.
-    if (startOnMachine)
-      return machineReportedModels(startOnMachine, providerId, Date.now())?.map((value) => ({
-        value,
-      }));
+    if (startOnMachine) {
+      const normalizedProviderId = selectNormalizedProviderId.select(appStore.state, providerId);
+      const cachedModels =
+        $providerModelsCacheMap$[normalizedProviderId]?.models ??
+        ($availableModelsProviderId$ === normalizedProviderId ? $availableModels$ : undefined);
+      return machineReportedModels(startOnMachine, providerId, Date.now())?.map((value) => {
+        const effortLevels =
+          machineReportedModelEffortLevels(startOnMachine, providerId, value) ??
+          cachedModels?.find((row) => splitLegacyCompoundId(row.value).modelId === value)
+            ?.effortLevels;
+        return effortLevels?.length ? { value, effortLevels } : { value };
+      });
+    }
     const normalizedProviderId = selectNormalizedProviderId.select(appStore.state, providerId);
     const cachedModels = $providerModelsCacheMap$[normalizedProviderId]?.models;
     if (cachedModels) return cachedModels;

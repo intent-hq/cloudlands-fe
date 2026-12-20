@@ -5,6 +5,7 @@ import type {
   GoalCommandOutcome,
   SetGoalOutcome,
 } from '$features/conversation-goal/utils/goal-command';
+import type { UsageStatsPeriod, UsageStatsResult } from '$shared/types/usage-stats';
 import type { MoveHomeTarget, WorkspaceHome } from '$shared/types/workspace-home';
 import type { MessageBlockImageReference } from '$shared/types/wire-image-block';
 import type {
@@ -327,51 +328,15 @@ export interface ResolveInterruptedResult {
   failed: Array<{ agentId: string; error: string }>;
 }
 
-/**
- * One lightweight user-message index item (`agent.listUserMessages`, §5.5).
- * `preview` is the daemon-extracted plain text of the message,
- * server-truncated (default 300 chars); `metadata` carries the persisted
- * `messageMetadata` classification fields (`type`, `source`, `fromAgentId`,
- * `fromPrincipalId`, `queueInfo` timing) when present (omitted when absent,
- * never null) so callers can keep filtering automated rows. Older daemons
- * sent the whole metadata object; the same fields read the same way.
- */
-export interface UserMessageIndexItem {
-  id: string;
-  preview: string;
-  createdAt: string;
-  metadata?: Record<string, unknown>;
-}
-
-/**
- * Result of `agents.listUserMessages`. Failures are typed instead of thrown
- * so the navigator can silently degrade to its tail-derived items:
- * `unsupported: true` marks a daemon that predates the method (-32601
- * Method not found); any other transport/daemon failure keeps
- * `unsupported: false`.
- */
-export type UserMessageIndexResult =
-  | {
-      ok: true;
-      items: UserMessageIndexItem[];
-      total: number;
-      /**
-       * The opaque cursor for the next older page, `null` once none remain.
-       * Current daemons page every read; absent only from daemons that
-       * predate default paging (which return the whole index unless `limit`
-       * or `nextToken` is sent), so absent means "complete".
-       */
-      nextToken?: string | null;
-    }
-  | { ok: false; unsupported: boolean; error: string };
-
-/** Optional newest-first paging for `agents.listUserMessages` (§5.5). */
-export interface UserMessageIndexPageOptions {
-  /** Newest rows per page (daemon-clamped into [1, 500]). */
-  limit?: number;
-  /** Cursor from a previous page's `nextToken`, passed back verbatim. */
-  nextToken?: string;
-}
+import type {
+  UserMessageIndexResult,
+  UserMessageIndexPageOptions,
+} from '$shared/types/user-message-index';
+export type {
+  UserMessageIndexItem,
+  UserMessageIndexResult,
+  UserMessageIndexPageOptions,
+} from '$shared/types/user-message-index';
 
 /**
  * Post-refresh linkage state returned by `pr.refresh` (PROTOCOL §5.7
@@ -431,6 +396,8 @@ export interface WorkspaceUpdateResult extends MutationResult {
 export interface WorkspaceCreateResult extends MutationResult {
   workspace?: Workspace;
   initialAgent?: { id: string } & Record<string, unknown>;
+  /** Summary of an imported initial session (`workspaceCreateAtomic: 1`). */
+  importedSession?: import('$shared/types').WorkspaceCreateImportedSession;
   /** The daemon's handling of the request's `origin` (PROTOCOL §5.1). */
   proposalOrigin?: WorkspaceCreateProposalOutcome;
   /**
@@ -459,6 +426,10 @@ export interface WorkspaceCreateLaunchFailure {
   workspaceId: string;
   agentId?: string;
   cause?: string;
+  /** Kept workspace returned directly by daemons with `workspaceCreateAtomic: 1`. */
+  workspace?: Workspace;
+  /** Kept initial agent projection returned directly by daemons with `workspaceCreateAtomic: 1`. */
+  initialAgent?: { id: string } & Record<string, unknown>;
 }
 
 /**
@@ -629,19 +600,21 @@ export interface WorkspacesClient {
    */
   updateContext(workspaceId: string, items: ContextItem[]): Promise<ContextItem[]>;
   /**
-   * `workspace.getBrowserClient` (REV-2, PROTOCOL §5.1): the workspace's
-   * effective browser client — the persisted pin (`clientId` + `source:
-   * "workspace"`, else `source: "default"`) plus `resolved`, the client an
-   * agent `browser.exec` would reach right now (`null` when none).
+   * `workspace.getPrimaryClient` (falling back to `workspace.getBrowserClient`
+   * on older daemons; PROTOCOL §5.1): the workspace's effective primary client —
+   * the persisted pin (`clientId` + `source: "workspace"`, else `source:
+   * "default"`) plus `resolved`, the client an agent `browser.exec` or desktop
+   * session would reach right now (`null` when none).
    */
-  getBrowserClient(workspaceId: string): Promise<WorkspaceBrowserClient>;
+  getPrimaryClient(workspaceId: string): Promise<WorkspaceBrowserClient>;
   /**
-   * `workspace.setBrowserClient` (REV-2, PROTOCOL §5.1): persist (`clientId`)
-   * or clear (`null`) the per-workspace browser-client pin. The daemon emits
+   * `workspace.setPrimaryClient` (falling back to `workspace.setBrowserClient`
+   * on older daemons; PROTOCOL §5.1): persist (`clientId`) or clear (`null`)
+   * the per-workspace primary-client pin. The daemon emits
    * `workspace:updated { changes: { browserClientId } }` and echoes the
-   * `getBrowserClient` shape.
+   * `getPrimaryClient` shape.
    */
-  setBrowserClient(workspaceId: string, clientId: string | null): Promise<WorkspaceBrowserClient>;
+  setPrimaryClient(workspaceId: string, clientId: string | null): Promise<WorkspaceBrowserClient>;
   /**
    * `workspace.setHome` (PROTOCOL `methods/nodes.md` → "Moving the home"):
    * start moving the workspace's home to `to`. Resolves with the home in
@@ -2368,6 +2341,8 @@ export interface SpecialistDef {
    * Advisory/render-only; omitted when not declared.
    */
   teamAgents?: string[];
+  /** Alternative ids that resolve to this specialist (PROTOCOL §5.11). */
+  aliases?: string[];
   /**
    * Built-in avatar design id (additive, PROTOCOL §5.11). Free string on the
    * wire; unknown/absent values degrade to the client's fallback design.
@@ -2426,8 +2401,16 @@ export interface SpecialistsClient {
   listCatalog?(
     provider?: string,
     workspaceId?: string,
-    options?: { includeProject?: boolean },
+    options?: { includeProject?: boolean; projectOnly?: boolean },
   ): Promise<SpecialistCatalog>;
+  /**
+   * Whether the daemon advertises `server.capabilities.specialistProjectOnly: 1` (PROTOCOL §5.11).
+   * Returns `undefined` when the hello snapshot is transiently unavailable so callers do not pin
+   * a pre-handshake fallback for the rest of the connection epoch.
+   */
+  supportsProjectOnly?(): Promise<boolean | undefined>;
+  /** Drop any cached or in-flight unscoped global catalog read so the next caller starts fresh. */
+  invalidateGlobalCatalog?(): void;
   subscribeCatalog?(handler: SubscriptionHandler<SpecialistCatalog>): Unsubscribe;
   /**
    * Merged bundled + user definitions (`specialist.list`, PROTOCOL
@@ -2496,86 +2479,16 @@ export interface ProvidersClient {
   updateDefault(params: ProviderDefaultUpdateParams): Promise<ProviderDefaultUpdateResult>;
 }
 
-/** Wire `period` mode for `stats.getUsage`. */
-export type UsageStatsPeriod = '24h' | 'month' | 'year';
-
-/**
- * The separate token counters for one `stats.getUsage` aggregation cell —
- * five disjoint buckets since intentd 0.8.20 (§5.23 / §5.36).
- */
-export interface UsageTokenTotals {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheCreationTokens: number;
-  /**
-   * Reasoning ("thought") tokens — a counter disjoint from `outputTokens`,
-   * **omitted when zero or unreported** (§5.23), so an absent field means no
-   * provider reported reasoning tokens.
-   */
-  thoughtTokens?: number;
-}
-
-/** Per-model rollup row (sorted desc by total tokens by the daemon). */
-export interface UsageModelStats extends UsageTokenTotals {
-  model: string;
-  runs: number;
-}
-
-/** Per-provider rollup row (raw provider id; sorted desc by total tokens by the daemon). */
-export interface UsageProviderStats extends UsageTokenTotals {
-  provider: string;
-  runs: number;
-}
-
-/** One of the 24 `byHourOfDay` cells (`hour` is the local-time hour label). */
-export interface UsageHourStats extends UsageTokenTotals {
-  hour: number;
-}
-
-/** One of the 12 `byMonth` cells (`month` is 1-based). */
-export interface UsageMonthStats extends UsageTokenTotals {
-  month: number;
-}
-
-/** One `byDay` cell: a local calendar day with any recorded activity. */
-export interface UsageDayStats extends UsageTokenTotals {
-  /** Local date, "YYYY-MM-DD". */
-  date: string;
-  runs: number;
-}
-
-/**
- * `stats.getUsage` result — aggregated usage for one period. The activity
- * fields (`toolCalls` … `activityTrackedSince`) are optional: an older daemon
- * omits them, which means "unknown", not zero.
- */
-export interface UsageStatsResult {
-  totals: UsageTokenTotals;
-  runs: number;
-  sessions: number;
-  longestRunMs: number;
-  linesAdded: number;
-  linesDeleted: number;
-  /** Tool calls that reached a terminal status. */
-  toolCalls?: number;
-  /** The subset of `toolCalls` that ended in an error. */
-  toolCallsFailed?: number;
-  /** Sum of completed-turn durations (agent time, not wall-clock time). */
-  totalRunMs?: number;
-  /** The subset of `sessions` created with a parent agent. */
-  subAgentSessions?: number;
-  /** Local days with activity, ascending; empty for 24h. */
-  byDay?: UsageDayStats[];
-  /** Local "YYYY-MM-DD" the activity counters started recording, or null. */
-  activityTrackedSince?: string | null;
-  byModel: UsageModelStats[];
-  byProvider: UsageProviderStats[];
-  byHourOfDay: UsageHourStats[];
-  byMonth: UsageMonthStats[];
-  /** Periods with any data at all (computed over ALL rows, not the request). */
-  availablePeriods: { months: string[]; years: string[] };
-}
+export type {
+  UsageDayStats,
+  UsageHourStats,
+  UsageModelStats,
+  UsageMonthStats,
+  UsageProviderStats,
+  UsageStatsPeriod,
+  UsageStatsResult,
+  UsageTokenTotals,
+} from '$shared/types/usage-stats';
 
 export interface StatsClient {
   /**
@@ -3037,6 +2950,12 @@ export interface IntegrationsClient {
     workspaceId?: string,
   ): Promise<GitHubRepoConfigResult>;
   linearIssues(workspaceId?: string): Promise<LinearIssueResult[]>;
+  /**
+   * `linear.getIssue` (§5.28) — one Linear issue by identifier (e.g. `ENG-123`)
+   * or UUID, for the link hover card and workspace prefill. Propagates daemon
+   * errors so callers can surface unavailable / rate-limited states.
+   */
+  linearIssue(identifier: string, workspaceId?: string): Promise<LinearIssueResult>;
   sentryIssues(workspaceId?: string): Promise<SentryIssueResult[]>;
   subscribe(handler: SubscriptionHandler<{ githubUser: GitHubUser | null }>): Unsubscribe;
 }

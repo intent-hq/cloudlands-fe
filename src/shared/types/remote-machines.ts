@@ -43,6 +43,8 @@ interface RemoteMachineProvider {
   models: string[];
   /** Display names by model id, when the machine named them; absent from older machines. */
   modelLabels?: Record<string, string>;
+  /** Supported reasoning effort levels by model id, when reported; absent from older machines. */
+  modelEffortLevels?: Record<string, string[]>;
   /**
    * Present only when true: the list is not the machine's real one yet (its
    * cheap first report, before model listing lands) or a cached one it could
@@ -296,10 +298,28 @@ const count = (value: unknown): number =>
 
 function parseModelLabels(value: unknown): { modelLabels?: Record<string, string> } {
   if (!record(value)) return {};
-  const entries = Object.entries(value).filter((entry): entry is [string, string] =>
-    text(entry[1]),
+  const entries = Object.entries(value).flatMap(([model, label]) =>
+    typeof label === 'string' && label.trim() ? [[model, label.trim()] as const] : [],
   );
   return entries.length > 0 ? { modelLabels: Object.fromEntries(entries) } : {};
+}
+
+function parseModelEffortLevels(value: unknown): {
+  modelEffortLevels?: Record<string, string[]>;
+} {
+  if (!record(value)) return {};
+  const entries: Array<[string, string[]]> = [];
+  for (const [model, raw] of Object.entries(value)) {
+    if (!Array.isArray(raw)) continue;
+    const levels: string[] = [];
+    for (const item of raw) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (trimmed && !levels.includes(trimmed)) levels.push(trimmed);
+    }
+    if (levels.length > 0) entries.push([model, levels]);
+  }
+  return entries.length > 0 ? { modelEffortLevels: Object.fromEntries(entries) } : {};
 }
 
 function parseCapabilities(value: unknown): RemoteMachineCapabilities | undefined {
@@ -316,6 +336,7 @@ function parseCapabilities(value: unknown): RemoteMachineCapabilities | undefine
                   ? provider.models.filter((model): model is string => text(model))
                   : [],
                 ...parseModelLabels(provider.modelLabels),
+                ...parseModelEffortLevels(provider.modelEffortLevels),
                 ...(provider.modelsStale === true ? { modelsStale: true as const } : {}),
               },
             ]
@@ -430,14 +451,30 @@ export function fingerprintKey(fingerprint: string | null | undefined): string |
 }
 
 /**
+ * How automatic placement treats one row of the ordered machine list
+ * (PROTOCOL `methods/nodes.md` → "Machine roles", `machineRoles: 1`).
+ */
+export type MachineRole = 'auto' | 'overflow' | 'onRequest';
+
+/** Narrow a wire `role`; null for a missing or unknown value. */
+export function parseMachineRole(value: unknown): MachineRole | null {
+  return value === 'auto' || value === 'overflow' || value === 'onRequest' ? value : null;
+}
+
+/** Default role when a row carries no explicit override. */
+export function defaultMachineRole(row: MachineOrderRow | MachineOrderKey): MachineRole {
+  return row.kind === 'cloud' ? 'overflow' : 'auto';
+}
+
+/**
  * One row of the backend's ordered machine list (PROTOCOL `methods/nodes.md` →
  * "Ordered machine list", `machineOrder: 1`): "This computer", an exposed
  * machine by `nodeId`, or a cloud entry by `cloudMachineId`. First = most preferred.
  */
 export type MachineOrderRow =
-  | { kind: 'local'; name: string }
-  | { kind: 'machine'; nodeId: string; name: string }
-  | { kind: 'cloud'; cloudMachineId: string; name: string };
+  | { kind: 'local'; name: string; role?: MachineRole }
+  | { kind: 'machine'; nodeId: string; name: string; role?: MachineRole }
+  | { kind: 'cloud'; cloudMachineId: string; name: string; role?: MachineRole };
 
 /** `remoteMachines.setOrder` names each row by its key alone. */
 export type MachineOrderKey =
@@ -449,11 +486,13 @@ export type MachineOrderKey =
 function parseMachineOrderRow(value: unknown): MachineOrderRow | null {
   if (!record(value) || typeof value.name !== 'string') return null;
   const name = value.name;
-  if (value.kind === 'local') return { kind: 'local', name };
+  const role = parseMachineRole(value.role) ?? undefined;
+  const withRole = role ? { role } : {};
+  if (value.kind === 'local') return { kind: 'local', name, ...withRole };
   if (value.kind === 'machine' && text(value.nodeId))
-    return { kind: 'machine', nodeId: value.nodeId, name };
+    return { kind: 'machine', nodeId: value.nodeId, name, ...withRole };
   if (value.kind === 'cloud' && text(value.cloudMachineId))
-    return { kind: 'cloud', cloudMachineId: value.cloudMachineId, name };
+    return { kind: 'cloud', cloudMachineId: value.cloudMachineId, name, ...withRole };
   return null;
 }
 

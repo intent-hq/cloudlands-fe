@@ -108,7 +108,7 @@ const backupPreviewProfiles: ProviderProfile[] = [
 ];
 const BACKUP_PROFILE_IDS = new Set(['ppersonal0001', 'pspare0000001']);
 
-/** A remote-choice read: account folders can't be marked; the rest follow `marked`. */
+/** A remote-choice read: account folders and empty envs can't be marked; the rest follow `marked`. */
 function remoteRead<
   T extends {
     env: EnvEntryRead[];
@@ -126,6 +126,12 @@ function remoteRead<
       ...config,
       remoteCompatible: false,
       remoteIncompatibility: { reason: 'account-folder', keys: folders },
+    };
+  if (!config.env.some((entry) => entry.kind === 'set'))
+    return {
+      ...config,
+      remoteCompatible: false,
+      remoteIncompatibility: { reason: 'no-env', keys: [] },
     };
   if (marked) return { ...config, remoteCompatible: true };
   return {
@@ -188,18 +194,30 @@ export function setupProviderProfilesPreview({
   // Results older than the shown list are ignored, so continue from it.
   let revision = selectProviderProfilesRevision.select(appStore.state) + 1;
 
-  let defaults: ProviderDefaultConfig[] = ['codex', 'claude-code'].map((baseProviderId) => ({
-    baseProviderId,
-    providerRef: baseProviderId,
-    name: defaultNames[baseProviderId] ?? 'Default',
-    env: [],
-    ...(remote
-      ? {
-          ...remoteRead({ env: [] }, remote.markedDefaults.includes(baseProviderId)),
-          remoteLaunch: remote.markedDefaults.includes(baseProviderId) ? 'send' : 'machine-sign-in',
-        }
-      : {}),
-  }));
+  let defaults: ProviderDefaultConfig[] = ['codex', 'claude-code'].map((baseProviderId) => {
+    const marked = remote?.markedDefaults.includes(baseProviderId) === true;
+    const env: EnvEntryRead[] = marked
+      ? [
+          {
+            key: baseProviderId === 'codex' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY',
+            kind: 'set',
+            value: '********',
+          },
+        ]
+      : [];
+    const base: ProviderDefaultConfig = {
+      baseProviderId,
+      providerRef: baseProviderId,
+      name: defaultNames[baseProviderId] ?? 'Default',
+      env,
+    };
+    if (!remote) return base;
+    const evaluated = remoteRead(base, marked);
+    return {
+      ...evaluated,
+      remoteLaunch: evaluated.remoteCompatible ? 'send' : 'machine-sign-in',
+    };
+  });
 
   providers.listProfiles = async () => ({ profiles, revision, defaults });
   providers.updateDefault = async ({ baseProviderId, name, env, remoteCompatible }) => {
@@ -209,10 +227,12 @@ export function setupProviderProfilesPreview({
       name: name === undefined ? current.name : name.trim() || 'Default',
       env: env ? maskEnv(env, current.env) : current.env,
     };
-    if (remote && remoteCompatible !== undefined) {
+    if (remote) {
+      const nextMarked = remoteCompatible ?? defaultConfig.remoteCompatible === true;
+      const evaluated = remoteRead(defaultConfig, nextMarked);
       defaultConfig = {
-        ...remoteRead(defaultConfig, remoteCompatible),
-        remoteLaunch: remoteCompatible ? 'send' : 'machine-sign-in',
+        ...evaluated,
+        remoteLaunch: evaluated.remoteCompatible ? 'send' : 'machine-sign-in',
       };
     }
     defaults = defaults.map((d) => (d.baseProviderId === baseProviderId ? defaultConfig : d));

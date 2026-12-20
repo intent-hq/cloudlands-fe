@@ -48,6 +48,9 @@ export const removeRailMachineRequested = createAction<[id: string]>('machineRai
 export const reorderRailMachinesRequested = createAction<[machineIds: string[]]>(
   'machineRail/reorderRequested',
 );
+export const setCustomViewsRequested = createAction<[enabled: boolean]>(
+  'machineRail/setCustomViewsRequested',
+);
 export const setMachineRailEnabledRequested = createAction<[enabled: boolean]>(
   'machineRail/setEnabledRequested',
 );
@@ -56,6 +59,10 @@ export const machineRailReducer = createReducer<MachineRailSliceState>(initialSt
 machineRailReducer.with(machineRailStateReceived, (state, { payload: [next] }) => ({
   ...state,
   enabled: next.enabled,
+  customViews: next.customViews,
+  viewId: next.viewId,
+  installedViews: next.installedViews,
+  bench: next.bench,
   machineIds: [...next.machineIds],
   selectedId: next.selectedId,
   shownId: next.shownId,
@@ -66,3 +73,14 @@ machineRailReducer.with(machineRailPopupCommandReceived, (state, { payload: [com
   ...state,
   popupEvent: { seq: (state.popupEvent?.seq ?? 0) + 1, command },
 }));
+
+export const benchReportRequested = createAction<
+  [report: import('$shared/types/bench').BenchRendererReport]
+>('machineRail/benchReportRequested');
+export const benchRenameRequested = createAction<
+  [id: string, workspaceId: string, title: string, source: string]
+>('machineRail/benchRenameRequested');
+
+export const benchLabelRequested = createAction<
+  [id: string, workspaceId: string, label: string | null]
+>('machineRail/benchLabelRequested');

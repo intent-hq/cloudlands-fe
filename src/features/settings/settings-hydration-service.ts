@@ -17,9 +17,11 @@
 import type { AppliedSettingChange } from '$lib/client/app-client';
 import { store as appStore } from '$store/renderer/store';
 import { isFastModeSettingKey } from '$shared/provider-profiles';
+import { parseProviderOrder } from '$shared/provider-order';
 import { settingsChanged } from '$store/renderer/slices/settings-events/settings-events-slice';
 import {
   hydrateProviderFastMode,
+  hydrateProviderOrder,
   loadEnabledProvidersFromStorage,
 } from '$store/renderer/slices/provider-settings/provider-settings-slice';
 import {
@@ -81,6 +83,14 @@ function applyOne(change: AppliedSettingChange, revision?: number): void {
           ([id, enabled]) => isFastModeSettingKey(id) && typeof enabled === 'boolean',
         );
         appStore.dispatch(hydrateProviderFastMode(Object.fromEntries(entries), revision));
+      }
+      return;
+    }
+    case 'providers.order': {
+      if (Array.isArray(value)) {
+        appStore.dispatch(hydrateProviderOrder(parseProviderOrder(value), revision));
+      } else if (value === null) {
+        appStore.dispatch(hydrateProviderOrder([], revision));
       }
       return;
     }

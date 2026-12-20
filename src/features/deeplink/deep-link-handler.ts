@@ -1,3 +1,4 @@
+import { viewInstallRepository } from '$shared/view-install-link';
 import { BrowserWindow } from 'electron';
 import { protocolAdapter } from '$features/protocol/main/protocol-adapter';
 import { isInviteUri } from '$shared/utils/invite-uri';
@@ -48,6 +49,23 @@ export class DeepLinkHandler {
       }
 
       // Validate action
+      if (action === 'install-view') {
+        const repo = parsed.searchParams.get('repo');
+        if (
+          !url.startsWith('intent://') ||
+          parsed.username ||
+          parsed.password ||
+          parsed.port ||
+          (parsed.pathname && parsed.pathname !== '/') ||
+          parsed.hash ||
+          parsed.searchParams.size !== 1 ||
+          !repo ||
+          !viewInstallRepository(repo)
+        )
+          return null;
+        return { type: 'settings', params: { installView: repo } };
+      }
+
       if (!['open', 'create', 'clone', 'settings'].includes(action)) {
         // i18n-ignore (developer log message)
         mainLogger.warn('[DeepLinkHandler] Invalid action:', { action });

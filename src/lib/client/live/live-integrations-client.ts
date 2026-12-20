@@ -334,6 +334,19 @@ export class LiveIntegrationsClient implements IntegrationsClient {
     }
   }
 
+  /**
+   * `linear.getIssue` (§5.28) — one issue for the link hover card and workspace
+   * prefill. Propagates failures so the hover card explains unavailability.
+   */
+  async linearIssue(identifier: string, workspaceId?: string): Promise<LinearIssueResult> {
+    const issue = await backendRequest<LinearIssueResult | null>('linear.getIssue', {
+      ...(workspaceId === undefined ? {} : { workspaceId }),
+      identifier,
+    });
+    if (!issue) throw new Error(`Linear issue ${identifier} not found`);
+    return issue;
+  }
+
   async sentryIssues(workspaceId?: string): Promise<SentryIssueResult[]> {
     try {
       const status = await backendRequest<IntegrationAuthStatus>(

@@ -236,6 +236,9 @@ describe('DirectoryPickerModal — typed tilde path commit (monorepo#824)', () =
 
     await waitFor(() => {
       expect(appStore.state.directoryPicker.listing?.path).toBe('/Users/me');
+      expect(
+        (screen.getByRole('button', { name: 'New Folder' }) as HTMLButtonElement).disabled,
+      ).toBe(false);
     });
 
     const editPath = document.body.querySelector(
@@ -297,7 +300,7 @@ describe('DirectoryPickerModal — New Folder create → reload → select (real
 
     // Highlight an existing folder first — a successful create must not leave
     // this stale highlight in place after the listing reloads.
-    await fireEvent.click(screen.getByRole('option', { name: /code/ }));
+    await fireEvent.click(await screen.findByRole('option', { name: /code/ }));
     expect(screen.getByRole('button', { name: 'Select "code"' })).toBeTruthy();
 
     await fireEvent.click(screen.getByRole('button', { name: 'New Folder' }));
@@ -362,6 +365,9 @@ describe('DirectoryPickerModal — New Folder create → reload → select (real
 
     await waitFor(() => {
       expect(appStore.state.directoryPicker.listing?.path).toBe('/');
+      expect(
+        (screen.getByRole('button', { name: 'New Folder' }) as HTMLButtonElement).disabled,
+      ).toBe(false);
     });
 
     await fireEvent.click(screen.getByRole('button', { name: 'New Folder' }));
@@ -397,6 +403,9 @@ describe('DirectoryPickerModal — New Folder create → reload → select (real
 
     await waitFor(() => {
       expect(appStore.state.directoryPicker.listing?.path).toBe('/Users/me');
+      expect(
+        (screen.getByRole('button', { name: 'New Folder' }) as HTMLButtonElement).disabled,
+      ).toBe(false);
     });
 
     await fireEvent.click(screen.getByRole('button', { name: 'New Folder' }));

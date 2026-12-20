@@ -39,7 +39,7 @@
 
   const admissionController = untrack(() => getNoteDiagramController(editor?.options?.element));
   let admitted = $state(!admissionController || admissionController.isAdmitAllActive());
-  let settledForPrint = $state(false);
+  let presentationSettled = $state(false);
   let hostElement = $state<HTMLElement>();
   let contentHostElement = $state<HTMLDivElement>();
 
@@ -109,32 +109,19 @@
 
   let printSummary = $derived(formatCustomDiagramPrintSummary(primitive));
 
+  let lastRecordedHeightKey = '';
   $effect(() => {
-    const presentation = hostElement;
     const container = contentHostElement;
     const key = heightCacheKey;
-    if (!admitted || !expanded || !presentation || !container || !key) return;
-    let recorded = false;
-    const record = () => {
-      if (recorded) return;
-      if (presentation.dataset.diagramPresentationSettled !== 'true') return;
-      const renderer = container.querySelector<HTMLElement>('[data-diagram-settled="true"]');
-      if (!renderer) return;
-      settledForPrint = true;
-      const height = renderer.getBoundingClientRect().height;
-      if (height > 0) {
-        recorded = true;
-        recordDiagramHeight(key, height);
-        observer.disconnect();
-      }
-    };
-    const observer = new MutationObserver(record);
-    observer.observe(presentation, {
-      attributes: true,
-      attributeFilter: ['data-diagram-presentation-settled'],
-    });
-    record();
-    return () => observer.disconnect();
+    if (!admitted || !expanded || !presentationSettled || !container || !key) return;
+    if (lastRecordedHeightKey === key) return;
+    const renderer = container.querySelector<HTMLElement>('[data-diagram-settled="true"]');
+    if (!renderer) return;
+    const height = renderer.getBoundingClientRect().height;
+    if (height > 0) {
+      lastRecordedHeightKey = key;
+      recordDiagramHeight(key, height);
+    }
   });
 
   // Handle binding clicks - dispatch nav action directly
@@ -167,6 +154,7 @@
       selected={Boolean(selected)}
       fileName={displayName}
       deferred={!admitted}
+      bind:settled={presentationSettled}
       bind:rootElement={hostElement}
     >
       {#snippet header()}
@@ -242,7 +230,7 @@
                 style:min-height="{estimatedHeight}px"
               ></div>
             {/if}
-            {#if !admitted || !settledForPrint}
+            {#if !admitted || !presentationSettled}
               <div class="diagram-print-fallback" data-diagram-print-fallback="true">
                 <div class="diagram-print-fallback-title">{displayName}</div>
                 {#if printSummary.nodes.length > 0}

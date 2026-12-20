@@ -533,6 +533,80 @@ describe('note-diagram-admission', () => {
     controller.dispose();
   });
 
+  it('defers initial scan completion while scrollRoot is hidden and re-observes when shown', () => {
+    installMockIntersectionObserver();
+    const resizeCallbacks = new Map<Element, ResizeObserverCallback>();
+    class MockResizeObserver {
+      private callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        resizeCallbacks.set(target, this.callback);
+      }
+      unobserve(target: Element) {
+        resizeCallbacks.delete(target);
+      }
+      disconnect() {
+        for (const [el, cb] of resizeCallbacks) {
+          if (cb === this.callback) resizeCallbacks.delete(el);
+        }
+      }
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+    let rootHeight = 0;
+    const root = document.createElement('div');
+    Object.defineProperty(root, 'clientHeight', {
+      configurable: true,
+      get: () => rootHeight,
+    });
+    root.getBoundingClientRect = () =>
+      ({
+        top: 0,
+        bottom: rootHeight,
+        left: 0,
+        right: 800,
+        width: 800,
+        height: rootHeight,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.appendChild(root);
+
+    const controller = createNoteDiagramAdmissionController({
+      scrollRoot: root,
+      initialIdleEnabled: false,
+      initialScanFallbackMs: 200,
+    });
+
+    const admitted: string[] = [];
+    const elVisible = makeDiagramEl(root, 100, 200);
+    controller.register({ element: elVisible, admit: () => admitted.push('visible') });
+
+    // An IO callback delivered while display:none (clientHeight === 0) must not
+    // complete the initial scan or trigger early note reveal.
+    mockIOInstances[0].trigger([{ target: elVisible, isIntersecting: false, top: 0 }]);
+    vi.advanceTimersByTime(1000);
+    expect(controller.hasCompletedInitialScan()).toBe(false);
+    expect(admitted).toEqual([]);
+
+    // Once the panel is shown (clientHeight > 0), ResizeObserver re-observes
+    // deferred elements so IO delivers a real visibility scan and admits them.
+    const observeAddSpy = vi.spyOn(mockIOInstances[0].observed, 'add');
+    rootHeight = 600;
+    resizeCallbacks.get(root)?.([], {} as ResizeObserver);
+    expect(observeAddSpy).toHaveBeenCalledWith(elVisible);
+
+    mockIOInstances[0].trigger([{ target: elVisible, isIntersecting: true, top: 100 }]);
+    expect(controller.hasCompletedInitialScan()).toBe(true);
+    vi.advanceTimersByTime(50);
+    expect(admitted).toEqual(['visible']);
+
+    controller.dispose();
+  });
+
   it('uses configured rootMargin in initialScanFallback and defers observation for disconnected elements', async () => {
     installMockIntersectionObserver();
     const root = makeScrollRoot(600);

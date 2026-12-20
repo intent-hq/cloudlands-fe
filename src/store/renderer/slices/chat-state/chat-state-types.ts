@@ -496,14 +496,13 @@ export interface ChatStateSlice {
 export const MAX_QUEUED_RETRY_RECORDS = 20;
 
 /**
- * Cap on cached `hydratedBlocks` per agent (memory bound): each entry can
- * carry an MB-scale full tool body or original image. Hydrating beyond the
- * cap evicts the oldest (lowest-seq) settled entries first; in-flight
- * `loading` entries are never evicted (the single-flight guard depends on
- * them). 30 comfortably exceeds the number of expanded rows a user works
- * with at once while bounding worst-case retention.
+ * Cap on cached settled `hydratedBlocks` per agent (memory bound): each entry
+ * can carry a full tool body or original image, and a single oversized turn
+ * ("Show full message", §5.5) can omit hundreds of blocks. Hydrating beyond
+ * the cap evicts the oldest (lowest-seq) settled entries first; in-flight
+ * `loading` entries are never evicted and do not count toward overflow.
  */
-export const MAX_HYDRATED_BLOCKS = 30;
+export const MAX_HYDRATED_BLOCKS = 512;
 
 /** Key for one hydrated block in `ChatAgentState.hydratedBlocks`. */
 export function hydratedBlockKey(messageId: string, blockId: string): string {

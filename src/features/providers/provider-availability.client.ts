@@ -51,7 +51,6 @@ export interface ProviderAvailabilityResult {
     codex: ProviderStatus;
     mock: ProviderStatus;
     opencode: ProviderStatus;
-    cortex: ProviderStatus;
     pi: ProviderStatus;
     droid: ProviderStatus;
     grok: ProviderStatus;
@@ -130,7 +129,6 @@ export async function getProviderAvailability(): Promise<ProviderAvailabilityRes
         auggie: data.providers.auggie.available,
         claudeCode: data.providers.claudeCode.available,
         codex: data.providers.codex.available,
-        cortex: data.providers.cortex.available,
         mock: data.providers.mock?.available ?? false,
         opencode: data.providers.opencode.available,
         droid: data.providers.droid?.available ?? false,
@@ -198,7 +196,6 @@ function getDefaultResult(): ProviderAvailabilityResult {
       auggie: { available: false },
       claudeCode: { available: false },
       codex: { available: false },
-      cortex: { available: false },
       mock: { available: false },
       opencode: { available: false },
       pi: { available: false },

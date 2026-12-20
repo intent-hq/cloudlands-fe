@@ -3,7 +3,7 @@
   import { Textarea } from '$lib/components/ui/textarea';
   import { NodeViewWrapper } from '$lib/utils/tiptap/svelte-node-view';
   import type { NodeViewProps } from '@tiptap/core';
-  import hljs from 'highlight.js';
+  import { escapeCodeHtml } from '$lib/utils/code-highlighter';
   import '$lib/styles/syntax-highlighting.css';
   import Fa from 'svelte-fa';
   import { faPencil, faExpand, faCode } from '@fortawesome/free-solid-svg-icons';
@@ -46,6 +46,7 @@
     ),
   );
   let hostElement = $state<HTMLElement>();
+  let presentationSettled = $state(false);
 
   function admitNow() {
     if (admitted) return;
@@ -226,30 +227,22 @@
     }
   });
 
+  let lastRecordedHeightKey = '';
   $effect(() => {
-    if (!admitted || (renderState !== 'rendered' && renderState !== 'error')) return;
-    const presentation = hostElement;
+    if (
+      !admitted ||
+      !presentationSettled ||
+      (renderState !== 'rendered' && renderState !== 'error')
+    )
+      return;
     const container = diagramContainerEl;
     const key = heightCacheKey;
-    if (!presentation || !container || !key) return;
-    let recorded = false;
-    const record = () => {
-      if (recorded) return;
-      if (presentation.dataset.diagramPresentationSettled !== 'true') return;
-      const height = container.getBoundingClientRect().height;
-      if (height > 0) {
-        recorded = true;
-        recordDiagramHeight(key, height);
-        observer.disconnect();
-      }
-    };
-    const observer = new MutationObserver(record);
-    observer.observe(presentation, {
-      attributes: true,
-      attributeFilter: ['data-diagram-presentation-settled'],
-    });
-    record();
-    return () => observer.disconnect();
+    if (!container || !key || lastRecordedHeightKey === key) return;
+    const height = container.getBoundingClientRect().height;
+    if (height > 0) {
+      lastRecordedHeightKey = key;
+      recordDiagramHeight(key, height);
+    }
   });
 
   // The code to render in the diagram
@@ -264,15 +257,8 @@
     cancelPendingFullscreen();
   });
 
-  // Syntax highlighted HTML
-  let highlightedCode = $derived.by(() => {
-    try {
-      // Use auto-detection for best highlighting
-      return hljs.highlightAuto(editCode).value;
-    } catch {
-      return editCode.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    }
-  });
+  // Escaped plain text overlay (avoids 190-grammar sync hljs.highlightAuto on every keystroke)
+  let highlightedCode = $derived(escapeCodeHtml(editCode));
 
   // Debounce timer for auto-saving
   let saveTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -353,6 +339,7 @@
     selected={Boolean(selected)}
     actionsInTopMargin
     deferred={!admitted}
+    bind:settled={presentationSettled}
     bind:rootElement={hostElement}
   >
     {#snippet actions()}
@@ -415,7 +402,7 @@
             style:min-height="{estimatedHeight}px"
           ></div>
         {/if}
-        {#if (!admitted || renderState === 'pending') && decodedSavedCode.trim()}
+        {#if (!admitted || !presentationSettled) && renderState !== 'error' && decodedSavedCode.trim()}
           <pre class="mermaid-print-fallback" data-diagram-print-fallback="true"><code
               >{decodedSavedCode}</code
             ></pre>

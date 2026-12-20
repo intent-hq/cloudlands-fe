@@ -9,6 +9,10 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CURRENT_PROTOCOL_VERSION } from '../../../../test/current-protocol-version';
+import {
+  withBackendDaemonMode,
+  withLegacyPrincipal,
+} from '../../../../test/fixtures/principal-state';
 import { parseProtocolVersion, type ProtocolVersion } from '$shared/protocol-version';
 
 const invokeMock = vi.hoisted(() => vi.fn());
@@ -19,7 +23,16 @@ const mockState = vi.hoisted(() => ({
     hostLocality: null as 'local' | 'remote' | null,
     transport: null as { mode: string } | null,
     stats: null as { protocolVersion?: ProtocolVersion | null } | null,
+  } as {
+    hostLocality: 'local' | 'remote' | null;
+    transport: { mode: string } | null;
+    stats: { protocolVersion?: ProtocolVersion | null } | null;
+    health?: string;
+    connectionGeneration?: number;
   },
+  connections: undefined as unknown,
+  workspaceEvents: undefined as unknown,
+  principal: undefined as unknown,
 }));
 
 vi.mock('$lib/electron-bridge', () => ({ invoke: invokeMock }));
@@ -39,9 +52,9 @@ vi.mock('$store/renderer/store', async () => {
 });
 
 import {
+  canUseHostFilePaths,
   extractPlacementErrorDetail,
   isPlacementCancellation,
-  isRemoteBackend,
   MAX_REMOTE_ATTACHMENT_BYTES,
   MAX_REMOTE_ATTACHMENT_TOTAL_BYTES,
   mintPlacementIdempotencyKey,
@@ -50,6 +63,22 @@ import {
   supportsIdempotentPlacementProtocol,
   UPLOAD_CHUNK_BYTES,
 } from './attachment-placement';
+
+function setBackendDaemonMode(daemonMode: 'regular' | 'orchestrator') {
+  const admitted = withBackendDaemonMode(
+    withLegacyPrincipal({ daemonHealth: mockState.daemonHealth }),
+    daemonMode,
+  );
+  mockState.connections = admitted.connections;
+  mockState.daemonHealth = {
+    ...admitted.daemonHealth,
+    hostLocality: mockState.daemonHealth.hostLocality,
+    transport: mockState.daemonHealth.transport,
+    stats: mockState.daemonHealth.stats,
+  };
+  mockState.workspaceEvents = admitted.workspaceEvents;
+  mockState.principal = admitted.principal;
+}
 
 /** Daemon `-32602` as the transports surface it (`rpcCode` + mapped string code). */
 function invalidParams(message: string) {
@@ -103,9 +132,14 @@ const placedResult = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockState.daemonHealth.hostLocality = null;
-  mockState.daemonHealth.transport = null;
-  mockState.daemonHealth.stats = null;
+  mockState.daemonHealth = {
+    hostLocality: null,
+    transport: null,
+    stats: null,
+  };
+  mockState.connections = undefined;
+  mockState.workspaceEvents = undefined;
+  mockState.principal = undefined;
 });
 
 describe('supportsIdempotentPlacementProtocol', () => {
@@ -169,22 +203,34 @@ describe('recoverPlacementByKey', () => {
   });
 });
 
-describe('isRemoteBackend', () => {
-  it('is false before any locality evidence (local sidecar default)', () => {
-    expect(isRemoteBackend()).toBe(false);
+describe('canUseHostFilePaths', () => {
+  it('is true before any locality evidence (local sidecar default)', () => {
+    expect(canUseHostFilePaths()).toBe(true);
   });
 
   it('honors the daemon-reported locality over the transport heuristic', () => {
     mockState.daemonHealth.hostLocality = 'remote';
-    expect(isRemoteBackend()).toBe(true);
+    expect(canUseHostFilePaths()).toBe(false);
     mockState.daemonHealth.hostLocality = 'local';
     mockState.daemonHealth.transport = { mode: 'external-ws' };
-    expect(isRemoteBackend()).toBe(false);
+    expect(canUseHostFilePaths()).toBe(true);
   });
 
   it('falls back to the transport mode before the first status poll', () => {
     mockState.daemonHealth.transport = { mode: 'external-ws' };
-    expect(isRemoteBackend()).toBe(true);
+    expect(canUseHostFilePaths()).toBe(false);
+  });
+
+  it('is false for a local daemon that is an orchestrator', () => {
+    mockState.daemonHealth.hostLocality = 'local';
+    setBackendDaemonMode('orchestrator');
+    expect(canUseHostFilePaths()).toBe(false);
+  });
+
+  it('is true for a local non-orchestrator daemon', () => {
+    mockState.daemonHealth.hostLocality = 'local';
+    setBackendDaemonMode('regular');
+    expect(canUseHostFilePaths()).toBe(true);
   });
 });
 
@@ -207,6 +253,38 @@ describe('placeAttachmentViaTransport', () => {
 
   it('reads base64 bytes off the FE host and uses the data arm when remote (≤25MB)', async () => {
     mockState.daemonHealth.hostLocality = 'remote';
+    invokeMock.mockImplementation(async (channel: string, params: { length?: number }) => {
+      if (channel === 'file:read-chunk' && params.length === 1) {
+        return { success: true, data: { content: 'AA==', bytesRead: 1, size: 5 } };
+      }
+      if (channel === 'file:read') {
+        return { success: true, data: { content: 'aGVsbG8=' } };
+      }
+      throw new Error(`unexpected invoke: ${channel}`);
+    });
+    placeAttachmentMock.mockResolvedValueOnce(placedResult);
+
+    await placeAttachmentViaTransport('ws-1', 'notes.txt', {
+      sourcePath: '/home/user/notes.txt',
+      mimeType: 'text/plain',
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith('file:read', {
+      path: '/home/user/notes.txt',
+      encoding: 'base64',
+      maxSize: MAX_REMOTE_ATTACHMENT_BYTES,
+      truncateIfLarge: false,
+    });
+    expect(placeAttachmentMock).toHaveBeenCalledWith('ws-1', 'notes.txt', {
+      data: 'aGVsbG8=',
+      mimeType: 'text/plain',
+    });
+    expect(backendRequestMock).not.toHaveBeenCalled();
+  });
+
+  it('uploads bytes instead of sending sourcePath against a local orchestrator', async () => {
+    mockState.daemonHealth.hostLocality = 'local';
+    setBackendDaemonMode('orchestrator');
     invokeMock.mockImplementation(async (channel: string, params: { length?: number }) => {
       if (channel === 'file:read-chunk' && params.length === 1) {
         return { success: true, data: { content: 'AA==', bytesRead: 1, size: 5 } };

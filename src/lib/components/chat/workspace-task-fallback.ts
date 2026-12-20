@@ -81,36 +81,61 @@ function workspaceStatus(status: TaskStatus): TaskProgressStatus {
   return 'pending';
 }
 
+const EMPTY_NATIVE_PLAN: NativePlanSelection = Object.freeze({
+  present: false,
+  items: [],
+});
+
+const messageNativePlanCache = new WeakMap<
+  AgentMessage,
+  { contentBlocks: unknown; plan: NativePlanSelection | null }
+>();
+
+function findNativePlanInMessage(message: AgentMessage): NativePlanSelection | null {
+  const cached = messageNativePlanCache.get(message);
+  if (cached && cached.contentBlocks === message.contentBlocks) {
+    return cached.plan;
+  }
+
+  const blocks = Array.isArray(message.contentBlocks) ? message.contentBlocks : [];
+  let plan: NativePlanSelection | null = null;
+  for (let blockIndex = blocks.length - 1; blockIndex >= 0; blockIndex -= 1) {
+    const block = blocks[blockIndex];
+    if (!isPlanContentBlock(block)) continue;
+    const entries = block.entries;
+    if (!Array.isArray(entries)) continue;
+    const blockId = block.id ?? `${message.id}:${blockIndex}`;
+    plan = {
+      present: true,
+      items: entries.map((entry, entryIndex) => ({
+        id: `plan:${blockId}:${entryIndex}`,
+        title: entry.content,
+        status: planStatus(entry.status),
+      })),
+    };
+    break;
+  }
+
+  messageNativePlanCache.set(message, { contentBlocks: message.contentBlocks, plan });
+  return plan;
+}
+
 /** Select the newest native plan without joining ordered transcript segments. */
 export function selectNativeExecutionPlan(
   messageSources: readonly (readonly AgentMessage[])[],
 ): NativePlanSelection {
-  if (!Array.isArray(messageSources)) return { present: false, items: [] };
+  if (!Array.isArray(messageSources)) return EMPTY_NATIVE_PLAN;
   for (let sourceIndex = messageSources.length - 1; sourceIndex >= 0; sourceIndex -= 1) {
     const messages = messageSources[sourceIndex];
     if (!Array.isArray(messages)) continue;
     for (let messageIndex = messages.length - 1; messageIndex >= 0; messageIndex -= 1) {
       const message = messages[messageIndex];
       if (!message || typeof message !== 'object' || Array.isArray(message)) continue;
-      const blocks = Array.isArray(message.contentBlocks) ? message.contentBlocks : [];
-      for (let blockIndex = blocks.length - 1; blockIndex >= 0; blockIndex -= 1) {
-        const block = blocks[blockIndex];
-        if (!isPlanContentBlock(block)) continue;
-        const entries = block.entries;
-        if (!Array.isArray(entries)) continue;
-        const blockId = block.id ?? `${message.id}:${blockIndex}`;
-        return {
-          present: true,
-          items: entries.map((entry, entryIndex) => ({
-            id: `plan:${blockId}:${entryIndex}`,
-            title: entry.content,
-            status: planStatus(entry.status),
-          })),
-        };
-      }
+      const plan = findNativePlanInMessage(message);
+      if (plan) return plan;
     }
   }
-  return { present: false, items: [] };
+  return EMPTY_NATIVE_PLAN;
 }
 
 /** Map one completed authority selection without scanning the transcript again. */

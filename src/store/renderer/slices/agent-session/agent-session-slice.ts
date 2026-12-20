@@ -231,6 +231,14 @@ function normalizeSortHistoryMessages(messages: AgentMessage[]): AgentMessage[] 
   );
 }
 
+/** Keep the previous array identity when every ordered message ref is unchanged. */
+function reuseUnchangedHistoryMessages(
+  existing: AgentMessage[],
+  next: AgentMessage[],
+): AgentMessage[] {
+  return shallowEqual(existing, next) ? existing : next;
+}
+
 /**
  * Drop rows already present in the tail (identity by `id`/`appMessageId`, the
  * same identity keys the dedup helpers use) so a row never renders twice
@@ -1938,6 +1946,16 @@ export const seedHistoryAround = createAction<
   [agentId: string, messages: AgentMessage[], startOrdinalEstimate?: number]
 >('agentSessions/seedHistoryAround');
 
+/**
+ * O(1) fast path for a pure in-place update of an already-present streaming
+ * assistant row (same id, role, streaming state, seq, appMessageId, and
+ * turnNumber). Boundary frames (new/removed rows, user echoes, terminal frames,
+ * cap-overflowing appends) continue through `replaceMessages`.
+ */
+export const patchStreamingMessage = createAction<[agentId: string, message: AgentMessage]>(
+  'agentSessions/patchStreamingMessage',
+);
+
 /** Drop an agent's scrollback history segment entirely. */
 export const clearHistorySegment = createAction<[agentId: string]>(
   'agentSessions/clearHistorySegment',
@@ -1988,6 +2006,47 @@ agentSessionReducer.with(updateMessage, (state, { payload: [agentId, messageId, 
   if (shallowEqual(nextMessage, session.messages[index])) return state;
   const nextMessages = session.messages.slice();
   nextMessages[index] = nextMessage;
+  return setSession(state, agentId, { ...session, messages: nextMessages });
+});
+agentSessionReducer.with(patchStreamingMessage, (state, { payload: [agentId, incoming] }) => {
+  const session = getSession(state, agentId);
+  if (!session) return state;
+  const normalized = normalizeAgentMessage(incoming);
+  if (
+    normalized.role !== 'assistant' ||
+    normalized.isStreaming !== true ||
+    normalized.streamingComplete === true ||
+    normalized.provisional === true
+  ) {
+    return state;
+  }
+  const messages = session.messages;
+  let index = messages.length - 1;
+  if (index >= 0 && messages[index].id !== normalized.id) {
+    index = -1;
+    for (let i = messages.length - 2; i >= 0; i--) {
+      if (messages[i].id === normalized.id) {
+        index = i;
+        break;
+      }
+    }
+  }
+  if (index === -1) return state;
+  const existing = messages[index];
+  if (
+    existing.role !== 'assistant' ||
+    existing.isStreaming !== true ||
+    existing.streamingComplete === true ||
+    existing.provisional === true ||
+    existing.seq !== normalized.seq ||
+    existing.appMessageId !== normalized.appMessageId ||
+    existing.turnNumber !== normalized.turnNumber
+  ) {
+    return state;
+  }
+  if (existing === normalized || shallowEqual(existing, normalized)) return state;
+  const nextMessages = messages.slice();
+  nextMessages[index] = normalized;
   return setSession(state, agentId, { ...session, messages: nextMessages });
 });
 agentSessionReducer.with(replaceMessages, (state, { payload: [agentId, messages] }) => {
@@ -2390,7 +2449,7 @@ agentSessionReducer.with(prependHistoryMessages, (state, { payload: [agentId, me
     const { trailingBoundaryMessage: _droppedBoundary, ...rest } = existing;
     return setHistorySegment(state, agentId, {
       ...rest,
-      messages: merged,
+      messages: reuseUnchangedHistoryMessages(existing.messages, merged),
       startOrdinalEstimate,
       ...(existing.detachedFromTail && existing.trailingBoundaryMessage
         ? { trailingBoundaryMessage: existing.trailingBoundaryMessage }
@@ -2405,7 +2464,10 @@ agentSessionReducer.with(prependHistoryMessages, (state, { payload: [agentId, me
   const prunedNewer = merged.length - HISTORY_SEGMENT_MAX;
   return setHistorySegment(state, agentId, {
     ...existing,
-    messages: merged.slice(0, HISTORY_SEGMENT_MAX),
+    messages: reuseUnchangedHistoryMessages(
+      existing.messages,
+      merged.slice(0, HISTORY_SEGMENT_MAX),
+    ),
     detachedFromTail: true,
     startOrdinalEstimate,
     trailingBoundaryMessage: merged[HISTORY_SEGMENT_MAX],
@@ -2446,7 +2508,7 @@ agentSessionReducer.with(
       } = existing;
       return setHistorySegment(state, agentId, {
         ...rest,
-        messages: merged,
+        messages: reuseUnchangedHistoryMessages(existing.messages, merged),
         detachedFromTail,
         ...(holeRowsEstimate !== undefined ? { holeRowsEstimate } : {}),
       });
@@ -2456,7 +2518,7 @@ agentSessionReducer.with(
     // tracked start ordinal shifts up by the pruned row count.
     const prunedOlder = merged.length - HISTORY_SEGMENT_MAX;
     return setHistorySegment(state, agentId, {
-      messages: merged.slice(prunedOlder),
+      messages: reuseUnchangedHistoryMessages(existing.messages, merged.slice(prunedOlder)),
       detachedFromTail,
       oldestReached: false,
       ...(existing.startOrdinalEstimate !== undefined
@@ -2497,8 +2559,9 @@ agentSessionReducer.with(
       // Every landing row is already tail-resident: nothing older to show.
       return removeHistorySegment(state, agentId);
     }
+    const existing = getHistorySegment(state, agentId);
     return setHistorySegment(state, agentId, {
-      messages: seeded,
+      messages: existing ? reuseUnchangedHistoryMessages(existing.messages, seeded) : seeded,
       detachedFromTail: !overlapsTail,
       // An estimated 0 start is still an estimate — exact only via the
       // walk's nextToken === null (setHistoryOldestReached).

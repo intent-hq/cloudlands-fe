@@ -2015,9 +2015,12 @@ describe('background held-message delivery and detached modal exit', () => {
     await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
     await vi.waitFor(() => expect(notify.error).toHaveBeenCalledOnce());
     expect(notify.error).toHaveBeenCalledWith(
-      m.workspace_compactInitializer_firstMessageSendFailedDetail_error({
-        detail: 'attachment too large',
-      }),
+      m.workspace_compactInitializer_firstMessageSendFailed_title(),
+      {
+        description: m.workspace_compactInitializer_firstMessageSendFailedDetail_description({
+          detail: 'attachment too large',
+        }),
+      },
     );
 
     expect(
@@ -2084,6 +2087,12 @@ describe('background held-message delivery and detached modal exit', () => {
         stage: 'attachments',
         stagedItems: [failedFileItem],
       }),
+    );
+    expect(notify.error).toHaveBeenCalledWith(
+      m.workspace_compactInitializer_attachmentPlacementFailed_title(),
+      {
+        description: m.workspace_compactInitializer_attachmentPlacementFailed_error(),
+      },
     );
 
     mocks.redeem.mockResolvedValueOnce({
@@ -2162,7 +2171,33 @@ describe('background held-message delivery and detached modal exit', () => {
     expect(outcome()).toBeUndefined();
   });
 
-  it('notifies via toast and cleans up when a detached create fails', async () => {
+  it('notifies via toast with title and description and cleans up when a detached create fails', async () => {
+    const heldCreate = deferred<
+      typeof created | { ok: false; error: string; errorCode?: string }
+    >();
+    create.mockReturnValueOnce(heldCreate.promise as ReturnType<typeof workspaceClient.create>);
+
+    const action = workspaceInitializationSubmitted(compactSubmission(), consumer);
+    appStore.dispatch(action);
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+
+    appStore.dispatch(workspaceInitializationDetached(consumer.id, action.seq));
+    heldCreate.resolve({
+      ok: false,
+      error:
+        "workspace.create clone failed (network): git clone failed: Cloning into 'clementos'... fatal: unable to access 'https://github.com/org/clementos.git/': Could not resolve host: github.com",
+      errorCode: 'network',
+    });
+
+    await expect(action.promise).rejects.toThrow('workspace.create clone failed (network)');
+    expect(notify.error).toHaveBeenCalledWith(m.workspace_compactInitializer_createFailed_error(), {
+      description:
+        "git clone failed: Cloning into 'clementos'... fatal: unable to access 'https://github.com/org/clementos.git/': Could not resolve host: github.com",
+    });
+    expect(outcome()).toBeUndefined();
+  });
+
+  it('omits description on detached create failure when detail duplicates the title', async () => {
     const heldCreate = deferred<typeof created | { ok: false; error: string }>();
     create.mockReturnValueOnce(heldCreate.promise as ReturnType<typeof workspaceClient.create>);
 
@@ -2171,10 +2206,215 @@ describe('background held-message delivery and detached modal exit', () => {
     await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
 
     appStore.dispatch(workspaceInitializationDetached(consumer.id, action.seq));
-    heldCreate.resolve({ ok: false, error: 'clone failed: repository not found' });
+    heldCreate.resolve({ ok: false, error: m.workspace_compactInitializer_createFailed_error() });
 
-    await expect(action.promise).rejects.toThrow('clone failed: repository not found');
-    expect(notify.error).toHaveBeenCalledWith('clone failed: repository not found');
+    await expect(action.promise).rejects.toThrow(
+      m.workspace_compactInitializer_createFailed_error(),
+    );
+    expect(notify.error).toHaveBeenCalledWith(m.workspace_compactInitializer_createFailed_error());
     expect(outcome()).toBeUndefined();
+  });
+
+  describe('single-RPC workspace creation (workspaceCreateAtomic: 1)', () => {
+    let getWorkspace: ReturnType<typeof vi.spyOn>;
+    let updateWorkspace: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      admitLegacyPrincipal('owner', { workspaceCreateAtomic: 1 });
+      mocks.validateRepoPath.mockResolvedValue({ valid: true, isNewRepo: false });
+      getWorkspace = vi.spyOn(appClient.workspaces, 'get');
+      updateWorkspace = vi.spyOn(workspaceClient, 'update');
+    });
+
+    it('sends attachments, prompt, prNumber, and pullSourceBranch in one workspace.create call with zero post-create RPCs', async () => {
+      const stagedWithImage = [
+        ...staged,
+        {
+          id: 'img-1',
+          type: 'file' as const,
+          label: 'shot.png',
+          placementFileName: 'shot.png',
+          imageData: btoa('png-data'),
+          imageMimeType: 'image/png',
+        },
+      ];
+      const action = workspaceInitializationSubmitted(
+        compactSubmission({
+          repoType: 'local',
+          repoPath: '/repo',
+          remoteSetup: null,
+          branch: 'main',
+          branchBehind: 2,
+          pullEnabled: true,
+          skipIsolation: true,
+          selectedPrNumber: 99,
+          prompt: 'Fix the bug with these files',
+          stagedItems: stagedWithImage,
+        }),
+        consumer,
+      );
+      appStore.dispatch(action);
+
+      await expect(action.promise).resolves.toMatchObject({
+        workspaceId: 'ws-1',
+        agentId: 'agent-1',
+      });
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create.mock.calls[0]?.[0]).toMatchObject({
+        repositoryPath: '/repo',
+        skipIsolation: true,
+        pullSourceBranch: true,
+        prNumber: 99,
+        initialAgent: {
+          prompt: 'Fix the bug with these files',
+          attachments: [
+            { kind: 'file', fileName: 'a.txt', sourcePath: '/tmp/a.txt' },
+            {
+              kind: 'image',
+              fileName: 'shot.png',
+              mimeType: 'image/png',
+              data: btoa('png-data'),
+            },
+          ],
+        },
+      });
+      expect(mocks.redeem).not.toHaveBeenCalled();
+      expect(mocks.send).not.toHaveBeenCalled();
+      expect(pull).not.toHaveBeenCalled();
+      expect(updateWorkspace).not.toHaveBeenCalled();
+    });
+
+    it('sends importSession with prompt and attachments inside workspace.create and notifies when not forked', async () => {
+      create.mockResolvedValueOnce({
+        ok: true,
+        data: {
+          workspace: created.data.workspace,
+          initialAgent: { id: 'agent-imported' },
+          importedSession: { sessionId: 'sess-1', forked: false, messageCount: 3 },
+        },
+      });
+
+      const action = workspaceInitializationSubmitted(
+        compactSubmission({
+          repoType: 'local',
+          repoPath: '/repo',
+          remoteSetup: null,
+          prompt: 'Resume from here',
+          stagedItems: staged,
+          importSession: { provider: 'claude-code', sessionId: 'sess-1', title: 'Old chat' },
+        }),
+        consumer,
+      );
+      appStore.dispatch(action);
+
+      await expect(action.promise).resolves.toMatchObject({
+        workspaceId: 'ws-1',
+        agentId: 'agent-imported',
+      });
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create.mock.calls[0]?.[0]).toMatchObject({
+        importSession: {
+          provider: 'claude-code',
+          sessionId: 'sess-1',
+          name: 'Old chat',
+          prompt: 'Resume from here',
+          attachments: [{ kind: 'file', fileName: 'a.txt', sourcePath: '/tmp/a.txt' }],
+        },
+      });
+      expect(create.mock.calls[0]?.[0]?.initialAgent).toBeUndefined();
+      expect(mocks.importSession).not.toHaveBeenCalled();
+      expect(mocks.redeem).not.toHaveBeenCalled();
+      expect(mocks.send).not.toHaveBeenCalled();
+      expect(notify.info).toHaveBeenCalledOnce();
+    });
+
+    it('opens a launch-failed workspace directly from launchFailure.workspace without workspace.get', async () => {
+      create.mockResolvedValueOnce({
+        ok: false,
+        error: 'remote launch failed',
+        errorCode: 'launch-failed',
+        launchFailure: {
+          workspaceId: 'ws-1',
+          agentId: 'agent-1',
+          cause: 'offline',
+          workspace: created.data.workspace,
+        },
+      });
+
+      const action = workspaceInitializationSubmitted(
+        compactSubmission({
+          repoType: 'local',
+          repoPath: '/repo',
+          remoteSetup: null,
+          agent: {
+            ...compactSubmission().agent,
+            startOnMachineId: startOnSubmitted('node-1', 'node-1'),
+          },
+        }),
+        consumer,
+      );
+      appStore.dispatch(action);
+
+      await expect(action.promise).resolves.toMatchObject({
+        workspaceId: 'ws-1',
+        agentId: 'agent-1',
+      });
+      expect(getWorkspace).not.toHaveBeenCalled();
+      expect(notify.warning).toHaveBeenCalledOnce();
+    });
+
+    it('maps pull-failed from workspace.create to stage pull for the pull conflict dialog', async () => {
+      create.mockResolvedValueOnce({
+        ok: false,
+        error: 'merge conflict on main',
+        errorCode: 'pull-failed',
+      });
+
+      const action = workspaceInitializationSubmitted(
+        compactSubmission({
+          repoType: 'local',
+          repoPath: '/repo',
+          remoteSetup: null,
+          branch: 'main',
+          branchBehind: 1,
+          pullEnabled: true,
+          skipIsolation: true,
+        }),
+        consumer,
+      );
+      appStore.dispatch(action);
+
+      await expect(action.promise).rejects.toThrow('merge conflict on main');
+      expect(outcome()).toMatchObject({ status: 'failure', stage: 'pull' });
+    });
+
+    it('still persists recentGitHubRepository for path-less GitHub picks when workspaceCreateAtomic is enabled', async () => {
+      const invokeSpy = vi
+        .spyOn(await import('$lib/electron-bridge'), 'invoke')
+        .mockResolvedValue(undefined);
+      const action = workspaceInitializationSubmitted(
+        compactSubmission({
+          repoType: 'github',
+          repoPath: '',
+          githubUrl: 'https://github.com/acme/widget',
+          remoteSetup: null,
+          branch: 'main',
+          stagedItems: [],
+        }),
+        consumer,
+      );
+      appStore.dispatch(action);
+
+      await expect(action.promise).resolves.toMatchObject({ workspaceId: 'ws-1' });
+      expect(invokeSpy).toHaveBeenCalledWith(
+        'workspace:add-recent-repository',
+        expect.objectContaining({
+          repository: 'acme/widget',
+          githubUrl: 'https://github.com/acme/widget',
+        }),
+      );
+    });
   });
 });

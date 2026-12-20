@@ -8,10 +8,20 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockDispatch, mockState, mockGetConversation } = vi.hoisted(() => ({
+const {
+  mockDispatch,
+  mockState,
+  mockGetConversation,
+  mockGetCondensedTimeline,
+  mockGetCondensedGroupHeaders,
+  mockGetCondensedGroupMessages,
+} = vi.hoisted(() => ({
   mockDispatch: vi.fn(),
   mockState: { value: {} as Record<string, unknown> },
   mockGetConversation: vi.fn(),
+  mockGetCondensedTimeline: vi.fn(),
+  mockGetCondensedGroupHeaders: vi.fn(),
+  mockGetCondensedGroupMessages: vi.fn(),
 }));
 
 vi.mock('$store/renderer/store', async () => {
@@ -24,7 +34,14 @@ vi.mock('$store/renderer/store', async () => {
 });
 
 vi.mock('$lib/client', () => ({
-  appClient: { agents: { getConversation: mockGetConversation } },
+  appClient: {
+    agents: {
+      getConversation: mockGetConversation,
+      getCondensedTimeline: mockGetCondensedTimeline,
+      getCondensedGroupHeaders: mockGetCondensedGroupHeaders,
+      getCondensedGroupMessages: mockGetCondensedGroupMessages,
+    },
+  },
 }));
 
 vi.mock('$store/renderer/slices/app-layout/app-layout-slice', async (importOriginal) => ({
@@ -74,6 +91,14 @@ vi.mock(
 );
 
 import { goto } from '$app/navigation';
+import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
+import {
+  condensedGroupHeadersSettled,
+  condensedGroupMessagesSettled,
+  condensedTimelineSeekSettled,
+  condensedTimelineSeekStarted,
+} from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
+import { condensedRangeKey } from '$store/renderer/slices/condensed-timeline/condensed-timeline-types';
 import {
   openMessage,
   seekConversationToMessage,
@@ -515,5 +540,261 @@ describe('seekConversationToMessage', () => {
     expect(mockDispatch).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'agentSessions/seedHistoryAround' }),
     );
+  });
+
+  it('re-seeks daemon-condensed updates messages when headers are absent even if range cache has stale entries', async () => {
+    const staleGroupMsg = {
+      id: 'msg-in-group',
+      role: 'assistant',
+      seq: 15,
+      timestamp: '2026-08-16T04:00:00.000Z',
+      contentBlocks: [{ type: 'text', text: 'Nested update message' }],
+    };
+    const updatesItem = {
+      kind: 'updates',
+      id: 'upd-14',
+      startSeq: 14,
+      endSeq: 16,
+      totalSectionCount: 2,
+      visibleUpdateCount: 2,
+      recentSenders: [{ kind: 'agent', label: 'Worker', count: 2 }],
+      otherSenderCount: 0,
+      failureCount: 0,
+      firstTimestamp: '2026-08-16T04:00:14.000Z',
+      lastTimestamp: '2026-08-16T04:00:16.000Z',
+    };
+    const sectionHeader = {
+      id: 'sec-15',
+      inputMessageId: 'msg-in-group',
+      startSeq: 15,
+      endSeq: 15,
+      kind: 'agent',
+      sender: { kind: 'agent', label: 'Worker' },
+      preview: 'Nested update message',
+      timestamp: '2026-08-16T04:00:15.000Z',
+      hasFailure: false,
+      hasReply: true,
+      replySurfaced: false,
+      isBookkeeping: false,
+      messageCount: 1,
+    };
+    const makeCondensedStore = (opts: {
+      epoch: number;
+      activeSeekId?: string | null;
+      withHeaders?: boolean;
+      withMessages?: boolean;
+    }) => ({
+      agentSessions: {
+        byAgentId: { 'agent-1': { messages: [{ id: 'tail-only' }], workspaceId: 'ws-1' } },
+      },
+      chatState: { byAgentId: { 'agent-1': { transcriptHydration: 'settled' } } },
+      userPreferences: { condensedConversation: true },
+      condensedTimeline: {
+        byAgentId: {
+          'agent-1': {
+            active: true,
+            items: createCollection('id', [updatesItem]),
+            groupsByKey: opts.withHeaders
+              ? {
+                  [condensedRangeKey(14, 16)]: {
+                    status: 'loaded',
+                    sections: createCollection('id', [sectionHeader]),
+                    totalSections: 2,
+                    nextToken: null,
+                    includeBookkeeping: false,
+                    seq: 1,
+                  },
+                }
+              : {},
+            messagesByRangeKey: opts.withMessages
+              ? {
+                  [condensedRangeKey(15, 15)]: {
+                    status: 'loaded',
+                    messages: createCollection('id', [staleGroupMsg]),
+                    nextToken: null,
+                    truncated: false,
+                    seq: 1,
+                  },
+                }
+              : {},
+            hasOlder: false,
+            nextToken: null,
+            prevToken: 'after-16',
+            totalMessages: 50,
+            turnInFlight: false,
+            lastStreamActivityAt: null,
+            fetchingOlder: false,
+            fetchingNewer: false,
+            fetchingSeek: Boolean(opts.activeSeekId),
+            activeSeekId: opts.activeSeekId ?? null,
+            olderBlocked: false,
+            newerBlocked: false,
+            seekTarget: null,
+            discardEpoch: opts.epoch,
+            error: null,
+          },
+        },
+      },
+    });
+
+    // Cached in messagesByRangeKey, but multi-section headers are NOT loaded -> must seek.
+    mockState.value = makeCondensedStore({ epoch: 1, withHeaders: false, withMessages: true });
+    let activeSeekId: string | null = null;
+    mockDispatch.mockImplementation((action: { type?: string; payload?: unknown[] }) => {
+      if (action.type === condensedTimelineSeekStarted.type) {
+        activeSeekId = (action.payload?.[1] as string) ?? null;
+        mockState.value = makeCondensedStore({
+          epoch: 1,
+          activeSeekId,
+          withHeaders: false,
+          withMessages: true,
+        });
+      } else if (action.type === condensedTimelineSeekSettled.type) {
+        mockState.value = makeCondensedStore({
+          epoch: 2,
+          activeSeekId: null,
+          withHeaders: false,
+          withMessages: false,
+        });
+      } else if (action.type === condensedGroupHeadersSettled.type) {
+        mockState.value = makeCondensedStore({
+          epoch: 2,
+          activeSeekId: null,
+          withHeaders: true,
+          withMessages: false,
+        });
+      } else if (action.type === condensedGroupMessagesSettled.type) {
+        mockState.value = makeCondensedStore({
+          epoch: 2,
+          activeSeekId: null,
+          withHeaders: true,
+          withMessages: true,
+        });
+      }
+    });
+    mockGetCondensedTimeline.mockResolvedValueOnce({
+      agentId: 'agent-1',
+      classifierVersion: 1,
+      items: [updatesItem],
+      totalMessages: 50,
+      hasOlder: false,
+      nextToken: null,
+      prevToken: 'after-16',
+      turnInFlight: false,
+      lastStreamActivityAt: null,
+      seekTarget: {
+        messageId: 'msg-in-group',
+        seq: 15,
+        itemId: 'upd-14',
+        itemKind: 'updates',
+        sectionId: 'sec-15',
+        sectionStartSeq: 15,
+        sectionEndSeq: 15,
+      },
+    });
+    mockGetCondensedGroupHeaders.mockResolvedValueOnce({
+      agentId: 'agent-1',
+      startSeq: 14,
+      endSeq: 16,
+      sections: [sectionHeader],
+      totalSections: 2,
+      nextToken: null,
+      prevToken: null,
+    });
+    mockGetCondensedGroupMessages.mockResolvedValueOnce({
+      agentId: 'agent-1',
+      startSeq: 15,
+      endSeq: 15,
+      messages: [staleGroupMsg],
+      nextToken: null,
+      truncated: false,
+    });
+
+    await expect(seekConversationToMessage('agent-1', 'msg-in-group', 'ws-1')).resolves.toBe(true);
+    expect(mockGetCondensedTimeline).toHaveBeenCalledWith('agent-1', {
+      workspaceId: 'ws-1',
+      limit: 20,
+      aroundMessageId: 'msg-in-group',
+    });
+    expect(mockGetCondensedGroupHeaders).toHaveBeenCalledTimes(1);
+    expect(mockGetCondensedGroupMessages).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores stale condensedTimeline.active state when condensedConversation preference is off', async () => {
+    const staleCondensedItem = {
+      kind: 'request',
+      id: 'req-stale',
+      startSeq: 1,
+      endSeq: 1,
+      message: {
+        id: 'msg-raw-target',
+        role: 'user',
+        seq: 1,
+        timestamp: '2026-08-16T04:00:00.000Z',
+        contentBlocks: [{ type: 'text', text: 'Stale condensed copy' }],
+      },
+    };
+    const seekPage = {
+      messages: [{ id: 'msg-raw-target' }],
+      truncated: false,
+      totalMessages: 10,
+      nextToken: null,
+      prevToken: null,
+    };
+    mockState.value = {
+      agentSessions: {
+        byAgentId: { 'agent-1': { messages: [{ id: 'msg-tail' }], workspaceId: 'ws-1' } },
+      },
+      chatState: { byAgentId: { 'agent-1': { transcriptHydration: 'settled' } } },
+      userPreferences: { condensedConversation: false },
+      condensedTimeline: {
+        byAgentId: {
+          'agent-1': {
+            active: true,
+            items: createCollection('id', [staleCondensedItem]),
+            groupsByKey: {},
+            messagesByRangeKey: {},
+            hasOlder: false,
+            nextToken: null,
+            prevToken: null,
+            totalMessages: 10,
+            turnInFlight: false,
+            lastStreamActivityAt: null,
+            fetchingOlder: false,
+            fetchingNewer: false,
+            fetchingSeek: false,
+            activeSeekId: null,
+            olderBlocked: false,
+            newerBlocked: false,
+            seekTarget: null,
+            discardEpoch: 1,
+            error: null,
+          },
+        },
+      },
+    };
+    mockGetConversation.mockImplementationOnce(async () => {
+      mockState.value = {
+        ...mockState.value,
+        agentSessions: {
+          byAgentId: { 'agent-1': { messages: [{ id: 'msg-tail' }], workspaceId: 'ws-1' } },
+          historySegmentsByAgentId: { 'agent-1': { messages: seekPage.messages } },
+        },
+      };
+      return seekPage;
+    });
+
+    await expect(seekConversationToMessage('agent-1', 'msg-raw-target', 'ws-1')).resolves.toBe(
+      true,
+    );
+    expect(mockGetConversation).toHaveBeenCalledWith(
+      'agent-1',
+      5,
+      undefined,
+      'msg-raw-target',
+      undefined,
+      'ws-1',
+    );
+    expect(mockGetCondensedTimeline).not.toHaveBeenCalled();
   });
 });

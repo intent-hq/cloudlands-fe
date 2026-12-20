@@ -65,6 +65,7 @@ export const initialState: HardwareConsoleState = {
   pttRecordingSource: null,
   pttRecordingStartedAt: null,
   pttInputLevels: [],
+  pttInputSilent: false,
   voiceTranscribing: false,
   actionMappingByModel: normalizeActionMappingsByModel(undefined),
   actionMappingHydrated: false,
@@ -185,6 +186,10 @@ export const pttRecordingStarted = createAction<
 /** Newest microphone bar levels of the live push-to-talk recording. */
 export const pttInputLevelsChanged = createAction<[levels: number[]]>(
   'hardwareConsole/pttInputLevelsChanged',
+);
+/** The live recording's microphone went silent (`true`) or picked up audio again (`false`). */
+export const pttInputSilenceChanged = createAction<[silent: boolean]>(
+  'hardwareConsole/pttInputSilenceChanged',
 );
 /** Push-to-talk recording ended (release, auto-stop, error, or cancel): indicators off. */
 export const pttRecordingStopped = createAction('hardwareConsole/pttRecordingStopped');
@@ -386,7 +391,12 @@ hardwareConsoleReducer.with(pttRecordingStarted, (state, { payload: [session] })
     pttRecordingSource: session?.source ?? 'key',
     pttRecordingStartedAt: session?.startedAt ?? null,
     pttInputLevels: [],
+    pttInputSilent: false,
   };
+});
+hardwareConsoleReducer.with(pttInputSilenceChanged, (state, { payload: [silent] }) => {
+  if (!state.pttRecording || state.pttInputSilent === silent) return state;
+  return { ...state, pttInputSilent: silent };
 });
 hardwareConsoleReducer.with(pttInputLevelsChanged, (state, { payload: [levels] }) => {
   if (!state.pttRecording) return state;
@@ -400,6 +410,7 @@ hardwareConsoleReducer.with(pttRecordingStopped, (state) => {
     pttRecordingSource: null,
     pttRecordingStartedAt: null,
     pttInputLevels: [],
+    pttInputSilent: false,
   };
 });
 hardwareConsoleReducer.with(voiceTranscriptionStarted, (state) => {

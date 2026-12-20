@@ -108,6 +108,7 @@ describe('renderer app saga registry', () => {
       'tabWindowSaga',
       'recentAgentsSaga',
       'intentAppsSaga',
+      'cloudAccountSaga',
       'autoUpdateSaga',
       'specialistsSaga',
       'workspaceCatalogSaga',

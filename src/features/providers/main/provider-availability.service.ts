@@ -21,7 +21,6 @@ import { findBinaryStrict } from '../../../shared/main/find-binary';
 import { findAuggiePathStrict } from '../../auggie/main/auggie-path';
 import { CLAUDE_CODE_NPX_MISSING_WARNING } from '../../../shared/constants/claude-code';
 import { clearCodexCache, isCodexInstalled } from '../../codex/main/codex-resolver';
-import { clearCortexCache, isCortexInstalled } from '../../cortex/main/cortex-resolver';
 import { clearOpenCodeCache, isOpenCodeInstalled } from '../../opencode/main/opencode-resolver';
 import { clearPiCache, isPiInstalled } from '../../pi/main/pi-resolver';
 import { clearDroidCache, isDroidInstalled } from '../../droid/main/droid-resolver';
@@ -72,15 +71,6 @@ function claudeCodeStatusFromDiscovery(discovery: ProviderDiscoveryResponse): Pr
  */
 async function checkCodexAvailability(): Promise<ProviderStatus> {
   const installed = await isCodexInstalled();
-  return { available: installed };
-}
-
-/**
- * Check if cortex is available by checking if cortex is installed.
- * Does not fall back to npx - we want accurate "is installed" status.
- */
-async function checkCortexAvailability(): Promise<ProviderStatus> {
-  const installed = await isCortexInstalled();
   return { available: installed };
 }
 
@@ -277,10 +267,6 @@ export function setupProviderAvailabilityIPC(): void {
             if (status.available) {
               authenticated = await checkAuth();
             }
-            break;
-          case 'cortex':
-            clearCortexCache();
-            status = await checkCortexAvailability();
             break;
           case 'opencode':
             clearOpenCodeCache();

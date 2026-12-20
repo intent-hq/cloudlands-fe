@@ -1,5 +1,7 @@
 <script lang="ts">
   import { observeOverflow } from '$lib/actions/observe-overflow';
+  import { resolveWorkspaceTabKeyAction } from '../workspace-tab-strip-keys';
+  import { prefersReducedMotion } from '$lib/utils/reduced-motion';
 
   let selectorTitleOverflow = $state(false);
   let tabTitleOverflow = $state<Record<string, boolean>>({});
@@ -16,6 +18,7 @@
   import { cn } from '$lib/utils';
   import KebabIcon from '$lib/components/icons/KebabIcon.svelte';
   import {
+    faBoxArchive,
     faXmark,
     faPen,
     faFile,
@@ -29,6 +32,7 @@
     faTableColumns,
     faArrowLeft,
     faArrowRight,
+    faChevronRight,
     faCheck,
     faComment,
     faWindowRestore,
@@ -55,7 +59,10 @@
   import { Button } from '$lib/components/ui/button';
   import { selectIsDragging } from '$store/renderer/slices/tab-state/tab-state-selectors';
   import { startDrag, endDrag } from '$store/renderer/slices/tab-state/tab-state-slice';
-  import { toggleExpandPanel } from '$store/renderer/slices/panel-layout/panel-layout-slice';
+  import {
+    moveTabToSplit,
+    toggleExpandPanel,
+  } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import { openTabInOwnWindowRequested } from '$store/renderer/slices/tab-window/tab-window-slice';
   import { pageFullScreenFor } from '$lib/components/browser/page-full-screen';
   import { tabWindowsAvailable } from '$lib/tab-window/tab-window-availability';
@@ -83,9 +90,14 @@
   import BrowserFavicon from './BrowserFavicon.svelte';
   import {
     selectIsWorkspaceHostLocal,
+    selectHidesAgentLifecycleActions,
     selectWorkspaceById,
   } from '$store/renderer/slices/workspace/workspace-selectors';
-  import { selectAllWorkspaceAgents } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
+  import {
+    selectAgentRetirementSupported,
+    selectAllWorkspaceAgents,
+  } from '$store/renderer/slices/workspace-agents/workspace-agents-selectors';
+  import RetireAgentModal from '$lib/components/modals/RetireAgentModal.svelte';
   import { writable } from 'svelte/store';
   import { tabTypeRegistry } from '$features/layout/tab-types/registry';
   import { stripWorkspacePrefix } from '$lib/utils/file-utils';
@@ -134,6 +146,9 @@
   const PANEL_HEADER_INTERACTIVE_SELECTOR =
     'button, a, input, textarea, select, [role="button"], [role="tab"], [contenteditable="true"]';
 
+  import { selectMostRecentAgentTab } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
+  import BenchAgentNavigation from '$features/desktop-views/InstalledNavigation.svelte';
+  import { faPlus } from '@fortawesome/free-solid-svg-icons';
   interface Props {
     /** A removed panel can lose its data before tooltip descendants finish teardown. */
     tabs?: PanelTab[];
@@ -149,6 +164,7 @@
     contentActions?: PanelHeaderActions | null;
     /** Legacy tab strip; the tabless shell renders only the content header. */
     showTabStrip?: boolean;
+    benchTabs?: boolean;
     /** Callbacks for creating new items */
     onCreateAgent?: () => void;
     onCreateAgentWithSpecialist?: (specialistId: string | null) => void;
@@ -176,6 +192,7 @@
     onClosePanel?: () => void;
     /** Toggle zoom on the panel */
     onZoomToggle?: () => void;
+    onCollapseTool?: () => void;
     /** Whether the panel is currently zoomed */
     isZoomed?: boolean;
     /** Handler for renaming a tab (note, agent, or file) */
@@ -195,6 +212,8 @@
     isRightmostPanel: _isRightmostPanel = false,
     contentActions = null,
     showTabStrip = false,
+    benchTabs = false,
+    onCreateAgent,
     onTabClick,
     onTabClose,
     onTabReorder,
@@ -204,6 +223,8 @@
     onMovePaneDown,
     onMovePaneLeft,
     onMovePaneRight,
+    onMoveLeft,
+    onMoveRight,
     onCloseOtherTabs,
     onCloseTabsToRight,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -211,6 +232,7 @@
     onCloseAllOthersEverywhere,
     onClosePanel,
     onZoomToggle,
+    onCollapseTool,
     isZoomed = false,
     onTabRename,
     onSplitHorizontal,
@@ -273,6 +295,22 @@
   // state, specialist, and delegation info all derive from this store so the
   // UI updates when agents rename or their session metadata changes.
   const workspaceAgents$ = selectAllWorkspaceAgents(workspaceIdStore);
+  const retirementSupported = selectAgentRetirementSupported();
+  const hidesLifecycle = selectHidesAgentLifecycleActions(workspaceIdStore);
+  let retirementId = $state<string | null>(null);
+  let retirementOpen = $state(false);
+  function eligibleAgent(id: string | null) {
+    if (!benchTabs || !id || !$retirementSupported || $hidesLifecycle) return;
+    return $workspaceAgents$.find(
+      (agent) =>
+        agent.id === id &&
+        !agent.retiredAt &&
+        !agent.pendingDeleteAt &&
+        !agent.parentAgentId &&
+        !agent.isBackground,
+    );
+  }
+  const retiring = $derived(eligibleAgent(retirementId));
   // Subscribing keeps note tab titles current when a note is renamed elsewhere.
   const workspaceNotes$ = selectAllNotes(workspaceIdStore);
 
@@ -346,6 +384,76 @@
     }
 
     return path;
+  }
+
+  let reorderAnnouncement = $state('');
+
+  function handleBenchTabKey(event: KeyboardEvent, tabId: string) {
+    if (event.target !== event.currentTarget || event.defaultPrevented || event.isComposing) return;
+    handleTabContextMenu(event, tabId);
+    if (event.defaultPrevented) return;
+    const order = tabs.map((tab) => tab.id);
+    const action = resolveWorkspaceTabKeyAction(event, order, tabId);
+    if (action?.kind === 'close' && !event.shiftKey && !event.altKey) {
+      if (event.key === 'Delete' && (event.metaKey || event.ctrlKey)) return;
+      const tab = tabs.find((item) => item.id === tabId);
+      if (tab?.type !== 'agent' || !tab.closable || !onTabClose || event.repeat) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onTabClose(tabId);
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body || tabs.some((item) => item.id === tabId))
+          return;
+        tabsContainerRef?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+      });
+      return;
+    }
+    if (event.metaKey || event.ctrlKey) return;
+    if (event.altKey || event.shiftKey) {
+      if (!onTabReorder || !event.altKey || !event.shiftKey) return;
+      const move = action;
+      if (move?.kind !== 'move') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!move.targetId) return;
+      const from = order.indexOf(tabId);
+      const name = getTabTitle(tabs[from]);
+      const button = event.currentTarget;
+      onTabReorder(from, move.position - 1);
+      reorderAnnouncement = m.layout_workspaceTabStrip_reorderAnnouncement({
+        name,
+        position: move.position,
+      });
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body && document.activeElement !== button) return;
+        const moved = tabsContainerRef?.querySelector<HTMLElement>(
+          `[role="tab"][data-tab-id="${CSS.escape(tabId)}"]`,
+        );
+        moved?.focus({ preventScroll: true });
+        moved?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      });
+      return;
+    }
+    if (event.key === 'F2' && onTabRename) {
+      const agent = tabs.find((tab) => tab.id === tabId && tab.type === 'agent');
+      if (!agent) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void startInlineRename(agent);
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      event.stopPropagation();
+      handleTabClick(tabId);
+      return;
+    }
+    if (action?.kind !== 'select') return;
+    event.preventDefault();
+    event.stopPropagation();
+    tabsContainerRef
+      ?.querySelector<HTMLElement>(`[role="tab"][data-tab-id="${CSS.escape(action.targetId)}"]`)
+      ?.focus();
   }
 
   function handleTabClick(tabId: string) {
@@ -430,6 +538,19 @@
       });
     }
     if (tab.type === 'agent' && tab.agentId) {
+      const agent = eligibleAgent(tab.agentId);
+      if (agent) {
+        items.push({
+          id: 'retire-agent',
+          label: m.modals_retireAgent_confirm_label(),
+          icon: faBoxArchive,
+          onClick: () => {
+            closeContextMenu();
+            retirementId = agent.id;
+            retirementOpen = true;
+          },
+        });
+      }
       items.push({
         id: 'copy-agent-link',
         label: m.layout_panelTabBar_copyLink_label(),
@@ -526,6 +647,30 @@
         label: m.layout_panelTabBar_copyTerminalName_label(),
         icon: faCopy,
         onClick: () => void copyTabTitle(tab),
+      });
+    }
+    if (
+      benchTabs &&
+      layoutId === workspaceId &&
+      onSplitHorizontal &&
+      (tab.type === 'browser' || tab.type === 'terminal') &&
+      tabs.some((t) => t.type === 'agent')
+    ) {
+      items.push({
+        id: 'bench-move-tool-right',
+        label: m.bench_move_tool_right(),
+        icon: faArrowRight,
+        onClick: () => {
+          const chat =
+            selectMostRecentAgentTab.select(appStore.state, workspaceId, stablePanelId) ??
+            tabs.find((t) => t.type === 'agent');
+          if (!chat || !tabs.some((t) => t.id === tab.id)) return;
+          if (isZoomed) onZoomToggle?.();
+          if (activeTabId !== chat.id) onTabClick?.(chat.id);
+          appStore.dispatch(
+            moveTabToSplit(workspaceId, tab.id, stablePanelId, stablePanelId, 'right'),
+          );
+        },
       });
     }
     if (canOpenTabWindows) {
@@ -946,7 +1091,7 @@
 
     if (activeTabElement) {
       activeTabElement.scrollIntoView({
-        behavior: 'smooth',
+        behavior: prefersReducedMotion() ? 'instant' : 'smooth',
         block: 'nearest',
         inline: 'nearest',
       });
@@ -1832,6 +1977,9 @@
     data-panel-tab-bar
     ondblclick={handlePanelHeaderDoubleClick}
   >
+    {#if benchTabs}
+      <span class="sr-only" aria-live="polite">{reorderAnnouncement}</span>
+    {/if}
     <div class="absolute inset-x-0 bottom-0 z-0"></div>
 
     <!-- Tabs (scrollable container) -->
@@ -1846,7 +1994,7 @@
       {#each tabs as tab, index (tab.id)}
         {@const isActive = tab.id === activeTabId}
         <!-- i18n-ignore (scanner false positive on the < comparison) -->
-        {@const shortcutKey = index < 9 ? `⌘${index + 1}` : null}
+        {@const shortcutKey = !benchTabs && index < 9 ? `⌘${index + 1}` : null}
         {@const isDragOver = dragOverTabId === tab.id}
         {@const tabTitle = getTabTitle(tab)}
         {@const resourceKind = getResourceIconKind(tab.type)}
@@ -1867,9 +2015,18 @@
               draggedTabId === tab.id && 'opacity-50',
             )}
             onclick={() => handleTabClick(tab.id)}
-            onmousedown={() => handleTabClick(tab.id)}
+            onmousedown={(event) => {
+              if (
+                benchTabs &&
+                (event.button !== 0 ||
+                  (event.target instanceof Element && event.target.closest('button')))
+              )
+                return;
+              handleTabClick(tab.id);
+            }}
             ondblclick={(e) => handleTabDoubleClick(e, tab)}
             onkeydown={(e) => {
+              if (benchTabs) return handleBenchTabKey(e, tab.id);
               if (e.key === 'Enter') handleTabClick(tab.id);
               else handleTabContextMenu(e, tab.id);
             }}
@@ -1899,7 +2056,9 @@
             <div
               class={cn('flex items-center gap-1.5 pl-2.5 pr-2 py-1 h-9 text-ui whitespace-nowrap')}
             >
-              {#if tab.type === 'agent'}
+              {#if benchTabs && tab.type === 'agent' && tab.agentId}
+                {#key tab.agentId}<PanelHeaderAgentAvatar agentId={tab.agentId} />{/key}
+              {:else if tab.type === 'agent'}
                 <Fa
                   icon={faComment}
                   size={16}
@@ -1926,13 +2085,16 @@
                   bind:ref={renameInputRef}
                   bind:value={renameValue}
                   class="tab-title w-auto min-w-[1ch] max-w-24 font-medium"
-                  onkeydown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      saveInlineRename();
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault();
-                      cancelInlineRename();
+                  onkeydown={async (e) => {
+                    if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const trigger = e.currentTarget.closest<HTMLElement>('[role="tab"]');
+                    if (e.key === 'Enter') saveInlineRename();
+                    else cancelInlineRename();
+                    if (benchTabs) {
+                      await tick();
+                      if (document.activeElement === document.body) trigger?.focus();
                     }
                   }}
                   onblur={saveInlineRename}
@@ -1941,7 +2103,10 @@
                 />
               {:else}
                 <span
-                  class="tab-title font-medium truncate max-w-24"
+                  class={cn(
+                    'tab-title font-medium truncate',
+                    benchTabs && tab.type === 'agent' ? 'max-w-48' : 'max-w-24',
+                  )}
                   use:observeOverflow={(overflow) => (tabTitleOverflow[tab.id] = overflow)}
                 >
                   {tabTitle}
@@ -1964,6 +2129,12 @@
                 </span>
               {/if}
 
+              {#if benchTabs && !isActive && attentionPaneIds.has(tab.id)}
+                <span
+                  class="size-1.5 shrink-0 rounded-full bg-primary"
+                  aria-label={m.home_filter_unread()}
+                ></span>
+              {/if}
               {#if tab.hasUnsavedChanges}
                 <span class="unsaved-dot w-1.5 h-1.5 rounded-full bg-primary"></span>
               {/if}
@@ -2000,7 +2171,9 @@
           </div>
         </Tooltip>
       {/each}
-
+      {#if benchTabs && (activeTab || isFocused) && workspaceId === layoutId}
+        <BenchAgentNavigation {workspaceId} panelId={stablePanelId} />
+      {/if}
       <!-- Drop zone indicator for end of tab bar -->
       {#if (draggedTabId || $isDragging) && dragOverContainer && !dragOverTabId}
         <div class="flex items-center h-full px-1">
@@ -2012,14 +2185,49 @@
     <!-- Panel Actions (on tab bar) -->
     <div class="shrink-0 h-full flex items-center">
       <div class="panel-actions flex items-center gap-0.5 px-1 z-20" data-panel-header-actions>
+        {#if benchTabs && onCollapseTool && (activeTab?.type === 'terminal' || activeTab?.type === 'browser')}
+          <Button
+            variant="ghost"
+            size="icon-compact"
+            aria-label={m.ui_vscodePanel_collapse_ariaLabel()}
+            title={m.ui_vscodePanel_collapse_ariaLabel()}
+            onclick={onCollapseTool}
+          >
+            <Fa icon={faChevronRight} size="sm" />
+          </Button>
+        {/if}
+        {#if benchTabs && onZoomToggle && (isZoomed || onMoveLeft || onMoveRight)}
+          {@const zoomLabel = isZoomed
+            ? m.layout_panelTabBar_unzoomPanel_label()
+            : m.layout_panelTabBar_zoomPanel_label()}
+          <Button
+            variant="ghost"
+            size="icon-compact"
+            aria-label={zoomLabel}
+            title={zoomLabel}
+            onclick={() => onZoomToggle?.()}
+          >
+            <Fa icon={isZoomed ? faCompress : faExpand} size="sm" />
+          </Button>
+        {/if}
+        {#if benchTabs && onCreateAgent}
+          <Button
+            variant="ghost"
+            size="icon-compact"
+            aria-label={m.menu_new_agent()}
+            onclick={() => onCreateAgent?.()}
+          >
+            <Fa icon={faPlus} size="sm" />
+          </Button>
+        {/if}
         {@render panelActionsDropdown('tabBar')}
-        {@render panelCloseButton(activeTab)}
+        {#if !benchTabs || !activeTab}{@render panelCloseButton(activeTab)}{/if}
       </div>
     </div>
   </div>
 
   <!-- Compact header bar (breadcrumb style) -->
-  {#if activeTab}
+  {#if activeTab && !benchTabs}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class={cn(
@@ -2077,7 +2285,7 @@
         {@render panelCloseButton(activeTab)}
       </div>
     </div>
-  {:else}
+  {:else if !activeTab && !benchTabs}
     <div
       class={cn(
         'panel-header group/header relative flex items-center pr-2.5',
@@ -2098,6 +2306,14 @@
 </div>
 
 <!-- Context Menu -->
+{#if retirementOpen && retiring}
+  <RetireAgentModal
+    bind:open={retirementOpen}
+    {workspaceId}
+    agentId={retiring.id}
+    agentName={retiring.name ?? ''}
+  />
+{/if}
 {#if contextMenuTab && contextTab}
   <SidebarContextMenu
     x={contextMenuTab.x}

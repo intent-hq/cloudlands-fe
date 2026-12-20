@@ -1,12 +1,64 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 import type { UiComponentInventory } from '../src/lib/components/ui/component-metadata';
+import { parseErrors, parseSource } from './source-ast-lib.mjs';
 import { isTestOnlySvelteFile } from './test-only-svelte-files.mjs';
 import { uiComponentGuardrails } from './ui-component-guardrails';
 import { buildUiComponentInventory } from './ui-component-inventory';
 
 const UI_ROOT = 'src/lib/components/ui';
 const sortText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+const CODE_EXTENSIONS = new Set([
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.svelte',
+]);
+const STORE_MODULE_BASES = new Set([
+  'src/store/renderer/store',
+  'src/store/renderer/configured-store',
+]);
+const STORE_MODULE_TARGETS = new Set([
+  'src/store/renderer/store.ts',
+  'src/store/renderer/configured-store.ts',
+]);
+const EXACT_IMPORT_ALIASES: Readonly<Record<string, string>> = {
+  '@fortawesome/fontawesome-common-types': 'src/lib/icons/phosphor-icons.ts',
+  '@fortawesome/fontawesome-svg-core': 'src/lib/icons/phosphor-icons.ts',
+  '@fortawesome/free-brands-svg-icons': 'src/lib/icons/phosphor-icons.ts',
+  '@fortawesome/free-regular-svg-icons': 'src/lib/icons/phosphor-icons.ts',
+  '@fortawesome/free-solid-svg-icons': 'src/lib/icons/phosphor-icons.ts',
+  'svelte-fa': 'src/lib/components/shared/icons/fa-proxy.ts',
+};
+const PREFIX_IMPORT_ALIASES: ReadonlyArray<readonly [string, string]> = [
+  ['$lib', 'src/lib'],
+  ['$store', 'src/store'],
+  ['$features', 'src/features'],
+  ['$shared', 'src/shared'],
+  ['@', 'src'],
+];
+const NON_EXECUTABLE_QUERY = /[?&](?:raw|url|inline|worker)(?:=|&|$)/;
+
+export interface UiBarrelStoreImportFinding {
+  barrel: string;
+  entry: string;
+  chain: string[];
+}
+
+export interface UiBarrelStoreImportAudit {
+  checkedBarrels: string[];
+  findings: UiBarrelStoreImportFinding[];
+  allowlisted: UiBarrelStoreImportFinding[];
+  staleAllowlist: string[];
+  parseFailures: string[];
+  failures: string[];
+}
 
 export interface UiMigrationLedgerEntry {
   oldImport: string;
@@ -247,4 +299,254 @@ export function structuralGuardrailFailures(root = process.cwd()): string[] {
     }
   }
   return failures.sort(sortText);
+}
+
+function isTypeOnlyImportOrExport(statement: ts.Statement): boolean {
+  if (ts.isImportDeclaration(statement)) {
+    const clause = statement.importClause;
+    if (!clause) return false;
+    if (clause.isTypeOnly) return true;
+    if (clause.name) return false;
+    const bindings = clause.namedBindings;
+    return (
+      bindings !== undefined &&
+      ts.isNamedImports(bindings) &&
+      bindings.elements.length > 0 &&
+      bindings.elements.every((element) => element.isTypeOnly)
+    );
+  }
+  if (ts.isExportDeclaration(statement)) {
+    if (statement.isTypeOnly) return true;
+    const clause = statement.exportClause;
+    return (
+      clause !== undefined &&
+      ts.isNamedExports(clause) &&
+      clause.elements.length > 0 &&
+      clause.elements.every((element) => element.isTypeOnly)
+    );
+  }
+  if (ts.isImportEqualsDeclaration(statement)) {
+    return statement.isTypeOnly;
+  }
+  return true;
+}
+
+function staticRuntimeSpecifiers(sourceFile: ts.SourceFile): string[] {
+  const specifiers: string[] = [];
+  for (const statement of sourceFile.statements) {
+    if (
+      (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
+      statement.moduleSpecifier &&
+      ts.isStringLiteralLike(statement.moduleSpecifier) &&
+      !isTypeOnlyImportOrExport(statement)
+    ) {
+      specifiers.push(statement.moduleSpecifier.text);
+    } else if (
+      ts.isImportEqualsDeclaration(statement) &&
+      !isTypeOnlyImportOrExport(statement) &&
+      ts.isExternalModuleReference(statement.moduleReference) &&
+      ts.isStringLiteralLike(statement.moduleReference.expression)
+    ) {
+      specifiers.push(statement.moduleReference.expression.text);
+    }
+  }
+  return specifiers;
+}
+
+function resolveGraphImport(root: string, importer: string, specifier: string): string | null {
+  if (NON_EXECUTABLE_QUERY.test(specifier)) return null;
+  const clean = specifier.split(/[?#]/)[0];
+  if (!clean) return null;
+
+  let base: string | null = null;
+  if (clean.startsWith('.')) {
+    base = path.posix.normalize(path.posix.join(path.posix.dirname(importer), clean));
+  } else if (Object.hasOwn(EXACT_IMPORT_ALIASES, clean)) {
+    base = EXACT_IMPORT_ALIASES[clean];
+  } else {
+    for (const [alias, target] of PREFIX_IMPORT_ALIASES) {
+      if (clean === alias) {
+        base = target;
+        break;
+      }
+      if (clean.startsWith(`${alias}/`)) {
+        base = path.posix.normalize(`${target}${clean.slice(alias.length)}`);
+        break;
+      }
+    }
+    if (!base && clean.startsWith('src/')) {
+      base = path.posix.normalize(clean);
+    }
+  }
+  if (!base || base.startsWith('../') || base.startsWith('/')) return null;
+  if (base === 'src/shared/paraglide' || base.startsWith('src/shared/paraglide/')) return null;
+
+  const withoutScriptExt = base.replace(/\.(?:[cm]?[jt]s|tsx|jsx)$/, '');
+  const storeTarget = STORE_MODULE_BASES.has(withoutScriptExt) ? `${withoutScriptExt}.ts` : null;
+
+  const noJs = base.replace(/\.[cm]?js$/, '');
+  const candidates = [
+    base,
+    `${base}.ts`,
+    `${base}.svelte.ts`,
+    `${base}.tsx`,
+    `${base}.js`,
+    `${base}.mjs`,
+    `${base}.cjs`,
+    `${base}.svelte`,
+    `${base}/index.ts`,
+    `${base}/index.svelte.ts`,
+    `${base}/index.js`,
+    `${base}/index.mjs`,
+    ...(noJs !== base
+      ? [`${noJs}.ts`, `${noJs}.svelte.ts`, `${noJs}.tsx`, `${noJs}.svelte`, `${noJs}/index.ts`]
+      : []),
+  ];
+  for (const candidate of candidates) {
+    const absolute = path.join(root, candidate);
+    if (fs.existsSync(absolute) && fs.statSync(absolute).isFile()) {
+      return candidate.split(path.sep).join('/');
+    }
+  }
+  return storeTarget;
+}
+
+function discoverUiBarrels(root: string): Array<{ barrel: string; entry: string }> {
+  const uiRoot = path.join(root, UI_ROOT);
+  if (!fs.existsSync(uiRoot)) return [];
+  const barrels: Array<{ barrel: string; entry: string }> = [];
+  for (const entry of fs
+    .readdirSync(uiRoot, { withFileTypes: true })
+    .sort((left, right) => sortText(left.name, right.name))) {
+    if (!entry.isDirectory()) continue;
+    const indexFile = path.join(uiRoot, entry.name, 'index.ts');
+    if (fs.existsSync(indexFile) && fs.statSync(indexFile).isFile()) {
+      barrels.push({
+        barrel: `$lib/components/ui/${entry.name}`,
+        entry: `${UI_ROOT}/${entry.name}/index.ts`,
+      });
+    }
+  }
+  const principalAvatar = path.join(uiRoot, 'PrincipalAvatar.svelte');
+  if (fs.existsSync(principalAvatar) && fs.statSync(principalAvatar).isFile()) {
+    barrels.push({
+      barrel: '$lib/components/ui/PrincipalAvatar.svelte',
+      entry: `${UI_ROOT}/PrincipalAvatar.svelte`,
+    });
+  }
+  return barrels.sort((left, right) => sortText(left.barrel, right.barrel));
+}
+
+export function auditUiBarrelStoreImports(
+  root = process.cwd(),
+  options?: {
+    barrels?: ReadonlyArray<{ barrel: string; entry: string }>;
+    allowlist?: Readonly<Record<string, string>>;
+  },
+): UiBarrelStoreImportAudit {
+  const barrels = [...(options?.barrels ?? discoverUiBarrels(root))].sort((left, right) =>
+    sortText(left.barrel, right.barrel),
+  );
+  const allowlist: Readonly<Record<string, string>> =
+    options?.allowlist ?? uiComponentGuardrails.storeImportingBarrels;
+
+  const edgesCache = new Map<string, string[]>();
+  const parseFailureSet = new Set<string>();
+  const missingEntryFailures: string[] = [];
+
+  const outgoingEdges = (repoRelative: string): string[] => {
+    const cached = edgesCache.get(repoRelative);
+    if (cached !== undefined) return cached;
+    if (!CODE_EXTENSIONS.has(path.posix.extname(repoRelative))) {
+      edgesCache.set(repoRelative, []);
+      return [];
+    }
+    const absolute = path.join(root, repoRelative);
+    if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) {
+      edgesCache.set(repoRelative, []);
+      return [];
+    }
+    const sourceFile = parseSource(fs.readFileSync(absolute, 'utf8'), repoRelative);
+    for (const diagnostic of parseErrors(sourceFile)) {
+      parseFailureSet.add(
+        `${repoRelative}:${diagnostic.line}: failed to parse while checking UI barrel store imports: ${diagnostic.message}`,
+      );
+    }
+    const targets = new Set<string>();
+    for (const specifier of staticRuntimeSpecifiers(sourceFile)) {
+      const target = resolveGraphImport(root, repoRelative, specifier);
+      if (target) targets.add(target);
+    }
+    const sorted = [...targets].sort(sortText);
+    edgesCache.set(repoRelative, sorted);
+    return sorted;
+  };
+
+  const shortestStoreChain = (entry: string): string[] | null => {
+    const visited = new Set<string>([entry]);
+    const parent = new Map<string, string | null>([[entry, null]]);
+    const queue: string[] = [entry];
+    let head = 0;
+    while (head < queue.length) {
+      const current = queue[head++];
+      if (STORE_MODULE_TARGETS.has(current)) {
+        const chain: string[] = [];
+        for (let node: string | null = current; node !== null; node = parent.get(node) ?? null) {
+          chain.unshift(node);
+        }
+        return chain;
+      }
+      for (const next of outgoingEdges(current)) {
+        if (visited.has(next)) continue;
+        visited.add(next);
+        parent.set(next, current);
+        queue.push(next);
+      }
+    }
+    return null;
+  };
+
+  const findings: UiBarrelStoreImportFinding[] = [];
+  const allowlisted: UiBarrelStoreImportFinding[] = [];
+  const matchedAllowlist = new Set<string>();
+  const failures: string[] = [];
+
+  for (const { barrel, entry } of barrels) {
+    const absolute = path.join(root, entry);
+    if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) {
+      missingEntryFailures.push(`${barrel}: barrel entry ${entry} not found`);
+      continue;
+    }
+    const chain = shortestStoreChain(entry);
+    if (!chain) continue;
+    const finding: UiBarrelStoreImportFinding = { barrel, entry, chain };
+    if (Object.hasOwn(allowlist, barrel) && allowlist[barrel].trim().length > 0) {
+      matchedAllowlist.add(barrel);
+      allowlisted.push(finding);
+      continue;
+    }
+    findings.push(finding);
+    failures.push(
+      `${barrel}: transitively imports the renderer Redux store at module load time (${chain.join(' -> ')}); keep shared UI barrels store-free by using a store-free icon, pure SVG, or lazy dynamic import() instead of a static store import`,
+    );
+  }
+
+  const staleAllowlist: string[] = [];
+  for (const barrel of Object.keys(allowlist).sort(sortText)) {
+    if (matchedAllowlist.has(barrel)) continue;
+    staleAllowlist.push(barrel);
+    failures.push(
+      `${barrel}: listed in uiComponentGuardrails.storeImportingBarrels but no longer imports the renderer Redux store; remove this stale allowlist entry`,
+    );
+  }
+
+  const parseFailures = [...parseFailureSet].sort(sortText);
+  return {
+    checkedBarrels: barrels.map(({ barrel }) => barrel),
+    findings,
+    allowlisted,
+    staleAllowlist,
+    parseFailures,
+    failures: [...missingEntryFailures, ...parseFailures, ...failures].sort(sortText),
+  };
 }

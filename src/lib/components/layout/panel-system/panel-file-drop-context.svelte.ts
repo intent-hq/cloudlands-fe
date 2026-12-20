@@ -40,17 +40,20 @@ export function createPanelFileDropContext(): {
   // proxy it, so unregister's `===` against the caller's original handler
   // could never match) while reassignment stays reactive for Panel's effects.
   let current = $state.raw<PanelFileDropHandler | null>(null);
+  // Effect teardowns read $state as it was before the current flush, so the
+  // identity check uses a plain variable: a deactivated tab's late cleanup
+  // must not clobber the handler the newly active tab just registered.
+  let owner: PanelFileDropHandler | null = null;
 
   const context: PanelFileDropContext = {
     register(newHandler: PanelFileDropHandler) {
+      owner = newHandler;
       current = newHandler;
     },
     unregister(oldHandler: PanelFileDropHandler) {
-      // Identity-checked so a late cleanup from a deactivated tab cannot
-      // clobber the handler the newly active tab just registered.
-      if (current === oldHandler) {
-        current = null;
-      }
+      if (owner !== oldHandler) return;
+      owner = null;
+      current = null;
     },
   };
 

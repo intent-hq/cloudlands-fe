@@ -6,6 +6,7 @@
    * Handles resizing between children.
    */
 
+  import { useDesktopView } from '$features/desktop-views/context';
   import { onDestroy } from 'svelte';
   import type {
     PanelLayoutNode,
@@ -32,6 +33,7 @@
   import { getDraggedPane, type PaneDropPlacement } from './panel-drag';
   import { resize } from '$lib/components/layout/size-transition';
   import {
+    MIN_PANEL_CANVAS_WIDTH,
     PANEL_SPLIT_GUTTER_WIDTH,
     resizePanelWidthsAtDivider,
   } from '$shared/panel-layout-sizing';
@@ -177,6 +179,33 @@
     onOpenBrowser,
   }: Props = $props();
 
+  const readView = useDesktopView();
+  const narrowTools = $derived.by(() => {
+    if (
+      !readView().adjacentTools ||
+      zoomedPanelId ||
+      !availableCanvasWidth ||
+      availableCanvasWidth >= 2 * MIN_PANEL_CANVAS_WIDTH + PANEL_SPLIT_GUTTER_WIDTH ||
+      nodePath.length ||
+      node.type !== 'split' ||
+      node.direction !== 'horizontal' ||
+      node.children.length !== 2 ||
+      panelOrder.length !== 2
+    )
+      return false;
+    const [left, right] = node.children;
+    if (left.type !== 'panel' || right.type !== 'panel') return false;
+    const chat = panels[left.panelId];
+    const tool = panels[right.panelId];
+    return (
+      !!chat?.tabs.some((t) => t.id === chat.activeTabId && t.type === 'agent') &&
+      !!tool?.tabs.some(
+        (t) => t.id === tool.activeTabId && (t.type === 'browser' || t.type === 'terminal'),
+      )
+    );
+  });
+  const toolVisible = $derived(narrowTools && focusedPanelId === panelOrder[1]);
+
   // Check if this panel node should be hidden due to zoom
   function isPanelHiddenByZoom(nodeToCheck: PanelLayoutNode): boolean {
     if (!zoomedPanelId) return false;
@@ -213,7 +242,7 @@
     node.children.forEach((child, index) => {
       const childKey = getNodeTransitionKey(child);
       items.push({ type: 'panel', child, index, key: `panel:${childKey}` });
-      if (index < node.children.length - 1 && !zoomedPanelId) {
+      if (index < node.children.length - 1 && !zoomedPanelId && !narrowTools) {
         items.push({ type: 'gutter', index, key: `gutter:${index}` });
       }
     });
@@ -228,7 +257,11 @@
   let suppressResizeCommitMotion = $state(false);
   let resizeCommitMotionFrame: number | null = null;
   const layoutMotionEnabled = $derived(
-    lifecycleMotionReady && !isResizing && !suppressLayoutMotion && !suppressResizeCommitMotion,
+    !narrowTools &&
+      lifecycleMotionReady &&
+      !isResizing &&
+      !suppressLayoutMotion &&
+      !suppressResizeCommitMotion,
   );
 
   function resizePanelChild(
@@ -659,6 +692,7 @@
 {#if node.type === 'panel'}
   {@const panel = panels[node.panelId]}
   {@const panelIndex = panelOrder.indexOf(node.panelId)}
+  {@const left = panels[panelOrder[0]]}
   <div class="h-full w-full min-h-0 min-w-0">
     {#if panel}
       <Panel
@@ -682,6 +716,17 @@
         onCloseAllOthersEverywhere={(tabId) => onCloseAllOthersEverywhere?.(node.panelId, tabId)}
         onClosePanel={() => onClosePanel?.(node.panelId)}
         onZoomToggle={() => onZoomToggle?.(node.panelId)}
+        onCollapseTool={panelOrder.length === 2 &&
+        panelIndex === 1 &&
+        !zoomedPanelId &&
+        left?.tabs.some((tab) => tab.id === left.activeTabId && tab.type === 'agent') &&
+        onFocusPanel &&
+        onZoomToggle
+          ? () => {
+              onFocusPanel?.(left.id);
+              onZoomToggle?.(left.id);
+            }
+          : undefined}
         onTabDrop={(tabId, fromPanelId, zone) =>
           onTabDropToSplit?.(node.panelId, tabId, fromPanelId, zone)}
         onTabMoveToPanel={(tabId, fromPanelId, insertIndex?: number) =>
@@ -727,6 +772,7 @@
 {:else if node.type === 'split'}
   <div
     bind:this={containerRef}
+    class:bench-overlay-host={narrowTools}
     class={cn(
       'panel-split-container flex h-full w-full',
       contained && 'contained',
@@ -739,7 +785,10 @@
         class={item.type === 'panel'
           ? 'panel-split-child'
           : cn('panel-split-handle-wrapper relative', node.direction)}
-        class:hidden={item.type === 'panel' && isPanelHiddenByZoom(item.child)}
+        data-bench-tool-overlay={toolVisible && item.index === 1 ? true : undefined}
+        inert={toolVisible && item.index === 0}
+        class:hidden={item.type === 'panel' &&
+          (isPanelHiddenByZoom(item.child) || (narrowTools && !toolVisible && item.index === 1))}
         style:flex={item.type === 'panel' ? getPanelChildFlex(item.child, item.index) : undefined}
         data-split-gutter={item.type === 'gutter' ? node.direction : undefined}
         animate:translatePanel={{ enabled: layoutMotionEnabled, tier: 'moderate' }}
@@ -765,12 +814,12 @@
             {focusedPanelId}
             {workspaceId}
             {layoutId}
-            active={effectiveActive}
+            active={effectiveActive && (!narrowTools || (item.index === 1) === toolVisible)}
             {availableCanvasWidth}
             {contained}
             {suppressLayoutMotion}
             nodePath={[...nodePath, item.index]}
-            {zoomedPanelId}
+            zoomedPanelId={narrowTools && !toolVisible ? panelOrder[0] : zoomedPanelId}
             {dominantPanelId}
             {onFocusPanel}
             {onTabClick}
@@ -782,7 +831,13 @@
             {onCloseAllOthersEverywhere}
             {onSplitPanel}
             {onClosePanel}
-            {onZoomToggle}
+            onZoomToggle={narrowTools && onFocusPanel
+              ? toolVisible
+                ? (id) => {
+                    if (id === panelOrder[1]) onZoomToggle?.(id);
+                  }
+                : () => onFocusPanel?.(panelOrder[1])
+              : onZoomToggle}
             {onUpdateSizes}
             {onResizeRootDivider}
             {onTabDropToSplit}
@@ -849,6 +904,24 @@
   :global(body.panel-resizing) .panel-split-handle-wrapper {
     animation: none !important;
     transition: none !important;
+  }
+
+  .bench-overlay-host {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .bench-overlay-host > .panel-split-child {
+    position: absolute;
+    z-index: 0;
+    inset: 0;
+  }
+
+  .bench-overlay-host > [data-bench-tool-overlay] {
+    inset-inline-start: min(var(--space-4), 4%);
+    z-index: 1;
+    background: var(--color-sidebar);
+    box-shadow: var(--surface-shadow-4);
   }
 
   .panel-split-container.contained {

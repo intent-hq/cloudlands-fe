@@ -389,9 +389,9 @@ export const openWorkspaceAttachment = createAction<
   [wsId: string, attachmentId: string, fileName: string]
 >('workspaceNavigation/openWorkspaceAttachment');
 
-export const openWorkspaceBrowser = createAction<[wsId: string, url: string]>(
-  'workspaceNavigation/openWorkspaceBrowser',
-);
+export const openWorkspaceBrowser = createAction<
+  [wsId: string, url: string, besidePanelId?: string]
+>('workspaceNavigation/openWorkspaceBrowser');
 
 export const openWorkspaceAcceptChanges = createAction<[wsId: string]>(
   'workspaceNavigation/openWorkspaceAcceptChanges',

@@ -27,7 +27,7 @@ const SETTINGS_PAGES = {
       return m.settings_sidebar_tokenSavings_label();
     },
     searchText:
-      'token savings rtk cli optimization tool output retention toon agent features tool approvals',
+      'token savings rtk cli optimization tool output retention toon agent features tool approvals delegation depth',
   },
   devices: {
     get label() {

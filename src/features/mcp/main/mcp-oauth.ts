@@ -1,7 +1,10 @@
 /** Standards-based OAuth flow for hosted MCP servers. */
 import { createHash, randomBytes } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
 import { openExternal } from '../../../main/open-external';
+import {
+  startLoopbackCallbackServer,
+  type LoopbackCallbackServer,
+} from '../../../main/oauth-loopback';
 import { Logger } from '$shared/logger';
 import { m } from '$shared/paraglide/messages.js';
 
@@ -42,12 +45,7 @@ interface OAuthTokens {
   scope?: string;
 }
 
-interface CallbackServer {
-  server: Server;
-  port: number;
-  completion: Promise<void>;
-  close(): void;
-}
+type CallbackServer = LoopbackCallbackServer;
 
 export interface InitiateOAuthResult {
   success: boolean;
@@ -309,69 +307,10 @@ export async function clearMcpOAuthTokens(serverId: string): Promise<void> {
 function startCallbackServer(
   handleCallback: (params: URLSearchParams) => Promise<void>,
 ): Promise<CallbackServer> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let resolveCompletion!: () => void;
-    let rejectCompletion!: (error: Error) => void;
-    const completion = new Promise<void>((done, failed) => {
-      resolveCompletion = done;
-      rejectCompletion = failed;
-    });
-    const server = createServer((request, response) => {
-      void (async () => {
-        try {
-          const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-          if (url.pathname !== '/callback') {
-            response.statusCode = 404;
-            response.end();
-            return;
-          }
-          await handleCallback(url.searchParams);
-          response.statusCode = 200;
-          response.setHeader('Content-Type', 'text/plain; charset=utf-8');
-          response.end(m.mcp_oauth_callbackComplete_message());
-          settled = true;
-          resolveCompletion();
-        } catch (error) {
-          response.statusCode = 400;
-          response.setHeader('Content-Type', 'text/plain; charset=utf-8');
-          response.end(m.mcp_oauth_callbackFailed_message());
-          settled = true;
-          rejectCompletion(error instanceof Error ? error : new Error('OAuth callback failed.'));
-        } finally {
-          if (settled) server.close();
-        }
-      })();
-    });
-    const timeout = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      server.close();
-      rejectCompletion(new Error('OAuth sign-in timed out.'));
-    }, CALLBACK_TIMEOUT_MS);
-    timeout.unref?.();
-    server.once('error', (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      if (!address || typeof address === 'string') {
-        clearTimeout(timeout);
-        server.close();
-        reject(new Error('Could not start the OAuth callback server.'));
-        return;
-      }
-      resolve({
-        server,
-        port: address.port,
-        completion: completion.finally(() => clearTimeout(timeout)),
-        close: () => {
-          clearTimeout(timeout);
-          server.close();
-        },
-      });
-    });
+  return startLoopbackCallbackServer(handleCallback, {
+    successMessage: m.mcp_oauth_callbackComplete_message(),
+    failureMessage: m.mcp_oauth_callbackFailed_message(),
+    timeoutMs: CALLBACK_TIMEOUT_MS,
   });
 }
 

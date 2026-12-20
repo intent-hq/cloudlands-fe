@@ -163,6 +163,10 @@ describe('panel layout selectors', () => {
       id: 'agent-new',
       agentId: 'agent-new',
     });
+    expect(selectMostRecentAgentTab.select(state as any, 'workspace', 'chat')?.id).toBe(
+      'agent-new',
+    );
+    expect(selectMostRecentAgentTab.select(state as any, 'workspace', 'browser')).toBeUndefined();
     expect(selectMostRecentAgentTab.select(state as any, 'missing')).toBeUndefined();
   });
 

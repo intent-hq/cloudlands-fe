@@ -1,5 +1,8 @@
 /** Side effects the command palette runs for a picked row. */
 import { goto } from '$app/navigation';
+import { routeForView } from '$shared/desktop-views';
+import { selectDesktopViewId } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
+import { viewCommands } from './command-palette-commands';
 import { faFile } from '@fortawesome/free-solid-svg-icons';
 import { openDevConsole } from '$features/dev-console/dev-console-client';
 import { groupTabsByProjectAction } from '$lib/components/layout/workspace-tab-group-controller';
@@ -27,7 +30,10 @@ import {
   setShowCreateModal,
   setStatsOverlayOpen,
 } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
-import { createTerminalRequested } from '$store/renderer/slices/terminals/terminals-slice';
+import {
+  createPanelTerminalRequested,
+  createTerminalRequested,
+} from '$store/renderer/slices/terminals/terminals-slice';
 import { prefillForRepo } from '$store/renderer/slices/workspace-initializer/utils/known-repos';
 import type { WorkspaceInitializerRecentRepo } from '$store/renderer/slices/workspace-initializer/workspace-initializer-types';
 import { createAgentRequested } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
@@ -38,6 +44,7 @@ const logger = createLogger('CommandPalette');
 type SettingsTab = NonNullable<Parameters<typeof navigateToSettings>[0]>['tab'];
 
 export interface PaletteCommandContext {
+  besidePanelId?: string;
   commands: ReadonlyArray<{ id: string; settingsTab?: SettingsTab }>;
   workspaceId: string | undefined;
   hidesAgentLifecycleActions: boolean;
@@ -53,6 +60,19 @@ export function runPaletteCommand(commandId: string, context: PaletteCommandCont
   if (settingsCommand && 'settingsTab' in settingsCommand) {
     appStore.dispatch(setShowCreateModal(false));
     navigateToSettings({ tab: settingsCommand.settingsTab });
+    return true;
+  }
+  const view = viewCommands.find((command) => command.id === commandId);
+  if (view) {
+    if (view.action === 'toggle') {
+      const current = selectDesktopViewId.select(appStore.state);
+      void invoke(IPC_CHANNELS.MACHINE_RAIL.SET_DESKTOP_VIEW, {
+        viewId: current === view.viewId ? 'default' : view.viewId,
+      });
+    } else {
+      const route = workspaceId ? `/workspace/${encodeURIComponent(workspaceId)}` : '/';
+      void invoke(IPC_CHANNELS.WINDOW.OPEN_NEW, { route: routeForView(route, view.viewId) });
+    }
     return true;
   }
   switch (commandId) {
@@ -74,7 +94,12 @@ export function runPaletteCommand(commandId: string, context: PaletteCommandCont
       }
       return true;
     case 'new-terminal':
-      if (workspaceId && !isCollaborator) appStore.dispatch(createTerminalRequested(workspaceId));
+      if (workspaceId && !isCollaborator)
+        appStore.dispatch(
+          context.besidePanelId
+            ? createPanelTerminalRequested(workspaceId, context.besidePanelId, 'adjacent')
+            : createTerminalRequested(workspaceId),
+        );
       return true;
     case 'new-note':
       if (workspaceId) appStore.dispatch(createNoteRequested(workspaceId));
@@ -85,7 +110,11 @@ export function runPaletteCommand(commandId: string, context: PaletteCommandCont
     case 'open-url':
       // Open a browser panel with default URL
       if (workspaceId && context.canUseBrowser) {
-        appStore.dispatch(openWorkspaceBrowser(workspaceId, 'about:blank'));
+        appStore.dispatch(
+          context.besidePanelId
+            ? openWorkspaceBrowser(workspaceId, 'about:blank', context.besidePanelId)
+            : openWorkspaceBrowser(workspaceId, 'about:blank'),
+        );
       }
       return true;
     case 'show-onboarding':

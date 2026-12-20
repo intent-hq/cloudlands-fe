@@ -44,6 +44,7 @@ export interface CondensedTimelineAgentState {
   fetchingOlder: boolean;
   fetchingNewer: boolean;
   fetchingSeek: boolean;
+  activeSeekId: string | null;
   olderBlocked: boolean;
   newerBlocked: boolean;
   discardEpoch: number;

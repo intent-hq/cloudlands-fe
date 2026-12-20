@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ForceSendSteersSettings from './ForceSendSteersSettings.svelte';
   import { SettingsFieldRow } from '$lib/components/patterns/settings';
   import { Switch } from '$lib/components/patterns/settings/custom-controls';
   import { highlightTarget } from '$lib/components/patterns/settings/highlight-target';
@@ -84,4 +85,13 @@
       />
     {/snippet}
   </SettingsFieldRow>
+</section>
+<section
+  id="force-send-steers"
+  data-highlight-id="force-send-steers"
+  use:highlightTarget
+  data-slot="settings-section-body"
+  class="px-6 py-4"
+>
+  <ForceSendSteersSettings />
 </section>

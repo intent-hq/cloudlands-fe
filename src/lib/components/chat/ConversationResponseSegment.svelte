@@ -13,6 +13,7 @@
   import { animatedHeight } from '$lib/motion';
   import { turnWindowDurationMs } from './turn-fold';
   import { PINNED_PROMPT_BAND_CLASS } from './user-message-surface';
+  import { responseDisclosurePath } from './chat-search-disclosure';
 
   let {
     responseKey,
@@ -20,6 +21,7 @@
     wakeMessage,
     activity,
     activityBlocks,
+    quotedMessageIds,
     input,
     enabled = false,
     reasoningAsText = false,
@@ -46,6 +48,7 @@
     wakeMessage: AgentMessage | null;
     activity: ResponseActivity;
     activityBlocks: ContentBlock[];
+    quotedMessageIds?: ReadonlySet<string>;
     input: AgentMessage | null;
     enabled?: boolean;
     reasoningAsText?: boolean;
@@ -73,12 +76,13 @@
   } = $props();
 
   const panel = useOperationalPanel();
+  const disclosurePath = $derived(responseDisclosurePath(responseKey));
   const saved = $derived(
     panel.state<{
       expanded?: boolean;
       searchOwnsExpansion?: boolean;
       override?: 'automatic' | 'expanded-live' | 'expanded-completed' | 'collapsed';
-    }>(`response:${responseKey}`, () => ({})),
+    }>(disclosurePath, () => ({})),
   );
   // Inside an opened update card the card is the disclosure: show the work with no second one.
   const flatInUpdate = untrack(() => isInsideOpenedUpdateBody());
@@ -132,6 +136,29 @@
       activityBlocks.length > 0,
   );
   const livePreview = $derived(liveSurface && !expanded);
+  const preservedExpandedIds = new Set<string>();
+  const preservedAnswerIds = new Set<string>();
+  $effect.pre(() => {
+    const quoted = quotedMessageIds;
+    const currentExpanded = (expanded || livePreview) && !eventsCollapsed;
+    const currentAnswerId = activity.answerMessageId;
+    if (!quoted?.size) {
+      preservedExpandedIds.clear();
+      preservedAnswerIds.clear();
+      return;
+    }
+    for (const id of preservedExpandedIds) {
+      if (!quoted.has(id)) preservedExpandedIds.delete(id);
+    }
+    for (const id of preservedAnswerIds) {
+      if (!quoted.has(id)) preservedAnswerIds.delete(id);
+    }
+    for (const message of messages) {
+      if (!quoted.has(message.id)) continue;
+      if (currentExpanded) preservedExpandedIds.add(message.id);
+      if (message.id === currentAnswerId) preservedAnswerIds.add(message.id);
+    }
+  });
   const view: ResponseActivityContext = {
     get flushProse() {
       return !!summaryContent;
@@ -157,6 +184,16 @@
         ((expanded || livePreview) && !eventsCollapsed) ||
         activity.visibleMessageIds.has(messageId)
       );
+    },
+    isExpanded(messageId) {
+      if ((expanded || livePreview) && !eventsCollapsed) return true;
+      return (
+        !!messageId && !!quotedMessageIds?.has(messageId) && preservedExpandedIds.has(messageId)
+      );
+    },
+    isAnswerMessage(messageId) {
+      if (messageId === activity.answerMessageId) return true;
+      return !!messageId && !!quotedMessageIds?.has(messageId) && preservedAnswerIds.has(messageId);
     },
   };
   provideResponseActivity(view);
@@ -349,7 +386,7 @@
         {expandRequest}
         {activityStartedAt}
         activityDurationMs={overrideDurationMs ?? completedDuration}
-        searchPath={`response:${responseKey}`}
+        searchPath={disclosurePath}
         externalContent
         externalDetailsId={detailsId}
         {contentElement}

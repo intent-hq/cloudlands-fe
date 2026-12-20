@@ -46,7 +46,7 @@ vi.mock('./backend-transport', async () => {
 });
 
 import * as transport from './backend-transport';
-import { LiveChatClient, ChatTranscriptReconciler } from './live-chat-client';
+import { LiveChatClient, ChatTranscriptReconciler, DELTA_COALESCE_MS } from './live-chat-client';
 
 const mockedRequest = vi.mocked(transport.backendRequest);
 const emit = (transport as unknown as { __emit: (n: BackendNotification) => void }).__emit;
@@ -1364,54 +1364,60 @@ describe('LiveChatClient.subscribe (standing §7.1 subscription)', () => {
   });
 
   it('folds added/updated block deltas into the owning message (created on first appearance)', async () => {
-    mockChatSubscribe();
-    const client = new LiveChatClient();
-    const seen: Array<{ messages: unknown[]; isStreaming: boolean }> = [];
-    const off = client.subscribe('agent-1', (t) => seen.push(t));
-    await flush();
-    snapshotPush('sub-1', 0, SEEDED_SNAPSHOT);
+    vi.useFakeTimers();
+    try {
+      mockChatSubscribe();
+      const client = new LiveChatClient();
+      const seen: Array<{ messages: unknown[]; isStreaming: boolean }> = [];
+      const off = client.subscribe('agent-1', (t) => seen.push(t));
+      await vi.advanceTimersByTimeAsync(0);
+      snapshotPush('sub-1', 0, SEEDED_SNAPSHOT);
 
-    // First chunk: `added` creates the in-flight assistant message.
-    deltaPush('sub-1', 1, {
-      added: [
-        {
-          agentId: 'agent-1',
-          messageId: '0190a200-asst',
-          role: 'assistant',
-          block: { type: 'text', id: '0190a200-asst:0', text: 'Let me' },
-        },
-      ],
-      updated: [],
-      removedIds: [],
-    });
-    // Growth: `updated` carries the FULL current block.
-    deltaPush('sub-1', 2, {
-      added: [],
-      updated: [
-        {
-          agentId: 'agent-1',
-          messageId: '0190a200-asst',
-          role: 'assistant',
-          block: { type: 'text', id: '0190a200-asst:0', text: 'Let me check the logs first.' },
-        },
-      ],
-      removedIds: [],
-    });
+      // First chunk: `added` creates the in-flight assistant message.
+      deltaPush('sub-1', 1, {
+        added: [
+          {
+            agentId: 'agent-1',
+            messageId: '0190a200-asst',
+            role: 'assistant',
+            block: { type: 'text', id: '0190a200-asst:0', text: 'Let me' },
+          },
+        ],
+        updated: [],
+        removedIds: [],
+      });
+      // Growth: `updated` carries the FULL current block.
+      deltaPush('sub-1', 2, {
+        added: [],
+        updated: [
+          {
+            agentId: 'agent-1',
+            messageId: '0190a200-asst',
+            role: 'assistant',
+            block: { type: 'text', id: '0190a200-asst:0', text: 'Let me check the logs first.' },
+          },
+        ],
+        removedIds: [],
+      });
+      await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
 
-    const last = seen[seen.length - 1];
-    expect(last.messages).toHaveLength(2);
-    const asst = last.messages[1] as {
-      id: string;
-      isStreaming?: boolean;
-      contentBlocks: Array<{ id: string; text: string }>;
-    };
-    expect(asst.id).toBe('0190a200-asst');
-    expect(asst.isStreaming).toBe(true);
-    expect(asst.contentBlocks).toEqual([
-      { type: 'text', id: '0190a200-asst:0', text: 'Let me check the logs first.' },
-    ]);
-    expect(last.isStreaming).toBe(true);
-    off();
+      const last = seen[seen.length - 1];
+      expect(last.messages).toHaveLength(2);
+      const asst = last.messages[1] as {
+        id: string;
+        isStreaming?: boolean;
+        contentBlocks: Array<{ id: string; text: string }>;
+      };
+      expect(asst.id).toBe('0190a200-asst');
+      expect(asst.isStreaming).toBe(true);
+      expect(asst.contentBlocks).toEqual([
+        { type: 'text', id: '0190a200-asst:0', text: 'Let me check the logs first.' },
+      ]);
+      expect(last.isStreaming).toBe(true);
+      off();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('replaces a live plan snapshot by stable block id and does not duplicate it at terminal reconciliation', async () => {
@@ -1759,62 +1765,72 @@ describe('LiveChatClient.subscribe (standing §7.1 subscription)', () => {
   });
 
   it('preserves prior tool_use name/input on a progress-only (empty-name) tick', async () => {
-    mockChatSubscribe();
-    const client = new LiveChatClient();
-    const seen: Array<{ messages: unknown[] }> = [];
-    const off = client.subscribe('agent-1', (t) => seen.push(t));
-    await flush();
-    snapshotPush('sub-1', 0, SEEDED_SNAPSHOT);
+    vi.useFakeTimers();
+    try {
+      mockChatSubscribe();
+      const client = new LiveChatClient();
+      const seen: Array<{ messages: unknown[] }> = [];
+      const off = client.subscribe('agent-1', (t) => seen.push(t));
+      await vi.advanceTimersByTimeAsync(0);
+      snapshotPush('sub-1', 0, SEEDED_SNAPSHOT);
 
-    deltaPush('sub-1', 1, {
-      added: [
-        {
-          agentId: 'agent-1',
-          messageId: '0190a200-asst',
-          role: 'assistant',
-          block: {
-            type: 'tool_use',
-            id: '0190a200-asst:0',
-            name: 'run_tests',
-            input: { suite: 'unit' },
-            toolCallId: 'call-1',
-            metadata: { toolKind: 'execute', status: 'started' },
+      deltaPush('sub-1', 1, {
+        added: [
+          {
+            agentId: 'agent-1',
+            messageId: '0190a200-asst',
+            role: 'assistant',
+            block: {
+              type: 'tool_use',
+              id: '0190a200-asst:0',
+              name: 'run_tests',
+              input: { suite: 'unit' },
+              toolCallId: 'call-1',
+              metadata: { toolKind: 'execute', status: 'started' },
+            },
           },
-        },
-      ],
-      updated: [],
-      removedIds: [],
-    });
-    // Sparse progress tick: the daemon's mapper defaults unset fields.
-    deltaPush('sub-1', 2, {
-      added: [],
-      updated: [
-        {
-          agentId: 'agent-1',
-          messageId: '0190a200-asst',
-          role: 'assistant',
-          block: {
-            type: 'tool_use',
-            id: '0190a200-asst:0',
-            name: '',
-            input: {},
-            toolCallId: 'call-1',
-            metadata: { toolKind: 'other', status: 'in_progress' },
+        ],
+        updated: [],
+        removedIds: [],
+      });
+      // Sparse progress tick: the daemon's mapper defaults unset fields.
+      deltaPush('sub-1', 2, {
+        added: [],
+        updated: [
+          {
+            agentId: 'agent-1',
+            messageId: '0190a200-asst',
+            role: 'assistant',
+            block: {
+              type: 'tool_use',
+              id: '0190a200-asst:0',
+              name: '',
+              input: {},
+              toolCallId: 'call-1',
+              metadata: { toolKind: 'other', status: 'in_progress' },
+            },
           },
-        },
-      ],
-      removedIds: [],
-    });
+        ],
+        removedIds: [],
+      });
+      await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
 
-    const last = seen[seen.length - 1];
-    const asst = last.messages[1] as {
-      contentBlocks: Array<{ name?: string; input?: unknown; metadata?: Record<string, unknown> }>;
-    };
-    expect(asst.contentBlocks[0].name).toBe('run_tests');
-    expect(asst.contentBlocks[0].input).toEqual({ suite: 'unit' });
-    expect(asst.contentBlocks[0].metadata?.toolKind).toBe('execute');
-    expect(asst.contentBlocks[0].metadata?.status).toBe('in_progress');
-    off();
+      const last = seen[seen.length - 1];
+      const asst = last.messages[1] as {
+        contentBlocks: Array<{
+          name?: string;
+          input?: unknown;
+          metadata?: Record<string, unknown>;
+        }>;
+      };
+      expect(asst.contentBlocks[0].name).toBe('run_tests');
+      expect(asst.contentBlocks[0].input).toEqual({ suite: 'unit' });
+      expect(asst.contentBlocks[0].metadata?.toolKind).toBe('execute');
+      expect(asst.contentBlocks[0].metadata?.status).toBe('in_progress');
+      off();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('folds a user-row delta into a new user message and upserts on re-delivery', async () => {
@@ -2457,45 +2473,53 @@ describe('LiveChatClient.subscribe canonical delta validation', () => {
   it.each(['text', 'thinking'])(
     'validates %s fragments without losing empty fragments or sequential appends',
     async (type) => {
-      mockChatSubscribe();
-      const seen: Array<{ messages: Array<{ contentBlocks?: unknown[] }> }> = [];
-      const off = new LiveChatClient().subscribe('agent-1', (transcript) => seen.push(transcript));
-      await flush();
-      const entity = (block: Record<string, unknown>) => ({
-        messageId: 'fragment',
-        block: { type, id: 'fragment:0', ...block },
-      });
-      snapshotPush('sub-1', 0, SEEDED_SNAPSHOT);
-      deltaPush('sub-1', 1, {
-        added: [entity({ textDelta: 'No encoding echo' })],
-        updated: [],
-        removedIds: [],
-      });
-      expect(seen.at(-1)).toMatchObject({ messages: seen[0].messages, isStreaming: false });
+      vi.useFakeTimers();
+      try {
+        mockChatSubscribe();
+        const seen: Array<{ messages: Array<{ contentBlocks?: unknown[] }> }> = [];
+        const off = new LiveChatClient().subscribe('agent-1', (transcript) =>
+          seen.push(transcript),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        const entity = (block: Record<string, unknown>) => ({
+          messageId: 'fragment',
+          block: { type, id: 'fragment:0', ...block },
+        });
+        snapshotPush('sub-1', 0, SEEDED_SNAPSHOT);
+        deltaPush('sub-1', 1, {
+          added: [entity({ textDelta: 'No encoding echo' })],
+          updated: [],
+          removedIds: [],
+        });
+        expect(seen.at(-1)).toMatchObject({ messages: seen[0].messages, isStreaming: false });
 
-      snapshotPush('sub-1', 2, { ...SEEDED_SNAPSHOT, deltaEncoding: 'incremental' });
-      deltaPush('sub-1', 3, {
-        added: [entity({ textDelta: '' })],
-        updated: [],
-        removedIds: [],
-      });
-      expect(seen.at(-1)?.messages[1].contentBlocks).toEqual([
-        { type, id: 'fragment:0', text: '' },
-      ]);
-      deltaPush('sub-1', 4, {
-        added: [],
-        updated: [
-          entity({ textDelta: 'Hello' }),
-          ...[undefined, null, 7, true, {}, []].map((textDelta) => entity({ textDelta })),
-          entity({ text: 7, textDelta: 'Malformed full text' }),
-          entity({ textDelta: ' world' }),
-        ],
-        removedIds: [],
-      });
-      expect(seen.at(-1)?.messages[1].contentBlocks).toEqual([
-        { type, id: 'fragment:0', text: 'Hello world' },
-      ]);
-      off();
+        snapshotPush('sub-1', 2, { ...SEEDED_SNAPSHOT, deltaEncoding: 'incremental' });
+        deltaPush('sub-1', 3, {
+          added: [entity({ textDelta: '' })],
+          updated: [],
+          removedIds: [],
+        });
+        expect(seen.at(-1)?.messages[1].contentBlocks).toEqual([
+          { type, id: 'fragment:0', text: '' },
+        ]);
+        deltaPush('sub-1', 4, {
+          added: [],
+          updated: [
+            entity({ textDelta: 'Hello' }),
+            ...[undefined, null, 7, true, {}, []].map((textDelta) => entity({ textDelta })),
+            entity({ text: 7, textDelta: 'Malformed full text' }),
+            entity({ textDelta: ' world' }),
+          ],
+          removedIds: [],
+        });
+        await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
+        expect(seen.at(-1)?.messages[1].contentBlocks).toEqual([
+          { type, id: 'fragment:0', text: 'Hello world' },
+        ]);
+        off();
+      } finally {
+        vi.useRealTimers();
+      }
     },
   );
 });
@@ -3976,6 +4000,7 @@ describe('LiveChatClient.subscribe daemon stream restart (intent-hq/monorepo#262
     snapshotPush('sub-1', 0, SEEDED_SNAPSHOT);
     deltaPush('sub-1', 1, assistantDelta('a1', 'hello'));
     deltaPush('sub-1', 2, assistantDelta('a1', 'hello world'));
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
     expect(seen).toHaveLength(3);
 
     // Harness restart: the daemon re-emits seq-0 and restarts deltas at 1 on
@@ -3987,6 +4012,7 @@ describe('LiveChatClient.subscribe daemon stream restart (intent-hq/monorepo#262
     // hole dropped every one of these as 'stale').
     deltaPush('sub-1', 1, assistantDelta('b1', 'recovered'));
     deltaPush('sub-1', 2, assistantDelta('b1', 'recovered turn'));
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
     expect(seen).toHaveLength(6);
     const last = seen[seen.length - 1];
     expect(last.messages.map((m) => m.id)).toEqual(['0190a1b2-user', 'b1']);
@@ -4080,6 +4106,7 @@ describe('LiveChatClient.subscribe daemon stream restart (intent-hq/monorepo#262
 
 describe('LiveChatClient.subscribe incremental delta encoding (§7.1 deltaEncoding)', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.clearAllMocks();
     reset();
   });
@@ -4102,11 +4129,12 @@ describe('LiveChatClient.subscribe incremental delta encoding (§7.1 deltaEncodi
   }
 
   it('appends textDelta fragments: added creates the block, updated appends in seq order', async () => {
+    vi.useFakeTimers();
     mockChatSubscribe();
     const client = new LiveChatClient();
     const seen: Array<{ messages: Array<{ id: string; contentBlocks?: unknown[] }> }> = [];
     const off = client.subscribe('agent-1', (t) => seen.push(t));
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
 
     snapshotPush('sub-1', 0, INCREMENTAL_SNAPSHOT);
 
@@ -4122,7 +4150,8 @@ describe('LiveChatClient.subscribe incremental delta encoding (§7.1 deltaEncodi
     // Growth frames arrive in `updated` carrying only the new fragment.
     deltaPush('sub-1', 2, textFragment('updated', 'text', ' the'));
     deltaPush('sub-1', 3, textFragment('updated', 'text', ' logs'));
-    expect(seen[3].messages[1].contentBlocks?.[0]).toEqual({
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
+    expect(seen.at(-1)?.messages[1].contentBlocks?.[0]).toEqual({
       type: 'text',
       id: '0190a200-asst:0',
       text: 'Reading the logs',
@@ -4131,17 +4160,19 @@ describe('LiveChatClient.subscribe incremental delta encoding (§7.1 deltaEncodi
   });
 
   it('thinking fragments share the encoding and append exactly like text', async () => {
+    vi.useFakeTimers();
     mockChatSubscribe();
     const client = new LiveChatClient();
     const seen: Array<{ messages: Array<{ contentBlocks?: unknown[] }> }> = [];
     const off = client.subscribe('agent-1', (t) => seen.push(t));
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
 
     snapshotPush('sub-1', 0, INCREMENTAL_SNAPSHOT);
     deltaPush('sub-1', 1, textFragment('added', 'thinking', 'Let me '));
     deltaPush('sub-1', 2, textFragment('updated', 'thinking', 'check.'));
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
 
-    expect(seen[2].messages[1].contentBlocks?.[0]).toEqual({
+    expect(seen.at(-1)?.messages[1].contentBlocks?.[0]).toEqual({
       type: 'thinking',
       id: '0190a200-asst:0',
       text: 'Let me check.',
@@ -4150,11 +4181,12 @@ describe('LiveChatClient.subscribe incremental delta encoding (§7.1 deltaEncodi
   });
 
   it('reduces full-text (no append) when the snapshot carries NO encoding echo', async () => {
+    vi.useFakeTimers();
     mockChatSubscribe();
     const client = new LiveChatClient();
     const seen: Array<{ messages: Array<{ contentBlocks?: unknown[] }> }> = [];
     const off = client.subscribe('agent-1', (t) => seen.push(t));
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
 
     // Older daemon: the request param was ignored, no echo on the snapshot.
     snapshotPush('sub-1', 0, SEEDED_SNAPSHOT);
@@ -4182,9 +4214,10 @@ describe('LiveChatClient.subscribe incremental delta encoding (§7.1 deltaEncodi
       ],
       removedIds: [],
     });
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
 
     // Latest-entity-wins on the full accumulated text — never doubled.
-    expect(seen[2].messages[1].contentBlocks?.[0]).toEqual({
+    expect(seen.at(-1)?.messages[1].contentBlocks?.[0]).toEqual({
       type: 'text',
       id: '0190a200-asst:0',
       text: 'Reading the logs',
@@ -4269,11 +4302,12 @@ describe('LiveChatClient.subscribe incremental delta encoding (§7.1 deltaEncodi
   });
 
   it('keeps latest-wins for a non-text block carrying its own textDelta field', async () => {
+    vi.useFakeTimers();
     mockChatSubscribe();
     const client = new LiveChatClient();
     const seen: Array<{ messages: Array<{ contentBlocks?: unknown[] }> }> = [];
     const off = client.subscribe('agent-1', (t) => seen.push(t));
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
 
     snapshotPush('sub-1', 0, INCREMENTAL_SNAPSHOT);
     // A passthrough block whose payload happens to include a `textDelta`
@@ -4287,8 +4321,9 @@ describe('LiveChatClient.subscribe incremental delta encoding (§7.1 deltaEncodi
     };
     deltaPush('sub-1', 1, { added: [foreign], updated: [], removedIds: [] });
     deltaPush('sub-1', 2, { added: [], updated: [foreign], removedIds: [] });
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
 
-    expect(seen[2].messages[1].contentBlocks?.[0]).toEqual({
+    expect(seen.at(-1)?.messages[1].contentBlocks?.[0]).toEqual({
       type: 'resource',
       id: '0190a200-asst:0',
       textDelta: 'not-a-fragment',
@@ -4339,11 +4374,12 @@ describe('LiveChatClient.subscribe incremental delta encoding (§7.1 deltaEncodi
   });
 
   it('re-arms from each snapshot echo: a recovery snapshot decides the mode anew', async () => {
+    vi.useFakeTimers();
     mockChatSubscribe();
     const client = new LiveChatClient();
     const seen: Array<{ messages: Array<{ contentBlocks?: unknown[] }> }> = [];
     const off = client.subscribe('agent-1', (t) => seen.push(t));
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
 
     snapshotPush('sub-1', 0, INCREMENTAL_SNAPSHOT);
     deltaPush('sub-1', 1, textFragment('added', 'text', 'first'));
@@ -4351,10 +4387,11 @@ describe('LiveChatClient.subscribe incremental delta encoding (§7.1 deltaEncodi
     // seq gap → resnapshot; the recovery registration's snapshot echoes the
     // encoding again and the append reducer stays armed on the new state.
     deltaPush('sub-1', 3, { added: [], updated: [], removedIds: [] });
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
     snapshotPush('sub-2', 0, INCREMENTAL_SNAPSHOT);
     deltaPush('sub-2', 1, textFragment('added', 'text', 'fresh'));
     deltaPush('sub-2', 2, textFragment('updated', 'text', ' start'));
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
 
     const last = seen[seen.length - 1];
     expect(last.messages[1].contentBlocks?.[0]).toEqual({
@@ -4375,6 +4412,7 @@ describe('LiveChatClient.subscribe incremental delta encoding (§7.1 deltaEncodi
 
 describe('LiveChatClient.subscribe text-block media sidecar (§7.1)', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.clearAllMocks();
     reset();
   });
@@ -4396,11 +4434,12 @@ describe('LiveChatClient.subscribe text-block media sidecar (§7.1)', () => {
   }
 
   it('unions per-chunk media across incremental fragments and keeps it on media-less chunks', async () => {
+    vi.useFakeTimers();
     mockChatSubscribe();
     const client = new LiveChatClient();
     const seen: Array<{ messages: Array<{ contentBlocks?: unknown[] }> }> = [];
     const off = client.subscribe('agent-1', (t) => seen.push(t));
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
 
     snapshotPush('sub-1', 0, INCREMENTAL_SNAPSHOT);
     deltaPush(
@@ -4426,6 +4465,7 @@ describe('LiveChatClient.subscribe text-block media sidecar (§7.1)', () => {
       2,
       entity('updated', { type: 'text', id: '0190a200-asst:0', textDelta: ' and' }),
     );
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
     expect(firstBlock(seen)).toEqual({
       type: 'text',
       id: '0190a200-asst:0',
@@ -4444,6 +4484,7 @@ describe('LiveChatClient.subscribe text-block media sidecar (§7.1)', () => {
         media: { [DIAGRAM]: { width: 640, height: 480 }, [SHOT]: { width: 1440, height: 900 } },
       }),
     );
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
     expect(firstBlock(seen)).toEqual({
       type: 'text',
       id: '0190a200-asst:0',
@@ -4454,11 +4495,12 @@ describe('LiveChatClient.subscribe text-block media sidecar (§7.1)', () => {
   });
 
   it('unions per-chunk media in full mode too (no encoding echo, full accumulated text)', async () => {
+    vi.useFakeTimers();
     mockChatSubscribe();
     const client = new LiveChatClient();
     const seen: Array<{ messages: Array<{ contentBlocks?: unknown[] }> }> = [];
     const off = client.subscribe('agent-1', (t) => seen.push(t));
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
 
     snapshotPush('sub-1', 0, SEEDED_SNAPSHOT);
     deltaPush(
@@ -4482,6 +4524,7 @@ describe('LiveChatClient.subscribe text-block media sidecar (§7.1)', () => {
         media: { [DIAGRAM]: { width: 640, height: 480 } },
       }),
     );
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
     expect(firstBlock(seen)).toEqual({
       type: 'text',
       id: '0190a200-asst:0',
@@ -4492,11 +4535,12 @@ describe('LiveChatClient.subscribe text-block media sidecar (§7.1)', () => {
   });
 
   it('never adds a media key to a text block whose chunks carried none', async () => {
+    vi.useFakeTimers();
     mockChatSubscribe();
     const client = new LiveChatClient();
     const seen: Array<{ messages: Array<{ contentBlocks?: unknown[] }> }> = [];
     const off = client.subscribe('agent-1', (t) => seen.push(t));
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
 
     snapshotPush('sub-1', 0, INCREMENTAL_SNAPSHOT);
     deltaPush(
@@ -4509,6 +4553,7 @@ describe('LiveChatClient.subscribe text-block media sidecar (§7.1)', () => {
       2,
       entity('updated', { type: 'text', id: '0190a200-asst:0', textDelta: ' text' }),
     );
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
 
     const block = firstBlock(seen) as Record<string, unknown>;
     expect(block).toStrictEqual({ type: 'text', id: '0190a200-asst:0', text: 'Plain text' });
@@ -4517,11 +4562,12 @@ describe('LiveChatClient.subscribe text-block media sidecar (§7.1)', () => {
   });
 
   it('terminal reconcile carries the full union and matches the live-reduced block', async () => {
+    vi.useFakeTimers();
     mockChatSubscribe();
     const client = new LiveChatClient();
     const seen: Array<{ messages: Array<{ contentBlocks?: unknown[] }> }> = [];
     const off = client.subscribe('agent-1', (t) => seen.push(t));
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
 
     snapshotPush('sub-1', 0, INCREMENTAL_SNAPSHOT);
     deltaPush(
@@ -4544,6 +4590,7 @@ describe('LiveChatClient.subscribe text-block media sidecar (§7.1)', () => {
         media: { [DIAGRAM]: { width: 640, height: 480 } },
       }),
     );
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
     const live = firstBlock(seen);
 
     deltaPush('sub-1', 3, {
@@ -4599,4 +4646,276 @@ it('captures chat workspace for reconnect and cleanup after caller options chang
     historyDelivery: 'progressive',
   });
   expect(requests.at(-1)![1]).toEqual({ subscriptionId: 'origin-2', workspaceId: 'workspace-a' });
+});
+
+describe('LiveChatClient foreign-push isolation & barrier-aware delta coalescing', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+    reset();
+  });
+
+  const INCREMENTAL_SNAPSHOT = { ...SEEDED_SNAPSHOT, deltaEncoding: 'incremental' };
+
+  function makeFragment(messageId: string, kind: 'added' | 'updated', textDelta: string) {
+    return {
+      added:
+        kind === 'added'
+          ? [
+              {
+                agentId: 'agent-1',
+                messageId,
+                role: 'assistant',
+                block: { type: 'text', id: `${messageId}:0`, textDelta },
+              },
+            ]
+          : [],
+      updated:
+        kind === 'updated'
+          ? [
+              {
+                agentId: 'agent-1',
+                messageId,
+                role: 'assistant',
+                block: { type: 'text', id: `${messageId}:0`, textDelta },
+              },
+            ]
+          : [],
+      removedIds: [],
+    };
+  }
+
+  it('rejects foreign subscription pushes before parsing payloads or burning telemetry budget', async () => {
+    mockChatSubscribe();
+    const client = new LiveChatClient();
+    const seen: unknown[] = [];
+    const off = client.subscribe('agent-1', (t) => seen.push(t));
+    await flush();
+    snapshotPush('sub-1', 0, INCREMENTAL_SNAPSHOT);
+    reportStreamLifecycleSpy.mockClear();
+
+    let foreignPayloadReads = 0;
+    const trapSnapshot = {};
+    Object.defineProperty(trapSnapshot, 'messages', {
+      enumerable: true,
+      get() {
+        foreignPayloadReads += 1;
+        return [];
+      },
+    });
+    const trapDelta = {};
+    Object.defineProperty(trapDelta, 'added', {
+      enumerable: true,
+      get() {
+        foreignPayloadReads += 1;
+        return [];
+      },
+    });
+
+    // Foreign chat snapshot + delta + non-chat collection push (array snapshot)
+    snapshotPush('foreign-chat-sub', 0, trapSnapshot);
+    deltaPush('foreign-chat-sub', 1, trapDelta);
+    snapshotPush('workspace-collection-sub', 0, [{ id: 'ws-1' }]);
+
+    expect(foreignPayloadReads).toBe(0);
+    expect(reportStreamLifecycleSpy).not.toHaveBeenCalled();
+    expect(seen).toHaveLength(1);
+    off();
+  });
+
+  it('buffers pre-ack pushes without parsing foreign payloads before registration resolves', async () => {
+    let ack!: (v: { subscriptionId: string }) => void;
+    mockedRequest.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          ack = resolve;
+        }),
+    );
+    const seen: Array<{ messages: unknown[] }> = [];
+    const off = new LiveChatClient().subscribe('agent-1', (t) => seen.push(t));
+
+    let foreignReads = 0;
+    const foreignSnapshot = {};
+    Object.defineProperty(foreignSnapshot, 'messages', {
+      enumerable: true,
+      get() {
+        foreignReads += 1;
+        return [];
+      },
+    });
+
+    snapshotPush('other-sub', 0, foreignSnapshot);
+    snapshotPush('my-sub', 0, INCREMENTAL_SNAPSHOT);
+    expect(foreignReads).toBe(0);
+
+    ack({ subscriptionId: 'my-sub' });
+    await flush();
+
+    expect(foreignReads).toBe(0);
+    expect(seen).toHaveLength(1);
+    off();
+  });
+
+  it('coalesces rapid mid-stream deltas with leading + trailing emit and flushes immediately on barriers', async () => {
+    vi.useFakeTimers();
+    mockChatSubscribe();
+    const seen: Array<import('../app-client').ChatTranscript> = [];
+    const off = new LiveChatClient().subscribe('agent-1', (t) => seen.push(t));
+    await vi.advanceTimersByTimeAsync(0);
+
+    snapshotPush('sub-1', 0, INCREMENTAL_SNAPSHOT);
+    expect(seen).toHaveLength(1);
+
+    // Leading delta (and rising isStreaming edge) emits immediately.
+    deltaPush('sub-1', 1, makeFragment('asst-1', 'added', 'Hello'));
+    expect(seen).toHaveLength(2);
+    expect(seen[1].messages[1].contentBlocks?.[0]).toMatchObject({ text: 'Hello' });
+
+    // Rapid deltas inside DELTA_COALESCE_MS coalesce into a single trailing emit.
+    deltaPush('sub-1', 2, makeFragment('asst-1', 'updated', ' cruel'));
+    deltaPush('sub-1', 3, makeFragment('asst-1', 'updated', ' world'));
+    expect(seen).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
+    expect(seen).toHaveLength(3);
+    expect(seen[2].messages[1].contentBlocks?.[0]).toMatchObject({ text: 'Hello cruel world' });
+
+    // Another coalesced delta flushed immediately by a streamingComplete barrier.
+    deltaPush('sub-1', 4, makeFragment('asst-1', 'updated', '!'));
+    expect(seen).toHaveLength(3);
+
+    deltaPush('sub-1', 5, {
+      added: [],
+      updated: [
+        {
+          agentId: 'agent-1',
+          messageId: 'asst-1',
+          role: 'assistant',
+          messageSeq: 1,
+          timestamp: '2026-06-27T01:00:05.000Z',
+          streamingComplete: true,
+          block: { type: 'text', id: 'asst-1:0', text: 'Hello cruel world!' },
+        },
+      ],
+      removedIds: [],
+    });
+    expect(seen).toHaveLength(4);
+    expect(seen[3].isStreaming).toBe(false);
+    expect(seen[3].messages[1].contentBlocks?.[0]).toMatchObject({ text: 'Hello cruel world!' });
+
+    // Advancing timers after barrier flush must not emit a duplicate.
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS * 2);
+    expect(seen).toHaveLength(4);
+
+    // User echo is an immediate barrier too.
+    deltaPush('sub-1', 6, makeFragment('asst-2', 'added', 'Next'));
+    expect(seen).toHaveLength(5);
+    deltaPush('sub-1', 7, makeFragment('asst-2', 'updated', ' chunk'));
+    expect(seen).toHaveLength(5);
+    deltaPush('sub-1', 8, {
+      added: [
+        {
+          agentId: 'agent-1',
+          messageId: 'user-steer-1',
+          role: 'user',
+          metadata: { delivery: 'steer' },
+          block: { type: 'text', id: 'user-steer-1:0', text: 'Pivot' },
+        },
+      ],
+      updated: [],
+      removedIds: [],
+    });
+    expect(seen).toHaveLength(6);
+    expect(seen[5].messages.map((m) => m.id)).toContain('user-steer-1');
+    off();
+  });
+
+  it('cancels pending coalesced delta timers on dispose, resnapshot, and reconnect', async () => {
+    vi.useFakeTimers();
+    mockChatSubscribe();
+    const seen: Array<import('../app-client').ChatTranscript> = [];
+    const off = new LiveChatClient().subscribe('agent-1', (t) => seen.push(t));
+    await vi.advanceTimersByTimeAsync(0);
+
+    snapshotPush('sub-1', 0, INCREMENTAL_SNAPSHOT);
+    deltaPush('sub-1', 1, makeFragment('asst-1', 'added', 'A'));
+    deltaPush('sub-1', 2, makeFragment('asst-1', 'updated', 'B'));
+    expect(seen).toHaveLength(2);
+
+    // Seq gap triggers resnapshot and cancels the pending trailing delta timer.
+    deltaPush('sub-1', 99, { added: [], updated: [], removedIds: [] });
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS * 2);
+    expect(seen).toHaveLength(2);
+
+    // Hydrate recovery subscription, queue coalesced delta, then reconnect.
+    snapshotPush('sub-2', 0, INCREMENTAL_SNAPSHOT);
+    deltaPush('sub-2', 1, makeFragment('asst-2', 'added', 'C'));
+    deltaPush('sub-2', 2, makeFragment('asst-2', 'updated', 'D'));
+    expect(seen).toHaveLength(4);
+    emitReconnect();
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS * 2);
+    expect(seen).toHaveLength(4);
+
+    // Hydrate post-reconnect subscription, queue coalesced delta, then dispose.
+    snapshotPush('sub-3', 0, INCREMENTAL_SNAPSHOT);
+    deltaPush('sub-3', 1, makeFragment('asst-3', 'added', 'E'));
+    deltaPush('sub-3', 2, makeFragment('asst-3', 'updated', 'F'));
+    expect(seen).toHaveLength(6);
+    off();
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS * 2);
+    expect(seen).toHaveLength(6);
+  });
+
+  it('accumulates condensed lastLiveUpdatedMessages across coalesced deltas so no message is dropped', async () => {
+    vi.useFakeTimers();
+    mockChatSubscribe();
+    const seen: Array<import('../app-client').ChatTranscript> = [];
+    const off = new LiveChatClient().subscribe('agent-1', (t) => seen.push(t), undefined, {
+      timeline: 'condensed',
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    snapshotPush('sub-1', 0, {
+      timeline: 'condensed',
+      classifierVersion: 1,
+      agentId: 'agent-1',
+      items: [],
+      hasOlder: false,
+      nextToken: null,
+      totalMessages: 0,
+      turnInFlight: false,
+      deltaEncoding: 'incremental',
+    });
+    expect(seen).toHaveLength(1);
+
+    // Leading delta touches msg-a -> emits immediately with [msg-a].
+    deltaPush('sub-1', 1, makeFragment('msg-a', 'added', 'Part 1'));
+    expect(seen).toHaveLength(2);
+    expect(
+      seen[1].condensedTimeline?.kind === 'live_delta'
+        ? seen[1].condensedTimeline.updatedMessages.map((m) => m.id)
+        : [],
+    ).toEqual(['msg-a']);
+
+    // Two coalesced deltas inside window touch msg-a then msg-b, then msg-a again.
+    deltaPush('sub-1', 2, makeFragment('msg-a', 'updated', ' + 2'));
+    deltaPush('sub-1', 3, makeFragment('msg-b', 'added', 'Sibling'));
+    deltaPush('sub-1', 4, makeFragment('msg-a', 'updated', ' + 3'));
+    expect(seen).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(DELTA_COALESCE_MS);
+    expect(seen).toHaveLength(3);
+    const condensed = seen[2].condensedTimeline;
+    expect(condensed?.kind).toBe('live_delta');
+    if (condensed?.kind === 'live_delta') {
+      expect(condensed.updatedMessages.map((m) => m.id)).toEqual(['msg-a', 'msg-b']);
+      expect(condensed.updatedMessages[0].contentBlocks?.[0]).toMatchObject({
+        text: 'Part 1 + 2 + 3',
+      });
+      expect(condensed.updatedMessages[1].contentBlocks?.[0]).toMatchObject({
+        text: 'Sibling',
+      });
+    }
+    off();
+  });
 });

@@ -9,6 +9,8 @@ export interface ResponseActivityContext {
   readonly answerMessageId: string | null;
   readonly latestToolMessageId: string | null;
   isMessageVisible(messageId: string): boolean;
+  isExpanded?(messageId?: string): boolean;
+  isAnswerMessage?(messageId?: string): boolean;
 }
 
 const RESPONSE_ACTIVITY = Symbol('response-activity');

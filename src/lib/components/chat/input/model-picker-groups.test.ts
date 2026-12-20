@@ -269,3 +269,48 @@ describe('buildGroupedModelOptions workspace catalogs', () => {
     ).toEqual([]);
   });
 });
+
+describe('buildGroupedModelOptions provider ordering', () => {
+  it('orders provider groups by providerOrder and keeps profiles immediately after their base provider', () => {
+    const groups = buildGroupedModelOptions({
+      ...baseParams,
+      enabledProviderIds: ['auggie', 'claude-code', 'codex', 'codex@pwork'],
+      providerOrder: ['codex', 'claude-code'],
+      profiles: [{ baseProviderId: 'codex', providerRef: 'codex@pwork', name: 'Work' }],
+      allProviderModels: {
+        auggie: [{ value: 'auggie-1', label: 'Auggie 1' }],
+        'claude-code': [{ value: 'sonnet', label: 'Sonnet' }],
+        codex: [{ value: 'gpt-5', label: 'GPT-5' }],
+        'codex@pwork': [{ value: 'gpt-5-work', label: 'GPT-5 Work' }],
+      },
+    });
+
+    expect(groups.map(({ key }) => key)).toEqual(['codex', 'codex@pwork', 'claude-code', 'auggie']);
+  });
+
+  it('reads providers.order from workspace settings when workspaceId is provided', () => {
+    catalogOverride.current = {
+      ...initialState,
+      byWorkspaceId: {
+        ws1: {
+          catalog: MOCK_PROVIDER_CATALOG,
+          settings: [{ path: 'providers.order', value: ['codex', 'claude-code'] }] as never[],
+          specialists: [],
+          readiness: {},
+        },
+      },
+    };
+    const groups = buildGroupedModelOptions({
+      ...baseParams,
+      workspaceId: 'ws1',
+      enabledProviderIds: ['auggie', 'claude-code', 'codex'],
+      allProviderModels: {
+        auggie: [{ value: 'auggie-1', label: 'Auggie 1' }],
+        'claude-code': [{ value: 'sonnet', label: 'Sonnet' }],
+        codex: [{ value: 'gpt-5', label: 'GPT-5' }],
+      },
+    });
+
+    expect(groups.map(({ key }) => key)).toEqual(['codex', 'claude-code', 'auggie']);
+  });
+});

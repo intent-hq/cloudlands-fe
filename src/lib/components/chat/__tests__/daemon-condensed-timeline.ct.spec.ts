@@ -1,5 +1,24 @@
 import { expect, test } from '../../../../test/ct-test';
+import type { AgentMessage } from '$shared/types';
+import type { CondensedTimelineItem } from '$shared/types/condensed-timeline';
 import DaemonCondensedTimelineHost from './DaemonCondensedTimelineHost.svelte';
+
+function makeMsg(
+  id: string,
+  seq: number,
+  role: AgentMessage['role'],
+  text: string,
+  extra: Partial<AgentMessage> = {},
+): AgentMessage {
+  return {
+    id,
+    seq,
+    role,
+    timestamp: `2026-12-15T07:00:${String(seq % 60).padStart(2, '0')}Z`,
+    contentBlocks: [{ id: `${id}:0`, type: 'text', text }],
+    ...extra,
+  } as AgentMessage;
+}
 
 test('daemon-condensed 1,000-wake stub renders with 0 upfront group RPCs and lazy-hydrates headers, section body, omittedActivity, omittedMessages, and truncated failure count', async ({
   mount,
@@ -70,4 +89,161 @@ test('daemon-condensed 1,000-wake stub renders with 0 upfront group RPCs and laz
     body: await component.screenshot(),
     contentType: 'image/png',
   });
+});
+
+test('daemon-condensed live update renders below surfaced reply and New messages divider, and never leaves a dangling trailing divider', async ({
+  mount,
+}, info) => {
+  const streamingMsg = makeMsg(
+    'a-duo-live',
+    6,
+    'assistant',
+    'The folded Duo layout, with Lull tabs in the right-edge strip, is ready.',
+    { isStreaming: true },
+  );
+  const requestItem: CondensedTimelineItem = {
+    kind: 'request',
+    id: 'req-1',
+    startSeq: 1,
+    endSeq: 1,
+    message: makeMsg('u-1', 1, 'user', 'Show each type of event once by default.'),
+  };
+  const replyItem: CondensedTimelineItem = {
+    kind: 'reply',
+    id: 'reply-2',
+    startSeq: 2,
+    endSeq: 2,
+    inputMessageId: 'u-1',
+    messages: [makeMsg('a-2', 2, 'assistant', 'I have asked the UI designer to mock this up.')],
+  };
+  const surfacedPr166: CondensedTimelineItem = {
+    kind: 'reply',
+    id: 'surfaced-update-pr166',
+    startSeq: 4,
+    endSeq: 4,
+    surfacedFrom: 'update-pr166',
+    surfacedReason: 'closing',
+    messages: [makeMsg('a-pr166', 4, 'assistant', 'I merged #166, the side rail.')],
+    workSummary: { durationMs: 60_000, toolCount: 3, thinkingCount: 1, messageCount: 2 },
+  };
+  const liveUpdates: CondensedTimelineItem = {
+    kind: 'updates',
+    id: 'updates-3',
+    startSeq: 3,
+    endSeq: 6,
+    totalSectionCount: 2,
+    visibleUpdateCount: 2,
+    failureCount: 0,
+    recentSenders: [
+      { kind: 'agent', label: 'iOS app core', count: 1 },
+      { kind: 'pr', label: 'panghy/lull #166', count: 1 },
+    ],
+    otherSenderCount: 0,
+    firstTimestamp: '2026-12-15T07:00:03Z',
+    lastTimestamp: '2026-12-15T07:01:06Z',
+    surfacedSectionIds: ['update-pr166'],
+    liveSection: {
+      id: 'update-duo',
+      inputMessageId: 'u-duo',
+      startSeq: 5,
+      endSeq: 6,
+      sender: { kind: 'agent', label: 'iOS app core' },
+      message: streamingMsg,
+    },
+  };
+
+  const component = await mount(DaemonCondensedTimelineHost, {
+    props: {
+      customItems: [requestItem, replyItem, liveUpdates, surfacedPr166],
+      dividerAnchorId: 'a-pr166',
+      isStreaming: true,
+    },
+  });
+
+  // 1. Live update preview must NOT render inside the collapsed 2 updates row above #166.
+  await expect(component.getByTestId('request-background-streaming-preview')).toHaveCount(0);
+  const updatesRow = component.locator('[data-daemon-updates-group]');
+  const surfacedReply = component.locator('[data-surfaced-update-reply]');
+  const divider = component.locator('[data-new-messages-divider]');
+  const liveTail = component.locator('[data-request-live-tail]');
+
+  await expect(updatesRow).toBeVisible();
+  await expect(surfacedReply).toBeVisible();
+  await expect(divider).toHaveCount(1);
+  await expect(liveTail).toBeVisible();
+  await expect(liveTail.getByTestId('turn-activity-detail')).toHaveText('iOS app core');
+  await expect(liveTail).toContainText('The folded Duo layout');
+
+  // Verify visual top-to-bottom order: updates -> surfaced reply -> New messages -> live tail.
+  const [updatesBox, surfacedBox, dividerBox, tailBox] = await Promise.all([
+    updatesRow.boundingBox(),
+    surfacedReply.boundingBox(),
+    divider.boundingBox(),
+    liveTail.boundingBox(),
+  ]);
+  expect(updatesBox!.y).toBeLessThan(surfacedBox!.y);
+  expect(surfacedBox!.y).toBeLessThan(dividerBox!.y);
+  expect(dividerBox!.y).toBeLessThan(tailBox!.y);
+
+  await info.attach('daemon-condensed-live-tail-below-divider.png', {
+    body: await component.screenshot(),
+    contentType: 'image/png',
+  });
+
+  // 2. Opening the 2 updates row hides the bottom live tail and avoids a dangling trailing divider.
+  await component.getByTestId('request-background-more-toggle').click();
+  await expect(liveTail).toHaveCount(0);
+  await expect(divider).toHaveCount(0);
+
+  // Closing restores both in order.
+  await component.getByTestId('request-background-more-toggle').click();
+  await expect(liveTail).toBeVisible();
+  await expect(divider).toHaveCount(1);
+
+  // 3. Settling the streaming update without surfacing (folded into 2 updates) leaves no dangling divider.
+  const foldedUpdates: CondensedTimelineItem = {
+    ...liveUpdates,
+    liveSection: undefined,
+  };
+  await component.update({
+    props: {
+      customItems: [requestItem, replyItem, foldedUpdates, surfacedPr166],
+      dividerAnchorId: 'a-pr166',
+      isStreaming: false,
+    },
+  });
+  await expect(liveTail).toHaveCount(0);
+  await expect(divider).toHaveCount(0);
+
+  // 4. Settling and surfacing the second update places New messages between the two surfaced replies.
+  const surfacedDuo: CondensedTimelineItem = {
+    kind: 'reply',
+    id: 'surfaced-update-duo',
+    startSeq: 6,
+    endSeq: 6,
+    surfacedFrom: 'update-duo',
+    surfacedReason: 'closing',
+    messages: [makeMsg('a-duo-live', 6, 'assistant', 'The folded Duo layout is ready to review.')],
+  };
+  await component.update({
+    props: {
+      customItems: [
+        requestItem,
+        replyItem,
+        { ...foldedUpdates, surfacedSectionIds: ['update-pr166', 'update-duo'] },
+        surfacedPr166,
+        surfacedDuo,
+      ],
+      dividerAnchorId: 'a-pr166',
+      isStreaming: false,
+    },
+  });
+  await expect(divider).toHaveCount(1);
+  const [firstBox, midDividerBox, secondBox] = await Promise.all([
+    component.locator('[data-request-reply="surfaced-update-pr166"]').boundingBox(),
+    divider.boundingBox(),
+    component.locator('[data-request-reply="surfaced-update-duo"]').boundingBox(),
+  ]);
+  expect(firstBox!.y).toBeLessThan(midDividerBox!.y);
+  expect(midDividerBox!.y).toBeLessThan(secondBox!.y);
 });

@@ -14,7 +14,6 @@ const PROVIDER_INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   grok: 'npm i -g @xai-official/grok',
   cursor: 'curl https://cursor.com/install -fsS | bash',
   dsh: 'npm i -g @deepseek-ai/dsh',
-  cortex: 'curl -LsS https://ai.snowflake.com/static/cc-scripts/install.sh | sh',
 };
 
 export function providerInstallCommand(providerId: string): string | undefined {

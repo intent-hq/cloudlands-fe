@@ -28,7 +28,7 @@ vi.mock('$app/navigation', async (importOriginal) => ({
 vi.mock('$app/stores', () => ({
   page: {
     subscribe: (run: (value: unknown) => void) => {
-      run({ url: { pathname: '/' }, params: {}, route: { id: '/' } });
+      run({ url: new URL('/', 'http://localhost'), params: {}, route: { id: '/' } });
       return () => {};
     },
   },

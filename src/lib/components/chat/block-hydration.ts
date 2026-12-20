@@ -15,7 +15,7 @@
  * Dependency-light by design: no store imports — components own dispatching.
  */
 
-import type { ContentBlock } from '$shared/types';
+import type { AgentMessage, ContentBlock } from '$shared/types';
 import type {
   HydratedBlockEntry,
   HydratedBlockTruncation,
@@ -42,6 +42,21 @@ function isCutMessageBlock(block: ContentBlock): boolean {
   return block.textTruncated === true || block.bodyOmitted === true;
 }
 
+export interface CutMessageBlockOptions {
+  /** Omit collapsed work blocks (`tool_use`, `tool_result`, `thinking`) in condensed mode. */
+  skipCollapsedWork?: boolean;
+  /** When reasoning renders as prose rather than collapsed work, keep `thinking` blocks. */
+  reasoningAsText?: boolean;
+}
+
+function isCollapsedWorkBlock(block: ContentBlock, reasoningAsText: boolean): boolean {
+  return (
+    block.type === 'tool_use' ||
+    block.type === 'tool_result' ||
+    (block.type === 'thinking' && !reasoningAsText)
+  );
+}
+
 /**
  * Ids of the blocks the single-message bound cut (§5.5) that are not yet
  * loaded: text/thinking previews and omitted-block stubs. Empty for every
@@ -51,11 +66,15 @@ export function cutMessageBlockIds(
   content: ContentBlock[],
   messageId: string | undefined,
   hydrated: Record<string, HydratedBlockEntry> | undefined,
+  options?: CutMessageBlockOptions,
 ): string[] {
   if (!messageId) return [];
+  const skipCollapsedWork = options?.skipCollapsedWork === true;
+  const reasoningAsText = options?.reasoningAsText === true;
   const ids: string[] = [];
   for (const block of content) {
     if (!block || typeof block.id !== 'string' || !isCutMessageBlock(block)) continue;
+    if (skipCollapsedWork && isCollapsedWorkBlock(block, reasoningAsText)) continue;
     if (hydrated?.[hydratedBlockKey(messageId, block.id)]?.status === 'loaded') continue;
     ids.push(block.id);
   }
@@ -158,4 +177,48 @@ export function isHydrationPending(
   return blockIds.some(
     (blockId) => hydrated[hydratedBlockKey(messageId, blockId)]?.status === 'loading',
   );
+}
+
+/** Merge cached full blocks into a message, returning the original reference if unchanged. */
+export function hydrateMessageContent(
+  message: AgentMessage,
+  hydrated: Record<string, HydratedBlockEntry> | undefined,
+): AgentMessage {
+  if (!message.contentBlocks?.length || !hydrated) return message;
+  const merged = mergeHydratedContent(message.contentBlocks, message.id, hydrated);
+  return merged === message.contentBlocks ? message : { ...message, contentBlocks: merged };
+}
+
+/** Merge cached full blocks across a message list, preserving array identity when unchanged. */
+export function hydrateMessagesContent(
+  messages: readonly AgentMessage[],
+  hydrated: Record<string, HydratedBlockEntry> | undefined,
+): readonly AgentMessage[] {
+  if (!hydrated || messages.length === 0 || Object.keys(hydrated).length === 0) return messages;
+  let changed = false;
+  const next = messages.map((message) => {
+    const merged = hydrateMessageContent(message, hydrated);
+    if (merged !== message) changed = true;
+    return merged;
+  });
+  return changed ? next : messages;
+}
+
+/** Omitted `resource` stub ids on `message` that have not yet been requested (not loading/loaded/error). */
+export function unrequestedOmittedResourceBlockIds(
+  message: AgentMessage | undefined,
+  hydrated: Record<string, HydratedBlockEntry> | undefined,
+): string[] {
+  if (!message || message.role !== 'assistant' || message.isStreaming || !message.contentBlocks) {
+    return [];
+  }
+  const ids: string[] = [];
+  for (const block of message.contentBlocks) {
+    if (block.type !== 'resource' || block.bodyOmitted !== true || typeof block.id !== 'string') {
+      continue;
+    }
+    if (hydrated?.[hydratedBlockKey(message.id, block.id)] !== undefined) continue;
+    ids.push(block.id);
+  }
+  return ids;
 }

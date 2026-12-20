@@ -12,9 +12,11 @@ import {
   getAgentAttentionRequest,
   type AgentAttentionRequest,
 } from '$shared/utils/agent-attention';
+import { hasNodeOwnedAgentPath } from '$shared/utils/agent-node';
+import { providerRefBaseId } from '$shared/provider-profiles';
 import { isAgentBlockedWaitingState, isAgentRunningState } from '$shared/utils/agent-runtime-state';
-import { getAgentPeekData } from '$lib/utils/agent-peek-utils';
 import { classifyTool } from '$lib/utils/tool-classifier';
+import { mcpIdentityOf } from '$shared/types/mcp-identity';
 import { deriveAgentCardPreview, type AgentCardPreview } from '$lib/utils/agent-preview';
 import { getLastMeaningfulLine, stripUserMessagePrefixes } from '$lib/utils/text-utils';
 import type { StoredAgentSession } from './agent-session-types';
@@ -165,6 +167,36 @@ export const selectAgentSession = store.createSelector(
 );
 
 /**
+ * Whether local workspace-file media may auto-load for this agent.
+ * Accesses only the leaf placement/nodePath fields so streaming message updates
+ * never re-trigger subscribers.
+ */
+export const selectAgentAllowFileMedia = store.createSelector(
+  (state, agentId?: string): boolean => {
+    if (!agentId) return true;
+    const stored = state.agentSessions?.byAgentId[agentId];
+    if (!stored) return false;
+    return !hasNodeOwnedAgentPath({
+      placement: stored.placement,
+      nodePath: stored.nodePath,
+    });
+  },
+);
+
+/**
+ * Whether this agent renders thinking blocks as prose (Claude Code).
+ * Accesses only the leaf provider field so streaming message updates never
+ * re-trigger subscribers.
+ */
+export const selectAgentRendersReasoningAsText = store.createSelector(
+  (state, agentId?: string): boolean => {
+    if (!agentId) return false;
+    const provider = state.agentSessions?.byAgentId[agentId]?.provider;
+    return providerRefBaseId(provider ?? '') === 'claude-code';
+  },
+);
+
+/**
  * True once `agentId`'s detail projection (`agent.get` / `agent.getSession`)
  * has been read this session (`AgentSessionState.detailHydrated`). Until then
  * a stored row seeded from the `agent.list` projection (PROTOCOL §5.5) has
@@ -298,14 +330,34 @@ export const selectHistorySegmentMeta = store.createSelector(
  * older condensed pages, and expanded update sections resolve too (without
  * these fallbacks, `ChatMessage` renders the "Loading..." placeholder).
  */
+const messageByIdIndexCache = new WeakMap<readonly AgentMessage[], Map<string, AgentMessage>>();
+
+function findMessageByIdIndexed(
+  messages: readonly AgentMessage[] | undefined,
+  messageId: string,
+): AgentMessage | undefined {
+  if (!messages || messages.length === 0) return undefined;
+  let index = messageByIdIndexCache.get(messages);
+  if (index === undefined) {
+    index = new Map<string, AgentMessage>();
+    for (const message of messages) {
+      if (!index.has(message.id)) {
+        index.set(message.id, message);
+      }
+    }
+    messageByIdIndexCache.set(messages, index);
+  }
+  return index.get(messageId);
+}
+
 export const selectAgentMessageById = store.createSelector(
   (state, agentId: string, messageId: string): AgentMessage | undefined => {
     if (!agentId || !messageId) return undefined;
     const stored = state.agentSessions?.byAgentId[agentId];
-    const tailMatch = stored?.messages.find((message) => message.id === messageId);
+    const tailMatch = findMessageByIdIndexed(stored?.messages, messageId);
     if (tailMatch) return tailMatch;
     const segment = state.agentSessions?.historySegmentsByAgentId?.[agentId];
-    const historyMatch = segment?.messages.find((message) => message.id === messageId);
+    const historyMatch = findMessageByIdIndexed(segment?.messages, messageId);
     if (historyMatch) return historyMatch;
     return selectCondensedTimelineMessageById.select(state, agentId, messageId);
   },
@@ -576,6 +628,62 @@ export type AgentPreview = AgentCardPreview & { isLive: boolean };
  * the report arm when fallback args are provided, else null), mirroring
  * AgentCard's behavior before the session lands in state.
  */
+const EMPTY_PREVIEW_TOOL_INPUT: Record<string, unknown> = Object.freeze({});
+const previewToolUseCache = new Map<string, ToolUseBlock>();
+const previewAttentionCache = new Map<string, AgentAttentionRequest>();
+
+function shallowEqualRecord(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  if (a === b) return true;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+function getStablePreviewToolUse(
+  agentId: string,
+  id: string,
+  name: string,
+  input: Record<string, unknown>,
+): ToolUseBlock {
+  const cached = previewToolUseCache.get(agentId);
+  if (
+    cached &&
+    cached.id === id &&
+    cached.name === name &&
+    shallowEqualRecord(cached.input as Record<string, unknown>, input)
+  ) {
+    return cached;
+  }
+  const next: ToolUseBlock = { type: 'tool_use', id, name, input };
+  if (previewToolUseCache.size >= 512) previewToolUseCache.clear();
+  previewToolUseCache.set(agentId, next);
+  return next;
+}
+
+function getStablePreviewAttention(
+  agentId: string,
+  raw: AgentAttentionRequest | null,
+): AgentAttentionRequest | null {
+  if (!raw) return null;
+  const cached = previewAttentionCache.get(agentId);
+  if (
+    cached &&
+    cached.kind === raw.kind &&
+    cached.reason === raw.reason &&
+    cached.timestamp === raw.timestamp &&
+    cached.reasonTruncated === raw.reasonTruncated
+  ) {
+    return cached;
+  }
+  if (previewAttentionCache.size >= 512) previewAttentionCache.clear();
+  previewAttentionCache.set(agentId, raw);
+  return raw;
+}
+
 export const selectAgentPreview = store.createSelector(
   (
     state,
@@ -584,68 +692,84 @@ export const selectAgentPreview = store.createSelector(
     lastResponseSummaryFallback?: string,
   ): AgentPreview | null => {
     const session = state.agentSessions?.byAgentId[agentId];
-    const agentData = getAgentPeekData(session);
     const isLive = selectAgentIsResponding.select(state, agentId);
     const receivedFirstChunk = selectChatReceivedFirstChunk.select(state, agentId);
 
     // Pending attention request (discussion/blocker) from the daemon session
-    // fields; null when none is pending.
-    const attentionRequest = getAgentAttentionRequest(session);
+    // fields; null when none is pending. Stabilized so Themis shallowEqual
+    // retains the previous preview object when fields are unchanged.
+    const attentionRequest = getStablePreviewAttention(agentId, getAgentAttentionRequest(session));
+
+    // Read AgentLite preview fields directly (never touch session.messages or
+    // session.fileChanges, which would over-track streaming token updates).
+    const rawLastUserMessage = session?.lastUserMessage || '';
+    const sessionLastAgentResponse = session?.lastAgentResponse || '';
+    const sessionIsStreaming = session?.isStreaming === true;
+    const wireToolUse = session?.lastToolUse;
+    const lastMessageRole: 'user' | 'assistant' | undefined =
+      session?.lastMessageRole === 'user' || session?.lastMessageRole === 'assistant'
+        ? session.lastMessageRole
+        : undefined;
+
+    let peekLastResponse = sessionLastAgentResponse;
+    let lastToolUse: ToolUseBlock | undefined;
+
+    if (session && sessionIsStreaming && wireToolUse?.name) {
+      lastToolUse = getStablePreviewToolUse(
+        agentId,
+        `live-tool:${session.id}`,
+        wireToolUse.name,
+        EMPTY_PREVIEW_TOOL_INPUT,
+      );
+      peekLastResponse = '';
+    } else if (session && !peekLastResponse && !sessionIsStreaming && wireToolUse?.name) {
+      lastToolUse = getStablePreviewToolUse(
+        agentId,
+        `wire-tool:${session.id}`,
+        wireToolUse.name,
+        (wireToolUse.input as Record<string, unknown> | undefined) ?? EMPTY_PREVIEW_TOOL_INPUT,
+      );
+    }
 
     // While a turn is live, the session's push-applied `lastAgentResponse` —
     // gated on the per-turn `receivedFirstChunk` flag (reset by
     // `agent:stream:end`, flipped by a text-bearing `agent:stream:activity`).
     let liveResponseLine = '';
-    if (isLive && receivedFirstChunk && session?.lastAgentResponse) {
-      liveResponseLine = getLastMeaningfulLine(session.lastAgentResponse);
+    if (isLive && receivedFirstChunk && sessionLastAgentResponse) {
+      liveResponseLine = getLastMeaningfulLine(sessionLastAgentResponse);
     }
     const lastResponse =
-      liveResponseLine ||
-      (agentData?.lastResponse ? getLastMeaningfulLine(agentData.lastResponse) : '');
+      liveResponseLine || (peekLastResponse ? getLastMeaningfulLine(peekLastResponse) : '');
 
-    // Freshness-wins source text: transcript-derived first (agent-peek-utils
-    // applies the wire fallback itself), then the direct session read as a
-    // belt-and-braces fallback.
-    const userFirstLine =
-      stripUserMessagePrefixes(agentData?.lastUserMessage || session?.lastUserMessage || '')
-        .split('\n')[0]
-        ?.trim() ?? '';
+    const strippedUserMessage = stripUserMessagePrefixes(rawLastUserMessage);
+    const userFirstLine = strippedUserMessage.split('\n')[0]?.trim() ?? '';
 
-    // Tool-use block to preview when the latest thing the agent did was a
-    // tool call (see agent-peek-utils). Hidden tool labels fall through.
-    // The live arm is gated on the canonical running evidence (`isLive`), not
-    // the FE-owned send-path `isStreaming` flag — background/delegated agents
-    // the user never messaged from this window still get the live tool chip
-    // during tool-only stretches. A previous turn's tool cannot render as
-    // live: the reducer clears `lastToolUse` on the fresh running edge (the
-    // sticky liveTurnOpen slot opening), and the bridge's new-turn wipe on
-    // the first activity ping covers the send path.
-    const lastToolUse = agentData?.lastToolUse;
-    const liveToolUse: ToolUseBlock | undefined =
-      isLive && session?.lastToolUse ? lastToolUse : undefined;
+    const liveToolUse: ToolUseBlock | undefined = isLive && wireToolUse ? lastToolUse : undefined;
     const liveToolDisplay = liveToolUse
-      ? classifyTool(liveToolUse.name, (liveToolUse.input as Record<string, unknown>) || {})
+      ? classifyTool(
+          liveToolUse.name,
+          (liveToolUse.input as Record<string, unknown>) || {},
+          undefined,
+          { mcp: mcpIdentityOf(liveToolUse.metadata?.mcp) },
+        )
       : null;
     const hasRenderableLiveTool = !!liveToolUse && !liveToolDisplay?.hidden;
 
     const showUserMessagePreview =
-      agentData?.lastMessageRole === 'user' &&
-      !!userFirstLine &&
-      !liveResponseLine &&
-      !hasRenderableLiveTool;
+      lastMessageRole === 'user' && !!userFirstLine && !liveResponseLine && !hasRenderableLiveTool;
 
     // While responding, only the live digest may serve as the report arm
     // (previous-turn summaries must never be the preview mid-turn,
     // monorepo#1327); idle agents fall back through digest → completion
     // report (prop, then metadata) → lastResponseSummary.
+    const digest = session?.digest || undefined;
     const effectiveCompletionReport = isLive
-      ? session?.digest || undefined
-      : agentData?.digest ||
+      ? digest
+      : digest ||
         completionReportFallback ||
-        agentData?.completionReport ||
+        (session?.metadata?.completionReport as string) ||
+        undefined ||
         lastResponseSummaryFallback;
-
-    const lastUserMsg = stripUserMessagePrefixes(agentData?.lastUserMessage ?? '');
 
     const preview = deriveAgentCardPreview({
       attentionRequest,
@@ -657,7 +781,7 @@ export const selectAgentPreview = store.createSelector(
       effectiveCompletionReport,
       lastResponse,
       lastToolUse,
-      lastUserMsg,
+      lastUserMsg: strippedUserMessage,
     });
 
     return preview ? { ...preview, isLive } : null;

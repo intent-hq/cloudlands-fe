@@ -3,9 +3,12 @@ import { store } from '../../store';
 import type { Collection } from '@themislib/themis/utils/collections/collection-utils';
 import type { ConnectionRecord, ConnectionWorkflow } from '../connections/connections-types';
 import type { GuestSessionRecord } from '../guest-sessions/guest-sessions-types';
+import { getActiveBackendId } from '../../utils/backend-storage-namespace';
 import { nextRailMachine } from '$shared/types/machine-rail';
 import { canRequestDeviceUpdate } from '$lib/utils/device-update-eligibility';
 import { connectionShellTintColor } from '$lib/utils/connection-accents';
+import { desktopView, type DesktopViewId } from '$shared/desktop-views';
+import type { MachineRailState } from '$shared/types/machine-rail';
 
 export type MachineRailItemStatus = 'connected' | 'connecting' | 'disconnected';
 
@@ -45,6 +48,37 @@ function isRailUpdateRunning(
 }
 
 /** Whether the machine rail setting is on: the window keeps one view per machine. */
+export const selectCustomViews = store.createSelector(
+  (state) => state.machineRail?.customViews === true,
+);
+function currentView(rail?: MachineRailState): DesktopViewId | undefined {
+  if (rail?.viewId !== undefined) return desktopView(rail.viewId).id;
+  if (rail?.bench !== undefined) return rail.bench ? 'bench' : 'default';
+  return undefined;
+}
+
+export const selectDesktopViewId = store.createSelector((state) => currentView(state.machineRail));
+export const selectInstalledViews = store.createSelector(
+  (state) => state.machineRail?.installedViews ?? [],
+);
+export const selectInstalledViewVersion = store.createSelector((state) => {
+  const rail = state.machineRail;
+  const installed = rail?.installedViews?.find((view) => view.id === rail.viewId);
+  return (
+    installed &&
+    JSON.stringify([
+      installed.repository,
+      installed.version,
+      installed.grants,
+      installed.developmentRevision,
+    ])
+  );
+});
+export const selectBenchView = store.createSelector((state) => {
+  const id = currentView(state.machineRail);
+  return id === undefined ? undefined : desktopView(id).shell === 'bench';
+});
+
 export const selectMachineRailEnabled = store.createSelector(
   // Optional chaining: partial test stores mount shell components without this slice.
   (state): boolean => state.machineRail?.enabled ?? false,
@@ -153,6 +187,17 @@ export const selectNextRailMachine = store.createSelector((state): string | null
   return nextRailMachine(rail.machineIds, rail.selectedId, isGuest) ?? '';
 });
 
+/**
+ * The machine after this renderer's in the window's rail, `null` when the
+ * window holds no other. The guest-offline overlay shows it instead of closing
+ * the window, which would drop every other host in the rail.
+ */
+export const selectOtherRailMachine = store.createSelector((state): string | null => {
+  const rail = state.machineRail;
+  if (!rail) return null;
+  return nextRailMachine(rail.machineIds, getActiveBackendId(state), () => false);
+});
+
 /** Guest hosts that can still be added to this window's rail. */
 export const selectMachineRailGuestCandidates = store.createSelector(
   (state): GuestSessionRecord[] => {
@@ -163,8 +208,14 @@ export const selectMachineRailGuestCandidates = store.createSelector(
 
 /** Whether this renderer's machine is the one the window shows (or is switching to). */
 export const selectIsRailMachineShown = store.createSelector((state): boolean => {
+  // Bench hides the rail controls but still switches native machine views.
   const { enabled, selectedId } = state.machineRail;
-  return !enabled || selectedId === '' || selectedId === state.connections.windowBackendId;
+  const workspaceSidebar = desktopView(currentView(state.machineRail)).sidebar === 'workspaces';
+  return (
+    (!enabled && !workspaceSidebar) ||
+    selectedId === '' ||
+    selectedId === state.connections.windowBackendId
+  );
 });
 
 /** What this renderer's machine paints under it as the frame's backdrop while it is shown. */
@@ -183,9 +234,10 @@ let lastBackdropInputs: RailBackdropInputs | null = null;
 /** {@link RailBackdropInputs}, the same object until one of them changes. */
 export const selectRailBackdropInputs = store.createSelector((state): RailBackdropInputs => {
   const record = getItem(state.connections.connections, state.connections.windowBackendId);
+  const workspaceSidebar = desktopView(currentView(state.machineRail)).sidebar === 'workspaces';
   const next: RailBackdropInputs = {
-    enabled: state.machineRail?.enabled ?? false,
-    tint: connectionShellTintColor(record?.accent, record?.isLocal ?? true),
+    enabled: (state.machineRail?.enabled ?? false) || workspaceSidebar,
+    tint: connectionShellTintColor(record?.accent, record?.isLocal ?? true, workspaceSidebar),
     opaque: !(state.userPreferences?.shellTransparencyEnabled ?? true),
     theme: `${state.theme?.name}:${state.theme?.activePresetId}:${state.theme?.hasCustomTheme}:${state.theme?.customThemeName ?? ''}:${state.userPreferences?.languagePreference ?? ''}`,
   };

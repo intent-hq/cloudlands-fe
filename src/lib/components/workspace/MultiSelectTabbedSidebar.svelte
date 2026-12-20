@@ -66,7 +66,10 @@
   import { selectGitRoots } from '$store/renderer/slices/git-roots/git-roots-selectors';
   import { constructPrUrl, legacyWorkspacePullRequest } from './sidebar/sidebar-changes-utils';
   import { selectReviewMonitors } from '$store/renderer/slices/pr-monitor/pr-monitor-selectors';
+  import { useDesktopView } from '$features/desktop-views/context';
   import { onMount, tick, untrack, type Snippet } from 'svelte';
+  import { conversationPanelId } from './conversation-panel';
+  const readView = useDesktopView();
   import { prefersReducedMotion } from '$lib/utils/reduced-motion';
   import { writable } from 'svelte/store';
   import SidebarActionIcon from './sidebar/SidebarActionIcon.svelte';
@@ -106,7 +109,10 @@
     selectNotesLoading,
   } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
   import { openWorkspaceDiff } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
-  import { createTerminalRequested } from '$store/renderer/slices/terminals/terminals-slice';
+  import {
+    createPanelTerminalRequested,
+    createTerminalRequested,
+  } from '$store/renderer/slices/terminals/terminals-slice';
   import {
     setMultiSelectSidebarSelectedTabs,
     setWorkspaceNoteExpanded,
@@ -378,11 +384,30 @@
   }
 
   function createBrowser() {
-    panelLayoutManager.openBrowserPanel();
+    const source = readView().adjacentTools ? conversationPanelId(panelLayoutId) : undefined;
+    if (!source) {
+      panelLayoutManager.openBrowserPanel();
+      return;
+    }
+    panelLayoutManager.openTabInAdjacentOrSplit(
+      {
+        type: 'browser',
+        title: m.layout_tabTypes_browser_title(),
+        browserUrl: 'about:blank',
+        closable: true,
+      },
+      source,
+      { allowDuplicate: true, force: true },
+    );
   }
 
   function createTerminal() {
-    appStore.dispatch(createTerminalRequested(workspaceId));
+    const source = readView().adjacentTools ? conversationPanelId(panelLayoutId) : undefined;
+    appStore.dispatch(
+      source
+        ? createPanelTerminalRequested(workspaceId, source, 'adjacent')
+        : createTerminalRequested(workspaceId),
+    );
   }
 
   const stagedChanges$ = selectStagedWorkingChanges(workspaceIdStore);
@@ -800,7 +825,7 @@
 <div
   bind:this={sidebarElement}
   class={cn(
-    'flex h-full min-w-0 flex-col overflow-hidden',
+    'flex h-full min-h-0 min-w-0 flex-col overflow-clip',
     panelOnly ? 'bg-transparent' : 'bg-sidebar',
     className,
   )}
@@ -819,8 +844,10 @@
   </div>
   <div
     class={cn(
-      'relative flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden',
-      !panelOnly && visibleTabIds.length > 1 ? 'overflow-y-auto' : 'overflow-y-hidden',
+      'relative flex min-h-0 min-w-0 flex-1 flex-col gap-2',
+      !panelOnly && visibleTabIds.length > 1
+        ? 'overflow-x-hidden overflow-y-auto'
+        : 'overflow-clip',
       !panelOnly && 'mx-3 mt-2 mb-3',
     )}
     data-sidebar-panels

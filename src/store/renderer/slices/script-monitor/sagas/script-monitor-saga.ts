@@ -171,7 +171,14 @@ export function* scriptMonitorSaga(): SagaGenerator<void> {
         const row = state.monitors.find((item) => item.monitorId === monitorId);
         if (!row) return;
         if (action === 'pane' || action === 'bottom') {
-          yield* call(openMonitoredScript, workspaceId, row.scriptId, row.scriptName, action);
+          yield* call(
+            openMonitoredScript,
+            workspaceId,
+            row.scriptId,
+            row.scriptName,
+            action,
+            row.agentId,
+          );
           return;
         }
         if (row.state !== 'active') return;

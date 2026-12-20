@@ -15,6 +15,10 @@
     readSkipIsolation,
     resolveSidebarRepositoryDefault,
   } from './initializer/sidebar-repository-default';
+  import {
+    type WorkspaceCheckoutPaths,
+    isOwnedOrDaemonManagedRepoPath,
+  } from './initializer/recent-repo-display';
   import { tick, untrack, onMount, onDestroy } from 'svelte';
   import {
     type InitialRepoInfo,
@@ -47,6 +51,7 @@
     workspaceInitializerGitCheckRequested,
     setCompactWorkspaceInitializerFormState,
     clearWorkspaceInitializerPendingGitHubPrefill,
+    clearWorkspaceInitializerPendingLinearPrefill,
     setWorkspaceInitializerLastSelectedRepo,
     workspaceInitializerDraftClearRequested,
     workspaceInitializerDraftFlushRequested,
@@ -66,6 +71,7 @@
     selectWorkspaceInitializerLastSubmittedAgent,
     selectWorkspaceInitializerAgentForRepo,
     selectWorkspaceInitializerPendingGitHubPrefill,
+    selectWorkspaceInitializerPendingLinearPrefill,
     selectWorkspaceInitializerRecentRepos,
     selectWorkspaceInitializerDefaultParentPath,
     selectWorkspaceInitializerDraftAuthority,
@@ -110,6 +116,8 @@
     faExclamationTriangle,
     faCodeBranch,
   } from '@fortawesome/free-solid-svg-icons';
+  import type { PromptDictationIssue } from '$features/hardware-console/voice/prompt-dictation-target';
+  import { selectPttInputSilent } from '$store/renderer/slices/hardware-console/hardware-console-selectors';
   import {
     selectPttRecording,
     selectVoiceTranscribing,
@@ -122,7 +130,6 @@
   } from '$features/hardware-console/voice/prompt-mic-controller';
   import { cancelActiveTranscription } from '$features/hardware-console/voice/transcription-cancellation';
   import type { PttContext } from '$features/hardware-console/voice/ptt-controller';
-  import { showVoiceSetupToast } from '$features/hardware-console/voice/voice-setup-toast';
   import { invoke } from '$lib/electron-bridge';
   import {
     enhancePrompt,
@@ -137,6 +144,7 @@
   import { fade, slide } from '$lib/motion';
   import Button from '../ui/button/button.svelte';
   import DictationStopButton from '$features/voice/components/DictationStopButton.svelte';
+  import DictationNotice from '$features/voice/components/DictationNotice.svelte';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import CreateButtonProgress from './initializer/CreateButtonProgress.svelte';
   import WorkspaceCreateButton from './initializer/WorkspaceCreateButton.svelte';
@@ -213,7 +221,7 @@
   import { store as appStore } from '$store/renderer/store';
   import { m } from '$shared/paraglide/messages.js';
   import { hasBlockingAttachments, type ContextItem } from '$lib/components/chat/input/context-api';
-  import { isRemoteBackend } from '$lib/components/chat/input/attachment-placement';
+  import { canUseHostFilePaths } from '$lib/components/chat/input/attachment-placement';
   import { splitDroppedItems } from '$lib/utils/drop-split';
   import {
     imageFilesToContextItems,
@@ -232,6 +240,7 @@
   } from './initializer/new-workspace-draft';
   import { deserializeDraftAttachments } from '$lib/components/chat/chat-draft-attachments';
   import { resolveGitHubPrefillSelection } from './initializer/github-prefill';
+  import { resolveLinearPrefillSelection } from './initializer/linear-prefill';
   import { createRepoCacheWarmer } from './initializer/warm-repo-cache';
   import { sourcePathForFile } from '$lib/in-app-file-inputs';
   import {
@@ -578,21 +587,24 @@
   const recentRepos$ = selectWorkspaceInitializerRecentRepos();
   const defaultParentPath$ = selectWorkspaceInitializerDefaultParentPath();
   const pendingGitHubPrefill$ = selectWorkspaceInitializerPendingGitHubPrefill();
+  const pendingLinearPrefill$ = selectWorkspaceInitializerPendingLinearPrefill();
 
+  const sidebarRepo = untrack(() =>
+    defaultToSidebarRepository &&
+    !initialRepo &&
+    !hasWorkspacePrefillData({ repositoryOnly: true }) &&
+    !$pendingGitHubPrefill$
+      ? selectHomeWorkspaceRepository.select(appStore.state)
+      : undefined,
+  );
   const savedState = untrack(() => {
     const saved = $compactFormState$;
-    if (
-      !defaultToSidebarRepository ||
-      initialRepo ||
-      hasWorkspacePrefillData({ repositoryOnly: true }) ||
-      $pendingGitHubPrefill$
-    )
-      return saved;
-    return resolveSidebarRepositoryDefault(
-      selectHomeWorkspaceRepository.select(appStore.state),
-      saved,
-    );
+    if (!sidebarRepo) return saved;
+    return resolveSidebarRepositoryDefault(sidebarRepo, saved);
   });
+  const sidebarClearedOwnedSelection = untrack(
+    () => !!sidebarRepo && savedState !== $compactFormState$ && !savedState?.repoPath,
+  );
   const savedAgentSettings = $compactFormState$ ?? $lastSubmittedAgent$;
 
   // Form state - initialize from saved state if available
@@ -1156,10 +1168,28 @@
     plainFolderPick = { path, kind: 'existing' };
   }
 
+  function isBlockedLocalRepoSelection(
+    type: string | undefined,
+    path: string | undefined,
+  ): boolean {
+    if ((type && type !== 'local') || !path) return false;
+    const workspaces: WorkspaceCheckoutPaths[] = [
+      ...(appStore.state?.workspace?.workspaces &&
+      typeof selectPlainFolderWorkspaceItems.select === 'function'
+        ? selectPlainFolderWorkspaceItems.select(appStore.state)
+        : []),
+      ...(sidebarRepo?.workspaces ?? []),
+    ];
+    return isOwnedOrDaemonManagedRepoPath(path, workspaces);
+  }
+
   $effect(() => {
     if (!$workspaceInitializerHydrated$ || didApplyHydratedCompactState) return;
     if ($compactFormState$) {
-      if (!repoPath) applyCompactFormState($compactFormState$);
+      const savedBlocked =
+        sidebarClearedOwnedSelection ||
+        isBlockedLocalRepoSelection($compactFormState$.repoType, $compactFormState$.repoPath);
+      if (!repoPath && !savedBlocked) applyCompactFormState($compactFormState$);
       else applyAgentSettings($compactFormState$);
     } else if ($lastSubmittedAgent$) {
       applyAgentSettings($lastSubmittedAgent$);
@@ -1245,27 +1275,36 @@
   $effect(() => {
     const lastSelectedRepo = $lastSelectedRepo$;
     const recentRepos = $recentRepos$;
+    const usableLastSelectedRepo =
+      !sidebarClearedOwnedSelection &&
+      lastSelectedRepo &&
+      !isBlockedLocalRepoSelection(lastSelectedRepo.type, lastSelectedRepo.path)
+        ? lastSelectedRepo
+        : null;
+    const usableRecentRepos = sidebarClearedOwnedSelection
+      ? []
+      : recentRepos.filter((repo) => !isBlockedLocalRepoSelection(repo.type, repo.path));
     const hydrationAction = getLastSelectedRepoHydrationAction({
       isHydrated: $workspaceInitializerHydrated$,
       alreadyHandled: didApplyHydratedLastSelectedRepo,
       hasPrefillData: hasInitialPrefillData,
       isFormPersistenceEnabled: debugConfig.get('enableFormPersistence'),
       currentRepoPath: repoType === 'gitlab' ? 'gitlab' : repoPath,
-      hasLastSelectedRepo: !!lastSelectedRepo,
-      recentRepos,
+      hasLastSelectedRepo: !!usableLastSelectedRepo,
+      recentRepos: usableRecentRepos,
       canCreateMember: $currentHostRole$ === 'member' && $canCreateWorkspace$,
     });
 
     if (hydrationAction === 'wait') return;
 
     didApplyHydratedLastSelectedRepo = true;
-    if (hydrationAction === 'restore' && lastSelectedRepo?.plainFolder) {
-      void restoreRememberedPlainFolder(lastSelectedRepo.path);
-    } else if (hydrationAction === 'restore' && lastSelectedRepo) {
-      applyLastSelectedRepo(lastSelectedRepo);
-    } else if (hydrationAction === 'restore-recent' && recentRepos.length > 0) {
+    if (hydrationAction === 'restore' && usableLastSelectedRepo?.plainFolder) {
+      void restoreRememberedPlainFolder(usableLastSelectedRepo.path);
+    } else if (hydrationAction === 'restore' && usableLastSelectedRepo) {
+      applyLastSelectedRepo(usableLastSelectedRepo);
+    } else if (hydrationAction === 'restore-recent' && usableRecentRepos.length > 0) {
       // Fall back to the most recently used repository
-      applyLastSelectedRepo(mapRecentRepoToSelection(recentRepos[0]));
+      applyLastSelectedRepo(mapRecentRepoToSelection(usableRecentRepos[0]));
     } else if (hydrationAction === 'create-member-default') {
       // Ordinary editable New selection, under the member's local default.
       // Workspace and agent IDs still come only from the daemon's create reply.
@@ -1732,6 +1771,30 @@
           if (autoFocus) richTextarea?.focus();
         } catch (err) {
           logger.error('Failed to apply GitHub prefill', err);
+        }
+      })();
+    }
+  });
+
+  // Apply a pending Linear issue prefill (set by a link action menu or default
+  // action): clear immediately, enrich via linear.getIssue (degrading to a
+  // minimal mention on failure), then insert the linear-issue context mention.
+  let linearPrefillGeneration = 0;
+  $effect(() => {
+    const prefill = $pendingLinearPrefill$;
+    if (prefill && richTextarea) {
+      appStore.dispatch(clearWorkspaceInitializerPendingLinearPrefill());
+      const generation = ++linearPrefillGeneration;
+      const isStale = () => generation !== linearPrefillGeneration;
+      void (async () => {
+        try {
+          const snapshot = $state.snapshot(prefill);
+          const selection = await resolveLinearPrefillSelection(snapshot);
+          if (isStale()) return;
+          handleIssueSelect(snapshot.identifier, selection);
+          if (autoFocus) richTextarea?.focus();
+        } catch (err) {
+          logger.error('Failed to apply Linear prefill', err);
         }
       })();
     }
@@ -3282,10 +3345,10 @@
 
     if (folderFiles.length > 0) {
       // Folders are path-only references — the agent reads them off the
-      // host filesystem, which a remote daemon cannot do. Any folder in the
-      // drop rejects the WHOLE drop when remote (files included). Mirrors
-      // OnboardingPromptStep's folder-drop behavior.
-      if (isRemoteBackend()) {
+      // host filesystem, which remote daemons and orchestrators cannot do.
+      // Any folder in the drop rejects the WHOLE drop when host paths are
+      // unavailable (files included). Mirrors OnboardingPromptStep's behavior.
+      if (!canUseHostFilePaths()) {
         notify.error(m.chat_richInput_folderDropRemote_error());
         return;
       }
@@ -3711,22 +3774,36 @@
   const micRecording = $derived($pttRecording$ && isPromptMicRecording());
   const micTranscribing = $derived($voiceTranscribing$);
 
+  // Dictation problems show inline: app toasts render under the modal scrim.
+  let micIssue = $state<PromptDictationIssue | null>(null);
+  const micInputSilent$ = selectPttInputSilent();
+  const micSilent = $derived(micRecording && $micInputSilent$);
   /** Dispatch + hint context for the shared PTT session API. */
   const micContext: PttContext = {
     dispatch: (action) => appStore.dispatch(action as { type: string }),
-    showHint: (message) => notify.info(message),
+    showHint: (message) => (micIssue = { message }),
   };
 
   function handleMicClick() {
     // No engine can transcribe (daemon selected, key missing, no OS
-    // fallback): surface the actionable setup toast instead of recording
+    // fallback): show the setup notice instead of recording
     // audio that could never be transcribed. A live recording is never
     // gated — its stop-click must always land.
     if (!micRecording && selectEffectiveVoiceEngine.select(appStore.state) === 'unavailable') {
-      showVoiceSetupToast();
+      micIssue = {
+        message:
+          appStore.state.voiceSettings?.provider === 'whisper'
+            ? m.hardwareConsole_voice_whisperModelMissing_error()
+            : m.hardwareConsole_voice_noKey_error(),
+        needsSettings: true,
+      };
       return;
     }
-    togglePromptMicRecording(micContext, { focus: () => richTextarea?.focusEnd() });
+    if (!micRecording) micIssue = null;
+    togglePromptMicRecording(micContext, {
+      focus: () => richTextarea?.focusEnd(),
+      onIssue: (issue) => (micIssue = issue),
+    });
   }
 
   function handleMicEscape(event: KeyboardEvent) {
@@ -3883,6 +3960,14 @@
               />
             {/each}
           </div>
+        {/if}
+
+        {#if isExpanded}
+          <DictationNotice
+            issue={micIssue}
+            silent={micSilent}
+            onDismiss={() => (micIssue = null)}
+          />
         {/if}
 
         {#if isExpanded}

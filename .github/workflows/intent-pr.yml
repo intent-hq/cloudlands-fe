@@ -951,7 +951,14 @@ jobs:
         run: pnpm run check
       # `type-check` also covers main, but "Build main process" below compiles
       # tsconfig.main.json anyway; checking it here would add ~100 s for nothing.
+      # Measured with --extendedDiagnostics on the ~8.4k-file renderer program:
+      # ~4.47 GiB memory used, ~4,858 MiB peak RSS — over the job-wide 4 GB cap.
+      # Give this step the same 8192 MB headroom as "Svelte check" above; other
+      # steps keep the job cap. scripts/type-check.test.ts pins this to
+      # RENDERER_TSC_HEAP_MB so local and CI stay in sync.
       - name: Type check (renderer)
+        env:
+          NODE_OPTIONS: '--max-old-space-size=8192'
         run: pnpm run type-check:renderer
       - name: Type check (preload)
         run: pnpm exec tsc --noEmit -p tsconfig.preload.json

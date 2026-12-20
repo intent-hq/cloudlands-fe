@@ -94,7 +94,12 @@ function* newerPageWorker(
     const page: CondensedTimelinePage = yield* call(
       [appClient.agents, appClient.agents.getCondensedTimeline],
       agentId,
-      { workspaceId, limit: DEFAULT_TIMELINE_PAGE_LIMIT, nextToken: requestToken },
+      {
+        workspaceId,
+        limit: DEFAULT_TIMELINE_PAGE_LIMIT,
+        nextToken: requestToken,
+        includeInProgress: true,
+      },
     );
     if (yield* call(isAgentDeletionPending, agentId)) {
       yield* put(
@@ -118,23 +123,26 @@ function* returnToTailWorker(
   const [workspaceId, agentId] = action.payload;
   if (yield* call(isAgentDeletionPending, agentId)) return;
   const current = yield* selectCondensedTimelineAgentState.effect(agentId);
-  if (current.fetchingSeek) return;
+  if (current.fetchingSeek && current.activeSeekId?.startsWith('tail:')) return;
   const requestEpoch = current.discardEpoch;
-  yield* put(condensedTimelineSeekStarted(agentId));
+  const requestId = `tail:${crypto.randomUUID()}`;
+  yield* put(condensedTimelineSeekStarted(agentId, requestId));
   try {
     const page: CondensedTimelinePage = yield* call(
       [appClient.agents, appClient.agents.getCondensedTimeline],
       agentId,
       { workspaceId, limit: DEFAULT_TIMELINE_PAGE_LIMIT, includeInProgress: true },
     );
+    const latest = yield* selectCondensedTimelineAgentState.effect(agentId);
+    if (latest.activeSeekId !== requestId) return;
     if (yield* call(isAgentDeletionPending, agentId)) {
-      yield* put(condensedTimelineSeekSettled(agentId, null, requestEpoch));
+      yield* put(condensedTimelineSeekSettled(agentId, null, requestEpoch, requestId));
       return;
     }
-    yield* put(condensedTimelineSeekSettled(agentId, page, requestEpoch));
+    yield* put(condensedTimelineSeekSettled(agentId, page, requestEpoch, requestId));
   } catch (error) {
     logger.error('Failed to return condensed timeline to live tail', error);
-    yield* put(condensedTimelineSeekSettled(agentId, null, requestEpoch));
+    yield* put(condensedTimelineSeekSettled(agentId, null, requestEpoch, requestId));
   }
 }
 

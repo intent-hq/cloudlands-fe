@@ -31,6 +31,7 @@ export const preview = definePreview<ComponentProps<typeof ProfileRemoteToggle>>
     off: {
       props: { rows: [row('GOOGLE_APPLICATION_CREDENTIALS', '~/gcp/key.json')], checked: false },
     },
+    'no-env': { props: { rows: [], checked: true } },
     'account-folder': { props: { rows: [row('CODEX_HOME', '~/.codex-second')], checked: true } },
   },
 });

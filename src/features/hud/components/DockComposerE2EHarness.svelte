@@ -185,6 +185,7 @@
       recordingCompletionFixture,
     );
     const calls: ConversationWireCall[] = [];
+    // eslint-disable-next-line intent/no-component-async-data-fetch -- CT harness installs the synthetic conversation wire mock bridge
     const fixture = setupConversationWire((call) => calls.push(call), {
       initialDraft: legacyPickDraft ? createLegacyDraft() : undefined,
       nativePlacement: nativePlacementFixture,

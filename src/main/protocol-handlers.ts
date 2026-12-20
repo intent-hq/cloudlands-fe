@@ -21,8 +21,38 @@ import { ANY_HOST } from '../features/system/main/window-workspace-tracking';
 import { LOCAL_CONNECTION_ID } from '../shared/types/connections';
 import { JsonRpcError } from '../features/backend/main/json-rpc-errors';
 import type { JsonRpcClient } from '../features/backend/main/json-rpc-client';
-import { requestRouted } from '../features/backend/main/transfer-connections';
+import {
+  requestRouted,
+  shouldUseTransferConnection,
+  withTransferConnection,
+} from '../features/backend/main/transfer-connections';
 import { createVideoPreview } from './utils/video-preview';
+import { WorkspaceMediaCache, type WorkspaceMediaCacheKey } from './utils/workspace-media-cache';
+
+let mediaCache: WorkspaceMediaCache | null = null;
+let customMediaCache: WorkspaceMediaCache | null | undefined = undefined;
+
+/** @internal Test seam: inject an isolated disk cache or disable caching (`null`). */
+export function setWorkspaceMediaCacheForTests(
+  cache: WorkspaceMediaCache | null | undefined,
+): void {
+  customMediaCache = cache;
+  mediaCache = null;
+}
+
+function getWorkspaceMediaCache(): WorkspaceMediaCache | null {
+  if (customMediaCache !== undefined) return customMediaCache;
+  if (mediaCache) return mediaCache;
+  if (typeof app?.getPath !== 'function') return null;
+  try {
+    mediaCache = new WorkspaceMediaCache({
+      dir: path.join(app.getPath('userData'), 'cache', 'workspace-media'),
+    });
+    return mediaCache;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Bounded retry while no hosting window is known yet: the window→workspace
@@ -46,14 +76,28 @@ const WORKSPACE_BACKEND_RESOLUTION_RETRY_MS = 200;
  * one; a stamped named backend without a live pooled client fails closed.
  * See `./utils/workspace-backend-client`.
  */
+let backendDepsPromise: Promise<
+  [
+    typeof import('../features/backend/main/backend.ipc'),
+    typeof import('../features/system/main/system.ipc'),
+  ]
+> | null = null;
+
+function loadBackendDeps() {
+  if (!backendDepsPromise) {
+    backendDepsPromise = Promise.all([
+      import('../features/backend/main/backend.ipc'),
+      import('../features/system/main/system.ipc'),
+    ]);
+  }
+  return backendDepsPromise;
+}
+
 async function backendClientForWorkspace(workspaceId: string, backendIdHint: string | null) {
   const [
     { getBackendClient, getBackendClientForConnection },
     { getBackendIdForRendererKey, getRendererKeysForWorkspace },
-  ] = await Promise.all([
-    import('../features/backend/main/backend.ipc'),
-    import('../features/system/main/system.ipc'),
-  ]);
+  ] = await loadBackendDeps();
   const resolution = await resolveWorkspaceBackendClientWithRetry(
     workspaceId,
     {
@@ -441,52 +485,119 @@ export function setupWorkspaceAssetProtocolHandler() {
         return new Response('Asset not found', { status: 404 });
       }
       let client = resolved.client;
-      const readWindow = (offset: number, length: number) =>
-        requestRouted<WorkspaceFileChunk & { mimeType: string }>(
-          client,
-          'note.readAssetChunk',
-          { workspaceId, asset: assetId, offset, length },
-          undefined,
-          backendId ?? LOCAL_CONNECTION_ID,
-        );
-      const openAsset = async () => {
-        // Even a capped note.readAsset can materialize the entire video on the daemon.
-        if (/\.(mp4|webm)$/i.test(assetId)) {
-          try {
-            request.signal.throwIfAborted();
-            return await readWindow(0, 1);
-          } catch (error) {
-            if (!(error instanceof JsonRpcError) || error.rpcCode !== -32601) throw error;
+      const cache = getWorkspaceMediaCache();
+      const isVideoAssetId = /\.(mp4|webm)$/i.test(assetId);
+      const buildAssetHeaders = (mimeType: string, isVideo: boolean, size: number) => ({
+        ...corsHeaders,
+        'Content-Type': mimeType,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'Cache-Control': 'max-age=31536000, immutable', // Immutable saved asset bytes.
+        ...(isVideo ? { 'Accept-Ranges': 'bytes', 'Content-Length': String(size) } : {}),
+      });
+      const readWindowFor =
+        (targetClient: JsonRpcClient, targetBackendId: string) =>
+        (offset: number, length: number) =>
+          requestRouted<WorkspaceFileChunk & { mimeType: string }>(
+            targetClient,
+            'note.readAssetChunk',
+            { workspaceId, asset: assetId, offset, length },
+            undefined,
+            targetBackendId,
+          );
+      const loadAssetForBackend = async (targetClient: JsonRpcClient, targetBackendId: string) => {
+        const cacheKey: WorkspaceMediaCacheKey | null =
+          cache && !isVideoAssetId
+            ? { backendId: targetBackendId, workspaceId, itemKey: assetId }
+            : null;
+        const fetchFromSingleBackend = async () => {
+          if (cache && cacheKey) {
+            const hit = await cache.get(cacheKey);
+            if (hit) {
+              if (ALLOWED_WORKSPACE_ASSET_IMAGE_MIME_TYPES.has(hit.mimeType)) {
+                return {
+                  unsupported: false as const,
+                  normalizedMime: hit.mimeType,
+                  isVideo: false,
+                  bytes: hit.bytes,
+                  size: hit.bytes.byteLength,
+                };
+              }
+              await cache.delete(cacheKey);
+            }
           }
-        }
-        return client.request('note.readAsset', {
-          workspaceId,
-          asset: assetId,
-          maxBytes: ASSET_READ_MAX_BYTES,
-        }) as Promise<ReadAssetResult>;
+          let result: (WorkspaceFileChunk & { mimeType: string }) | ReadAssetResult;
+          if (isVideoAssetId) {
+            try {
+              request.signal.throwIfAborted();
+              result = await readWindowFor(targetClient, targetBackendId)(0, 1);
+            } catch (error) {
+              if (!(error instanceof JsonRpcError) || error.rpcCode !== -32601) throw error;
+              result = (await targetClient.request('note.readAsset', {
+                workspaceId,
+                asset: assetId,
+                maxBytes: ASSET_READ_MAX_BYTES,
+              })) as ReadAssetResult;
+            }
+          } else {
+            result = (await targetClient.request('note.readAsset', {
+              workspaceId,
+              asset: assetId,
+              maxBytes: ASSET_READ_MAX_BYTES,
+            })) as ReadAssetResult;
+          }
+          // Only safe raster images and browser-safe video formats may be served
+          // over `workspace-asset://`; PDFs, HTML, SVG, text, and binary downloads
+          // are read through `note.readAssetChunk` RPC so active documents never
+          // execute on a privileged protocol.
+          const normalizedMime =
+            typeof result.mimeType === 'string' ? result.mimeType.trim().toLowerCase() : '';
+          if (!ALLOWED_WORKSPACE_ASSET_MIME_TYPES.has(normalizedMime)) {
+            return { unsupported: true as const };
+          }
+          const isVideo = normalizedMime === 'video/mp4' || normalizedMime === 'video/webm';
+          if ('size' in result && !isVideo)
+            return { unsupported: true as const, emptyBody: true as const };
+          const bytes =
+            'size' in result
+              ? null
+              : result.truncated === true
+                ? await readAssetChunks(targetClient, workspaceId, assetId, targetBackendId)
+                : new Uint8Array(Buffer.from(result.data, 'base64'));
+          const size = 'size' in result ? result.size : bytes!.length;
+          if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid asset size');
+          if (
+            cache &&
+            cacheKey &&
+            bytes &&
+            ALLOWED_WORKSPACE_ASSET_IMAGE_MIME_TYPES.has(normalizedMime)
+          ) {
+            await cache.set(cacheKey, { mimeType: normalizedMime, bytes });
+          }
+          return { unsupported: false as const, normalizedMime, isVideo, bytes, size };
+        };
+        return cache && cacheKey
+          ? cache.dedupe(cacheKey, fetchFromSingleBackend, request.signal)
+          : fetchFromSingleBackend();
       };
-      let result: Awaited<ReturnType<typeof openAsset>>;
+      let fetched: Awaited<ReturnType<typeof loadAssetForBackend>>;
       try {
-        result = await openAsset();
+        fetched = await loadAssetForBackend(client, backendId ?? LOCAL_CONNECTION_ID);
       } catch (error) {
         // Wrong-stamp heal: the resolved backend does not know the workspace —
         // retry once from the positively confirmed owner (or rethrow → 404).
-        // A hinted request names its backend authoritatively: no probe.
+        // Kept strictly outside `cache.dedupe` so hinted and unhinted requests
+        // never share a cross-backend rescue and rescued reads still hit cache.
         if (backendIdHint !== null) throw error;
         const rescued = await rescueBackendAfterWorkspaceUnknown(workspaceId, backendId, error);
         if (!rescued) throw error;
         backendId = rescued.backendId;
         fallback = 'ownership-probe';
         client = rescued.client;
-        result = await openAsset();
+        fetched = await loadAssetForBackend(client, backendId);
       }
-      // Only safe raster images and browser-safe video formats may be served
-      // over `workspace-asset://`; PDFs, HTML, SVG, text, and binary downloads
-      // are read through `note.readAssetChunk` RPC so active documents never
-      // execute on a privileged protocol.
-      const normalizedMime =
-        typeof result.mimeType === 'string' ? result.mimeType.trim().toLowerCase() : '';
-      if (!ALLOWED_WORKSPACE_ASSET_MIME_TYPES.has(normalizedMime)) {
+      if (fetched.unsupported) {
+        if (fetched.emptyBody) return new Response(null, { status: 415 });
         // i18n-ignore (internal protocol response body)
         return new Response('Unsupported media type', {
           status: 415,
@@ -496,28 +607,13 @@ export function setupWorkspaceAssetProtocolHandler() {
           },
         });
       }
-      const isVideo = normalizedMime === 'video/mp4' || normalizedMime === 'video/webm';
-      if ('size' in result && !isVideo) return new Response(null, { status: 415 });
-      const bytes =
-        'size' in result
-          ? null
-          : result.truncated === true
-            ? await readAssetChunks(client, workspaceId, assetId, backendId ?? LOCAL_CONNECTION_ID)
-            : new Uint8Array(Buffer.from(result.data, 'base64'));
-      const size = 'size' in result ? result.size : bytes!.length;
-      if (!Number.isSafeInteger(size) || size < 0) throw new Error('Invalid asset size');
+      const { normalizedMime, isVideo, bytes, size } = fetched;
+      const readWindow = readWindowFor(client, backendId ?? LOCAL_CONNECTION_ID);
       const body = (start: number, end: number) =>
         bytes
           ? bytes.subarray(start, end)
           : streamVideo(readWindow, request.signal, size, start, end);
-      const headers = {
-        ...corsHeaders,
-        'Content-Type': normalizedMime,
-        'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "default-src 'none'; sandbox",
-        'Cache-Control': 'max-age=31536000', // Immutable saved asset bytes.
-        ...(isVideo ? { 'Accept-Ranges': 'bytes', 'Content-Length': String(size) } : {}),
-      };
+      const headers = buildAssetHeaders(normalizedMime, isVideo, size);
       if (request.method === 'HEAD') return new Response(null, { headers });
       const rangeHeader = isVideo ? request.headers.get('range') : null;
       if (rangeHeader !== null) {
@@ -573,11 +669,15 @@ const ASSET_READ_MAX_BYTES = 480_000;
  * `workspace-file://` so active formats (`text/html`, `image/svg+xml`,
  * `application/xhtml+xml`) are never served directly on the scheme.
  */
-const ALLOWED_WORKSPACE_ASSET_MIME_TYPES = new Set([
+const ALLOWED_WORKSPACE_ASSET_IMAGE_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
   'image/gif',
   'image/webp',
+]);
+
+const ALLOWED_WORKSPACE_ASSET_MIME_TYPES = new Set([
+  ...ALLOWED_WORKSPACE_ASSET_IMAGE_MIME_TYPES,
   'video/mp4',
   'video/webm',
 ]);
@@ -632,28 +732,51 @@ async function readAssetChunks(
   assetId: string,
   backendId: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const parts: Buffer[] = [];
-  let offset = 0;
-  for (;;) {
-    const chunk = await requestRouted<WorkspaceFileChunk>(
-      client,
-      'note.readAssetChunk',
-      { workspaceId, asset: assetId, offset, length: WORKSPACE_FILE_CHUNK_BYTES },
-      undefined,
+  const readAll = async (
+    requestChunk: (offset: number) => Promise<WorkspaceFileChunk>,
+  ): Promise<Uint8Array<ArrayBuffer>> => {
+    const parts: Buffer[] = [];
+    let offset = 0;
+    for (;;) {
+      const chunk = await requestChunk(offset);
+      const buffer = Buffer.from(chunk.content, 'base64');
+      if (buffer.length !== chunk.bytesRead) {
+        throw new Error(
+          `note.readAssetChunk content/bytesRead mismatch (${buffer.length} vs ${chunk.bytesRead})`,
+        );
+      }
+      if (chunk.size > WORKSPACE_FILE_MAX_BYTES) throw new Error('Asset too large');
+      parts.push(buffer);
+      offset += buffer.length;
+      if (buffer.length < WORKSPACE_FILE_CHUNK_BYTES || offset >= chunk.size) break;
+    }
+    return new Uint8Array(Buffer.concat(parts));
+  };
+
+  const config = client.getConfig();
+  if (shouldUseTransferConnection('note.readAssetChunk', config)) {
+    return withTransferConnection(
+      config,
+      (connection) =>
+        readAll((offset) =>
+          connection.request<WorkspaceFileChunk>('note.readAssetChunk', {
+            workspaceId,
+            asset: assetId,
+            offset,
+            length: WORKSPACE_FILE_CHUNK_BYTES,
+          }),
+        ),
       backendId,
     );
-    const buffer = Buffer.from(chunk.content, 'base64');
-    if (buffer.length !== chunk.bytesRead) {
-      throw new Error(
-        `note.readAssetChunk content/bytesRead mismatch (${buffer.length} vs ${chunk.bytesRead})`,
-      );
-    }
-    if (chunk.size > WORKSPACE_FILE_MAX_BYTES) throw new Error('Asset too large');
-    parts.push(buffer);
-    offset += buffer.length;
-    if (buffer.length < WORKSPACE_FILE_CHUNK_BYTES || offset >= chunk.size) break;
   }
-  return new Uint8Array(Buffer.concat(parts));
+  return readAll((offset) =>
+    client.request<WorkspaceFileChunk>('note.readAssetChunk', {
+      workspaceId,
+      asset: assetId,
+      offset,
+      length: WORKSPACE_FILE_CHUNK_BYTES,
+    }),
+  );
 }
 
 /** Refuse workspace media beyond this size, including ranged video requests. */

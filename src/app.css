@@ -323,6 +323,17 @@ textarea::placeholder {
   }
 }
 
+/* containSelection: a drag selection stays inside the region it started in. */
+:root[data-selection-contained] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:root[data-selection-contained] [data-selection-scope-active] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 [data-slot='scroll-area-scrollbar'] {
   position: absolute;
   z-index: 20;

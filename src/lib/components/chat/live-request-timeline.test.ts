@@ -3,8 +3,11 @@ import type { AgentMessage } from '$shared/types';
 import {
   classifyUpdateReply,
   groupLiveRequestSections,
+  hasLiveRequestTimelineWorkingIndicator,
+  isMessageRenderedInlineInLiveTimeline,
   isTimelineRequestMessage,
   projectLiveRequestTimeline,
+  resolveLivePeekTail,
   surfaceUpdateReplies,
   type LiveRequestTimelineEntry,
 } from './live-request-timeline';
@@ -867,5 +870,432 @@ describe('surfacing update replies', () => {
       'updates:w1(r1),lineage-1^',
       'surfaced:returned,r2',
     ]);
+  });
+});
+
+describe('resolveLivePeekTail', () => {
+  const daemonUpdatesEntry = (
+    overrides: Partial<
+      NonNullable<Extract<LiveRequestTimelineEntry, { kind: 'updates' }>['daemonGroup']>['item']
+    > = {},
+  ): Extract<LiveRequestTimelineEntry, { kind: 'updates' }> => ({
+    kind: 'updates',
+    id: 'updates-daemon-1',
+    sections: [],
+    daemonGroup: {
+      item: {
+        kind: 'updates',
+        id: 'updates-daemon-1',
+        startSeq: 3,
+        endSeq: 6,
+        totalSectionCount: 2,
+        visibleUpdateCount: 2,
+        failureCount: 0,
+        recentSenders: [
+          { kind: 'agent', label: 'iOS app core', count: 1 },
+          { kind: 'pr', label: 'panghy/lull #166', count: 1 },
+        ],
+        otherSenderCount: 0,
+        firstTimestamp: '2026-12-15T07:00:00Z',
+        lastTimestamp: '2026-12-15T07:02:00Z',
+        surfacedSectionIds: ['update-pr166'],
+        ...overrides,
+      },
+      sectionMessagesByKey: {},
+    },
+  });
+
+  const surfacedReplyEntry = (
+    id: string,
+    surfacedFrom: string,
+    msgId: string,
+  ): Extract<LiveRequestTimelineEntry, { kind: 'reply' }> => ({
+    kind: 'reply',
+    id,
+    input: null,
+    messages: [message(msgId, 'assistant')],
+    surfacedFrom,
+  });
+
+  it('moves a daemon liveSection below following surfaced replies of the same updates group', () => {
+    const liveMsg = { ...message('live-duo', 'assistant'), isStreaming: true };
+    const updates = daemonUpdatesEntry({
+      liveSection: {
+        id: 'update-duo',
+        inputMessageId: 'u-duo',
+        startSeq: 5,
+        endSeq: 6,
+        sender: { kind: 'agent', label: 'iOS app core' },
+        message: liveMsg,
+      },
+    });
+    const surfaced = surfacedReplyEntry('surfaced-update-pr166', 'update-pr166', 'm-pr166');
+    const entries: LiveRequestTimelineEntry[] = [updates, surfaced];
+
+    const tail = resolveLivePeekTail(entries, { isStreaming: true, liveTail: updates });
+    expect(tail).toEqual({
+      kind: 'daemon',
+      rowId: 'updates-daemon-1',
+      afterEntry: surfaced,
+      sectionId: 'update-duo',
+      replyId: 'surfaced-update-duo',
+      messages: [liveMsg],
+      senderLabel: 'iOS app core',
+    });
+  });
+
+  it('keeps a daemon liveSection inside its updates row when no surfaced reply follows it', () => {
+    const liveMsg = { ...message('live-duo', 'assistant'), isStreaming: true };
+    const updates = daemonUpdatesEntry({
+      surfacedSectionIds: [],
+      liveSection: {
+        id: 'update-duo',
+        inputMessageId: 'u-duo',
+        startSeq: 5,
+        endSeq: 6,
+        sender: { kind: 'agent', label: 'iOS app core' },
+        message: liveMsg,
+      },
+    });
+    expect(resolveLivePeekTail([updates], { isStreaming: true, liveTail: updates })).toBeNull();
+  });
+
+  it('shows a pending daemon live tail after surfaced replies before the first streaming chunk arrives', () => {
+    const updates = daemonUpdatesEntry({
+      totalSectionCount: 2,
+      surfacedSectionIds: ['update-pr166'],
+    });
+    const surfaced = surfacedReplyEntry('surfaced-update-pr166', 'update-pr166', 'm-pr166');
+    const tail = resolveLivePeekTail([updates, surfaced], {
+      isStreaming: true,
+      liveTail: updates,
+    });
+    expect(tail).toMatchObject({
+      kind: 'daemon',
+      rowId: 'updates-daemon-1',
+      afterEntry: surfaced,
+      messages: [],
+      senderLabel: 'iOS app core',
+    });
+
+    // Once a provisional direct reply is already appended after surfaced replies, liveTail is that
+    // reply rather than the updates row, so no duplicate tail is created.
+    const provisional: Extract<LiveRequestTimelineEntry, { kind: 'reply' }> = {
+      kind: 'reply',
+      id: 'reply-live',
+      input: null,
+      messages: [{ ...message('live-duo', 'assistant'), isStreaming: true }],
+      isStreaming: true,
+    };
+    expect(
+      resolveLivePeekTail([updates, surfaced, provisional], {
+        isStreaming: true,
+        liveTail: provisional,
+      }),
+    ).toBeNull();
+  });
+
+  it('places a client-projected streaming update after its group surfaced reply', () => {
+    const entries = surfaceUpdateReplies(
+      projectLiveRequestTimeline([
+        human('u1'),
+        message('a1', 'assistant'),
+        wake('w1'),
+        {
+          ...message('r1', 'assistant'),
+          contentBlocks: [{ type: 'text', text: 'Merged #166.' }],
+        },
+        wake('w2'),
+        {
+          ...message('r2', 'assistant'),
+          isStreaming: true,
+          contentBlocks: [{ type: 'text', text: 'Checking Duo layout...' }],
+        },
+      ]),
+      { streaming: true },
+    );
+    const updates = entries.find((e) => e.kind === 'updates')!;
+    const surfaced = entries.find((e) => e.kind === 'reply' && e.surfacedFrom)!;
+    const tail = resolveLivePeekTail(entries, {
+      isStreaming: true,
+      liveTail: updates,
+      streamingUpdateId: 'update-w2',
+    });
+    expect(tail).toMatchObject({
+      kind: 'client',
+      rowId: updates.id,
+      afterEntry: surfaced,
+    });
+    if (tail?.kind === 'client') {
+      expect(tail.section.id).toBe('update-w2');
+    }
+  });
+});
+
+describe('hasLiveRequestTimelineWorkingIndicator', () => {
+  it('returns false when streaming is off', () => {
+    const req: LiveRequestTimelineEntry = {
+      kind: 'request',
+      id: 'req-1',
+      message: human('u1'),
+    };
+    expect(hasLiveRequestTimelineWorkingIndicator([req], { isStreaming: false })).toBe(false);
+  });
+
+  it('returns false for a daemon-condensed surfaced update reply tail with no live section', () => {
+    const updates: LiveRequestTimelineEntry = {
+      kind: 'updates',
+      id: 'updates-1',
+      sections: [],
+      daemonGroup: {
+        item: {
+          kind: 'updates',
+          id: 'updates-1',
+          startSeq: 2,
+          endSeq: 3,
+          totalSectionCount: 1,
+          visibleUpdateCount: 1,
+          failureCount: 0,
+          recentSenders: [{ kind: 'agent', label: 'Monetization Developer', count: 1 }],
+          otherSenderCount: 0,
+          firstTimestamp: '2026-11-06T00:00:02Z',
+          lastTimestamp: '2026-11-06T00:00:03Z',
+          surfacedSectionIds: ['sec-1'],
+        },
+        sectionMessagesByKey: {},
+      },
+    };
+    const surfaced: LiveRequestTimelineEntry = {
+      kind: 'reply',
+      id: 'surfaced-sec-1',
+      input: null,
+      messages: [message('a-surfaced', 'assistant')],
+      surfacedFrom: 'sec-1',
+    };
+    expect(
+      hasLiveRequestTimelineWorkingIndicator([updates, surfaced], {
+        isStreaming: true,
+        liveMessageId: 'a-surfaced',
+      }),
+    ).toBe(false);
+  });
+
+  it('returns true when a request or pendingInput updates row owns a pending reply', () => {
+    const req: LiveRequestTimelineEntry = {
+      kind: 'request',
+      id: 'req-new',
+      message: human('u-new'),
+    };
+    expect(hasLiveRequestTimelineWorkingIndicator([req], { isStreaming: true })).toBe(true);
+
+    const updatesWithPending: LiveRequestTimelineEntry = {
+      kind: 'updates',
+      id: 'updates-pending',
+      sections: [],
+      pendingInput: human('u-pending'),
+      daemonGroup: {
+        item: {
+          kind: 'updates',
+          id: 'updates-pending',
+          startSeq: 2,
+          endSeq: 3,
+          totalSectionCount: 1,
+          visibleUpdateCount: 1,
+          failureCount: 0,
+          recentSenders: [{ kind: 'agent', label: 'Builder', count: 1 }],
+          otherSenderCount: 0,
+          firstTimestamp: '2026-11-06T00:00:02Z',
+          lastTimestamp: '2026-11-06T00:00:03Z',
+          pendingInputMessageId: 'u-pending',
+        },
+        sectionMessagesByKey: {},
+      },
+    };
+    expect(
+      hasLiveRequestTimelineWorkingIndicator([updatesWithPending], { isStreaming: true }),
+    ).toBe(true);
+  });
+
+  it('returns true when a daemon updates row carries liveSection or pending unsurfaced section', () => {
+    const updatesWithLive: LiveRequestTimelineEntry = {
+      kind: 'updates',
+      id: 'updates-live',
+      sections: [],
+      daemonGroup: {
+        item: {
+          kind: 'updates',
+          id: 'updates-live',
+          startSeq: 2,
+          endSeq: 4,
+          totalSectionCount: 2,
+          visibleUpdateCount: 2,
+          failureCount: 0,
+          recentSenders: [{ kind: 'agent', label: 'Builder', count: 2 }],
+          otherSenderCount: 0,
+          firstTimestamp: '2026-11-06T00:00:02Z',
+          lastTimestamp: '2026-11-06T00:00:04Z',
+          surfacedSectionIds: ['sec-1'],
+          liveSection: {
+            id: 'sec-2',
+            inputMessageId: 'w-2',
+            startSeq: 4,
+            endSeq: 4,
+            sender: { kind: 'agent', label: 'Builder' },
+            message: { ...message('a-live', 'assistant'), isStreaming: true },
+          },
+        },
+        sectionMessagesByKey: {},
+      },
+    };
+    expect(hasLiveRequestTimelineWorkingIndicator([updatesWithLive], { isStreaming: true })).toBe(
+      true,
+    );
+
+    const updatesWithUnshownSection: LiveRequestTimelineEntry = {
+      kind: 'updates',
+      id: 'updates-pending-peek',
+      sections: [],
+      daemonGroup: {
+        item: {
+          kind: 'updates',
+          id: 'updates-pending-peek',
+          startSeq: 2,
+          endSeq: 4,
+          totalSectionCount: 2,
+          visibleUpdateCount: 2,
+          failureCount: 0,
+          recentSenders: [{ kind: 'agent', label: 'Builder', count: 2 }],
+          otherSenderCount: 0,
+          firstTimestamp: '2026-11-06T00:00:02Z',
+          lastTimestamp: '2026-11-06T00:00:04Z',
+          surfacedSectionIds: ['sec-1'],
+        },
+        sectionMessagesByKey: {},
+      },
+    };
+    const surfaced: LiveRequestTimelineEntry = {
+      kind: 'reply',
+      id: 'surfaced-sec-1',
+      input: null,
+      messages: [message('a-surfaced', 'assistant')],
+      surfacedFrom: 'sec-1',
+    };
+    expect(
+      hasLiveRequestTimelineWorkingIndicator([updatesWithUnshownSection, surfaced], {
+        isStreaming: true,
+      }),
+    ).toBe(true);
+  });
+
+  it('tracks live direct reply streaming and rejects settled unrelated replies or bare notices', () => {
+    const settledReply: LiveRequestTimelineEntry = {
+      kind: 'reply',
+      id: 'reply-old',
+      input: human('u1'),
+      messages: [message('a-old', 'assistant')],
+    };
+    expect(
+      hasLiveRequestTimelineWorkingIndicator([settledReply], {
+        isStreaming: true,
+        liveMessageId: 'a-other',
+      }),
+    ).toBe(false);
+    expect(
+      hasLiveRequestTimelineWorkingIndicator([settledReply], {
+        isStreaming: true,
+        liveMessageId: 'a-old',
+      }),
+    ).toBe(true);
+
+    const streamingReply: LiveRequestTimelineEntry = {
+      kind: 'reply',
+      id: 'reply-live',
+      input: human('u2'),
+      messages: [{ ...message('a-live', 'assistant'), isStreaming: true }],
+      isStreaming: true,
+    };
+    expect(hasLiveRequestTimelineWorkingIndicator([streamingReply], { isStreaming: true })).toBe(
+      true,
+    );
+
+    const notice: LiveRequestTimelineEntry = {
+      kind: 'notice',
+      id: 'notice-1',
+      message: message('n1', 'system'),
+    };
+    expect(hasLiveRequestTimelineWorkingIndicator([notice], { isStreaming: true })).toBe(false);
+  });
+});
+
+describe('isMessageRenderedInlineInLiveTimeline', () => {
+  it('returns true only when the message mounts directly in a non-tool top-level entry', () => {
+    const entries: LiveRequestTimelineEntry[] = [
+      { kind: 'request', id: 'req-u1', message: human('u1') },
+      {
+        kind: 'reply',
+        id: 'reply-a1',
+        input: human('u1'),
+        messages: [message('tool-1', 'tool'), message('a1', 'assistant')],
+      },
+      {
+        kind: 'reply',
+        id: 'surfaced-sec-1',
+        input: wake('w1'),
+        messages: [message('a-surfaced', 'assistant')],
+        surfacedFrom: 'sec-1',
+      },
+      { kind: 'notice', id: 'notice-1', message: message('n1', 'system') },
+    ];
+
+    expect(isMessageRenderedInlineInLiveTimeline(entries, 'a1')).toBe(true);
+    expect(isMessageRenderedInlineInLiveTimeline(entries, 'a-surfaced')).toBe(true);
+    expect(isMessageRenderedInlineInLiveTimeline(entries, 'n1')).toBe(true);
+    expect(isMessageRenderedInlineInLiveTimeline(entries, 'tool-1')).toBe(false);
+    expect(isMessageRenderedInlineInLiveTimeline(entries, 'missing-id')).toBe(false);
+    expect(isMessageRenderedInlineInLiveTimeline(entries, 'a1', new Set(['a1']))).toBe(false);
+  });
+
+  it('returns false for messages folded into client or daemon updates groups', () => {
+    const clientUpdates: LiveRequestTimelineEntry = {
+      kind: 'updates',
+      id: 'updates-1',
+      sections: [{ id: 'update-w1', input: wake('w1'), messages: [message('a-folded')] }],
+    };
+    const daemonUpdates: LiveRequestTimelineEntry = {
+      kind: 'updates',
+      id: 'updates-2',
+      sections: [],
+      daemonGroup: {
+        item: {
+          kind: 'updates',
+          id: 'updates-2',
+          startSeq: 1,
+          endSeq: 2,
+          totalSectionCount: 1,
+          visibleUpdateCount: 1,
+          failureCount: 0,
+          recentSenders: [{ kind: 'agent', label: 'Builder', count: 1 }],
+          otherSenderCount: 0,
+          firstTimestamp: '2026-11-06T00:00:01Z',
+          lastTimestamp: '2026-11-06T00:00:02Z',
+          liveSection: {
+            id: 'update-live',
+            inputMessageId: 'w2',
+            startSeq: 1,
+            endSeq: 2,
+            sender: { kind: 'agent', label: 'Builder' },
+            message: message('a-live-update'),
+          },
+        },
+        sectionMessagesByKey: {},
+      },
+    };
+
+    expect(isMessageRenderedInlineInLiveTimeline([clientUpdates, daemonUpdates], 'a-folded')).toBe(
+      false,
+    );
+    expect(
+      isMessageRenderedInlineInLiveTimeline([clientUpdates, daemonUpdates], 'a-live-update'),
+    ).toBe(false);
   });
 });

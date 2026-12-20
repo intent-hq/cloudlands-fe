@@ -10,22 +10,22 @@
  *
  * A view is in one of three places in its window (design §2.3, §2.4):
  * - shown: above the machine view at the reported box;
- * - parked: below the machine view at its last real size, painting with
- *   background throttling off, inside a 1×1 clipping holder view. The
- *   machine view is transparent where the app is (the frame page paints
- *   the backdrop under it), so a page parked unclipped would show through
- *   translucent areas; clipped, at most one page pixel is under it, and the
- *   page still paints and captures at full size (a 0×0 holder stops CDP
- *   screenshots), while a drawing hold (agent screenshot or
- *   agent activity) needs frames from a page that is not on screen. A view
- *   in no window does not paint, and Electron 44 has no capturer count;
+ * - parked: inside a lazily created hidden `BaseWindow` (`show: false`) at its
+ *   last real size, painting with background throttling off, while a drawing
+ *   hold (agent screenshot, page capture, or agent activity) needs frames from
+ *   a page that is not on screen. Parking in a separate hidden window keeps
+ *   zero pixels inside any visible app window — on macOS `NativeViewHostMac`
+ *   does not clip a child `WebContentsView` to a `1×1` `View` holder, which
+ *   caused parked pages to bleed through the transparent top workspace tab
+ *   strip. The hidden window is destroyed as soon as the last parked page
+ *   leaves `'parked'`.
  * - detached: in no window. It still runs JS and answers CDP evaluate.
  *
  * Moving a view to another window keeps its webContents, so the page does
  * not reload and the CDP tabId → webContentsId mapping does not change.
  */
 
-import type { BrowserWindow, View, WebContents, WebContentsView } from 'electron';
+import type { BaseWindow, BrowserWindow, WebContents, WebContentsView } from 'electron';
 import { Logger } from '../../../shared/logger';
 import { classifyBrowserViewShortcut } from '../../../shared/browser-view-shortcuts';
 import type {
@@ -73,8 +73,8 @@ export type BrowserViewPlacement = 'shown' | 'parked' | 'detached';
 export interface BrowserViewServiceDeps {
   /** Construct the page's view (production: `new WebContentsView`). */
   createView(webPreferences: Electron.WebPreferences): WebContentsView;
-  /** Construct the clipping holder a parked page sits in (production: `new View`). */
-  createParkingHolder(): View;
+  /** Construct the hidden window parked pages paint in (production: `new BaseWindow({ show: false, ... })`). */
+  createParkingWindow(size: { width: number; height: number }): BaseWindow;
   /** Constructor preferences shared with `<webview>` guests (webview-security). */
   webPreferences(): Electron.WebPreferences;
   /** Apply the guest navigation, popup and permission rules (webview-security). */
@@ -143,8 +143,6 @@ interface Entry {
   size: { width: number; height: number };
   /** Drawing holds in progress. */
   holds: number;
-  /** The 1×1 clipping view a parked page sits in (made on first park). */
-  holder: View | null;
   /** Agent-owned: exempt from the off-screen cap. */
   pinned: boolean;
   /** When the page last left the screen (for the off-screen cap). */
@@ -152,6 +150,21 @@ interface Entry {
   title: string;
   placement: BrowserViewPlacement;
   dispose: () => void;
+}
+
+function isUnknownVizError(error: unknown): boolean {
+  return /UnknownVizError/i.test(error instanceof Error ? error.message : String(error));
+}
+
+async function waitTwoFrames(contents: WebContents): Promise<void> {
+  await Promise.race([
+    contents
+      .executeJavaScript(
+        'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))',
+      )
+      .catch(() => new Promise((r) => setTimeout(r, 50))),
+    new Promise((r) => setTimeout(r, 250)),
+  ]);
 }
 
 /**
@@ -179,6 +192,9 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
   private readonly byTab = new Map<string, Entry>();
   private readonly byContents = new Map<number, Entry>();
   private readonly observedWindows = new WeakSet<BrowserWindow>();
+  private readonly parked = new Set<Entry>();
+  private parkingWindow: BaseWindow | null = null;
+  private parkingWindowSize: { width: number; height: number } | null = null;
 
   constructor(private readonly deps: BrowserViewServiceDeps) {}
 
@@ -226,7 +242,6 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
       slotMounted: false,
       size: { ...DEFAULT_PARKED_SIZE },
       holds: 0,
-      holder: null,
       pinned: options.pinned === true,
       hiddenSince: this.now(),
       title: '',
@@ -278,7 +293,7 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
     if (rect) entry.rect = { ...rect };
     entry.visible = visible;
     entry.slotMounted = true;
-    this.place(entry, true);
+    this.place(entry, false);
   }
 
   /** Take a tab's page off screen (the renderer unmounted it). The page stays alive. */
@@ -413,23 +428,38 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
   }
 
   /**
-   * Capture the page. A page that is not on screen is parked for the
-   * capture, because a detached page does not paint.
+   * Capture the page. A page that is not on screen is parked in the hidden
+   * parking window for the capture, because a detached page does not paint.
    */
   private async capture(
     entry: Entry,
     rect: BrowserViewRect | undefined,
   ): Promise<BrowserViewCommandResult> {
     const release = entry.placement === 'shown' ? undefined : this.holdDrawing(entry.contents.id);
+    const area = rect
+      ? {
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        }
+      : undefined;
+    const runCapture = () =>
+      release
+        ? entry.contents.capturePage(area, { stayHidden: false, stayAwake: true })
+        : area
+          ? entry.contents.capturePage(area)
+          : entry.contents.capturePage();
     try {
-      const image = rect
-        ? await entry.contents.capturePage({
-            x: Math.round(rect.x),
-            y: Math.round(rect.y),
-            width: Math.round(rect.width),
-            height: Math.round(rect.height),
-          })
-        : await entry.contents.capturePage();
+      let image: Electron.NativeImage;
+      try {
+        image = await runCapture();
+      } catch (error) {
+        if (!release || !isUnknownVizError(error) || entry.contents.isDestroyed()) throw error;
+        await waitTwoFrames(entry.contents);
+        if (entry.contents.isDestroyed()) throw error;
+        image = await runCapture();
+      }
       return { dataUrl: image.isEmpty() ? '' : image.toDataURL() };
     } finally {
       release?.();
@@ -457,6 +487,11 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
   owns(webContentsId: number): boolean {
     const entry = this.byContents.get(webContentsId);
     return !!entry && !entry.contents.isDestroyed();
+  }
+
+  isParked(webContentsId: number): boolean {
+    const entry = this.byContents.get(webContentsId);
+    return !!entry && !entry.contents.isDestroyed() && entry.placement === 'parked';
   }
 
   hostFor(webContentsId: number): WebContents | undefined {
@@ -530,13 +565,17 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
         view.setVisible(true);
       } else if (next === 'parked') {
         if (previous === 'shown') children.removeChildView(view);
-        const holder = (entry.holder ??= this.deps.createParkingHolder());
-        // Sit under the inset machine view, never over the standalone frame rail.
-        holder.setBounds({ x: insetX, y: 0, width: 1, height: 1 });
-        // Index 0: under the machine view.
-        if (previous !== 'parked') children.addChildView(holder, 0);
+        const alreadyInParking =
+          previous === 'parked' &&
+          this.parkingWindow !== null &&
+          !this.parkingWindow.isDestroyed() &&
+          this.parked.has(entry);
+        const parking = this.ensureParkingWindow(entry);
         view.setBounds({ x: 0, y: 0, ...entry.size });
-        if (previous !== 'parked') holder.addChildView(view);
+        if (!alreadyInParking) {
+          parking.contentView.addChildView(view);
+          this.parked.add(entry);
+        }
         view.setVisible(true);
       } else if (previous === 'shown') {
         children.removeChildView(view);
@@ -554,6 +593,7 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
         this.enforceDetachedCap(entry);
       }
     } catch (error) {
+      this.destroyParkingWindowIfEmpty();
       logger.warn('Could not place a browser view', {
         tabId: entry.key.tabId,
         placement: next,
@@ -590,12 +630,70 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
     }
   }
 
-  /** Take a parked page out of its holder and the holder out of the window. */
+  /** Lazily create or grow the hidden parking window so `entry` fits unclipped inside it. */
+  private ensureParkingWindow(entry: Entry): BaseWindow {
+    let width = Math.max(1, entry.size.width);
+    let height = Math.max(1, entry.size.height);
+    for (const parked of this.parked) {
+      width = Math.max(width, parked.size.width);
+      height = Math.max(height, parked.size.height);
+    }
+    if (!this.parkingWindow || this.parkingWindow.isDestroyed()) {
+      const created = this.deps.createParkingWindow({ width, height });
+      this.parkingWindow = created;
+      this.parkingWindowSize = { width, height };
+      created.once('closed', () => {
+        if (this.parkingWindow === created) {
+          const orphaned = [...this.parked];
+          this.parkingWindow = null;
+          this.parkingWindowSize = null;
+          this.parked.clear();
+          for (const parked of orphaned) {
+            if (parked.placement === 'parked') parked.placement = 'detached';
+            if (parked.holds === 0 && !parked.contents.isDestroyed()) {
+              parked.contents.backgroundThrottling = true;
+            }
+          }
+        }
+      });
+      return created;
+    }
+    if (
+      !this.parkingWindowSize ||
+      width > this.parkingWindowSize.width ||
+      height > this.parkingWindowSize.height
+    ) {
+      const nextWidth = Math.max(width, this.parkingWindowSize?.width ?? 0);
+      const nextHeight = Math.max(height, this.parkingWindowSize?.height ?? 0);
+      this.parkingWindow.setContentSize(nextWidth, nextHeight);
+      this.parkingWindowSize = { width: nextWidth, height: nextHeight };
+    }
+    return this.parkingWindow;
+  }
+
+  /** Take a parked page out of the hidden parking window, destroying it when empty. */
   private unpark(entry: Entry): void {
-    const holder = entry.holder;
-    if (!holder) return;
-    holder.removeChildView(entry.view);
-    if (!entry.window.isDestroyed()) entry.window.contentView.removeChildView(holder);
+    this.parked.delete(entry);
+    const parking = this.parkingWindow;
+    if (!parking || parking.isDestroyed()) return;
+    try {
+      parking.contentView.removeChildView(entry.view);
+    } finally {
+      this.destroyParkingWindowIfEmpty();
+    }
+  }
+
+  private destroyParkingWindowIfEmpty(): void {
+    if (this.parked.size > 0) return;
+    const parking = this.parkingWindow;
+    this.parkingWindow = null;
+    this.parkingWindowSize = null;
+    if (!parking || parking.isDestroyed()) return;
+    try {
+      parking.destroy();
+    } catch {
+      // The parking window is already closing.
+    }
   }
 
   private removeFromWindow(entry: Entry): void {
@@ -741,7 +839,12 @@ export class BrowserViewService implements MainOwnedBrowserViews, MainOwnedBrows
             canSelectAll: params.editFlags.canSelectAll,
           }),
       ],
-      ['focus', () => this.emit(entry, { type: 'focused' })],
+      [
+        'focus',
+        () => {
+          if (entry.placement === 'shown') this.emit(entry, { type: 'focused' });
+        },
+      ],
       [
         'console-message',
         (details: { level?: unknown; message?: unknown }) => {

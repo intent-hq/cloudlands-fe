@@ -1,4 +1,11 @@
 <script lang="ts">
+  import { useDesktopView } from '$features/desktop-views/context';
+  import { rendererView } from '$features/desktop-views/renderer-views';
+  const readView = useDesktopView();
+  const view = $derived(rendererView(readView().id));
+  const benchWindow = $derived(view.workspaceSidebar);
+  const WorkspaceShell = $derived(view.Workspace);
+  import { selectCurrentConnectionId } from '$store/renderer/slices/connections/connections-selectors';
   import CompactWorkspaceInitializer from '$lib/components/workspace/CompactWorkspaceInitializer.svelte';
   import {
     selectHostRole,
@@ -58,6 +65,7 @@
   import { ensureWorkspacesLoaded } from '$store/renderer/slices/workspace/workspace-slice';
   import {
     setCollapsed,
+    setSidebarPreferenceContext,
     setPanelVisibility,
     type PanelVisibilityState,
   } from '$store/renderer/slices/ui-layout/ui-layout-slice';
@@ -116,6 +124,14 @@
   }
 
   let { workspaceId, active = true }: Props = $props();
+  const benchConnection = selectCurrentConnectionId();
+  $effect(() => {
+    if (!active || (benchWindow && !$benchConnection)) return;
+    appStore.dispatch(
+      setSidebarPreferenceContext(benchWindow ? [$benchConnection, workspaceId] : null, view.id),
+    );
+  });
+  let showingWorkspace = $state(true);
 
   // Opening a workspace that is not retained mounts this whole surface. Stage
   // it so the switch commits the skeleton shell first and the panels, the
@@ -884,7 +900,8 @@
               <PanelLayout
                 workspaceId={$workspace?.id || workspaceId}
                 layoutId={panelLayoutId}
-                {active}
+                active={active && showingWorkspace}
+                startWithChat={benchWindow}
                 onCreateAgent={hidesCreateActions
                   ? undefined
                   : (panelId) => handleCreateAgent(undefined, panelId)}
@@ -948,7 +965,7 @@
   <WorkspaceRouteContextProvider workspaceId={surfaceWorkspaceId}>
     <div
       bind:this={surfaceElement}
-      class="h-full min-h-0 w-full overflow-hidden"
+      class="h-full min-h-0 w-full overflow-clip"
       data-workspace-surface={workspaceId}
       use:workspaceSurfaceLink={workspaceId}
       data-loading={!$workspace}
@@ -960,18 +977,39 @@
         onNavigateAway={() => void navigateToFirstWorkspace()}
       >
         {#snippet children()}
-          <WorkspaceLayout
-            {workspaceId}
-            {active}
-            sidebar={sidebarContent}
-            content={mainContent}
-            terminalOverlay={terminalOverlayContent}
-            modals={modalsContent}
-            sidebarSide={$sidebarSide$}
-            sidebarStorageKey={`workspace-left-panel-width:${workspaceId}`}
-            sidebarExpandedStorageKey={`workspace-left-panel-expanded-width:${workspaceId}`}
-            startCollapsed={isOnboarding}
-          />
+          {#if WorkspaceShell && !isOnboarding && !isCreatingWorkspace}
+            <WorkspaceShell
+              {workspaceId}
+              {active}
+              loading={!$workspace && !$workspaceLoadState.error}
+              bind:showingWorkspace
+            >
+              <WorkspaceLayout
+                {workspaceId}
+                active={active && showingWorkspace}
+                sidebar={sidebarContent}
+                content={mainContent}
+                terminalOverlay={terminalOverlayContent}
+                sidebarSide="right"
+                sidebarStorageKey={`workspace-left-panel-width:${view.persistenceKey}:${workspaceId}`}
+                sidebarExpandedStorageKey={`${view.persistenceKey}-tools-expanded-width:${workspaceId}`}
+              />
+            </WorkspaceShell>
+            {@render modalsContent()}
+          {:else}
+            <WorkspaceLayout
+              {workspaceId}
+              {active}
+              sidebar={sidebarContent}
+              content={mainContent}
+              terminalOverlay={terminalOverlayContent}
+              modals={modalsContent}
+              sidebarSide={$sidebarSide$}
+              sidebarStorageKey={`workspace-left-panel-width:${workspaceId}`}
+              sidebarExpandedStorageKey={`workspace-left-panel-expanded-width:${workspaceId}`}
+              startCollapsed={isOnboarding}
+            />
+          {/if}
         {/snippet}
       </WorkspaceSurfaceLoadBoundary>
     </div>

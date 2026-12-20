@@ -139,6 +139,7 @@
     });
   }
   function install() {
+    // eslint-disable-next-line intent/no-component-async-data-fetch -- preview fixture wires mock IPC handlers for the sidebar native dismissal scene
     fixture = installSidebarNativeFixture({
       delayCommand: true,
       baseRef: 'trunk',

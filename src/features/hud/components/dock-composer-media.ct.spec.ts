@@ -273,6 +273,94 @@ test('failed attachment keeps its error and requests retry without removing the 
   await expect(tile.getByRole('alert')).toHaveText('Upload interrupted');
 });
 
+test('manually attached editable images expose an edit button on the thumbnail while GIFs and pending images do not', async ({
+  mount,
+  page,
+}, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const pngBase64 = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 100;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#1e3a5f';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#93c5fd';
+    ctx.fillRect(16, 16, 128, 22);
+    ctx.fillRect(16, 52, 84, 16);
+    return canvas.toDataURL('image/png').split(',')[1]!;
+  });
+  const gifBase64 = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  const items: DockComposerAttachment[] = [
+    {
+      kind: 'image',
+      owner: 'attachment',
+      id: 'manual-png',
+      url: `data:image/png;base64,${pngBase64}`,
+      markCount: 0,
+      file: { name: 'design.png', imageData: pngBase64, imageMimeType: 'image/png' },
+    },
+    {
+      kind: 'image',
+      owner: 'attachment',
+      id: 'manual-webp',
+      url: `data:image/png;base64,${pngBase64}`,
+      markCount: 0,
+      file: { name: 'hero.webp', imageData: pngBase64, imageMimeType: 'image/webp' },
+    },
+    {
+      kind: 'image',
+      owner: 'attachment',
+      id: 'manual-gif',
+      url: `data:image/gif;base64,${gifBase64}`,
+      markCount: 0,
+      file: { name: 'loading.gif', imageData: gifBase64, imageMimeType: 'image/gif' },
+    },
+    {
+      kind: 'image',
+      owner: 'attachment',
+      id: 'manual-placing',
+      url: `data:image/png;base64,${pngBase64}`,
+      markCount: 0,
+      status: 'placing',
+      file: { name: 'uploading.png', imageData: pngBase64, imageMimeType: 'image/png' },
+    },
+  ];
+  const component = await mount(ComposerMediaPreview, {
+    props: { items, enableEdit: true },
+  });
+
+  const pngTile = component.locator('[data-attachment-id="manual-png"]');
+  const webpTile = component.locator('[data-attachment-id="manual-webp"]');
+  const gifTile = component.locator('[data-attachment-id="manual-gif"]');
+  const placingTile = component.locator('[data-attachment-id="manual-placing"]');
+
+  const editButton = pngTile.getByRole('button', { name: 'Edit design.png', exact: true });
+  await expect(editButton).toHaveCount(1);
+  await expect(webpTile.getByRole('button', { name: 'Edit hero.webp', exact: true })).toHaveCount(
+    1,
+  );
+  await expect(gifTile.getByTestId('attachment-edit')).toHaveCount(0);
+  await expect(placingTile.getByTestId('attachment-edit')).toHaveCount(0);
+
+  await activateHoverAction(editButton, pngTile, { requireChange: false });
+  expect(await actions(component)).toEqual(['edit:manual-png']);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await pngTile.hover();
+  await page.screenshot({ path: info.outputPath('dock-manual-image-hover.png') });
+  await page.mouse.move(0, 0);
+
+  // Opening the thumbnail itself still opens the full-size lightbox.
+  const openLightbox = pngTile.getByRole('button', {
+    name: 'View design.png full size',
+    exact: true,
+  });
+  await openLightbox.focus();
+  await openLightbox.press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+});
+
 for (const mode of ['idle', 'captured', 'annotating', 'dictating', 'recording'] as const) {
   test(`composer media ${mode} keeps all controls reachable at narrow width`, async ({
     mount,

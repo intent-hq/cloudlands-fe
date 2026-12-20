@@ -1,3 +1,4 @@
+import { desktopView, type DesktopViewId } from '../shared/desktop-views';
 /**
  * Machine rail — per-frame state, main process.
  *
@@ -14,6 +15,45 @@ import {
   type FrameMachineSession,
   type MachineRailSession,
 } from '../shared/types/machine-rail';
+import { BENCH_SIDEBAR_DEFAULT_WIDTH, clampBenchSidebarWidth } from '../shared/types/bench';
+
+let customViews = false;
+export const customViewsEnabled = () => customViews;
+export function setCustomViewsEnabled(enabled: boolean): void {
+  customViews = enabled;
+}
+
+const windowViews = new WeakMap<BrowserWindowType, DesktopViewId>();
+export function getWindowViewId(window: BrowserWindowType): DesktopViewId {
+  return windowViews.get(window) ?? 'default';
+}
+export function setWindowViewId(window: BrowserWindowType, id: DesktopViewId): void {
+  windowViews.set(window, desktopView(id).id);
+}
+export function hasWorkspaceSidebar(window: BrowserWindowType): boolean {
+  return desktopView(getWindowViewId(window)).sidebar === 'workspaces';
+}
+
+const benchSidebarWidths = new WeakMap<BrowserWindowType, number>();
+let defaultBenchSidebarWidth = BENCH_SIDEBAR_DEFAULT_WIDTH;
+
+export function getBenchSidebarWidthPx(window: BrowserWindowType): number {
+  const raw = benchSidebarWidths.get(window) ?? defaultBenchSidebarWidth;
+  if (window.isDestroyed()) return clampBenchSidebarWidth(raw);
+  const [contentWidth] = window.getContentSize();
+  return clampBenchSidebarWidth(raw, contentWidth > 0 ? contentWidth : undefined);
+}
+
+export function setBenchSidebarWidthPx(window: BrowserWindowType, width: number): number {
+  const contentWidth = window.isDestroyed() ? undefined : window.getContentSize()[0];
+  const clamped = clampBenchSidebarWidth(
+    width,
+    contentWidth && contentWidth > 0 ? contentWidth : undefined,
+  );
+  benchSidebarWidths.set(window, clamped);
+  defaultBenchSidebarWidth = clampBenchSidebarWidth(width);
+  return clamped;
+}
 
 export interface WindowRail {
   /** The frame's machines in rail order; empty only before it opens or once it closed. */
@@ -46,9 +86,10 @@ export function setMachineRailEnabledFlag(next: boolean): void {
 
 /**
  * Horizontal inset (px, 1x window coords) applied to a frame's machine views
- * while the standalone frame rail is shown (`enabled` and 2+ machines).
+ * while the standalone frame rail or Bench left sidebar is shown.
  */
 export function getWindowMachineInsetPx(window: BrowserWindowType): number {
+  if (hasWorkspaceSidebar(window)) return getBenchSidebarWidthPx(window);
   return enabled && readWindowRail(window).machineIds.length > 1 ? MACHINE_RAIL_WIDTH_PX : 0;
 }
 

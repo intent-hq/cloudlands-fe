@@ -8,6 +8,9 @@ import { createChatDraftBroker } from '../../../shared/chat-draft-broker';
 import { DRAFT_SYNC_METHOD, DRAFT_SYNC_CHANGED } from '../../../shared/types/chat-draft-sync';
 import { buildConfigForRecord, ConnectionSecretUnavailableError } from './connection-config';
 import { collectListPages } from '$shared/paged-list';
+import type { BenchWorkspace } from '../../../shared/types/bench';
+import type { MachineUsageReading, UsageStatsResult } from '../../../shared/types/usage-stats';
+import { rankBenchWorkspaces } from './bench-recency';
 import {
   invalidateSharedProviderDiscovery,
   isProviderDiscoveryInvalidatingEvent,
@@ -82,6 +85,7 @@ import { createRepositoryResourceFeed } from './repository-resource-feed';
 import { createRepositoryCheckoutFeed } from './repository-checkout-feed';
 import { registerRepositoryCheckoutHandlers } from './repository-checkout-lifecycle';
 import { registerPrMonitorHandlers } from './pr-monitor-lifecycle';
+import { REVIEW_MONITOR_HISTORY_METHODS } from '$shared/types/pr-monitor';
 import { registerRepositoryResourceHandlers } from './repository-resource-lifecycle';
 import { createRepositoryAuthorityFeed } from './repository-authority-feed';
 import { createRepositorySelectionFeed } from './repository-selection-feed';
@@ -223,6 +227,11 @@ import {
 import {
   ConnectionsAddSchema,
   ConnectionsCaptureFingerprintSchema,
+  BenchMarkReadSchema,
+  BenchRenameSchema,
+  BenchSetLabelSchema,
+  BenchWorkspacesSchema,
+  MachineUsageSchema,
   ConnectionsForgetSchema,
   ConnectionsGetTunnelSchema,
   ConnectionsSetTunnelSchema,
@@ -538,6 +547,7 @@ function draftBroker(backendId: string, client: JsonRpcClient, admit: () => bool
         (draft) => {
           // One pooled client is one authenticated principal. Only explicitly bound,
           // live documents on that exact backend receive its private draft snapshots.
+          flushPendingNotifications(backendId);
           for (const win of BrowserWindow.getAllWindows())
             for (const renderer of getRendererWebContents(win)) {
               const binding = getStrictBackendBindingForWebContents(renderer);
@@ -979,7 +989,10 @@ function retireOriginalMember(
       if (scope.exclusions.size) throw new Error('Original member has unjoined auxiliary owners');
       // A global stop takes over sealing; never close this member ahead of its all-member barrier.
       if (scope.phase !== 'active' && !member.finish) return;
-      if (backendClients.get(member.id) === client) backendClients.delete(member.id);
+      if (backendClients.get(member.id) === client) {
+        flushPendingNotifications(member.id);
+        backendClients.delete(member.id);
+      }
       const original = member.finish ?? finishPoolMember(scope, client, member, ticket.seal());
       finishing = true;
       void original.then(
@@ -1150,7 +1163,10 @@ export function enrollBackendClientLifecycle(observer?: (event: PoolObservation)
             sealed: m.ticket!.seal(),
           }));
           for (const [client, member] of scope.members) {
-            if (backendClients.get(member.id) === client) backendClients.delete(member.id);
+            if (backendClients.get(member.id) === client) {
+              flushPendingNotifications(member.id);
+              backendClients.delete(member.id);
+            }
             connectedProtocolVersions.delete(member.id);
             clearBackendFailureState(member.id);
           }
@@ -1436,6 +1452,11 @@ interface BackendWindowHooks {
   showAgent?(backendId: string, agent: ConnectionAgentTarget): void | Promise<void>;
   showHostsSettings?(backendId: string): void | Promise<void>;
   openOrFocus?(backendId: string): void | Promise<void>;
+  openBench?(
+    backendId: string,
+    workspaceId: string,
+    source?: Electron.WebContents,
+  ): void | Promise<void>;
   ensureLocalWindowBeforeClose?(backendId: string): void | Promise<void>;
   closeForBackend?(backendId: string): void | Promise<void>;
   coalesceSelfBackend?(backendId: string): void | Promise<void>;
@@ -1456,6 +1477,16 @@ const defaultWindowHooks: BackendWindowHooks = {
   async showHostsSettings(backendId) {
     const { showHostsSettingsInBackendWindow } = await import('../../../main/window');
     showHostsSettingsInBackendWindow(backendId);
+  },
+  async openBench(backendId, workspaceId, source) {
+    if (source) {
+      const { openBenchWorkspaceInFrame } = await import('../../../main/machine-rail');
+      if (source.isDestroyed()) return;
+      const parent = getWindowForWebContents(source);
+      if (!parent || openBenchWorkspaceInFrame(parent, backendId, workspaceId, source)) return;
+    }
+    const { openOrFocusBench } = await import('../../../main/window');
+    await openOrFocusBench(backendId, workspaceId);
   },
   async openOrFocus(backendId) {
     const mod = (await import('../../../main/window')) as unknown as {
@@ -1523,6 +1554,7 @@ export function __listConnectionsForTesting(
   return listConnections(windowBackendId);
 }
 export function __resetBackendProtocolStateForTesting(): void {
+  pendingNotificationBatches.clear();
   localProtocolVersion = null;
   protocolMismatchNotifiedIds.clear();
   protocolMismatchById.clear();
@@ -1974,6 +2006,7 @@ function connectBackendClientOriginal(
 export function disconnectBackendClient(id: string): void {
   const instance = backendClients.get(id);
   if (!instance) return;
+  flushPendingNotifications(id);
   repositoryRoutes?.retireBackend(id);
   resourceRoutes?.retireBackend(id);
   prMonitorRoutes?.retireBackend(id);
@@ -2373,7 +2406,10 @@ function createAdditionalBackendClient(
   }
   instance.on('identity-confirmed', () => {
     retireDraftBroker(instance);
-    if (backendClients.get(id) === instance) broadcast(BACKEND.PR_MONITOR.READY, {}, id);
+    if (backendClients.get(id) === instance) {
+      flushPendingNotifications(id);
+      broadcast(BACKEND.PR_MONITOR.READY, {}, id);
+    }
   });
   instance.on('notification', (notification: JsonRpcNotification) => {
     if (
@@ -2384,7 +2420,7 @@ function createAdditionalBackendClient(
     )
       return;
     if (backendClients.get(id) !== instance) return;
-    broadcast(BACKEND.NOTIFICATION, notification, id);
+    enqueueNotificationBroadcast(id, instance, notification);
     backendNotificationForwarder.emit('notification', id, notification);
     if (id === LOCAL_CONNECTION_ID) savedHostsSync.handleLocalNotification(notification);
     if (poolLifecycle && poolLifecycle.phase !== 'active') return;
@@ -2419,6 +2455,7 @@ function createAdditionalBackendClient(
   });
   instance.on('status', (status: ConnectionStatus) => {
     if (backendClients.get(id) !== instance) return;
+    flushPendingNotifications(id);
     if (status !== 'connected') {
       invalidateSharedProviderDiscovery(instance);
       retireDraftBroker(instance);
@@ -2449,6 +2486,7 @@ function createAdditionalBackendClient(
   });
   instance.on('reconnected', () => {
     if (backendClients.get(id) !== instance) return;
+    flushPendingNotifications(id);
     notePendingDaemonUpdateStatus(id, 'connected');
     broadcastBackendStatus(id, instance, { status: 'connected', extras: { reconnected: true } });
     backendReconnectForwarder.emit('reconnected', id);
@@ -2695,6 +2733,58 @@ export function onAnyBackendStatus(
   return () => backendStatusForwarder.off('status', listener);
 }
 
+interface PendingNotificationBatch {
+  instance: JsonRpcClient;
+  notifications: JsonRpcNotification[];
+}
+
+const pendingNotificationBatches = new Map<string, PendingNotificationBatch>();
+let notificationFlushScheduled = false;
+
+function scheduleNotificationFlush(): void {
+  if (notificationFlushScheduled) return;
+  notificationFlushScheduled = true;
+  queueMicrotask(() => {
+    notificationFlushScheduled = false;
+    flushAllPendingNotifications();
+  });
+}
+
+function enqueueNotificationBroadcast(
+  backendId: string,
+  instance: JsonRpcClient,
+  notification: JsonRpcNotification,
+): void {
+  const existing = pendingNotificationBatches.get(backendId);
+  if (existing) {
+    if (existing.instance !== instance) {
+      flushPendingNotifications(backendId);
+      pendingNotificationBatches.set(backendId, { instance, notifications: [notification] });
+    } else {
+      existing.notifications.push(notification);
+    }
+  } else {
+    pendingNotificationBatches.set(backendId, { instance, notifications: [notification] });
+  }
+  scheduleNotificationFlush();
+}
+
+function flushPendingNotifications(backendId: string): void {
+  const entry = pendingNotificationBatches.get(backendId);
+  if (!entry) return;
+  pendingNotificationBatches.delete(backendId);
+  if (entry.notifications.length === 0) return;
+  if (backendClients.get(backendId) !== entry.instance) return;
+  sendToWindows(BACKEND.NOTIFICATION_BATCH, entry.notifications, backendId);
+}
+
+function flushAllPendingNotifications(): void {
+  if (pendingNotificationBatches.size === 0) return;
+  for (const backendId of [...pendingNotificationBatches.keys()]) {
+    flushPendingNotifications(backendId);
+  }
+}
+
 /**
  * Broadcast a payload to live renderer windows, optionally scoped to one backend.
  * `backend:status` is refused at compile time: send it through
@@ -2712,6 +2802,13 @@ function broadcast<C extends string>(
 
 /** Delivery for {@link broadcast} and {@link broadcastBackendStatus}; do not call it directly. */
 function sendToWindows(channel: string, payload: unknown, backendId?: string): void {
+  if (channel !== BACKEND.NOTIFICATION_BATCH) {
+    if (backendId !== undefined) {
+      flushPendingNotifications(backendId);
+    } else {
+      flushAllPendingNotifications();
+    }
+  }
   for (const win of BrowserWindow.getAllWindows()) {
     // A window's own renderer plus its machine views (machine rail), each
     // bound to its own backend.
@@ -4560,6 +4657,8 @@ export function openBackendWindow(
     agent?: ConnectionAgentTarget;
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
+    bench?: string;
+    benchSource?: Electron.WebContents;
   },
 ): Promise<{ id: string }> {
   return enqueueConnectionOperation((owner) => performOpenBackendWindowOwned(id, options, owner));
@@ -4576,6 +4675,8 @@ function performOpenBackendWindowOwned(
     agent?: ConnectionAgentTarget;
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
+    bench?: string;
+    benchSource?: Electron.WebContents;
   },
   parent?: PoolOwner,
 ): Promise<{ id: string }> {
@@ -4668,6 +4769,8 @@ async function performOpenBackendWindowOriginal(
     agent?: ConnectionAgentTarget;
     /** "Switch to": show Settings → Machines once the backend's window shows. */
     switchTo?: boolean;
+    bench?: string;
+    benchSource?: Electron.WebContents;
   },
   owner?: PoolOwner,
 ): Promise<{ id: string }> {
@@ -4720,6 +4823,10 @@ async function performOpenBackendWindowOriginal(
     )
       return { id };
     if (options?.mayOpen && !options.mayOpen()) throw new Error('Invitation is no longer current');
+    if (options?.bench && windowHooks.openBench) {
+      await windowHooks.openBench(id, options.bench, options.benchSource);
+      return { id };
+    }
     await windowHooks.openOrFocus?.(id);
     if (options?.workspaceId && (!options.mayOpen || options.mayOpen()))
       await windowHooks.showWorkspace?.(id, options.workspaceId);
@@ -5054,6 +5161,19 @@ export function triggerMachineRailBackendUpdate(id: string): Promise<UpdateBacke
   return requestBackendUpdate(id);
 }
 
+let benchWorkspacesFetcher:
+  | ((sender: Electron.WebContents, id: string, summaryOnly?: boolean) => Promise<BenchWorkspace[]>)
+  | null = null;
+
+export async function fetchBenchWorkspacesForMachine(
+  sender: Electron.WebContents,
+  id: string,
+  summaryOnly = false,
+): Promise<BenchWorkspace[]> {
+  if (!benchWorkspacesFetcher) return [];
+  return benchWorkspacesFetcher(sender, id, summaryOnly);
+}
+
 export async function listMachineRailCandidateIds(): Promise<string[]> {
   // Eligibility must use the actual store, never the presentation snapshots
   // retained for live renderers. Self records remain unavailable for new rails.
@@ -5140,6 +5260,24 @@ export function registerBackendHandlers(): void {
     errorPayload: toErrorPayload,
   });
 
+  const parsePreEncodedParamsJson = (
+    value: unknown,
+  ): { ok: true; parsed: unknown } | { ok: false } => {
+    if (
+      typeof value !== 'string' ||
+      value.length === 0 ||
+      value.includes('\n') ||
+      value.includes('\r')
+    ) {
+      return { ok: false };
+    }
+    try {
+      return { ok: true, parsed: JSON.parse(value) };
+    } catch {
+      return { ok: false };
+    }
+  };
+
   ipcMain.handle(
     BACKEND.REQUEST,
     async (
@@ -5147,6 +5285,7 @@ export function registerBackendHandlers(): void {
       payload: {
         method?: string;
         params?: unknown;
+        paramsJson?: string;
         timeoutMs?: number;
         localMachine?: boolean;
         reviewMonitoring?: unknown;
@@ -5156,64 +5295,94 @@ export function registerBackendHandlers(): void {
       if (typeof method !== 'string' || method.length === 0) {
         return { ok: false, error: { code: 'INVALID_PARAMS', message: 'method is required' } };
       }
-      if (method === DRAFT_SYNC_METHOD) return sharedDraftRequest(event, payload);
-      if (
-        method.startsWith('sourceControl.read.') ||
-        method.startsWith('sourceControl.checkout.') ||
-        method === 'workspace.repositoryContext' ||
-        method === 'workspace.repositoryContext.capture' ||
-        method === 'workspace.repositoryContext.release' ||
-        method === 'workspace.repositorySelection.capture' ||
-        method === 'workspace.repositorySelection.save' ||
-        method === 'workspace.repositorySelection.reset' ||
-        method === 'workspace.repositorySelection.reconcile' ||
-        method === 'workspace.repositorySelection.release' ||
-        method === 'accept-changes.reconcile' ||
-        method === 'accept-changes.release' ||
-        ((method === 'accept-changes.prepare' || method === 'accept-changes.execute') &&
-          payload.params !== null &&
-          typeof payload.params === 'object' &&
-          Object.prototype.hasOwnProperty.call(payload.params, 'review'))
-      ) {
-        return {
-          ok: false,
-          // i18n-ignore (internal route diagnostic; facade emits a typed unavailable state)
-          error: { code: 'REPOSITORY_ROUTE_UNAVAILABLE', message: 'Repository route required' },
-        };
-      }
-      if (
-        method === 'workspace.create' &&
-        payload.params !== null &&
-        typeof payload.params === 'object' &&
-        Object.prototype.hasOwnProperty.call(payload.params, 'repositoryCheckout')
-      ) {
-        if (payload.localMachine === true || !checkoutRoutes)
+      const rawParamsJson = payload?.paramsJson;
+      let parsedParamsJson: unknown;
+      if (rawParamsJson !== undefined) {
+        const validated = parsePreEncodedParamsJson(rawParamsJson);
+        if (!validated.ok) {
           return {
             ok: false,
             error: {
-              code: 'REPOSITORY_CHECKOUT_UNAVAILABLE',
-              message: 'REPOSITORY_CHECKOUT_UNAVAILABLE',
+              code: 'INVALID_PARAMS',
+              // i18n-ignore (wire-protocol error)
+              message: 'paramsJson must be a valid single-line JSON value',
             },
           };
-        return checkoutRoutes.create(event, payload.params, payload.timeoutMs);
+        }
+        parsedParamsJson = validated.parsed;
       }
-      // `timeoutMs` is an optional per-call override forwarded verbatim to the
-      // JSON-RPC client. Long daemon operations (e.g. `git.pull`, whose own
-      // bound exceeds the flat 30s default) pass a larger value so the daemon's
-      // structured `{ok:false}` result wins over a transport timeout.
-      const timeoutMs = typeof payload?.timeoutMs === 'number' ? payload.timeoutMs : undefined;
-      const history =
-        payload.localMachine === true
-          ? undefined
-          : prMonitorRoutes?.requestHistory(
-              event,
-              method,
-              payload.params,
-              payload.reviewMonitoring,
-              timeoutMs,
-            );
-      if (history !== undefined) return history;
+      const getParams = (): unknown =>
+        payload.params !== undefined ? payload.params : parsedParamsJson;
       try {
+        if (method === DRAFT_SYNC_METHOD) {
+          return sharedDraftRequest(
+            event,
+            payload.params !== undefined ? payload : { ...payload, params: getParams() },
+          );
+        }
+        if (
+          method.startsWith('sourceControl.read.') ||
+          method.startsWith('sourceControl.checkout.') ||
+          method === 'workspace.repositoryContext' ||
+          method === 'workspace.repositoryContext.capture' ||
+          method === 'workspace.repositoryContext.release' ||
+          method === 'workspace.repositorySelection.capture' ||
+          method === 'workspace.repositorySelection.save' ||
+          method === 'workspace.repositorySelection.reset' ||
+          method === 'workspace.repositorySelection.reconcile' ||
+          method === 'workspace.repositorySelection.release' ||
+          method === 'accept-changes.reconcile' ||
+          method === 'accept-changes.release' ||
+          ((method === 'accept-changes.prepare' || method === 'accept-changes.execute') &&
+            (() => {
+              const p = getParams();
+              return (
+                p !== null &&
+                typeof p === 'object' &&
+                Object.prototype.hasOwnProperty.call(p, 'review')
+              );
+            })())
+        ) {
+          return {
+            ok: false,
+            // i18n-ignore (internal route diagnostic; facade emits a typed unavailable state)
+            error: { code: 'REPOSITORY_ROUTE_UNAVAILABLE', message: 'Repository route required' },
+          };
+        }
+        if (method === 'workspace.create') {
+          const createParams = getParams();
+          if (
+            createParams !== null &&
+            typeof createParams === 'object' &&
+            Object.prototype.hasOwnProperty.call(createParams, 'repositoryCheckout')
+          ) {
+            if (payload.localMachine === true || !checkoutRoutes)
+              return {
+                ok: false,
+                error: {
+                  code: 'REPOSITORY_CHECKOUT_UNAVAILABLE',
+                  message: 'REPOSITORY_CHECKOUT_UNAVAILABLE',
+                },
+              };
+            return checkoutRoutes.create(event, createParams, payload.timeoutMs);
+          }
+        }
+        // `timeoutMs` is an optional per-call override forwarded verbatim to the
+        // JSON-RPC client. Long daemon operations (e.g. `git.pull`, whose own
+        // bound exceeds the flat 30s default) pass a larger value so the daemon's
+        // structured `{ok:false}` result wins over a transport timeout.
+        const timeoutMs = typeof payload?.timeoutMs === 'number' ? payload.timeoutMs : undefined;
+        const history =
+          payload.localMachine === true || !REVIEW_MONITOR_HISTORY_METHODS.has(method)
+            ? undefined
+            : prMonitorRoutes?.requestHistory(
+                event,
+                method,
+                getParams(),
+                payload.reviewMonitoring,
+                timeoutMs,
+              );
+        if (history !== undefined) return history;
         const { backendId, client } =
           payload.localMachine === true
             ? { backendId: LOCAL_CONNECTION_ID, client: getLocalBackendClient() }
@@ -5228,7 +5397,7 @@ export function registerBackendHandlers(): void {
           const result = await requestOverTransferConnection(
             client.getConfig(),
             method,
-            payload?.params,
+            getParams(),
             { timeoutMs },
             backendId,
           );
@@ -5239,16 +5408,27 @@ export function registerBackendHandlers(): void {
         // Renderer capability/identity reads must not renegotiate the pooled
         // connection: a real hello invalidates desktop consent and its event epoch.
         // Main-owned identity refreshes and explicit renderer hellos still go on wire.
-        const params = payload?.params;
-        const helloRead =
-          method === 'client.hello' &&
-          (params == null ||
-            (typeof params === 'object' &&
-              !Array.isArray(params) &&
-              Object.keys(params).length === 0));
-        const result = helloRead
-          ? await client.readHelloSnapshot()
-          : await client.request(method, params, { timeoutMs });
+        let result: unknown;
+        if (method === 'client.hello') {
+          const helloParams = getParams();
+          const helloRead =
+            helloParams == null ||
+            (typeof helloParams === 'object' &&
+              !Array.isArray(helloParams) &&
+              Object.keys(helloParams).length === 0);
+          result = helloRead
+            ? await client.readHelloSnapshot()
+            : await client.request(method, helloParams, { timeoutMs });
+        } else if (payload.params === undefined && rawParamsJson !== undefined) {
+          result = await client.request(method, undefined, {
+            timeoutMs,
+            paramsJson: rawParamsJson,
+          });
+        } else {
+          result = await client.request(method, payload?.params, {
+            timeoutMs,
+          });
+        }
         if (nameGuard?.()) void refreshGuestHostname(backendId, result, nameGuard);
         const expected = invitedClientCredentials.get(client);
         if (expected && method === 'principal.me') {
@@ -5265,6 +5445,24 @@ export function registerBackendHandlers(): void {
 
   ipcMain.handle(BACKEND.SUBSCRIBE, async (event, params: unknown) => {
     try {
+      if (typeof params === 'string') {
+        if (!parsePreEncodedParamsJson(params).ok) {
+          return {
+            ok: false,
+            error: {
+              code: 'INVALID_PARAMS',
+              // i18n-ignore (wire-protocol error)
+              message: 'paramsJson must be a valid single-line JSON value',
+            },
+          };
+        }
+        const result = await getBackendClientForIpcEvent(event).client.request(
+          'events.subscribe',
+          undefined,
+          { paramsJson: params },
+        );
+        return { ok: true, result };
+      }
       const result = await getBackendClientForIpcEvent(event).client.request(
         'events.subscribe',
         params,
@@ -5884,7 +6082,7 @@ function registerConnectionsHandlers(): void {
     CONNECTIONS.OPEN,
     createValidatedHandler(
       ConnectionsOpenSchema,
-      async (event, { id, agent, switchTo }) => {
+      async (event, { id, agent, switchTo, bench }) => {
         const allowed = captureCollaborationPolicy(event.sender?.id ?? null);
         const invited = (await guestSessionsStore.findById(id)) !== null;
         const mayOpen = () => allowed() && !event.sender.isDestroyed();
@@ -5894,6 +6092,7 @@ function registerConnectionsHandlers(): void {
             ...(invited ? { mayOpen } : {}),
             ...(agent ? { agent } : {}),
             ...(switchTo ? { switchTo } : {}),
+            ...(bench && !agent && !switchTo ? { bench, benchSource: event.sender } : {}),
           });
           return { status: 'opened', id: opened.id } satisfies OpenConnectionResult;
         } catch (error) {
@@ -5907,6 +6106,202 @@ function registerConnectionsHandlers(): void {
         }
       },
       CONNECTIONS.OPEN,
+    ),
+  );
+
+  // Reads of one machine can overlap. The last one drops a client that none of
+  // them found open, so a finished read never disconnects a running one.
+  const machineReads = new Map<string, { active: number; held: boolean }>();
+  const withMachineClient = async <T>(
+    id: string,
+    run: (client: JsonRpcClient) => Promise<T>,
+  ): Promise<T> => {
+    const reads = machineReads.get(id) ?? {
+      active: 0,
+      held: getBackendClientForConnection(id) !== undefined,
+    };
+    reads.active++;
+    machineReads.set(id, reads);
+    let client: JsonRpcClient | undefined;
+    try {
+      client = await assistantRelayDeps.clientFor(id);
+      return await run(client);
+    } finally {
+      reads.active--;
+      if (reads.active === 0) {
+        machineReads.delete(id);
+        if (
+          client &&
+          !reads.held &&
+          id !== LOCAL_CONNECTION_ID &&
+          !isMachineInUse(id) &&
+          getBackendClientForConnection(id) === client
+        )
+          disconnectBackendClient(id);
+      }
+    }
+  };
+
+  const loadBenchWorkspaces = async (
+    sender: Electron.WebContents,
+    id: string,
+    summaryOnly = false,
+    includePreviews = false,
+  ): Promise<BenchWorkspace[]> => {
+    const saved = await connectionsStore.list();
+    if (!saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)) return [];
+    return withMachineClient(id, async (client) => {
+      const result = await collectListPages(
+        (params) =>
+          client.request<Record<string, unknown>>('workspace.list', params, {
+            timeoutMs: 10000,
+          }),
+        undefined,
+        'workspaces',
+      );
+      const rows = result?.workspaces;
+      if (!Array.isArray(rows)) return [];
+      const active = rows.filter((row) => row?.status === 'Active');
+      if (!extractWorkspaceRefs({ workspaces: active })) return [];
+      return await rankBenchWorkspaces(sender, id, client, active, summaryOnly, includePreviews);
+    });
+  };
+  benchWorkspacesFetcher = loadBenchWorkspaces;
+  const mutateBenchWorkspace = async (
+    event: Electron.IpcMainInvokeEvent,
+    id: string,
+    workspaceId: string,
+    change:
+      | { type: 'read' }
+      | { type: 'rename'; title: string }
+      | { type: 'label'; label: string | null },
+  ) => {
+    const source = getBackendIdForWebContents(event.sender);
+    const saved = await connectionsStore.list();
+    if (
+      !source ||
+      source === id ||
+      !saved.some((c) => c.id === source) ||
+      !saved.some((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly)
+    )
+      throw new Error('Unknown Bench machine');
+    return withMachineClient(id, async (client) => {
+      if (change.type === 'read') {
+        const { workspace } = await client.request<{
+          workspace: { id: string; attention?: string };
+        }>('workspace.markSeen', { workspaceId }, { timeoutMs: 10000 });
+        if (workspace.id !== workspaceId || workspace.attention === 'unread') return false;
+        const { updateBenchRemoteRow } = await import('../../../main/machine-rail');
+        updateBenchRemoteRow(id, workspaceId, (row) => ({
+          ...row,
+          waiting: false,
+          status: { ...row.status, attention: 'none' },
+        }));
+        return true;
+      }
+      if (change.type === 'rename') {
+        const { workspace } = await client.request<{ workspace: { id: string; title: string } }>(
+          'workspace.update',
+          { workspaceId, title: change.title },
+          { timeoutMs: 10000 },
+        );
+        if (workspace.id !== workspaceId || workspace.title !== change.title) return false;
+        const { updateBenchRemoteRow } = await import('../../../main/machine-rail');
+        updateBenchRemoteRow(id, workspaceId, (row) => ({ ...row, title: workspace.title }));
+        return true;
+      }
+      const { label } = change;
+      const caps = await client.request<{ workspaceLabels?: number }>(
+        'system.capabilities',
+        {},
+        { timeoutMs: 10000 },
+      );
+      if (caps.workspaceLabels !== 1) throw new Error('Workspace labels unavailable');
+      const { workspace } = await client.request<{
+        workspace: { id: string; label?: string | null };
+      }>('workspace.update', { workspaceId, label }, { timeoutMs: 10000 });
+      if (workspace.id !== workspaceId || (workspace.label ?? null) !== label)
+        throw new Error('Workspace label was not saved');
+      const { updateBenchRemoteRow } = await import('../../../main/machine-rail');
+      updateBenchRemoteRow(id, workspaceId, (row) => ({
+        ...row,
+        label,
+        pinned: label === 'pinned',
+      }));
+      return true;
+    });
+  };
+  ipcMain.handle(
+    CONNECTIONS.BENCH_MARK_READ,
+    createValidatedHandler(
+      BenchMarkReadSchema,
+      (event, { id, workspaceId }) =>
+        mutateBenchWorkspace(event, id, workspaceId, { type: 'read' }),
+      CONNECTIONS.BENCH_MARK_READ,
+    ),
+  );
+  ipcMain.handle(
+    CONNECTIONS.BENCH_RENAME,
+    createValidatedHandler(
+      BenchRenameSchema,
+      (event, { id, workspaceId, title }) =>
+        mutateBenchWorkspace(event, id, workspaceId, { type: 'rename', title }),
+      CONNECTIONS.BENCH_RENAME,
+    ),
+  );
+  ipcMain.handle(
+    CONNECTIONS.BENCH_SET_LABEL,
+    createValidatedHandler(
+      BenchSetLabelSchema,
+      (event, { id, workspaceId, label }) =>
+        mutateBenchWorkspace(event, id, workspaceId, { type: 'label', label }),
+      CONNECTIONS.BENCH_SET_LABEL,
+    ),
+  );
+
+  ipcMain.handle(
+    CONNECTIONS.BENCH_WORKSPACES,
+    createValidatedHandler(
+      BenchWorkspacesSchema,
+      async (event, { id, summaryOnly }) => {
+        const source = getBackendIdForWebContents(event.sender);
+        const saved = await connectionsStore.list();
+        if (!source || source === id || !saved.some((c) => c.id === source)) return [];
+        return loadBenchWorkspaces(event.sender, id, summaryOnly, true);
+      },
+      CONNECTIONS.BENCH_WORKSPACES,
+    ),
+  );
+
+  // Usage of one saved machine, the caller's own included. A machine that
+  // cannot answer reads as null, never as zero usage.
+  ipcMain.handle(
+    CONNECTIONS.MACHINE_USAGE,
+    createValidatedHandler(
+      MachineUsageSchema,
+      async (event, { id, ...params }): Promise<MachineUsageReading | null> => {
+        const source = getBackendIdForWebContents(event.sender);
+        const saved = await connectionsStore.list();
+        const machine = saved.find((c) => c.id === id && c.daemonMode !== 'node' && !c.displayOnly);
+        if (!source || !machine || !saved.some((c) => c.id === source)) return null;
+        try {
+          const usage = await withMachineClient(id, (client) =>
+            client.request<UsageStatsResult>('stats.getUsage', params, { timeoutMs: 10000 }),
+          );
+          // Same rule as the usage overlay: without these the daemon is too old.
+          if (!Array.isArray(usage?.byModel) || !Array.isArray(usage.byProvider)) return null;
+          if (id === LOCAL_CONNECTION_ID && !localBackendFacts) await refreshLocalBackendFacts();
+          const fingerprint =
+            id === LOCAL_CONNECTION_ID
+              ? (localBackendFacts?.fingerprint ?? null)
+              : normalizeFingerprint(machine.fingerprint);
+          return { fingerprint, usage };
+        } catch (error) {
+          logger.debug('Machine usage read failed', { id, error });
+          return null;
+        }
+      },
+      CONNECTIONS.MACHINE_USAGE,
     ),
   );
 
@@ -6343,6 +6738,7 @@ export function disposeAllBackendClients(): void {
   selectionRoutes?.dispose();
   nativeReviewRoutes?.dispose();
   for (const [id, instance] of backendClients) {
+    flushPendingNotifications(id);
     backendClients.delete(id);
     captureRegistrations.get(id)?.();
     captureRegistrations.delete(id);

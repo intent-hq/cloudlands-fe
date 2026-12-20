@@ -100,6 +100,25 @@ describe('DeepLinkHandler pair-link routing', () => {
     expect(handlePairDeepLink).not.toHaveBeenCalled();
   });
 
+  it('opens a view review without accepting download URLs or extra actions', () => {
+    const handler = new DeepLinkHandler();
+    const link = 'intent://install-view?repo=';
+    expect(handler.parseDeepLink(link + 'intent-hq/intent-bench')).toEqual({
+      type: 'settings',
+      params: { installView: 'intent-hq/intent-bench' },
+    });
+    for (const invalid of [
+      '',
+      'https://example.com/a/b',
+      'file:///tmp',
+      'owner/..',
+      'owner/repo&beta=true',
+      'a/b&repo=c/d',
+    ]) {
+      expect(handler.parseDeepLink(link + invalid)).toBeNull();
+    }
+  });
+
   it('parses the CLI folder link and hands a parked URL to takePendingUrl once', async () => {
     const handler = new DeepLinkHandler();
     expect(handler.parseDeepLink('intent://open?path=%2FUsers%2Fme%2Fa%27b%20c')).toEqual({

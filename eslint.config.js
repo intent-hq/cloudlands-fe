@@ -449,7 +449,6 @@ const rendererBrowserSafetyBaselineFiles = [
   'src/features/cdp/tools/get-dom-tool.ts',
   'src/features/cdp/tools/hello-cdp-tool.ts',
   'src/features/cdp/tools/run-script-tool.ts',
-  'src/features/cortex/cortex-acp/cortex-acp.ts',
   'src/features/deeplink/deep-link-handler.ts',
   'src/features/diffs/diffs.service.ts',
   'src/features/error-handling/recovery-manager.ts',

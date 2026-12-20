@@ -34,6 +34,7 @@
   import SimpleRichInput from './input/SimpleRichInput.svelte';
   import type { AgentMessage, Workspace } from '$shared/types';
   import { extractAllContent } from '$shared/types';
+  import { replyCopyText } from './reply-copy-text';
   import RulesInspector from './RulesInspector.svelte';
   import InterruptionNotice from './InterruptionNotice.svelte';
   import ModelChangeNotice from './ModelChangeNotice.svelte';
@@ -66,7 +67,10 @@
     selectSpec,
   } from '$store/renderer/slices/workspace-notes/workspace-notes-selectors';
   import { specDisplayTitle } from '$lib/notes/spec-title';
-  import { selectAgentMessageById } from '$store/renderer/slices/agent-session/agent-session-selectors';
+  import {
+    selectAgentMessageById,
+    selectAgentRendersReasoningAsText,
+  } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { messageBlockHydrationRequested } from '$store/renderer/slices/chat-state/chat-state-slice';
   import { hydratedBlockKey } from '$store/renderer/slices/chat-state/chat-state-types';
@@ -136,7 +140,7 @@
   } from '$lib/actions/browser-workspace-image';
   import AutomatedWakeCardHeader from './AutomatedWakeCardHeader.svelte';
   import { getAutomatedWakePresentation } from './automated-wake-presentation';
-  import { searchDisclosureEvents } from './chat-search-disclosure';
+  import { AUTOMATIC_DISCLOSURE_ID, searchDisclosureEvents } from './chat-search-disclosure';
   import { messageClamp } from './message-clamp';
   import { isAutomaticMessage } from './event-wake-summary';
   import {
@@ -1563,11 +1567,19 @@
     mergeHydratedContent(message?.contentBlocks || [], hydrationMessageKey, $hydratedBlocks$),
   );
   // Offered only once the message is complete: while it streams, the live
-  // preview keeps growing and a loaded copy would go stale.
+  // preview keeps growing and a loaded copy would go stale. In collapsed
+  // condensed mode, skip omitted tool/thinking work blocks until the user
+  // expands the work disclosure so "Show full message" only fetches visible
+  // answer content.
   const cutBlockIds = $derived(
     isStreaming || message?.isStreaming === true
       ? []
-      : cutMessageBlockIds(message?.contentBlocks || [], hydrationMessageKey, $hydratedBlocks$),
+      : cutMessageBlockIds(message?.contentBlocks || [], hydrationMessageKey, $hydratedBlocks$, {
+          skipCollapsedWork: Boolean(
+            role === 'assistant' && responseActivity?.enabled && !responseActivity.expanded,
+          ),
+          reasoningAsText: Boolean(responseActivity?.reasoningAsText),
+        }),
   );
   const fullMessageLoading = $derived(
     isHydrationPending($hydratedBlocks$, hydrationMessageKey, cutBlockIds),
@@ -1698,9 +1710,16 @@
     return parts.join('\n\n');
   }
 
-  // Handle copy action
+  // Copy on an agent reply takes only the text it shows as the answer, read from the
+  // same content and reasoning choice as StreamingMessageContent; the full transcript
+  // is the fallback.
   async function handleCopy() {
-    const text = getFullMessageText();
+    const reasoningAsText = responseActivity?.enabled
+      ? (responseActivity.reasoningAsText ?? false)
+      : selectAgentRendersReasoningAsText.select(appStore.state, agentId ?? '');
+    const text =
+      (role === 'assistant' && replyCopyText(combinedContent, { reasoningAsText })) ||
+      getFullMessageText();
     await navigator.clipboard.writeText(text);
     onCopy?.();
   }
@@ -2071,7 +2090,7 @@
           <!-- Sender attribution header for agent-to-agent messages -->
           {#if (agentAttribution || hasWakeDisclosure) && !bodyOnly}
             <div
-              data-chat-search-disclosure-id="automatic"
+              data-chat-search-disclosure-id={AUTOMATIC_DISCLOSURE_ID}
               data-chat-search-expanded={agentAttribution
                 ? isAgentMessageExpanded
                 : isAutomatedWakeExpanded}
@@ -2406,6 +2425,7 @@
               {/snippet}
               {#if parsedMessage.editedCaptures}{@render messageImagePreviews()}{/if}
               <div
+                data-chat-commentable="user"
                 class="type-body select-text text-pretty {(requestLayout || bodyOnly) &&
                 subtleAutomatic
                   ? 'font-normal text-muted-foreground'
@@ -2462,7 +2482,7 @@
                 {#if automatedWakePresentation?.kind === 'script'}
                   <span class="whitespace-pre-wrap">{automatedWakePresentation.bodyText}</span>
                   {#if automatedWakePresentation.attribution.matchedLine !== undefined}
-                    <p class="type-caption text-muted-foreground">
+                    <p class="type-caption text-muted-foreground" data-chat-commentable="false">
                       {m.chat_scriptMonitor_untrusted_description()}
                     </p>
                     <pre class="whitespace-pre-wrap break-all font-mono">{automatedWakePresentation

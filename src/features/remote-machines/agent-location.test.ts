@@ -267,6 +267,16 @@ describe('placementFailure', () => {
     ).toEqual({ updateRequired: true, message: 'Update Intent.' });
   });
 
+  it('says when the backend, not the machine, must update', () => {
+    const detail = `Update Intent on this backend (it runs 0.11.120; mac-mini needs 0.11.134 or newer). ${data({ update: 'backend' })}`;
+    expect(placementFailure({ code: 'machine-update-required', detail }, 'Mac mini')).toEqual({
+      updateRequired: true,
+      update: 'backend',
+      message:
+        'Update Intent on this backend (it runs 0.11.120; mac-mini needs 0.11.134 or newer).',
+    });
+  });
+
   it('keeps any other detail, without a trailing error data object', () => {
     for (const detail of [
       "node-provider-unavailable: Claude Code isn't signed in on Mac mini.",

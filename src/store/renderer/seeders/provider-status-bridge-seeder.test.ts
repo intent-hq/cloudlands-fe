@@ -54,12 +54,22 @@ vi.mock('$store/renderer/store', async () => {
     await import('$store/renderer/utils/test-helpers/store-mock');
   const { initialState, providerCatalogLoaded, providerCatalogReducer } =
     await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
-  const { MOCK_CURSOR_PROVIDER, MOCK_DSH_PROVIDER, MOCK_PROVIDER_CATALOG } =
-    await import('../../../test/fixtures/provider-catalog.fixture');
+  const {
+    MOCK_CURSOR_PROVIDER,
+    MOCK_DSH_PROVIDER,
+    MOCK_PROVIDER_CATALOG,
+    MOCK_RETIRED_CORTEX_PROVIDER,
+  } = await import('../../../test/fixtures/provider-catalog.fixture');
+  // Hydrated as an older daemon would: its catalog still lists the retired Cortex.
   const providerCatalog = providerCatalogReducer(
     initialState,
     providerCatalogLoaded({
-      providers: [...MOCK_PROVIDER_CATALOG.providers, MOCK_CURSOR_PROVIDER, MOCK_DSH_PROVIDER],
+      providers: [
+        ...MOCK_PROVIDER_CATALOG.providers,
+        MOCK_CURSOR_PROVIDER,
+        MOCK_DSH_PROVIDER,
+        MOCK_RETIRED_CORTEX_PROVIDER,
+      ],
     }),
   );
   return createAppStoreMockModule({ state: () => ({ ...authority.state, providerCatalog }) });
@@ -120,7 +130,6 @@ const NO_TOOLS = {
   tools: {
     claude: { available: false },
     codex: { available: false },
-    cortex: { available: false },
     opencode: { available: false },
     pi: { available: false },
     droid: { available: false },
@@ -790,17 +799,7 @@ describe('provider-status-bridge-seeder', () => {
           if (channel === PROVIDERS_CHANNELS.GET_AVAILABILITY) {
             expect(response.data?.hasAnyProvider).toBe(available);
             expect(mockedRequest).toHaveBeenCalledWith('host.toolAvailability', {
-              tools: [
-                'codex',
-                'cortex',
-                'opencode',
-                'pi',
-                'droid',
-                'grok',
-                'unsloth',
-                'codex-acp',
-                'npx',
-              ],
+              tools: ['codex', 'opencode', 'pi', 'droid', 'grok', 'unsloth', 'codex-acp', 'npx'],
             });
           }
         },
@@ -1183,17 +1182,7 @@ describe('provider-status-bridge-seeder', () => {
 
       expect(mockedRequest).toHaveBeenCalledWith('host.checkAuggie');
       expect(mockedRequest).toHaveBeenCalledWith('host.toolAvailability', {
-        tools: [
-          'codex',
-          'cortex',
-          'opencode',
-          'pi',
-          'droid',
-          'grok',
-          'unsloth',
-          'codex-acp',
-          'npx',
-        ],
+        tools: ['codex', 'opencode', 'pi', 'droid', 'grok', 'unsloth', 'codex-acp', 'npx'],
       });
       // The auth sweep carries no providerId / force — the daemon's cache
       // is respected on the aggregate path.
@@ -1204,7 +1193,6 @@ describe('provider-status-bridge-seeder', () => {
       expect(response.data?.providers.mock).toEqual({ available: false });
       // Env-var gated providers stay hidden (default-deny).
       expect(response.data?.hiddenProviders).toEqual(expect.arrayContaining(['mock']));
-      expect(response.data?.hiddenProviders).not.toContain('cortex');
       // The FE never runs auth-check commands itself.
       expect(mockedRequest).not.toHaveBeenCalledWith('host.exec', expect.anything());
     });
@@ -1843,20 +1831,15 @@ describe('provider-status-bridge-seeder', () => {
       });
     });
 
-    it('resolves cortex presence via host.findBinary without an auth probe (ungated)', async () => {
+    it('rejects the retired cortex provider an older daemon still lists, without probing it', async () => {
       routeDaemon({
         'host.findBinary': { available: true, path: '/usr/local/bin/cortex' },
       });
 
       const response = await mockInvoke(PROVIDERS_CHANNELS.CHECK_SINGLE, 'cortex');
 
-      expect(toolLookups()).toContain('cortex');
-      expect(mockedRequest).not.toHaveBeenCalledWith('host.providerAuthStatus', expect.anything());
-      expect(response).toEqual({
-        success: true,
-        providerId: 'cortex',
-        data: { available: true },
-      });
+      expect(toolLookups()).not.toContain('cortex');
+      expect(response).toMatchObject({ success: false, providerId: 'cortex' });
     });
 
     it('degrades auth to unknown when the providerAuthStatus RPC fails', async () => {

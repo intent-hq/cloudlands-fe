@@ -131,6 +131,24 @@ export const selectFocusedPanelId = store.createSelector<[wsId: string], string 
   (state, wsId) => (state.panelLayout.byWorkspaceId[wsId] ?? emptyWorkspaceState).focusedPanelId,
 );
 
+export const selectConversationPanelId = store.createSelector<[wsId: string], string | undefined>(
+  (state, wsId) => {
+    const { panels, focusedPanelId } = state.panelLayout.byWorkspaceId[wsId] ?? emptyWorkspaceState;
+    return findConversationPanelId(panels, focusedPanelId);
+  },
+);
+
+export function findConversationPanelId(
+  panels: Record<string, PanelState>,
+  focusedPanelId: string | null,
+) {
+  const showsConversation = (panel: PanelState) =>
+    panel.tabs.some((tab) => tab.id === panel.activeTabId && tab.type === 'agent');
+  const focused = focusedPanelId ? panels[focusedPanelId] : undefined;
+  if (focused && showsConversation(focused)) return focused.id;
+  return Object.values(panels).find(showsConversation)?.id;
+}
+
 /** Select the focused panel state */
 export const selectFocusedPanel = store.createSelector<[wsId: string], PanelState | undefined>(
   (state, wsId) => {
@@ -177,17 +195,19 @@ export const selectActiveTab = store.createSelector<[wsId: string], PanelTab | u
 );
 
 /** Most recently focused agent tab, ignoring later browser/tool focus and stale history entries. */
-export const selectMostRecentAgentTab = store.createSelector<[wsId: string], PanelTab | undefined>(
-  (state, wsId) => {
-    const ws = state.panelLayout.byWorkspaceId[wsId] ?? emptyWorkspaceState;
-    for (let index = ws.focusHistory.length - 1; index >= 0; index -= 1) {
-      const entry = ws.focusHistory[index];
-      const tab = ws.panels[entry.panelId]?.tabs.find((candidate) => candidate.id === entry.tabId);
-      if (tab?.type === 'agent') return tab;
-    }
-    return undefined;
-  },
-);
+export const selectMostRecentAgentTab = store.createSelector<
+  [wsId: string, panelId?: string],
+  PanelTab | undefined
+>((state, wsId, panelId) => {
+  const ws = state.panelLayout.byWorkspaceId[wsId] ?? emptyWorkspaceState;
+  for (let index = ws.focusHistory.length - 1; index >= 0; index -= 1) {
+    const entry = ws.focusHistory[index];
+    if (panelId !== undefined && entry.panelId !== panelId) continue;
+    const tab = ws.panels[entry.panelId]?.tabs.find((candidate) => candidate.id === entry.tabId);
+    if (tab?.type === 'agent') return tab;
+  }
+  return undefined;
+});
 
 /** Select the active tab in a specific panel */
 export const selectActiveTabInPanel = store.createSelector<

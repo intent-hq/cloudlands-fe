@@ -1,5 +1,6 @@
 import { isProviderAuthenticationReady } from '$shared/types/provider-availability';
 import { isProviderListed } from '$shared/provider-visibility';
+import { orderProviderIds, parseProviderOrder } from '$shared/provider-order';
 import { projectEnabledProviders } from '$shared/provider-catalog';
 import type { ModelWarningKind } from '$shared/models/wire-model-info';
 import {
@@ -21,6 +22,7 @@ import {
   selectAvailableEnabledProviderIds,
   selectEnabledProviders,
   selectModelFetchProviderIds,
+  selectProviderOrder,
   selectQuotaRetryProviderIds,
 } from '../provider-settings/provider-settings-selectors';
 import { selectProviderCatalogEntries } from './provider-catalog-selectors';
@@ -71,15 +73,27 @@ export const selectContextEnabledProviders = store.createSelector(
     );
   },
 );
+export const selectContextProviderOrder = store.createSelector(
+  (state, workspaceId?: string): readonly string[] => {
+    if (!workspaceId) return selectProviderOrder.select(state);
+    const snapshot = selectWorkspaceCatalog.select(state, workspaceId);
+    if (!snapshot) return selectProviderOrder.select(state);
+    const value = snapshot.settings.find((s) => s.path === 'providers.order')?.value;
+    return parseProviderOrder(value);
+  },
+);
 export const selectContextModelProviderIds = store.createSelector(
   (state, workspaceId?: string): string[] => {
     if (!workspaceId) return selectModelFetchProviderIds.select(state);
     const enabled = selectContextEnabledProviders.select(state, workspaceId);
     const readiness = selectWorkspaceCatalog.select(state, workspaceId)?.readiness ?? {};
-    return selectContextProviderEntries
-      .select(state, workspaceId)
-      .filter((p) => p.visible && enabled[p.id] === true && readiness[p.id]?.available)
-      .map((p) => p.id);
+    return orderProviderIds(
+      selectContextProviderEntries
+        .select(state, workspaceId)
+        .filter((p) => p.visible && enabled[p.id] === true && readiness[p.id]?.available)
+        .map((p) => p.id),
+      selectContextProviderOrder.select(state, workspaceId),
+    );
   },
 );
 export const selectContextListedProviderIds = store.createSelector(

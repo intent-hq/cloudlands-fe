@@ -11,6 +11,7 @@ const electronMocks = vi.hoisted(() => ({
   sessionHandlers: {
     setPermissionRequestHandler: vi.fn(),
     setPermissionCheckHandler: vi.fn(),
+    registerPreloadScript: vi.fn(),
     getUserAgent: vi.fn(() => 'Mozilla/5.0 Chrome/142.0.0.0 Electron/44.0.0'),
     setUserAgent: vi.fn(),
     webRequest: { onBeforeSendHeaders: vi.fn() },
@@ -170,5 +171,26 @@ describe('main-owned browser view security parity', () => {
     expect(isBrowserGuestNavigationAllowed('https://a.test/')).toBe(true);
     expect(isBrowserGuestNavigationAllowed('javascript:alert(1)')).toBe(false);
     expect(isBrowserGuestNavigationAllowed('not a url')).toBe(false);
+  });
+
+  it('registers the dialog-suppressor frame preload on the browser panel session and prevents unload prompts', () => {
+    expect(electronMocks.sessionHandlers.registerPreloadScript).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'intent-browser-dialogs',
+        type: 'frame',
+        filePath: expect.stringContaining('browser-dialog-suppressor.js'),
+      }),
+    );
+
+    const webviewGuest = createdContents('webview');
+    const unloadEvent1 = { preventDefault: vi.fn() };
+    webviewGuest.fire('will-prevent-unload', unloadEvent1);
+    expect(unloadEvent1.preventDefault).toHaveBeenCalledOnce();
+
+    const mainOwned = createdContents('browserView');
+    secureMainOwnedBrowserContents(mainOwned.contents as unknown as Electron.WebContents);
+    const unloadEvent2 = { preventDefault: vi.fn() };
+    mainOwned.fire('will-prevent-unload', unloadEvent2);
+    expect(unloadEvent2.preventDefault).toHaveBeenCalledOnce();
   });
 });

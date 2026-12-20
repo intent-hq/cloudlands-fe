@@ -12,6 +12,8 @@
   import ConversationResponse from './ConversationResponse.svelte';
   import MessageContent from './MessageContent.svelte';
   import { uniqueByKey } from '$lib/utils/unique-by-key';
+  import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
+  import { mergeHydratedContent, withoutOmittedStubs } from './block-hydration';
 
   let {
     replyId,
@@ -28,6 +30,7 @@
     messageIndex,
     turnNumber,
     visibleMessageIds,
+    quotedMessageIds,
     updateMeta,
     activitySticky = true,
     hideTraceOnlyControl = false,
@@ -57,6 +60,7 @@
     messageIndex?: (messageId: string) => number;
     turnNumber?: (messageId: string) => number;
     visibleMessageIds?: ReadonlySet<string>;
+    quotedMessageIds?: ReadonlySet<string>;
     updateMeta?: Snippet<[string]>;
     activitySticky?: boolean;
     hideTraceOnlyControl?: boolean;
@@ -75,6 +79,24 @@
     onLoadOmittedActivity?: (loadMore?: boolean) => void;
     onLoadOmittedMessages?: (loadMore?: boolean) => void;
   } = $props();
+
+  // Init-time subscription per src/store/renderer/AGENTS.md §5 so condensed
+  // response activity sees blocks hydrated on demand via "Show full message".
+  // svelte-ignore state_referenced_locally -- intentional initial snapshot; keyed component identity is fixed.
+  const hydratedBlocks$ = selectHydratedBlocks(agentId ?? '');
+  const hydratedMessages = $derived.by(() => {
+    const hydrated = $hydratedBlocks$;
+    if (!hydrated || Object.keys(hydrated).length === 0) return [...messages];
+    let changed = false;
+    const next = messages.map((message) => {
+      if (!message.contentBlocks?.length) return message;
+      const merged = mergeHydratedContent(message.contentBlocks, message.id, hydrated);
+      if (merged === message.contentBlocks) return message;
+      changed = true;
+      return { ...message, contentBlocks: merged };
+    });
+    return changed ? next : [...messages];
+  });
 
   const hasMoreOmittedMessages = $derived(
     !!omittedMessages &&
@@ -139,7 +161,7 @@
   <ConversationResponse
     {reasoningAsText}
     responseKey={replyId}
-    messages={[...messages]}
+    messages={hydratedMessages}
     {input}
     enabled
     {activitySticky}
@@ -164,6 +186,7 @@
     }}
     traceContent={triggerContent}
     {workspaceId}
+    {quotedMessageIds}
     {isStreaming}
     streamingStartedAt={isStreaming ? streamingStartedAt : undefined}
     {onCollapse}
@@ -213,7 +236,7 @@
             )}
           {:else}
             <MessageContent
-              content={message.contentBlocks ?? []}
+              content={withoutOmittedStubs(message.contentBlocks ?? [])}
               proseInset="message"
               role={message.role}
               messageId={message.id}

@@ -29,6 +29,21 @@ describe('ProfileRemoteToggle', () => {
     expect(toggle().hasAttribute('disabled')).toBe(false);
   });
 
+  it('reads off while no set env row exists and restores the choice once one is added', async () => {
+    const view = render(ProfileRemoteToggle, {
+      props: {
+        rows: [{ rowId: 'u1', key: 'CLAUDE_CONFIG_DIR', mode: 'unset', value: '' }],
+        checked: true,
+      },
+    });
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    expect(toggle().hasAttribute('disabled')).toBe(true);
+    expect(screen.getByText(m.settings_providerRemote_noEnvBlocked_description())).toBeTruthy();
+    await view.rerender({ rows: [row('ANTHROPIC_MODEL', 'opus')], checked: true });
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
+    expect(toggle().hasAttribute('disabled')).toBe(false);
+  });
+
   it('turning it off hides the warnings', async () => {
     render(ProfileRemoteToggle, { props: { rows: [row('AWS_PROFILE', 'work')], checked: true } });
     expect(screen.getByTestId('provider-profile-remote-warnings')).toBeTruthy();

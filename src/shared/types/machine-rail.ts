@@ -1,3 +1,5 @@
+import type { InstalledView } from '../installed-views';
+import type { DesktopViewId } from '../desktop-view-id';
 /**
  * Machine rail — shared IPC contract (main ⇄ renderer).
  *
@@ -110,6 +112,7 @@ export type MachineRailToastKind = 'success' | 'info' | 'warning' | 'error';
 export interface MachineRailForwardToastParams {
   kind: MachineRailToastKind;
   message: string;
+  description?: string;
 }
 
 /** `machine-rail:toast` payload, delivered to the renderer the window shows. */
@@ -123,6 +126,10 @@ export const MACHINE_RAIL_MAX_MACHINES = 9;
 
 /** `machine-rail:get-state` result and `machine-rail:changed` payload. */
 export interface MachineRailState {
+  installedViews?: InstalledView[];
+  viewId?: DesktopViewId;
+  customViews?: boolean;
+  bench?: boolean;
   /** The Machine rail setting (Settings › Appearance). While off, a window holds and shows one machine. */
   enabled: boolean;
   /** The machines this window holds, in rail order. Never empty while the window is open. */

@@ -11,7 +11,11 @@ import { describe, expect, it } from 'vitest';
 import { AgentStatus } from '$shared/types';
 import type { StoreState } from '../../types';
 import type { StoredAgentSession } from './agent-session-types';
-import { selectAgentPreview } from './agent-session-selectors';
+import {
+  selectAgentAllowFileMedia,
+  selectAgentPreview,
+  selectAgentRendersReasoningAsText,
+} from './agent-session-selectors';
 
 const AGENT = 'agent-1';
 
@@ -281,5 +285,107 @@ describe('selectAgentPreview', () => {
       text: 'Prop report',
       isLive: false,
     });
+  });
+
+  it('does not read session.messages or session.fileChanges when deriving previews', () => {
+    const raw = session({
+      isStreaming: true,
+      isResponding: true,
+      lastToolUse: { name: 'view' },
+      lastAgentResponse: 'working',
+    });
+    const accessed: string[] = [];
+    const trackedSession = new Proxy(raw, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string') accessed.push(prop);
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const state = stateWith(trackedSession, { receivedFirstChunk: false });
+    const preview = selectAgentPreview.select(state, AGENT);
+
+    expect(preview).toMatchObject({ kind: 'live-tool', isLive: true });
+    expect(accessed).not.toContain('messages');
+    expect(accessed).not.toContain('fileChanges');
+  });
+
+  it('stabilizes toolUse and attention object references across repeated reads', () => {
+    const toolState1 = stateWith(
+      session({ isStreaming: true, lastToolUse: { name: 'view' }, messages: [] }),
+    );
+    const toolState2 = stateWith(
+      session({
+        isStreaming: true,
+        lastToolUse: { name: 'view' },
+        messages: [{ id: 'm1', role: 'assistant' }],
+      }),
+    );
+    const p1 = selectAgentPreview.select(toolState1, AGENT);
+    const p2 = selectAgentPreview.select(toolState2, AGENT);
+    expect(p1?.kind).toBe('live-tool');
+    expect(p2?.kind).toBe('live-tool');
+    if (p1?.kind === 'live-tool' && p2?.kind === 'live-tool') {
+      expect(p2.toolUse).toBe(p1.toolUse);
+    }
+
+    const attnState1 = stateWith(
+      session({
+        attentionRequestKind: 'discussion',
+        attentionRequestReason: 'Need input',
+        attentionRequestTimestamp: '2026-01-01T00:00:00Z',
+      }),
+    );
+    const attnState2 = stateWith(
+      session({
+        attentionRequestKind: 'discussion',
+        attentionRequestReason: 'Need input',
+        attentionRequestTimestamp: '2026-01-01T00:00:00Z',
+      }),
+    );
+    const a1 = selectAgentPreview.select(attnState1, AGENT);
+    const a2 = selectAgentPreview.select(attnState2, AGENT);
+    expect(a1?.kind).toBe('attention');
+    expect(a2?.kind).toBe('attention');
+    if (a1?.kind === 'attention' && a2?.kind === 'attention') {
+      expect(a2.attention).toBe(a1.attention);
+    }
+  });
+});
+
+describe('narrow agent session leaf selectors', () => {
+  it('selectAgentAllowFileMedia reads only placement/nodePath and ignores messages', () => {
+    const accessed: string[] = [];
+    const tracked = new Proxy(session({ placement: { target: 'local', checkout: 'shared' } }), {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string') accessed.push(prop);
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    expect(selectAgentAllowFileMedia.select(stateWith(tracked), AGENT)).toBe(true);
+    expect(accessed).not.toContain('messages');
+
+    expect(selectAgentAllowFileMedia.select(stateWith(undefined), undefined)).toBe(true);
+    expect(selectAgentAllowFileMedia.select(stateWith(undefined), AGENT)).toBe(false);
+    expect(
+      selectAgentAllowFileMedia.select(
+        stateWith(session({ placement: { target: 'remote', checkout: 'isolated' } })),
+        AGENT,
+      ),
+    ).toBe(false);
+  });
+
+  it('selectAgentRendersReasoningAsText reads only provider and ignores messages', () => {
+    const accessed: string[] = [];
+    const tracked = new Proxy(session({ provider: 'claude-code' }), {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string') accessed.push(prop);
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    expect(selectAgentRendersReasoningAsText.select(stateWith(tracked), AGENT)).toBe(true);
+    expect(accessed).toEqual(['provider']);
+    expect(
+      selectAgentRendersReasoningAsText.select(stateWith(session({ provider: 'codex' })), AGENT),
+    ).toBe(false);
   });
 });

@@ -7,6 +7,7 @@
     authRejectedReceived,
   } from '$store/renderer/slices/connections/connections-slice';
   import { guestSessionsListReceived } from '$store/renderer/slices/guest-sessions/guest-sessions-slice';
+  import { machineRailStateReceived } from '$store/renderer/slices/machine-rail/machine-rail-slice';
   import DaemonStoppedOverlay from './DaemonStoppedOverlay.svelte';
   import DaemonUpdatingOverlay from './DaemonUpdatingOverlay.svelte';
 
@@ -141,7 +142,19 @@
           }),
         );
       }
-      if (state !== 'guest-offline') {
+      if (state === 'guest-offline-rail') {
+        store.dispatch(
+          machineRailStateReceived({
+            enabled: true,
+            machineIds: ['local', connection.id],
+            selectedId: connection.id,
+            shownId: connection.id,
+            pendingId: '',
+            degradedIds: [],
+          }),
+        );
+      }
+      if (!state.startsWith('guest-offline')) {
         store.dispatch(
           authRejectedReceived({
             id: connection.id,

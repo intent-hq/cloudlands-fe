@@ -206,7 +206,7 @@ function setHydratedBlock(
     [key]: { ...entry, seq } as HydratedBlockEntry,
   };
   const settledIds = Object.keys(next).filter((id) => next[id].status !== 'loading');
-  const overflow = Object.keys(next).length - MAX_HYDRATED_BLOCKS;
+  const overflow = settledIds.length - MAX_HYDRATED_BLOCKS;
   if (overflow > 0) {
     settledIds.sort((a, b) => next[a].seq - next[b].seq);
     for (const id of settledIds.slice(0, overflow)) {

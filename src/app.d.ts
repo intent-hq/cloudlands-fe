@@ -38,6 +38,8 @@ declare global {
     electronAPI: {
       /** Preload decoding support; never the renderer's or daemon's receipt. */
       reviewMonitoring?: number;
+      /** Main accepts pre-encoded `paramsJson` strings on `backend:request` / `backend:subscribe`. */
+      paramsJson?: number;
       invoke: (channel: string, ...args: any[]) => Promise<any>;
       send: (channel: string, ...args: any[]) => void;
       // Returns a unique listener ID for use with offById()

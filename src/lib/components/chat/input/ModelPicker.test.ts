@@ -420,6 +420,7 @@ const mockAgentSession$ = writable<
 // unknown), so existing tests that only manipulate the enabled/available
 // lists keep working unchanged.
 const enabledProvidersMap$ = writable<Record<string, boolean>>({});
+const providerOrder$ = writable<string[]>([]);
 vi.mock(
   '$store/renderer/slices/provider-settings/provider-settings-selectors',
   async (importOriginal) => {
@@ -431,6 +432,7 @@ vi.mock(
       >()),
       selectActiveProviderId: createMockSelector(() => activeProviderId$),
       selectEnabledProviders: createMockSelector(() => enabledProvidersMap$),
+      selectProviderOrder: createMockSelector(() => providerOrder$),
       selectModelFetchProviderIds: createMockSelector(() =>
         derived(
           [hasCheckedOnce$, enabledProviderIds$, availableEnabledProviderIds$],
@@ -532,6 +534,7 @@ afterEach(() => {
   Object.assign(mockProviderModelsState, providerModelsInitialState);
   availableProviderOverride$.set(null);
   enabledProvidersMap$.set({});
+  providerOrder$.set([]);
   mockModelState.availableModelsProviderId = 'auggie';
   mockModelState.defaultProviderId = 'auggie';
   daemonHealth$.set('healthy');
@@ -1192,6 +1195,163 @@ describe('ModelPicker guest / collaborator lock', () => {
       expect(await screen.findByTestId('model-picker-remote-header')).toBeTruthy();
       expect(await screen.findByRole('tab', { name: /Claude Code/ })).toBeTruthy();
       expect(screen.queryByRole('tab', { name: /Unsloth/ })).toBeNull();
+    });
+
+    it('shows reasoning levels reported by a remote machine in a pre-creation picker (New Workspace)', async () => {
+      withMachine(
+        machineRow({
+          name: 'intent1',
+          capabilities: {
+            providers: [
+              {
+                id: 'antigravity',
+                status: 'signed-in',
+                models: ['gemini-4-neon', 'plain-model'],
+                modelLabels: { 'gemini-4-neon': 'Gemini 4 Neon', 'plain-model': 'Plain Model' },
+                modelEffortLevels: { 'gemini-4-neon': ['low', 'medium', 'high'] },
+              },
+            ],
+          },
+        }),
+      );
+      enabledProvidersMap$.set({ antigravity: true });
+      const principal = (mockRoleState.current as unknown as { principal: { snapshot: object } })
+        .principal;
+      principal.snapshot = { ...principal.snapshot, daemonMode: 'orchestrator' };
+      availableProviderOverride$.set(['antigravity']);
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async () => ({
+        models: [],
+      }));
+      const onReasoningChange = vi.fn(() => true);
+      const onModelChange = vi.fn();
+      render(ModelPicker, {
+        props: {
+          selectedModel: 'gemini-4-neon',
+          providerId: 'antigravity',
+          machineId: 'node-mac',
+          showReasoning: true,
+          reasoningEffort: 'medium',
+          onReasoningChange,
+          onModelChange,
+          updateGlobalStore: false,
+          updateGlobalDefault: false,
+          portal: false,
+        },
+      });
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByTestId('model-picker-remote-header')).toBeTruthy();
+      expect(await screen.findByTestId('model-reasoning-section')).toBeTruthy();
+      const selectTrigger = screen.getByTestId('effort-picker-trigger') as HTMLButtonElement;
+      expect(selectTrigger.disabled).toBe(false);
+      expect(selectTrigger.textContent?.trim()).toBe('Medium');
+
+      await fireEvent.click(selectTrigger);
+      const listboxes = await screen.findAllByRole('listbox');
+      const listbox = listboxes[listboxes.length - 1];
+      expect(
+        within(listbox)
+          .getAllByRole('option')
+          .map((o) => o.textContent?.trim()),
+      ).toEqual(['Auto', 'Low', 'Medium', 'High']);
+      await fireEvent.pointerUp(within(listbox).getByRole('option', { name: 'High' }), {
+        pointerType: 'mouse',
+      });
+      expect(onReasoningChange).toHaveBeenCalledWith('high');
+
+      // Switching to a model with no effort levels hides the reasoning footer.
+      await fireEvent.click(await screen.findByRole('option', { name: 'Plain Model' }));
+      await waitFor(() => expect(screen.queryByTestId('model-reasoning-section')).toBeNull());
+    });
+
+    it('shows remote machine reasoning levels even when the provider is unavailable on the local host', async () => {
+      withMachine(
+        machineRow({
+          name: 'intent1',
+          capabilities: {
+            providers: [
+              {
+                id: 'antigravity',
+                status: 'signed-in',
+                models: ['gemini-4-neon'],
+                modelLabels: { 'gemini-4-neon': 'Gemini 4 Neon' },
+                modelEffortLevels: { 'gemini-4-neon': ['low', 'medium', 'high'] },
+              },
+            ],
+          },
+        }),
+      );
+      enabledProvidersMap$.set({ 'claude-code': true, antigravity: true });
+      // Local host only has claude-code; antigravity lives only on intent1.
+      availableProviderOverride$.set(['claude-code']);
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async () => ({
+        models: [],
+      }));
+      render(ModelPicker, {
+        props: {
+          selectedModel: undefined,
+          defaultModelId: 'gemini-4-neon',
+          providerId: 'antigravity',
+          fallbackProviderId: 'antigravity',
+          machineId: 'node-mac',
+          showReasoning: true,
+          onReasoningChange: vi.fn(() => true),
+          updateGlobalStore: false,
+          updateGlobalDefault: false,
+          portal: false,
+        },
+      });
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByTestId('model-reasoning-section')).toBeTruthy();
+      const selectTrigger = screen.getByTestId('effort-picker-trigger') as HTMLButtonElement;
+      expect(selectTrigger.disabled).toBe(false);
+    });
+
+    it('uses remote machine effortLevels for an existing remote agent before live session effortLevels arrive', async () => {
+      withMachine(
+        machineRow({
+          capabilities: {
+            providers: [
+              {
+                id: 'codex',
+                status: 'ready',
+                models: ['gpt-5'],
+                modelLabels: { 'gpt-5': 'GPT-5' },
+                modelEffortLevels: { 'gpt-5': ['low', 'medium', 'high', 'xhigh'] },
+              },
+            ],
+          },
+        }),
+      );
+      // Local backend catalog advertises a narrower set than the remote machine.
+      agentModelEffortLevels$.set(['low', 'high']);
+      vi.mocked(getModelsForProviderForLoadingState).mockImplementation(async (providerId) =>
+        providerId === 'codex'
+          ? {
+              models: [{ value: 'gpt-5', label: 'GPT-5', effortLevels: ['low', 'high'] }],
+            }
+          : { models: [] },
+      );
+      render(ModelPicker, {
+        props: {
+          selectedModel: 'gpt-5',
+          workspaceId: 'ws-1',
+          agentId: 'agent-1',
+          showReasoning: true,
+          updateGlobalStore: false,
+          updateGlobalDefault: false,
+          portal: false,
+        },
+      });
+      await fireEvent.click(screen.getByRole('button'));
+      expect(await screen.findByTestId('model-reasoning-section')).toBeTruthy();
+      await fireEvent.click(screen.getByTestId('effort-picker-trigger'));
+      const listboxes = await screen.findAllByRole('listbox');
+      const listbox = listboxes[listboxes.length - 1];
+      expect(
+        within(listbox)
+          .getAllByRole('option')
+          .map((o) => o.textContent?.trim()),
+      ).toEqual(['Auto', 'Low', 'Medium', 'High', 'Extra high']);
     });
 
     it("never lists another machine's models in a machine's own picker", async () => {
@@ -6818,6 +6978,8 @@ vi.mock(
       >();
     const { selectProviderCatalogEntries } =
       await import('$store/renderer/slices/provider-catalog/provider-catalog-selectors');
+    const { createMockSelector } =
+      await import('$store/renderer/utils/test-helpers/selector-runtime');
     return {
       ...(await importOriginal<
         typeof import('$store/renderer/slices/provider-catalog/workspace-catalog-selectors')
@@ -6831,6 +6993,7 @@ vi.mock(
       selectContextDefaultProvider: () => readable(mockModelState.defaultProviderId),
       selectContextSelectedModel: () => readable(mockModelState.selectedModel),
       selectContextEnabledProviders: () => enabledProvidersMap$,
+      selectContextProviderOrder: createMockSelector(() => providerOrder$),
       selectContextAvailableProviderIds: () => availableEnabledProviderIds$,
       selectContextListedProviderIds: () =>
         derived(
@@ -7317,6 +7480,38 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
         'ws-1',
         WORK.providerRef,
       ),
+    );
+  });
+});
+
+describe('ModelPicker provider ordering', () => {
+  it('orders provider rail tabs according to providers.order and reacts to updates', async () => {
+    hasCheckedOnce$.set(true);
+    availableProviderOverride$.set(['auggie', 'claude-code', 'codex']);
+    enabledProvidersMap$.set({ auggie: true, 'claude-code': true, codex: true });
+    providerOrder$.set(['codex', 'claude-code', 'auggie']);
+
+    render(ModelPicker, {
+      props: {
+        selectedModel: 'gpt-5',
+        providerId: 'codex',
+        portal: false,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole('button'));
+    const tabLabels = () =>
+      within(screen.getByTestId('model-provider-tabs'))
+        .getAllByRole('tab')
+        .map((tab) => tab.getAttribute('aria-label'));
+
+    await waitFor(() =>
+      expect(tabLabels()).toEqual(['OpenAI Codex', 'Anthropic Claude Code', 'Augment Auggie']),
+    );
+
+    providerOrder$.set(['claude-code', 'auggie', 'codex']);
+    await waitFor(() =>
+      expect(tabLabels()).toEqual(['Anthropic Claude Code', 'Augment Auggie', 'OpenAI Codex']),
     );
   });
 });

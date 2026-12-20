@@ -61,7 +61,13 @@ test.describe('native Markdown media routes', () => {
                 export const getRendererKeysForWorkspace = () => BrowserWindow.getAllWindows().map(w => w.id);
                 export const getBackendIdForRendererKey = () => 'local';`;
             if (id === '\0media-transfer')
-              return 'export const requestRouted = (client, method, params) => client.request(method, params);';
+              return `export const requestRouted = (client, method, params) => client.request(method, params);
+                export const shouldUseTransferConnection = () => false;
+                export const withTransferConnection = (_config, fn) => fn({
+                  backendId: 'local',
+                  request: (method, params) => globalThis.mediaBackend.request(method, params),
+                  release() {},
+                });`;
           },
         },
       ],
@@ -86,7 +92,9 @@ test.describe('native Markdown media routes', () => {
         scheme, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true }
       })));
       globalThis.mediaReads = [];
-      globalThis.mediaBackend = { async request(method, params) {
+      globalThis.mediaBackend = {
+        getConfig() { return { transport: 'uds' }; },
+        async request(method, params) {
         globalThis.mediaReads.push({ method, params });
         if (params.workspaceId !== ${JSON.stringify(workspaceId)}) throw new Error('Unknown workspace');
         const bytes = await fs.readFile(${JSON.stringify(join(directory, 'preview.png'))});

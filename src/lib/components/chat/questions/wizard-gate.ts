@@ -10,9 +10,11 @@ import {
 } from '$store/renderer/slices/agent-session/agent-session-selectors';
 import { selectAgentQueueMessages } from '$store/renderer/slices/agent-queue/agent-queue-selectors';
 import { isQuestionMessageDismissed } from '$shared/utils/question-dismissal';
+import { hydrateMessageContent, hydrateMessagesContent } from '../block-hydration';
 import {
   classifyPendingQuestionMarker,
   derivePendingQuestions,
+  hasOmittedResourceBlock,
   isQuestionSetAnswered,
   isQuestionSetAnsweredInQueue,
   type PendingQuestionSet,
@@ -86,11 +88,15 @@ export function deriveWizardPendingQuestions(
       : null;
   // A marked message recovered from the paged history segment is not in the
   // tail; prepend it so the marker path can still find it while the tail is
-  // scanned for a tagged answer row.
-  const derivationMessages =
+  // scanned for a tagged answer row. Merge cached hydrated blocks so an
+  // omitted trailing question resource restores the wizard once fetched.
+  const hydratedBlocks = state.chatState?.byAgentId[agentId]?.hydratedBlocks;
+  const derivationMessages = hydrateMessagesContent(
     marker.kind === 'set' && markedMessage && !messages.includes(markedMessage)
       ? [markedMessage, ...messages]
-      : messages;
+      : messages,
+    hydratedBlocks,
+  );
   const pending = recoveredPending
     ? showingPendingUserMessage ||
       isQuestionSetAnswered(messages, recoveredPending.messageId) ||
@@ -127,6 +133,7 @@ function hasTerminalQuestionContent(message: AgentMessage): boolean {
     message.role === 'assistant' &&
     message.provisional !== true &&
     message.isStreaming !== true &&
+    !hasOmittedResourceBlock(message) &&
     (message.contentBlocks ?? []).some((block) => getQuestionFromResourceBlock(block) !== null)
   );
 }
@@ -164,7 +171,10 @@ export function deriveAgentHasPendingQuestion(
   const markedMessage =
     messages.find((message) => message.id === marker.messageId) ??
     selectAgentMessageById.select(state, agentId, marker.messageId);
-  if (markedMessage) return !hasTerminalQuestionContent(markedMessage);
+  const hydratedBlocks = state.chatState?.byAgentId[agentId]?.hydratedBlocks;
+  if (markedMessage) {
+    return !hasTerminalQuestionContent(hydrateMessageContent(markedMessage, hydratedBlocks));
+  }
   const recovery = state.chatState?.byAgentId[agentId]?.pendingQuestionRecovery;
   const hasRecoveredSet =
     recovery?.messageId === marker.messageId &&

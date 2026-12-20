@@ -1,3 +1,4 @@
+import { routeForView, viewFromRoute } from '../shared/desktop-views';
 import { registerChatWindow } from './chat-window-identity';
 import { windowsTitleBarOverlay } from '../shared/window-titlebar';
 import { isDevConsoleRoute } from '../shared/dev-console-route';
@@ -63,6 +64,9 @@ import {
   addMachineToFrame,
   getMachineRailSession,
   isFrameEmptied,
+  setWindowViewId,
+  getWindowViewId,
+  customViewsEnabled,
   isMachineRailEnabled,
   openFrameMachines,
   selectFrameMachine,
@@ -72,6 +76,7 @@ import type {
   FrameSession,
   WindowFramesFile,
 } from '../shared/types/machine-rail';
+import { startupFrames, visibleFrameMachines, type StartupView } from './desktop-startup';
 import {
   frameHolds,
   keepFrameMachines,
@@ -628,7 +633,8 @@ function frameFromWindow(window: BrowserWindowType): FrameSession | null {
       (renderer && !renderer.isDestroyed()
         ? routeFromRendererUrl(renderer.getURL(), DEFAULT_WINDOW_ROUTE)
         : null) ?? restoredRoute(id);
-    return route && isRestorableRoute(route) ? { id, route } : { id };
+    if (!route || !isRestorableRoute(route)) return { id };
+    return { id, route: routeForView(route, getWindowViewId(window)) };
   });
   return withPlacement(window, {
     bounds: window.getBounds(),
@@ -835,7 +841,10 @@ async function createFrameWindow(opts: {
   if (opts.isFullScreen) window.setFullScreen(true);
   else if (opts.maximize) window.maximize();
   // The rail owner loads the frame page itself, once the shown machine has loaded.
-  const contents = openFrameMachines(window, opts.machines, opts.selectedId);
+  const machines = visibleFrameMachines(opts.machines, customViewsEnabled());
+  const selectedRoute = machines.find((machine) => machine.id === opts.selectedId)?.route;
+  setWindowViewId(window, viewFromRoute(selectedRoute ?? '/'));
+  const contents = openFrameMachines(window, machines, opts.selectedId);
   return { window, contents };
 }
 
@@ -844,7 +853,52 @@ async function createFrameWindow(opts: {
  * centred on the primary display. `show: false` keeps it hidden until the
  * caller shows it (a dock launch waits for the page to render).
  */
+const pendingViewFrames = new Map<string, Promise<OpenedFrame>>();
+
 export async function openMachineFrame(opts: {
+  machineId: string;
+  route?: string;
+  show?: boolean;
+}): Promise<OpenedFrame> {
+  const target = new URL(opts.route ?? '/', 'app://workspaces');
+  const viewId = viewFromRoute(target.search);
+  if (viewId === 'default' || !customViewsEnabled()) return createMachineFrame(opts);
+  const key = JSON.stringify([opts.machineId, viewId]);
+  let opened: OpenedFrame | undefined;
+  for (const window of getAppWindows()) {
+    if (window.isDestroyed()) continue;
+    const contents = rendererFor(window, opts.machineId);
+    if (!contents || contents.isDestroyed() || getWindowViewId(window) !== viewId) continue;
+    opened = { window, contents };
+    break;
+  }
+  if (!opened) {
+    let pending = pendingViewFrames.get(key);
+    if (!pending) {
+      pending = createMachineFrame(opts);
+      pendingViewFrames.set(key, pending);
+    }
+    try {
+      opened = await pending;
+    } finally {
+      if (pendingViewFrames.get(key) === pending) {
+        pendingViewFrames.delete(key);
+      }
+    }
+  }
+  selectFrameMachine(opened.window, opts.machineId);
+  const workspace = target.pathname.match(/^\/workspace\/([^/]+)$/);
+  if (workspace && opened.contents) {
+    queueDeepLinkForRenderer(opened.contents, {
+      type: 'open',
+      params: { id: decodeURIComponent(workspace[1]) },
+    });
+  }
+  if (opts.show !== false) bringToFront(opened.window);
+  return opened;
+}
+
+async function createMachineFrame(opts: {
   machineId: string;
   route?: string;
   show?: boolean;
@@ -1049,8 +1103,9 @@ export async function restoreWindowsForBackend(toBackendId: string): Promise<voi
 export async function restoreAllBackendWindowSessions(
   activeBackendId: string,
   connectBackend: (backendId: string) => Promise<unknown>,
+  startup: StartupView = 'restore',
 ): Promise<boolean> {
-  const frames = orderFramesForRestore(takeParkedFrames(), activeBackendId);
+  const frames = startupFrames(orderFramesForRestore(takeParkedFrames(), activeBackendId), startup);
   parkedFrames = [];
   // Saved tab windows count as open from the start: a source window whose
   // layout restores before its tab window reopens must not take the tab back.
@@ -1126,6 +1181,14 @@ function showInFrame(
  */
 export async function openOrFocusWindowsForBackend(backendId: string): Promise<void> {
   await openOrFocusMachine(backendId, true);
+}
+
+export async function openOrFocusBench(backendId: string, workspaceId: string): Promise<void> {
+  const opened = await openMachineFrame({
+    machineId: backendId,
+    route: routeForView(`/workspace/${encodeURIComponent(workspaceId)}`, 'bench'),
+  });
+  bringToFront(opened.window);
 }
 
 /**
@@ -1271,7 +1334,10 @@ export function __resetColdStartDeepLinkForTesting(): void {
   coldStartDeepLinkTaken = false;
 }
 
-export async function createWindow(backendId: string = LOCAL_CONNECTION_ID): Promise<void> {
+export async function createWindow(
+  backendId: string = LOCAL_CONNECTION_ID,
+  startup: StartupView = 'restore',
+): Promise<void> {
   const { workArea } = screen.getPrimaryDisplay();
 
   // Try to restore saved window bounds, falling back to full workArea
@@ -1325,11 +1391,18 @@ export async function createWindow(backendId: string = LOCAL_CONNECTION_ID): Pro
 
   const { window, contents } = await createFrameWindow({
     bounds: windowBounds,
-    machines: [{ id: backendId }],
+    machines: [
+      startup === 'restore' || startup === 'both' || startup === 'default'
+        ? { id: backendId }
+        : { id: backendId, route: routeForView('/', startup) },
+    ],
     selectedId: backendId,
     setAsMain: true,
     setDockIcon: true,
   });
+
+  if (startup === 'both')
+    await openMachineFrame({ machineId: backendId, route: routeForView('/', 'bench') });
 
   window.once('show', () => {
     logger.info('Window shown with bounds:', window.getBounds());

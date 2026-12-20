@@ -61,6 +61,23 @@ describe('app settings schema', () => {
     });
   });
 
+  it('defines the persisted Linear link default action choices', () => {
+    expect(findAppSettingDefinition('linearLinks.defaultAction')).toMatchObject({
+      type: 'enum',
+      source: 'local-storage',
+      storageKey: 'linear-links:defaultAction',
+      defaultValue: 'show-choices',
+      enumValues: [
+        'show-choices',
+        'open-in-browser',
+        'open-in-app',
+        'copy-link',
+        'start-workspace',
+      ],
+      apply: { kind: 'redux-action', action: 'userPreferences/setLinearLinkDefaultAction' },
+    });
+  });
+
   it('derives the update channel choices from UPDATE_CHANNELS (including disabled)', () => {
     const definition = findAppSettingDefinition('preferences.updateChannel');
 

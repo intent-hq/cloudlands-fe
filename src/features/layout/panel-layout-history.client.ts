@@ -5,6 +5,7 @@
  * Wraps the main-process handlers in panel-layout-history.ipc.ts.
  */
 
+import { isAssistantPanelLayout } from '../../shared/assistant-panel-layout';
 import { PANEL_LAYOUT_CHANNELS } from '../../shared/ipc/channels';
 
 export interface PanelLayoutHistoryData {
@@ -24,6 +25,8 @@ export async function savePanelLayoutHistory(
   data: PanelLayoutHistoryData,
   backendId?: string,
 ): Promise<boolean> {
+  // Assistant chat layouts have synthetic IDs and no workspace history file.
+  if (isAssistantPanelLayout(workspaceId)) return false;
   try {
     const result = await window.electronAPI.invoke(PANEL_LAYOUT_CHANNELS.SAVE, {
       workspaceId,
@@ -44,6 +47,7 @@ export async function loadPanelLayoutHistory(
   workspaceId: string,
   backendId?: string,
 ): Promise<PanelLayoutHistoryData | null> {
+  if (isAssistantPanelLayout(workspaceId)) return null;
   try {
     const result = await window.electronAPI.invoke(PANEL_LAYOUT_CHANNELS.LOAD, {
       workspaceId,

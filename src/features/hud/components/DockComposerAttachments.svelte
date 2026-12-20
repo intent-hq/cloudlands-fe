@@ -8,6 +8,7 @@
   import { faFile, faArrowRotateRight } from '$lib/icons/phosphor-icons';
   import DockComposerIcon from './DockComposerIcon.svelte';
   import AttachmentPreview from '$lib/components/chat/AttachmentPreview.svelte';
+  import { editableImageMimeType } from '$lib/components/chat/input/image-attachment-format';
   import { springIn, crispOut } from '$lib/motion';
   import { isMacPlatform } from '$lib/utils/shortcuts';
   import type {
@@ -200,6 +201,23 @@
                 onclick={() => onRetry?.(item.id)}
                 ><Fa icon={faArrowRotateRight} size={16} /></Button
               >
+            {:else if onEdit && !item.status && editableImageMimeType(item.file.imageMimeType)}
+              <Button
+                variant="primary"
+                size="icon-sm"
+                class="tile-action"
+                {disabled}
+                aria-label={m.chat_attachmentPreview_edit_ariaLabel({ name: item.file.name })}
+                tooltipContentClass="dock-chrome-tooltip"
+                tooltip={labels.edit}
+                data-testid="attachment-edit"
+                onclick={(event: MouseEvent) => {
+                  event.stopPropagation();
+                  onEdit(item.id);
+                }}
+              >
+                <DockComposerIcon glyph="pencil" />
+              </Button>
             {/if}
             {@render removeControl(
               item.id,

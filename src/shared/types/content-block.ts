@@ -1,6 +1,7 @@
 import type { Proposal } from './proposal';
 import { isProposalKind } from './proposal';
 import type { MessageRole } from './agent-message';
+import type { ResourceBlockContents } from './resource-block-identity';
 
 export const PLAN_ENTRY_PRIORITIES = ['high', 'medium', 'low'] as const;
 export const PLAN_ENTRY_STATUSES = ['pending', 'in_progress', 'completed'] as const;
@@ -61,7 +62,8 @@ export interface ContentBlock {
     | 'file'
     | 'nav-link'
     | 'proposal'
-    | 'plan';
+    | 'plan'
+    | 'resource';
 
   // Common fields
   /** Unique identifier for this block */
@@ -101,6 +103,9 @@ export interface ContentBlock {
   // Execution plan fields
   /** Complete ordered snapshot of the current provider-owned execution plan. */
   entries?: PlanEntry[];
+
+  // Standalone resource block payload (PROTOCOL §7.1: questions, proposals, secret requests)
+  resource?: ResourceBlockContents;
 
   // Text content fields
   /** Text content (primary field) */
@@ -237,6 +242,7 @@ export function isContentBlock(value: any): value is ContentBlock {
         'nav-link',
         'proposal',
         'plan',
+        'resource',
       ].includes(value.type)) ||
       (value.kind === 'nav-link' && typeof value.target === 'string') ||
       (isProposalKind(value.kind) && !!value.preview))

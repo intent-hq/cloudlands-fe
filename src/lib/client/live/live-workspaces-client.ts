@@ -62,6 +62,8 @@ import type {
 } from '../app-client';
 import { BackendError } from './backend-transport-types';
 import { collectListPages } from '$shared/paged-list';
+import { protocolVersionAtLeast } from '$shared/protocol-version';
+import { store } from '$store/renderer/store';
 import { backendRequest } from './backend-transport';
 import { createLogger } from '$lib/utils/client-logger';
 import { createDeltaSubscription } from './delta-subscription';
@@ -189,15 +191,31 @@ function extractLaunchFailure(error: unknown): WorkspaceCreateLaunchFailure | un
     workspaceId?: unknown;
     launch?: { agentId?: unknown } | null;
     cause?: { message?: unknown } | null;
+    workspace?: unknown;
+    initialAgent?: unknown;
   };
   if (record.code !== 'launch-failed') return undefined;
   if (typeof record.workspaceId !== 'string' || record.workspaceId.length === 0) return undefined;
   const agentId = record.launch?.agentId;
   const cause = record.cause?.message;
+  const workspace =
+    record.workspace && typeof record.workspace === 'object'
+      ? normalizeWorkspace(record.workspace as Record<string, unknown>)
+      : undefined;
+  const rawAgent = record.initialAgent;
+  const initialAgent =
+    rawAgent &&
+    typeof rawAgent === 'object' &&
+    typeof (rawAgent as { id?: unknown }).id === 'string' &&
+    (rawAgent as { id: string }).id.length > 0
+      ? (rawAgent as { id: string } & Record<string, unknown>)
+      : undefined;
   return {
     workspaceId: record.workspaceId,
     ...(typeof agentId === 'string' && agentId.length > 0 ? { agentId } : {}),
     ...(typeof cause === 'string' && cause.length > 0 ? { cause } : {}),
+    ...(workspace ? { workspace } : {}),
+    ...(initialAgent ? { initialAgent } : {}),
   };
 }
 
@@ -220,12 +238,21 @@ function isContextItem(item: unknown): item is ContextItem {
   );
 }
 
-/** The `browserClient` envelope field must be the documented shape; anything else is a wire bug. */
+/** The `primaryClient` / `browserClient` envelope field must be the documented shape; anything else is a wire bug. */
 function requireBrowserClient(value: unknown, method: string): WorkspaceBrowserClient {
   if (!isWorkspaceBrowserClient(value)) {
     throw new Error(`Invalid ${method} response shape`);
   }
   return value;
+}
+
+function supportsPrimaryClientRpc(): boolean {
+  try {
+    // protocol-version-ok: 18.2 adds workspace.getPrimaryClient and workspace.setPrimaryClient.
+    return protocolVersionAtLeast(store.state?.daemonHealth?.stats?.protocolVersion, 18, 2);
+  } catch {
+    return false;
+  }
 }
 
 /** One documented `workspace.findByPullRequest` row (§5.1); anything else is a contract violation. */
@@ -254,6 +281,21 @@ function parseProposalOrigin(value: unknown): WorkspaceCreateProposalOutcome | u
   if (typeof proposalId !== 'string' || typeof outcome !== 'string') return undefined;
   if (!PROPOSAL_ORIGIN_OUTCOMES.includes(outcome)) return undefined;
   return { proposalId, outcome: outcome as WorkspaceCreateProposalOutcome['outcome'] };
+}
+
+function parseImportedSession(
+  value: unknown,
+): import('$shared/types').WorkspaceCreateImportedSession | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { sessionId, forked, messageCount } = value as Record<string, unknown>;
+  if (
+    typeof sessionId !== 'string' ||
+    typeof forked !== 'boolean' ||
+    typeof messageCount !== 'number'
+  ) {
+    return undefined;
+  }
+  return { sessionId, forked, messageCount };
 }
 
 export class LiveWorkspacesClient implements WorkspacesClient {
@@ -381,6 +423,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
       const result = await backendRequest<{
         workspace?: unknown;
         initialAgent?: unknown;
+        importedSession?: unknown;
         proposalOrigin?: unknown;
       }>(
         'workspace.create',
@@ -392,6 +435,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
       );
       const raw = result?.workspace;
       const rawAgent = result?.initialAgent;
+      const importedSession = parseImportedSession(result?.importedSession);
       const proposalOrigin = parseProposalOrigin(result?.proposalOrigin);
       let initialAgent: ({ id: string } & Record<string, unknown>) | undefined;
       if (rawAgent !== undefined && rawAgent !== null) {
@@ -416,6 +460,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
             success: true,
             workspace: normalizeWorkspace(raw as Record<string, unknown>),
             ...(initialAgent ? { initialAgent } : {}),
+            ...(importedSession ? { importedSession } : {}),
             ...(proposalOrigin ? { proposalOrigin } : {}),
           }
         : { success: true };
@@ -630,8 +675,15 @@ export class LiveWorkspacesClient implements WorkspacesClient {
     return next.filter(isContextItem);
   }
 
-  /** `workspace.getBrowserClient { workspaceId }` → `{ browserClient }` (REV-2). */
-  async getBrowserClient(workspaceId: string): Promise<WorkspaceBrowserClient> {
+  /** `workspace.getPrimaryClient { workspaceId }` → `{ primaryClient }` (legacy fallback: `workspace.getBrowserClient`). */
+  async getPrimaryClient(workspaceId: string): Promise<WorkspaceBrowserClient> {
+    if (supportsPrimaryClientRpc()) {
+      const result = await backendRequest<{ primaryClient?: unknown }>(
+        'workspace.getPrimaryClient',
+        { workspaceId },
+      );
+      return requireBrowserClient(result?.primaryClient, 'workspace.getPrimaryClient');
+    }
     const result = await backendRequest<{ browserClient?: unknown }>('workspace.getBrowserClient', {
       workspaceId,
     });
@@ -639,14 +691,22 @@ export class LiveWorkspacesClient implements WorkspacesClient {
   }
 
   /**
-   * `workspace.setBrowserClient { workspaceId, clientId: string | null }` →
-   * `{ browserClient }` (REV-2). `null` clears the pin; the daemon rejects a
-   * `clientId` that never completed `client.hello` with -32602.
+   * `workspace.setPrimaryClient { workspaceId, clientId: string | null }` →
+   * `{ primaryClient }` (legacy fallback: `workspace.setBrowserClient`). `null`
+   * clears the pin; the daemon rejects a `clientId` that never completed
+   * `client.hello` with -32602.
    */
-  async setBrowserClient(
+  async setPrimaryClient(
     workspaceId: string,
     clientId: string | null,
   ): Promise<WorkspaceBrowserClient> {
+    if (supportsPrimaryClientRpc()) {
+      const result = await backendRequest<{ primaryClient?: unknown }>(
+        'workspace.setPrimaryClient',
+        { workspaceId, clientId },
+      );
+      return requireBrowserClient(result?.primaryClient, 'workspace.setPrimaryClient');
+    }
     const result = await backendRequest<{ browserClient?: unknown }>('workspace.setBrowserClient', {
       workspaceId,
       clientId,

@@ -25,6 +25,27 @@ describe('forwardToastWhenHidden', () => {
     });
   });
 
+  it('forwards a trimmed description when present and omits blank descriptions', () => {
+    const invoke = installBridge();
+    document.documentElement.setAttribute(MACHINE_HIDDEN_ATTRIBUTE, '');
+    forwardToastWhenHidden('warning', 'Version mismatch', '  External intentd differs.  ');
+    expect(invoke).toHaveBeenLastCalledWith('machine-rail:forward-toast', {
+      kind: 'warning',
+      message: 'Version mismatch',
+      description: 'External intentd differs.',
+    });
+
+    forwardToastWhenHidden('warning', 'Version mismatch', '   ');
+    expect(invoke).toHaveBeenLastCalledWith('machine-rail:forward-toast', {
+      kind: 'warning',
+      message: 'Version mismatch',
+    });
+
+    forwardToastWhenHidden('info', 'Title', 'd'.repeat(5000));
+    const [, params] = invoke.mock.calls.at(-1) as unknown as [string, { description?: string }];
+    expect(params.description).toHaveLength(2000);
+  });
+
   it('sends nothing while this machine is shown', () => {
     const invoke = installBridge();
     forwardToastWhenHidden('error', 'Push failed');

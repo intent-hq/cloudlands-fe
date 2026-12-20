@@ -301,7 +301,9 @@ function applyBrowserGuestWebPreferences(webPreferences: Electron.WebPreferences
   // Disable Node.js integration in webviews (critical security)
   webPreferences.nodeIntegration = false;
   webPreferences.nodeIntegrationInWorker = false;
-  webPreferences.nodeIntegrationInSubFrames = false;
+  // Let session frame preloads (dialog suppression, passkeys) run in cross-origin
+  // iframes while keeping nodeIntegration off, contextIsolation on, and sandbox on.
+  webPreferences.nodeIntegrationInSubFrames = true;
   // Enable context isolation (prevents prototype pollution attacks)
   webPreferences.contextIsolation = true;
   // Enable sandbox (additional process isolation)
@@ -348,6 +350,9 @@ function attachBrowserGuestListeners(contents: Electron.WebContents): void {
       url: describeUrlForLog(contents.getURL()),
     });
   });
+  contents.on('will-prevent-unload', (event) => {
+    event.preventDefault();
+  });
   contents.once('destroyed', () => {
     logger.debug('Browser page destroyed', { guestId });
   });
@@ -391,6 +396,23 @@ export function setupWebviewSecurity(): void {
 
   // Handler for webview attachment - enforce security settings
   app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-frame-navigate', (event) => {
+      if (!isTrustedRendererUrl(contents.getURL())) return;
+      const installedFrame = (frame: Electron.WebFrameMain | null | undefined): boolean => {
+        for (let current = frame; current; current = current.parent) {
+          // srcdoc also catches a view that changes its own window.name.
+          if (current.name === 'intent-installed-view' || current.url === 'about:srcdoc')
+            return true;
+        }
+        return false;
+      };
+      if (
+        installedFrame(event.initiator) ||
+        (installedFrame(event.frame) && event.url !== 'about:srcdoc')
+      ) {
+        event.preventDefault();
+      }
+    });
     // Handle webview attachment
     contents.on('will-attach-webview', (_event, webPreferences, params) => {
       const partition = params.partition || 'default';
@@ -408,10 +430,6 @@ export function setupWebviewSecurity(): void {
       // when the webview attaches (rather than at app startup).
       if (partition === BROWSER_PANEL_PARTITION) {
         setupBrowserPanelSession();
-        // The passkey frame preload must also reach iframes, so a cross-origin
-        // iframe gets a NotAllowedError from main instead of Chromium's own,
-        // UI-less WebAuthn. The guest stays sandboxed with context isolation
-        // and no Node.js; this only lets session preloads run in subframes.
         if (arePasskeysEnabled()) webPreferences.nodeIntegrationInSubFrames = true;
       }
 
@@ -846,6 +864,17 @@ async function grantMicrophoneAccess(): Promise<boolean> {
  */
 function setupBrowserPanelSession(): void {
   const browserSession = session.fromPartition(BROWSER_PANEL_PARTITION);
+
+  const hasDialogPreload =
+    typeof browserSession.getPreloadScripts === 'function' &&
+    browserSession.getPreloadScripts().some((script) => script.id === 'intent-browser-dialogs');
+  if (typeof browserSession.registerPreloadScript === 'function' && !hasDialogPreload) {
+    browserSession.registerPreloadScript({
+      id: 'intent-browser-dialogs',
+      type: 'frame',
+      filePath: path.join(__dirname, '../preload-build/preload/browser-dialog-suppressor.js'),
+    });
+  }
 
   // Permission request handler — allows OAuth-related permissions
   browserSession.setPermissionRequestHandler((webContents, permission, callback, details) => {

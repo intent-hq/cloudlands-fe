@@ -215,6 +215,42 @@ export function isTimelineRequestMessage(
   return !promoted && message.role === 'user' && !automatic;
 }
 
+const assistantHasAnswerCache = new WeakMap<
+  AgentMessage,
+  { contentBlocks: unknown; isStreaming: boolean; result: boolean }
+>();
+
+function hasAssistantAnswer(message: AgentMessage): boolean {
+  if (message.role !== 'assistant') return false;
+  const isStreaming = !!message.isStreaming;
+  const cached = assistantHasAnswerCache.get(message);
+  if (
+    cached &&
+    cached.contentBlocks === message.contentBlocks &&
+    cached.isStreaming === isStreaming
+  ) {
+    return cached.result;
+  }
+  const result = Boolean(
+    getAnswerBoundary(
+      groupMessageBlocks(
+        prepareMessageBlocks(message.contentBlocks ?? [], {
+          role: message.role,
+          isStreaming,
+        }),
+        isStreaming,
+        false,
+      ),
+    ).lastAnswerBlock,
+  );
+  assistantHasAnswerCache.set(message, {
+    contentBlocks: message.contentBlocks,
+    isStreaming,
+    result,
+  });
+  return result;
+}
+
 /**
  * Presentation-only chronological siblings for transcripts without request
  * provenance. An update group has no inferred request owner or semantic state.
@@ -268,20 +304,7 @@ export function projectLiveRequestTimeline(
         ...(fromParent ? { fromAgent: true as const } : {}),
       });
     } else if (message.role === 'assistant' || message.role === 'tool') {
-      const hasAnswer =
-        message.role === 'assistant' &&
-        Boolean(
-          getAnswerBoundary(
-            groupMessageBlocks(
-              prepareMessageBlocks(message.contentBlocks ?? [], {
-                role: message.role,
-                isStreaming: !!message.isStreaming,
-              }),
-              !!message.isStreaming,
-              false,
-            ),
-          ).lastAnswerBlock,
-        );
+      const hasAnswer = hasAssistantAnswer(message);
       // Interrupting automatic deliveries do not answer the human. Keep their
       // first authored response visible without splitting tool-only wakes out
       // of the updates group.
@@ -546,5 +569,199 @@ export function surfaceUpdateReplies(
         surfacedFrom: section.id,
       })),
     ];
+  });
+}
+
+export type LiveRequestPeekTail =
+  | {
+      kind: 'client';
+      rowId: string;
+      afterEntry: LiveRequestTimelineEntry;
+      section: LiveRequestUpdateSection;
+    }
+  | {
+      kind: 'daemon';
+      rowId: string;
+      afterEntry: LiveRequestTimelineEntry;
+      sectionId: string;
+      replyId: string;
+      messages: AgentMessage[];
+      senderLabel?: string;
+    };
+
+function trailingSurfacedRepliesForDaemonUpdates(
+  entries: readonly LiveRequestTimelineEntry[],
+  updatesIndex: number,
+  surfacedSectionIds?: readonly string[],
+): { after?: LiveRequestTimelineEntry; count: number } {
+  const ids = surfacedSectionIds?.length ? new Set(surfacedSectionIds) : null;
+  let after: LiveRequestTimelineEntry | undefined;
+  let count = 0;
+  for (const candidate of entries.slice(updatesIndex + 1)) {
+    if (candidate.kind !== 'reply' || !candidate.surfacedFrom) break;
+    if (ids && !ids.has(candidate.surfacedFrom)) break;
+    after = candidate;
+    count += 1;
+  }
+  return { after, count };
+}
+
+/**
+ * When a streaming update belongs to an `updates` row that has earlier surfaced
+ * answers rendered below it, lift the live peek after the last surfaced answer
+ * so the New messages divider and chronological order stay intact.
+ */
+export function resolveLivePeekTail(
+  entries: readonly LiveRequestTimelineEntry[],
+  options: {
+    isStreaming: boolean;
+    liveTail?: LiveRequestTimelineEntry;
+    streamingUpdateId?: string;
+  },
+): LiveRequestPeekTail | null {
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i];
+    if (entry.kind !== 'updates' || !entry.daemonGroup?.item.liveSection) continue;
+    const { item } = entry.daemonGroup;
+    const liveSection = item.liveSection!;
+    const { after } = trailingSurfacedRepliesForDaemonUpdates(entries, i, item.surfacedSectionIds);
+    if (!after) return null;
+    return {
+      kind: 'daemon',
+      rowId: entry.id,
+      afterEntry: after,
+      sectionId: liveSection.id,
+      replyId: `surfaced-${liveSection.id}`,
+      messages: [liveSection.message],
+      senderLabel: liveSection.sender.label,
+    };
+  }
+
+  const tail = options.liveTail;
+  if (options.isStreaming && tail?.kind === 'updates' && tail.daemonGroup && !tail.pendingInput) {
+    const index = entries.indexOf(tail);
+    if (index >= 0) {
+      const { item } = tail.daemonGroup;
+      const { after, count } = trailingSurfacedRepliesForDaemonUpdates(
+        entries,
+        index,
+        item.surfacedSectionIds,
+      );
+      if (after && item.totalSectionCount > count) {
+        return {
+          kind: 'daemon',
+          rowId: tail.id,
+          afterEntry: after,
+          sectionId: `pending-${tail.id}-${item.totalSectionCount}`,
+          replyId: `pending-update-${tail.id}-${item.totalSectionCount}`,
+          messages: [],
+          senderLabel: item.recentSenders[0]?.label ?? item.singleSection?.sender.label,
+        };
+      }
+    }
+  }
+
+  if (!options.streamingUpdateId) return null;
+  const index = entries.findIndex(
+    (entry) =>
+      entry.kind === 'updates' &&
+      entry.sections.some((section) => section.id === options.streamingUpdateId),
+  );
+  const updates = entries[index];
+  if (updates?.kind !== 'updates') return null;
+  const ids = new Set(updates.sections.map((section) => section.id));
+  let after: LiveRequestTimelineEntry | undefined;
+  for (const candidate of entries.slice(index + 1)) {
+    if (candidate.kind !== 'reply' || !candidate.surfacedFrom || !ids.has(candidate.surfacedFrom))
+      break;
+    after = candidate;
+  }
+  const section = updates.sections.find((candidate) => candidate.id === options.streamingUpdateId);
+  if (!after || !section) return null;
+  return {
+    kind: 'client',
+    rowId: updates.id,
+    afterEntry: after,
+    section,
+  };
+}
+
+/**
+ * True when `LiveRequestConversation` is already rendering a live Working
+ * indicator for the active turn, so `ChatPanel` should suppress its separate
+ * end-of-list `StreamingStatus` thinking row to avoid duplicates.
+ *
+ * Mirrors `LiveRequestConversation.svelte`'s exact `liveTail`, synthetic
+ * `pending-reply`, `streamingUpdateId`, `livePeekTail`, and `liveReplyId`
+ * conditions: when the timeline ends at a settled surfaced update reply (or
+ * another tail that renders no working row), this returns `false` so
+ * `StreamingStatus` remains visible instead of leaving blank space.
+ */
+export function hasLiveRequestTimelineWorkingIndicator(
+  entries: readonly LiveRequestTimelineEntry[],
+  options: {
+    isStreaming: boolean;
+    liveMessageId?: string;
+  },
+): boolean {
+  if (!options.isStreaming || entries.length === 0) return false;
+
+  const liveTail = entries.findLast((entry) => entry.kind !== 'reply' || !entry.surfacedFrom);
+  if (
+    liveTail?.kind === 'request' ||
+    (liveTail?.kind === 'updates' && liveTail.pendingInput !== undefined)
+  ) {
+    return true;
+  }
+
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i];
+    if (entry.kind === 'updates' && entry.daemonGroup?.item.liveSection) {
+      return true;
+    }
+  }
+
+  if (liveTail?.kind === 'updates' && !liveTail.pendingInput && liveTail.sections.length > 0) {
+    return true;
+  }
+
+  if (resolveLivePeekTail(entries, { isStreaming: true, liveTail }) !== null) {
+    return true;
+  }
+
+  const last = entries.findLast(
+    (entry) => entry.kind !== 'notice' && (entry.kind !== 'reply' || !entry.surfacedFrom),
+  );
+  if (last?.kind === 'reply') {
+    return Boolean(
+      last.isStreaming ||
+      last.messages.some((message) => message.id === options.liveMessageId) ||
+      last.messages.every((message) => message.role !== 'assistant'),
+    );
+  }
+
+  return false;
+}
+
+/**
+ * True when `LiveRequestConversation` mounts `messageId` as a top-level inline
+ * message slot (not folded behind a collapsed updates disclosure and not
+ * replaced by a failure notice). Gates inline rendering of pending questions so
+ * the composer fallback stays available whenever the inline card cannot mount.
+ */
+export function isMessageRenderedInlineInLiveTimeline(
+  entries: readonly LiveRequestTimelineEntry[],
+  messageId: string,
+  failureAnchorIds?: ReadonlySet<string>,
+): boolean {
+  if (failureAnchorIds?.has(messageId)) return false;
+  return entries.some((entry) => {
+    if (entry.kind === 'reply') {
+      return entry.messages.some((message) => message.id === messageId && message.role !== 'tool');
+    }
+    if (entry.kind === 'request' || entry.kind === 'notice') {
+      return entry.message.id === messageId && entry.message.role !== 'tool';
+    }
+    return false;
   });
 }

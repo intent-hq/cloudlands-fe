@@ -14,6 +14,7 @@
  */
 import type { ProviderAuthCallbackRelayResult } from './provider-auth-flow';
 import type { SshSetupDefaults, SshSetupStartResult } from './types/machine-setup';
+import type { CloudAccountSnapshot } from './types/cloud-account';
 import type { MachineRailState } from './types/machine-rail';
 import type { PairLinkCommitResult } from './types/pair-link';
 // Type-only: types/connections imports this module at runtime.
@@ -69,6 +70,11 @@ const intentAppsUnavailable = () => ({
   error: { code: 'not-supported', message: 'Intent apps need the desktop app' },
 });
 const ok = () => ({ ok: true });
+// Intent account sign-in is main-owned and desktop-only (Labs).
+const cloudAccountOff = (): CloudAccountSnapshot => ({
+  labEnabled: false,
+  account: { status: 'signed-out', problem: null },
+});
 const notOk = () => ({ ok: false });
 const emptyList = () => [];
 // No main process holds saved machines: every other machine reads as not added.
@@ -106,8 +112,22 @@ const saveMarkdownUnavailable = () => ({
   success: false,
   unsupported: true,
 });
+const openInDefaultAppUnavailable = () => ({
+  success: false,
+  error: {
+    code: 'OPEN_IN_DEFAULT_APP_UNAVAILABLE',
+    message: 'Opening files in the default app is not available in this build',
+  },
+});
 
 export const IPC_CHANNELS = {
+  ASSISTANT_VOICE: {
+    START: 'assistant-voice:start',
+    SETTINGS: forwarded('assistant-voice:settings', () => ({
+      available: false,
+      accelerator: null,
+    })),
+  },
   DEV_CONSOLE: {
     OPEN: 'dev-console:open',
     CONNECT: 'dev-console:connect',
@@ -294,7 +314,6 @@ export const IPC_CHANNELS = {
     UNINSTALL_MCP_CLAUDE_CODE: 'auggie:uninstall-mcp-claude-code',
     UNINSTALL_MCP_CODEX: 'auggie:uninstall-mcp-codex',
     UNINSTALL_MCP_OPENCODE: 'auggie:uninstall-mcp-opencode',
-    UNINSTALL_MCP_CORTEX: 'auggie:uninstall-mcp-cortex',
     UNINSTALL_MCP_PI: 'auggie:uninstall-mcp-pi',
     UNINSTALL_MCP_DROID: 'auggie:uninstall-mcp-droid',
   },
@@ -306,6 +325,16 @@ export const IPC_CHANNELS = {
     PREPARE_ADAPTERS: 'providers:prepare-adapters',
     GET_PATHS: 'providers:get-paths',
     CHECK_SINGLE: 'providers:check-single',
+  },
+  // Intent account (cloud) sign-in (Labs), docs/protocol/cloud-accounts.md. Each
+  // request answers the current CloudAccountSnapshot; CHANGED is main → every renderer.
+  CLOUD_ACCOUNT: {
+    GET_STATE: forwarded('cloud-account:get-state', cloudAccountOff),
+    SET_LAB: forwarded('cloud-account:set-lab', cloudAccountOff),
+    SIGN_IN: forwarded('cloud-account:sign-in', cloudAccountOff),
+    CANCEL_SIGN_IN: forwarded('cloud-account:cancel-sign-in', cloudAccountOff),
+    SIGN_OUT: forwarded('cloud-account:sign-out', cloudAccountOff),
+    CHANGED: 'cloud-account:changed',
   },
   PROVIDER_AUTH_FLOW: {
     /** Renderer → main: bind local loopback OAuth callback relay for a remote daemon. */
@@ -338,6 +367,7 @@ export const IPC_CHANNELS = {
     GET_DIRECTORY_STATUS: 'file:getDirectoryStatus',
     DOWNLOAD: 'file:download',
     DOWNLOAD_ATTACHMENT: 'file:download-attachment',
+    OPEN_IN_DEFAULT_APP: forwarded('file:open-in-default-app', openInDefaultAppUnavailable),
     SAVE_MARKDOWN: forwarded('file:save-markdown', saveMarkdownUnavailable),
   },
 
@@ -1266,6 +1296,7 @@ export const IPC_CHANNELS = {
     NODE_CAPABILITIES: 'backend:node-capabilities',
     READ_PRINCIPAL: 'backend:read-principal',
     NOTIFICATION: 'backend:notification',
+    NOTIFICATION_BATCH: 'backend:notification-batch',
     STATUS: 'backend:status',
     SPAWN_SIDECAR: 'backend:spawn-sidecar',
     // Open-only recovery from a remote window's stopped overlay: spawn the
@@ -1307,6 +1338,11 @@ export const IPC_CHANNELS = {
     ),
     // Assistant workspace cards that name another machine: read the
     // workspaces, and open one (adding the machine to the window's rail).
+    BENCH_MARK_READ: forwarded('connections:bench-mark-read', () => false),
+    BENCH_RENAME: forwarded('connections:bench-rename', () => false),
+    BENCH_SET_LABEL: forwarded('connections:bench-set-label', () => false),
+    BENCH_WORKSPACES: forwarded('connections:bench-workspaces', () => []),
+    MACHINE_USAGE: forwarded('connections:machine-usage', () => null),
     WORKSPACE_CARDS: forwarded('connections:workspace-cards', unknownBackend),
     OPEN_WORKSPACE: forwarded('connections:open-workspace', unknownBackend),
     FORGET: 'connections:forget',
@@ -1427,7 +1463,11 @@ export const IPC_CHANNELS = {
     CHROME_STATE: 'intent-app-chrome:state',
   },
   MACHINE_RAIL: {
+    TRUSTED_SHELL: forwarded('machine-rail:trusted-shell', () => ({ digest: '', css: '' })),
+    INSTALLED_VIEWS: forwarded('machine-rail:installed-views', () => ({ views: [] })),
     GET_STATE: forwarded('machine-rail:get-state', machineRailOff),
+    SET_CUSTOM_VIEWS: forwarded('machine-rail:set-custom-views', machineRailOff),
+    SET_DESKTOP_VIEW: forwarded('machine-rail:set-desktop-view', machineRailOff),
     SELECT: forwarded('machine-rail:select', machineRailOff),
     ADD: forwarded('machine-rail:add', machineRailOff),
     REMOVE: forwarded('machine-rail:remove', machineRailOff),
@@ -1463,6 +1503,13 @@ export const IPC_CHANNELS = {
     CLOSE_POPUPS: forwarded('machine-rail:close-popups', ok),
     FOCUS_SHOWN: forwarded('machine-rail:focus-shown', ok),
     POPUP_COMMAND: 'machine-rail:popup-command',
+    // Frame-hosted Bench left sidebar: main merges the shown machine's live rows
+    // with cached remote machine rows and pushes FrameBenchSnapshot to the frame page.
+    GET_FRAME_BENCH: forwarded('machine-rail:get-frame-bench', () => null),
+    FRAME_BENCH_CHANGED: 'machine-rail:frame-bench-changed',
+    BENCH_REPORT: forwarded('machine-rail:bench-report', ok),
+    BENCH_ACTION: forwarded('machine-rail:bench-action', ok),
+    BENCH_COMMAND: 'machine-rail:bench-command',
   },
 
   // Workspace presence (multiplayer w5). The daemon connection is pooled per
@@ -1586,12 +1633,15 @@ export const EVENT_CHANNELS = [
   'machine-rail:changed',
   'recent-agents:changed',
   'intent-apps:changed',
+  'cloud-account:changed',
   'intent-apps:open-launcher',
   'recent-agents:page-key',
   'machine-rail:toast',
   'machine-rail:backdrop-changed',
   'machine-rail:frame-rail-changed',
+  'machine-rail:frame-bench-changed',
   'machine-rail:popup-command',
+  'machine-rail:bench-command',
   'window:dock-backend-switch-failed',
   'workspace:created',
   'workspace:updated',
@@ -1768,6 +1818,7 @@ export const EVENT_CHANNELS = [
   // Daemon-link capture changed (start, stop or new records) for one console session.
   'dev-console:links-changed',
   'backend:notification',
+  'backend:notification-batch',
   'backend:status',
   // Hardware console shutdown handshake (main → renderer)
   'hardware-console:clear-lighting',

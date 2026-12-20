@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   arePanelTabCachesEqual,
   getNextPanelTabCacheExpiryDelay,
+  getPanelTabsToRender,
   initializePanelTabCache,
   updatePanelTabCache,
   type PanelTabCacheTab,
@@ -229,6 +230,36 @@ describe('panel tab cache', () => {
           owned,
         ]),
       ).toBeNull();
+    });
+  });
+
+  describe('tabs to render', () => {
+    const ids = (rendered: PanelTabCacheTab[]) => rendered.map((tab) => tab.id);
+
+    it('mounts the selected tab of an active panel before the cache records it', () => {
+      const cache = new Map([['chat', 100]]);
+
+      expect(ids(getPanelTabsToRender(tabs('chat', 'spec'), cache, 'spec', true))).toEqual([
+        'chat',
+        'spec',
+      ]);
+    });
+
+    it('leaves an uncached selected tab unmounted while the panel is inactive', () => {
+      const cache = new Map([['chat', 100]]);
+
+      expect(ids(getPanelTabsToRender(tabs('chat', 'spec'), cache, 'spec', false))).toEqual([
+        'chat',
+      ]);
+    });
+
+    it('drops cached ids for tabs that left the panel', () => {
+      const cache = new Map([
+        ['closed', 100],
+        ['chat', 100],
+      ]);
+
+      expect(ids(getPanelTabsToRender(tabs('chat'), cache, 'chat', true))).toEqual(['chat']);
     });
   });
 });

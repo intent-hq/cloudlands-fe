@@ -14,6 +14,7 @@
     OPERATIONAL_EXPANDED_CONTENT_CLASS,
   } from './operational-disclosure-row';
   import ChatOperationalRow from './ChatOperationalRow.svelte';
+  import { thinkingDisclosureId } from './chat-search-disclosure';
   import { getResponseActivityContext } from './response-activity-context';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import ShimmerOverlay from '$lib/components/ui/ShimmerOverlay.svelte';
@@ -145,8 +146,11 @@
   {/if}
 {/snippet}
 
-{#snippet summaryText(label: string)}
-  <span class="min-w-0 truncate whitespace-nowrap font-normal">
+{#snippet summaryText(label: string, commentable = false)}
+  <span
+    class="min-w-0 truncate whitespace-nowrap font-normal"
+    data-chat-commentable={commentable ? 'assistant' : undefined}
+  >
     {#if isStreaming}
       <ShimmerOverlay duration={1.92}>{label}</ShimmerOverlay>
     {:else}
@@ -156,7 +160,11 @@
 {/snippet}
 
 {#snippet details()}
-  <div class="reasoning-expanded-body" data-reasoning-expanded-body>
+  <div
+    class="reasoning-expanded-body"
+    data-reasoning-expanded-body
+    data-chat-commentable="assistant"
+  >
     <MarkdownViewer
       {canOpenFile}
       {allowFileMedia}
@@ -171,7 +179,7 @@
 {#if standaloneTitles}
   {#each standaloneTitles as title, index (index)}
     {#snippet summary()}
-      {@render summaryText(title)}
+      {@render summaryText(title, true)}
     {/snippet}
     <ChatOperationalRow
       {leading}
@@ -196,7 +204,7 @@
     {details}
     animateDetailsHeight
     interactive
-    searchDisclosureId={searchPath ? `thinking:${searchPath}` : undefined}
+    searchDisclosureId={searchPath ? thinkingDisclosureId(searchPath) : undefined}
     onSearchExpand={expandForSearch}
     onSearchRestore={restoreSearchExpansion}
     expanded={isExpanded}

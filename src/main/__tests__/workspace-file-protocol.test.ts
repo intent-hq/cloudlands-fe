@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as fs from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
 import { createVideoPreview } from '../utils/video-preview';
+import { WorkspaceMediaCache } from '../utils/workspace-media-cache';
 
 vi.mock('../utils/video-preview', () => ({ createVideoPreview: vi.fn() }));
 
@@ -53,6 +57,7 @@ const {
   pooledConfigs: new Map<string, unknown>(),
   /** Transfer-connection stand-in: requests routed off the main connection. */
   transfer: {
+    connections: 0,
     calls: [] as Array<{ method: string; params: unknown; backendId?: string }>,
     reply: null as ((params: unknown) => unknown) | null,
   },
@@ -91,27 +96,56 @@ vi.mock('../../features/system/main/system.ipc', () => ({
   getBackendIdForRendererKey: (key: number) => windowBackends.get(key) ?? null,
 }));
 
-// Remote-backend transfer calls land in `transfer` instead of a real socket;
-// everything else uses the real routing (local configs stay on the client).
+// Transfer calls land in `transfer` instead of a real socket when `transfer.reply`
+// is installed; everything else uses the real routing.
 vi.mock('../../features/backend/main/transfer-connections', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../features/backend/main/transfer-connections')>();
   return {
     ...actual,
+    withTransferConnection: async (
+      config: { transport: string },
+      fn: (connection: {
+        readonly backendId: string;
+        request: <T>(method: string, params?: unknown) => Promise<T>;
+        release: () => void;
+      }) => Promise<unknown>,
+      backendId = 'local',
+    ) => {
+      if (transfer.reply) {
+        transfer.connections += 1;
+        const connection = {
+          backendId,
+          request: <T>(method: string, params?: unknown) => {
+            transfer.calls.push({ method, params, backendId });
+            return Promise.resolve(transfer.reply!(params) as T);
+          },
+          release: () => {},
+        };
+        return fn(connection);
+      }
+      return actual.withTransferConnection(config as never, fn as never, backendId);
+    },
     requestRouted: (
-      client: { getConfig(): { transport: string } },
+      client: {
+        getConfig(): { transport: string };
+        request: (
+          method: string,
+          params?: unknown,
+          options?: { timeoutMs?: number },
+        ) => Promise<unknown>;
+      },
       method: string,
       params?: unknown,
       options?: { timeoutMs?: number },
       backendId?: string,
     ) => {
-      if (
-        client.getConfig().transport !== 'uds' &&
-        actual.isTransferMethod(method) &&
-        transfer.reply
-      ) {
+      if (actual.shouldUseTransferConnection(method, client.getConfig() as never)) {
         transfer.calls.push({ method, params, backendId });
-        return Promise.resolve(transfer.reply(params));
+        if (transfer.reply) return Promise.resolve(transfer.reply(params));
+        return options === undefined
+          ? client.request(method, params)
+          : client.request(method, params, options);
       }
       return actual.requestRouted(client as never, method, params, options, backendId);
     },
@@ -144,6 +178,7 @@ import {
 } from '../utils/workspace-backend-client';
 import { JsonRpcError } from '../../features/backend/main/json-rpc-errors';
 import {
+  setWorkspaceMediaCacheForTests,
   setupWorkspaceAssetProtocolHandler,
   setupWorkspaceFileProtocolHandler,
   setupWorkspaceMediaBackendHinting,
@@ -1591,6 +1626,7 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
   }
 
   it('streams a distant seek on demand and stops on cancellation', async () => {
+    transfer.calls = [];
     mockRequest.mockImplementation(videoChunks(5_000_000_000));
     const res = await getAssetHandler()(
       appRequest('workspace-asset://ws-1/movie.mp4', { Range: 'bytes=4000000000-' }),
@@ -1601,6 +1637,10 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
     expect((await reader.read()).value?.length).toBe(524288);
     await reader.cancel();
     expect(mockRequest).toHaveBeenCalledTimes(2);
+    expect(transfer.calls.map((c) => c.method)).toEqual([
+      'note.readAssetChunk',
+      'note.readAssetChunk',
+    ]);
     expect(mockRequest).toHaveBeenLastCalledWith('note.readAssetChunk', {
       workspaceId: 'ws-1',
       asset: 'movie.mp4',
@@ -1743,36 +1783,73 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
     expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
   });
 
-  it('reads an asset over the bounded reply cap whole with note.readAssetChunk', async () => {
-    // PROTOCOL §5.9 "Bounded object reads": the capped reply carries no bytes.
-    const bytes = Buffer.from('a large saved image');
-    mockRequest
-      .mockResolvedValueOnce({
-        assetId: 'asset-1',
-        mimeType: 'image/png',
-        data: '',
-        sizeKb: 1,
-        truncated: true,
-        totalBytes: bytes.length,
-      })
-      .mockResolvedValueOnce({
-        assetId: 'asset-1',
-        mimeType: 'image/png',
-        content: bytes.toString('base64'),
-        bytesRead: bytes.length,
-        size: bytes.length,
-      });
-
-    const res = await getAssetHandler()(new Request('workspace-asset://ws-1/asset-1'));
-
-    expect(mockRequest).toHaveBeenNthCalledWith(2, 'note.readAssetChunk', {
-      workspaceId: 'ws-1',
-      asset: 'asset-1',
-      offset: 0,
-      length: 16 * 1024 * 1024,
+  it('reads a truncated local UDS asset whole over one reused transfer connection', async () => {
+    // PROTOCOL §5.9 "Bounded object reads": the capped reply carries no bytes;
+    // note.readAssetChunk rides a secondary transfer connection even on local UDS.
+    const firstChunk = Buffer.alloc(16 * 1024 * 1024, 0x61);
+    const secondChunk = Buffer.from('tail-bytes');
+    const totalSize = firstChunk.length + secondChunk.length;
+    mockRequest.mockResolvedValueOnce({
+      assetId: 'asset-1',
+      mimeType: 'video/mp4',
+      data: '',
+      sizeKb: Math.ceil(totalSize / 1024),
+      truncated: true,
+      totalBytes: totalSize,
     });
-    expect(res.status).toBe(200);
-    expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
+    transfer.connections = 0;
+    transfer.calls = [];
+    transfer.reply = (params) => {
+      const { offset } = params as { offset: number };
+      const slice = offset === 0 ? firstChunk : secondChunk;
+      return {
+        assetId: 'asset-1',
+        mimeType: 'video/mp4',
+        content: slice.toString('base64'),
+        bytesRead: slice.length,
+        size: totalSize,
+      };
+    };
+
+    try {
+      const res = await getAssetHandler()(new Request('workspace-asset://ws-1/asset-1'));
+
+      expect(mockRequest).toHaveBeenCalledTimes(1);
+      expect(mockRequest).toHaveBeenCalledWith('note.readAsset', {
+        workspaceId: 'ws-1',
+        asset: 'asset-1',
+        maxBytes: 480_000,
+      });
+      expect(transfer.connections).toBe(1);
+      expect(transfer.calls).toEqual([
+        {
+          method: 'note.readAssetChunk',
+          params: {
+            workspaceId: 'ws-1',
+            asset: 'asset-1',
+            offset: 0,
+            length: 16 * 1024 * 1024,
+          },
+          backendId: 'local',
+        },
+        {
+          method: 'note.readAssetChunk',
+          params: {
+            workspaceId: 'ws-1',
+            asset: 'asset-1',
+            offset: 16 * 1024 * 1024,
+            length: 16 * 1024 * 1024,
+          },
+          backendId: 'local',
+        },
+      ]);
+      expect(res.status).toBe(200);
+      const body = Buffer.from(await res.arrayBuffer());
+      expect(body.length).toBe(totalSize);
+      expect(body.subarray(firstChunk.length)).toEqual(secondChunk);
+    } finally {
+      transfer.reply = null;
+    }
   });
 
   it('retries resolution then serves via the primary client when no window ever hosts the workspace', async () => {
@@ -1985,6 +2062,211 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
       expect(res.status).toBe(200);
       expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
       expect(res.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox");
+    });
+  });
+
+  describe('immutable media disk cache', () => {
+    let cacheDir: string;
+
+    beforeEach(async () => {
+      cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'intent-proto-media-cache-'));
+      setWorkspaceMediaCacheForTests(new WorkspaceMediaCache({ dir: cacheDir }));
+    });
+
+    afterEach(async () => {
+      setWorkspaceMediaCacheForTests(undefined);
+      await fs.rm(cacheDir, { recursive: true, force: true });
+    });
+
+    it('caches workspace-asset:// images on disk and serves repeats with zero daemon RPCs', async () => {
+      const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+      const requestB = bindWorkspaceToBackend('ws-cache-1', 'conn-b');
+      requestB.mockResolvedValueOnce(asset(bytes, 'image/png'));
+
+      const handler = getAssetHandler();
+      const first = await handler(
+        appRequest('workspace-asset://ws-cache-1/shot-1.png?backend=conn-b'),
+      );
+      expect(first.status).toBe(200);
+      expect(first.headers.get('Cache-Control')).toBe('max-age=31536000, immutable');
+      expect(Buffer.from(await first.arrayBuffer())).toEqual(bytes);
+      expect(requestB).toHaveBeenCalledTimes(1);
+
+      // Simulate restart with a fresh cache instance on the same directory.
+      setWorkspaceMediaCacheForTests(new WorkspaceMediaCache({ dir: cacheDir }));
+      const second = await handler(
+        appRequest('workspace-asset://ws-cache-1/shot-1.png?backend=conn-b'),
+      );
+      expect(second.status).toBe(200);
+      expect(second.headers.get('Content-Type')).toBe('image/png');
+      expect(second.headers.get('Cache-Control')).toBe('max-age=31536000, immutable');
+      expect(second.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(second.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox");
+      expect(Buffer.from(await second.arrayBuffer())).toEqual(bytes);
+      expect(requestB).toHaveBeenCalledTimes(1);
+    });
+
+    it('never caches mutable workspace-file:// paths (including .intent/attachments/*) and preserves no-cache refresh semantics', async () => {
+      const v1 = Buffer.from('att-v1');
+      const v2 = Buffer.from('att-v2');
+      const requestB = bindWorkspaceToBackend('ws-mut-1', 'conn-b');
+      requestB
+        .mockResolvedValueOnce(chunk(v1, v1.length, v1.length))
+        .mockResolvedValueOnce(chunk(v2, v2.length, v2.length));
+
+      const handler = getHandler();
+      const first = await handler(
+        appRequest('workspace-file://ws-mut-1/.intent/attachments/pic.png?v=1&backend=conn-b'),
+      );
+      expect(first.status).toBe(200);
+      expect(first.headers.get('Cache-Control')).toBe('no-cache');
+      expect(Buffer.from(await first.arrayBuffer())).toEqual(v1);
+
+      const second = await handler(
+        appRequest('workspace-file://ws-mut-1/.intent/attachments/pic.png?v=2&backend=conn-b'),
+      );
+      expect(second.status).toBe(200);
+      expect(second.headers.get('Cache-Control')).toBe('no-cache');
+      expect(Buffer.from(await second.arrayBuffer())).toEqual(v2);
+      expect(requestB).toHaveBeenCalledTimes(2);
+    });
+
+    it('still fails closed (404) when the hinted backend is disconnected and enforces origin 403 even with a warm cache', async () => {
+      const bytes = Buffer.from('secret-bytes');
+      const requestB = bindWorkspaceToBackend('ws-sec-1', 'conn-b');
+      requestB.mockResolvedValueOnce(asset(bytes, 'image/png'));
+
+      const handler = getAssetHandler();
+      const warm = await handler(appRequest('workspace-asset://ws-sec-1/img.png?backend=conn-b'));
+      expect(warm.status).toBe(200);
+
+      // Untrusted origin is rejected with 403 before touching cache.
+      const forbidden = await handler(
+        new Request('workspace-asset://ws-sec-1/img.png?backend=conn-b', {
+          headers: { Origin: 'https://evil.example' },
+        }),
+      );
+      expect(forbidden.status).toBe(403);
+
+      // Disconnecting the hinted backend must fail closed with 404.
+      pooledRequests.delete('conn-b');
+      const disconnected = await handler(
+        appRequest('workspace-asset://ws-sec-1/img.png?backend=conn-b'),
+      );
+      expect(disconnected.status).toBe(404);
+    });
+
+    it('deduplicates concurrent requests for the same uncached workspace-asset:// image into one daemon RPC', async () => {
+      const bytes = Buffer.from('deduped-bytes');
+      let resolveRpc!: (value: ReturnType<typeof asset>) => void;
+      let notifyStarted!: () => void;
+      const rpcStarted = new Promise<void>((resolve) => {
+        notifyStarted = resolve;
+      });
+      const requestB = bindWorkspaceToBackend('ws-dedupe-1', 'conn-b');
+      requestB.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveRpc = resolve;
+            notifyStarted();
+          }),
+      );
+
+      const handler = getAssetHandler();
+      const p1 = handler(appRequest('workspace-asset://ws-dedupe-1/same.png?backend=conn-b'));
+      const p2 = handler(appRequest('workspace-asset://ws-dedupe-1/same.png?backend=conn-b'));
+
+      await rpcStarted;
+      expect(requestB).toHaveBeenCalledTimes(1);
+
+      resolveRpc(asset(bytes, 'image/png'));
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.status).toBe(200);
+      expect(r2.status).toBe(200);
+      expect(Buffer.from(await r1.arrayBuffer())).toEqual(bytes);
+      expect(Buffer.from(await r2.arrayBuffer())).toEqual(bytes);
+      expect(requestB).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['unhinted-first', 'hinted-first'] as const)(
+      'keeps hinted requests fail-closed while rescuing concurrent unhinted requests (%s) and hits rescued warm cache',
+      async (ordering) => {
+        const bytes = Buffer.from('owner-bytes');
+        const wsId = `ws-iso-${ordering}`;
+        let rejectInitial!: (error: Error) => void;
+        let notifyInitialStarted!: () => void;
+        const initialStarted = new Promise<void>((resolve) => {
+          notifyInitialStarted = resolve;
+        });
+
+        // Window 7 stamps the workspace onto `local` (wrong backend), while
+        // `conn-owner` is the true owner whose warm disk cache already holds the asset.
+        windowBackends.set(7, 'local');
+        workspaceWindows.set(wsId, [7]);
+        mockRequest.mockImplementation(
+          () =>
+            new Promise((_resolve, reject) => {
+              rejectInitial = reject;
+              notifyInitialStarted();
+            }),
+        );
+        const ownerRequest = vi.fn(async (method: string) => {
+          if (method === 'workspace.get') return { workspace: { id: wsId } };
+          return asset(bytes, 'image/png');
+        });
+        pooledRequests.set('conn-owner', ownerRequest);
+
+        // Pre-warm `conn-owner`'s disk cache entry so rescue should serve from disk.
+        const cache = new WorkspaceMediaCache({ dir: cacheDir });
+        await cache.set(
+          { backendId: 'conn-owner', workspaceId: wsId, itemKey: 'shot.png' },
+          { mimeType: 'image/png', bytes: new Uint8Array(bytes) },
+        );
+        setWorkspaceMediaCacheForTests(cache);
+
+        const handler = getAssetHandler();
+        const unhintedReq = appRequest(`workspace-asset://${wsId}/shot.png`);
+        const hintedReq = appRequest(`workspace-asset://${wsId}/shot.png?backend=local`);
+
+        const [pFirst, pSecond] =
+          ordering === 'unhinted-first'
+            ? [handler(unhintedReq), handler(hintedReq)]
+            : [handler(hintedReq), handler(unhintedReq)];
+
+        await initialStarted;
+        rejectInitial(new JsonRpcError({ code: -32602, message: 'workspace not found' }));
+
+        const [rFirst, rSecond] = await Promise.all([pFirst, pSecond]);
+        const unhintedRes = ordering === 'unhinted-first' ? rFirst : rSecond;
+        const hintedRes = ordering === 'unhinted-first' ? rSecond : rFirst;
+
+        // Hinted request MUST fail closed (never receives rescued bytes).
+        expect(hintedRes.status).toBe(404);
+        // Unhinted request MUST rescue and serve from `conn-owner`'s warm disk cache (no note.readAsset RPC on owner).
+        expect(unhintedRes.status).toBe(200);
+        expect(Buffer.from(await unhintedRes.arrayBuffer())).toEqual(bytes);
+        expect(ownerRequest).toHaveBeenCalledWith('workspace.get', { workspaceId: wsId });
+        expect(ownerRequest).not.toHaveBeenCalledWith('note.readAsset', expect.anything());
+      },
+    );
+
+    it('never caches 404/415 error responses', async () => {
+      const bytes = Buffer.from('recovered-bytes');
+      const requestB = bindWorkspaceToBackend('ws-err-1', 'conn-b');
+      requestB
+        .mockRejectedValueOnce(new Error('transient not found'))
+        .mockResolvedValueOnce(asset(bytes, 'image/png'));
+
+      const handler = getAssetHandler();
+      const miss = await handler(appRequest('workspace-asset://ws-err-1/retry.png?backend=conn-b'));
+      expect(miss.status).toBe(404);
+
+      const recovered = await handler(
+        appRequest('workspace-asset://ws-err-1/retry.png?backend=conn-b'),
+      );
+      expect(recovered.status).toBe(200);
+      expect(Buffer.from(await recovered.arrayBuffer())).toEqual(bytes);
+      expect(requestB).toHaveBeenCalledTimes(2);
     });
   });
 });

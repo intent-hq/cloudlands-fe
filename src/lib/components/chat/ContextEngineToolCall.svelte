@@ -259,7 +259,10 @@
   {#if toolState === 'error'}
     <div class="border-b border-danger/20 bg-danger-background/10 px-4 py-3">
       <div class="flex items-start gap-2">
-        <div class="type-caption text-danger">
+        <div
+          class="type-caption text-danger"
+          data-chat-commentable={result ? 'assistant' : undefined}
+        >
           {#if result}
             {typeof result === 'string' ? result : JSON.stringify(result, null, 2)}
           {:else}
@@ -272,7 +275,7 @@
 
   <!-- Results section -->
   {#if toolState !== 'error' && snippetCount > 0}
-    <div class="py-2">
+    <div class="py-2" data-chat-commentable="assistant">
       <!-- <div class="flex items-center gap-2 mb-2">
           <span class="text-xs text-muted-foreground ">Retrieved</span>
           <span class="text-xs px-1.5 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
@@ -309,7 +312,10 @@
         {/each}
 
         {#if snippetCount > 6}
-          <div class="mt-1 border-t border-border py-1.5 text-left text-xs text-subtle">
+          <div
+            class="mt-1 border-t border-border py-1.5 text-left text-xs text-subtle"
+            data-chat-commentable="false"
+          >
             {snippetCount - 6 === 1
               ? m.chat_contextEngine_moreFiles_one({
                   count: formatInteger(snippetCount - 6),
@@ -323,14 +329,14 @@
     </div>
   {:else if toolState !== 'error' && parsedResult?.content}
     <!-- Fallback: plain content -->
-    <div class="px-3 py-2">
+    <div class="px-3 py-2" data-chat-commentable="assistant">
       <div class="code-snippet-wrapper">
         <CodeBlock code={parsedResult.content} language="plaintext" maxHeight={300} />
       </div>
     </div>
   {:else if toolState !== 'error' && result}
     <!-- Raw result fallback -->
-    <div class="px-3 py-2">
+    <div class="px-3 py-2" data-chat-commentable="assistant">
       <div class="code-snippet-wrapper">
         <CodeBlock
           code={typeof result === 'string' ? result : JSON.stringify(result, null, 2)}

@@ -1123,4 +1123,86 @@ describe('TerminalAdapter link clicks', () => {
 
     adapter.detach();
   });
+
+  it('skips buffer saves while clean, debounces dirty writes, flushes on detach, and updates storageKey after openPtyConnection', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
+    try {
+      let dataCallback: ((payload: { chunk: string }) => void) | undefined;
+      const terminals = fakeTerminalsClient();
+      (terminals.create as ReturnType<typeof vi.fn>).mockResolvedValue({
+        success: true,
+        id: 'daemon-pty-99',
+      });
+      (terminals.subscribeEvents as ReturnType<typeof vi.fn>).mockImplementation(
+        (_id: string, handlers: { onData: (payload: { chunk: string }) => void }) => {
+          dataCallback = handlers.onData;
+          return () => {};
+        },
+      );
+
+      const container = document.createElement('div');
+      container.getBoundingClientRect = vi.fn(() => ({
+        width: 800,
+        height: 400,
+        top: 0,
+        right: 800,
+        bottom: 400,
+        left: 0,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }));
+
+      const adapter = new TerminalAdapter({
+        workspaceId: 'ws-1',
+        terminalId: 'temp-initial-id',
+        container,
+        appClient: { terminals },
+      });
+
+      const bufferManager = (adapter as any).bufferManager;
+      const saveSpy = vi.spyOn(bufferManager, 'saveBuffer').mockResolvedValue(true);
+
+      await adapter.initialize(true);
+
+      // openPtyConnection must update bufferManager's storageKey to the daemon-assigned PTY id
+      expect(bufferManager.getStorageKey()).toBe('terminal-buffer-ws-1-daemon-pty-99');
+
+      // Idle terminal must perform zero periodic saves
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(saveSpy).not.toHaveBeenCalled();
+
+      // Receiving PTY output marks buffer dirty and debounces saves
+      const xterm = xtermMock.instances[0];
+      xterm.buffer.active.length = 1;
+      xterm.buffer.active.getLine = vi.fn(() => ({ translateToString: () => 'hello world' }));
+      dataCallback?.({ chunk: 'hello ' });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(saveSpy).not.toHaveBeenCalled();
+
+      dataCallback?.({ chunk: 'world' });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(saveSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+
+      // Staying idle after save performs no further saves
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+
+      // Detaching while dirty flushes once immediately; detaching while clean is a no-op
+      dataCallback?.({ chunk: 'more output' });
+      adapter.detach();
+      expect(saveSpy).toHaveBeenCalledTimes(2);
+
+      adapter.detach();
+      expect(saveSpy).toHaveBeenCalledTimes(2);
+      adapter.dispose({ killPty: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

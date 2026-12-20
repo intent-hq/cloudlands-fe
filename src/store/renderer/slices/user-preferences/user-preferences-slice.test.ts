@@ -28,6 +28,7 @@ import {
   setCodeFontFamily,
   setGroupByRepo,
   setGithubLinkDefaultAction,
+  setLinearLinkDefaultAction,
   setHasCompletedProviderSetup,
   providerSetupHydrated,
   setLabsMultiplayerEnabled,
@@ -691,6 +692,20 @@ describe('userPreferencesReducer', () => {
     it('sets the default action', () => {
       const state = userPreferencesReducer(initialState, setGithubLinkDefaultAction('copy-link'));
       expect(state.githubLinkDefaultAction).toBe('copy-link');
+    });
+  });
+
+  describe('Linear link default action', () => {
+    it('defaults to showing choices', () => {
+      expect(initialState.linearLinkDefaultAction).toBe('show-choices');
+    });
+
+    it('sets the default action', () => {
+      const state = userPreferencesReducer(
+        initialState,
+        setLinearLinkDefaultAction('start-workspace'),
+      );
+      expect(state.linearLinkDefaultAction).toBe('start-workspace');
     });
   });
 

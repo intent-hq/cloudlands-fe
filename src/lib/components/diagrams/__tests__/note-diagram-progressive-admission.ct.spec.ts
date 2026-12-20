@@ -93,15 +93,59 @@ test('beforeprint synchronously provides ready print content at the print bounda
   await expect(editorWrapper).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
   expect(await component.locator('[data-diagram-deferred="true"]').count()).toBeGreaterThan(0);
 
-  // Emulate the synchronous print snapshot boundary: dispatch beforeprint and
-  // switch to print media with zero wait for async Mermaid completion.
+  // Emulate the synchronous print snapshot boundary right after a print-media
+  // container width change triggers ResizeObserver on already-admitted
+  // DiagramPresentations: dispatch beforeprint inside the ResizeObserver turn
+  // (after presentations' own ResizeObservers mark them unsettled, before any
+  // async RAF or Mermaid completion can run).
   await page.emulateMedia({ media: 'print' });
-  const printSnapshot = await component.evaluate((root) => {
+  const printSnapshot = await component.evaluate(async (root) => {
+    const host = root.matches('[data-testid="progressive-host"]')
+      ? (root as HTMLElement)
+      : root.querySelector<HTMLElement>('[data-testid="progressive-host"]');
+    const firstLane = root.querySelector<HTMLElement>('.node-mermaidBlock');
+    if (!host || !firstLane) {
+      throw new Error('Missing progressive harness host or first mermaid lane');
+    }
+
+    const initialLaneWidth = firstLane.getBoundingClientRect().width;
+    await new Promise<void>((resolve) => {
+      let sawResize = false;
+      const ro = new ResizeObserver(() => {
+        if (sawResize) return;
+        if (Math.abs(firstLane.getBoundingClientRect().width - initialLaneWidth) < 1) return;
+        sawResize = true;
+        ro.disconnect();
+        resolve();
+      });
+      ro.observe(firstLane);
+      host.style.width = `${Math.round(host.getBoundingClientRect().width) - 40}px`;
+    });
+
+    const unsettledBeforePrint = [
+      ...root.querySelectorAll('.node-mermaidBlock, .node-diagram_block'),
+    ].filter((block) => {
+      const deferred = Boolean(block.querySelector('[data-diagram-deferred="true"]'));
+      const settled =
+        block
+          .querySelector('[data-diagram-presentation]')
+          ?.getAttribute('data-diagram-presentation-settled') === 'true';
+      return !deferred && !settled;
+    }).length;
+
     window.dispatchEvent(new Event('beforeprint'));
     const blocks = [...root.querySelectorAll('.node-mermaidBlock, .node-diagram_block')];
     const visiblePlaceholders = [...root.querySelectorAll('[data-diagram-deferred="true"]')].filter(
       (el) => getComputedStyle(el).display !== 'none',
     );
+    const duplicatedSettledFallbacks = blocks.filter((block) => {
+      const settled =
+        block
+          .querySelector('[data-diagram-presentation]')
+          ?.getAttribute('data-diagram-presentation-settled') === 'true';
+      const fallback = block.querySelector<HTMLElement>('[data-diagram-print-fallback="true"]');
+      return settled && fallback !== null;
+    });
     const printableBlocks = blocks.filter((block) => {
       const settled =
         block
@@ -128,7 +172,9 @@ test('beforeprint synchronously provides ready print content at the print bounda
       '';
     return {
       total: blocks.length,
+      unsettledBeforePrint,
       visiblePlaceholderCount: visiblePlaceholders.length,
+      duplicatedSettledFallbackCount: duplicatedSettledFallbacks.length,
       printableCount: printableBlocks.length,
       deferredRemaining: root.querySelectorAll('[data-diagram-deferred="true"]').length,
       flowchartText,
@@ -138,8 +184,10 @@ test('beforeprint synchronously provides ready print content at the print bounda
   await page.emulateMedia({ media: 'screen' });
 
   expect(printSnapshot.total).toBe(24);
+  expect(printSnapshot.unsettledBeforePrint).toBeGreaterThan(0);
   expect(printSnapshot.deferredRemaining).toBe(0);
   expect(printSnapshot.visiblePlaceholderCount).toBe(0);
+  expect(printSnapshot.duplicatedSettledFallbackCount).toBe(0);
   expect(printSnapshot.printableCount).toBe(24);
   // Custom-diagram print representation preserves directed edges and branch labels
   // (e.g. custom-flowchart's yes/no branches and return edge) synchronously at beforeprint.

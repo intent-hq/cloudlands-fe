@@ -618,15 +618,37 @@ export function flattenCondensedTimelineMessages(
     seen.add(message.id);
     result.push(message);
   };
+  let pendingLiveMessage: AgentMessage | null = null;
+  let pendingSurfacedIds: ReadonlySet<string> | null = null;
+  const flushPendingLive = () => {
+    if (!pendingLiveMessage) return;
+    push(pendingLiveMessage);
+    pendingLiveMessage = null;
+    pendingSurfacedIds = null;
+  };
   for (const item of items) {
+    if (
+      pendingLiveMessage &&
+      !(
+        item.kind === 'reply' &&
+        item.surfacedFrom &&
+        (pendingSurfacedIds === null || pendingSurfacedIds.has(item.surfacedFrom))
+      )
+    ) {
+      flushPendingLive();
+    }
     if (item.kind === 'request' || item.kind === 'notice') {
       push(item.message);
     } else if (item.kind === 'reply') {
       for (const message of item.messages) push(message);
     } else if (item.kind === 'updates' && item.liveSection) {
-      push(item.liveSection.message);
+      pendingLiveMessage = item.liveSection.message;
+      pendingSurfacedIds = item.surfacedSectionIds?.length
+        ? new Set(item.surfacedSectionIds)
+        : null;
     }
   }
+  flushPendingLive();
   return result;
 }
 
@@ -726,21 +748,28 @@ export function applyCondensedNewerPageToWindow(
   if (state.discardEpoch !== requestEpoch || state.prevToken !== requestToken) {
     return { applied: false, window: state };
   }
-  const existingIds = new Set(state.items.map((item) => item.id));
   const newestResidentEndSeq =
     state.items.length > 0
       ? state.items.reduce((max, item) => Math.max(max, item.endSeq), -1)
       : undefined;
+  const incomingById = new Map(page.items.map((item) => [item.id, item]));
+  const updatedExisting = state.items.map((item) => {
+    const incoming = incomingById.get(item.id);
+    return incoming && incoming.endSeq >= item.endSeq ? incoming : item;
+  });
+  const existingIds = new Set(updatedExisting.map((item) => item.id));
   const freshNewer = page.items.filter(
     (item) =>
       !existingIds.has(item.id) &&
-      (newestResidentEndSeq === undefined || item.startSeq > newestResidentEndSeq),
+      (newestResidentEndSeq === undefined ||
+        item.startSeq > newestResidentEndSeq ||
+        (item.kind === 'reply' && Boolean(item.surfacedFrom))),
   );
   return {
     applied: true,
     window: {
       ...state,
-      items: [...state.items, ...freshNewer],
+      items: [...updatedExisting, ...freshNewer],
       prevToken: page.prevToken,
       totalMessages: Math.max(state.totalMessages, page.totalMessages),
       turnInFlight: page.turnInFlight,

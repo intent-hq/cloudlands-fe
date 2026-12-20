@@ -188,8 +188,7 @@
   const shown = $derived(!!location && !!kind);
   $effect(() => {
     if (!panelBanner || !isActive || !shown) return;
-    panelBanner.register(bar);
-    return () => panelBanner.unregister(bar);
+    return panelBanner.register(bar);
   });
 
   function retrySetup() {

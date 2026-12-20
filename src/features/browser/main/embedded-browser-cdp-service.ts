@@ -26,7 +26,8 @@ import {
 // owning backend id through would let these sends target one host.
 import { getWindowIdsForWorkspace, sendToWorkspaceWindows } from '../../system/main/system.ipc';
 import { ANY_HOST } from '../../system/main/window-workspace-tracking';
-import { runInputAction, type InputAction } from './browser-input';
+import { type InputAction } from './browser-input';
+import { runWebviewIsolatedInput } from './browser-webview-input';
 import {
   answerFileChooser,
   enableFileChooserInterception,
@@ -231,10 +232,12 @@ export interface MainOwnedBrowserViews {
   /** The app renderer that shows the view's tab (the machine view of its window). */
   hostFor(webContentsId: number): WebContents | undefined;
   /**
-   * Keep a main-owned view painting while it is not on screen (parked under
-   * the machine view); returns the release, or undefined when not main-owned.
+   * Keep a main-owned view painting while it is not on screen (parked in a
+   * hidden window); returns the release, or undefined when not main-owned.
    */
   holdDrawing(webContentsId: number): (() => void) | undefined;
+  /** Whether the page is currently parked in the hidden drawing window (not on screen). */
+  isParked?(webContentsId: number): boolean;
 }
 
 /**
@@ -365,6 +368,10 @@ class EmbeddedBrowserCdpService {
 
   /** WebContents whose debugger 'detach' event is already observed. */
   private debuggerDetachListeners = new Set<number>();
+  /** WebContents whose CDP JS dialog suppressor listener is already installed. */
+  private dialogSuppressorListeners = new Set<number>();
+  /** WebContents whose current CDP session has Page.enable armed for dialog suppression. */
+  private dialogPageDomainEnabled = new Set<number>();
 
   /**
    * Agents whose owned tabs were destroyed via {@link clearAgentTabs}
@@ -1408,12 +1415,44 @@ class EmbeddedBrowserCdpService {
 
   /** Clean up when the session ends, whoever attached it (once per webContents). */
   private observeDebuggerDetach(wc: WebContents, webContentsId: number): void {
+    this.observeJavaScriptDialogs(wc, webContentsId);
     if (this.debuggerDetachListeners.has(webContentsId)) return;
     this.debuggerDetachListeners.add(webContentsId);
     wc.debugger.on('detach', (_event, reason) => {
       logger.info('Debugger detached', { webContentsId, reason });
       this.onDebuggerDetached(webContentsId);
     });
+  }
+
+  /** Auto-dismiss any CDP-visible JS dialog (defense-in-depth for srcdoc iframes). */
+  private observeJavaScriptDialogs(wc: WebContents, webContentsId: number): void {
+    if (
+      !this.dialogSuppressorListeners.has(webContentsId) &&
+      typeof wc.debugger.on === 'function'
+    ) {
+      this.dialogSuppressorListeners.add(webContentsId);
+      wc.debugger.on('message', (_event, method) => {
+        if (method !== 'Page.javascriptDialogOpening') return;
+        Promise.resolve(
+          wc.debugger.sendCommand('Page.handleJavaScriptDialog', { accept: false }),
+        ).catch(() => {
+          // Dialog may already be closed or the guest destroyed.
+        });
+      });
+      wc.once('destroyed', () => {
+        this.dialogSuppressorListeners.delete(webContentsId);
+        this.dialogPageDomainEnabled.delete(webContentsId);
+      });
+    }
+    if (
+      !this.dialogPageDomainEnabled.has(webContentsId) &&
+      typeof wc.debugger.sendCommand === 'function'
+    ) {
+      this.dialogPageDomainEnabled.add(webContentsId);
+      Promise.resolve(wc.debugger.sendCommand('Page.enable')).catch(() => {
+        this.dialogPageDomainEnabled.delete(webContentsId);
+      });
+    }
   }
 
   /**
@@ -1424,6 +1463,7 @@ class EmbeddedBrowserCdpService {
    */
   private onDebuggerDetached(webContentsId: number): void {
     this.attachedDebuggers.delete(webContentsId);
+    this.dialogPageDomainEnabled.delete(webContentsId);
     // Interception lives in the CDP session; a later session must turn it on again.
     if (this.fileChooserArmed.delete(webContentsId) && this.fileChooserTabs.has(webContentsId)) {
       setTimeout(() => {
@@ -2329,61 +2369,85 @@ class EmbeddedBrowserCdpService {
     if (!wc || wc.isDestroyed()) {
       throw new Error(`WebContents ${webContentsId} not found or destroyed`);
     }
-    const budget = stageBudget(SCREENSHOT_CAPTURE_PAGE_TIMEOUT_MS, deadline);
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const captureOnce = async () => {
+      const budget = stageBudget(SCREENSHOT_CAPTURE_PAGE_TIMEOUT_MS, deadline);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          // stayHidden: false — a page whose window is minimized or hidden is
+          // treated as visible while it is captured, so it paints for it.
+          wc.capturePage(undefined, { stayHidden: false, stayAwake: true }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () =>
+                reject(
+                  budget.deadlineBound
+                    ? new CaptureStageError(
+                        // i18n-ignore (agent-facing protocol error, not user-facing)
+                        `capturePage timed out after ${budget.timeoutMs}ms: the request deadline was exhausted before the fallback capture finished; retry the capture`,
+                        'deadline-exhausted',
+                        'capturePage',
+                      )
+                    : new CaptureStageError(
+                        // i18n-ignore (agent-facing protocol error, not user-facing)
+                        `capturePage timed out after ${budget.timeoutMs}ms: the tab is not painting. A visible tab paints only while it is on screen: its panel's active tab (listTabs reports displayed: true — otherwise use { action: "showTab", tabId } to activate it without stealing focus, or focusTab to activate and focus), with its workspace in view in the app and its panel not hidden by zoom; then capture again.`,
+                        'not-painting',
+                        'capturePage',
+                      ),
+                ),
+              budget.timeoutMs,
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    let image: Electron.NativeImage;
     try {
-      const image = await Promise.race([
-        // stayHidden: false — a page whose window is minimized or hidden is
-        // treated as visible while it is captured, so it paints for it.
-        wc.capturePage(undefined, { stayHidden: false, stayAwake: true }),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () =>
-              reject(
-                budget.deadlineBound
-                  ? new CaptureStageError(
-                      // i18n-ignore (agent-facing protocol error, not user-facing)
-                      `capturePage timed out after ${budget.timeoutMs}ms: the request deadline was exhausted before the fallback capture finished; retry the capture`,
-                      'deadline-exhausted',
-                      'capturePage',
-                    )
-                  : new CaptureStageError(
-                      // i18n-ignore (agent-facing protocol error, not user-facing)
-                      `capturePage timed out after ${budget.timeoutMs}ms: the tab is not painting. A visible tab paints only while it is on screen: its panel's active tab (listTabs reports displayed: true — otherwise use { action: "showTab", tabId } to activate it without stealing focus, or focusTab to activate and focus), with its workspace in view in the app and its panel not hidden by zoom; then capture again.`,
-                      'not-painting',
-                      'capturePage',
-                    ),
-              ),
-            budget.timeoutMs,
-          );
-        }),
+      image = await captureOnce();
+    } catch (error) {
+      if (!/UnknownVizError/i.test(error instanceof Error ? error.message : String(error))) {
+        throw error;
+      }
+      if (wc.isDestroyed()) throw error;
+      // A freshly parked WebContentsView can reject its first capturePage before
+      // its Viz surface commits a frame in the hidden window; wait two frames and retry.
+      const waitBudget = stageBudget(250, deadline).timeoutMs;
+      await Promise.race([
+        wc
+          .executeJavaScript?.(
+            'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))',
+          )
+          .catch(() => new Promise((r) => setTimeout(r, 50))),
+        new Promise((r) => setTimeout(r, waitBudget)),
       ]);
-      const size = image.getSize();
-      if (image.isEmpty?.() || size.width <= 0 || size.height <= 0) {
-        throw new CaptureStageError(
-          // i18n-ignore (agent-facing operational diagnostic, not user-facing)
-          `webContents.capturePage returned an empty image (${size.width}x${size.height}): the tab surface has not painted. A visible tab paints only while it is on screen: its panel's active tab (listTabs reports displayed: true — otherwise use { action: "showTab", tabId } to activate it without stealing focus, or focusTab to activate and focus), with its workspace in view in the app and its panel not hidden by zoom; then capture again.`,
-          'not-painting',
-          'capturePage',
-        );
-      }
-      const jpeg = image.toJPEG(80);
-      if (jpeg.length === 0) {
-        throw new CaptureStageError(
-          // i18n-ignore (agent-facing operational diagnostic, not user-facing)
-          `webContents.capturePage encoded an empty image (${size.width}x${size.height}): the tab surface has not painted. A visible tab paints only while it is on screen: its panel's active tab (listTabs reports displayed: true — otherwise use { action: "showTab", tabId } to activate it without stealing focus, or focusTab to activate and focus), with its workspace in view in the app and its panel not hidden by zoom; then capture again.`,
-          'not-painting',
-          'capturePage',
-        );
-      }
-      return {
-        base64: jpeg.toString('base64'),
-        width: size.width,
-        height: size.height,
-      };
-    } finally {
-      clearTimeout(timer);
+      if (wc.isDestroyed()) throw error;
+      image = await captureOnce();
     }
+    const size = image.getSize();
+    if (image.isEmpty?.() || size.width <= 0 || size.height <= 0) {
+      throw new CaptureStageError(
+        // i18n-ignore (agent-facing operational diagnostic, not user-facing)
+        `webContents.capturePage returned an empty image (${size.width}x${size.height}): the tab surface has not painted. A visible tab paints only while it is on screen: its panel's active tab (listTabs reports displayed: true — otherwise use { action: "showTab", tabId } to activate it without stealing focus, or focusTab to activate and focus), with its workspace in view in the app and its panel not hidden by zoom; then capture again.`,
+        'not-painting',
+        'capturePage',
+      );
+    }
+    const jpeg = image.toJPEG(80);
+    if (jpeg.length === 0) {
+      throw new CaptureStageError(
+        // i18n-ignore (agent-facing operational diagnostic, not user-facing)
+        `webContents.capturePage encoded an empty image (${size.width}x${size.height}): the tab surface has not painted. A visible tab paints only while it is on screen: its panel's active tab (listTabs reports displayed: true — otherwise use { action: "showTab", tabId } to activate it without stealing focus, or focusTab to activate and focus), with its workspace in view in the app and its panel not hidden by zoom; then capture again.`,
+        'not-painting',
+        'capturePage',
+      );
+    }
+    return {
+      base64: jpeg.toString('base64'),
+      width: size.width,
+      height: size.height,
+    };
   }
 
   /**
@@ -2459,7 +2523,7 @@ class EmbeddedBrowserCdpService {
       }
     }
     // A main-owned view that is not on screen does not paint at all: park
-    // it under its window's machine view for the hold (BrowserViewService).
+    // it in a hidden window for the hold (BrowserViewService).
     // Taken after the throttling holds above and released after them.
     let releaseParking: (() => void) | undefined;
     try {
@@ -2638,6 +2702,21 @@ class EmbeddedBrowserCdpService {
     tabId: string | undefined,
     options: CaptureOptions,
   ): Promise<{ base64: string; width: number; height: number }> {
+    // A main-owned page parked in the hidden parking window answers
+    // capturePage({ stayHidden: false }) directly, whereas CDP
+    // Page.captureScreenshot hangs on a hidden window compositor.
+    if (this.mainOwnedViews?.isParked?.(webContentsId)) {
+      const pendingEmulation =
+        tabId === undefined ? undefined : this.pendingViewportEmulation.get(tabId);
+      if (pendingEmulation) {
+        await this.withScreenshotCdpTimeout(
+          pendingEmulation,
+          'Emulation.setDeviceMetricsOverride',
+          options.deadline,
+        );
+      }
+      return await this.capturePageFallback(webContentsId, options.deadline);
+    }
     try {
       return await this.screenshotViaCdp(webContentsId, tabId, options.deadline);
     } catch (cdpError) {
@@ -2794,13 +2873,18 @@ class EmbeddedBrowserCdpService {
     options: CaptureOptions = {},
   ): Promise<unknown> {
     const webContentsId = this.resolveActionTarget(tabId);
+    const wc = webContents.fromId(webContentsId);
+    if (!wc || wc.isDestroyed()) {
+      throw new Error(`WebContents ${webContentsId} not found or destroyed`);
+    }
     // Same rule as the screenshot clip: only an applied override draws scaled.
     const scale =
       tabId !== undefined && this.tabsWithDeviceMetricsOverride.has(tabId)
         ? this.resolveEmulationGeometry(tabId).scale
         : 1;
     const { deadline } = options;
-    return runInputAction(
+    return runWebviewIsolatedInput(
+      wc,
       async (method, params) => {
         // Releasing a pressed button is cleanup, never new input: it ignores
         // the deadline so an expired request cannot leave the button held,
@@ -2827,6 +2911,18 @@ class EmbeddedBrowserCdpService {
       action,
       process.platform,
       scale,
+      {
+        beforeInput: (label) => {
+          if (deadline !== undefined && Date.now() >= deadline) {
+            throw new CaptureStageError(
+              `Request deadline exhausted before ${label}`, // i18n-ignore (agent-facing protocol error, not user-facing)
+              'deadline-exhausted',
+              label,
+            );
+          }
+        },
+        bound: (promise, label) => this.withDeadline(promise, label, deadline),
+      },
     );
   }
 

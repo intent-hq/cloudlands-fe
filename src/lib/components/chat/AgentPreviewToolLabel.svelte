@@ -11,6 +11,7 @@
   import Fa from 'svelte-fa';
   import McpIcon from '$lib/components/settings/mcp/McpIcon.svelte';
   import { classifyTool } from '$lib/utils/tool-classifier';
+  import { mcpIdentityOf } from '$shared/types/mcp-identity';
   import { renderInlineMarkdownPlainText } from './inline-markdown-snippet';
   import { m } from '$shared/paraglide/messages.js';
 
@@ -44,7 +45,9 @@
   }: Props = $props();
 
   const toolDisplay = $derived(
-    classifyTool(toolUse.name, (toolUse.input as Record<string, any>) || {}),
+    classifyTool(toolUse.name, (toolUse.input as Record<string, any>) || {}, undefined, {
+      mcp: mcpIdentityOf(toolUse.metadata?.mcp),
+    }),
   );
 
   const rawLabel = $derived.by(() => {

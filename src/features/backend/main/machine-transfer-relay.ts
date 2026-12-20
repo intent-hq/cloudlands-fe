@@ -272,6 +272,7 @@ export function createMachineTransferRelay(deps: MachineTransferRelayDeps): Mach
         let exportedCloud: unknown[] = [];
         let exportedOrder: unknown = undefined;
         let exportedStrategy: unknown = undefined;
+        let exportedRoles: unknown = undefined;
 
         if (includeRunners) {
           const exported = (await source.client.request(
@@ -330,6 +331,7 @@ export function createMachineTransferRelay(deps: MachineTransferRelayDeps): Mach
           if (Array.isArray(exported?.cloudEntries)) exportedCloud = exported.cloudEntries;
           if (Array.isArray(exported?.order)) exportedOrder = exported.order;
           if (typeof exported?.strategy === 'string') exportedStrategy = exported.strategy;
+          if (Array.isArray(exported?.roles)) exportedRoles = exported.roles;
         }
 
         const savedHostsPayload: Array<Record<string, unknown>> = [];
@@ -370,6 +372,7 @@ export function createMachineTransferRelay(deps: MachineTransferRelayDeps): Mach
           importParams.cloudEntries = exportedCloud;
           if (exportedOrder !== undefined) importParams.order = exportedOrder;
           if (exportedStrategy !== undefined) importParams.strategy = exportedStrategy;
+          if (exportedRoles !== undefined) importParams.roles = exportedRoles;
         }
         if (includeHosts) {
           importParams.savedHosts = savedHostsPayload;

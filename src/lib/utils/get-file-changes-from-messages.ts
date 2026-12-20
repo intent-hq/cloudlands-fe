@@ -198,6 +198,101 @@ function getFailedToolIds(message: AgentMessage): Set<string> {
   return failedToolIds;
 }
 
+interface ExtractedBlockFileChange {
+  toolId?: string;
+  change: ChatFileChange;
+}
+
+const EMPTY_EXTRACTED_CHANGES: readonly ExtractedBlockFileChange[] = Object.freeze([]);
+const EMPTY_FILE_CHANGE_SUMMARY: ChatFileChangeSummary = Object.freeze({
+  changes: [],
+  totalFiles: 0,
+  totalAdditions: 0,
+  totalDeletions: 0,
+});
+
+const rawMessageFileChangesCache = new WeakMap<
+  AgentMessage,
+  { contentBlocks: unknown; entries: readonly ExtractedBlockFileChange[] }
+>();
+
+function getRawFileChangesForMessage(message: AgentMessage): readonly ExtractedBlockFileChange[] {
+  if (
+    message.role !== 'assistant' ||
+    !message.contentBlocks ||
+    message.contentBlocks.length === 0
+  ) {
+    return EMPTY_EXTRACTED_CHANGES;
+  }
+  const cached = rawMessageFileChangesCache.get(message);
+  if (cached && cached.contentBlocks === message.contentBlocks) {
+    return cached.entries;
+  }
+  const extracted: ExtractedBlockFileChange[] = [];
+  for (const block of message.contentBlocks) {
+    if (block.type !== 'tool_use') continue;
+    const change = extractFileChangeFromBlock(block);
+    if (change) {
+      const toolId = block.id || block.tool_use_id || block.toolCallId;
+      extracted.push({ toolId, change });
+    }
+  }
+  const entries = extracted.length === 0 ? EMPTY_EXTRACTED_CHANGES : extracted;
+  rawMessageFileChangesCache.set(message, { contentBlocks: message.contentBlocks, entries });
+  return entries;
+}
+
+function mergeFileChange(changesMap: Map<string, ChatFileChange>, change: ChatFileChange): void {
+  const existing = changesMap.get(change.filePath);
+  if (existing) {
+    // Accumulate additions/deletions
+    existing.additions += change.additions;
+    existing.deletions += change.deletions;
+    existing.action = change.action;
+    // Update to latest newContent (final state of file)
+    existing.newContent = change.newContent;
+    // Update toolCallId to latest change for proper diff viewing
+    existing.toolCallId = change.toolCallId;
+    existing.toolName = change.toolName;
+    // Keep original oldContent (first change's oldContent represents original state)
+  } else {
+    changesMap.set(change.filePath, { ...change });
+  }
+}
+
+function finalizeFileChangesMap(changesMap: Map<string, ChatFileChange>): ChatFileChangeSummary {
+  if (changesMap.size === 0) return EMPTY_FILE_CHANGE_SUMMARY;
+  // Filter out no-op changes where oldContent === newContent
+  // This can happen if the agent made an edit with identical old_str and new_str
+  const changes: ChatFileChange[] = [];
+  let totalAdditions = 0;
+  let totalDeletions = 0;
+  for (const change of changesMap.values()) {
+    if (
+      change.oldContent !== undefined &&
+      change.newContent !== undefined &&
+      change.oldContent === change.newContent
+    ) {
+      continue;
+    }
+    changes.push(change);
+    totalAdditions += change.additions;
+    totalDeletions += change.deletions;
+  }
+  if (changes.length === 0) return EMPTY_FILE_CHANGE_SUMMARY;
+  return {
+    changes,
+    totalFiles: changes.length,
+    totalAdditions,
+    totalDeletions,
+  };
+}
+
+const singleMessageSummaryCache = new WeakMap<
+  AgentMessage,
+  { contentBlocks: unknown; summary: ChatFileChangeSummary }
+>();
+
 /**
  * Extract file changes from a single message
  *
@@ -211,62 +306,132 @@ function getFailedToolIds(message: AgentMessage): Set<string> {
  * file change tracking since they didn't actually modify files.
  */
 export function getFileChangesFromMessage(message: AgentMessage): ChatFileChangeSummary {
-  const changesMap = new Map<string, ChatFileChange>();
-
   if (message.role !== 'assistant' || !message.contentBlocks) {
-    return { changes: [], totalFiles: 0, totalAdditions: 0, totalDeletions: 0 };
+    return EMPTY_FILE_CHANGE_SUMMARY;
   }
 
-  // Build a set of failed tool call IDs from all available sources
+  const cached = singleMessageSummaryCache.get(message);
+  if (cached && cached.contentBlocks === message.contentBlocks) {
+    return cached.summary;
+  }
+
+  const rawEntries = getRawFileChangesForMessage(message);
+  if (rawEntries.length === 0) {
+    singleMessageSummaryCache.set(message, {
+      contentBlocks: message.contentBlocks,
+      summary: EMPTY_FILE_CHANGE_SUMMARY,
+    });
+    return EMPTY_FILE_CHANGE_SUMMARY;
+  }
+
   const failedToolIds = getFailedToolIds(message);
+  const changesMap = new Map<string, ChatFileChange>();
+  for (const { toolId, change } of rawEntries) {
+    if (toolId && failedToolIds.has(toolId)) continue;
+    mergeFileChange(changesMap, change);
+  }
 
-  for (const block of message.contentBlocks) {
-    if (block.type !== 'tool_use') continue;
+  const summary = finalizeFileChangesMap(changesMap);
+  singleMessageSummaryCache.set(message, {
+    contentBlocks: message.contentBlocks,
+    summary,
+  });
+  return summary;
+}
 
-    // Skip tool calls that failed
-    const toolId = block.id || block.tool_use_id || block.toolCallId;
-    if (toolId && failedToolIds.has(toolId)) {
-      continue;
+interface MessagesFileChangeAnalysis {
+  snapshot: AgentMessage[];
+  summary: ChatFileChangeSummary;
+  isAggregateRedundant: boolean;
+}
+
+const messagesAnalysisCache = new WeakMap<readonly AgentMessage[], MessagesFileChangeAnalysis>();
+
+function sameMessageList(a: readonly AgentMessage[], b: readonly AgentMessage[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function analyzeMessagesFileChanges(messages: readonly AgentMessage[]): MessagesFileChangeAnalysis {
+  const cached = messagesAnalysisCache.get(messages);
+  if (cached && sameMessageList(cached.snapshot, messages)) {
+    return cached;
+  }
+
+  if (messages.length === 0) {
+    const empty: MessagesFileChangeAnalysis = {
+      snapshot: [],
+      summary: EMPTY_FILE_CHANGE_SUMMARY,
+      isAggregateRedundant: true,
+    };
+    messagesAnalysisCache.set(messages, empty);
+    return empty;
+  }
+
+  let lastUserIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'user') {
+      lastUserIndex = i;
+      break;
     }
+  }
 
-    const change = extractFileChangeFromBlock(block);
-    if (change) {
-      // Aggregate changes per file
-      const existing = changesMap.get(change.filePath);
-      if (existing) {
-        // Accumulate additions/deletions
-        existing.additions += change.additions;
-        existing.deletions += change.deletions;
-        existing.action = change.action;
-        // Update to latest newContent (final state of file)
-        existing.newContent = change.newContent;
-        // Update toolCallId to latest change for proper diff viewing
-        existing.toolCallId = change.toolCallId;
-        existing.toolName = change.toolName;
-        // Keep original oldContent (first change's oldContent represents original state)
-      } else {
-        changesMap.set(change.filePath, { ...change });
+  // First pass: collect failed tool IDs across all messages and across the
+  // trailing assistant messages of the last turn (O(1) WeakMap per message).
+  const allFailedToolIds = new Set<string>();
+  const lastTurnFailedToolIds = new Set<string>();
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    const failedIds = getFailedToolIds(message);
+    if (failedIds.size === 0) continue;
+    const isLastTurnAssistant = i > lastUserIndex && message.role === 'assistant';
+    for (const id of failedIds) {
+      allFailedToolIds.add(id);
+      if (isLastTurnAssistant) lastTurnFailedToolIds.add(id);
+    }
+  }
+
+  // Second pass: merge cached per-message file changes into both aggregate
+  // and last-turn maps in one pass.
+  const aggregateMap = new Map<string, ChatFileChange>();
+  const lastTurnMap = new Map<string, ChatFileChange>();
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (message.role !== 'assistant' || !message.contentBlocks) continue;
+    const rawEntries = getRawFileChangesForMessage(message);
+    if (rawEntries.length === 0) continue;
+
+    const isLastTurnAssistant = i > lastUserIndex;
+    for (const { toolId, change } of rawEntries) {
+      if (!toolId || !allFailedToolIds.has(toolId)) {
+        mergeFileChange(aggregateMap, change);
+      }
+      if (isLastTurnAssistant && (!toolId || !lastTurnFailedToolIds.has(toolId))) {
+        mergeFileChange(lastTurnMap, change);
       }
     }
   }
 
-  // Filter out no-op changes where oldContent === newContent
-  // This can happen if the agent made an edit with identical old_str and new_str
-  const changes = Array.from(changesMap.values()).filter((change) => {
-    if (change.oldContent !== undefined && change.newContent !== undefined) {
-      if (change.oldContent === change.newContent) {
-        return false;
-      }
-    }
-    return true;
-  });
+  const summary = finalizeFileChangesMap(aggregateMap);
+  const lastTurnSummary = finalizeFileChangesMap(lastTurnMap);
+  let isAggregateRedundant = summary.changes.length === lastTurnSummary.changes.length;
+  if (isAggregateRedundant && summary.changes.length > 0) {
+    const lastTurnPaths = new Set(lastTurnSummary.changes.map((c) => c.filePath));
+    isAggregateRedundant =
+      summary.changes.length === lastTurnPaths.size &&
+      summary.changes.every((c) => lastTurnPaths.has(c.filePath));
+  }
 
-  return {
-    changes,
-    totalFiles: changes.length,
-    totalAdditions: changes.reduce((sum, c) => sum + c.additions, 0),
-    totalDeletions: changes.reduce((sum, c) => sum + c.deletions, 0),
+  const analysis: MessagesFileChangeAnalysis = {
+    snapshot: messages.slice(),
+    summary,
+    isAggregateRedundant,
   };
+  messagesAnalysisCache.set(messages, analysis);
+  return analysis;
 }
 
 /**
@@ -283,71 +448,7 @@ export function getFileChangesFromMessage(message: AgentMessage): ChatFileChange
  * we first collect all failed tool IDs across all messages before processing.
  */
 export function getFileChangesFromMessages(messages: AgentMessage[]): ChatFileChangeSummary {
-  const changesMap = new Map<string, ChatFileChange>();
-
-  // First pass: collect all failed tool IDs across all messages
-  // This handles the case where tool_use is in an assistant message
-  // and tool_result (with is_error) is in the following user message
-  const allFailedToolIds = new Set<string>();
-  for (const message of messages) {
-    const failedIds = getFailedToolIds(message);
-    for (const id of failedIds) {
-      allFailedToolIds.add(id);
-    }
-  }
-
-  // Second pass: extract file changes, excluding failed tool calls
-  for (const message of messages) {
-    if (message.role !== 'assistant' || !message.contentBlocks) {
-      continue;
-    }
-
-    for (const block of message.contentBlocks) {
-      if (block.type !== 'tool_use') continue;
-
-      // Skip tool calls that failed
-      const toolId = block.id || block.tool_use_id || block.toolCallId;
-      if (toolId && allFailedToolIds.has(toolId)) {
-        continue;
-      }
-
-      const change = extractFileChangeFromBlock(block);
-      if (change) {
-        const existing = changesMap.get(change.filePath);
-        if (existing) {
-          // Accumulate additions/deletions
-          existing.additions += change.additions;
-          existing.deletions += change.deletions;
-          existing.action = change.action;
-          // Update to latest newContent (final state of file)
-          existing.newContent = change.newContent;
-          // Update toolCallId to latest change for proper diff viewing
-          existing.toolCallId = change.toolCallId;
-          existing.toolName = change.toolName;
-          // Keep original oldContent (first change's oldContent represents original state)
-        } else {
-          changesMap.set(change.filePath, { ...change });
-        }
-      }
-    }
-  }
-
-  // Filter out no-op changes where oldContent === newContent
-  const changes = Array.from(changesMap.values()).filter((change) => {
-    if (change.oldContent !== undefined && change.newContent !== undefined) {
-      if (change.oldContent === change.newContent) {
-        return false;
-      }
-    }
-    return true;
-  });
-
-  return {
-    changes,
-    totalFiles: changes.length,
-    totalAdditions: changes.reduce((sum, c) => sum + c.additions, 0),
-    totalDeletions: changes.reduce((sum, c) => sum + c.deletions, 0),
-  };
+  return analyzeMessagesFileChanges(messages).summary;
 }
 
 /**
@@ -372,16 +473,7 @@ export function getLastTurnAssistantMessages(messages: AgentMessage[]): AgentMes
  * "N files changed" row already conveys it.
  */
 export function isAggregateFileChangesRedundant(messages: AgentMessage[]): boolean {
-  const aggregatePaths = getFileChangesFromMessages(messages).changes.map((c) => c.filePath);
-  const lastTurnPaths = new Set(
-    getFileChangesFromMessages(getLastTurnAssistantMessages(messages)).changes.map(
-      (c) => c.filePath,
-    ),
-  );
-  return (
-    aggregatePaths.length === lastTurnPaths.size &&
-    aggregatePaths.every((path) => lastTurnPaths.has(path))
-  );
+  return analyzeMessagesFileChanges(messages).isAggregateRedundant;
 }
 
 /**

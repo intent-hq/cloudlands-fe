@@ -1,3 +1,4 @@
+import { desktopView, viewFromRoute } from '$shared/desktop-views';
 import {
   END,
   buffers,
@@ -701,6 +702,9 @@ function* dockRouteLifetime(): SagaGenerator<void> {
 
 /** Each route activation has one owner; teardown cancels its attached work. */
 export function* hudSaga(): SagaGenerator<void> {
+  if (desktopView(viewFromRoute(globalThis.location?.search ?? '')).sidebar === 'workspaces') {
+    yield* fork(dockRecencySaga, true);
+  }
   yield* all([
     takeLeading(hudActivated, hudRouteLifetime),
     takeLeading(dockActivated, dockRouteLifetime),

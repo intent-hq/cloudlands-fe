@@ -16,6 +16,7 @@ export interface PdfPreview {
   status: 'loading' | 'ready' | 'error';
   url: string | null;
   error: 'missing' | 'large' | 'load' | null;
+  openingDefaultApp?: boolean;
 }
 export const initialState = { previews: createCollection<PdfPreview, 'id'>('id') };
 export const pdfPreviewRequested =
@@ -36,6 +37,17 @@ export const pdfPreviewFailed =
   createAction<[viewId: string, requestId: string, error: NonNullable<PdfPreview['error']>]>(
     'pdfPreview/failed',
   );
+export const pdfOpenInDefaultAppRequested = createAction<
+  [
+    viewId: string,
+    workspaceId: string,
+    path: string,
+    options?: { assetId?: string; gitRootId?: string; fileName?: string },
+  ]
+>('pdfPreview/openInDefaultAppRequested');
+export const pdfOpenInDefaultAppFinished = createAction<[viewId: string]>(
+  'pdfPreview/openInDefaultAppFinished',
+);
 export const pdfPreviewReducer = createReducer(initialState);
 pdfPreviewReducer.with(pdfPreviewRequested, (state, { payload: [id, requestId, workspaceId] }) => ({
   previews: upsertItem(state.previews, {
@@ -64,6 +76,18 @@ pdfPreviewReducer.with(pdfPreviewReleased, (state, { payload: [id, requestId] })
     ? { previews: removeItem(state.previews, id) }
     : state,
 );
+pdfPreviewReducer.with(pdfOpenInDefaultAppRequested, (state, { payload: [id] }) => {
+  const entry = getItem(state.previews, id);
+  return entry
+    ? { previews: upsertItem(state.previews, { ...entry, openingDefaultApp: true }) }
+    : state;
+});
+pdfPreviewReducer.with(pdfOpenInDefaultAppFinished, (state, { payload: [id] }) => {
+  const entry = getItem(state.previews, id);
+  return entry
+    ? { previews: upsertItem(state.previews, { ...entry, openingDefaultApp: false }) }
+    : state;
+});
 pdfPreviewReducer.with(workspaceUnmounted, (state, { payload: [workspaceId] }) => ({
   previews: getItems(state.previews)
     .filter((entry) => entry.workspaceId === workspaceId)

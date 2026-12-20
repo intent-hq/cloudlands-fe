@@ -85,8 +85,10 @@ import {
   addMessage,
   bulkUpsertSessions,
   clearAllSessions,
+  patchStreamingMessage,
   removeSession,
   removeWorkspaceSessions,
+  replaceMessages,
   updateSession,
   upsertSession,
 } from '$store/renderer/slices/agent-session/agent-session-slice';
@@ -5413,6 +5415,140 @@ describe('chatSubscribeSaga (fake seam, real store)', () => {
         expect(gateOf(agentId)).toBe(false);
       } finally {
         vi.useRealTimers();
+      }
+    });
+  });
+
+  describe('O(1) streaming patch fast path & boundary fallbacks', () => {
+    it('dispatches patchStreamingMessage for pure mid-stream deltas and falls back to replaceMessages on boundaries', () => {
+      const agentId = 'agent-sub-fast-patch';
+      const olderHistoryRow: AgentMessage = {
+        id: 'msg_older_history',
+        seq: 0,
+        role: 'user',
+        timestamp: '2026-01-01T00:00:00.000Z',
+        contentBlocks: [{ type: 'text', id: 'msg_older_history:0', text: 'Earlier turn' }],
+      };
+      const optimisticUserRow: AgentMessage = {
+        id: 'optimistic_user_1',
+        appMessageId: 'app_user_1',
+        role: 'user',
+        timestamp: '2026-01-01T00:00:01.000Z',
+        contentBlocks: [{ type: 'text', id: 'optimistic_user_1:0', text: 'Next turn' }],
+      };
+      seedSession(agentId, { messages: [olderHistoryRow, optimisticUserRow] });
+      const sub = openChat(agentId);
+      const reconciler = new ChatTranscriptReconciler(agentId);
+      const dispatchedTypes: string[] = [];
+      const stopObserver = appStore.runSaga(function* observeDispatches() {
+        yield* takeEvery(replaceMessages, function* recordReplace() {
+          dispatchedTypes.push(replaceMessages.type);
+          yield;
+        });
+        yield* takeEvery(patchStreamingMessage, function* recordPatch() {
+          dispatchedTypes.push(patchStreamingMessage.type);
+          yield;
+        });
+      });
+      try {
+        // 1. Snapshot (boundary -> replaceMessages)
+        reconciler.applySnapshot(0, {
+          agentId,
+          messages: [
+            {
+              id: 'msg_user_canonical',
+              agentId,
+              seq: 1,
+              role: 'user',
+              appMessageId: 'app_user_1',
+              timestamp: '2026-01-01T00:00:01.000Z',
+              contentBlocks: [{ type: 'text', id: 'msg_user_canonical:0', text: 'Next turn' }],
+            },
+          ],
+          truncated: true,
+          totalMessages: 2,
+          deltaEncoding: 'incremental',
+        });
+        sub.handler({ ...reconciler.transcript(), fromSnapshot: true });
+
+        // Optimistic user row merged by appMessageId, older retained row kept.
+        expect(selectAgentMessages.select(appStore.state, agentId).map((m) => m.id)).toEqual([
+          'msg_older_history',
+          'msg_user_canonical',
+        ]);
+
+        // 2. First streaming assistant delta (new row + rising edge -> replaceMessages)
+        dispatchedTypes.length = 0;
+        reconciler.applyDelta(1, {
+          added: [
+            {
+              agentId,
+              messageId: 'msg_asst_1',
+              role: 'assistant',
+              block: { type: 'text', id: 'msg_asst_1:0', textDelta: 'Hel' },
+            },
+          ],
+          updated: [],
+          removedIds: [],
+        });
+        sub.handler(reconciler.transcript());
+        expect(dispatchedTypes).toEqual([replaceMessages.type]);
+        const beforePatch = selectAgentMessages.select(appStore.state, agentId);
+        expect(beforePatch.map((m) => m.id)).toEqual([
+          'msg_older_history',
+          'msg_user_canonical',
+          'msg_asst_1',
+        ]);
+
+        // 3. Second mid-stream delta on same assistant row -> O(1) patchStreamingMessage!
+        dispatchedTypes.length = 0;
+        reconciler.applyDelta(2, {
+          added: [],
+          updated: [
+            {
+              agentId,
+              messageId: 'msg_asst_1',
+              role: 'assistant',
+              block: { type: 'text', id: 'msg_asst_1:0', textDelta: 'lo world' },
+            },
+          ],
+          removedIds: [],
+        });
+        sub.handler(reconciler.transcript());
+        expect(dispatchedTypes).toEqual([patchStreamingMessage.type]);
+        const afterPatch = selectAgentMessages.select(appStore.state, agentId);
+        expect(afterPatch[0]).toBe(beforePatch[0]);
+        expect(afterPatch[1]).toBe(beforePatch[1]);
+        expect(afterPatch[2].contentBlocks?.[0]).toMatchObject({ text: 'Hello world' });
+
+        // 4. Terminal frame (streamingComplete: true -> falls back to replaceMessages)
+        dispatchedTypes.length = 0;
+        reconciler.applyDelta(3, {
+          added: [],
+          updated: [
+            {
+              agentId,
+              messageId: 'msg_asst_1',
+              role: 'assistant',
+              messageSeq: 2,
+              timestamp: '2026-01-01T00:00:05.000Z',
+              streamingComplete: true,
+              block: { type: 'text', id: 'msg_asst_1:0', text: 'Hello world' },
+            },
+          ],
+          removedIds: [],
+        });
+        sub.handler(reconciler.transcript());
+        expect(dispatchedTypes).toEqual([replaceMessages.type]);
+        const finalRows = selectAgentMessages.select(appStore.state, agentId);
+        expect(finalRows[2]).toMatchObject({
+          id: 'msg_asst_1',
+          seq: 2,
+          isStreaming: false,
+          streamingComplete: true,
+        });
+      } finally {
+        stopObserver();
       }
     });
   });

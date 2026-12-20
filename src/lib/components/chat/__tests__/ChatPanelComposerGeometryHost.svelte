@@ -87,6 +87,11 @@
   import { request as desktopRequest } from '$features/desktop/renderer/desktop-test-fixtures';
   import { m } from '$shared/paraglide/messages.js';
   import { setCondensedConversation } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import {
+    condensedTimelineCleared,
+    condensedTimelineStreamEventApplied,
+  } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
+  import type { CondensedTimelineItem } from '$shared/types/condensed-timeline';
 
   let {
     theme = 'light',
@@ -94,6 +99,7 @@
     width = 720,
     height = 640,
     fullTranscript = true,
+    daemonCondensed = false,
     chief = false,
     streaming = false,
     interruptedTurnEnd = false,
@@ -130,6 +136,7 @@
     width?: number;
     height?: number;
     fullTranscript?: boolean;
+    daemonCondensed?: boolean;
     chief?: boolean;
     streaming?: boolean;
     /** When `streaming` turns off, end the turn with a §7.2 interrupt terminal that names no row. */
@@ -150,7 +157,7 @@
     responseDelivered?: boolean;
     initializeStore?: boolean;
     submissionSupport?: boolean;
-    settleSubmission?: 'history' | 'queue' | 'rejected' | 'uncertain' | 'evidence';
+    settleSubmission?: 'history' | 'condensed' | 'queue' | 'rejected' | 'uncertain' | 'evidence';
     submissionStage?: 'started' | 'ack';
     queuePhase?: 'ready' | 'foreign' | 'restored';
     /** With `queuePhase`, show a drained (processing) row above the queue card with no working status. */
@@ -187,6 +194,7 @@
 
   const fixture = untrack(() => ({
     chief,
+    daemonCondensed,
     streaming,
     draft,
     persistedDraft,
@@ -240,7 +248,7 @@
     if (!holdDraftRestore) drafts.releaseRestore();
   });
   if (ownsStore) admitLegacyPrincipal();
-  if (submissionSupport || fixture.contextUsage) {
+  if (submissionSupport || fixture.contextUsage || fixture.daemonCondensed) {
     const current = store.state.principal;
     store.dispatch(
       principalReceived(
@@ -254,6 +262,7 @@
           capabilities: {
             ...current.snapshot!.capabilities,
             ...(submissionSupport ? { submissionCorrelation: 1 } : {}),
+            ...(fixture.daemonCondensed ? { condensedTimeline: 1 } : {}),
             ...(fixture.contextUsage ? { agentCompact: 1, agentHandOff: 1 } : {}),
           },
         },
@@ -441,6 +450,36 @@
   store.dispatch(setWorkspaceEntity(workspace, { detailRead: surface === 'home' }));
   store.dispatch(bulkUpsertSessions([session], { preserveExplicitRuntimeFlags: false }));
   store.dispatch(setAgents(workspaceId, [session]));
+  if (fixture.daemonCondensed) {
+    const condensedItems: CondensedTimelineItem[] = session.messages.map((message, index) =>
+      message.role === 'user'
+        ? {
+            kind: 'request',
+            id: `request-${message.id}`,
+            startSeq: index,
+            endSeq: index,
+            message: { ...message, seq: index },
+          }
+        : {
+            kind: 'reply',
+            id: `reply-${message.id}`,
+            startSeq: index,
+            endSeq: index,
+            messages: [{ ...message, seq: index }],
+          },
+    );
+    store.dispatch(
+      condensedTimelineStreamEventApplied(agentId, {
+        kind: 'snapshot',
+        classifierVersion: 1,
+        items: condensedItems,
+        hasOlder: false,
+        nextToken: null,
+        totalMessages: session.messages.length,
+        turnInFlight: fixture.streaming,
+      }),
+    );
+  }
   $effect(() => {
     if (!fixture.questions) return;
     store.dispatch(
@@ -558,9 +597,41 @@
       store.dispatch(
         pendingSubmissionSettled(scope, pending.id, 'accepted', Date.now(), undefined, true),
       );
+    } else if (settleSubmission === 'condensed') {
+      const nextSeq = store.state.condensedTimeline.byAgentId[agentId]?.totalMessages ?? 0;
+      const confirmed: AgentMessage = {
+        id: `daemon-${pending.id}`,
+        seq: nextSeq,
+        appMessageId: pending.appMessageId,
+        role: 'user',
+        timestamp,
+        contentBlocks: [{ type: 'text', text: pending.content }],
+        author,
+        metadata: { ...pending.messageMetadata, submissionIds: [pending.id] },
+      };
+      store.dispatch(
+        condensedTimelineStreamEventApplied(agentId, {
+          kind: 'timeline_delta',
+          classifierVersion: 1,
+          replaceFromSeq: nextSeq,
+          items: [
+            {
+              kind: 'request',
+              id: `request-${confirmed.id}`,
+              startSeq: nextSeq,
+              endSeq: nextSeq,
+              message: confirmed,
+            },
+          ],
+          hasOlder: false,
+          nextToken: null,
+          totalMessages: nextSeq + 1,
+          turnInFlight: streaming,
+        }),
+      );
     } else {
-      const message = {
-        id: pending.id,
+      const message: AgentMessage = {
+        id: daemonCondensed ? `daemon-${pending.id}` : pending.id,
         appMessageId: pending.appMessageId,
         role: 'user' as const,
         timestamp,
@@ -581,6 +652,33 @@
           messages: [...store.state.agentSessions.byAgentId[agentId].messages, message],
         }),
       );
+      if (daemonCondensed) {
+        const condensed = store.state.condensedTimeline.byAgentId[agentId];
+        const alreadyPresent = condensed?.items.ids.includes(`request-${message.id}`);
+        if (!alreadyPresent) {
+          const nextSeq = condensed?.totalMessages ?? 0;
+          store.dispatch(
+            condensedTimelineStreamEventApplied(agentId, {
+              kind: 'timeline_delta',
+              classifierVersion: 1,
+              replaceFromSeq: nextSeq,
+              items: [
+                {
+                  kind: 'request',
+                  id: `request-${message.id}`,
+                  startSeq: nextSeq,
+                  endSeq: nextSeq,
+                  message: { ...message, seq: nextSeq },
+                },
+              ],
+              hasOlder: false,
+              nextToken: null,
+              totalMessages: nextSeq + 1,
+              turnInFlight: streaming,
+            }),
+          );
+        }
+      }
     }
   });
   $effect(() => {
@@ -868,6 +966,7 @@
     );
   });
   onDestroy(() => {
+    if (fixture.daemonCondensed) store.dispatch(condensedTimelineCleared(agentId));
     stopChatSagas.forEach((stop) => stop());
     disposeStore();
     drafts.dispose();

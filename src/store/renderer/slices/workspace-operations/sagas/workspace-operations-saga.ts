@@ -47,6 +47,10 @@ import {
 import { restoreWorkspaceTab } from '../../tab-state/tab-state-slice';
 import { createWorkspaceWithLayout } from '../../workspace/sagas/create-workspace-saga';
 import {
+  formatWorkspaceCreateErrorToast,
+  type WorkspaceCreateErrorToast,
+} from '../../workspace/utils/workspace-create-error-toast';
+import {
   proposalApplyStarted,
   proposalApplySucceeded,
   proposalCreateOutcomeReported,
@@ -996,7 +1000,12 @@ function* removeRecentRepositoryOnDaemon(repoPath: string): SagaGenerator<boolea
   }
 }
 
-function* failProposal(proposalId: string, error: string, errorCode?: string): SagaGenerator<void> {
+function* failProposal(
+  proposalId: string,
+  error: string,
+  errorCode?: string,
+  toast?: WorkspaceCreateErrorToast,
+): SagaGenerator<void> {
   yield* put(
     proposalFailed({
       proposalId,
@@ -1006,7 +1015,12 @@ function* failProposal(proposalId: string, error: string, errorCode?: string): S
       lastAction: 'apply',
     }),
   );
-  (yield* call(getToast)).error(error);
+  const notify = yield* call(getToast);
+  if (toast?.description) {
+    notify.error(toast.title, { description: toast.description });
+  } else {
+    notify.error(toast?.title ?? error);
+  }
 }
 
 function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGenerator<void> {
@@ -1034,7 +1048,12 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
       return;
     }
     if (!result.ok) {
-      yield* failProposal(proposalId, result.error, result.errorCode);
+      yield* failProposal(
+        proposalId,
+        result.error,
+        result.errorCode,
+        formatWorkspaceCreateErrorToast(result.error),
+      );
       return;
     }
     // The submitted specialist counts as a recent use for every specialist picker.
@@ -1064,7 +1083,8 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
         : proposalApplySucceeded({ proposalId, completedAt: Date.now(), result: applyResult }),
     );
   } catch (error) {
-    yield* failProposal(proposalId, error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
+    yield* failProposal(proposalId, message, undefined, formatWorkspaceCreateErrorToast(error));
   }
 }
 
@@ -1078,11 +1098,12 @@ async function readKeptWorkspace(workspaceId: string): Promise<Workspace | null>
 
 function* applyLaunchFailedProposal(
   proposalId: string,
-  launch: { workspaceId: string; cause?: string } | undefined,
+  launch: { workspaceId: string; cause?: string; workspace?: Workspace } | undefined,
   error: string,
 ): SagaGenerator<void> {
   const workspaceId = launch?.workspaceId as WorkspaceId | undefined;
-  const workspace = workspaceId ? yield* call(readKeptWorkspace, workspaceId) : null;
+  const workspace =
+    launch?.workspace ?? (workspaceId ? yield* call(readKeptWorkspace, workspaceId) : null);
   if (workspace && workspaceId) {
     yield* put(setWorkspaceEntity(workspace));
     yield* put(restoreWorkspaceTab(workspaceId));

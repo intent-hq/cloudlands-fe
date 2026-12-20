@@ -43,6 +43,16 @@
   import { prMonitorsUpdated } from '$store/renderer/slices/pr-monitor/pr-monitor-slice';
   import { scriptMonitorsUpdated } from '$store/renderer/slices/script-monitor/script-monitor-slice';
   import { setSubscriptionSnapshot } from '$store/renderer/slices/agent-subscription-ui/agent-subscription-ui-slice';
+  import { condensedTimelineSaga } from '$store/renderer/slices/condensed-timeline/sagas/condensed-timeline-saga';
+  import {
+    condensedGroupHeadersSettled,
+    condensedGroupMessagesSettled,
+    condensedTimelineCleared,
+    condensedTimelineSeekSettled,
+    condensedTimelineSeekStarted,
+  } from '$store/renderer/slices/condensed-timeline/condensed-timeline-slice';
+  import { condensedRangeKey } from '$store/renderer/slices/condensed-timeline/condensed-timeline-types';
+  import type { CondensedTimelineItem } from '$shared/types/condensed-timeline';
 
   const workspaceId = 'message-navigator-integration';
   const agentId = 'message-navigator-agent';
@@ -60,6 +70,11 @@
     retired = false,
     fullScrollbackSaga = false,
     condensed = false,
+    daemonCondensedDetached = false,
+    daemonCondensedReturnDelayMs = 40,
+    daemonCondensedFailOnce = false,
+    daemonCondensedInFlightSeek = false,
+    daemonCondensedWithUpdatesGroup = false,
     withWatchTray = false,
   }: {
     theme?: 'light' | 'dark';
@@ -76,11 +91,17 @@
     retired?: boolean;
     fullScrollbackSaga?: boolean;
     condensed?: boolean;
+    daemonCondensedDetached?: boolean;
+    daemonCondensedReturnDelayMs?: number;
+    daemonCondensedFailOnce?: boolean;
+    daemonCondensedInFlightSeek?: boolean;
+    daemonCondensedWithUpdatesGroup?: boolean;
     withWatchTray?: boolean;
   } = $props();
   const disposeStore = startRootStoreLifecycle(store, {
     startSagas: (target) => [
       target.runSaga(fullScrollbackSaga ? chatScrollbackSaga : previousUserMessageLoadSaga),
+      ...(daemonCondensedDetached ? [target.runSaga(condensedTimelineSaga)] : []),
       ...startChatFixtureSagas(target),
     ],
   });
@@ -340,6 +361,261 @@
   let pageBudgets = $state<number[]>([]);
   const pendingPages: (() => void)[] = [];
   const originalGetConversation = appClient.agents.getConversation;
+  const originalGetCondensedTimeline = appClient.agents.getCondensedTimeline;
+  let condensedTailRequests = $state(0);
+  let condensedSeekTargets = $state<string[]>([]);
+  let condensedOlderRequests = $state(0);
+  let condensedNewerRequests = $state(0);
+  if (daemonCondensedDetached) {
+    const makeCondensedSlice = (
+      startSeq: number,
+      count: number,
+      label: string,
+    ): CondensedTimelineItem[] =>
+      Array.from({ length: count }, (_, idx) => {
+        const seq = startSeq + idx;
+        const isUser = idx % 2 === 0;
+        const message = textMessage(
+          `${label}-${seq}`,
+          isUser ? 'user' : 'assistant',
+          `${label} ${seq}. ${'Detailed transcript line for scrollable viewport height. '.repeat(8)}`,
+          seq % 60,
+        );
+        message.seq = seq;
+        return isUser
+          ? { kind: 'request', id: `req-${label}-${seq}`, startSeq: seq, endSeq: seq, message }
+          : {
+              kind: 'reply',
+              id: `rep-${label}-${seq}`,
+              startSeq: seq,
+              endSeq: seq,
+              messages: [message],
+            };
+      });
+
+    const initialItems = daemonCondensedWithUpdatesGroup
+      ? [
+          ...makeCondensedSlice(10, 2, 'Detached'),
+          {
+            kind: 'updates' as const,
+            id: 'upd-detached-group',
+            startSeq: 12,
+            endSeq: 15,
+            totalSectionCount: 2,
+            visibleUpdateCount: 2,
+            recentSenders: [{ kind: 'agent' as const, label: 'Background Worker', count: 2 }],
+            otherSenderCount: 0,
+            failureCount: 0,
+            firstTimestamp: '2026-08-16T04:00:11.000Z',
+            lastTimestamp: '2026-08-16T04:00:14.000Z',
+          },
+          ...makeCondensedSlice(16, 10, 'Detached'),
+        ]
+      : makeCondensedSlice(10, 12, 'Detached');
+
+    store.dispatch(
+      condensedTimelineSeekSettled(
+        agentId,
+        {
+          agentId,
+          classifierVersion: 1,
+          items: initialItems,
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-10',
+          prevToken: daemonCondensedWithUpdatesGroup ? 'after-25' : 'after-21',
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        },
+        0,
+      ),
+    );
+    if (daemonCondensedWithUpdatesGroup) {
+      const updTrigger1 = textMessage('upd-trigger-1', 'user', 'Trigger background check 1', 11);
+      updTrigger1.seq = 12;
+      const updReply1 = textMessage(
+        'upd-msg-1',
+        'assistant',
+        `Special needle payload inside collapsed daemon update. ${'Tall background update content line for sticky scrolling verification. '.repeat(35)}`,
+        12,
+      );
+      updReply1.seq = 13;
+      const updTrigger2 = textMessage('upd-trigger-2', 'user', 'Trigger background check 2', 13);
+      updTrigger2.seq = 14;
+      const updReply2 = textMessage(
+        'upd-msg-2',
+        'assistant',
+        `Second background update output. ${'Additional tall background output line. '.repeat(25)}`,
+        14,
+      );
+      updReply2.seq = 15;
+      store.dispatch(
+        condensedGroupHeadersSettled(
+          agentId,
+          condensedRangeKey(12, 15),
+          {
+            agentId,
+            startSeq: 12,
+            endSeq: 15,
+            sections: [
+              {
+                id: 'sec-upd-1',
+                startSeq: 12,
+                endSeq: 13,
+                kind: 'agent',
+                sender: { kind: 'agent', label: 'Background Worker' },
+                preview: 'First background update',
+                timestamp: '2026-08-16T04:00:11.000Z',
+                inputMessageId: 'upd-trigger-1',
+                hasFailure: false,
+                hasReply: true,
+                replySurfaced: false,
+                isBookkeeping: false,
+                messageCount: 2,
+              },
+              {
+                id: 'sec-upd-2',
+                startSeq: 14,
+                endSeq: 15,
+                kind: 'agent',
+                sender: { kind: 'agent', label: 'Background Worker' },
+                preview: 'Second background update',
+                timestamp: '2026-08-16T04:00:13.000Z',
+                inputMessageId: 'upd-trigger-2',
+                hasFailure: false,
+                hasReply: true,
+                replySurfaced: false,
+                isBookkeeping: false,
+                messageCount: 2,
+              },
+            ],
+            totalSections: 2,
+            nextToken: null,
+            prevToken: null,
+          },
+          false,
+          false,
+          undefined,
+          1,
+        ),
+      );
+      store.dispatch(
+        condensedGroupMessagesSettled(
+          agentId,
+          condensedRangeKey(12, 13),
+          {
+            agentId,
+            startSeq: 12,
+            endSeq: 13,
+            messages: [updTrigger1, updReply1],
+            nextToken: null,
+            truncated: false,
+          },
+          false,
+          undefined,
+          1,
+        ),
+      );
+      store.dispatch(
+        condensedGroupMessagesSettled(
+          agentId,
+          condensedRangeKey(14, 15),
+          {
+            agentId,
+            startSeq: 14,
+            endSeq: 15,
+            messages: [updTrigger2, updReply2],
+            nextToken: null,
+            truncated: false,
+          },
+          false,
+          undefined,
+          1,
+        ),
+      );
+    }
+    if (daemonCondensedInFlightSeek) {
+      store.dispatch(condensedTimelineSeekStarted(agentId, 'seek:in-flight'));
+    }
+    let remainingTailFailures = daemonCondensedFailOnce ? 1 : 0;
+    appClient.agents.getCondensedTimeline = async (_requestedAgentId, options) => {
+      if (daemonCondensedReturnDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, daemonCondensedReturnDelayMs));
+      }
+      if (options?.aroundMessageId) {
+        condensedSeekTargets = [...condensedSeekTargets, options.aroundMessageId];
+        const target = messages.find((candidate) => candidate.id === options.aroundMessageId);
+        const targetItems: CondensedTimelineItem[] = target
+          ? (messages.map((msg, idx) => ({
+              kind: msg.role === 'user' ? 'request' : 'reply',
+              id: `${msg.role === 'user' ? 'req' : 'rep'}-tail-${idx}`,
+              startSeq: 80 + idx,
+              endSeq: 80 + idx,
+              ...(msg.role === 'user' ? { message: msg } : { messages: [msg] }),
+            })) as CondensedTimelineItem[])
+          : makeCondensedSlice(80, 20, 'Tail reply');
+        return {
+          agentId,
+          classifierVersion: 1,
+          items: targetItems,
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-80',
+          prevToken: null,
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        };
+      }
+      if (options?.nextToken === 'before-10') {
+        condensedOlderRequests += 1;
+        return {
+          agentId,
+          classifierVersion: 1,
+          items: makeCondensedSlice(4, 6, 'Older'),
+          totalMessages: 100,
+          hasOlder: false,
+          nextToken: null,
+          prevToken: 'after-9',
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        };
+      }
+      if (!options?.nextToken && !options?.aroundMessageId && !options?.aroundSeq) {
+        condensedTailRequests += 1;
+        if (daemonCondensedInFlightSeek) {
+          // Simulate the superseded aroundMessageId seek settling late while return-to-tail is running.
+          store.dispatch(condensedTimelineSeekSettled(agentId, null, 1, 'seek:in-flight'));
+        }
+        if (remainingTailFailures > 0) {
+          remainingTailFailures -= 1;
+          throw new Error('Transient tail fetch failure');
+        }
+        return {
+          agentId,
+          classifierVersion: 1,
+          items: makeCondensedSlice(80, 20, 'Tail reply'),
+          totalMessages: 100,
+          hasOlder: true,
+          nextToken: 'before-80',
+          prevToken: null,
+          turnInFlight: false,
+          lastStreamActivityAt: null,
+        };
+      }
+      condensedNewerRequests += 1;
+      return {
+        agentId,
+        classifierVersion: 1,
+        items: makeCondensedSlice(22, 10, 'Forward'),
+        totalMessages: 100,
+        hasOlder: true,
+        nextToken: 'before-22',
+        prevToken: 'after-31',
+        turnInFlight: false,
+        lastStreamActivityAt: null,
+      };
+    };
+  }
   if (conversationPages.length > 0) {
     appClient.agents.getConversation = async (
       requestedAgentId,
@@ -378,6 +654,8 @@
   }
   onDestroy(() => {
     appClient.agents.getConversation = originalGetConversation;
+    appClient.agents.getCondensedTimeline = originalGetCondensedTimeline;
+    if (daemonCondensedDetached) store.dispatch(condensedTimelineCleared(agentId));
     for (const release of pendingPages) release();
     disposeStore();
   });
@@ -391,6 +669,12 @@
   <Toast />
   <span class="sr-only" data-testid="navigation-state">{JSON.stringify($navigationState$)}</span>
   <span class="sr-only" data-testid="page-responses">{pageResponses}</span>
+  <span class="sr-only" data-testid="condensed-tail-requests">{condensedTailRequests}</span>
+  <span class="sr-only" data-testid="condensed-seek-targets"
+    >{JSON.stringify(condensedSeekTargets)}</span
+  >
+  <span class="sr-only" data-testid="condensed-older-requests">{condensedOlderRequests}</span>
+  <span class="sr-only" data-testid="condensed-newer-requests">{condensedNewerRequests}</span>
   <span class="sr-only" data-testid="page-requests">{JSON.stringify(pageRequests)}</span>
   <span class="sr-only" data-testid="page-budgets">{JSON.stringify(pageBudgets)}</span>
   <button class="sr-only" data-testid="release-page" onclick={() => pendingPages.shift()?.()}

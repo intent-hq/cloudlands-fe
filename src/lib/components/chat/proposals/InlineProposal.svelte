@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
+  import { getContext, onDestroy, onMount, untrack } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
   import type { Proposal } from '$shared/types/proposal';
@@ -7,7 +8,9 @@
     selectAgentMessageById,
     selectAgentSession,
   } from '$store/renderer/slices/agent-session/agent-session-selectors';
+  import { selectHydratedBlocks } from '$store/renderer/slices/chat-state/chat-state-selectors';
   import { selectProposalLifecycleMap } from '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors';
+  import { hydrateMessageContent } from '../block-hydration';
   import ProposalCard from './ProposalCard.svelte';
   import RpcCallProposalCard from './RpcCallProposalCard.svelte';
   import DismissProposalConfirmDialog from './DismissProposalConfirmDialog.svelte';
@@ -49,6 +52,10 @@
   const localProposalId = $derived(getCardProposalId(proposal, agentId, messageId));
   const agentSession$ = $derived(selectAgentSession(agentId));
   const carryingMessage$ = $derived(selectAgentMessageById(agentId, messageId));
+  const hydratedBlocks$ = $derived(selectHydratedBlocks(agentId));
+  const hydratedCarryingMessage = $derived(
+    $carryingMessage$ ? hydrateMessageContent($carryingMessage$, $hydratedBlocks$) : undefined,
+  );
   const lifecycleMap$ = selectProposalLifecycleMap();
   let initialDraft = $state<ProposalCardDraft | null>(null);
   let initialDraftLoaded = $state(false);
@@ -81,7 +88,7 @@
       proposal,
       messageId,
       localId: localProposalId,
-      messageProposals: $carryingMessage$ ? proposalsOf($carryingMessage$) : undefined,
+      messageProposals: hydratedCarryingMessage ? proposalsOf(hydratedCarryingMessage) : undefined,
     }),
   );
   const canUndo = $derived(
@@ -101,6 +108,44 @@
   );
 
   const launchError = $derived(isApplied ? lifecycleEntry?.result?.launchError : undefined);
+
+  const prepareOpen =
+    getContext<() => ((id: string) => void) | undefined>('bench-workspace-created');
+  let pendingOpen = $state.raw<{
+    key: string;
+    previous: typeof lifecycleEntry;
+    open: (id: string) => void;
+  }>();
+  $effect(() => {
+    if (!pendingOpen) return;
+    const { key, open } = pendingOpen;
+    const entry = $lifecycleMap$[key];
+    // A retry may render once before the saga replaces the previous failure.
+    if (key === localProposalId && entry === pendingOpen.previous && !isDismissed) return;
+    if (
+      key !== localProposalId ||
+      isDismissed ||
+      entry?.status === 'failed' ||
+      entry?.status === 'dismissed' ||
+      (entry?.status === 'idle' && entry.completedAt != null)
+    ) {
+      pendingOpen = undefined;
+      return;
+    }
+    if (entry?.status !== 'applied') return;
+    pendingOpen = undefined;
+    const result = entry.result;
+    if (
+      !result?.workspaceId ||
+      result.launchError ||
+      (result.proposalOrigin &&
+        (result.proposalOrigin.outcome !== 'applied' ||
+          result.proposalOrigin.proposalId !== proposalId))
+    )
+      return;
+    const id = result.workspaceId;
+    untrack(() => open(id));
+  });
 
   function flushDraft(): void {
     if (draftSaveTimer !== null) clearTimeout(draftSaveTimer);
@@ -191,7 +236,21 @@
             suppressLocalDiscard
             {initialDraft}
             onDraftChange={handleDraftChange}
-            onApply={(detail) => applyProposal(agentId, detail, messageId)}
+            onApply={(detail) => {
+              if (
+                workspaceId === CHIEF_WORKSPACE_ID &&
+                detail.proposal.kind === 'workspace-create'
+              ) {
+                const open = prepareOpen?.();
+                if (open)
+                  pendingOpen = {
+                    key: localProposalId,
+                    previous: $lifecycleMap$[localProposalId],
+                    open,
+                  };
+              }
+              applyProposal(agentId, detail, messageId);
+            }}
             onDiscard={() =>
               proposal.kind === 'workspace-transfer'
                 ? handleConfirmDismiss()

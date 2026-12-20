@@ -13,10 +13,12 @@ import type { ConnectionRecord } from '$shared/types/connections';
 import type { MachineRailState } from '$shared/types/machine-rail';
 import {
   addRailMachineRequested,
+  benchRenameRequested,
   machineRailReducer,
   removeRailMachineRequested,
   reorderRailMachinesRequested,
   selectRailMachineRequested,
+  setCustomViewsRequested,
   setMachineRailEnabledRequested,
 } from '../machine-rail-slice';
 import { MACHINE_HIDDEN_ATTRIBUTE, MACHINE_RAIL_MAX_SCRIMS } from '$shared/types/machine-rail';
@@ -125,6 +127,23 @@ describe('machineRailSaga', () => {
     document.getElementById('splash')?.remove();
   });
 
+  it('renames on the chosen host and ignores stale renderer requests', async () => {
+    const main = installMain(railState());
+    const { dispatch, task } = createHarness();
+    await settle();
+    main.invoke.mockClear();
+    dispatch(benchRenameRequested('b', 'ws', 'New title', 'local'));
+    dispatch(benchRenameRequested('b', 'ws', 'Stale', 'previous'));
+    await settle();
+    expect(main.invoke).toHaveBeenCalledTimes(1);
+    expect(main.invoke).toHaveBeenCalledWith('connections:bench-rename', {
+      id: 'b',
+      workspaceId: 'ws',
+      title: 'New title',
+    });
+    task.cancel();
+  });
+
   it('reads the rail from main on start', async () => {
     const main = installMain(railState({ machineIds: ['local', 'b'] }));
     const { task, getState } = createHarness();
@@ -135,6 +154,12 @@ describe('machineRailSaga', () => {
   });
 
   it.each([
+    [
+      'custom views',
+      setCustomViewsRequested(true),
+      'machine-rail:set-custom-views',
+      { enabled: true },
+    ],
     ['select', selectRailMachineRequested('b'), 'machine-rail:select', { id: 'b' }],
     ['add', addRailMachineRequested('b'), 'machine-rail:add', { id: 'b' }],
     ['remove', removeRailMachineRequested('b'), 'machine-rail:remove', { id: 'b' }],
@@ -369,9 +394,32 @@ describe('machineRailSaga', () => {
     main.pushToast({ kind: 'warning', message: 'Agent needs you', machineId: 'b' });
     await settle();
     expect(notifyWarning).toHaveBeenCalledTimes(1);
-    const [text, options] = notifyWarning.mock.calls[0] as [string, { class: string }];
+    const [text, options] = notifyWarning.mock.calls[0] as [
+      string,
+      { class: string; description?: string },
+    ];
     expect(text).toContain('Build box');
     expect(text).toContain('Agent needs you');
+    expect(options.description).toBeUndefined();
+
+    // A forwarded toast carrying a description keeps it in the body instead of packing the title.
+    main.pushToast({
+      kind: 'warning',
+      message: 'intentd version mismatch',
+      description: 'External intentd v0.11.478 differs from bundled v0.11.475.',
+      machineId: 'b',
+    });
+    await settle();
+    expect(notifyWarning).toHaveBeenCalledTimes(2);
+    const [secondText, secondOptions] = notifyWarning.mock.calls[1] as [
+      string,
+      { class: string; description?: string },
+    ];
+    expect(secondText).toContain('Build box');
+    expect(secondText).toContain('intentd version mismatch');
+    expect(secondOptions.description).toBe(
+      'External intentd v0.11.478 differs from bundled v0.11.475.',
+    );
 
     // The toast host renders the toast with the classes it was given.
     const rendered = document.createElement('li');

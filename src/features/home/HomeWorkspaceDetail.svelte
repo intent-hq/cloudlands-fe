@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { classifyAgentScope } from '$shared/utils/agent-scope';
+  import * as Tabs from '$lib/components/ui/tabs';
   import { observeOverflow } from '$lib/actions/observe-overflow';
   import * as Tooltip from '$lib/components/ui/tooltip';
   import { onMount, untrack, type Snippet } from 'svelte';
@@ -37,11 +39,13 @@
   let {
     workspace,
     onclose,
+    onOpenConversation,
     preview = false,
     showBackToList = true,
   }: {
     workspace: Workspace;
     onclose: () => void;
+    onOpenConversation?: (workspaceId: string, agentId?: string) => void;
     preview?: boolean;
     showBackToList?: boolean;
   } = $props();
@@ -63,6 +67,7 @@
   const openedAtRevision = untrack(() => $readRevision$);
   const pickedId$ = selectHomePreviewAgentId(workspaceId);
   const agents = $derived(homePreviewEligibleAgents($agents$));
+  const directAgents = $derived(agents.filter((agent) => classifyAgentScope(agent) === 'topLevel'));
   // The preview opens on the most recently active top-level agent and keeps it while
   // open; an agent the user picks here wins.
   const resolveDefaultAgent = createHomePreviewDefault();
@@ -91,6 +96,7 @@
     if (!preview) void loadDetail();
   });
   function openWorkspace() {
+    if (onOpenConversation) return onOpenConversation(workspace.id, activeAgent?.id);
     void openAndShowWorkspace(workspace.id);
   }
 </script>
@@ -189,43 +195,71 @@
       class="flex min-w-0 shrink-0 items-center justify-between gap-2 px-1 py-2"
       data-home-agent-switcher
     >
-      <Select.Root
-        value={activeAgent?.id ?? ''}
-        onchange={(value) => {
-          const agent = agents.find((candidate) => candidate.id === value);
-          if (agent) pickAgent(agent.id);
-        }}
-      >
-        <Select.Trigger
-          variant="ghost"
-          class="h-8 w-fit min-w-0 max-w-full shrink justify-start"
-          aria-label={m.home_agents()}
+      {#if onOpenConversation}
+        {#if activeAgent && classifyAgentScope(activeAgent) !== 'topLevel'}
+          <span class="min-w-0 truncate" title={activeAgent.name}>{activeAgent.name}</span>
+        {/if}
+        {#if directAgents.length}
+          <Tabs.Root
+            class="min-w-0 overflow-x-auto"
+            variant="subtle"
+            activationMode="manual"
+            value={activeAgent?.id ?? ''}
+            onValueChange={pickAgent}
+          >
+            <Tabs.List aria-label={m.home_agents()} class="w-max">
+              {#each directAgents as agent (agent.id)}
+                <Tabs.Trigger value={agent.id}>
+                  <span
+                    class="max-w-48 truncate"
+                    class:font-semibold={agent.hasUnread}
+                    title={agent.name}>{agent.name}</span
+                  >
+                </Tabs.Trigger>
+              {/each}
+            </Tabs.List>
+          </Tabs.Root>
+        {/if}
+      {:else}
+        <Select.Root
+          value={activeAgent?.id ?? ''}
+          onchange={(value) => {
+            const agent = agents.find((candidate) => candidate.id === value);
+            if (agent) pickAgent(agent.id);
+          }}
         >
-          {#if activeAgent}
-            <AgentAvatar
-              agentId={activeAgent.id}
-              specialist={activeAgent.metadata?.specialist ?? activeAgent.agentMetadata?.specialist}
-              variant="emphasized"
-            />
-          {/if}
-          <span class="min-w-0 truncate text-left">{activeAgent?.name}</span>
-          <Fa icon={faChevronDown} class="shrink-0 text-muted-foreground" />
-        </Select.Trigger>
-        <Select.Content portal>
-          {#each agents as agent (agent.id)}
-            <Select.Item value={agent.id} label={agent.name}>
-              <span class="flex min-w-0 items-center gap-2">
-                <AgentAvatar
-                  agentId={agent.id}
-                  specialist={agent.metadata?.specialist ?? agent.agentMetadata?.specialist}
-                  variant="emphasized"
-                />
-                <span class="truncate">{agent.name}</span>
-              </span>
-            </Select.Item>
-          {/each}
-        </Select.Content>
-      </Select.Root>
+          <Select.Trigger
+            variant="ghost"
+            class="h-8 w-fit min-w-0 max-w-full shrink justify-start"
+            aria-label={m.home_agents()}
+          >
+            {#if activeAgent}
+              <AgentAvatar
+                agentId={activeAgent.id}
+                specialist={activeAgent.metadata?.specialist ??
+                  activeAgent.agentMetadata?.specialist}
+                variant="emphasized"
+              />
+            {/if}
+            <span class="min-w-0 truncate text-left">{activeAgent?.name}</span>
+            <Fa icon={faChevronDown} class="shrink-0 text-muted-foreground" />
+          </Select.Trigger>
+          <Select.Content portal>
+            {#each agents as agent (agent.id)}
+              <Select.Item value={agent.id} label={agent.name}>
+                <span class="flex min-w-0 items-center gap-2">
+                  <AgentAvatar
+                    agentId={agent.id}
+                    specialist={agent.metadata?.specialist ?? agent.agentMetadata?.specialist}
+                    variant="emphasized"
+                  />
+                  <span class="truncate">{agent.name}</span>
+                </span>
+              </Select.Item>
+            {/each}
+          </Select.Content>
+        </Select.Root>
+      {/if}
       {#if contextUsageMenu}
         <ContextUsageMenuButton content={contextUsageMenu} />
       {/if}

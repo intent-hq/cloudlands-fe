@@ -27,7 +27,8 @@ import { SKIP_WORKFLOW_LINT_ENV } from './check-workflows.mjs';
 import { isCtContractPath } from './ct-contract-paths.mjs';
 import { gitignoreDirExcludes } from './gitignore-dir-excludes.mjs';
 import { isEnforcedFile } from './hardcoded-strings-scope.mjs';
-import { pnpmInvocation } from './pnpm-launcher.mjs';
+import { pnpmChildEnv, pnpmInvocation } from './pnpm-launcher.mjs';
+import { hasSingleWorkerArg, isSerialUnitSuite } from './verify-changed-run-files.mjs';
 import { resolveUnitSelections } from './verify-unit-selection.mjs';
 import {
   generatedBuildConfigPrerequisite,
@@ -72,9 +73,10 @@ import {
   RESULTS_ENV,
   sourceIdentity,
 } from './verify-changed-receipts.mjs';
+import { nodeOptionsWithHeapFloor, RENDERER_TSC_HEAP_MB } from './node-heap-options.mjs';
 import { scriptArgs } from './script-args.mjs';
 
-export { acquireVerificationLock, defaultLockPath, lockTimeout };
+export { acquireVerificationLock, defaultLockPath, lockTimeout, RENDERER_TSC_HEAP_MB };
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FRONTEND_PREFIX = 'packages/cloudlands-fe/';
@@ -855,8 +857,8 @@ function typeChecks(boundaries, svelteCheck) {
   const checks = [];
   if (svelteCheck) checks.push(command('svelte-check', 'Svelte check', ['run', 'check']));
   if (boundaries.has('renderer')) {
-    checks.push(
-      command('tsc-renderer', 'TypeScript (renderer)', [
+    checks.push({
+      ...command('tsc-renderer', 'TypeScript (renderer)', [
         'exec',
         'tsc',
         '-p',
@@ -866,7 +868,8 @@ function typeChecks(boundaries, svelteCheck) {
         '--tsBuildInfoFile',
         '.cache/type-check/renderer.tsbuildinfo',
       ]),
-    );
+      defaultHeapMb: RENDERER_TSC_HEAP_MB,
+    });
   }
   if (boundaries.has('main')) {
     checks.push(
@@ -1567,6 +1570,9 @@ let terminating = false;
  */
 export function checkEnvironment(check, { heldLock = null, baseEnv = process.env } = {}) {
   const env = { ...baseEnv, GIT_TERMINAL_PROMPT: '0', ...(check.env ?? {}) };
+  if (check.defaultHeapMb) {
+    env.NODE_OPTIONS = nodeOptionsWithHeapFloor(env.NODE_OPTIONS, check.defaultHeapMb);
+  }
   if (heldLock) env[HELD_LOCK_ENV] = heldLock;
   return env;
 }
@@ -1654,7 +1660,8 @@ async function runCheck(
   // A locked check spawns the CT launcher, which takes the same `ct-<port>`
   // lock for direct runs; tell it the lock is already held so it does not
   // wait on its own parent.
-  const env = checkEnvironment(check, { heldLock });
+  const rawEnv = checkEnvironment(check, { heldLock });
+  const env = check.executable === 'pnpm' ? pnpmChildEnv(rawEnv) : rawEnv;
   // A piped child no longer sees a terminal; keep the colors the terminal showed.
   if (piped && !capture && process.stdout.isTTY && env.NO_COLOR === undefined)
     env.FORCE_COLOR ??= '1';
@@ -1872,6 +1879,11 @@ function executionFor(check, selections, credits, attempt, invocation) {
   const laneFiles = selection?.files ?? [];
   const remaining = remainingLaneFiles(check.id, selections, credits) ?? laneFiles;
   const options = plannedVitestOptions(check);
+  const needsSerialIsolation =
+    remaining.length > 0 &&
+    options !== null &&
+    !hasSingleWorkerArg(options) &&
+    remaining.some((file) => isSerialUnitSuite(file));
   if (check.id === 'vitest-related' && selection && options) {
     if (remaining.length === 0) {
       return { emptyPass: true };
@@ -1889,11 +1901,17 @@ function executionFor(check, selections, credits, attempt, invocation) {
       executable: process.execPath,
       args: [RUN_FILES_PATH, list, ...options],
     };
-  } else if (remaining.length < laneFiles.length && options) {
-    const list = attempt.writeFile(`remaining-${check.id}.json`, JSON.stringify(remaining));
+  } else if ((remaining.length < laneFiles.length || needsSerialIsolation) && options) {
+    const list = attempt.writeFile(
+      `${remaining.length < laneFiles.length ? 'remaining' : 'selected'}-${check.id}.json`,
+      JSON.stringify(remaining),
+    );
     next = {
       ...check,
-      label: `${check.label} [resume: ${remaining.length} of ${laneFiles.length} file(s)]`,
+      label:
+        remaining.length < laneFiles.length
+          ? `${check.label} [resume: ${remaining.length} of ${laneFiles.length} file(s)]`
+          : check.label,
       executable: process.execPath,
       args: [RUN_FILES_PATH, list, ...options],
     };

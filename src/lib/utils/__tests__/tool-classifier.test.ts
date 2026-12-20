@@ -1145,6 +1145,26 @@ describe('tool-classifier', () => {
       expect(result.verb).toBe('Read workspace details');
     });
 
+    it('should prefer summary over Claude Code "<server>: <tool>" _acpTitle', () => {
+      const input = {
+        code: 'return await ws.agent.list()',
+        summary: 'Replace reviewer',
+        _acpTitle: 'workspace-mcp: workspace_api',
+      };
+      for (const name of ['workspace-mcp: workspace_api', 'mcp__workspace-mcp__workspace_api']) {
+        const result = classifyTool(name, input);
+        expect(result.hidden).toBeFalsy();
+        expect(result.verb).toBe('Replace reviewer');
+      }
+    });
+
+    it('hides a Claude Code "<server>: <tool>" workspace_api row until the summary streams in', () => {
+      const result = classifyTool('workspace-mcp: workspace_api', {
+        _acpTitle: 'workspace-mcp: workspace_api',
+      });
+      expect(result.hidden).toBe(true);
+    });
+
     it('should fall back to toolSummary when workspace_api summary is empty on Antigravity', () => {
       const result = classifyTool('Run mcp_workspace-mcp_workspace_api', {
         code: 'return await ws.workspace.details()',
@@ -1355,6 +1375,19 @@ describe('tool-classifier', () => {
       expect(isRawMcpName('Run mcp__workspace-mcp__workspace_api')).toBe(true);
       expect(isRawMcpName('Run mcp.workspace-mcp.workspace_api')).toBe(true);
       expect(isRawMcpName('mcp_foo')).toBe(false);
+    });
+
+    it('detects Claude Code "<server>: <tool>" MCP titles but not prose', () => {
+      expect(isRawMcpName('workspace-mcp: workspace_api')).toBe(true);
+      expect(isRawMcpName('github: list_issues')).toBe(true);
+      expect(isRawMcpName('my-mcp: search')).toBe(true);
+      expect(cleanToolName('workspace-mcp: workspace_api')).toBe('workspace_api');
+      expect(extractMcpSource('workspace-mcp: workspace_api')).toBe('workspace-mcp');
+      expect(isRawMcpName('sub-agent-explore: go')).toBe(false);
+      expect(isRawMcpName('Note: read the spec')).toBe(false);
+      expect(isRawMcpName('my_server: get_items')).toBe(false);
+      expect(isRawMcpName('Read: my_file.ts')).toBe(false);
+      expect(classifyTool('my_server: get_items', {}).hidden).toBeFalsy();
       expect(isRawMcpName('Run update_steps')).toBe(false);
     });
 

@@ -12,7 +12,12 @@
   import { formatInteger, formatTime } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
   import { safeDisclosureTransition } from './disclosure-motion';
-  import { searchDisclosureEvents } from './chat-search-disclosure';
+  import {
+    backgroundUpdateSectionDisclosureId,
+    backgroundUpdatesGroupDisclosureId,
+    backgroundUpdatesGroupPath,
+    searchDisclosureEvents,
+  } from './chat-search-disclosure';
   import { useOperationalPanel } from './operational-panel.svelte';
   import {
     formatUpdateSenders,
@@ -63,6 +68,7 @@
     previewElsewhere = false,
     presentationContext,
     onOpenChange,
+    onCollapse,
   }: {
     group: { id: string; wakes: readonly BackgroundUpdate[]; latestStatus: string };
     triggerContent?: Snippet<[BackgroundUpdate]>;
@@ -77,9 +83,11 @@
     previewElsewhere?: boolean;
     presentationContext?: UpdateRowPresentationContext;
     onOpenChange?: (open: boolean) => void;
+    onCollapse?: (header: HTMLElement) => void;
   } = $props();
   const panel = useOperationalPanel();
-  const key = 'request-background:' + untrack(() => group.id);
+  const groupId = untrack(() => group.id);
+  const key = backgroundUpdatesGroupPath(groupId);
   const saved = untrack(() => panel.state<DisclosureState>(key, () => ({})));
   provideOpenedUpdateBody();
   const id = $props.id();
@@ -131,7 +139,7 @@
   // Nested rows share the Worked row's muted work rows; failure marks keep full danger tone.
   const NESTED_ROW_DIMMED =
     'opacity-60 transition-opacity duration-spring-fast group-hover/update-row:opacity-100 motion-reduce:transition-none';
-  const disclosureId = (wakeId: string) => 'group:' + key + ':' + wakeId;
+  const disclosureId = (wakeId: string) => backgroundUpdateSectionDisclosureId(groupId, wakeId);
 
   function sourceLabel(wake: BackgroundUpdate) {
     return (
@@ -177,18 +185,26 @@
     return null;
   }
 
+  function preserveStickyCollapse(header: HTMLElement | null) {
+    if (!header) return;
+    if (onCollapse) {
+      onCollapse(header);
+      return;
+    }
+    const container = header.parentElement;
+    if (!container) return;
+    const lift = header.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    const scroller = lift > 1 ? scrollParent(container) : null;
+    if (scroller) scroller.scrollTop -= lift;
+  }
+
   function toggleList() {
     const list = document.getElementById(listId);
     const hadFocus = !!list?.contains(document.activeElement);
     // Folding from deep in the list keeps the stuck row where the reader clicked it:
     // the group scrolls back so the row's own place lands there, then the list folds below.
-    const row = summaryRef?.closest<HTMLElement>('[data-request-updates-summary]');
-    const root = row?.closest<HTMLElement>('[data-request-background-group]');
-    if (open && row && root) {
-      const lift = row.getBoundingClientRect().top - root.getBoundingClientRect().top;
-      const scroller = lift > 1 ? scrollParent(root) : null;
-      if (scroller) scroller.scrollTop -= lift;
-    }
+    const row = summaryRef?.closest<HTMLElement>('[data-request-updates-summary]') ?? null;
+    if (open) preserveStickyCollapse(row);
     open = !open;
     searchOwnsList = false;
     // A lone revealed bookkeeping update has no row of its own to fold; closing the
@@ -203,7 +219,8 @@
     if (hadFocus) void tick().then(() => summaryRef?.focus({ preventScroll: true }));
   }
 
-  function toggleRow(wakeId: string, next: boolean) {
+  function toggleRow(wakeId: string, next: boolean, header: HTMLElement | null = null) {
+    if (!next) preserveStickyCollapse(header);
     searchOpenedIds.delete(wakeId);
     // A row the reader toggles makes the list theirs; clearing search no longer closes it.
     searchOwnsList = false;
@@ -267,7 +284,7 @@
   class={cn(OPERATIONAL_GROUP_CONTENT_CLASS, REQUEST_OPERATIONAL_GUTTER_CLASS, 'mt-6 w-full')}
   hidden={listed.length === 0}
   data-request-background-group={group.id}
-  data-chat-search-disclosure-id={'group:' + key}
+  data-chat-search-disclosure-id={backgroundUpdatesGroupDisclosureId(groupId)}
   data-chat-search-expanded={open && group.wakes.every((wake) => expandedIds.includes(wake.id))}
   use:searchDisclosureEvents={{
     onExpand: () => {
@@ -418,7 +435,12 @@
                       ].filter(Boolean),
                     ),
                   ].join(', ')}
-                  onclick={() => toggleRow(wake.id, !expanded)}
+                  onclick={(event) =>
+                    toggleRow(
+                      wake.id,
+                      !expanded,
+                      (event.currentTarget as HTMLElement).closest<HTMLElement>('header'),
+                    )}
                   data-testid="request-background-toggle"
                 >
                   <span

@@ -150,7 +150,7 @@ export function workspacesUsingFolder<
 
 export type PlainFolderCreateBase = Pick<
   CreateWorkspaceRequest,
-  'title' | 'initialAgent' | 'contextLinks' | 'linearIssue' | 'sentryIssue'
+  'title' | 'initialAgent' | 'importSession' | 'contextLinks' | 'linearIssue' | 'sentryIssue'
 > & { repositoryPath: string };
 
 /**
@@ -169,6 +169,7 @@ export function buildPlainFolderCreateRequest(base: PlainFolderCreateBase): Crea
     ...(base.linearIssue ? { linearIssue: base.linearIssue } : {}),
     ...(base.sentryIssue ? { sentryIssue: base.sentryIssue } : {}),
     ...(base.initialAgent ? { initialAgent: base.initialAgent } : {}),
+    ...(base.importSession ? { importSession: base.importSession } : {}),
   };
 }
 

@@ -12,13 +12,15 @@ import { createLogger } from '$lib/utils/client-logger';
 
 const logger = createLogger('Dictation');
 
-export type DictationSource = 'composer' | 'key' | 'discussion' | 'prompt' | 'settings-test';
+export type DictationSource =
+  'composer' | 'key' | 'discussion' | 'prompt' | 'settings-test' | 'assistant';
 
 export type DictationEvent =
   | 'capture.started'
   | 'capture.finished'
   | 'capture.discarded'
   | 'capture.failed'
+  | 'capture.silent'
   | 'transcribe.started'
   | 'transcribe.succeeded'
   | 'transcribe.failed'
@@ -97,7 +99,12 @@ function compact(fields: DictationLogFields): DictationLogFields {
 /** Write one dictation step. Failures log at warn so they always reach the log file. */
 export function logDictationEvent(event: DictationEvent, fields: DictationLogFields): void {
   const payload = compact(fields);
-  if (event === 'capture.failed' || event === 'transcribe.failed' || event === 'insert.failed') {
+  if (
+    event === 'capture.failed' ||
+    event === 'capture.silent' ||
+    event === 'transcribe.failed' ||
+    event === 'insert.failed'
+  ) {
     logger.warn(event, payload);
     return;
   }

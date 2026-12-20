@@ -264,9 +264,9 @@ export const killRestoredTerminalRequested = createAction<[termId: string, works
   'terminals/killRestoredTerminalRequested',
 );
 
-export const createPanelTerminalRequested = createAction<[wsId: string, panelId?: string]>(
-  'terminals/createPanelTerminalRequested',
-);
+export const createPanelTerminalRequested = createAction<
+  [wsId: string, panelId?: string, placement?: 'adjacent']
+>('terminals/createPanelTerminalRequested');
 
 /**
  * Opens the workspace's first listed terminal as a panel tab (activating an

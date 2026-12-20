@@ -70,6 +70,8 @@
     allowSanitizedHtml?: boolean;
     autoDetectMentions?: boolean;
     showSourceWhileLoading?: boolean;
+    /** Skip splitWorkspaceVideoMarkdown when caller already extracted video blocks (e.g. parseAgentMessage). */
+    skipVideoSplit?: boolean;
     /** PROTOCOL §7.1 dimensions keyed by Markdown src; reserve image space while loading. */
     media?: TextBlockMedia;
   }
@@ -91,6 +93,7 @@
     allowSanitizedHtml = false,
     autoDetectMentions = true,
     showSourceWhileLoading = false,
+    skipVideoSplit = false,
     media,
   }: Props = $props();
 
@@ -100,22 +103,28 @@
     relativeMediaBase ?? (workspaceId && workspaceId !== CHIEF_WORKSPACE_ID ? '' : undefined),
   );
   const mediaSegments = $derived(
-    splitWorkspaceVideoMarkdown(content, workspaceId, effectiveRelativeMediaBase),
+    skipVideoSplit
+      ? null
+      : splitWorkspaceVideoMarkdown(content, workspaceId, effectiveRelativeMediaBase),
   );
-  const hasVideoSegments = $derived(mediaSegments.some((segment) => segment.type === 'video'));
+  const hasVideoSegments = $derived(
+    mediaSegments?.some((segment) => segment.type === 'video') ?? false,
+  );
   const markdownContent = $derived(
-    !hasVideoSegments && mediaSegments.length === 1 && mediaSegments[0].type === 'markdown'
+    !hasVideoSegments && mediaSegments?.length === 1 && mediaSegments[0].type === 'markdown'
       ? mediaSegments[0].content
       : content,
   );
-
-  const contentComplexity = $derived(classifyMarkdownContent(markdownContent, autoDetectMentions));
-
   let processedContent = $state('');
   let hasStreamed = $state(untrack(() => isStreaming));
   $effect(() => {
     if (isStreaming) hasStreamed = true;
   });
+  const contentComplexity = $derived(
+    isStreaming || hasStreamed
+      ? 'static'
+      : classifyMarkdownContent(markdownContent, autoDetectMentions),
+  );
   const useSimpleContent = $derived(
     !isStreaming &&
       !hasStreamed &&
@@ -125,13 +134,9 @@
   function canUseMedia(url: string) {
     return canLoadMediaUrl(url, allowFileMedia && canOpenFile?.() !== false);
   }
-  // Recheck live authority on publication as well as reactive placement changes.
-  // Filtering happens in an inert template, before any media enters the live DOM.
   const renderedContent = $derived(
     filterFileMedia(processedContent, allowFileMedia && canOpenFile?.() !== false),
   );
-  // Note chips show the note's current title at render time; an unchanged
-  // label keeps the same string, so {@html} does not re-render.
   const labeledContent = $derived(
     relabelNoteChipsInHtml(renderedContent, workspaceId, storeNoteTitleLookup),
   );
@@ -139,14 +144,9 @@
     Boolean(workspaceId && workspaceId !== CHIEF_WORKSPACE_ID),
   );
   const canOpenFileLinks = $derived.by(() => {
-    // Re-evaluate alongside reactive file-media authority transitions (agent hydration / placement)
-    // without requiring allowFileMedia to be true for surfaces that only restrict media.
     void allowFileMedia;
     return hasWorkspaceFileContext && canOpenFile?.() !== false;
   });
-  // Keep file-anchor decoration stable across authority transitions so `{@html}` does not
-  // tear down existing `<a>` DOM nodes when an agent hydrates or changes placement; CSS
-  // gates the active pill appearance via `data-can-open-files` on the wrapper.
   const interactiveContent = $derived(
     decorateFilePathCodesInHtml(labeledContent, {
       decorateInlineCodes: canOpenFileLinks,
@@ -530,7 +530,7 @@
   {/if}
 {/snippet}
 
-{#if hasVideoSegments}
+{#if hasVideoSegments && mediaSegments}
   <div class="markdown-video-segments {className}">
     {#each mediaSegments as segment}
       {#if segment.type === 'video'}
@@ -558,6 +558,7 @@
           {renderRichFencesAsCode}
           {renderDiagrams}
           {allowSanitizedHtml}
+          skipVideoSplit
           {autoDetectMentions}
           {media}
         />

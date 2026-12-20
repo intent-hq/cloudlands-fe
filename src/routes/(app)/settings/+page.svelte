@@ -21,9 +21,9 @@
   import OpenInAppsSettings from '$lib/components/settings/OpenInAppsSettings.svelte';
   import LanguageSettings from '$lib/components/settings/LanguageSettings.svelte';
   import GitHubLinkSettings from '$lib/components/settings/GitHubLinkSettings.svelte';
+  import LinearLinkSettings from '$lib/components/settings/LinearLinkSettings.svelte';
   import TerminalLinkSettings from '$lib/components/settings/TerminalLinkSettings.svelte';
   import KeyboardShortcutsSettings from '$lib/components/settings/KeyboardShortcutsSettings.svelte';
-  import ForceSendSteersSettings from '$lib/components/settings/ForceSendSteersSettings.svelte';
   import NotificationSettings from '$lib/components/settings/NotificationSettings.svelte';
   import RtkSettings from '$lib/components/settings/RtkSettings.svelte';
   import HardwareConsoleSettings from '$lib/components/settings/HardwareConsoleSettings.svelte';
@@ -68,7 +68,15 @@
   import DockLabSettings from '$lib/components/settings/DockLabSettings.svelte';
   import { isDockLabAvailable } from '$lib/utils/dock-lab-availability';
   import SidebarIconsSettings from '$lib/components/settings/SidebarIconsSettings.svelte';
+  import { viewInstallRepository } from '$shared/view-install-link';
   import LabsSettings from '$lib/components/settings/LabsSettings.svelte';
+  import CloudAccountSettings from '$features/cloud-accounts/CloudAccountSettings.svelte';
+  import { selectCloudAccount } from '$store/renderer/slices/cloud-account/cloud-account-selectors';
+  import {
+    cloudAccountSignInCancelled,
+    cloudAccountSignInRequested,
+    cloudAccountSignOutRequested,
+  } from '$store/renderer/slices/cloud-account/cloud-account-slice';
   import IntentAppsSettings from '$features/intent-apps/IntentAppsSettings.svelte';
   import { selectIntentAppsLibraryShown } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
   import TunnelRelaySettings from '$lib/components/settings/TunnelRelaySettings.svelte';
@@ -86,7 +94,8 @@
   import SettingsSearchResults from '$features/settings/search/SettingsSearchResults.svelte';
   import {
     SETTINGS_SEARCH_SECTIONS,
-    searchSettings,
+    buildSettingsSearchIndex,
+    type SettingsSearch,
   } from '$features/settings/search/settings-search-index';
   import { onMount, untrack, type Snippet } from 'svelte';
   import { store as appStore } from '$store/renderer/store';
@@ -274,6 +283,9 @@
     });
   });
 
+  // Intent account sign-in: shown only with Settings → Labs → Intent account on.
+  const cloudAccount$ = selectCloudAccount();
+
   // Check if we're in development mode
   const isDevMode = import.meta.env.DEV;
 
@@ -355,7 +367,8 @@
       const target = resolveHashToTarget(targetId);
       const targetEl = target?.scrollSelector
         ? document.querySelector<HTMLElement>(target.scrollSelector)
-        : document.getElementById(targetId);
+        : (document.getElementById(targetId) ??
+          (targetId === 'install-view' ? document.getElementById('labs') : null));
       if (targetEl) {
         const scrollContainer = targetEl.closest('.overflow-auto');
         if (scrollContainer) {
@@ -408,6 +421,8 @@
         return isElectronPlatform() && $intentAppsShown$;
       case 'plugins':
         return $pluginsSupported$;
+      case 'cloud-account':
+        return isElectronPlatform() && $cloudAccount$.labEnabled;
       case 'tunnel-relay':
         return !$hostManagesConnections$;
       case 'hardware':
@@ -419,7 +434,22 @@
     }
   }
 
-  const searchGroups = $derived(searching ? searchSettings(searchQuery, isAvailable) : []);
+  let searchSettings = $state.raw<SettingsSearch>();
+  let searchFailed = $state(false);
+  async function prepareSearch() {
+    searchFailed = false;
+    try {
+      searchSettings = await buildSettingsSearchIndex();
+    } catch {
+      searchFailed = true;
+    }
+  }
+  onMount(() => {
+    void prepareSearch();
+  });
+  const searchGroups = $derived(
+    searching && searchSettings ? searchSettings(searchQuery, isAvailable) : [],
+  );
   const tabSections = $derived(
     SETTINGS_SEARCH_SECTIONS.filter((entry) => entry.tab === activeTab && isAvailable(entry.id)),
   );
@@ -571,6 +601,9 @@
         <section data-slot="settings-section-body" class="px-6 py-4">
           <GitHubLinkSettings />
         </section>
+        <section data-slot="settings-section-body" class="px-6 py-4">
+          <LinearLinkSettings />
+        </section>
       </div>
     </div>
   {:else if id === 'notifications'}
@@ -645,9 +678,6 @@
       <h2 class="type-title mb-3 text-foreground">
         {m.settings_section_keyboardShortcuts()}
       </h2>
-      <div data-slot="settings-section-body" class="mb-3 rounded-xl bg-card px-6 py-4">
-        <ForceSendSteersSettings />
-      </div>
       <div data-slot="settings-section-body" class="rounded-xl bg-card px-6 py-4">
         <KeyboardShortcutsSettings />
       </div>
@@ -673,10 +703,20 @@
       </div>
     </div>
   {:else if id === 'labs'}
-    <LabsSettings />
+    <LabsSettings repository={viewInstallRepository(page.url.searchParams.get('installView'))} />
   {:else if id === 'intent-apps'}
     <div id="intent-apps" class="scroll-mt-20">
       <IntentAppsSettings />
+    </div>
+  {:else if id === 'cloud-account'}
+    <div id="cloud-account" data-highlight-id="cloud-account" use:highlightTarget>
+      <CloudAccountSettings
+        account={$cloudAccount$.account}
+        signingOut={$cloudAccount$.signingOut}
+        onSignIn={(provider) => appStore.dispatch(cloudAccountSignInRequested(provider))}
+        onCancel={() => appStore.dispatch(cloudAccountSignInCancelled())}
+        onSignOut={() => appStore.dispatch(cloudAccountSignOutRequested())}
+      />
     </div>
   {:else if id === 'tunnel-relay'}
     <!-- Shown where Mobile is; a host that manages connections owns the relay too. -->
@@ -752,7 +792,11 @@
         aria-labelledby="settings-page-title"
       >
         <h1 id="settings-page-title" class="sr-only">{m.settings_page_title()}</h1>
-        {#if searching}
+        {#if searching && searchFailed}
+          <Button onclick={prepareSearch}>{m.settings_devices_retry_label()}</Button>
+        {:else if searching && !searchSettings}
+          <p role="status">{m.settings_agentRules_loading()}</p>
+        {:else if searching}
           <SettingsSearchResults groups={searchGroups} onOpen={openSearchResult}>
             {#snippet section(hit)}
               {@render settingsSection(

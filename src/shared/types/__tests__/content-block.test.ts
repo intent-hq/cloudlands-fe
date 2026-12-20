@@ -95,6 +95,21 @@ describe('ContentBlock Type', () => {
         }),
       ).toBe(true);
     });
+
+    it('should identify standalone resource blocks and resource stubs', () => {
+      expect(
+        isContentBlock({
+          id: 'msg-1:2',
+          type: 'resource',
+          resource: {
+            uri: 'intent://question/1',
+            mimeType: 'application/vnd.intent.question+json',
+            text: '{"header":"Next step"}',
+          },
+        }),
+      ).toBe(true);
+      expect(isContentBlock({ id: 'msg-1:2', type: 'resource' })).toBe(true);
+    });
   });
 
   describe('normalizeContentBlock', () => {

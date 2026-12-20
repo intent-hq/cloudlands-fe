@@ -43,25 +43,17 @@ vi.mock('../../../../shared/main/host-exec', () => ({
 
 /** host.providerDiscovery body with every provider uninstalled. */
 const EMPTY_DISCOVERY = {
-  providers: [
-    'auggie',
-    'claude-code',
-    'codex',
-    'cortex',
-    'opencode',
-    'pi',
-    'droid',
-    'grok',
-    'unsloth',
-  ].map((id) => ({
-    id,
-    displayName: id,
-    command: id,
-    installed: false,
-    resolvedPath: null,
-    gatedOff: null,
-    hasNpxFallback: false,
-  })),
+  providers: ['auggie', 'claude-code', 'codex', 'opencode', 'pi', 'droid', 'grok', 'unsloth'].map(
+    (id) => ({
+      id,
+      displayName: id,
+      command: id,
+      installed: false,
+      resolvedPath: null,
+      gatedOff: null,
+      hasNpxFallback: false,
+    }),
+  ),
   npx: { resolvedPath: null, version: null, versionOk: false },
 };
 
@@ -193,7 +185,7 @@ describe('provider availability service', () => {
       return handler;
     };
 
-    it.each(['codex', 'cortex', 'opencode', 'pi', 'droid', 'grok', 'unsloth'])(
+    it.each(['codex', 'opencode', 'pi', 'droid', 'grok', 'unsloth'])(
       'returns a failure envelope when the %s binary probe RPC fails',
       async (providerId) => {
         routeBackend({});
@@ -554,12 +546,8 @@ describe('provider availability service', () => {
     );
   });
 
-  it('single recheck probes cortex directly (no feature-code gate)', async () => {
+  it('single recheck of the removed cortex provider returns the unknown-provider envelope', async () => {
     routeBackend({});
-    mocks.findBinaryStrict.mockImplementation(async (name: string) =>
-      name === 'cortex' ? '/usr/local/bin/cortex' : null,
-    );
-
     const { setupProviderAvailabilityIPC } = await import('../provider-availability.service');
     setupProviderAvailabilityIPC();
     const handler = mocks.handlers.get(PROVIDERS_CHANNELS.CHECK_SINGLE);
@@ -567,7 +555,8 @@ describe('provider availability service', () => {
 
     const result = await handler({}, 'cortex');
 
-    expect(result).toEqual({ success: true, providerId: 'cortex', data: { available: true } });
+    expect(result).toMatchObject({ success: false, providerId: 'cortex' });
+    expect(mocks.findBinaryStrict).not.toHaveBeenCalledWith('cortex', expect.anything());
   });
 });
 

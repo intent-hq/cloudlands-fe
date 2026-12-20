@@ -434,6 +434,18 @@ export const FileSaveMarkdownSchema = z.object({
   fileName: z.string().min(1, 'File name is required').max(255, 'File name too long'),
 });
 
+export const FileOpenInDefaultAppSchema = z
+  .object({
+    workspaceId: z.string().min(1, 'Workspace ID is required'),
+    path: z.string().min(1, 'Path is required').optional(),
+    assetId: WorkspaceAssetIdSchema.optional(),
+    gitRootId: z.string().min(1, 'Git root ID is required').optional(),
+    fileName: z.string().min(1, 'File name is required').max(255, 'File name too long'),
+  })
+  .refine((data) => Boolean(data.path || data.assetId), {
+    message: 'Path or assetId is required',
+  });
+
 export const FileReadDirWithStatsSchema = z.object({
   path: z.string().min(1, 'Path is required'),
 });
@@ -847,6 +859,7 @@ export const MachineRailForwardToastSchema = z
   .object({
     kind: z.enum(['success', 'info', 'warning', 'error']),
     message: z.string().min(1).max(2000),
+    description: z.string().min(1).max(2000).optional(),
   })
   .strict();
 
@@ -895,6 +908,126 @@ export const MachineRailBackdropSchema = z
 export const MachineRailReorderSchema = z
   .object({ machineIds: z.array(z.string().min(1).max(256)).min(1).max(9) })
   .strict();
+
+const BenchSummarySchema = z
+  .object({
+    displayStatus: z.string().max(64).nullable().optional(),
+    activity: z.string().max(64).nullable().optional(),
+    attention: z.string().max(64).nullable().optional(),
+    waiting: z.boolean().nullable().optional(),
+  })
+  .passthrough();
+
+const BenchSidebarRowSchema = z
+  .object({
+    id: z.string().min(1).max(256),
+    connection: z.string().max(256),
+    host: z.string().max(256),
+    isShownMachine: z.boolean().optional(),
+    device: z
+      .object({
+        deviceIcon: z.union([z.literal('auto'), z.enum(DEVICE_KINDS)]).optional(),
+        detectedDeviceKind: z.enum(DETECTED_DEVICE_KINDS).nullable().optional(),
+        os: z.string().max(64).nullable().optional(),
+      })
+      .strict()
+      .optional(),
+    title: z.string().max(2048),
+    label: z.string().max(128).nullable().optional(),
+    repository: z.string().max(1024),
+    pinned: z.boolean(),
+    waiting: z.boolean(),
+    sent: z.number().finite(),
+    created: z.number().finite().optional(),
+    status: BenchSummarySchema,
+    agents: z.array(z.string().max(512)).max(200),
+    directAgents: z
+      .array(z.object({ id: z.string().min(1).max(256), name: z.string().max(512) }))
+      .max(200)
+      .optional(),
+  })
+  .strict();
+
+export const BenchReportSchema = z
+  .object({
+    connectionId: z.string().max(256),
+    hostLabel: z.string().max(256),
+    isLocalHost: z.boolean(),
+    principalId: z.string().max(256).nullable(),
+    workspaceId: z.string().max(256),
+    view: z.enum(['assistant', 'workspace', 'inbox', 'usage']),
+    inboxCount: z.number().int().min(0).max(100000),
+    remoteUnreadKeys: z.array(z.string().max(4096)).max(100000).optional(),
+    collaboratorOnly: z.boolean(),
+    onboarding: z.boolean(),
+    health: z.enum(['healthy', 'degraded', 'down']),
+    canZoomToggle: z.boolean(),
+    canNewBrowser: z.boolean(),
+    canNewTerminal: z.boolean(),
+    rows: z.array(BenchSidebarRowSchema).max(2000),
+  })
+  .strict();
+
+const BenchNativeMenuItemSchema = z
+  .object({
+    id: z.string().max(256),
+    label: z.string().max(256),
+    checked: z.boolean().optional(),
+    enabled: z.boolean().optional(),
+    separator: z.boolean().optional(),
+  })
+  .strict();
+
+export const BenchActionSchema = z.discriminatedUnion('type', [
+  z
+    .object({ type: z.literal('openAssistant'), connection: z.string().min(1).max(256).optional() })
+    .strict(),
+  z
+    .object({
+      type: z.literal('openWorkspace'),
+      connection: z.string().max(256),
+      workspaceId: z.string().min(1).max(256),
+      agentId: z.string().max(256).optional(),
+    })
+    .strict(),
+  z.object({ type: z.literal('setView'), view: z.enum(['assistant', 'inbox', 'usage']) }).strict(),
+  z
+    .object({ type: z.literal('setSidebarWidth'), width: z.number().finite().min(100).max(1200) })
+    .strict(),
+  z.object({ type: z.literal('newWorkspace') }).strict(),
+  z.object({ type: z.literal('openSettings') }).strict(),
+  z.object({ type: z.literal('zoomToggle') }).strict(),
+  z.object({ type: z.literal('newBrowser') }).strict(),
+  z.object({ type: z.literal('newTerminal') }).strict(),
+  z.object({ type: z.literal('toggleVoice') }).strict(),
+  z.object({ type: z.literal('reconnectRemote') }).strict(),
+  z
+    .object({
+      type: z.literal('togglePin'),
+      connection: z.string().max(256),
+      workspaceId: z.string().min(1).max(256),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('setWorkspaceLabel'),
+      connection: z.string().min(1).max(256),
+      workspaceId: z.string().min(1).max(256),
+      label: z.string().trim().min(1).max(128).nullable(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('openWorkspaceMenu'),
+      title: z.string().optional(),
+      connection: z.string().max(256),
+      workspaceId: z.string().min(1).max(256),
+      x: z.number().finite(),
+      y: z.number().finite(),
+      items: z.array(BenchNativeMenuItemSchema).max(2010),
+    })
+    .strict(),
+]);
 
 export const MachineRailOpenAddMenuSchema = z
   .object({ y: z.number().finite().min(-1000).max(20_000) })
@@ -1305,6 +1438,28 @@ export const ConnectionsForgetSchema = z.object({
   id: z.string().min(1, 'Connection ID is required'),
 });
 
+export const BenchMarkReadSchema = ConnectionsForgetSchema.extend({
+  workspaceId: z.string().min(1).max(256),
+}).strict();
+
+export const BenchRenameSchema = BenchMarkReadSchema.extend({
+  title: z.string().trim().min(1),
+}).strict();
+
+export const BenchSetLabelSchema = BenchMarkReadSchema.extend({
+  label: z.string().trim().min(1).max(128).nullable(),
+}).strict();
+
+export const BenchWorkspacesSchema = ConnectionsForgetSchema.extend({
+  summaryOnly: z.boolean().optional(),
+});
+
+export const MachineUsageSchema = ConnectionsForgetSchema.extend({
+  period: z.enum(['24h', 'month', 'year']),
+  key: z.string().min(1).max(32).optional(),
+  tzOffsetMinutes: z.number().int().min(-1440).max(1440),
+}).strict();
+
 export const ConnectionsGetTunnelSchema = z.object({
   id: z.string().min(1, 'Connection ID is required'),
 });
@@ -1314,6 +1469,7 @@ export const ConnectionsSetTunnelSchema = ConnectionsGetTunnelSchema.extend({
 });
 
 export const ConnectionsOpenSchema = z.object({
+  bench: WorkspaceIdSchema.optional(),
   id: z.string().min(1, 'Connection ID is required'),
   /** Open this agent or tab in the backend's window once it shows (the recent-agent switcher). */
   agent: z

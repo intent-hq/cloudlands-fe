@@ -88,6 +88,7 @@
     selectContextAvailableProviderIds,
     selectContextListedProviderIds,
     selectContextEnabledProviders,
+    selectContextProviderOrder,
     selectWorkspaceCatalogEpoch,
   } from '$store/renderer/slices/provider-catalog/workspace-catalog-selectors';
   import { ensureWorkspaceCatalogRequested } from '$store/renderer/slices/provider-catalog/provider-catalog-slice';
@@ -105,6 +106,7 @@
     providerRefBaseId,
     providerRefLabelParts,
   } from '$shared/provider-profiles';
+  import { orderProviderIds } from '$shared/provider-order';
   import { formatProviderRefLabel, providerRefProfileName } from '$shared/provider-ref-label';
   import {
     providerModelsObserved,
@@ -490,6 +492,7 @@
   const providerDefaultNames$ = selectProviderCatalogDefaultNames(workspaceIdStore);
   const baseModelFetchProviderIds$ = selectContextModelProviderIds(workspaceIdStore);
   const baseAvailableEnabledProviderIds$ = selectContextAvailableProviderIds(workspaceIdStore);
+  const providerOrder$ = selectContextProviderOrder(workspaceIdStore);
   // A signed-out profile stays selectable but is flagged (§5.54 status mapping:
   // `error` = signed out). Each listed profile is probed once, not forced.
   const profileSignInStatuses$ = selectProfileSignInStatuses();
@@ -509,14 +512,14 @@
   const keepAllowed = (ids: string[], allowed: string[] | undefined) =>
     allowed ? ids.filter((id) => allowed.includes(id)) : ids;
   const modelFetchProviderIds$ = derived(
-    [baseModelFetchProviderIds$, providerProfiles$, allowedProviderIds$],
-    ([ids, profiles, allowed]) =>
-      keepAllowed(expandProviderIdsWithProfiles(ids, profiles), allowed),
+    [baseModelFetchProviderIds$, providerProfiles$, allowedProviderIds$, providerOrder$],
+    ([ids, profiles, allowed, order]) =>
+      keepAllowed(expandProviderIdsWithProfiles(orderProviderIds(ids, order), profiles), allowed),
   );
   const availableEnabledProviderIds$ = derived(
-    [baseAvailableEnabledProviderIds$, providerProfiles$, allowedProviderIds$],
-    ([ids, profiles, allowed]) =>
-      keepAllowed(expandProviderIdsWithProfiles(ids, profiles), allowed),
+    [baseAvailableEnabledProviderIds$, providerProfiles$, allowedProviderIds$, providerOrder$],
+    ([ids, profiles, allowed, order]) =>
+      keepAllowed(expandProviderIdsWithProfiles(orderProviderIds(ids, order), profiles), allowed),
   );
   const enabledProviders$ = selectContextEnabledProviders(workspaceIdStore);
   const selectedModel$ = selectContextSelectedModel(workspaceIdStore);
@@ -786,10 +789,7 @@
       // stand in, but only for a picker not tied to one machine (a machine's
       // picker lists that machine's models only).
       if (entry.models.length === 0 && $orchestratorBackend$ && !remoteScoped)
-        models[pid] = orchestratorCatalogModels($remoteMachines$, pid, now).map((value) => ({
-          value,
-          label: value,
-        }));
+        models[pid] = orchestratorCatalogModels($remoteMachines$, pid, now);
     }
     return models;
   });
@@ -1290,8 +1290,15 @@
     void $learnedModelNames$;
     const learned = (id: string) =>
       selectLearnedModelDisplayName.select(appStore.state, provider, id);
-    const machineLabel = (id: string) =>
-      remoteScoped ? machineReportedModelLabel($remoteMachine$, provider, id) : undefined;
+    // On an orchestrator, a provider outside the loaded catalogs still gets its machines' names.
+    const machineLabel = (id: string) => {
+      if (remoteScoped) return machineReportedModelLabel($remoteMachine$, provider, id);
+      if (!$orchestratorBackend$) return undefined;
+      const label = orchestratorCatalogModels($remoteMachines$, provider, Date.now()).find(
+        (row) => row.value === id,
+      )?.label;
+      return label !== id ? label : undefined;
+    };
     return (
       resolveModelDisplayName(modelId, lookup) ??
       (bareId !== modelId ? resolveModelDisplayName(bareId, lookup) : undefined) ??
@@ -1446,7 +1453,7 @@
     // wait behind the disabled provider's catalog, which may never load.
     if (isSelectedModelProviderDisabled) return true;
     if (!isLoadingModels && allProvidersLoaded) return true;
-    if (selectedCatalogOption) return true;
+    if (!remoteScoped && selectedCatalogOption) return true;
     for (const models of Object.values(allProviderModels)) {
       if (models.some((m) => m.value === localModel)) return true;
     }
@@ -1496,57 +1503,6 @@
       ? []
       : toDropdownOptions(availableModels)),
   ]);
-
-  function findCatalogOption(
-    modelId: string,
-    bareProviderId = selectedModelProviderId || effectiveProviderId,
-  ): DropdownOption | undefined {
-    const lookup = (id: string) => {
-      const target = normalizeModelIdForMatch(splitLegacyCompoundId(id).modelId, bareProviderId);
-      for (const providerId of selectableProviderIds) {
-        const rowProviderId = normalizeProviderId(providerId);
-        const found = allProviderModels[rowProviderId]?.find(
-          (option) => normalizeModelIdForMatch(option.value, rowProviderId) === target,
-        );
-        if (found) return found;
-      }
-      if (
-        !isEffectiveProviderAvailable &&
-        !isEffectiveProviderDisabled &&
-        fallbackModelsMatchEffectiveProvider
-      ) {
-        return toDropdownOptions(availableModels).find(
-          (option) => normalizeModelIdForMatch(option.value, availableModelsProviderId) === target,
-        );
-      }
-      return undefined;
-    };
-    // Persisted effort-suffixed pins refer to today's base catalog row. An
-    // exact match wins so provider model IDs containing slashes stay intact.
-    return (
-      lookup(modelId) ??
-      lookup(modelId.replace(/\/(?:none|minimal|low|medium|high|xhigh|max|ultra)$/i, ''))
-    );
-  }
-
-  const selectedCatalogOption = $derived.by(() => {
-    const selectedId = hasExplicitModel ? localModel : defaultModelId;
-    if (!selectedId) return catalogDefaultFallbackOption;
-    // The mapped row wins for `<provider>:default` — an exact-id match would
-    // resolve to the hidden pseudo-row when an older daemon still serves one.
-    const mappedOption = hasExplicitModel ? legacyDefaultMappedOption : defaultModelIdMappedOption;
-    if (mappedOption) return mappedOption;
-    return findCatalogOption(
-      selectedId,
-      hasExplicitModel
-        ? selectedModelProviderId
-        : normalizeProviderId(
-            splitLegacyCompoundId(selectedId).providerId ||
-              fallbackProviderId ||
-              effectiveProviderId,
-          ),
-    );
-  });
 
   const hasLoadedModelOptions = $derived(
     flatModelOptions.some((option) => option.value !== USE_DEFAULT_VALUE && !option.disabled),
@@ -1685,6 +1641,7 @@
     void $providerCatalogEntries$;
     // Group labels read the renamed Default (catalog `defaultNames`).
     void $providerDefaultNames$;
+    const providerOrder = $providerOrder$;
     if (remoteScoped) {
       // Only the machine's providers and models; the backend's own
       // availability does not matter there, but only providers the backend
@@ -1694,7 +1651,10 @@
       return buildMachineModelGroups({
         machine,
         providerRefs: expandProviderIdsWithProfiles(
-          $providerCatalogEntries$.map((entry) => entry.id),
+          orderProviderIds(
+            $providerCatalogEntries$.map((entry) => entry.id),
+            providerOrder,
+          ),
           $providerProfiles$,
         ).filter(
           (ref) =>
@@ -1727,6 +1687,7 @@
       allProviderWarnings: $allProviderWarnings$,
       allProviderWarningKinds: $allProviderWarningKinds$,
       profiles: $providerProfiles$,
+      providerOrder,
     }).filter(
       (group) =>
         group.key === 'default' ||
@@ -1734,6 +1695,88 @@
           canUseProviderModels(group.parentKey ?? group.key)),
     );
   });
+
+  function findCatalogOption(
+    modelId: string,
+    bareProviderId = selectedModelProviderId || effectiveProviderId,
+  ): DropdownOption | undefined {
+    const lookup = (id: string) => {
+      const target = normalizeModelIdForMatch(splitLegacyCompoundId(id).modelId, bareProviderId);
+      if (remoteScoped) {
+        const normalizedProvider = bareProviderId ? normalizeProviderId(bareProviderId) : '';
+        const normalizedBase = normalizedProvider
+          ? normalizeProviderId(providerRefBaseId(normalizedProvider))
+          : '';
+        const nonDefaultGroups = groupedModelOptions.filter((group) => group.key !== 'default');
+        const orderedGroups = normalizedProvider
+          ? [
+              ...nonDefaultGroups.filter(
+                (group) => normalizeProviderId(group.key) === normalizedProvider,
+              ),
+              ...nonDefaultGroups.filter(
+                (group) =>
+                  normalizeProviderId(group.key) !== normalizedProvider &&
+                  normalizeProviderId(providerRefBaseId(group.key)) === normalizedBase,
+              ),
+            ]
+          : nonDefaultGroups;
+        for (const group of orderedGroups) {
+          const rowProviderId = normalizeProviderId(group.key);
+          const found = group.options.find(
+            (option) =>
+              !option.disabled &&
+              option.value !== USE_DEFAULT_VALUE &&
+              normalizeModelIdForMatch(option.value, rowProviderId) === target,
+          );
+          if (found) return found;
+        }
+        return undefined;
+      }
+      for (const providerId of selectableProviderIds) {
+        const rowProviderId = normalizeProviderId(providerId);
+        const found = allProviderModels[rowProviderId]?.find(
+          (option) => normalizeModelIdForMatch(option.value, rowProviderId) === target,
+        );
+        if (found) return found;
+      }
+      if (
+        !isEffectiveProviderAvailable &&
+        !isEffectiveProviderDisabled &&
+        fallbackModelsMatchEffectiveProvider
+      ) {
+        return toDropdownOptions(availableModels).find(
+          (option) => normalizeModelIdForMatch(option.value, availableModelsProviderId) === target,
+        );
+      }
+      return undefined;
+    };
+    // Persisted effort-suffixed pins refer to today's base catalog row. An
+    // exact match wins so provider model IDs containing slashes stay intact.
+    return (
+      lookup(modelId) ??
+      lookup(modelId.replace(/\/(?:none|minimal|low|medium|high|xhigh|max|ultra)$/i, ''))
+    );
+  }
+
+  const selectedCatalogOption = $derived.by(() => {
+    const selectedId = hasExplicitModel ? localModel : defaultModelId;
+    if (!selectedId) return catalogDefaultFallbackOption;
+    // The mapped row wins for `<provider>:default` — an exact-id match would
+    // resolve to the hidden pseudo-row when an older daemon still serves one.
+    const mappedOption = hasExplicitModel ? legacyDefaultMappedOption : defaultModelIdMappedOption;
+    if (mappedOption) return mappedOption;
+    return findCatalogOption(
+      selectedId,
+      hasExplicitModel
+        ? selectedModelProviderId
+        : normalizeProviderId(
+            splitLegacyCompoundId(selectedId).providerId ||
+              fallbackProviderId ||
+              effectiveProviderId,
+          ),
+    );
+  });
+
   let legacyModelsExpanded = $state(false);
   let modelSearchValue = $state('');
   const onlyLegacyAuggieModels = $derived(
@@ -2086,6 +2129,7 @@
   const selectedModelEffortLevels = $derived.by<string[]>(() => {
     if (
       !onReasoningChange &&
+      (!remoteScoped || (boundSession?.effortLevels?.length ?? 0) > 0) &&
       Array.isArray($agentModelEffortLevels$) &&
       $agentModelEffortLevels$.length > 0
     ) {

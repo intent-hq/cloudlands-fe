@@ -1422,4 +1422,130 @@ describe('indicator predicate stays marker-driven for out-of-view agents', () =>
     delete absent.agentSessions.byAgentId[AGENT_ID];
     expect(deriveAgentHasPendingQuestion(absent, AGENT_ID, [])).toBe(false);
   });
+
+  it('restores a pending question wizard when an omitted resource stub is hydrated', () => {
+    const stubbedMarked = assistantMessage(
+      [
+        { type: 'text', id: 'msg-marked:0', text: 'Audit update' },
+        { type: 'resource', id: 'msg-marked:1', bodyOmitted: true },
+      ],
+      { id: 'msg-marked' },
+    );
+    const beforeHydration = stateWith(
+      makeStoredSession({
+        messages: [stubbedMarked],
+        metadata: { pendingQuestionsMessageId: 'msg-marked' },
+      }),
+    );
+    expect(deriveWizardPendingQuestions(beforeHydration, AGENT_ID, [stubbedMarked])).toBeNull();
+    expect(deriveAgentHasPendingQuestion(beforeHydration, AGENT_ID, [stubbedMarked])).toBe(true);
+
+    const afterHydration = {
+      ...beforeHydration,
+      chatState: {
+        byAgentId: {
+          [AGENT_ID]: {
+            hydratedBlocks: {
+              'msg-marked|msg-marked:1': {
+                status: 'loaded' as const,
+                seq: 1,
+                block: { ...questionBlock(), id: 'msg-marked:1' },
+              },
+            },
+          },
+        },
+      },
+    } as unknown as StoreState;
+    expect(deriveWizardPendingQuestions(afterHydration, AGENT_ID, [stubbedMarked])).toEqual({
+      messageId: 'msg-marked',
+      questions: [QUESTION],
+    });
+    expect(deriveAgentHasPendingQuestion(afterHydration, AGENT_ID, [stubbedMarked])).toBe(true);
+  });
+
+  it('holds the wizard until all omitted resource blocks resolve, including when one fails', () => {
+    const secondQuestion = {
+      attachmentId: 'tar-fedcba987654',
+      header: 'Scope',
+      question: 'Include backend hardening?',
+      options: [
+        { label: 'Yes', description: 'Include intentd' },
+        { label: 'No', description: 'FE only' },
+      ],
+      multiSelect: false,
+    };
+    const twoOmitted = assistantMessage(
+      [
+        { type: 'text', id: 'msg-marked:0', text: 'Audit update' },
+        { type: 'resource', id: 'msg-marked:1', bodyOmitted: true },
+        { type: 'resource', id: 'msg-marked:2', bodyOmitted: true },
+      ],
+      { id: 'msg-marked' },
+    );
+    const baseSession = makeStoredSession({
+      messages: [twoOmitted],
+      metadata: { pendingQuestionsMessageId: 'msg-marked' },
+    });
+    const baseState = stateWith(baseSession);
+    const withHydrated = (hydratedBlocks: Record<string, unknown>) =>
+      ({
+        ...baseState,
+        chatState: { byAgentId: { [AGENT_ID]: { hydratedBlocks } } },
+      }) as unknown as StoreState;
+
+    expect(sessionHasPendingQuestion(baseSession)).toBe(true);
+    expect(deriveWizardPendingQuestions(baseState, AGENT_ID, [twoOmitted])).toBeNull();
+    expect(deriveAgentHasPendingQuestion(baseState, AGENT_ID, [twoOmitted])).toBe(true);
+
+    // First question loads while the second is still in flight: wizard stays hidden, indicator stays lit.
+    const firstLoadedSecondLoading = withHydrated({
+      'msg-marked|msg-marked:1': {
+        status: 'loaded',
+        seq: 1,
+        block: { ...questionBlock(QUESTION), id: 'msg-marked:1' },
+      },
+      'msg-marked|msg-marked:2': { status: 'loading', seq: 2 },
+    });
+    expect(
+      deriveWizardPendingQuestions(firstLoadedSecondLoading, AGENT_ID, [twoOmitted]),
+    ).toBeNull();
+    expect(deriveAgentHasPendingQuestion(firstLoadedSecondLoading, AGENT_ID, [twoOmitted])).toBe(
+      true,
+    );
+
+    // Second fails: still do not expose a partial 1-question wizard that would break on retry or skip Q2.
+    const firstLoadedSecondFailed = withHydrated({
+      'msg-marked|msg-marked:1': {
+        status: 'loaded',
+        seq: 1,
+        block: { ...questionBlock(QUESTION), id: 'msg-marked:1' },
+      },
+      'msg-marked|msg-marked:2': { status: 'error', seq: 2, error: 'timeout' },
+    });
+    expect(
+      deriveWizardPendingQuestions(firstLoadedSecondFailed, AGENT_ID, [twoOmitted]),
+    ).toBeNull();
+    expect(deriveAgentHasPendingQuestion(firstLoadedSecondFailed, AGENT_ID, [twoOmitted])).toBe(
+      true,
+    );
+
+    // Second retries and succeeds: both questions surface atomically.
+    const bothLoaded = withHydrated({
+      'msg-marked|msg-marked:1': {
+        status: 'loaded',
+        seq: 1,
+        block: { ...questionBlock(QUESTION), id: 'msg-marked:1' },
+      },
+      'msg-marked|msg-marked:2': {
+        status: 'loaded',
+        seq: 3,
+        block: { ...questionBlock(secondQuestion), id: 'msg-marked:2' },
+      },
+    });
+    expect(deriveWizardPendingQuestions(bothLoaded, AGENT_ID, [twoOmitted])).toEqual({
+      messageId: 'msg-marked',
+      questions: [QUESTION, secondQuestion],
+    });
+    expect(deriveAgentHasPendingQuestion(bothLoaded, AGENT_ID, [twoOmitted])).toBe(true);
+  });
 });

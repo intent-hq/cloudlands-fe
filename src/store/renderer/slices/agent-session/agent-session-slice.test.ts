@@ -25,6 +25,7 @@ import {
   addMessage,
   removeMessage,
   updateMessage,
+  patchStreamingMessage,
   replaceMessages,
   updateSession,
   setAgentStreaming,
@@ -7212,6 +7213,24 @@ describe('history segment (scrollback)', () => {
       );
       expect(state).toBe(initialState);
     });
+
+    it('preserves segment.messages identity when an anchor page yields identical message refs', () => {
+      const existingRow = histMsg(0);
+      let state = withSession('a1', [makeUniqueMessage('tail-1', 'user', ts(1000))]);
+      state = agentSessionReducer(state, seedHistoryAround('a1', [existingRow], 0));
+      const initialMessages = getHistory(state, 'a1')!.messages;
+
+      // Appending the already-resident anchor row leaves every message ref unchanged;
+      // keeping the array reference avoids selector shallowEqual suppression vs === checks.
+      state = agentSessionReducer(state, appendHistoryMessages('a1', [existingRow]));
+      expect(getHistory(state, 'a1')!.messages).toBe(initialMessages);
+
+      state = agentSessionReducer(state, prependHistoryMessages('a1', [existingRow]));
+      expect(getHistory(state, 'a1')!.messages).toBe(initialMessages);
+
+      state = agentSessionReducer(state, seedHistoryAround('a1', [existingRow], 0));
+      expect(getHistory(state, 'a1')!.messages).toBe(initialMessages);
+    });
   });
 
   describe('seedHistoryAround (far-flick seek landing)', () => {
@@ -8196,5 +8215,76 @@ describe('history window stays contiguous (no gaps)', () => {
     const segment = state.historySegmentsByAgentId?.['a1'];
     expect(ids(segment?.messages)).toEqual(ids(rows(1, 4)));
     expect(segment?.detachedFromTail).toBe(false);
+  });
+});
+
+describe('patchStreamingMessage O(1) in-place fast path', () => {
+  it('patches an already-present streaming assistant row in-place while preserving sibling identities', () => {
+    const u1 = makeUniqueMessage('msg_u1', 'user', '2024-01-01T00:00:01.000Z');
+    const a1: AgentMessage = {
+      id: 'msg_a1',
+      role: 'assistant',
+      timestamp: '2024-01-01T00:00:02.000Z',
+      contentBlocks: [{ type: 'text', id: 'msg_a1:0', text: 'Hello' }],
+      isStreaming: true,
+    };
+    let state = agentSessionReducer(
+      initialState,
+      upsertSession(makeSession('a1', 'ws-1', { messages: [u1, a1] })),
+    );
+    const before = getMsgs(state, 'a1');
+    // Unchanged normalized row keeps exact reference identity through upsert/replace.
+    expect(before[0]).toBe(u1);
+    expect(before[1]).toBe(a1);
+
+    const a1Next: AgentMessage = {
+      ...a1,
+      contentBlocks: [{ type: 'text', id: 'msg_a1:0', text: 'Hello world' }],
+    };
+    state = agentSessionReducer(state, patchStreamingMessage('a1', a1Next));
+    const after = getMsgs(state, 'a1');
+    expect(after).toHaveLength(2);
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(a1Next);
+
+    // No-op on identical reference or shallow-equal clone.
+    expect(agentSessionReducer(state, patchStreamingMessage('a1', a1Next))).toBe(state);
+    expect(agentSessionReducer(state, patchStreamingMessage('a1', { ...a1Next }))).toBe(state);
+  });
+
+  it('ignores non-streaming, terminal, user, provisional, or boundary-mutating patches', () => {
+    const a1: AgentMessage = {
+      id: 'msg_a1',
+      role: 'assistant',
+      timestamp: '2024-01-01T00:00:02.000Z',
+      contentBlocks: [{ type: 'text', id: 'msg_a1:0', text: 'Hello' }],
+      isStreaming: true,
+    };
+    const state = agentSessionReducer(
+      initialState,
+      upsertSession(makeSession('a1', 'ws-1', { messages: [a1] })),
+    );
+
+    // Terminal / non-streaming
+    expect(
+      agentSessionReducer(
+        state,
+        patchStreamingMessage('a1', { ...a1, isStreaming: false, streamingComplete: true }),
+      ),
+    ).toBe(state);
+    // Non-assistant
+    expect(agentSessionReducer(state, patchStreamingMessage('a1', { ...a1, role: 'user' }))).toBe(
+      state,
+    );
+    // Sequence change (boundary)
+    expect(agentSessionReducer(state, patchStreamingMessage('a1', { ...a1, seq: 5 }))).toBe(state);
+    // appMessageId change (optimistic merge boundary)
+    expect(
+      agentSessionReducer(state, patchStreamingMessage('a1', { ...a1, appMessageId: 'app-new' })),
+    ).toBe(state);
+    // Unknown row (new row append boundary)
+    expect(
+      agentSessionReducer(state, patchStreamingMessage('a1', { ...a1, id: 'msg_missing' })),
+    ).toBe(state);
   });
 });

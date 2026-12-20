@@ -29,6 +29,7 @@ export const FEATURE_PATHS = [
   'agentFeatures.taskGraph',
   'agentFeatures.peerAgents',
   'agentFeatures.mcpTools',
+  'agentFeatures.crossWorkspaceSearch',
 ] as const;
 
 export type FeaturePath = (typeof FEATURE_PATHS)[number];
@@ -133,6 +134,12 @@ export const FEATURES: {
     label: () => m.settings_agentFeatures_mcpTools_label(),
     description: () => m.settings_agentFeatures_mcpTools_description(),
     defaultValue: true,
+  },
+  {
+    path: 'agentFeatures.crossWorkspaceSearch',
+    label: () => m.settings_agentFeatures_crossWorkspaceSearch_label(),
+    description: () => m.settings_agentFeatures_crossWorkspaceSearch_description(),
+    defaultValue: false,
   },
 ];
 

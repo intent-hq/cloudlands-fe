@@ -113,22 +113,83 @@ export function isDaemonManagedRepoPath(path: string): boolean {
 }
 
 export interface WorkspaceCheckoutPaths {
+  id?: string;
   repositoryPath?: string;
   worktreePath?: string;
+  checkoutMode?: 'cow' | 'worktree' | 'direct';
+  skipWorktree?: boolean;
+  plainFolder?: boolean;
+}
+
+function normalizeCheckoutPath(path: string): string {
+  return path.replaceAll('\\', '/').replace(/\/+$/, '');
+}
+
+function isParentNamedAfterWorkspaceId(path: string, workspaceId: string | undefined): boolean {
+  if (!workspaceId) return false;
+  const segments = normalizeCheckoutPath(path).split('/').filter(Boolean);
+  return segments.length >= 2 && segments[segments.length - 2] === workspaceId;
+}
+
+/**
+ * Whether `workspace.repositoryPath` is a daemon-owned standalone checkout
+ * (e.g. a cache-hydrated `cow`/`direct` clone or an imported `direct` checkout
+ * under `<workspaces_root>/<workspaceId>/<repo-slug>`) rather than a user-owned
+ * local repository (`isNewRepo`, `skipWorktree`, plain folder, or linked
+ * worktree source repo).
+ */
+export function isWorkspaceOwnedCheckout(workspace: WorkspaceCheckoutPaths): boolean {
+  const { id, repositoryPath, worktreePath, checkoutMode, skipWorktree, plainFolder } = workspace;
+  if (!repositoryPath || skipWorktree || plainFolder) return false;
+
+  const sameAsWorktree =
+    !!worktreePath && normalizeCheckoutPath(repositoryPath) === normalizeCheckoutPath(worktreePath);
+
+  if (
+    isParentNamedAfterWorkspaceId(repositoryPath, id) &&
+    (checkoutMode === 'direct' || checkoutMode === 'cow' || sameAsWorktree)
+  ) {
+    return true;
+  }
+
+  if (checkoutMode === 'direct') return false;
+
+  return sameAsWorktree;
+}
+
+/**
+ * Whether `path` points at a daemon-managed cache/clone directory or any
+ * workspace-owned standalone checkout (comparing normalized paths).
+ */
+export function isOwnedOrDaemonManagedRepoPath(
+  path: string | undefined,
+  workspaces: WorkspaceCheckoutPaths[],
+): boolean {
+  if (!path) return false;
+  if (isDaemonManagedRepoPath(path)) return true;
+  const normalized = normalizeCheckoutPath(path);
+  for (const workspace of workspaces) {
+    if (
+      workspace.repositoryPath &&
+      isWorkspaceOwnedCheckout(workspace) &&
+      normalizeCheckoutPath(workspace.repositoryPath) === normalized
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
  * Repository paths that are workspace-owned standalone checkouts (GitHub picks
- * provisioned under the workspaces root), identified by the workspace's
- * `repositoryPath` being its own `worktreePath` — there is no separate
- * user-local repo to copy from.
+ * or imported workspaces provisioned under the workspaces root) — there is no
+ * separate user-local repo to copy from.
  */
 export function getWorkspaceOwnedCheckoutPaths(workspaces: WorkspaceCheckoutPaths[]): Set<string> {
   const owned = new Set<string>();
   for (const workspace of workspaces) {
-    const { repositoryPath, worktreePath } = workspace;
-    if (repositoryPath && worktreePath && repositoryPath === worktreePath) {
-      owned.add(repositoryPath);
+    if (workspace.repositoryPath && isWorkspaceOwnedCheckout(workspace)) {
+      owned.add(workspace.repositoryPath);
     }
   }
   return owned;

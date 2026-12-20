@@ -79,6 +79,10 @@ export const selectWorkspaceInitializerPendingGitHubPrefill = store.createSelect
   (state) => state.workspaceInitializer.pendingGitHubPrefill,
 );
 
+export const selectWorkspaceInitializerPendingLinearPrefill = store.createSelector(
+  (state) => state.workspaceInitializer?.pendingLinearPrefill ?? null,
+);
+
 export const selectWorkspaceInitializerDraftAuthority = store.createSelector(
   (state, id: string) => ({
     restore: getItem(state.workspaceInitializer.draftRestores, id),

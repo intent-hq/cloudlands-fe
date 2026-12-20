@@ -291,7 +291,6 @@ describe('providerDisplayName', () => {
     expect(providerDisplayName('auggie')).toBe('Auggie');
     expect(providerDisplayName('claude-code')).toBe('Claude Code');
     expect(providerDisplayName('codex')).toBe('Codex');
-    expect(providerDisplayName('cortex')).toBe('Cortex');
     expect(providerDisplayName('opencode')).toBe('OpenCode');
     expect(providerDisplayName('pi')).toBe('Pi');
     expect(providerDisplayName('droid')).toBe('Droid');

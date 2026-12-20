@@ -9,7 +9,7 @@
 
 import type { PullRequestWorkspace } from '$lib/client/app-client';
 import type { WorkspaceId } from '$shared/types/branded-ids';
-import type { GitHubIssueOrPrRef } from '$shared/utils/link-helpers';
+import type { GitHubIssueOrPrRef, LinearIssueRef } from '$shared/utils/link-helpers';
 
 export interface LinkActionMenuState {
   visible: boolean;
@@ -17,6 +17,8 @@ export interface LinkActionMenuState {
   url: string;
   /** Parsed GitHub issue/PR reference for the URL. */
   gitHubRef: GitHubIssueOrPrRef | null;
+  /** Parsed Linear issue reference for the URL. */
+  linearRef: LinearIssueRef | null;
   /** Click position (viewport coordinates). */
   x: number;
   y: number;
@@ -43,6 +45,7 @@ export const linkActionMenuState = $state<LinkActionMenuState>({
   visible: false,
   url: '',
   gitHubRef: null,
+  linearRef: null,
   x: 0,
   y: 0,
   workspaceId: undefined,
@@ -61,6 +64,7 @@ export const linkActionMenuState = $state<LinkActionMenuState>({
 export function showLinkActionMenu(params: {
   url: string;
   gitHubRef: GitHubIssueOrPrRef | null;
+  linearRef?: LinearIssueRef | null;
   x: number;
   y: number;
   workspaceId?: WorkspaceId;
@@ -73,6 +77,7 @@ export function showLinkActionMenu(params: {
   linkActionMenuState.linkedWorkspaces = [];
   linkActionMenuState.url = params.url;
   linkActionMenuState.gitHubRef = params.gitHubRef;
+  linkActionMenuState.linearRef = params.linearRef ?? null;
   linkActionMenuState.x = params.x;
   linkActionMenuState.y = params.y;
   linkActionMenuState.workspaceId = params.workspaceId;
@@ -101,6 +106,7 @@ export function hideLinkActionMenu(): void {
   linkActionMenuState.visible = false;
   linkActionMenuState.url = '';
   linkActionMenuState.gitHubRef = null;
+  linkActionMenuState.linearRef = null;
   linkActionMenuState.workspaceId = undefined;
   linkActionMenuState.anchorElement = null;
   linkActionMenuState.openInWorkspace = false;

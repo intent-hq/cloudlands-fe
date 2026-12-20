@@ -1,8 +1,10 @@
+import type { TrustedShell } from './installed-views';
 import type {
   FrameRailSnapshot,
   FrameRailTooltipPayload,
   MachineRailBackdrop,
 } from './types/machine-rail';
+import type { FrameBenchAction, FrameBenchSnapshot } from './types/bench';
 
 /**
  * The frame page: what an app window's own web contents loads. It paints the
@@ -22,6 +24,7 @@ export function isFrameRoute(pathname: string): boolean {
  * app IPC or backend access.
  */
 export interface FrameBridge {
+  trustedShell(digest: string): Promise<Omit<TrustedShell, 'js'>>;
   getBackdrop(): Promise<MachineRailBackdrop | null>;
   /** Follow backdrop and theme changes; returns the unsubscribe. */
   onBackdrop(callback: (backdrop: MachineRailBackdrop | null) => void): () => void;
@@ -35,4 +38,8 @@ export interface FrameBridge {
   setTooltip(tooltip: FrameRailTooltipPayload | null): Promise<void>;
   closePopups(): Promise<void>;
   focusShown(): Promise<void>;
+  getBench(): Promise<FrameBenchSnapshot | null>;
+  /** Follow main-owned Bench sidebar snapshot changes; returns the unsubscribe. */
+  onBench(callback: (bench: FrameBenchSnapshot) => void): () => void;
+  benchAction(action: FrameBenchAction): Promise<void>;
 }

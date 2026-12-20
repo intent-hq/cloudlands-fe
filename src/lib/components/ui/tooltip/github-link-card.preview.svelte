@@ -11,6 +11,8 @@
   import { observeGitLabLinkPreview } from './github-link-preview';
   import { mockGitHubPullRequestQueued } from '$lib/client/mock/fixtures';
   import { clearGitHubLinkPreviewCache, type GitHubLinkPreviewClient } from './github-link-preview';
+  import { clearLinearLinkPreviewCache, type LinearLinkPreviewClient } from './linear-link-preview';
+  import { parseLinearIssueUrl } from '$shared/utils/link-helpers';
 
   export interface GitHubLinkCardPreviewProps {
     label: string;
@@ -18,6 +20,7 @@
     url: string;
     client: GitHubLinkPreviewClient;
     interactive?: boolean;
+    linearClient?: LinearLinkPreviewClient;
     resourceClient?: {
       captureRepositoryResource: (workspaceId: string) => Promise<RepositoryResourceSession>;
     };
@@ -47,6 +50,16 @@
   ) => ({
     props: { label, expected, url, client, interactive },
     setup: clearGitHubLinkPreviewCache,
+  });
+
+  const linearScenario = (
+    label: string,
+    expected: string,
+    url: string,
+    linearClient: LinearLinkPreviewClient,
+  ) => ({
+    props: { label, expected, url, client: mock, linearClient },
+    setup: clearLinearLinkPreviewCache,
   });
 
   function setupHoverClient(client: GitHubLinkPreviewClient) {
@@ -144,6 +157,57 @@
         'rate-limited',
       ),
       'gitlab-unknown': resourceScenario('GitLab — unknown state', 'mergeRequest', 'unknown'),
+      'linear-issue': linearScenario(
+        'Linear — in progress',
+        'Linear icon, identifier + team, In Progress badge, title, priority, assignee, relative time, and actions hint.',
+        'https://linear.app/acme/issue/WEB-128/dark-mode-toggle-flickers',
+        mock,
+      ),
+      'linear-done': linearScenario(
+        'Linear — done',
+        'Green Done badge for a completed Linear issue with no assignee.',
+        'https://linear.app/acme/issue/WEB-131/persist-theme-preference',
+        {
+          linearIssue: async (identifier) => ({
+            ...(await mock.linearIssue(identifier)),
+            state: 'Done',
+            assignee: undefined,
+            priority: 3,
+          }),
+        },
+      ),
+      'linear-loading': linearScenario(
+        'Linear — loading',
+        'Linear icon + identifier header, skeleton lines, URL still visible while details load.',
+        'https://linear.app/acme/issue/WEB-128',
+        { linearIssue: () => new Promise(() => {}) },
+      ),
+      'linear-not-configured': linearScenario(
+        'Linear — not connected',
+        'Prompts the user to connect Linear in Settings when no Linear API key is configured.',
+        'https://linear.app/acme/issue/WEB-10',
+        {
+          linearIssue: async () => {
+            throw Object.assign(new Error('Internal error'), {
+              data: {
+                code: 'INTERNAL_ERROR',
+                detail:
+                  'linear not configured: linear: no API key found (set linear.token or LINEAR_API_KEY)',
+              },
+            });
+          },
+        },
+      ),
+      'linear-error': linearScenario(
+        'Linear — unavailable',
+        'Keeps the Linear issue identifier, unavailable explanation, URL, and actions hint.',
+        'https://linear.app/acme/issue/WEB-404',
+        {
+          linearIssue: async () => {
+            throw new Error('not found: issue WEB-404 not found');
+          },
+        },
+      ),
       loading: scenario(
         'Loading',
         'Header from the URL, skeleton lines, URL still visible while details load.',
@@ -207,16 +271,41 @@
           }),
         },
       ),
+      'github-not-configured': scenario(
+        'GitHub — not connected',
+        'Prompts the user to connect GitHub in Settings when no GitHub token is configured.',
+        `${REPO_URL}/pull/42`,
+        {
+          githubPullRequest: async () => {
+            throw Object.assign(new Error('Internal error'), {
+              data: {
+                code: 'INTERNAL_ERROR',
+                detail:
+                  'source control not configured: github: no token found (set sourceControl.github.token, GITHUB_TOKEN/GH_TOKEN, or authenticate with `gh auth login`)',
+              },
+            });
+          },
+          githubIssue: async () => {
+            throw Object.assign(new Error('Internal error'), {
+              data: {
+                code: 'INTERNAL_ERROR',
+                detail:
+                  'source control not configured: github: no token found (set sourceControl.github.token, GITHUB_TOKEN/GH_TOKEN, or authenticate with `gh auth login`)',
+              },
+            });
+          },
+        },
+      ),
       error: scenario(
-        'Error (not configured / not found)',
+        'Error (unavailable / not found)',
         'Keeps the PR reference, unavailable explanation, URL, and link actions.',
         `${REPO_URL}/pull/404`,
         {
           githubPullRequest: async () => {
-            throw new Error('GitHub is not configured.');
+            throw new Error('not found: pull request #404 not found');
           },
           githubIssue: async () => {
-            throw new Error('GitHub is not configured.');
+            throw new Error('not found: issue #404 not found');
           },
         },
       ),
@@ -245,6 +334,7 @@
   import GitHubLinkCard from './GitHubLinkCard.svelte';
   import LinkTooltip from './LinkTooltip.svelte';
   import { classifyGitHubLinkPreviewError, loadGitHubLinkPreview } from './github-link-preview';
+  import { classifyLinearLinkPreviewError, loadLinearLinkPreview } from './linear-link-preview';
   import { formatUrlForDisplay, type LinkTooltipPreview } from './link-tooltip-state.svelte';
   import {
     createLinkTooltipHandler,
@@ -258,8 +348,10 @@
     url,
     client,
     interactive = false,
+    linearClient,
     resourceClient,
   }: GitHubLinkCardPreviewProps = $props();
+  const initialLinearRef = $derived(parseLinearIssueUrl(url));
   let linkPreview = $state<LinkTooltipPreview>({ status: 'loading' });
   let container: HTMLElement;
 
@@ -279,7 +371,27 @@
           resourceClient,
         )
       : undefined;
-    if (!resourceClient)
+    if (linearClient && initialLinearRef) {
+      const ref = initialLinearRef;
+      linkPreview = { status: 'loading', provider: 'linear', ref };
+      loadLinearLinkPreview(url, { client: linearClient }).then(
+        (data) => {
+          if (!cancelled)
+            linkPreview = data
+              ? { status: 'ready', provider: 'linear', ref, data }
+              : { status: 'idle' };
+        },
+        (error: unknown) => {
+          if (!cancelled)
+            linkPreview = {
+              status: 'error',
+              provider: 'linear',
+              ref,
+              reason: classifyLinearLinkPreviewError(error),
+            };
+        },
+      );
+    } else if (!resourceClient)
       loadGitHubLinkPreview(url, { client }).then(
         (data) => {
           if (!cancelled) linkPreview = data ? { status: 'ready', data } : { status: 'idle' };
@@ -318,7 +430,12 @@
   >
     <div class="link-tooltip link-tooltip--static" class:link-tooltip--card={cardPreview !== null}>
       {#if cardPreview}
-        <GitHubLinkCard {url} preview={cardPreview} />
+        <GitHubLinkCard
+          {url}
+          preview={cardPreview}
+          onConnectGitHub={() => {}}
+          onConnectLinear={() => {}}
+        />
       {:else}
         <div class="link-tooltip-url">{formatUrlForDisplay(url)}</div>
       {/if}

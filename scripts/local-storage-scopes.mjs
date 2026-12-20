@@ -6,6 +6,33 @@
 // Scopes are defined in the check (`SCOPES`). A preference every host view must agree
 // on does not belong here: move it onto `sharedPreference` / `sharedPreferenceSaga`.
 export const DECLARED_WRITES = Object.freeze({
+  'src/features/desktop-views/web-bench.ts': {
+    selection: [
+      'app',
+      'The browser selects one installed view for the next reload across workspaces.',
+    ],
+    'packageKey(id)': [
+      'app',
+      'Browser-only package read on startup and replaced only on explicit installation or removal.',
+    ],
+    'approval(selectedId())': [
+      'app',
+      'The active view approval applies across workspaces on this origin.',
+    ],
+    'approval(id)': [
+      'app',
+      'Origin-wide code approval is read on each load. Only explicit user actions write it, and open tabs must reload to change shells safely.',
+    ],
+  },
+  'src/features/desktop-views/remote-workspace-preferences.ts': {
+    muteStorageKey: ['app', 'One-time import of profile mutes keyed by machine and workspace.'],
+  },
+  'src/lib/components/layout/sidebar-nav/cards/ChiefCard.svelte': {
+    closedKey: ['host', 'Restore dismissed Assistant tabs by owner on the next mount.'],
+  },
+  'src/store/renderer/slices/hud/sagas/dock-recency-saga.ts': {
+    cacheKey: ['cache', 'Per-backend recency snapshot while the live scan warms up.'],
+  },
   'src/features/acp-official/permissions/permission-manager.ts': {
     PERMISSION_RULES_KEY: [
       'app',

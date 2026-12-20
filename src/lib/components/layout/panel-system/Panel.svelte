@@ -15,6 +15,7 @@
   import { cn } from '$lib/utils';
   import PanelTabBar from './PanelTabBar.svelte';
   import PanelContentRenderer from './PanelContentRenderer.svelte';
+  import { panelSnapshot } from './panel-snapshot';
   import PanelEmptyState from './PanelEmptyState.svelte';
   import { createPanelHeaderContext } from './panel-header-context.svelte';
   import { createPanelFileDropContext } from './panel-file-drop-context.svelte';
@@ -25,13 +26,17 @@
   import {
     arePanelTabCachesEqual,
     getNextPanelTabCacheExpiryDelay,
+    getPanelTabsToRender,
     initializePanelTabCache,
     MAX_CACHED_INACTIVE_TABS,
     PANEL_TAB_CACHE_TTL_MS,
     updatePanelTabCache,
   } from './panel-tab-cache';
   import { selectIsDragging } from '$store/renderer/slices/tab-state/tab-state-selectors';
+  import { useDesktopView } from '$features/desktop-views/context';
   import { untrack, type Snippet } from 'svelte';
+  const readView = useDesktopView();
+  const benchWindow = $derived(readView().shell === 'bench');
   import {
     PANE_DRAG_MIME,
     clearDraggedPaneState,
@@ -66,6 +71,7 @@
     onCloseAllOthersEverywhere?: (tabId: string) => void;
     onClosePanel?: () => void;
     onZoomToggle?: () => void;
+    onCollapseTool?: () => void;
     /** Whether the panel is currently zoomed */
     isZoomed?: boolean;
     /** Handler for dropping a tab on this panel's drop zones */
@@ -116,6 +122,7 @@
     onCloseAllOthersEverywhere,
     onClosePanel,
     onZoomToggle,
+    onCollapseTool,
     isZoomed = false,
     onTabDrop,
     onTabMoveToPanel,
@@ -206,6 +213,12 @@
   let activeTab = $derived(panel.tabs.find((t) => t.id === panel.activeTabId) ?? null);
   let panelRef = $state.raw<HTMLDivElement | null>(null);
 
+  function exposePanelSnapshot(node: HTMLDivElement) {
+    Object.assign(node, {
+      readPanelSnapshot: () => panelSnapshot(node, panel.tabs, panel.activeTabId, active),
+    });
+  }
+
   // Keep recently-visited tabs mounted for faster switching
   // Non-browser tabs expire after PANEL_TAB_CACHE_TTL_MS; live browser pages persist.
   const tabCacheOptions = {
@@ -292,8 +305,9 @@
     return () => clearTimeout(timeout);
   });
 
-  // Get tabs that should be rendered (exist in panel AND are in cache)
-  let tabsToRender = $derived(panel.tabs.filter((tab) => cachedTabIds.has(tab.id)));
+  let tabsToRender = $derived(
+    getPanelTabsToRender(panel.tabs, cachedTabIds, panel.activeTabId, active),
+  );
 
   // Fresh workspace creation used to trigger a tab-bar slide-down animation via
   // an `initial-agent-pending` sessionStorage marker. The daemon-owned create
@@ -472,8 +486,9 @@
 
 <div
   bind:this={panelRef}
+  use:exposePanelSnapshot
   class={cn(
-    'panel group/panel relative flex flex-col h-full overflow-hidden rounded-(--panel-shell-radius) text-foreground',
+    'panel group/panel relative flex flex-col h-full min-h-0 overflow-clip rounded-(--panel-shell-radius) text-foreground',
   )}
   class:bg-sidebar={panel.tabs.length === 0}
   class:bg-background={panel.tabs.length > 0}
@@ -511,6 +526,8 @@
     ondrop={handleHeaderFileDrop}
   >
     <PanelTabBar
+      showTabStrip={!!benchWindow}
+      benchTabs={!!benchWindow}
       tabs={panel.tabs}
       activeTabId={panel.activeTabId}
       attentionTabIds={panel.attentionTabIds}
@@ -538,9 +555,10 @@
       {onCloseAllOthersEverywhere}
       {onClosePanel}
       {onZoomToggle}
+      {onCollapseTool}
       {isZoomed}
       {onTabRename}
-      {onCreateAgent}
+      onCreateAgent={onCreateAgent ? () => onCreateAgent?.(panelId) : undefined}
       {onCreateAgentWithSpecialist}
       {onCreateNote}
       {onCreateTerminal}
@@ -562,7 +580,12 @@
     - Editors from showing paste cursors
     - Content from interfering with drop zones
   -->
-  <div class={cn('panel-content flex-1 overflow-hidden', $isDragging && 'pointer-events-none')}>
+  <div
+    class={cn(
+      'panel-content min-h-0 min-w-0 flex-1 overflow-clip',
+      $isDragging && 'pointer-events-none',
+    )}
+  >
     {#if panel.tabs.length > 0 && activeTab}
       <!-- Render all cached tabs, showing only the active one -->
       {#each tabsToRender as tab (tab.id)}

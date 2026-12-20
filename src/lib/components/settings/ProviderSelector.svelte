@@ -7,16 +7,19 @@
    * that can be independently tweaked for settings-specific needs.
    */
   import KebabIcon from '$lib/components/icons/KebabIcon.svelte';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { shell } from '$lib/electron-bridge';
   import {
     selectFastModeSupportedProviders,
     selectActiveProviderId,
     selectEnabledProviders,
+    selectProviderOrder,
+    selectProviderOrderSupported,
     selectProviderPaths,
   } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
   import {
     setProviderEnabled,
+    setProviderOrder,
     providerSettingsSessionOpened,
     providerSettingsSessionClosed,
     providerPathsRequested,
@@ -44,6 +47,7 @@
     selectProviderProfilesLoadStatus,
   } from '$store/renderer/slices/provider-settings/provider-settings-selectors';
   import { CLAUDE_CODE_NPX_MISSING_WARNING } from '$shared/constants/claude-code';
+  import { mergeReorderedProviderIds } from '$shared/provider-order';
   import { groupProviderEntries, orderProviderEntries } from '$lib/utils/provider-list-order';
   import { displayCliVersion } from '$features/providers/utils/cli-version';
   import {
@@ -52,6 +56,7 @@
     faCheck,
     faDownload,
     faFolder,
+    faGripLines,
     faPlus,
     faSliders,
     faTerminal,
@@ -92,6 +97,8 @@
   const discoveryError$ = selectProviderDiscoveryError();
   const activeProviderId = selectActiveProviderId();
   const enabledProviders$ = selectEnabledProviders();
+  const providerOrder$ = selectProviderOrder();
+  const providerOrderSupported$ = selectProviderOrderSupported();
   const catalogEntries$ = selectProviderCatalogEntries();
   // Shared per-provider status pipeline (agent-availability slice), fed by
   // the CHECK_SINGLE fan-out so each row settles on its own probe.
@@ -127,10 +134,6 @@
     droid: { docsUrl: 'https://docs.factory.ai/cli/getting-started/overview', requiresAuth: false },
     grok: { docsUrl: 'https://docs.x.ai/build/overview', requiresAuth: false },
     unsloth: { docsUrl: 'https://docs.unsloth.ai', requiresAuth: false },
-    cortex: {
-      docsUrl: 'https://docs.snowflake.com/en/developer-guide/cortex',
-      requiresAuth: false,
-    },
     pi: { docsUrl: 'https://pi.dev/docs/latest/quickstart', requiresAuth: false },
     cursor: { docsUrl: 'https://cursor.com/docs/cli/installation', requiresAuth: true },
     dsh: { docsUrl: 'https://github.com/deepseek-ai/deepseek-harness', requiresAuth: true },
@@ -200,8 +203,141 @@
       availabilityByProviderId: $providerStatusMap$,
       hiddenProviderIds: $hiddenProviders$,
       activeProviderId: $activeProviderId,
+      providerOrder: $providerOrder$,
     }),
   );
+
+  const canReorderProviders = $derived(
+    $providerOrderSupported$ && groupedProviderOptions.enabled.length > 1,
+  );
+  let draggedProviderId = $state<string | null>(null);
+  let dragOverProviderId = $state<string | null>(null);
+  let dragOverPosition = $state<'before' | 'after' | null>(null);
+  let dragPreviewElement: HTMLElement | null = null;
+  let reorderAnnouncement = $state('');
+
+  onDestroy(() => handleProviderDragEnd());
+
+  function reorderEnabledProvider(
+    providerId: string,
+    targetId: string,
+    position: 'before' | 'after' = 'before',
+  ) {
+    if (!canReorderProviders) return;
+    const ids = groupedProviderOptions.enabled.map((provider) => provider.id);
+    const sourceIndex = ids.indexOf(providerId);
+    const targetIndex = ids.indexOf(targetId);
+    if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return;
+    let insertionIndex = targetIndex + (position === 'after' ? 1 : 0);
+    ids.splice(sourceIndex, 1);
+    if (sourceIndex < insertionIndex) insertionIndex -= 1;
+    if (insertionIndex === sourceIndex) return;
+    ids.splice(insertionIndex, 0, providerId);
+    appStore.dispatch(setProviderOrder(mergeReorderedProviderIds($providerOrder$, ids)));
+    const provider = groupedProviderOptions.enabled.find(({ id }) => id === providerId);
+    if (provider) {
+      reorderAnnouncement = m.settings_providers_reorderAnnouncement({
+        name: provider.name,
+        position: insertionIndex + 1,
+      });
+    }
+  }
+
+  function handleProviderReorderKeydown(event: KeyboardEvent, providerId: string) {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    if (!canReorderProviders) return;
+    const direction = event.key === 'ArrowUp' ? -1 : 1;
+    const index = groupedProviderOptions.enabled.findIndex(({ id }) => id === providerId);
+    const target = groupedProviderOptions.enabled[index + direction];
+    if (target) {
+      reorderEnabledProvider(providerId, target.id, direction === -1 ? 'before' : 'after');
+    }
+  }
+
+  function handleProviderDragStart(event: DragEvent, providerId: string) {
+    if (!canReorderProviders) {
+      event.preventDefault();
+      return;
+    }
+    event.stopPropagation();
+    draggedProviderId = providerId;
+    dragOverProviderId = null;
+    dragOverPosition = null;
+    if (!event.dataTransfer) return;
+    event.dataTransfer.setData('text/plain', providerId);
+    event.dataTransfer.effectAllowed = 'move';
+    const row =
+      (event.currentTarget as HTMLElement | null)?.closest<HTMLElement>('[data-provider-header]') ??
+      (event.currentTarget as HTMLElement | null)?.closest<HTMLElement>('[data-provider-id]');
+    if (row && typeof event.dataTransfer.setDragImage === 'function') {
+      const rect = row.getBoundingClientRect();
+      const offset = (coordinate: number, start: number, size: number) =>
+        Number.isFinite(coordinate) && size > 0 && coordinate >= start && coordinate <= start + size
+          ? coordinate - start
+          : size / 2;
+      dragPreviewElement?.remove();
+      dragPreviewElement = row.cloneNode(true) as HTMLElement;
+      dragPreviewElement.removeAttribute('data-provider-id');
+      dragPreviewElement.removeAttribute('data-provider-header');
+      dragPreviewElement.removeAttribute('data-testid');
+      dragPreviewElement.setAttribute('aria-hidden', 'true');
+      Object.assign(dragPreviewElement.style, {
+        position: 'fixed',
+        left: '-10000px',
+        top: '-10000px',
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+        boxSizing: 'border-box',
+        pointerEvents: 'none',
+        backgroundColor: 'hsl(var(--card))',
+      });
+      document.body.append(dragPreviewElement);
+      event.dataTransfer.setDragImage(
+        dragPreviewElement,
+        offset(event.clientX, rect.left, rect.width),
+        offset(event.clientY, rect.top, rect.height),
+      );
+    }
+  }
+
+  function dropPosition(event: DragEvent, row: HTMLElement): 'before' | 'after' {
+    const rect = row.getBoundingClientRect();
+    const clientY = Number.isFinite(event.clientY) ? event.clientY : rect.top;
+    return clientY <= rect.top + rect.height / 2 ? 'before' : 'after';
+  }
+
+  function handleProviderDragOver(event: DragEvent, providerId: string) {
+    if (!draggedProviderId) return;
+    if (draggedProviderId === providerId) {
+      dragOverProviderId = null;
+      dragOverPosition = null;
+      return;
+    }
+    event.preventDefault();
+    dragOverProviderId = providerId;
+    dragOverPosition = dropPosition(event, event.currentTarget as HTMLElement);
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  }
+
+  function handleProviderDrop(event: DragEvent, targetId: string) {
+    if (!draggedProviderId) return;
+    event.preventDefault();
+    const position =
+      dragOverProviderId === targetId && dragOverPosition
+        ? dragOverPosition
+        : dropPosition(event, event.currentTarget as HTMLElement);
+    reorderEnabledProvider(draggedProviderId, targetId, position);
+    handleProviderDragEnd();
+  }
+
+  function handleProviderDragEnd() {
+    draggedProviderId = null;
+    dragOverProviderId = null;
+    dragOverPosition = null;
+    dragPreviewElement?.remove();
+    dragPreviewElement = null;
+  }
 
   const providerGroups = $derived.by(() => [
     { id: 'enabled', providers: groupedProviderOptions.enabled },
@@ -491,10 +627,53 @@
               : hasNpmOld
                 ? m.settings_providers_npmTooOld()
                 : provider.warning}
-            <div data-slot="settings-section-body" class="px-6 py-4">
-              <div class="flex items-start justify-between gap-4">
+            {@const isReorderableRow = group.id === 'enabled' && canReorderProviders}
+            <!-- svelte-ignore a11y_no_static_element_interactions (keyboard reordering is on the nested drag handle button) -->
+            <div
+              data-slot="settings-section-body"
+              data-testid="provider-row"
+              data-provider-id={provider.id}
+              data-dragging={draggedProviderId === provider.id || undefined}
+              class="relative px-6 py-4 transition-colors data-[dragging=true]:opacity-60"
+              ondragover={isReorderableRow
+                ? (event) => handleProviderDragOver(event, provider.id)
+                : undefined}
+              ondrop={isReorderableRow
+                ? (event) => handleProviderDrop(event, provider.id)
+                : undefined}
+            >
+              {#if isReorderableRow && dragOverProviderId === provider.id && dragOverPosition}
+                <div
+                  data-provider-insertion-line
+                  data-position={dragOverPosition}
+                  class="pointer-events-none absolute right-3 left-3 z-10 h-0.5 rounded-full bg-primary"
+                  class:top-0={dragOverPosition === 'before'}
+                  class:bottom-0={dragOverPosition === 'after'}
+                ></div>
+              {/if}
+              <div data-provider-header class="flex items-start justify-between gap-4">
                 <div class="space-y-1">
                   <div class="flex items-center gap-2 h-7">
+                    {#if isReorderableRow}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        draggable="true"
+                        class="-ml-2 flex size-6 shrink-0 cursor-grab items-center justify-center text-muted-foreground active:cursor-grabbing"
+                        aria-label={m.settings_providers_reorder_ariaLabel({
+                          name: provider.name,
+                        })}
+                        aria-keyshortcuts="ArrowUp ArrowDown"
+                        ondragstart={(event: DragEvent) =>
+                          handleProviderDragStart(event, provider.id)}
+                        ondragend={handleProviderDragEnd}
+                        onkeydown={(event: KeyboardEvent) =>
+                          handleProviderReorderKeydown(event, provider.id)}
+                      >
+                        <Fa icon={faGripLines} class="size-3" />
+                      </Button>
+                    {/if}
                     {@render providerIcon(provider.id)}
                     <span
                       class="type-body {provider.available || provider.statusPending
@@ -734,6 +913,9 @@
             </div>
           {/each}
         </div>
+        {#if group.id === 'enabled' && canReorderProviders}
+          <span class="sr-only" aria-live="polite">{reorderAnnouncement}</span>
+        {/if}
       </div>
     {/if}
   {/each}
@@ -856,26 +1038,6 @@
     {:else if providerId === 'unsloth'}
       <!-- Unsloth's brand mark is the sloth emoji (per their brand guidelines) -->
       <span class="size-5 inline-flex items-center justify-center leading-none type-title">🦥</span>
-    {:else if providerId === 'cortex'}
-      <svg
-        class="size-5"
-        viewBox="0 0 24 24"
-        fill="currentColor"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <path
-          d="M12 2L13.09 4.26L15.5 3.5L14.74 5.91L17 7L14.74 8.09L15.5 10.5L13.09 9.74L12 12L10.91 9.74L8.5 10.5L9.26 8.09L7 7L9.26 5.91L8.5 3.5L10.91 4.26L12 2Z"
-        />
-        <path
-          d="M12 12L13.09 14.26L15.5 13.5L14.74 15.91L17 17L14.74 18.09L15.5 20.5L13.09 19.74L12 22L10.91 19.74L8.5 20.5L9.26 18.09L7 17L9.26 15.91L8.5 13.5L10.91 14.26L12 12Z"
-        />
-        <path
-          d="M2 12L4.26 13.09L3.5 15.5L5.91 14.74L7 17L8.09 14.74L10.5 15.5L9.74 13.09L12 12L9.74 10.91L10.5 8.5L8.09 9.26L7 7L5.91 9.26L3.5 8.5L4.26 10.91L2 12Z"
-        />
-        <path
-          d="M12 12L14.26 13.09L13.5 15.5L15.91 14.74L17 17L18.09 14.74L20.5 15.5L19.74 13.09L22 12L19.74 10.91L20.5 8.5L18.09 9.26L17 7L15.91 9.26L13.5 8.5L14.26 10.91L12 12Z"
-        />
-      </svg>
     {:else if providerId === 'pi'}
       <svg class="size-5" viewBox="0 0 800 800" xmlns="http://www.w3.org/2000/svg">
         <rect width="800" height="800" rx="120" fill="#09090b" />

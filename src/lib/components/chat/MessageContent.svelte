@@ -26,11 +26,7 @@
     selectCondensedConversation,
   } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { groupMessageBlocks } from './operational-run-collapse';
-  import {
-    prepareMessageBlocks,
-    renderedBlockText,
-    rendersReasoningAsText,
-  } from './prepare-message-blocks';
+  import { prepareMessageBlocks, renderedBlockText } from './prepare-message-blocks';
   import { getResponseActivityContext } from './response-activity-context';
   import { MESSAGE_PROSE_INSET_CLASS, type AssistantProseInset } from './user-message-surface';
   import { getResponseVisibleLeaves, isVisibleResponseBlock } from './response-activity';
@@ -99,8 +95,10 @@
     openWorkspaceNote,
   } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { canOpenAgentPath } from './agent-path-actions';
-  import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
-  import { hasNodeOwnedAgentPath } from '$shared/utils/agent-node';
+  import {
+    selectAgentAllowFileMedia,
+    selectAgentRendersReasoningAsText,
+  } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import { store as appStore } from '$store/renderer/store';
 
   const logger = createLogger('MessageContent');
@@ -138,10 +136,9 @@
         ? MESSAGE_PROSE_INSET_CLASS
         : OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS,
   );
-  const mediaAgent$ = $derived(selectAgentSession(agentId ?? ''));
-  const allowFileMedia = $derived(
-    !agentId || (!!$mediaAgent$ && !hasNodeOwnedAgentPath($mediaAgent$)),
-  );
+  const allowFileMedia$ = $derived(selectAgentAllowFileMedia(agentId ?? ''));
+  const allowFileMedia = $derived(!agentId || $allowFileMedia$);
+  const reasoningAsText$ = $derived(selectAgentRendersReasoningAsText(agentId ?? ''));
 
   const operationalPanel = useOperationalPanel();
   const rendererId = $props.id();
@@ -179,9 +176,7 @@
   }
 
   const reasoningAsText = $derived(
-    responseActivity?.enabled
-      ? (responseActivity.reasoningAsText ?? false)
-      : rendersReasoningAsText($mediaAgent$),
+    responseActivity?.enabled ? (responseActivity.reasoningAsText ?? false) : $reasoningAsText$,
   );
 
   // One shared preparation step (also used by chat search) so search block
@@ -219,10 +214,11 @@
   const workMark = (block: RenderContentBlock, textOnly = false) =>
     responseWorkMark(block, sharedResponse, answerLeaves, textOnly);
   const responseLeaves = $derived(
-    sharedResponse && !responseActivity?.expanded
+    sharedResponse && !(responseActivity?.isExpanded?.(messageId) ?? responseActivity?.expanded)
       ? getResponseVisibleLeaves(
           groupedBlocks,
-          messageId === responseActivity?.answerMessageId,
+          responseActivity?.isAnswerMessage?.(messageId) ??
+            messageId === responseActivity?.answerMessageId,
           messageId === responseActivity?.latestToolMessageId,
         )
       : undefined,
@@ -437,7 +433,7 @@
     <ChatDiffViewer diff={parsedBlock.content} filePath={parsedBlock.metadata?.path} />
   {:else if parsedBlock.type === 'commit_message'}
     <div class="commit-message-block p-3 my-2 rounded-md bg-background border border-border">
-      <div class="type-caption mb-1.5 font-medium text-subtle">
+      <div class="type-caption mb-1.5 font-medium text-subtle" data-chat-commentable="false">
         {m.chat_messageContent_generatedCommitMessage_label()}
       </div>
       <div class="type-code whitespace-pre-wrap text-foreground">
@@ -553,7 +549,11 @@
       <InlineProposal {agentId} {workspaceId} {messageId} {proposal} />
     {/if}
   {:else if isNavLinkBlock(block)}
-    <div class="w-full" in:fly={{ axis: 'y', distance: 10, tier: 'moderate' }}>
+    <div
+      class="w-full"
+      data-chat-commentable="assistant"
+      in:fly={{ axis: 'y', distance: 10, tier: 'moderate' }}
+    >
       <NavLink
         canOpenFile={() => canOpenAgentPath(appStore.state, agentId)}
         target={block.target}
@@ -566,7 +566,11 @@
     {@const parsedContent = parsedContentMap.get(parsedKey) || []}
     {@const providerError =
       role === 'assistant' && !isStreaming ? parseProviderErrorText(blockText) : null}
-    <div class="w-full" in:fly={{ axis: 'y', distance: 10, tier: 'moderate' }}>
+    <div
+      class="w-full"
+      data-chat-commentable={providerError ? undefined : 'assistant'}
+      in:fly={{ axis: 'y', distance: 10, tier: 'moderate' }}
+    >
       {#if providerError}
         <ProviderErrorReply
           error={providerError}
@@ -659,9 +663,10 @@
     {@const resultPresentation = getStandaloneToolResultPresentation(block)}
     <div
       class="border border-border rounded-md"
+      data-chat-commentable="assistant"
       in:fly={{ axis: 'y', distance: 10, tier: 'moderate' }}
     >
-      <div class="px-3 py-2 bg-muted/50 border-b border-border">
+      <div class="px-3 py-2 bg-muted/50 border-b border-border" data-chat-commentable="false">
         <span class="type-caption text-subtle">{m.chat_messageContent_toolResult_label()}</span>
       </div>
       <div class="p-3" data-tool-result-payload data-chat-search-block-path={searchPath}>
