@@ -4364,6 +4364,7 @@
   "navigation_linkActionMenu_openInApp_label": "在應用程式內開啟",
   "navigation_linkActionMenu_openInBrowser_label": "在瀏覽器中開啟",
   "navigation_linkActionMenu_openInOriginalWorkspace_label": "在原始工作區中開啟",
+  "navigation_linkActionMenu_rememberChoice_label": "記住我的選擇",
   "navigation_linkActionMenu_startWorkspaceIssue_label": "從 Issue #{number} 新增工作區",
   "navigation_linkActionMenu_startWorkspaceLinearIssue_label": "從 {identifier} 新增工作區",
   "navigation_linkActionMenu_startWorkspacePr_label": "從 PR #{number} 新增工作區",

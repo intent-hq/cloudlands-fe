@@ -4363,6 +4363,7 @@
   "navigation_linkActionMenu_openInApp_label": "Open in app",
   "navigation_linkActionMenu_openInBrowser_label": "Open in browser",
   "navigation_linkActionMenu_openInOriginalWorkspace_label": "Open in original workspace",
+  "navigation_linkActionMenu_rememberChoice_label": "Remember my choice",
   "navigation_linkActionMenu_startWorkspaceIssue_label": "Start new workspace from issue #{number}",
   "navigation_linkActionMenu_startWorkspaceLinearIssue_label": "Start new workspace from {identifier}",
   "navigation_linkActionMenu_startWorkspacePr_label": "Start new workspace from PR #{number}",
