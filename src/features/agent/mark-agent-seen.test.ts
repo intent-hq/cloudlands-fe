@@ -73,6 +73,7 @@ import {
   markAgentSeenOnView,
   markAgentSeenOnWindowFocus,
   newestPersistedMessageId,
+  recordConfirmedSeenMarker,
   releaseViewAwaitingTranscript,
 } from './mark-agent-seen';
 
@@ -819,6 +820,43 @@ describe('optimistic metadata.lastSeenMessageId update and rollback', () => {
     } finally {
       mockState.chatState = undefined;
     }
+  });
+
+  it('rolls a failed optimistic write back only to the newest daemon-confirmed marker', async () => {
+    const agentId = nextAgentId();
+    const messages = [msg('m1', false, 'user'), msg('m2'), msg('m3')];
+    seedSession(agentId, { messages, metadata: { lastSeenMessageId: 'm1' } });
+    let resolveRpc!: (value: { success: boolean }) => void;
+    mockMarkSeen.mockImplementationOnce(
+      () =>
+        new Promise<{ success: boolean }>((resolve) => {
+          resolveRpc = resolve;
+        }),
+    );
+
+    markAgentSeenAtBoundary([agentId]);
+    await flushImmediate();
+    expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('m3');
+
+    // Another client's push (m2) was confirmed by the daemon while ours was in flight.
+    recordConfirmedSeenMarker(agentId, 'm2', messages);
+    resolveRpc({ success: false });
+    await flushImmediate();
+
+    expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('m2');
+  });
+
+  it('ignores a confirmed marker older than the current rollback baseline', async () => {
+    const agentId = nextAgentId();
+    const messages = [msg('m1', false, 'user'), msg('m2'), msg('m3')];
+    seedSession(agentId, { messages, metadata: { lastSeenMessageId: 'm2' } });
+    mockMarkSeen.mockResolvedValueOnce({ success: false });
+    recordConfirmedSeenMarker(agentId, 'm1', messages);
+
+    markAgentSeenAtBoundary([agentId]);
+    await flushImmediate();
+
+    expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('m2');
   });
 
   describe('overlapping optimistic writes', () => {

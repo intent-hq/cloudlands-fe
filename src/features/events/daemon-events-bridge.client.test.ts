@@ -3849,6 +3849,21 @@ describe('daemonEventsBridge (queue wire contract — agent:queue:updated → re
       expect(marker()).toBe('m9-not-loaded');
     });
 
+    it('applies a push when the current marker is outside the loaded transcript', async () => {
+      const send = await seedMarker('m0-not-loaded');
+      send({ lastSeenMessageId: 'm2' });
+      expect(marker()).toBe('m2');
+    });
+
+    it('treats a push carrying only an ignored marker as handled without a re-read', async () => {
+      const send = await seedMarker('m3');
+      send({ lastSeenMessageId: 'm2' });
+      await flush();
+      expect(marker()).toBe('m3');
+      expect(appStore.state.agentSessions.byAgentId[AGENT]?.hasUnread).toBe(false);
+      expect(refreshAgentSessionAfterEventSpy).not.toHaveBeenCalled();
+    });
+
     it('still applies the other fields of a push whose marker is ignored', async () => {
       const send = await seedMarker('m3');
       send({ lastSeenMessageId: 'm1', pendingQuestionsMessageId: 'q1' });

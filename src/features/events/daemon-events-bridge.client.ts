@@ -424,6 +424,7 @@ import { requestUiHighlight } from '$store/renderer/slices/ui-highlight/ui-highl
 import { resolveHashToTarget } from '$shared/app-ui-targets';
 import { invoke } from '$lib/electron-bridge';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
+import { isOlderLoadedMarker, recordConfirmedSeenMarker } from '$features/agent/mark-agent-seen';
 
 const logger = createLogger('DaemonEventsBridge');
 
@@ -1575,24 +1576,6 @@ function handleAgentRenamedEvent(event: WorkspaceEvent): void {
 }
 
 /** Apply self-sufficient metadata mutations; keep scoped reads for partial invalidations. */
-/**
- * The daemon seen marker only moves forward (§5.5), so a push naming a loaded
- * message older than the current marker is a late echo of an earlier
- * `agent.markSeen` and must not move an optimistic newer marker back.
- */
-function isOlderLoadedMarker(
-  session: { metadata?: { lastSeenMessageId?: unknown }; messages?: readonly { id?: unknown }[] },
-  incoming: string,
-): boolean {
-  const current = session.metadata?.lastSeenMessageId;
-  if (typeof current !== 'string' || current === incoming) return false;
-  const messages = session.messages ?? [];
-  const currentIdx = messages.findIndex((m) => m.id === current);
-  if (currentIdx === -1) return false;
-  const incomingIdx = messages.findIndex((m) => m.id === incoming);
-  return incomingIdx !== -1 && incomingIdx < currentIdx;
-}
-
 function projectAgentMetadata(
   event: WorkspaceEvent,
   agentId: string,
@@ -1611,7 +1594,17 @@ function projectAgentMetadata(
   ]) {
     if (typeof data[key] === 'string') {
       consumed.add(key);
-      if (key === 'lastSeenMessageId' && isOlderLoadedMarker(session, data[key])) continue;
+      if (key === 'lastSeenMessageId') {
+        recordConfirmedSeenMarker(agentId, data[key], session.messages ?? []);
+        if (
+          isOlderLoadedMarker(
+            session.messages ?? [],
+            data[key],
+            session.metadata?.lastSeenMessageId,
+          )
+        )
+          continue;
+      }
       metadataPatch[key] = { op: 'set', value: data[key] };
     }
   }
