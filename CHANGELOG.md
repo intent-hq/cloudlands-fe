@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.484.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.484.1...v2.484.2) (2026-12-20)
+
+
+### 🐛 Bug Fixes
+
+* **editor:** keep caret moves made right after focusing a TipTap editor ([#6064](https://github.com/intent-hq/cloudlands-fe/issues/6064)) ([67e1e5f](https://github.com/intent-hq/cloudlands-fe/commit/67e1e5fad7afba6632034bfb5cd54ec09a04852d))
+
 ## [2.484.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.484.0...v2.484.1) (2026-12-19)
 
 
