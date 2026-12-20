@@ -2636,9 +2636,16 @@ export interface StorageRunCleanupResponse {
   remainingAvailableBytes: number | null;
 }
 
+/** Optional query parameters for `storage.status` (PROTOCOL §5.61). */
+export interface StorageStatusOptions {
+  rangeHours?: number;
+  category?: StorageItemCategory | string;
+  limit?: number;
+}
+
 /** Daemon-global storage monitoring and cleanup client (PROTOCOL §5.61). */
 export interface StorageClient {
-  status(rangeHours?: number): Promise<StorageStatusResponse>;
+  status(options?: number | StorageStatusOptions): Promise<StorageStatusResponse>;
   scan(force?: boolean): Promise<StorageScanResponse>;
   delete(itemIds: string[]): Promise<StorageDeleteResponse>;
   runCleanup(options?: {

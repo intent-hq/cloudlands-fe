@@ -10022,6 +10022,7 @@
   "settings_storage_confirmDelete_many": "Remove {count} selected items ({size}) from disk. Active work and git-tracked files are protected.",
   "settings_storage_confirmCleanup_title": "Run prioritized cleanup now?",
   "settings_storage_confirmCleanup_description": "Delete eligible temporary directories up to {size} in priority order.",
+  "settings_storage_showing_capped": "Showing {shown} of {total} items.",
   "settings_storage_protection_summary": "Protected automatically: {dirtyCount} workspaces with local work and {trackedCount} git-tracked directories.",
   "settings_storage_history_title": "Recent cleanups ({count})",
   "settings_storage_history_meta": "{date}, {category}",

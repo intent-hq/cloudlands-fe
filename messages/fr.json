@@ -10021,6 +10021,7 @@
   "settings_storage_confirmDelete_many": "Supprime {count} éléments ({size}) du disque. Le travail actif et les fichiers suivis par Git sont protégés.",
   "settings_storage_confirmCleanup_title": "Lancer le nettoyage prioritaire maintenant ?",
   "settings_storage_confirmCleanup_description": "Supprime les répertoires temporaires éligibles jusqu'à {size} par priorité.",
+  "settings_storage_showing_capped": "Affichage de {shown} éléments sur {total}.",
   "settings_storage_protection_summary": "Protégés automatiquement : {dirtyCount} espaces avec travail local et {trackedCount} répertoires suivis par Git.",
   "settings_storage_history_title": "Nettoyages récents ({count})",
   "settings_storage_history_meta": "{date}, {category}",

@@ -10021,6 +10021,7 @@
   "settings_storage_confirmDelete_many": "選択した{count}件 ({size}) をディスクから削除します。作業中データとGit管理ファイルは保護されます。",
   "settings_storage_confirmCleanup_title": "優先クリーンアップを今すぐ実行しますか？",
   "settings_storage_confirmCleanup_description": "対象の一時ディレクトリを優先順に最大{size}削除します。",
+  "settings_storage_showing_capped": "{total}件中 {shown}件を表示中。",
   "settings_storage_protection_summary": "自動保護: ローカル作業のあるワークスペース {dirtyCount}件、Git追跡ディレクトリ {trackedCount}件。",
   "settings_storage_history_title": "最近のクリーンアップ ({count})",
   "settings_storage_history_meta": "{date}、{category}",
