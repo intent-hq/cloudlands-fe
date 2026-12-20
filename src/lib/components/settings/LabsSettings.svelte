@@ -21,6 +21,8 @@
   import { setBrowserViewsLabRequested } from '$store/renderer/slices/browser-views-lab/browser-views-lab-slice';
   import { selectIntentAppsLabEnabled } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
   import { intentAppsLabRequested } from '$store/renderer/slices/intent-apps/intent-apps-slice';
+  import { selectCloudAccountLabEnabled } from '$store/renderer/slices/cloud-account/cloud-account-selectors';
+  import { cloudAccountLabRequested } from '$store/renderer/slices/cloud-account/cloud-account-slice';
 
   const sshMachineSetup$ = selectLabsSshMachineSetupEnabled();
   const plainFolders$ = selectLabsPlainFolderWorkspacesEnabled();
@@ -35,6 +37,7 @@
   const desktop = isElectronPlatform();
   const browserPagesLab$ = browserViewsLab;
   const intentAppsLab$ = selectIntentAppsLabEnabled();
+  const cloudAccountLab$ = selectCloudAccountLabEnabled();
 
   const schema = $derived(
     defineSettings({
@@ -139,6 +142,18 @@
               get: () => $intentAppsLab$,
               set: (enabled) => {
                 appStore.dispatch(intentAppsLabRequested(enabled));
+              },
+            },
+            {
+              kind: 'switch',
+              id: 'labs-cloud-account',
+              size: 'sm',
+              label: m.settings_labs_cloudAccount_label(),
+              description: m.settings_labs_cloudAccount_description(),
+              when: () => desktop,
+              get: () => $cloudAccountLab$,
+              set: (enabled) => {
+                appStore.dispatch(cloudAccountLabRequested(enabled));
               },
             },
           ],

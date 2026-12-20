@@ -70,6 +70,10 @@
     "test/fixtures/passkeys/main-entry.ts",
     // Bundled for the Electron main process by test/electron-intent-apps.spec.ts
     "test/fixtures/intent-apps/main-entry.ts",
+    // Bundled for the Electron main process by test/electron-cloud-account.spec.ts;
+    // open-external.ts replaces src/main/open-external there through a Vite alias
+    "test/fixtures/cloud-account/main-entry.ts",
+    "test/fixtures/cloud-account/open-external.ts",
     // Loaded by the module script in test/fixtures/dock-shortcut-settings/index.html;
     // the isolated Electron shortcut-settings fixture serves this HTML entry.
     "test/fixtures/dock-shortcut-settings/Harness.svelte",

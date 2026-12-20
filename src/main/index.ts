@@ -496,6 +496,7 @@ import { workspaceService } from '../features/workspace/main/workspace.service';
 
 import { registerCollaborationAuthHandlers } from '../features/collaboration-auth/main/collaboration-auth.ipc';
 import { registerProviderAuthCallbackHandlers } from '../features/providers/main/provider-auth-callback.ipc';
+import { registerCloudAccountHandlers } from '../features/cloud-accounts/main/cloud-account.ipc';
 import { registerDeepLinkHandlers } from '../features/deeplink/main/deeplink.ipc';
 import { registerTabWindowHandlers } from './tab-windows.ipc';
 import { DeepLinkHandler } from '../features/deeplink/deep-link-handler';
@@ -1822,6 +1823,7 @@ const bootFlow = app.whenReady().then(async () => {
 
   registerCollaborationAuthHandlers();
   registerProviderAuthCallbackHandlers();
+  registerCloudAccountHandlers(); // Intent account sign-in (hidden feature code)
   registerBackendHandlers(); // Needed for live JSON-RPC transport (workspaces domain)
   registerWorkspaceTransferHandlers(); // Workspace transfer relay (wizard steps 3–4)
   registerWorkspaceImportHandlers(); // Import Workspace from File (File menu)

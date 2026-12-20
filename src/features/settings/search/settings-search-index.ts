@@ -197,6 +197,11 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_sidebar_storage_label(),
   },
   {
+    id: 'cloud-account',
+    tab: 'advanced',
+    title: () => m.cloudAccount_settings_title(),
+  },
+  {
     id: 'labs',
     tab: 'advanced',
     title: () => m.settings_section_labs(),

@@ -46,6 +46,7 @@ const hashToTab: Record<string, SettingsTab> = {
   'intent-mobile': 'mobile',
   'push-notifications': 'mobile',
   'tunnel-relay': 'advanced',
+  'cloud-account': 'advanced',
   collaboration: 'collaboration',
   'guest-sessions': 'collaboration',
   sharing: 'collaboration',

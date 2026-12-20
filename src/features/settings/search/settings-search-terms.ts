@@ -585,6 +585,13 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
     m.settings_labs_browserPagesInMain_description(),
     m.settings_labs_intentApps_label(),
     m.settings_labs_intentApps_description(),
+    m.settings_labs_cloudAccount_label(),
+    m.settings_labs_cloudAccount_description(),
+  ],
+  'cloud-account': () => [
+    m.cloudAccount_settings_title(),
+    m.cloudAccount_settings_description(),
+    m.cloudAccount_signOut_label(),
   ],
   'intent-apps': () => [
     m.settings_section_intentApps(),
