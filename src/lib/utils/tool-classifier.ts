@@ -127,8 +127,10 @@ const RUN_RAW_MCP_TITLE_RE = /^(?:run(?:ning)?\s+)?(mcp(?:__|\.|_(?!_)[^_\s]+_)\
 
 // Claude Code titles MCP calls "<server>: <tool>" (e.g. "workspace-mcp: workspace_api").
 // Require an identifier-like tool with an underscore, or an *mcp server, so prose
-// titles such as "sub-agent-explore: go" stay readable.
-const SERVER_COLON_MCP_TITLE_RE = /^([A-Za-z0-9][\w.-]*):\s+([A-Za-z_][\w.-]*)$/;
+// titles such as "sub-agent-explore: go" or "Read: my_file.ts" stay readable. The
+// server excludes "_" because the mcp__<server>__ strip cannot split it. Tools
+// without "_" on other servers (e.g. "github: search") stay verbatim.
+const SERVER_COLON_MCP_TITLE_RE = /^([A-Za-z0-9][A-Za-z0-9.-]*):\s+([A-Za-z_][\w-]*)$/;
 
 function unwrapRunMcpTitle(name: string): string {
   const trimmed = name.trim();

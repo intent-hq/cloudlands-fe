@@ -1385,6 +1385,9 @@ describe('tool-classifier', () => {
       expect(extractMcpSource('workspace-mcp: workspace_api')).toBe('workspace-mcp');
       expect(isRawMcpName('sub-agent-explore: go')).toBe(false);
       expect(isRawMcpName('Note: read the spec')).toBe(false);
+      expect(isRawMcpName('my_server: get_items')).toBe(false);
+      expect(isRawMcpName('Read: my_file.ts')).toBe(false);
+      expect(classifyTool('my_server: get_items', {}).hidden).toBeFalsy();
       expect(isRawMcpName('Run update_steps')).toBe(false);
     });
 
