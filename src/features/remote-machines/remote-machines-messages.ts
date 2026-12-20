@@ -79,7 +79,7 @@ export function remoteMachineStateMessage(machine: RemoteMachine, labels: Labels
     case 'unreachable':
       return m.remoteMachines_state_unreachable_description(labels);
     case 'update-required':
-      return m.remoteMachines_failure_updateMachine_error({ machine: labels.machine });
+      return m.remoteMachines_state_updateRequired_description(labels);
     default:
       return null;
   }
