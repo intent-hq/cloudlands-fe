@@ -26,6 +26,27 @@ export interface SafeStorageLike {
   isEncryptionAvailable(): boolean;
   encryptString(plain: string): Buffer;
   decryptString(encrypted: Buffer): string;
+  /** Linux only in Electron; see {@link secureStorageAvailable}. */
+  getSelectedStorageBackend?(): string;
+}
+
+/** Linux backends that do not protect the key: a hard-coded password, or not chosen yet. */
+const WEAK_LINUX_BACKENDS = new Set(['basic_text', 'unknown']);
+
+/**
+ * Whether the refresh token can be stored safely. On Linux without a keyring,
+ * Chromium falls back to `basic_text`, whose key is a well-known constant; the
+ * refresh token is never stored that way (docs/protocol/cloud-accounts.md §8).
+ * Electron already reports it unavailable unless an app opts in with
+ * `setUsePlainTextEncryption`; this check holds even if that default changes.
+ */
+export function secureStorageAvailable(
+  safeStorage: SafeStorageLike,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (!safeStorage.isEncryptionAvailable()) return false;
+  if (platform !== 'linux' || !safeStorage.getSelectedStorageBackend) return true;
+  return !WEAK_LINUX_BACKENDS.has(safeStorage.getSelectedStorageBackend());
 }
 
 export class EncryptionUnavailableError extends Error {
@@ -64,8 +85,9 @@ function userToWire(user: CloudAccountUser): unknown {
 export function createRefreshTokenStore(options: {
   filePath: string;
   safeStorage: SafeStorageLike;
+  platform?: NodeJS.Platform;
 }): RefreshTokenStore {
-  const { filePath, safeStorage } = options;
+  const { filePath, safeStorage, platform = process.platform } = options;
   let chain: Promise<unknown> = Promise.resolve();
   const serialize = <T>(op: () => Promise<T>): Promise<T> => {
     const run = chain.then(op, op);
@@ -108,7 +130,7 @@ export function createRefreshTokenStore(options: {
             return null;
           }
           const user = parseUser(parsed.user);
-          if (!user || !safeStorage.isEncryptionAvailable()) return null;
+          if (!user || !secureStorageAvailable(safeStorage, platform)) return null;
           const refreshToken = safeStorage.decryptString(
             Buffer.from(parsed.encryptedRefreshToken, 'base64'),
           );
@@ -125,7 +147,9 @@ export function createRefreshTokenStore(options: {
       }),
     save: (session) =>
       serialize(async () => {
-        if (!safeStorage.isEncryptionAvailable()) throw new EncryptionUnavailableError();
+        if (!secureStorageAvailable(safeStorage, platform)) {
+          throw new EncryptionUnavailableError();
+        }
         const document: FileShape = {
           version: 1,
           encryptedRefreshToken: safeStorage.encryptString(session.refreshToken).toString('base64'),

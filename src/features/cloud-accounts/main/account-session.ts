@@ -8,8 +8,13 @@
  *    caller shares the in-flight promise),
  *  - writes the new refresh token to disk before it hands out the new access
  *    token, and signs out if that write fails,
- *  - ignores the result of a refresh that finishes after the user signed out
- *    or in again (a newer `generation`), so it can never bring back a session.
+ *  - ignores the result of a refresh that finishes after the session ended
+ *    (a newer `generation`), so it can never bring back a session. Today no
+ *    path ends a session during a refresh without waiting for it (sign-out
+ *    shares the in-flight refresh), so these checks are a guard for later
+ *    callers rather than a reachable race,
+ *  - drops a sign-in cancelled while its session was being stored: the saved
+ *    copy is deleted and the server session revoked.
  */
 import type {
   CloudAccountProblem,
@@ -63,6 +68,11 @@ export interface AccountSession {
   completeSignIn(grant: TokenGrant): Promise<void>;
   /** Ends a sign-in attempt without a session. */
   failSignIn(problem: CloudAccountProblem | null): void;
+  /**
+   * The user cancelled the sign-in (or turned the Labs switch off): signed out
+   * now, and a {@link completeSignIn} still storing its grant drops it.
+   */
+  cancelSignIn(): void;
   /** Revokes the session on the server when possible and deletes it here. */
   signOut(): Promise<void>;
 }
@@ -83,6 +93,8 @@ export function createAccountSession(deps: {
   /** Bumped whenever the session is replaced or ended. */
   let generation = 0;
   let refreshing: Promise<string> | null = null;
+  /** The generation of the latest completeSignIn; only it may delete what it saved. */
+  let lastCompletion = 0;
 
   function setState(next: CloudAccountState): void {
     state = next;
@@ -202,6 +214,7 @@ export function createAccountSession(deps: {
     async completeSignIn(grant) {
       generation += 1;
       const mine = generation;
+      lastCompletion = mine;
       refreshing = null;
       try {
         await store.save({
@@ -223,7 +236,18 @@ export function createAccountSession(deps: {
         }
         return;
       }
-      if (mine !== generation) return;
+      if (mine !== generation) {
+        // Cancelled while it was being stored: the user does not want it.
+        void api.logout(grant.accessToken).catch(() => {});
+        if (lastCompletion === mine) {
+          try {
+            await store.clear();
+          } catch (error) {
+            report('could not delete a cancelled Intent account sign-in', error);
+          }
+        }
+        return;
+      }
       live = {
         refreshToken: grant.refreshToken,
         sessionId: grant.sessionId,
@@ -236,6 +260,12 @@ export function createAccountSession(deps: {
     failSignIn(problem) {
       if (state.status !== 'signing-in') return;
       setState({ status: 'signed-out', problem });
+    },
+
+    cancelSignIn() {
+      if (state.status !== 'signing-in') return;
+      generation += 1;
+      setState({ status: 'signed-out', problem: null });
     },
 
     async signOut() {

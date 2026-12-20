@@ -72,16 +72,27 @@ export class MemoryStore implements RefreshTokenStore {
   saved: StoredSession | null = null;
   events: string[] = [];
   saveImpl: (session: StoredSession) => Promise<void> = async () => {};
+  /** Saves and clears run one at a time, in call order, like the real store. */
+  private chain: Promise<unknown> = Promise.resolve();
+  private serialize<T>(op: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(op, op);
+    this.chain = run.catch(() => {});
+    return run;
+  }
   async load() {
     return this.saved;
   }
-  async save(session: StoredSession) {
-    this.events.push(`save:${session.refreshToken}`);
-    await this.saveImpl(session);
-    this.saved = session;
+  save(session: StoredSession) {
+    return this.serialize(async () => {
+      this.events.push(`save:${session.refreshToken}`);
+      await this.saveImpl(session);
+      this.saved = session;
+    });
   }
-  async clear() {
-    this.events.push('clear');
-    this.saved = null;
+  clear() {
+    return this.serialize(async () => {
+      this.events.push('clear');
+      this.saved = null;
+    });
   }
 }

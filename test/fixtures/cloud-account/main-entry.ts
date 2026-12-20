@@ -20,13 +20,18 @@ app.on('window-all-closed', () => {
 });
 
 void app.whenReady().then(async () => {
-  // xvfb has no keyring. The app refuses Chromium's hard-coded-key fallback
-  // (encryption unavailable); the E2E opts into it so the token is still never
-  // written as plain text.
-  if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') {
-    safeStorage.setUsePlainTextEncryption(true);
-  }
-  registerCloudAccountHandlers();
+  // xvfb has no keyring, so Chromium picks the `basic_text` backend, which the
+  // app refuses (encryption unavailable). The E2E opts into it and hands the
+  // handlers a storage adapter without a backend name, so the refresh token is
+  // still encrypted on disk, just with Chromium's fixed key.
+  if (process.platform === 'linux') safeStorage.setUsePlainTextEncryption(true);
+  registerCloudAccountHandlers({
+    safeStorage: {
+      isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+      encryptString: (plain) => safeStorage.encryptString(plain),
+      decryptString: (encrypted) => safeStorage.decryptString(encrypted),
+    },
+  });
   const window = new BrowserWindow({
     show: false,
     webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false },

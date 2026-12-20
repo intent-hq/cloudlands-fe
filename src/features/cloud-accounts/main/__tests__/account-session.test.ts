@@ -133,7 +133,7 @@ describe('account session refresh', () => {
     await expect(session.getAccessToken()).resolves.toBe('access-2');
   });
 
-  it('never stores a refresh that finishes after sign-out', async () => {
+  it('sign-out waits for an in-flight refresh, then revokes with its token and deletes the session', async () => {
     const { api, store, session, advance } = await signedIn();
     advance(15 * 60_000);
     const answer = deferred<ReturnType<typeof grant>>();
@@ -199,6 +199,30 @@ describe('account session lifecycle', () => {
       status: 'signed-out',
       problem: { kind: 'encryption-unavailable' },
     });
+    expect(api.logoutCalls).toEqual(['access-1']);
+  });
+
+  it('keeps a newer sign-in when a cancelled one finishes storing later', async () => {
+    const api = new FakeApi();
+    const store = new MemoryStore();
+    const session = createAccountSession({ api, store, now: () => NOW });
+    const firstSave = deferred<void>();
+    store.saveImpl = (saved) =>
+      saved.refreshToken === 'refresh-1' ? firstSave.promise : Promise.resolve();
+
+    session.beginSignIn('github');
+    const first = session.completeSignIn(grant(1));
+    session.cancelSignIn();
+    expect(session.getState()).toEqual({ status: 'signed-out', problem: null });
+
+    session.beginSignIn('github');
+    const second = session.completeSignIn(grant(2));
+    firstSave.resolve();
+    await Promise.all([first, second]);
+
+    expect(session.getState()).toEqual({ status: 'signed-in', user: USER });
+    expect(store.saved?.refreshToken).toBe('refresh-2');
+    expect(store.events).not.toContain('clear');
     expect(api.logoutCalls).toEqual(['access-1']);
   });
 });

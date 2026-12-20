@@ -114,6 +114,7 @@ export function createCloudSignIn(deps: CloudSignInDeps): CloudSignIn {
     const attempt = {
       cancel() {
         cancelled = true;
+        deps.session.cancelSignIn();
         server?.close();
         rejectCancel(new SignInCancelledError());
       },
@@ -155,6 +156,8 @@ export function createCloudSignIn(deps: CloudSignInDeps): CloudSignIn {
           timeoutError: () => new SignInTimedOutError(),
         },
       );
+      // Cancelled while the listener was starting: do not open the browser.
+      if (cancelled) throw new SignInCancelledError();
       const redirectUri = `http://127.0.0.1:${server.port}/callback`;
       const url = deps.api.startUrl(provider, {
         codeChallenge: pkceChallenge(verifier),

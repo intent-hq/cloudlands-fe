@@ -23,7 +23,11 @@ import { openExternal } from '../../../main/open-external';
 import { createAccountApi } from './account-api';
 import { createAccountSession, type AccountSession } from './account-session';
 import { createCloudSignIn, type CloudSignIn } from './cloud-sign-in';
-import { createRefreshTokenStore } from './refresh-token-store';
+import {
+  createRefreshTokenStore,
+  secureStorageAvailable,
+  type SafeStorageLike,
+} from './refresh-token-store';
 
 const logger = new Logger('CloudAccount');
 const CHANNELS = IPC_CHANNELS.CLOUD_ACCOUNT;
@@ -36,6 +40,7 @@ interface Runtime {
 }
 
 let registered = false;
+let storage: SafeStorageLike = safeStorage;
 let labEnabled = false;
 let labLoaded: Promise<void> | null = null;
 let runtime: Runtime | null = null;
@@ -83,14 +88,14 @@ function createRuntime(): Runtime {
   const api = createAccountApi();
   const store = createRefreshTokenStore({
     filePath: path.join(app.getPath('userData'), 'cloud-account.json'),
-    safeStorage,
+    safeStorage: storage,
   });
   const session = createAccountSession({ api, store, onError });
   const signIn = createCloudSignIn({
     api,
     session,
     openExternal,
-    encryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+    encryptionAvailable: () => secureStorageAvailable(storage),
     deviceName: os.hostname(),
     messages: {
       get success() {
@@ -118,9 +123,16 @@ async function liveRuntime(): Promise<Runtime | null> {
   return runtime;
 }
 
-export function registerCloudAccountHandlers(): void {
+/**
+ * @param options.safeStorage Replaces Electron's `safeStorage`; only the
+ *   Electron E2E passes one (test/fixtures/cloud-account/main-entry.ts).
+ */
+export function registerCloudAccountHandlers(
+  options: { safeStorage?: SafeStorageLike } = {},
+): void {
   if (registered) return;
   registered = true;
+  storage = options.safeStorage ?? safeStorage;
 
   ipcMain.handle(CHANNELS.GET_STATE, async () => {
     await liveRuntime();
@@ -134,10 +146,16 @@ export function registerCloudAccountHandlers(): void {
       params !== null &&
       (params as { enabled?: unknown }).enabled === true;
     if (enabled !== labEnabled) {
-      // Off: stop a sign-in in progress; the stored session stays for when it is on again.
-      if (!enabled) runtime?.signIn.cancel();
-      labEnabled = enabled;
-      await setLocalPref('cloudAccountsLabEnabled', enabled);
+      if (enabled) {
+        // On only once saved, so a failed write never leaves it on for this run alone.
+        await setLocalPref('cloudAccountsLabEnabled', true);
+        labEnabled = true;
+      } else {
+        // Off at once: stop a sign-in in progress. The stored session stays for when it is on again.
+        labEnabled = false;
+        runtime?.signIn.cancel();
+        await setLocalPref('cloudAccountsLabEnabled', false);
+      }
     }
     await liveRuntime();
     broadcast();

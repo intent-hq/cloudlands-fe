@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createAccountSession } from '../account-session';
 import { createCloudSignIn, pkceChallenge } from '../cloud-sign-in';
-import { FakeApi, MemoryStore, NOW, USER } from './fakes';
+import { deferred, FakeApi, MemoryStore, NOW, USER } from './fakes';
 
 function setup(options: { encryptionAvailable?: boolean } = {}) {
   const api = new FakeApi();
@@ -159,5 +159,44 @@ describe('cloud sign-in', () => {
     await running;
     expect(t.session.getState()).toEqual({ status: 'signed-out', problem: null });
     await expect(fetch(redirect)).rejects.toThrow();
+  });
+
+  it('drops a sign-in cancelled while its session is being stored', async () => {
+    const t = setup();
+    const saving = deferred<void>();
+    let saveStarted!: () => void;
+    const started = new Promise<void>((resolve) => (saveStarted = resolve));
+    t.store.saveImpl = () => {
+      saveStarted();
+      return saving.promise;
+    };
+    t.browser((start) => {
+      void hit(start.searchParams.get('redirect_uri')!, {
+        code: 'one-time',
+        state: start.searchParams.get('state')!,
+      });
+    });
+    const running = t.signIn.signIn('github');
+    await started;
+    t.signIn.cancel();
+    expect(t.session.getState()).toEqual({ status: 'signed-out', problem: null });
+    saving.resolve();
+    await running;
+
+    expect(t.session.getState()).toEqual({ status: 'signed-out', problem: null });
+    expect(t.store.saved).toBeNull();
+    expect(t.store.events).toEqual(['save:refresh-1', 'clear']);
+    // The server session the exchange created is revoked.
+    expect(t.api.logoutCalls).toEqual(['access-1']);
+  });
+
+  it('does not open the browser when cancelled while the listener starts', async () => {
+    const t = setup();
+    const running = t.signIn.signIn('github');
+    t.signIn.cancel();
+    await running;
+    expect(t.opened).toEqual([]);
+    expect(t.api.exchangeCalls).toEqual([]);
+    expect(t.session.getState()).toEqual({ status: 'signed-out', problem: null });
   });
 });

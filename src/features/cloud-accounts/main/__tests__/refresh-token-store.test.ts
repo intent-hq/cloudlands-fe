@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   createRefreshTokenStore,
   EncryptionUnavailableError,
+  secureStorageAvailable,
   type SafeStorageLike,
 } from '../refresh-token-store';
 import { USER } from './fakes';
@@ -88,5 +89,43 @@ describe('refresh token store', () => {
     await store.clear();
     expect(existsSync(filePath)).toBe(false);
     await expect(store.load()).resolves.toBeNull();
+  });
+
+  it('refuses Linux basic_text storage, whose key is a well-known constant', async () => {
+    const filePath = tempFile();
+    const safe = { ...fakeSafeStorage(), getSelectedStorageBackend: () => 'basic_text' };
+    const store = createRefreshTokenStore({ filePath, safeStorage: safe, platform: 'linux' });
+
+    await expect(store.save(SESSION)).rejects.toBeInstanceOf(EncryptionUnavailableError);
+    expect(safe.encrypted).toEqual([]);
+    expect(existsSync(filePath)).toBe(false);
+  });
+
+  it('does not decrypt a stored session once only basic_text is left', async () => {
+    const filePath = tempFile();
+    const safe = { ...fakeSafeStorage(), getSelectedStorageBackend: () => 'gnome_libsecret' };
+    await createRefreshTokenStore({ filePath, safeStorage: safe, platform: 'linux' }).save(SESSION);
+
+    safe.getSelectedStorageBackend = () => 'basic_text';
+    const store = createRefreshTokenStore({ filePath, safeStorage: safe, platform: 'linux' });
+    await expect(store.load()).resolves.toBeNull();
+  });
+});
+
+describe('secureStorageAvailable', () => {
+  it.each([
+    ['linux', 'basic_text', false],
+    ['linux', 'unknown', false],
+    ['linux', 'gnome_libsecret', true],
+    ['linux', 'kwallet6', true],
+    ['darwin', 'unknown', true],
+    ['win32', 'unknown', true],
+  ] as const)('%s with %s → %s', (platform, backend, expected) => {
+    const safe = { ...fakeSafeStorage(), getSelectedStorageBackend: () => backend };
+    expect(secureStorageAvailable(safe, platform)).toBe(expected);
+  });
+
+  it('is unavailable whenever Electron says encryption is unavailable', () => {
+    expect(secureStorageAvailable(fakeSafeStorage(false), 'darwin')).toBe(false);
   });
 });
