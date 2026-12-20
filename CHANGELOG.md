@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.488.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.487.3...v2.488.0) (2026-12-20)
+
+
+### 🚀 Features
+
+* add remember choice checkbox to link action menu ([#6097](https://github.com/intent-hq/cloudlands-fe/issues/6097)) ([478496a](https://github.com/intent-hq/cloudlands-fe/commit/478496a45087de238fed2bfafe61cbca7b38daa2))
+
+
+### 🐛 Bug Fixes
+
+* **storage:** filter storage.status by category and show total item counts ([#6100](https://github.com/intent-hq/cloudlands-fe/issues/6100)) ([3f5e9f7](https://github.com/intent-hq/cloudlands-fe/commit/3f5e9f774c419245a0789799a6e93ddd7124f444))
+
 ## [2.487.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.487.2...v2.487.3) (2026-12-20)
 
 
