@@ -1426,6 +1426,23 @@ export interface TerminalCreateParams {
   command?: string;
   /** Layered onto the daemon's inherited environment (later keys override). */
   env?: Record<string, string>;
+  /** Where to open it on an orchestrator (`terminalTargets: 1`); omitted ⇒ the home. */
+  target?: TerminalTargetRequest;
+}
+
+/** `terminal.create`'s `target` (PROTOCOL nodes.md "Terminal targets"). */
+export type TerminalTargetRequest =
+  { kind: 'home' } | { kind: 'agent'; remoteAgentId: string } | { kind: 'machine'; nodeId: string };
+
+/** One `terminal.targets` row; also a `terminal.list` row's `target`. */
+export interface TerminalTarget {
+  kind: 'home' | 'agent' | 'machine';
+  nodeId?: string;
+  remoteAgentId?: string;
+  label: string;
+  machineName?: string;
+  available: boolean;
+  reason?: 'offline' | 'update-required' | 'home-unavailable' | 'agent-stopped';
 }
 
 /** Decoded `terminal:data` payload — `chunk` is the UTF-8 string the daemon base64-encoded. */
@@ -1503,6 +1520,8 @@ export interface TerminalsClient {
    * terminalId is surfaced as `MutationResult.id`.
    */
   create(params: TerminalCreateParams): Promise<MutationResult>;
+  /** `terminal.targets` (`terminalTargets: 1`): the rows of the new-terminal picker. */
+  targets?(workspaceId: string): Promise<TerminalTarget[]>;
   /** `terminal.write` — `data` is plain text; the live client base64-encodes it. */
   write(terminalId: string, data: string, workspaceId?: string): Promise<MutationResult>;
   /** `terminal.resize`. */

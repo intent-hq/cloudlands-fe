@@ -23,6 +23,7 @@ import type {
   TerminalOutputCursor,
   TerminalsClient,
   TerminalSubscribeOptions,
+  TerminalTarget,
   Unsubscribe,
 } from '../app-client';
 import {
@@ -97,6 +98,20 @@ const TRUNCATION_MARKER = '\r\n\x1b[2m[… output truncated …]\x1b[0m\r\n';
  * flows straight into `TerminalTab.name`; display fallbacks live in the
  * selectors (`customName || name || 'Terminal'`), never a raw id-derived label.
  */
+const TARGET_KINDS = new Set(['home', 'agent', 'machine']);
+
+/** A well-formed `terminal.targets` row or `terminal.list` `target`. */
+function isTerminalTarget(raw: unknown): raw is TerminalTarget {
+  if (!raw || typeof raw !== 'object') return false;
+  const entry = raw as Record<string, unknown>;
+  return (
+    typeof entry.kind === 'string' &&
+    TARGET_KINDS.has(entry.kind) &&
+    typeof entry.label === 'string' &&
+    typeof entry.available === 'boolean'
+  );
+}
+
 function toTerminalTab(raw: unknown, fallbackWorkspaceId?: string): TerminalTab | null {
   if (!raw || typeof raw !== 'object') return null;
   const entry = raw as Record<string, unknown>;
@@ -104,9 +119,11 @@ function toTerminalTab(raw: unknown, fallbackWorkspaceId?: string): TerminalTab 
   if (!id) return null;
   const workspaceId =
     typeof entry.workspaceId === 'string' ? entry.workspaceId : fallbackWorkspaceId;
+  const target = isTerminalTarget(entry.target) ? entry.target : undefined;
   return {
     id,
     name: typeof entry.name === 'string' ? entry.name : '',
+    ...(target ? { target } : {}),
     workspaceId,
     createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : undefined,
     isConnected: true,
@@ -173,12 +190,18 @@ export class LiveTerminalsClient implements TerminalsClient {
         ...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
         ...(params.command !== undefined ? { command: params.command } : {}),
         ...(params.env !== undefined ? { env: params.env } : {}),
+        ...(params.target !== undefined ? { target: params.target } : {}),
       });
       const id = typeof result?.terminalId === 'string' ? result.terminalId : undefined;
       return id ? { success: true, id } : { success: true };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error) };
     }
+  }
+
+  async targets(workspaceId: string): Promise<TerminalTarget[]> {
+    const result = await backendRequest<{ targets?: unknown }>('terminal.targets', { workspaceId });
+    return Array.isArray(result?.targets) ? result.targets.filter(isTerminalTarget) : [];
   }
 
   async write(terminalId: string, data: string, workspaceId?: string): Promise<MutationResult> {
