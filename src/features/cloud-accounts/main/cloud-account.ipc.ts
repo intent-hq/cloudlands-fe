@@ -145,10 +145,7 @@ function createRuntime(): Runtime {
   const ready = session
     .init()
     .catch((error: unknown) => onError('Failed to load the Intent account', error))
-    .then(() => {
-      tenants.accountChanged(session.getState());
-      if (session.getState().status === 'signed-in') void tenants.refresh();
-    });
+    .then(() => tenants.accountChanged(session.getState()));
   return { session, signIn, tenants, ready };
 }
 

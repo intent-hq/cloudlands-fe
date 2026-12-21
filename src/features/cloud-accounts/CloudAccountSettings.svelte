@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
   import { defineSettings, SettingsForm } from '$lib/components/patterns/settings';
+  import { ListView } from '$lib/components/patterns/collection';
   import { Button, IntentMarkLoader } from '$lib/components/patterns/settings/custom-controls';
   import { m } from '$shared/paraglide/messages.js';
   import type {
@@ -120,29 +121,35 @@
         {#if tenants.length === 0}
           <p class="type-caption text-muted-foreground">{m.cloudAccount_tenants_empty()}</p>
         {:else}
-          <ul class="flex flex-col gap-1">
-            {#each tenants as row (row.id)}
-              <li
-                class="flex items-center justify-between gap-3"
+          <ListView
+            items={tenants}
+            getKey={(row) => row.id}
+            getText={(row) => row.name}
+            interaction="passive"
+            ariaLabel={m.cloudAccount_tenants_title()}
+          >
+            {#snippet row({ item })}
+              <div
+                class="flex min-h-7 items-center justify-between gap-3"
                 data-testid="cloud-account-tenant"
-                data-tenant-id={row.id}
-                data-problem={row.problem ?? undefined}
+                data-tenant-id={item.id}
+                data-problem={item.problem ?? undefined}
               >
                 <span
-                  class={row.problem
+                  class={item.problem
                     ? 'type-body min-w-0 truncate text-muted-foreground'
                     : 'type-body min-w-0 truncate text-foreground'}
                 >
-                  {tenantState(row)}
+                  {tenantState(item)}
                 </span>
                 <span class="type-caption shrink-0 text-muted-foreground">
-                  {row.role === 'admin'
+                  {item.role === 'admin'
                     ? m.cloudAccount_tenant_admin_label()
                     : m.cloudAccount_tenant_member_label()}
                 </span>
-              </li>
-            {/each}
-          </ul>
+              </div>
+            {/snippet}
+          </ListView>
           <p class="type-caption text-muted-foreground">{m.cloudAccount_tenants_hint()}</p>
         {/if}
       </div>

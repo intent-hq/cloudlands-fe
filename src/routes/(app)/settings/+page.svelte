@@ -35,7 +35,10 @@
   import CopyButton from '$lib/components/ui/CopyButton.svelte';
   import { highlightTarget } from '$lib/components/ui/highlight/highlight-target';
   import { selectDaemonTransport } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
-  import { selectHostManagesConnections } from '$store/renderer/slices/connections/connections-selectors';
+  import {
+    selectCurrentConnectionIsCloud,
+    selectHostManagesConnections,
+  } from '$store/renderer/slices/connections/connections-selectors';
   import { selectIsCollaboratorOnlyClient } from '$store/renderer/slices/workspace/workspace-selectors';
   import {
     selectAgentPluginsSupported,
@@ -112,6 +115,7 @@
   // intent-web serves this page and owns the machines list: there is no
   // keychain sync and no mobile pairing on that host.
   const hostManagesConnections$ = selectHostManagesConnections();
+  const currentConnectionIsCloud$ = selectCurrentConnectionIsCloud();
   const devicePasskeys$ = selectDevicePasskeys();
   const devicePasskeysAvailable$ = selectDevicePasskeysAvailable();
 
@@ -191,8 +195,10 @@
   // administrator (intent-hq/intent#5514).
   const hiddenTabs = $derived.by(() => {
     const tabs: SettingsTab[] = $isCollaboratorOnlyClient$ ? ['providers', 'connections'] : [];
-    if (!$labsMultiplayerEnabled$) tabs.push('collaboration');
-    if ($hostManagesConnections$) tabs.push('mobile');
+    // A cloud tenant: the account API decides who can open it, and a phone
+    // pairs with a host, not a tenant (A0 §9.7).
+    if (!$labsMultiplayerEnabled$ || $currentConnectionIsCloud$) tabs.push('collaboration');
+    if ($hostManagesConnections$ || $currentConnectionIsCloud$) tabs.push('mobile');
     if (!$devicePasskeysAvailable$) tabs.push('passkeys');
     return tabs;
   });

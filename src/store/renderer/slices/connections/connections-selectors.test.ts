@@ -25,6 +25,7 @@ import type {
 import { initialState, connectionsReducer, protocolMismatchReceived } from './connections-slice';
 import {
   selectCloudTenantConnections,
+  selectCurrentConnectionIsCloud,
   selectConnections,
   selectRemoteConnections,
   selectConnectionOpenStatus,
@@ -105,6 +106,15 @@ describe('connections selectors', () => {
     expect(selectConnections.select(state)).toEqual([LOCAL, REMOTE]);
     expect(selectRemoteConnections.select(state)).toEqual([REMOTE]);
     expect(selectCloudTenantConnections.select(state)).toEqual([CLOUD]);
+  });
+
+  it('knows when this window shows a cloud tenant', () => {
+    expect(
+      selectCurrentConnectionIsCloud.select(stateWith({ windowBackendId: 'cloud:tabc' })),
+    ).toBe(true);
+    expect(selectCurrentConnectionIsCloud.select(stateWith({ windowBackendId: 'remote-1' }))).toBe(
+      false,
+    );
   });
 
   it('selects remote machines and their transient open state', () => {

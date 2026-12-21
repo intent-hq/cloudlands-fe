@@ -53,7 +53,11 @@ interface StartParams {
   deviceName?: string;
 }
 
-/** `POST /v1/tenants/{id}/token` (§4). */
+/**
+ * `POST /v1/tenants/{id}/token` (§4).
+ *
+ * @internal
+ */
 export interface MintedTenantToken {
   token: string;
   /** Epoch ms. */

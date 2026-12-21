@@ -102,6 +102,17 @@ describe('cloud tenants', () => {
     expect(api.refreshCalls).toEqual([]);
   });
 
+  it('fetches the list on the first read, not when the session loads, and once per sign-in', async () => {
+    const { api, session, tenants } = await setup({ cached: [tenant('tabc')] });
+    api.tenants = [tenant('tabc'), tenant('tdef')];
+    tenants.accountChanged(session.getState());
+    expect(api.listCalls).toEqual([]);
+    expect((await tenants.entries()).map((e) => e.tenant.id)).toEqual(['tabc']);
+    await expect.poll(() => api.listCalls.length).toBe(1);
+    expect((await tenants.entries()).map((e) => e.tenant.id)).toEqual(['tabc', 'tdef']);
+    expect(api.listCalls).toHaveLength(1);
+  });
+
   it('lists tenants with the account bearer and caches the list', async () => {
     const { api, tenants, cache } = await setup();
     api.tenants = [tenant('tabc', { role: 'admin' }), tenant('tdef', { status: 'suspended' })];

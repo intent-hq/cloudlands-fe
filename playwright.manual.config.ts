@@ -8,6 +8,7 @@ export default defineConfig({
     '**/current-main-baseline.spec.ts',
     '**/electron-browser-lifetime.spec.ts',
     '**/electron-cloud-account.spec.ts',
+    '**/electron-cloud-tenants.spec.ts',
     '**/electron-intent-apps.spec.ts',
     '**/electron-passkeys.spec.ts',
   ],

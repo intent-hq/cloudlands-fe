@@ -30,7 +30,11 @@ const { WebSocket: NodeWebSocket } = nodeRequire('ws') as {
   WebSocket: typeof import('ws').WebSocket;
 };
 
-/** The WebSocket close code the router and server use for a revocation. */
+/**
+ * The WebSocket close code the router and server use for a revocation.
+ *
+ * @internal
+ */
 export const REVOCATION_CLOSE_CODE = 1008;
 
 /** Bound on one connect attempt: token mint plus TLS and upgrade. */

@@ -22,7 +22,7 @@ import { AccountApiError, type AccountApi } from './account-api';
 import { SignedOutError, type AccountSession } from './account-session';
 
 /** Connection ids of cloud tenants: `cloud:<tenant id>`. */
-export const CLOUD_CONNECTION_PREFIX = 'cloud:';
+const CLOUD_CONNECTION_PREFIX = 'cloud:';
 
 /** Mint a new tenant token before a connect when the held one has less than this left (§7). */
 const TENANT_TOKEN_MIN_REMAINING_MS = 60 * 60_000;
@@ -33,6 +33,7 @@ const REVOCATION_RECONNECT_INTERVAL_MS = 60_000;
 /** The production tenant host suffix; only a development account API may name another host. */
 const CLOUD_HOST_SUFFIX = '.cloud.intentapp.dev';
 
+/** @internal */
 export function cloudConnectionId(tenantId: string): string {
   return `${CLOUD_CONNECTION_PREFIX}${tenantId}`;
 }
@@ -80,6 +81,7 @@ export type RevocationOutcome =
   /** The entry now carries this problem; nothing dials until the user or the account acts. */
   | CloudTenantProblem;
 
+/** @internal */
 export interface CloudTenantsChange {
   /** Connection ids that left the list. */
   removed: string[];
@@ -100,16 +102,12 @@ export interface CloudTenantCache {
 export interface CloudTenants {
   /** Entries while the Labs switch is on; `[]` while it is off. Loads the cache first. */
   entries(): Promise<CloudTenantEntry[]>;
-  /** Same as {@link entries} without waiting for the cache (empty until it is loaded). */
-  entriesNow(): CloudTenantEntry[];
   /** Fetch the list from the account API. */
   refresh(): Promise<'ok' | 'signed-out' | 'failed'>;
   /** A tenant token for one connect; rejects with {@link CloudAccessError} when there is none. */
   getToken(tenantId: string, options: { force: boolean }): Promise<string>;
   /** The server closed a socket with `1008`. */
   handleRevoked(tenantId: string): Promise<RevocationOutcome>;
-  /** The user asked to connect again: clear a problem that only they could clear. */
-  clearProblem(tenantId: string): void;
   /** The account state changed (main subscribes this to the session). */
   accountChanged(state: CloudAccountState): void;
   /** The Labs switch turned off: forget tokens; entries read as empty. */
@@ -121,6 +119,8 @@ export interface CloudTenants {
  * Where a tenant is dialed. Production accepts only `<id>.cloud.intentapp.dev`
  * on 443, so a bad account API answer cannot send a tenant token elsewhere; a
  * development account API (`INTENT_ACCOUNTS_URL`) may name `host[:port]`.
+ *
+ * @internal
  */
 export function tenantDialTarget(
   tenant: CloudTenant,
@@ -159,6 +159,12 @@ export function createCloudTenants(deps: {
   const minting = new Map<string, Promise<string>>();
   const lastRevocationReconnect = new Map<string, number>();
   let signedOut = session.getState().status !== 'signed-in';
+  /**
+   * The list is fetched when someone reads it, not when the session loads:
+   * restoring a session makes no request (A5a), and a read after start or
+   * after signing in fetches it once.
+   */
+  let stale = true;
 
   function emit(change: CloudTenantsChange): void {
     for (const listener of listeners) {
@@ -271,11 +277,13 @@ export function createCloudTenants(deps: {
   const service: CloudTenants = {
     async entries() {
       if (!deps.enabled()) return [];
+      if (stale && !signedOut) {
+        stale = false;
+        void service.refresh();
+      }
       await load();
       return currentEntries();
     },
-
-    entriesNow: currentEntries,
 
     async refresh() {
       if (!deps.enabled()) return 'failed';
@@ -339,13 +347,6 @@ export function createCloudTenants(deps: {
       return 'access-removed';
     },
 
-    clearProblem(tenantId) {
-      if (problems.get(tenantId) === 'access-removed') {
-        problems.delete(tenantId);
-        emit({ removed: [], reconnect: [] });
-      }
-    },
-
     accountChanged(state) {
       const wasSignedOut = signedOut;
       signedOut = state.status !== 'signed-in';
@@ -356,10 +357,11 @@ export function createCloudTenants(deps: {
         return;
       }
       if (!wasSignedOut) return;
-      // Signed in (again): every listed tenant may connect; the list may have changed.
+      // Signed in (again): every listed tenant may connect; the list may have
+      // changed, so the next read fetches it.
+      stale = true;
       const reconnect = tenants.map((t) => cloudConnectionId(t.id));
       emit({ removed: [], reconnect });
-      void service.refresh();
     },
 
     disabled() {

@@ -4,6 +4,7 @@
 
 import { store } from '../../store';
 import { getItem, getItems } from '@themislib/themis/utils/collections/collection-utils';
+import { isCloudConnectionId } from '$shared/types/connections';
 import type {
   ConnectionHostCertWarning,
   ConnectionOpenStatus,
@@ -77,6 +78,15 @@ export const selectConnectionsLoaded = store.createSelector(
 export const selectConnectionOpenStatus = store.createSelector(
   (state, id: string): ConnectionOpenStatus =>
     getItem(state.connections.connections, id)?.status ?? 'not-open',
+);
+
+/**
+ * Whether this renderer's backend is a cloud tenant (Labs: Intent account).
+ * Pairing a phone, invites and sharing the host do not apply to it: the
+ * account API owns who can open a tenant.
+ */
+export const selectCurrentConnectionIsCloud = store.createSelector((state) =>
+  isCloudConnectionId(state.connections.windowBackendId),
 );
 
 /** id of the backend bound to this renderer window. */
