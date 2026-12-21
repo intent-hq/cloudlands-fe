@@ -52,3 +52,36 @@ export interface CloudAccountSnapshot {
   labEnabled: boolean;
   account: CloudAccountState;
 }
+
+/** `cloud-account:tenant-removed` payload: a cloud tenant this user can no longer open. */
+export interface CloudTenantRemovedEvent {
+  name: string;
+}
+
+/** A tenant's role for the signed-in user (docs/protocol/cloud-accounts.md §4). */
+export type CloudTenantRole = 'admin' | 'member';
+
+/** `status` of a `<tenant>` from the account API. Only `active` tenants accept connections. */
+export type CloudTenantStatus = 'provisioning' | 'active' | 'suspended';
+
+/** One cloud tenant the signed-in user can open (`GET /v1/tenants`). */
+export interface CloudTenant {
+  id: string;
+  orgId: string;
+  name: string;
+  status: CloudTenantStatus;
+  /** `<id>.cloud.intentapp.dev`; with a development account API, may carry `:port`. */
+  host: string;
+  role: CloudTenantRole;
+}
+
+/**
+ * Why a cloud tenant in the machine rail cannot connect now. Absent while it
+ * can. Set on its connection record (`ConnectionRecord.cloud.problem`).
+ *  - `signed-out`: the Intent account is signed out; signing in reconnects it.
+ *  - `unavailable`: the tenant is provisioning or suspended (`tenant_unavailable`).
+ *  - `access-removed`: the server closed the connection for a revocation and
+ *    the tenant is still listed (for example, a role change failed to settle);
+ *    the user reconnects by hand.
+ */
+export type CloudTenantProblem = 'signed-out' | 'unavailable' | 'access-removed';

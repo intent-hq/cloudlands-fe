@@ -335,6 +335,8 @@ export const IPC_CHANNELS = {
     CANCEL_SIGN_IN: forwarded('cloud-account:cancel-sign-in', cloudAccountOff),
     SIGN_OUT: forwarded('cloud-account:sign-out', cloudAccountOff),
     CHANGED: 'cloud-account:changed',
+    /** Main → the shown renderer of each window: a cloud tenant left the list (access ended). */
+    TENANT_REMOVED: 'cloud-account:tenant-removed',
   },
   PROVIDER_AUTH_FLOW: {
     /** Renderer → main: bind local loopback OAuth callback relay for a remote daemon. */
@@ -1633,6 +1635,7 @@ export const EVENT_CHANNELS = [
   'recent-agents:changed',
   'intent-apps:changed',
   'cloud-account:changed',
+  'cloud-account:tenant-removed',
   'intent-apps:open-launcher',
   'recent-agents:page-key',
   'machine-rail:toast',

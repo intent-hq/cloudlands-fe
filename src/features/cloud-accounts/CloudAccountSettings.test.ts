@@ -64,4 +64,32 @@ describe('CloudAccountSettings', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(handlers.onSignOut).toHaveBeenCalledOnce();
   });
+
+  it('signed in: lists cloud hosts with their role and state', () => {
+    render(CloudAccountSettings, {
+      props: {
+        account: { status: 'signed-in', user: USER },
+        tenants: [
+          { id: 'cloud:tacme', name: 'Acme', role: 'admin', problem: null },
+          { id: 'cloud:told', name: 'Old', role: 'member', problem: 'unavailable' },
+        ],
+        signingOut: false,
+        onSignIn: vi.fn(),
+        onCancel: vi.fn(),
+        onSignOut: vi.fn(),
+      },
+    });
+    const rows = screen.getAllByTestId('cloud-account-tenant');
+    expect(rows.map((row) => row.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+      'Acme Admin',
+      'Old (unavailable) Member',
+    ]);
+  });
+
+  it('signed in with no cloud hosts: says so', () => {
+    show({ status: 'signed-in', user: USER });
+    expect(screen.getByTestId('cloud-account-tenants').textContent).toContain(
+      'No cloud hosts yet.',
+    );
+  });
 });

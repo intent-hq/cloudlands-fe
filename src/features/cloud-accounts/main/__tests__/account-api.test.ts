@@ -129,6 +129,85 @@ describe('account API client', () => {
     await expect(partial.refresh('r')).rejects.toBeInstanceOf(AccountNetworkError);
   });
 
+  it('lists tenants from the wrapped answer and skips malformed entries', async () => {
+    const { calls, fetch } = recordingFetch(200, {
+      tenants: [
+        {
+          id: 'tabc',
+          org_id: 'o1',
+          name: 'Acme',
+          status: 'active',
+          host: 'tabc.cloud.intentapp.dev',
+          role: 'admin',
+        },
+        { id: 'tbad', name: 'No host', status: 'active', role: 'member' },
+        {
+          id: 'tx',
+          org_id: 'o1',
+          name: 'X',
+          status: 'weird',
+          host: 'tx.cloud.intentapp.dev',
+          role: 'member',
+        },
+      ],
+    });
+    const api = createAccountApi({ baseUrl: 'https://accounts.test', fetch });
+    const tenants = await api.listTenants('eyJ.access');
+    expect(calls[0].url).toBe('https://accounts.test/v1/tenants');
+    expect(calls[0].init.method).toBe('GET');
+    expect(calls[0].init.headers).toMatchObject({ Authorization: 'Bearer eyJ.access' });
+    expect(tenants).toEqual([
+      {
+        id: 'tabc',
+        orgId: 'o1',
+        name: 'Acme',
+        status: 'active',
+        host: 'tabc.cloud.intentapp.dev',
+        role: 'admin',
+      },
+    ]);
+  });
+
+  it('refuses a bare array where the wrapped tenant list belongs', async () => {
+    const api = createAccountApi({
+      baseUrl: 'https://accounts.test',
+      fetch: recordingFetch(200, []).fetch,
+    });
+    await expect(api.listTenants('a')).rejects.toBeInstanceOf(AccountNetworkError);
+  });
+
+  it('mints a tenant token with the account bearer', async () => {
+    const { calls, fetch } = recordingFetch(200, {
+      access_token: 'eyJ.tenant',
+      expires_at: '2026-12-21T11:00:00Z',
+      tenant: {
+        id: 'tabc',
+        org_id: 'o1',
+        name: 'Acme',
+        status: 'active',
+        host: 'tabc.cloud.intentapp.dev',
+        role: 'member',
+      },
+    });
+    const api = createAccountApi({ baseUrl: 'https://accounts.test', fetch });
+    const minted = await api.mintTenantToken('eyJ.access', 'tabc');
+    expect(calls[0].url).toBe('https://accounts.test/v1/tenants/tabc/token');
+    expect(calls[0].init.method).toBe('POST');
+    expect(calls[0].init.headers).toMatchObject({ Authorization: 'Bearer eyJ.access' });
+    expect(minted).toEqual({
+      token: 'eyJ.tenant',
+      expiresAt: Date.parse('2026-12-21T11:00:00Z'),
+      tenant: expect.objectContaining({ id: 'tabc', role: 'member' }),
+    });
+  });
+
+  it('escapes the tenant id in the mint path', async () => {
+    const { calls, fetch } = recordingFetch(403, { error: 'forbidden', error_description: '' });
+    const api = createAccountApi({ baseUrl: 'https://accounts.test', fetch });
+    await expect(api.mintTenantToken('a', '../me')).rejects.toMatchObject({ code: 'forbidden' });
+    expect(calls[0].url).toBe('https://accounts.test/v1/tenants/..%2Fme/token');
+  });
+
   it('reads INTENT_ACCOUNTS_URL for development', () => {
     expect(resolveAccountsBaseUrl({})).toBe('https://accounts.intentapp.dev');
     expect(resolveAccountsBaseUrl({ INTENT_ACCOUNTS_URL: 'http://127.0.0.1:8080/' })).toBe(

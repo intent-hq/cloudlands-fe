@@ -128,6 +128,7 @@ vi.mock('../json-rpc-client', () => {
     getStartupState(): unknown {
       return null;
     }
+    retryNow = vi.fn(() => true);
   }
   return { JsonRpcClient: FakeJsonRpcClient };
 });
@@ -7611,5 +7612,150 @@ describe('startup status IPC ownership', () => {
       }),
     ]);
     expect(statusPayloads(remoteSend)).toEqual([]);
+  });
+});
+
+describe('cloud tenants (Labs: Intent account)', () => {
+  const CLOUD_RECORD = {
+    id: 'cloud:tabc',
+    label: 'Acme',
+    accent: 'violet' as const,
+    detectedDeviceKind: 'cloudVm' as const,
+    host: 'tabc.cloud.intentapp.dev',
+    hosts: ['tabc.cloud.intentapp.dev'],
+    port: 443,
+    fingerprint: null,
+    syncExcluded: true,
+    detectHosts: false,
+    daemonMode: 'regular' as const,
+    cloud: { tenantId: 'tabc', role: 'member' as const, problem: null },
+    isLocal: false,
+  };
+
+  async function withProvider() {
+    const registry = await import('../cloud-tenant-registry');
+    const getToken = vi.fn(async () => 'tenant-jwt');
+    const provider = {
+      list: vi.fn(async () => [CLOUD_RECORD]),
+      resolve: vi.fn(async (id: string) =>
+        id === CLOUD_RECORD.id
+          ? {
+              host: CLOUD_RECORD.host,
+              port: 443,
+              record: CLOUD_RECORD,
+              dial: { tenantId: 'tabc', getToken },
+            }
+          : null,
+      ),
+      revoked: vi.fn(
+        async (): Promise<import('../cloud-tenant-registry').CloudRevocationOutcome | null> =>
+          'reconnect',
+      ),
+    };
+    registry.setCloudTenantProvider(provider);
+    return { registry, provider, getToken };
+  }
+
+  it('lists cloud tenants beside saved machines without touching the store or sync', async () => {
+    const { mod } = await loadModule();
+    await withProvider();
+    mod.registerBackendHandlers();
+    const { remoteSender } = installBackendWindows();
+    const result = (await findHandler('connections:list')!(
+      { sender: remoteSender },
+      undefined,
+    )) as ConnectionsListResult;
+    const cloud = result.connections.find((c) => c.id === 'cloud:tabc');
+    expect(cloud).toMatchObject({ cloud: { tenantId: 'tabc' }, fingerprint: null });
+    expect(cloud?.displayOnly).toBeUndefined();
+    expect(store.add).not.toHaveBeenCalled();
+    expect(store.forget).not.toHaveBeenCalled();
+    expect(await mod.listMachineRailCandidateIds()).toContain('cloud:tabc');
+    expect(await mod.listSavedMachineIds()).toContain('cloud:tabc');
+  });
+
+  it('dials a cloud tenant with its minted token and no stored token or pin', async () => {
+    const { mod } = await loadModule();
+    const { provider } = await withProvider();
+    const { config } = await mod.buildConfigForConnection('cloud:tabc');
+    expect(config).toMatchObject({
+      transport: 'wss',
+      host: 'tabc.cloud.intentapp.dev',
+      port: 443,
+      cloud: { tenantId: 'tabc' },
+    });
+    expect(config.token).toBeUndefined();
+    expect(config.fingerprint).toBeUndefined();
+    expect(store.getDecryptedToken).not.toHaveBeenCalled();
+    expect(provider.resolve).toHaveBeenCalledWith('cloud:tabc');
+    await expect(mod.buildConfigForConnection('cloud:tgone')).rejects.toThrow(
+      /unknown or incomplete/i,
+    );
+  });
+
+  it('lists no cloud tenant while no provider is registered (Labs switch off)', async () => {
+    const { mod } = await loadModule();
+    const registry = await import('../cloud-tenant-registry');
+    registry.setCloudTenantProvider(null);
+    expect(await mod.listMachineRailCandidateIds()).not.toContain('cloud:tabc');
+    await expect(mod.buildConfigForConnection('cloud:tabc')).rejects.toThrow();
+  });
+
+  it('after a 1008 asks the account what changed, and dials again when still listed', async () => {
+    const { mod } = await loadModule();
+    const { provider } = await withProvider();
+    const { CloudAccessError } = await import('../cloud-tenant-socket');
+    const pooled = (await mod.connectBackendClient('cloud:tabc')) as unknown as {
+      emit(event: string, arg: unknown): void;
+      retryNow: ReturnType<typeof vi.fn>;
+    };
+    pooled.emit('error', new CloudAccessError('revoked', 'tabc'));
+    await vi.waitFor(() => expect(provider.revoked).toHaveBeenCalledWith('cloud:tabc'));
+    await vi.waitFor(() => expect(pooled.retryNow).toHaveBeenCalledTimes(1));
+  });
+
+  it('after a 1008 that ended access, does not dial again', async () => {
+    const { mod } = await loadModule();
+    const { provider } = await withProvider();
+    provider.revoked.mockResolvedValue('access-removed');
+    const { CloudAccessError } = await import('../cloud-tenant-socket');
+    const pooled = (await mod.connectBackendClient('cloud:tabc')) as unknown as {
+      emit(event: string, arg: unknown): void;
+      retryNow: ReturnType<typeof vi.fn>;
+    };
+    pooled.emit('error', new CloudAccessError('revoked', 'tabc'));
+    await vi.waitFor(() => expect(provider.revoked).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(pooled.retryNow).not.toHaveBeenCalled();
+  });
+
+  it('closes and drops a tenant that left the list, and tells each window once', async () => {
+    const { mod, closeForBackend, ensureLocalWindowBeforeClose } = await loadModule();
+    const { registry } = await withProvider();
+    mod.registerBackendHandlers();
+    await mod.connectBackendClient('cloud:tabc');
+    const send = installWindow('cloud:tabc');
+    lifecycle.events = [];
+    registry.emitCloudTenantsChanged({
+      removed: ['cloud:tabc'],
+      reconnect: [],
+      accessEnded: ['Acme'],
+    });
+    await vi.waitFor(() => expect(closeForBackend).toHaveBeenCalledWith('cloud:tabc'));
+    expect(ensureLocalWindowBeforeClose).toHaveBeenCalledWith('cloud:tabc');
+    expect(lifecycle.events.map((e) => e.type)).toContain('dispose');
+    expect(mod.getBackendClientForConnection('cloud:tabc')).toBeUndefined();
+    expect(send).toHaveBeenCalledWith('cloud-account:tenant-removed', { name: 'Acme' });
+  });
+
+  it('dials tenants again when the account signs back in', async () => {
+    const { mod } = await loadModule();
+    const { registry } = await withProvider();
+    mod.registerBackendHandlers();
+    const pooled = (await mod.connectBackendClient('cloud:tabc')) as unknown as {
+      retryNow: ReturnType<typeof vi.fn>;
+    };
+    registry.emitCloudTenantsChanged({ removed: [], reconnect: ['cloud:tabc'] });
+    expect(pooled.retryNow).toHaveBeenCalledTimes(1);
   });
 });

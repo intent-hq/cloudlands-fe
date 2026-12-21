@@ -24,6 +24,7 @@ import type {
 } from './connections-types';
 import { initialState, connectionsReducer, protocolMismatchReceived } from './connections-slice';
 import {
+  selectCloudTenantConnections,
   selectConnections,
   selectRemoteConnections,
   selectConnectionOpenStatus,
@@ -63,6 +64,16 @@ const REMOTE: ConnectionRecord = {
   status: 'connected',
 };
 
+const CLOUD: ConnectionRecord = {
+  id: 'cloud:tabc',
+  label: 'Acme',
+  host: 'tabc.cloud.intentapp.dev',
+  port: 443,
+  fingerprint: null,
+  isLocal: false,
+  cloud: { tenantId: 'tabc', role: 'member', problem: null },
+};
+
 function stateWith(overrides: Partial<ConnectionsState>): StoreState {
   const connections = Array.isArray(overrides.connections)
     ? createCollection<ConnectionRecord, 'id'>('id', overrides.connections)
@@ -87,6 +98,13 @@ describe('connections selectors', () => {
     expect(selectConnectionStatus.select(state)).toBe('error');
     expect(selectConnectionError.select(state)).toBe('boom');
     expect(selectConnectionCertMismatch.select(state)).toBeNull();
+  });
+
+  it('keeps cloud tenants out of the saved machine lists and lists them on their own', () => {
+    const state = stateWith({ connections: [LOCAL, REMOTE, CLOUD] });
+    expect(selectConnections.select(state)).toEqual([LOCAL, REMOTE]);
+    expect(selectRemoteConnections.select(state)).toEqual([REMOTE]);
+    expect(selectCloudTenantConnections.select(state)).toEqual([CLOUD]);
   });
 
   it('selects remote machines and their transient open state', () => {

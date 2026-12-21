@@ -72,6 +72,7 @@
   import LabsSettings from '$lib/components/settings/LabsSettings.svelte';
   import CloudAccountSettings from '$features/cloud-accounts/CloudAccountSettings.svelte';
   import { selectCloudAccount } from '$store/renderer/slices/cloud-account/cloud-account-selectors';
+  import { selectCloudTenantConnections } from '$store/renderer/slices/connections/connections-selectors';
   import {
     cloudAccountSignInCancelled,
     cloudAccountSignInRequested,
@@ -285,6 +286,7 @@
 
   // Intent account sign-in: shown only with Settings → Labs → Intent account on.
   const cloudAccount$ = selectCloudAccount();
+  const cloudTenants$ = selectCloudTenantConnections();
 
   // Check if we're in development mode
   const isDevMode = import.meta.env.DEV;
@@ -712,6 +714,11 @@
     <div id="cloud-account" data-highlight-id="cloud-account" use:highlightTarget>
       <CloudAccountSettings
         account={$cloudAccount$.account}
+        tenants={$cloudTenants$.flatMap((c) =>
+          c.cloud
+            ? [{ id: c.id, name: c.label, role: c.cloud.role, problem: c.cloud.problem }]
+            : [],
+        )}
         signingOut={$cloudAccount$.signingOut}
         onSignIn={(provider) => appStore.dispatch(cloudAccountSignInRequested(provider))}
         onCancel={() => appStore.dispatch(cloudAccountSignInCancelled())}
