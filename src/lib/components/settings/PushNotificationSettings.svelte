@@ -12,7 +12,11 @@
     selectSettingsFormError,
   } from '$store/renderer/slices/settings-events/settings-events-selectors';
   import { pushSettingsRequested } from '$store/renderer/slices/push-settings/push-settings-slice';
-  import { SettingsForm, defineSettings } from '$lib/components/patterns/settings';
+  import {
+    SETTINGS_WELL_CLASS,
+    SettingsForm,
+    defineSettings,
+  } from '$lib/components/patterns/settings';
   import { pushStatusLine } from '$features/settings/push-status-line';
 
   const identity = { formId: crypto.randomUUID(), sessionId: crypto.randomUUID() };
@@ -101,11 +105,7 @@
 </script>
 
 {#if values.supported !== false}
-  <div
-    data-push-settings
-    data-slot="settings-section-content"
-    class="min-w-0 w-full rounded-(--radius-medium) bg-card"
-  >
+  <div data-push-settings class={SETTINGS_WELL_CLASS}>
     <SettingsForm {schema} embedded compact={false} />
   </div>
 {/if}

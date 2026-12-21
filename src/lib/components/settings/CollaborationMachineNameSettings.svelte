@@ -69,6 +69,9 @@
       ]),
     );
   }
+  function commit(value: string) {
+    if (normalizeCollaborationMachineName(value) !== saved) save(value);
+  }
   const schema = $derived(
     defineSettings({
       sections: [
@@ -81,8 +84,6 @@
               kind: 'custom',
               label: m.settings_machineName_title(),
               description: m.settings_machineName_description(),
-              info: m.settings_machineName_info(),
-              class: 'py-0 first:pt-0 last:pb-0',
               disabled: busy || !$form$?.loaded,
               error: !valid
                 ? m.settings_machineName_invalid_error()
@@ -100,7 +101,8 @@
 </script>
 
 {#snippet controls({ labelId, descriptionId, errorId, disabled }: SettingsControlContext)}
-  <div class="flex w-72 max-w-full flex-col gap-2">
+  <div class="flex w-72 max-w-full items-center gap-2">
+    <!-- Saves on Enter or blur; an empty name goes back to the default. -->
     <Input
       value={draft}
       placeholder={fallback}
@@ -111,25 +113,14 @@
         if (current())
           appStore.dispatch(settingsFormDraftChanged(identity, path, event.currentTarget.value));
       }}
+      onkeydown={(event) => {
+        if (event.key === 'Enter') commit(event.currentTarget.value);
+      }}
+      onblur={(event) => commit(event.currentTarget.value)}
     />
-    <div class="flex flex-wrap items-center gap-2">
-      {#if $load$?.status === 'failed'}
-        <Button variant="secondary" size="sm" onclick={load}>{m.settings_mcpServers_retry()}</Button
-        >
-      {:else}
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={disabled || !valid || normalizeCollaborationMachineName(draft) === saved}
-          onclick={() => save(draft)}
-        >
-          {busy ? m.settings_wsApi_port_saving() : m.settings_connections_save()}
-        </Button>
-        <Button variant="ghost" size="sm" disabled={disabled || !saved} onclick={() => save('')}
-          >{m.settings_machineName_reset_label()}</Button
-        >
-      {/if}
-    </div>
+    {#if $load$?.status === 'failed'}
+      <Button variant="secondary" size="sm" onclick={load}>{m.settings_mcpServers_retry()}</Button>
+    {/if}
   </div>
 {/snippet}
 <SettingsForm

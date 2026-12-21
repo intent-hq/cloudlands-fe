@@ -462,14 +462,7 @@
   });
 </script>
 
-<!-- Mobile states mirror Settings' section card gutter (SettingsPage). -->
-<div
-  class={[
-    'bg-background p-4',
-    mobilePage &&
-      '[&_[data-slot=settings-section-content]]:px-5 [&_[data-slot=settings-section-content]]:py-1',
-  ]}
->
+<div class="bg-background p-4">
   {#if mobilePage}<MobileSettings initialAdvancedOpen={advanced} />
   {:else}<DevicesSettings
       initialEditedMachine={editedMachine ?? (expanded ? 'local' : undefined)}

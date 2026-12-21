@@ -1,12 +1,14 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { cn } from '$lib/utils';
+  import { SETTINGS_WELL_CLASS } from './well';
 
   let {
     id,
     title,
     description,
     busy = false,
+    well = false,
     error,
     actions,
     children,
@@ -16,6 +18,8 @@
     title: string;
     description?: string;
     busy?: boolean;
+    /** Rows sit in a bordered well and own their gutter. */
+    well?: boolean;
     error?: string;
     actions?: Snippet;
     children?: Snippet;
@@ -49,10 +53,16 @@
   {#if error}<p id={errorId} class="type-body mt-2 text-danger" role="alert">
       {error}
     </p>{/if}
-  <div
-    data-slot="settings-section-content"
-    class="mt-4 min-w-0 divide-y divide-border rounded-(--radius-medium) bg-card"
-  >
-    {@render children?.()}
-  </div>
+  {#if well}
+    <div data-slot="settings-section-well" class={cn('mt-3', SETTINGS_WELL_CLASS)}>
+      {@render children?.()}
+    </div>
+  {:else}
+    <div
+      data-slot="settings-section-content"
+      class="mt-4 min-w-0 divide-y divide-border rounded-(--radius-medium) bg-card"
+    >
+      {@render children?.()}
+    </div>
+  {/if}
 </section>

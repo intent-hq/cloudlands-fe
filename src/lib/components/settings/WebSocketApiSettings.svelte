@@ -20,9 +20,12 @@
     SettingsDisclosure,
     SettingsFieldRow,
     SettingsForm,
+    SETTINGS_WELL_CLASS,
+    SETTINGS_WELL_GUTTER_CLASS,
     defineSettings,
   } from '$lib/components/patterns/settings';
   import { registerWebsocketCredentials } from '$features/settings/websocket-api-credentials';
+  import { cn } from '$lib/utils';
   import ListenTargetSelector from './ListenTargetSelector.svelte';
   import type { ListenTargetSelection } from './ListenTargetSelector.svelte';
   import { m } from '$shared/paraglide/messages.js';
@@ -66,8 +69,6 @@
     /** Previews: open Advanced on mount. */
     initialAdvancedOpen?: boolean;
   } = $props();
-  const ADVANCED_CARD =
-    'min-w-0 divide-y divide-border rounded-(--radius-medium) bg-card empty:hidden';
 
   const activeConnectionId$ = selectCurrentConnectionId();
   const principalContext$ = selectPrincipalActionContext();
@@ -363,6 +364,7 @@
             mobileOnly && $load$?.status === 'failed'
               ? m.settings_personalDevices_pairing_error()
               : m.settings_wsApi_mobilePairing_description(),
+          well: true,
           entries: [
             {
               kind: 'switch',
@@ -434,101 +436,102 @@
         flush
         muted
       >
-        <!-- Offsets the disclosure content's right padding so cards match the sections above. -->
-        <div class="-mr-2 space-y-6 pt-1">
-          <div data-slot="settings-section-content" class={ADVANCED_CARD}>
-            {#if enabled && tunnelSupported}
-              <!-- Tailcat tunnel toggle: drives server.tunnel.enabled. Absent on
+        <!-- Offsets the disclosure content's right padding so the well matches the sections above. -->
+        <div class={cn('-mr-2 mt-1', SETTINGS_WELL_CLASS)} data-advanced-well>
+          {#if enabled && tunnelSupported}
+            <!-- Tailcat tunnel toggle: drives server.tunnel.enabled. Absent on
              old daemons predating the server.tunnel.* settings. -->
-              {#snippet tunnelDescription()}
-                {m.settings_tunnel_enable_description()}{' '}<Button
-                  variant="link"
-                  size="sm"
-                  href="https://github.com/tailscale/tailcat"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="h-auto px-0">{m.settings_tunnel_github_link()}</Button
-                >
+            {#snippet tunnelDescription()}
+              {m.settings_tunnel_enable_description()}{' '}<Button
+                variant="link"
+                size="sm"
+                href="https://github.com/tailscale/tailcat"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="h-auto px-0">{m.settings_tunnel_github_link()}</Button
+              >
+            {/snippet}
+            <SettingsFieldRow
+              id="websocket-tunnel"
+              label={m.settings_tunnel_enable_label()}
+              descriptionContent={tunnelDescription}
+              disabled={toggleBusy || listenSaving}
+            >
+              {#snippet control({ labelId, descriptionId })}
+                <Switch
+                  checked={tunnelEnabled}
+                  onCheckedChange={handleTunnelToggle}
+                  disabled={toggleBusy || listenSaving}
+                  ariaLabelledby={labelId}
+                  ariaDescribedby={descriptionId}
+                />
               {/snippet}
-              <SettingsFieldRow
-                id="websocket-tunnel"
-                label={m.settings_tunnel_enable_label()}
-                descriptionContent={tunnelDescription}
-                disabled={toggleBusy || listenSaving}
-              >
-                {#snippet control({ labelId, descriptionId })}
-                  <Switch
-                    checked={tunnelEnabled}
-                    onCheckedChange={handleTunnelToggle}
-                    disabled={toggleBusy || listenSaving}
-                    ariaLabelledby={labelId}
-                    ariaDescribedby={descriptionId}
-                  />
-                {/snippet}
-              </SettingsFieldRow>
-            {/if}
+            </SettingsFieldRow>
+          {/if}
 
-            <!-- Publish or remove this backend in iCloud Keychain (local + macOS
+          <!-- Publish or remove this backend in iCloud Keychain (local + macOS
              + sync on; re-publish clears suppression, remove latches it) -->
-            {#if enabled && publishStateLoaded && syncSupported && syncEnabled}
-              <SettingsFieldRow
-                id="websocket-publish-self"
-                label={selfPublished
-                  ? m.settings_wsApi_unpublishSelf_label()
-                  : m.settings_wsApi_publishSelf_label()}
-                description={selfPublished
-                  ? m.settings_wsApi_unpublishSelf_description()
-                  : m.settings_wsApi_publishSelf_description()}
-                disabled={toggleBusy || loading}
-              >
-                {#snippet control()}
-                  {#if selfPublished}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onclick={handleUnpublishButton}
-                      disabled={toggleBusy || loading}
-                    >
-                      {m.settings_wsApi_unpublishSelf_button_label()}
-                    </Button>
-                  {:else}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onclick={handlePublishButton}
-                      disabled={toggleBusy || loading}
-                    >
-                      {publishSuppressed
-                        ? m.settings_wsApi_publishSelf_republish_label()
-                        : m.settings_wsApi_publishSelf_button_label()}
-                    </Button>
-                  {/if}
-                {/snippet}
-              </SettingsFieldRow>
-            {/if}
-            {@render children?.()}
-            {#if enabled && bindAddressSupported}
-              <ListenTargetSelector
-                availableIps={availableIps ?? localIps}
-                selectedIps={tunnelOnly ? [] : bindIps}
-                tunnelSelected={tunnelEnabled}
-                saving={toggleBusy || listenSaving}
-                onchange={handleListenTargetChange}
-              />
-            {/if}
+          {#if enabled && publishStateLoaded && syncSupported && syncEnabled}
+            <SettingsFieldRow
+              id="websocket-publish-self"
+              label={selfPublished
+                ? m.settings_wsApi_unpublishSelf_label()
+                : m.settings_wsApi_publishSelf_label()}
+              description={selfPublished
+                ? m.settings_wsApi_unpublishSelf_description()
+                : m.settings_wsApi_publishSelf_description()}
+              disabled={toggleBusy || loading}
+            >
+              {#snippet control()}
+                {#if selfPublished}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onclick={handleUnpublishButton}
+                    disabled={toggleBusy || loading}
+                  >
+                    {m.settings_wsApi_unpublishSelf_button_label()}
+                  </Button>
+                {:else}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onclick={handlePublishButton}
+                    disabled={toggleBusy || loading}
+                  >
+                    {publishSuppressed
+                      ? m.settings_wsApi_publishSelf_republish_label()
+                      : m.settings_wsApi_publishSelf_button_label()}
+                  </Button>
+                {/if}
+              {/snippet}
+            </SettingsFieldRow>
+          {/if}
+          {@render children?.()}
+          {#if enabled && bindAddressSupported}
+            <ListenTargetSelector
+              availableIps={availableIps ?? localIps}
+              selectedIps={tunnelOnly ? [] : bindIps}
+              tunnelSelected={tunnelEnabled}
+              saving={toggleBusy || listenSaving}
+              onchange={handleListenTargetChange}
+            />
+          {/if}
 
-            <!-- Port remains configurable even while remote access is disabled. -->
-            {#if !enabled}
-              {@render portRow()}
-            {/if}
-          </div>
+          <!-- Port remains configurable even while remote access is disabled. -->
+          {#if !enabled}
+            {@render portRow()}
+          {/if}
 
           {#if enabled}
-            <section class="space-y-3" aria-labelledby="connection-details-heading">
-              <h3 id="connection-details-heading" class="type-body font-medium text-foreground">
+            <section aria-labelledby="connection-details-heading">
+              <h3
+                id="connection-details-heading"
+                class="px-4 pt-4 pb-1 type-caption font-medium text-muted-foreground sm:px-5"
+              >
                 {m.settings_wsApi_connectionDetails_label()}
               </h3>
-              <div data-slot="settings-section-content" class={ADVANCED_CARD}>
+              <div class="divide-y divide-border">
                 <!-- This daemon's own tailcat tunnel address (copyable) — shown only
                  while the tunnel is on and the daemon reports one. -->
                 {#if tunnelSupported && tunnelEnabled && tcAddress}
@@ -651,7 +654,7 @@
 {/snippet}
 
 {#snippet pairingControls({ disabled }: { disabled: boolean })}
-  <div class:opacity-50={!enabled}>
+  <div class={cn(SETTINGS_WELL_GUTTER_CLASS, 'py-3')} class:opacity-50={!enabled}>
     {#if !enabled}
       <p class="mb-3 type-body text-muted-foreground">
         {m.settings_devices_mobileDisabled_description()}

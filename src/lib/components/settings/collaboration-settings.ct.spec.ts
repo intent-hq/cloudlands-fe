@@ -53,7 +53,10 @@ test('host roster and joined host retain their own identities', async ({ mount, 
   await expect(page.getByTestId('hosted-workspace-roster')).toContainText('Design system');
   await expect(page.getByTestId('hosted-workspace-roster')).toContainText('Jules Martin');
   await expect(page.getByTestId('guest-sessions-instances')).toContainText('taylor-work');
-  await expect(page.getByRole('button', { name: 'Remove all guests', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Actions for Design system', exact: true }).click();
+  await expect(
+    page.getByRole('menuitem', { name: 'Remove all guests', exact: true }),
+  ).toBeVisible();
 });
 
 for (const width of [390, 1100]) {
@@ -74,7 +77,14 @@ for (const width of [390, 1100]) {
     await expect(users).toContainText('Casey Morgan');
     await expect(users.getByText('Online', { exact: true })).toBeVisible();
     await expect(users.getByText('Offline', { exact: true })).toBeVisible();
-    await expect(users.getByRole('button', { name: 'Copy link', exact: true })).toBeVisible();
+    await users
+      .getByRole('listitem')
+      .filter({ hasText: 'Invited' })
+      .getByRole('button', { name: /^Actions for / })
+      .click();
+    await expect(page.getByRole('menuitem', { name: 'Copy link', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
     const instances = page.getByRole('region', {
       name: m.collaboration_lists_joinedInstances_title(),
       exact: true,
@@ -82,16 +92,25 @@ for (const width of [390, 1100]) {
     await expect(instances.locator('[data-session-id]')).toHaveCount(1);
     await expect(instances).toContainText('Studio host');
     await expect(instances.getByTestId('guest-session-workspaces')).toHaveCount(0);
+    await instances.getByRole('button', { name: /^Actions for / }).click();
     await expect(
-      instances.getByRole('button', {
+      page.getByRole('menuitem', {
         name: m.collaboration_lists_leaveInstance_label(),
         exact: true,
       }),
     ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(page.getByText('Ordinary private work', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Pending workspace invitation', { exact: true })).toBeVisible();
-    await expect(page.getByText('Pending invitations: 1', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Manage sharing', exact: true })).toBeVisible();
+    await expect(
+      page.getByText(m.collaboration_lists_pending_label({ count: '1' }), { exact: true }),
+    ).toBeVisible();
+    await page
+      .getByRole('button', { name: 'Actions for Pending workspace invitation', exact: true })
+      .click();
+    await expect(page.getByRole('menuitem', { name: 'Manage sharing', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(page.getByText('Guests 0/10', { exact: true })).toHaveCount(0);
     await expect(page.getByText('No items', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Direct shared project', { exact: true })).toBeVisible();
@@ -101,7 +120,7 @@ for (const width of [390, 1100]) {
   });
 }
 
-test('machine name can be saved and reset with the keyboard on a narrow settings page', async ({
+test('machine name saves on Enter and resets when cleared on a narrow settings page', async ({
   mount,
   page,
 }) => {
@@ -112,16 +131,11 @@ test('machine name can be saved and reset with the keyboard on a narrow settings
   const input = page.getByRole('textbox', { name: 'Machine name', exact: true });
   await expect(input).toBeEnabled();
   await input.fill('  Design studio  ');
-  const save = page.getByRole('button', { name: 'Save', exact: true });
-  await expect(save).toBeEnabled();
-  await page.keyboard.press('Tab');
-  await expect(save).toBeFocused();
-  await page.keyboard.press('Enter');
+  await input.press('Enter');
   await expect(input).toHaveValue('Design studio');
-  const reset = page.getByRole('button', { name: 'Use default name', exact: true });
-  await expect(reset).toBeEnabled();
-  await reset.focus();
-  await page.keyboard.press('Enter');
+  await input.fill('');
+  await page.keyboard.press('Tab');
+  await expect(input).not.toBeFocused();
   await expect(input).toHaveValue('');
   await expect(input).toHaveAttribute('placeholder', 'Studio');
   expect(

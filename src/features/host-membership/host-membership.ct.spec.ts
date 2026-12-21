@@ -62,7 +62,7 @@ for (const width of [390, 960]) {
     await page.setViewportSize({ width, height: 900 });
     await mount(Harness, { hooksConfig: { mockBackend } });
     await expect(page.getByText('Local owner', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: /^Actions for / })).toHaveCount(2);
     await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0);
     const roster = page.getByRole('list', {
       name: m.collaboration_host_members_title(),
@@ -75,11 +75,17 @@ for (const width of [390, 960]) {
     await expect(roster.getByText('Offline', { exact: true })).toBeVisible();
     await expect(roster.getByText(/Invited/)).toBeVisible();
     await expect(roster.locator('[data-presence-avatar]')).toHaveCount(3);
-    const copy = roster.getByRole('button', { name: 'Copy link', exact: true });
-    await copy.focus();
-    await expect(copy).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(roster.getByRole('button', { name: 'Revoke', exact: true })).toBeFocused();
+    const inviteActions = roster
+      .getByRole('listitem')
+      .filter({ hasText: 'Invited' })
+      .getByRole('button', { name: /^Actions for / });
+    await inviteActions.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menuitem', { name: 'Copy link', exact: true })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('menuitem', { name: 'Revoke', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
     if (process.env.COLLABORATION_CAPTURE_DIR) {
       await mkdir(process.env.COLLABORATION_CAPTURE_DIR, { recursive: true });
       for (const theme of ['light', 'dark']) {
@@ -94,7 +100,8 @@ for (const width of [390, 960]) {
       }
       await page.evaluate(() => document.documentElement.classList.remove('dark'));
     }
-    await expect(roster).toContainText('Host member · @sam · GitLab (forge.example:8443)');
+    await expect(roster).toContainText('Host member');
+    await expect(roster).not.toContainText('forge.example');
     await expect(roster).not.toContainText('gitlab@');
     await expect(roster).not.toContainText('42');
     await expect(page.getByRole('textbox', { name: 'Account username' })).toHaveCount(0);
@@ -226,7 +233,13 @@ for (const [action, width] of [
         },
       },
     });
-    await page.getByRole('button', { name: action, exact: true }).click();
+    await page
+      .getByRole('list', { name: m.collaboration_host_members_title() })
+      .getByRole('listitem')
+      .filter({ hasText: action === 'Remove' ? 'Host member' : 'Invited' })
+      .getByRole('button', { name: /^Actions for / })
+      .click();
+    await page.getByRole('menuitem', { name: action, exact: true }).click();
     const dialog = page.getByRole('dialog');
     const confirm = dialog.getByRole('button', { name: action, exact: true });
     await expect(confirm).toBeEnabled();

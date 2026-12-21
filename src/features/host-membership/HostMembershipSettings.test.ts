@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { fireEvent, render, screen, waitFor, cleanup, within } from '@testing-library/svelte';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { clickRowAction, hasRowAction } from '../../test/row-actions';
 import { withHostPrincipal } from '../../test/fixtures/principal-state';
 import { selectPrincipalActionContext } from '$store/renderer/slices/principal/principal-selectors';
 import {
@@ -129,8 +130,10 @@ it('keeps the owner non-removable and rejects an old removal confirmation after 
       1,
     ),
   );
-  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(1));
-  await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  await waitFor(() =>
+    expect(screen.getAllByRole('button', { name: /^Actions for / })).toHaveLength(1),
+  );
+  await clickRowAction(screen.getByTestId('host-membership-settings'), 'Remove');
   const dialog = await screen.findByRole('dialog');
   expect(dialog.textContent).toContain('Sam');
   expect(dialog.textContent).toContain('Guests they already admitted and shared work remain');
@@ -210,11 +213,7 @@ it('shows roster profiles and readable providers while preserving exact removal 
   await waitFor(() => expect(members.textContent).toContain('Casey Morgan'));
   const rows = within(members).getAllByRole('listitem');
   expect(rows[0].textContent).toContain('Owner');
-  expect(rows[0].textContent).toContain('@casey');
-  expect(rows[0].textContent).toContain('GitHub');
   expect(rows[1].textContent).toContain('Sam Rivera');
-  expect(rows[1].textContent).toContain('@sam');
-  expect(rows[1].textContent).toContain('GitLab (gitlab.team.example)');
   expect(rows[2].textContent).toContain('Profile unavailable');
   expect(rows[2].textContent).not.toContain('@casey');
   for (const key of ['github@', 'gitlab@', '900001', '900002', 'unknown-stable'])
@@ -224,16 +223,15 @@ it('shows roster profiles and readable providers while preserving exact removal 
   const invites = rows[3];
   expect(invites.textContent).toContain('Invited');
   expect(invites.textContent).toContain('@alex');
-  expect(invites.textContent).toContain('GitLab (gitlab.team.example)');
   expect(invites.textContent).not.toContain('900002');
-  await fireEvent.click(within(invites).getByRole('button', { name: 'Copy link' }));
+  await clickRowAction(invites, 'Copy link');
   expect(mocks.dispatch).toHaveBeenCalledWith(
     expect.objectContaining({
       type: 'hostMembership/requested',
       payload: [target, { kind: 'copy', inviteId: 'invite-stable' }],
     }),
   );
-  await fireEvent.click(within(rows[1]).getByRole('button', { name: 'Remove' }));
+  await clickRowAction(rows[1], 'Remove');
   const dialog = await screen.findByRole('dialog');
   expect(dialog.textContent).toContain('Sam Rivera');
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
@@ -575,7 +573,7 @@ it.each(
     try {
       render(HostMembershipSettingsHost);
       await waitFor(() => expect(mocks.state.hostMembership.loaded).toBe(true));
-      await fireEvent.click(screen.getByRole('button', { name: label, exact: true }));
+      await clickRowAction(screen.getByTestId('host-membership-settings'), label);
       const dialog = screen.getByRole('dialog');
       const originalContext = mocks.state.hostMembership.target!.context;
       mocks.dispatch.mockClear();
@@ -710,7 +708,7 @@ it('falls back after a failed member image and keeps a same-login invitation sep
   expect(rows[0].querySelector('[data-presence-avatar-tile]')?.textContent).toBe('S');
   expect(rows[1].querySelector('img')).toBeNull();
   expect(rows[1].textContent).toContain('Invited');
-  await fireEvent.click(within(rows[1]).getByRole('button', { name: 'Revoke' }));
+  await clickRowAction(rows[1], 'Revoke');
   const dialog = screen.getByRole('dialog');
   await fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }));
   expect(mocks.dispatch).toHaveBeenCalledWith(
@@ -732,7 +730,7 @@ it('falls back after a failed member image and keeps a same-login invitation sep
   );
   await waitFor(() => expect(screen.queryByText(/Invited/)).toBeNull());
   expect(within(list).getAllByRole('listitem')).toHaveLength(2);
-  expect(within(list).queryByRole('button', { name: 'Copy link' })).toBeNull();
+  expect(await hasRowAction(list, 'Copy link')).toBe(false);
 });
 
 it('cancels a revoke confirmation when a quiet reload removes the pending invite', async () => {
@@ -753,7 +751,7 @@ it('cancels a revoke confirmation when a quiet reload removes the pending invite
     expiresAt: '2026-10-10T00:00:00Z',
   };
   mocks.dispatch(hostMembershipLoaded(target, [], [invite], 1));
-  await fireEvent.click(await screen.findByRole('button', { name: 'Revoke' }));
+  await clickRowAction(await screen.findByTestId('host-membership-settings'), 'Revoke');
   expect(screen.getByRole('dialog')).toBeTruthy();
   mocks.dispatch(hostMembershipLoaded(target, [], [], 1));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

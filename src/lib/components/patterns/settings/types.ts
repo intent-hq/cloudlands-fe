@@ -124,6 +124,8 @@ export interface SettingsSectionSchema {
   id: string;
   title: string;
   description?: string;
+  /** Show the rows in a bordered well, as the Remote settings pages do. */
+  well?: boolean;
   when?: () => boolean;
   entries: SettingEntry[];
 }

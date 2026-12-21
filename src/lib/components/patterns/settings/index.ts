@@ -11,5 +11,6 @@ export {
   matchesSettingsSearch,
   matchesSettingsSearchText,
 } from './schema';
+export { SETTINGS_WELL_CLASS, SETTINGS_WELL_GUTTER_CLASS } from './well';
 export { useSettingsSearch } from './use-settings-search.svelte';
 export type * from './types';
