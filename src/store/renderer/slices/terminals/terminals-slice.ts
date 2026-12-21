@@ -16,6 +16,7 @@ import {
   isValidTerminalOverlayHeight,
 } from '$shared/utils/terminal-overlay-height';
 import { setScriptsData, removeScript } from '../scripts/scripts-slice';
+import type { TerminalTarget } from '$lib/client/app-client';
 
 // ============================================================================
 // Constants
@@ -34,6 +35,8 @@ export interface TerminalTab {
   id: string;
   name: string;
   customName?: string;
+  /** Where it runs when not on the workspace home (`terminalTargets: 1`). */
+  target?: TerminalTarget;
   type?: string;
   workspaceId?: string;
   createdAt?: string;
@@ -248,7 +251,7 @@ export const createTerminalRequested = createAction<[wsId: string]>(
 );
 
 export const createOverlayTerminalRequested = createAsyncAction<
-  [wsId: string, consumer?: TerminalCreationConsumer],
+  [wsId: string, consumer?: TerminalCreationConsumer, target?: TerminalTarget],
   string
 >('terminals/createOverlayTerminal', 'terminals/createOverlayTerminalRequested');
 
