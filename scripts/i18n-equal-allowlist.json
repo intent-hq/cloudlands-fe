@@ -1,5 +1,6 @@
 {
   "bench_startup_bench": "*",
+  "settings_devices_cloud_badge": ["de", "fr"],
   "bench_local": ["es", "fr"],
   "resumeCost_header_size_label": "*",
   "settings_links_section_title": ["de"],

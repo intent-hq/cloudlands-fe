@@ -95,8 +95,6 @@
       "CONNECTION_LIMIT_RETRY_MAX_MS",
       "CONNECTION_LIMIT_RETRY_MIN_MS",
       "TUNNEL_RACE_HOST",
-      "WebSocketDuplex",
-      "parseRetryAfterMs",
       "raceDuplexSockets",
       "tunnelRaceAttempt"
     ],

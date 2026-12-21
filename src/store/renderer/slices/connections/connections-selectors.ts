@@ -4,6 +4,7 @@
 
 import { store } from '../../store';
 import { getItem, getItems } from '@themislib/themis/utils/collections/collection-utils';
+import { isCloudConnectionId } from '$shared/types/connections';
 import type {
   ConnectionHostCertWarning,
   ConnectionOpenStatus,
@@ -32,9 +33,23 @@ export const selectConnectionRecoveryTarget = store.createSelector((state, id: s
   connection: getItem(state.connections.connections, id),
 }));
 
-/** Full ordered saved connections list (local first, then remotes). */
+/**
+ * Full ordered saved connections list (local first, then remotes). Cloud
+ * tenants are not saved machines: they come from the Intent account and are
+ * listed by {@link selectCloudTenantConnections} instead, so pairing, address,
+ * update and port-forwarding settings never apply to them.
+ */
 export const selectConnections = store.createSelector((state) =>
-  getItems(state.connections.connections).filter((connection) => !connection.displayOnly),
+  getItems(state.connections.connections).filter(
+    (connection) => !connection.displayOnly && !connection.cloud,
+  ),
+);
+
+/** Cloud tenants of the Intent account (Labs), in account order. */
+export const selectCloudTenantConnections = store.createSelector((state) =>
+  getItems(state.connections.connections).filter(
+    (connection) => !connection.displayOnly && !!connection.cloud,
+  ),
 );
 
 /**
@@ -47,10 +62,10 @@ export const selectBackendConnections = store.createSelector((state) =>
   ),
 );
 
-/** Saved remote machines only (the synthetic local record is excluded). */
+/** Saved remote machines only (the synthetic local record and cloud tenants are excluded). */
 export const selectRemoteConnections = store.createSelector((state) =>
   getItems(state.connections.connections).filter(
-    (connection) => !connection.displayOnly && !connection.isLocal,
+    (connection) => !connection.displayOnly && !connection.isLocal && !connection.cloud,
   ),
 );
 
@@ -63,6 +78,15 @@ export const selectConnectionsLoaded = store.createSelector(
 export const selectConnectionOpenStatus = store.createSelector(
   (state, id: string): ConnectionOpenStatus =>
     getItem(state.connections.connections, id)?.status ?? 'not-open',
+);
+
+/**
+ * Whether this renderer's backend is a cloud tenant (Labs: Intent account).
+ * Pairing a phone, invites and sharing the host do not apply to it: the
+ * account API owns who can open a tenant.
+ */
+export const selectCurrentConnectionIsCloud = store.createSelector((state) =>
+  isCloudConnectionId(state.connections.windowBackendId),
 );
 
 /** id of the backend bound to this renderer window. */

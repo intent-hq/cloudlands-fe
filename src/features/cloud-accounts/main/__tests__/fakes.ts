@@ -1,5 +1,10 @@
-import type { CloudAccountUser } from '$shared/types/cloud-account';
-import { AccountApiError, type AccountApi, type TokenGrant } from '../account-api';
+import type { CloudAccountUser, CloudTenant } from '$shared/types/cloud-account';
+import {
+  AccountApiError,
+  type AccountApi,
+  type MintedTenantToken,
+  type TokenGrant,
+} from '../account-api';
 import type { RefreshTokenStore, StoredSession } from '../refresh-token-store';
 
 export const USER: CloudAccountUser = {
@@ -62,6 +67,42 @@ export class FakeApi implements AccountApi {
   async logout(token: string) {
     this.logoutCalls.push(token);
   }
+  listCalls: string[] = [];
+  mintCalls: Array<{ bearer: string; tenantId: string }> = [];
+  tenants: CloudTenant[] = [];
+  listImpl: (bearer: string) => Promise<CloudTenant[]> = async () => this.tenants;
+  mintImpl: (bearer: string, tenantId: string) => Promise<MintedTenantToken> = async (
+    _bearer,
+    tenantId,
+  ) => {
+    const tenant = this.tenants.find((t) => t.id === tenantId);
+    if (!tenant) throw apiError(403, 'forbidden');
+    return {
+      token: `tenant-${tenantId}-${this.mintCalls.length}`,
+      expiresAt: NOW + 24 * 3_600_000,
+      tenant,
+    };
+  };
+  listTenants(bearer: string) {
+    this.listCalls.push(bearer);
+    return this.listImpl(bearer);
+  }
+  mintTenantToken(bearer: string, tenantId: string) {
+    this.mintCalls.push({ bearer, tenantId });
+    return this.mintImpl(bearer, tenantId);
+  }
+}
+
+export function tenant(id: string, overrides: Partial<CloudTenant> = {}): CloudTenant {
+  return {
+    id,
+    orgId: 'o1',
+    name: `Tenant ${id}`,
+    status: 'active',
+    host: `${id}.cloud.intentapp.dev`,
+    role: 'member',
+    ...overrides,
+  };
 }
 
 export function apiError(status: number, code: string) {

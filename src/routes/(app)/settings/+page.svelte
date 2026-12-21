@@ -35,7 +35,10 @@
   import CopyButton from '$lib/components/ui/CopyButton.svelte';
   import { highlightTarget } from '$lib/components/ui/highlight/highlight-target';
   import { selectDaemonTransport } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
-  import { selectHostManagesConnections } from '$store/renderer/slices/connections/connections-selectors';
+  import {
+    selectCurrentConnectionIsCloud,
+    selectHostManagesConnections,
+  } from '$store/renderer/slices/connections/connections-selectors';
   import { selectIsCollaboratorOnlyClient } from '$store/renderer/slices/workspace/workspace-selectors';
   import {
     selectAgentPluginsSupported,
@@ -72,6 +75,7 @@
   import LabsSettings from '$lib/components/settings/LabsSettings.svelte';
   import CloudAccountSettings from '$features/cloud-accounts/CloudAccountSettings.svelte';
   import { selectCloudAccount } from '$store/renderer/slices/cloud-account/cloud-account-selectors';
+  import { selectCloudTenantConnections } from '$store/renderer/slices/connections/connections-selectors';
   import {
     cloudAccountSignInCancelled,
     cloudAccountSignInRequested,
@@ -111,6 +115,7 @@
   // intent-web serves this page and owns the machines list: there is no
   // keychain sync and no mobile pairing on that host.
   const hostManagesConnections$ = selectHostManagesConnections();
+  const currentConnectionIsCloud$ = selectCurrentConnectionIsCloud();
   const devicePasskeys$ = selectDevicePasskeys();
   const devicePasskeysAvailable$ = selectDevicePasskeysAvailable();
 
@@ -190,8 +195,10 @@
   // administrator (intent-hq/intent#5514).
   const hiddenTabs = $derived.by(() => {
     const tabs: SettingsTab[] = $isCollaboratorOnlyClient$ ? ['providers', 'connections'] : [];
-    if (!$labsMultiplayerEnabled$) tabs.push('collaboration');
-    if ($hostManagesConnections$) tabs.push('mobile');
+    // A cloud tenant: the account API decides who can open it, and a phone
+    // pairs with a host, not a tenant (A0 §9.7).
+    if (!$labsMultiplayerEnabled$ || $currentConnectionIsCloud$) tabs.push('collaboration');
+    if ($hostManagesConnections$ || $currentConnectionIsCloud$) tabs.push('mobile');
     if (!$devicePasskeysAvailable$) tabs.push('passkeys');
     return tabs;
   });
@@ -285,6 +292,7 @@
 
   // Intent account sign-in: shown only with Settings → Labs → Intent account on.
   const cloudAccount$ = selectCloudAccount();
+  const cloudTenants$ = selectCloudTenantConnections();
 
   // Check if we're in development mode
   const isDevMode = import.meta.env.DEV;
@@ -712,6 +720,11 @@
     <div id="cloud-account" data-highlight-id="cloud-account" use:highlightTarget>
       <CloudAccountSettings
         account={$cloudAccount$.account}
+        tenants={$cloudTenants$.flatMap((c) =>
+          c.cloud
+            ? [{ id: c.id, name: c.label, role: c.cloud.role, problem: c.cloud.problem }]
+            : [],
+        )}
         signingOut={$cloudAccount$.signingOut}
         onSignIn={(provider) => appStore.dispatch(cloudAccountSignInRequested(provider))}
         onCancel={() => appStore.dispatch(cloudAccountSignInCancelled())}

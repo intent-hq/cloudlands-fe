@@ -7,6 +7,14 @@ import type { SharedDraft } from '../../../shared/types/chat-draft-sync';
 import { createChatDraftBroker } from '../../../shared/chat-draft-broker';
 import { DRAFT_SYNC_METHOD, DRAFT_SYNC_CHANGED } from '../../../shared/types/chat-draft-sync';
 import { buildConfigForRecord, ConnectionSecretUnavailableError } from './connection-config';
+import { CloudAccessError } from './cloud-tenant-socket';
+import {
+  cloudTenantRevoked,
+  retryCloudTenant,
+  listCloudTenantRecords,
+  onCloudTenantsChanged,
+  resolveCloudTenantDial,
+} from './cloud-tenant-registry';
 import { collectListPages } from '$shared/paged-list';
 import type { BenchWorkspace } from '../../../shared/types/bench';
 import type { MachineUsageReading, UsageStatsResult } from '../../../shared/types/usage-stats';
@@ -181,6 +189,7 @@ import {
 import { registerDesktopExecReverseHandler } from '../../desktop/main/desktop-exec-reverse';
 import {
   LOCAL_CONNECTION_ID,
+  isCloudConnectionId,
   isDetectedDeviceKind,
   type ConnectionAgentTarget,
   type ConnectionProviderSummary,
@@ -256,7 +265,7 @@ import {
 } from '../../../main/ipc-schemas';
 import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { getBackendIdForWebContents, getFocusedWindowBackendId } from '../../../main/window';
-import { getRendererWebContents } from '../../../main/window-backend';
+import { getRendererWebContents, getShownRendererWebContents } from '../../../main/window-backend';
 import { isMachineInUse, windowMachines } from '../../../main/frames';
 import { PresenceAggregator } from './presence-aggregator';
 import type { PresenceReportResult, PresenceUpdateResult } from '$shared/types/presence';
@@ -2535,6 +2544,11 @@ function createAdditionalBackendClient(
       logger.warn('Backend pool certificate fingerprint mismatch', { id, host: meta?.host });
       return;
     }
+    if (error instanceof CloudAccessError) {
+      if (backendClients.get(id) !== instance) return;
+      void handleCloudAccessFailure(id, instance, error);
+      return;
+    }
     if (error instanceof AuthRejectedError) {
       if (backendClients.get(id) !== instance) return;
       if (invitedCredential && error.statusCode === 401) {
@@ -3924,6 +3938,14 @@ function listConnections(
   return listConnectionsOwned(windowBackendId);
 }
 
+/** Cloud tenant records; `[]` while the Labs switch is off or on any failure. */
+function listCloudTenantRecordsSafe(owner?: PoolOwner): Promise<ConnectionRecord[]> {
+  return listCloudTenantRecords().catch((error: unknown) => {
+    recordPoolError(owner, error);
+    return [];
+  });
+}
+
 function listConnectionsOwned(
   windowBackendId: string = LOCAL_CONNECTION_ID,
   parent?: PoolOwner,
@@ -3939,14 +3961,18 @@ async function listConnectionsOriginal(
 ): Promise<ConnectionsListResult> {
   const originalLocal = backendClients.get(LOCAL_CONNECTION_ID);
   if (originalLocal) poolClient(owner, originalLocal);
-  const [connections, activeId, storedFingerprint] = await Promise.all([
+  const [savedConnections, activeId, storedFingerprint, cloudRecords] = await Promise.all([
     connectionsStore.list(),
     connectionsStore.getActiveId(),
     getStoredSelfFingerprint().catch((error: unknown) => {
       recordPoolError(owner, error);
       return null;
     }),
+    listCloudTenantRecordsSafe(owner),
   ]);
+  // Cloud tenants (Labs) come from the Intent account, not the store: they
+  // join the list here only, so sync and fingerprint dedupe never see them.
+  const connections = [...savedConnections, ...cloudRecords];
   // Kick off (or reuse) the live probe without awaiting it (see above).
   void getLiveSelfFingerprintOwned(undefined, owner);
   const selfKeys = buildSelfFingerprintKeys(storedFingerprint, cachedLiveSelfFingerprint);
@@ -4488,6 +4514,17 @@ export async function buildConfigForConnection(
 }> {
   if (id === LOCAL_CONNECTION_ID) {
     return { config: resolveBackendConfig(process.env, { isDev: !app.isPackaged }), meta: null };
+  }
+  if (isCloudConnectionId(id)) {
+    // A cloud tenant: normal TLS and a minted tenant token, never a stored
+    // token or a pin (cloud-tenant-socket.ts).
+    const cloud = await resolveCloudTenantDial(id);
+    if (!cloud) throw new Error(`Unknown or incomplete connection: ${id}`);
+    liveConnectionRecords.set(id, cloud.record);
+    return {
+      config: { transport: 'wss', host: cloud.host, port: cloud.port, cloud: cloud.dial },
+      meta: { id, host: cloud.host, port: cloud.port },
+    };
   }
   const record = await resolveBackendRecord(id);
   if (!record) {
@@ -5096,6 +5133,86 @@ async function forgetConnectionLockedOriginal(
   await broadcastConnectionsChangedOwned(owner);
 }
 
+/**
+ * A cloud tenant's client stopped on a {@link CloudAccessError}. A `1008`
+ * revocation asks the account API what changed: a tenant no longer listed
+ * leaves (through {@link handleCloudTenantsChange}); one still listed dials
+ * once more with a new token; otherwise the record shows why it is stopped.
+ */
+async function handleCloudAccessFailure(
+  id: string,
+  instance: JsonRpcClient,
+  error: CloudAccessError,
+): Promise<void> {
+  try {
+    if (error.reason === 'revoked') {
+      const outcome = await cloudTenantRevoked(id);
+      if (outcome === 'reconnect' && backendClients.get(id) === instance) {
+        instance.retryNow();
+        return;
+      }
+    }
+    await broadcastConnectionsChanged();
+  } catch (failure) {
+    logger.warn('Could not settle a cloud tenant refusal', {
+      id,
+      error: failure instanceof Error ? failure.message : String(failure),
+    });
+  }
+}
+
+/**
+ * Cloud tenants changed: tenants that left the list (access removed, signed
+ * in as someone else, the Labs switch turned off) leave every window and rail
+ * like a forgotten machine; tenants that may connect again (signed back in)
+ * are dialed now.
+ */
+async function handleCloudTenantsChange(change: {
+  removed: string[];
+  reconnect: string[];
+  accessEnded?: string[];
+}): Promise<void> {
+  // Tell the user once per window (its shown renderer), before its views close.
+  for (const name of change.accessEnded ?? []) {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed()) continue;
+      try {
+        getShownRendererWebContents(win).send(IPC_CHANNELS.CLOUD_ACCOUNT.TENANT_REMOVED, { name });
+      } catch {
+        // A closing window: nothing to tell.
+      }
+    }
+  }
+  for (const id of change.removed) {
+    try {
+      await windowHooks.ensureLocalWindowBeforeClose?.(id);
+      await windowHooks.closeForBackend?.(id);
+    } catch (error) {
+      logger.warn('Could not close a removed cloud tenant', {
+        id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    liveConnectionRecords.delete(id);
+    disconnectBackendClient(id);
+  }
+  for (const id of change.reconnect) backendClients.get(id)?.retryNow();
+  await broadcastConnectionsChanged();
+}
+
+let cloudTenantsSubscribed = false;
+function subscribeCloudTenants(): void {
+  if (cloudTenantsSubscribed) return;
+  cloudTenantsSubscribed = true;
+  onCloudTenantsChanged((change) => {
+    void handleCloudTenantsChange(change).catch((error: unknown) =>
+      logger.warn('Cloud tenant change failed', {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  });
+}
+
 /** Whether the pooled client of `id` is connected right now. */
 export function isBackendClientConnected(id: string): boolean {
   return backendClients.get(id)?.getStatus() === 'connected';
@@ -5106,6 +5223,8 @@ export function isBackendClientConnected(id: string): boolean {
  * once it is connected and `false` once that attempt fails.
  */
 export async function retryBackendConnection(id: string): Promise<boolean> {
+  // A cloud tenant stopped after repeated revocations dials again only when asked.
+  if (isCloudConnectionId(id)) retryCloudTenant(id);
   const client = await connectBackendClient(id);
   if (client.getStatus() === 'connected') return true;
   return new Promise((resolve) => {
@@ -5135,11 +5254,12 @@ export async function retryBackendConnection(id: string): Promise<boolean> {
  * its machines as forgotten.
  */
 export async function listSavedMachineIds(): Promise<string[]> {
-  const [connections, guests] = await Promise.all([
+  const [connections, guests, cloud] = await Promise.all([
     connectionsStore.listIdsStrict(),
     guestSessionsStore.listIdsStrict(),
+    listCloudTenantRecordsSafe(),
   ]);
-  return [...connections, ...guests];
+  return [...connections, ...cloud.map((record) => record.id), ...guests];
 }
 
 export async function readMachineRailDirectory() {
@@ -5177,10 +5297,11 @@ export async function fetchBenchWorkspacesForMachine(
 export async function listMachineRailCandidateIds(): Promise<string[]> {
   // Eligibility must use the actual store, never the presentation snapshots
   // retained for live renderers. Self records remain unavailable for new rails.
-  const [connections, guests, selfKeys] = await Promise.all([
+  const [connections, guests, selfKeys, cloud] = await Promise.all([
     connectionsStore.list(),
     guestSessionsStore.list(),
     resolveSelfFingerprintKeys(SELF_FINGERPRINT_PROBE_TIMEOUT_MS),
+    listCloudTenantRecordsSafe(),
   ]);
   return [
     ...connections
@@ -5189,6 +5310,7 @@ export async function listMachineRailCandidateIds(): Promise<string[]> {
           connection.daemonMode !== 'node' && !isSelfConnectionRecord(connection, selfKeys),
       )
       .map((connection) => connection.id),
+    ...cloud.map((record) => record.id),
     ...guests.map((session) => session.id),
   ];
 }
@@ -5197,6 +5319,7 @@ export async function listMachineRailCandidateIds(): Promise<string[]> {
 export function registerBackendHandlers(): void {
   if (handlersRegistered) return;
   handlersRegistered = true;
+  subscribeCloudTenants();
 
   // Local-only user gesture. Never forward this channel or native operations to a daemon.
   ipcMain.handle(BACKEND.DESKTOP_PERMISSIONS, async (event, params: unknown) => {

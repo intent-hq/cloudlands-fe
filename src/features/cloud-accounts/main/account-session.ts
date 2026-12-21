@@ -62,6 +62,11 @@ export interface AccountSession {
    * unreachable (the session is kept).
    */
   getAccessToken(): Promise<string>;
+  /**
+   * The account API answered `401 invalid_token` for `token`: forget it so
+   * the next {@link getAccessToken} refreshes (§5 rule 3). A newer token is kept.
+   */
+  discardAccessToken(token: string): void;
   /** Moves from `signed-out` to `signing-in`; false in any other state. */
   beginSignIn(provider: CloudAccountProvider): boolean;
   /** Stores a sign-in grant, then moves to `signed-in`. */
@@ -202,6 +207,10 @@ export function createAccountSession(deps: {
       });
       refreshing = run;
       return run;
+    },
+
+    discardAccessToken(token) {
+      if (live?.access?.token === token) live = { ...live, access: null };
     },
 
     beginSignIn(provider) {

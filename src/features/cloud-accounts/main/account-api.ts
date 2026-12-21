@@ -2,7 +2,12 @@
  * HTTP client for the Intent account API (docs/protocol/cloud-accounts.md).
  * Main process only: it handles refresh and access tokens.
  */
-import type { CloudAccountProvider, CloudAccountUser } from '$shared/types/cloud-account';
+import type {
+  CloudAccountProvider,
+  CloudAccountUser,
+  CloudTenant,
+  CloudTenantStatus,
+} from '$shared/types/cloud-account';
 
 const DEFAULT_BASE_URL = 'https://accounts.intentapp.dev';
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -48,12 +53,28 @@ interface StartParams {
   deviceName?: string;
 }
 
+/**
+ * `POST /v1/tenants/{id}/token` (§4).
+ *
+ * @internal
+ */
+export interface MintedTenantToken {
+  token: string;
+  /** Epoch ms. */
+  expiresAt: number;
+  tenant: CloudTenant;
+}
+
 export interface AccountApi {
   readonly baseUrl: string;
   startUrl(provider: CloudAccountProvider, params: StartParams): string;
   exchangeCode(code: string, codeVerifier: string): Promise<TokenGrant>;
   refresh(refreshToken: string): Promise<TokenGrant>;
   logout(accessToken: string): Promise<void>;
+  /** `GET /v1/tenants`: the tenants this user can open (malformed entries skipped). */
+  listTenants(accessToken: string): Promise<CloudTenant[]>;
+  /** `POST /v1/tenants/{id}/token`: a tenant access token for one connection. */
+  mintTenantToken(accessToken: string, tenantId: string): Promise<MintedTenantToken>;
 }
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -99,6 +120,23 @@ export function parseUser(value: unknown): CloudAccountUser | null {
   };
 }
 
+const TENANT_STATUSES: readonly CloudTenantStatus[] = ['provisioning', 'active', 'suspended'];
+
+/** A `<tenant>` object (§4), or `null` when it is not one. */
+export function parseTenant(value: unknown): CloudTenant | null {
+  if (!isObject(value)) return null;
+  const id = str(value.id);
+  const orgId = str(value.org_id);
+  const name = str(value.name);
+  const host = str(value.host);
+  const status = value.status;
+  const role = value.role;
+  if (!id || !orgId || name === null || !host) return null;
+  if (!TENANT_STATUSES.includes(status as CloudTenantStatus)) return null;
+  if (role !== 'admin' && role !== 'member') return null;
+  return { id, orgId, name, status: status as CloudTenantStatus, host, role };
+}
+
 function parseGrant(value: unknown): TokenGrant {
   if (!isObject(value)) throw new AccountNetworkError('The account service sent no token grant.');
   const refreshToken = str(value.refresh_token);
@@ -130,7 +168,7 @@ export function createAccountApi(
 
   async function request(
     path: string,
-    init: { method: 'POST'; body?: unknown; bearer?: string },
+    init: { method: 'GET' | 'POST'; body?: unknown; bearer?: string },
   ): Promise<{ status: number; body: unknown }> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (init.body !== undefined) headers['Content-Type'] = 'application/json';
@@ -199,6 +237,30 @@ export function createAccountApi(
     },
     async logout(accessToken) {
       await request('/v1/session/logout', { method: 'POST', bearer: accessToken });
+    },
+    async listTenants(accessToken) {
+      const { body } = await request('/v1/tenants', { method: 'GET', bearer: accessToken });
+      // §6: list answers are wrapped (`{"tenants": [...]}`), never a bare array.
+      if (!isObject(body) || !Array.isArray(body.tenants)) {
+        throw new AccountNetworkError('The account service sent no tenant list.');
+      }
+      return body.tenants.flatMap((entry) => {
+        const tenant = parseTenant(entry);
+        return tenant ? [tenant] : [];
+      });
+    },
+    async mintTenantToken(accessToken, tenantId) {
+      const { body } = await request(`/v1/tenants/${encodeURIComponent(tenantId)}/token`, {
+        method: 'POST',
+        bearer: accessToken,
+      });
+      const token = isObject(body) ? str(body.access_token) : null;
+      const expiresAt = isObject(body) ? Date.parse(str(body.expires_at) ?? '') : Number.NaN;
+      const tenant = isObject(body) ? parseTenant(body.tenant) : null;
+      if (!token || Number.isNaN(expiresAt) || !tenant) {
+        throw new AccountNetworkError('The account service sent an incomplete tenant token.');
+      }
+      return { token, expiresAt, tenant };
     },
   };
 }

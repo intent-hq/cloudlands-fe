@@ -22,6 +22,7 @@
  */
 
 import { IPC_CHANNELS } from '../ipc-registry';
+import type { CloudTenantProblem, CloudTenantRole } from './cloud-account';
 
 // ============================================================================
 // Channel names
@@ -47,6 +48,11 @@ export const KEYCHAIN_SYNC_STATUS_EVENT = 'connections:sync-status-changed';
  * `connections-store.ts`.
  */
 export const LOCAL_CONNECTION_ID = 'local';
+
+/** Whether a connection id names a cloud tenant (`cloud:<tenant id>`). */
+export function isCloudConnectionId(id: string): boolean {
+  return id.startsWith('cloud:') && id.length > 6;
+}
 
 /** Stable semantic identifiers accepted from persisted and synced connection records. */
 export const CONNECTION_ACCENTS = [
@@ -241,6 +247,20 @@ export interface ConnectionRecord {
    * known; the UI then reads "This machine (local)".
    */
   machineName?: string;
+  /**
+   * Set only on a cloud tenant (`id` = `cloud:<tenant id>`, Labs: Intent
+   * account). Cloud records come from the account API, never from the saved
+   * connections store: they are not synced, not matched by fingerprint, have
+   * no pin (`fingerprint` is `null`) and use normal TLS checking. Pairing,
+   * invites, sharing the host, editing the address, updating the daemon and
+   * port forwarding do not apply to them.
+   */
+  cloud?: {
+    tenantId: string;
+    role: CloudTenantRole;
+    /** Why it cannot connect now; `null` while it can. */
+    problem: CloudTenantProblem | null;
+  };
   /** True for the synthesized local sidecar entry. */
   isLocal: boolean;
   /** Present on list/broadcast payloads; never persisted. */

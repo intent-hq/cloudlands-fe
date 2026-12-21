@@ -29,6 +29,15 @@ describe('account session refresh', () => {
     expect(api.refreshCalls).toEqual(['refresh-1']);
   });
 
+  it('refreshes after the held access token is discarded for a 401, and only that token', async () => {
+    const { api, session } = await signedIn();
+    session.discardAccessToken('some-other-token');
+    await expect(session.getAccessToken()).resolves.toBe('access-1');
+    session.discardAccessToken('access-1');
+    await expect(session.getAccessToken()).resolves.toBe('access-2');
+    expect(api.refreshCalls).toEqual(['refresh-1']);
+  });
+
   it('reuses a held access token with more than a minute left', async () => {
     const { api, session, advance } = await signedIn();
     advance(10 * 60_000);

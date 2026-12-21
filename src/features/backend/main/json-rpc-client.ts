@@ -39,6 +39,7 @@ import {
   type RaceConnectInfo,
   resolveBackendConfig,
 } from './backend-connection';
+import { CloudAccessError } from './cloud-tenant-socket';
 
 const logger = new Logger('JsonRpcClient');
 
@@ -1447,6 +1448,17 @@ export class JsonRpcClient extends EventEmitter {
     // automatic reconnect loop stops here. Recovery paths (re-pair, backend
     // switch) build a fresh client; a later request() still triggers a single
     // on-demand connect via ensureConnected().
+    // A cloud tenant the user cannot use now (signed out, revoked with 1008,
+    // removed, or unavailable): retrying cannot help until the account
+    // changes, and main decides what to show and when to dial again.
+    if (error instanceof CloudAccessError) {
+      this.finishConnectionOwner();
+      logger.warn('Cloud tenant refused; automatic reconnect halted', {
+        target: describeBackendConfig(this.config),
+        reason: error.reason,
+      });
+      return;
+    }
     if (error instanceof AuthRejectedError) {
       this.finishConnectionOwner();
       logger.warn('Backend rejected authentication; automatic reconnect halted', {
