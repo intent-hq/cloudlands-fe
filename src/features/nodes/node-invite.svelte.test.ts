@@ -53,7 +53,7 @@ describe('a machine added from a node link', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Actions for Lab node' }));
     await fireEvent.click(
       await screen.findByRole('menuitem', {
-        name: 'Stop letting Build box run agents on this computer',
+        name: 'Stop letting Build box run agents on this machine',
       }),
     );
     expect(

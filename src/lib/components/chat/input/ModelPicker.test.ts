@@ -7417,7 +7417,7 @@ describe('ModelPicker named provider profiles (§5.54)', () => {
 
   it.each([
     [true, /Restart Intent/],
-    [false, /Restart intentd/],
+    [false, /machine running this provider/],
   ])(
     'shows Using earlier settings with owner-specific restart guidance (app-owned=%s)',
     async (appOwned, guidance) => {

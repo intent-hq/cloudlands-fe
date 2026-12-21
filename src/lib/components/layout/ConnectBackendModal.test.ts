@@ -150,7 +150,6 @@ describe('ConnectBackendModal', () => {
   it('shows both daemon versions and update guidance when compatibility inspection rejects', async () => {
     const { m } = await import('../../../shared/paraglide/messages.js');
     const warning = m.modals_connect_identityMethodUnavailable_error({
-      method: 'principal.me',
       backendVersion: '0.9.12',
       bundledVersion: '0.9.137',
     });
@@ -167,7 +166,7 @@ describe('ConnectBackendModal', () => {
     const message = await screen.findByText(warning);
     expect(message.textContent).toContain('0.9.12');
     expect(message.textContent).toContain('0.9.137');
-    expect(message.textContent).toContain('Update and restart');
+    expect(message.textContent).toContain('Update it to');
     expect(message.textContent).not.toContain('secret-token');
     expect(mocks.openConnectionRequested).not.toHaveBeenCalled();
   });
@@ -200,7 +199,7 @@ describe('ConnectBackendModal', () => {
     render(ConnectBackendModal, { props: { open: true } });
 
     await fillDetails();
-    const toggle = screen.getByRole('switch', { name: 'Detect all backend IPs' });
+    const toggle = screen.getByRole('switch', { name: 'Detect all host IPs' });
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     await fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-checked')).toBe('false');
@@ -234,7 +233,7 @@ describe('ConnectBackendModal', () => {
     render(ConnectBackendModal, { props: { open: true } });
     await fillDetails();
     const detection = screen.getByRole('switch', {
-      name: 'Detect all backend IPs',
+      name: 'Detect all host IPs',
     }) as HTMLButtonElement;
     const cloud = screen.getByRole('switch', { name: 'Save to iCloud' }) as HTMLButtonElement;
     await fireEvent.click(detection);
@@ -251,7 +250,7 @@ describe('ConnectBackendModal', () => {
       'false',
     );
     await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    for (const label of ['Detect all backend IPs', 'Save to iCloud']) {
+    for (const label of ['Detect all host IPs', 'Save to iCloud']) {
       const toggle = screen.getByRole('switch', { name: label }) as HTMLButtonElement;
       expect(toggle.disabled).toBe(false);
       expect(toggle.getAttribute('aria-checked')).toBe('false');
@@ -590,7 +589,7 @@ describe('ConnectBackendModal', () => {
       await fireEvent.click(screen.getByRole('button', { name: 'Confirm & connect' }));
 
       // The machine-global consequences are stated before anything happens.
-      expect(await screen.findByText(/syncs all backends on this Mac/i)).toBeTruthy();
+      expect(await screen.findByText(/syncs all hosts on this Mac/i)).toBeTruthy();
       expect(mocks.addConnectionRequested).not.toHaveBeenCalled();
 
       await fireEvent.click(screen.getByRole('button', { name: 'Enable sync & add' }));
@@ -609,7 +608,7 @@ describe('ConnectBackendModal', () => {
       await renderAndReachConfirm();
 
       await fireEvent.click(screen.getByRole('button', { name: 'Confirm & connect' }));
-      await screen.findByText(/syncs all backends on this Mac/i);
+      await screen.findByText(/syncs all hosts on this Mac/i);
       await fireEvent.click(screen.getByRole('button', { name: 'Add without iCloud' }));
 
       await vi.waitFor(() =>
@@ -632,7 +631,7 @@ describe('ConnectBackendModal', () => {
       await screen.findByText('AA:BB:CC:DD');
       await fireEvent.click(screen.getByRole('button', { name: 'Confirm & connect' }));
 
-      expect(screen.queryByText(/syncs all backends on this Mac/i)).toBeNull();
+      expect(screen.queryByText(/syncs all hosts on this Mac/i)).toBeNull();
       expect(mocks.addConnectionRequested).toHaveBeenCalledWith(
         expect.objectContaining({ syncExcluded: true }),
       );
@@ -648,7 +647,7 @@ describe('ConnectBackendModal', () => {
       await renderAndReachConfirm();
 
       await fireEvent.click(screen.getByRole('button', { name: 'Confirm & connect' }));
-      await screen.findByText(/syncs all backends on this Mac/i);
+      await screen.findByText(/syncs all hosts on this Mac/i);
       await fireEvent.click(screen.getByRole('button', { name: 'Enable sync & add' }));
 
       // The bundled action did not complete: no machine-global side effect.
@@ -666,7 +665,7 @@ describe('ConnectBackendModal', () => {
       await renderAndReachConfirm();
 
       await fireEvent.click(screen.getByRole('button', { name: 'Confirm & connect' }));
-      await screen.findByText(/syncs all backends on this Mac/i);
+      await screen.findByText(/syncs all hosts on this Mac/i);
       await fireEvent.click(screen.getByRole('button', { name: 'Enable sync & add' }));
 
       expect(await screen.findByText('keychain unavailable')).toBeTruthy();
@@ -680,7 +679,7 @@ describe('ConnectBackendModal', () => {
       await renderAndReachConfirm();
 
       await fireEvent.click(screen.getByRole('button', { name: 'Confirm & connect' }));
-      await screen.findByText(/syncs all backends on this Mac/i);
+      await screen.findByText(/syncs all hosts on this Mac/i);
       await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
 
       // Back on the details step, entered values intact, nothing dispatched.

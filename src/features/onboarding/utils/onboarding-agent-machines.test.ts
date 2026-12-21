@@ -29,7 +29,7 @@ describe('onboardingAgentMachines', () => {
 
   it('is "none" on an orchestrator with an empty list', () => {
     expect(onboardingAgentMachines({ orchestrator: true, order: [] })).toBe('none');
-    // An orchestrator's list has no "This computer" row; never count one.
+    // An orchestrator's list has no "This machine" row; never count one.
     expect(
       onboardingAgentMachines({ orchestrator: true, order: [{ kind: 'local', name: 'Here' }] }),
     ).toBe('none');

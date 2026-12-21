@@ -86,7 +86,7 @@ describe('skills selectors', () => {
     } as unknown as StoreState;
 
     capabilities.value = { remoteAgentSkills: 1 };
-    expect(selectAgentSkillsMachine.select(state, 'isolated')).toBe('This computer');
+    expect(selectAgentSkillsMachine.select(state, 'isolated')).toBe('This machine');
     expect(selectAgentSkillsMachine.select(state, 'remote')).toBe('Mac Studio');
   });
 });

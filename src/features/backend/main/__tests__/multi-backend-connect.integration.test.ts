@@ -344,7 +344,7 @@ describe('multi-backend connect — end-to-end journey', () => {
           token: 'replacement-secret',
           fingerprint: FINGERPRINT,
         }),
-      ).rejects.toThrow(method);
+      ).rejects.toThrow('too old to connect');
       expect(await fs.readFile(path.join(tmpDir, 'backend-connections.json'), 'utf8')).toBe(before);
       expect(openOrFocus).not.toHaveBeenCalled();
     },

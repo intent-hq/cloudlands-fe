@@ -287,7 +287,7 @@ describe('DevicesSettings', () => {
       expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     });
     expect(screen.getByText('Studio Mac')).toBeTruthy();
-    expect(screen.getByText('This computer')).toBeTruthy();
+    expect(screen.getByText('This machine')).toBeTruthy();
     await switchTo();
     expect(mocks.open).toHaveBeenCalledWith(remote.id);
     await fireEvent.click(screen.getByRole('button', { name: m.settings_devices_addHost_label() }));
@@ -338,7 +338,7 @@ describe('DevicesSettings', () => {
     expect(screen.getByText('Studio Mac')).toBeTruthy();
     expect(screen.queryByText('10.0.0.2:5181')).toBeNull();
     expect(screen.getByRole('status', { name: 'Status: Not open' }).textContent).toBe('');
-    expect(screen.getByText('This computer')).toBeTruthy();
+    expect(screen.getByText('This machine')).toBeTruthy();
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(mocks.open).not.toHaveBeenCalled();
     expect(mocks.update).not.toHaveBeenCalled();
@@ -1076,12 +1076,12 @@ describe('DevicesSettings', () => {
   });
 
   it.each(['local', 'remote-1'])(
-    'names the local row This computer and the current host plain when %s is current',
+    'names the local row This machine and the current host plain when %s is current',
     (currentConnectionId) => {
       mocks.currentConnectionId = currentConnectionId;
       mocks.connections = [{ ...local, machineName: 'Clément’s Mac Studio' }, remote];
       render(DevicesSettings);
-      expect(screen.getByText('This computer')).toBeTruthy();
+      expect(screen.getByText('This machine')).toBeTruthy();
       expect(screen.queryByText('Clément’s Mac Studio (local)')).toBeNull();
       // The host on screen reads Current; its name has no suffix.
       expect(screen.getByText('Studio Mac')).toBeTruthy();

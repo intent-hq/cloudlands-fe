@@ -454,7 +454,7 @@ describe('RepoSelector git choice (Labs plain folders)', () => {
     await openDropdown(props);
     expect(screen.getByText('What should we work on?')).toBeTruthy();
     expect(
-      screen.getByText('Clone a project, pick a folder on this computer, or start a new one.'),
+      screen.getByText('Clone a project, pick a folder on this machine, or start a new one.'),
     ).toBeTruthy();
     expect(screen.queryByText(/isolated workspace/i)).toBeNull();
   });

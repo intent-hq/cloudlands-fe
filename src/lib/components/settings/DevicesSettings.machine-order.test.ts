@@ -355,7 +355,7 @@ describe('Settings → Machines with machineOrder: 1', () => {
 });
 
 describe('Settings → Machines against another backend', () => {
-  /** This computer's daemon, exposed to the remote backend "Spare box". */
+  /** This machine's daemon, exposed to the remote backend "Spare box". */
   const LAPTOP = machine('d-laptop', 'My laptop', 'LO:CA:L1');
 
   function seedRemoteBackend(daemonMode?: 'orchestrator') {
@@ -371,7 +371,7 @@ describe('Settings → Machines against another backend', () => {
       remoteMachinesLoaded({
         supported: true,
         machineOrder: true,
-        // An orchestrator's list has no "This computer" (backend) row.
+        // An orchestrator's list has no "This machine" (backend) row.
         order: [
           { kind: 'machine', nodeId: 'd-studio', name: 'Studio Mac' },
           { kind: 'machine', nodeId: 'd-laptop', name: 'My laptop' },

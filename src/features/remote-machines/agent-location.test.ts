@@ -85,7 +85,7 @@ describe('agentMachineLocation', () => {
       'Mac mini (list)',
     );
     expect(agentMachineLocation(remoteAgent({ nodeName: undefined }))?.name).toBe(
-      'Another computer',
+      'Another machine',
     );
   });
 
@@ -407,7 +407,7 @@ describe('machineLocation (an agent not created yet)', () => {
   it('names an unlisted machine generically and is null without a machine', () => {
     expect(machineLocation('node-gone', machine())).toEqual({
       nodeId: 'node-gone',
-      name: 'Another computer',
+      name: 'Another machine',
       platform: null,
       state: 'ready',
     });
