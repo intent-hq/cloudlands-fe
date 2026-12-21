@@ -7,12 +7,14 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { store } from '$store/renderer/store';
+import { m } from '$shared/paraglide/messages.js';
 import DevicesSettings from '$lib/components/settings/DevicesSettings.svelte';
 import {
   AGENT37_ENTRY,
   E2B_PROVIDER,
   NORTHFLANK_ENTRY,
   GROUPED_SANDBOXES,
+  NOMAC_ENTRY,
   TEAM_ENTRY,
   VERCEL_ENTRY,
   setupCloudMachinesFixture,
@@ -1186,5 +1188,77 @@ describe('Vercel form', () => {
     expect(list?.textContent).toContain('Preview deployer');
     await fireEvent.click(within(row).getByRole('button', { name: /^Actions for / }));
     expect(await screen.findByRole('menuitem', { name: 'Open Vercel' })).toBeTruthy();
+  });
+});
+
+describe('NoMac form', () => {
+  function renderForm(entry: typeof NOMAC_ENTRY | null = null) {
+    seed(entry ? 'nomac-providers' : 'nomac-setup');
+    return render(CloudMachineRow, {
+      entry,
+      newProvider: 'nomac',
+      editing: true,
+      onEdit: () => {},
+      onClose: () => {},
+    });
+  }
+  const formOf = (view: { container: HTMLElement }) =>
+    view.container.querySelector('form[data-cloud-machine-form]') as HTMLFormElement;
+  const configured = () =>
+    dispatched().find((action) => action.type === 'cloudMachines/configureRequested')
+      ?.payload[0] as Record<string, unknown> | undefined;
+
+  it('is offered in Add cloud when the backend lists it', async () => {
+    seed('nomac-setup');
+    const view = render(DevicesSettings, { initialAddMenuOpen: true, initialAddCloudOpen: true });
+    expect((await view.findByTestId('add-cloud-nomac')).textContent).toContain('NoMac');
+  });
+
+  it("needs only the key, and saves a new entry on NoMac's one size", async () => {
+    const view = renderForm();
+    const form = formOf(view);
+    expect(form.getAttribute('data-cloud-provider')).toBe('nomac');
+    expect(form.querySelector('[data-cloud-sizes-unknown]')).toBeNull();
+    expect(form.querySelector('[data-cloud-project], [data-cloud-disk]')).toBeNull();
+    const save = within(form).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    await fireEvent.input(form.querySelector('input[type="password"]')!, {
+      target: { value: 'nmk_test' },
+    });
+    expect(save.disabled).toBe(false);
+    await fireEvent.submit(form);
+    expect(configured()).toEqual({
+      provider: 'nomac',
+      name: 'NoMac',
+      apiKey: 'nmk_test',
+      size: '6x10',
+      idlePauseMinutes: 10,
+      pausedDeleteDays: 7,
+    });
+  });
+
+  it('sends neither key nor size from an unchanged edit form', async () => {
+    const view = renderForm(NOMAC_ENTRY);
+    const form = formOf(view);
+    await fireEvent.submit(form);
+    expect(configured()).toEqual({
+      cloudMachineId: NOMAC_ENTRY.id,
+      idlePauseMinutes: 10,
+      pausedDeleteDays: 7,
+    });
+  });
+
+  it('explains a refused test in NoMac words', () => {
+    seed('nomac-setup-error');
+    const view = render(CloudMachineRow, {
+      entry: null,
+      newProvider: 'nomac',
+      editing: true,
+      onEdit: () => {},
+      onClose: () => {},
+    });
+    expect(formOf(view).querySelector('[data-cloud-key-error]')?.textContent?.trim()).toBe(
+      m.cloudMachines_nomac_error_quotaPlan_description(),
+    );
   });
 });

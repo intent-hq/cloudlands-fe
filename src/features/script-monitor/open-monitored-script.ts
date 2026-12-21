@@ -11,6 +11,10 @@ import {
   setTerminalPlacement,
 } from '$store/renderer/slices/terminals/terminals-slice';
 import { selectWorkspaceTerminalState } from '$store/renderer/slices/terminals/terminals-selectors';
+import { setScriptTabRun } from '$store/renderer/slices/panel-layout/panel-layout-slice';
+import { selectScriptById } from '$store/renderer/slices/scripts/scripts-selectors';
+import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
+import { scriptMachineRuns } from '$features/scripts/utils/script-location';
 
 const logger = createLogger('OpenMonitoredScript');
 
@@ -37,6 +41,22 @@ async function showOwningWorkspace(workspaceId: string): Promise<boolean> {
 }
 
 /**
+ * A remote agent runs the script on its own machine, so its monitor follows that
+ * run, not the backend's idle one. Before the script list loads, a remote agent's
+ * pick is kept; the tab drops it if the run turns out not to exist.
+ */
+function monitoredRunAgent(workspaceId: string, scriptId: string, agentId?: string) {
+  if (!agentId) return undefined;
+  const script = selectScriptById.select(store.state, workspaceId, scriptId);
+  if (script)
+    return scriptMachineRuns(script).some((run) => run.remoteAgentId === agentId)
+      ? agentId
+      : undefined;
+  const agent = selectAgentSession.select(store.state, agentId);
+  return agent?.placement?.target === 'remote' ? agentId : undefined;
+}
+
+/**
  * Navigation only. openUserTab reuses the workspace/script identity, including archived
  * definitions. Resolves false when the workspace could not be shown, so nothing opened.
  */
@@ -45,10 +65,16 @@ export async function openMonitoredScript(
   scriptId: string,
   title: string,
   placement: 'pane' | 'bottom',
+  agentId?: string,
 ): Promise<boolean> {
   if (!(await showOwningWorkspace(workspaceId))) return false;
+  const remoteAgentId = monitoredRunAgent(workspaceId, scriptId, agentId);
   if (placement === 'bottom') {
-    store.dispatch(selectScript(workspaceId, scriptId));
+    store.dispatch(
+      remoteAgentId
+        ? selectScript(workspaceId, scriptId, remoteAgentId)
+        : selectScript(workspaceId, scriptId),
+    );
     store.dispatch(openTerminalOverlay(workspaceId));
     return true;
   }
@@ -56,9 +82,12 @@ export async function openMonitoredScript(
     type: 'terminal',
     title,
     scriptId,
+    ...(remoteAgentId ? { remoteAgentId } : {}),
     workspaceId,
     closable: true,
   });
+  // A tab already open on the script is focused, not reopened: it takes the run too.
+  store.dispatch(setScriptTabRun(workspaceId, scriptId, remoteAgentId ?? null));
   store.dispatch(setTerminalPlacement(workspaceId, scriptId, 'panel'));
   const state = selectWorkspaceTerminalState.select(store.state, workspaceId);
   if (state.isOpen && state.selectedScriptId === scriptId)

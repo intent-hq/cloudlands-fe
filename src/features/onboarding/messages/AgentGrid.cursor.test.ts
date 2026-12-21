@@ -21,9 +21,11 @@ vi.mock('$store/renderer/store', async () => {
 async function buildState({
   cursorEnabled,
   cursor = { available: true, authenticated: true },
+  retiredCortex = false,
 }: {
   cursorEnabled: boolean;
   cursor?: object;
+  retiredCortex?: boolean;
 }) {
   const { initialState: modelInitialState } =
     await import('$store/renderer/slices/model/model-slice');
@@ -33,13 +35,19 @@ async function buildState({
     await import('$store/renderer/slices/agent-availability/agent-availability-slice');
   const { initialState, providerCatalogLoaded, providerCatalogReducer } =
     await import('$store/renderer/slices/provider-catalog/provider-catalog-slice');
-  const { MOCK_CURSOR_PROVIDER, MOCK_PROVIDER_CATALOG } =
+  const { MOCK_CURSOR_PROVIDER, MOCK_PROVIDER_CATALOG, MOCK_RETIRED_CORTEX_PROVIDER } =
     await import('../../../test/fixtures/provider-catalog.fixture');
   const codex = MOCK_PROVIDER_CATALOG.providers.find((row) => row.id === 'codex')!;
   return {
     providerCatalog: providerCatalogReducer(
       initialState,
-      providerCatalogLoaded({ providers: [codex, MOCK_CURSOR_PROVIDER] }),
+      providerCatalogLoaded({
+        providers: [
+          codex,
+          MOCK_CURSOR_PROVIDER,
+          ...(retiredCortex ? [MOCK_RETIRED_CORTEX_PROVIDER] : []),
+        ],
+      }),
     ),
     providerSettings: {
       ...providerSettingsInitialState,
@@ -52,6 +60,7 @@ async function buildState({
       providerStatusMap: {
         codex: { available: true, authenticated: true },
         cursor,
+        ...(retiredCortex ? { cortex: { available: true } } : {}),
       },
       providerLoadingMap: { codex: false, cursor: false },
       hasCheckedOnce: true,
@@ -64,7 +73,11 @@ warmImport(() => import('./AgentGrid.svelte'));
 describe('AgentGrid Cursor card', () => {
   afterEach(() => cleanup());
 
-  async function renderGrid(options: { cursorEnabled: boolean; cursor?: object }) {
+  async function renderGrid(options: {
+    cursorEnabled: boolean;
+    cursor?: object;
+    retiredCortex?: boolean;
+  }) {
     mocks.state.current = await buildState(options);
     const AgentGrid = (await import('./AgentGrid.svelte')).default;
     const result = render(AgentGrid);
@@ -73,6 +86,12 @@ describe('AgentGrid Cursor card', () => {
     );
     return result;
   }
+
+  it('never offers the retired Cortex an older daemon still lists', async () => {
+    const { container } = await renderGrid({ cursorEnabled: false, retiredCortex: true });
+    expect(container.querySelector('[data-provider-id="cursor"]')).not.toBeNull();
+    expect(container.querySelector('[data-provider-id="cortex"]')).toBeNull();
+  });
 
   it.each([false, true])('shows the Cursor card with enabled=%s', async (cursorEnabled) => {
     const { container } = await renderGrid({ cursorEnabled });

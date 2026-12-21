@@ -1306,7 +1306,10 @@ describe('workspaceOperationsSaga', () => {
       error: 'cannot resolve base ref',
       errorCode: 'base-ref-unresolvable',
     });
-    expect(mocks.notify.error).toHaveBeenCalledWith('cannot resolve base ref');
+    expect(mocks.notify.error).toHaveBeenCalledWith(
+      m.workspace_compactInitializer_createFailed_error(),
+      { description: 'cannot resolve base ref' },
+    );
     run.task.cancel();
     await run.task.toPromise();
   });
@@ -1321,9 +1324,39 @@ describe('workspaceOperationsSaga', () => {
     run.send(applyWorkspaceProposal({ proposal: createProposal('create-base-refresh') }));
     await settle();
     expect(mocks.notify.error).toHaveBeenCalledWith(
-      "Couldn't update main from origin: Permission denied (publickey)",
+      m.workspace_compactInitializer_createFailed_error(),
+      {
+        description: "Couldn't update main from origin: Permission denied (publickey)",
+      },
     );
     expect(mocks.notify.error).not.toHaveBeenCalledWith('Internal error');
+    run.task.cancel();
+    await run.task.toPromise();
+  });
+
+  it('splits clone failure into short title and stripped detail when an applied create proposal fails', async () => {
+    const rawError =
+      "workspace.create clone failed (network): git clone failed: Cloning into 'clementos'... fatal: unable to access 'https://github.com/org/clementos.git/': Could not resolve host: github.com";
+    mocks.create.mockResolvedValueOnce({
+      ok: false,
+      error: rawError,
+      errorCode: 'network',
+    });
+    const run = harness([]);
+    run.send(applyWorkspaceProposal({ proposal: createProposal('create-clone-network') }));
+    await settle();
+    expect(run.state().proposalLifecycle['create-clone-network']).toMatchObject({
+      status: 'failed',
+      error: rawError,
+      errorCode: 'network',
+    });
+    expect(mocks.notify.error).toHaveBeenCalledWith(
+      m.workspace_compactInitializer_createFailed_error(),
+      {
+        description:
+          "git clone failed: Cloning into 'clementos'... fatal: unable to access 'https://github.com/org/clementos.git/': Could not resolve host: github.com",
+      },
+    );
     run.task.cancel();
     await run.task.toPromise();
   });

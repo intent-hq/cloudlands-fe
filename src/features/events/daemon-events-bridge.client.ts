@@ -76,6 +76,7 @@ import { captureDeletionExpiry } from '$store/renderer/slices/workspace/utils/wo
 import { hostExecutionAuthorizationMessage } from '$features/providers/host-execution-errors';
 import { hostExecutionInvalidated } from '$store/renderer/slices/host-execution/host-execution-slice';
 import { getMcpServerKey } from '$lib/components/settings/mcp/types';
+import { mcpIdentityOf } from '$shared/types/mcp-identity';
 import {
   claimAgentReadOwnership,
   isAgentReadWorkspaceCurrent,
@@ -423,6 +424,7 @@ import { requestUiHighlight } from '$store/renderer/slices/ui-highlight/ui-highl
 import { resolveHashToTarget } from '$shared/app-ui-targets';
 import { invoke } from '$lib/electron-bridge';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
+import { isOlderLoadedMarker, recordConfirmedSeenMarker } from '$features/agent/mark-agent-seen';
 
 const logger = createLogger('DaemonEventsBridge');
 
@@ -924,6 +926,7 @@ function handleToolCallEvent(event: WorkspaceEvent, workspaceId: string): void {
   const toolKind = data.toolKind;
   const status = data.status;
   const input = data.input;
+  const mcp = mcpIdentityOf(data.mcp);
   if (
     typeof agentId !== 'string' ||
     typeof messageId !== 'string' ||
@@ -969,6 +972,8 @@ function handleToolCallEvent(event: WorkspaceEvent, workspaceId: string): void {
     : input !== undefined && input !== null
       ? (input as Record<string, unknown>)
       : undefined;
+  // §7.1 `mcp`: an update without it keeps the identity already on the block.
+  const nextMcp = mcp ?? mcpIdentityOf((priorMetadata as { mcp?: unknown }).mcp);
   const nextToolKind = isProgressOnlyUpdate
     ? (priorMetadata as { toolKind?: string }).toolKind
     : typeof toolKind === 'string' && toolKind.length > 0
@@ -984,6 +989,7 @@ function handleToolCallEvent(event: WorkspaceEvent, workspaceId: string): void {
     metadata: {
       ...(typeof nextToolKind === 'string' ? { toolKind: nextToolKind } : {}),
       ...(typeof status === 'string' ? { status } : {}),
+      ...(nextMcp ? { mcp: nextMcp } : {}),
     },
   } as ContentBlock;
   state.blocksByIndex.set(blockIndex, toolUseBlock);
@@ -1587,8 +1593,19 @@ function projectAgentMetadata(
     'lastSeenMessageId',
   ]) {
     if (typeof data[key] === 'string') {
-      metadataPatch[key] = { op: 'set', value: data[key] };
       consumed.add(key);
+      if (key === 'lastSeenMessageId') {
+        recordConfirmedSeenMarker(agentId, data[key], session.messages ?? []);
+        if (
+          isOlderLoadedMarker(
+            session.messages ?? [],
+            data[key],
+            session.metadata?.lastSeenMessageId,
+          )
+        )
+          continue;
+      }
+      metadataPatch[key] = { op: 'set', value: data[key] };
     }
   }
   if (

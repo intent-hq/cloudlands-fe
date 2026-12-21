@@ -2,7 +2,7 @@
 import { app, safeStorage } from 'electron';
 import { createConnectionsStore } from './connections-store';
 export { LOCAL_CONNECTION_ID, LOCAL_CONNECTION_LABEL } from './connections-store';
-export type { ConnectionRecord, NewConnection } from './connections-store';
+export type { NewConnection } from './connections-store';
 
 const store = createConnectionsStore({
   dataDir: () => app.getPath('userData'),

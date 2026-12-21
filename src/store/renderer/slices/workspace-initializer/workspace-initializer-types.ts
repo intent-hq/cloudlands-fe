@@ -158,6 +158,18 @@ export interface WorkspaceInitializerPendingGitHubPrefill {
   title?: string;
 }
 
+/**
+ * Linear issue selected from a link action, pending insertion into the
+ * new-workspace initializer prompt as a context mention. Transient (not persisted);
+ * cleared as soon as the initializer consumes it.
+ */
+export interface WorkspaceInitializerPendingLinearPrefill {
+  workspace?: string;
+  identifier: string;
+  url: string;
+  title?: string;
+}
+
 export interface WorkspaceInitializerHydrationState {
   compactFormState?: CompactWorkspaceInitializerFormState | null;
   onboardingFormState?: WorkspaceInitializerOnboardingFormState | null;
@@ -564,6 +576,8 @@ export interface WorkspaceInitializerState {
   recentSpecialistIds: string[];
   /** Transient GitHub issue/PR prefill pending consumption by the initializer (not persisted). */
   pendingGitHubPrefill: WorkspaceInitializerPendingGitHubPrefill | null;
+  /** Transient Linear issue prefill pending consumption by the initializer (not persisted). */
+  pendingLinearPrefill: WorkspaceInitializerPendingLinearPrefill | null;
   recentRepoRefreshes: Collection<WorkspaceInitializerRecentRepoRefresh, 'id'>;
   directoryStatusChecks: Collection<WorkspaceInitializerDirectoryStatusCheck, 'id'>;
   initializationOutcomes: Collection<WorkspaceInitializationOutcome, 'id'>;

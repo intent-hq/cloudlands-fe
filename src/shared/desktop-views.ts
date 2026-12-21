@@ -1,4 +1,4 @@
-import { isBenchPackage, type InstalledView } from './installed-views';
+import { isShellPackage, type InstalledView } from './installed-views';
 import { desktopViewIds, type DesktopViewId } from './desktop-view-id.js';
 import { m } from './paraglide/messages.js';
 import { BENCH_VIEW_NOTE } from './assistant-view-context.js';
@@ -46,15 +46,35 @@ export type DesktopView = Readonly<ViewDefinition & { id: DesktopViewId }>;
 export const desktopShells: readonly DesktopView[] = definitions;
 export let desktopViews: readonly DesktopView[] = [definitions[0]];
 
-export function trustedShellDigest(views: readonly InstalledView[]) {
-  return views.find((view) => isBenchPackage(view) && view.shellApi === 1 && view.shellDigest)
-    ?.shellDigest;
+export function trustedShellDigest(views: readonly InstalledView[], id = 'bench') {
+  return views.find(
+    (view) =>
+      (view.id === 'intent-bench' ? 'bench' : view.id) === id &&
+      isShellPackage(view) &&
+      view.shellApi === 1 &&
+      view.shellDigest,
+  )?.shellDigest;
 }
 
 export function setInstalledViews(views: InstalledView[]): void {
+  const bench = views.find(
+    (view) =>
+      view.id === 'intent-bench' && isShellPackage(view) && view.shellApi === 1 && view.shellDigest,
+  );
   desktopViews = [
     definitions[0],
-    ...(trustedShellDigest(views) ? [definitions[1]] : []),
+    ...(bench ? [{ ...definitions[1], label: () => bench.name }] : []),
+    ...views
+      .filter((view) => view.desktopShell === 'custom' && trustedShellDigest(views, view.id))
+      .map((view): DesktopView => ({
+        id: view.id,
+        label: () => view.name,
+        custom: true,
+        shell: 'bench',
+        sidebar: 'workspaces',
+        persistenceKey: view.id,
+        adjacentTools: true,
+      })),
     ...views
       .filter((view) => !view.shellApi)
       .map((view): DesktopView => ({

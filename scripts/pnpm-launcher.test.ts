@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pnpmInvocation, quoteForCmd } from './pnpm-launcher.mjs';
+import { pnpmChildEnv, pnpmInvocation, quoteForCmd } from './pnpm-launcher.mjs';
 
 const PNPM_ENV = {
   npm_execpath: '/store/pnpm/10.30.3/bin/pnpm.cjs',
@@ -163,5 +163,44 @@ describe('quoteForCmd', () => {
 
   it('accepts non-string arguments', () => {
     expect(quoteForCmd(3100)).toBe('^"3100^"');
+  });
+});
+
+describe('pnpmChildEnv', () => {
+  it('strips pnpm_config_verify_deps_before_run and pins npm_config_verify_deps_before_run to false', () => {
+    const input = {
+      ...PNPM_ENV,
+      PATH: '/usr/bin',
+      pnpm_config_verify_deps_before_run: 'false',
+      npm_config_verify_deps_before_run: 'warn',
+    };
+    const result = pnpmChildEnv(input);
+    expect(result).toEqual({
+      ...PNPM_ENV,
+      PATH: '/usr/bin',
+      npm_config_verify_deps_before_run: 'false',
+    });
+    expect(result).not.toHaveProperty('pnpm_config_verify_deps_before_run');
+    expect(input.pnpm_config_verify_deps_before_run).toBe('false');
+  });
+
+  it('strips case-insensitive Windows variants of both verify-deps env vars', () => {
+    const result = pnpmChildEnv({
+      PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false',
+      Pnpm_Config_Verify_Deps_Before_Run: 'error',
+      NPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'install',
+      KEEP: '1',
+    });
+    expect(result).toEqual({
+      KEEP: '1',
+      npm_config_verify_deps_before_run: 'false',
+    });
+  });
+
+  it('disables verify-deps-before-run even when neither variable was set in the parent env', () => {
+    expect(pnpmChildEnv({ KEEP: '1' })).toEqual({
+      KEEP: '1',
+      npm_config_verify_deps_before_run: 'false',
+    });
   });
 });

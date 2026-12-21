@@ -231,6 +231,14 @@ function normalizeSortHistoryMessages(messages: AgentMessage[]): AgentMessage[] 
   );
 }
 
+/** Keep the previous array identity when every ordered message ref is unchanged. */
+function reuseUnchangedHistoryMessages(
+  existing: AgentMessage[],
+  next: AgentMessage[],
+): AgentMessage[] {
+  return shallowEqual(existing, next) ? existing : next;
+}
+
 /**
  * Drop rows already present in the tail (identity by `id`/`appMessageId`, the
  * same identity keys the dedup helpers use) so a row never renders twice
@@ -2441,7 +2449,7 @@ agentSessionReducer.with(prependHistoryMessages, (state, { payload: [agentId, me
     const { trailingBoundaryMessage: _droppedBoundary, ...rest } = existing;
     return setHistorySegment(state, agentId, {
       ...rest,
-      messages: merged,
+      messages: reuseUnchangedHistoryMessages(existing.messages, merged),
       startOrdinalEstimate,
       ...(existing.detachedFromTail && existing.trailingBoundaryMessage
         ? { trailingBoundaryMessage: existing.trailingBoundaryMessage }
@@ -2456,7 +2464,10 @@ agentSessionReducer.with(prependHistoryMessages, (state, { payload: [agentId, me
   const prunedNewer = merged.length - HISTORY_SEGMENT_MAX;
   return setHistorySegment(state, agentId, {
     ...existing,
-    messages: merged.slice(0, HISTORY_SEGMENT_MAX),
+    messages: reuseUnchangedHistoryMessages(
+      existing.messages,
+      merged.slice(0, HISTORY_SEGMENT_MAX),
+    ),
     detachedFromTail: true,
     startOrdinalEstimate,
     trailingBoundaryMessage: merged[HISTORY_SEGMENT_MAX],
@@ -2497,7 +2508,7 @@ agentSessionReducer.with(
       } = existing;
       return setHistorySegment(state, agentId, {
         ...rest,
-        messages: merged,
+        messages: reuseUnchangedHistoryMessages(existing.messages, merged),
         detachedFromTail,
         ...(holeRowsEstimate !== undefined ? { holeRowsEstimate } : {}),
       });
@@ -2507,7 +2518,7 @@ agentSessionReducer.with(
     // tracked start ordinal shifts up by the pruned row count.
     const prunedOlder = merged.length - HISTORY_SEGMENT_MAX;
     return setHistorySegment(state, agentId, {
-      messages: merged.slice(prunedOlder),
+      messages: reuseUnchangedHistoryMessages(existing.messages, merged.slice(prunedOlder)),
       detachedFromTail,
       oldestReached: false,
       ...(existing.startOrdinalEstimate !== undefined
@@ -2548,8 +2559,9 @@ agentSessionReducer.with(
       // Every landing row is already tail-resident: nothing older to show.
       return removeHistorySegment(state, agentId);
     }
+    const existing = getHistorySegment(state, agentId);
     return setHistorySegment(state, agentId, {
-      messages: seeded,
+      messages: existing ? reuseUnchangedHistoryMessages(existing.messages, seeded) : seeded,
       detachedFromTail: !overlapsTail,
       // An estimated 0 start is still an estimate — exact only via the
       // walk's nextToken === null (setHistoryOldestReached).

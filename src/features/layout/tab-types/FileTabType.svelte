@@ -180,10 +180,14 @@
     if (!cleaned || cleaned === '.' || cleaned === '..') {
       return fallbackId || 'artifact';
     }
-    const hasExtension = /\.[A-Za-z0-9]{1,12}$/.test(cleaned);
-    if (!hasExtension && fallbackId) {
+    if (fallbackId) {
       const extMatch = /\.([A-Za-z0-9]{1,12})$/.exec(fallbackId);
-      if (extMatch) return `${cleaned}.${extMatch[1]}`;
+      if (extMatch) {
+        const expectedExt = `.${extMatch[1]}`;
+        if (!cleaned.toLowerCase().endsWith(expectedExt.toLowerCase())) {
+          return `${cleaned}${expectedExt}`;
+        }
+      }
     }
     return cleaned;
   }
@@ -996,7 +1000,12 @@
         <p class="text-xs">{tab.filePath}</p>
       </div>
     {:else if assetId && isPdfPath}
-      {#if isActive}<PdfViewer {workspaceId} filePath={assetId} {assetId} />{/if}
+      {#if isActive}<PdfViewer
+          {workspaceId}
+          filePath={assetId}
+          {assetId}
+          fileName={assetDownloadName}
+        />{/if}
     {:else if gitRootId && isPdfPath && rootRelativePath}
       {#if isActive}<PdfViewer {workspaceId} filePath={rootRelativePath} {gitRootId} />{/if}
     {:else if gitRootId && isAllowlistedMediaPath}

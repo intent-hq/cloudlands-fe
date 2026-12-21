@@ -648,7 +648,7 @@ it('body', () => appendFileSync(${JSON.stringify(join(root, 'bodies.jsonl'))}, $
 
   it('caches vitest related dependencies across runs and invalidates when sources or imports change', async () => {
     const { root, write } = fixture();
-    const past = new Date(Date.now() - 10_000);
+    const past = new Date(vi.getRealSystemTime() - 10_000);
     const backdate = (...rels: string[]) => {
       for (const rel of rels) utimesSync(join(root, rel), past, past);
     };
@@ -664,9 +664,9 @@ it('body', () => appendFileSync(${JSON.stringify(join(root, 'bodies.jsonl'))}, $
     };
     const cachePath = join(root, '.dev/verify-changed/vitest-related-deps.json');
 
-    const beforeScan = Date.now();
+    const beforeScan = vi.getRealSystemTime();
     expect(await resolveFiles()).toContain('    - related.test.ts');
-    const afterScan = Date.now();
+    const afterScan = vi.getRealSystemTime();
     expect(existsSync(cachePath)).toBe(true);
     const cached = JSON.parse(readFileSync(cachePath, 'utf8'));
     expect(cached.writtenAt).toBeGreaterThanOrEqual(beforeScan);
@@ -706,7 +706,7 @@ it('body', () => appendFileSync(${JSON.stringify(join(root, 'bodies.jsonl'))}, $
       'tests/example.test.ts',
       "import { it, expect } from 'vitest';\nimport { widget } from '../src/widget';\nit('uses widget', () => expect(widget).toBeTruthy());\n",
     );
-    const past = new Date(Date.now() - 10_000);
+    const past = new Date(vi.getRealSystemTime() - 10_000);
     for (const rel of [
       'src/widget/index.ts',
       'src/widget',
@@ -744,6 +744,39 @@ it('body', () => appendFileSync(${JSON.stringify(join(root, 'bodies.jsonl'))}, $
     expect(warm).toEqual(['tests/example.test.ts']);
     expect(warm).toEqual(cold);
   });
+
+  it.each([
+    { direction: 'forward', offsetMs: 20 * 60 * 60 * 1000 },
+    { direction: 'backward', offsetMs: -20 * 60 * 60 * 1000 },
+  ])(
+    'caches related dependencies against real filesystem and child-process clocks when Date.now is shifted $direction',
+    async ({ offsetMs }) => {
+      vi.setSystemTime(new Date(vi.getRealSystemTime() + offsetMs));
+      try {
+        const { root } = fixture();
+        const past = new Date(vi.getRealSystemTime() - 10_000);
+        for (const rel of ['related.test.ts', 'src/middle.ts', 'src/source.ts', 'src', '.']) {
+          utimesSync(join(root, rel), past, past);
+        }
+        const cachePath = join(root, '.dev/verify-changed/vitest-related-deps.json');
+        const lines: string[] = [];
+        const beforeScan = vi.getRealSystemTime();
+        await runVerificationPlan(
+          plan(check('vitest-related', 'related', '--run', 'src/source.ts')),
+          root,
+          { resolvedPlan: true, log: (line: string) => lines.push(line) },
+        );
+        const afterScan = vi.getRealSystemTime();
+        expect(lines).toContain('    - related.test.ts');
+        const cached = JSON.parse(readFileSync(cachePath, 'utf8'));
+        expect(cached.writtenAt).toBeGreaterThanOrEqual(beforeScan);
+        expect(cached.writtenAt).toBeLessThanOrEqual(afterScan);
+        expect(cached.files[join(root, 'related.test.ts')]).toBeDefined();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('accepts explicit planning and nonnegative integer budgets; rejects ambiguous or malformed limits', () => {
     expect(parseArgs(['--resolved-plan', '--max-unit-files', '0', 'src/source.ts'])).toMatchObject({

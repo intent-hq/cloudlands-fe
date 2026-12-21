@@ -270,8 +270,10 @@ export function agentPlacementNoticeKind(
 
 export interface PlacementFailure {
   message: string;
-  /** The machine must update Intent before an agent can start there. */
+  /** The machine or the backend must update Intent before an agent can start there. */
   updateRequired: boolean;
+  /** Which side to update, when the error says. */
+  update?: 'machine' | 'backend';
   /** A cloud machine error (E2B), when the failure carries one. */
   cloud?: CloudMachineErrorData;
   /**
@@ -314,6 +316,8 @@ export function placementFailure(
   const split = splitErrorData(detail);
   const updateRequired =
     error.code === 'machine-update-required' || split?.data.code === 'machine-update-required';
+  if (updateRequired && split?.data.update === 'backend')
+    return { updateRequired, update: 'backend', message: split.message || detail };
   if (updateRequired && split?.data.reason === 'prepared-checkout')
     return { updateRequired, message: m.remoteAgent_updateRequired_preparedCheckout({ machine }) };
   const typed = parseCloudMachineError(split?.data);

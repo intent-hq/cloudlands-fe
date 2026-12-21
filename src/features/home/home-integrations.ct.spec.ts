@@ -137,7 +137,7 @@ test('All repositories are batched and stale search responses cannot replace new
   });
 });
 
-for (const representation of ['raw', 'ipc'] as const) {
+for (const representation of ['structured', 'raw', 'ipc'] as const) {
   test(`Linear missing credentials show connection settings for ${representation} daemon errors`, async ({
     mount,
     page,
@@ -155,12 +155,20 @@ for (const representation of ['raw', 'ipc'] as const) {
             'linear not configured: linear: no API key found (set linear.token or LINEAR_API_KEY)';
           return {
             ok: false,
-            error: {
-              code: 'INTERNAL_ERROR',
-              rpcCode: -32603,
-              message: 'Internal error',
-              data: shape === 'raw' ? detail : { code: 'INTERNAL_ERROR', detail },
-            },
+            error:
+              shape === 'structured'
+                ? {
+                    code: 'not-configured',
+                    rpcCode: -32603,
+                    message: 'Linear API key missing',
+                    data: { code: 'not-configured' },
+                  }
+                : {
+                    code: 'INTERNAL_ERROR',
+                    rpcCode: -32603,
+                    message: 'Internal error',
+                    data: shape === 'raw' ? detail : { code: 'INTERNAL_ERROR', detail },
+                  },
           };
         }
         return original(channel, payload);

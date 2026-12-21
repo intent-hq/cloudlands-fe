@@ -278,6 +278,19 @@ export class MockAppClient implements Omit<AppClient, MigratedDomain> {
     githubBranchesCached: async () => ({ cached: false, branches: [] }),
     githubRepoConfig: async () => ({ config: null, exists: false }),
     linearIssues: async () => fx.mockLinearIssues,
+    linearIssue: async (identifier) => {
+      const normalized = identifier.toUpperCase();
+      const match = fx.mockLinearIssues.find(
+        (issue) => issue.identifier.toUpperCase() === normalized,
+      );
+      if (match) return match;
+      return {
+        ...fx.mockLinearIssues[0],
+        id: `linear-mock-${normalized.toLowerCase()}`,
+        identifier: normalized,
+        url: `https://linear.app/acme/issue/${normalized}`,
+      };
+    },
     sentryIssues: async () => fx.mockSentryIssues,
     subscribe: (handler) => emitOnce(handler, { githubUser: fx.mockGitHubUser }),
   };

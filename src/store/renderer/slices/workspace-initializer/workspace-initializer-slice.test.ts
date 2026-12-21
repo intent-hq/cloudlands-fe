@@ -6,6 +6,7 @@ import {
   workspaceInitializerGitCheckRequested,
   workspaceInitializerGitCheckResolved,
   clearWorkspaceInitializerPendingGitHubPrefill,
+  clearWorkspaceInitializerPendingLinearPrefill,
   DEFAULT_WORKSPACE_INITIALIZER_PARENT_PATH,
   hydrateWorkspaceInitializer,
   initialState,
@@ -15,6 +16,7 @@ import {
   setCompactWorkspaceInitializerFormState,
   setWorkspaceInitializerAgentForRepo,
   setWorkspaceInitializerPendingGitHubPrefill,
+  setWorkspaceInitializerPendingLinearPrefill,
   setWorkspaceInitializerBranchForRepo,
   setWorkspaceInitializerDefaultParentPath,
   setWorkspaceInitializerLastSelectedRepo,
@@ -519,6 +521,30 @@ describe('workspaceInitializerReducer', () => {
     );
     // Hydration leaves the transient prefill untouched (it is never part of the persisted bag)
     expect(state.pendingGitHubPrefill).toEqual(prefill);
+  });
+
+  it('sets, clears, and preserves across hydration the pending Linear prefill', () => {
+    expect(initialState.pendingLinearPrefill).toBeNull();
+
+    const prefill = {
+      workspace: 'acme',
+      identifier: 'ENG-123',
+      url: 'https://linear.app/acme/issue/ENG-123',
+    };
+    let state = workspaceInitializerReducer(
+      initialState,
+      setWorkspaceInitializerPendingLinearPrefill(prefill),
+    );
+    expect(state.pendingLinearPrefill).toEqual(prefill);
+
+    state = workspaceInitializerReducer(
+      state,
+      hydrateWorkspaceInitializer({ compactFormState: null }),
+    );
+    expect(state.pendingLinearPrefill).toEqual(prefill);
+
+    state = workspaceInitializerReducer(state, clearWorkspaceInitializerPendingLinearPrefill());
+    expect(state.pendingLinearPrefill).toBeNull();
   });
 
   it('correlates workspace initialization outcomes and rejects stale completion', () => {

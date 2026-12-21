@@ -57,12 +57,7 @@ async function scrollUp(viewport: Locator) {
   await expect.poll(() => distanceFromBottom(viewport)).toBeGreaterThan(300);
 }
 
-async function returnTo(page: Page, viewport: Locator, path: ReturnPath, unread = 0) {
-  await page.evaluate(
-    ([p, u]) =>
-      (window as unknown as { chatReturn: Harness }).chatReturn.leave(p as ReturnPath, u as number),
-    [path, unread] as const,
-  );
+async function reactivateAndDeliver(page: Page, viewport: Locator) {
   // eslint-disable-next-line intent/no-wait-for-timeout-in-ct -- quiet period: the time away from the chat.
   await page.waitForTimeout(150);
   // Watch every DOM mutation from reactivate through snapshot delivery: the
@@ -112,6 +107,15 @@ async function returnTo(page: Page, viewport: Locator, path: ReturnPath, unread 
     return win.__skeletonSeen === true;
   });
   expect(skeletonSeen).toBe(false);
+}
+
+async function returnTo(page: Page, viewport: Locator, path: ReturnPath, unread = 0) {
+  await page.evaluate(
+    ([p, u]) =>
+      (window as unknown as { chatReturn: Harness }).chatReturn.leave(p as ReturnPath, u as number),
+    [path, unread] as const,
+  );
+  await reactivateAndDeliver(page, viewport);
 }
 
 const PATHS: ReturnPath[] = [
@@ -349,4 +353,79 @@ test('scroll-to-end after a divider landing is not pulled back to the divider', 
   // eslint-disable-next-line intent/no-wait-for-timeout-in-ct -- quiet period: the whole safety-net window must not move.
   await page.waitForTimeout(SAFETY_NET_QUIET_MS);
   expect(await distanceFromBottom(viewport)).toBeLessThan(3);
+});
+
+test('deactivating before spacer reconcile finishes compensating does not strand the retained return viewport', async ({
+  mount,
+  page,
+}) => {
+  // Register the observer before mount() so even a slow mount (>400 ms on
+  // loaded CI) cannot miss the virtual scrollback spacer mounting.
+  await page.evaluate(() => {
+    const win = window as unknown as {
+      chatReturn?: Harness;
+      returnFrames?: string[][];
+      __leftOnSpacerAttach?: Promise<boolean>;
+    };
+    win.__leftOnSpacerAttach = new Promise<boolean>((resolve) => {
+      const timer = window.setTimeout(() => {
+        observer.disconnect();
+        resolve(false);
+      }, 10_000);
+      const observer = new MutationObserver(() => {
+        const scroller = document.querySelector<HTMLElement>(
+          '[data-testid="chat-transcript-scroll-viewport"]',
+        );
+        if (
+          scroller?.querySelector('[data-testid="chat-virtual-scrollback-spacer"]') &&
+          win.chatReturn
+        ) {
+          window.clearTimeout(timer);
+          observer.disconnect();
+          const log: string[][] = [];
+          win.returnFrames = log;
+          const sample = () => {
+            const node = document.querySelector<HTMLElement>(
+              '[data-testid="chat-transcript-scroll-viewport"]',
+            );
+            if (node) {
+              const box = node.getBoundingClientRect();
+              log.push(
+                [...node.querySelectorAll<HTMLElement>('[data-message-id]')]
+                  .filter((row) => {
+                    const rect = row.getBoundingClientRect();
+                    return (
+                      rect.height > 0 && rect.bottom > box.top + 1 && rect.top < box.bottom - 1
+                    );
+                  })
+                  .map((row) => row.dataset.messageId!),
+              );
+            }
+            if (log.length < 600) requestAnimationFrame(sample);
+          };
+          requestAnimationFrame(sample);
+          win.chatReturn.leave('workspace-quick', 4);
+          resolve(true);
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+  });
+  const component = await mount(ChatReturnHost);
+  const viewport = component.getByTestId('chat-transcript-scroll-viewport');
+  const leftOnSpacerAttach = await page.evaluate(
+    () =>
+      (window as unknown as { __leftOnSpacerAttach?: Promise<boolean> }).__leftOnSpacerAttach ??
+      false,
+  );
+  expect(leftOnSpacerAttach).toBe(true);
+  await reactivateAndDeliver(page, viewport);
+  await expect(component.locator('[data-new-messages-divider]')).toBeInViewport({
+    timeout: 1500,
+  });
+  expect(await visibleRows(viewport)).not.toEqual([]);
+  const frames = await page.evaluate(
+    () => (window as unknown as { returnFrames: string[][] }).returnFrames,
+  );
+  expect(frames.filter((rows) => rows.includes('m-1003'))).toEqual([]);
 });

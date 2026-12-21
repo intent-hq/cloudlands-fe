@@ -1,11 +1,28 @@
 <script lang="ts">
-  import { state as tooltip, formatUrlForDisplay } from './link-tooltip-state.svelte';
+  import {
+    cancelHideLinkTooltip,
+    formatUrlForDisplay,
+    hideLinkTooltip,
+    scheduleHideLinkTooltip,
+    state as tooltip,
+  } from './link-tooltip-state.svelte';
   import { isMacPlatform } from '$lib/utils/shortcuts';
   import Portal from '$lib/components/ui/Portal.svelte';
   import { m } from '$shared/paraglide/messages.js';
-  import { isExplicitLoopbackAliasUrl, parseGitHubIssueOrPrUrl } from '$shared/utils/link-helpers';
+  import {
+    isExplicitLoopbackAliasUrl,
+    parseGitHubIssueOrPrUrl,
+    parseLinearIssueUrl,
+  } from '$shared/utils/link-helpers';
   import GitHubLinkCard from './GitHubLinkCard.svelte';
   import { crispOut, springIn } from '$lib/motion';
+
+  interface Props {
+    onConnectGitHub?: () => void;
+    onConnectLinear?: () => void;
+  }
+
+  let { onConnectGitHub, onConnectLinear }: Props = $props();
 
   const isMac = isMacPlatform();
   const modifierKey = isMac ? '⌘' : 'Ctrl';
@@ -36,14 +53,42 @@
 
   const displayUrl = $derived(formatUrlForDisplay(tooltip.url));
   const isMailto = $derived(tooltip.url.startsWith('mailto:'));
-  // GitHub issue/PR links open the action menu on plain click, not the browser
-  const isGitHubIssueOrPr = $derived(parseGitHubIssueOrPrUrl(tooltip.url) !== null);
-  // Keep the GitHub card through loading, success, and failure.
+  // GitHub issue/PR and Linear issue links open the action menu on plain click, not the browser
+  const hasLinkActions = $derived(
+    parseGitHubIssueOrPrUrl(tooltip.url) !== null || parseLinearIssueUrl(tooltip.url) !== null,
+  );
+  // Keep the preview card through loading, success, and failure.
   const cardPreview = $derived(tooltip.preview.status !== 'idle' ? tooltip.preview : null);
+  const isLinearNotConfigured = $derived(
+    cardPreview !== null &&
+      cardPreview.status === 'error' &&
+      'provider' in cardPreview &&
+      cardPreview.provider === 'linear' &&
+      cardPreview.reason === 'not-configured',
+  );
+  const isGitHubNotConfigured = $derived(
+    cardPreview !== null &&
+      cardPreview.status === 'error' &&
+      !('provider' in cardPreview && cardPreview.provider === 'linear') &&
+      !('resource' in cardPreview && cardPreview.resource !== undefined) &&
+      cardPreview.reason === 'not-configured',
+  );
+  const isInteractive = $derived(
+    (Boolean(onConnectLinear) && isLinearNotConfigured) ||
+      (Boolean(onConnectGitHub) && isGitHubNotConfigured),
+  );
+  function handleConnectGitHub() {
+    hideLinkTooltip();
+    onConnectGitHub?.();
+  }
+  function handleConnectLinear() {
+    hideLinkTooltip();
+    onConnectLinear?.();
+  }
   const hintText = $derived(
     isMailto
       ? m.ui_linkTooltip_copyHint_tooltip({ key: modifierKey })
-      : isGitHubIssueOrPr
+      : hasLinkActions
         ? m.ui_linkTooltip_gitHubActionsHint_tooltip({ key: modifierKey })
         : isExplicitLoopbackAliasUrl(tooltip.url)
           ? m.ui_linkTooltip_openInAppHint_tooltip()
@@ -53,19 +98,45 @@
 
 <Portal layer="tooltip">
   {#if tooltip.visible}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="link-tooltip overlay-surface"
       class:link-tooltip--card={cardPreview !== null}
       class:link-tooltip--below={placeBelow}
+      class:link-tooltip--interactive={isInteractive}
+      data-link-tooltip=""
       style={tooltipStyle}
-      role="tooltip"
+      role={isInteractive ? undefined : 'tooltip'}
       bind:offsetWidth={tooltipWidth}
       bind:offsetHeight={tooltipHeight}
+      onmouseenter={() => {
+        if (isInteractive) cancelHideLinkTooltip();
+      }}
+      onmouseleave={() => {
+        if (isInteractive) scheduleHideLinkTooltip();
+      }}
+      onfocusin={() => {
+        if (isInteractive) cancelHideLinkTooltip();
+      }}
+      onfocusout={(event) => {
+        if (isInteractive && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          scheduleHideLinkTooltip();
+        }
+      }}
       in:springIn={{ tier: 'fast', y: 4, scale: 0.96 }}
       out:crispOut={{ tier: 'fast' }}
     >
       {#if cardPreview}
-        <GitHubLinkCard url={tooltip.url} preview={cardPreview} />
+        <GitHubLinkCard
+          url={tooltip.url}
+          preview={cardPreview}
+          onConnectGitHub={onConnectGitHub && isGitHubNotConfigured
+            ? handleConnectGitHub
+            : undefined}
+          onConnectLinear={onConnectLinear && isLinearNotConfigured
+            ? handleConnectLinear
+            : undefined}
+        />
       {:else}
         <div class="link-tooltip-url">{displayUrl}</div>
       {/if}
@@ -102,6 +173,25 @@
 
   :global(.link-tooltip--below) {
     transform: translateX(-50%);
+  }
+
+  :global(.link-tooltip--interactive) {
+    pointer-events: auto;
+  }
+
+  /* Bridge the 8px gap (+1px dark border) without overlapping the hovered link. */
+  :global(.link-tooltip--interactive::after) {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 9px;
+    top: 100%;
+  }
+
+  :global(.link-tooltip--interactive.link-tooltip--below::after) {
+    top: auto;
+    bottom: 100%;
   }
 
   /* Inline rendering (sandbox): no fixed positioning or entrance motion. */

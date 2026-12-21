@@ -71,6 +71,7 @@ const FEATURE_PATHS = [
   'agentFeatures.taskGraph',
   'agentFeatures.peerAgents',
   'agentFeatures.mcpTools',
+  'agentFeatures.crossWorkspaceSearch',
 ];
 
 // PROTOCOL §5.12 settings.list response with the agentFeatures.* entries
@@ -87,9 +88,11 @@ function listResponse() {
         description: '',
         category: 'agentFeatures',
         type: 'boolean',
-        // agentFeatures.secretRequests is the one feature the daemon defaults off.
-        defaultValue: path !== 'agentFeatures.secretRequests',
-        value: path !== 'agentFeatures.secretRequests',
+        // secretRequests (historic mock) and crossWorkspaceSearch default off.
+        defaultValue:
+          path !== 'agentFeatures.secretRequests' && path !== 'agentFeatures.crossWorkspaceSearch',
+        value:
+          path !== 'agentFeatures.secretRequests' && path !== 'agentFeatures.crossWorkspaceSearch',
         origin: 'default',
       })),
       {
@@ -111,6 +114,18 @@ function listResponse() {
         min: 1,
         defaultValue: 20,
         value: 20,
+        origin: 'default',
+      },
+      {
+        path: 'agents.maxDelegationDepth',
+        label: 'Max delegation depth',
+        description: '',
+        category: 'agents',
+        type: 'number',
+        min: 0,
+        max: 10,
+        defaultValue: 2,
+        value: 2,
         origin: 'default',
       },
     ],
@@ -521,6 +536,38 @@ describe('AgentFeaturesSettings wire contract (PROTOCOL §5.12)', () => {
       expect(updateCall).toBeDefined();
       expect(updateCall![1]).toEqual({
         changes: [{ path: 'prMonitor.debounceSeconds', value: 90 }],
+      });
+    });
+  });
+
+  it('issues settings.update for agents.maxDelegationDepth when the depth is saved', async () => {
+    mocks.mockBackendRequest.mockImplementation(async (method: string) => {
+      if (method === 'settings.list') return listResponse();
+      if (method === 'settings.update') {
+        return { applied: [{ path: 'agents.maxDelegationDepth', value: 0 }] };
+      }
+      throw new Error(`Unexpected method: ${method}`);
+    });
+
+    await renderReady();
+
+    const input = await screen.findByRole('spinbutton', {
+      name: 'Maximum sub-agent delegation depth',
+    });
+    await waitFor(() => {
+      expect((input as HTMLInputElement).value).toBe('2');
+    });
+    await fireEvent.input(input, { target: { value: '0' } });
+    const save = await screen.findByRole('button', { name: 'Save' });
+    await fireEvent.click(save);
+
+    await waitFor(() => {
+      const updateCall = vi
+        .mocked(mocks.mockBackendRequest)
+        .mock.calls.find((call) => call[0] === 'settings.update');
+      expect(updateCall).toBeDefined();
+      expect(updateCall![1]).toEqual({
+        changes: [{ path: 'agents.maxDelegationDepth', value: 0 }],
       });
     });
   });

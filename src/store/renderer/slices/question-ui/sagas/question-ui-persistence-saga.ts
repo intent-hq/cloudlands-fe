@@ -78,6 +78,7 @@ function parseDraft(raw: string, questions: Question[]): QuestionWizardDraft | n
     idx: Math.min(Math.max(stored.idx, 0), questions.length - 1),
     answers: stored.answers.map((answer) => ({
       sel: [...answer.sel],
+      ...(answer.modifierMultiSelect === true && { modifierMultiSelect: true }),
       text: answer.text,
       skipped: answer.skipped,
     })),

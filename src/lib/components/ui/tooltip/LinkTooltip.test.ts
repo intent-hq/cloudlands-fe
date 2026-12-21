@@ -28,6 +28,7 @@ import {
   captureBackendRepositoryResource,
 } from '$lib/client/live/backend-transport';
 import { clearGitHubLinkPreviewCache } from './github-link-preview';
+import { clearLinearLinkPreviewCache } from './linear-link-preview';
 import { hideLinkTooltip, showLinkTooltip, state } from './link-tooltip-state.svelte';
 
 const request = vi.mocked(backendRequest);
@@ -74,6 +75,7 @@ describe('repository previews with the live integrations seam', () => {
     request.mockReset();
     vi.mocked(captureBackendRepositoryResource).mockReset();
     clearGitHubLinkPreviewCache();
+    clearLinearLinkPreviewCache();
     hideLinkTooltip();
   });
 
@@ -182,5 +184,99 @@ describe('repository previews with the live integrations seam', () => {
 
     expect(request).toHaveBeenCalledWith(method, { owner: 'octo', repo: 'intent', number: 42 });
     expect(state.preview).toEqual({ status: 'error', reason: 'unavailable' });
+  });
+
+  it.each([
+    ['pull', 'github.pulls.get'],
+    ['issues', 'github.issues.get'],
+  ])('classifies missing GitHub credentials on %s as not-configured', async (path, method) => {
+    request.mockRejectedValueOnce(
+      new BackendError({
+        code: 'INTERNAL_ERROR',
+        rpcCode: -32603,
+        message: 'Internal error',
+        data: {
+          code: 'INTERNAL_ERROR',
+          detail:
+            'source control not configured: github: no token found (set sourceControl.github.token, GITHUB_TOKEN/GH_TOKEN, or authenticate with `gh auth login`)',
+        },
+      }),
+    );
+    await hover(`https://github.com/octo/intent/${path}/42`);
+
+    expect(request).toHaveBeenCalledWith(method, { owner: 'octo', repo: 'intent', number: 42 });
+    expect(state.preview).toEqual({ status: 'error', reason: 'not-configured' });
+  });
+
+  it('loads and isolates Linear issue previews through linear.getIssue', async () => {
+    const LINEAR_URL = 'https://linear.app/acme/issue/ENG-42/fix-widget';
+    const LINEAR_ISSUE = {
+      id: 'linear-42',
+      identifier: 'ENG-42',
+      title: 'Fix widget',
+      state: 'In Progress',
+      teamName: 'Engineering',
+      teamKey: 'ENG',
+      url: LINEAR_URL,
+    };
+    let resolveOld!: (value: unknown) => void;
+    request.mockReturnValueOnce(new Promise((resolve) => (resolveOld = resolve)));
+    await hover(LINEAR_URL, 'a');
+    expect(request).toHaveBeenLastCalledWith('linear.getIssue', {
+      identifier: 'ENG-42',
+      workspaceId: 'a',
+    });
+
+    for (const handler of reconnect) handler();
+    request.mockResolvedValueOnce({ ...LINEAR_ISSUE, title: 'Workspace B Linear' });
+    await hover(LINEAR_URL, 'b');
+    expect(request).toHaveBeenLastCalledWith('linear.getIssue', {
+      identifier: 'ENG-42',
+      workspaceId: 'b',
+    });
+
+    resolveOld({ ...LINEAR_ISSUE, title: 'Late workspace A Linear' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.preview).toMatchObject({
+      status: 'ready',
+      provider: 'linear',
+      data: { title: 'Workspace B Linear' },
+    });
+  });
+
+  it('classifies missing Linear credentials as not-configured and other failures as unavailable', async () => {
+    const LINEAR_URL = 'https://linear.app/acme/issue/ENG-99';
+    request.mockRejectedValueOnce(
+      new BackendError({
+        code: 'INTERNAL_ERROR',
+        rpcCode: -32603,
+        message: 'Internal error',
+        data: {
+          code: 'INTERNAL_ERROR',
+          detail:
+            'linear not configured: linear: no API key found (set linear.token or LINEAR_API_KEY)',
+        },
+      }),
+    );
+    await hover(LINEAR_URL);
+
+    expect(request).toHaveBeenCalledWith('linear.getIssue', { identifier: 'ENG-99' });
+    expect(state.preview).toEqual({
+      status: 'error',
+      provider: 'linear',
+      ref: { workspace: 'acme', identifier: 'ENG-99' },
+      reason: 'not-configured',
+    });
+
+    hideLinkTooltip();
+    request.mockRejectedValueOnce(new Error('not found: issue ENG-99 not found'));
+    await hover(LINEAR_URL);
+
+    expect(state.preview).toEqual({
+      status: 'error',
+      provider: 'linear',
+      ref: { workspace: 'acme', identifier: 'ENG-99' },
+      reason: 'unavailable',
+    });
   });
 });

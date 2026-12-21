@@ -128,7 +128,6 @@ function setupProviderSelector() {
       codex: { available: true, authenticated: true },
       claudeCode: { available: true, authenticated: true },
       auggie: unavailable,
-      cortex: unavailable,
       mock: unavailable,
       opencode: unavailable,
       pi: unavailable,

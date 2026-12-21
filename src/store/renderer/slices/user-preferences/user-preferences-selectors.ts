@@ -84,6 +84,10 @@ export const selectShowContextUsageInPromptBox = store.createSelector(
   (state) => state.userPreferences?.showContextUsageInPromptBox ?? false,
 );
 
+export const selectSteerByDefault = store.createSelector(
+  (state) => state.userPreferences?.steerByDefault ?? true,
+);
+
 export const selectForceSendSteers = store.createSelector((state) => {
   return state.userPreferences?.forceSendSteers ?? false;
 });
@@ -251,6 +255,10 @@ export const selectLanguagePreference = store.createSelector((state) => {
 
 export const selectGithubLinkDefaultAction = store.createSelector((state) => {
   return state.userPreferences?.githubLinkDefaultAction ?? 'show-choices';
+});
+
+export const selectLinearLinkDefaultAction = store.createSelector((state) => {
+  return state.userPreferences?.linearLinkDefaultAction ?? 'show-choices';
 });
 
 export const selectTerminalLinkDefaultAction = store.createSelector((state) => {

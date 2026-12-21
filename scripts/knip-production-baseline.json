@@ -95,8 +95,6 @@
       "CONNECTION_LIMIT_RETRY_MAX_MS",
       "CONNECTION_LIMIT_RETRY_MIN_MS",
       "TUNNEL_RACE_HOST",
-      "WebSocketDuplex",
-      "parseRetryAfterMs",
       "raceDuplexSockets",
       "tunnelRaceAttempt"
     ],
@@ -2562,9 +2560,6 @@
     ],
     "src/features/backend/main/backend-connection.ts": [
       "RaceAttempt"
-    ],
-    "src/features/backend/main/desktop-connections-store.ts": [
-      "connectionsStore.ConnectionRecord"
     ],
     "src/features/backend/main/intentd-orphan.ts": [
       "ProcessExecutable"

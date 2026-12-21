@@ -89,20 +89,33 @@ class FakeView {
   });
 }
 
-/** A fake parking holder: a plain view that clips its children. */
-class FakeHolder {
-  bounds = { x: 0, y: 0, width: 0, height: 0 };
+/** A fake hidden parking window (BaseWindow) that holds parked views off-screen. */
+class FakeParkingWindow extends EventEmitter {
+  destroyed = false;
+  contentSize: { width: number; height: number };
   readonly children: unknown[] = [];
-  setBounds = vi.fn((bounds: typeof this.bounds) => {
-    this.bounds = bounds;
+  readonly contentView = {
+    addChildView: vi.fn((view: unknown) => {
+      if (!this.children.includes(view)) this.children.push(view);
+    }),
+    removeChildView: vi.fn((view: unknown) => {
+      const at = this.children.indexOf(view);
+      if (at >= 0) this.children.splice(at, 1);
+    }),
+  };
+  readonly setContentSize = vi.fn((width: number, height: number) => {
+    this.contentSize = { width, height };
   });
-  addChildView = vi.fn((view: unknown) => {
-    if (!this.children.includes(view)) this.children.push(view);
+  readonly destroy = vi.fn(() => {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.emit('closed');
   });
-  removeChildView = vi.fn((view: unknown) => {
-    const at = this.children.indexOf(view);
-    if (at >= 0) this.children.splice(at, 1);
-  });
+  isDestroyed = () => this.destroyed;
+  constructor(size: { width: number; height: number }) {
+    super();
+    this.contentSize = { ...size };
+  }
 }
 
 /** A fake window: its contentView keeps child order, index 0 at the bottom. */
@@ -134,7 +147,7 @@ class FakeWindow extends EventEmitter {
 
 function setup(overrides: Partial<BrowserViewServiceDeps> = {}) {
   const views: FakeView[] = [];
-  const holders: FakeHolder[] = [];
+  const parkingWindows: FakeParkingWindow[] = [];
   const sent: Array<{ target: unknown; message: BrowserViewEventMessage }> = [];
   const secured: unknown[] = [];
   const preferences = { partition: 'persist:browser-panel', sandbox: true };
@@ -144,10 +157,10 @@ function setup(overrides: Partial<BrowserViewServiceDeps> = {}) {
       views.push(view);
       return view;
     }),
-    createParkingHolder: vi.fn(() => {
-      const holder = new FakeHolder();
-      holders.push(holder);
-      return holder;
+    createParkingWindow: vi.fn((size: { width: number; height: number }) => {
+      const win = new FakeParkingWindow(size);
+      parkingWindows.push(win);
+      return win;
     }),
     webPreferences: vi.fn(() => ({ ...preferences })),
     secureContents: vi.fn((contents: unknown) => secured.push(contents)),
@@ -162,7 +175,7 @@ function setup(overrides: Partial<BrowserViewServiceDeps> = {}) {
     ...overrides,
   };
   const service = new BrowserViewService(deps as unknown as BrowserViewServiceDeps);
-  return { service, deps, views, holders, sent, secured, preferences };
+  return { service, deps, views, parkingWindows, sent, secured, preferences };
 }
 
 const KEY = { backendId: 'local', workspaceId: 'ws-1', tabId: 'tab-1' };
@@ -313,8 +326,8 @@ describe('BrowserViewService placement', () => {
 });
 
 describe('BrowserViewService drawing holds (parking)', () => {
-  it('parks a detached page under the machine view at its last size, clipped, unthrottled', () => {
-    const { service, views, holders } = setup();
+  it('parks a detached page in a hidden parking window at its last size, never inside the app window', () => {
+    const { service, views, parkingWindows } = setup();
     const window = new FakeWindow();
     service.create(KEY, windowLike(window), 'https://a.test/');
     service.setPlacement('tab-1', RECT, true);
@@ -325,12 +338,13 @@ describe('BrowserViewService drawing holds (parking)', () => {
 
     expect(release).toBeTypeOf('function');
     expect(service.placementOf('tab-1')).toBe('parked');
-    // The machine view is transparent over the backdrop: the page sits in a
-    // 1×1 holder so it cannot show through translucent app areas.
-    const [holder] = holders;
-    expect(window.children).toEqual([holder, window.machineView]);
-    expect(holder.bounds).toEqual({ x: 0, y: 0, width: 1, height: 1 });
-    expect(holder.children).toEqual([view]);
+    expect(service.isParked(view.webContents.id)).toBe(true);
+    // Never attached to the visible app window — zero pixels can bleed through the transparent tab strip.
+    expect(window.children).toEqual([window.machineView]);
+    expect(parkingWindows).toHaveLength(1);
+    const [firstParking] = parkingWindows;
+    expect(firstParking.contentSize).toEqual({ width: RECT.width, height: RECT.height });
+    expect(firstParking.children).toEqual([view]);
     expect(view.bounds).toEqual({ x: 0, y: 0, width: RECT.width, height: RECT.height });
     expect(view.visible).toBe(true);
     expect(view.webContents.backgroundThrottling).toBe(false);
@@ -338,8 +352,10 @@ describe('BrowserViewService drawing holds (parking)', () => {
     release?.();
 
     expect(service.placementOf('tab-1')).toBe('detached');
+    expect(service.isParked(view.webContents.id)).toBe(false);
     expect(window.children).toEqual([window.machineView]);
-    expect(holder.children).toEqual([]);
+    expect(firstParking.children).toEqual([]);
+    expect(firstParking.destroyed).toBe(true);
 
     // Shown again: straight in the window, above the machine view.
     service.setPlacement('tab-1', RECT, true);
@@ -347,13 +363,59 @@ describe('BrowserViewService drawing holds (parking)', () => {
     // A hold on a shown page does not park it.
     const onScreenHold = service.holdDrawing(view.webContents.id);
     expect(service.placementOf('tab-1')).toBe('shown');
-    // Hidden during the hold: from shown straight to parked.
+    expect(service.isParked(view.webContents.id)).toBe(false);
+    // Hidden during the hold: from shown straight to a fresh hidden parking window.
     service.setPlacement('tab-1', RECT, false);
-    expect(window.children).toEqual([holder, window.machineView]);
-    expect(holder.children).toEqual([view]);
+    expect(window.children).toEqual([window.machineView]);
+    expect(parkingWindows).toHaveLength(2);
+    expect(parkingWindows[1].children).toEqual([view]);
     onScreenHold?.();
     expect(window.children).toEqual([window.machineView]);
+    expect(parkingWindows[1].destroyed).toBe(true);
     expect(view.webContents.backgroundThrottling).toBe(true);
+  });
+
+  it('shares and grows one hidden parking window across multiple parked pages, destroying it when the last unparks', () => {
+    const { service, views, parkingWindows } = setup();
+    const window = new FakeWindow();
+    service.create(KEY, windowLike(window), 'https://a.test/');
+    service.setPlacement('tab-1', RECT, true);
+    service.detach('tab-1');
+    service.create({ ...KEY, tabId: 'tab-2' }, windowLike(window), 'https://b.test/');
+
+    const r1 = service.holdDrawing(views[0].webContents.id);
+    expect(parkingWindows).toHaveLength(1);
+    expect(parkingWindows[0].contentSize).toEqual({ width: RECT.width, height: RECT.height });
+
+    const r2 = service.holdDrawing(views[1].webContents.id);
+    expect(parkingWindows).toHaveLength(1);
+    expect(parkingWindows[0].setContentSize).toHaveBeenCalledWith(
+      DEFAULT_PARKED_SIZE.width,
+      DEFAULT_PARKED_SIZE.height,
+    );
+    expect(parkingWindows[0].children).toEqual([views[0], views[1]]);
+    expect(window.children).toEqual([window.machineView]);
+
+    r1?.();
+    expect(parkingWindows[0].destroyed).toBe(false);
+    expect(parkingWindows[0].children).toEqual([views[1]]);
+
+    r2?.();
+    expect(parkingWindows[0].destroyed).toBe(true);
+  });
+
+  it('destroys the hidden parking window when the owning app window closes while pages are parked', () => {
+    const { service, views, parkingWindows } = setup();
+    const window = new FakeWindow();
+    service.create(KEY, windowLike(window), 'https://a.test/');
+    service.holdDrawing(views[0].webContents.id);
+    expect(parkingWindows).toHaveLength(1);
+    expect(parkingWindows[0].destroyed).toBe(false);
+
+    window.close();
+
+    expect(parkingWindows[0].destroyed).toBe(true);
+    expect(service.keyOf('tab-1')).toBeUndefined();
   });
 
   it('parks at the default size before any box was reported', () => {
@@ -607,7 +669,21 @@ describe('BrowserViewService renderer support', () => {
     await expect(
       service.command('tab-1', { type: 'capture', rect: { x: 1.4, y: 2, width: 30, height: 40 } }),
     ).resolves.toEqual({ dataUrl: '' });
-    expect(contents.capturePage).toHaveBeenLastCalledWith({ x: 1, y: 2, width: 30, height: 40 });
+    expect(contents.capturePage).toHaveBeenLastCalledWith(
+      { x: 1, y: 2, width: 30, height: 40 },
+      { stayHidden: false, stayAwake: true },
+    );
+
+    // A freshly parked page can fail its very first capture with UnknownVizError before
+    // the hidden window commits a frame; capture retries once after two animation frames.
+    contents.captureEmpty = false;
+    contents.capturePage.mockRejectedValueOnce(new Error('UnknownVizError')).mockResolvedValueOnce({
+      isEmpty: () => false,
+      toDataURL: () => 'data:image/png;base64,RETRY',
+    });
+    await expect(service.command('tab-1', { type: 'capture' })).resolves.toEqual({
+      dataUrl: 'data:image/png;base64,RETRY',
+    });
   });
 
   it('reports the live state of a page', () => {
@@ -818,11 +894,11 @@ describe('BrowserViewService page owners (passkeys)', () => {
     expect(onPageMoved).toHaveBeenCalledOnce();
   });
 
-  it('offsets shown bounds and parked holder by the window machine-rail inset and re-places on layout change', async () => {
+  it('offsets shown bounds by the window machine-rail inset and parks off-window without touching the app window', async () => {
     expect(toWindowRect(RECT, 1.5, 56)).toEqual({ x: 71, y: 30, width: 450, height: 300 });
 
     let inset = 56;
-    const { service, views, holders } = setup({ machineInsetPx: () => inset });
+    const { service, views, parkingWindows } = setup({ machineInsetPx: () => inset });
     const window = new FakeWindow();
     window.machine.zoomFactor = 1.5;
     const { webContentsId } = service.create(KEY, windowLike(window), 'https://a.test/');
@@ -830,10 +906,12 @@ describe('BrowserViewService page owners (passkeys)', () => {
 
     expect(views[0].bounds).toEqual({ x: 71, y: 30, width: 450, height: 300 });
 
-    // Parking while inset puts the 1x1 holder under the inset machine view, not over the rail.
+    // Parking while inset moves the page into the hidden parking window, leaving the app window untouched.
     const release = service.holdDrawing(webContentsId);
     service.setPlacement('tab-1', RECT, false);
-    expect(holders[0].bounds).toEqual({ x: 56, y: 0, width: 1, height: 1 });
+    expect(window.children).toEqual([window.machineView]);
+    expect(parkingWindows).toHaveLength(1);
+    expect(parkingWindows[0].children).toEqual([views[0]]);
     release?.();
 
     // Re-showing and dropping the inset to 0 re-places the view flush to the left edge.
@@ -872,5 +950,80 @@ describe('BrowserViewService page owners (passkeys)', () => {
     // Shown view focus does notify the renderer.
     views[0].webContents.emit('focus');
     expect(sent.filter((m) => m.message.event.type === 'focused')).toHaveLength(1);
+  });
+
+  it('destroys an empty parking window when reparenting throws during place or unpark', () => {
+    const { service, parkingWindows } = setup();
+    const window = new FakeWindow();
+    const { webContentsId } = service.create(KEY, windowLike(window), 'https://a.test/');
+
+    // Throwing during unpark still destroys the now-empty parking window.
+    const release = service.holdDrawing(webContentsId);
+    expect(parkingWindows).toHaveLength(1);
+    parkingWindows[0].contentView.removeChildView.mockImplementationOnce(() => {
+      throw new Error('view already removed');
+    });
+    release?.();
+    expect(parkingWindows[0].destroyed).toBe(true);
+
+    // Throwing during initial park after creating a fresh parking window destroys it too.
+    const failedParkingWindows: FakeParkingWindow[] = [];
+    const nextSetup = setup({
+      createParkingWindow: (size) => {
+        const pw = new FakeParkingWindow(size);
+        pw.contentView.addChildView.mockImplementationOnce(() => {
+          throw new Error('failed to attach');
+        });
+        failedParkingWindows.push(pw);
+        return pw as unknown as ReturnType<BrowserViewServiceDeps['createParkingWindow']>;
+      },
+    });
+    const nextWin = new FakeWindow();
+    const created = nextSetup.service.create(KEY, windowLike(nextWin), 'https://a.test/');
+    const releaseFailed = nextSetup.service.holdDrawing(created.webContentsId);
+    expect(failedParkingWindows).toHaveLength(1);
+    expect(failedParkingWindows[0].destroyed).toBe(true);
+    expect(nextSetup.service.isParked(created.webContentsId)).toBe(false);
+    releaseFailed?.();
+  });
+
+  it('resets parked placement when the hidden parking window closes unexpectedly', () => {
+    const { service, views, parkingWindows } = setup();
+    const window = new FakeWindow();
+    const { webContentsId } = service.create(KEY, windowLike(window), 'https://a.test/');
+
+    const release = service.holdDrawing(webContentsId);
+    expect(service.placementOf('tab-1')).toBe('parked');
+    expect(service.isParked(webContentsId)).toBe(true);
+
+    parkingWindows[0].destroy();
+    expect(service.placementOf('tab-1')).toBe('detached');
+    expect(service.isParked(webContentsId)).toBe(false);
+    expect(views[0].webContents.backgroundThrottling).toBe(false);
+
+    // Holding again lazily creates a fresh parking window.
+    const secondHold = service.holdDrawing(webContentsId);
+    expect(parkingWindows).toHaveLength(2);
+    expect(service.placementOf('tab-1')).toBe('parked');
+    secondHold?.();
+    release?.();
+    expect(parkingWindows[1].destroyed).toBe(true);
+    expect(views[0].webContents.backgroundThrottling).toBe(true);
+  });
+
+  it('aborts the UnknownVizError capture retry if the page is destroyed while waiting for frames', async () => {
+    const { service, views } = setup();
+    const window = new FakeWindow();
+    service.create(KEY, windowLike(window), 'https://a.test/');
+
+    const contents = views[0].webContents;
+    contents.capturePage.mockRejectedValueOnce(new Error('UnknownVizError'));
+    contents.executeJavaScript.mockImplementationOnce(async () => {
+      contents.destroy();
+      return 'ok';
+    });
+
+    await expect(service.command('tab-1', { type: 'capture' })).rejects.toThrow('UnknownVizError');
+    expect(contents.capturePage).toHaveBeenCalledTimes(1);
   });
 });

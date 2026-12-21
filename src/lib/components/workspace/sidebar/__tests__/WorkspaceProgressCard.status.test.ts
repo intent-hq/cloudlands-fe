@@ -1450,6 +1450,54 @@ describe('WorkspaceProgressCard primary browser client', () => {
     expect(thisApp.getAttribute('data-checked')).toBe('true');
   });
 
+  it('shows the friendly machine name in the confirmation modal when the pinned primary is offline', async () => {
+    const offlineUuid = 'aaccc21a-ec23-43b2-8aeb-68d812f9faa9';
+    seedBrowserClients([liveClient(OWN, 'laptop')], {
+      source: 'workspace',
+      clientId: offlineUuid,
+      name: 'Intent Desktop',
+      hostname: 'studio.local',
+      prettyHostname: "Clement's Mac Studio",
+      resolved: null,
+    });
+    const { container } = await renderDrivingCard();
+    const dialog = await openSetPrimaryDialog(container);
+    expect(dialog.textContent).toContain("Clement's Mac Studio");
+    expect(dialog.textContent).not.toContain('aaccc21a');
+  });
+
+  it('shows the friendly machine name in the confirmation modal for an offline routed tab host', async () => {
+    const offlineUuid = 'aaccc21a-ec23-43b2-8aeb-68d812f9faa9';
+    seedBrowserClients([liveClient(OWN, 'laptop')], {
+      source: 'default',
+      resolved: null,
+      target: {
+        clientId: offlineUuid,
+        via: 'tabs',
+        hostname: 'studio.local',
+      },
+    });
+    const { container } = await renderDrivingCard();
+    const dialog = await openSetPrimaryDialog(container);
+    expect(dialog.textContent).toContain('studio.local');
+    expect(dialog.textContent).not.toContain('aaccc21a');
+  });
+
+  it('omits raw client UUIDs from the confirmation modal when an offline primary has no friendly name', async () => {
+    const offlineUuid = 'aaccc21a-ec23-43b2-8aeb-68d812f9faa9';
+    seedBrowserClients([liveClient(OWN, 'laptop')], {
+      source: 'workspace',
+      clientId: offlineUuid,
+      resolved: null,
+    });
+    const { container } = await renderDrivingCard();
+    const dialog = await openSetPrimaryDialog(container);
+    expect(dialog.textContent).toContain(
+      m.workspace_drivingClient_setPrimaryDialog_unresolved_description(),
+    );
+    expect(dialog.textContent).not.toContain('aaccc21a');
+  });
+
   it('disables recovery while this app does not yet know its own client id', async () => {
     seedBrowserClients([liveClient(OWN, 'laptop'), liveClient(OTHER, 'desktop')], {
       source: 'default',

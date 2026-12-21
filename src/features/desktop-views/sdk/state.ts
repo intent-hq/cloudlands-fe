@@ -9,6 +9,7 @@ export {
 export {
   benchMarkReadRequested,
   benchWorkspacesRequested,
+  machineUsageRequested,
   openConnectionRequested,
 } from '$store/renderer/slices/connections/connections-slice';
 export { selectDaemonHealth } from '$store/renderer/slices/daemon-health/daemon-health-selectors';

@@ -4,7 +4,8 @@
  * Creates a zip file containing all debug logs and system information.
  */
 
-import { app } from 'electron';
+import { app, BrowserWindow } from 'electron';
+import { getRendererTargets } from '../../../main/window-backend';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { Logger } from '../../../shared/logger';
@@ -13,6 +14,29 @@ import { collectDebugFiles, copyDebugFile } from './debug-files-collector';
 import { generateSystemInfo } from './system-info.service';
 
 const logger = new Logger('DebugBundleService');
+
+async function collectPanels() {
+  return Promise.all(
+    getRendererTargets(BrowserWindow.getAllWindows()).map(async ({ webContents }) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const panels = await Promise.race([
+          webContents.executeJavaScript(
+            `Array.from(document.querySelectorAll('.panel[data-panel-id]'), panel => panel.readPanelSnapshot())`,
+          ),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), 1500);
+          }),
+        ]);
+        return { rendererId: webContents.id, panels };
+      } catch {
+        return { panels: null };
+      } finally {
+        clearTimeout(timer);
+      }
+    }),
+  );
+}
 
 /**
  * Create a debug bundle zip file
@@ -25,6 +49,16 @@ export async function createDebugBundle(workspaceId?: string): Promise<string> {
   try {
     // Create temp directory
     await fs.mkdir(tempDir, { recursive: true });
+
+    try {
+      const renderers = await collectPanels();
+      await fs.writeFile(
+        path.join(tempDir, 'panel-state.json'),
+        JSON.stringify({ renderers }, null, 2),
+      );
+    } catch {
+      logger.warn('Panel diagnostics unavailable');
+    }
 
     // Collect all debug files (including workspace-specific if provided)
     const { files: debugFiles, omissions, memorySnapshot } = await collectDebugFiles(workspaceId);

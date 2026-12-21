@@ -434,6 +434,18 @@ export const FileSaveMarkdownSchema = z.object({
   fileName: z.string().min(1, 'File name is required').max(255, 'File name too long'),
 });
 
+export const FileOpenInDefaultAppSchema = z
+  .object({
+    workspaceId: z.string().min(1, 'Workspace ID is required'),
+    path: z.string().min(1, 'Path is required').optional(),
+    assetId: WorkspaceAssetIdSchema.optional(),
+    gitRootId: z.string().min(1, 'Git root ID is required').optional(),
+    fileName: z.string().min(1, 'File name is required').max(255, 'File name too long'),
+  })
+  .refine((data) => Boolean(data.path || data.assetId), {
+    message: 'Path or assetId is required',
+  });
+
 export const FileReadDirWithStatsSchema = z.object({
   path: z.string().min(1, 'Path is required'),
 });
@@ -843,6 +855,7 @@ export const MachineRailForwardToastSchema = z
   .object({
     kind: z.enum(['success', 'info', 'warning', 'error']),
     message: z.string().min(1).max(2000),
+    description: z.string().min(1).max(2000).optional(),
   })
   .strict();
 
@@ -938,7 +951,7 @@ export const BenchReportSchema = z
     isLocalHost: z.boolean(),
     principalId: z.string().max(256).nullable(),
     workspaceId: z.string().max(256),
-    view: z.enum(['assistant', 'workspace', 'inbox']),
+    view: z.enum(['assistant', 'workspace', 'inbox', 'usage']),
     inboxCount: z.number().int().min(0).max(100000),
     remoteUnreadKeys: z.array(z.string().max(4096)).max(100000).optional(),
     collaboratorOnly: z.boolean(),
@@ -973,7 +986,7 @@ export const BenchActionSchema = z.discriminatedUnion('type', [
       agentId: z.string().max(256).optional(),
     })
     .strict(),
-  z.object({ type: z.literal('setView'), view: z.enum(['assistant', 'inbox']) }).strict(),
+  z.object({ type: z.literal('setView'), view: z.enum(['assistant', 'inbox', 'usage']) }).strict(),
   z
     .object({ type: z.literal('setSidebarWidth'), width: z.number().finite().min(100).max(1200) })
     .strict(),
@@ -1436,6 +1449,12 @@ export const BenchSetLabelSchema = BenchMarkReadSchema.extend({
 export const BenchWorkspacesSchema = ConnectionsForgetSchema.extend({
   summaryOnly: z.boolean().optional(),
 });
+
+export const MachineUsageSchema = ConnectionsForgetSchema.extend({
+  period: z.enum(['24h', 'month', 'year']),
+  key: z.string().min(1).max(32).optional(),
+  tzOffsetMinutes: z.number().int().min(-1440).max(1440),
+}).strict();
 
 export const ConnectionsGetTunnelSchema = z.object({
   id: z.string().min(1, 'Connection ID is required'),

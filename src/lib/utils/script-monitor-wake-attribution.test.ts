@@ -100,4 +100,15 @@ describe('script monitor wake metadata', () => {
       }),
     ).toBeNull();
   });
+
+  it("keeps a remote agent's machine run, and ignores a malformed one", () => {
+    expect(
+      getScriptMonitorWakeAttribution({ ...metadata, remoteAgentId: 'agent-1', nodeId: 'mac' })
+        ?.remoteAgentId,
+    ).toBe('agent-1');
+    expect(getScriptMonitorWakeAttribution({ ...metadata, remoteAgentId: '' })).not.toHaveProperty(
+      'remoteAgentId',
+    );
+    expect(getScriptMonitorWakeAttribution(metadata)).not.toHaveProperty('remoteAgentId');
+  });
 });

@@ -7,7 +7,8 @@
     | 'retained-home'
     | 'missing-secondary'
     | 'pending-home'
-    | 'status-marks';
+    | 'status-marks'
+    | 'cloud-tenants';
 
   export const preview = definePreview({
     id: 'machine-rail',
@@ -20,6 +21,7 @@
       'missing-secondary': { props: { scenario: 'missing-secondary' as Scenario } },
       'pending-home': { props: { scenario: 'pending-home' as Scenario } },
       'status-marks': { props: { scenario: 'status-marks' as Scenario } },
+      'cloud-tenants': { props: { scenario: 'cloud-tenants' as Scenario } },
     },
     captureReadiness: { selector: '[data-testid="machine-rail-item"]', count: 4 },
   });

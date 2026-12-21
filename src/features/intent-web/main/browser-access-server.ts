@@ -1,3 +1,4 @@
+import { benchRelease, validViewRepository } from './bench-release';
 /**
  * Browser access HTTP server, the core of `intent-web` (intent-web-server.ts).
  *
@@ -9,7 +10,7 @@
  * - `/intentd/ws/<connectionId>`: a WebSocket bridged to that backend
  *   through the host's `openUpstream`. Tokens stay here.
  *
- * Every request needs the access-key session cookie (see browser-access-auth).
+ * The login page and its favicon are public. App assets and APIs require a session.
  * Dependencies are injected so hosts and tests supply their own backends.
  */
 import fs from 'node:fs';
@@ -183,6 +184,7 @@ function loginPageHtml(
 <html lang="${escapeHtml(text.lang)}">
 <head>
 <meta charset="utf-8">
+<link rel="icon" type="image/png" href="/favicon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>${escapeHtml(text.title)}</title>
@@ -521,6 +523,10 @@ export function createBrowserAccessServer(deps: BrowserAccessServerDeps): Browse
       return redirect(response, target, result.cookie);
     }
 
+    if (pathname === '/favicon.png' && (request.method === 'GET' || request.method === 'HEAD')) {
+      return sendFile(request, response, path.join(webRoot, 'favicon.png'), 'no-cache');
+    }
+
     const accessKey = deps.getAccessKey();
     const session = checkSession(request.headers, accessKey, now());
     if (!session.valid) {
@@ -540,6 +546,25 @@ export function createBrowserAccessServer(deps: BrowserAccessServerDeps): Browse
       return;
     }
 
+    if (pathname === '/__browser-access/bench-release') {
+      response.setHeader('Cache-Control', 'no-store');
+      response.setHeader('Content-Type', 'application/zip');
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+      try {
+        const slug = url.searchParams.get('repo') ?? 'intent-hq/intent-bench';
+        if (!validViewRepository(slug)) {
+          response.statusCode = 400;
+          response.end();
+          return;
+        }
+        const bytes = await benchRelease(slug);
+        response.end(request.method === 'HEAD' ? undefined : bytes);
+      } catch {
+        response.statusCode = 502;
+        response.end();
+      }
+      return;
+    }
     if (pathname === RUNTIME_CONFIG_PATH) {
       response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
       response.setHeader('Cache-Control', 'no-store');

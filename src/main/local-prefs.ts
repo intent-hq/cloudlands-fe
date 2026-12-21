@@ -154,14 +154,6 @@ export async function deleteRetiredLocalPrefs(): Promise<void> {
 }
 
 /**
- * Test-only: reset the internal write chain so tests are isolated.
- * @internal
- */
-export function __resetLocalPrefsWriteChainForTesting(): void {
-  writeChain = Promise.resolve();
-}
-
-/**
  * Test-only: await any in-flight writes, then reset the chain.
  * Call this in afterEach before deleting temp directories to ensure
  * all file operations complete before cleanup.

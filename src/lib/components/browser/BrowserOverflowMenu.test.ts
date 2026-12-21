@@ -29,7 +29,7 @@ describe('BrowserOverflowMenu', () => {
     const source = screen.getByRole('menuitem', { name: 'Source' });
     const inspector = screen.getByRole('menuitem', { name: 'Inspector' });
     const reload = screen.getByRole('menuitem', { name: 'Reload without cache' });
-    const firstSeparator = screen.getAllByRole('group')[0];
+    const firstSeparator = screen.getAllByRole('separator')[0];
 
     expect(screen.getAllByRole('menuitem')).toEqual([
       external,

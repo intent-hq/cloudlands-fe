@@ -11,7 +11,7 @@ let installedViews: InstalledView[] = [];
 // Unmounting cannot revoke callbacks already registered by privileged code.
 const activatedShells = new Set<string>();
 function refreshInstalledViews(views: InstalledView[], rebuilding = false): void {
-  const previous = trustedShellDigest(installedViews);
+  const previous = installedViews;
   installedViews = views;
   setInstalledViews(views);
   for (const frame of getAppWindows()) {
@@ -23,14 +23,29 @@ function refreshInstalledViews(views: InstalledView[], rebuilding = false): void
     broadcastState(frame);
   }
   deps?.refreshViewMenu?.();
-  if (
-    previous &&
-    previous !== trustedShellDigest(views) &&
-    activatedShells.delete(previous) &&
-    !rebuilding
-  ) {
+  let unloaded = false;
+  for (const { shellDigest } of previous) {
+    if (
+      shellDigest &&
+      !views.some((next) => next.shellDigest === shellDigest) &&
+      activatedShells.delete(shellDigest)
+    )
+      unloaded = true;
+  }
+  if (unloaded && !rebuilding) {
     // A forced reload can discard unsaved work in any connected machine.
-    void dialog.showMessageBox({ type: 'warning', message: m.settings_views_shellRestart() });
+    void dialog
+      .showMessageBox({
+        type: 'warning',
+        message: m.settings_views_shellRestart(),
+        buttons: [m.agent_attentionToast_later_label(), m.modals_featureCode_restartNow_label()],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      })
+      .then(({ response }) => {
+        if (response === 1) deps?.restartForViewChange?.();
+      });
   }
 }
 
@@ -229,6 +244,7 @@ export interface MachineRailDirectory {
 
 export interface MachineRailDeps {
   refreshViewMenu?: () => void;
+  restartForViewChange?: () => void;
   /** Ids of the machines a window may show: saved machines (no nodes) and guest hosts. */
   listMachineIds(): Promise<string[]>;
   /** Connect (or reuse) the pooled client of a saved machine. */
@@ -307,7 +323,48 @@ export function updateBenchRemoteRow(
     pushFrameBench(frame);
   }
 }
-const benchRemotePending = new Set<string>();
+// Track removals during each list request so an older reply cannot undo them.
+const benchRemotePending = new Map<string, Set<string>>();
+
+export function handleBenchWorkspaceEvent(
+  id: string,
+  notification: { method: string; params?: unknown },
+) {
+  if (notification.method !== 'events.event') return;
+  const event = (
+    notification.params as
+      | {
+          event?: {
+            type?: string;
+            data?: { workspaceId?: unknown; changes?: { archived?: boolean; retired?: boolean } };
+          };
+        }
+      | undefined
+  )?.event;
+  const changes = event?.data?.changes;
+  if (
+    event?.type !== 'workspace:deleted' &&
+    event?.type !== 'workspace:retired' &&
+    !(
+      event?.type === 'workspace:updated' &&
+      (changes?.archived === true || changes?.retired === true)
+    )
+  )
+    return;
+  const workspaceId = event.data?.workspaceId;
+  if (typeof workspaceId !== 'string') return;
+  benchRemotePending.get(id)?.add(workspaceId);
+  const keep = (row: BenchSidebarRow) => row.id !== workspaceId;
+  const cached = benchRemoteCache.get(id);
+  if (cached) cached.rows = cached.rows.filter(keep);
+  for (const frame of getAppWindows()) {
+    if (frame.isDestroyed() || !hasWorkspaceSidebar(frame)) continue;
+    const view = viewsOf(frame).get(id)?.webContents;
+    const report = view && benchReports.get(view);
+    if (view && report) benchReports.set(view, { ...report, rows: report.rows.filter(keep) });
+    pushFrameBench(frame);
+  }
+}
 const benchRemoteUnavailable = new Map<string, string>();
 const benchPollTimers = new WeakMap<BrowserWindowType, ReturnType<typeof setInterval>>();
 const BENCH_REMOTE_TTL_MS = 60_000;
@@ -433,6 +490,7 @@ function buildFrameRailSnapshot(
       detectedDeviceKind: guest ? guest.detectedDeviceKind : record?.detectedDeviceKind,
       os: record?.hostOs ?? null,
       known: record !== null || guest !== null,
+      ...(record?.cloud ? { cloudProblem: record.cloud.problem } : {}),
       selected: id === state.selectedId,
       status,
       offline: record !== null || guest !== null ? status !== 'connected' : false,
@@ -655,11 +713,13 @@ function buildFrameBenchSnapshot(
     if (seenConnections.has(connection.id)) continue;
     const label = connectionDisplayLabel(connection);
     const live = liveByConnection.get(connection.id);
-    if (live) {
+    // A retained renderer may be asleep. For background hosts the latest
+    // successful list owns membership, including an empty result.
+    const cached = benchRemoteCache.get(connection.id);
+    if (live && (connection.id === shownConnectionId || !cached)) {
       pushRows(connection.id, live.rows, live.hostLabel || label);
       continue;
     }
-    const cached = benchRemoteCache.get(connection.id);
     if (cached) pushRows(connection.id, cached.rows, cached.host || label);
   }
   if (activeReport && !seenConnections.has(shownConnectionId)) {
@@ -675,7 +735,7 @@ function buildFrameBenchSnapshot(
 
   return {
     shown: true,
-    shellDigest: trustedShellDigest(installedViews),
+    shellDigest: trustedShellDigest(installedViews, getWindowViewId(window)),
     sidebarWidth,
     shownConnectionId,
     hostLabel,
@@ -736,18 +796,21 @@ function refreshBenchRemoteHosts(window: BrowserWindowType, force = false): void
         if (existing && now - existing.updatedAt < BENCH_REMOTE_TTL_MS) continue;
         if (existing && existing.retryAfter > now) continue;
       }
-      benchRemotePending.add(connection.id);
+      const removed = new Set<string>();
+      benchRemotePending.set(connection.id, removed);
       const label = connectionDisplayLabel(connection);
       const summaryOnly = !existing?.rows.length;
       void fetchWorkspaces(sender, connection.id, summaryOnly)
         .then((rawRows) => {
           benchRemoteUnavailable.delete(connection.id);
-          const rows: BenchSidebarRow[] = rawRows.map((row) => ({
-            ...row,
-            connection: connection.id,
-            host: label,
-            pinned: row.label === 'pinned',
-          }));
+          const rows: BenchSidebarRow[] = rawRows
+            .filter((row) => !removed.has(row.id))
+            .map((row) => ({
+              ...row,
+              connection: connection.id,
+              host: label,
+              pinned: row.label === 'pinned',
+            }));
           benchRemoteCache.set(connection.id, {
             rows,
             host: label,
@@ -2102,7 +2165,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
     MACHINE_RAIL.FORWARD_TOAST,
     createValidatedHandler(
       MachineRailForwardToastSchema,
-      async (event, { kind, message }) => {
+      async (event, { kind, message, description }) => {
         const window = windowOf(event.sender);
         if (!isMachineRailEnabled() || isShownRenderer(window, event.sender)) {
           return { forwarded: false };
@@ -2110,6 +2173,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         const toast: MachineRailToastEvent = {
           kind,
           message,
+          ...(description !== undefined ? { description } : {}),
           machineId: getBackendIdForWebContents(event.sender),
         };
         getShownRendererWebContents(window).send(MACHINE_RAIL.TOAST, toast);
@@ -2165,7 +2229,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
           !event.senderFrame ||
           event.senderFrame !== event.sender.mainFrame ||
           !isTrustedRendererUrl(event.senderFrame.url) ||
-          trustedShellDigest(installedViews) !== digest
+          trustedShellDigest(installedViews, getWindowViewId(window)) !== digest
         )
           throw new Error('Trusted shells require an active approved Bench window');
         const frame = event.senderFrame;
@@ -2176,7 +2240,7 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
           !isTrustedRendererUrl(frame.url) ||
           !customViewsEnabled() ||
           !hasWorkspaceSidebar(window) ||
-          trustedShellDigest(installedViews) !== digest
+          trustedShellDigest(installedViews, getWindowViewId(window)) !== digest
         )
           throw new Error('Shell no longer active');
         // Register only the approved factory in the requesting document. No
@@ -2272,7 +2336,10 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         };
         benchReports.set(event.sender, normalized);
         deliverAssistant(window, event.sender);
-        if (normalized.connectionId) {
+        if (
+          normalized.connectionId &&
+          normalized.connectionId === readWindowRail(window).selectedId
+        ) {
           benchRemoteCache.set(normalized.connectionId, {
             rows: normalized.rows.map((row) => ({
               ...row,
@@ -2424,6 +2491,14 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
                     checked: item.checked,
                     enabled: item.enabled ?? true,
                     click: () => {
+                      // Rename and New label open a text prompt in the machine view;
+                      // move keyboard focus off the frame page so the field takes
+                      // typing. The click comes from this window, so raising it is fine.
+                      if (item.id === 'rename' || item.id === 'label-new') {
+                        const contents = getShownRendererWebContents(window);
+                        if (contents !== window.webContents && !contents.isDestroyed())
+                          contents.focus();
+                      }
                       sendBenchCommand(window, {
                         type: 'workspaceMenuAction',
                         connection: action.connection,

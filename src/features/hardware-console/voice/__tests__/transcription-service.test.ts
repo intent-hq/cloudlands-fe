@@ -1890,3 +1890,66 @@ describe('transcription from Home or Settings', () => {
     expect(sendComposer).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('retrying a failed dictation from the toast', () => {
+  const failure = Object.assign(new Error('rejected'), { data: { code: 'invalid-params' } });
+
+  async function failThenRetry(
+    afterFailure: () => void,
+    deps: Parameters<typeof handleFinishedRecording>[1],
+  ): Promise<void> {
+    vi.useFakeTimers();
+    await handleFinishedRecording(RECORDING, deps, { autoSend: true });
+    const action = toastError.mock.calls.at(-1)?.[1]?.action as { onClick: () => void };
+    expect(action.onClick).toBeTypeOf('function');
+    afterFailure();
+    action.onClick();
+    await vi.advanceTimersByTimeAsync(1000);
+  }
+
+  it('never inserts into an agent the user switched to after the failure', async () => {
+    const transcribe = vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(TRANSCRIBE_RESULT);
+    const insertText = vi.fn().mockReturnValue(true);
+    const focusComposer = vi.fn();
+    const sendComposer = vi.fn();
+    const copyToClipboard = vi.fn().mockResolvedValue(undefined);
+
+    await failThenRetry(
+      () => {
+        mockState.workspaceAgents.byWorkspaceId['ws-1'].activeAgentId = 'agent-b';
+      },
+      {
+        transcribe,
+        insertText,
+        focusComposer,
+        sendComposer,
+        copyToClipboard,
+        getCurrentWorkspaceId: () => 'ws-1',
+      },
+    );
+
+    expect(transcribe).toHaveBeenCalledTimes(2);
+    expect(insertText).not.toHaveBeenCalled();
+    expect(sendComposer).not.toHaveBeenCalled();
+    expect(copyToClipboard).toHaveBeenCalledWith(TRANSCRIBE_RESULT.text);
+  });
+
+  it('inserts into the original agent while it is still active, without auto-sending', async () => {
+    const transcribe = vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(TRANSCRIBE_RESULT);
+    const insertText = vi.fn().mockReturnValue(true);
+    const focusComposer = vi.fn();
+    const sendComposer = vi.fn();
+
+    await failThenRetry(() => {}, {
+      transcribe,
+      insertText,
+      focusComposer,
+      sendComposer,
+      getCurrentWorkspaceId: () => 'ws-1',
+    });
+
+    expect(focusComposer).toHaveBeenLastCalledWith('agent-a');
+    expect(insertText).toHaveBeenCalledWith(TRANSCRIBE_RESULT.text);
+    expect(sendComposer).not.toHaveBeenCalled();
+  });
+});

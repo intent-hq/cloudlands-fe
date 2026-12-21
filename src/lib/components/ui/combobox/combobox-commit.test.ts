@@ -220,7 +220,9 @@ describe('Combobox accepted-selection callback', () => {
       const onchange = vi.fn();
       render(Combobox, { ariaLabel: 'Branches', value: 'main', options, onchange, oncommit });
       const input = await open();
-      await fireEvent.keyDown(input, { key: highlightedValue === 'main' ? 'Home' : 'End' });
+      if (highlightedValue === 'feature') {
+        await fireEvent.keyDown(input, { key: 'ArrowDown' });
+      }
       await waitFor(() =>
         expect(input.getAttribute('aria-activedescendant')).toBe(
           screen.getByRole('option', {

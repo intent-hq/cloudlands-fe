@@ -6,7 +6,9 @@ import { IPC_CHANNELS } from '$shared/ipc-registry';
 import type { TrustedShell } from '$shared/installed-views';
 import { shellLoader } from './trusted-runtime';
 const load = shellLoader(() => import('./sdk/app'));
+import { readWebShell, approvedWebView } from './web-bench';
 function loadAppShell(digest: string) {
+  if (approvedWebView()?.shellDigest === digest) return load(digest, readWebShell);
   return load(digest, (key) =>
     invoke<Omit<TrustedShell, 'js'>>(IPC_CHANNELS.MACHINE_RAIL.TRUSTED_SHELL, { digest: key }),
   );
@@ -17,7 +19,9 @@ function loadAppShell(digest: string) {
 export let activeShell: { digest: string; pending: Promise<LoadedShell> } | undefined;
 export function syncAppShell(state: MachineRailState) {
   const digest =
-    state.customViews && state.viewId === 'bench' && trustedShellDigest(state.installedViews ?? []);
+    state.customViews &&
+    state.viewId &&
+    trustedShellDigest(state.installedViews ?? [], state.viewId);
   if (!digest) {
     activeShell = undefined;
     return;

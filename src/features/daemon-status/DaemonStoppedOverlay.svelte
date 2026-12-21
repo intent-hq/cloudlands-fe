@@ -73,6 +73,7 @@
     selectGuestLeaveFailedIds,
   } from '$store/renderer/slices/guest-sessions/guest-sessions-selectors';
   import { leaveGuestSessionRequested } from '$store/renderer/slices/guest-sessions/guest-sessions-slice';
+  import { selectOtherRailMachine } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
   import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
   import type { ConnectionRecord } from '$shared/types/connections';
   import ConnectBackendModal from '$lib/components/layout/ConnectBackendModal.svelte';
@@ -287,6 +288,7 @@
   // confirm the settings page uses. The overlay also stops short of the
   // title bar so the daemon-status switcher stays reachable — with the
   // window's backend down there is no other way back to another host.
+  const otherRailMachine$ = directSelectorReadable(selectOtherRailMachine);
   const isGuestOffline = $derived(
     $guestSession$ !== null && !isGuestRevoked && !isConnectionLimited && !isSidecarFailure,
   );
@@ -572,7 +574,9 @@
           onclick={handleCloseWindow}
           data-testid="daemon-stopped-close-window"
         >
-          {m.daemonStatus_overlay_guestOfflineClose_label()}
+          {$otherRailMachine$
+            ? m.daemonStatus_overlay_guestOfflineSwitch_label()
+            : m.daemonStatus_overlay_guestOfflineClose_label()}
         </Button>
         <Button
           variant="ghost"

@@ -24,6 +24,7 @@ import {
 import { faNote } from '$lib/icons/faNote';
 import { m } from '$shared/paraglide/messages.js';
 import { specDisplayTitle } from '$lib/notes/spec-title';
+import { mcpIdentityOf, type McpIdentity } from '$shared/types/mcp-identity';
 
 export type ToolCategory =
   | 'file-read'
@@ -125,9 +126,22 @@ const CLEAN_SUFFIXES_TO_STRIP = [
 
 const RUN_RAW_MCP_TITLE_RE = /^(?:run(?:ning)?\s+)?(mcp(?:__|\.|_(?!_)[^_\s]+_)\S+?)\??$/i;
 
+// Claude Code titles MCP calls "<server>: <tool>" (e.g. "workspace-mcp: workspace_api").
+// Require an identifier-like tool with an underscore, or an *mcp server, so prose
+// titles such as "sub-agent-explore: go" or "Read: my_file.ts" stay readable. The
+// server excludes "_" because the mcp__<server>__ strip cannot split it. Tools
+// without "_" on other servers (e.g. "github: search") stay verbatim.
+const SERVER_COLON_MCP_TITLE_RE = /^([A-Za-z0-9][A-Za-z0-9.-]*):\s+([A-Za-z_][\w-]*)$/;
+
 function unwrapRunMcpTitle(name: string): string {
-  const match = name.trim().match(RUN_RAW_MCP_TITLE_RE);
-  return match ? match[1] : name;
+  const trimmed = name.trim();
+  const match = trimmed.match(RUN_RAW_MCP_TITLE_RE);
+  if (match) return match[1];
+  const colon = trimmed.match(SERVER_COLON_MCP_TITLE_RE);
+  if (colon && (colon[2].includes('_') || /mcp$/i.test(colon[1]))) {
+    return `mcp__${colon[1]}__${colon[2]}`;
+  }
+  return name;
 }
 
 /**
@@ -826,6 +840,11 @@ function extractResultMetadata(result: any): ResultMetadata | null {
 export interface ClassifyToolOptions {
   /** Show the command inside a complete `sh -c` wrapper (condensed transcript). */
   peelShell?: boolean;
+  /**
+   * The daemon-reported MCP identity (`metadata.mcp` / `agent:tool:call` `mcp`).
+   * When set it names the tool, and the ACP title is not parsed or shown.
+   */
+  mcp?: McpIdentity;
 }
 
 export function classifyTool(
@@ -837,8 +856,19 @@ export function classifyTool(
   // Guard against null/undefined tool names (can happen with malformed content blocks)
   toolName = toolName || '';
 
+  const mcp = mcpIdentityOf(options.mcp);
+  if (mcp) {
+    // The identity is authoritative: the title only restates it in whatever
+    // format the adapter uses today, so drop it rather than parse it.
+    toolName = mcp.server.includes('_') ? mcp.tool : `mcp__${mcp.server}__${mcp.tool}`;
+    if ('_acpTitle' in input) {
+      const { _acpTitle: _title, ...rest } = input;
+      input = rest;
+    }
+  }
+
   // Extract MCP source from the raw tool name BEFORE cleaning strips it
-  const mcpSource = extractMcpSource(toolName);
+  const mcpSource = mcp ? mcp.server.toLowerCase() : extractMcpSource(toolName);
 
   // Extract metadata from result for enhanced display
   const resultMetadata = extractResultMetadata(result);

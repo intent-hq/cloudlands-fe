@@ -34,7 +34,6 @@ describe('shouldRunOnboardingTestPrompt', () => {
   it.each([
     'auggie',
     'codex',
-    'cortex',
     'opencode',
     'pi',
     'droid',

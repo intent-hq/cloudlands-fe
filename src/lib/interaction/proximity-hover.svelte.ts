@@ -91,6 +91,9 @@ export function createProximityHover(
   let pointerPosition = $state<PointerPosition | null>(null);
   let sessionId = $state(0);
   let frame: number | undefined;
+  let scrollFrame: number | undefined;
+  let lastScrollLeft = container.scrollLeft;
+  let lastScrollTop = container.scrollTop;
   let measurePending = false;
   let destroyed = false;
 
@@ -175,6 +178,8 @@ export function createProximityHover(
   const handlePointerMove = (event: PointerEvent) => {
     const containerRect = container.getBoundingClientRect();
     const { x: scaleX, y: scaleY } = getContainerScale(containerRect);
+    lastScrollLeft = container.scrollLeft;
+    lastScrollTop = container.scrollTop;
     pointerPosition = {
       x:
         (event.clientX - containerRect.left) / scaleX - container.clientLeft + container.scrollLeft,
@@ -193,6 +198,29 @@ export function createProximityHover(
     activeIndex = null;
   };
 
+  // Rects are local to the container, so its own scroll keeps them valid but moves
+  // rows under a still pointer. A nested scroller moves rows without resizing
+  // anything, so its scroll needs a fresh measurement.
+  const handleScroll = (event: Event) => {
+    if (event.target === container) {
+      const dx = container.scrollLeft - lastScrollLeft;
+      const dy = container.scrollTop - lastScrollTop;
+      lastScrollLeft = container.scrollLeft;
+      lastScrollTop = container.scrollTop;
+      if (pointerPosition && (dx || dy)) {
+        pointerPosition = { x: pointerPosition.x + dx, y: pointerPosition.y + dy };
+        updateActiveFromPointer();
+      }
+      return;
+    }
+    if (scrollFrame !== undefined) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = undefined;
+      if (!destroyed) measure();
+    });
+  };
+
+  container.addEventListener('scroll', handleScroll, { capture: true, passive: true });
   container.addEventListener('pointerenter', handlePointerEnter);
   container.addEventListener('pointermove', handlePointerMove);
   container.addEventListener('pointerleave', handlePointerLeave);
@@ -231,7 +259,9 @@ export function createProximityHover(
     destroy() {
       destroyed = true;
       if (frame !== undefined) cancelAnimationFrame(frame);
+      if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
       observer?.disconnect();
+      container.removeEventListener('scroll', handleScroll, { capture: true });
       container.removeEventListener('pointerenter', handlePointerEnter);
       container.removeEventListener('pointermove', handlePointerMove);
       container.removeEventListener('pointerleave', handlePointerLeave);

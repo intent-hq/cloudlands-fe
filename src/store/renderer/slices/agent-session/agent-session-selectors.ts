@@ -16,6 +16,7 @@ import { hasNodeOwnedAgentPath } from '$shared/utils/agent-node';
 import { providerRefBaseId } from '$shared/provider-profiles';
 import { isAgentBlockedWaitingState, isAgentRunningState } from '$shared/utils/agent-runtime-state';
 import { classifyTool } from '$lib/utils/tool-classifier';
+import { mcpIdentityOf } from '$shared/types/mcp-identity';
 import { deriveAgentCardPreview, type AgentCardPreview } from '$lib/utils/agent-preview';
 import { getLastMeaningfulLine, stripUserMessagePrefixes } from '$lib/utils/text-utils';
 import type { StoredAgentSession } from './agent-session-types';
@@ -329,14 +330,34 @@ export const selectHistorySegmentMeta = store.createSelector(
  * older condensed pages, and expanded update sections resolve too (without
  * these fallbacks, `ChatMessage` renders the "Loading..." placeholder).
  */
+const messageByIdIndexCache = new WeakMap<readonly AgentMessage[], Map<string, AgentMessage>>();
+
+function findMessageByIdIndexed(
+  messages: readonly AgentMessage[] | undefined,
+  messageId: string,
+): AgentMessage | undefined {
+  if (!messages || messages.length === 0) return undefined;
+  let index = messageByIdIndexCache.get(messages);
+  if (index === undefined) {
+    index = new Map<string, AgentMessage>();
+    for (const message of messages) {
+      if (!index.has(message.id)) {
+        index.set(message.id, message);
+      }
+    }
+    messageByIdIndexCache.set(messages, index);
+  }
+  return index.get(messageId);
+}
+
 export const selectAgentMessageById = store.createSelector(
   (state, agentId: string, messageId: string): AgentMessage | undefined => {
     if (!agentId || !messageId) return undefined;
     const stored = state.agentSessions?.byAgentId[agentId];
-    const tailMatch = stored?.messages.find((message) => message.id === messageId);
+    const tailMatch = findMessageByIdIndexed(stored?.messages, messageId);
     if (tailMatch) return tailMatch;
     const segment = state.agentSessions?.historySegmentsByAgentId?.[agentId];
-    const historyMatch = segment?.messages.find((message) => message.id === messageId);
+    const historyMatch = findMessageByIdIndexed(segment?.messages, messageId);
     if (historyMatch) return historyMatch;
     return selectCondensedTimelineMessageById.select(state, agentId, messageId);
   },
@@ -725,7 +746,12 @@ export const selectAgentPreview = store.createSelector(
 
     const liveToolUse: ToolUseBlock | undefined = isLive && wireToolUse ? lastToolUse : undefined;
     const liveToolDisplay = liveToolUse
-      ? classifyTool(liveToolUse.name, (liveToolUse.input as Record<string, unknown>) || {})
+      ? classifyTool(
+          liveToolUse.name,
+          (liveToolUse.input as Record<string, unknown>) || {},
+          undefined,
+          { mcp: mcpIdentityOf(liveToolUse.metadata?.mcp) },
+        )
       : null;
     const hasRenderableLiveTool = !!liveToolUse && !liveToolDisplay?.hidden;
 

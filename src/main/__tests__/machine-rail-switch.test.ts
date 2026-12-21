@@ -198,6 +198,7 @@ import {
   coalesceMachineToLocal,
   loadMachineRailEnabled,
   openInvitedMachineInWindow,
+  handleBenchWorkspaceEvent,
   registerMachineRailHandlers,
   removeMachineFromAllRails,
   selectMachineInFrame,
@@ -420,6 +421,45 @@ describe('a frame open on the local machine', () => {
     }
   });
 
+  it('gives the machine keyboard focus only for Bench row menu items that open a text prompt', async () => {
+    setCustomViewsEnabled(true);
+    try {
+      await invoke(RAIL.SET_DESKTOP_VIEW, local());
+      await invoke(RAIL.BENCH_ACTION, framePage(), {
+        type: 'openWorkspaceMenu',
+        connection: 'local',
+        workspaceId: 'ws',
+        title: 'Workspace',
+        x: 10,
+        y: 20,
+        items: ['follow', 'mute', 'label:Bugs', 'rename', 'label-new'].map((id) => ({
+          id,
+          label: id,
+        })),
+      });
+      const template = fakes.menuPopups[0].template as Array<{ click: () => void }>;
+      const choose = (index: number) => {
+        local().focus.mockClear();
+        local().send.mockClear();
+        template[index].click();
+        return local().focus.mock.calls.length > 0;
+      };
+      expect([0, 1, 2].map(choose)).toEqual([false, false, false]);
+      expect(choose(3)).toBe(true);
+      expect(local().send).toHaveBeenCalledWith(
+        RAIL.BENCH_COMMAND,
+        expect.objectContaining({ type: 'workspaceMenuAction', action: 'rename' }),
+      );
+      expect(local().focus.mock.invocationCallOrder[0]).toBeLessThan(
+        local().send.mock.invocationCallOrder[0],
+      );
+      expect(choose(4)).toBe(true);
+      expect(framePage().focus).not.toHaveBeenCalled();
+    } finally {
+      setCustomViewsEnabled(false);
+    }
+  });
+
   it('routes Assistant to local from a remote workspace and supports a cold remote choice', async () => {
     setCustomViewsEnabled(true);
     try {
@@ -505,7 +545,7 @@ describe('a frame open on the local machine', () => {
           guestConnectedIds: [],
           updatingIds: [],
         }),
-        fetchBenchWorkspaces: async () => [row('remote')],
+        fetchBenchWorkspaces: async (_, id) => (id === 'b' ? [row('remote')] : [row('home')]),
       });
       await invoke(RAIL.SET_DESKTOP_VIEW, local());
       const report = {
@@ -569,6 +609,44 @@ describe('a frame open on the local machine', () => {
         inboxCount: 0,
       });
       expect(await snapshot()).toMatchObject({ principalId: 'next', rows: [{ id: 'home' }] });
+      const retained = {
+        ...report,
+        connectionId: 'b',
+        hostLabel: 'B',
+        isLocalHost: false,
+        rows: ['remote', 'archived', 'missed'].map((id) => ({
+          ...row(id),
+          connection: 'b',
+          host: 'B',
+          pinned: false,
+        })),
+      };
+      await invoke(RAIL.BENCH_REPORT, remote, retained);
+      await invoke(RAIL.SELECT, local(), { id: 'local' });
+      await invoke(RAIL.SHOWN, local());
+      await vi.advanceTimersByTimeAsync(4100);
+      handleBenchWorkspaceEvent('b', {
+        method: 'events.event',
+        params: {
+          event: {
+            type: 'workspace:updated',
+            data: { workspaceId: 'archived', changes: { archived: true } },
+          },
+        },
+      });
+      await invoke(RAIL.BENCH_REPORT, remote, retained);
+      expect(await snapshot()).toMatchObject({
+        rows: [{ id: 'home' }, { id: 'remote' }, { id: 'missed' }],
+      });
+      await vi.advanceTimersByTimeAsync(61000);
+      expect(await snapshot()).toMatchObject(stable);
+      handleBenchWorkspaceEvent('b', {
+        method: 'events.event',
+        params: {
+          event: { type: 'workspace:deleted', data: { workspaceId: 'remote' } },
+        },
+      });
+      expect(await snapshot()).toMatchObject({ rows: [{ id: 'home' }] });
     } finally {
       setCustomViewsEnabled(false);
     }

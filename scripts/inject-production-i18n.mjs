@@ -32,7 +32,14 @@ for (const file of htmlFiles) {
   )
     continue;
   const html = readFileSync(file, 'utf8');
-  writeFileSync(file, hardenProductionScriptCsp(injectParaglideBundle(html)));
+  const hardened = hardenProductionScriptCsp(injectParaglideBundle(html));
+  // Web only. Browser-approved local shells are loaded from verified object URLs.
+  writeFileSync(
+    file,
+    outputDirectory === 'dist/web'
+      ? hardened.replace("script-src 'self'", "script-src 'self' blob:")
+      : hardened,
+  );
 }
 
 console.log(

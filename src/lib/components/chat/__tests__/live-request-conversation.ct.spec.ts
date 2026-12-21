@@ -1,6 +1,7 @@
 import { expect, test, wheelUntilScrolled } from '../../../../test/ct-test';
 import type { Locator } from '@playwright/experimental-ct-svelte';
 import type { AgentMessage } from '$shared/types';
+import type { CondensedTimelineItem } from '$shared/types/condensed-timeline';
 import { QUESTION_RESOURCE_MIME_TYPE } from '$shared/types/question-resource';
 import ChatViewportFillHost from './ChatViewportFillHost.svelte';
 
@@ -1512,6 +1513,227 @@ test('a hidden pending question reopens with keyboard focus from the watch tray'
   await expect
     .poll(() => wizard.evaluate((node) => node.contains(document.activeElement)))
     .toBe(true);
+});
+
+test('Questions tray opens the selected step and preserves out-of-order answers', async ({
+  mount,
+}, info) => {
+  const { question, messages } = questionAfterLongHistory();
+  question.contentBlocks?.push({
+    type: 'resource',
+    resource: {
+      uri: 'intent://question/second',
+      mimeType: QUESTION_RESOURCE_MIME_TYPE,
+      text: JSON.stringify({
+        attachmentId: 'second',
+        header: 'Color',
+        question: 'Which color?',
+        options: [{ label: 'Blue' }, { label: 'Green' }],
+      }),
+    },
+  });
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      liveMessages: messages,
+      pendingQuestionMessageId: question.id,
+      condensed: true,
+      height: 620,
+    },
+  });
+  const { wizard, tab, rows } = questionTray(component);
+  await wizard.getByRole('button', { name: 'Hide', exact: true }).click();
+  await expect(wizard.getByText(/Click to expand/i)).toBeVisible();
+  await tab.click();
+  await rows.filter({ hasText: 'Which color?' }).click();
+  await expect(wizard.getByText('Which color?')).toBeInViewport();
+  await component.screenshot({
+    animations: 'disabled',
+    path: info.outputPath('second-question.png'),
+  });
+  await wizard.getByText('Blue', { exact: true }).click();
+  await expect(wizard.getByText('Keep my edit', { exact: true })).toBeVisible();
+  await tab.press('Enter');
+  await expect(rows).toHaveCount(2);
+  await tab.press('ArrowUp');
+  await expect(rows.last()).toBeFocused();
+  await rows.last().press('Enter');
+  await expect(wizard.locator('[aria-checked="true"]')).toContainText('Blue');
+  await tab.press('Enter');
+  await expect(rows).toHaveCount(2);
+  await tab.press('ArrowUp');
+  await rows.last().press('ArrowUp');
+  await expect(rows.first()).toBeFocused();
+  await rows.first().press('Enter');
+  await expect(wizard.getByText('Keep my edit', { exact: true })).toBeVisible();
+});
+
+test('a pending question absent from the daemon-condensed timeline falls back to the composer instead of leaving a dead tray row', async ({
+  mount,
+}) => {
+  const { question, messages } = questionAfterLongHistory();
+  const detachedItems: CondensedTimelineItem[] = [
+    {
+      kind: 'request',
+      id: 'req-tray-human-0',
+      startSeq: 0,
+      endSeq: 0,
+      message: messages[0],
+    },
+    {
+      kind: 'reply',
+      id: 'reply-tray-answer-0',
+      startSeq: 1,
+      endSeq: 1,
+      inputMessageId: messages[0].id,
+      messages: [messages[1]],
+    },
+  ];
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      liveMessages: messages,
+      daemonCondensedItems: detachedItems,
+      pendingQuestionMessageId: question.id,
+      condensed: true,
+      height: 620,
+    },
+  });
+  const { tab } = questionTray(component);
+  const composerWizard = component
+    .getByTestId('question-composer')
+    .locator('[data-question-wizard]');
+  await expect(composerWizard).toBeVisible();
+  await expect(composerWizard.getByText('Keep my edit', { exact: true })).toBeVisible();
+  await expect(tab).toHaveCount(0);
+
+  // Once the daemon-condensed timeline includes the question message again, it moves back inline.
+  await component.update({
+    props: {
+      daemonCondensedItems: [
+        ...detachedItems,
+        {
+          kind: 'reply',
+          id: `reply-${question.id}`,
+          startSeq: 2,
+          endSeq: 2,
+          messages: [question],
+        },
+      ],
+    },
+  });
+  await expect(composerWizard).toHaveCount(0);
+  await expect(
+    component.getByTestId('request-needs-input').locator('[data-question-wizard]'),
+  ).toBeVisible();
+  await expect(tab).toBeVisible();
+});
+
+test('clicking a Questions tray row whose inline card disappeared recovers in the composer on the selected step and logs a warning', async ({
+  mount,
+  page,
+}) => {
+  const { question, messages } = questionAfterLongHistory();
+  question.contentBlocks?.push({
+    type: 'resource',
+    resource: {
+      uri: 'intent://question/second',
+      mimeType: QUESTION_RESOURCE_MIME_TYPE,
+      text: JSON.stringify({
+        attachmentId: 'second',
+        header: 'Color',
+        question: 'Which color?',
+        options: [{ label: 'Blue' }, { label: 'Green' }],
+      }),
+    },
+  });
+  const warnings: string[] = [];
+  page.on('console', (entry) => {
+    if (entry.type() === 'warning') warnings.push(entry.text());
+  });
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      liveMessages: messages,
+      pendingQuestionMessageId: question.id,
+      condensed: true,
+      height: 620,
+    },
+  });
+  const { tab, rows } = questionTray(component);
+  const inlineWizard = component
+    .getByTestId('request-needs-input')
+    .locator('[data-question-wizard]');
+  await expect(inlineWizard).toBeVisible();
+  await expect(tab).toBeVisible();
+
+  // Simulate the inline card vanishing from the transcript DOM while the tray still lists it.
+  await inlineWizard.evaluate((node) => node.remove());
+  await expect(component.locator('[data-question-wizard]')).toHaveCount(0);
+
+  await tab.click();
+  await rows.filter({ hasText: 'Which color?' }).click();
+
+  const composerWizard = component
+    .getByTestId('question-composer')
+    .locator('[data-question-wizard]');
+  await expect(composerWizard).toBeVisible();
+  await expect(composerWizard.getByText('Which color?')).toBeVisible();
+  await expect(composerWizard.getByText('Blue', { exact: true })).toBeVisible();
+  await expect
+    .poll(() => composerWizard.evaluate((node) => node.contains(document.activeElement)))
+    .toBe(true);
+  await expect(tab).toHaveCount(0);
+  expect(
+    warnings.some((text) =>
+      text.includes('Inline pending question card not reachable from the tray'),
+    ),
+  ).toBe(true);
+});
+
+test('clicking a Questions tray row whose hidden inline card became unreachable reopens in the composer', async ({
+  mount,
+  page,
+}) => {
+  const { question, messages } = questionAfterLongHistory();
+  const warnings: string[] = [];
+  page.on('console', (entry) => {
+    if (entry.type() === 'warning') warnings.push(entry.text());
+  });
+  const component = await mount(ChatViewportFillHost, {
+    props: {
+      liveMessages: messages,
+      pendingQuestionMessageId: question.id,
+      condensed: true,
+      height: 620,
+    },
+  });
+  const { tab, rows } = questionTray(component);
+  const inlineSection = component.getByTestId('request-needs-input');
+  const inlineWizard = inlineSection.locator('[data-question-wizard]');
+  await expect(inlineWizard).toBeVisible();
+
+  await inlineWizard.getByRole('button', { name: 'Hide', exact: true }).click();
+  await expect(inlineWizard.getByText(/Click to expand/i)).toBeVisible();
+
+  // Hide the inline message host so the collapsed card is no longer visible in the transcript.
+  await inlineSection.evaluate((node) => node.setAttribute('hidden', ''));
+  await expect(inlineWizard).toBeHidden();
+
+  await tab.click();
+  await rows.first().click();
+
+  const composerWizard = component
+    .getByTestId('question-composer')
+    .locator('[data-question-wizard]');
+  await expect(composerWizard).toBeVisible();
+  await expect(composerWizard.getByText('Keep my edit', { exact: true })).toBeVisible();
+  await expect
+    .poll(() => composerWizard.evaluate((node) => node.contains(document.activeElement)))
+    .toBe(true);
+  await expect(tab).toHaveCount(0);
+  expect(
+    warnings.some((text) =>
+      text.includes('Inline pending question card not reachable from the tray'),
+    ),
+  ).toBe(true);
 });
 
 test('inline decision choices stay open while the user has an unfinished composer draft', async ({

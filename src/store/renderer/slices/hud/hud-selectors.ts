@@ -62,6 +62,7 @@ import {
 import { isAgentDeletionPending } from '$features/agent/utils/pending-agent-deletions';
 import { isQuestionMessageDismissed } from '$shared/utils/question-dismissal';
 import { classifyTool } from '$lib/utils/tool-classifier';
+import { mcpIdentityOf } from '$shared/types/mcp-identity';
 import { getLastMeaningfulLine } from '$lib/utils/text-utils';
 import { selectHardwareConsoleKeySlots } from '../hardware-console/hardware-console-selectors';
 
@@ -1083,6 +1084,8 @@ function previewLineText(preview: AgentPreview | null): string | null {
       const display = classifyTool(
         preview.toolUse.name,
         (preview.toolUse.input as Record<string, unknown>) || {},
+        undefined,
+        { mcp: mcpIdentityOf(preview.toolUse.metadata?.mcp) },
       );
       if (display.hidden) return null;
       const label = [display.verb, display.subject, display.path].filter(Boolean).join(' ').trim();

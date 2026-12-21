@@ -39,6 +39,7 @@ import { devicePasskeysReducer } from './slices/device-passkeys/device-passkeys-
 import { machineRailReducer } from './slices/machine-rail/machine-rail-slice';
 import { recentAgentsReducer } from './slices/recent-agents/recent-agents-slice';
 import { intentAppsReducer } from './slices/intent-apps/intent-apps-slice';
+import { cloudAccountReducer } from './slices/cloud-account/cloud-account-slice';
 import { featureCodesReducer } from './slices/feature-codes/feature-codes-slice';
 import { globalModalsReducer } from './slices/global-modals/global-modals-slice';
 import { knownReposReducer } from './slices/known-repos/known-repos-slice';
@@ -187,6 +188,7 @@ export const reducers = {
   machineRail: machineRailReducer,
   recentAgents: recentAgentsReducer,
   intentApps: intentAppsReducer,
+  cloudAccount: cloudAccountReducer,
   specialists: specialistsReducer,
   systemStatus: systemStatusReducer,
   transientUi: transientUiReducer,

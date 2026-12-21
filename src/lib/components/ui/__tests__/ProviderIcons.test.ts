@@ -26,6 +26,14 @@ describe('domain provider icon contracts', () => {
     expect(icon?.getAttribute('height')).toBe('20');
   });
 
+  it('renders a stored agent of the removed cortex provider without a brand icon', () => {
+    const { container } = render(AgentProviderIcon, {
+      props: { providerId: 'cortex', size: 20 },
+    });
+    expect(container.querySelector('span')).not.toBeNull();
+    expect(container.querySelector('svg')).toBeNull();
+  });
+
   it('renders a context-provider icon from the context provider contract', () => {
     const { container } = render(ContextProviderIcon, {
       props: { provider: 'github', class: 'context-provider', size: 18 },

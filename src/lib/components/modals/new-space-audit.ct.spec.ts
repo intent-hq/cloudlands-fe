@@ -11,18 +11,9 @@ for (const selected of [false, true]) {
   }) => {
     await page.setViewportSize({ width: 360, height: 800 });
     const providers = Object.fromEntries(
-      [
-        'auggie',
-        'claudeCode',
-        'codex',
-        'mock',
-        'opencode',
-        'cortex',
-        'pi',
-        'droid',
-        'grok',
-        'unsloth',
-      ].map((id) => [id, { available: id === 'codex', authenticated: id === 'codex' }]),
+      ['auggie', 'claudeCode', 'codex', 'mock', 'opencode', 'pi', 'droid', 'grok', 'unsloth'].map(
+        (id) => [id, { available: id === 'codex', authenticated: id === 'codex' }],
+      ),
     );
     await mount(selected ? SelectedHarness : GitVerificationHarness, {
       props: { open: true },

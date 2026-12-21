@@ -385,6 +385,9 @@ class FakeAnalyser {
   getByteFrequencyData(array: Uint8Array): void {
     array.fill(FakeAudioContext.loudness);
   }
+  getFloatTimeDomainData(array: Float32Array): void {
+    array.fill(FakeAudioContext.loudness / 255);
+  }
 }
 
 class FakeAudioContext {

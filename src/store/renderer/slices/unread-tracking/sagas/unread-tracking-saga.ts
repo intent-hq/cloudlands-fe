@@ -8,6 +8,7 @@ import {
   markAgentSeenOnTurnFinish,
   markAgentSeenOnUserSend,
   markAgentSeenOnView,
+  markAgentSeenOnWindowFocus,
   newestPersistedMessageId,
   releaseViewAwaitingTranscript,
 } from '$features/agent/mark-agent-seen';
@@ -18,7 +19,11 @@ import {
   selectAgentSessionHasStreamingTailMessage,
 } from '../../agent-session/agent-session-selectors';
 import { replaceMessages } from '../../agent-session/agent-session-slice';
-import { sendMessage, chatTranscriptSnapshotApplied } from '../../chat-state/chat-state-slice';
+import {
+  chatTranscriptSnapshotApplied,
+  chatTurnEnded,
+  sendMessage,
+} from '../../chat-state/chat-state-slice';
 import {
   agentStreamUpdateReceived,
   type AgentStreamUpdatePayload,
@@ -50,6 +55,7 @@ import {
 } from '../unread-tracking-slice';
 import { selectCurrentWorkspaceTabId } from '../../tab-state/tab-state-selectors';
 import { workspaceUnmounted } from '../../workspace-lifecycle/workspace-lifecycle-slice';
+import { takeEveryFromWindowEvent } from '../../../utils/ipc-channel';
 
 export type DividerSessionBoundary =
   | { kind: 'tab-close'; agentIds: string[] }
@@ -258,6 +264,16 @@ function* handleSend(action: ReturnType<typeof sendMessage>): SagaGenerator<void
   if (action.payload.agentId) yield* call(markAgentSeenOnUserSend, action.payload.agentId);
 }
 
+function* handleTurnEnded(action: ReturnType<typeof chatTurnEnded>): SagaGenerator<void> {
+  const [agentId] = action.payload;
+  if (agentId) yield* call(markAgentSeenOnTurnFinish, agentId);
+}
+
+function* handleWindowFocus(): SagaGenerator<void> {
+  const viewedAgentId = yield* selectCurrentlyViewedAgentId.effect();
+  if (viewedAgentId) yield* call(markAgentSeenOnWindowFocus, viewedAgentId);
+}
+
 function* handleStreamUpdate(
   action: ReturnType<typeof agentStreamUpdateReceived>,
 ): SagaGenerator<void> {
@@ -321,7 +337,9 @@ export function* unreadTrackingSaga(): SagaGenerator<void> {
     takeEvery(workspaceUnmounted, handleChiefUnmount, tracker),
     takeEvery(chatViewEnded, handleChatViewEnded),
     takeEvery(sendMessage, handleSend),
+    takeEvery(chatTurnEnded, handleTurnEnded),
     takeEvery(agentStreamUpdateReceived, handleStreamUpdate),
+    takeEveryFromWindowEvent('focus', handleWindowFocus),
     takeEvery(markAgentAsViewed, handleViewed),
     takeEvery(clearCurrentlyViewedAgent, handleViewCleared),
     takeEvery([replaceMessages, chatTranscriptSnapshotApplied], handleTranscriptHydrated),

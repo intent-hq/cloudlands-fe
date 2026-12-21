@@ -5,6 +5,7 @@
 import { getItem, getItems } from '@themislib/themis/utils/collections/collection-utils';
 import {
   browserClientRouteTarget,
+  type ClientIdentityFields,
   type LiveClient,
   type WorkspaceBrowserClient,
 } from '$shared/types/browser-clients';
@@ -69,13 +70,31 @@ export const selectWorkspaceBrowserSelectionKnown = store.createSelector(
   },
 );
 
+function clientDisplayName(
+  primary?: ClientIdentityFields,
+  fallback?: ClientIdentityFields,
+): string | undefined {
+  for (const candidate of [
+    primary?.prettyHostname,
+    fallback?.prettyHostname,
+    primary?.hostname,
+    fallback?.hostname,
+    primary?.name,
+    fallback?.name,
+  ]) {
+    const trimmed = candidate?.trim();
+    if (trimmed) return trimmed;
+  }
+  return undefined;
+}
+
 /**
  * Display name for the primary-client menu: the hello host triple when the
  * client sent one, else its hello `name`; the view model falls back to a
  * shortened id when both are absent.
  */
 function liveClientSummary(client: LiveClient): BrowserClientSummary {
-  const name = client.prettyHostname ?? client.hostname ?? client.name;
+  const name = clientDisplayName(client);
   return { clientId: client.clientId, ...(name !== undefined ? { name } : {}), connected: true };
 }
 
@@ -114,12 +133,29 @@ export const selectWorkspaceDrivingClient = store.createSelector(
     let driving: BrowserClientSummary | null = null;
     if (browserClient?.resolved) {
       const live = getItem(clients, browserClient.resolved.clientId);
-      driving = live ? liveClientSummary(live) : { ...browserClient.resolved, connected: true };
+      const name = clientDisplayName(live, browserClient.resolved);
+      driving = {
+        clientId: browserClient.resolved.clientId,
+        ...(name !== undefined ? { name } : {}),
+        connected: true,
+      };
     } else if (browserClient?.source === 'workspace') {
-      driving = { clientId: browserClient.clientId, connected: false };
+      const live = getItem(clients, browserClient.clientId);
+      const name = clientDisplayName(live, browserClient);
+      driving = {
+        clientId: browserClient.clientId,
+        ...(name !== undefined ? { name } : {}),
+        connected: false,
+      };
     } else if (target) {
       // Unpinned but routed (desktop session / claimed tabs) to a client that is gone.
-      driving = { clientId: target.clientId, connected: false };
+      const live = getItem(clients, target.clientId);
+      const name = clientDisplayName(live, target);
+      driving = {
+        clientId: target.clientId,
+        ...(name !== undefined ? { name } : {}),
+        connected: false,
+      };
     }
     const result: ResolvedBrowserClients = {
       eligibleClients,

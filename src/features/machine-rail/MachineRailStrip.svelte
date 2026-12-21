@@ -382,6 +382,14 @@
 
   function itemLabel(item: FrameRailItem): string {
     const name = itemName(item);
+    if (item.cloudProblem === 'signed-out')
+      return m.machineRail_item_cloudSignedOut_label({ name });
+    if (item.cloudProblem === 'access-removed') {
+      return m.machineRail_item_cloudAccessRemoved_label({ name });
+    }
+    if (item.cloudProblem === 'unavailable') {
+      return m.machineRail_item_cloudUnavailable_label({ name });
+    }
     return item.offline ? m.machineRail_item_offline_label({ name }) : name;
   }
 </script>
@@ -462,6 +470,7 @@
       data-machine-id={item.id}
       data-guest={item.guest ? true : undefined}
       data-offline={item.offline || undefined}
+      data-cloud-problem={item.cloudProblem ?? undefined}
       data-pending={item.pending || undefined}
       onclick={() => selectMachine(item.id)}
       oncontextmenu={(event: MouseEvent) => handleContextMenu(event, item)}
@@ -482,6 +491,17 @@
         />
       {/if}
     </Button>
+    {#if item.cloudProblem && !item.pending}
+      <span
+        class={cn(
+          'pointer-events-none absolute right-0.5 bottom-0.5 size-2 rounded-full ring-2 ring-background',
+          item.cloudProblem === 'unavailable' ? 'bg-warning' : 'bg-danger',
+        )}
+        aria-hidden="true"
+        data-testid="machine-rail-cloud-problem-dot"
+        data-machine-id={item.id}
+      ></span>
+    {/if}
     {#if item.degraded && !item.pending}
       <span
         class="pointer-events-none absolute right-0.5 bottom-0.5 size-2 rounded-full bg-warning ring-2 ring-background"

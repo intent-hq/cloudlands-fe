@@ -92,6 +92,7 @@
   import { toggleFeatureCodeDialog } from '$store/renderer/slices/feature-codes/feature-codes-slice';
   import { toggleCheatSheet } from '$store/renderer/slices/shortcuts-cheatsheet/shortcuts-cheatsheet-slice';
   import { toggleLineWrapping } from '$store/renderer/slices/ui-layout/ui-layout-slice';
+  import { startLinearAuth } from '$store/renderer/slices/linear-auth/linear-auth-slice';
   import { setStatsOverlayOpen } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
   import { openWorkspaceTab } from '$store/renderer/slices/tab-state/tab-state-slice';
   import {
@@ -1056,7 +1057,14 @@
   <ProviderCliVersionToast />
 
   <!-- Link Hover Tooltip (singleton — shows URL + Cmd+Click hint on link hover) -->
-  <LinkTooltip />
+  <LinkTooltip
+    onConnectGitHub={!$isCollaboratorOnlyClient$
+      ? () => void navigateToSettings({ tab: 'connections' })
+      : undefined}
+    onConnectLinear={!$isCollaboratorOnlyClient$
+      ? () => appStore.dispatch(startLinearAuth())
+      : undefined}
+  />
 
   <!-- Link Action Menu (singleton — anchored menu for GitHub issue/PR links) -->
   <LinkActionMenu />

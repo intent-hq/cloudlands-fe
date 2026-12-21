@@ -7,14 +7,22 @@ import type {
   StorageDeleteResponse,
   StorageRunCleanupResponse,
   StorageScanResponse,
+  StorageStatusOptions,
   StorageStatusResponse,
 } from '../app-client';
 import { backendRequest } from './backend-transport';
 
 export class LiveStorageClient implements StorageClient {
-  async status(rangeHours?: number): Promise<StorageStatusResponse> {
+  async status(options?: number | StorageStatusOptions): Promise<StorageStatusResponse> {
     const params: Record<string, unknown> = {};
-    if (rangeHours !== undefined) params.rangeHours = rangeHours;
+    if (typeof options === 'number') {
+      params.rangeHours = options;
+    } else if (options) {
+      if (options.rangeHours !== undefined) params.rangeHours = options.rangeHours;
+      const category = options.category?.trim();
+      if (category && category !== 'all') params.category = category;
+      if (options.limit !== undefined) params.limit = options.limit;
+    }
     return backendRequest<StorageStatusResponse>('storage.status', params);
   }
 

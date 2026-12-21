@@ -10,6 +10,7 @@ import type { DesktopViewId } from '../desktop-view-id';
  * connections list (`shared/types/connections.ts`), keyed by the same ids.
  */
 
+import type { CloudTenantProblem } from './cloud-account';
 import type { ConnectionAccent, DetectedDeviceKind, DeviceIconChoice } from './connections';
 import type { TabWindowRecord } from './tab-window';
 
@@ -71,6 +72,11 @@ export interface FrameRailItem {
   os?: string | null;
   /** True once main has a saved connection or guest session record for this id. */
   known: boolean;
+  /**
+   * Set for a cloud tenant (Labs: Intent account): why it cannot connect now,
+   * `null` while it can. Absent for every other machine.
+   */
+  cloudProblem?: CloudTenantProblem | null;
   selected: boolean;
   status: FrameRailItemStatus;
   offline: boolean;
@@ -112,6 +118,7 @@ export type MachineRailToastKind = 'success' | 'info' | 'warning' | 'error';
 export interface MachineRailForwardToastParams {
   kind: MachineRailToastKind;
   message: string;
+  description?: string;
 }
 
 /** `machine-rail:toast` payload, delivered to the renderer the window shows. */

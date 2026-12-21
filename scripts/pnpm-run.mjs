@@ -17,7 +17,7 @@
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 import { dirname, resolve } from 'path';
-import { pnpmInvocation } from './pnpm-launcher.mjs';
+import { pnpmChildEnv, pnpmInvocation } from './pnpm-launcher.mjs';
 
 export const USAGE = 'Usage: node scripts/pnpm-run.mjs <script> [<args>...]';
 
@@ -35,11 +35,11 @@ export function planInvocation({ script, forwarded }, options = {}) {
   return { script, ...pnpmInvocation(['run', script, ...forwarded], options) };
 }
 
-function spawnInherited(invocation) {
+function spawnInherited(invocation, env = process.env) {
   return new Promise((resolve, reject) => {
     const child = spawn(invocation.executable, invocation.args, {
       cwd: PACKAGE_ROOT,
-      env: process.env,
+      env: pnpmChildEnv(env),
       stdio: 'inherit',
       shell: invocation.shell,
       windowsVerbatimArguments: invocation.shell,

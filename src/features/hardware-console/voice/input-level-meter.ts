@@ -8,10 +8,15 @@ import { spectrumBands } from '$features/voice/utils/spectrum-bands';
 
 const SAMPLE_INTERVAL_MS = 66;
 
-/** Start metering `stream`; returns a stop function (always safe to call). */
+/**
+ * Start metering `stream`; returns a stop function (always safe to call).
+ * `onPeak` receives each sample's raw waveform peak (0–1), which tells a dead
+ * input (digital silence) apart from a quiet room that reads as empty bars.
+ */
 export function startInputLevelMeter(
   stream: MediaStream,
   onLevels: (levels: number[]) => void,
+  onPeak?: (peak: number) => void,
 ): () => void {
   const AudioContextCtor = (globalThis as { AudioContext?: typeof AudioContext }).AudioContext;
   if (typeof AudioContextCtor !== 'function') return () => {};
@@ -37,9 +42,15 @@ export function startInputLevelMeter(
   const liveContext = context;
   const liveSource = source;
   const bins = new Uint8Array(analyser.frequencyBinCount);
+  const waveform = new Float32Array(analyser.fftSize);
   const timer = setInterval(() => {
     analyser.getByteFrequencyData(bins);
     onLevels(spectrumBands(bins, liveContext.sampleRate));
+    if (!onPeak) return;
+    analyser.getFloatTimeDomainData(waveform);
+    let peak = 0;
+    for (const sample of waveform) peak = Math.max(peak, Math.abs(sample));
+    onPeak(peak);
   }, SAMPLE_INTERVAL_MS);
   let stopped = false;
   return () => {

@@ -55,6 +55,8 @@ export const LOCAL_PREF_KEYS = [
   'browserWebsiteDarkMode',
   // Intent apps (Labs)
   'intentAppsLabEnabled',
+  // Intent account sign-in (Labs)
+  'cloudAccountsLabEnabled',
   // Window chrome, release notes, feature codes
   'menuBarAutoHide',
   'lastSeenReleaseNotesVersion',

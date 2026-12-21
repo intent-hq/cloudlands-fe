@@ -49,7 +49,80 @@ describe('classifyGitHubLinkPreviewError', () => {
   });
 
   it.each([
+    { data: { code: 'not-configured' } },
+    { data: { code: 'github-not-connected' } },
+    {
+      data: {
+        code: 'host-execution-authorization',
+        executionAuthorization: {
+          resource: 'git',
+          reason: 'missing',
+          providerId: 'github',
+        },
+      },
+    },
+    {
+      data: {
+        code: 'host-execution-authorization',
+        executionAuthorization: {
+          resource: 'git',
+          reason: 'missing',
+        },
+      },
+    },
+    {
+      message: 'Internal error',
+      data: 'source control not configured: github: no token found (set sourceControl.github.token, GITHUB_TOKEN/GH_TOKEN, or authenticate with `gh auth login`)',
+    },
+    {
+      message: 'Internal error',
+      data: {
+        code: 'INTERNAL_ERROR',
+        detail:
+          'source control not configured: GitHub credential is quarantined (revoked); reconnect or revoke to reconcile',
+      },
+    },
+    new Error('Internal error: source control not configured: github: no token found'),
+    new Error('source control not configured: github: no token found'),
+  ])('classifies missing GitHub credentials as not-configured: %j', (error) => {
+    expect(classifyGitHubLinkPreviewError(error)).toBe('not-configured');
+  });
+
+  it.each([
     new Error('source control rate limited'),
+    new Error('source control auth error: bad credentials'),
+    new Error('source control configuration error: unknown provider'),
+    new Error('not found: pull request #42 not found'),
+    {
+      data: {
+        code: 'host-execution-authorization',
+        executionAuthorization: {
+          resource: 'git',
+          reason: 'rejected',
+          providerId: 'github',
+        },
+      },
+    },
+    {
+      data: {
+        code: 'host-execution-authorization',
+        executionAuthorization: {
+          resource: 'git',
+          reason: 'missing',
+          providerId: 'gitlab',
+        },
+      },
+    },
+    {
+      data: {
+        code: 'host-execution-authorization',
+        executionAuthorization: {
+          resource: 'ai',
+          reason: 'missing',
+          providerId: 'github',
+        },
+      },
+    },
     { data: { code: 'not-found' } },
     { data: 'rate-limited' },
     { data: { code: 429 } },

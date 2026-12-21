@@ -39,6 +39,8 @@ interface HostCapabilities {
   messageBlockPages?: 1;
   /** A saved script lists remote agents' runs on their machines in `machineRuns` (PROTOCOL `methods/scripts.md`). */
   remoteScripts?: 1;
+  /** `terminal.create` `target` + `terminal.targets` on an orchestrator (PROTOCOL `methods/nodes.md` "Terminal targets"). */
+  terminalTargets?: 1;
   /** `skill.list` `agentId`: a remote agent's machine skills (PROTOCOL §5.34). */
   remoteAgentSkills?: 1;
   /** `agent.importableSessions.list` / `agent.importSession`: New Workspace → Import a session. */

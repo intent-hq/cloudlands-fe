@@ -46,7 +46,7 @@ for (const multiple of [false, true]) {
 
     await input.press('ArrowDown');
     await expect(listbox).toBeVisible();
-    await input.press('Home');
+    await input.press('ArrowUp');
     await input.press('Enter');
     await expect(component.getByTestId('combobox-value')).toHaveText(
       multiple ? '["grace","ada"]' : '"ada"',

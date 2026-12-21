@@ -22,7 +22,10 @@
     'update-downloaded',
     'update-error',
     'daemon-behind',
+    'daemon-version-mismatch',
+    'daemon-version-mismatch-forwarded',
     'backend-update-failed',
+    'workspace-create-failed',
     'mixed',
     'burst',
     'keyboard-stack',
@@ -49,6 +52,7 @@
   import { notify } from '$lib/components/patterns/notify';
   import type { UpdateStatus } from '$features/auto-update/types';
   import { m } from '$shared/paraglide/messages.js';
+  import { formatWorkspaceCreateErrorToast } from '$store/renderer/slices/workspace/utils/workspace-create-error-toast';
 
   let { scenario = 'deleted' }: Props = $props();
   let events = $state<string[]>([]);
@@ -176,6 +180,21 @@
         }),
         action: { label: m.layout_daemonStatus_update_action(), onClick: () => record('update') },
       });
+    } else if (kind === 'daemon-version-mismatch' || kind === 'daemon-version-mismatch-forwarded') {
+      const title =
+        kind === 'daemon-version-mismatch-forwarded'
+          ? m.machineRail_toast_message({
+              machine: m.layout_daemonStatus_localConnection_label(),
+              message: m.daemonStatus_versionMismatch_title(),
+            })
+          : m.daemonStatus_versionMismatch_title();
+      toast.warning(title, {
+        ...common,
+        description: m.daemonStatus_versionMismatch_versions_description({
+          daemonVersion: '0.11.478',
+          pinnedVersion: '0.11.475',
+        }),
+      });
     } else if (kind === 'backend-update-failed') {
       // Mirrors connections-saga's showUpdateBackendToast: short title + full-width
       // description so daemon error details stay readable without clipping.
@@ -184,6 +203,11 @@
         description:
           'invalid exact update: a newer version (v0.11.376) is already recorded, but its installation is incomplete',
       });
+    } else if (kind === 'workspace-create-failed') {
+      const { title, description } = formatWorkspaceCreateErrorToast(
+        "workspace.create clone failed (network): git clone failed: Cloning into 'clementos'... fatal: unable to access 'https://github.com/org/clementos.git/': Could not resolve host: github.com",
+      );
+      toast.error(title, { ...common, description });
     } else if (kind === 'short-action') {
       toast.success('Changes saved', {
         ...common,

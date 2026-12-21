@@ -14,6 +14,14 @@
  *       Example: { "chunks": ["Thinking about", " your request...", " Done! TASK_COMPLETE"], "chunkDelayMs": 500 }
  *     - chunkDelayMs: milliseconds to wait between each chunk (default: 500). Only used with chunks.
  *     When chunks is set, it takes precedence over response.
+ *     - updates: raw ACP `session/update` payloads (the `update` object) streamed in order
+ *       before the reply, e.g. a thought and a tool call with its result:
+ *         { "updates": [
+ *             { "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Checking the config." } },
+ *             { "sessionUpdate": "tool_call", "toolCallId": "tc-1", "title": "Read config.ts", "kind": "read", "status": "in_progress" },
+ *             { "sessionUpdate": "tool_call_update", "toolCallId": "tc-1", "status": "completed",
+ *               "content": [{ "type": "content", "content": { "type": "text", "text": "export const port = 3000;" } }] }],
+ *           "response": "The port is 3000." }
  *     - clientCalls: agent→client requests sent before the reply, one at a time, in the same
  *       { method, params } shape as intentd's tests/fixtures/mock-acp-agent.mjs. The agent
  *       waits for each answer (no timeout, so an approval card can stay open) and logs it to
@@ -252,7 +260,12 @@ async function handleSessionPrompt(id, params) {
     return null;
   }
 
-  // 5. Stream response as agent_message_chunk updates
+  // 5. Raw session updates (thoughts, tool calls) streamed ahead of the reply
+  for (const update of Array.isArray(behavior.updates) ? behavior.updates : []) {
+    process.stdout.write(jsonrpcNotification('session/update', { sessionId, update }) + '\n');
+  }
+
+  // 6. Stream response as agent_message_chunk updates
   if (Array.isArray(behavior.chunks)) {
     // Chunked streaming mode: send each chunk with a delay between them
     const chunkDelayMs = behavior.chunkDelayMs ?? 500;
@@ -272,7 +285,7 @@ async function handleSessionPrompt(id, params) {
     }
   }
 
-  // 6. End the turn — the prompt result carries the stop reason
+  // 7. End the turn — the prompt result carries the stop reason
   return jsonrpcResult(id, { stopReason: 'end_turn' });
 }
 

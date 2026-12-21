@@ -73,7 +73,7 @@ async function checkTools(app, page, userDataDir, url) {
     if (process.env.BENCH_TOOLS_ENTRY === 'shortcut') {
       const warning = page
         .locator('[data-sonner-toast]')
-        .filter({ hasText: 'Connected to an external intentd daemon' });
+        .filter({ hasText: 'intentd version mismatch' });
       if (await warning.isVisible())
         await warning.locator('[data-close-button]').click({ timeout: 3000 });
       await workspace

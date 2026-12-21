@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WebBenchSettings from './WebBenchSettings.svelte';
   import InstalledViewsSettings from './InstalledViewsSettings.svelte';
   import { SettingsForm, defineSettings } from '$lib/components/patterns/settings';
   import { m } from '$shared/paraglide/messages.js';
@@ -20,6 +21,8 @@
   import { setBrowserViewsLabRequested } from '$store/renderer/slices/browser-views-lab/browser-views-lab-slice';
   import { selectIntentAppsLabEnabled } from '$store/renderer/slices/intent-apps/intent-apps-selectors';
   import { intentAppsLabRequested } from '$store/renderer/slices/intent-apps/intent-apps-slice';
+  import { selectCloudAccountLabEnabled } from '$store/renderer/slices/cloud-account/cloud-account-selectors';
+  import { cloudAccountLabRequested } from '$store/renderer/slices/cloud-account/cloud-account-slice';
 
   const sshMachineSetup$ = selectLabsSshMachineSetupEnabled();
   const plainFolders$ = selectLabsPlainFolderWorkspacesEnabled();
@@ -28,9 +31,13 @@
   import { selectCustomViews } from '$store/renderer/slices/machine-rail/machine-rail-selectors';
   import { setCustomViewsRequested } from '$store/renderer/slices/machine-rail/machine-rail-slice';
   const customViews = selectCustomViews();
+  import { webBench, approveWebBench } from '$features/desktop-views/web-bench';
+  let deployment = $state(webBench());
+  let { repository }: { repository?: string } = $props();
   const desktop = isElectronPlatform();
   const browserPagesLab$ = browserViewsLab;
   const intentAppsLab$ = selectIntentAppsLabEnabled();
+  const cloudAccountLab$ = selectCloudAccountLabEnabled();
 
   const schema = $derived(
     defineSettings({
@@ -42,10 +49,25 @@
           entries: [
             {
               kind: 'switch',
+              id: 'labs-web-bench',
+              size: 'sm',
+              label: (deployment?.name ?? 'Bench') + ' ' + (deployment?.version ?? ''),
+              description: m.settings_views_webBench(),
+              when: () => !!deployment,
+              get: () => deployment?.enabled ?? false,
+              set: (enabled) => {
+                approveWebBench(enabled);
+                deployment = webBench();
+              },
+            },
+            {
+              kind: 'switch',
               id: 'labs-custom-views',
               size: 'sm',
               label: m.settings_labs_customViews_label(),
-              description: m.settings_labs_customViews_description(),
+              description: [m.settings_labs_customViews_description(), repository]
+                .filter(Boolean)
+                .join(' '),
               when: () => desktop,
               get: () => $customViews,
               set: (enabled) => {
@@ -122,6 +144,18 @@
                 appStore.dispatch(intentAppsLabRequested(enabled));
               },
             },
+            {
+              kind: 'switch',
+              id: 'labs-cloud-account',
+              size: 'sm',
+              label: m.settings_labs_cloudAccount_label(),
+              description: m.settings_labs_cloudAccount_description(),
+              when: () => desktop,
+              get: () => $cloudAccountLab$,
+              set: (enabled) => {
+                appStore.dispatch(cloudAccountLabRequested(enabled));
+              },
+            },
           ],
         },
       ],
@@ -131,6 +165,15 @@
 
 <SettingsForm {schema} compact={false} />
 
-{#if desktop && $customViews}
-  <InstalledViewsSettings />
-{/if}
+{#key repository}
+  {#if desktop && $customViews}
+    <InstalledViewsSettings {repository} />
+  {:else if !desktop}
+    <WebBenchSettings
+      {repository}
+      onChange={() => {
+        deployment = webBench();
+      }}
+    />
+  {/if}
+{/key}

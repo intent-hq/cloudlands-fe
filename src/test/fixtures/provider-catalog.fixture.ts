@@ -43,14 +43,6 @@ export const MOCK_PROVIDER_CATALOG: ProviderCatalogResult = {
       visible: true,
     },
     {
-      id: 'cortex',
-      displayName: 'Snowflake Cortex',
-      shortName: 'Cortex',
-      command: 'cortex-acp',
-      canBeDisabled: true,
-      visible: true,
-    },
-    {
       id: 'opencode',
       displayName: 'OpenCode',
       shortName: 'OpenCode',
@@ -131,6 +123,20 @@ export const MOCK_CURSOR_PROVIDER: ProviderCatalogEntry = {
   loginCommandHint: 'cursor-agent login',
   loginDocsUrl: 'https://cursor.com/docs/cli/reference/authentication',
   supportsTestPrompt: true,
+  visible: true,
+};
+
+/**
+ * The retired Cortex row as an older daemon still serves it (with its enable
+ * env var set, so visible). The FE must never offer or check it.
+ */
+export const MOCK_RETIRED_CORTEX_PROVIDER: ProviderCatalogEntry = {
+  id: 'cortex',
+  displayName: 'Snowflake Cortex',
+  shortName: 'Cortex',
+  command: 'cortex-acp',
+  canBeDisabled: true,
+  requiresEnvVar: 'INTENTD_ENABLE_CORTEX',
   visible: true,
 };
 

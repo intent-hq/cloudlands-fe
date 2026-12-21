@@ -1,3 +1,4 @@
+import { approvedWebView } from '$features/desktop-views/web-bench';
 import { syncAppShell } from '$features/desktop-views/app-shell';
 /**
  * Machine Rail Saga
@@ -389,7 +390,10 @@ function* showForwardedToasts(channel: EventChannel<MachineRailToastEvent>) {
     const toastId = yield* call(
       notify[toast.kind],
       m.machineRail_toast_message({ machine, message: toast.message }),
-      { class: `cursor-pointer ${FORWARDED_TOAST_CLASS} ${FORWARDED_TOAST_CLASS}-${serial}` },
+      {
+        ...(toast.description ? { description: toast.description } : {}),
+        class: `cursor-pointer ${FORWARDED_TOAST_CLASS} ${FORWARDED_TOAST_CLASS}-${serial}`,
+      },
     );
     shown.set(serial, { machineId: toast.machineId, toastId });
   }
@@ -421,6 +425,22 @@ function* mirrorPushes(channel: EventChannel<MachineRailState>) {
 }
 
 export function* machineRailSaga() {
+  const webView = approvedWebView();
+  if (webView) {
+    yield* publishRailState({
+      enabled: false,
+      machineIds: [],
+      selectedId: '',
+      shownId: '',
+      pendingId: '',
+      degradedIds: [],
+      customViews: true,
+      viewId: webView.id === 'intent-bench' ? 'bench' : webView.id,
+      bench: true,
+      installedViews: [webView],
+    });
+    return;
+  }
   // The rail needs main-owned views: it exists in the desktop app only.
   if (!getApi()?.on) return;
 

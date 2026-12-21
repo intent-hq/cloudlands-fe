@@ -198,7 +198,7 @@ function harness(
    */
   providerModels: Record<string, string> = {},
   /** Agent steer inputs: `agentSteer: 1` on the hello and the ⌘Enter setting. */
-  steer: { capability?: boolean; setting?: boolean } = {},
+  steer: { capability?: boolean; setting?: boolean; defaultSteer?: boolean } = {},
   bench = false,
 ) {
   const channel = stdChannel();
@@ -224,7 +224,10 @@ function harness(
       pendingSubmissions,
       workspace,
       model: { providerModels },
-      userPreferences: { forceSendSteers: steer.setting === true },
+      userPreferences: {
+        forceSendSteers: steer.setting === true,
+        steerByDefault: steer.defaultSteer ?? false,
+      },
     } as never);
     if (!steer.capability) return base;
     const snapshot = base.principal.snapshot!;
@@ -502,6 +505,22 @@ describe('chatSendSaga', () => {
         status: AgentStatus.Processing,
         ...(steerable === undefined ? {} : { steerable }),
       });
+    it('steers an immediate submission with the new default', async () => {
+      mocks.send.mockResolvedValue(undefined);
+      const run = harness(
+        busy(true),
+        undefined,
+        undefined,
+        {},
+        { capability: true, defaultSteer: true },
+      );
+      run.channel.put(sendMessage(AGENT, { wsId: WS, text: 'follow up', forceSubmit: true }));
+      await vi.waitFor(() =>
+        expect(mocks.send.mock.calls[0]?.[3]).toMatchObject({ priority: 'steer' }),
+      );
+      run.task.cancel();
+      await run.task.toPromise();
+    });
     it.each([
       ['steers a busy steerable agent with the setting on', true, true, true, 'steer'],
       ['interrupts a busy agent that cannot steer', true, true, false, 'interrupt'],

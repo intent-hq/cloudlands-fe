@@ -742,3 +742,26 @@ export function hasLiveRequestTimelineWorkingIndicator(
 
   return false;
 }
+
+/**
+ * True when `LiveRequestConversation` mounts `messageId` as a top-level inline
+ * message slot (not folded behind a collapsed updates disclosure and not
+ * replaced by a failure notice). Gates inline rendering of pending questions so
+ * the composer fallback stays available whenever the inline card cannot mount.
+ */
+export function isMessageRenderedInlineInLiveTimeline(
+  entries: readonly LiveRequestTimelineEntry[],
+  messageId: string,
+  failureAnchorIds?: ReadonlySet<string>,
+): boolean {
+  if (failureAnchorIds?.has(messageId)) return false;
+  return entries.some((entry) => {
+    if (entry.kind === 'reply') {
+      return entry.messages.some((message) => message.id === messageId && message.role !== 'tool');
+    }
+    if (entry.kind === 'request' || entry.kind === 'notice') {
+      return entry.message.id === messageId && entry.message.role !== 'tool';
+    }
+    return false;
+  });
+}

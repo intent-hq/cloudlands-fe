@@ -231,12 +231,12 @@ describe('parseRemoteMachine', () => {
       addedAt: '2026-11-01T00:00:00Z',
       capabilities: {
         providers: [
-          { id: 'cortex', visible: false, status: 'signed-in', models: [] },
+          { id: 'droid', visible: false, status: 'signed-in', models: [] },
           { id: 'claude-code', visible: true, status: 'signed-in', models: [] },
         ],
       },
     })?.capabilities?.providers;
-    expect(providers?.[0]).toMatchObject({ id: 'cortex', visible: false });
+    expect(providers?.[0]).toMatchObject({ id: 'droid', visible: false });
     expect(providers?.[1]).not.toHaveProperty('visible');
   });
 

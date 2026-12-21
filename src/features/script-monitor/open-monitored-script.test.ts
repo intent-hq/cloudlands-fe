@@ -12,6 +12,18 @@ const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
   openUserTab: vi.fn(),
   terminalState: { isOpen: false, selectedScriptId: null as string | null },
+  script: null as { machineRuns?: unknown[] } | null,
+  agent: undefined as { placement?: { target: string } } | undefined,
+}));
+vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
+  selectScriptById: { select: () => mocks.script },
+}));
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+  >()),
+  selectAgentSession: { select: () => mocks.agent },
 }));
 vi.mock('$lib/utils/show-workspace', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/show-workspace')>()),
@@ -32,6 +44,7 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ state: () => ({}), dispatch: mocks.dispatch });
 });
 
+import { setScriptTabRun } from '$store/renderer/slices/panel-layout/panel-layout-slice';
 import { openMonitoredScript } from './open-monitored-script';
 
 const terminalTab = {
@@ -46,6 +59,8 @@ describe('openMonitoredScript', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.terminalState = { isOpen: false, selectedScriptId: null };
+    mocks.script = null;
+    mocks.agent = undefined;
     mocks.show.mockImplementation(async (workspaceId: string) => {
       window.history.replaceState({}, '', `/workspace/${workspaceId}`);
       return true;
@@ -97,6 +112,7 @@ describe('openMonitoredScript', () => {
     expect(mocks.show).not.toHaveBeenCalled();
     expect(mocks.openUserTab).toHaveBeenCalledWith(terminalTab);
     expect(mocks.dispatch.mock.calls.map(([action]) => action)).toEqual([
+      setScriptTabRun('ws-1', 'script-1', null),
       setTerminalPlacement('ws-1', 'script-1', 'panel'),
       closeTerminalOverlay('ws-1'),
     ]);
@@ -133,5 +149,53 @@ describe('openMonitoredScript', () => {
 
     expect(mocks.openUserTab).not.toHaveBeenCalled();
     expect(mocks.dispatch).not.toHaveBeenCalled();
+  });
+
+  describe("a remote agent's run", () => {
+    const machineRun = (remoteAgentId: string) => ({
+      remoteAgentId,
+      nodeId: 'mac-studio',
+      runtime: { status: 'running' },
+    });
+    beforeEach(() => window.history.replaceState({}, '', '/workspace/ws-1'));
+
+    // Regression: the tab showed the backend's idle run with a Start prompt.
+    it('opens the panel tab on the monitoring agent run', async () => {
+      mocks.script = { machineRuns: [machineRun('other-agent'), machineRun('agent-1')] };
+
+      await openMonitoredScript('ws-1', 'script-1', 'verify', 'pane', 'agent-1');
+
+      expect(mocks.openUserTab).toHaveBeenCalledWith({ ...terminalTab, remoteAgentId: 'agent-1' });
+      expect(mocks.dispatch).toHaveBeenCalledWith(setScriptTabRun('ws-1', 'script-1', 'agent-1'));
+    });
+
+    it('selects the monitoring agent run in the bottom bar', async () => {
+      mocks.script = { machineRuns: [machineRun('agent-1')] };
+
+      await openMonitoredScript('ws-1', 'script-1', 'verify', 'bottom', 'agent-1');
+
+      expect(mocks.dispatch.mock.calls.map(([action]) => action)).toEqual([
+        selectScript('ws-1', 'script-1', 'agent-1'),
+        openTerminalOverlay('ws-1'),
+      ]);
+    });
+
+    it('picks a remote agent run before the script list has loaded', async () => {
+      mocks.agent = { placement: { target: 'remote' } };
+
+      await openMonitoredScript('ws-1', 'script-1', 'verify', 'pane', 'agent-1');
+
+      expect(mocks.openUserTab).toHaveBeenCalledWith({ ...terminalTab, remoteAgentId: 'agent-1' });
+    });
+
+    it('shows the backend run when the agent has no run of the script', async () => {
+      mocks.script = { machineRuns: [machineRun('other-agent')] };
+      mocks.agent = { placement: { target: 'remote' } };
+
+      await openMonitoredScript('ws-1', 'script-1', 'verify', 'pane', 'agent-1');
+
+      expect(mocks.openUserTab).toHaveBeenCalledWith(terminalTab);
+      expect(mocks.dispatch).toHaveBeenCalledWith(setScriptTabRun('ws-1', 'script-1', null));
+    });
   });
 });

@@ -29,7 +29,6 @@ function createAvailabilityResult(
       codex: { available: availableProviders.codex ?? false },
       mock: { available: availableProviders.mock ?? false },
       opencode: { available: availableProviders.opencode ?? false },
-      cortex: { available: availableProviders.cortex ?? false },
       pi: { available: availableProviders.pi ?? false },
       droid: { available: availableProviders.droid ?? false },
       grok: { available: availableProviders.grok ?? false },
@@ -96,22 +95,13 @@ describe('provider availability client', () => {
         codex: true,
         mock: true,
         opencode: true,
-        cortex: true,
         droid: true,
       }),
     );
 
     const availableIds = await getAvailableProviderIds();
 
-    expect(availableIds).toEqual([
-      'auggie',
-      'claude-code',
-      'codex',
-      'mock',
-      'opencode',
-      'cortex',
-      'droid',
-    ]);
+    expect(availableIds).toEqual(['auggie', 'claude-code', 'codex', 'mock', 'opencode', 'droid']);
   });
 
   it('never caches the result — every call hits the IPC bridge again', async () => {

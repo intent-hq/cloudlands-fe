@@ -62,6 +62,8 @@ import type {
 } from '../app-client';
 import { BackendError } from './backend-transport-types';
 import { collectListPages } from '$shared/paged-list';
+import { protocolVersionAtLeast } from '$shared/protocol-version';
+import { store } from '$store/renderer/store';
 import { backendRequest } from './backend-transport';
 import { createLogger } from '$lib/utils/client-logger';
 import { createDeltaSubscription } from './delta-subscription';
@@ -236,12 +238,21 @@ function isContextItem(item: unknown): item is ContextItem {
   );
 }
 
-/** The `browserClient` envelope field must be the documented shape; anything else is a wire bug. */
+/** The `primaryClient` / `browserClient` envelope field must be the documented shape; anything else is a wire bug. */
 function requireBrowserClient(value: unknown, method: string): WorkspaceBrowserClient {
   if (!isWorkspaceBrowserClient(value)) {
     throw new Error(`Invalid ${method} response shape`);
   }
   return value;
+}
+
+function supportsPrimaryClientRpc(): boolean {
+  try {
+    // protocol-version-ok: 18.2 adds workspace.getPrimaryClient and workspace.setPrimaryClient.
+    return protocolVersionAtLeast(store.state?.daemonHealth?.stats?.protocolVersion, 18, 2);
+  } catch {
+    return false;
+  }
 }
 
 /** One documented `workspace.findByPullRequest` row (§5.1); anything else is a contract violation. */
@@ -461,7 +472,9 @@ export class LiveWorkspacesClient implements WorkspacesClient {
       if (conflict) return { success: false, error: message, conflict };
       const errorCode = extractErrorCode(error);
       const launchFailure = extractLaunchFailure(error);
-      const baseRefreshFailure = parseBaseRefreshFailure((error as { data?: unknown })?.data);
+      const data = (error as { data?: unknown } | null)?.data;
+      const baseRefreshFailure = parseBaseRefreshFailure(data);
+      const reason = (data as { reason?: unknown } | null | undefined)?.reason;
       return errorCode
         ? {
             success: false,
@@ -469,6 +482,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
             errorCode,
             ...(launchFailure ? { launchFailure } : {}),
             ...(baseRefreshFailure ? { baseRefreshFailure } : {}),
+            ...(typeof reason === 'string' ? { errorReason: reason } : {}),
           }
         : { success: false, error: message };
     }
@@ -664,8 +678,15 @@ export class LiveWorkspacesClient implements WorkspacesClient {
     return next.filter(isContextItem);
   }
 
-  /** `workspace.getBrowserClient { workspaceId }` → `{ browserClient }` (REV-2). */
-  async getBrowserClient(workspaceId: string): Promise<WorkspaceBrowserClient> {
+  /** `workspace.getPrimaryClient { workspaceId }` → `{ primaryClient }` (legacy fallback: `workspace.getBrowserClient`). */
+  async getPrimaryClient(workspaceId: string): Promise<WorkspaceBrowserClient> {
+    if (supportsPrimaryClientRpc()) {
+      const result = await backendRequest<{ primaryClient?: unknown }>(
+        'workspace.getPrimaryClient',
+        { workspaceId },
+      );
+      return requireBrowserClient(result?.primaryClient, 'workspace.getPrimaryClient');
+    }
     const result = await backendRequest<{ browserClient?: unknown }>('workspace.getBrowserClient', {
       workspaceId,
     });
@@ -673,14 +694,22 @@ export class LiveWorkspacesClient implements WorkspacesClient {
   }
 
   /**
-   * `workspace.setBrowserClient { workspaceId, clientId: string | null }` →
-   * `{ browserClient }` (REV-2). `null` clears the pin; the daemon rejects a
-   * `clientId` that never completed `client.hello` with -32602.
+   * `workspace.setPrimaryClient { workspaceId, clientId: string | null }` →
+   * `{ primaryClient }` (legacy fallback: `workspace.setBrowserClient`). `null`
+   * clears the pin; the daemon rejects a `clientId` that never completed
+   * `client.hello` with -32602.
    */
-  async setBrowserClient(
+  async setPrimaryClient(
     workspaceId: string,
     clientId: string | null,
   ): Promise<WorkspaceBrowserClient> {
+    if (supportsPrimaryClientRpc()) {
+      const result = await backendRequest<{ primaryClient?: unknown }>(
+        'workspace.setPrimaryClient',
+        { workspaceId, clientId },
+      );
+      return requireBrowserClient(result?.primaryClient, 'workspace.setPrimaryClient');
+    }
     const result = await backendRequest<{ browserClient?: unknown }>('workspace.setBrowserClient', {
       workspaceId,
       clientId,
@@ -711,6 +740,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
         continuation: {
           method: 'workspace.list',
           key: 'workspaces',
+          timeoutMs: WORKSPACE_LIST_PAGE_TIMEOUT_MS,
           params: (scope) => ({
             includeArchived: true,
             ...(scope.includeRetired === true ? { includeRetired: true } : {}),

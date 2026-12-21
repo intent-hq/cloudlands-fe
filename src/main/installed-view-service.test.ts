@@ -171,6 +171,7 @@ it('requires approval for a separately installed shell and keeps it out of sandb
   await service.request({ action: 'rollback', id: manifest.id });
   expect((await service.trustedShell(digest)).js).toBe('1.0.0');
   await service.request({ action: 'remove', id: manifest.id });
+  expect((await new InstalledViewService(root).request({ action: 'list' })).views).toEqual([]);
   await expect(service.trustedShell(digest)).rejects.toThrow();
 });
 

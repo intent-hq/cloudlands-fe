@@ -175,8 +175,14 @@ test('Home double-click on a row menu button does not open the workspace', async
 }) => {
   const component = await mount(Preview);
   const row = component.locator('[data-home-workspace="home-review"]');
+  const menuButton = row.getByRole('button', { name: 'Workspace actions', exact: true });
   const before = await page.evaluate(() => window.__homeWorkspacePreview?.navigation());
-  await row.getByRole('button', { name: 'Workspace actions', exact: true }).dblclick();
+  await menuButton.dblclick();
+  // Double-clicking a menu trigger toggles it open then closed without opening the workspace.
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(row.locator('..')).toHaveAttribute('aria-selected', 'false');
+  expect(await page.evaluate(() => window.__homeWorkspacePreview?.navigation())).toEqual(before);
+  await menuButton.click();
   await expect(page.getByRole('menu')).toBeVisible();
   expect(await page.evaluate(() => window.__homeWorkspacePreview?.navigation())).toEqual(before);
 });

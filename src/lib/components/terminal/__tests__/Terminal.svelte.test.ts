@@ -100,6 +100,7 @@ function makePendingAdapter() {
     findPrevious: vi.fn(),
     clearSearch: vi.fn(),
     setVisible: vi.fn(),
+    focusOnReveal: vi.fn(),
   };
   let resolve!: () => void;
   const promise = new Promise<typeof adapter>((res) => {

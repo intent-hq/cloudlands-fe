@@ -5,6 +5,7 @@ import type {
   GoalCommandOutcome,
   SetGoalOutcome,
 } from '$features/conversation-goal/utils/goal-command';
+import type { UsageStatsPeriod, UsageStatsResult } from '$shared/types/usage-stats';
 import type { MoveHomeTarget, WorkspaceHome } from '$shared/types/workspace-home';
 import type { MessageBlockImageReference } from '$shared/types/wire-image-block';
 import type {
@@ -414,6 +415,8 @@ export interface WorkspaceCreateResult extends MutationResult {
   launchFailure?: WorkspaceCreateLaunchFailure;
   /** Set with `errorCode: "base-refresh-failed"` (PROTOCOL §9.2): the base fetch failed. */
   baseRefreshFailure?: BaseRefreshFailure;
+  /** The daemon's `error.data.reason`, e.g. `"no-agent-machine"` with `placement-unavailable`. */
+  errorReason?: string;
 }
 
 /**
@@ -599,19 +602,21 @@ export interface WorkspacesClient {
    */
   updateContext(workspaceId: string, items: ContextItem[]): Promise<ContextItem[]>;
   /**
-   * `workspace.getBrowserClient` (REV-2, PROTOCOL §5.1): the workspace's
-   * effective browser client — the persisted pin (`clientId` + `source:
-   * "workspace"`, else `source: "default"`) plus `resolved`, the client an
-   * agent `browser.exec` would reach right now (`null` when none).
+   * `workspace.getPrimaryClient` (falling back to `workspace.getBrowserClient`
+   * on older daemons; PROTOCOL §5.1): the workspace's effective primary client —
+   * the persisted pin (`clientId` + `source: "workspace"`, else `source:
+   * "default"`) plus `resolved`, the client an agent `browser.exec` or desktop
+   * session would reach right now (`null` when none).
    */
-  getBrowserClient(workspaceId: string): Promise<WorkspaceBrowserClient>;
+  getPrimaryClient(workspaceId: string): Promise<WorkspaceBrowserClient>;
   /**
-   * `workspace.setBrowserClient` (REV-2, PROTOCOL §5.1): persist (`clientId`)
-   * or clear (`null`) the per-workspace browser-client pin. The daemon emits
+   * `workspace.setPrimaryClient` (falling back to `workspace.setBrowserClient`
+   * on older daemons; PROTOCOL §5.1): persist (`clientId`) or clear (`null`)
+   * the per-workspace primary-client pin. The daemon emits
    * `workspace:updated { changes: { browserClientId } }` and echoes the
-   * `getBrowserClient` shape.
+   * `getPrimaryClient` shape.
    */
-  setBrowserClient(workspaceId: string, clientId: string | null): Promise<WorkspaceBrowserClient>;
+  setPrimaryClient(workspaceId: string, clientId: string | null): Promise<WorkspaceBrowserClient>;
   /**
    * `workspace.setHome` (PROTOCOL `methods/nodes.md` → "Moving the home"):
    * start moving the workspace's home to `to`. Resolves with the home in
@@ -1421,6 +1426,23 @@ export interface TerminalCreateParams {
   command?: string;
   /** Layered onto the daemon's inherited environment (later keys override). */
   env?: Record<string, string>;
+  /** Where to open it on an orchestrator (`terminalTargets: 1`); omitted ⇒ the home. */
+  target?: TerminalTargetRequest;
+}
+
+/** `terminal.create`'s `target` (PROTOCOL nodes.md "Terminal targets"). */
+export type TerminalTargetRequest =
+  { kind: 'home' } | { kind: 'agent'; remoteAgentId: string } | { kind: 'machine'; nodeId: string };
+
+/** One `terminal.targets` row; also a `terminal.list` row's `target`. */
+export interface TerminalTarget {
+  kind: 'home' | 'agent' | 'machine';
+  nodeId?: string;
+  remoteAgentId?: string;
+  label: string;
+  machineName?: string;
+  available: boolean;
+  reason?: 'offline' | 'update-required' | 'home-unavailable' | 'agent-stopped';
 }
 
 /** Decoded `terminal:data` payload — `chunk` is the UTF-8 string the daemon base64-encoded. */
@@ -1456,6 +1478,29 @@ export interface TerminalEventHandlers {
 }
 
 /**
+ * Read position in one terminal's output stream (PROTOCOL §5.13 output
+ * cursors). The caller owns it and `subscribeEvents` updates it, so a later
+ * subscription for the same terminal resumes after the last byte delivered.
+ */
+export interface TerminalOutputCursor {
+  terminalId?: string;
+  bootId?: string;
+  next?: bigint;
+  /** Holds a character's leading bytes when a subscription ends mid-character. */
+  decoder?: TextDecoder;
+  /** Set once retained output was restored (older daemons send no positions). */
+  restored?: boolean;
+}
+
+export interface TerminalSubscribeOptions {
+  /**
+   * When set, each new subscription first replays retained output the
+   * cursor has not seen (all of it for a fresh cursor) through `onData`.
+   */
+  cursor?: TerminalOutputCursor;
+}
+
+/**
  * `terminal.list` result envelope (PROTOCOL §5.13). `daemonBootId` identifies
  * the daemon boot that produced the snapshot, letting the store distinguish an
  * authoritative same-boot empty list (every PTY genuinely gone — converge to
@@ -1475,6 +1520,8 @@ export interface TerminalsClient {
    * terminalId is surfaced as `MutationResult.id`.
    */
   create(params: TerminalCreateParams): Promise<MutationResult>;
+  /** `terminal.targets` (`terminalTargets: 1`): the rows of the new-terminal picker. */
+  targets?(workspaceId: string): Promise<TerminalTarget[]>;
   /** `terminal.write` — `data` is plain text; the live client base64-encodes it. */
   write(terminalId: string, data: string, workspaceId?: string): Promise<MutationResult>;
   /** `terminal.resize`. */
@@ -1503,6 +1550,7 @@ export interface TerminalsClient {
     terminalId: string,
     handlers: TerminalEventHandlers,
     workspaceId?: string,
+    options?: TerminalSubscribeOptions,
   ): Unsubscribe;
   subscribe(handler: SubscriptionHandler<TerminalTab[]>): Unsubscribe;
 }
@@ -2476,86 +2524,16 @@ export interface ProvidersClient {
   updateDefault(params: ProviderDefaultUpdateParams): Promise<ProviderDefaultUpdateResult>;
 }
 
-/** Wire `period` mode for `stats.getUsage`. */
-export type UsageStatsPeriod = '24h' | 'month' | 'year';
-
-/**
- * The separate token counters for one `stats.getUsage` aggregation cell —
- * five disjoint buckets since intentd 0.8.20 (§5.23 / §5.36).
- */
-export interface UsageTokenTotals {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheCreationTokens: number;
-  /**
-   * Reasoning ("thought") tokens — a counter disjoint from `outputTokens`,
-   * **omitted when zero or unreported** (§5.23), so an absent field means no
-   * provider reported reasoning tokens.
-   */
-  thoughtTokens?: number;
-}
-
-/** Per-model rollup row (sorted desc by total tokens by the daemon). */
-export interface UsageModelStats extends UsageTokenTotals {
-  model: string;
-  runs: number;
-}
-
-/** Per-provider rollup row (raw provider id; sorted desc by total tokens by the daemon). */
-export interface UsageProviderStats extends UsageTokenTotals {
-  provider: string;
-  runs: number;
-}
-
-/** One of the 24 `byHourOfDay` cells (`hour` is the local-time hour label). */
-export interface UsageHourStats extends UsageTokenTotals {
-  hour: number;
-}
-
-/** One of the 12 `byMonth` cells (`month` is 1-based). */
-export interface UsageMonthStats extends UsageTokenTotals {
-  month: number;
-}
-
-/** One `byDay` cell: a local calendar day with any recorded activity. */
-export interface UsageDayStats extends UsageTokenTotals {
-  /** Local date, "YYYY-MM-DD". */
-  date: string;
-  runs: number;
-}
-
-/**
- * `stats.getUsage` result — aggregated usage for one period. The activity
- * fields (`toolCalls` … `activityTrackedSince`) are optional: an older daemon
- * omits them, which means "unknown", not zero.
- */
-export interface UsageStatsResult {
-  totals: UsageTokenTotals;
-  runs: number;
-  sessions: number;
-  longestRunMs: number;
-  linesAdded: number;
-  linesDeleted: number;
-  /** Tool calls that reached a terminal status. */
-  toolCalls?: number;
-  /** The subset of `toolCalls` that ended in an error. */
-  toolCallsFailed?: number;
-  /** Sum of completed-turn durations (agent time, not wall-clock time). */
-  totalRunMs?: number;
-  /** The subset of `sessions` created with a parent agent. */
-  subAgentSessions?: number;
-  /** Local days with activity, ascending; empty for 24h. */
-  byDay?: UsageDayStats[];
-  /** Local "YYYY-MM-DD" the activity counters started recording, or null. */
-  activityTrackedSince?: string | null;
-  byModel: UsageModelStats[];
-  byProvider: UsageProviderStats[];
-  byHourOfDay: UsageHourStats[];
-  byMonth: UsageMonthStats[];
-  /** Periods with any data at all (computed over ALL rows, not the request). */
-  availablePeriods: { months: string[]; years: string[] };
-}
+export type {
+  UsageDayStats,
+  UsageHourStats,
+  UsageModelStats,
+  UsageMonthStats,
+  UsageProviderStats,
+  UsageStatsPeriod,
+  UsageStatsResult,
+  UsageTokenTotals,
+} from '$shared/types/usage-stats';
 
 export interface StatsClient {
   /**
@@ -2703,9 +2681,16 @@ export interface StorageRunCleanupResponse {
   remainingAvailableBytes: number | null;
 }
 
+/** Optional query parameters for `storage.status` (PROTOCOL §5.61). */
+export interface StorageStatusOptions {
+  rangeHours?: number;
+  category?: StorageItemCategory | string;
+  limit?: number;
+}
+
 /** Daemon-global storage monitoring and cleanup client (PROTOCOL §5.61). */
 export interface StorageClient {
-  status(rangeHours?: number): Promise<StorageStatusResponse>;
+  status(options?: number | StorageStatusOptions): Promise<StorageStatusResponse>;
   scan(force?: boolean): Promise<StorageScanResponse>;
   delete(itemIds: string[]): Promise<StorageDeleteResponse>;
   runCleanup(options?: {
@@ -3017,6 +3002,12 @@ export interface IntegrationsClient {
     workspaceId?: string,
   ): Promise<GitHubRepoConfigResult>;
   linearIssues(workspaceId?: string): Promise<LinearIssueResult[]>;
+  /**
+   * `linear.getIssue` (§5.28) — one Linear issue by identifier (e.g. `ENG-123`)
+   * or UUID, for the link hover card and workspace prefill. Propagates daemon
+   * errors so callers can surface unavailable / rate-limited states.
+   */
+  linearIssue(identifier: string, workspaceId?: string): Promise<LinearIssueResult>;
   sentryIssues(workspaceId?: string): Promise<SentryIssueResult[]>;
   subscribe(handler: SubscriptionHandler<{ githubUser: GitHubUser | null }>): Unsubscribe;
 }

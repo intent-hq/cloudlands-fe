@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pnpmChildEnv } from './pnpm-launcher.mjs';
 
 const PACKAGE_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const DEFAULT_CPU_COUNT =
@@ -118,6 +119,7 @@ export async function runParallel(
     errorLog = console.error,
   } = {},
 ) {
+  const childEnv = pnpmChildEnv(env);
   const limit = Math.max(1, Math.min(concurrency, commands.length));
   const results = new Array(commands.length);
   let nextIndex = 0;
@@ -128,7 +130,7 @@ export async function runParallel(
       const index = nextIndex;
       nextIndex += 1;
       if (index >= commands.length) return;
-      results[index] = await runner(commands[index], { cwd, env });
+      results[index] = await runner(commands[index], { cwd, env: childEnv });
     }
   }
 

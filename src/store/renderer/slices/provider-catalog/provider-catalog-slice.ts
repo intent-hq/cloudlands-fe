@@ -3,8 +3,9 @@ import { hostExecutionConnectionChanged } from '../host-execution/host-execution
  * Provider Catalog Slice
  *
  * Holds the daemon's static provider registry (`providers.catalog`,
- * PROTOCOL §5.38) exactly as sent on the wire — the daemon owns the registry
- * and the `visible` gating verdict; nothing is healed or re-derived here.
+ * PROTOCOL §5.38) as sent on the wire — the daemon owns the registry and the
+ * `visible` gating verdict; nothing is healed or re-derived here, except that
+ * rows for providers this app retired (`RETIRED_PROVIDER_IDS`) are dropped.
  * Hydrated by the root-owned provider availability saga at startup and on
  * backend reconnect (the daemon binary — and therefore the registry — may
  * have changed across a restart).
@@ -17,7 +18,11 @@ import { removeWorkspaceEntity } from '../workspace/workspace-slice';
 import { createAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
 import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
-import type { ProviderCatalogResult, ProviderProfileSummary } from '$shared/provider-catalog';
+import {
+  withoutRetiredProviders,
+  type ProviderCatalogResult,
+  type ProviderProfileSummary,
+} from '$shared/provider-catalog';
 import type { WorkspaceEvent } from '$features/events/types';
 import type { SettingDefinitionWithValue } from '$lib/client/app-client';
 import { applyWorkspaceCatalogUpdate } from './workspace-catalog-updates';
@@ -45,7 +50,10 @@ export const providerCatalogLoaded = createAction<[catalog: ProviderCatalogResul
 export const providerCatalogReducer = createReducer<ProviderCatalogState>(initialState);
 providerCatalogReducer.with(providerCatalogLoaded, (state, { payload: [catalog] }) => ({
   ...state,
-  providers: createCollection<ProviderCatalogEntry, 'id'>('id', catalog.providers),
+  providers: createCollection<ProviderCatalogEntry, 'id'>(
+    'id',
+    withoutRetiredProviders(catalog).providers,
+  ),
   profiles: createCollection<ProviderProfileSummary, 'id'>('id', catalog.profiles ?? []),
   defaultNames: catalog.defaultNames ?? {},
   defaultRemoteIncompatibility: catalog.defaultRemoteIncompatibility,
@@ -113,6 +121,12 @@ providerCatalogReducer.with(workspaceCatalogReadStarted, (state, { payload: [wor
     state.workspaceSnapshotEpochs ?? {};
   return { ...state, workspaceSnapshotEpochs };
 });
+function withoutRetiredSnapshotProviders(
+  snapshot: WorkspaceCatalogSnapshot,
+): WorkspaceCatalogSnapshot {
+  const catalog = withoutRetiredProviders(snapshot.catalog);
+  return catalog === snapshot.catalog ? snapshot : { ...snapshot, catalog };
+}
 providerCatalogReducer.with(
   workspaceCatalogReceived,
   (state, { payload: [workspaceId, snapshot, epoch] }) =>
@@ -120,7 +134,10 @@ providerCatalogReducer.with(
       ? state
       : {
           ...state,
-          byWorkspaceId: { ...state.byWorkspaceId, [workspaceId]: snapshot },
+          byWorkspaceId: {
+            ...state.byWorkspaceId,
+            [workspaceId]: withoutRetiredSnapshotProviders(snapshot),
+          },
           workspaceSnapshotEpochs: { ...state.workspaceSnapshotEpochs, [workspaceId]: epoch },
           mcpServerNamesByWorkspaceId: {
             ...state.mcpServerNamesByWorkspaceId,

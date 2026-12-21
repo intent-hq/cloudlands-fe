@@ -43,20 +43,29 @@
   import { AgentId, WorkspaceId } from '$shared/types/branded-ids';
   import { bulkUpsertSessions } from '$store/renderer/slices/agent-session/agent-session-slice';
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
-  import { setForceSendSteers } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import {
+    setSteerByDefault,
+    setForceSendSteers,
+  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { admitLegacyPrincipal } from '../../test/fixtures/principal-state';
   import QueuedMessageList from '$lib/components/chat/QueuedMessageList.svelte';
   import ForceSendSteersSettings from '$lib/components/settings/ForceSendSteersSettings.svelte';
   import { ShortcutChip } from '$lib/components/ui/kbd';
+  import { effectiveShortcutReadable } from '$lib/utils/effective-shortcuts';
+  import { formatShortcut } from '$lib/utils/shortcuts';
   import { m } from '$shared/paraglide/messages.js';
   import { forceSendHintLabel } from './force-send-hint';
-  import { selectAgentCanSteer, selectForceSendSteersAgent } from './agent-steer-selectors';
+  import {
+    selectSteerByDefaultAgent,
+    selectAgentCanSteer,
+    selectForceSendSteersAgent,
+  } from './agent-steer-selectors';
 
   let {
     busy = true,
     steerable = true,
     capability = true,
-    setting = false,
+    setting,
     focusSteer = false,
   }: Props = $props();
 
@@ -65,12 +74,15 @@
   const createdAt = '2026-12-01T08:00:00Z';
   const agentIdStore = writable(agentId);
   const canSteer$ = selectAgentCanSteer(agentIdStore);
+  const forceShortcut = effectiveShortcutReadable('chat.force-send');
+  const steerFirst$ = selectSteerByDefaultAgent(agentIdStore);
   const forceSendSteers$ = selectForceSendSteersAgent(agentIdStore);
   let root: HTMLDivElement;
 
   $effect(() => {
     admitLegacyPrincipal('owner', capability ? { agentSteer: 1 } : {});
-    store.dispatch(setForceSendSteers(setting));
+    store.dispatch(setSteerByDefault(setting === undefined));
+    store.dispatch(setForceSendSteers(setting ?? false));
     store.dispatch(
       setWorkspaceEntity({
         id: WorkspaceId(workspaceId),
@@ -151,14 +163,21 @@
     data-testid="agent-steer-hint"
   >
     <div class="flex items-center justify-between gap-3">
-      <span class="type-caption">{m.chat_richInput_queueMessage_ariaLabel()}</span>
+      <span class="type-caption"
+        >{$steerFirst$
+          ? m.chat_queuedMessages_steer_label()
+          : m.chat_richInput_queueMessage_ariaLabel()}</span
+      >
       <ShortcutChip>↵</ShortcutChip>
     </div>
     <div class="flex items-center justify-between gap-3">
-      <span class="type-caption">{forceSendHintLabel($forceSendSteers$)}</span>
+      <span class="type-caption"
+        >{$steerFirst$
+          ? m.chat_richInput_queueMessage_ariaLabel()
+          : forceSendHintLabel($forceSendSteers$)}</span
+      >
       <div class="flex items-center gap-1 text-muted-foreground">
-        <ShortcutChip>⌘</ShortcutChip>
-        <ShortcutChip>↵</ShortcutChip>
+        <ShortcutChip>{formatShortcut($forceShortcut)}</ShortcutChip>
       </div>
     </div>
   </div>

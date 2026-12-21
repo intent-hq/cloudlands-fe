@@ -35,6 +35,8 @@ import {
   captureBackendRepositorySelection,
   prepareBackendNativeReview,
 } from './backend-transport';
+import { parseProtocolVersion } from '$shared/protocol-version';
+import { store } from '$store/renderer/store';
 import repositoryFixture from '$shared/types/__fixtures__/repository-context.json';
 import { BackendError } from './backend-transport-types';
 import { LiveWorkspacesClient, WORKSPACE_LIST_PAGE_TIMEOUT_MS } from './live-workspaces-client';
@@ -114,6 +116,23 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
         baseRef: 'main',
         remote: 'origin',
       },
+    });
+  });
+
+  it('create keeps the error reason, so a cloud tenant can tell no machine apart (no-agent-machine)', async () => {
+    const data = { code: 'placement-unavailable', reason: 'no-agent-machine', retryable: false };
+    mockedRequest.mockRejectedValueOnce(
+      Object.assign(new Error('No machine can run this workspace'), { data }),
+    );
+    const client = new LiveWorkspacesClient();
+
+    const result = await client.create({ title: 'Repo' } as CreateWorkspaceRequest);
+
+    expect(result).toEqual({
+      success: false,
+      error: 'No machine can run this workspace',
+      errorCode: 'placement-unavailable',
+      errorReason: 'no-agent-machine',
     });
   });
 
@@ -1623,10 +1642,44 @@ describe('LiveWorkspacesClient context (PROTOCOL §5.1, fake transport)', () => 
   });
 });
 
-describe('LiveWorkspacesClient browser client pin (REV-2 PROTOCOL §5.17, fake transport)', () => {
-  afterEach(() => vi.clearAllMocks());
+describe('LiveWorkspacesClient primary client pin (PROTOCOL §5.1, fake transport)', () => {
+  let stateSpy: ReturnType<typeof vi.spyOn> | null = null;
 
-  it('getBrowserClient sends { workspaceId } and unwraps the browserClient envelope', async () => {
+  function stubDaemonProtocolVersion(version: string | null) {
+    stateSpy?.mockRestore();
+    stateSpy = vi.spyOn(store, 'state', 'get').mockReturnValue({
+      daemonHealth: {
+        stats: version ? { protocolVersion: parseProtocolVersion(version) } : null,
+      },
+    } as never);
+  }
+
+  afterEach(() => {
+    stateSpy?.mockRestore();
+    stateSpy = null;
+    vi.clearAllMocks();
+  });
+
+  it('getPrimaryClient sends workspace.getPrimaryClient on daemons supporting it', async () => {
+    // fixture-protocol-version: workspace.getPrimaryClient gate boundary
+    stubDaemonProtocolVersion('18.2');
+    const primaryClient = {
+      clientId: 'cli-desk',
+      source: 'workspace',
+      resolved: { clientId: 'cli-desk', name: 'Intent Desktop' },
+    };
+    mockedRequest.mockResolvedValueOnce({ primaryClient });
+    const client = new LiveWorkspacesClient();
+
+    expect(await client.getPrimaryClient('ws-abc')).toEqual(primaryClient);
+    expect(mockedRequest).toHaveBeenCalledWith('workspace.getPrimaryClient', {
+      workspaceId: 'ws-abc',
+    });
+  });
+
+  it('getPrimaryClient falls back to workspace.getBrowserClient on older daemons', async () => {
+    // fixture-protocol-version: pre-rename daemon before workspace.getPrimaryClient
+    stubDaemonProtocolVersion('18.1');
     const browserClient = {
       clientId: 'cli-desk',
       source: 'workspace',
@@ -1635,17 +1688,31 @@ describe('LiveWorkspacesClient browser client pin (REV-2 PROTOCOL §5.17, fake t
     mockedRequest.mockResolvedValueOnce({ browserClient });
     const client = new LiveWorkspacesClient();
 
-    expect(await client.getBrowserClient('ws-abc')).toEqual(browserClient);
+    expect(await client.getPrimaryClient('ws-abc')).toEqual(browserClient);
     expect(mockedRequest).toHaveBeenCalledWith('workspace.getBrowserClient', {
       workspaceId: 'ws-abc',
     });
   });
 
-  it('getBrowserClient surfaces the unpinned default shape (no clientId, resolved may be null)', async () => {
-    mockedRequest.mockResolvedValueOnce({ browserClient: { source: 'default', resolved: null } });
+  it('getPrimaryClient falls back to workspace.getBrowserClient before protocolVersion is polled', async () => {
+    stubDaemonProtocolVersion(null);
+    const browserClient = { source: 'default', resolved: null };
+    mockedRequest.mockResolvedValueOnce({ browserClient });
     const client = new LiveWorkspacesClient();
 
-    expect(await client.getBrowserClient('ws-abc')).toEqual({ source: 'default', resolved: null });
+    expect(await client.getPrimaryClient('ws-abc')).toEqual(browserClient);
+    expect(mockedRequest).toHaveBeenCalledWith('workspace.getBrowserClient', {
+      workspaceId: 'ws-abc',
+    });
+  });
+
+  it('getPrimaryClient surfaces the unpinned default shape (no clientId, resolved may be null)', async () => {
+    // fixture-protocol-version: workspace.getPrimaryClient gate boundary
+    stubDaemonProtocolVersion('18.2');
+    mockedRequest.mockResolvedValueOnce({ primaryClient: { source: 'default', resolved: null } });
+    const client = new LiveWorkspacesClient();
+
+    expect(await client.getPrimaryClient('ws-abc')).toEqual({ source: 'default', resolved: null });
   });
 
   it.each([
@@ -1698,7 +1765,27 @@ describe('LiveWorkspacesClient browser client pin (REV-2 PROTOCOL §5.17, fake t
     );
   });
 
-  it('setBrowserClient sends the pinned clientId and returns the new pin state', async () => {
+  it('setPrimaryClient sends workspace.setPrimaryClient on daemons supporting it', async () => {
+    // fixture-protocol-version: workspace.setPrimaryClient gate boundary
+    stubDaemonProtocolVersion('18.2');
+    const primaryClient = {
+      clientId: 'cli-laptop',
+      source: 'workspace',
+      resolved: { clientId: 'cli-laptop', name: 'Intent Desktop' },
+    };
+    mockedRequest.mockResolvedValueOnce({ primaryClient });
+    const client = new LiveWorkspacesClient();
+
+    expect(await client.setPrimaryClient('ws-abc', 'cli-laptop')).toEqual(primaryClient);
+    expect(mockedRequest).toHaveBeenCalledWith('workspace.setPrimaryClient', {
+      workspaceId: 'ws-abc',
+      clientId: 'cli-laptop',
+    });
+  });
+
+  it('setPrimaryClient falls back to workspace.setBrowserClient on older daemons', async () => {
+    // fixture-protocol-version: pre-rename daemon before workspace.setPrimaryClient
+    stubDaemonProtocolVersion('18.1');
     const browserClient = {
       clientId: 'cli-laptop',
       source: 'workspace',
@@ -1707,33 +1794,37 @@ describe('LiveWorkspacesClient browser client pin (REV-2 PROTOCOL §5.17, fake t
     mockedRequest.mockResolvedValueOnce({ browserClient });
     const client = new LiveWorkspacesClient();
 
-    expect(await client.setBrowserClient('ws-abc', 'cli-laptop')).toEqual(browserClient);
+    expect(await client.setPrimaryClient('ws-abc', 'cli-laptop')).toEqual(browserClient);
     expect(mockedRequest).toHaveBeenCalledWith('workspace.setBrowserClient', {
       workspaceId: 'ws-abc',
       clientId: 'cli-laptop',
     });
   });
 
-  it('setBrowserClient sends an explicit JSON null to clear the pin', async () => {
+  it('setPrimaryClient sends an explicit JSON null to clear the pin', async () => {
+    // fixture-protocol-version: workspace.setPrimaryClient gate boundary
+    stubDaemonProtocolVersion('18.2');
     mockedRequest.mockResolvedValueOnce({
-      browserClient: { source: 'default', resolved: { clientId: 'cli-desk' } },
+      primaryClient: { source: 'default', resolved: { clientId: 'cli-desk' } },
     });
     const client = new LiveWorkspacesClient();
 
-    await client.setBrowserClient('ws-abc', null);
-    expect(mockedRequest).toHaveBeenCalledWith('workspace.setBrowserClient', {
+    await client.setPrimaryClient('ws-abc', null);
+    expect(mockedRequest).toHaveBeenCalledWith('workspace.setPrimaryClient', {
       workspaceId: 'ws-abc',
       clientId: null,
     });
   });
 
-  it('setBrowserClient propagates the daemon -32602 for an unknown clientId', async () => {
+  it('setPrimaryClient propagates the daemon -32602 for an unknown clientId', async () => {
+    // fixture-protocol-version: workspace.setPrimaryClient gate boundary
+    stubDaemonProtocolVersion('18.2');
     mockedRequest.mockRejectedValueOnce(
       new BackendError({ code: 'INVALID_PARAMS', message: 'unknown clientId', rpcCode: -32602 }),
     );
     const client = new LiveWorkspacesClient();
 
-    await expect(client.setBrowserClient('ws-abc', 'cli-nope')).rejects.toMatchObject({
+    await expect(client.setPrimaryClient('ws-abc', 'cli-nope')).rejects.toMatchObject({
       rpcCode: -32602,
     });
   });
@@ -1751,13 +1842,15 @@ describe('LiveWorkspacesClient browser client pin (REV-2 PROTOCOL §5.17, fake t
       { source: 'workspace', clientId: 'cli-desk', resolved: { name: 'Intent Desktop' } },
     ],
   ])(
-    'rejects a malformed browserClient envelope (%s) instead of healing it',
+    'rejects a malformed primaryClient envelope (%s) instead of healing it',
     async (_case, bad) => {
-      mockedRequest.mockResolvedValueOnce({ browserClient: bad });
+      // fixture-protocol-version: workspace.getPrimaryClient gate boundary
+      stubDaemonProtocolVersion('18.2');
+      mockedRequest.mockResolvedValueOnce({ primaryClient: bad });
       const client = new LiveWorkspacesClient();
 
-      await expect(client.getBrowserClient('ws-abc')).rejects.toThrow(
-        'Invalid workspace.getBrowserClient response shape',
+      await expect(client.getPrimaryClient('ws-abc')).rejects.toThrow(
+        'Invalid workspace.getPrimaryClient response shape',
       );
     },
   );

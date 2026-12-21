@@ -19,6 +19,12 @@ import { startInputLevelMeter } from './input-level-meter';
 /** Hard recording cap: the recorder auto-stops after this long. */
 export const PTT_MAX_RECORDING_MS = 120_000;
 
+/** Waveform peak at or below this is digital silence (about -80 dBFS): no audio reaches us. */
+const SILENT_INPUT_PEAK = 1e-4;
+
+/** How long a recording may receive only digital silence before it is flagged. */
+const SILENT_INPUT_WARN_MS = 2_000;
+
 /** Preferred container/codec, most-specific first. */
 const PTT_PREFERRED_MIME_TYPES = ['audio/webm;codecs=opus', 'audio/webm'] as const;
 
@@ -52,6 +58,12 @@ export interface VoiceRecorderOptions extends VoiceRecorderCallbacks {
   onLevels?: (levels: number[]) => void;
   /** Surface that started the recording, for diagnostics. */
   source?: DictationSource;
+  /**
+   * The input went silent (`true`: only digital silence for
+   * {@link SILENT_INPUT_WARN_MS}) or recovered (`false`). Needs Web Audio;
+   * without it the recorder never reports silence.
+   */
+  onSilentInput?: (silent: boolean) => void;
 }
 
 export type VoiceRecorderState = 'idle' | 'starting' | 'recording' | 'stopped';
@@ -95,6 +107,9 @@ export class VoiceRecorder {
   private readonly callbacks: VoiceRecorderCallbacks;
   private readonly deviceId: string | null;
   private readonly onLevels: ((levels: number[]) => void) | undefined;
+  private readonly onSilentInput: ((silent: boolean) => void) | undefined;
+  private lastSignalAt = 0;
+  private silentInput = false;
   private stopMeter: (() => void) | null = null;
   private readonly source: DictationSource | undefined;
   /** Log correlation ID, fixed for the recorder's single session. */
@@ -117,6 +132,7 @@ export class VoiceRecorder {
     this.callbacks = { onFinished: options.onFinished, onError: options.onError };
     this.deviceId = options.deviceId ?? null;
     this.onLevels = options.onLevels;
+    this.onSilentInput = options.onSilentInput;
     this.source = options.source;
   }
 
@@ -180,7 +196,14 @@ export class VoiceRecorder {
     this.startedAt = this.now();
     this.currentState = 'recording';
     this.maxTimer = setTimeout(() => this.stop(), this.maxDurationMs);
-    if (this.onLevels) this.stopMeter = startInputLevelMeter(stream, this.onLevels);
+    this.lastSignalAt = this.startedAt;
+    if (this.onLevels || this.onSilentInput) {
+      this.stopMeter = startInputLevelMeter(
+        stream,
+        (levels) => this.onLevels?.(levels),
+        this.onSilentInput ? (peak) => this.handlePeak(peak) : undefined,
+      );
+    }
     logDictationEvent('capture.started', {
       requestId: this.requestId,
       source: this.source,
@@ -212,6 +235,28 @@ export class VoiceRecorder {
     this.recorder?.stop();
   }
 
+  private handlePeak(peak: number): void {
+    const now = this.now();
+    if (peak > SILENT_INPUT_PEAK) {
+      this.lastSignalAt = now;
+      if (this.silentInput) {
+        this.silentInput = false;
+        this.onSilentInput?.(false);
+      }
+      return;
+    }
+    if (!this.silentInput && now - this.lastSignalAt >= SILENT_INPUT_WARN_MS) {
+      this.silentInput = true;
+      logDictationEvent('capture.silent', {
+        requestId: this.requestId,
+        source: this.source,
+        deviceSelected: this.deviceId !== null,
+        silentMs: now - this.lastSignalAt,
+      });
+      this.onSilentInput?.(true);
+    }
+  }
+
   private handleRecorderStop(): void {
     const durationMs = this.now() - this.startedAt;
     const mimeType = this.recorder?.mimeType || 'audio/webm';
@@ -236,13 +281,25 @@ export class VoiceRecorder {
 
   private handleRecorderError(event: unknown): void {
     const error = (event as { error?: unknown })?.error ?? event;
+    const durationMs = this.now() - this.startedAt;
+    const mimeType = this.recorder?.mimeType || 'audio/webm';
+    const chunks = this.chunks;
+    const cancelled = this.cancelRequested;
     this.teardown();
     logDictationEvent('capture.failed', {
       requestId: this.requestId,
       source: this.source,
       stage: 'recorder',
+      salvagedChunks: cancelled ? 0 : chunks.length,
       ...describeDictationError(error),
     });
+    // Keep what was captured before the failure: a long dictation that dies
+    // near the end should still reach transcription.
+    if (!cancelled && chunks.length > 0) {
+      const blob = new Blob(chunks, { type: mimeType });
+      this.callbacks.onFinished({ blob, durationMs, mimeType, requestId: this.requestId });
+      return;
+    }
     this.callbacks.onError(error);
   }
 

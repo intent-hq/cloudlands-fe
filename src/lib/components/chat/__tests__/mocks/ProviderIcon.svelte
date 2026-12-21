@@ -8,7 +8,6 @@
     'droid',
     'grok',
     'unsloth',
-    'cortex',
     'pi',
   ]);
 

@@ -394,9 +394,32 @@ describe('machineRailSaga', () => {
     main.pushToast({ kind: 'warning', message: 'Agent needs you', machineId: 'b' });
     await settle();
     expect(notifyWarning).toHaveBeenCalledTimes(1);
-    const [text, options] = notifyWarning.mock.calls[0] as [string, { class: string }];
+    const [text, options] = notifyWarning.mock.calls[0] as [
+      string,
+      { class: string; description?: string },
+    ];
     expect(text).toContain('Build box');
     expect(text).toContain('Agent needs you');
+    expect(options.description).toBeUndefined();
+
+    // A forwarded toast carrying a description keeps it in the body instead of packing the title.
+    main.pushToast({
+      kind: 'warning',
+      message: 'intentd version mismatch',
+      description: 'External intentd v0.11.478 differs from bundled v0.11.475.',
+      machineId: 'b',
+    });
+    await settle();
+    expect(notifyWarning).toHaveBeenCalledTimes(2);
+    const [secondText, secondOptions] = notifyWarning.mock.calls[1] as [
+      string,
+      { class: string; description?: string },
+    ];
+    expect(secondText).toContain('Build box');
+    expect(secondText).toContain('intentd version mismatch');
+    expect(secondOptions.description).toBe(
+      'External intentd v0.11.478 differs from bundled v0.11.475.',
+    );
 
     // The toast host renders the toast with the classes it was given.
     const rendered = document.createElement('li');

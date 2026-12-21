@@ -41,6 +41,7 @@ import {
   type TailcatTunnel,
 } from './tailcat-tunnel';
 import { isTcAddress } from '$shared/tc-address';
+import { createCloudTenantSocket, type CloudTenantDial } from './cloud-tenant-socket';
 
 const raceLogger = new Logger('BackendConnection');
 
@@ -97,6 +98,13 @@ export interface BackendConnectionConfig {
    * host works. Fail-soft — a missing binary just skips the candidate.
    */
   tcAddress?: string;
+  /**
+   * Set for a cloud tenant (`cloud:<tenant id>` connections): the `wss`
+   * transport then checks TLS normally, presents a freshly minted tenant
+   * token, and ignores `token`, `fingerprint`, `hosts` and `tcAddress`. See
+   * `cloud-tenant-socket.ts`.
+   */
+  cloud?: CloudTenantDial;
 }
 
 /** Options for [[resolveBackendConfig]]. */
@@ -195,6 +203,9 @@ export function createBackendSocket(config: BackendConnectionConfig): Duplex {
     if (!config.wsUrl) throw new Error('WS transport requires a wsUrl');
     return new WebSocketDuplex(new NodeWebSocket(config.wsUrl));
   }
+  if (config.transport === 'wss' && config.cloud) {
+    return createCloudTenantSocket(config);
+  }
   if (config.transport === 'wss') {
     const attempts = wssRaceAttempts(config);
     if (attempts.length > 1) {
@@ -250,6 +261,7 @@ export function describeBackendConfig(config: BackendConnectionConfig): string {
   // Tailcat addresses can embed a pre-shared key. Like the token and
   // fingerprint, they must not reach connection lifecycle logs.
   const host = isTcAddress(config.host ?? '') ? 'tailcat:REDACTED' : config.host;
+  if (config.transport === 'wss' && config.cloud) return `cloud:${config.cloud.tenantId}`;
   if (config.transport === 'wss') {
     const extra = candidateWssHosts(config).length - 1;
     const suffix = extra > 0 ? ` (+${extra} candidate${extra === 1 ? '' : 's'})` : '';
@@ -1075,7 +1087,14 @@ export class WebSocketDuplex extends Duplex {
   // Named to avoid clashing with `Duplex.closed` (public in Node's types).
   private wsClosed = false;
 
-  constructor(ws: WsWebSocket) {
+  /**
+   * @param options.closeError Turns a close code into an error: the duplex
+   *   then fails with it instead of ending cleanly (a cloud tenant's `1008`).
+   */
+  constructor(
+    ws: WsWebSocket,
+    options: { closeError?: (code: number, reason: string) => Error | null } = {},
+  ) {
     super({ allowHalfOpen: false });
     this.ws = ws;
     ws.on('open', () => this.emit('connect'));
@@ -1094,9 +1113,14 @@ export class WebSocketDuplex extends Duplex {
       if (this.wsClosed) return;
       this.emit('error', err);
     });
-    ws.on('close', () => {
+    ws.on('close', (code: number, reason: Buffer) => {
       if (this.wsClosed) return;
+      const error = options.closeError?.(code, reason?.toString('utf8') ?? '') ?? null;
       this.wsClosed = true;
+      if (error) {
+        this.destroy(error);
+        return;
+      }
       this.push(null);
     });
   }

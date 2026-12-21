@@ -9,6 +9,7 @@ import {
   join,
   put,
   race,
+  select,
   take,
   takeEvery,
   takeLeading,
@@ -20,6 +21,8 @@ import { m } from '$shared/paraglide/messages.js';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import { createElectronChannel } from '$store/renderer/utils/ipc-channel';
 import { takeWithBackoff } from '$store/renderer/utils/take-with-backoff';
+import { selectOtherRailMachine } from '../../machine-rail/machine-rail-selectors';
+import { selectRailMachineRequested } from '../../machine-rail/machine-rail-slice';
 import { selectDaemonConnectionGeneration } from '../daemon-health-selectors';
 import {
   agentMemoryBreakdownClosed,
@@ -119,10 +122,19 @@ async function invokeSidecarRunLog(): Promise<SidecarRunLog> {
 async function notifyVersionMismatch(transport: BackendTransportInfo): Promise<boolean> {
   try {
     const { notify } = await import('$lib/components/patterns/notify');
-    const daemonVersion = transport.daemonVersion
-      ? ` (v${transport.daemonVersion.replace(/^v/, '')})`
-      : '';
-    notify.warning(m.daemonStatus_versionMismatch_warning({ version: daemonVersion }), {
+    const cleanDaemonVersion = transport.daemonVersion?.replace(/^v/, '');
+    const cleanPinnedVersion = transport.pinnedVersion?.replace(/^v/, '');
+    const description =
+      cleanDaemonVersion && cleanPinnedVersion
+        ? m.daemonStatus_versionMismatch_versions_description({
+            daemonVersion: cleanDaemonVersion,
+            pinnedVersion: cleanPinnedVersion,
+          })
+        : m.daemonStatus_versionMismatch_description({
+            version: cleanDaemonVersion ? ` (v${cleanDaemonVersion})` : '',
+          });
+    notify.warning(m.daemonStatus_versionMismatch_title(), {
+      description,
       duration: 15_000,
     });
     return true;
@@ -467,6 +479,13 @@ function* openLocalAndSpawnSaga() {
 }
 
 function* closeWindowSaga() {
+  // A window with other hosts in its rail shows one of them instead of closing,
+  // which would drop them all; this host stays there and reconnects on its own.
+  const other = yield* select(selectOtherRailMachine.select);
+  if (other) {
+    yield* put(selectRailMachineRequested(other));
+    return;
+  }
   try {
     yield* call(invokeCloseWindow);
   } catch {

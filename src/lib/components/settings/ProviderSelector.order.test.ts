@@ -111,7 +111,7 @@ async function buildState(
           opencode: false,
           grok: false,
         },
-        hiddenProviders: ['mock', 'cortex', 'pi', 'droid'],
+        hiddenProviders: ['mock', 'pi', 'droid'],
         providerUserInfoLoadingMap: {},
         hasCheckedOnce: true,
         watchedTerminalIds: [],

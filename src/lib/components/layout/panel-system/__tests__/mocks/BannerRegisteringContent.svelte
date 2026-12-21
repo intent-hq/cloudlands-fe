@@ -15,8 +15,7 @@
 
   $effect(() => {
     if (!context || !isActive || tab.type !== 'agent') return;
-    context.register(banner);
-    return () => context.unregister(banner);
+    return context.register(banner);
   });
 </script>
 
