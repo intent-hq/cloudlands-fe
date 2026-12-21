@@ -86,7 +86,7 @@ describe('Mermaid renderer accessibility', () => {
     render(MermaidRenderer, { props: { code: 'flowchart broken' } });
 
     await waitFor(() =>
-      expect(screen.getByRole('alert').textContent).toContain('Failed to render'),
+      expect(screen.getByRole('alert').textContent).toContain("Couldn't render diagram"),
     );
     expect(screen.getByRole('alert').textContent).toContain('Check the Mermaid syntax');
     expect(screen.getByRole('alert').textContent).not.toContain('Parse error');

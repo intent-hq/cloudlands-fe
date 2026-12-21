@@ -332,8 +332,8 @@ describe('daemonHealthSaga', () => {
     const [title, options] = mocks.toastWarning.mock.calls[0] as [string, { description?: string }];
     expect(title).toBeTruthy();
     expect(title).not.toContain('v3.0.0');
-    expect(String(options.description)).toContain('v3.0.0');
-    expect(String(options.description)).toContain('v2.0.0');
+    expect(String(options.description)).toContain('Intent 3.0.0');
+    expect(String(options.description)).toContain('expects 2.0.0');
 
     task.cancel();
     await task.toPromise();
