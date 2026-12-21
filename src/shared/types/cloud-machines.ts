@@ -1,27 +1,29 @@
 /**
- * Cloud machines on E2B, Northflank, Agent37 or Vercel (PROTOCOL `methods/nodes.md` → "Cloud machines").
+ * Cloud machines on E2B, Northflank, Agent37, Vercel or NoMac (PROTOCOL `methods/nodes.md` → "Cloud machines").
  *
  * The backend owner saves one or more named entries, each with its own API key
- * (E2B, Agent37) or token (Northflank, Vercel); the backend then starts one machine per agent
+ * (E2B, Agent37, NoMac) or token (Northflank, Vercel); the backend then starts one machine per agent
  * placed on an entry. The secret is a write-only `cloudMachines.configure`
  * param: no type below carries it, so it never lands in Redux.
  */
 
 /** Cloud providers an entry can use. */
-export type CloudProviderKind = 'e2b' | 'northflank' | 'agent37' | 'vercel';
+export type CloudProviderKind = 'e2b' | 'northflank' | 'agent37' | 'vercel' | 'nomac';
 const CLOUD_PROVIDER_KINDS: readonly CloudProviderKind[] = [
   'e2b',
   'northflank',
   'agent37',
   'vercel',
+  'nomac',
 ];
 export function isCloudProviderKind(value: unknown): value is CloudProviderKind {
   return CLOUD_PROVIDER_KINDS.includes(value as CloudProviderKind);
 }
-/** The provider an entry id names: "northflank-", "agent37-" or "vercel-<12 hex>", else E2B. */
+/** The provider an entry id names: "northflank-", "agent37-", "vercel-" or "nomac-<12 hex>", else E2B. */
 export function cloudProviderOfEntryId(cloudMachineId: string | undefined): CloudProviderKind {
   if (cloudMachineId?.startsWith('northflank-')) return 'northflank';
   if (cloudMachineId?.startsWith('vercel-')) return 'vercel';
+  if (cloudMachineId?.startsWith('nomac-')) return 'nomac';
   return cloudMachineId?.startsWith('agent37-') ? 'agent37' : 'e2b';
 }
 const CLOUD_PROVIDER_NAMES: Record<CloudProviderKind, string> = {
@@ -29,6 +31,7 @@ const CLOUD_PROVIDER_NAMES: Record<CloudProviderKind, string> = {
   northflank: 'Northflank', // i18n-ignore (product name)
   agent37: 'Agent37', // i18n-ignore (product name)
   vercel: 'Vercel', // i18n-ignore (product name)
+  nomac: 'NoMac', // i18n-ignore (product name)
 };
 /** The product name, for labels and default entry names. */
 export function cloudProviderName(provider: CloudProviderKind): string {
@@ -42,8 +45,8 @@ export const CLOUD_ENTRY_NAME_MAX_BYTES = 64;
 /** At most this many entries per backend. */
 export const CLOUD_ENTRY_LIMIT = 16;
 
-/** `4x16` and `4x32` are Agent37 only; Agent37 has no `8x16` or `16x32`. */
-export type CloudMachineSize = '2x4' | '4x8' | '8x16' | '16x32' | '4x16' | '4x32';
+/** `4x16` and `4x32` are Agent37 only; Agent37 has no `8x16` or `16x32`. `6x10` is NoMac's only size. */
+export type CloudMachineSize = '2x4' | '4x8' | '8x16' | '16x32' | '4x16' | '4x32' | '6x10';
 const CLOUD_MACHINE_SIZES: readonly CloudMachineSize[] = [
   '2x4',
   '4x8',
@@ -51,8 +54,9 @@ const CLOUD_MACHINE_SIZES: readonly CloudMachineSize[] = [
   '16x32',
   '4x16',
   '4x32',
+  '6x10',
 ];
-export const DEFAULT_CLOUD_MACHINE_SIZE: CloudMachineSize = '4x8';
+const DEFAULT_CLOUD_MACHINE_SIZE: CloudMachineSize = '4x8';
 export const DEFAULT_IDLE_PAUSE_MINUTES = 10;
 export const DEFAULT_PAUSED_DELETE_DAYS = 7;
 
@@ -135,6 +139,16 @@ export const VERCEL_SIZES: readonly CloudMachineSizeInfo[] = [
   { id: '8x16', vcpu: 8, memoryMiB: 16384 },
 ];
 
+/** NoMac's standard Mac, its only size, so a new entry knows it before a test. */
+export const NOMAC_SIZES: readonly CloudMachineSizeInfo[] = [
+  { id: '6x10', vcpu: 6, memoryMiB: 10240 },
+];
+
+/** The size a new entry of `provider` starts with. */
+export function defaultCloudMachineSize(provider: CloudProviderKind): CloudMachineSize {
+  return provider === 'nomac' ? '6x10' : DEFAULT_CLOUD_MACHINE_SIZE;
+}
+
 /** `cloudMachines.list` `diskSettings[kind]`: the `diskGiB` an entry of that kind takes. */
 export interface CloudDiskSetting {
   minGiB: number;
@@ -200,7 +214,7 @@ type CloudProviderState = 'ready' | 'key-rejected' | 'unreachable';
 
 /** One named entry (`CloudMachineProvider` on the wire). */
 export interface CloudMachineProvider {
-  /** The `cloudMachineId`: "e2b", or "e2b-", "northflank-", "agent37-" or "vercel-<12 hex>"; "" on a `validateOnly` create. */
+  /** The `cloudMachineId`: "e2b", or "e2b-", "northflank-", "agent37-", "vercel-" or "nomac-<12 hex>"; "" on a `validateOnly` create. */
   id: string;
   provider: CloudProviderKind;
   name: string;
@@ -228,7 +242,7 @@ export interface CloudMachineState {
   provider: CloudProviderKind;
   /** The entry the sandbox started from; "e2b" from an older backend. */
   cloudMachineId: string;
-  /** E2B's or Vercel's sandbox id, the Northflank service id, or the Agent37 instance id. */
+  /** E2B's or Vercel's sandbox id, the Northflank service id, the Agent37 instance id, or the NoMac drive name. */
   sandboxId: string;
   state: CloudSandboxState | string;
   template: string;
@@ -252,7 +266,7 @@ export interface CloudMachineConfigureInput {
   name?: string;
   /** Copy another entry's saved key (or token) instead of sending one. */
   apiKeyFrom?: string;
-  /** Secret, the E2B or Agent37 key or Northflank or Vercel token: sent once, never stored in state. */
+  /** Secret, the E2B, Agent37 or NoMac key or Northflank or Vercel token: sent once, never stored in state. */
   apiKey?: string;
   /** Northflank and Vercel; required to create. */
   projectId?: string;
@@ -308,8 +322,9 @@ function parseSize(value: unknown, provider: CloudProviderKind): CloudMachineSiz
   const vcpu = positiveInt(value.vcpu);
   const memoryMiB = positiveInt(value.memoryMiB);
   if (!vcpu || !memoryMiB) return null;
-  // Agent37 and Vercel start one image at every size: no plan of either kind.
-  if (provider === 'agent37' || provider === 'vercel') return { id: value.id, vcpu, memoryMiB };
+  // Agent37, Vercel and NoMac start one image at every size: no plan of either kind.
+  if (provider === 'agent37' || provider === 'vercel' || provider === 'nomac')
+    return { id: value.id, vcpu, memoryMiB };
   return {
     id: value.id,
     vcpu,
@@ -353,7 +368,7 @@ export function parseCloudMachineProvider(value: unknown): CloudMachineProvider 
     sizes: Array.isArray(value.sizes)
       ? value.sizes.flatMap((size) => parseSize(size, provider) ?? [])
       : [],
-    size: isCloudMachineSize(value.size) ? value.size : DEFAULT_CLOUD_MACHINE_SIZE,
+    size: isCloudMachineSize(value.size) ? value.size : defaultCloudMachineSize(provider),
     idlePauseMinutes: positiveInt(value.idlePauseMinutes) ?? DEFAULT_IDLE_PAUSE_MINUTES,
     pausedDeleteDays: positiveInt(value.pausedDeleteDays) ?? DEFAULT_PAUSED_DELETE_DAYS,
     configuredAt: value.configuredAt,

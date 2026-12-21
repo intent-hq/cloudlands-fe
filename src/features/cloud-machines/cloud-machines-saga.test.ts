@@ -24,6 +24,7 @@ import {
   E2B_PROVIDER,
   E2B_SANDBOXES,
   AGENT37_ENTRY,
+  NOMAC_ENTRY,
   VERCEL_ENTRY,
   NORTHFLANK_ENTRY,
   NORTHFLANK_SANDBOXES,
@@ -765,5 +766,57 @@ describe('cloud machines saga — Vercel', () => {
     );
     await settle();
     expect(requests().at(-1)?.params).toEqual({ provider: 'e2b', cloudMachineId: 'e2b' });
+  });
+});
+
+describe('cloud machines saga — NoMac', () => {
+  const CAPS = {
+    remoteMachines: 1,
+    cloudMachines: 1,
+    cloudMachineEntries: 1,
+    cloudMachineProviders: 1,
+  };
+  const KEY = 'nmk_do-not-store-me';
+
+  function seedProviders() {
+    store.dispatch(
+      cloudMachinesLoaded({
+        supported: true,
+        entries: true,
+        providerKinds: ['e2b', 'nomac'],
+        providers: [E2B_PROVIDER, NOMAC_ENTRY],
+        machines: [],
+        readAt: 1,
+      }),
+    );
+  }
+
+  it('creates a NoMac entry with its key and size only, and keeps no key', async () => {
+    const mock = backend(CAPS);
+    mock.onRequest('cloudMachines.configure', () => ({ provider: NOMAC_ENTRY }));
+    seedProviders();
+    start();
+    dispatch(
+      cloudMachinesConfigureRequested({
+        provider: 'nomac',
+        name: 'NoMac',
+        apiKey: KEY,
+        size: '6x10',
+        projectId: 'p',
+        teamId: 'team_x',
+        image: 'x',
+        instanceType: 'vm',
+        region: 'eu',
+        diskGiB: 40,
+      }),
+    );
+    await settle();
+    expect(requests().at(-1)?.params).toEqual({
+      provider: 'nomac',
+      name: 'NoMac',
+      apiKey: KEY,
+      size: '6x10',
+    });
+    expect(JSON.stringify(store.state)).not.toContain(KEY);
   });
 });

@@ -22,7 +22,7 @@
   } from '@fortawesome/free-solid-svg-icons';
   import { m } from '$shared/paraglide/messages.js';
   import { formatConnectionLabel } from '$lib/components/layout/DaemonStatusIndicator.svelte';
-  import { cloudProviderName, type CloudProviderKind } from '$shared/types/cloud-machines';
+  import { cloudProviderName, isCloudProviderKind } from '$shared/types/cloud-machines';
   import type { ConnectionRecord } from '$shared/types/connections';
   import type {
     MachineTransferFailureCode,
@@ -146,15 +146,7 @@
   }
 
   function providerLabel(provider: string): string {
-    if (
-      provider === 'e2b' ||
-      provider === 'northflank' ||
-      provider === 'agent37' ||
-      provider === 'vercel'
-    ) {
-      return cloudProviderName(provider as CloudProviderKind);
-    }
-    return provider;
+    return isCloudProviderKind(provider) ? cloudProviderName(provider) : provider;
   }
 
   const previewRunners = $derived(

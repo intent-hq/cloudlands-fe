@@ -23,7 +23,7 @@
   export const preview = definePreview<Props>({
     id: 'cloud-machines',
     title:
-      'Cloud machines (E2B, Northflank, Agent37, Vercel) in Settings (Machines, or Nodes with named entries)',
+      'Cloud machines (E2B, Northflank, Agent37, Vercel, NoMac) in Settings (Machines, or Nodes with named entries)',
     defaultState: 'connected',
     states: {
       'add-menu': sceneState('add-menu'),
@@ -60,6 +60,9 @@
       'vercel-setup-image': sceneState('vercel-setup-image'),
       'vercel-setup-error': sceneState('vercel-setup-error'),
       'vercel-providers': sceneState('vercel-providers'),
+      'nomac-setup': sceneState('nomac-setup'),
+      'nomac-setup-error': sceneState('nomac-setup-error'),
+      'nomac-providers': sceneState('nomac-providers'),
       'lists-collapsed': {
         props: { scene: 'lists-collapsed' },
         setup: () => setup('agent37-providers', { listsOpen: false }),
@@ -183,14 +186,17 @@
         scene === 'entries-add' ||
         scene.startsWith('northflank-setup') ||
         scene.startsWith('agent37-setup') ||
-        scene.startsWith('vercel-setup')}
+        scene.startsWith('vercel-setup') ||
+        scene.startsWith('nomac-setup')}
       initialCloudProvider={scene.startsWith('northflank-setup')
         ? 'northflank'
         : scene.startsWith('agent37-setup')
           ? 'agent37'
           : scene.startsWith('vercel-setup')
             ? 'vercel'
-            : 'e2b'}
+            : scene.startsWith('nomac-setup')
+              ? 'nomac'
+              : 'e2b'}
       initialCloudDraft={scene === 'northflank-setup-filled' || scene === 'northflank-setup-error'
         ? {
             name: 'Agents EU',
@@ -215,7 +221,9 @@
                   projectId: 'prj_preview000000000000000000',
                   ...(scene === 'vercel-setup-image' ? { image: 'acme/images/intent-node' } : {}),
                 }
-              : undefined}
+              : scene === 'nomac-setup-error'
+                ? { name: 'NoMac', apiKey: 'preview-key-not-real' }
+                : undefined}
       initialCloudEdit={scene === 'entries-edit' ? 'e2b' : undefined}
       initialAddMenuOpen={scene === 'add-menu' ||
         scene === 'add-cloud-menu' ||

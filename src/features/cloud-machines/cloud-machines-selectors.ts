@@ -168,7 +168,9 @@ export function startOnCloud(state: State): StartOnCloud | null {
             ? m.cloudMachines_startOn_northflank_label({ name: entry.name })
             : entry.provider === 'agent37'
               ? m.cloudMachines_startOn_agent37_label({ name: entry.name })
-              : m.cloudMachines_startOn_vercel_label({ name: entry.name }),
+              : entry.provider === 'nomac'
+                ? m.cloudMachines_startOn_nomac_label({ name: entry.name })
+                : m.cloudMachines_startOn_vercel_label({ name: entry.name }),
     unavailableReason:
       entry.state === 'key-rejected' ? cloudProviderCopy(entry.provider).keyRejected : null,
     needsProfile: !cloudEntrySendsConfig(state, entry),

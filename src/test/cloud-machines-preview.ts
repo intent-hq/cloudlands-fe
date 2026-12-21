@@ -66,7 +66,17 @@ export type CloudMachinesPreviewState =
   | 'vercel-setup'
   | 'vercel-setup-image'
   | 'vercel-setup-error'
-  | 'vercel-providers';
+  | 'vercel-providers'
+  | 'nomac-setup'
+  | 'nomac-setup-error'
+  | 'nomac-providers';
+
+/** Scenes of a backend that offers NoMac too. */
+const NOMAC_SCENES: readonly CloudMachinesPreviewState[] = [
+  'nomac-setup',
+  'nomac-setup-error',
+  'nomac-providers',
+];
 
 /** Scenes of a backend that offers Vercel too. */
 const VERCEL_SCENES: readonly CloudMachinesPreviewState[] = [
@@ -96,6 +106,7 @@ const NORTHFLANK_SCENES: readonly CloudMachinesPreviewState[] = [
   'providers',
   ...AGENT37_SCENES,
   ...VERCEL_SCENES,
+  ...NOMAC_SCENES,
 ];
 
 /** Scenes where the backend keeps named entries (`cloudMachineEntries: 1`). */
@@ -218,6 +229,23 @@ export const VERCEL_ENTRY: CloudMachineProvider = {
   },
 };
 
+/** A NoMac entry: one cloud Mac per agent, on its own drive. */
+export const NOMAC_ENTRY: CloudMachineProvider = {
+  id: 'nomac-2f8b6d1e9a04',
+  provider: 'nomac',
+  name: 'NoMac',
+  state: 'ready',
+  template: '0.212.0',
+  templateProject: '',
+  agentProviders: ['claude-code', 'codex'],
+  sizes: [{ id: '6x10', vcpu: 6, memoryMiB: 10240 }],
+  size: '6x10',
+  idlePauseMinutes: 10,
+  pausedDeleteDays: 7,
+  configuredAt: '2026-12-20T08:00:00.000Z',
+  checkedAt: '2026-12-20T09:00:00.000Z',
+};
+
 const WORKSPACES = [
   { id: 'ws-ci', title: 'Fix flaky CI' },
   { id: 'ws-docs', title: 'Protocol docs' },
@@ -280,6 +308,11 @@ export const AGENT37_SANDBOXES: RemoteMachine[] = [
 export const VERCEL_SANDBOXES: RemoteMachine[] = [
   sandbox('vc-1', 'Preview deployer', 'ws-docs', 'Clément', 'running', 6 * 60, VERCEL_ENTRY),
   sandbox('vc-2', 'Bundle size checker', 'ws-perf', 'Sam', 'paused', 22 * 60, VERCEL_ENTRY),
+];
+
+export const NOMAC_SANDBOXES: RemoteMachine[] = [
+  sandbox('nm-1', 'iOS build fixer', 'ws-ci', 'Clément', 'running', 12 * 60, NOMAC_ENTRY),
+  sandbox('nm-2', 'Simulator test runner', 'ws-perf', 'Sam', 'paused', 40 * 60, NOMAC_ENTRY),
 ];
 
 export const TEAM_SANDBOXES: RemoteMachine[] = [
@@ -380,6 +413,7 @@ export function setupCloudMachinesFixture(
   const northflank = NORTHFLANK_SCENES.includes(state);
   const agent37 = AGENT37_SCENES.includes(state);
   const vercel = VERCEL_SCENES.includes(state);
+  const nomac = NOMAC_SCENES.includes(state);
   // The menu and setup scenes start from E2B alone, so Northflank (or Agent37) is the one added.
   const northflankProviders =
     state === 'providers'
@@ -388,18 +422,22 @@ export function setupCloudMachinesFixture(
         ? [E2B_PROVIDER, NORTHFLANK_ENTRY, AGENT37_ENTRY]
         : state === 'vercel-providers'
           ? [E2B_PROVIDER, VERCEL_ENTRY]
-          : [E2B_PROVIDER];
+          : state === 'nomac-providers'
+            ? [E2B_PROVIDER, NOMAC_ENTRY]
+            : [E2B_PROVIDER];
   store.dispatch(
     cloudMachinesLoaded({
       supported: state !== 'unsupported',
       entries,
       ...(northflank
         ? {
-            providerKinds: (vercel
-              ? ['e2b', 'northflank', 'agent37', 'vercel']
-              : agent37
-                ? ['e2b', 'northflank', 'agent37']
-                : ['e2b', 'northflank']) satisfies CloudProviderKind[],
+            providerKinds: (nomac
+              ? ['e2b', 'northflank', 'agent37', 'vercel', 'nomac']
+              : vercel
+                ? ['e2b', 'northflank', 'agent37', 'vercel']
+                : agent37
+                  ? ['e2b', 'northflank', 'agent37']
+                  : ['e2b', 'northflank']) satisfies CloudProviderKind[],
             diskSettings: DISK_SETTINGS,
           }
         : {}),
@@ -419,7 +457,9 @@ export function setupCloudMachinesFixture(
             ? [...E2B_SANDBOXES.slice(0, 1), ...NORTHFLANK_SANDBOXES, ...AGENT37_SANDBOXES]
             : state === 'vercel-providers'
               ? [...E2B_SANDBOXES.slice(0, 1), ...VERCEL_SANDBOXES]
-              : []
+              : state === 'nomac-providers'
+                ? [...E2B_SANDBOXES.slice(0, 1), ...NOMAC_SANDBOXES]
+                : []
         : entries
           ? state === 'entries-single' || state === 'entries-edit'
             ? E2B_SANDBOXES
@@ -493,6 +533,15 @@ export function setupCloudMachinesFixture(
       }),
     );
   }
+  if (state === 'nomac-setup-error') {
+    store.dispatch(cloudMachineOperationStarted(cloudValidateKey(NEW_CLOUD_ENTRY), 'testing'));
+    store.dispatch(
+      cloudMachineOperationSettled(cloudValidateKey(NEW_CLOUD_ENTRY), {
+        message: 'NoMac answered 402: insufficient_credit',
+        cloud: { code: 'cloud-quota', limit: 'plan', retryable: false, provider: 'nomac' },
+      }),
+    );
+  }
   if (state === 'entries-rename-taken') {
     store.dispatch(cloudMachineOperationStarted(cloudConfigureKey(TEAM_ENTRY.id), 'saving'));
     store.dispatch(
@@ -516,7 +565,14 @@ export function setupCloudMachinesFixture(
   if (state === 'sandboxes-collapsed')
     collapsedSandboxGroups.add(sandboxGroupId(E2B_PROVIDER.name, 'ws-ci'));
   if (listsOpen)
-    for (const entry of [E2B_PROVIDER, TEAM_ENTRY, NORTHFLANK_ENTRY, AGENT37_ENTRY, VERCEL_ENTRY])
+    for (const entry of [
+      E2B_PROVIDER,
+      TEAM_ENTRY,
+      NORTHFLANK_ENTRY,
+      AGENT37_ENTRY,
+      VERCEL_ENTRY,
+      NOMAC_ENTRY,
+    ])
       expandedSandboxLists.add(entry.id);
   return () => {
     collapsedSandboxGroups.clear();

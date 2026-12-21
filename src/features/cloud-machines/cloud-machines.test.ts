@@ -43,6 +43,8 @@ import {
   E2B_SANDBOXES,
   NORTHFLANK_ENTRY,
   NORTHFLANK_SANDBOXES,
+  NOMAC_ENTRY,
+  NOMAC_SANDBOXES,
   TEAM_ENTRY,
   TEAM_SANDBOXES,
   VERCEL_ENTRY,
@@ -885,6 +887,100 @@ describe('Vercel entries', () => {
   it('picks the next free default name for Vercel', () => {
     expect(nextCloudEntryName(['E2B', 'Agent37'], 'vercel')).toBe('Vercel');
     expect(nextCloudEntryName(['vercel'], 'vercel')).toBe('Vercel 2');
+  });
+});
+
+describe('NoMac entries', () => {
+  let restore: () => void = () => {};
+  afterEach(() => restore());
+
+  it('reads a NoMac entry on its one size, no plan, no settings, never the key', () => {
+    const parsed = parseCloudMachineProvider({ ...NOMAC_ENTRY, apiKey: 'nmk_secret' });
+    expect(parsed).toEqual(NOMAC_ENTRY);
+    expect(JSON.stringify(parsed)).not.toContain('nmk_secret');
+    expect(parseRemoteMachine(NOMAC_SANDBOXES[0])?.cloud?.provider).toBe('nomac');
+    expect(cloudProviderOfEntryId(NOMAC_ENTRY.id)).toBe('nomac');
+  });
+
+  it('reads a NoMac entry without a size on its one size', () => {
+    const { size: _size, ...rest } = NOMAC_ENTRY;
+    expect(parseCloudMachineProvider(rest)?.size).toBe('6x10');
+  });
+
+  it('lists a NoMac entry in Start On by its name', () => {
+    store.init();
+    restore = setupCloudMachinesFixture('nomac-providers');
+    store.dispatch(remoteMachinesLoaded({ ...remoteSnapshot(), initialAgentPlacement: true }));
+    const cloud = selectStartOnOptions.select(store.state).filter((o) => o.kind === 'cloud');
+    expect(cloud.at(-1)?.label).toBe('NoMac');
+  });
+
+  it('names a starting NoMac agent by its provider', () => {
+    const location = agentMachineLocation({
+      id: 'a-nm',
+      placement: { target: 'cloud', checkout: 'isolated', cloudMachineId: NOMAC_ENTRY.id },
+      cloudStart: { step: 'creating-sandbox' },
+    } as AgentSession);
+    expect(location?.name).toBe('NoMac');
+  });
+
+  it('explains NoMac errors in its own words: key, credit, Macs, release, drive', () => {
+    const nomac = { provider: 'nomac' as const, retryable: false };
+    const unavailable = (reason: string) =>
+      cloudErrorText({ code: 'cloud-machine-unavailable', reason, ...nomac }).description;
+    expect(unavailable('key-rejected')).toBe(m.cloudMachines_nomac_error_keyRejected_description());
+    expect(unavailable('no-capacity')).toBe(m.cloudMachines_nomac_error_noCapacity_description());
+    expect(unavailable('template-missing')).toBe(
+      m.cloudMachines_nomac_error_releaseMissing_description(),
+    );
+    expect(unavailable('sandbox-lost')).toBe(m.cloudMachines_nomac_error_driveLost_description());
+    expect(cloudErrorText({ code: 'cloud-quota', limit: 'plan', ...nomac }).description).toBe(
+      m.cloudMachines_nomac_error_quotaPlan_description(),
+    );
+    expect(
+      cloudErrorText({ code: 'cloud-quota', limit: 'concurrency', ...nomac }).description,
+    ).toBe(m.cloudMachines_nomac_error_quotaConcurrency_description());
+    for (const reason of ['key-rejected', 'permission-denied', 'no-capacity', 'api-error']) {
+      const text = cloudErrorText(
+        { code: 'cloud-machine-unavailable', reason, retryable: false },
+        'nomac',
+      );
+      expect(text.title + text.description).not.toMatch(/E2B|Northflank|Agent37|Vercel/u);
+    }
+  });
+
+  it('retries a busy NoMac, and offers no NoMac dashboard for a missing Intent release', () => {
+    const fail = (data: object) =>
+      cloudStartFailureView(
+        placementFailure(
+          { code: 'remote-launch-failed', detail: `x ${JSON.stringify(data)}` },
+          'NoMac',
+        ),
+        { canRetry: true },
+      );
+    const busy = fail({
+      code: 'cloud-machine-unavailable',
+      reason: 'no-capacity',
+      retryable: true,
+      provider: 'nomac',
+    });
+    expect(busy).toMatchObject({ provider: 'nomac' });
+    expect(busy?.actions[0]).toBe('retry');
+    expect(busy?.title).toBe(m.cloudMachines_nomac_error_noCapacity_title());
+    const release = fail({
+      code: 'cloud-machine-unavailable',
+      reason: 'template-missing',
+      retryable: false,
+      provider: 'nomac',
+    });
+    expect(release).toMatchObject({ provider: 'nomac', dashboard: false });
+    expect(release?.cause).toBe(m.cloudMachines_nomac_error_releaseMissing_description());
+    expect(cloudDashboardUrl('nomac')).toBe('https://nomac.app/dashboard');
+  });
+
+  it('picks the next free default name for NoMac', () => {
+    expect(nextCloudEntryName(['E2B', 'Vercel'], 'nomac')).toBe('NoMac');
+    expect(nextCloudEntryName(['nomac'], 'nomac')).toBe('NoMac 2');
   });
 });
 

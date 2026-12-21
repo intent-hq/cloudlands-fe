@@ -1,13 +1,14 @@
 <!--
-  Settings → an E2B, Northflank, Agent37 or Vercel entry: the inline setup and
-  edit form. The API key (E2B, Agent37) or token (Northflank, Vercel) is kept only in this
+  Settings → an E2B, Northflank, Agent37, Vercel or NoMac entry: the inline setup and
+  edit form. The API key (E2B, Agent37, NoMac) or token (Northflank, Vercel) is kept only in this
   component's local state until it is sent in one `cloudMachines.configure`
   request; the field is cleared afterwards. A new named entry asks for a name,
   and can copy the saved secret of another entry of the same provider.
   Northflank also takes the project its services run in; the region is the
   project's, read-only. Agent37 takes the instance type, and a region for a
   full VM (a standard sandbox runs in the US only). Vercel takes the team and
-  project its sandboxes run in, and on request the entry's own image.
+  project its sandboxes run in, and on request the entry's own image. NoMac
+  takes only the API key: it has one size and no image.
 -->
 <script lang="ts">
   import Fa from 'svelte-fa';
@@ -25,15 +26,16 @@
   import {
     AGENT37_REGIONS,
     AGENT37_SIZES,
+    NOMAC_SIZES,
     VERCEL_SIZES,
     VERCEL_PROJECT_ID,
     VERCEL_TEAM_ID,
     isVercelImage,
     DEFAULT_VERCEL_IMAGE,
-    DEFAULT_CLOUD_MACHINE_SIZE,
     DEFAULT_IDLE_PAUSE_MINUTES,
     DEFAULT_PAUSED_DELETE_DAYS,
     cloudDiskMax,
+    defaultCloudMachineSize,
     isCloudMachineSize,
     nextCloudEntryName,
     type Agent37InstanceType,
@@ -88,6 +90,7 @@
   const northflank = kind === 'northflank';
   const agent37 = kind === 'agent37';
   const vercel = kind === 'vercel';
+  const nomac = kind === 'nomac';
   const e2bCopy = {
     ariaLabel: m.cloudMachines_form_ariaLabel(),
     intro: m.cloudMachines_form_intro,
@@ -113,39 +116,49 @@
     keyFromLabel: m.cloudMachines_northflank_form_keyFrom_label(),
     keyFromClear: m.cloudMachines_northflank_form_keyFrom_clear(),
   };
-  const copy = vercel
+  const copy = nomac
     ? {
         ...e2bCopy,
-        ...northflankTokenCopy,
-        ariaLabel: m.cloudMachines_vercel_form_ariaLabel(),
-        intro: m.cloudMachines_vercel_form_intro,
-        keyLabel: m.cloudMachines_vercel_form_token_label(),
-        keyPlaceholder: m.cloudMachines_vercel_form_token_placeholder(),
-        keyNote: m.cloudMachines_vercel_form_token_note,
-        privacy: m.cloudMachines_vercel_form_privacy,
+        ariaLabel: m.cloudMachines_nomac_form_ariaLabel(),
+        intro: m.cloudMachines_nomac_form_intro,
+        keyPlaceholder: m.cloudMachines_nomac_form_apiKey_placeholder(),
+        keyNote: m.cloudMachines_nomac_form_apiKey_note,
+        sizeLabel: m.cloudMachines_nomac_form_size_label(),
+        privacy: m.cloudMachines_nomac_form_privacy,
       }
-    : agent37
+    : vercel
       ? {
           ...e2bCopy,
-          ariaLabel: m.cloudMachines_agent37_form_ariaLabel(),
-          intro: m.cloudMachines_agent37_form_intro,
-          keyPlaceholder: m.cloudMachines_agent37_form_apiKey_placeholder(),
-          keyNote: m.cloudMachines_agent37_form_apiKey_note,
-          sizeLabel: m.cloudMachines_agent37_form_size_label(),
-          privacy: m.cloudMachines_agent37_form_privacy,
+          ...northflankTokenCopy,
+          ariaLabel: m.cloudMachines_vercel_form_ariaLabel(),
+          intro: m.cloudMachines_vercel_form_intro,
+          keyLabel: m.cloudMachines_vercel_form_token_label(),
+          keyPlaceholder: m.cloudMachines_vercel_form_token_placeholder(),
+          keyNote: m.cloudMachines_vercel_form_token_note,
+          privacy: m.cloudMachines_vercel_form_privacy,
         }
-      : northflank
+      : agent37
         ? {
-            ...northflankTokenCopy,
-            ariaLabel: m.cloudMachines_northflank_form_ariaLabel(),
-            intro: m.cloudMachines_northflank_form_intro,
-            keyPlaceholder: m.cloudMachines_northflank_form_token_placeholder(),
-            keyNote: m.cloudMachines_northflank_form_token_note,
-            sizeLabel: m.cloudMachines_northflank_form_size_label(),
-            sizeUnknown: m.cloudMachines_northflank_form_sizeUnknown(),
-            privacy: m.cloudMachines_northflank_form_privacy,
+            ...e2bCopy,
+            ariaLabel: m.cloudMachines_agent37_form_ariaLabel(),
+            intro: m.cloudMachines_agent37_form_intro,
+            keyPlaceholder: m.cloudMachines_agent37_form_apiKey_placeholder(),
+            keyNote: m.cloudMachines_agent37_form_apiKey_note,
+            sizeLabel: m.cloudMachines_agent37_form_size_label(),
+            privacy: m.cloudMachines_agent37_form_privacy,
           }
-        : e2bCopy;
+        : northflank
+          ? {
+              ...northflankTokenCopy,
+              ariaLabel: m.cloudMachines_northflank_form_ariaLabel(),
+              intro: m.cloudMachines_northflank_form_intro,
+              keyPlaceholder: m.cloudMachines_northflank_form_token_placeholder(),
+              keyNote: m.cloudMachines_northflank_form_token_note,
+              sizeLabel: m.cloudMachines_northflank_form_size_label(),
+              sizeUnknown: m.cloudMachines_northflank_form_sizeUnknown(),
+              privacy: m.cloudMachines_northflank_form_privacy,
+            }
+          : e2bCopy;
   // The form edits one entry (or one new entry) for its whole life.
   const formKey = untrack(() => entry?.id ?? NEW_CLOUD_ENTRY);
   const configureKey = cloudConfigureKey(formKey);
@@ -219,7 +232,7 @@
       ? m.cloudMachines_agent37_form_type_vm_note()
       : m.cloudMachines_agent37_form_type_default_note(),
   );
-  let size = $state<string>(untrack(() => provider?.size ?? DEFAULT_CLOUD_MACHINE_SIZE));
+  let size = $state<string>(untrack(() => provider?.size ?? defaultCloudMachineSize(kind)));
   // The disk of new machines, only for a kind the backend reports a disk setting for.
   const diskSettings$ = selectCloudDiskSettings();
   const diskSetting = $derived($diskSettings$[kind] ?? null);
@@ -286,7 +299,7 @@
     const tested = validated?.sizes;
     if (tested) untrack(() => (testedSizes = tested));
   });
-  // Agent37's and Vercel's sizes never depend on the key, so a new entry shows them before a test.
+  // Agent37's, Vercel's and NoMac's sizes never depend on the key, so a new entry shows them before a test.
   const sizes = $derived<readonly CloudMachineSizeInfo[]>(
     testedSizes ??
       (provider?.sizes.length
@@ -295,7 +308,9 @@
           ? AGENT37_SIZES
           : vercel
             ? VERCEL_SIZES
-            : []),
+            : nomac
+              ? NOMAC_SIZES
+              : []),
   );
   const keyRequired = $derived(!provider && !apiKey.trim() && !apiKeyFrom);
   // The project's region: from the last test, else the saved entry.
