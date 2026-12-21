@@ -436,7 +436,7 @@ export function parseCloudMachineState(value: unknown): CloudMachineState | null
     sandboxId: value.sandboxId,
     state: value.state,
     template: text(value.template) ? value.template : '',
-    size: text(value.size) ? value.size : DEFAULT_CLOUD_MACHINE_SIZE,
+    size: text(value.size) ? value.size : defaultCloudMachineSize(value.provider),
     startedBy: {
       principalId: text(startedBy.principalId) ? startedBy.principalId : '',
       displayName: text(startedBy.displayName) ? startedBy.displayName : null,

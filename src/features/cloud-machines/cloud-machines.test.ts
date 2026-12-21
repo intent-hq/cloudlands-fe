@@ -905,6 +905,8 @@ describe('NoMac entries', () => {
   it('reads a NoMac entry without a size on its one size', () => {
     const { size: _size, ...rest } = NOMAC_ENTRY;
     expect(parseCloudMachineProvider(rest)?.size).toBe('6x10');
+    const { size: _machineSize, ...cloud } = NOMAC_SANDBOXES[0]!.cloud!;
+    expect(parseRemoteMachine({ ...NOMAC_SANDBOXES[0], cloud })?.cloud?.size).toBe('6x10');
   });
 
   it('lists a NoMac entry in Start On by its name', () => {
@@ -928,18 +930,23 @@ describe('NoMac entries', () => {
     const nomac = { provider: 'nomac' as const, retryable: false };
     const unavailable = (reason: string) =>
       cloudErrorText({ code: 'cloud-machine-unavailable', reason, ...nomac }).description;
-    expect(unavailable('key-rejected')).toBe(m.cloudMachines_nomac_error_keyRejected_description());
-    expect(unavailable('no-capacity')).toBe(m.cloudMachines_nomac_error_noCapacity_description());
-    expect(unavailable('template-missing')).toBe(
-      m.cloudMachines_nomac_error_releaseMissing_description(),
-    );
-    expect(unavailable('sandbox-lost')).toBe(m.cloudMachines_nomac_error_driveLost_description());
-    expect(cloudErrorText({ code: 'cloud-quota', limit: 'plan', ...nomac }).description).toBe(
-      m.cloudMachines_nomac_error_quotaPlan_description(),
-    );
-    expect(
-      cloudErrorText({ code: 'cloud-quota', limit: 'concurrency', ...nomac }).description,
-    ).toBe(m.cloudMachines_nomac_error_quotaConcurrency_description());
+    const byReason: [string, string][] = [
+      ['not-configured', m.cloudMachines_nomac_error_notConfigured_description()],
+      ['key-rejected', m.cloudMachines_nomac_error_keyRejected_description()],
+      ['permission-denied', m.cloudMachines_nomac_error_permissionDenied_description()],
+      ['no-capacity', m.cloudMachines_nomac_error_noCapacity_description()],
+      ['template-missing', m.cloudMachines_nomac_error_releaseMissing_description()],
+      ['sandbox-lost', m.cloudMachines_nomac_error_driveLost_description()],
+      ['bootstrap-failed', m.cloudMachines_nomac_error_bootstrapFailed_description()],
+      ['api-error', m.cloudMachines_nomac_error_apiError_description()],
+      ['something-new', m.cloudMachines_nomac_error_apiError_description()],
+    ];
+    for (const [reason, description] of byReason) expect(unavailable(reason)).toBe(description);
+    const quota = (limit: 'plan' | 'rate' | 'concurrency') =>
+      cloudErrorText({ code: 'cloud-quota', limit, ...nomac }).description;
+    expect(quota('plan')).toBe(m.cloudMachines_nomac_error_quotaPlan_description());
+    expect(quota('rate')).toBe(m.cloudMachines_nomac_error_quotaRate_description());
+    expect(quota('concurrency')).toBe(m.cloudMachines_nomac_error_quotaConcurrency_description());
     for (const reason of ['key-rejected', 'permission-denied', 'no-capacity', 'api-error']) {
       const text = cloudErrorText(
         { code: 'cloud-machine-unavailable', reason, retryable: false },

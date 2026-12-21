@@ -1,5 +1,5 @@
 <!--
-  Settings → one E2B, Northflank, Agent37 or Vercel entry; the meta line names its provider. Before setup it holds the inline setup form; after,
+  Settings → one E2B, Northflank, Agent37, Vercel or NoMac entry; the meta line names its provider. Before setup it holds the inline setup form; after,
   it names the template and size, and the counts of its live sandboxes; the row
   opens their list (collapsed by default, kept per entry for the session). With named entries (Nodes), the name renames in place. Editing reopens
   the form; Remove deletes the entry's key and every sandbox it started.
