@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.490.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.489.1...v2.490.0) (2026-12-21)
+
+
+### 🚀 Features
+
+* **cloud-machines:** add NoMac as a cloud machine provider ([#6112](https://github.com/intent-hq/cloudlands-fe/issues/6112)) ([46b30a9](https://github.com/intent-hq/cloudlands-fe/commit/46b30a97488ed9e5506204d4ba59159f2e21f6e0))
+
 ## [2.489.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.489.0...v2.489.1) (2026-12-21)
 
 
