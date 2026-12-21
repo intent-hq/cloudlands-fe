@@ -110,7 +110,7 @@ describe('script tab machine runs', () => {
     expect(container.querySelector('[data-machine-run-output]')).toBeNull();
 
     await openMenu();
-    const backend = await screen.findByRole('menuitemradio', { name: 'This backend' });
+    const backend = await screen.findByRole('menuitemradio', { name: 'This host' });
     expect(backend.getAttribute('aria-checked')).toBe('true');
     await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Mac Studio' }));
 
@@ -134,7 +134,7 @@ describe('script tab machine runs', () => {
         'aria-checked',
       ),
     ).toBe('true');
-    await fireEvent.click(screen.getByRole('menuitemradio', { name: 'This backend' }));
+    await fireEvent.click(screen.getByRole('menuitemradio', { name: 'This host' }));
     expect(dispatch).toHaveBeenCalledWith(setScriptTabRun('layout-1', 'dev', null));
   });
 
@@ -186,6 +186,6 @@ describe('script tab machine runs', () => {
     expect(container.querySelector('[data-machine-run-output]')).toBeNull();
     await openMenu();
     await screen.findByRole('menuitem', { name: 'Delete script' });
-    expect(screen.queryByRole('menuitemradio', { name: 'This backend' })).toBeNull();
+    expect(screen.queryByRole('menuitemradio', { name: 'This host' })).toBeNull();
   });
 });

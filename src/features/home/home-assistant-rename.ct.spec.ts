@@ -176,7 +176,7 @@ test('Assistant title keeps failed edits for retry and restores the saved title'
     sidebar.getByRole('option', { name: 'Plan the next release', exact: true }),
   ).toBeVisible();
   await expect(component.getByRole('alert')).toContainText(
-    'Could not rename this thread. Try again.',
+    "Couldn't rename this thread. Try again.",
   );
   await component.getByRole('textbox', { name: 'Message', exact: true }).click();
   expect(await page.evaluate(() => window.__homeAssistantRename!.calls)).toHaveLength(1);

@@ -846,7 +846,7 @@ describe('WSS pinned transport (fingerprint + bearer token)', () => {
           token: TOKEN,
           tcAddress: null,
         }),
-      ).rejects.toThrow(missingMethod);
+      ).rejects.toThrow('too old to connect');
       expect(requests).toEqual(
         missingMethod === 'client.hello' ? ['client.hello'] : ['client.hello', 'principal.me'],
       );

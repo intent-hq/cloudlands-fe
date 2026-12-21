@@ -84,7 +84,7 @@ describe('remoteSlashCopy', () => {
       ready: true,
     });
     expect(copy.unavailableTitle?.('deploy')).toBe(
-      "/deploy isn't on Mac Studio. Add it to ~/.agents/skills or ~/.claude/skills there, or run this agent on the backend.",
+      "/deploy isn't on Mac Studio. Add it to ~/.agents/skills or ~/.claude/skills there, or run this agent on the host.",
     );
     expect(copy.unavailableTitle?.('review')).toBeUndefined();
   });

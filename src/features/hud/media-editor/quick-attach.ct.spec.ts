@@ -165,7 +165,7 @@ for (const kind of ['screenshot', 'recording'] as const) {
     const attach = fixture.locator('[data-attach]');
     await attach.click();
     await expect(fixture.getByRole('alert')).toHaveText(
-      'Could not close the editor. Try Attach again.',
+      "Couldn't close the editor. Try Attach again.",
     );
     await expect(attach).toBeEnabled();
     await expect(fixture).toHaveAttribute('data-dirty', 'false');

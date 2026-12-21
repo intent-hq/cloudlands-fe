@@ -192,7 +192,7 @@ test.describe('install approval dialog', () => {
     await expect(dialog.locator('[data-intent-app-choose-folder]')).toHaveCount(0);
     await expect(dialog.getByRole('checkbox', { name: /~\/Notes/ })).toBeChecked();
     await expect(
-      dialog.getByText('You can choose folders only for apps on this computer.'),
+      dialog.getByText('You can choose folders only for apps on this machine.'),
     ).toHaveCount(1);
     await capture(page, 'approve-remote');
   });

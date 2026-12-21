@@ -58,6 +58,18 @@ workspaces, assistant, PR, Machines (Hosts and Runners).
   ✓ Use the shared menu; extend the shared one if needed.
 - ✗ One screen says "Project" where the app says "Workspace".
   ✓ Use the existing name; rename only on purpose, everywhere at once.
+- ✗ "Update the CLI on the daemon host", "this backend", "this computer".
+  ✓ "Update it on the host", "this host", "this machine".
+
+Machine words:
+
+- **Machine**: any computer that runs Intent. Use it when the role does not matter
+  ("This machine", "Can't reach {machine}", "Settings → Machines").
+- **Host**: a machine in its role as the Intent you are connected to. It owns workspaces
+  and agents ("Switch host", "Update Intent on the host").
+- **Runner**: a machine in its role as a place where a host runs extra agents.
+- Never say "backend", "daemon", "intentd" or "computer" for a machine in user-facing
+  copy. Keep `intentd` only in shell commands the user types.
 
 Check: _Could a user tell which part is new? Would the team call it this?_
 

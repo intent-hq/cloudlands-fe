@@ -64,7 +64,7 @@ for (const updateKind of ['quit', 'release-notes'] as const) {
       const component = await mount(ModalStackingHarness, {
         props: { updateKind, protocolOpen: first === 'protocol', updateOpen: first === 'update' },
       });
-      const protocol = page.getByRole('dialog', { name: 'Protocol version differs', exact: true });
+      const protocol = page.getByRole('dialog', { name: 'Different Intent version', exact: true });
       const update =
         updateKind === 'quit'
           ? page.getByRole('alertdialog')
@@ -185,7 +185,7 @@ test('standalone protocol notice supports native dismissal and open-local callba
   };
   const component = await mount(ProtocolMismatchModal, { props });
   await ownsFocus(page.getByRole('dialog'));
-  await page.getByRole('button', { name: 'Open this computer', exact: true }).click();
+  await page.getByRole('button', { name: 'Open this machine', exact: true }).click();
   await expect.poll(() => openedLocal).toBe(1);
   expect(continued).toBe(0);
   await expect(page.getByRole('dialog')).toBeVisible();

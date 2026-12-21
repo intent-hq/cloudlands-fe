@@ -664,7 +664,7 @@ describe('Intent apps library in main', () => {
         ok: true,
         result: { app: { id: 'side-by-side' }, uploadId: 'upload-remote' },
       });
-      // This computer cannot use the remote machine's upload.
+      // This machine cannot use the remote machine's upload.
       expect(await invoke('intent-apps:install', { uploadId: 'upload-remote' })).toMatchObject({
         ok: false,
         error: { code: 'upload-invalid' },
