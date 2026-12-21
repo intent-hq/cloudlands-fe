@@ -91,9 +91,9 @@ describe('formatWorkspaceCreateErrorToast', () => {
 });
 
 describe('formatWorkspaceCreateErrorToast on an Intent cloud tenant', () => {
-  const noHome = Object.assign(
-    new Error('a repository workspace runs only on a machine for an Intent cloud tenant'),
-    { data: { code: 'cloud-managed', detail: 'a repository workspace runs only on a machine' } },
+  const cloudRefusal = Object.assign(
+    new Error('this clone URL is not allowed for an Intent cloud tenant'),
+    { data: { code: 'cloud-managed' } },
   );
   const noMachine = Object.assign(new Error('placement unavailable'), {
     data: { code: 'placement-unavailable', reason: 'no-agent-machine' },
@@ -104,8 +104,14 @@ describe('formatWorkspaceCreateErrorToast on an Intent cloud tenant', () => {
   };
 
   it('explains that a repository workspace needs a machine or sandbox', () => {
-    expect(formatWorkspaceCreateErrorToast(noHome, { cloudTenant: true })).toEqual(expected);
     expect(formatWorkspaceCreateErrorToast(noMachine, { cloudTenant: true })).toEqual(expected);
+  });
+
+  it('keeps the daemon message for other cloud refusals, which a machine does not fix', () => {
+    expect(formatWorkspaceCreateErrorToast(cloudRefusal, { cloudTenant: true })).toEqual({
+      title: m.workspace_compactInitializer_createFailed_error(),
+      description: 'this clone URL is not allowed for an Intent cloud tenant',
+    });
   });
 
   it('reads the code and reason a create result carries apart from its message', () => {

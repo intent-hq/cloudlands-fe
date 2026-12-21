@@ -35,17 +35,15 @@ function errorData(error: unknown): { code?: unknown; reason?: unknown } | null 
 
 /**
  * A cloud tenant runs repository workspaces only on a machine or sandbox
- * home (PROTOCOL `09-error-codes.md`, "Cloud tenant refusals"): the create
- * is refused `cloud-managed`, or, on the server, fails first with
- * `placement-unavailable` reason `no-agent-machine`.
+ * home (PROTOCOL `09-error-codes.md`, "Cloud tenant refusals"): with no
+ * machine, the server fails the create with `placement-unavailable` reason
+ * `no-agent-machine`. Other `cloud-managed` refusals (a clone URL the cloud
+ * does not allow) keep the daemon's own message.
  */
 export function cloudTenantNeedsMachine(
   data: { code?: unknown; reason?: unknown } | null | undefined,
 ): boolean {
-  return (
-    data?.code === 'cloud-managed' ||
-    (data?.code === 'placement-unavailable' && data.reason === 'no-agent-machine')
-  );
+  return data?.code === 'placement-unavailable' && data.reason === 'no-agent-machine';
 }
 
 export function formatWorkspaceCreateErrorToast(
