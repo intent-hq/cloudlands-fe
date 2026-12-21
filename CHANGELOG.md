@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.491.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.491.0...v2.491.1) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* **terminal:** replay terminal output missed while closed or reconnecting ([#6121](https://github.com/intent-hq/cloudlands-fe/issues/6121)) ([88f1ef8](https://github.com/intent-hq/cloudlands-fe/commit/88f1ef8d64529c93ba4b31d0b1f766bd53be5e0e))
+
 ## [2.491.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.490.3...v2.491.0) (2026-12-21)
 
 
