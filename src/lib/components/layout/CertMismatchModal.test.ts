@@ -43,7 +43,7 @@ describe('CertMismatchModal', () => {
     const CertMismatchModal = (await import('./CertMismatchModal.svelte')).default;
     render(CertMismatchModal, { props: { event, onOpenLocal, onForget, onDismiss } });
 
-    await fireEvent.click(screen.getByText('Open this computer'));
+    await fireEvent.click(screen.getByText('Open this machine'));
     expect(onOpenLocal).toHaveBeenCalledOnce();
 
     await fireEvent.click(screen.getByText('Forget & re-pair'));

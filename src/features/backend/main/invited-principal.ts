@@ -141,7 +141,6 @@ export class BackendCompatibilityError extends JsonRpcError {
     super({
       code: rpcError?.rpcCode ?? -32000,
       message: m.modals_connect_identityMethodUnavailable_error({
-        method,
         backendVersion: backendVersion ?? m.modals_connect_unknownVersion_label(),
         bundledVersion: bundledVersion ?? m.modals_connect_unknownVersion_label(),
       }),

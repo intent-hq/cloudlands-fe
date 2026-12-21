@@ -75,7 +75,7 @@ function seed(daemonMode: DaemonMode | undefined, order: MachineOrderRow[]) {
   );
 }
 
-/** An orchestrator's list never has a "This computer" row. */
+/** An orchestrator's list never has a "This machine" row. */
 const ORCHESTRATOR_ORDER: MachineOrderRow[] = [
   { kind: 'machine', nodeId: 'd-pc', name: 'Gaming PC' },
   { kind: 'machine', nodeId: 'd-mac', name: 'Mac Studio' },

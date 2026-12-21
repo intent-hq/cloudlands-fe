@@ -211,7 +211,7 @@ for (const state of ['auth-rejected', 'guest-offline']) {
     await expect.poll(() => hitTest(recovery)).toBe(true);
     await recovery.click();
     const child = page.getByRole('dialog', {
-      name: state === 'auth-rejected' ? 'Connect to another intentd' : 'Leave this host?',
+      name: state === 'auth-rejected' ? 'Connect to another host' : 'Leave this host?',
       exact: true,
     });
     await expect(child).toBeVisible();

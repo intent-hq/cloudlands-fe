@@ -1182,7 +1182,7 @@ describe('connectionsSaga', () => {
       run.channel.put(action);
       await expect(action.promise).resolves.toEqual(result);
       expect(notify.error).toHaveBeenCalledTimes(1);
-      expect(notify.error).toHaveBeenCalledWith('Backend update failed', undefined);
+      expect(notify.error).toHaveBeenCalledWith('Host update failed', undefined);
 
       run.task.cancel();
       await run.task.toPromise();
@@ -1203,7 +1203,7 @@ describe('connectionsSaga', () => {
     const action = updateBackendRequested('remote-1');
     run.channel.put(action);
     await expect(action.promise).resolves.toEqual(result);
-    expect(notify.error).toHaveBeenCalledWith('Backend update failed', {
+    expect(notify.error).toHaveBeenCalledWith('Host update failed', {
       description: 'daemon is not sitter-supervised',
     });
 
@@ -1585,7 +1585,7 @@ describe('connectionsSaga', () => {
       changed([localExternal], [LOCAL.id], '0.10.0', LOCAL.id);
       await vi.waitFor(() => expect(notify.warning).toHaveBeenCalledTimes(1));
       const [, options] = notify.warning.mock.calls[0]!;
-      expect(String(options.description)).toContain('This computer');
+      expect(String(options.description)).toContain('This machine');
       expect(String(options.description)).toContain('v0.9.0');
       expect(String(options.description)).toContain('v0.10.0');
       expect(options.id).toBe(`connections-daemon-behind-${LOCAL.id}`);
@@ -1615,7 +1615,7 @@ describe('connectionsSaga', () => {
       changed([localExternal], [LOCAL.id], '0.10.0', LOCAL.id);
       await vi.waitFor(() => expect(notify.warning).toHaveBeenCalledTimes(1));
       const [, options] = notify.warning.mock.calls[0]!;
-      expect(String(options.description)).toContain('This computer');
+      expect(String(options.description)).toContain('This machine');
       expect(String(options.description)).not.toContain('persisted-fallback-label');
 
       run.task.cancel();

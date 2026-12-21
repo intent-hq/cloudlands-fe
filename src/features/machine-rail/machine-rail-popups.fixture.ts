@@ -33,7 +33,7 @@ export function createMachineRailPopupsFixture() {
   appStore.dispatch(
     connectionsListReceived({
       connections: [
-        connection(LOCAL_CONNECTION_ID, 'This computer', true),
+        connection(LOCAL_CONNECTION_ID, 'This machine', true),
         connection('remote-b', 'Build server'),
         connection('candidate-c', 'Lab runner'),
       ],

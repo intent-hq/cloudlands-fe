@@ -1,6 +1,6 @@
 /**
  * Start On and the backend's own local runner (PROTOCOL `methods/nodes.md` →
- * "Local runners"): the runner is part of "This computer", so it is never a
+ * "Local runners"): the runner is part of "This machine", so it is never a
  * choice, even though it stays a machine row for the agents that run on it.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
