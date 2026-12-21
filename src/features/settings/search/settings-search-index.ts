@@ -92,11 +92,6 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_sidebar_devices_label(),
   },
   {
-    id: 'git-workspace',
-    tab: 'devices',
-    title: () => m.settings_section_gitAndShell(),
-  },
-  {
     id: 'mobile',
     tab: 'mobile',
     title: () => m.settings_sidebar_mobile_label(),
@@ -121,6 +116,11 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     id: 'github-link-action',
     tab: 'app-behavior',
     title: () => m.settings_links_section_title(),
+  },
+  {
+    id: 'git-workspace',
+    tab: 'app-behavior',
+    title: () => m.settings_section_gitAndShell(),
   },
   {
     id: 'notifications',

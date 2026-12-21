@@ -30,7 +30,7 @@
     part = 'machine',
     shellAdditions,
   }: {
-    /** `machine`: Git and Shell (Machines tab). `storage`: archiving and the worktrees folder (Storage tab). */
+    /** `machine`: Git and Shell (General tab). `storage`: archiving and the worktrees folder (Storage tab). */
     part?: 'machine' | 'storage';
     shellAdditions?: Snippet;
   } = $props();

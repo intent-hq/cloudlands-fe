@@ -33,8 +33,7 @@ const SETTINGS_PAGES = {
     get label() {
       return m.settings_sidebar_devices_label();
     },
-    searchText:
-      'hosts runners machines nodes orchestrator devices remote backend sync git shell terminal',
+    searchText: 'hosts runners machines nodes orchestrator devices remote backend sync',
   },
   mobile: {
     get label() {
@@ -58,7 +57,8 @@ const SETTINGS_PAGES = {
     get label() {
       return m.settings_sidebar_appBehavior_label();
     },
-    searchText: 'general app behavior notifications updates licenses open in github links',
+    searchText:
+      'general app behavior notifications updates licenses open in github links git shell terminal',
   },
   performance: {
     get label() {

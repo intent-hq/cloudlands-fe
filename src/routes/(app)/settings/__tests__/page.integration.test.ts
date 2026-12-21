@@ -515,13 +515,13 @@ describe('settings tab route and focus behavior', () => {
   });
 
   it('renders route content through the integrated settings page and sidebar', async () => {
-    const { container } = renderSettings('/settings?tab=devices');
+    const { container } = renderSettings('/settings?tab=app-behavior');
     const settingsPage = container.querySelector('[data-slot="settings-page"]');
 
     expect(settingsPage).not.toBeNull();
     expect(settingsPage?.querySelector('[data-settings-git-workspace]')).not.toBeNull();
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Machines' }).getAttribute('aria-current')).toBe(
+      expect(screen.getByRole('button', { name: 'General' }).getAttribute('aria-current')).toBe(
         'page',
       ),
     );
@@ -533,7 +533,7 @@ describe('settings tab route and focus behavior', () => {
     ['agents', 'Instructions', 'page'],
     ['setup', 'Storage', 'page'],
     ['tools', 'Storage', 'page'],
-    ['git-workspace', 'Machines', 'page'],
+    ['git-workspace', 'General', 'page'],
     ['fonts-colors', 'Appearance', 'page'],
     ['notifications', 'General', 'page'],
     ['general', 'Appearance', 'page'],
