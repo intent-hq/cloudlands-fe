@@ -115,7 +115,7 @@ for (const file of collectSettingsComponents()) {
 
 describe('Settings hash → tab mapping', () => {
   it('collects highlight ids from the page and the components it renders', () => {
-    for (const id of ['machine-rail', 'notch-dock', 'mcp-servers', 'collaboration-workspaces']) {
+    for (const id of ['sidebar-icons', 'notch-dock', 'mcp-servers', 'collaboration-workspaces']) {
       expect(highlightIds.has(id), id).toBe(true);
     }
   });

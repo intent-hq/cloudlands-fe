@@ -33,7 +33,8 @@ const SETTINGS_PAGES = {
     get label() {
       return m.settings_sidebar_devices_label();
     },
-    searchText: 'hosts runners machines nodes orchestrator devices remote backend sync',
+    searchText:
+      'hosts runners machines nodes orchestrator devices remote backend sync git shell terminal',
   },
   mobile: {
     get label() {
@@ -78,17 +79,12 @@ const SETTINGS_PAGES = {
     },
     searchText: 'passkeys webauthn security keys browser sign in device pin',
   },
-  setup: {
-    get label() {
-      return m.settings_sidebar_setup_label();
-    },
-    searchText: 'workspace setup git shell terminal',
-  },
   storage: {
     get label() {
       return m.settings_sidebar_storage_label();
     },
-    searchText: 'storage disk space cleanup cache build artifacts temporary workspaces',
+    searchText:
+      'storage disk space cleanup cache build artifacts temporary workspaces archiving worktrees',
   },
   advanced: {
     get label() {

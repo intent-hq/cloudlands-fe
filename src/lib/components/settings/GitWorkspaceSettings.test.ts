@@ -414,7 +414,7 @@ describe('GitWorkspaceSettings — path picker fields (PathSettingField)', () =>
 
   it('worktrees location: confirm-OK opens the directory picker and writes the picked path', async () => {
     mocks.mockSettingsList.mockResolvedValue([...baseSettings]);
-    render(GitWorkspaceSettings);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     const browse = await waitFor(() => screen.getByRole('button', { name: 'Choose folder' }));
     await fireEvent.click(browse);
@@ -434,7 +434,7 @@ describe('GitWorkspaceSettings — path picker fields (PathSettingField)', () =>
 
   it('worktrees location: confirm-Cancel opens no picker and writes nothing', async () => {
     mocks.mockSettingsList.mockResolvedValue([...baseSettings]);
-    render(GitWorkspaceSettings);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     const browse = await waitFor(() => screen.getByRole('button', { name: 'Choose folder' }));
     await fireEvent.click(browse);
@@ -449,7 +449,7 @@ describe('GitWorkspaceSettings — path picker fields (PathSettingField)', () =>
     mocks.mockSettingsList.mockResolvedValue(
       withValues({ 'workspace.worktreesLocation': '/data/worktrees' }),
     );
-    render(GitWorkspaceSettings);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     const worktreesInput = await waitFor(() => screen.getByLabelText('Worktrees Location'));
     const clearWorktrees = within(worktreesInput.parentElement!).getByRole('button', {

@@ -1,6 +1,10 @@
 <script lang="ts">
   import Fa from 'svelte-fa';
-  import { SettingsFieldRow } from '$lib/components/patterns/settings';
+  import {
+    SettingsForm,
+    defineSettings,
+    defineSettingsCustomControls,
+  } from '$lib/components/patterns/settings';
   import * as ToggleGroup from '$lib/components/ui/toggle-group';
   import {
     HIDEABLE_TAB_IDS,
@@ -22,12 +26,27 @@
       if (hidden !== $hidden$.includes(id)) appStore.dispatch(setSidebarTabHidden(id, hidden));
     }
   }
+
+  const schema = $derived(
+    defineSettings({
+      sections: [
+        {
+          id: 'sidebar-icons',
+          title: m.settings_sidebarIcons_label(),
+          entries: [
+            {
+              kind: 'custom',
+              id: 'workspace-navigation',
+              label: m.settings_sidebarIcons_label(),
+            },
+          ],
+        },
+      ],
+    }),
+  );
 </script>
 
-<SettingsFieldRow
-  id="settings-workspaceNavigation-label-field"
-  label={m.settings_sidebarIcons_label()}
->
+{#snippet iconToggles()}
   <ToggleGroup.Root
     variant="outline"
     type="multiple"
@@ -47,4 +66,11 @@
       </ToggleGroup.Item>
     {/each}
   </ToggleGroup.Root>
-</SettingsFieldRow>
+{/snippet}
+
+<SettingsForm
+  {schema}
+  embedded
+  compact={false}
+  custom={defineSettingsCustomControls({ 'workspace-navigation': iconToggles })}
+/>

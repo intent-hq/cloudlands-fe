@@ -113,7 +113,7 @@ describe('B2 caller metadata regression', () => {
       switch: [
         'src/features/remote-machines/MachineStrategyPicker.svelte',
         'src/features/settings/sections/AnimationsSettingsSection.svelte',
-        'src/features/settings/sections/UpdatesSettingsSection.svelte',
+        'src/features/settings/sections/UpdateStatisticsSettingsSection.svelte',
         'src/lib/component-catalog/ChatPolishGeometryControls.svelte',
         'src/lib/component-catalog/renderers/BasicCatalogPreview.svelte',
         'src/lib/component-catalog/renderers/FieldPreviewCell.svelte',
@@ -134,6 +134,7 @@ describe('B2 caller metadata regression', () => {
       ],
       'toggle-group': [
         'src/features/hud/media-editor/recording/DockRecordingSendOptions.svelte',
+        'src/features/settings/WorkspaceNavigationSettings.svelte',
         'src/features/settings/sections/AppearanceSettingsSection.svelte',
         'src/features/settings/sections/FontSettingsSection.svelte',
         'src/lib/component-catalog/CatalogControls.svelte',

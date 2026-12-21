@@ -3,7 +3,7 @@
   import ColorThemeSettings from '$lib/components/settings/ColorThemeSettings.svelte';
   import ChatAppearanceSettings from '$lib/components/settings/ChatAppearanceSettings.svelte';
   import MenuBarAutoHideSettings from '$lib/components/settings/MenuBarAutoHideSettings.svelte';
-  import WorkspaceNavigationSettings from '$lib/components/settings/WorkspaceNavigationSettings.svelte';
+  import WorkspaceNavigationSettings from '$features/settings/WorkspaceNavigationSettings.svelte';
   import { keepToggleSelected } from '$lib/components/settings/utils/keep-toggle-selected';
   import { highlightTarget } from '$lib/components/ui/highlight/highlight-target';
   import * as ToggleGroup from '$lib/components/ui/toggle-group';
