@@ -1,4 +1,5 @@
 // @vitest-environment node
+// @verify-changed-triggers: test/*.spec.ts, playwright.config.ts, playwright.manual.config.ts
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
