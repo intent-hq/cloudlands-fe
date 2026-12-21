@@ -29,6 +29,14 @@ const pendingListPages = new Map<string, () => void>();
 const failListPages = new Map<string, number>();
 // Answer the next N `ws.list` reads of a token with the daemon's StoreBusy error.
 const busyListPages = new Map<string, number>();
+// Scripted outcomes for the next `ws.list` reads of a token, in order.
+const scriptedListPages = new Map<string, Array<'busy' | 'fail'>>();
+const storeBusyError = () =>
+  Object.assign(new Error('store busy: workspace list reads are at capacity'), {
+    code: 'INTERNAL_ERROR',
+    rpcCode: -32603,
+  });
+let randomSpy: { mockRestore: () => void } | undefined;
 // A `slow` page never answers: it fails only at its request timeout
 // (the transport's 30 s default unless the caller passes `timeoutMs`).
 const listRequestOptions: Array<{ timeoutMs?: number } | undefined> = [];
@@ -58,15 +66,13 @@ vi.mock('./backend-transport', async () =>
       if (method === 'ws.list') {
         const token = String((params as { nextToken?: unknown } | undefined)?.nextToken ?? '');
         listRequestOptions.push(options);
+        const scripted = scriptedListPages.get(token)?.shift();
+        if (scripted === 'busy') return Promise.reject(storeBusyError());
+        if (scripted === 'fail') return Promise.reject(new Error('page read failed'));
         const busy = busyListPages.get(token) ?? 0;
         if (busy > 0) {
           busyListPages.set(token, busy - 1);
-          return Promise.reject(
-            Object.assign(new Error('store busy: workspace list reads are at capacity'), {
-              code: 'INTERNAL_ERROR',
-              rpcCode: -32603,
-            }),
-          );
+          return Promise.reject(storeBusyError());
         }
         if (listPages.get(token) === 'slow') {
           return new Promise((_, reject) => {
@@ -139,6 +145,9 @@ afterEach(() => {
   pendingListPages.clear();
   failListPages.clear();
   busyListPages.clear();
+  scriptedListPages.clear();
+  randomSpy?.mockRestore();
+  randomSpy = undefined;
   listRequestOptions.length = 0;
   vi.useRealTimers();
   vi.clearAllMocks();
@@ -979,8 +988,14 @@ describe('paged snapshots (§6.9 boundedReads)', () => {
     dispose();
   });
 
+  // Midpoint jitter: busy waits are exactly 1 s, 2 s, 4 s, ...
+  const fixJitter = () => {
+    randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  };
+
   it('backs off on a busy daemon and resumes the same page without resubscribing', async () => {
     vi.useFakeTimers();
+    fixJitter();
     listPages.set('n1', { rows: [{ id: 'b' }], nextToken: 'n2' });
     listPages.set('n2', { rows: [{ id: 'c' }], nextToken: null });
     busyListPages.set('n2', 4);
@@ -998,6 +1013,46 @@ describe('paged snapshots (§6.9 boundedReads)', () => {
     expect(lastValues(handler)).toEqual(['a', 'b', 'c']);
     expect(requestCalls.filter((c) => c.method === 'ws.subscribe')).toHaveLength(1);
     expect(requestCalls.filter((c) => c.method === 'ws.unsubscribe')).toHaveLength(0);
+    dispose();
+  });
+
+  it('counts only ordinary failures toward the page tries when mixed with busy replies', async () => {
+    vi.useFakeTimers();
+    fixJitter();
+    listPages.set('n1', { rows: [{ id: 'b' }], nextToken: null });
+    scriptedListPages.set('n1', ['busy', 'fail', 'busy', 'fail', 'fail']);
+    const handler = vi.fn();
+    const dispose = createDeltaSubscription<Row>({ channel: PAGED, getId, normalize, handler });
+    await vi.advanceTimersByTimeAsync(0);
+    snapshotWithToken();
+    // busy (1 s) → fail (250 ms) → busy (2 s) → fail (500 ms) → fail: 3 failures.
+    await vi.advanceTimersByTimeAsync(3_800);
+    expect(listReadTokens()).toEqual(['n1', 'n1', 'n1', 'n1', 'n1']);
+    expect(requestCalls.filter((c) => c.method === 'ws.subscribe')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(requestCalls.filter((c) => c.method === 'ws.subscribe')).toHaveLength(2);
+    dispose();
+  });
+
+  it('drops a busy page chain when a newer snapshot lands during its wait', async () => {
+    vi.useFakeTimers();
+    fixJitter();
+    busyListPages.set('n1', 1);
+    listPages.set('n1', { rows: [{ id: 'stale' }], nextToken: null });
+    const handler = vi.fn();
+    const dispose = createDeltaSubscription<Row>({ channel: PAGED, getId, normalize, handler });
+    await vi.advanceTimersByTimeAsync(0);
+    snapshotWithToken();
+    await vi.advanceTimersByTimeAsync(500);
+    push('subscription.push', {
+      subscriptionId: 'chan-1',
+      kind: 'snapshot',
+      seq: 3,
+      snapshot: [{ id: 'z' }],
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(listReadTokens()).toEqual(['n1']);
+    expect(lastValues(handler)).toEqual(['z']);
     dispose();
   });
 

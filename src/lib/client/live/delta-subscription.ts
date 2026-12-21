@@ -651,8 +651,14 @@ export function createDeltaSubscription<T>(config: DeltaSubscriptionConfig<T>): 
           const busy = outcome.busy;
           // A busy daemon did no work: wait longer each time and ask for the
           // same page again, without using up its tries (intent-hq/intent#11812).
+          if (busy && busyReplies === 0) {
+            logger.warn(
+              `${continuation.method} continuation page refused: daemon busy; backing off on the same page`,
+            );
+          }
+          // Jitter keeps windows refused together from retrying in lockstep.
           const delay = busy
-            ? retryDelayMs(busyReplies++)
+            ? retryDelayMs(busyReplies++) * (0.8 + 0.4 * Math.random())
             : CONTINUATION_RETRY_BASE_MS * 2 ** attempt;
           if (!busy) attempt += 1;
           if (attempt >= CONTINUATION_PAGE_ATTEMPTS) break;

@@ -60,7 +60,9 @@ export function isDaemonErrorResponse(error: unknown): boolean {
 /**
  * Whether the daemon refused a request because its store is at capacity
  * (`StoreBusy`, `-32603 "store busy: ..."`). The request did no work, so the
- * caller should wait and send it again rather than start over.
+ * caller should wait and send it again rather than start over. The daemon
+ * sends no structured kind for it, so this matches the message prefix of
+ * intentd's `Error::StoreBusy` (intent-core/src/error.rs).
  */
 export function isStoreBusyError(error: unknown): boolean {
   if (!isDaemonErrorResponse(error)) return false;
