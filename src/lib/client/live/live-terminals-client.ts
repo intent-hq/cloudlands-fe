@@ -253,17 +253,22 @@ export class LiveTerminalsClient implements TerminalsClient {
     // positional gap is filled from an uncapped `terminal.getBuffer`, and live
     // output is held until that write lands. A caller-owned cursor carries the
     // position across subscriptions, so each new one replays only unseen bytes.
-    const decoder = new TextDecoder();
     const cursor: TerminalOutputCursor = options?.cursor ?? {};
     if (cursor.terminalId !== terminalId) {
       cursor.terminalId = terminalId;
       cursor.bootId = undefined;
       cursor.next = undefined;
+      cursor.decoder = undefined;
+      cursor.restored = false;
     }
+    // Lives on the cursor: `next` already counts a character's leading bytes,
+    // so its decoder must carry them into the next subscription.
+    const decoder = (cursor.decoder ??= new TextDecoder());
     const replayOnSubscribe = options?.cursor !== undefined && handlers.onData !== undefined;
     let recovering = false;
     let recoverAgain = false;
-    let held: OutputRange[] = [];
+    // Unpositioned chunks (older daemon) are held as raw bytes.
+    let held: Array<OutputRange | Uint8Array> = [];
     let heldExit: (() => void) | undefined;
 
     const emitBytes = (bytes: Uint8Array) => {
@@ -289,14 +294,19 @@ export class LiveTerminalsClient implements TerminalsClient {
       return true;
     };
 
-    const fetchSnapshot = async (): Promise<OutputRange | null> => {
+    /** `range` when the reply carries cursor fields, else only its raw `bytes`. */
+    const fetchSnapshot = async (): Promise<{
+      range: OutputRange | null;
+      bytes: Uint8Array;
+    } | null> => {
       try {
         const result = await backendRequest<Record<string, unknown>>('terminal.getBuffer', {
           terminalId,
           ...(workspaceId !== undefined ? { workspaceId } : {}),
         });
         if (!result || typeof result !== 'object') return null;
-        return toOutputRange(result, decodeBase64Bytes(result.data));
+        const bytes = decodeBase64Bytes(result.data);
+        return { range: toOutputRange(result, bytes), bytes };
       } catch {
         return null;
       }
@@ -311,8 +321,15 @@ export class LiveTerminalsClient implements TerminalsClient {
       let snapshot: OutputRange | null = null;
       do {
         recoverAgain = false;
-        snapshot = await fetchSnapshot();
+        const fetched = await fetchSnapshot();
         if (disposed) return;
+        snapshot = fetched?.range ?? null;
+        if (fetched && !snapshot && cursor.next === undefined && !cursor.restored) {
+          // An older daemon sends no cursor: restore its history once, as
+          // before, without positional reconciliation.
+          emitBytes(fetched.bytes);
+        }
+        if (fetched) cursor.restored = true;
         if (snapshot) {
           if (
             cursor.next !== undefined &&
@@ -330,6 +347,10 @@ export class LiveTerminalsClient implements TerminalsClient {
       recovering = false;
       for (let i = 0; i < queued.length; i++) {
         const range = queued[i];
+        if (range instanceof Uint8Array) {
+          emitBytes(range);
+          continue;
+        }
         if (applyRange(range)) continue;
         if (snapshot) {
           held = queued.slice(i + 1);
@@ -351,7 +372,8 @@ export class LiveTerminalsClient implements TerminalsClient {
       const bytes = decodeBase64Bytes(data.chunk);
       const range = toOutputRange(data, bytes);
       if (!range) {
-        handlers.onData?.({ terminalId, chunk: decoder.decode(bytes, { stream: true }) });
+        if (recovering) held.push(bytes);
+        else handlers.onData?.({ terminalId, chunk: decoder.decode(bytes, { stream: true }) });
         return;
       }
       if (recovering) {

@@ -1467,6 +1467,10 @@ export interface TerminalOutputCursor {
   terminalId?: string;
   bootId?: string;
   next?: bigint;
+  /** Holds a character's leading bytes when a subscription ends mid-character. */
+  decoder?: TextDecoder;
+  /** Set once retained output was restored (older daemons send no positions). */
+  restored?: boolean;
 }
 
 export interface TerminalSubscribeOptions {

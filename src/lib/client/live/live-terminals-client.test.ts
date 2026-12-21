@@ -723,6 +723,67 @@ describe('LiveTerminalsClient.subscribeEvents output cursors (PROTOCOL §5.13)',
     expect(chunks.join('')).toBe('abcdef');
   });
 
+  it('keeps a multibyte character whole when it is split across two subscriptions', async () => {
+    mockedOnNotification.mockReturnValue(() => {});
+    const bytes = new TextEncoder().encode('é!');
+    const chunks: string[] = [];
+    const cursor = {};
+    const client = new LiveTerminalsClient();
+    const head = String.fromCharCode(bytes[0]);
+    mockedRequest.mockResolvedValueOnce({
+      terminalId: 'term-1',
+      data: btoa(head),
+      daemonBootId: BOOT,
+      startOffset: '0',
+      endOffset: '1',
+    });
+    const first = client.subscribeEvents(
+      'term-1',
+      { onData: ({ chunk }) => chunks.push(chunk) },
+      'ws-1',
+      { cursor },
+    );
+    await settle();
+    first();
+
+    mockedRequest.mockResolvedValueOnce({
+      terminalId: 'term-1',
+      data: btoa(String.fromCharCode(...bytes)),
+      daemonBootId: BOOT,
+      startOffset: '0',
+      endOffset: String(bytes.length),
+    });
+    client.subscribeEvents('term-1', { onData: ({ chunk }) => chunks.push(chunk) }, 'ws-1', {
+      cursor,
+    });
+    await settle();
+
+    expect(chunks.join('')).toBe('é!');
+  });
+
+  it('restores retained output once from a daemon that sends no cursor fields', async () => {
+    mockedOnNotification.mockReturnValue(() => {});
+    const chunks: string[] = [];
+    const cursor = {};
+    const client = new LiveTerminalsClient();
+    mockedRequest.mockResolvedValue({ data: btoa('legacy history\n') });
+    const first = client.subscribeEvents(
+      'term-1',
+      { onData: ({ chunk }) => chunks.push(chunk) },
+      'ws-1',
+      { cursor },
+    );
+    await settle();
+    first();
+    client.subscribeEvents('term-1', { onData: ({ chunk }) => chunks.push(chunk) }, 'ws-1', {
+      cursor,
+    });
+    await settle();
+    mockedRequest.mockReset();
+
+    expect(chunks.join('')).toBe('legacy history\n');
+  });
+
   it('does not read the buffer for a subscriber without an output handler', async () => {
     const t = setup();
     await settle();
