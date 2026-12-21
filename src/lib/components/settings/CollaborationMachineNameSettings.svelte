@@ -81,6 +81,7 @@
               kind: 'custom',
               label: m.settings_machineName_title(),
               description: m.settings_machineName_description(),
+              class: 'py-0 first:pt-0 last:pb-0',
               disabled: busy || !$form$?.loaded,
               error: !valid
                 ? m.settings_machineName_invalid_error()
@@ -130,4 +131,9 @@
     </div>
   </div>
 {/snippet}
-<SettingsForm {schema} compact={false} custom={{ 'collaboration-machine-name-field': controls }} />
+<SettingsForm
+  {schema}
+  embedded
+  compact={false}
+  custom={{ 'collaboration-machine-name-field': controls }}
+/>

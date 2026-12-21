@@ -12,7 +12,6 @@ export const checkboxMetadata = {
   callers: [
     'src/features/dev-console/PayloadDetails.svelte',
     'src/features/host-membership/HostInvitationDialog.svelte',
-    'src/features/remote-machines/TransferMachinesModal.svelte',
     'src/features/settings/StorageSettings.svelte',
     'src/lib/component-catalog/renderers/BasicCatalogPreview.svelte',
     'src/lib/component-catalog/renderers/FieldPreviewCell.svelte',

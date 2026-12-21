@@ -1627,11 +1627,11 @@ describe('GuestSessionsSettings', () => {
       },
     ];
     const { container } = render(GuestSessionsSettings);
-    expect(screen.getByRole('heading', { name: 'Joined instances' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Joined machines' })).toBeTruthy();
     const instance = container.querySelector('[data-session-id="instance-1"]')!;
     expect(within(instance as HTMLElement).queryByTestId('guest-session-workspaces')).toBeNull();
     expect(
-      within(instance as HTMLElement).getByRole('button', { name: 'Leave instance' }),
+      within(instance as HTMLElement).getByRole('button', { name: 'Leave machine' }),
     ).toBeTruthy();
     expect(screen.getByText('Direct shared workspace')).toBeTruthy();
     await fireEvent.click(within(instance as HTMLElement).getByRole('button', { name: 'Open' }));

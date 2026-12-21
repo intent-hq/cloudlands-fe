@@ -100,7 +100,11 @@
 </script>
 
 {#if values.supported !== false}
-  <div data-push-settings class="min-w-0 w-full">
+  <div
+    data-push-settings
+    data-slot="settings-section-content"
+    class="min-w-0 w-full rounded-(--radius-medium) bg-card"
+  >
     <SettingsForm {schema} embedded compact={false} />
   </div>
 {/if}

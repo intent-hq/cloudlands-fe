@@ -39,7 +39,7 @@ for (const provider of ['github', 'gitlab'] as const) {
       });
       const invite = page.getByRole('button', { name: 'Invite user', exact: true });
       await invite.click();
-      const dialog = page.getByRole('dialog', { name: 'Invite to this instance' });
+      const dialog = page.getByRole('dialog', { name: 'Invite to this machine' });
       if (provider === 'gitlab') {
         await page.getByRole('combobox', { name: 'Identity provider' }).click();
         await page.getByRole('option', { name: /GitLab/ }).click();

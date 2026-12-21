@@ -2,8 +2,8 @@
   /**
    * Settings → Collaboration.
    *
-   * Instance sharing precedes workspace guest sharing and
-   * separately joined instances. Instance membership never appears as a set of
+   * Shared and joined workspaces come first, then this machine's sharing and
+   * joined machines. Machine membership never appears as a set of
    * individually leaveable workspaces. Saved workspace-only sessions keep their
    * existing per-workspace controls. Every destructive action confirms.
    *
@@ -19,6 +19,7 @@
    */
   import CollaborationMachineNameSettings from './CollaborationMachineNameSettings.svelte';
   import HostMembershipSettingsHost from '$features/host-membership/HostMembershipSettingsHost.svelte';
+  import { selectHostMembershipContext } from '$store/renderer/slices/host-membership/host-membership-selectors';
   import {
     selectCanCreateWorkspace,
     selectHostRole,
@@ -92,6 +93,19 @@
           ],
         },
         {
+          id: 'collaboration-joined-workspaces',
+          title: m.collaboration_lists_joinedWorkspaces_title(),
+          entries: [
+            {
+              id: 'collaboration-joined-workspaces-content',
+              kind: 'custom',
+              layout: 'full-width',
+              label: m.collaboration_lists_joinedWorkspaces_title(),
+              class: 'py-0 first:pt-0 last:pb-0',
+            },
+          ],
+        },
+        {
           id: 'collaboration-joined-instances',
           title: m.collaboration_lists_joinedInstances_title(),
           entries: [
@@ -129,6 +143,8 @@
   const failedLeaveWorkspaces$ = selectGuestFailedWorkspaceLeaves();
   const removeAllReports$ = selectHostedSweepReports();
   const sweepingWorkspaceIds$ = selectHostedClearingIds();
+  const membershipContext$ = selectHostMembershipContext();
+  const sharingVisible = $derived($ready$ && ($canCreateWorkspace$ || $hosted$.length > 0));
 
   /** The host projects an untitled workspace as `title: ""`; name it as the workspace cards do. */
   function workspaceLabel(workspace: Pick<GuestWorkspaceRef, 'title'>): string {
@@ -293,9 +309,6 @@
 
 {#snippet joinedRows(sessions: GuestSessionRecord[], instance: boolean)}
   <div class="p-4" data-testid={instance ? 'guest-sessions-instances' : 'guest-sessions-joined'}>
-    {#if !instance}<h3 class="type-body mb-3 font-medium text-foreground">
-        {m.collaboration_lists_joinedWorkspaces_title()}
-      </h3>{/if}
     {#if $unavailable$}
       <p class="type-body text-muted-foreground" role="status">
         {m.collaboration_lists_joinedUnavailable_label()}
@@ -441,27 +454,16 @@
 
 {#if $multiplayer$}
   <div class="space-y-8" data-testid="guest-sessions-settings">
-    <div>
-      <h2 class="type-title mb-3 text-foreground">
-        {m.settings_guestSessions_title()}
-      </h2>
-      <p class="max-w-2xl type-body text-muted-foreground">
-        {m.settings_guestSessions_description()}
-      </p>
-    </div>
-
-    {#if $ready$ && $hostRole$ === 'owner' && $actionContext$}
-      {#key $actionContext$}<CollaborationMachineNameSettings context={$actionContext$} />{/key}
-    {/if}
-    <HostMembershipSettingsHost />
+    {#snippet machineName()}
+      {#if $ready$ && $hostRole$ === 'owner' && $actionContext$}
+        {#key $actionContext$}<CollaborationMachineNameSettings context={$actionContext$} />{/key}
+      {/if}
+    {/snippet}
 
     {#snippet sharedWorkspaces()}
-      <div class="divide-y divide-border">
-        {#if $ready$ && ($canCreateWorkspace$ || $hosted$.length > 0)}
+      <div>
+        {#if sharingVisible}
           <div class="p-4" data-testid="guest-sessions-hosting">
-            <h3 class="type-body mb-3 font-medium text-foreground">
-              {m.settings_guestSessions_hosting_title()}
-            </h3>
             {#if $sharingLoad$ !== 'loaded'}
               <p class="type-body text-muted-foreground" role="status">
                 {$sharingLoad$ === 'error'
@@ -521,30 +523,45 @@
             {/each}
           </div>
         {/if}
-
-        {#if $workspaceSessions$.length > 0}
-          {@render joinedRows($workspaceSessions$, false)}
-        {/if}
       </div>
+    {/snippet}
+
+    {#snippet joinedWorkspaces()}
+      {@render joinedRows($workspaceSessions$, false)}
     {/snippet}
 
     {#snippet joinedInstances()}
       {@render joinedRows($instanceSessions$, true)}
     {/snippet}
 
+    <!-- Shared workspaces, joined workspaces, this machine's sharing, joined machines. -->
     {#each sharingSchema.sections as section (section.id)}
-      <SettingsSection id={section.id} title={section.title}>
-        {#if section.id === 'collaboration-joined-instances' || ($ready$ && ($canCreateWorkspace$ || $hosted$.length > 0)) || $workspaceSessions$.length > 0}
+      {#if section.id === 'collaboration-joined-instances'}
+        {#if $membershipContext$}
+          <HostMembershipSettingsHost before={machineName} />
+        {:else if $ready$ && $hostRole$ === 'owner' && $actionContext$}
+          <SettingsSection
+            id="collaboration-sharing"
+            title={m.settings_collaboration_sharing_title()}
+            description={m.settings_collaboration_sharing_description()}
+          >
+            <div class="p-4">{@render machineName()}</div>
+          </SettingsSection>
+        {/if}
+      {/if}
+      {#if section.id === 'collaboration-joined-instances' || (section.id === 'collaboration-workspaces' ? sharingVisible : $workspaceSessions$.length > 0)}
+        <SettingsSection id={section.id} title={section.title}>
           <SettingsForm
             schema={{ sections: [section] }}
             custom={{
               'collaboration-workspaces-content': sharedWorkspaces,
+              'collaboration-joined-workspaces-content': joinedWorkspaces,
               'collaboration-joined-instances-content': joinedInstances,
             }}
             embedded
           />
-        {/if}
-      </SettingsSection>
+        </SettingsSection>
+      {/if}
     {/each}
 
     {#if openError}

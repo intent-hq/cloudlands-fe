@@ -7,9 +7,7 @@ for (const state of ['member', 'unknown', 'disabled']) {
       hooksConfig: { previewScene: { scene: 'collaboration-settings', state } },
     });
     await expect(page.getByRole('button', { name: 'Invite user', exact: true })).toHaveCount(0);
-    await expect(
-      page.getByRole('region', { name: 'Share this instance', exact: true }),
-    ).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Shared machines', exact: true })).toHaveCount(0);
     if (state === 'member') {
       await expect(page.getByTestId('guest-sessions-instances')).toContainText('Studio host');
     }
@@ -66,17 +64,17 @@ for (const width of [390, 1100]) {
         previewScene: { scene: 'collaboration-settings', state: 'mixed-sharing' },
       },
     });
-    const users = page.getByRole('list', { name: 'Instance Users', exact: true });
+    const users = page.getByRole('list', { name: 'People with access', exact: true });
     await expect(users).toContainText('Casey Morgan');
     await expect(users.getByText('Online', { exact: true })).toBeVisible();
     await expect(users.getByText('Offline', { exact: true })).toBeVisible();
     await expect(users.getByRole('button', { name: 'Copy link', exact: true })).toBeVisible();
-    const instances = page.getByRole('region', { name: 'Joined instances', exact: true });
+    const instances = page.getByRole('region', { name: 'Joined machines', exact: true });
     await expect(instances.locator('[data-session-id]')).toHaveCount(1);
     await expect(instances).toContainText('Studio host');
     await expect(instances.getByTestId('guest-session-workspaces')).toHaveCount(0);
     await expect(
-      instances.getByRole('button', { name: 'Leave instance', exact: true }),
+      instances.getByRole('button', { name: 'Leave machine', exact: true }),
     ).toBeVisible();
     await expect(page.getByText('Ordinary private work', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Pending workspace invitation', { exact: true })).toBeVisible();

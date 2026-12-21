@@ -86,7 +86,7 @@ afterEach(() => {
 it('reads authenticated instance clients without any workspace and keeps the owner online until the last device disconnects', async () => {
   render(HostMembershipSettingsHost);
   await waitFor(() => expect(wire.request).toHaveBeenCalledWith('client.list'));
-  const list = await screen.findByRole('list', { name: 'Instance Users' });
+  const list = await screen.findByRole('list', { name: 'People with access' });
   await waitFor(() => expect(within(list).getByText('Online')).toBeTruthy());
   clients = [device('phone')];
   event('client:disconnected');

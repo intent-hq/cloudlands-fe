@@ -1,7 +1,6 @@
 <script lang="ts">
   import { truncatedTitle } from '$lib/actions/observe-overflow';
   import { tick, untrack, type Snippet } from 'svelte';
-  import { slide } from '$lib/motion';
   import {
     Button,
     Input,
@@ -57,13 +56,18 @@
     onEnabled,
     active = true,
     mobileOnly = false,
+    initialAdvancedOpen = false,
   }: {
     expanded?: boolean;
     children?: Snippet;
     onEnabled?: () => void;
     active?: boolean;
     mobileOnly?: boolean;
+    /** Previews: open Advanced on mount. */
+    initialAdvancedOpen?: boolean;
   } = $props();
+  const ADVANCED_CARD =
+    'min-w-0 divide-y divide-border rounded-(--radius-medium) bg-card empty:hidden';
 
   const activeConnectionId$ = selectCurrentConnectionId();
   const principalContext$ = selectPrincipalActionContext();
@@ -120,7 +124,7 @@
   const tunnelOnly = $derived($snapshot$.tunnelOnly);
   const tunnelSupported = $derived($snapshot$.tunnelSupported);
   const tcAddress = $derived($snapshot$.tcAddress);
-  let advancedExpanded = $state(false);
+  let advancedExpanded = $state(untrack(() => initialAdvancedOpen));
   const listenSaving = $derived(saving || loading);
 
   let showToken = $state(false);
@@ -430,9 +434,10 @@
         flush
         muted
       >
-        <div class="space-y-4">
-          {#if enabled && tunnelSupported}
-            <div transition:slide={{ tier: 'moderate' }} class="space-y-4">
+        <!-- Offsets the disclosure content's right padding so cards match the sections above. -->
+        <div class="-mr-2 space-y-6 pt-1">
+          <div data-slot="settings-section-content" class={ADVANCED_CARD}>
+            {#if enabled && tunnelSupported}
               <!-- Tailcat tunnel toggle: drives server.tunnel.enabled. Absent on
              old daemons predating the server.tunnel.* settings. -->
               {#snippet tunnelDescription()}
@@ -445,209 +450,198 @@
                   class="h-auto px-0">{m.settings_tunnel_github_link()}</Button
                 >
               {/snippet}
-              <section data-tunnel-toggle-row>
-                <SettingsFieldRow
-                  id="websocket-tunnel"
-                  label={m.settings_tunnel_enable_label()}
-                  descriptionContent={tunnelDescription}
-                  disabled={toggleBusy || listenSaving}
-                >
-                  {#snippet control({ labelId, descriptionId })}
-                    <Switch
-                      checked={tunnelEnabled}
-                      onCheckedChange={handleTunnelToggle}
-                      disabled={toggleBusy || listenSaving}
-                      ariaLabelledby={labelId}
-                      ariaDescribedby={descriptionId}
-                    />
-                  {/snippet}
-                </SettingsFieldRow>
-              </section>
-            </div>
-          {/if}
-
-          {#if enabled}
-            <div transition:slide={{ tier: 'moderate' }} class="space-y-4">
-              <!-- Publish or remove this backend in iCloud Keychain (local + macOS
-             + sync on; re-publish clears suppression, remove latches it) -->
-              {#if publishStateLoaded && syncSupported && syncEnabled}
-                <SettingsFieldRow
-                  id="websocket-publish-self"
-                  label={selfPublished
-                    ? m.settings_wsApi_unpublishSelf_label()
-                    : m.settings_wsApi_publishSelf_label()}
-                  description={selfPublished
-                    ? m.settings_wsApi_unpublishSelf_description()
-                    : m.settings_wsApi_publishSelf_description()}
-                  disabled={toggleBusy || loading}
-                >
-                  {#snippet control()}
-                    {#if selfPublished}
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onclick={handleUnpublishButton}
-                        disabled={toggleBusy || loading}
-                      >
-                        {m.settings_wsApi_unpublishSelf_button_label()}
-                      </Button>
-                    {:else}
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onclick={handlePublishButton}
-                        disabled={toggleBusy || loading}
-                      >
-                        {publishSuppressed
-                          ? m.settings_wsApi_publishSelf_republish_label()
-                          : m.settings_wsApi_publishSelf_button_label()}
-                      </Button>
-                    {/if}
-                  {/snippet}
-                </SettingsFieldRow>
-              {/if}
-            </div>
-          {/if}
-          {@render children?.()}
-          {#if enabled}
-            {#if bindAddressSupported}
-              <section transition:slide={{ tier: 'moderate' }}>
-                <ListenTargetSelector
-                  availableIps={availableIps ?? localIps}
-                  selectedIps={tunnelOnly ? [] : bindIps}
-                  tunnelSelected={tunnelEnabled}
-                  saving={toggleBusy || listenSaving}
-                  onchange={handleListenTargetChange}
-                />
-              </section>
+              <SettingsFieldRow
+                id="websocket-tunnel"
+                label={m.settings_tunnel_enable_label()}
+                descriptionContent={tunnelDescription}
+                disabled={toggleBusy || listenSaving}
+              >
+                {#snippet control({ labelId, descriptionId })}
+                  <Switch
+                    checked={tunnelEnabled}
+                    onCheckedChange={handleTunnelToggle}
+                    disabled={toggleBusy || listenSaving}
+                    ariaLabelledby={labelId}
+                    ariaDescribedby={descriptionId}
+                  />
+                {/snippet}
+              </SettingsFieldRow>
             {/if}
-          {/if}
 
-          <!-- Port remains configurable even while remote access is disabled. -->
-          {#if !enabled}
-            {@render portRow()}
-          {/if}
+            <!-- Publish or remove this backend in iCloud Keychain (local + macOS
+             + sync on; re-publish clears suppression, remove latches it) -->
+            {#if enabled && publishStateLoaded && syncSupported && syncEnabled}
+              <SettingsFieldRow
+                id="websocket-publish-self"
+                label={selfPublished
+                  ? m.settings_wsApi_unpublishSelf_label()
+                  : m.settings_wsApi_publishSelf_label()}
+                description={selfPublished
+                  ? m.settings_wsApi_unpublishSelf_description()
+                  : m.settings_wsApi_publishSelf_description()}
+                disabled={toggleBusy || loading}
+              >
+                {#snippet control()}
+                  {#if selfPublished}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onclick={handleUnpublishButton}
+                      disabled={toggleBusy || loading}
+                    >
+                      {m.settings_wsApi_unpublishSelf_button_label()}
+                    </Button>
+                  {:else}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onclick={handlePublishButton}
+                      disabled={toggleBusy || loading}
+                    >
+                      {publishSuppressed
+                        ? m.settings_wsApi_publishSelf_republish_label()
+                        : m.settings_wsApi_publishSelf_button_label()}
+                    </Button>
+                  {/if}
+                {/snippet}
+              </SettingsFieldRow>
+            {/if}
+            {@render children?.()}
+            {#if enabled && bindAddressSupported}
+              <ListenTargetSelector
+                availableIps={availableIps ?? localIps}
+                selectedIps={tunnelOnly ? [] : bindIps}
+                tunnelSelected={tunnelEnabled}
+                saving={toggleBusy || listenSaving}
+                onchange={handleListenTargetChange}
+              />
+            {/if}
+
+            <!-- Port remains configurable even while remote access is disabled. -->
+            {#if !enabled}
+              {@render portRow()}
+            {/if}
+          </div>
 
           {#if enabled}
-            <section
-              class="space-y-3 [&_[data-field-label]]:font-normal"
-              aria-labelledby="connection-details-heading"
-            >
+            <section class="space-y-3" aria-labelledby="connection-details-heading">
               <h3 id="connection-details-heading" class="type-body font-medium text-foreground">
                 {m.settings_wsApi_connectionDetails_label()}
               </h3>
-              <!-- This daemon's own tailcat tunnel address (copyable) — shown only
+              <div data-slot="settings-section-content" class={ADVANCED_CARD}>
+                <!-- This daemon's own tailcat tunnel address (copyable) — shown only
                  while the tunnel is on and the daemon reports one. -->
-              {#if tunnelSupported && tunnelEnabled && tcAddress}
-                <section data-tunnel-address-row>
+                {#if tunnelSupported && tunnelEnabled && tcAddress}
+                  <section data-tunnel-address-row>
+                    <SettingsFieldRow
+                      id="websocket-tailcat"
+                      label={m.settings_tunnel_tcAddress_label()}
+                      class="md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:[&>[data-field-control]]:w-full"
+                    >
+                      {#snippet control()}
+                        <div class="flex min-w-0 w-full items-center gap-2">
+                          <code
+                            class="type-caption font-mono text-foreground bg-muted px-2 py-1 rounded min-w-0 flex-1 truncate"
+                            use:truncatedTitle={tcAddress}>{tcAddress}</code
+                          >
+                          <Button
+                            variant="ghost"
+                            size="icon-compact"
+                            iconOnly
+                            type="button"
+                            onclick={handleCopyTcAddress}
+                            title={m.settings_tunnel_tcAddress_copy()}
+                          >
+                            <Fa icon={faCopy} size="sm" />
+                          </Button>
+                        </div>
+                      {/snippet}
+                    </SettingsFieldRow>
+                  </section>
+                {/if}
+                {@render portRow()}
+                <SettingsFieldRow
+                  id="websocket-token"
+                  label={m.settings_wsApi_apiToken_label()}
+                  class="md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:[&>[data-field-control]]:w-full"
+                >
+                  {#snippet control()}
+                    <div class="flex min-w-0 w-full items-center gap-2">
+                      <code
+                        class="type-caption font-mono text-foreground bg-muted px-2 py-1 rounded min-w-0 flex-1 truncate select-all"
+                      >
+                        {showToken ? token : maskedToken}
+                      </code>
+                      <Button
+                        variant="ghost"
+                        size="icon-compact"
+                        iconOnly
+                        type="button"
+                        onclick={() => (showToken = !showToken)}
+                        class="text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                        title={showToken
+                          ? m.settings_wsApi_hideToken()
+                          : m.settings_wsApi_showToken()}
+                      >
+                        <Fa icon={showToken ? faEyeSlash : faEye} size="sm" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-compact"
+                        iconOnly
+                        type="button"
+                        onclick={handleCopy}
+                        class="text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                        title={m.settings_wsApi_copyToken()}
+                      >
+                        <Fa icon={faCopy} size="sm" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-compact"
+                        iconOnly
+                        type="button"
+                        onclick={handleRegenerate}
+                        disabled={regenerating}
+                        class="text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer disabled:opacity-50"
+                        title={m.settings_wsApi_regenerateToken()}
+                      >
+                        {#if regenerating}
+                          <IntentMarkLoader size={14} />
+                        {:else}
+                          <Fa icon={faRotateRight} size="sm" />
+                        {/if}
+                      </Button>
+                    </div>
+                  {/snippet}
+                </SettingsFieldRow>
+                {#if certFingerprint}
                   <SettingsFieldRow
-                    id="websocket-tailcat"
-                    label={m.settings_tunnel_tcAddress_label()}
+                    id="websocket-fingerprint"
+                    label={m.settings_wsApi_tlsFingerprint_label()}
                     class="md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:[&>[data-field-control]]:w-full"
                   >
                     {#snippet control()}
                       <div class="flex min-w-0 w-full items-center gap-2">
                         <code
                           class="type-caption font-mono text-foreground bg-muted px-2 py-1 rounded min-w-0 flex-1 truncate"
-                          use:truncatedTitle={tcAddress}>{tcAddress}</code
+                          title={certFingerprint}>{certFingerprint.slice(0, 23)}…</code
                         >
                         <Button
                           variant="ghost"
                           size="icon-compact"
                           iconOnly
                           type="button"
-                          onclick={handleCopyTcAddress}
-                          title={m.settings_tunnel_tcAddress_copy()}
+                          onclick={handleCopyFingerprint}
+                          title={m.settings_wsApi_copyFingerprint_label()}
                         >
                           <Fa icon={faCopy} size="sm" />
                         </Button>
                       </div>
                     {/snippet}
                   </SettingsFieldRow>
-                </section>
-              {/if}
-              {@render portRow()}
-              <SettingsFieldRow
-                id="websocket-token"
-                label={m.settings_wsApi_apiToken_label()}
-                class="md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:[&>[data-field-control]]:w-full"
-              >
-                {#snippet control()}
-                  <div class="flex min-w-0 w-full items-center gap-2">
-                    <code
-                      class="type-caption font-mono text-foreground bg-muted px-2 py-1 rounded min-w-0 flex-1 truncate select-all"
-                    >
-                      {showToken ? token : maskedToken}
-                    </code>
-                    <Button
-                      variant="ghost"
-                      size="icon-compact"
-                      iconOnly
-                      type="button"
-                      onclick={() => (showToken = !showToken)}
-                      class="text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-                      title={showToken
-                        ? m.settings_wsApi_hideToken()
-                        : m.settings_wsApi_showToken()}
-                    >
-                      <Fa icon={showToken ? faEyeSlash : faEye} size="sm" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-compact"
-                      iconOnly
-                      type="button"
-                      onclick={handleCopy}
-                      class="text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-                      title={m.settings_wsApi_copyToken()}
-                    >
-                      <Fa icon={faCopy} size="sm" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-compact"
-                      iconOnly
-                      type="button"
-                      onclick={handleRegenerate}
-                      disabled={regenerating}
-                      class="text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer disabled:opacity-50"
-                      title={m.settings_wsApi_regenerateToken()}
-                    >
-                      {#if regenerating}
-                        <IntentMarkLoader size={14} />
-                      {:else}
-                        <Fa icon={faRotateRight} size="sm" />
-                      {/if}
-                    </Button>
-                  </div>
-                {/snippet}
-              </SettingsFieldRow>
-              {#if certFingerprint}
-                <SettingsFieldRow
-                  id="websocket-fingerprint"
-                  label={m.settings_wsApi_tlsFingerprint_label()}
-                  class="md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:[&>[data-field-control]]:w-full"
-                >
-                  {#snippet control()}
-                    <div class="flex min-w-0 w-full items-center gap-2">
-                      <code
-                        class="type-caption font-mono text-foreground bg-muted px-2 py-1 rounded min-w-0 flex-1 truncate"
-                        title={certFingerprint}>{certFingerprint.slice(0, 23)}…</code
-                      >
-                      <Button
-                        variant="ghost"
-                        size="icon-compact"
-                        iconOnly
-                        type="button"
-                        onclick={handleCopyFingerprint}
-                        title={m.settings_wsApi_copyFingerprint_label()}
-                      >
-                        <Fa icon={faCopy} size="sm" />
-                      </Button>
-                    </div>
-                  {/snippet}
-                </SettingsFieldRow>
-              {/if}
+                {/if}
+              </div>
             </section>
           {/if}
         </div>

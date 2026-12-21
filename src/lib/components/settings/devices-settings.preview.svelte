@@ -375,6 +375,11 @@
       'remote-access-disabled': { props: { accessEnabled: false }, setup: () => setup(true) },
       'access-disabled': { props: { accessEnabled: false }, setup: () => setup() },
       mobile: { props: { mobilePage: true }, setup: () => setup() },
+      'mobile-advanced': { props: { mobilePage: true, advanced: true }, setup: () => setup() },
+      'mobile-advanced-disabled': {
+        props: { mobilePage: true, advanced: true, accessEnabled: false },
+        setup: () => setup(),
+      },
       'mobile-disabled': {
         props: { mobilePage: true, accessEnabled: false },
         setup: () => setup(),
@@ -396,11 +401,13 @@
     expanded = false,
     accessEnabled = true,
     mobilePage = false,
+    advanced = false,
     editedMachine,
   }: {
     expanded?: boolean;
     accessEnabled?: boolean;
     mobilePage?: boolean;
+    advanced?: boolean;
     editedMachine?: string;
   } = $props();
   const previous = {
@@ -455,8 +462,15 @@
   });
 </script>
 
-<div class="bg-background p-4">
-  {#if mobilePage}<MobileSettings />
+<!-- Mobile states mirror Settings' section card gutter (SettingsPage). -->
+<div
+  class={[
+    'bg-background p-4',
+    mobilePage &&
+      '[&_[data-slot=settings-section-content]]:px-5 [&_[data-slot=settings-section-content]]:py-1',
+  ]}
+>
+  {#if mobilePage}<MobileSettings initialAdvancedOpen={advanced} />
   {:else}<DevicesSettings
       initialEditedMachine={editedMachine ?? (expanded ? 'local' : undefined)}
     />{/if}

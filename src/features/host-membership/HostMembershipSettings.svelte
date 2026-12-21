@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { defineSettings, SettingsForm, SettingsSection } from '$lib/components/patterns/settings';
   import { Button } from '$lib/components/patterns/settings/custom-controls';
   import { ListView, ListRow } from '$lib/components/patterns/collection';
@@ -27,7 +27,11 @@
   import HostInvitationDialog from './HostInvitationDialogHost.svelte';
   import { readHostInviteLink } from './invite-links';
 
-  const { context, suspended = false }: { context: string; suspended?: boolean } = $props();
+  const {
+    context,
+    suspended = false,
+    before,
+  }: { context: string; suspended?: boolean; before?: Snippet } = $props();
   const session = $props.id();
   const target = $derived({ session, context });
   // Teardown must not read props: the parent may already have cleared them.
@@ -178,6 +182,7 @@
 </SettingsSection>
 {#snippet membershipLists()}
   <div class="space-y-4 p-4" data-testid="host-membership-settings">
+    {@render before?.()}
     {#if $state$.error}
       <p role="alert" class="type-body text-danger">{$state$.error}</p>
     {/if}

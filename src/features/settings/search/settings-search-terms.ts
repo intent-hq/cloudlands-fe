@@ -302,10 +302,9 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
   ],
   collaboration: () => [
     m.collaboration_lists_joinedInstances_title(),
-    m.settings_guestSessions_description(),
+    m.collaboration_lists_joinedWorkspaces_title(),
     m.settings_guestSessions_hosting_empty_description(),
     m.settings_guestSessions_hosting_empty_title(),
-    m.settings_guestSessions_hosting_title(),
     m.settings_guestSessions_leaveConfirm_title(),
     m.settings_guestSessions_leaveWorkspaceConfirm_title(),
     m.settings_guestSessions_leaveWorkspace_label(),
