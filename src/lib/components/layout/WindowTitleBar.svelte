@@ -180,12 +180,65 @@
     });
   });
 
+  let menuVisible = $state(false);
+
+  $effect(() => {
+    if (!windowsOverlay || bench) {
+      menuVisible = false;
+      return;
+    }
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    let altOnly = false;
+    function dismiss() {
+      altOnly = false;
+      menuVisible = false;
+    }
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key === 'Alt') {
+          if (!event.repeat)
+            altOnly = !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.isComposing;
+          return;
+        }
+        altOnly = false;
+        if (event.key === 'Escape' && menuVisible) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          dismiss();
+        } else if (event.altKey) dismiss();
+      },
+      options,
+    );
+    window.addEventListener(
+      'keyup',
+      (event) => {
+        if (altOnly && event.key === 'Alt') menuVisible = !menuVisible;
+        altOnly = false;
+      },
+      options,
+    );
+    window.addEventListener(
+      'pointerdown',
+      (event) => {
+        altOnly = false;
+        if (!(event.target instanceof Element && event.target.closest('[data-titlebar-menu]')))
+          dismiss();
+      },
+      options,
+    );
+    window.addEventListener('blur', dismiss, { signal: controller.signal });
+    return () => controller.abort();
+  });
+
   function showApplicationMenu(event: MouseEvent) {
     const button = event.currentTarget as HTMLElement;
     const offsetFromRight = Math.round(
       (window.innerWidth - button.getBoundingClientRect().left) * $zoomFactor,
     );
     void invoke(IPC_CHANNELS.WINDOW.SHOW_APPLICATION_MENU, { offsetFromRight });
+    menuVisible = false;
   }
 
   async function handleSettings() {
@@ -217,24 +270,25 @@
       </span>
     </Button>
   </Tooltip>
-  {#if windowsOverlay}
-    <Tooltip content={m.ui_dropdownMenu_ariaLabel()} side="bottom" delayDuration={300}>
-      <Button
-        variant="ghost"
-        size="icon"
-        iconOnly
-        class={TITLEBAR_NAVIGATION_CONTROL_CLASS}
-        onclick={showApplicationMenu}
-        aria-label={m.ui_dropdownMenu_ariaLabel()}
-        aria-haspopup="menu"
-        data-titlebar-menu
-      >
-        <span class={TITLEBAR_NAVIGATION_GLYPH_CLASS} data-titlebar-navigation-glyph>
-          <IntentNavigationIcon name="menu" size={16} class="pointer-events-none size-4!" />
-        </span>
-      </Button>
-    </Tooltip>
-  {/if}
+{/snippet}
+
+{#snippet applicationMenu()}
+  <div class="app-no-drag absolute inset-y-0 left-0 z-10 flex items-center">
+    <Button
+      variant="ghost"
+      size="icon"
+      iconOnly
+      class={TITLEBAR_NAVIGATION_CONTROL_CLASS}
+      onclick={showApplicationMenu}
+      aria-label={m.ui_dropdownMenu_ariaLabel()}
+      aria-haspopup="menu"
+      data-titlebar-menu
+    >
+      <span class={TITLEBAR_NAVIGATION_GLYPH_CLASS} data-titlebar-navigation-glyph>
+        <IntentNavigationIcon name="menu" size={16} class="pointer-events-none size-4!" />
+      </span>
+    </Button>
+  </div>
 {/snippet}
 
 <!-- Counter-scale wrapper to maintain fixed position relative to macOS traffic lights -->
@@ -267,6 +321,9 @@
     >
       <!-- Left column -->
       <div class={TITLEBAR_LEFT_DRAG_SURFACE_CLASS} data-title-bar-navigation>
+        {#if windowsOverlay && menuVisible}
+          {@render applicationMenu()}
+        {/if}
         <div
           class="titlebar-left-drag-handle shrink-0 self-stretch"
           data-titlebar-left-drag-handle
