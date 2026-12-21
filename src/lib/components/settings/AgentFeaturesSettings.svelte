@@ -237,6 +237,7 @@
             tokenImpacts[feature.path]}
         statusTone="subtle"
         {disabled}
+        class="md:grid-cols-[minmax(0,1fr)_auto] md:gap-4"
       >
         {#snippet control({ labelId })}
           <Switch
