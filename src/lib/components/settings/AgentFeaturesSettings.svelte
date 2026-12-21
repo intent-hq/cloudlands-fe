@@ -211,7 +211,7 @@
 
 {#snippet featuresControl()}
   {#if tokenBudget.total > 0}
-    <div class="space-y-2 pb-4" data-testid="agent-features-token-meter">
+    <div class="space-y-2 border-b border-border pb-4" data-testid="agent-features-token-meter">
       <div class="flex items-baseline justify-between gap-4">
         <span id="agent-features-token-meter-label" class="type-body font-medium text-foreground">
           {m.settings_agentFeatures_tokenMeter_label()}
@@ -238,7 +238,7 @@
       </div>
     </div>
   {/if}
-  <div class="grid grid-cols-1 gap-x-8 md:grid-cols-2" data-testid="agent-features-grid">
+  <div class="divide-y divide-border" data-testid="agent-features-list">
     {#each listedFeatures as feature (feature.path)}
       {@const needsHostExec =
         feature.path === 'agentFeatures.secretRequests' &&
@@ -257,7 +257,6 @@
           : undefined}
         statusTone="subtle"
         {disabled}
-        class="md:grid-cols-[minmax(0,1fr)_auto] md:gap-4"
       >
         {#snippet control({ labelId })}
           <Switch
