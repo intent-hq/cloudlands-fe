@@ -18,12 +18,14 @@ export const ROOT_TEST_MATCH = `**/*${ROOT_SPEC_SUFFIX}`;
 // Specs that match `ROOT_TEST_MATCH` but run only through
 // `playwright.manual.config.ts` (or a dedicated CI job): they need a display,
 // a live main branch, or produce review artifacts, so `playwright.config.ts`
-// never discovers them.
+// never discovers them. The manual config's `testMatch` is this same list, and
+// root-spec-pattern.test.ts fails for an Electron app spec missing from it.
 export const ROOT_IGNORED_SPEC_NAMES = [
   'catalog-manual-review.capture.spec.ts',
   'current-main-baseline.spec.ts',
   'electron-browser-lifetime.spec.ts',
   'electron-cloud-account.spec.ts',
+  'electron-cloud-tenants.spec.ts',
   'electron-intent-apps.spec.ts',
   'electron-passkeys.spec.ts',
 ];

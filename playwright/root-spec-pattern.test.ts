@@ -1,6 +1,9 @@
 // @vitest-environment node
 
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   ROOT_IGNORED_SPEC_NAMES,
@@ -82,9 +85,36 @@ describe('root spec pattern', () => {
       'current-main-baseline.spec.ts',
       'electron-browser-lifetime.spec.ts',
       'electron-cloud-account.spec.ts',
+      'electron-cloud-tenants.spec.ts',
       'electron-intent-apps.spec.ts',
       'electron-passkeys.spec.ts',
     ]);
+  });
+});
+
+describe('Electron app specs', () => {
+  // A spec that bundles Intent code with Vite and launches it in Electron needs
+  // a display and generated main-process inputs the root (browser) project
+  // does not provide, so it must run only through the manual config.
+  // cloudlands-fe#6108 listed a new one there but not in
+  // ROOT_IGNORED_SPEC_NAMES, and the merge queue's root shard failed on it.
+  // Specs that launch a bare Electron (package-main-evaluation) or only test
+  // a helper (electron-app-close) stay in the root project.
+  const testDir = fileURLToPath(new URL(`../${ROOT_TEST_DIR}/`, import.meta.url));
+  const bundlesAndLaunches = (source: string) =>
+    /\b_electron\b/.test(source) && /import\s*\{[^}]*\bbuild\b[^}]*\}\s*from\s*'vite'/.test(source);
+  const electronAppSpecs = readdirSync(testDir).filter(
+    (name) =>
+      name.endsWith(ROOT_SPEC_SUFFIX) &&
+      bundlesAndLaunches(readFileSync(join(testDir, name), 'utf8')),
+  );
+
+  it('finds the committed Electron app specs', () => {
+    expect(electronAppSpecs.length).toBeGreaterThan(0);
+  });
+
+  it.each(electronAppSpecs)('keeps %s out of the root project', (name) => {
+    expect(isRootSpec(`${ROOT_TEST_DIR}/${name}`)).toBe(false);
   });
 });
 
