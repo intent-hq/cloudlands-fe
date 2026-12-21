@@ -57,6 +57,17 @@ export function isDaemonErrorResponse(error: unknown): boolean {
   return typeof (error as { rpcCode?: unknown }).rpcCode === 'number';
 }
 
+/**
+ * Whether the daemon refused a request because its store is at capacity
+ * (`StoreBusy`, `-32603 "store busy: ..."`). The request did no work, so the
+ * caller should wait and send it again rather than start over.
+ */
+export function isStoreBusyError(error: unknown): boolean {
+  if (!isDaemonErrorResponse(error)) return false;
+  const { rpcCode, message } = error as { rpcCode: number; message?: unknown };
+  return rpcCode === -32603 && typeof message === 'string' && message.startsWith('store busy:');
+}
+
 /** JSON-RPC code the daemon answers owner-/administrator-only methods with when the bound caller lacks the capability. */
 const FORBIDDEN_RPC_CODE = -32003;
 

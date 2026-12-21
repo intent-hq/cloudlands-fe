@@ -37,6 +37,7 @@
 import type { SubscriptionHandler, Unsubscribe } from '../app-client';
 import { createLogger } from '$lib/utils/client-logger';
 import { backendRequest, onBackendNotification, onBackendReconnected } from './backend-transport';
+import { isStoreBusyError } from './backend-transport-types';
 
 const logger = createLogger('DeltaSubscription');
 
@@ -239,12 +240,14 @@ export interface TypedChannelDescriptor {
    * Paged snapshot continuation (§6.9 "Paged snapshots"): the list read
    * that serves the rows after a snapshot's `nextToken`. `params` maps the
    * channel's registration params to the read's params (without the token);
-   * `key` names the rows array in its reply.
+   * `key` names the rows array in its reply. `timeoutMs` overrides the
+   * transport's default timeout for each page read.
    */
   continuation?: {
     method: string;
     key: string;
     params: (scope: Record<string, unknown>) => Record<string, unknown>;
+    timeoutMs?: number;
   };
 }
 
@@ -611,7 +614,8 @@ export function createDeltaSubscription<T>(config: DeltaSubscriptionConfig<T>): 
   // channel's list read and fill them in, page by page. Stops when a newer
   // snapshot, reset or teardown replaces this one. A page that fails is tried
   // again from the same token (CONTINUATION_PAGE_ATTEMPTS tries, with
-  // backoff); if it still fails, the rows after it would be missing until the
+  // backoff; a busy daemon reply waits longer and does not use up a try); if
+  // it still fails, the rows after it would be missing until the
   // next snapshot, so `recovery.resubscribe` forces one — delayed by the
   // registration backoff for repeated give-ups, so a page that keeps failing
   // cannot spin. A chain that completes resets that backoff.
@@ -629,19 +633,31 @@ export function createDeltaSubscription<T>(config: DeltaSubscriptionConfig<T>): 
       let token: string | null = firstToken;
       for (let pages = 0; token && pages < MAX_SNAPSHOT_PAGES; pages += 1) {
         let reply: Record<string, unknown> | undefined;
-        for (let attempt = 0; attempt < CONTINUATION_PAGE_ATTEMPTS; attempt += 1) {
-          if (attempt > 0) {
-            await new Promise((resolve) =>
-              setTimeout(resolve, CONTINUATION_RETRY_BASE_MS * 2 ** (attempt - 1)),
-            );
-            if (stale()) return;
-          }
-          reply = await backendRequest<Record<string, unknown>>(continuation.method, {
-            ...continuation.params(scope),
-            nextToken: token,
-          }).catch(() => undefined);
+        let busyReplies = 0;
+        for (let attempt = 0; attempt < CONTINUATION_PAGE_ATTEMPTS;) {
+          const outcome = await backendRequest<Record<string, unknown>>(
+            continuation.method,
+            { ...continuation.params(scope), nextToken: token },
+            continuation.timeoutMs === undefined
+              ? undefined
+              : { timeoutMs: continuation.timeoutMs },
+          ).then(
+            (value) => ({ value, busy: false }),
+            (error: unknown) => ({ value: undefined, busy: isStoreBusyError(error) }),
+          );
           if (stale()) return;
+          reply = outcome.value;
           if (reply) break;
+          const busy = outcome.busy;
+          // A busy daemon did no work: wait longer each time and ask for the
+          // same page again, without using up its tries (intent-hq/intent#11812).
+          const delay = busy
+            ? retryDelayMs(busyReplies++)
+            : CONTINUATION_RETRY_BASE_MS * 2 ** attempt;
+          if (!busy) attempt += 1;
+          if (attempt >= CONTINUATION_PAGE_ATTEMPTS) break;
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          if (stale()) return;
         }
         if (!reply) {
           const failures = recovery.failures();
