@@ -1,8 +1,9 @@
 <!--
-  Added voice dictation providers, one row each, with a ⋯ menu (Set as default,
-  Edit, Remove) and an Add provider menu for the ones not yet added. Same row,
-  badge and menu shape as the agent provider profiles list. Presentational:
-  VoiceSettings.svelte supplies the rows and handles the actions.
+  Added voice dictation providers, one row each, with a Test button, a ⋯ menu
+  (Set as default, Edit, Remove) and an Add provider menu for the ones not yet
+  added. A test shows its result under its row. Same row, badge and menu shape
+  as the agent provider profiles list. Presentational: VoiceSettings.svelte
+  supplies the rows and handles the actions.
 -->
 <script lang="ts" module>
   export type VoiceProviderId = 'elevenlabs' | 'openai' | 'fal' | 'whisper' | 'os';
@@ -20,13 +21,18 @@
     canSetDefault: boolean;
     canEdit: boolean;
     canRemove: boolean;
+    canTest: boolean;
   }
+
+  export type VoiceProviderTestPhase =
+    'idle' | 'starting' | 'recording' | 'transcribing' | 'result' | 'empty' | 'error';
 </script>
 
 <script lang="ts">
   import { faApple } from '@fortawesome/free-brands-svg-icons';
   import { faHardDrive, faPen, faPlus, faStar, faTrash } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
+  import type { Snippet } from 'svelte';
   import { m } from '$shared/paraglide/messages.js';
   import { Button, Menu } from '$lib/components/patterns/settings/custom-controls';
   import KebabIcon from '$lib/components/icons/KebabIcon.svelte';
@@ -42,9 +48,33 @@
     onSetDefault: (id: VoiceProviderId) => void;
     onEdit: (id: VoiceProviderId) => void;
     onRemove: (id: VoiceProviderId) => void;
+    /** The provider being tested and how far its test got; `null` before any test. */
+    test?: { id: VoiceProviderId; phase: VoiceProviderTestPhase } | null;
+    onTest?: (id: VoiceProviderId) => void;
+    onStopTest?: () => void;
+    onCancelTest?: () => void;
+    /** Result area shown under the tested row. */
+    testPanel?: Snippet;
   }
 
-  let { rows, addable, onAdd, onSetDefault, onEdit, onRemove }: Props = $props();
+  let {
+    rows,
+    addable,
+    onAdd,
+    onSetDefault,
+    onEdit,
+    onRemove,
+    test = null,
+    onTest,
+    onStopTest,
+    onCancelTest,
+    testPanel,
+  }: Props = $props();
+
+  const testActive = $derived(
+    test !== null &&
+      (test.phase === 'starting' || test.phase === 'recording' || test.phase === 'transcribing'),
+  );
 </script>
 
 <div class="space-y-3" data-testid="voice-provider-list">
@@ -89,12 +119,18 @@
                 {#if item.status}
                   <span role="status" class="text-subtle tabular-nums">{item.status}</span>
                 {/if}
+                {#if item.canTest && onTest}
+                  {@render testActions(item)}
+                {/if}
                 {#if hasMenu}
                   {@render actions(item)}
                 {/if}
               </span>
             {/snippet}
           </ListRow>
+          {#if test?.id === item.id && test.phase !== 'idle' && testPanel}
+            <div class="px-3 pb-3 pl-10">{@render testPanel()}</div>
+          {/if}
         </div>
       {/snippet}
     </ListView>
@@ -140,6 +176,31 @@
       <FalIcon size={14} />
     {/if}
   </span>
+{/snippet}
+
+{#snippet testActions(row: VoiceProviderRow)}
+  {#if test?.id === row.id && testActive}
+    <Button variant="ghost" size="sm" onclick={onCancelTest}>
+      {m.settings_voice_cancel()}
+    </Button>
+    {#if test.phase === 'recording'}
+      <Button variant="ghost" size="sm" class="text-primary-ink" onclick={onStopTest}>
+        {m.settings_voice_test_stop()}
+      </Button>
+    {/if}
+  {:else}
+    <Button
+      variant="ghost"
+      size="sm"
+      disabled={testActive}
+      aria-label={m.settings_voice_providers_test_ariaLabel({ name: row.name })}
+      onclick={() => onTest?.(row.id)}
+    >
+      {test?.id === row.id && test.phase !== 'idle'
+        ? m.settings_voice_test_again()
+        : m.settings_voice_test_start()}
+    </Button>
+  {/if}
 {/snippet}
 
 {#snippet actions(row: VoiceProviderRow)}

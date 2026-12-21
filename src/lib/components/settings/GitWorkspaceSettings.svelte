@@ -26,7 +26,14 @@
   import PathSettingField from './PathSettingField.svelte';
   import type { Snippet } from 'svelte';
 
-  let { shellAdditions }: { shellAdditions?: Snippet } = $props();
+  let {
+    part = 'machine',
+    shellAdditions,
+  }: {
+    /** `machine`: Git and Shell (Machines tab). `storage`: archiving and the worktrees folder (Storage tab). */
+    part?: 'machine' | 'storage';
+    shellAdditions?: Snippet;
+  } = $props();
 
   // i18n-ignore (file path)
   const WORKTREES_PLACEHOLDER = '~/intent/workspaces';
@@ -291,6 +298,7 @@
         {
           id: 'git',
           title: m.settings_section_git(),
+          when: () => part === 'machine',
           entries: [
             {
               kind: 'custom',
@@ -348,6 +356,7 @@
         {
           id: 'shell',
           title: m.settings_section_shell(),
+          when: () => part === 'machine',
           entries: [
             {
               kind: 'select',
@@ -368,20 +377,9 @@
           ],
         },
         {
-          id: 'workspace',
-          title: m.settings_section_workspace(),
-          entries: [
-            {
-              kind: 'custom',
-              id: 'worktrees-location',
-              label: m.settings_gitWorkspace_worktreesLocation_label(),
-            },
-          ],
-        },
-        {
           id: 'archiving',
-          title: m.settings_section_archiving(),
-          when: () => Boolean(autoArchiveSupported || purgeSupported),
+          title: m.settings_sidebar_setup_label(),
+          when: () => part === 'storage',
           entries: [
             {
               kind: 'switch',
@@ -434,6 +432,11 @@
               },
               onBlur: commitPurgeDays,
               error: () => purgeDaysError || undefined,
+            },
+            {
+              kind: 'custom',
+              id: 'worktrees-location',
+              label: m.settings_gitWorkspace_worktreesLocation_label(),
             },
           ],
         },

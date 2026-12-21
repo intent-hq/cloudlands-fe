@@ -92,6 +92,11 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_sidebar_devices_label(),
   },
   {
+    id: 'git-workspace',
+    tab: 'devices',
+    title: () => m.settings_section_gitAndShell(),
+  },
+  {
     id: 'mobile',
     tab: 'mobile',
     title: () => m.settings_sidebar_mobile_label(),
@@ -105,7 +110,7 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     id: 'updates',
     tab: 'app-behavior',
     title: () => m.settings_section_updates(),
-    rows: [{ id: 'update-channel' }, { id: 'share-update-statistics' }],
+    rows: [{ id: 'update-channel' }],
   },
   {
     id: 'open-in',
@@ -121,6 +126,11 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     id: 'notifications',
     tab: 'app-behavior',
     title: () => m.settings_section_notifications(),
+  },
+  {
+    id: 'share-update-statistics',
+    tab: 'app-behavior',
+    title: () => m.settings_section_privacy(),
   },
   {
     id: 'licenses',
@@ -140,13 +150,8 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
         id: 'chat-appearance',
       },
       { id: 'menu-bar-auto-hide' },
-      { id: 'machine-rail' },
+      { id: 'sidebar-icons' },
     ],
-  },
-  {
-    id: 'sidebar-icons',
-    tab: 'display',
-    title: () => m.settings_sidebarIcons_label(),
   },
   {
     id: 'font-style',
@@ -171,11 +176,6 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
         id: 'pause-animations-when-unfocused',
       },
     ],
-  },
-  {
-    id: 'agent-backend',
-    tab: 'performance',
-    title: () => m.settings_section_agentBackend(),
   },
   {
     id: 'dock-lab',
@@ -208,8 +208,8 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_sidebar_passkeys_label(),
   },
   {
-    id: 'git-workspace',
-    tab: 'setup',
+    id: 'workspace-storage',
+    tab: 'storage',
     title: () => m.settings_sidebar_setup_label(),
   },
   {
@@ -236,6 +236,11 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     id: 'tunnel-relay',
     tab: 'advanced',
     title: () => m.settings_tunnel_relay_label(),
+  },
+  {
+    id: 'agent-backend',
+    tab: 'advanced',
+    title: () => m.settings_section_agentBackend(),
   },
   {
     id: 'connection',

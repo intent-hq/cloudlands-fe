@@ -187,7 +187,6 @@
               id: 'autocomplete-enabled',
               label: m.settings_autocomplete_enabled_label(),
               description: m.settings_autocomplete_enabled_description(),
-              info: m.settings_autocomplete_enabled_info(),
               get: () => switchedOn,
               set: handleToggle,
               error: () => error ?? undefined,
@@ -200,10 +199,7 @@
                 service === 'kilo'
                   ? m.settings_autocomplete_service_kilo_description()
                   : m.settings_autocomplete_service_openrouter_description(),
-              info:
-                service === 'openrouter'
-                  ? m.settings_autocomplete_service_openrouter_info()
-                  : undefined,
+              when: () => switchedOn,
               options: AUTOCOMPLETE_SERVICES.map((value) => ({
                 value,
                 label: SERVICE_LABELS[value],
@@ -216,7 +212,7 @@
               id: 'autocomplete-model',
               label: m.settings_autocomplete_model_label(),
               description: MODEL_DESCRIPTIONS[model](),
-              info: m.settings_autocomplete_model_info(),
+              when: () => switchedOn,
               options: AUTOCOMPLETE_MODELS.map((value) => ({ value, label: MODEL_LABELS[value] })),
               get: () => model,
               set: handleModelChange,
@@ -228,6 +224,7 @@
                 service: SERVICE_SHORT_LABELS[service],
               }),
               busy: () => keyBusy,
+              when: () => switchedOn,
             },
           ],
         },

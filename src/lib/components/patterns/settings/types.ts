@@ -10,7 +10,6 @@ export type SettingsTab =
   | 'devices'
   | 'mobile'
   | 'collaboration'
-  | 'setup'
   | 'storage'
   | 'advanced'
   | 'input'
