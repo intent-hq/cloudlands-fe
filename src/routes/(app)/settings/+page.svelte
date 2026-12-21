@@ -351,7 +351,6 @@
     'rtk',
   ]);
   let advancedOpen = $state(ADVANCED_TARGETS.has(page.url.hash.slice(1)));
-  let agentBackendOpen = $state(false);
 
   // Listen for hash changes while already on the settings page
   let hashScrollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -380,7 +379,6 @@
     }
     if (HARDWARE_TARGETS.has(targetId)) hardwareOpen = true;
     if (ADVANCED_TARGETS.has(targetId)) advancedOpen = true;
-    if (targetId === 'agent-backend') agentBackendOpen = true;
 
     // Scroll to hash target after tab switch
     hashScrollTimer = setTimeout(() => {
@@ -480,7 +478,6 @@
   $effect(() => {
     const hits = searchGroups.flatMap((group) => group.hits.map((hit) => hit.section.id));
     if (hits.includes('hardware')) untrack(() => (hardwareOpen = true));
-    if (hits.includes('agent-backend')) untrack(() => (agentBackendOpen = true));
   });
 
   function selectTab(tab: SettingsTab) {
@@ -565,6 +562,7 @@
 
 {#snippet openInBody()}<OpenInAppsSettings />{/snippet}
 {#snippet languageBody()}<LanguageSettings />{/snippet}
+{#snippet agentBackendBody()}<AgentBackendSettings />{/snippet}
 {#snippet rtkBody()}<RtkSettings />{/snippet}
 {#snippet workspaceNavigationBody()}<WorkspaceNavigationSettings />{/snippet}
 
@@ -665,21 +663,7 @@
   {:else if id === 'performance'}
     <AnimationsSettingsSection {show} />
   {:else if id === 'agent-backend'}
-    <div id="agent-backend" data-highlight-id="agent-backend" use:highlightTarget>
-      <div class="flex flex-col bg-card rounded-xl">
-        <section data-slot="settings-section-body" class="px-6 py-2">
-          <SettingsDisclosure
-            label={m.settings_section_agentBackend()}
-            flush
-            bind:open={agentBackendOpen}
-          >
-            <div class="pt-2 pb-2">
-              <AgentBackendSettings />
-            </div>
-          </SettingsDisclosure>
-        </section>
-      </div>
-    </div>
+    {@render titledCard('agent-backend', m.settings_section_agentBackend(), agentBackendBody)}
   {:else if id === 'cli-optimization'}
     {@render titledCard('cli-optimization', m.settings_section_cliOptimization(), rtkBody)}
   {:else if id === 'workspace-api'}
