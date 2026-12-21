@@ -23,7 +23,7 @@ export function formatConnectionLabel(conn: {
 }
 
 /**
- * Display label for the local entry: "This computer" on screen. The stored
+ * Display label for the local entry: "This machine" on screen. The stored
  * fallback label ("This machine (local)") is never shown as is.
  */
 export function formatLocalMachineLabel(_conn: { machineName?: string | null }): string {
@@ -31,7 +31,7 @@ export function formatLocalMachineLabel(_conn: { machineName?: string | null }):
 }
 
 /**
- * Settings → Machines row label: the local entry reads "This computer"; every
+ * Settings → Machines row label: the local entry reads "This machine"; every
  * saved connection reads its plain name (the host on screen shows Current).
  */
 export function formatMachineRowLabel(

@@ -35,7 +35,7 @@ for (const { width, height } of [
     expect(geometry.right).toBeLessThanOrEqual(width);
     expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
 
-    for (const label of ['Detect all backend IPs', 'Save to iCloud']) {
+    for (const label of ['Detect all host IPs', 'Save to iCloud']) {
       const toggle = dialog.getByRole('switch', { name: label });
       await expect(toggle).toBeChecked();
       const row = await toggle.evaluate((node) => {
@@ -165,7 +165,7 @@ test('omits unavailable iCloud controls without hiding IP detection', async ({ m
     hooksConfig: { previewScene: { scene: 'connect-backend-modal', state: 'unsupported' } },
   });
   await expect(page.getByRole('switch', { name: 'Save to iCloud' })).toHaveCount(0);
-  const detection = page.getByRole('switch', { name: 'Detect all backend IPs' });
+  const detection = page.getByRole('switch', { name: 'Detect all host IPs' });
   await detection.focus();
   await page.keyboard.press('Space');
   await expect(detection).not.toBeChecked();

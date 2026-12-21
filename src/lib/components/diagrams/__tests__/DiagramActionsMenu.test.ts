@@ -66,10 +66,10 @@ describe('DiagramActionsMenu', () => {
 
     await openMenu();
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Copy image' }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not copy the diagram'));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't copy the diagram"));
 
     await openMenu();
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Download SVG' }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not download the diagram'));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't download the diagram"));
   });
 });

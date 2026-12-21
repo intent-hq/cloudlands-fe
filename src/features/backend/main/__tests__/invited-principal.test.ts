@@ -92,7 +92,7 @@ describe('pinned remote personal identity (wire-shaped fixtures)', () => {
           capabilities: { collaborationIdentity: capability, hostMembership: capability },
         },
       });
-      await expect(inspectPersonalCredential(candidate)).rejects.toThrow('principal.me');
+      await expect(inspectPersonalCredential(candidate)).rejects.toThrow('too old to connect');
       expect(rpc.request).toHaveBeenCalledOnce();
     },
   );
@@ -216,7 +216,7 @@ describe('pinned remote personal identity (wire-shaped fixtures)', () => {
       expect(error).toMatchObject({
         rpcCode: -32601,
         code: 'METHOD_NOT_FOUND',
-        message: expect.stringContaining(method),
+        message: expect.stringContaining('too old to connect'),
       });
       expect(rpc.dispose).toHaveBeenCalledOnce();
       expect(rpc.request).toHaveBeenCalledTimes(method === 'client.hello' ? 1 : 2);

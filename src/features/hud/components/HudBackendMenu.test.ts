@@ -111,9 +111,9 @@ describe('HudBackendMenu', () => {
   it('opens a menu listing all saved backends plus the add entry', async () => {
     await renderAndOpen();
 
-    expect(screen.getByText('Connect to another intentd…')).toBeTruthy();
+    expect(screen.getByText('Connect to another host…')).toBeTruthy();
     expect(screen.getByText('Connections')).toBeTruthy();
-    expect(screen.getByText('This computer')).toBeTruthy();
+    expect(screen.getByText('This machine')).toBeTruthy();
     expect(screen.getByText('desk:4180')).toBeTruthy();
   });
 
@@ -221,9 +221,9 @@ describe('HudBackendMenu', () => {
     const menu = screen.getByRole('menu');
 
     await fireEvent.click(
-      screen.getByText('Connect to another intentd…').closest('[role="menuitem"]')!,
+      screen.getByText('Connect to another host…').closest('[role="menuitem"]')!,
     );
-    expect(screen.getByRole('heading', { name: 'Connect to another intentd' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Connect to another host' })).toBeTruthy();
     await waitForLayerExit(menu);
   });
 

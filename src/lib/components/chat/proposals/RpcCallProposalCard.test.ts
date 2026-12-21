@@ -171,7 +171,7 @@ describe('RpcCallProposalCard', () => {
     expect(onResolve).toHaveBeenCalledTimes(1);
     expect(onResolve).toHaveBeenCalledWith('approve');
     finish({ success: false, error: 'Conflict' });
-    expect(await screen.findByText('Could not finish: Conflict')).toBeTruthy();
+    expect(await screen.findByText("Couldn't finish: Conflict")).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
     expect(onResolve).toHaveBeenLastCalledWith('reject');
   });

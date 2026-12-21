@@ -22,7 +22,7 @@ test('A running Unsloth server gets its own submenu named by its phase', async (
   await mount(DaemonStatusIndicator, scene('unsloth-minting'));
   await page.getByRole('button').click();
 
-  const daemonPanel = await openPanel(page, /^Status -/, 'Daemon Status');
+  const daemonPanel = await openPanel(page, /^Status -/, 'Status');
   await expect(daemonPanel.getByRole('menuitem', { name: 'Stop server' })).toHaveCount(0);
   await expect(daemonPanel.getByText('Attached agents', { exact: true })).toHaveCount(0);
   await page.keyboard.press('ArrowLeft');

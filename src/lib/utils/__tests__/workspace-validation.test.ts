@@ -229,21 +229,21 @@ describe('workspace-validation', () => {
       it('should return workspace-creation wording for workspace.create JSON-RPC timeout', () => {
         const result = getGitErrorMessage('JSON-RPC request timed out: workspace.create');
         expect(result).toBe(
-          'Creating this workspace is taking longer than expected. The daemon may still be finishing it in the background — check your workspace list, or try again.',
+          'Creating this workspace is taking longer than expected. The host may still be finishing it in the background — check your workspace list, or try again.',
         );
       });
 
       it('should return clone-timeout wording for a git clone timeout', () => {
         const result = getGitErrorMessage('git clone timed out');
         expect(result).toBe(
-          'Cloning this repository timed out. The repository may be very large or your network connection may be slow. Please try again — if the repository was partially downloaded, the next attempt will be faster.',
+          'Cloning this repository timed out. The repository may be very large or your network connection may be slow. Try again — if the repository was partially downloaded, the next attempt will be faster.',
         );
       });
 
       it('should return git-timeout wording for a git-shaped timeout', () => {
         const result = getGitErrorMessage('git fetch timed out');
         expect(result).toBe(
-          'A git operation timed out. This can happen with large repositories or slow network connections. Please try again.',
+          'A git operation timed out. This can happen with large repositories or slow network connections. Try again.',
         );
       });
 

@@ -140,8 +140,8 @@ describe('renderer final wire boundary', () => {
     ]);
   });
   it.each([
-    ['en', 'Backend changed'],
-    ['fr', 'Le backend a changé'],
+    ['en', 'Host changed'],
+    ['fr', 'L’hôte a changé'],
   ] as const)('rejects a reconnect during preflight in %s', async (locale, message) => {
     setLocale(locale, { reload: false });
     let resolve!: (value: unknown) => void;

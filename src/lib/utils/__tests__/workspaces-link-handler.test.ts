@@ -147,13 +147,13 @@ describe('workspaces-link-handler', () => {
       it('should reject empty file path', () => {
         const result = parseIntentLink('intent://local/file/');
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('Invalid file path');
+        expect(result.error).toContain("This file path can't be opened");
       });
 
       it('should reject long format file link without a path', () => {
         const result = parseIntentLink('intent://local/workspace-abc-123/file');
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('Invalid file path');
+        expect(result.error).toContain("This file path can't be opened");
       });
 
       it('should report a file-path error, not the note format, for a cut-off file link', () => {
@@ -165,7 +165,7 @@ describe('workspaces-link-handler', () => {
         ]) {
           const result = parseIntentLink(url);
           expect(result.valid).toBe(false);
-          expect(result.error).toContain('Invalid file path');
+          expect(result.error).toContain("This file path can't be opened");
           expect(result.error).not.toContain('note-id');
         }
       });
@@ -186,43 +186,43 @@ describe('workspaces-link-handler', () => {
       it('should reject traversal path components', () => {
         const result = parseIntentLink('intent://local/file/../etc/passwd');
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('Invalid file path');
+        expect(result.error).toContain("This file path can't be opened");
       });
 
       it('should reject percent-encoded traversal components', () => {
         const result = parseIntentLink('intent://local/file/a/%2e%2e/b');
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('Invalid file path');
+        expect(result.error).toContain("This file path can't be opened");
       });
 
       it('should reject encoded-slash absolute paths', () => {
         const result = parseIntentLink('intent://local/file/%2Fetc%2Fpasswd');
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('Invalid file path');
+        expect(result.error).toContain("This file path can't be opened");
       });
 
       it('should reject traversal in long format links', () => {
         const result = parseIntentLink('intent://local/workspace-abc-123/file/../secret.txt');
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('Invalid file path');
+        expect(result.error).toContain("This file path can't be opened");
       });
 
       it('should reject absolute-looking paths with a leading empty segment', () => {
         const result = parseIntentLink('intent://local/file//etc/passwd');
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('Invalid file path');
+        expect(result.error).toContain("This file path can't be opened");
       });
 
       it('should reject doubled-slash path components', () => {
         const result = parseIntentLink('intent://local/file/a//b');
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('Invalid file path');
+        expect(result.error).toContain("This file path can't be opened");
       });
 
       it('should reject doubled-slash components in long format links', () => {
         const result = parseIntentLink('intent://local/workspace-abc-123/file//etc/passwd');
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('Invalid file path');
+        expect(result.error).toContain("This file path can't be opened");
       });
 
       it('should reject dot workspace-ID segments in long format links', () => {
@@ -238,13 +238,13 @@ describe('workspaces-link-handler', () => {
       it('should reject Windows drive-letter paths', () => {
         const result = parseIntentLink('intent://local/file/C%3A/Windows/System32/config');
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('Invalid file path');
+        expect(result.error).toContain("This file path can't be opened");
       });
 
       it('should reject single-dot path components', () => {
         const result = parseIntentLink('intent://local/file/./a.ts');
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('Invalid file path');
+        expect(result.error).toContain("This file path can't be opened");
       });
     });
 
@@ -258,7 +258,7 @@ describe('workspaces-link-handler', () => {
         const result = parseIntentLink('intent://local/note/');
         expect(result.valid).toBe(false);
         // URL parsing filters out empty segments, so this becomes invalid format
-        expect(result.error).toContain('Invalid URL format');
+        expect(result.error).toContain("This link isn't valid");
       });
 
       it('should reject invalid format', () => {
@@ -277,7 +277,7 @@ describe('workspaces-link-handler', () => {
       it('should reject unknown resource type', () => {
         const result = parseIntentLink('intent://local/unknown-resource/some-id');
         expect(result.valid).toBe(false);
-        expect(result.error).toContain('Invalid URL format');
+        expect(result.error).toContain("This link isn't valid");
       });
     });
   });

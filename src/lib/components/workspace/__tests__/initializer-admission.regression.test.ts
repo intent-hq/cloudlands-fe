@@ -980,12 +980,12 @@ describe('actual initializer qualified GitLab workspace creation', () => {
       await waitFor(() => expect(screen.getByText('Custom')).toBeTruthy());
       if (kind !== 'missing')
         await waitFor(() =>
-          expect(screen.getByRole('status').textContent).toContain('Could not read'),
+          expect(screen.getByRole('status').textContent).toContain("Couldn't read"),
         );
       else {
         await waitFor(() => expect(session.repoConfig).toHaveBeenCalledOnce());
         await waitFor(() => expect(screen.queryByText(/Detecting setup script/)).toBeNull());
-        expect(screen.queryByText(/Could not read the repository setup script/)).toBeNull();
+        expect(screen.queryByText(/Couldn't read the repository setup script/)).toBeNull();
       }
       expect(screen.queryByText('From repo config')).toBeNull();
       await fireEvent.click(

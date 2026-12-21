@@ -1434,7 +1434,7 @@ describe('the frame page', () => {
         connections: [
           {
             id: 'local',
-            label: 'This computer',
+            label: 'This machine',
             host: null,
             port: null,
             fingerprint: null,

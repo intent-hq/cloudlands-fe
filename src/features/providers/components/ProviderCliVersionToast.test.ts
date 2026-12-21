@@ -131,7 +131,7 @@ describe('provider CLI startup warnings', () => {
     const [title, options] = mocks.warning.mock.calls[0];
     // The title stays short (provider only) so the toast never truncates the version detail.
     expect(title).toContain('Codex');
-    for (const value of ['codex-cli 0.114.0', '0.159.1']) {
+    for (const value of ['0.114.0', '0.159.1']) {
       expect(title).not.toContain(value);
       expect(options?.description).toContain(value);
     }
@@ -331,16 +331,16 @@ describe('provider CLI startup warnings', () => {
   describe('bundled CLI in use', () => {
     const bundledRow = { ...oldCodex, cliBundledVersion: '0.160.1' };
 
-    it('explains that Intent runs its bundled CLI, naming installed, required and bundled versions', async () => {
+    it('names the bare installed version and the required version to update to', async () => {
       mocks.request.mockResolvedValue({ providers: [bundledRow] });
       render(ProviderCliVersionToast);
       await settle();
       expect(mocks.warning).toHaveBeenCalledTimes(1);
       const [title, options] = mocks.warning.mock.calls[0];
       expect(title).toContain('Codex');
-      for (const value of ['codex-cli 0.114.0', '0.159.1', '0.160.1']) {
-        expect(options?.description).toContain(value);
-      }
+      expect(options?.description).toContain('(0.114.0)');
+      expect(options?.description).toContain('0.159.1');
+      expect(options?.description).not.toContain('codex-cli');
     });
 
     it('differs from the plain out-of-date warning an older daemon produces', async () => {
@@ -357,7 +357,7 @@ describe('provider CLI startup warnings', () => {
       await settle();
       expect(mocks.warning).toHaveBeenCalledTimes(2);
       const [[bundledTitle, bundled], [plainTitle, plain]] = mocks.warning.mock.calls;
-      expect(bundledTitle).not.toEqual(plainTitle);
+      expect(bundledTitle).toEqual(plainTitle);
       expect(bundled?.description).not.toEqual(plain?.description);
       expect(plain?.description).not.toContain('0.160.1');
     });
@@ -376,7 +376,7 @@ describe('provider CLI startup warnings', () => {
       await settle();
       expect(mocks.request).toHaveBeenCalledTimes(2);
       expect(mocks.warning).toHaveBeenCalledTimes(2);
-      expect(mocks.warning.mock.calls[1][1]?.description).toContain('0.160.1');
+      expect(mocks.warning.mock.calls[1][1]?.description).toContain('its own copy');
     });
   });
 

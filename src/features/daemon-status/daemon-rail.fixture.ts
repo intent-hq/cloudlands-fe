@@ -23,7 +23,7 @@ export function createDaemonRailFixture(rail: boolean, onSelect: (id: string) =>
         {
           id: 'local',
           // i18n-ignore (synthetic device name for browser tests)
-          label: 'This computer',
+          label: 'This machine',
           host: null,
           port: null,
           fingerprint: null,

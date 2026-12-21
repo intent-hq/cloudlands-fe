@@ -179,8 +179,8 @@ describe('Error Messages Module', () => {
     });
 
     it('should return generic fallback when message is stripped to empty', () => {
-      expect(cleanErrorMessage('Error: ')).toBe('Something went wrong. Please try again.');
-      expect(cleanErrorMessage('')).toBe('Something went wrong. Please try again.');
+      expect(cleanErrorMessage('Error: ')).toBe('Something went wrong. Try again.');
+      expect(cleanErrorMessage('')).toBe('Something went wrong. Try again.');
     });
 
     it('should handle IPC wrapper without trailing "Error:"', () => {

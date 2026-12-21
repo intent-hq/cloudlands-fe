@@ -62,7 +62,7 @@ describe('setupWorkspaceSummaryIPC', () => {
 
       const response = await invoke('workspace:get-tasks', { workspaceId: WORKSPACE_ID });
 
-      expect(response).toEqual({ success: false, error: 'Failed to get workspace tasks' });
+      expect(response).toEqual({ success: false, error: "Couldn't get workspace tasks" });
     });
 
     it('rejects invalid payloads via schema validation', async () => {

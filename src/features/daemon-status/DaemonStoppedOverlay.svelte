@@ -431,11 +431,9 @@
           {$authRejected$.statusCode === 403
             ? m.daemonStatus_overlay_authRejectedDisabled_description({
                 host: $authRejected$.host,
-                port: $authRejected$.port,
               })
             : m.daemonStatus_overlay_authRejectedToken_description({
                 host: $authRejected$.host,
-                port: $authRejected$.port,
               })}
         {:else if isSidecarFailure}
           {#if $sidecarStartupFailed$}

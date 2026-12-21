@@ -131,9 +131,9 @@ describe('ChatMessage reason-specific stopped indicator labels', () => {
     expect(screen.getByText('Interrupted by Coordinator')).toBeTruthy();
   });
 
-  it('renders "Stopped — daemon restarted" for daemon_shutdown', () => {
+  it('renders "Stopped — Intent restarted" for daemon_shutdown', () => {
     renderStopped({ interruptReason: 'daemon_shutdown' });
-    expect(screen.getByText('Stopped — daemon restarted')).toBeTruthy();
+    expect(screen.getByText('Stopped — Intent restarted')).toBeTruthy();
   });
 
   it('renders "Stopped — agent terminated" for agent_stopped', () => {

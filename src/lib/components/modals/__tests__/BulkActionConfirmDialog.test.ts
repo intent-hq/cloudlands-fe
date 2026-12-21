@@ -18,7 +18,7 @@ describe('BulkActionConfirmDialog', () => {
     const Modal = (await import('../BulkActionConfirmDialog.svelte')).default;
     render(Modal, { open: true, onConfirm });
     await fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-    await screen.findByText('This action could not be completed. Please try again.');
+    await screen.findByText('This action could not be completed. Try again.');
     expect(screen.getByRole('dialog')).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

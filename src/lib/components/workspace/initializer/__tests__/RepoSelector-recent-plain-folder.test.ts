@@ -550,7 +550,7 @@ describe('RepoSelector recent probe cancellation', () => {
 });
 
 describe('RepoSelector picker intro', () => {
-  const INTRO = 'Clone a project, pick a folder on this computer, or start a new one.';
+  const INTRO = 'Clone a project, pick a folder on this machine, or start a new one.';
 
   it.each([true, false])(
     'makes no isolated-workspace claim (plain-folder mode %s)',

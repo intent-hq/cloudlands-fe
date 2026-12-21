@@ -126,7 +126,7 @@ it('retains the draft and saved host value after a rejected or unapplied save', 
     ),
   );
   await fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
-  await screen.findByText('Could not save the machine name. Try again.');
+  await screen.findByText("Couldn't save the machine name. Try again.");
   expect(saved).toBe('Original');
   expect(screen.getByRole('textbox')).toHaveProperty('value', 'New name');
   wire.request.mockResolvedValueOnce({ applied: [] });

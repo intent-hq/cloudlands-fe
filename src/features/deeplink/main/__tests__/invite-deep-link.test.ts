@@ -429,7 +429,7 @@ describe('handleInviteDeepLink', () => {
       type: 'info',
       title: 'Invitations are unavailable in this test app',
       message:
-        'This test build connects only to its private bundled daemon. Open invitations in your normal Intent app.',
+        'This test build only connects to its own private copy of Intent. Open invitations in your normal Intent app.',
     });
     for (const effect of [
       captureIdentity,
