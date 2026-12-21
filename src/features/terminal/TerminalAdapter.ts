@@ -13,7 +13,7 @@ const SearchAddon = AddOnSearch.SearchAddon;
 import '@xterm/xterm/css/xterm.css';
 import { Logger } from '../../shared/logger';
 import { appClient as defaultAppClient } from '$lib/client';
-import type { AppClient, TerminalsClient } from '$lib/client';
+import type { AppClient, TerminalOutputCursor, TerminalsClient } from '$lib/client';
 import { TerminalStateMachine, TerminalState } from './terminal-state-machine';
 import { TerminalBufferManager } from './terminal-buffer-manager';
 import { TerminalThemeManager } from './terminal-theme-manager';
@@ -114,6 +114,9 @@ export class TerminalAdapter {
   private resizeDisposable: IDisposable | null = null;
   private selectionDisposable: IDisposable | null = null;
   private ipcCleanup: (() => void) | null = null; // Cleanup function for IPC handlers
+  /** Last PTY output byte written to xterm; survives detach so reattach replays only the gap. */
+  private readonly outputCursor: TerminalOutputCursor = {};
+  private cursorHiddenOnExit = false;
   private themeCleanup: (() => void) | null = null; // Cleanup function for theme handler
   private webglContextLostCleanup: (() => void) | null = null; // Cleanup for WebGL context loss listener
 
@@ -343,34 +346,15 @@ export class TerminalAdapter {
       const backendTerminal = await this.findBackendTerminal();
       const terminalExists = backendTerminal !== null;
 
-      // Restore buffer based on whether terminal exists on backend
-      // - If terminal exists on backend: use backend buffer (has real PTY output)
-      // - If terminal doesn't exist: use local buffer (from localStorage)
-      if (!skipBufferRestore) {
-        if (terminalExists) {
-          // Terminal exists on backend - restore from `terminal.getBuffer`
-          // (PROTOCOL §5.13); the live client decodes the base64 payload.
-          try {
-            const buffer = await this.terminals.getBuffer(
-              this.terminalId,
-              undefined,
-              this.workspaceId,
-            );
-            if (buffer) {
-              logger.info(`Restoring ${buffer.length} bytes of buffered output from backend`);
-              this.xterm.write(buffer);
-              this.parseTerminalOutput(buffer);
-            }
-          } catch (error) {
-            logger.warn('Could not restore terminal buffer from backend:', error);
-          }
-        } else {
-          // Terminal doesn't exist on backend - try local buffer
-          const snapshot = await this.bufferManager.restoreBuffer();
-          if (snapshot) {
-            logger.info('Restoring terminal buffer from local storage');
-            this.restoreFromSnapshot(snapshot);
-          }
+      // A live PTY's output is replayed by the event subscription, which
+      // subscribes before it reads `terminal.getBuffer` (PROTOCOL §5.13) so
+      // no output falls between the two. A PTY that is gone falls back to the
+      // local buffer from localStorage.
+      if (!skipBufferRestore && !terminalExists) {
+        const snapshot = await this.bufferManager.restoreBuffer();
+        if (snapshot) {
+          logger.info('Restoring terminal buffer from local storage');
+          this.restoreFromSnapshot(snapshot);
         }
       }
 
@@ -481,6 +465,7 @@ export class TerminalAdapter {
    */
   private hideCursorOnExit(): void {
     if (this.isDisposed) return;
+    this.cursorHiddenOnExit = true;
     this.xterm.options.cursorBlink = false;
     this.xterm.write('\x1b[?25l');
   }
@@ -491,6 +476,7 @@ export class TerminalAdapter {
    */
   private restoreCursor(): void {
     if (this.isDisposed) return;
+    this.cursorHiddenOnExit = false;
     this.xterm.options.cursorBlink = true;
     this.xterm.write('\x1b[?25h');
   }
@@ -660,9 +646,12 @@ export class TerminalAdapter {
       this.terminalId,
       {
         onData: ({ chunk }) => {
+          // Output is written in every live state: the cursor has already
+          // advanced past this chunk, so dropping it here would lose it.
           if (handlerDisabled || this.isDisposed) return;
-          if (!this.stateMachine.canAcceptInput()) return;
           this.xterm.write(chunk);
+          // Replay of an exited PTY can arrive after the hide and show the cursor again.
+          if (this.cursorHiddenOnExit) this.xterm.write('\x1b[?25l');
           this.markBufferDirty();
           this.parseTerminalOutput(chunk);
         },
@@ -680,6 +669,7 @@ export class TerminalAdapter {
         },
       },
       this.workspaceId,
+      { cursor: this.outputCursor },
     );
 
     this.ipcCleanup = () => {

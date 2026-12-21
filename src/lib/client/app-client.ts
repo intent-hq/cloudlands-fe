@@ -1461,6 +1461,29 @@ export interface TerminalEventHandlers {
 }
 
 /**
+ * Read position in one terminal's output stream (PROTOCOL §5.13 output
+ * cursors). The caller owns it and `subscribeEvents` updates it, so a later
+ * subscription for the same terminal resumes after the last byte delivered.
+ */
+export interface TerminalOutputCursor {
+  terminalId?: string;
+  bootId?: string;
+  next?: bigint;
+  /** Holds a character's leading bytes when a subscription ends mid-character. */
+  decoder?: TextDecoder;
+  /** Set once retained output was restored (older daemons send no positions). */
+  restored?: boolean;
+}
+
+export interface TerminalSubscribeOptions {
+  /**
+   * When set, each new subscription first replays retained output the
+   * cursor has not seen (all of it for a fresh cursor) through `onData`.
+   */
+  cursor?: TerminalOutputCursor;
+}
+
+/**
  * `terminal.list` result envelope (PROTOCOL §5.13). `daemonBootId` identifies
  * the daemon boot that produced the snapshot, letting the store distinguish an
  * authoritative same-boot empty list (every PTY genuinely gone — converge to
@@ -1508,6 +1531,7 @@ export interface TerminalsClient {
     terminalId: string,
     handlers: TerminalEventHandlers,
     workspaceId?: string,
+    options?: TerminalSubscribeOptions,
   ): Unsubscribe;
   subscribe(handler: SubscriptionHandler<TerminalTab[]>): Unsubscribe;
 }

@@ -20,7 +20,9 @@ import type {
   TerminalCreateParams,
   TerminalEventHandlers,
   TerminalListResult,
+  TerminalOutputCursor,
   TerminalsClient,
+  TerminalSubscribeOptions,
   Unsubscribe,
 } from '../app-client';
 import {
@@ -40,18 +42,53 @@ function encodeBase64(value: string): string {
   return btoa(binary);
 }
 
-/** Base64 → UTF-8 string; empty/invalid input folds to `""`. */
-function decodeBase64(value: unknown): string {
-  if (typeof value !== 'string' || value.length === 0) return '';
+/** Base64 → raw bytes; empty/invalid input folds to an empty array. */
+function decodeBase64Bytes(value: unknown): Uint8Array {
+  if (typeof value !== 'string' || value.length === 0) return new Uint8Array(0);
   try {
     const binary = atob(value);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return new TextDecoder().decode(bytes);
+    return bytes;
   } catch {
-    return '';
+    return new Uint8Array(0);
   }
 }
+
+/** Base64 → UTF-8 string; empty/invalid input folds to `""`. */
+function decodeBase64(value: unknown): string {
+  return new TextDecoder().decode(decodeBase64Bytes(value));
+}
+
+/** One positioned range of raw PTY output (PROTOCOL §5.13 output cursors). */
+interface OutputRange {
+  bootId: string;
+  start: bigint;
+  end: bigint;
+  bytes: Uint8Array;
+}
+
+const OFFSET_PATTERN = /^\d+$/;
+
+/**
+ * Read the §5.13 cursor fields from a `terminal:data` payload or a
+ * `terminal.getBuffer` reply. Returns null when any field is missing or the
+ * range does not match the decoded length (older daemon): such output must
+ * not be reconciled by position.
+ */
+function toOutputRange(raw: Record<string, unknown>, bytes: Uint8Array): OutputRange | null {
+  const { daemonBootId, startOffset, endOffset } = raw;
+  if (typeof daemonBootId !== 'string' || daemonBootId.length === 0) return null;
+  if (typeof startOffset !== 'string' || !OFFSET_PATTERN.test(startOffset)) return null;
+  if (typeof endOffset !== 'string' || !OFFSET_PATTERN.test(endOffset)) return null;
+  const start = BigInt(startOffset);
+  const end = BigInt(endOffset);
+  if (end - start !== BigInt(bytes.length)) return null;
+  return { bootId: daemonBootId, start, end, bytes };
+}
+
+// i18n-ignore (terminal stream content, written into the PTY view)
+const TRUNCATION_MARKER = '\r\n\x1b[2m[… output truncated …]\x1b[0m\r\n';
 
 /**
  * Coerce a raw `terminal.list` entry into a `TerminalTab` for the renderer
@@ -204,10 +241,177 @@ export class LiveTerminalsClient implements TerminalsClient {
     terminalId: string,
     handlers: TerminalEventHandlers,
     workspaceId?: string,
+    options?: TerminalSubscribeOptions,
   ): Unsubscribe {
     let disposed = false;
     let generation = 0;
     let subscriptionId: string | undefined;
+
+    // PROTOCOL §5.13 output cursors: `next` is the first byte not yet handed
+    // to onData. Events can be missed while the socket reconnects, while no
+    // subscription is open, or when the daemon's live fan-out lags; a
+    // positional gap is filled from an uncapped `terminal.getBuffer`, and live
+    // output is held until that write lands. A caller-owned cursor carries the
+    // position across subscriptions, so each new one replays only unseen bytes.
+    const cursor: TerminalOutputCursor = options?.cursor ?? {};
+    if (cursor.terminalId !== terminalId) {
+      cursor.terminalId = terminalId;
+      cursor.bootId = undefined;
+      cursor.next = undefined;
+      cursor.decoder = undefined;
+      cursor.restored = false;
+    }
+    // Lives on the cursor: `next` already counts a character's leading bytes,
+    // so its decoder must carry them into the next subscription.
+    const decoder = (cursor.decoder ??= new TextDecoder());
+    const replayOnSubscribe = options?.cursor !== undefined && handlers.onData !== undefined;
+    let recovering = false;
+    let recoverAgain = false;
+    // Unpositioned chunks (older daemon) are held as raw bytes.
+    let held: Array<OutputRange | Uint8Array> = [];
+    let heldExit: (() => void) | undefined;
+
+    const emitBytes = (bytes: Uint8Array) => {
+      const chunk = decoder.decode(bytes, { stream: true });
+      if (chunk) handlers.onData?.({ terminalId, chunk });
+    };
+
+    const markTruncated = () => {
+      const tail = decoder.decode();
+      handlers.onData?.({ terminalId, chunk: tail + TRUNCATION_MARKER });
+    };
+
+    /** Write the unseen part of `range`; false when it starts past `next`. */
+    const applyRange = (range: OutputRange): boolean => {
+      if (cursor.next === undefined) {
+        cursor.bootId = range.bootId;
+        cursor.next = range.start;
+      } else if (cursor.bootId !== range.bootId) {
+        return false;
+      }
+      if (range.end <= cursor.next) return true;
+      if (range.start > cursor.next) return false;
+      emitBytes(range.bytes.subarray(Number(cursor.next - range.start)));
+      cursor.next = range.end;
+      return true;
+    };
+
+    /** `range` when the reply carries cursor fields, else only its raw `bytes`. */
+    const fetchSnapshot = async (
+      maxBytes?: number,
+    ): Promise<{ range: OutputRange | null; bytes: Uint8Array } | null> => {
+      try {
+        const result = await backendRequest<Record<string, unknown>>('terminal.getBuffer', {
+          terminalId,
+          ...(workspaceId !== undefined ? { workspaceId } : {}),
+          ...(maxBytes !== undefined ? { maxBytes } : {}),
+        });
+        if (!result || typeof result !== 'object') return null;
+        const bytes = decodeBase64Bytes(result.data);
+        return { range: toOutputRange(result, bytes), bytes };
+      } catch {
+        return null;
+      }
+    };
+
+    /**
+     * Reconcile from a snapshot. `probe` first asks for an empty window at the
+     * current end (`maxBytes: 0`), so a resumed cursor that missed nothing
+     * skips the full read; a capped reply never proves eviction (§5.13).
+     */
+    const recover = async (probe = false): Promise<void> => {
+      if (recovering) {
+        recoverAgain = true;
+        return;
+      }
+      recovering = true;
+      let snapshot: OutputRange | null = null;
+      let failed = false;
+      do {
+        recoverAgain = false;
+        let fetched: Awaited<ReturnType<typeof fetchSnapshot>> = null;
+        if (probe && cursor.next !== undefined) {
+          const probed = await fetchSnapshot(0);
+          if (disposed) return;
+          const range = probed?.range;
+          if (range && range.bootId === cursor.bootId && range.start <= cursor.next) {
+            fetched = probed;
+          }
+        }
+        probe = false;
+        fetched ??= await fetchSnapshot();
+        if (disposed) return;
+        failed = fetched === null;
+        if (!fetched) break;
+        snapshot = fetched.range;
+        if (!snapshot && cursor.next === undefined && !cursor.restored) {
+          // An older daemon sends no cursor: restore its history once, as
+          // before, without positional reconciliation.
+          emitBytes(fetched.bytes);
+        }
+        cursor.restored = true;
+        if (snapshot && cursor.next !== undefined) {
+          if (cursor.bootId !== snapshot.bootId) {
+            // The daemon restarted: terminal ids repeat across boots, so this
+            // is a new stream. Mark the break and start over from it.
+            markTruncated();
+            cursor.next = undefined;
+          } else if (snapshot.start > cursor.next) {
+            markTruncated();
+            cursor.next = snapshot.start;
+          }
+        }
+        if (snapshot) applyRange(snapshot);
+      } while (recoverAgain);
+      if (failed && !heldExit) {
+        // Transport failure, not eviction: keep the gap open for the
+        // recovery that runs after the socket reconnects.
+        recovering = false;
+        return;
+      }
+      const queued = held;
+      held = [];
+      recovering = false;
+      for (let i = 0; i < queued.length; i++) {
+        const range = queued[i];
+        if (range instanceof Uint8Array) {
+          emitBytes(range);
+          continue;
+        }
+        if (cursor.next !== undefined && range.bootId !== cursor.bootId) continue;
+        if (applyRange(range)) continue;
+        if (snapshot) {
+          held = queued.slice(i + 1);
+          held.unshift(range);
+          void recover();
+          return;
+        }
+        markTruncated();
+        cursor.next = range.start;
+        applyRange(range);
+      }
+      const exit = heldExit;
+      heldExit = undefined;
+      exit?.();
+    };
+
+    const handleData = (data: Record<string, unknown>) => {
+      if (!handlers.onData) return;
+      const bytes = decodeBase64Bytes(data.chunk);
+      const range = toOutputRange(data, bytes);
+      if (!range) {
+        if (recovering) held.push(bytes);
+        else handlers.onData?.({ terminalId, chunk: decoder.decode(bytes, { stream: true }) });
+        return;
+      }
+      if (recovering) {
+        held.push(range);
+        return;
+      }
+      if (applyRange(range)) return;
+      held.push(range);
+      void recover();
+    };
 
     // Daemon fan-out is one `events.event` per matching subscription on the
     // socket, each tagged with `params.subscriptionId` (PROTOCOL §5.13 /
@@ -229,14 +433,16 @@ export class LiveTerminalsClient implements TerminalsClient {
       if (data.terminalId !== terminalId) return;
       switch (event.type) {
         case 'terminal:data':
-          handlers.onData?.({ terminalId, chunk: decodeBase64(data.chunk) });
+          handleData(data);
           break;
-        case 'terminal:exit':
-          handlers.onExit?.({
-            terminalId,
-            exitCode: typeof data.exitCode === 'number' ? data.exitCode : 0,
-          });
+        case 'terminal:exit': {
+          const exitCode = typeof data.exitCode === 'number' ? data.exitCode : 0;
+          const exit = () => handlers.onExit?.({ terminalId, exitCode });
+          // Exit must not overtake output still being recovered.
+          if (recovering) heldExit = exit;
+          else exit();
           break;
+        }
         case 'terminal:cwd':
           if (typeof data.cwd === 'string') handlers.onCwd?.({ terminalId, cwd: data.cwd });
           break;
@@ -268,14 +474,21 @@ export class LiveTerminalsClient implements TerminalsClient {
         });
     };
 
-    doSubscribe();
+    // Subscribe before the snapshot (§5.13): once the subscription is live,
+    // a snapshot covers everything it could have missed.
+    void doSubscribe().then(() => {
+      if (!disposed && replayOnSubscribe) void recover(true);
+    });
 
     // On reconnect the daemon dropped its subscription registry; re-subscribe
     // on the same handler so this terminal's events keep flowing. The scope
-    // gate above rekeys on the fresh id (RESUB-1).
+    // gate above rekeys on the fresh id (RESUB-1). Output emitted while the
+    // socket was down never reaches this subscription, so reconcile again.
     const offReconnect = onBackendReconnected(() => {
       subscriptionId = undefined;
-      void doSubscribe();
+      void doSubscribe().then(() => {
+        if (!disposed && (replayOnSubscribe || cursor.next !== undefined)) void recover(true);
+      });
     });
 
     return () => {
