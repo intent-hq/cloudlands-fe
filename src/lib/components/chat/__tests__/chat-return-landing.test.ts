@@ -300,6 +300,70 @@ describe('chat return-landing state machine', () => {
       ).toBe('apply-landing');
     });
 
+    it('follows the bottom on a remount left at the bottom while history reloads', () => {
+      // The chat subscription reopens on remount, so older history is pending
+      // again; the skipped divider entry must not also skip the bottom landing.
+      const init = createChatReturnLandingState({
+        isActive: true,
+        agentId: AGENT_A,
+        transcriptHydratedOnce: true,
+        hasTranscriptContent: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: false,
+        dividerSessionInStore: { anchorId: 'm-old' },
+        cachedScroll: { scrollTop: 5000, shouldFollowBottom: true },
+      });
+
+      expect(
+        decideNewMessagesScroll(init.state, {
+          isFirstMessage: true,
+          shouldFollowBottom: init.shouldFollowBottom,
+          initialHistoryPending: true,
+          hasPendingCachedScrollRestore: false,
+          hasUnreadEntryHold: false,
+          newMessagesDividerAnchorId: 'm-old',
+        }),
+      ).toMatchObject({ action: 'follow-bottom', enableFollow: true });
+      expect(
+        decideInitialScroll(init.state, {
+          isActive: true,
+          hasContainer: true,
+          hasTranscriptContent: true,
+          transcriptSettledEmpty: false,
+          hasCachedScrollRestore: false,
+          hasUnreadEntryHold: false,
+          hasCachedUnreadAnchor: false,
+          transcriptDetached: false,
+          newMessagesDividerAnchorId: 'm-old',
+        }),
+      ).toBe('follow-bottom');
+    });
+
+    it('keeps holding still while history loads after the user scrolls on a remount', () => {
+      const init = createChatReturnLandingState({
+        isActive: true,
+        agentId: AGENT_A,
+        transcriptHydratedOnce: true,
+        hasTranscriptContent: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: false,
+        dividerSessionInStore: { anchorId: 'm-old' },
+        cachedScroll: { scrollTop: 5000, shouldFollowBottom: true },
+      });
+      const scrolled = recordReturnLandingUserInput(init.state, { initialHistoryPending: true });
+
+      expect(
+        decideNewMessagesScroll(scrolled, {
+          isFirstMessage: false,
+          shouldFollowBottom: true,
+          initialHistoryPending: true,
+          hasPendingCachedScrollRestore: false,
+          hasUnreadEntryHold: false,
+          newMessagesDividerAnchorId: 'm-old',
+        }).action,
+      ).toBe('suppress');
+    });
+
     it('still follows the bottom on tab remount when the latched divider session has no anchor', () => {
       const init = createChatReturnLandingState({
         isActive: true,

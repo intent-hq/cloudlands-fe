@@ -798,7 +798,10 @@ describe('optimistic metadata.lastSeenMessageId update and rollback', () => {
 
     expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('msg-3');
   });
-  it('defers the optimistic write to the daemon push while older history is still loading', async () => {
+  it('holds a turn-finish seen marker until the returning panel finishes loading history', async () => {
+    // Returning to a workspace while the agent works: a turn that ends during
+    // the progressive history load must not advance the marker before the
+    // entry divider latches, or the divider is lost and entry jumps to the end.
     const agentId = nextAgentId();
     seedSession(agentId, {
       messages: [msg('msg-1', false, 'user'), msg('msg-2')],
@@ -810,13 +813,19 @@ describe('optimistic metadata.lastSeenMessageId update and rollback', () => {
       await fireDebounce();
       await flushImmediate();
 
+      expect(mockMarkSeen).not.toHaveBeenCalled();
+      expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('msg-1');
+      expect(mockDispatch).not.toHaveBeenCalled();
+
+      mockState.chatState.byAgentId[agentId].initialHistoryPending = false;
+      markAgentSeenOnTranscriptHydrated(agentId);
+      await flushImmediate();
+
       expect(mockMarkSeen).toHaveBeenCalledWith({
         workspaceId: 'ws-1',
         agentId,
         messageId: 'msg-2',
       });
-      expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('msg-1');
-      expect(mockDispatch).not.toHaveBeenCalled();
     } finally {
       mockState.chatState = undefined;
     }

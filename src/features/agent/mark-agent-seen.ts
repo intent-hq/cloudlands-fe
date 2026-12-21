@@ -302,8 +302,14 @@ async function fire(agentId: string, gates: FireGates): Promise<void> {
     if (!session) return;
     const workspaceId = typeof session.workspaceId === 'string' ? session.workspaceId : '';
     if (workspaceId.length === 0) return;
-    // Preserve the entry unread boundary until older rows carrying its anchor arrive.
-    if (gates.requireAssistantTail && state.chatState?.byAgentId[agentId]?.initialHistoryPending) {
+    // Preserve the entry unread boundary until older rows carrying its anchor
+    // arrive: a viewed trigger (view, focus, or a turn ending mid-transfer) that
+    // advanced the marker first would erase the divider the panel is about to
+    // latch. The hydration re-fire marks the newest reply once history lands.
+    if (
+      gates.requireViewedAndFocused &&
+      state.chatState?.byAgentId[agentId]?.initialHistoryPending
+    ) {
       viewAwaitingTranscript = agentId;
       return;
     }
