@@ -86,7 +86,6 @@
         {
           id: 'tool-approvals',
           title: m.settings_section_toolApprovals(),
-          description: m.settings_toolApprovals_description(),
           when: () => supported,
           entries: [
             {

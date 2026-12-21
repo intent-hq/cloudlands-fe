@@ -5,6 +5,7 @@ import { admitLegacyPrincipal } from '../../../test/fixtures/principal-state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import ToolApprovalsSettings from './ToolApprovalsSettings.svelte';
+import { m } from '$shared/paraglide/messages.js';
 import { store } from '$store/renderer/store';
 import { settingsFormSaga } from '$store/renderer/slices/settings-events/sagas/settings-form-saga';
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
@@ -71,7 +72,7 @@ const FEATURE_PATHS = [
   'agentFeatures.crossWorkspaceSearch',
 ];
 describe('ToolApprovalsSettings default (agents.permissionPolicy)', () => {
-  const LABEL = 'Default for chats';
+  const LABEL = m.settings_toolApprovals_default_label();
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -120,7 +121,7 @@ describe('ToolApprovalsSettings default (agents.permissionPolicy)', () => {
     listWith();
     await renderReady();
     expect(screen.queryByRole('combobox', { name: LABEL })).toBeNull();
-    expect(screen.queryByText('Tool approvals')).toBeNull();
+    expect(screen.queryByText(m.settings_section_toolApprovals())).toBeNull();
   });
 
   it.each([

@@ -13,7 +13,8 @@
    * because the daemon only exposes ws.secret alongside ws.host.exec.
    *
    * Each switch adds or removes its daemon-provided `tokenImpact` from the
-   * starting system prompt; the meter sums the enabled ones. Toggles are
+   * starting system prompt; the meter sums the enabled ones, including features
+   * too cheap to list. Toggles are
    * captured at agent-session creation, so changes apply to new sessions only.
    */
   import { onMount } from 'svelte';
@@ -117,6 +118,23 @@
     tokenBudget.total > 0 ? Math.round((tokenBudget.used / tokenBudget.total) * 100) : 0,
   );
 
+  // Cheapest features (≤ MIN_LISTED_TOKENS) are left out; the rest list by cost, largest first.
+  const MIN_LISTED_TOKENS = 50;
+  const listedFeatures = $derived.by(() => {
+    const costed = FEATURES.map((feature, index) => ({
+      feature,
+      index,
+      tokens: parseTokenImpact(tokenImpacts[feature.path]),
+    }));
+    return costed
+      .filter(({ tokens }) => tokens === null || tokens > MIN_LISTED_TOKENS)
+      .sort((a, b) => (b.tokens ?? -1) - (a.tokens ?? -1) || a.index - b.index)
+      .map(({ feature }) => feature);
+  });
+  const desktopControlListed = $derived(
+    listedFeatures.some((feature) => feature.path === 'agentFeatures.desktopControl'),
+  );
+
   // This computer's missing OS grants for desktop control; set only while something is missing.
   const osPermissions$ = selectDesktopOsPermissions();
   const osPermissionsChecking$ = selectDesktopOsPermissionsChecking();
@@ -144,7 +162,10 @@
               label: m.desktop_os_checklist_title(),
               description: osPermissions?.guidance,
               busy: osPermissionsChecking,
-              when: () => Boolean(osPermissions) && values['agentFeatures.desktopControl'],
+              when: () =>
+                Boolean(osPermissions) &&
+                desktopControlListed &&
+                values['agentFeatures.desktopControl'],
             },
           ],
         },
@@ -218,7 +239,7 @@
     </div>
   {/if}
   <div class="grid grid-cols-1 gap-x-8 md:grid-cols-2" data-testid="agent-features-grid">
-    {#each FEATURES as feature (feature.path)}
+    {#each listedFeatures as feature (feature.path)}
       {@const needsHostExec =
         feature.path === 'agentFeatures.secretRequests' &&
         secretRequestsSupported &&
@@ -233,8 +254,7 @@
         searchText={[feature.label(), feature.description(), feature.path].join(' ')}
         status={needsHostExec
           ? m.settings_agentFeatures_secretRequests_needsHostExec_hint()
-          : // i18n-ignore (daemon-provided wire text, PROTOCOL §5.12 tokenImpact)
-            tokenImpacts[feature.path]}
+          : undefined}
         statusTone="subtle"
         {disabled}
         class="md:grid-cols-[minmax(0,1fr)_auto] md:gap-4"

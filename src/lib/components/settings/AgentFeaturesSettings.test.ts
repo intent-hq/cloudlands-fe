@@ -6,6 +6,7 @@ import { admitLegacyPrincipal } from '../../../test/fixtures/principal-state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import AgentFeaturesSettings from './AgentFeaturesSettings.svelte';
+import { FEATURES } from './agent-feature-definitions';
 import { store } from '$store/renderer/store';
 import { settingsFormSaga } from '$store/renderer/slices/settings-events/sagas/settings-form-saga';
 import { desktopControlSaga } from '$store/renderer/slices/desktop-control/sagas/desktop-control-saga';
@@ -598,31 +599,42 @@ describe('AgentFeaturesSettings', () => {
     });
   });
 
-  it('renders tokenImpact when the daemon provides it (§5.12)', async () => {
+  it('lists features by tokenImpact, largest first, and leaves out those of 50 tokens or less (§5.12)', async () => {
+    const impacts: Record<string, string> = {
+      'agentFeatures.scripts': '~240 tokens/session',
+      'agentFeatures.backgroundHooks': '~1.2k tokens/session',
+      'agentFeatures.hostExec': '~50 tokens/session',
+      'agentFeatures.stateSnapshot': '~50 tokens/turn',
+    };
     mocks.mockSettingsList.mockResolvedValue(
-      FEATURE_PATHS.map((path) => ({
-        path,
-        value: true,
-        tokenImpact:
-          path === 'agentFeatures.stateSnapshot' ? '~50 tokens/turn' : '~620 tokens/session',
-      })),
+      FEATURE_PATHS.map((path) => ({ path, value: true, tokenImpact: impacts[path] })),
     );
+    const label = (path: string) => FEATURES.find((feature) => feature.path === path)!.label();
 
     await renderReady();
 
     await waitFor(() => {
-      expect(screen.getAllByText('~620 tokens/session')).toHaveLength(15);
+      expect(screen.getAllByRole('switch')).toHaveLength(14);
     });
-    expect(screen.getByText('~50 tokens/turn')).toBeTruthy();
+    const names = screen
+      .getAllByRole('switch')
+      .map((toggle) =>
+        document.getElementById(toggle.getAttribute('aria-labelledby')!)?.textContent?.trim(),
+      );
+    expect(names.slice(0, 2)).toEqual([
+      label('agentFeatures.backgroundHooks'),
+      label('agentFeatures.scripts'),
+    ]);
+    expect(screen.queryByRole('switch', { name: label('agentFeatures.hostExec') })).toBeNull();
+    expect(screen.queryByRole('switch', { name: label('agentFeatures.stateSnapshot') })).toBeNull();
   });
 
-  it('renders no token-impact line when the daemon omits the field (older daemon)', async () => {
+  it('lists every feature when the daemon omits tokenImpact (older daemon)', async () => {
     await renderReady();
 
     await waitFor(() => {
       expect(screen.getAllByRole('switch')).toHaveLength(16);
     });
-    expect(screen.queryByText(/tokens\/(session|turn)/)).toBeNull();
   });
 
   it('shows toast.error and reverts when the daemon returns a rolled-back value', async () => {
