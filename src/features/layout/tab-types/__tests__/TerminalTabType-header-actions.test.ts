@@ -99,21 +99,28 @@ describe('TerminalTabType header action lifecycle', () => {
     await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
     await fireEvent.click(await screen.findByRole('menuitem', { name: 'Close terminal' }));
 
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: closeTab.type,
-        payload: expect.objectContaining({ wsId: 'layout-1', tabId: 'terminal-tab-2' }),
-      }),
-    );
-    expect(dispatch).toHaveBeenCalledWith(
-      closeTerminalRequested('workspace-1', 'terminal-session-2'),
-    );
+    expect(dispatch.mock.calls).toEqual([
+      [closeTerminalRequested('workspace-1', 'terminal-session-2')],
+    ]);
   });
 
   it('keeps Close terminal out of script panel menus', async () => {
     render(TerminalTabTypeHeaderHarness, { activeTabId: 'terminal-tab-1', scriptId: 'check' });
     await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
+    await screen.findByRole('menuitem', { name: 'Show in bottom bar' });
     expect(screen.queryByRole('menuitem', { name: 'Close terminal' })).toBeNull();
+  });
+
+  it('hides Close terminal from collaborators', async () => {
+    mockState.authority = null;
+    try {
+      render(TerminalTabTypeHeaderHarness, { props: { activeTabId: 'terminal-tab-1' } });
+      await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
+      await screen.findByRole('menu');
+      expect(screen.queryByRole('menuitem', { name: 'Close terminal' })).toBeNull();
+    } finally {
+      mockState.authority = 'admitted';
+    }
   });
 
   it('clears an active terminal registration when that tab unmounts', async () => {

@@ -160,6 +160,7 @@ describe('terminalCommandsSaga', () => {
 
     expect(dispatched).toEqual([]);
     expect(mocks.disposeTerminal).not.toHaveBeenCalled();
+    expect(task.isRunning()).toBe(true);
     task.cancel();
     await task.toPromise();
   });

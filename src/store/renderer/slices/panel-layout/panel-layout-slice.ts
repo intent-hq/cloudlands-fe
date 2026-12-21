@@ -540,6 +540,11 @@ export const pruneRecentlyClosed = createAction<
   [wsId: string, match: { agentId?: string; terminalId?: string }]
 >('panelLayout/pruneRecentlyClosed');
 
+/** Destroy every tab of a closed terminal in one layout; the terminal saga dispatches it per layout. */
+export const terminalTabsRemoved = createAction<[layoutId: string, terminalId: string]>(
+  'panelLayout/terminalTabsRemoved',
+);
+
 export const setActiveTab = createAction(
   'panelLayout/setActiveTab',
   (wsId: string, tabId: string, panelId?: string, timestamp?: number) => ({
@@ -3256,12 +3261,11 @@ panelLayoutReducer.with(removeTerminal, (state, { payload: [wsId, termId] }) => 
     recentlyClosedColumns,
   });
 });
-// --- Cross-slice: destroy script-backed tabs when a script is removed ---
-panelLayoutReducer.with(removeScript, (state, { payload: [wsId, scriptId] }) => {
-  const current = state.byWorkspaceId[wsId];
-  if (!current) return state;
-
-  const shouldRemove = (tab: PanelTab) => tab.type === 'terminal' && tab.scriptId === scriptId;
+/** Destroy matching tabs: open, recently closed, focus and layout history; drop emptied panels. */
+function destroyMatchingTabs(
+  current: WorkspacePanelLayoutState,
+  shouldRemove: (tab: PanelTab) => boolean,
+): WorkspacePanelLayoutState {
   const removedTabIds = new Set<string>();
   const emptiedPanelIds: string[] = [];
   let panels = current.panels;
@@ -3310,7 +3314,7 @@ panelLayoutReducer.with(removeScript, (state, { payload: [wsId, scriptId] }) => 
   }
   next = purgeTabsFromLayoutHistory(next, shouldRemove);
 
-  if (next === current) return state;
+  if (next === current) return current;
 
   for (const panelId of emptiedPanelIds) {
     if (next.panels[panelId] && Object.keys(next.panels).length > 1) {
@@ -3321,7 +3325,27 @@ panelLayoutReducer.with(removeScript, (state, { payload: [wsId, scriptId] }) => 
     ...next,
     focusHistoryIndex: Math.min(next.focusHistoryIndex, next.focusHistory.length - 1),
   };
-  return setWorkspaceState(state, wsId, next);
+  return next;
+}
+
+// --- Cross-slice: destroy script-backed tabs when a script is removed ---
+panelLayoutReducer.with(removeScript, (state, { payload: [wsId, scriptId] }) => {
+  const current = state.byWorkspaceId[wsId];
+  if (!current) return state;
+  const next = destroyMatchingTabs(
+    current,
+    (tab) => tab.type === 'terminal' && tab.scriptId === scriptId,
+  );
+  return next === current ? state : setWorkspaceState(state, wsId, next);
+});
+// --- Destroy a closed terminal's tabs in one layout (dispatched per layout by the saga) ---
+panelLayoutReducer.with(terminalTabsRemoved, (state, { payload: [layoutId, terminalId] }) => {
+  const current = state.byWorkspaceId[layoutId];
+  if (!current) return state;
+  const shouldRemove = (tab: PanelTab) =>
+    tab.type === 'terminal' && !tab.scriptId && tab.terminalId === terminalId;
+  const next = destroyMatchingTabs(current, shouldRemove);
+  return next === current ? state : setWorkspaceState(state, layoutId, next);
 });
 // --- Reopen Closed Panel Column ---
 panelLayoutReducer.with(reopenClosedPanelColumn, (state, { payload }) => {

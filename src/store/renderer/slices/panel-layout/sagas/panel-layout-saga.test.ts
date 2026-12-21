@@ -203,6 +203,7 @@ import {
   updateTabTitle,
   setScriptTabRun,
   updateTabViewport,
+  terminalTabsRemoved,
 } from '../panel-layout-slice';
 import { panelLayoutReducer as rawPanelLayoutReducer } from '../panel-layout-slice';
 import { withPanelLayoutInvariants } from '../panel-layout-invariants.test-helpers';
@@ -544,6 +545,7 @@ const persistActionCreators = [
   closeTabsByAgentId,
   destroyHiddenTabsByOwnerAgent,
   removeScript,
+  terminalTabsRemoved,
   reopenClosedTab,
   setActiveTab,
   activateVisibleTab,

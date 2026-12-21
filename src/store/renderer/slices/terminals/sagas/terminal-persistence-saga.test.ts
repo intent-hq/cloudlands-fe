@@ -42,6 +42,7 @@ import {
   toggleTerminalOverlay,
 } from '../terminals-slice';
 import { terminalPersistenceSaga } from './terminal-persistence-saga';
+import { emptyWorkspaceState, terminalTabsRemoved } from '../../panel-layout/panel-layout-slice';
 
 const settle = async () => {
   await Promise.resolve();
@@ -50,7 +51,9 @@ const settle = async () => {
   await Promise.resolve();
 };
 
-function startSaga() {
+function startSaga(
+  panelLayout: { byWorkspaceId: Record<string, unknown> } = { byWorkspaceId: {} },
+) {
   let terminals = terminalsReducer(undefined, { type: '@@init' } as never);
   const input = stdChannel();
   const dispatched: unknown[] = [];
@@ -61,7 +64,7 @@ function startSaga() {
     return action;
   };
   const task = runSaga(
-    { channel: input, dispatch, getState: () => ({ terminals }) },
+    { channel: input, dispatch, getState: () => ({ terminals, panelLayout }) },
     terminalPersistenceSaga,
   );
   const send = (action: unknown) => {
@@ -421,6 +424,39 @@ describe('terminalPersistenceSaga', () => {
     );
     expect(workspaceStateWrites).toEqual([]);
     expect(JSON.parse(storage.values.get(WORKSPACE_STATE_STORAGE_KEY) ?? '{}')).toEqual(stored);
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it("destroys a removed terminal's tabs in every layout that shows it, history included", async () => {
+    const shell = { id: 'shell', type: 'terminal', title: 'Terminal', terminalId: 'term-1' };
+    const note = { id: 'note', type: 'note', title: 'Note', noteId: 'n1' };
+    const panels = (tabs: unknown[]) => ({ p1: { id: 'p1', tabs, activeTabId: 'note' } });
+    const { dispatched, send, task } = startSaga({
+      byWorkspaceId: {
+        'ws-1': { ...emptyWorkspaceState, panels: panels([note, shell]) },
+        'assistant-layout': {
+          ...emptyWorkspaceState,
+          panels: panels([note]),
+          layoutHistory: [{ panels: panels([note, shell]) }],
+        },
+        'ws-2': { ...emptyWorkspaceState, panels: panels([note]) },
+        'script-layout': {
+          ...emptyWorkspaceState,
+          panels: panels([{ ...shell, terminalId: undefined, scriptId: 'term-1' }]),
+        },
+      },
+    });
+    await settle();
+    send(removeTerminal('ws-1', 'term-1'));
+    await settle();
+
+    expect(
+      dispatched.filter((action) => (action as { type: string }).type === terminalTabsRemoved.type),
+    ).toEqual([
+      terminalTabsRemoved('ws-1', 'term-1'),
+      terminalTabsRemoved('assistant-layout', 'term-1'),
+    ]);
     task.cancel();
     await task.toPromise();
   });

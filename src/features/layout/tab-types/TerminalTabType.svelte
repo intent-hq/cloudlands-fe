@@ -141,8 +141,7 @@
   }
 
   function closeTerminal() {
-    if (!terminalId) return;
-    appStore.dispatch(closeTab(layoutId ?? workspaceId, tab.id));
+    if (!$fullContext$ || !terminalId || scriptId) return;
     appStore.dispatch(closeTerminalRequested(workspaceId, terminalId));
   }
 
