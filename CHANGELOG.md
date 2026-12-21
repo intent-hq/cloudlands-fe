@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.490.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.490.0...v2.490.1) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* **live:** back off workspace list continuation pages under load ([#6116](https://github.com/intent-hq/cloudlands-fe/issues/6116)) ([8fc3223](https://github.com/intent-hq/cloudlands-fe/commit/8fc3223840ff8a72f219330c0510cf4de652cf22))
+
 ## [2.490.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.489.1...v2.490.0) (2026-12-21)
 
 
