@@ -150,8 +150,12 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
         id: 'chat-appearance',
       },
       { id: 'menu-bar-auto-hide' },
-      { id: 'sidebar-icons' },
     ],
+  },
+  {
+    id: 'sidebar-icons',
+    tab: 'display',
+    title: () => m.settings_sidebarIcons_label(),
   },
   {
     id: 'font-style',

@@ -389,6 +389,7 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
   ],
   'sidebar-icons': () => [
     m.settings_sidebarIcons_label(),
+    m.settings_sidebarIcons_description(),
     m.workspace_multiSelectSidebar_contextTab_label(),
     m.workspace_multiSelectSidebar_changesTab_label(),
     m.workspace_multiSelectSidebar_filesTab_label(),

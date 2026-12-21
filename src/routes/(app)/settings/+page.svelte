@@ -95,6 +95,7 @@
   import UpdatesSettingsSection from '$features/settings/sections/UpdatesSettingsSection.svelte';
   import UpdateStatisticsSettingsSection from '$features/settings/sections/UpdateStatisticsSettingsSection.svelte';
   import AnimationsSettingsSection from '$features/settings/sections/AnimationsSettingsSection.svelte';
+  import WorkspaceNavigationSettings from '$features/settings/WorkspaceNavigationSettings.svelte';
   import DeveloperSettingsSection from '$features/settings/sections/DeveloperSettingsSection.svelte';
   import SettingsSearchField from '$features/settings/search/SettingsSearchField.svelte';
   import SettingsSearchResults from '$features/settings/search/SettingsSearchResults.svelte';
@@ -548,9 +549,14 @@
   </div>
 {/snippet}
 
-{#snippet titledCard(id: string, title: string, body: Snippet)}
+{#snippet titledCard(id: string, title: string, body: Snippet, description?: string)}
   <div {id} data-highlight-id={id} use:highlightTarget>
-    <h2 class="type-title mb-3 text-foreground">{title}</h2>
+    {#if description}
+      <h2 class="type-title text-foreground">{title}</h2>
+      <p class="type-body mt-1 mb-4 text-muted-foreground">{description}</p>
+    {:else}
+      <h2 class="type-title mb-3 text-foreground">{title}</h2>
+    {/if}
     <div class="flex flex-col bg-card rounded-xl divide-y divide-border">
       <section data-slot="settings-section-body" class="px-6 py-4">{@render body()}</section>
     </div>
@@ -560,6 +566,7 @@
 {#snippet openInBody()}<OpenInAppsSettings />{/snippet}
 {#snippet languageBody()}<LanguageSettings />{/snippet}
 {#snippet rtkBody()}<RtkSettings />{/snippet}
+{#snippet workspaceNavigationBody()}<WorkspaceNavigationSettings />{/snippet}
 
 <!-- Every searchable section; `show` picks the rows of sections that have them. -->
 {#snippet settingsSection(id: string, show: (row: string) => boolean)}
@@ -691,6 +698,13 @@
     <ResumeCostSettings />
   {:else if id === 'tool-approvals'}
     <ToolApprovalsSettings />
+  {:else if id === 'sidebar-icons'}
+    {@render titledCard(
+      'sidebar-icons',
+      m.settings_sidebarIcons_label(),
+      workspaceNavigationBody,
+      m.settings_sidebarIcons_description(),
+    )}
   {:else if id === 'dock-lab'}
     <div id="dock-lab" class="scroll-mt-20">
       <h2 class="type-title mb-3 text-foreground">

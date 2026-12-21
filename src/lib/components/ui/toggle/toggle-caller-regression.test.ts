@@ -129,12 +129,12 @@ describe('B2 caller metadata regression', () => {
         'src/lib/components/workspace/sidebar/MergePanel.svelte',
       ],
       toggle: [
+        'src/features/settings/WorkspaceNavigationSettings.svelte',
         'src/lib/component-catalog/renderers/BasicCatalogPreview.svelte',
         'src/lib/components/workspace/initializer/BranchSelector.svelte',
       ],
       'toggle-group': [
         'src/features/hud/media-editor/recording/DockRecordingSendOptions.svelte',
-        'src/features/settings/WorkspaceNavigationSettings.svelte',
         'src/features/settings/sections/AppearanceSettingsSection.svelte',
         'src/features/settings/sections/FontSettingsSection.svelte',
         'src/lib/component-catalog/CatalogControls.svelte',

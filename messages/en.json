@@ -9807,6 +9807,7 @@
   "remoteAgent_setupRetry_generic_error": "Try again in a moment.",
   "remoteAgent_notice_retryingSetup_title": "Running setup again on {machine}",
   "settings_sidebarIcons_label": "Workspace navigation",
+  "settings_sidebarIcons_description": "Show in workspace sidebar",
   "workspace_multiSelectSidebar_hideTab_label": "Hide from sidebar",
   "workspace_multiSelectSidebar_sidebarSettings_label": "Sidebar settings",
   "browser_overflow_fullScreen_label": "Full screen",
