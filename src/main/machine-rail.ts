@@ -128,6 +128,7 @@ import { desktopView, routeForView, type DesktopViewId } from '../shared/desktop
  * {@link MachineRailDeps} so it never imports that module graph.
  */
 
+import { WINDOW_TITLEBAR_HEIGHT_PX } from '../shared/window-titlebar';
 import { dialog, ipcMain, Menu, WebContentsView } from 'electron';
 import type { BrowserWindow as BrowserWindowType, MenuItemConstructorOptions } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipc-registry';
@@ -166,6 +167,7 @@ import {
   MachineRailBackdropSchema,
   MachineRailForwardToastSchema,
   MachineRailHealthSchema,
+  MachineRailMenuVisibleSchema,
   MachineRailMachineSchema,
   MachineRailOpenAddMenuSchema,
   MachineRailOpenItemMenuSchema,
@@ -2029,6 +2031,39 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         return reorderMachines(railCallerWindowOf(event.sender), machineIds);
       },
       MACHINE_RAIL.REORDER,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.SET_MENU_VISIBLE,
+    createValidatedHandler(
+      MachineRailMenuVisibleSchema,
+      async (event, { visible }) => {
+        const window = viewWindowOf(event.sender);
+        if (
+          process.platform === 'win32' &&
+          isRailShown(window) &&
+          isShownRenderer(window, event.sender)
+        ) {
+          window.webContents.send(MACHINE_RAIL.MENU_VISIBLE, visible);
+        }
+        return { ok: true };
+      },
+      MACHINE_RAIL.SET_MENU_VISIBLE,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.OPEN_APPLICATION_MENU,
+    createValidatedHandler(
+      EmptySchema,
+      async (event) => {
+        const window = framePageWindowOf(event.sender);
+        if (process.platform === 'win32' && window.isFocused() && isRailShown(window)) {
+          getShownRendererWebContents(window).focus();
+          Menu.getApplicationMenu()?.popup({ window, x: 0, y: WINDOW_TITLEBAR_HEIGHT_PX });
+        }
+        return { ok: true };
+      },
+      MACHINE_RAIL.OPEN_APPLICATION_MENU,
     ),
   );
   ipcMain.handle(

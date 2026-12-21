@@ -183,6 +183,15 @@
   let menuVisible = $state(false);
 
   $effect(() => {
+    if (!windowsOverlay || bench || !$machineRailShown$ || !menuVisible) return;
+    const setVisible = (visible: boolean) => {
+      void invoke(IPC_CHANNELS.MACHINE_RAIL.SET_MENU_VISIBLE, { visible });
+    };
+    setVisible(true);
+    return () => setVisible(false);
+  });
+
+  $effect(() => {
     if (!windowsOverlay || bench) {
       menuVisible = false;
       return;
@@ -321,7 +330,7 @@
     >
       <!-- Left column -->
       <div class={TITLEBAR_LEFT_DRAG_SURFACE_CLASS} data-title-bar-navigation>
-        {#if windowsOverlay && menuVisible}
+        {#if windowsOverlay && menuVisible && !$machineRailShown$}
           {@render applicationMenu()}
         {/if}
         <div

@@ -42,6 +42,8 @@ function makeBridge(initialRail: FrameRailSnapshot, initialBackdrop: MachineRail
     setTooltip: vi.fn(async () => {}),
     closePopups: vi.fn(async () => {}),
     focusShown: vi.fn(async () => {}),
+    onMenuVisible: () => () => {},
+    openApplicationMenu: vi.fn(async () => {}),
   };
   return {
     bridge,

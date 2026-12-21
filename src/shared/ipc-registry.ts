@@ -1497,6 +1497,9 @@ export const IPC_CHANNELS = {
     // frame page and routes popups/tooltips to the shown machine view.
     GET_FRAME_RAIL: forwarded('machine-rail:get-frame-rail', () => null),
     FRAME_RAIL_CHANGED: 'machine-rail:frame-rail-changed',
+    SET_MENU_VISIBLE: forwarded('machine-rail:set-menu-visible', ok),
+    MENU_VISIBLE: 'machine-rail:menu-visible',
+    OPEN_APPLICATION_MENU: forwarded('machine-rail:open-application-menu', ok),
     OPEN_ADD_MENU: forwarded('machine-rail:open-add-menu', ok),
     OPEN_ITEM_MENU: forwarded('machine-rail:open-item-menu', ok),
     SET_TOOLTIP: forwarded('machine-rail:set-tooltip', ok),
@@ -1639,6 +1642,7 @@ export const EVENT_CHANNELS = [
   'machine-rail:toast',
   'machine-rail:backdrop-changed',
   'machine-rail:frame-rail-changed',
+  'machine-rail:menu-visible',
   'machine-rail:frame-bench-changed',
   'machine-rail:popup-command',
   'machine-rail:bench-command',
