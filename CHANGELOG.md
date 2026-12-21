@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.489.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.488.4...v2.489.0) (2026-12-21)
+
+
+### 🚀 Features
+
+* cloud tenants in the machine rail (Labs) ([#6108](https://github.com/intent-hq/cloudlands-fe/issues/6108)) ([2b979c6](https://github.com/intent-hq/cloudlands-fe/commit/2b979c68c58c4f44b4b8dda38b30d6fd18f18ccd))
+
 ## [2.488.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.488.3...v2.488.4) (2026-12-21)
 
 
