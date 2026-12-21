@@ -29,7 +29,7 @@ describe('SlashSkillSuggestionList', () => {
     expect(screen.getByRole('status').textContent).toContain('Loading skills');
 
     view.rerender({ loading: false, error: 'wire failure', onSelect });
-    expect(screen.getByRole('alert').textContent).toContain('Failed to load skills');
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't load skills");
     expect(screen.queryByText('wire failure')).toBeNull();
 
     view.rerender({ error: null, items: [], onSelect });

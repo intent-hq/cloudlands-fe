@@ -611,9 +611,9 @@ describe('DevicesSettings', () => {
       render(DevicesSettings);
 
       // Version warnings stay informational even without update support.
-      expect(
-        screen.getAllByRole('img', { name: /intentd v0\.9\.0 is older than the bundled version/ }),
-      ).toHaveLength(2);
+      expect(screen.getAllByRole('img', { name: /runs Intent 0\.9\.0, older than/ })).toHaveLength(
+        2,
+      );
 
       await fireEvent.click(screen.getByRole('button', { name: 'Actions for Studio Mac' }));
       await screen.findByRole('menuitem', { name: 'Edit' });

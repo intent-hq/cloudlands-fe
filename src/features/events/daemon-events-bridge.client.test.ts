@@ -13212,7 +13212,7 @@ describe('daemonEventsBridge (RESUB-1 — daemon-restart replay + coarse-state r
 
       const chatState = appStore.state.chatState.byAgentId[agentId];
       // When no explicit error is provided, the reducer supplies a default message
-      expect(chatState?.error).toBe('The response was interrupted. Please try again.');
+      expect(chatState?.error).toBe('The response was interrupted. Try again.');
     });
 
     it('dispatches chatSendFailed even when no stream state exists for the agent', async () => {

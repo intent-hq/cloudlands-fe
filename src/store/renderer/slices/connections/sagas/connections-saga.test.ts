@@ -1263,8 +1263,8 @@ describe('connectionsSaga', () => {
       expect(String(message)).toBe(m.layout_daemonStatus_daemonBehind_title());
       const description = String(options.description);
       expect(description).toContain('Studio Mac');
-      expect(description).toContain('v0.9.0');
-      expect(description).toContain('v0.10.0');
+      expect(description).toContain('(0.9.0)');
+      expect(description).toContain('to 0.10.0');
       expect(description).not.toContain('vv');
       expect(options.id).toBe(`connections-daemon-behind-${BEHIND.id}`);
       // Sticky: never auto-dismisses — dismissal is programmatic.
@@ -1586,8 +1586,8 @@ describe('connectionsSaga', () => {
       await vi.waitFor(() => expect(notify.warning).toHaveBeenCalledTimes(1));
       const [, options] = notify.warning.mock.calls[0]!;
       expect(String(options.description)).toContain('This machine');
-      expect(String(options.description)).toContain('v0.9.0');
-      expect(String(options.description)).toContain('v0.10.0');
+      expect(String(options.description)).toContain('(0.9.0)');
+      expect(String(options.description)).toContain('to 0.10.0');
       expect(options.id).toBe(`connections-daemon-behind-${LOCAL.id}`);
 
       // Unchanged re-broadcast: silent.

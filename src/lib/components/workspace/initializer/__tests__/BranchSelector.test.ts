@@ -386,7 +386,7 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
 
     await waitFor(() => expect(mockGetBranches).toHaveBeenCalledWith('/tmp/repo', true));
     await openDropdown(container);
-    // "Failed to fetch branches" maps to the friendly enter-manually message.
+    // "Couldn't fetch branches" maps to the friendly enter-manually message.
     await waitFor(() =>
       expect(
         screen.getByText('Network error. Check connection or enter branch manually.'),
@@ -706,7 +706,7 @@ describe('BranchSelector (daemon-backed branch listing, no fabricated fallbacks)
     await openDropdown(container);
     await waitFor(() =>
       expect(
-        screen.getByText('GitHub API rate limit exceeded. Please wait or enter branch manually.'),
+        screen.getByText('GitHub API rate limit exceeded. Wait or enter branch manually.'),
       ).toBeTruthy(),
     );
     expect(screen.getByText('You can still type a branch name manually above.')).toBeTruthy();
@@ -1143,7 +1143,7 @@ describe('BranchSelector (cached-first GitHub load, github.branches.listCached Â
     fresh2.resolve({ branches: ['dev', 'feat/x', 'extra'], defaultBranch: 'dev' });
     await waitFor(() => expect(screen.getByText('extra')).toBeTruthy());
     expect(
-      screen.queryByText('GitHub API rate limit exceeded. Please wait or enter branch manually.'),
+      screen.queryByText('GitHub API rate limit exceeded. Wait or enter branch manually.'),
     ).toBeNull();
   });
 

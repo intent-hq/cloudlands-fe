@@ -334,14 +334,14 @@ describe('parseIntentLink', () => {
       const result = parseIntentLink('intent://local');
 
       expect(result.valid).toBe(false);
-      expect(result.error).toContain('Invalid URL format');
+      expect(result.error).toContain("This link isn't valid");
     });
 
     it('should reject missing resource type', () => {
       const result = parseIntentLink('intent://local/spec');
 
       expect(result.valid).toBe(false);
-      expect(result.error).toContain('Invalid URL format');
+      expect(result.error).toContain("This link isn't valid");
     });
 
     it('should reject empty resource id', () => {
@@ -356,7 +356,7 @@ describe('parseIntentLink', () => {
 
       expect(result.valid).toBe(false);
       expect(result.type).toBe('unknown');
-      // The parser now expects 'note' as the resource type, so unknown types get "Invalid URL format"
+      // The parser now expects 'note' as the resource type, so unknown types get "Enter a full web address, like https://example.com"
       expect(result.error).toBeDefined();
     });
   });

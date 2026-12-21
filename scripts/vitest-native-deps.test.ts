@@ -53,6 +53,6 @@ describe('generated paraglide modules load natively in unit tests', () => {
   });
 
   it('still renders real translations', () => {
-    expect(messages.m.acceptChanges_backgroundGit_commitFailed_error()).toBe('Failed to commit');
+    expect(messages.m.acceptChanges_backgroundGit_commitFailed_error()).toBe("Couldn't commit");
   });
 });

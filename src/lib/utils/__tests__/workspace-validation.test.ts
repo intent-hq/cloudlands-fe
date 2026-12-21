@@ -236,14 +236,14 @@ describe('workspace-validation', () => {
       it('should return clone-timeout wording for a git clone timeout', () => {
         const result = getGitErrorMessage('git clone timed out');
         expect(result).toBe(
-          'Cloning this repository timed out. The repository may be very large or your network connection may be slow. Please try again — if the repository was partially downloaded, the next attempt will be faster.',
+          'Cloning this repository timed out. The repository may be very large or your network connection may be slow. Try again — if the repository was partially downloaded, the next attempt will be faster.',
         );
       });
 
       it('should return git-timeout wording for a git-shaped timeout', () => {
         const result = getGitErrorMessage('git fetch timed out');
         expect(result).toBe(
-          'A git operation timed out. This can happen with large repositories or slow network connections. Please try again.',
+          'A git operation timed out. This can happen with large repositories or slow network connections. Try again.',
         );
       });
 

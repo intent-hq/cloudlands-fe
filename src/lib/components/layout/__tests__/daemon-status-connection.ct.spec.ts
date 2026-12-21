@@ -19,7 +19,7 @@ for (const { state, fullValue } of scenarios) {
     });
     await page.getByRole('button').click();
     await page.getByRole('menuitem', { name: /^Status -/ }).press('ArrowRight');
-    const panel = page.getByRole('region', { name: 'Daemon Status', exact: true });
+    const panel = page.getByRole('region', { name: 'Status', exact: true });
     await expect(panel).toBeVisible();
     await panel.evaluate((element) =>
       window.__INTENT_PREVIEW_CT__.waitForCaptureStability(element),

@@ -286,8 +286,8 @@ describe('editRegenerateSaga', () => {
     await settle();
     task.cancel();
 
-    await expect(first.promise).rejects.toThrow('Failed to edit message');
-    await expect(second.promise).rejects.toThrow('Failed to edit message');
+    await expect(first.promise).rejects.toThrow("Couldn't edit message");
+    await expect(second.promise).rejects.toThrow("Couldn't edit message");
     await task.toPromise();
   });
 });
