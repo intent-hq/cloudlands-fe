@@ -673,6 +673,69 @@ describe('LiveTerminalsClient.subscribeEvents output cursors (PROTOCOL §5.13)',
     expect(output.endsWith('KLMNO')).toBe(true);
   });
 
+  it('replays retained output after subscribing when given a fresh cursor', async () => {
+    let notify: Notify | undefined;
+    mockedOnNotification.mockImplementationOnce((cb) => {
+      notify = cb as Notify;
+      return () => {};
+    });
+    let resolveBuffer: (value: unknown) => void = () => {};
+    mockedRequest.mockImplementationOnce(() => new Promise((resolve) => (resolveBuffer = resolve)));
+    const chunks: string[] = [];
+    new LiveTerminalsClient().subscribeEvents(
+      'term-1',
+      { onData: ({ chunk }) => chunks.push(chunk) },
+      'ws-1',
+      { cursor: {} },
+    );
+    await settle();
+    notify!(cursorEvent('sub-term-1', 'live', 7));
+    resolveBuffer(snapshot('history', 0));
+    await settle();
+
+    expect(chunks.join('')).toBe('historylive');
+    expect(mockedSubscribe.mock.invocationCallOrder[0]).toBeLessThan(
+      mockedRequest.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('resumes a later subscription from the shared cursor without repeating output', async () => {
+    mockedOnNotification.mockReturnValue(() => {});
+    const cursor = {};
+    const chunks: string[] = [];
+    const client = new LiveTerminalsClient();
+    mockedRequest.mockResolvedValueOnce(snapshot('abc', 0));
+    const first = client.subscribeEvents(
+      'term-1',
+      { onData: ({ chunk }) => chunks.push(chunk) },
+      'ws-1',
+      { cursor },
+    );
+    await settle();
+    first();
+
+    mockedRequest.mockResolvedValueOnce(snapshot('abcdef', 0));
+    client.subscribeEvents('term-1', { onData: ({ chunk }) => chunks.push(chunk) }, 'ws-1', {
+      cursor,
+    });
+    await settle();
+
+    expect(chunks.join('')).toBe('abcdef');
+  });
+
+  it('does not read the buffer for a subscriber without an output handler', async () => {
+    const t = setup();
+    await settle();
+    t.notify(cursorEvent('sub-term-1', 'abc', 0));
+    t.dispose();
+    new LiveTerminalsClient().subscribeEvents('term-1', { onExit: vi.fn() }, 'ws-1', {
+      cursor: {},
+    });
+    await settle();
+
+    expect(mockedRequest).not.toHaveBeenCalled();
+  });
+
   it('starts a fresh stream after the daemon restarts instead of comparing offsets', async () => {
     const t = setup();
     await settle();

@@ -20,7 +20,9 @@ import type {
   TerminalCreateParams,
   TerminalEventHandlers,
   TerminalListResult,
+  TerminalOutputCursor,
   TerminalsClient,
+  TerminalSubscribeOptions,
   Unsubscribe,
 } from '../app-client';
 import {
@@ -239,17 +241,26 @@ export class LiveTerminalsClient implements TerminalsClient {
     terminalId: string,
     handlers: TerminalEventHandlers,
     workspaceId?: string,
+    options?: TerminalSubscribeOptions,
   ): Unsubscribe {
     let disposed = false;
     let generation = 0;
     let subscriptionId: string | undefined;
 
     // PROTOCOL §5.13 output cursors: `next` is the first byte not yet handed
-    // to onData. Events can be missed while the socket reconnects or when the
-    // daemon's live fan-out lags; a positional gap is filled from an uncapped
-    // `terminal.getBuffer`, and live output is held until that write lands.
+    // to onData. Events can be missed while the socket reconnects, while no
+    // subscription is open, or when the daemon's live fan-out lags; a
+    // positional gap is filled from an uncapped `terminal.getBuffer`, and live
+    // output is held until that write lands. A caller-owned cursor carries the
+    // position across subscriptions, so each new one replays only unseen bytes.
     const decoder = new TextDecoder();
-    let cursor: { bootId: string; next: bigint } | undefined;
+    const cursor: TerminalOutputCursor = options?.cursor ?? {};
+    if (cursor.terminalId !== terminalId) {
+      cursor.terminalId = terminalId;
+      cursor.bootId = undefined;
+      cursor.next = undefined;
+    }
+    const replayOnSubscribe = options?.cursor !== undefined && handlers.onData !== undefined;
     let recovering = false;
     let recoverAgain = false;
     let held: OutputRange[] = [];
@@ -267,8 +278,9 @@ export class LiveTerminalsClient implements TerminalsClient {
 
     /** Write the unseen part of `range`; false when it starts past `next`. */
     const applyRange = (range: OutputRange): boolean => {
-      if (!cursor || cursor.bootId !== range.bootId) {
-        cursor = { bootId: range.bootId, next: range.start };
+      if (cursor.next === undefined || cursor.bootId !== range.bootId) {
+        cursor.bootId = range.bootId;
+        cursor.next = range.start;
       }
       if (range.end <= cursor.next) return true;
       if (range.start > cursor.next) return false;
@@ -302,7 +314,11 @@ export class LiveTerminalsClient implements TerminalsClient {
         snapshot = await fetchSnapshot();
         if (disposed) return;
         if (snapshot) {
-          if (cursor && cursor.bootId === snapshot.bootId && snapshot.start > cursor.next) {
+          if (
+            cursor.next !== undefined &&
+            cursor.bootId === snapshot.bootId &&
+            snapshot.start > cursor.next
+          ) {
             markTruncated();
             cursor.next = snapshot.start;
           }
@@ -322,7 +338,7 @@ export class LiveTerminalsClient implements TerminalsClient {
           return;
         }
         markTruncated();
-        cursor!.next = range.start;
+        cursor.next = range.start;
         applyRange(range);
       }
       const exit = heldExit;
@@ -331,6 +347,7 @@ export class LiveTerminalsClient implements TerminalsClient {
     };
 
     const handleData = (data: Record<string, unknown>) => {
+      if (!handlers.onData) return;
       const bytes = decodeBase64Bytes(data.chunk);
       const range = toOutputRange(data, bytes);
       if (!range) {
@@ -407,17 +424,20 @@ export class LiveTerminalsClient implements TerminalsClient {
         });
     };
 
-    doSubscribe();
+    // Subscribe before the snapshot (§5.13): once the subscription is live,
+    // a snapshot covers everything it could have missed.
+    void doSubscribe().then(() => {
+      if (!disposed && replayOnSubscribe) void recover();
+    });
 
     // On reconnect the daemon dropped its subscription registry; re-subscribe
     // on the same handler so this terminal's events keep flowing. The scope
     // gate above rekeys on the fresh id (RESUB-1). Output emitted while the
-    // socket was down never reaches this subscription, so once it is live
-    // again, reconcile from a snapshot (subscribe before snapshot, §5.13).
+    // socket was down never reaches this subscription, so reconcile again.
     const offReconnect = onBackendReconnected(() => {
       subscriptionId = undefined;
       void doSubscribe().then(() => {
-        if (!disposed && cursor) void recover();
+        if (!disposed && (replayOnSubscribe || cursor.next !== undefined)) void recover();
       });
     });
 

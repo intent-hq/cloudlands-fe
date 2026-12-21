@@ -147,6 +147,91 @@ vi.mock('$shared/utils/sanitize-credentials', () => ({
   sanitizeCommandForDisplay: (value: string) => value,
 }));
 
+// A scripted daemon for the real LiveTerminalsClient: one PTY whose output
+// grows in `output`, delivered as positioned `terminal:data` events to open
+// subscriptions and as `terminal.getBuffer` snapshots (PROTOCOL §5.13).
+const fakeDaemon = vi.hoisted(() => {
+  const state = {
+    output: '',
+    nextSubscription: 0,
+    open: new Set<string>(),
+    listeners: [] as Array<(n: { method: string; params?: unknown }) => void>,
+  };
+  const cursorFields = (start: number, end: number) => ({
+    daemonBootId: 'boot-1',
+    startOffset: String(start),
+    endOffset: String(end),
+  });
+  return {
+    state,
+    reset() {
+      state.output = '';
+      state.nextSubscription = 0;
+      state.open.clear();
+      state.listeners.length = 0;
+    },
+    print(text: string) {
+      const start = state.output.length;
+      state.output += text;
+      for (const subscriptionId of state.open) {
+        for (const listener of [...state.listeners]) {
+          listener({
+            method: 'events.event',
+            params: {
+              subscriptionId,
+              event: {
+                type: 'terminal:data',
+                data: {
+                  terminalId: 'term-1',
+                  chunk: btoa(text),
+                  ...cursorFields(start, state.output.length),
+                },
+              },
+            },
+          });
+        }
+      }
+    },
+    async request(method: string) {
+      if (method === 'terminal.getBuffer') {
+        return {
+          terminalId: 'term-1',
+          data: btoa(state.output),
+          ...cursorFields(0, state.output.length),
+        };
+      }
+      if (method === 'terminal.list') {
+        return {
+          terminals: [{ id: 'term-1', name: 'zsh', cwd: '/', isExecutingCommand: true }],
+          daemonBootId: 'boot-1',
+        };
+      }
+      return { ok: true };
+    },
+  };
+});
+vi.mock('$lib/client/live/backend-transport', async () =>
+  (await import('../../../test/mocks/backend-transport-fake')).createBackendTransportFake({
+    backendRequest: vi.fn((method: string) => fakeDaemon.request(method)),
+    backendSubscribe: vi.fn(async () => {
+      const subscriptionId = `sub-${++fakeDaemon.state.nextSubscription}`;
+      fakeDaemon.state.open.add(subscriptionId);
+      return { subscriptionId };
+    }),
+    backendUnsubscribe: vi.fn(async (subscriptionId: string) => {
+      fakeDaemon.state.open.delete(subscriptionId);
+    }),
+    onBackendNotification: vi.fn((listener: (n: { method: string }) => void) => {
+      fakeDaemon.state.listeners.push(listener);
+      return () => {
+        const index = fakeDaemon.state.listeners.indexOf(listener);
+        if (index >= 0) fakeDaemon.state.listeners.splice(index, 1);
+      };
+    }),
+    onBackendReconnected: vi.fn(() => () => {}),
+  }),
+);
+
 describe('TerminalAdapter lifecycle cleanup', () => {
   beforeEach(() => {
     xtermMock.instances.length = 0;
@@ -1204,5 +1289,63 @@ describe('TerminalAdapter link clicks', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('TerminalAdapter output replay against the daemon cursor contract', () => {
+  beforeEach(() => {
+    xtermMock.instances.length = 0;
+    fakeDaemon.reset();
+    vi.clearAllMocks();
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn(() => ({ addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
+    Object.defineProperty(window, 'requestAnimationFrame', {
+      configurable: true,
+      value: (callback: FrameRequestCallback) => setTimeout(callback, 0),
+    });
+    (globalThis as any).ResizeObserver = class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+    };
+    (globalThis as any).IntersectionObserver = class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+    };
+  });
+
+  async function settle(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  function written(adapter: TerminalAdapter): string {
+    const xterm = (adapter as any).xterm;
+    return xterm.write.mock.calls.map(([chunk]: [string]) => chunk).join('');
+  }
+
+  it('shows output printed while the terminal view was detached once it is reattached', async () => {
+    const { LiveTerminalsClient } = await import('$lib/client/live/live-terminals-client');
+    fakeDaemon.print('$ make build\n');
+    const adapter = new TerminalAdapter({
+      workspaceId: 'ws-1',
+      terminalId: 'term-1',
+      container: document.createElement('div'),
+      appClient: { terminals: new LiveTerminalsClient() },
+    });
+
+    await adapter.initialize();
+    await settle();
+    fakeDaemon.print('compiling\n');
+    expect(written(adapter)).toBe('$ make build\ncompiling\n');
+
+    adapter.detach();
+    fakeDaemon.print('linking\ndone\n');
+    await adapter.reattach(document.createElement('div'));
+    await settle();
+    fakeDaemon.print('$ ');
+
+    expect(written(adapter)).toBe('$ make build\ncompiling\nlinking\ndone\n$ ');
+    adapter.dispose();
   });
 });
