@@ -11,7 +11,7 @@ describe('InterruptionNotice', () => {
 
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(
-      screen.getByText(/This conversation was interrupted because intentd restarted/i),
+      screen.getByText(/This conversation was interrupted because Intent restarted/i),
     ).toBeTruthy();
   });
 

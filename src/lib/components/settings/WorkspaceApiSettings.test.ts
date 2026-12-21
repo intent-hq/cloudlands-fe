@@ -368,7 +368,7 @@ describe('WorkspaceApiSettings', () => {
   });
 
   describe('agents.toolPayloadRetentionDays', () => {
-    const RETENTION_ARIA = /tool payload retention in days/i;
+    const RETENTION_ARIA = /keep tool call details for this many days/i;
 
     it('loads the daemon value and clicking Save sends the exact settings.update request', async () => {
       mocks.mockSettingsUpdate.mockResolvedValueOnce([
