@@ -535,6 +535,156 @@ describe('LiveTerminalsClient.subscribeEvents (PROTOCOL-shaped events)', () => {
   });
 });
 
+describe('LiveTerminalsClient.subscribeEvents output cursors (PROTOCOL §5.13)', () => {
+  type Notify = (n: { method: string; params?: unknown }) => void;
+  const BOOT = 'boot-1';
+
+  function cursorEvent(subscriptionId: string, text: string, start: number) {
+    return {
+      method: 'events.event',
+      params: {
+        subscriptionId,
+        event: {
+          type: 'terminal:data',
+          data: {
+            terminalId: 'term-1',
+            chunk: btoa(text),
+            daemonBootId: BOOT,
+            startOffset: String(start),
+            endOffset: String(start + text.length),
+          },
+        },
+      },
+    };
+  }
+
+  function snapshot(text: string, start: number) {
+    return {
+      terminalId: 'term-1',
+      data: btoa(text),
+      daemonBootId: BOOT,
+      startOffset: String(start),
+      endOffset: String(start + text.length),
+    };
+  }
+
+  async function settle(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  function setup() {
+    let notify: Notify | undefined;
+    let reconnect: (() => void) | undefined;
+    mockedOnNotification.mockImplementationOnce((cb) => {
+      notify = cb as Notify;
+      return () => {};
+    });
+    vi.mocked(onBackendReconnected).mockImplementationOnce((cb) => {
+      reconnect = cb;
+      return () => {};
+    });
+    const chunks: string[] = [];
+    const client = new LiveTerminalsClient();
+    const dispose = client.subscribeEvents(
+      'term-1',
+      { onData: ({ chunk }) => chunks.push(chunk) },
+      'ws-1',
+    );
+    return {
+      chunks,
+      dispose,
+      notify: (n: ReturnType<typeof cursorEvent>) => notify!(n),
+      reconnect: () => reconnect!(),
+    };
+  }
+
+  it('replays output emitted while disconnected once the subscription is restored', async () => {
+    const t = setup();
+    await settle();
+    t.notify(cursorEvent('sub-term-1', 'hello\n', 0));
+
+    mockedSubscribe.mockResolvedValueOnce({ subscriptionId: 'sub-term-2' });
+    mockedRequest.mockResolvedValueOnce(snapshot('hello\nmissed while away\n', 0));
+    t.reconnect();
+    await settle();
+    t.notify(cursorEvent('sub-term-2', 'after\n', 24));
+
+    expect(t.chunks.join('')).toBe('hello\nmissed while away\nafter\n');
+    expect(mockedRequest).toHaveBeenCalledWith('terminal.getBuffer', {
+      terminalId: 'term-1',
+      workspaceId: 'ws-1',
+    });
+  });
+
+  it('holds live output that arrives during reconnect recovery until the missed range is written', async () => {
+    const t = setup();
+    await settle();
+    t.notify(cursorEvent('sub-term-1', 'a', 0));
+
+    let resolveBuffer: (value: unknown) => void = () => {};
+    mockedSubscribe.mockResolvedValueOnce({ subscriptionId: 'sub-term-2' });
+    mockedRequest.mockImplementationOnce(() => new Promise((resolve) => (resolveBuffer = resolve)));
+    t.reconnect();
+    await settle();
+    t.notify(cursorEvent('sub-term-2', 'cd', 2));
+    resolveBuffer(snapshot('abc', 0));
+    await settle();
+
+    expect(t.chunks.join('')).toBe('abcd');
+  });
+
+  it('fills a gap in live events from an uncapped terminal.getBuffer', async () => {
+    const t = setup();
+    await settle();
+    mockedRequest.mockResolvedValueOnce(snapshot('abcdefghi', 0));
+    t.notify(cursorEvent('sub-term-1', 'abc', 0));
+    t.notify(cursorEvent('sub-term-1', 'ghi', 6));
+    await settle();
+
+    expect(t.chunks.join('')).toBe('abcdefghi');
+    expect(mockedRequest).toHaveBeenCalledWith('terminal.getBuffer', {
+      terminalId: 'term-1',
+      workspaceId: 'ws-1',
+    });
+  });
+
+  it('writes overlapping and repeated ranges only once', async () => {
+    const t = setup();
+    await settle();
+    t.notify(cursorEvent('sub-term-1', 'abc', 0));
+    t.notify(cursorEvent('sub-term-1', 'abc', 0));
+    t.notify(cursorEvent('sub-term-1', 'bcde', 1));
+
+    expect(t.chunks.join('')).toBe('abcde');
+    expect(mockedRequest).not.toHaveBeenCalled();
+  });
+
+  it('marks output that is no longer retained instead of silently joining across the gap', async () => {
+    const t = setup();
+    await settle();
+    mockedRequest.mockResolvedValueOnce(snapshot('KLMNO', 10));
+    t.notify(cursorEvent('sub-term-1', 'abc', 0));
+    t.notify(cursorEvent('sub-term-1', 'NO', 13));
+    await settle();
+
+    const output = t.chunks.join('');
+    expect(output.startsWith('abc')).toBe(true);
+    expect(output).toContain('output truncated');
+    expect(output.endsWith('KLMNO')).toBe(true);
+  });
+
+  it('starts a fresh stream after the daemon restarts instead of comparing offsets', async () => {
+    const t = setup();
+    await settle();
+    t.notify(cursorEvent('sub-term-1', 'old boot', 0));
+    const fresh = cursorEvent('sub-term-1', 'x', 0);
+    fresh.params.event.data.daemonBootId = 'boot-2';
+    t.notify(fresh);
+
+    expect(t.chunks.join('')).toBe('old bootx');
+  });
+});
+
 it('keeps an explicit terminal origin for write, resize, buffer replay and kill', async () => {
   mockedRequest.mockResolvedValue({ data: btoa('saved output') });
   const client = new LiveTerminalsClient();
