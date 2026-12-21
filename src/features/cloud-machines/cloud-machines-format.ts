@@ -24,9 +24,12 @@ const AGENT37_DASHBOARD_URL = 'https://www.agent37.com/dashboard/cloud';
 
 /** Vercel's dashboard: it opens the team last used, with its projects and tokens. */
 const VERCEL_DASHBOARD_URL = 'https://vercel.com/dashboard';
+/** NoMac's dashboard: API keys, credit, Macs and drives. */
+const NOMAC_DASHBOARD_URL = 'https://nomac.app/dashboard';
 
 export function cloudDashboardUrl(provider: CloudProviderKind = 'e2b'): string {
   if (provider === 'vercel') return VERCEL_DASHBOARD_URL;
+  if (provider === 'nomac') return NOMAC_DASHBOARD_URL;
   return provider === 'northflank'
     ? NORTHFLANK_DASHBOARD_URL
     : provider === 'agent37'
@@ -36,7 +39,7 @@ export function cloudDashboardUrl(provider: CloudProviderKind = 'e2b'): string {
 
 /**
  * A provider's own words for its machines: E2B and Vercel run sandboxes,
- * Northflank services, Agent37 instances.
+ * Northflank services, Agent37 instances, NoMac Macs.
  */
 export function cloudProviderCopy(provider: CloudProviderKind) {
   switch (provider) {
@@ -81,6 +84,20 @@ export function cloudProviderCopy(provider: CloudProviderKind) {
         creating: m.cloudMachines_vercel_start_creating(),
         startFailed: m.cloudMachines_vercel_startFailure_title(),
         startUnknown: m.cloudMachines_vercel_startFailure_unknown_cause(),
+      };
+    case 'nomac':
+      return {
+        keyRejected: m.cloudMachines_state_keyRejected_label(),
+        unreachable: m.cloudMachines_nomac_state_unreachable_label(),
+        ownerOnly: m.cloudMachines_nomac_error_ownerOnly(),
+        saved: m.cloudMachines_nomac_saved_toast(),
+        listTitle: m.cloudMachines_nomac_macs_title(),
+        dashboardOpen: m.cloudMachines_nomac_dashboardOpen_label(),
+        deleteTitle: m.cloudMachines_nomac_delete_confirmTitle,
+        deleteDescription: m.cloudMachines_nomac_delete_confirm_description(),
+        creating: m.cloudMachines_nomac_start_creating(),
+        startFailed: m.cloudMachines_nomac_startFailure_title(),
+        startUnknown: m.cloudMachines_nomac_startFailure_unknown_cause(),
       };
     default:
       return {
@@ -410,6 +427,63 @@ function vercelErrorText(error: CloudMachineErrorData): { title: string; descrip
   }
 }
 
+/** A NoMac error in its own words: Macs, drives, its API key and its credit. */
+function nomacErrorText(error: CloudMachineErrorData): { title: string; description: string } {
+  switch (error.code) {
+    case 'cloud-profile-required':
+      return {
+        title: m.cloudMachines_nomac_error_profileRequired_title(),
+        description: m.cloudMachines_nomac_error_profileRequired_description(),
+      };
+    case 'cloud-quota':
+      return {
+        title: m.cloudMachines_nomac_error_quota_title(),
+        description:
+          error.limit === 'plan'
+            ? m.cloudMachines_nomac_error_quotaPlan_description()
+            : error.limit === 'rate'
+              ? m.cloudMachines_nomac_error_quotaRate_description()
+              : m.cloudMachines_nomac_error_quotaConcurrency_description(),
+      };
+    case 'cloud-machine-unavailable': {
+      const unavailable = (description: string) => ({
+        title: m.cloudMachines_nomac_error_unavailable_title(),
+        description,
+      });
+      switch (error.reason) {
+        case 'not-configured':
+          return unavailable(m.cloudMachines_nomac_error_notConfigured_description());
+        case 'key-rejected':
+          return {
+            title: m.cloudMachines_nomac_error_keyRejected_title(),
+            description: m.cloudMachines_nomac_error_keyRejected_description(),
+          };
+        case 'permission-denied':
+          return {
+            title: m.cloudMachines_nomac_error_permissionDenied_title(),
+            description: m.cloudMachines_nomac_error_permissionDenied_description(),
+          };
+        case 'no-capacity':
+          return {
+            title: m.cloudMachines_nomac_error_noCapacity_title(),
+            description: m.cloudMachines_nomac_error_noCapacity_description(),
+          };
+        case 'template-missing':
+          return unavailable(m.cloudMachines_nomac_error_releaseMissing_description());
+        case 'sandbox-lost':
+          return {
+            title: m.cloudMachines_nomac_error_driveLost_title(),
+            description: m.cloudMachines_nomac_error_driveLost_description(),
+          };
+        case 'bootstrap-failed':
+          return unavailable(m.cloudMachines_nomac_error_bootstrapFailed_description());
+        default:
+          return unavailable(m.cloudMachines_nomac_error_apiError_description());
+      }
+    }
+  }
+}
+
 /**
  * Title and description of a cloud error, for notices and form errors. The
  * error's own `provider` wins; else `provider`, the entry the caller shows.
@@ -432,6 +506,7 @@ export function cloudErrorText(
   if (kind === 'northflank') return northflankErrorText(error);
   if (kind === 'agent37') return agent37ErrorText(error);
   if (kind === 'vercel') return vercelErrorText(error);
+  if (kind === 'nomac') return nomacErrorText(error);
   switch (error.code) {
     case 'cloud-profile-required':
       return {
