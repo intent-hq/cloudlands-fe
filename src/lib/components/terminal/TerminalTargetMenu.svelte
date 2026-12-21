@@ -84,7 +84,7 @@
   <Button
     {...props}
     variant="ghost-light"
-    size="icon-xs"
+    size="icon-compact"
     class="text-muted-foreground/75 cursor-pointer a11y-ignore"
     {disabled}
     active={open}
@@ -92,6 +92,11 @@
   >
     <Fa icon={faPlus} class="size-2.75" />
   </Button>
+{/snippet}
+
+<!-- i18n-ignore (snippet parameter type annotation, not UI text) -->
+{#snippet triggerChild({ props }: { props: Record<string, unknown> })}
+  {@render plusButton(props)}
 {/snippet}
 
 {#snippet row(target: TerminalTarget, icon: typeof faServer)}
@@ -114,10 +119,6 @@
 >
   {#if enabled}
     <Menu.Root bind:open {staticPosition}>
-      <!-- i18n-ignore (snippet parameter type annotation, not UI text) -->
-      {#snippet triggerChild({ props }: { props: Record<string, unknown> })}
-        {@render plusButton(props)}
-      {/snippet}
       <Menu.Trigger child={triggerChild} />
       <Menu.Content align="start" side="top" class="min-w-56">
         {#if failed}

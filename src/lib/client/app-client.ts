@@ -1432,9 +1432,7 @@ export interface TerminalCreateParams {
 
 /** `terminal.create`'s `target` (PROTOCOL nodes.md "Terminal targets"). */
 export type TerminalTargetRequest =
-  | { kind: 'home' }
-  | { kind: 'agent'; remoteAgentId: string }
-  | { kind: 'machine'; nodeId: string };
+  { kind: 'home' } | { kind: 'agent'; remoteAgentId: string } | { kind: 'machine'; nodeId: string };
 
 /** One `terminal.targets` row; also a `terminal.list` row's `target`. */
 export interface TerminalTarget {

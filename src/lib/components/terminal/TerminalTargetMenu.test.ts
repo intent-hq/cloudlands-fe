@@ -19,7 +19,12 @@ const sandbox: TerminalTarget = {
   machineName: 'Machine B',
   available: true,
 };
-const machine: TerminalTarget = { kind: 'machine', nodeId: 'm-b', label: 'Machine B', available: true };
+const machine: TerminalTarget = {
+  kind: 'machine',
+  nodeId: 'm-b',
+  label: 'Machine B',
+  available: true,
+};
 const offline: TerminalTarget = {
   kind: 'machine',
   nodeId: 'm-c',

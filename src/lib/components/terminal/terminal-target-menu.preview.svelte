@@ -83,11 +83,5 @@
 </script>
 
 <section class="flex h-80 w-96 items-end p-4" data-testid="terminal-target-menu-preview">
-  <TerminalTargetMenu
-    enabled
-    defaultOpen
-    staticPosition
-    loadTargets={load}
-    onCreate={() => {}}
-  />
+  <TerminalTargetMenu enabled defaultOpen staticPosition loadTargets={load} onCreate={() => {}} />
 </section>

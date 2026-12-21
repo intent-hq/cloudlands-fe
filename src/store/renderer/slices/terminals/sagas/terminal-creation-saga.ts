@@ -69,7 +69,10 @@ function* finishOverlayCreation(
   );
 }
 
-/** The `terminal.create` target a picker row opens. */
+/**
+ * The `terminal.create` target a picker row opens.
+ * @internal
+ */
 export function targetRequest(target: TerminalTarget): TerminalTargetRequest {
   if (target.kind === 'agent' && target.remoteAgentId)
     return { kind: 'agent', remoteAgentId: target.remoteAgentId };
