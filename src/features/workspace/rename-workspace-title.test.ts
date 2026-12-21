@@ -164,23 +164,23 @@ describe('renameWorkspaceTitle', () => {
 
     await expect(renameWorkspaceTitle(workspace, 'Failed title')).resolves.toEqual({
       ok: false,
-      error: 'Couldn\'t update workspace',
+      error: "Couldn't update workspace",
     });
     expect(mocks.state.workspace.workspaces.map[workspace.id]?.title).toBe('Original title');
-    expect(mocks.toastError).toHaveBeenCalledWith('Couldn\'t update workspace');
+    expect(mocks.toastError).toHaveBeenCalledWith("Couldn't update workspace");
   });
 
   it('uses the localized fallback for blank daemon errors and non-Error rejections', async () => {
     mocks.update.mockResolvedValueOnce({ ok: false, error: '  ' });
     await expect(renameWorkspaceTitle(workspace, 'Blank failure')).resolves.toEqual({
       ok: false,
-      error: 'Couldn\'t update workspace',
+      error: "Couldn't update workspace",
     });
 
     mocks.update.mockRejectedValueOnce('offline');
     await expect(renameWorkspaceTitle(workspace, 'Thrown failure')).resolves.toEqual({
       ok: false,
-      error: 'Couldn\'t update workspace',
+      error: "Couldn't update workspace",
     });
     expect(mocks.toastError).toHaveBeenCalledTimes(2);
   });

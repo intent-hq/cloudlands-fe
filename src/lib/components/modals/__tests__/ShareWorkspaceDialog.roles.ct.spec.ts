@@ -69,7 +69,7 @@ test('keyboard role selection preserves the confirmed value, closes only the men
       ...base,
       ...callbacks,
       pendingRolePrincipalIds: [],
-      roleErrors: { guest: 'Couldn\'t change this role. Try again.' },
+      roleErrors: { guest: "Couldn't change this role. Try again." },
     },
   });
   await expect(trigger).toBeEnabled();

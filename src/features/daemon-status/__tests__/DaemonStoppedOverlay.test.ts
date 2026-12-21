@@ -266,7 +266,7 @@ describe('DaemonStoppedOverlay', () => {
             state: 'failed',
             snapshot: null,
             available: false,
-            message: 'Intent couldn\'t start. Check daemon logs.',
+            message: "Intent couldn't start. Check daemon logs.",
           },
         }),
       );
@@ -609,7 +609,7 @@ describe('DaemonStoppedOverlay', () => {
       sidecarStartupFailed: true,
       reason: 'intentd binary not found',
     });
-    expect(overlay()!.textContent).toContain('Intent couldn\'t start');
+    expect(overlay()!.textContent).toContain("Intent couldn't start");
     expect(overlay()!.textContent).toContain("Intent couldn't start");
     expect(overlay()!.textContent).toContain('intentd binary not found');
     expect(overlay()!.textContent).not.toContain('connection');
@@ -682,9 +682,7 @@ describe('DaemonStoppedOverlay', () => {
     await vi.waitFor(() => {
       expect(screen.queryByTestId('daemon-stopped-run-log')).toBeTruthy();
     });
-    expect(screen.getByTestId('daemon-stopped-run-log').textContent).toContain(
-      'No logs yet',
-    );
+    expect(screen.getByTestId('daemon-stopped-run-log').textContent).toContain('No logs yet');
   });
 
   it('says "could not connect" (not "was lost") when never connected in sidecar posture', async () => {

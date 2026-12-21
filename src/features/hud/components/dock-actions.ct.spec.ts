@@ -225,7 +225,7 @@ test('keeps error feedback still and permits keyboard retry', async ({ mount, pa
   await button.focus();
   await button.press('Enter');
   const feedback = page.locator('[data-dock-action-feedback]');
-  await expect(feedback).toContainText('Couldn\'t open the window.');
+  await expect(feedback).toContainText("Couldn't open the window.");
   await expect(button).toHaveAttribute('aria-busy', 'false');
   const artifact = testInfo.outputPath('dock-error-feedback.png');
   await page.screenshot({ path: artifact });

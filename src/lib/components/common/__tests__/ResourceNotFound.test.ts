@@ -27,14 +27,14 @@ describe('ResourceNotFound', () => {
         kind: 'error' as const,
         resourceLabel: 'Workspace',
         resourceId: 'ws-broken-1',
-        detail: 'Couldn\'t open space: Backend exploded',
+        detail: "Couldn't open space: Backend exploded",
         onNavigateAway: vi.fn(),
       },
     });
 
-    expect(screen.getByRole('heading').textContent?.trim()).toBe('Couldn\'t load workspace');
+    expect(screen.getByRole('heading').textContent?.trim()).toBe("Couldn't load workspace");
     expect(screen.getByText('ws-broken-1')).toBeTruthy();
-    expect(screen.getByText('Couldn\'t open space: Backend exploded')).toBeTruthy();
+    expect(screen.getByText("Couldn't open space: Backend exploded")).toBeTruthy();
   });
 
   it('omits resource id and detail when not provided', () => {
@@ -59,7 +59,7 @@ describe('ResourceNotFound', () => {
       },
     });
 
-    expect(screen.getByRole('heading').textContent?.trim()).toBe('Couldn\'t load note');
+    expect(screen.getByRole('heading').textContent?.trim()).toBe("Couldn't load note");
   });
 
   it('renders as a polite status region with an h1 by default and a decorative icon', () => {
