@@ -273,7 +273,7 @@
 {/snippet}
 
 {#snippet applicationMenu()}
-  <div class="app-no-drag absolute inset-y-0 left-0 z-10 flex items-center">
+  <div class="app-no-drag absolute left-0 z-10 self-center">
     <Button
       variant="ghost"
       size="icon"
