@@ -1,7 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeTab } from '$store/renderer/slices/panel-layout/panel-layout-slice';
-import { openTerminalOverlay } from '$store/renderer/slices/terminals/terminals-slice';
+import {
+  closeTerminalRequested,
+  openTerminalOverlay,
+} from '$store/renderer/slices/terminals/terminals-slice';
 
 vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOriginal) => {
   const { store } = await import('$store/renderer/store');
@@ -89,6 +92,28 @@ describe('TerminalTabType header action lifecycle', () => {
         payload: expect.objectContaining({ wsId: 'layout-1', tabId: to }),
       }),
     );
+  });
+
+  it('closes the panel tab and the terminal from the panel menu', async () => {
+    render(TerminalTabTypeHeaderHarness, { props: { activeTabId: 'terminal-tab-2' } });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Close terminal' }));
+
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: closeTab.type,
+        payload: expect.objectContaining({ wsId: 'layout-1', tabId: 'terminal-tab-2' }),
+      }),
+    );
+    expect(dispatch).toHaveBeenCalledWith(
+      closeTerminalRequested('workspace-1', 'terminal-session-2'),
+    );
+  });
+
+  it('keeps Close terminal out of script panel menus', async () => {
+    render(TerminalTabTypeHeaderHarness, { activeTabId: 'terminal-tab-1', scriptId: 'check' });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
+    expect(screen.queryByRole('menuitem', { name: 'Close terminal' })).toBeNull();
   });
 
   it('clears an active terminal registration when that tab unmounts', async () => {

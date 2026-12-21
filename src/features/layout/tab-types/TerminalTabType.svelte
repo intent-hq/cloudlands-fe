@@ -9,7 +9,13 @@
 
   import Fa from 'svelte-fa';
   import { faCircle } from '@fortawesome/free-solid-svg-icons';
-  import { faChevronDown, faRotateRight, faStop, faTrash } from '$lib/icons/phosphor-icons';
+  import {
+    faChevronDown,
+    faRotateRight,
+    faStop,
+    faTrash,
+    faXmark,
+  } from '$lib/icons/phosphor-icons';
   import { writable } from 'svelte/store';
   import { onDestroy } from 'svelte';
   import {
@@ -43,6 +49,7 @@
     setScriptTabRun,
   } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import {
+    closeTerminalRequested,
     openTerminalOverlay,
     selectScript,
   } from '$store/renderer/slices/terminals/terminals-slice';
@@ -133,6 +140,12 @@
     );
   }
 
+  function closeTerminal() {
+    if (!terminalId) return;
+    appStore.dispatch(closeTab(layoutId ?? workspaceId, tab.id));
+    appStore.dispatch(closeTerminalRequested(workspaceId, terminalId));
+  }
+
   function moveToBottomBar() {
     if (!$fullContext$) return;
     if (scriptId) {
@@ -187,6 +200,14 @@
       onclick={moveToBottomBar}
       data-move-to-bottom-bar
     />
+    {#if terminalId && !scriptId}
+      <Menu.CommandItem
+        icon={faXmark}
+        label={m.terminal_sidebar_closeTerminal_label()}
+        onclick={closeTerminal}
+        data-close-terminal
+      />
+    {/if}
     {#if scriptId}
       <Menu.CommandItem
         icon={faTrash}
