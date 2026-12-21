@@ -360,6 +360,8 @@ export class WorkspaceClient {
         launchFailure?: WorkspaceCreateLaunchFailure;
         /** A `base-refresh-failed` create (PROTOCOL §9.2): the base fetch failed. */
         baseRefreshFailure?: BaseRefreshFailure;
+        /** The daemon's `error.data.reason` (e.g. `no-agent-machine`). */
+        errorReason?: string;
       }
   > {
     // Daemon-backed mutation (`workspace.create`, PROTOCOL §5.1) through the
@@ -414,6 +416,7 @@ export class WorkspaceClient {
           errorCode: result.errorCode,
           ...(launchFailure ? { launchFailure } : {}),
           ...(result.baseRefreshFailure ? { baseRefreshFailure: result.baseRefreshFailure } : {}),
+          ...(result.errorReason ? { errorReason: result.errorReason } : {}),
         }
       : { ok: false, error: createError };
   }

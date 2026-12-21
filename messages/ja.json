@@ -7230,6 +7230,8 @@
   "workspace_compactInitializer_attachmentPlacementFailed_title": "ファイルの添付に失敗しました",
   "workspace_compactInitializer_checkingDependencies_label": "依存関係を確認しています...",
   "workspace_compactInitializer_createFailed_error": "ワークスペースを作成できませんでした",
+  "workspace_cloudTenant_needsMachine_title": "マシンが必要です",
+  "workspace_cloudTenant_needsMachine_description": "リポジトリを含む Intent クラウドのワークスペースは、あなたのマシンまたはサンドボックスで実行されます。設定 → マシン で追加してから、もう一度お試しください。",
   "workspace_compactInitializer_createWorkspace_label": "ワークスペースを作成",
   "workspace_compactInitializer_detectingSetupScript_label": "セットアップスクリプトを検出しています…",
   "workspace_compactInitializer_downloadGit_label": "Git をダウンロード →",

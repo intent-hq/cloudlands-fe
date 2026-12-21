@@ -7230,6 +7230,8 @@
   "workspace_compactInitializer_attachmentPlacementFailed_title": "Error al adjuntar archivos",
   "workspace_compactInitializer_checkingDependencies_label": "Comprobando dependencias...",
   "workspace_compactInitializer_createFailed_error": "No se pudo crear el espacio de trabajo",
+  "workspace_cloudTenant_needsMachine_title": "Se necesita una máquina",
+  "workspace_cloudTenant_needsMachine_description": "Los espacios de trabajo de Intent cloud con un repositorio se ejecutan en tus equipos o sandboxes. Añade uno en Configuración → Equipos y vuelve a intentarlo.",
   "workspace_compactInitializer_createWorkspace_label": "Crear espacio de trabajo",
   "workspace_compactInitializer_detectingSetupScript_label": "Detectando script de configuración…",
   "workspace_compactInitializer_downloadGit_label": "Descargar Git →",

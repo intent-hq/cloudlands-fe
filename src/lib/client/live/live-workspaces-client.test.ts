@@ -119,6 +119,23 @@ describe('LiveWorkspacesClient mutations (fake transport)', () => {
     });
   });
 
+  it('create keeps the error reason, so a cloud tenant can tell no machine apart (no-agent-machine)', async () => {
+    const data = { code: 'placement-unavailable', reason: 'no-agent-machine', retryable: false };
+    mockedRequest.mockRejectedValueOnce(
+      Object.assign(new Error('No machine can run this workspace'), { data }),
+    );
+    const client = new LiveWorkspacesClient();
+
+    const result = await client.create({ title: 'Repo' } as CreateWorkspaceRequest);
+
+    expect(result).toEqual({
+      success: false,
+      error: 'No machine can run this workspace',
+      errorCode: 'placement-unavailable',
+      errorReason: 'no-agent-machine',
+    });
+  });
+
   it('create reads an unknown base-refresh category as other (PROTOCOL §9.2)', async () => {
     const error = Object.assign(new Error("Couldn't update main from origin: boom"), {
       data: {

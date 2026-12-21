@@ -472,7 +472,9 @@ export class LiveWorkspacesClient implements WorkspacesClient {
       if (conflict) return { success: false, error: message, conflict };
       const errorCode = extractErrorCode(error);
       const launchFailure = extractLaunchFailure(error);
-      const baseRefreshFailure = parseBaseRefreshFailure((error as { data?: unknown })?.data);
+      const data = (error as { data?: unknown } | null)?.data;
+      const baseRefreshFailure = parseBaseRefreshFailure(data);
+      const reason = (data as { reason?: unknown } | null | undefined)?.reason;
       return errorCode
         ? {
             success: false,
@@ -480,6 +482,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
             errorCode,
             ...(launchFailure ? { launchFailure } : {}),
             ...(baseRefreshFailure ? { baseRefreshFailure } : {}),
+            ...(typeof reason === 'string' ? { errorReason: reason } : {}),
           }
         : { success: false, error: message };
     }

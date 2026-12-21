@@ -89,3 +89,55 @@ describe('formatWorkspaceCreateErrorToast', () => {
     });
   });
 });
+
+describe('formatWorkspaceCreateErrorToast on an Intent cloud tenant', () => {
+  const noHome = Object.assign(
+    new Error('a repository workspace runs only on a machine for an Intent cloud tenant'),
+    { data: { code: 'cloud-managed', detail: 'a repository workspace runs only on a machine' } },
+  );
+  const noMachine = Object.assign(new Error('placement unavailable'), {
+    data: { code: 'placement-unavailable', reason: 'no-agent-machine' },
+  });
+  const expected = {
+    title: m.workspace_cloudTenant_needsMachine_title(),
+    description: m.workspace_cloudTenant_needsMachine_description(),
+  };
+
+  it('explains that a repository workspace needs a machine or sandbox', () => {
+    expect(formatWorkspaceCreateErrorToast(noHome, { cloudTenant: true })).toEqual(expected);
+    expect(formatWorkspaceCreateErrorToast(noMachine, { cloudTenant: true })).toEqual(expected);
+  });
+
+  it('reads the code and reason a create result carries apart from its message', () => {
+    expect(
+      formatWorkspaceCreateErrorToast('placement unavailable', {
+        cloudTenant: true,
+        errorCode: 'placement-unavailable',
+        errorReason: 'no-agent-machine',
+      }),
+    ).toEqual(expected);
+    expect(
+      formatWorkspaceCreateErrorToast('no capacity', {
+        cloudTenant: true,
+        errorCode: 'placement-unavailable',
+        errorReason: 'no-capacity',
+      }),
+    ).toEqual({
+      title: m.workspace_compactInitializer_createFailed_error(),
+      description: 'no capacity',
+    });
+  });
+
+  it('keeps the generic toast on other connections and for other errors', () => {
+    expect(formatWorkspaceCreateErrorToast(noMachine)).toEqual({
+      title: m.workspace_compactInitializer_createFailed_error(),
+      description: 'placement unavailable',
+    });
+    expect(
+      formatWorkspaceCreateErrorToast(new Error('fatal: other'), { cloudTenant: true }),
+    ).toEqual({
+      title: m.workspace_compactInitializer_createFailed_error(),
+      description: 'fatal: other',
+    });
+  });
+});
