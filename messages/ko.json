@@ -5079,6 +5079,7 @@
   "settings_agentFeatures_newSessionsNote": "변경 사항은 새로 생성된 에이전트 세션에만 적용됩니다. 기존 세션은 생성 당시의 기능을 유지합니다.",
   "settings_agentFeatures_tokenMeter_label": "시스템 프롬프트",
   "settings_agentFeatures_tokenMeter_value": "~{total} 토큰 중 ~{used}",
+  "settings_agentFeatures_featureCost": "~{count} 토큰",
   "settings_section_agentLimits": "에이전트 한도",
   "settings_agentLimits_prMonitorDebounce_label": "PR 모니터 디바운스(초)",
   "settings_agentFeatures_peerAgents_description": "에이전트가 독립적인 최상위 에이전트를 생성하고 스스로 은퇴할 수 있도록 허용합니다(ws.agent.create의 topLevel: true / ws.agent.retire). 새 세션에만 적용됩니다",

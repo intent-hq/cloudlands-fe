@@ -5078,6 +5078,7 @@
   "settings_agentFeatures_newSessionsNote": "Changes apply to new agent sessions only, and existing sessions keep their features.",
   "settings_agentFeatures_tokenMeter_label": "System prompt",
   "settings_agentFeatures_tokenMeter_value": "~{used} of ~{total} tokens",
+  "settings_agentFeatures_featureCost": "~{count} tokens",
   "settings_section_agentLimits": "Agent limits",
   "settings_agentLimits_prMonitorDebounce_label": "PR monitor debounce (seconds)",
   "settings_agentFeatures_peerAgents_description": "Let agents in new sessions start their own top-level agents and retire themselves.",

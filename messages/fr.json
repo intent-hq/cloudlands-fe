@@ -5079,6 +5079,7 @@
   "settings_agentFeatures_newSessionsNote": "Les modifications ne s'appliquent qu'aux nouvelles sessions d'agent, les sessions existantes conservent les fonctionnalités avec lesquelles elles ont été créées.",
   "settings_agentFeatures_tokenMeter_label": "Prompt système",
   "settings_agentFeatures_tokenMeter_value": "~{used} sur ~{total} jetons",
+  "settings_agentFeatures_featureCost": "~{count} jetons",
   "settings_section_agentLimits": "Limites des agents",
   "settings_agentLimits_prMonitorDebounce_label": "Délai anti-rebond du suivi des PR (secondes)",
   "settings_agentFeatures_peerAgents_description": "Autoriser les agents à créer des agents de premier niveau indépendants et à se retirer eux-mêmes (ws.agent.create avec topLevel: true / ws.agent.retire) ; s'applique uniquement aux nouvelles sessions",

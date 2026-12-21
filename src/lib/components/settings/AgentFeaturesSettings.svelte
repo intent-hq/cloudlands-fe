@@ -245,6 +245,7 @@
         secretRequestsSupported &&
         !values['agentFeatures.hostExec']}
       {@const disabled = loading || !isAvailable(feature.path)}
+      {@const tokens = parseTokenImpact(tokenImpacts[feature.path])}
       <SettingsFieldRow
         id={feature.path}
         label={feature.label()}
@@ -257,16 +258,26 @@
           : undefined}
         statusTone="subtle"
         {disabled}
+        class="group/feature"
       >
         {#snippet control({ labelId })}
-          <Switch
-            id="setting-{feature.path}"
-            bind:checked={
-              () => enabled[feature.path], (checked) => handleToggle(feature.path, checked)
-            }
-            {disabled}
-            ariaLabelledby={labelId}
-          />
+          <div class="flex items-center gap-3">
+            {#if tokens !== null}
+              <span
+                class="type-body text-muted-foreground/50 tabular-nums opacity-0 transition-opacity duration-spring-fast ease-spring-fast group-focus-within/feature:opacity-100 group-hover/feature:opacity-100 motion-reduce:transition-none"
+              >
+                {m.settings_agentFeatures_featureCost({ count: formatInteger(tokens) })}
+              </span>
+            {/if}
+            <Switch
+              id="setting-{feature.path}"
+              bind:checked={
+                () => enabled[feature.path], (checked) => handleToggle(feature.path, checked)
+              }
+              {disabled}
+              ariaLabelledby={labelId}
+            />
+          </div>
         {/snippet}
       </SettingsFieldRow>
     {/each}

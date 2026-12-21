@@ -5079,6 +5079,7 @@
   "settings_agentFeatures_newSessionsNote": "Los cambios solo se aplican a las sesiones de agente recién creadas; las sesiones existentes conservan las funciones con las que se crearon.",
   "settings_agentFeatures_tokenMeter_label": "Prompt del sistema",
   "settings_agentFeatures_tokenMeter_value": "~{used} de ~{total} tokens",
+  "settings_agentFeatures_featureCost": "~{count} tokens",
   "settings_section_agentLimits": "Límites del agente",
   "settings_agentLimits_prMonitorDebounce_label": "Espera del monitor de PR (segundos)",
   "settings_agentFeatures_peerAgents_description": "Permite a los agentes crear agentes de nivel superior independientes y retirarse a sí mismos (ws.agent.create con topLevel: true / ws.agent.retire); solo se aplica a sesiones nuevas",

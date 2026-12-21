@@ -5079,6 +5079,7 @@
   "settings_agentFeatures_newSessionsNote": "変更は新しく作成されたエージェントセッションにのみ適用されます。既存のセッションは作成時の機能を維持します。",
   "settings_agentFeatures_tokenMeter_label": "システムプロンプト",
   "settings_agentFeatures_tokenMeter_value": "~{used} / ~{total} トークン",
+  "settings_agentFeatures_featureCost": "~{count} トークン",
   "settings_section_agentLimits": "エージェントの上限",
   "settings_agentLimits_prMonitorDebounce_label": "PR モニターのデバウンス（秒）",
   "settings_agentFeatures_peerAgents_description": "エージェントが独立したトップレベルエージェントを生成し、自身を退役させられるようにします（ws.agent.create（topLevel: true） / ws.agent.retire）。新しいセッションにのみ適用されます",

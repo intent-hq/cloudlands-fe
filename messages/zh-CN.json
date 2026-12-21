@@ -5079,6 +5079,7 @@
   "settings_agentFeatures_newSessionsNote": "更改仅对新创建的智能体会话生效，现有会话将保留创建时的功能。",
   "settings_agentFeatures_tokenMeter_label": "系统提示词",
   "settings_agentFeatures_tokenMeter_value": "~{used} / ~{total} 个 token",
+  "settings_agentFeatures_featureCost": "~{count} 个 token",
   "settings_section_agentLimits": "智能体限制",
   "settings_agentLimits_prMonitorDebounce_label": "PR 监控防抖（秒）",
   "settings_agentFeatures_peerAgents_description": "允许代理生成独立的顶级代理并自行退役（ws.agent.create 且 topLevel: true / ws.agent.retire）；仅适用于新会话",

@@ -5079,6 +5079,7 @@
   "settings_agentFeatures_newSessionsNote": "變更僅對新建立的智慧體工作階段生效，現有工作階段將保留建立時的功能。",
   "settings_agentFeatures_tokenMeter_label": "系統提示詞",
   "settings_agentFeatures_tokenMeter_value": "~{used} / ~{total} 個 token",
+  "settings_agentFeatures_featureCost": "~{count} 個 token",
   "settings_section_agentLimits": "智慧體限制",
   "settings_agentLimits_prMonitorDebounce_label": "PR 監控防抖（秒）",
   "settings_agentFeatures_peerAgents_description": "允許代理產生獨立的頂層代理並自行退役（ws.agent.create 且 topLevel: true / ws.agent.retire）；僅適用於新工作階段",
