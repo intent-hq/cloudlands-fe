@@ -2,6 +2,7 @@ import { expect, test } from '../../test/ct-test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import Harness from './__tests__/HostMembershipHarness.svelte';
+import { m } from '$shared/paraglide/messages.js';
 
 // Both forge layouts are reviewed at the narrow dialog limit and ordinary desktop width.
 for (const provider of ['github', 'gitlab'] as const) {
@@ -39,7 +40,7 @@ for (const provider of ['github', 'gitlab'] as const) {
       });
       const invite = page.getByRole('button', { name: 'Invite user', exact: true });
       await invite.click();
-      const dialog = page.getByRole('dialog', { name: 'Invite to this machine' });
+      const dialog = page.getByRole('dialog', { name: m.collaboration_host_inviteDialog_title() });
       if (provider === 'gitlab') {
         await page.getByRole('combobox', { name: 'Identity provider' }).click();
         await page.getByRole('option', { name: /GitLab/ }).click();

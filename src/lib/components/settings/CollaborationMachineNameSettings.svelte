@@ -81,6 +81,7 @@
               kind: 'custom',
               label: m.settings_machineName_title(),
               description: m.settings_machineName_description(),
+              info: m.settings_machineName_info(),
               class: 'py-0 first:pt-0 last:pb-0',
               disabled: busy || !$form$?.loaded,
               error: !valid

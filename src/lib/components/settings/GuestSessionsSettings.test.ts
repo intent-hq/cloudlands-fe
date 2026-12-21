@@ -95,6 +95,7 @@ import {
 } from '$store/renderer/slices/workspace/workspace-slice';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import type { RemoveAllHostedGuestsResult } from '$store/renderer/slices/guest-sessions/guest-sessions-types';
+import { m } from '$shared/paraglide/messages.js';
 
 const transport = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('$lib/client/live/backend-transport', async () =>
@@ -1627,11 +1628,15 @@ describe('GuestSessionsSettings', () => {
       },
     ];
     const { container } = render(GuestSessionsSettings);
-    expect(screen.getByRole('heading', { name: 'Joined machines' })).toBeTruthy();
+    expect(
+      screen.getByRole('heading', { name: m.collaboration_lists_joinedInstances_title() }),
+    ).toBeTruthy();
     const instance = container.querySelector('[data-session-id="instance-1"]')!;
     expect(within(instance as HTMLElement).queryByTestId('guest-session-workspaces')).toBeNull();
     expect(
-      within(instance as HTMLElement).getByRole('button', { name: 'Leave machine' }),
+      within(instance as HTMLElement).getByRole('button', {
+        name: m.collaboration_lists_leaveInstance_label(),
+      }),
     ).toBeTruthy();
     expect(screen.getByText('Direct shared workspace')).toBeTruthy();
     await fireEvent.click(within(instance as HTMLElement).getByRole('button', { name: 'Open' }));

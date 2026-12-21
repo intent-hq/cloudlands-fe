@@ -1,5 +1,6 @@
 import { test, expect } from '../../../test/ct-test';
 import Preview from './collaboration-settings.preview.svelte';
+import { m } from '$shared/paraglide/messages.js';
 
 for (const state of ['member', 'unknown', 'disabled']) {
   test(`${state} cannot invite members from Collaboration settings`, async ({ mount, page }) => {
@@ -7,7 +8,9 @@ for (const state of ['member', 'unknown', 'disabled']) {
       hooksConfig: { previewScene: { scene: 'collaboration-settings', state } },
     });
     await expect(page.getByRole('button', { name: 'Invite user', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Shared machines', exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole('region', { name: m.settings_collaboration_sharing_title(), exact: true }),
+    ).toHaveCount(0);
     if (state === 'member') {
       await expect(page.getByTestId('guest-sessions-instances')).toContainText('Studio host');
     }
@@ -64,17 +67,26 @@ for (const width of [390, 1100]) {
         previewScene: { scene: 'collaboration-settings', state: 'mixed-sharing' },
       },
     });
-    const users = page.getByRole('list', { name: 'People with access', exact: true });
+    const users = page.getByRole('list', {
+      name: m.collaboration_host_members_title(),
+      exact: true,
+    });
     await expect(users).toContainText('Casey Morgan');
     await expect(users.getByText('Online', { exact: true })).toBeVisible();
     await expect(users.getByText('Offline', { exact: true })).toBeVisible();
     await expect(users.getByRole('button', { name: 'Copy link', exact: true })).toBeVisible();
-    const instances = page.getByRole('region', { name: 'Joined machines', exact: true });
+    const instances = page.getByRole('region', {
+      name: m.collaboration_lists_joinedInstances_title(),
+      exact: true,
+    });
     await expect(instances.locator('[data-session-id]')).toHaveCount(1);
     await expect(instances).toContainText('Studio host');
     await expect(instances.getByTestId('guest-session-workspaces')).toHaveCount(0);
     await expect(
-      instances.getByRole('button', { name: 'Leave machine', exact: true }),
+      instances.getByRole('button', {
+        name: m.collaboration_lists_leaveInstance_label(),
+        exact: true,
+      }),
     ).toBeVisible();
     await expect(page.getByText('Ordinary private work', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Pending workspace invitation', { exact: true })).toBeVisible();

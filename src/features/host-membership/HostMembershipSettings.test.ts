@@ -52,6 +52,7 @@ vi.mock('svelte-fa', async () => ({
   default: (await import('$lib/components/ui/__tests__/mocks/Fa.svelte')).default,
 }));
 import HostMembershipSettings from './HostMembershipSettings.svelte';
+import { m } from '$shared/paraglide/messages.js';
 beforeEach(() => {
   mocks.dispatch.mockReset();
   mocks.request.mockReset();
@@ -77,7 +78,9 @@ it('renders truthful host scope and submits a confirmed account pin without exte
   expect(screen.queryByRole('button', { name: 'Refresh', exact: true })).toBeNull();
   expect(screen.queryByLabelText('Account username')).toBeNull();
   await fireEvent.click(screen.getByRole('button', { name: 'Invite user' }));
-  expect(screen.getByRole('dialog', { name: 'Invite to this machine' })).toBeTruthy();
+  expect(
+    screen.getByRole('dialog', { name: m.collaboration_host_inviteDialog_title() }),
+  ).toBeTruthy();
   expect(
     within(screen.getByTestId('host-membership-settings')).queryByLabelText('Account username'),
   ).toBeNull();
@@ -203,7 +206,7 @@ it('shows roster profiles and readable providers while preserving exact removal 
     expiresAt: '2026-10-08T00:00:00Z',
   };
   mocks.dispatch(hostMembershipLoaded(target, [owner, member, missing], [invite], 1));
-  const members = await screen.findByRole('list', { name: 'People with access' });
+  const members = await screen.findByRole('list', { name: m.collaboration_host_members_title() });
   await waitFor(() => expect(members.textContent).toContain('Casey Morgan'));
   const rows = within(members).getAllByRole('listitem');
   expect(rows[0].textContent).toContain('Owner');
@@ -364,7 +367,9 @@ it('keeps the real refresh failure through copy, close and a fresh draft until l
       'current',
     );
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-    expect(screen.getByRole('list', { name: 'People with access' }).textContent).toContain('@sam');
+    expect(
+      screen.getByRole('list', { name: m.collaboration_host_members_title() }).textContent,
+    ).toContain('@sam');
   } finally {
     cleanup();
     saga.cancel();
@@ -483,9 +488,9 @@ it('keeps the draft disabled through member revalidation, reloads external chang
       }),
     );
     await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByRole('list', { name: 'People with access' }).textContent).toContain(
-      'New person',
-    );
+    expect(
+      screen.getByRole('list', { name: m.collaboration_host_members_title() }).textContent,
+    ).toContain('New person');
     fail = true;
     event('current', 'host:invites-changed', {
       inviteId: 'external',
@@ -695,7 +700,7 @@ it('falls back after a failed member image and keeps a same-login invitation sep
     expiresAt: '2026-10-10T00:00:00Z',
   };
   mocks.dispatch(hostMembershipLoaded(target, [member], [invite], 1));
-  const list = await screen.findByRole('list', { name: 'People with access' });
+  const list = await screen.findByRole('list', { name: m.collaboration_host_members_title() });
   await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(2));
   const rows = within(list).getAllByRole('listitem');
   const img = rows[0].querySelector('img')!;
