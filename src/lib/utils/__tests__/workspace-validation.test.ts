@@ -229,7 +229,7 @@ describe('workspace-validation', () => {
       it('should return workspace-creation wording for workspace.create JSON-RPC timeout', () => {
         const result = getGitErrorMessage('JSON-RPC request timed out: workspace.create');
         expect(result).toBe(
-          'Creating this workspace is taking longer than expected. The daemon may still be finishing it in the background — check your workspace list, or try again.',
+          'Creating this workspace is taking longer than expected. The host may still be finishing it in the background — check your workspace list, or try again.',
         );
       });
 
