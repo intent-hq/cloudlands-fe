@@ -7230,6 +7230,8 @@
   "workspace_compactInitializer_attachmentPlacementFailed_title": "附件新增失敗",
   "workspace_compactInitializer_checkingDependencies_label": "正在檢查依賴…",
   "workspace_compactInitializer_createFailed_error": "建立工作區失敗",
+  "workspace_cloudTenant_needsMachine_title": "需要一台機器",
+  "workspace_cloudTenant_needsMachine_description": "包含儲存庫的 Intent 雲端工作區會在你的電腦或沙盒上執行。請在 設定 → 電腦 中新增，然後再試一次。",
   "workspace_compactInitializer_createWorkspace_label": "建立工作區",
   "workspace_compactInitializer_detectingSetupScript_label": "正在偵測安裝指令碼…",
   "workspace_compactInitializer_downloadGit_label": "下載 Git →",

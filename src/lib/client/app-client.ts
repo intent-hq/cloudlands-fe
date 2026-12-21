@@ -415,6 +415,8 @@ export interface WorkspaceCreateResult extends MutationResult {
   launchFailure?: WorkspaceCreateLaunchFailure;
   /** Set with `errorCode: "base-refresh-failed"` (PROTOCOL §9.2): the base fetch failed. */
   baseRefreshFailure?: BaseRefreshFailure;
+  /** The daemon's `error.data.reason`, e.g. `"no-agent-machine"` with `placement-unavailable`. */
+  errorReason?: string;
 }
 
 /**

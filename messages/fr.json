@@ -7230,6 +7230,8 @@
   "workspace_compactInitializer_attachmentPlacementFailed_title": "Échec de l'ajout des pièces jointes",
   "workspace_compactInitializer_checkingDependencies_label": "Vérification des dépendances...",
   "workspace_compactInitializer_createFailed_error": "Impossible de créer l'espace de travail",
+  "workspace_cloudTenant_needsMachine_title": "Une machine est nécessaire",
+  "workspace_cloudTenant_needsMachine_description": "Les espaces de travail Intent cloud avec un dépôt s'exécutent sur vos machines ou sandboxes. Ajoutez-en une dans Paramètres → Ordinateurs, puis réessayez.",
   "workspace_compactInitializer_createWorkspace_label": "Créer un espace de travail",
   "workspace_compactInitializer_detectingSetupScript_label": "Détection du script de configuration…",
   "workspace_compactInitializer_downloadGit_label": "Télécharger Git →",

@@ -7230,6 +7230,8 @@
   "workspace_compactInitializer_attachmentPlacementFailed_title": "파일 첨부에 실패했습니다",
   "workspace_compactInitializer_checkingDependencies_label": "종속성 확인 중...",
   "workspace_compactInitializer_createFailed_error": "작업 공간을 생성하지 못했습니다",
+  "workspace_cloudTenant_needsMachine_title": "머신이 필요합니다",
+  "workspace_cloudTenant_needsMachine_description": "저장소가 있는 Intent 클라우드 워크스페이스는 사용자의 컴퓨터 또는 샌드박스에서 실행됩니다. 설정 → 컴퓨터에서 추가한 후 다시 시도하세요.",
   "workspace_compactInitializer_createWorkspace_label": "작업 공간 생성",
   "workspace_compactInitializer_detectingSetupScript_label": "설정 스크립트 감지 중…",
   "workspace_compactInitializer_downloadGit_label": "Git 다운로드 →",

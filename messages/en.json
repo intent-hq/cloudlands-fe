@@ -7231,6 +7231,8 @@
   "workspace_compactInitializer_attachmentPlacementFailed_title": "Failed to attach files",
   "workspace_compactInitializer_checkingDependencies_label": "Checking dependencies...",
   "workspace_compactInitializer_createFailed_error": "Failed to create workspace",
+  "workspace_cloudTenant_needsMachine_title": "A machine is needed",
+  "workspace_cloudTenant_needsMachine_description": "Intent cloud workspaces with a repository run on your machines or sandboxes. Add one in Settings → Machines, then try again.",
   "workspace_compactInitializer_createWorkspace_label": "Create workspace",
   "workspace_compactInitializer_detectingSetupScript_label": "Detecting setup script…",
   "workspace_compactInitializer_downloadGit_label": "Download Git →",

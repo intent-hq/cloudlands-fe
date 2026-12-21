@@ -7230,6 +7230,8 @@
   "workspace_compactInitializer_attachmentPlacementFailed_title": "附件添加失败",
   "workspace_compactInitializer_checkingDependencies_label": "正在检查依赖…",
   "workspace_compactInitializer_createFailed_error": "创建工作区失败",
+  "workspace_cloudTenant_needsMachine_title": "需要一台机器",
+  "workspace_cloudTenant_needsMachine_description": "带有仓库的 Intent 云工作区运行在你的计算机或沙盒上。请在 设置 → 计算机 中添加，然后重试。",
   "workspace_compactInitializer_createWorkspace_label": "创建工作区",
   "workspace_compactInitializer_detectingSetupScript_label": "正在检测安装脚本…",
   "workspace_compactInitializer_downloadGit_label": "下载 Git →",

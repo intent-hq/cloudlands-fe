@@ -7230,6 +7230,8 @@
   "workspace_compactInitializer_attachmentPlacementFailed_title": "Anhänge fehlgeschlagen",
   "workspace_compactInitializer_checkingDependencies_label": "Abhängigkeiten werden geprüft...",
   "workspace_compactInitializer_createFailed_error": "Arbeitsbereich konnte nicht erstellt werden",
+  "workspace_cloudTenant_needsMachine_title": "Eine Maschine wird benötigt",
+  "workspace_cloudTenant_needsMachine_description": "Intent-Cloud-Workspaces mit einem Repository laufen auf Ihren Rechnern oder Sandboxes. Fügen Sie unter Einstellungen → Rechner einen hinzu und versuchen Sie es erneut.",
   "workspace_compactInitializer_createWorkspace_label": "Arbeitsbereich erstellen",
   "workspace_compactInitializer_detectingSetupScript_label": "Setup-Skript wird erkannt…",
   "workspace_compactInitializer_downloadGit_label": "Git herunterladen →",
