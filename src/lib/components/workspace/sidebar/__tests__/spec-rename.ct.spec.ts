@@ -76,7 +76,7 @@ test('rolls back the title and shows an error when the daemon skips the rename',
   await renameSpecFromSidebar(page, 'Plan');
 
   const toast = page.locator('[data-sonner-toast]');
-  await expect(toast).toContainText('Failed to update note title');
+  await expect(toast).toContainText('Couldn\'t update note title');
   await expect(toast).toContainText('Update Intent on the connected computer to rename the spec.');
   await expect(specRow(page)).toContainText('Spec');
   await expect(specRow(page)).not.toContainText('Plan');

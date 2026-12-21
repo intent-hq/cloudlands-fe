@@ -512,7 +512,7 @@ describe('settings-proposal-actions', () => {
     mocks.settingsUpdate.mockRejectedValueOnce(new Error('settings unavailable'));
 
     await expect(applySettingsProposalWork(makeDetail(proposal))).rejects.toThrow(
-      'Failed to apply settings change: settings unavailable',
+      'Couldn\'t apply settings change: settings unavailable',
     );
 
     expect(mocks.dispatch).toHaveBeenCalledWith(setDefaultModel('new-model'));
@@ -562,7 +562,7 @@ describe('settings-proposal-actions', () => {
           apply: { kind: 'daemon-settings-update', path: 'mcp.enableUserServers' },
         },
       ]),
-    ).rejects.toThrow('Failed to undo settings change: undo unavailable');
+    ).rejects.toThrow('Couldn\'t undo settings change: undo unavailable');
 
     expect(mocks.dispatch).toHaveBeenCalledWith(setDefaultModel('old-model'));
     expect(mocks.dispatch).toHaveBeenCalledWith(setDefaultModel('new-model'));

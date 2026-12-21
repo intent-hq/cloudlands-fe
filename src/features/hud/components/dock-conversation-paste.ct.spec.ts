@@ -161,7 +161,7 @@ test('dock failed image read shows an error and accepts a later paste without lo
   await pasteImage(editor, 'retry.png', true);
   const error = component.locator(visibleNotices);
   await expect(error).toHaveCount(1);
-  await expect(error).toContainText('Failed to add image: retry.png');
+  await expect(error).toContainText('Couldn\'t add image: retry.png');
   await expect(error).toBeInViewport({ ratio: 1 });
   await expect(error).toHaveAttribute('role', 'alert');
   await expectInlineStatus(component, error);

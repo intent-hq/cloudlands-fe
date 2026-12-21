@@ -115,7 +115,7 @@ describe('FeatureCodeDialog direct-client flow', () => {
     await fireEvent.input(input, { target: { value: 'BAD' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Activate' }));
 
-    await waitFor(() => expect(screen.getByText('Invalid code.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('That code didn\'t work.')).toBeTruthy());
     expect(getSetActiveFeaturesPayloads()).toEqual([[[]]]);
   });
 

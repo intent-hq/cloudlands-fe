@@ -75,7 +75,7 @@ describe('image upload seam (daemon note.saveAsset, fake transport)', () => {
     expect(logger.error).toHaveBeenCalledWith('Failed to upload image', {
       error: 'NOT_FOUND: workspace not found',
     });
-    expect(notify.error).toHaveBeenCalledWith('Failed to upload image', {
+    expect(notify.error).toHaveBeenCalledWith('Couldn\'t upload image', {
       description: 'NOT_FOUND: workspace not found',
     });
   });

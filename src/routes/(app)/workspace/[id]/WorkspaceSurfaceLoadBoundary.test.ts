@@ -72,7 +72,7 @@ describe('WorkspaceSurfaceLoadBoundary', () => {
 
   it('keeps generic failures shell-free with distinct detail', () => {
     renderInViewport('column', 'error');
-    expect(screen.getByRole('heading', { name: 'Failed to load workspace' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Couldn\'t load workspace' })).toBeTruthy();
     expect(screen.getByText('Backend unavailable')).toBeTruthy();
     expect(document.querySelector('[data-workspace-layout]')).toBeNull();
   });

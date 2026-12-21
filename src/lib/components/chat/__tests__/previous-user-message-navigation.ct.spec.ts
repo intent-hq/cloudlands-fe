@@ -686,7 +686,7 @@ test('failed previous-user navigation releases automatic paging for real upward 
   const source = component.locator('[data-message-id="reply-tail"]');
   await pressPreviousUserMessage(component, source);
   await expect(
-    page.getByText('Could not load the previous user message. Please try again.', { exact: true }),
+    page.getByText('Couldn\'t load the previous user message. Try again.', { exact: true }),
   ).toBeVisible();
   await expect(component.getByTestId('navigation-state')).toContainText('"busy":false');
   await wheelUntilScrolled(component.getByTestId('chat-transcript-scroll-viewport'), {
@@ -714,7 +714,7 @@ test('loading failure leaves transcript intact and the arrow retries', async ({ 
   const source = component.locator('[data-message-id="reply-tail"]');
   await pressPreviousUserMessage(component, source);
   await expect(
-    page.getByText('Could not load the previous user message. Please try again.', { exact: true }),
+    page.getByText('Couldn\'t load the previous user message. Try again.', { exact: true }),
   ).toBeVisible();
   await expect(component.locator('[data-message-id="reply-tail"]')).toHaveCount(1);
   await source.getByRole('button', { name: 'Previous user message' }).press('Enter');

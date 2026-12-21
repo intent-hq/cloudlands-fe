@@ -3522,7 +3522,7 @@ describe('ModelPicker multi-provider mode', () => {
       const trigger = screen.getByRole('button');
       await fireEvent.click(trigger);
       await fireEvent.click(await screen.findByRole('tab', { name: /Codex/ }));
-      expect(await screen.findByText(/Codex: Failed to load models/)).toBeTruthy();
+      expect(await screen.findByText(/Codex: Couldn't load models/)).toBeTruthy();
       // An adapter crash is not a missing CLI: no install prompt (no warningKind).
       expect(screen.queryByText('Showing default model list.')).toBeNull();
       expect(screen.queryByText(/Install Codex CLI to see all your available models/)).toBeNull();

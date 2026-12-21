@@ -361,7 +361,7 @@ describe('agentMutationSaga', () => {
     mocks.setBackground.mockReturnValue(new Promise(() => {}));
     const run = start({ [A1]: session() }, { live: true });
     const action = setAgentBackgroundRequested(WS, A1, true);
-    const rejected = expect(action.promise).rejects.toThrow('Failed to change agent mode');
+    const rejected = expect(action.promise).rejects.toThrow('Couldn\'t change agent mode');
     run.dispatch(action);
     await settle();
     expect(run.getState().agentSessions.backgroundModePending?.[A1]).toBe(true);

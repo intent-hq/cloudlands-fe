@@ -266,7 +266,7 @@ describe('DaemonStoppedOverlay', () => {
             state: 'failed',
             snapshot: null,
             available: false,
-            message: 'Daemon startup failed. Check daemon logs.',
+            message: 'Intent couldn\'t start. Check daemon logs.',
           },
         }),
       );
@@ -591,7 +591,7 @@ describe('DaemonStoppedOverlay', () => {
     await showOverlay(sidecarTransport, { sidecarGaveUp: true, reason: 'restart limit reached' });
     // The daemon ran, then crash-looped — "stopped and could not be
     // restarted", not "failed to start".
-    expect(overlay()!.textContent).toContain('intentd stopped unexpectedly');
+    expect(overlay()!.textContent).toContain('Intent stopped unexpectedly');
     expect(overlay()!.textContent).toContain("stopped and couldn't restart");
     expect(overlay()!.textContent).not.toContain('failed to start');
     expect(overlay()!.textContent).toContain('restart limit reached');
@@ -599,7 +599,7 @@ describe('DaemonStoppedOverlay', () => {
     expect(overlay()!.textContent).not.toContain('connection');
     // Shares the retry button and log affordance with the startup-failure posture.
     const button = screen.getByTestId('daemon-stopped-spawn-sidecar');
-    expect(button.textContent).toContain('Try starting intentd again');
+    expect(button.textContent).toContain('Try again');
     expect(screen.getByTestId('daemon-stopped-show-logs')).toBeTruthy();
   });
 
@@ -609,14 +609,14 @@ describe('DaemonStoppedOverlay', () => {
       sidecarStartupFailed: true,
       reason: 'intentd binary not found',
     });
-    expect(overlay()!.textContent).toContain('intentd failed to start');
+    expect(overlay()!.textContent).toContain('Intent couldn\'t start');
     expect(overlay()!.textContent).toContain("Intent couldn't start");
     expect(overlay()!.textContent).toContain('intentd binary not found');
     expect(overlay()!.textContent).not.toContain('connection');
 
     // The retry button still dispatches spawnSidecarRequested → backend:spawn-sidecar.
     const button = screen.getByTestId('daemon-stopped-spawn-sidecar') as HTMLButtonElement;
-    expect(button.textContent).toContain('Try starting intentd again');
+    expect(button.textContent).toContain('Try again');
     await fireEvent.click(button);
     await vi.waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith(BACKEND.SPAWN_SIDECAR);
@@ -683,7 +683,7 @@ describe('DaemonStoppedOverlay', () => {
       expect(screen.queryByTestId('daemon-stopped-run-log')).toBeTruthy();
     });
     expect(screen.getByTestId('daemon-stopped-run-log').textContent).toContain(
-      'No sidecar run has been captured',
+      'No logs yet',
     );
   });
 
@@ -702,7 +702,7 @@ describe('DaemonStoppedOverlay', () => {
     render(DaemonStoppedOverlay);
     await showOverlayNeverConnected(sidecarTransport, { sidecarStarting: true });
     const launching = screen.getByTestId('daemon-sidecar-launching');
-    expect(launching.textContent).toContain('Starting intentd');
+    expect(launching.textContent).toContain('Starting Intent');
     expect(overlay()!.getAttribute('aria-labelledby')).toBe(
       launching.querySelector('h2')!.getAttribute('id'),
     );
@@ -725,7 +725,7 @@ describe('DaemonStoppedOverlay', () => {
     expect(overlay()!.textContent).not.toContain('was lost');
     // Buttons follow the same transport-mode rules as the lost-connection posture.
     expect(screen.getByTestId('daemon-stopped-spawn-sidecar').textContent).toContain(
-      'Start local intentd',
+      'Start Intent on this machine',
     );
   });
 
@@ -746,7 +746,7 @@ describe('DaemonStoppedOverlay', () => {
       ).toBe(true);
     });
     expect(screen.getByTestId('daemon-stopped-spawn-sidecar').textContent).toContain(
-      'Starting intentd',
+      'Starting Intent',
     );
 
     // Reconnect (backend:status 'connected' via RESUB-1 main-side flow) dismisses.
@@ -806,12 +806,12 @@ describe('DaemonStoppedOverlay', () => {
       expect(invokeMock).not.toHaveBeenCalledWith(BACKEND.SPAWN_SIDECAR);
     });
 
-    it('keeps "Start local intentd" (plain spawn) when the window backend is local', async () => {
+    it('keeps "Start Intent on this machine" (plain spawn) when the window backend is local', async () => {
       render(DaemonStoppedOverlay);
       await showOverlay(externalTransport);
       // Default windowBackendId is local — external-uds adoption posture.
       const button = screen.getByTestId('daemon-stopped-spawn-sidecar') as HTMLButtonElement;
-      expect(button.textContent).toContain('Start local intentd');
+      expect(button.textContent).toContain('Start Intent on this machine');
 
       await fireEvent.click(button);
       await vi.waitFor(() => {
@@ -962,7 +962,7 @@ describe('DaemonStoppedOverlay', () => {
     dispatchAndFlush(connectionStatusChanged('disconnected', sidecarTransport));
     const button = screen.getByTestId('daemon-stopped-spawn-sidecar') as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    expect(button.textContent).toContain('Starting intentd');
+    expect(button.textContent).toContain('Starting Intent');
   });
 
   it('shows the spawn error and re-enables the button when the spawn fails', async () => {

@@ -236,7 +236,7 @@ for (const source of ['user', 'project'] as const) {
 }
 
 for (const [code, reason] of [
-  ['invalid', 'Invalid agent definition'],
+  ['invalid', 'This agent definition can\'t be imported'],
   ['unreadable', 'Cannot read agent file'],
   ['broken-link', 'Broken file link'],
   ['too-large', 'Agent file is too large'],
@@ -374,7 +374,7 @@ test('live catalog subscription keeps failed reads but clears a successful empty
   await expect(component.getByTestId('catalog-requests')).toHaveText('3');
   await expect(component.getByTestId('catalog-ids')).toHaveText('[]');
   const notices = component.getByRole('region', { name: 'Claude agent import notices' });
-  await expect(notices.getByText('Invalid agent definition', { exact: true })).toBeVisible();
+  await expect(notices.getByText('This agent definition can\'t be imported', { exact: true })).toBeVisible();
   await notices.getByText('Details', { exact: true }).click();
   await expect(
     notices.getByText('Repair invalid frontmatter in the original agent file.', { exact: true }),

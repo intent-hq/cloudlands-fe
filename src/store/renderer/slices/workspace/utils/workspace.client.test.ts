@@ -173,7 +173,7 @@ describe('WorkspaceClient.create (AppClient seam, PROTOCOL §5.1)', () => {
 
     const result = await client.create({ title: 'X' } as CreateWorkspaceRequest);
 
-    expect(result).toEqual({ ok: false, error: 'Failed to create workspace' });
+    expect(result).toEqual({ ok: false, error: 'Couldn\'t create workspace' });
   });
 
   it('folds a daemon error into a failed Result surfacing the message', async () => {

@@ -623,7 +623,7 @@ describe('WorkspaceShellList development script controls', () => {
     };
     render(WorkspaceShellList, { props: { workspaceId: WS } });
 
-    expect(screen.getByRole('alert', { name: 'Could not run Dev: offline' })).toBeTruthy();
+    expect(screen.getByRole('alert', { name: 'Couldn\'t run Dev: offline' })).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(
       false,
     );

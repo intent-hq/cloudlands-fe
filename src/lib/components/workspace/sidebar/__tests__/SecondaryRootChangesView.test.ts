@@ -781,7 +781,7 @@ describe('SecondaryRootChangesView', () => {
     mocks.getStatus.mockResolvedValue({ ok: true, data: makeStatus('main') });
     mocks.getHistory.mockResolvedValue({ ok: false, error: 'daemon error' });
     const { container } = await renderView(makeEntry('main'));
-    await waitFor(() => expect(container.textContent).toContain('Failed to load git root state'));
+    await waitFor(() => expect(container.textContent).toContain('Couldn\'t load git root state'));
     expect(container.textContent).not.toContain('No commits');
   });
 
@@ -813,7 +813,7 @@ describe('SecondaryRootChangesView', () => {
 
     await fireEvent.click(button);
     await waitFor(() =>
-      expect(mocks.toastError).toHaveBeenCalledWith('Failed to copy branch name'),
+      expect(mocks.toastError).toHaveBeenCalledWith('Couldn\'t copy branch name'),
     );
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
   });

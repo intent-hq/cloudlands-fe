@@ -457,6 +457,7 @@
   "chat_screenEvidence_image_label": ["fr"],
   "remoteAgent_location_tooltipWithState": "*",
   "layout_agentMemoryBreakdown_unnamedAgent_label": ["de", "fr"],
+  "layout_daemonStatus_header": ["de"],
   "layout_daemonStatus_connectedBackends_one": ["es"],
   "layout_daemonStatus_connectedBackends_many": ["es"],
   "layout_daemonStatus_connectedMachines_one": ["fr", "es"],
