@@ -31,6 +31,8 @@
   import AgentBackendSettings from '$lib/components/settings/AgentBackendSettings.svelte';
   import AgentFeaturesSettings from '$lib/components/settings/AgentFeaturesSettings.svelte';
   import ResumeCostSettings from '$lib/components/settings/ResumeCostSettings.svelte';
+  import AgentLimitsSettings from '$lib/components/settings/AgentLimitsSettings.svelte';
+  import ToolApprovalsSettings from '$lib/components/settings/ToolApprovalsSettings.svelte';
   import Button from '$lib/components/ui/button/button.svelte';
   import CopyButton from '$lib/components/ui/CopyButton.svelte';
   import { highlightTarget } from '$lib/components/ui/highlight/highlight-target';
@@ -341,6 +343,13 @@
   // Hash targets rendered inside the collapsed Inputs › Hardware "Creator Micro" disclosure.
   const HARDWARE_TARGETS = new Set(['hardware', 'hardware-encoder']);
   let hardwareOpen = $state(false);
+  // Hash targets rendered inside a tab's collapsed Advanced disclosure.
+  const ADVANCED_TARGETS = new Set([
+    ...SETTINGS_SEARCH_SECTIONS.filter((entry) => entry.advanced).map((entry) => entry.id),
+    'delegation',
+    'rtk',
+  ]);
+  let advancedOpen = $state(ADVANCED_TARGETS.has(page.url.hash.slice(1)));
 
   // Listen for hash changes while already on the settings page
   let hashScrollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -368,6 +377,7 @@
       requestedTab = targetTab;
     }
     if (HARDWARE_TARGETS.has(targetId)) hardwareOpen = true;
+    if (ADVANCED_TARGETS.has(targetId)) advancedOpen = true;
 
     // Scroll to hash target after tab switch
     hashScrollTimer = setTimeout(() => {
@@ -461,6 +471,7 @@
   const tabSections = $derived(
     SETTINGS_SEARCH_SECTIONS.filter((entry) => entry.tab === activeTab && isAvailable(entry.id)),
   );
+  const advancedTabSections = $derived(tabSections.filter((entry) => entry.advanced));
 
   $effect(() => {
     if (searching) untrack(resetContentScroll);
@@ -656,7 +667,12 @@
     </div>
   {:else if id === 'agent-features'}
     <AgentFeaturesSettings />
+  {:else if id === 'agent-limits'}
+    <AgentLimitsSettings />
+  {:else if id === 'resume-cost'}
     <ResumeCostSettings />
+  {:else if id === 'tool-approvals'}
+    <ToolApprovalsSettings />
   {:else if id === 'sidebar-icons'}
     {@render titledCard('sidebar-icons', m.settings_sidebarIcons_label(), sidebarIconsBody)}
   {:else if id === 'dock-lab'}
@@ -840,9 +856,23 @@
             </div>
           </div>
         {:else}
-          {#each tabSections as entry (entry.id)}
+          {#each tabSections.filter((entry) => !entry.advanced) as entry (entry.id)}
             {@render settingsSection(entry.id, isAvailable)}
           {/each}
+          {#if advancedTabSections.length > 0}
+            <SettingsDisclosure
+              label={m.settings_agentBehavior_advanced_label()}
+              bind:open={advancedOpen}
+              flush
+              muted
+            >
+              <div class="-mr-2 flex flex-col gap-6 pt-4">
+                {#each advancedTabSections as entry (entry.id)}
+                  {@render settingsSection(entry.id, isAvailable)}
+                {/each}
+              </div>
+            </SettingsDisclosure>
+          {/if}
           <!-- Developer section (dev mode only; never searchable) -->
           {#if activeTab === 'advanced' && isDevMode}
             <DeveloperSettingsSection />

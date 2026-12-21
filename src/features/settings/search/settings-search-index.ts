@@ -16,6 +16,8 @@ export interface SettingsSearchSection {
   title: () => string;
   /** Rows the settings page can show on their own inside this section. */
   rows?: readonly SettingsSearchRow[];
+  /** Collapsed under the tab's Advanced disclosure; search results still show it directly. */
+  advanced?: boolean;
 }
 
 /** In tab order, then in page order within each tab. */
@@ -36,6 +38,11 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_section_globalInstructions(),
   },
   {
+    id: 'tool-approvals',
+    tab: 'agent-behavior',
+    title: () => m.settings_section_toolApprovals(),
+  },
+  {
     id: 'integrations',
     tab: 'connections',
     title: () => m.settings_tab_accounts(),
@@ -51,19 +58,33 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_section_plugins(),
   },
   {
+    id: 'agent-features',
+    tab: 'token-savings',
+    title: () => m.settings_section_agentFeatures(),
+  },
+  {
     id: 'cli-optimization',
     tab: 'token-savings',
     title: () => m.settings_section_cliOptimization(),
+    advanced: true,
   },
   {
     id: 'workspace-api',
     tab: 'token-savings',
     title: () => m.settings_section_workspaceApi(),
+    advanced: true,
   },
   {
-    id: 'agent-features',
+    id: 'agent-limits',
     tab: 'token-savings',
-    title: () => m.settings_section_agentFeatures(),
+    title: () => m.settings_section_agentLimits(),
+    advanced: true,
+  },
+  {
+    id: 'resume-cost',
+    tab: 'token-savings',
+    title: () => m.settings_section_resumeCost(),
+    advanced: true,
   },
   {
     id: 'devices',

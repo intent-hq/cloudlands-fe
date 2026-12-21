@@ -9,8 +9,6 @@ import AgentFeaturesSettings from './AgentFeaturesSettings.svelte';
 import { store } from '$store/renderer/store';
 import { settingsFormSaga } from '$store/renderer/slices/settings-events/sagas/settings-form-saga';
 import { desktopControlSaga } from '$store/renderer/slices/desktop-control/sagas/desktop-control-saga';
-import { settingsFormSaveRequested } from '$store/renderer/slices/settings-events/settings-events-slice';
-import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 
 let stop: () => void;
 beforeEach(() => {
@@ -107,30 +105,6 @@ describe('AgentFeaturesSettings', () => {
     await fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ['Maximum top-level agents per workspace', 'agents.maxTopLevelAgents', '30'],
-    ['PR monitor change debounce in seconds', 'prMonitor.debounceSeconds', '90'],
-  ])('locks an unsaved owner draft for %s after joining as a guest', async (name, path, value) => {
-    await renderReady();
-    const input = screen.getByRole('spinbutton', { name }) as HTMLInputElement;
-    await fireEvent.input(input, { target: { value } });
-    const save = (await screen.findByRole('button', { name: 'Save' })) as HTMLButtonElement;
-    expect(save.disabled).toBe(false);
-    admitLegacyPrincipal('guest');
-    await waitFor(() => expect(input.disabled).toBe(true));
-    const dispatch = vi.spyOn(store, 'dispatch');
-    await fireEvent.click(save);
-    const requests = dispatch.mock.calls.filter(
-      ([action]) => action.type === settingsFormSaveRequested.type,
-    );
-    dispatch.mockRestore();
-    expect.soft(save.disabled).toBe(true);
-    expect.soft(requests).toHaveLength(0);
-    expect.soft(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
-    const form = getItems(store.state.settingsEvents.forms)[0];
-    expect(getItems(form.operations).some((operation) => operation.resource === path)).toBe(false);
   });
 
   it('renders sixteen toggles; all on when the daemon reports every path true', async () => {
@@ -703,9 +677,7 @@ describe('AgentFeaturesSettings', () => {
   });
 
   describe('peer agents', () => {
-    const maxAgentsInputName = 'Maximum top-level agents per workspace';
-
-    it('keeps peer agents and the cap unavailable when an older daemon does not register them', async () => {
+    it('keeps peer agents unavailable when an older daemon does not register them', async () => {
       mocks.mockSettingsList.mockResolvedValue(
         FEATURE_PATHS.filter((path) => path !== 'agentFeatures.peerAgents').map((path) => ({
           path,
@@ -723,14 +695,12 @@ describe('AgentFeaturesSettings', () => {
       const toggle = screen.getByRole('switch', {
         name: 'Top-level agent spawning & retirement',
       });
-      const input = screen.getByRole('spinbutton', { name: maxAgentsInputName });
       expect(toggle.getAttribute('aria-checked')).toBe('false');
       expect((toggle as HTMLButtonElement).disabled).toBe(true);
-      expect((input as HTMLInputElement).disabled).toBe(true);
       expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
     });
 
-    it('enables peer agents and the cap for registered defaults without a stored preference', async () => {
+    it('enables peer agents for registered defaults without a stored preference', async () => {
       mocks.mockSettingsList.mockResolvedValue([
         { path: 'agentFeatures.peerAgents', value: true, defaultValue: true, origin: 'default' },
         { path: 'agents.maxTopLevelAgents', value: 20, defaultValue: 20, origin: 'default' },
@@ -738,13 +708,9 @@ describe('AgentFeaturesSettings', () => {
 
       await renderReady();
 
-      const input = await screen.findByRole('spinbutton', { name: maxAgentsInputName });
-      await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false));
-      expect(
-        screen
-          .getByRole('switch', { name: 'Top-level agent spawning & retirement' })
-          .getAttribute('aria-checked'),
-      ).toBe('true');
+      const toggle = screen.getByRole('switch', { name: 'Top-level agent spawning & retirement' });
+      expect((toggle as HTMLButtonElement).disabled).toBe(false);
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
     });
 
     it('renders peer agents on when the daemon reports value true', async () => {
@@ -836,116 +802,9 @@ describe('AgentFeaturesSettings', () => {
       ]);
       await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
     });
-
-    it('seeds the max agents input from agents.maxTopLevelAgents in settings.list', async () => {
-      mocks.mockSettingsList.mockResolvedValue([
-        ...FEATURE_PATHS.map((path) => ({ path, value: true })),
-        { path: 'agents.maxTopLevelAgents', value: 8 },
-      ]);
-
-      await renderReady();
-
-      const input = await screen.findByRole('spinbutton', { name: maxAgentsInputName });
-      await waitFor(() => {
-        expect((input as HTMLInputElement).value).toBe('8');
-      });
-    });
-
-    it('saving the max agents cap sends the exact settings.update request', async () => {
-      mocks.mockSettingsList.mockResolvedValue([
-        ...FEATURE_PATHS.map((path) => ({ path, value: true })),
-        { path: 'agents.maxTopLevelAgents', value: 20 },
-      ]);
-      mocks.mockSettingsUpdate.mockResolvedValueOnce([
-        { path: 'agents.maxTopLevelAgents', value: 5 },
-      ]);
-
-      await renderReady();
-
-      const input = await screen.findByRole('spinbutton', { name: maxAgentsInputName });
-      await waitFor(() => expect((input as HTMLInputElement).value).toBe('20'));
-      await fireEvent.input(input, { target: { value: '5' } });
-      const save = await screen.findByRole('button', { name: 'Save' });
-      await fireEvent.click(save);
-
-      await waitFor(() => {
-        expect(mocks.mockSettingsUpdate).toHaveBeenCalledWith([
-          { path: 'agents.maxTopLevelAgents', value: 5 },
-        ]);
-      });
-      expect(mockToast.error).not.toHaveBeenCalled();
-    });
-
-    it('rejects a sub-minimum max agents value without calling settings.update', async () => {
-      await renderReady();
-
-      const input = await screen.findByRole('spinbutton', { name: maxAgentsInputName });
-      await fireEvent.input(input, { target: { value: '0' } });
-
-      const save = await screen.findByRole('button', { name: 'Save' });
-      expect((save as HTMLButtonElement).disabled).toBe(true);
-      expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
-    });
-
-    it('rejects a non-integer max agents value without calling settings.update', async () => {
-      await renderReady();
-
-      const input = await screen.findByRole('spinbutton', { name: maxAgentsInputName });
-      await fireEvent.input(input, { target: { value: '2.5' } });
-
-      const save = await screen.findByRole('button', { name: 'Save' });
-      expect((save as HTMLButtonElement).disabled).toBe(true);
-      expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
-    });
-
-    it('disables the max agents input while the peer agents toggle is off', async () => {
-      mocks.mockSettingsList.mockResolvedValue(
-        FEATURE_PATHS.map((path) => ({
-          path,
-          value: path !== 'agentFeatures.peerAgents',
-        })),
-      );
-
-      await renderReady();
-
-      const toggle = await screen.findByRole('switch', {
-        name: 'Top-level agent spawning & retirement',
-      });
-      await waitFor(() => {
-        expect(toggle.getAttribute('aria-checked')).toBe('false');
-      });
-      const input = screen.getByRole('spinbutton', { name: maxAgentsInputName });
-      expect((input as HTMLInputElement).disabled).toBe(true);
-    });
-
-    it('reverts the max agents input when the daemon rolls the value back', async () => {
-      mocks.mockSettingsList.mockResolvedValue([
-        ...FEATURE_PATHS.map((path) => ({ path, value: true })),
-        { path: 'agents.maxTopLevelAgents', value: 20 },
-      ]);
-      // Daemon clamps/rolls back to 20
-      mocks.mockSettingsUpdate.mockResolvedValueOnce([
-        { path: 'agents.maxTopLevelAgents', value: 20 },
-      ]);
-
-      await renderReady();
-
-      const input = await screen.findByRole('spinbutton', { name: maxAgentsInputName });
-      await waitFor(() => expect((input as HTMLInputElement).value).toBe('20'));
-      await fireEvent.input(input, { target: { value: '50' } });
-      const save = await screen.findByRole('button', { name: 'Save' });
-      await fireEvent.click(save);
-
-      await waitFor(() => {
-        expect(mockToast.error).toHaveBeenCalled();
-        expect((input as HTMLInputElement).value).toBe('20');
-      });
-    });
   });
 
   describe('PR monitoring (§6.9)', () => {
-    const debounceInputName = 'PR monitor change debounce in seconds';
-
     it('toggling PR monitoring off sends the exact settings.update request', async () => {
       mocks.mockSettingsUpdate.mockResolvedValueOnce([
         { path: 'agentFeatures.prMonitor', value: false },
@@ -962,343 +821,6 @@ describe('AgentFeaturesSettings', () => {
         ]);
       });
       await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
-    });
-
-    it('seeds the debounce input from prMonitor.debounceSeconds in settings.list', async () => {
-      mocks.mockSettingsList.mockResolvedValue([
-        ...FEATURE_PATHS.map((path) => ({ path, value: true })),
-        { path: 'prMonitor.debounceSeconds', value: 120 },
-      ]);
-
-      await renderReady();
-
-      const input = await screen.findByRole('spinbutton', { name: debounceInputName });
-      await waitFor(() => {
-        expect((input as HTMLInputElement).value).toBe('120');
-      });
-    });
-
-    it('never renders a pollSeconds field even when settings.list carries it', async () => {
-      mocks.mockSettingsList.mockResolvedValue([
-        ...FEATURE_PATHS.map((path) => ({ path, value: true })),
-        { path: 'prMonitor.debounceSeconds', value: 60 },
-        { path: 'prMonitor.pollSeconds', value: 30 },
-      ]);
-
-      await renderReady();
-
-      await screen.findByRole('spinbutton', { name: debounceInputName });
-      // Exactly two numeric inputs: the debounce and the max top-level agents cap
-      expect(screen.getAllByRole('spinbutton')).toHaveLength(2);
-    });
-
-    it('saving the debounce sends the exact settings.update request', async () => {
-      mocks.mockSettingsList.mockResolvedValue([
-        ...FEATURE_PATHS.map((path) => ({ path, value: true })),
-        { path: 'prMonitor.debounceSeconds', value: 60 },
-      ]);
-      mocks.mockSettingsUpdate.mockResolvedValueOnce([
-        { path: 'prMonitor.debounceSeconds', value: 90 },
-      ]);
-
-      await renderReady();
-
-      const input = await screen.findByRole('spinbutton', { name: debounceInputName });
-      await waitFor(() => expect((input as HTMLInputElement).value).toBe('60'));
-      await fireEvent.input(input, { target: { value: '90' } });
-      const save = await screen.findByRole('button', { name: 'Save' });
-      await fireEvent.click(save);
-
-      await waitFor(() => {
-        expect(mocks.mockSettingsUpdate).toHaveBeenCalledWith([
-          { path: 'prMonitor.debounceSeconds', value: 90 },
-        ]);
-      });
-      expect(mockToast.error).not.toHaveBeenCalled();
-    });
-
-    it('rejects a sub-minimum debounce without calling settings.update', async () => {
-      await renderReady();
-
-      const input = await screen.findByRole('spinbutton', { name: debounceInputName });
-      await fireEvent.input(input, { target: { value: '5' } });
-
-      const save = await screen.findByRole('button', { name: 'Save' });
-      expect((save as HTMLButtonElement).disabled).toBe(true);
-      expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
-    });
-
-    it('rejects an above-maximum debounce (daemon cap 86400) without calling settings.update', async () => {
-      await renderReady();
-
-      const input = await screen.findByRole('spinbutton', { name: debounceInputName });
-      await fireEvent.input(input, { target: { value: '100000' } });
-
-      const save = await screen.findByRole('button', { name: 'Save' });
-      expect((save as HTMLButtonElement).disabled).toBe(true);
-      expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
-    });
-
-    it('disables the debounce input while the PR monitoring toggle is off', async () => {
-      mocks.mockSettingsList.mockResolvedValue(
-        FEATURE_PATHS.map((path) => ({
-          path,
-          value: path !== 'agentFeatures.prMonitor',
-        })),
-      );
-
-      await renderReady();
-
-      const toggle = await screen.findByRole('switch', { name: 'PR monitoring' });
-      await waitFor(() => {
-        expect(toggle.getAttribute('aria-checked')).toBe('false');
-      });
-      const input = screen.getByRole('spinbutton', { name: debounceInputName });
-      expect((input as HTMLInputElement).disabled).toBe(true);
-    });
-
-    it('reverts the debounce input when the daemon rolls the value back', async () => {
-      mocks.mockSettingsList.mockResolvedValue([
-        ...FEATURE_PATHS.map((path) => ({ path, value: true })),
-        { path: 'prMonitor.debounceSeconds', value: 60 },
-      ]);
-      // Daemon clamps/rolls back to 60
-      mocks.mockSettingsUpdate.mockResolvedValueOnce([
-        { path: 'prMonitor.debounceSeconds', value: 60 },
-      ]);
-
-      await renderReady();
-
-      const input = await screen.findByRole('spinbutton', { name: debounceInputName });
-      await waitFor(() => expect((input as HTMLInputElement).value).toBe('60'));
-      await fireEvent.input(input, { target: { value: '90' } });
-      const save = await screen.findByRole('button', { name: 'Save' });
-      await fireEvent.click(save);
-
-      await waitFor(() => {
-        expect(mockToast.error).toHaveBeenCalled();
-        expect((input as HTMLInputElement).value).toBe('60');
-      });
-    });
-  });
-});
-
-describe('AgentFeaturesSettings tool approvals default (agents.permissionPolicy)', () => {
-  const LABEL = 'Default for chats';
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-  afterEach(() => {
-    cleanup();
-  });
-
-  function listWith(policy?: unknown) {
-    const entries: Record<string, unknown>[] = FEATURE_PATHS.map((path) => ({
-      path,
-      value: true,
-    }));
-    if (policy !== undefined) {
-      entries.push({
-        path: 'agents.permissionPolicy',
-        value: policy,
-        defaultValue: 'allow',
-        origin: 'default',
-      });
-    }
-    mocks.mockSettingsList.mockResolvedValue(entries);
-  }
-
-  it('renders the section disabled while settings.list is pending, so loading does not shift the page', async () => {
-    let resolveList!: (entries: unknown[]) => void;
-    mocks.mockSettingsList.mockReturnValue(
-      new Promise((resolve) => {
-        resolveList = resolve;
-      }),
-    );
-    render(AgentFeaturesSettings);
-    const pending = (await screen.findByRole('combobox', { name: LABEL })) as HTMLButtonElement;
-    expect(pending.disabled).toBe(true);
-    resolveList([
-      ...FEATURE_PATHS.map((path) => ({ path, value: true })),
-      { path: 'agents.permissionPolicy', value: 'deny', defaultValue: 'allow', origin: 'user' },
-    ]);
-    await waitFor(() => {
-      const trigger = screen.getByRole('combobox', { name: LABEL }) as HTMLButtonElement;
-      expect(trigger.disabled).toBe(false);
-      expect(trigger.textContent).toContain('Deny all');
-    });
-  });
-
-  it('hides the select when the daemon has no agents.permissionPolicy entry', async () => {
-    listWith();
-    await renderReady();
-    expect(screen.queryByRole('combobox', { name: LABEL })).toBeNull();
-    expect(screen.queryByText('Tool approvals')).toBeNull();
-  });
-
-  it.each([
-    ['interactive', 'Ask each time'],
-    ['allow', 'Allow all'],
-    ['auto', 'Allow reads only'],
-    ['deny', 'Deny all'],
-    ['bogus', 'Allow all'],
-  ])('shows the stored policy %s as %s', async (policy, label) => {
-    listWith(policy);
-    await renderReady();
-    const trigger = await screen.findByRole('combobox', { name: LABEL });
-    expect(trigger.textContent).toContain(label);
-  });
-
-  it('writes the chosen policy through settings.update', async () => {
-    listWith('allow');
-    mocks.mockSettingsUpdate.mockResolvedValueOnce([
-      { path: 'agents.permissionPolicy', value: 'interactive' },
-    ]);
-    await renderReady();
-    const trigger = await screen.findByRole('combobox', { name: LABEL });
-    trigger.focus();
-    await fireEvent.keyDown(trigger, { key: 'Enter' });
-    await screen.findByRole('option', { name: 'Ask each time' });
-    await fireEvent.keyDown(trigger, { key: 'ArrowUp' });
-    await fireEvent.keyDown(trigger, { key: 'Enter' });
-    await waitFor(() =>
-      expect(mocks.mockSettingsUpdate).toHaveBeenCalledWith([
-        { path: 'agents.permissionPolicy', value: 'interactive' },
-      ]),
-    );
-  });
-});
-
-describe('AgentFeaturesSettings delegation depth (agents.maxDelegationDepth)', () => {
-  const INPUT_NAME = 'Maximum sub-agent delegation depth';
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-  afterEach(() => {
-    cleanup();
-  });
-
-  function listWith(depth?: unknown) {
-    const entries: Record<string, unknown>[] = FEATURE_PATHS.map((path) => ({
-      path,
-      value: true,
-    }));
-    if (depth !== undefined) {
-      entries.push({
-        path: 'agents.maxDelegationDepth',
-        value: depth,
-        defaultValue: 2,
-        min: 0,
-        max: 10,
-        origin: 'default',
-      });
-    }
-    mocks.mockSettingsList.mockResolvedValue(entries);
-  }
-
-  it('renders disabled while settings.list is pending, then enables with the stored value', async () => {
-    let resolveList!: (entries: unknown[]) => void;
-    mocks.mockSettingsList.mockReturnValue(
-      new Promise((resolve) => {
-        resolveList = resolve;
-      }),
-    );
-    render(AgentFeaturesSettings);
-    const pending = (await screen.findByRole('spinbutton', {
-      name: INPUT_NAME,
-    })) as HTMLInputElement;
-    expect(pending.disabled).toBe(true);
-
-    resolveList([
-      ...FEATURE_PATHS.map((path) => ({ path, value: true })),
-      { path: 'agents.maxDelegationDepth', value: 4, defaultValue: 2, min: 0, max: 10 },
-    ]);
-    await waitFor(() => {
-      const input = screen.getByRole('spinbutton', { name: INPUT_NAME }) as HTMLInputElement;
-      expect(input.disabled).toBe(false);
-      expect(input.value).toBe('4');
-    });
-  });
-
-  it('hides the Delegation section when the daemon omits agents.maxDelegationDepth', async () => {
-    listWith();
-    await renderReady();
-    expect(screen.queryByRole('spinbutton', { name: INPUT_NAME })).toBeNull();
-    expect(screen.queryByText('Delegation')).toBeNull();
-  });
-
-  it.each([0, 5])('saves a valid delegation depth (%s) via settings.update', async (nextDepth) => {
-    listWith(2);
-    mocks.mockSettingsUpdate.mockResolvedValueOnce([
-      { path: 'agents.maxDelegationDepth', value: nextDepth },
-    ]);
-
-    await renderReady();
-    const input = await screen.findByRole('spinbutton', { name: INPUT_NAME });
-    await waitFor(() => expect((input as HTMLInputElement).value).toBe('2'));
-
-    await fireEvent.input(input, { target: { value: String(nextDepth) } });
-    const save = await screen.findByRole('button', { name: 'Save' });
-    await fireEvent.click(save);
-
-    await waitFor(() => {
-      expect(mocks.mockSettingsUpdate).toHaveBeenCalledWith([
-        { path: 'agents.maxDelegationDepth', value: nextDepth },
-      ]);
-    });
-    expect(mockToast.error).not.toHaveBeenCalled();
-  });
-
-  it.each(['', '-1', '11', '2.5'])(
-    'rejects invalid delegation depth input %j without calling settings.update',
-    async (bad) => {
-      listWith(2);
-      await renderReady();
-      const input = await screen.findByRole('spinbutton', { name: INPUT_NAME });
-      await fireEvent.input(input, { target: { value: bad } });
-
-      const save = (await screen.findByRole('button', { name: 'Save' })) as HTMLButtonElement;
-      expect(save.disabled).toBe(true);
-      expect(screen.getByText('Enter a whole number between 0 and 10.')).toBeTruthy();
-      expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
-    },
-  );
-
-  it('locks an unsaved delegation depth draft after joining as a guest', async () => {
-    listWith(2);
-    await renderReady();
-    const input = (await screen.findByRole('spinbutton', {
-      name: INPUT_NAME,
-    })) as HTMLInputElement;
-    await fireEvent.input(input, { target: { value: '3' } });
-    const save = (await screen.findByRole('button', { name: 'Save' })) as HTMLButtonElement;
-    expect(save.disabled).toBe(false);
-
-    admitLegacyPrincipal('guest');
-    await waitFor(() => expect(input.disabled).toBe(true));
-    expect(save.disabled).toBe(true);
-    await fireEvent.click(save);
-    expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
-  });
-
-  it('reverts the delegation depth input when the daemon rolls the value back', async () => {
-    listWith(2);
-    mocks.mockSettingsUpdate.mockResolvedValueOnce([
-      { path: 'agents.maxDelegationDepth', value: 2 },
-    ]);
-
-    await renderReady();
-    const input = (await screen.findByRole('spinbutton', {
-      name: INPUT_NAME,
-    })) as HTMLInputElement;
-    await waitFor(() => expect(input.value).toBe('2'));
-    await fireEvent.input(input, { target: { value: '7' } });
-    const save = await screen.findByRole('button', { name: 'Save' });
-    await fireEvent.click(save);
-
-    await waitFor(() => {
-      expect(mockToast.error).toHaveBeenCalled();
-      expect(input.value).toBe('2');
     });
   });
 });

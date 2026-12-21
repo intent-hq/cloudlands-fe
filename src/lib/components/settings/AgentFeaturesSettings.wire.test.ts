@@ -371,9 +371,9 @@ describe('AgentFeaturesSettings wire contract (PROTOCOL §5.12)', () => {
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
   });
 
-  it.each(['toggle', 'cap'])(
+  it.each(['toggle'])(
     'does not send a peer %s update when an older daemon does not register peer agents',
-    async (control) => {
+    async () => {
       mocks.mockBackendRequest.mockImplementation(async (method: string) => {
         if (method === 'settings.list') {
           return {
@@ -395,22 +395,11 @@ describe('AgentFeaturesSettings wire contract (PROTOCOL §5.12)', () => {
       const toggle = screen.getByRole('switch', {
         name: 'Top-level agent spawning & retirement',
       });
-      const input = screen.getByRole('spinbutton', {
-        name: 'Maximum top-level agents per workspace',
-      });
-      if (control === 'toggle') {
-        await fireEvent.click(toggle);
-      } else {
-        await fireEvent.input(input, { target: { value: '5' } });
-        const save = await screen.findByRole('button', { name: 'Save' });
-        await fireEvent.click(save);
-        expect.soft((save as HTMLButtonElement).disabled).toBe(true);
-      }
+      await fireEvent.click(toggle);
 
       expect.soft(mocks.mockBackendRequest.mock.calls).toEqual([['settings.list']]);
       expect.soft(toggle.getAttribute('aria-checked')).toBe('false');
       expect.soft((toggle as HTMLButtonElement).disabled).toBe(true);
-      expect.soft((input as HTMLInputElement).disabled).toBe(true);
     },
   );
 
@@ -473,102 +462,6 @@ describe('AgentFeaturesSettings wire contract (PROTOCOL §5.12)', () => {
         changes: [{ path: 'agentFeatures.peerAgents', value: !value }],
       });
       expect(toggle.getAttribute('aria-checked')).toBe(String(value));
-    });
-  });
-
-  it('issues settings.update for agents.maxTopLevelAgents when the cap is saved', async () => {
-    mocks.mockBackendRequest.mockImplementation(async (method: string) => {
-      if (method === 'settings.list') return listResponse();
-      if (method === 'settings.update') {
-        return { applied: [{ path: 'agents.maxTopLevelAgents', value: 5 }] };
-      }
-      throw new Error(`Unexpected method: ${method}`);
-    });
-
-    await renderReady();
-
-    const input = await screen.findByRole('spinbutton', {
-      name: 'Maximum top-level agents per workspace',
-    });
-    await waitFor(() => {
-      expect((input as HTMLInputElement).value).toBe('20');
-    });
-    await fireEvent.input(input, { target: { value: '5' } });
-    const save = await screen.findByRole('button', { name: 'Save' });
-    await fireEvent.click(save);
-
-    await waitFor(() => {
-      const updateCall = vi
-        .mocked(mocks.mockBackendRequest)
-        .mock.calls.find((call) => call[0] === 'settings.update');
-      expect(updateCall).toBeDefined();
-      expect(updateCall![1]).toEqual({
-        changes: [{ path: 'agents.maxTopLevelAgents', value: 5 }],
-      });
-    });
-  });
-
-  it('issues settings.update for prMonitor.debounceSeconds when the debounce is saved (§6.9)', async () => {
-    mocks.mockBackendRequest.mockImplementation(async (method: string) => {
-      if (method === 'settings.list') return listResponse();
-      if (method === 'settings.update') {
-        return { applied: [{ path: 'prMonitor.debounceSeconds', value: 90 }] };
-      }
-      throw new Error(`Unexpected method: ${method}`);
-    });
-
-    await renderReady();
-
-    const input = await screen.findByRole('spinbutton', {
-      name: 'PR monitor change debounce in seconds',
-    });
-    await waitFor(() => {
-      expect((input as HTMLInputElement).value).toBe('60');
-    });
-    await fireEvent.input(input, { target: { value: '90' } });
-    const save = await screen.findByRole('button', { name: 'Save' });
-    await fireEvent.click(save);
-
-    await waitFor(() => {
-      const updateCall = vi
-        .mocked(mocks.mockBackendRequest)
-        .mock.calls.find((call) => call[0] === 'settings.update');
-      expect(updateCall).toBeDefined();
-      expect(updateCall![1]).toEqual({
-        changes: [{ path: 'prMonitor.debounceSeconds', value: 90 }],
-      });
-    });
-  });
-
-  it('issues settings.update for agents.maxDelegationDepth when the depth is saved', async () => {
-    mocks.mockBackendRequest.mockImplementation(async (method: string) => {
-      if (method === 'settings.list') return listResponse();
-      if (method === 'settings.update') {
-        return { applied: [{ path: 'agents.maxDelegationDepth', value: 0 }] };
-      }
-      throw new Error(`Unexpected method: ${method}`);
-    });
-
-    await renderReady();
-
-    const input = await screen.findByRole('spinbutton', {
-      name: 'Maximum sub-agent delegation depth',
-    });
-    await waitFor(() => {
-      expect((input as HTMLInputElement).value).toBe('2');
-    });
-    await fireEvent.input(input, { target: { value: '0' } });
-    const save = await screen.findByRole('button', { name: 'Save' });
-    await fireEvent.click(save);
-
-    await waitFor(() => {
-      const updateCall = vi
-        .mocked(mocks.mockBackendRequest)
-        .mock.calls.find((call) => call[0] === 'settings.update');
-      expect(updateCall).toBeDefined();
-      expect(updateCall![1]).toEqual({
-        changes: [{ path: 'agents.maxDelegationDepth', value: 0 }],
-      });
     });
   });
 });

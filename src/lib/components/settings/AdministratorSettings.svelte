@@ -7,6 +7,8 @@
   import BackgroundAgentSettings from '$lib/components/settings/BackgroundAgentSettings.svelte';
   import DefaultAgentModelSettings from '$lib/components/settings/DefaultAgentModelSettings.svelte';
   import { highlightTarget } from '$lib/components/patterns/settings/highlight-target';
+  import { SettingsDisclosure } from '$lib/components/patterns/settings';
+  import { page } from '$app/state';
   import { m } from '$shared/paraglide/messages.js';
   import type { WorkspaceId } from '$shared/types/branded-ids';
 
@@ -22,6 +24,9 @@
   let { tab, workspaceId, only }: Props = $props();
   const shows = (id: string) => !only || only === id;
   const pluginsSupported$ = selectAgentPluginsSupported();
+  // Per-action models (commit, PR) sit under Advanced; deep links and search open it.
+  const QUICK_ACTION_TARGETS = new Set(['quick-actions', 'quickActions.defaultModel']);
+  let advancedOpen = $state(Boolean(only) || QUICK_ACTION_TARGETS.has(page.url.hash.slice(1)));
 </script>
 
 {#if tab === 'providers'}
@@ -44,11 +49,15 @@
         <section data-slot="settings-section-body" class="px-6 py-4">
           <DefaultAgentModelSettings {workspaceId} />
         </section>
-        <section data-slot="settings-section-body" class="px-6 py-4">
-          <h3 class="type-title mb-5 text-foreground">
-            {m.settings_section_quickActions()}
-          </h3>
-          <BackgroundAgentSettings />
+        <section data-slot="settings-section-body" class="px-6 py-2">
+          <SettingsDisclosure
+            label={m.settings_agentBehavior_advanced_label()}
+            bind:open={advancedOpen}
+            flush
+            muted
+          >
+            <div class="-mr-2"><BackgroundAgentSettings /></div>
+          </SettingsDisclosure>
         </section>
       </div>
     </div>
