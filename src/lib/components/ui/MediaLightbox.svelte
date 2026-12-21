@@ -24,7 +24,8 @@
     open?: boolean;
     ariaLabel: string;
     closeLabel: string;
-    onClose?: () => void;
+    /** `handoff` is true when another opener's lightbox replaces this one. */
+    onClose?: (details: { handoff: boolean }) => void;
     openerElement?: HTMLElement | null;
     children: Snippet;
     actions?: Snippet;
@@ -58,7 +59,7 @@
     skipFade = handoff;
     if (pendingHandoff?.source === instanceId) pendingHandoff = null;
     open = false;
-    onClose?.();
+    onClose?.({ handoff });
     if (!handoff && openerElement?.isConnected) openerElement.focus({ preventScroll: true });
   }
 
