@@ -737,6 +737,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
         continuation: {
           method: 'workspace.list',
           key: 'workspaces',
+          timeoutMs: WORKSPACE_LIST_PAGE_TIMEOUT_MS,
           params: (scope) => ({
             includeArchived: true,
             ...(scope.includeRetired === true ? { includeRetired: true } : {}),
