@@ -283,9 +283,11 @@ export class LiveTerminalsClient implements TerminalsClient {
 
     /** Write the unseen part of `range`; false when it starts past `next`. */
     const applyRange = (range: OutputRange): boolean => {
-      if (cursor.next === undefined || cursor.bootId !== range.bootId) {
+      if (cursor.next === undefined) {
         cursor.bootId = range.bootId;
         cursor.next = range.start;
+      } else if (cursor.bootId !== range.bootId) {
+        return false;
       }
       if (range.end <= cursor.next) return true;
       if (range.start > cursor.next) return false;
@@ -295,14 +297,14 @@ export class LiveTerminalsClient implements TerminalsClient {
     };
 
     /** `range` when the reply carries cursor fields, else only its raw `bytes`. */
-    const fetchSnapshot = async (): Promise<{
-      range: OutputRange | null;
-      bytes: Uint8Array;
-    } | null> => {
+    const fetchSnapshot = async (
+      maxBytes?: number,
+    ): Promise<{ range: OutputRange | null; bytes: Uint8Array } | null> => {
       try {
         const result = await backendRequest<Record<string, unknown>>('terminal.getBuffer', {
           terminalId,
           ...(workspaceId !== undefined ? { workspaceId } : {}),
+          ...(maxBytes !== undefined ? { maxBytes } : {}),
         });
         if (!result || typeof result !== 'object') return null;
         const bytes = decodeBase64Bytes(result.data);
@@ -312,36 +314,61 @@ export class LiveTerminalsClient implements TerminalsClient {
       }
     };
 
-    const recover = async (): Promise<void> => {
+    /**
+     * Reconcile from a snapshot. `probe` first asks for an empty window at the
+     * current end (`maxBytes: 0`), so a resumed cursor that missed nothing
+     * skips the full read; a capped reply never proves eviction (§5.13).
+     */
+    const recover = async (probe = false): Promise<void> => {
       if (recovering) {
         recoverAgain = true;
         return;
       }
       recovering = true;
       let snapshot: OutputRange | null = null;
+      let failed = false;
       do {
         recoverAgain = false;
-        const fetched = await fetchSnapshot();
+        let fetched: Awaited<ReturnType<typeof fetchSnapshot>> = null;
+        if (probe && cursor.next !== undefined) {
+          const probed = await fetchSnapshot(0);
+          if (disposed) return;
+          const range = probed?.range;
+          if (range && range.bootId === cursor.bootId && range.start <= cursor.next) {
+            fetched = probed;
+          }
+        }
+        probe = false;
+        fetched ??= await fetchSnapshot();
         if (disposed) return;
-        snapshot = fetched?.range ?? null;
-        if (fetched && !snapshot && cursor.next === undefined && !cursor.restored) {
+        failed = fetched === null;
+        if (!fetched) break;
+        snapshot = fetched.range;
+        if (!snapshot && cursor.next === undefined && !cursor.restored) {
           // An older daemon sends no cursor: restore its history once, as
           // before, without positional reconciliation.
           emitBytes(fetched.bytes);
         }
-        if (fetched) cursor.restored = true;
-        if (snapshot) {
-          if (
-            cursor.next !== undefined &&
-            cursor.bootId === snapshot.bootId &&
-            snapshot.start > cursor.next
-          ) {
+        cursor.restored = true;
+        if (snapshot && cursor.next !== undefined) {
+          if (cursor.bootId !== snapshot.bootId) {
+            // The daemon restarted: terminal ids repeat across boots, so this
+            // is a new stream. Mark the break and start over from it.
+            markTruncated();
+            cursor.next = undefined;
+          } else if (snapshot.start > cursor.next) {
             markTruncated();
             cursor.next = snapshot.start;
           }
-          applyRange(snapshot);
         }
+        if (snapshot) applyRange(snapshot);
       } while (recoverAgain);
+      if (failed && !heldExit) {
+        // Transport failure, not eviction: keep the gap open for the
+        // recovery that runs after the socket reconnects.
+        recovering = false;
+        return;
+      }
       const queued = held;
       held = [];
       recovering = false;
@@ -351,6 +378,7 @@ export class LiveTerminalsClient implements TerminalsClient {
           emitBytes(range);
           continue;
         }
+        if (cursor.next !== undefined && range.bootId !== cursor.bootId) continue;
         if (applyRange(range)) continue;
         if (snapshot) {
           held = queued.slice(i + 1);
@@ -449,7 +477,7 @@ export class LiveTerminalsClient implements TerminalsClient {
     // Subscribe before the snapshot (§5.13): once the subscription is live,
     // a snapshot covers everything it could have missed.
     void doSubscribe().then(() => {
-      if (!disposed && replayOnSubscribe) void recover();
+      if (!disposed && replayOnSubscribe) void recover(true);
     });
 
     // On reconnect the daemon dropped its subscription registry; re-subscribe
@@ -459,7 +487,7 @@ export class LiveTerminalsClient implements TerminalsClient {
     const offReconnect = onBackendReconnected(() => {
       subscriptionId = undefined;
       void doSubscribe().then(() => {
-        if (!disposed && (replayOnSubscribe || cursor.next !== undefined)) void recover();
+        if (!disposed && (replayOnSubscribe || cursor.next !== undefined)) void recover(true);
       });
     });
 

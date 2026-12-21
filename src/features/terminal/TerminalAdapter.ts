@@ -116,6 +116,7 @@ export class TerminalAdapter {
   private ipcCleanup: (() => void) | null = null; // Cleanup function for IPC handlers
   /** Last PTY output byte written to xterm; survives detach so reattach replays only the gap. */
   private readonly outputCursor: TerminalOutputCursor = {};
+  private cursorHiddenOnExit = false;
   private themeCleanup: (() => void) | null = null; // Cleanup function for theme handler
   private webglContextLostCleanup: (() => void) | null = null; // Cleanup for WebGL context loss listener
 
@@ -464,6 +465,7 @@ export class TerminalAdapter {
    */
   private hideCursorOnExit(): void {
     if (this.isDisposed) return;
+    this.cursorHiddenOnExit = true;
     this.xterm.options.cursorBlink = false;
     this.xterm.write('\x1b[?25l');
   }
@@ -474,6 +476,7 @@ export class TerminalAdapter {
    */
   private restoreCursor(): void {
     if (this.isDisposed) return;
+    this.cursorHiddenOnExit = false;
     this.xterm.options.cursorBlink = true;
     this.xterm.write('\x1b[?25h');
   }
@@ -647,6 +650,8 @@ export class TerminalAdapter {
           // advanced past this chunk, so dropping it here would lose it.
           if (handlerDisabled || this.isDisposed) return;
           this.xterm.write(chunk);
+          // Replay of an exited PTY can arrive after the hide and show the cursor again.
+          if (this.cursorHiddenOnExit) this.xterm.write('\x1b[?25l');
           this.markBufferDirty();
           this.parseTerminalOutput(chunk);
         },

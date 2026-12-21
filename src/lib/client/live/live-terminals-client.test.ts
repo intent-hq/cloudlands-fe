@@ -610,10 +610,6 @@ describe('LiveTerminalsClient.subscribeEvents output cursors (PROTOCOL §5.13)',
     t.notify(cursorEvent('sub-term-2', 'after\n', 24));
 
     expect(t.chunks.join('')).toBe('hello\nmissed while away\nafter\n');
-    expect(mockedRequest).toHaveBeenCalledWith('terminal.getBuffer', {
-      terminalId: 'term-1',
-      workspaceId: 'ws-1',
-    });
   });
 
   it('holds live output that arrives during reconnect recovery until the missed range is written', async () => {
@@ -797,15 +793,59 @@ describe('LiveTerminalsClient.subscribeEvents output cursors (PROTOCOL §5.13)',
     expect(mockedRequest).not.toHaveBeenCalled();
   });
 
-  it('starts a fresh stream after the daemon restarts instead of comparing offsets', async () => {
+  it('marks a daemon restart and restarts from the new session snapshot', async () => {
     const t = setup();
     await settle();
     t.notify(cursorEvent('sub-term-1', 'old boot', 0));
-    const fresh = cursorEvent('sub-term-1', 'x', 0);
+    mockedRequest.mockResolvedValueOnce({ ...snapshot('new!', 0), daemonBootId: 'boot-2' });
+    const fresh = cursorEvent('sub-term-1', '!', 3);
     fresh.params.event.data.daemonBootId = 'boot-2';
     t.notify(fresh);
+    await settle();
 
-    expect(t.chunks.join('')).toBe('old bootx');
+    const output = t.chunks.join('');
+    expect(output.startsWith('old boot')).toBe(true);
+    expect(output).toContain('output truncated');
+    expect(output.endsWith('new!')).toBe(true);
+  });
+
+  it('keeps a gap open when the buffer read fails, then fills it after reconnect', async () => {
+    const t = setup();
+    await settle();
+    mockedRequest.mockRejectedValueOnce(new Error('socket closed'));
+    t.notify(cursorEvent('sub-term-1', 'abc', 0));
+    t.notify(cursorEvent('sub-term-1', 'ghi', 6));
+    await settle();
+    expect(t.chunks.join('')).toBe('abc');
+
+    mockedSubscribe.mockResolvedValueOnce({ subscriptionId: 'sub-term-2' });
+    mockedRequest
+      .mockResolvedValueOnce(snapshot('', 9))
+      .mockResolvedValueOnce(snapshot('abcdefghi', 0));
+    t.reconnect();
+    await settle();
+
+    expect(t.chunks.join('')).toBe('abcdefghi');
+  });
+
+  it('skips the full buffer read when a resumed cursor missed nothing', async () => {
+    mockedOnNotification.mockReturnValue(() => {});
+    const cursor = {};
+    const client = new LiveTerminalsClient();
+    mockedRequest.mockResolvedValueOnce(snapshot('abc', 0));
+    const first = client.subscribeEvents('term-1', { onData: vi.fn() }, 'ws-1', { cursor });
+    await settle();
+    first();
+
+    mockedRequest.mockResolvedValueOnce(snapshot('', 3));
+    client.subscribeEvents('term-1', { onData: vi.fn() }, 'ws-1', { cursor });
+    await settle();
+
+    expect(mockedRequest.mock.calls.at(-1)).toEqual([
+      'terminal.getBuffer',
+      { terminalId: 'term-1', workspaceId: 'ws-1', maxBytes: 0 },
+    ]);
+    expect(mockedRequest).toHaveBeenCalledTimes(2);
   });
 });
 

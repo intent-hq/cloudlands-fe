@@ -803,6 +803,33 @@ describe('TerminalAdapter cursor suppression on exit', () => {
     expect(terminals.create).not.toHaveBeenCalled();
   });
 
+  it('keeps the cursor hidden when replayed output of an exited terminal shows it', async () => {
+    const container = document.createElement('div');
+    const terminals = fakeTerminalsClient();
+    let handlers: any;
+    terminals.subscribeEvents = vi.fn((_id: string, h: any) => {
+      handlers = h;
+      return () => {};
+    }) as any;
+    terminals.list = vi.fn(async () => ({
+      terminals: [{ id: 'pty-0', name: 'Setup Script', isConnected: true, isExecuting: false }],
+      daemonBootId: 'boot-test',
+    })) as any;
+    const adapter = new TerminalAdapter({
+      workspaceId: 'ws-1',
+      terminalId: 'pty-0',
+      container,
+      appClient: { terminals },
+    });
+
+    await adapter.initialize(true);
+    handlers.onData({ terminalId: 'pty-0', chunk: 'done\r\n\x1b[?25h$ ' });
+
+    const writes: string[] = (adapter as any).xterm.write.mock.calls.map(([c]: [string]) => c);
+    const output = writes.join('');
+    expect(output.lastIndexOf('\x1b[?25l')).toBeGreaterThan(output.lastIndexOf('\x1b[?25h'));
+  });
+
   it('keeps the cursor blinking when hydrating a terminal that is still executing', async () => {
     const container = document.createElement('div');
     Object.defineProperty(container, 'getBoundingClientRect', {
