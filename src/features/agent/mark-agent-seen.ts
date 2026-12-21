@@ -82,6 +82,21 @@ const lastSentByAgent = new Map<string, string>();
  * agent across a long-lived renderer.
  */
 let viewAwaitingTranscript: string | null = null;
+/** Gates the deferred trigger(s) re-fire with: the least strict of those deferred. */
+let awaitingTranscriptGates: FireGates = VIEW_GATES;
+
+function deferUntilTranscript(agentId: string, gates: FireGates): void {
+  awaitingTranscriptGates =
+    viewAwaitingTranscript === agentId
+      ? {
+          requireViewedAndFocused: true,
+          requireAssistantTail:
+            awaitingTranscriptGates.requireAssistantTail === true &&
+            gates.requireAssistantTail === true,
+        }
+      : gates;
+  viewAwaitingTranscript = agentId;
+}
 
 /**
  * Release the view re-arm. Without an id (the viewed conversation was
@@ -176,10 +191,10 @@ export function markAgentSeenOnWindowFocus(agentId: string): void {
 /**
  * Transcript-hydrated re-arm of the view trigger: the conversation's
  * transcript just landed in the store (`chat.subscribe` seq-0 snapshot /
- * hydration settled). Only re-fires for an agent whose view trigger already
- * fired against an empty transcript — the user has been looking at the
- * conversation since, so this fires immediately with the same view gates
- * (viewed + focused + assistant tail) re-evaluated from live state. Never
+ * hydration settled). Only re-fires for an agent whose viewed trigger already
+ * fired against an empty or still-loading transcript — the user has been
+ * looking at the conversation since, so this fires immediately with the
+ * deferred trigger's gates re-evaluated from live state. Never
  * displaces a pending debounced trigger: that trigger reads the hydrated
  * transcript itself when it fires, and its own gates must win.
  */
@@ -187,7 +202,7 @@ export function markAgentSeenOnTranscriptHydrated(agentId: string): void {
   if (viewAwaitingTranscript !== agentId) return;
   if (pendingByAgent.has(agentId)) return;
   viewAwaitingTranscript = null;
-  void fire(agentId, VIEW_GATES);
+  void fire(agentId, awaitingTranscriptGates);
 }
 
 /**
@@ -310,7 +325,7 @@ async function fire(agentId: string, gates: FireGates): Promise<void> {
       gates.requireViewedAndFocused &&
       state.chatState?.byAgentId[agentId]?.initialHistoryPending
     ) {
-      viewAwaitingTranscript = agentId;
+      deferUntilTranscript(agentId, gates);
       return;
     }
     const messages = session.messages ?? [];
@@ -318,7 +333,7 @@ async function fire(agentId: string, gates: FireGates): Promise<void> {
     if (!target) {
       // View trigger that beat the transcript: re-arm so the hydration
       // re-fire can target the newest persisted message once it lands.
-      if (gates.requireAssistantTail) viewAwaitingTranscript = agentId;
+      if (gates.requireAssistantTail) deferUntilTranscript(agentId, gates);
       return;
     }
     // Assistant-tail gate (view trigger): only a finished assistant reply

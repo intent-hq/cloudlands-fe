@@ -831,6 +831,50 @@ describe('optimistic metadata.lastSeenMessageId update and rollback', () => {
     }
   });
 
+  it('re-fires a deferred turn finish with its own gates once history loads', async () => {
+    // A turn that ended on an error leaves a user row newest; turn finish
+    // never required an assistant tail, so its deferral must not either.
+    const agentId = nextAgentId();
+    seedSession(agentId, {
+      messages: [msg('a1'), msg('u2', false, 'user')],
+      metadata: { lastSeenMessageId: 'a1' },
+    });
+    mockState.chatState = { byAgentId: { [agentId]: { initialHistoryPending: true } } };
+    try {
+      markAgentSeenOnTurnFinish(agentId);
+      await fireDebounce();
+      expect(mockMarkSeen).not.toHaveBeenCalled();
+
+      mockState.chatState.byAgentId[agentId].initialHistoryPending = false;
+      markAgentSeenOnTranscriptHydrated(agentId);
+      await flushImmediate();
+
+      expect(mockMarkSeen).toHaveBeenCalledWith({ workspaceId: 'ws-1', agentId, messageId: 'u2' });
+    } finally {
+      mockState.chatState = undefined;
+    }
+  });
+
+  it('still sends a user-send mark while history loads, without the optimistic write', async () => {
+    const agentId = nextAgentId();
+    seedSession(agentId, {
+      messages: [msg('a1'), msg('u2', false, 'user')],
+      metadata: { lastSeenMessageId: 'a1' },
+    });
+    mockState.chatState = { byAgentId: { [agentId]: { initialHistoryPending: true } } };
+    try {
+      markAgentSeenOnUserSend(agentId);
+      await fireDebounce();
+      await flushImmediate();
+
+      expect(mockMarkSeen).toHaveBeenCalledWith({ workspaceId: 'ws-1', agentId, messageId: 'u2' });
+      expect(mockState.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId).toBe('a1');
+      expect(mockDispatch).not.toHaveBeenCalled();
+    } finally {
+      mockState.chatState = undefined;
+    }
+  });
+
   it('rolls a failed optimistic write back only to the newest daemon-confirmed marker', async () => {
     const agentId = nextAgentId();
     const messages = [msg('m1', false, 'user'), msg('m2'), msg('m3')];

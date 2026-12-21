@@ -88,7 +88,8 @@ export interface ChatReturnLandingState {
    * A remount into a latched divider session that was left following the
    * bottom: the divider entry is skipped, and entry follows the bottom even
    * while the reopened subscription reloads older history. Cleared by user
-   * scroll input and by a workspace return.
+   * scroll input and by a workspace return; otherwise it lingers harmlessly,
+   * since it only acts while history is pending and follow is still on.
    */
   readonly remountFollowsBottom: boolean;
   readonly deactivatedAt: number | null;
