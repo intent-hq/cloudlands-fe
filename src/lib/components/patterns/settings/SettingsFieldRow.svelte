@@ -21,6 +21,7 @@
     searchText = label,
     danger = false,
     experimental = false,
+    plainLabel = false,
     featureCode,
     controlOnly = false,
     leading,
@@ -46,6 +47,8 @@
     searchText?: string;
     danger?: boolean;
     experimental?: boolean;
+    /** Regular-weight label, for a lone row whose section title already names it. */
+    plainLabel?: boolean;
     featureCode?: string;
     controlOnly?: boolean;
     leading?: Snippet;
@@ -139,7 +142,8 @@
             for={htmlFor}
             onclick={activateLabel ? handleLabelClick : undefined}
             class={cn(
-              'type-body block font-medium text-foreground',
+              'type-body block text-foreground',
+              plainLabel ? 'font-normal' : 'font-medium',
               activateLabel && !disabled && !busy && 'cursor-pointer',
               !compact && 'md:py-[max(0px,calc((var(--control-height-medium)-1lh)/2))]',
             )}
@@ -151,7 +155,8 @@
             id={labelId}
             data-field-label
             class={cn(
-              'type-body font-medium text-foreground',
+              'type-body text-foreground',
+              plainLabel ? 'font-normal' : 'font-medium',
               !compact && 'md:py-[max(0px,calc((var(--control-height-medium)-1lh)/2))]',
             )}
           >

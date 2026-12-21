@@ -92,6 +92,7 @@
               kind: 'select',
               id: PERMISSION_POLICY_PATH,
               label: m.settings_toolApprovals_default_label(),
+              plainLabel: true,
               disabled: loading || saving,
               busy: saving,
               options: PERMISSION_POLICIES.map((value) => ({

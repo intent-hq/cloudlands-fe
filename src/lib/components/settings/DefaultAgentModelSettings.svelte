@@ -123,6 +123,7 @@
               kind: 'custom',
               id: 'default-agent-model',
               label: m.settings_aiBehavior_defaultModel_label(),
+              plainLabel: true,
             },
           ],
         },

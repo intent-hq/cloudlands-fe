@@ -70,6 +70,7 @@
       statusTone={entry.statusTone}
       danger={entry.danger}
       experimental={entry.experimental}
+      plainLabel={entry.plainLabel}
       featureCode={entry.featureCode}
       searchText={[entry.label, entry.description, entry.featureCode].filter(Boolean).join(' ')}
       class={entry.class}

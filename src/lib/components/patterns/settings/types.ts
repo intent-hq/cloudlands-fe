@@ -45,6 +45,8 @@ interface BaseSetting<K extends SettingKind> {
   statusTone?: 'info' | 'subtle';
   danger?: boolean;
   experimental?: boolean;
+  /** Regular-weight label, for a lone row whose section title already names it. */
+  plainLabel?: boolean;
   featureCode?: string;
 }
 
