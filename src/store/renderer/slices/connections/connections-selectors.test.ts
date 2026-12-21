@@ -102,7 +102,9 @@ describe('connections selectors', () => {
   });
 
   it('keeps cloud tenants out of the saved machine lists and lists them on their own', () => {
-    const state = stateWith({ connections: [LOCAL, REMOTE, CLOUD] });
+    const state = stateWith({
+      connections: createCollection<ConnectionRecord, 'id'>('id', [LOCAL, REMOTE, CLOUD]),
+    });
     expect(selectConnections.select(state)).toEqual([LOCAL, REMOTE]);
     expect(selectRemoteConnections.select(state)).toEqual([REMOTE]);
     expect(selectCloudTenantConnections.select(state)).toEqual([CLOUD]);

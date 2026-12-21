@@ -10,6 +10,7 @@ import { buildConfigForRecord, ConnectionSecretUnavailableError } from './connec
 import { CloudAccessError } from './cloud-tenant-socket';
 import {
   cloudTenantRevoked,
+  retryCloudTenant,
   listCloudTenantRecords,
   onCloudTenantsChanged,
   resolveCloudTenantDial,
@@ -5222,6 +5223,8 @@ export function isBackendClientConnected(id: string): boolean {
  * once it is connected and `false` once that attempt fails.
  */
 export async function retryBackendConnection(id: string): Promise<boolean> {
+  // A cloud tenant stopped after repeated revocations dials again only when asked.
+  if (isCloudConnectionId(id)) retryCloudTenant(id);
   const client = await connectBackendClient(id);
   if (client.getStatus() === 'connected') return true;
   return new Promise((resolve) => {

@@ -197,6 +197,18 @@ describe('cloud tenant transport', () => {
     expect(minted.calls).toHaveLength(2);
   });
 
+  it.each(['x@127.0.0.1/', 'localhost/x', 'localhost?x', 'localhost#x', 'user:pw@localhost'])(
+    'refuses a host %s whose URL would point somewhere else, before minting',
+    async (host) => {
+      const router = await startRouter();
+      const minted = tokens('tenant-jwt-1');
+      const result = await settle(cloudSocket(router, minted.getToken, { host }));
+      expect(result.connected).toBe(false);
+      expect(minted.calls).toEqual([]);
+      expect(router.requests).toBe(0);
+    },
+  );
+
   it('passes on a mint failure without dialing', async () => {
     const router = await startRouter();
     const result = await settle(

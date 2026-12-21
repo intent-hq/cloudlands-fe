@@ -27,11 +27,17 @@ const CLOUD_CONNECTION_PREFIX = 'cloud:';
 /** Mint a new tenant token before a connect when the held one has less than this left (§7). */
 const TENANT_TOKEN_MIN_REMAINING_MS = 60 * 60_000;
 
-/** After a revocation, reconnect a tenant that is still listed at most this often. */
-const REVOCATION_RECONNECT_INTERVAL_MS = 60_000;
+/** Fetch the list again on a read once the last good one is this old. */
+const LIST_MAX_AGE_MS = 15 * 60_000;
+
+/** After a failed list fetch, wait this long before a read tries again. */
+const LIST_RETRY_AFTER_FAILURE_MS = 30_000;
 
 /** The production tenant host suffix; only a development account API may name another host. */
 const CLOUD_HOST_SUFFIX = '.cloud.intentapp.dev';
+
+/** A tenant id is one DNS label of its host (`<id>.cloud.intentapp.dev`), compared lowercase. */
+const TENANT_ID_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** @internal */
 export function cloudConnectionId(tenantId: string): string {
@@ -108,6 +114,8 @@ export interface CloudTenants {
   getToken(tenantId: string, options: { force: boolean }): Promise<string>;
   /** The server closed a socket with `1008`. */
   handleRevoked(tenantId: string): Promise<RevocationOutcome>;
+  /** The user asked to connect to this tenant: clear an `access-removed` stop. */
+  retry(tenantId: string): void;
   /** The account state changed (main subscribes this to the session). */
   accountChanged(state: CloudAccountState): void;
   /** The Labs switch turned off: forget tokens; entries read as empty. */
@@ -128,9 +136,11 @@ export function tenantDialTarget(
 ): { host: string; port: number } | null {
   const raw = tenant.host.trim().toLowerCase();
   if (!allowAnyHost) {
-    return raw === `${tenant.id.toLowerCase()}${CLOUD_HOST_SUFFIX}`
-      ? { host: raw, port: 443 }
-      : null;
+    const label = tenant.id.toLowerCase();
+    // Without this, an id such as `x@evil.example/` would pass the comparison
+    // below and the URL built from the host would point at evil.example.
+    if (!TENANT_ID_LABEL.test(label)) return null;
+    return raw === `${label}${CLOUD_HOST_SUFFIX}` ? { host: raw, port: 443 } : null;
   }
   const match = /^([a-z0-9.-]+)(?::(\d{1,5}))?$/.exec(raw);
   if (!match) return null;
@@ -157,14 +167,16 @@ export function createCloudTenants(deps: {
   const problems = new Map<string, CloudTenantProblem>();
   const tokens = new Map<string, { token: string; expiresAt: number }>();
   const minting = new Map<string, Promise<string>>();
-  const lastRevocationReconnect = new Map<string, number>();
+  /** Tenants that already had their one automatic reconnect after a `1008`. */
+  const revocationReconnected = new Set<string>();
   let signedOut = session.getState().status !== 'signed-in';
   /**
    * The list is fetched when someone reads it, not when the session loads:
-   * restoring a session makes no request (A5a), and a read after start or
-   * after signing in fetches it once.
+   * restoring a session makes no request (A5a). A read fetches it when this
+   * time has passed: at once after start or signing in, 15 minutes after a
+   * good fetch, 30 seconds after a failed one.
    */
-  let stale = true;
+  let nextListAt = 0;
 
   function emit(change: CloudTenantsChange): void {
     for (const listener of listeners) {
@@ -210,20 +222,25 @@ export function createCloudTenants(deps: {
     const nextIds = new Set(next.map((t) => t.id));
     const removed = tenants.filter((t) => !nextIds.has(t.id)).map((t) => t.id);
     const accessEnded = tenants.filter((t) => !nextIds.has(t.id)).map((t) => t.name);
+    const changed = JSON.stringify(tenants) !== JSON.stringify(next);
     tenants = next;
     for (const id of removed) forgetTenant(id);
     void cache
       .save(next)
       .catch((error: unknown) => report('could not save the cloud tenant list', error));
-    if (removed.length === 0) return;
-    emit({ removed: removed.map(cloudConnectionId), reconnect: [], accessEnded });
+    if (removed.length > 0) {
+      emit({ removed: removed.map(cloudConnectionId), reconnect: [], accessEnded });
+    } else if (changed) {
+      // Added, renamed, new role or status: consumers list again.
+      emit({ removed: [], reconnect: [] });
+    }
   }
 
   function forgetTenant(id: string): void {
     tokens.delete(id);
     minting.delete(id);
     problems.delete(id);
-    lastRevocationReconnect.delete(id);
+    revocationReconnected.delete(id);
   }
 
   function removeTenant(id: string): void {
@@ -274,11 +291,33 @@ export function createCloudTenants(deps: {
     }
   }
 
+  async function fetchList(): Promise<'ok' | 'signed-out' | 'failed'> {
+    if (!deps.enabled()) return 'failed';
+    await load();
+    try {
+      const next = await withAccountToken((bearer) => api.listTenants(bearer));
+      if (!deps.enabled()) return 'failed';
+      replaceList(next);
+      return 'ok';
+    } catch (error) {
+      if (
+        error instanceof SignedOutError ||
+        (error instanceof AccountApiError &&
+          (error.code === 'invalid_token' || error.code === 'account_disabled'))
+      ) {
+        return 'signed-out';
+      }
+      report('could not list cloud tenants', error);
+      return 'failed';
+    }
+  }
+
   const service: CloudTenants = {
     async entries() {
       if (!deps.enabled()) return [];
-      if (stale && !signedOut) {
-        stale = false;
+      if (!signedOut && now() >= nextListAt) {
+        // One fetch at a time; refresh() sets the next time when it settles.
+        nextListAt = Number.POSITIVE_INFINITY;
         void service.refresh();
       }
       await load();
@@ -286,24 +325,9 @@ export function createCloudTenants(deps: {
     },
 
     async refresh() {
-      if (!deps.enabled()) return 'failed';
-      await load();
-      try {
-        const next = await withAccountToken((bearer) => api.listTenants(bearer));
-        if (!deps.enabled()) return 'failed';
-        replaceList(next);
-        return 'ok';
-      } catch (error) {
-        if (
-          error instanceof SignedOutError ||
-          (error instanceof AccountApiError &&
-            (error.code === 'invalid_token' || error.code === 'account_disabled'))
-        ) {
-          return 'signed-out';
-        }
-        report('could not list cloud tenants', error);
-        return 'failed';
-      }
+      const result = await fetchList();
+      nextListAt = now() + (result === 'ok' ? LIST_MAX_AGE_MS : LIST_RETRY_AFTER_FAILURE_MS);
+      return result;
     },
 
     getToken(tenantId, { force }) {
@@ -312,6 +336,11 @@ export function createCloudTenants(deps: {
       }
       if (!tenants.some((t) => t.id === tenantId)) {
         return Promise.reject(new CloudAccessError('removed', tenantId));
+      }
+      // Revoked again after its automatic reconnect: no new token (so no dial)
+      // until the user retries, signs in again or toggles the Labs switch.
+      if (problems.get(tenantId) === 'access-removed') {
+        return Promise.reject(new CloudAccessError('access-removed', tenantId));
       }
       const held = tokens.get(tenantId);
       if (!force && held && held.expiresAt - now() > TENANT_TOKEN_MIN_REMAINING_MS) {
@@ -334,17 +363,22 @@ export function createCloudTenants(deps: {
       const tenant = tenants.find((t) => t.id === tenantId);
       if (listed === 'ok' && !tenant) return 'removed';
       if (tenant && tenant.status !== 'active') return 'unavailable';
-      const last = lastRevocationReconnect.get(tenantId);
-      if (
-        listed === 'ok' &&
-        (last === undefined || now() - last >= REVOCATION_RECONNECT_INTERVAL_MS)
-      ) {
-        lastRevocationReconnect.set(tenantId, now());
+      // Still listed: one automatic reconnect with a new token. A second
+      // revocation stops for good, so a server that keeps revoking cannot
+      // keep the desktop dialing.
+      if (listed === 'ok' && !revocationReconnected.has(tenantId)) {
+        revocationReconnected.add(tenantId);
         return 'reconnect';
       }
       problems.set(tenantId, 'access-removed');
       emit({ removed: [], reconnect: [] });
       return 'access-removed';
+    },
+
+    retry(tenantId) {
+      if (problems.get(tenantId) !== 'access-removed') return;
+      problems.delete(tenantId);
+      emit({ removed: [], reconnect: [] });
     },
 
     accountChanged(state) {
@@ -357,9 +391,11 @@ export function createCloudTenants(deps: {
         return;
       }
       if (!wasSignedOut) return;
-      // Signed in (again): every listed tenant may connect; the list may have
-      // changed, so the next read fetches it.
-      stale = true;
+      // Signed in (again): every listed tenant may connect, with a fresh
+      // automatic reconnect; the list may have changed, so the next read fetches it.
+      nextListAt = 0;
+      problems.clear();
+      revocationReconnected.clear();
       const reconnect = tenants.map((t) => cloudConnectionId(t.id));
       emit({ removed: [], reconnect });
     },
@@ -368,6 +404,7 @@ export function createCloudTenants(deps: {
       tokens.clear();
       minting.clear();
       problems.clear();
+      revocationReconnected.clear();
       emit({ removed: tenants.map((t) => cloudConnectionId(t.id)), reconnect: [] });
     },
 

@@ -48,8 +48,11 @@ const CLOUD_CONNECT_TIMEOUT_MS = 20_000;
  *  - `revoked`: the server closed the socket with `1008`.
  *  - `removed`: the account API says this user has no access (`403 forbidden`).
  *  - `unavailable`: the tenant is provisioning or suspended (`409 tenant_unavailable`).
+ *  - `access-removed`: revoked again after its one automatic reconnect; nothing
+ *    dials until the user retries, signs in again or turns the Labs switch off and on.
  */
-export type CloudAccessReason = 'signed-out' | 'revoked' | 'removed' | 'unavailable';
+export type CloudAccessReason =
+  'signed-out' | 'revoked' | 'removed' | 'unavailable' | 'access-removed';
 
 export class CloudAccessError extends Error {
   constructor(
@@ -78,6 +81,24 @@ export interface CloudTenantDial {
 function wsUrl(host: string, port: number): string {
   const authority = port === 443 ? host : `${host}:${port}`;
   return `wss://${authority}/ws`;
+}
+
+/** Whether `wss://<host>[:port]/ws` parses back to exactly `host` and `port`. */
+function urlPointsAt(host: string, port: number): boolean {
+  try {
+    const url = new URL(wsUrl(host, port));
+    return (
+      url.hostname === host.toLowerCase() &&
+      (url.port === '' ? 443 : Number(url.port)) === port &&
+      url.username === '' &&
+      url.password === '' &&
+      url.pathname === '/ws' &&
+      url.search === '' &&
+      url.hash === ''
+    );
+  } catch {
+    return false;
+  }
 }
 
 type Attempt =
@@ -199,6 +220,11 @@ export function createCloudTenantSocket(config: BackendConnectionConfig): Duplex
   };
 
   void (async () => {
+    // The tenant token goes only to the host named here: refuse anything that
+    // would make the URL's authority differ (`user@`, `/`, `?`, `#`).
+    if (!urlPointsAt(host, port)) {
+      throw new Error(`Cloud tenant host is not a plain host name: ${JSON.stringify(host)}`);
+    }
     // At most two upgrades: the second with a freshly minted token after a 401.
     for (const force of [false, true]) {
       const token = await dial.getToken({ force });

@@ -173,6 +173,7 @@ export function registerCloudAccountHandlers(
     list: listCloudTenantRecords,
     resolve: resolveCloudTenantDial,
     revoked: cloudTenantRevoked,
+    retry: retryCloudTenant,
   });
 
   ipcMain.handle(CHANNELS.GET_STATE, async () => {
@@ -255,6 +256,11 @@ async function resolveCloudTenantDial(connectionId: string): Promise<CloudTenant
       ...(tenantCa ? { ca: tenantCa } : {}),
     },
   };
+}
+
+function retryCloudTenant(connectionId: string): void {
+  const tenantId = tenantIdOfConnection(connectionId);
+  if (tenantId) runtime?.tenants.retry(tenantId);
 }
 
 async function cloudTenantRevoked(connectionId: string): Promise<RevocationOutcome | null> {

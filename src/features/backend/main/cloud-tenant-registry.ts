@@ -37,6 +37,8 @@ export interface CloudTenantProvider {
   resolve(connectionId: string): Promise<CloudTenantDialTarget | null>;
   /** A socket closed with `1008`; `null` when the switch is off. */
   revoked(connectionId: string): Promise<CloudRevocationOutcome | null>;
+  /** The user asked to connect to `connectionId`: clear a stop after repeated revocations. */
+  retry(connectionId: string): void;
 }
 
 let provider: CloudTenantProvider | null = null;
@@ -58,6 +60,10 @@ export function resolveCloudTenantDial(
 
 export function cloudTenantRevoked(connectionId: string): Promise<CloudRevocationOutcome | null> {
   return provider ? provider.revoked(connectionId) : Promise.resolve(null);
+}
+
+export function retryCloudTenant(connectionId: string): void {
+  provider?.retry(connectionId);
 }
 
 export function emitCloudTenantsChanged(change: CloudTenantsChangeEvent): void {

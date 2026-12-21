@@ -7651,6 +7651,7 @@ describe('cloud tenants (Labs: Intent account)', () => {
         async (): Promise<import('../cloud-tenant-registry').CloudRevocationOutcome | null> =>
           'reconnect',
       ),
+      retry: vi.fn(),
     };
     registry.setCloudTenantProvider(provider);
     return { registry, provider, getToken };
@@ -7746,6 +7747,20 @@ describe('cloud tenants (Labs: Intent account)', () => {
     expect(lifecycle.events.map((e) => e.type)).toContain('dispose');
     expect(mod.getBackendClientForConnection('cloud:tabc')).toBeUndefined();
     expect(send).toHaveBeenCalledWith('cloud-account:tenant-removed', { name: 'Acme' });
+  });
+
+  it('clears a stop after repeated revocations when the user asks to connect', async () => {
+    const { mod } = await loadModule();
+    const { provider } = await withProvider();
+    const pooled = (await mod.connectBackendClient('cloud:tabc')) as unknown as {
+      retryNow: ReturnType<typeof vi.fn>;
+    };
+    void mod.retryBackendConnection('cloud:tabc');
+    await vi.waitFor(() => expect(pooled.retryNow).toHaveBeenCalled());
+    expect(provider.retry).toHaveBeenCalledWith('cloud:tabc');
+    expect(provider.retry.mock.invocationCallOrder[0]).toBeLessThan(
+      pooled.retryNow.mock.invocationCallOrder[0],
+    );
   });
 
   it('dials tenants again when the account signs back in', async () => {

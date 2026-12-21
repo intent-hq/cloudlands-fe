@@ -81,6 +81,22 @@ describe('cloud tenant ids', () => {
     expect(
       tenantDialTarget(tenant('tabc', { host: 'tabc.cloud.intentapp.dev:8443' }), false),
     ).toBeNull();
+    // The production check must not be satisfied by an id that is not one DNS label:
+    // `wss://x@evil.example/.cloud.intentapp.dev/ws` would dial evil.example.
+    for (const id of [
+      'x@evil.example/',
+      'evil.example?',
+      'evil.example#',
+      'a.b',
+      '-ab',
+      'a_b',
+      '',
+    ]) {
+      expect(tenantDialTarget(tenant(id, { host: `${id}.cloud.intentapp.dev` }), false)).toBeNull();
+    }
+    expect(
+      tenantDialTarget(tenant('01JFABC', { host: '01jfabc.cloud.intentapp.dev' }), false),
+    ).toEqual({ host: '01jfabc.cloud.intentapp.dev', port: 443 });
     expect(tenantDialTarget(tenant('tabc', { host: 'localhost:8443' }), true)).toEqual({
       host: 'localhost',
       port: 8443,
@@ -111,6 +127,26 @@ describe('cloud tenants', () => {
     await expect.poll(() => api.listCalls.length).toBe(1);
     expect((await tenants.entries()).map((e) => e.tenant.id)).toEqual(['tabc', 'tdef']);
     expect(api.listCalls).toHaveLength(1);
+  });
+
+  it('tells consumers when a background fetch adds or updates tenants', async () => {
+    const { api, tenants, changes } = await setup();
+    const answer = deferred<CloudTenant[]>();
+    api.listImpl = () => answer.promise;
+    // First sign-in, empty cache: the read returns nothing and fetches behind.
+    expect(await tenants.entries()).toEqual([]);
+    expect(changes).toEqual([]);
+    answer.resolve([tenant('tabc')]);
+    await expect.poll(() => changes.length).toBe(1);
+    expect(changes[0]).toEqual({ removed: [], reconnect: [] });
+    expect((await tenants.entries()).map((e) => e.tenant.id)).toEqual(['tabc']);
+
+    // A name, role or status change is told too; an unchanged list is not.
+    api.listImpl = async () => [tenant('tabc', { role: 'admin' })];
+    await tenants.refresh();
+    expect(changes).toHaveLength(2);
+    await tenants.refresh();
+    expect(changes).toHaveLength(2);
   });
 
   it('lists tenants with the account bearer and caches the list', async () => {
@@ -253,7 +289,7 @@ describe('cloud tenants', () => {
     expect(changes.at(-1)?.accessEnded).toEqual(['Tenant tabc']);
   });
 
-  it('after a 1008, reconnects a tenant still listed once, then stops', async () => {
+  it('after a 1008, reconnects a tenant still listed once, then stops for good', async () => {
     const { api, tenants, advance } = await setup();
     api.tenants = [tenant('tabc')];
     await tenants.refresh();
@@ -261,7 +297,84 @@ describe('cloud tenants', () => {
     advance(5_000);
     expect(await tenants.handleRevoked('tabc')).toBe('access-removed');
     expect((await tenants.entries())[0].problem).toBe('access-removed');
+    // Nothing mints (and so nothing dials) until the user or the account acts,
+    // however much time passes.
+    const mints = api.mintCalls.length;
+    advance(10 * 60_000);
+    await expect(tenants.getToken('tabc', { force: false })).rejects.toMatchObject({
+      reason: 'access-removed',
+    });
+    await expect(tenants.getToken('tabc', { force: true })).rejects.toMatchObject({
+      reason: 'access-removed',
+    });
+    expect(api.mintCalls).toHaveLength(mints);
+    expect(await tenants.handleRevoked('tabc')).toBe('access-removed');
+    expect((await tenants.entries())[0].problem).toBe('access-removed');
+  });
+
+  it('allows one automatic reconnect per revocation however far apart they are', async () => {
+    const { api, tenants, advance } = await setup();
+    api.tenants = [tenant('tabc')];
+    await tenants.refresh();
+    expect(await tenants.handleRevoked('tabc')).toBe('reconnect');
+    advance(24 * 3_600_000);
+    expect(await tenants.handleRevoked('tabc')).toBe('access-removed');
+  });
+
+  it('lets a tenant with access removed connect again when the user retries it', async () => {
+    const { api, tenants } = await setup();
+    api.tenants = [tenant('tabc')];
+    await tenants.refresh();
+    await tenants.handleRevoked('tabc');
+    await tenants.handleRevoked('tabc');
+    tenants.retry('tabc');
+    expect((await tenants.entries())[0].problem).toBeNull();
     await expect(tenants.getToken('tabc', { force: false })).resolves.toBeTruthy();
+    // The retry is the user's attempt: a revocation right after it stops at once.
+    expect(await tenants.handleRevoked('tabc')).toBe('access-removed');
+  });
+
+  it('lets a tenant with access removed connect again after signing in again', async () => {
+    const { api, session, tenants } = await setup();
+    api.tenants = [tenant('tabc')];
+    await tenants.refresh();
+    await tenants.handleRevoked('tabc');
+    await tenants.handleRevoked('tabc');
+    await session.signOut();
+    await session.completeSignIn(grant(5, 60 * 60_000));
+    expect((await tenants.entries())[0].problem).toBeNull();
+    await expect(tenants.getToken('tabc', { force: false })).resolves.toBeTruthy();
+    expect(await tenants.handleRevoked('tabc')).toBe('reconnect');
+  });
+
+  it('fetches the list again on a later read after a failed fetch', async () => {
+    const { api, tenants, advance } = await setup();
+    api.listImpl = async () => {
+      throw new AccountNetworkError('offline');
+    };
+    await tenants.entries();
+    await expect.poll(() => api.listCalls.length).toBe(1);
+    await tenants.entries();
+    expect(api.listCalls).toHaveLength(1);
+    advance(30_000);
+    api.listImpl = async () => [tenant('tabc')];
+    await tenants.entries();
+    await expect.poll(() => api.listCalls.length).toBe(2);
+    expect((await tenants.entries()).map((e) => e.tenant.id)).toEqual(['tabc']);
+  });
+
+  it('fetches the list again on a read once it is 15 minutes old', async () => {
+    const { api, tenants, advance } = await setup();
+    api.tenants = [tenant('tabc', { status: 'suspended' })];
+    await tenants.entries();
+    await expect.poll(() => api.listCalls.length).toBe(1);
+    advance(14 * 60_000);
+    await tenants.entries();
+    expect(api.listCalls).toHaveLength(1);
+    api.tenants = [tenant('tabc')];
+    advance(60_000);
+    await tenants.entries();
+    await expect.poll(() => api.listCalls.length).toBe(2);
     expect((await tenants.entries())[0].problem).toBeNull();
   });
 
