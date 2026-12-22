@@ -213,7 +213,10 @@
           >{m.settings_connections_linear_showIssues()}</span
         >
         <Select.Root bind:value={issueFilter}>
-          <Select.Trigger class="w-[180px]" aria-label={m.settings_connections_linear_showIssues()}>
+          <Select.Trigger
+            class="w-56 max-w-full"
+            aria-label={m.settings_connections_linear_showIssues()}
+          >
             {LINEAR_ISSUE_FILTER_OPTIONS.find((o) => o.value === issueFilter)?.label ||
               m.settings_connections_linear_selectPlaceholder()}
           </Select.Trigger>
