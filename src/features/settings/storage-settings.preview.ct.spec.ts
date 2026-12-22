@@ -11,9 +11,8 @@ test('shows workspace names and targeted git repositories on cleanup items and s
   });
 
   const root = page.getByTestId('storage-settings-preview');
-  const candidatesCard = root.locator('div.rounded-xl', {
-    hasText: 'Prioritized cleanup candidates',
-  });
+  const candidatesCard = root.locator('div.rounded-xl', { hasText: 'Cleanup candidates' });
+  await root.getByRole('button', { name: 'Cleanup candidates' }).click();
 
   // Workspace name and targeted git repository render cleanly for retired/script/agent/build rows.
   await expect(root.getByText('Retired Demo', { exact: true })).toBeVisible();
@@ -63,9 +62,8 @@ test('fits narrow layouts without horizontal overflow', async ({ mount, page }, 
   });
 
   const root = page.getByTestId('storage-settings-preview');
-  const candidatesCard = root.locator('div.rounded-xl', {
-    hasText: 'Prioritized cleanup candidates',
-  });
+  const candidatesCard = root.locator('div.rounded-xl', { hasText: 'Cleanup candidates' });
+  await root.getByRole('button', { name: 'Cleanup candidates' }).click();
   await page.evaluate(() => document.documentElement.classList.add('dark'));
   await candidatesCard.scrollIntoViewIfNeeded();
   await candidatesCard.screenshot({ path: testInfo.outputPath('candidates-narrow-dark.png') });
@@ -86,6 +84,7 @@ test('select-all selects only the shown rows and Delete selected acts on exactly
   });
 
   const root = page.getByTestId('storage-settings-preview');
+  await root.getByRole('button', { name: 'Cleanup candidates' }).click();
   const selectAll = root.getByRole('checkbox', { name: 'Select all shown items' });
   const rowCheckboxes = root.getByRole('checkbox', { name: /^Select (?!all shown)/ });
   const deleteSelected = root.getByRole('button', { name: /^Delete \d+ \(/ });

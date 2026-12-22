@@ -96,6 +96,7 @@ describe('B2 caller metadata regression', () => {
       checkbox: [
         'src/features/dev-console/PayloadDetails.svelte',
         'src/features/host-membership/HostInvitationDialog.svelte',
+        'src/features/remote-machines/TransferMachinesModal.svelte',
         'src/features/settings/StorageSettings.svelte',
         'src/lib/component-catalog/renderers/BasicCatalogPreview.svelte',
         'src/lib/component-catalog/renderers/FieldPreviewCell.svelte',
@@ -113,7 +114,7 @@ describe('B2 caller metadata regression', () => {
       switch: [
         'src/features/remote-machines/MachineStrategyPicker.svelte',
         'src/features/settings/sections/AnimationsSettingsSection.svelte',
-        'src/features/settings/sections/UpdatesSettingsSection.svelte',
+        'src/features/settings/sections/UpdateStatisticsSettingsSection.svelte',
         'src/lib/component-catalog/ChatPolishGeometryControls.svelte',
         'src/lib/component-catalog/renderers/BasicCatalogPreview.svelte',
         'src/lib/component-catalog/renderers/FieldPreviewCell.svelte',
@@ -129,6 +130,7 @@ describe('B2 caller metadata regression', () => {
         'src/lib/components/workspace/sidebar/MergePanel.svelte',
       ],
       toggle: [
+        'src/features/settings/WorkspaceNavigationSettings.svelte',
         'src/lib/component-catalog/renderers/BasicCatalogPreview.svelte',
         'src/lib/components/workspace/initializer/BranchSelector.svelte',
       ],

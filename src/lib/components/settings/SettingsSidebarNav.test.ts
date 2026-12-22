@@ -25,13 +25,13 @@ describe('SettingsSidebarNav', () => {
 
   it('marks the active category for assistive technology', () => {
     render(SettingsSidebarNav, {
-      activeTab: 'setup',
+      activeTab: 'storage',
       onSelect: vi.fn(),
       agentsNavigation: createSpecialistsNavigation(),
     });
 
-    const setup = screen.getByRole('button', { name: 'Workspaces' });
-    expect(setup.getAttribute('aria-current')).toBe('page');
+    const storage = screen.getByRole('button', { name: 'Storage' });
+    expect(storage.getAttribute('aria-current')).toBe('page');
     expect(
       screen.getByRole('button', { name: 'Providers' }).getAttribute('aria-current'),
     ).toBeNull();
@@ -64,7 +64,6 @@ describe('SettingsSidebarNav', () => {
     'devices',
     'mobile',
     'collaboration',
-    'setup',
     'storage',
     'advanced',
   ] as const)('preserves selection through the %s tab identifier', async (id) => {
@@ -121,7 +120,7 @@ describe('SettingsSidebarNav', () => {
 
     expect(screen.queryByRole('button', { name: 'Providers' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Connections' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Workspaces' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Storage' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Instructions' })).toBeTruthy();
   });
 

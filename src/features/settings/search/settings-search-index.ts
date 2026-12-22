@@ -105,7 +105,7 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     id: 'updates',
     tab: 'app-behavior',
     title: () => m.settings_section_updates(),
-    rows: [{ id: 'update-channel' }, { id: 'share-update-statistics' }],
+    rows: [{ id: 'update-channel' }],
   },
   {
     id: 'open-in',
@@ -118,9 +118,19 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_links_section_title(),
   },
   {
+    id: 'git-workspace',
+    tab: 'app-behavior',
+    title: () => m.settings_section_gitAndShell(),
+  },
+  {
     id: 'notifications',
     tab: 'app-behavior',
     title: () => m.settings_section_notifications(),
+  },
+  {
+    id: 'share-update-statistics',
+    tab: 'app-behavior',
+    title: () => m.settings_section_privacy(),
   },
   {
     id: 'licenses',
@@ -140,7 +150,6 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
         id: 'chat-appearance',
       },
       { id: 'menu-bar-auto-hide' },
-      { id: 'machine-rail' },
     ],
   },
   {
@@ -173,11 +182,6 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     ],
   },
   {
-    id: 'agent-backend',
-    tab: 'performance',
-    title: () => m.settings_section_agentBackend(),
-  },
-  {
     id: 'dock-lab',
     tab: 'input',
     title: () => m.settings_dockLab_label(),
@@ -208,8 +212,8 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_sidebar_passkeys_label(),
   },
   {
-    id: 'git-workspace',
-    tab: 'setup',
+    id: 'workspace-storage',
+    tab: 'storage',
     title: () => m.settings_sidebar_setup_label(),
   },
   {
@@ -236,6 +240,11 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     id: 'tunnel-relay',
     tab: 'advanced',
     title: () => m.settings_tunnel_relay_label(),
+  },
+  {
+    id: 'agent-backend',
+    tab: 'advanced',
+    title: () => m.settings_section_agentBackend(),
   },
   {
     id: 'connection',

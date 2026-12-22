@@ -471,7 +471,7 @@ describe('CommandPalette new actions', () => {
     ['appearance', /Appearance/i, 'display'],
     ['general', /General/i, 'app-behavior'],
     ['input shortcuts', /^Inputs/i, 'input'],
-    ['workspace setup', /^Workspaces.*Settings/i, 'setup'],
+    ['archiving', /^Storage/i, 'storage'],
     ['advanced', /Advanced/i, 'advanced'],
     ['labs', /Advanced/i, 'advanced'],
     ['specialists', /Specialists/i, 'specialists'],

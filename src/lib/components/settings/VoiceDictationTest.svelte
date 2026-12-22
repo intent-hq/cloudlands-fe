@@ -1,11 +1,11 @@
 <!--
-  "Test dictation" area of the Voice dictation settings: start/stop a test
-  recording, a live input waveform, then the transcript, an empty result or an
-  actionable error. Presentational: VoiceSettings.svelte wires it to the
+  Test result area under a voice provider row: a live input waveform, then the
+  transcript, an empty result or an actionable error. The row owns the Test,
+  Stop and Cancel buttons. Presentational: VoiceSettings.svelte wires it to the
   dictation-test controller, and the sandbox preview drives it with fixed states.
 -->
 <script lang="ts">
-  import { Button, IntentMarkLoader } from '$lib/components/patterns/settings/custom-controls';
+  import { IntentMarkLoader } from '$lib/components/patterns/settings/custom-controls';
   import { m } from '$shared/paraglide/messages.js';
   import { formatNumber } from '$lib/i18n/format';
   import { sharedTimeManager } from '$lib/utils/shared-time-manager.svelte';
@@ -22,14 +22,11 @@
     engineLabel: string;
     /** Display name for a provider ID the daemon reports (`fal`, `openai`, …). */
     providerLabel: (provider: string | undefined) => string;
-    onStart: () => void;
-    onStop: () => void;
-    onCancel: () => void;
     /** Fixed clock for previews; live recordings tick on their own. */
     elapsed?: string;
   }
 
-  let { test, engineLabel, providerLabel, onStart, onStop, onCancel, elapsed }: Props = $props();
+  let { test, engineLabel, providerLabel, elapsed }: Props = $props();
 
   let now = $state(Date.now());
   $effect(() => {
@@ -93,9 +90,6 @@
     }
   }
 
-  const active = $derived(
-    test.phase === 'starting' || test.phase === 'recording' || test.phase === 'transcribing',
-  );
   /** Provider detail and request ID: what a bug report or log search needs. */
   const footnote = $derived.by(() => {
     if (test.phase !== 'empty' && test.phase !== 'error') return '';
@@ -104,53 +98,9 @@
     if (test.requestId) parts.push(m.settings_voice_test_requestId({ id: test.requestId }));
     return parts.join(' · '); // i18n-ignore (separator)
   });
-  const finished = $derived(
-    test.phase === 'result' || test.phase === 'empty' || test.phase === 'error',
-  );
 </script>
 
-<div class="space-y-3" data-testid="voice-dictation-test" data-phase={test.phase}>
-  <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-    <div class="min-w-48 flex-1 space-y-1">
-      <span class="type-body text-foreground">{m.settings_voice_test_label()}</span>
-      <p class="type-body text-subtle">
-        {m.settings_voice_test_description()}
-      </p>
-    </div>
-    <div class="flex items-center gap-2 type-caption shrink-0">
-      {#if active}
-        <Button
-          variant="ghost"
-          type="button"
-          class="text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-          onclick={onCancel}
-        >
-          {m.settings_voice_cancel()}
-        </Button>
-        {#if test.phase === 'recording'}
-          <span class="text-ghost">·</span>
-          <Button
-            variant="ghost"
-            type="button"
-            class="type-body text-primary-ink hover:text-primary-ink/80 cursor-pointer transition-colors font-medium"
-            onclick={onStop}
-          >
-            {m.settings_voice_test_stop()}
-          </Button>
-        {/if}
-      {:else}
-        <Button
-          variant="ghost"
-          type="button"
-          class="type-body text-primary-ink hover:text-primary-ink/80 cursor-pointer transition-colors font-medium"
-          onclick={onStart}
-        >
-          {finished ? m.settings_voice_test_again() : m.settings_voice_test_start()}
-        </Button>
-      {/if}
-    </div>
-  </div>
-
+<div data-testid="voice-dictation-test" data-phase={test.phase}>
   {#if test.phase !== 'idle'}
     <div class="space-y-1.5" aria-live="polite">
       <div class="flex min-h-10 items-center gap-3 rounded-lg bg-muted/50 px-3 py-2">

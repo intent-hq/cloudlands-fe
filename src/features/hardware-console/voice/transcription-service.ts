@@ -226,6 +226,8 @@ export interface TranscribeCallOptions {
   requestId?: string;
   /** 1-based attempt number (retries share the request ID). */
   attempt?: number;
+  /** Use this engine instead of the selected one (a settings test of one provider). */
+  engine?: 'os' | VoiceTranscribeProvider;
 }
 
 /** A transcript plus the serving provider when the daemon reports it. */
@@ -337,7 +339,7 @@ export async function transcribeWithSelectedEngine(
   call: TranscribeCallOptions = {},
 ): Promise<SelectedEngineTranscript> {
   const startedAt = Date.now();
-  const engine = resolveSelectedEngine();
+  const engine = resolveSelectedEngine(call.engine);
   const base = {
     requestId: call.requestId,
     attempt: call.attempt,
@@ -397,8 +399,12 @@ interface SelectedEngine {
 }
 
 /** The engine and provider the next transcription uses, read from current settings. */
-function resolveSelectedEngine(): SelectedEngine {
+function resolveSelectedEngine(override?: 'os' | VoiceTranscribeProvider): SelectedEngine {
   const voiceSettings = (appStore.state as { voiceSettings?: VoiceSettingsView }).voiceSettings;
+  if (override === 'os' && voiceSettings) return { kind: 'os', settings: voiceSettings };
+  if (override && override !== 'os') {
+    return { kind: 'daemon', provider: override, settings: voiceSettings };
+  }
   if (voiceSettings && resolveEffectiveVoiceEngine(voiceSettings) === 'os') {
     return { kind: 'os', settings: voiceSettings };
   }

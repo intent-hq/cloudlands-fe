@@ -72,7 +72,6 @@
   import { isMacPlatform } from '$lib/utils/shortcuts';
   import DockLabSettings from '$lib/components/settings/DockLabSettings.svelte';
   import { isDockLabAvailable } from '$lib/utils/dock-lab-availability';
-  import SidebarIconsSettings from '$lib/components/settings/SidebarIconsSettings.svelte';
   import { viewInstallRepository } from '$shared/view-install-link';
   import LabsSettings from '$lib/components/settings/LabsSettings.svelte';
   import CloudAccountSettings from '$features/cloud-accounts/CloudAccountSettings.svelte';
@@ -94,7 +93,9 @@
   import AppearanceSettingsSection from '$features/settings/sections/AppearanceSettingsSection.svelte';
   import FontSettingsSection from '$features/settings/sections/FontSettingsSection.svelte';
   import UpdatesSettingsSection from '$features/settings/sections/UpdatesSettingsSection.svelte';
+  import UpdateStatisticsSettingsSection from '$features/settings/sections/UpdateStatisticsSettingsSection.svelte';
   import AnimationsSettingsSection from '$features/settings/sections/AnimationsSettingsSection.svelte';
+  import WorkspaceNavigationSettings from '$features/settings/WorkspaceNavigationSettings.svelte';
   import DeveloperSettingsSection from '$features/settings/sections/DeveloperSettingsSection.svelte';
   import SettingsSearchField from '$features/settings/search/SettingsSearchField.svelte';
   import SettingsSearchResults from '$features/settings/search/SettingsSearchResults.svelte';
@@ -144,8 +145,8 @@
     if (tabParam === 'behavior' || tabParam === 'notifications') return 'app-behavior';
     if (tabParam === 'agents') return 'agent-behavior';
     if (tabParam === 'machines') return 'devices';
-    if (tabParam === 'system' || tabParam === 'tools' || tabParam === 'git-workspace')
-      return 'setup';
+    if (tabParam === 'git-workspace') return 'app-behavior';
+    if (tabParam === 'system' || tabParam === 'tools' || tabParam === 'setup') return 'storage';
   }
 
   function resolveTabFromUrl(tabParam: string | null, targetId: string): SettingsTab | null {
@@ -431,8 +432,6 @@
     switch (id) {
       case 'menu-bar-auto-hide':
         return isElectronPlatform() && !isMacPlatform();
-      case 'machine-rail':
-        return isElectronPlatform();
       case 'dock-lab':
         return isDockLabAvailable();
       case 'intent-apps':
@@ -477,9 +476,8 @@
     if (searching) untrack(resetContentScroll);
   });
   $effect(() => {
-    if (searchGroups.some((group) => group.hits.some((hit) => hit.section.id === 'hardware'))) {
-      untrack(() => (hardwareOpen = true));
-    }
+    const hits = searchGroups.flatMap((group) => group.hits.map((hit) => hit.section.id));
+    if (hits.includes('hardware')) untrack(() => (hardwareOpen = true));
   });
 
   function selectTab(tab: SettingsTab) {
@@ -548,9 +546,14 @@
   </div>
 {/snippet}
 
-{#snippet titledCard(id: string, title: string, body: Snippet)}
+{#snippet titledCard(id: string, title: string, body: Snippet, description?: string)}
   <div {id} data-highlight-id={id} use:highlightTarget>
-    <h2 class="type-title mb-3 text-foreground">{title}</h2>
+    {#if description}
+      <h2 class="type-title text-foreground">{title}</h2>
+      <p class="type-body mt-1 mb-4 text-muted-foreground">{description}</p>
+    {:else}
+      <h2 class="type-title mb-3 text-foreground">{title}</h2>
+    {/if}
     <div class="flex flex-col bg-card rounded-xl divide-y divide-border">
       <section data-slot="settings-section-body" class="px-6 py-4">{@render body()}</section>
     </div>
@@ -559,9 +562,9 @@
 
 {#snippet openInBody()}<OpenInAppsSettings />{/snippet}
 {#snippet languageBody()}<LanguageSettings />{/snippet}
-{#snippet sidebarIconsBody()}<SidebarIconsSettings />{/snippet}
 {#snippet agentBackendBody()}<AgentBackendSettings />{/snippet}
 {#snippet rtkBody()}<RtkSettings />{/snippet}
+{#snippet workspaceNavigationBody()}<WorkspaceNavigationSettings />{/snippet}
 
 <!-- Every searchable section; `show` picks the rows of sections that have them. -->
 {#snippet settingsSection(id: string, show: (row: string) => boolean)}
@@ -594,7 +597,11 @@
     </div>
   {:else if id === 'git-workspace'}
     <div id="git-workspace" data-highlight-id="git-workspace" use:highlightTarget>
-      <GitWorkspaceSettings bind:this={gitWorkspaceSettingsRef} />
+      <GitWorkspaceSettings part="machine" bind:this={gitWorkspaceSettingsRef} />
+    </div>
+  {:else if id === 'workspace-storage'}
+    <div id="workspace-storage" data-highlight-id="workspace-storage" use:highlightTarget>
+      <GitWorkspaceSettings part="storage" />
     </div>
   {:else if id === 'storage'}
     <div id="storage" data-highlight-id="storage" use:highlightTarget>
@@ -627,6 +634,8 @@
     </div>
   {:else if id === 'notifications'}
     <NotificationSettings />
+  {:else if id === 'share-update-statistics'}
+    <UpdateStatisticsSettingsSection />
   {:else if id === 'licenses'}
     <SettingsSection id="licenses" title={m.settings_licenses_title_label()}>
       <div class="px-6 py-4">
@@ -674,7 +683,12 @@
   {:else if id === 'tool-approvals'}
     <ToolApprovalsSettings />
   {:else if id === 'sidebar-icons'}
-    {@render titledCard('sidebar-icons', m.settings_sidebarIcons_label(), sidebarIconsBody)}
+    {@render titledCard(
+      'sidebar-icons',
+      m.settings_sidebarIcons_label(),
+      workspaceNavigationBody,
+      m.settings_sidebarIcons_description(),
+    )}
   {:else if id === 'dock-lab'}
     <div id="dock-lab" class="scroll-mt-20">
       <h2 class="type-title mb-3 text-foreground">
@@ -689,11 +703,7 @@
       <h2 class="type-title mb-3 text-foreground">
         {m.settings_section_voice()}
       </h2>
-      <div class="flex flex-col bg-card rounded-xl divide-y divide-border">
-        <section data-slot="settings-section-body" class="px-6 py-4">
-          <VoiceSettings />
-        </section>
-      </div>
+      <VoiceSettings />
     </div>
   {:else if id === 'autocomplete'}
     <AutocompleteSettings />

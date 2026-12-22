@@ -14,9 +14,8 @@
   export const preview = definePreview<Props>({
     id: 'voice-dictation-test',
     title: 'Voice settings: Test dictation',
-    defaultState: 'idle',
+    defaultState: 'starting',
     states: {
-      idle: { props: { state: { phase: 'idle' } } },
       starting: { props: { state: { phase: 'starting' } } },
       recording: { props: { state: { phase: 'idle' }, voice: 'speaking' } },
       'recording-silent': { props: { state: { phase: 'idle' }, voice: 'silent' } },
@@ -67,7 +66,6 @@
       'error-too-short': {
         props: { state: { phase: 'error', kind: 'too-short', requestId: REQUEST_ID } },
       },
-      'os-engine': { props: { engine: 'OS dictation', state: { phase: 'idle' } } },
     },
   });
 </script>
@@ -122,10 +120,6 @@
         engineLabel={engine}
         providerLabel={(provider) => (provider === 'fal' ? 'fal.ai' : engine)}
         elapsed={current.phase === 'recording' ? '0:06' : undefined}
-        onStart={() => (current = recordingState())}
-        onStop={() =>
-          (current = { phase: 'transcribing', requestId: REQUEST_ID, recordedMs: 6000 })}
-        onCancel={() => (current = { phase: 'idle' })}
       />
     </section>
   </div>
