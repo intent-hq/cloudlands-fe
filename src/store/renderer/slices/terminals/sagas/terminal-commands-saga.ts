@@ -7,6 +7,7 @@ import { selectWorkspaceActionContext } from '../../workspace/workspace-selector
 import { selectActiveTerminalIdForWorkspace } from '../terminals-selectors';
 import {
   closeActiveTerminalRequested,
+  closeTerminalRequested,
   createTerminalRequested,
   killRestoredTerminalRequested,
   removeTerminal,
@@ -47,6 +48,15 @@ function* closeActiveTerminalWorker(
   yield* call(disposeTerminal, terminalId, workspaceId);
 }
 
+function* closeTerminalWorker(
+  action: ReturnType<typeof closeTerminalRequested>,
+): SagaGenerator<void> {
+  const [workspaceId, terminalId] = action.payload;
+  if (!(yield* selectWorkspaceActionContext.effect(workspaceId))) return;
+  yield* put(removeTerminal(workspaceId, terminalId));
+  yield* call(disposeTerminal, terminalId, workspaceId);
+}
+
 function* killRestoredTerminalWorker(
   action: ReturnType<typeof killRestoredTerminalRequested>,
 ): SagaGenerator<void> {
@@ -66,5 +76,6 @@ function* killRestoredTerminalWorker(
 export function* terminalCommandsSaga(): SagaGenerator<void> {
   yield* takeEvery(createTerminalRequested, createTerminalWorker);
   yield* takeEvery(closeActiveTerminalRequested, closeActiveTerminalWorker);
+  yield* takeEvery(closeTerminalRequested, closeTerminalWorker);
   yield* takeEvery(killRestoredTerminalRequested, killRestoredTerminalWorker);
 }

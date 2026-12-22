@@ -45,6 +45,7 @@ import {
   updateTabBrowserUrl,
   updateTabFavicon,
   updateTabTitle,
+  terminalTabsRemoved,
 } from './panel-layout-slice';
 import { removeScript } from '../scripts/scripts-slice';
 import { removeTerminal } from '../terminals/terminals-slice';
@@ -71,6 +72,7 @@ export const TAB_REMOVAL_ACTIONS = [
   goForward,
   reconcileStaleAgentTabs,
   removeScript,
+  terminalTabsRemoved,
   clearPanelLayout,
 ];
 
