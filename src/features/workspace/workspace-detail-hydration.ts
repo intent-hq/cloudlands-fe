@@ -26,10 +26,14 @@ import {
   selectWorkspaceById,
   selectWorkspaceDetailHydrated,
 } from '$store/renderer/slices/workspace/workspace-selectors';
-import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
+import {
+  setWorkspaceEntity,
+  setWorkspacePullRequests,
+} from '$store/renderer/slices/workspace/workspace-slice';
 import { store as appStore } from '$store/renderer/store';
 
 const inFlightByWorkspace = new Map<string, Promise<Workspace | null>>();
+const inFlightPullRequestsByWorkspace = new Map<string, Promise<Workspace | undefined>>();
 
 /**
  * Read `workspace.get` for one workspace, single-flighted: concurrent callers
@@ -77,12 +81,14 @@ export function ensureWorkspaceDetail(workspaceId: string): Promise<Workspace | 
 }
 
 /**
- * Ensure the stored `pullRequests` pool is complete: fetches `workspace.get`
- * only while the row carries the capped list projection
- * (`pullRequestsTotal` above the stored count). Unlike
- * {@link ensureWorkspaceDetail} this ignores the detail-hydrated mark — the
- * authoritative `workspace.list` refresh re-caps the pool, so truncation is
- * the only reliable signal.
+ * Ensure the stored `pullRequests` pool is complete: fetches the paged full
+ * merged pool via `workspace.listPullRequests` (PROTOCOL §5.1) only while the
+ * stored row carries a capped projection (`pullRequestsTotal` above the stored
+ * count), falling back to `workspace.get` when an older daemon does not serve
+ * `workspace.listPullRequests`. Unlike {@link ensureWorkspaceDetail} this
+ * ignores the detail-hydrated mark — an authoritative `workspace.list` or
+ * `workspace.get` refresh re-caps the pool, so truncation is the only reliable
+ * signal.
  */
 export function ensureWorkspacePullRequestPool(
   workspaceId: string,
@@ -91,10 +97,32 @@ export function ensureWorkspacePullRequestPool(
   if (!isWorkspacePullRequestPoolTruncated(workspace)) {
     return Promise.resolve(workspace);
   }
-  return hydrateIntoStore(workspaceId);
+  const pending = inFlightPullRequestsByWorkspace.get(workspaceId);
+  if (pending) return pending;
+  const request = import('$lib/client')
+    .then(async ({ appClient }) => {
+      const listPullRequests = appClient.workspaces.listPullRequests;
+      if (typeof listPullRequests === 'function') {
+        const pullRequests = await listPullRequests.call(appClient.workspaces, workspaceId);
+        if (pullRequests !== null) {
+          appStore.dispatch(setWorkspacePullRequests(workspaceId, pullRequests));
+          return storedWorkspace(workspaceId);
+        }
+      }
+      return hydrateIntoStore(workspaceId);
+    })
+    .catch(() => storedWorkspace(workspaceId))
+    .finally(() => {
+      if (inFlightPullRequestsByWorkspace.get(workspaceId) === request) {
+        inFlightPullRequestsByWorkspace.delete(workspaceId);
+      }
+    });
+  inFlightPullRequestsByWorkspace.set(workspaceId, request);
+  return request;
 }
 
 /** Test-only: forget in-flight reads so isolated tests start clean. */
 export function __resetWorkspaceDetailHydrationForTesting(): void {
   inFlightByWorkspace.clear();
+  inFlightPullRequestsByWorkspace.clear();
 }

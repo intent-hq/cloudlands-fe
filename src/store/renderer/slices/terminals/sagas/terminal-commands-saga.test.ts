@@ -26,6 +26,7 @@ import {
 import {
   addTerminal,
   closeActiveTerminalRequested,
+  closeTerminalRequested,
   createTerminalRequested,
   killRestoredTerminalRequested,
   terminalsReducer,
@@ -124,6 +125,37 @@ describe('terminalCommandsSaga', () => {
     const { dispatched, send, task } = startSaga();
 
     send(closeActiveTerminalRequested('ws-empty'));
+    await settle();
+
+    expect(dispatched).toEqual([]);
+    expect(mocks.disposeTerminal).not.toHaveBeenCalled();
+    expect(task.isRunning()).toBe(true);
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('closes a named terminal that is not the active one', async () => {
+    const { dispatched, send, task, getState } = startSaga();
+    send(addTerminal('ws-1', 'term-a'));
+    send(addTerminal('ws-1', 'term-b'));
+
+    send(closeTerminalRequested('ws-1', 'term-a'));
+    await vi.waitFor(() => expect(mocks.disposeTerminal).toHaveBeenCalledTimes(1));
+
+    expect(dispatched).toEqual([{ type: 'terminals/removeTerminal', payload: ['ws-1', 'term-a'] }]);
+    expect(mocks.disposeTerminal).toHaveBeenCalledWith('term-a', 'ws-1');
+    expect(selectTerminalsForWorkspace.select(getState(), 'ws-1').map((t) => t.id)).toEqual([
+      'term-b',
+    ]);
+    task.cancel();
+    await task.toPromise();
+  });
+
+  it('drops closeTerminalRequested for a collaborator workspace', async () => {
+    const { dispatched, send, task } = startSaga('collaborator');
+    send(addTerminal('ws-1', 'term-a'));
+
+    send(closeTerminalRequested('ws-1', 'term-a'));
     await settle();
 
     expect(dispatched).toEqual([]);

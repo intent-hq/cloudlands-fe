@@ -2,6 +2,7 @@ import { expect, test } from '../../test/ct-test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import Harness from './__tests__/HostMembershipHarness.svelte';
+import { m } from '$shared/paraglide/messages.js';
 
 const owner = {
   principalId: 'owner',
@@ -61,9 +62,12 @@ for (const width of [390, 960]) {
     await page.setViewportSize({ width, height: 900 });
     await mount(Harness, { hooksConfig: { mockBackend } });
     await expect(page.getByText('Local owner', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: /^Actions for / })).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0);
-    const roster = page.getByRole('list', { name: 'Instance Users', exact: true });
+    const roster = page.getByRole('list', {
+      name: m.collaboration_host_members_title(),
+      exact: true,
+    });
     await expect(roster).toContainText('Sam');
     await expect(roster.getByRole('listitem')).toHaveCount(3);
     await expect(page.getByRole('list', { name: 'Open invites', exact: true })).toHaveCount(0);
@@ -71,11 +75,17 @@ for (const width of [390, 960]) {
     await expect(roster.getByText('Offline', { exact: true })).toBeVisible();
     await expect(roster.getByText(/Invited/)).toBeVisible();
     await expect(roster.locator('[data-presence-avatar]')).toHaveCount(3);
-    const copy = roster.getByRole('button', { name: 'Copy link', exact: true });
-    await copy.focus();
-    await expect(copy).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(roster.getByRole('button', { name: 'Revoke', exact: true })).toBeFocused();
+    const inviteActions = roster
+      .getByRole('listitem')
+      .filter({ hasText: 'Invited' })
+      .getByRole('button', { name: /^Actions for / });
+    await inviteActions.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menuitem', { name: 'Copy link', exact: true })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('menuitem', { name: 'Revoke', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
     if (process.env.COLLABORATION_CAPTURE_DIR) {
       await mkdir(process.env.COLLABORATION_CAPTURE_DIR, { recursive: true });
       for (const theme of ['light', 'dark']) {
@@ -90,7 +100,8 @@ for (const width of [390, 960]) {
       }
       await page.evaluate(() => document.documentElement.classList.remove('dark'));
     }
-    await expect(roster).toContainText('Host member · @sam · GitLab (forge.example:8443)');
+    await expect(roster).toContainText('Host member');
+    await expect(roster).not.toContainText('forge.example');
     await expect(roster).not.toContainText('gitlab@');
     await expect(roster).not.toContainText('42');
     await expect(page.getByRole('textbox', { name: 'Account username' })).toHaveCount(0);
@@ -101,7 +112,10 @@ for (const width of [390, 960]) {
     await page.keyboard.press('Tab');
     await expect(page.getByRole('checkbox')).toBeFocused();
     await page.keyboard.press('Space');
-    const dialog = page.getByRole('dialog', { name: 'Invite to this instance', exact: true });
+    const dialog = page.getByRole('dialog', {
+      name: m.collaboration_host_inviteDialog_title(),
+      exact: true,
+    });
     await expect(dialog).toBeVisible();
     await expect(account).toHaveValue('sam');
     await expect(dialog).toContainText('current and future workspaces');
@@ -165,7 +179,10 @@ test('an invitation stays inside the dialog during create and copy, with no dupl
     },
   });
   await page.getByRole('button', { name: 'Invite user', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Invite to this instance', exact: true });
+  const dialog = page.getByRole('dialog', {
+    name: m.collaboration_host_inviteDialog_title(),
+    exact: true,
+  });
   await dialog.getByRole('textbox', { name: 'Account username' }).fill('sam');
   await expect(dialog.getByRole('button', { name: 'Create invite link' })).toBeDisabled();
   await dialog.getByRole('checkbox').check();
@@ -176,7 +193,9 @@ test('an invitation stays inside the dialog during create and copy, with no dupl
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(url);
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('list', { name: 'Instance Users' })).toContainText('@sam');
+  await expect(
+    page.getByRole('list', { name: m.collaboration_host_members_title() }),
+  ).toContainText('@sam');
 });
 
 for (const [action, width] of [
@@ -214,7 +233,16 @@ for (const [action, width] of [
         },
       },
     });
-    await page.getByRole('button', { name: action, exact: true }).click();
+    const row = page
+      .getByRole('list', { name: m.collaboration_host_members_title() })
+      .getByRole('listitem')
+      .filter({ hasText: action === 'Remove' ? 'Host member' : 'Invited' });
+    if (action === 'Remove') {
+      await row.getByRole('button', { name: action, exact: true }).click();
+    } else {
+      await row.getByRole('button', { name: /^Actions for / }).click();
+      await page.getByRole('menuitem', { name: action, exact: true }).click();
+    }
     const dialog = page.getByRole('dialog');
     const confirm = dialog.getByRole('button', { name: action, exact: true });
     await expect(confirm).toBeEnabled();

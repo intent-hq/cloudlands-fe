@@ -2,13 +2,14 @@
 name: settings-copy
 description: >-
   Write or edit Settings page copy: one-sentence row descriptions, extra detail
-  behind an info tooltip, no em dashes, no filler. Use when adding or changing a
-  setting's label, description or note.
+  behind an info tooltip, no em dashes, no filler, plain error messages. Use when
+  adding or changing a setting's label, description or note, or an error message.
 triggers:
   - settings copy
   - setting description
   - settings explanation
   - add a setting
+  - error message copy
 ---
 
 # Settings Copy
@@ -40,6 +41,21 @@ sentence of explanation. Anything else goes behind an info tooltip or is cut.
 
 Confirm dialogs, error toasts and multi-step sign-in flows may use more than one
 sentence; keep them short anyway.
+
+## Error messages
+
+These apply to every error the user sees: toasts, inline errors, banners and
+dialogs.
+
+1. **No internal names.** Write "Intent" or the machine's name, never
+   "intentd", "daemon", "sidecar", "backend" or "protocol".
+2. **No codes.** Drop HTTP status codes, internal version labels and setting
+   names. Keep one only when the user must act on it, for example the name of
+   a setting they have to change.
+3. **Lead with what is wrong.** State the problem first, then one short fix:
+   "Your version of Intent is too old. Update it to continue."
+4. **Plain words.** Write "Your version" instead of "Installed", and "too old"
+   instead of "older than the required".
 
 ## Info tooltip
 

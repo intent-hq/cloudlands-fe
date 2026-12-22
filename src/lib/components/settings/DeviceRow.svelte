@@ -436,7 +436,7 @@
     if (canSwitchTo && onRequestTransferTo && !device.displayOnly) {
       items.push({
         id: 'transferMachines',
-        label: m.machineTransfer_rowAction_label(),
+        label: m.machineTransfer_start_label(),
         icon: faArrowRightArrowLeft,
       });
     }

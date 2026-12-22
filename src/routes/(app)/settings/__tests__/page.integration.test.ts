@@ -123,8 +123,11 @@ vi.mock('$lib/components/settings/NotificationSettings.svelte', async () => ({
 vi.mock('$lib/components/settings/RtkSettings.svelte', async () => ({
   default: (await import('$lib/components/chat/__tests__/mocks/SlotOnly.svelte')).default,
 }));
-// Performance-tab fixture carrier.
 vi.mock('$lib/components/settings/AgentBackendSettings.svelte', async () => ({
+  default: (await import('$lib/components/chat/__tests__/mocks/SlotOnly.svelte')).default,
+}));
+// Performance-tab fixture carrier.
+vi.mock('$features/settings/sections/AnimationsSettingsSection.svelte', async () => ({
   default: (await import('./mocks/SettingsStateFixture.svelte')).default,
 }));
 
@@ -496,7 +499,7 @@ describe('settings tab route and focus behavior', () => {
         'page',
       ),
     );
-    expect(document.querySelector('#agent-backend')).toBeNull();
+    expect(document.querySelector('#agent-backend')).not.toBeNull();
     expect(document.querySelector('#reset')).not.toBeNull();
     expect(document.querySelector('#data')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Import Legacy Workspaces' })).toBeNull();
@@ -512,13 +515,13 @@ describe('settings tab route and focus behavior', () => {
   });
 
   it('renders route content through the integrated settings page and sidebar', async () => {
-    const { container } = renderSettings('/settings?tab=setup');
+    const { container } = renderSettings('/settings?tab=app-behavior');
     const settingsPage = container.querySelector('[data-slot="settings-page"]');
 
     expect(settingsPage).not.toBeNull();
     expect(settingsPage?.querySelector('[data-settings-git-workspace]')).not.toBeNull();
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Workspaces' }).getAttribute('aria-current')).toBe(
+      expect(screen.getByRole('button', { name: 'General' }).getAttribute('aria-current')).toBe(
         'page',
       ),
     );
@@ -528,9 +531,9 @@ describe('settings tab route and focus behavior', () => {
   it.each([
     ['accounts', 'Providers', 'page'],
     ['agents', 'Instructions', 'page'],
-    ['setup', 'Workspaces', 'page'],
-    ['tools', 'Workspaces', 'page'],
-    ['git-workspace', 'Workspaces', 'page'],
+    ['setup', 'Storage', 'page'],
+    ['tools', 'Storage', 'page'],
+    ['git-workspace', 'General', 'page'],
     ['fonts-colors', 'Appearance', 'page'],
     ['notifications', 'General', 'page'],
     ['general', 'Appearance', 'page'],
@@ -589,17 +592,25 @@ describe('settings tab route and focus behavior', () => {
     expect(new URL(window.location.href).searchParams.get('tab')).toBe('mobile');
   });
 
-  it('renders Agent Backend only on Performance while the legacy Tools tab resolves to Setup', async () => {
+  it('renders Agent Backend only on Advanced while the legacy Tools tab resolves to Storage', async () => {
+    const advanced = renderSettings('/settings?tab=advanced');
+    await waitFor(() => expect(advanced.container.querySelector('#agent-backend')).not.toBeNull());
+
+    cleanup();
+
     const performance = renderSettings('/settings?tab=performance');
     await waitFor(() =>
-      expect(performance.container.querySelector('#agent-backend')).not.toBeNull(),
+      expect(screen.getByRole('button', { name: 'Performance' }).getAttribute('aria-current')).toBe(
+        'page',
+      ),
     );
+    expect(performance.container.querySelector('#agent-backend')).toBeNull();
 
     cleanup();
 
     const tools = renderSettings('/settings?tab=tools');
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Workspaces' }).getAttribute('aria-current')).toBe(
+      expect(screen.getByRole('button', { name: 'Storage' }).getAttribute('aria-current')).toBe(
         'page',
       ),
     );
@@ -610,13 +621,13 @@ describe('settings tab route and focus behavior', () => {
     ['/settings#agent-backend'],
     // Legacy deep link from when the section lived on Tools.
     ['/settings?tab=setup#agent-backend'],
-    // Legacy deep link from when the section lived on Advanced.
-    ['/settings?tab=advanced#agent-backend'],
-  ])('routes %s to the Performance tab that now renders the section', async (url) => {
+    // Legacy deep link from when the section lived on Performance.
+    ['/settings?tab=performance#agent-backend'],
+  ])('routes %s to the Advanced tab that now renders the section', async (url) => {
     renderSettings(url);
 
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Performance' }).getAttribute('aria-current')).toBe(
+      expect(screen.getByRole('button', { name: 'Advanced' }).getAttribute('aria-current')).toBe(
         'page',
       ),
     );

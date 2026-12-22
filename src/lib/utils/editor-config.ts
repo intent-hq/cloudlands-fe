@@ -1087,6 +1087,7 @@ export function createEditorConfig(options: EditorConfigOptions): EditorOptions 
         role: 'textbox',
         'aria-multiline': 'true',
         'aria-label': ariaLabel,
+        'data-lightbox-gallery': '',
         class:
           'tiptap-editor h-full !outline-none focus:!outline-none border-none prose prose-sm dark:prose-invert max-w-none',
       },

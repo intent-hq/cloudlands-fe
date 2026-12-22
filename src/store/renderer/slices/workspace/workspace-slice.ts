@@ -192,6 +192,15 @@ export const workspacePullRequestsRefreshed = createAction<[wsId: string, served
   'workspace/pullRequestsRefreshed',
 );
 
+/**
+ * Replace the stored `pullRequests` pool with the complete merged list fetched
+ * from `workspace.listPullRequests` (PROTOCOL §5.1) and clear
+ * `pullRequestsTotal`. No-op for unknown or pending-deletion rows.
+ */
+export const setWorkspacePullRequests = createAction<
+  [wsId: string, pullRequests: NonNullable<Workspace['pullRequests']>]
+>('workspace/setWorkspacePullRequests');
+
 export const bulkUpdateWorkspaceEntities = createAction<
   [actions: ReturnType<typeof updateWorkspaceEntity>[]]
 >('workspace/bulkUpdateWorkspaceEntities');
@@ -352,10 +361,15 @@ function mergeWorkspaceEnrichment(
   }
 
   if (mode === 'detail') {
+    const pullRequestsTotal =
+      normalized.pullRequestsTotal !== undefined &&
+      normalized.pullRequestsTotal > (normalized.pullRequests?.length ?? 0)
+        ? normalized.pullRequestsTotal
+        : undefined;
     return {
       ...normalized,
       agentSummary: normalized.agentSummary ?? existing.agentSummary,
-      pullRequestsTotal: undefined,
+      pullRequestsTotal,
     };
   }
 
@@ -755,14 +769,31 @@ workspaceReducer.with(workspacePullRequestsRefreshed, (state, { payload: [wsId, 
   if (state.pendingDeletions[wsId]) return state;
   const existing = getWorkspaceById(state.workspaces, wsId);
   if (!existing) return state;
+  const pullRequestsTotal =
+    served.pullRequestsTotal !== undefined &&
+    served.pullRequestsTotal > (served.pullRequests?.length ?? 0)
+      ? served.pullRequestsTotal
+      : undefined;
   const updated: Workspace = {
     ...existing,
     pullRequests: served.pullRequests,
-    pullRequestsTotal: undefined,
+    pullRequestsTotal,
     activePullRequest: served.activePullRequest,
     prNumber: served.prNumber,
     prStatus: served.prStatus,
     prUrl: served.prUrl,
+  };
+  if (shallowEqual(existing, updated)) return state;
+  return { ...state, workspaces: updateItem(state.workspaces, updated) };
+});
+workspaceReducer.with(setWorkspacePullRequests, (state, { payload: [wsId, pullRequests] }) => {
+  if (state.pendingDeletions[wsId]) return state;
+  const existing = getWorkspaceById(state.workspaces, wsId);
+  if (!existing) return state;
+  const updated: Workspace = {
+    ...existing,
+    pullRequests: pullRequests.length > 0 ? pullRequests : undefined,
+    pullRequestsTotal: undefined,
   };
   if (shallowEqual(existing, updated)) return state;
   return { ...state, workspaces: updateItem(state.workspaces, updated) };

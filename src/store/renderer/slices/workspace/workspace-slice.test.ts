@@ -34,6 +34,7 @@ import {
   setWorkspaceError,
   setWorkspaceHasLoaded,
   setWorkspaceLoading,
+  setWorkspacePullRequests,
   updateWorkspaceEntity,
   workspaceReducer,
 } from './workspace-slice';
@@ -1035,6 +1036,32 @@ describe('workspace selectors', () => {
         makeWorkspace({ id: 'ws-1', pullRequests: [pr], pullRequestsTotal: 3 }),
       ),
     ).toBe(true);
+  });
+
+  it('detail reads preserve pullRequestsTotal when workspace.get itself is capped', () => {
+    const wsId = 'ws-1' as WorkspaceId;
+    const pr = makePullRequest();
+    const seeded = workspaceReducer(
+      initialState,
+      replaceWorkspaceList([makeWorkspace({ id: wsId })]),
+    );
+    const afterCappedGet = workspaceReducer(
+      seeded,
+      setWorkspaceEntity(makeWorkspace({ id: wsId, pullRequests: [pr], pullRequestsTotal: 10 }), {
+        detailRead: true,
+      }),
+    );
+    expect(
+      selectWorkspaceById.select(stateWith(afterCappedGet) as any, wsId)?.pullRequestsTotal,
+    ).toBe(10);
+
+    const completed = workspaceReducer(afterCappedGet, setWorkspacePullRequests(wsId, [pr]));
+    expect(
+      selectWorkspaceById.select(stateWith(completed) as any, wsId)?.pullRequestsTotal,
+    ).toBeUndefined();
+    expect(
+      selectWorkspaceById.select(stateWith(completed) as any, wsId)?.pullRequests,
+    ).toHaveLength(1);
   });
 
   it('exposes workspace request-state selectors', () => {

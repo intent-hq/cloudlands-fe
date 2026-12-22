@@ -190,7 +190,11 @@
    * backend, which currently sees it as disconnected: the row keeps its
    * "Available to" badge and shows the providers its own daemon reports.
    */
-  function setupPlatforms(disabled: Record<string, string[]> = {}, localAvailable = false) {
+  function setupPlatforms(
+    disabled: Record<string, string[]> = {},
+    localAvailable = false,
+    machineTransfer = false,
+  ) {
     const stop = setup();
     const enabledOnly = (connection: ConnectionRecord): ConnectionRecord =>
       connection.providers && disabled[connection.id]
@@ -268,6 +272,7 @@
     appStore.dispatch(
       remoteMachinesLoaded({
         supported: true,
+        machineTransfer,
         localFingerprint: localAvailable ? 'FP:local' : null,
         executorBackends: [],
         machines: [
@@ -363,6 +368,14 @@
           }),
       },
       'platforms-local-available': { props: {}, setup: () => setupPlatforms({}, true) },
+      transfer: {
+        props: {},
+        setup: () => {
+          const stop = setupPlatforms({}, false, true);
+          admitLegacyPrincipal();
+          return stop;
+        },
+      },
       'multiplayer-enabled': { props: {}, setup: () => setup(false, true) },
       'local-expanded': { props: { expanded: true }, setup: () => setup() },
       'remote-window': { props: {}, setup: () => setup(true) },
@@ -375,6 +388,11 @@
       'remote-access-disabled': { props: { accessEnabled: false }, setup: () => setup(true) },
       'access-disabled': { props: { accessEnabled: false }, setup: () => setup() },
       mobile: { props: { mobilePage: true }, setup: () => setup() },
+      'mobile-advanced': { props: { mobilePage: true, advanced: true }, setup: () => setup() },
+      'mobile-advanced-disabled': {
+        props: { mobilePage: true, advanced: true, accessEnabled: false },
+        setup: () => setup(),
+      },
       'mobile-disabled': {
         props: { mobilePage: true, accessEnabled: false },
         setup: () => setup(),
@@ -396,11 +414,13 @@
     expanded = false,
     accessEnabled = true,
     mobilePage = false,
+    advanced = false,
     editedMachine,
   }: {
     expanded?: boolean;
     accessEnabled?: boolean;
     mobilePage?: boolean;
+    advanced?: boolean;
     editedMachine?: string;
   } = $props();
   const previous = {
@@ -456,7 +476,7 @@
 </script>
 
 <div class="bg-background p-4">
-  {#if mobilePage}<MobileSettings />
+  {#if mobilePage}<MobileSettings initialAdvancedOpen={advanced} />
   {:else}<DevicesSettings
       initialEditedMachine={editedMachine ?? (expanded ? 'local' : undefined)}
     />{/if}

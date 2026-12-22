@@ -57,7 +57,8 @@ const SETTINGS_PAGES = {
     get label() {
       return m.settings_sidebar_appBehavior_label();
     },
-    searchText: 'general app behavior notifications updates licenses open in github links',
+    searchText:
+      'general app behavior notifications updates licenses open in github links git shell terminal',
   },
   performance: {
     get label() {
@@ -78,17 +79,12 @@ const SETTINGS_PAGES = {
     },
     searchText: 'passkeys webauthn security keys browser sign in device pin',
   },
-  setup: {
-    get label() {
-      return m.settings_sidebar_setup_label();
-    },
-    searchText: 'workspace setup git shell terminal',
-  },
   storage: {
     get label() {
       return m.settings_sidebar_storage_label();
     },
-    searchText: 'storage disk space cleanup cache build artifacts temporary workspaces',
+    searchText:
+      'storage disk space cleanup cache build artifacts temporary workspaces archiving worktrees',
   },
   advanced: {
     get label() {

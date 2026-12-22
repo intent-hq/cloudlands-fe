@@ -11,6 +11,7 @@ import {
   classifyTranscriptionError,
   errorDetail,
   transcribeWithSelectedEngine,
+  type TranscribeCallOptions,
   type TranscriptionErrorKind,
 } from '$features/hardware-console/voice/transcription-service';
 import { PTT_MIN_RECORDING_MS } from '$features/hardware-console/voice/ptt-controller';
@@ -104,7 +105,12 @@ export function createDictationTest(deps: DictationTestDeps) {
     if (!disposed) deps.onState(next);
   }
 
-  async function finish(attempt: number, result: VoiceRecordingResult, requestId: string) {
+  async function finish(
+    attempt: number,
+    result: VoiceRecordingResult,
+    requestId: string,
+    engine: TranscribeCallOptions['engine'],
+  ) {
     if (attempt !== generation) return;
     recorder = null;
     if (result.durationMs < PTT_MIN_RECORDING_MS) {
@@ -123,6 +129,7 @@ export function createDictationTest(deps: DictationTestDeps) {
       const transcript = await transcribe(result.blob, result.mimeType, undefined, undefined, {
         requestId,
         attempt: 1,
+        engine,
       });
       if (attempt !== generation) return;
       const text = typeof transcript.text === 'string' ? transcript.text.trim() : '';
@@ -155,7 +162,8 @@ export function createDictationTest(deps: DictationTestDeps) {
     }
   }
 
-  function start() {
+  /** Record and transcribe; `engine` tests one provider instead of the selected one. */
+  function start(engine?: TranscribeCallOptions['engine']) {
     if (
       disposed ||
       state.phase === 'starting' ||
@@ -187,7 +195,7 @@ export function createDictationTest(deps: DictationTestDeps) {
           silent: peak < SILENT_INPUT_LEVEL && now() - startedAt >= SILENT_INPUT_AFTER_MS,
         });
       },
-      onFinished: (result) => void finish(attempt, result, next.requestId),
+      onFinished: (result) => void finish(attempt, result, next.requestId, engine),
       onError: (error) => {
         if (attempt !== generation) return;
         recorder = null;
