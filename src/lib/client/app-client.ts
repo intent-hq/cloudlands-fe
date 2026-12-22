@@ -578,6 +578,14 @@ export interface WorkspacesClient {
    */
   getTokenUsage(workspaceId: string): Promise<TokenUsage | null>;
   /**
+   * `workspace.listPullRequests` (PROTOCOL §5.1): paged full merged PR pool
+   * (workspace + secondary git roots + non-cancelled PR monitors, unslimmed
+   * detail entries). Collects all pages via `nextToken`. Returns `null` when
+   * the daemon predates the method (-32601 METHOD_NOT_FOUND) so callers can
+   * fall back to `workspace.get`.
+   */
+  listPullRequests(workspaceId: string): Promise<PullRequestInfo[] | null>;
+  /**
    * `workspace.diskUsage` (PROTOCOL §5.1): on-demand cached footprint of the
    * workspace's daemon-managed directory — `{ diskUsage?, refreshing }`.
    * Never populated on list/get rows (monorepo#1396); clients fetch it here

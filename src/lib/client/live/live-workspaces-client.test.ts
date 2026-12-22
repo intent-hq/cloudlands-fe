@@ -1490,6 +1490,70 @@ describe('LiveWorkspacesClient.getTokenUsage (PROTOCOL §5.23, fake transport)',
   });
 });
 
+describe('LiveWorkspacesClient.listPullRequests (PROTOCOL §5.1, fake transport)', () => {
+  afterEach(() => vi.clearAllMocks());
+
+  it('collects all pages via nextToken and returns the merged pull requests', async () => {
+    const pr1 = {
+      id: '1',
+      number: 1,
+      url: 'https://github.com/intent-hq/intent/pull/1',
+      title: 'PR 1',
+      status: 'open',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+    const pr2 = {
+      id: '2',
+      number: 2,
+      url: 'https://github.com/intent-hq/intent/pull/2',
+      title: 'PR 2',
+      status: 'merged',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:01:00Z',
+    };
+    mockedRequest
+      .mockResolvedValueOnce({ pullRequests: [pr1], total: 2, nextToken: 'tok-1' })
+      .mockResolvedValueOnce({ pullRequests: [pr2], total: 2, nextToken: null });
+    const client = new LiveWorkspacesClient();
+
+    expect(await client.listPullRequests('ws-abc')).toEqual([pr1, pr2]);
+    expect(mockedRequest).toHaveBeenNthCalledWith(1, 'workspace.listPullRequests', {
+      workspaceId: 'ws-abc',
+    });
+    expect(mockedRequest).toHaveBeenNthCalledWith(2, 'workspace.listPullRequests', {
+      workspaceId: 'ws-abc',
+      nextToken: 'tok-1',
+    });
+  });
+
+  it('returns null when an older daemon rejects with -32601 METHOD_NOT_FOUND', async () => {
+    mockedRequest.mockRejectedValueOnce(
+      new BackendError({
+        code: 'METHOD_NOT_FOUND',
+        message: 'Method not found',
+        rpcCode: -32601,
+      }),
+    );
+    const client = new LiveWorkspacesClient();
+
+    expect(await client.listPullRequests('ws-abc')).toBeNull();
+  });
+
+  it('propagates non-METHOD_NOT_FOUND errors', async () => {
+    mockedRequest.mockRejectedValueOnce(
+      new BackendError({
+        code: 'NOT_FOUND',
+        message: 'Workspace not found',
+        rpcCode: -32602,
+      }),
+    );
+    const client = new LiveWorkspacesClient();
+
+    await expect(client.listPullRequests('ws-abc')).rejects.toThrow('Workspace not found');
+  });
+});
+
 describe('LiveWorkspacesClient.diskUsage (PROTOCOL §5.1, fake transport)', () => {
   afterEach(() => vi.clearAllMocks());
 
