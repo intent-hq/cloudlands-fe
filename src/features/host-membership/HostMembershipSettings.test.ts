@@ -130,9 +130,7 @@ it('keeps the owner non-removable and rejects an old removal confirmation after 
       1,
     ),
   );
-  await waitFor(() =>
-    expect(screen.getAllByRole('button', { name: /^Actions for / })).toHaveLength(1),
-  );
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(1));
   await clickRowAction(screen.getByTestId('host-membership-settings'), 'Remove');
   const dialog = await screen.findByRole('dialog');
   expect(dialog.textContent).toContain('Sam');

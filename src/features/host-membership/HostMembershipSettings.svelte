@@ -246,7 +246,7 @@
           </p>{/snippet}
         {#snippet row({ item: row })}
           <ListRow
-            class="flex-wrap px-4 sm:px-5 [&_[data-slot=list-row-title]]:whitespace-normal [&_[data-slot=list-row-title]]:break-words [&_[data-slot=list-row-trailing]]:basis-full sm:[&_[data-slot=list-row-trailing]]:basis-auto"
+            class="px-4 sm:px-5 [&_[data-slot=list-row-title]]:whitespace-normal [&_[data-slot=list-row-title]]:break-words"
           >
             {#snippet leading()}
               <span aria-hidden="true">
@@ -299,10 +299,9 @@
               {@const actions = rowActions(row)}
               {#if actions.length > 0}
                 <RowActions
-                  alwaysVisible
                   {actions}
                   onAction={(id) => handleRowAction(row, id)}
-                  visibleCount={0}
+                  visibleCount={actions.length > 1 ? 0 : 1}
                   overflowLabel={m.settings_devices_actionsFor_ariaLabel({ name: rowLabel(row) })}
                 />
               {/if}

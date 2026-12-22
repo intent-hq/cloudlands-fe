@@ -411,14 +411,16 @@
                 {#each session.workspaces as workspace (workspace.id)}
                   {@const key = `${session.id}:${workspace.id}`}
                   <li
-                    class="flex items-center justify-between gap-3 py-1.5"
+                    class="group/workspace-row flex items-center justify-between gap-3 py-1.5"
                     data-workspace-id={workspace.id}
                   >
                     <p class="min-w-0 truncate type-body text-foreground">
                       {workspaceLabel(workspace)}
                     </p>
+                    <!-- Its own reveal group: the enclosing session is also a collection row. -->
                     <RowActions
                       alwaysVisible
+                      class="opacity-0 group-focus-within/workspace-row:opacity-100 group-hover/workspace-row:opacity-100"
                       actions={[
                         {
                           id: 'leave',
@@ -434,7 +436,6 @@
                         },
                       ]}
                       onAction={() => requestLeaveWorkspace(session, workspace)}
-                      visibleCount={0}
                       overflowLabel={m.settings_devices_actionsFor_ariaLabel({
                         name: workspaceLabel(workspace),
                       })}

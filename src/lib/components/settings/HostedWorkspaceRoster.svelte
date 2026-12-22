@@ -139,7 +139,7 @@
   data-testid="hosted-workspace-roster"
   data-workspace-id={workspace.id}
 >
-  <div class="flex items-center justify-between gap-3">
+  <div class="group/collection-row flex items-center justify-between gap-3">
     <div class="min-w-0">
       <h3 class="min-w-0 break-words type-body font-medium text-foreground">{workspace.title}</h3>
       {#if summary}
@@ -147,10 +147,10 @@
       {/if}
     </div>
     {#if workspaceActions.length > 0}<RowActions
-        alwaysVisible
+        alwaysVisible={workspaceActions.length > 1}
         actions={workspaceActions}
         onAction={handleWorkspaceAction}
-        visibleCount={0}
+        visibleCount={workspaceActions.length > 1 ? 0 : 1}
         overflowLabel={m.settings_devices_actionsFor_ariaLabel({ name: workspace.title })}
       />{/if}
   </div>
@@ -202,7 +202,6 @@
             </div>
           </div>
           <RowActions
-            alwaysVisible
             actions={[
               {
                 id: 'remove',
@@ -215,7 +214,6 @@
               },
             ]}
             onAction={() => requestRemove(member)}
-            visibleCount={0}
             overflowLabel={m.settings_devices_actionsFor_ariaLabel({ name: memberLabel(member) })}
           />
         </div>

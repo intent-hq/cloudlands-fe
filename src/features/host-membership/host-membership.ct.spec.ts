@@ -62,7 +62,7 @@ for (const width of [390, 960]) {
     await page.setViewportSize({ width, height: 900 });
     await mount(Harness, { hooksConfig: { mockBackend } });
     await expect(page.getByText('Local owner', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Actions for / })).toHaveCount(2);
+    await expect(page.getByRole('button', { name: /^Actions for / })).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0);
     const roster = page.getByRole('list', {
       name: m.collaboration_host_members_title(),
@@ -233,13 +233,16 @@ for (const [action, width] of [
         },
       },
     });
-    await page
+    const row = page
       .getByRole('list', { name: m.collaboration_host_members_title() })
       .getByRole('listitem')
-      .filter({ hasText: action === 'Remove' ? 'Host member' : 'Invited' })
-      .getByRole('button', { name: /^Actions for / })
-      .click();
-    await page.getByRole('menuitem', { name: action, exact: true }).click();
+      .filter({ hasText: action === 'Remove' ? 'Host member' : 'Invited' });
+    if (action === 'Remove') {
+      await row.getByRole('button', { name: action, exact: true }).click();
+    } else {
+      await row.getByRole('button', { name: /^Actions for / }).click();
+      await page.getByRole('menuitem', { name: action, exact: true }).click();
+    }
     const dialog = page.getByRole('dialog');
     const confirm = dialog.getByRole('button', { name: action, exact: true });
     await expect(confirm).toBeEnabled();

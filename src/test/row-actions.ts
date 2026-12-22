@@ -2,10 +2,19 @@ import { fireEvent, waitFor, within } from '@testing-library/svelte';
 import { waitForClosingLayers, waitForLayerExit } from './layer-exit';
 
 /**
- * Unit-test (jsdom) helpers for a row's `RowActions` "…" menu. A row region may hold
- * several menus (a shared workspace and its guests), so each trigger in `row` is opened
- * in turn until one offers `name`.
+ * Unit-test (jsdom) helpers for a row's `RowActions`: a lone action is a button on the
+ * row, several share a "…" menu. A row region may hold several of them (a shared
+ * workspace and its guests), so an inline button named `name` wins, then each menu in
+ * `row` is opened in turn until one offers it.
  */
+
+function inlineRowAction(row: HTMLElement, name: string | RegExp): HTMLButtonElement | null {
+  return (
+    within(row)
+      .queryAllByRole<HTMLButtonElement>('button', { name })
+      .find((button) => button.closest('[data-slot="row-actions"]')) ?? null
+  );
+}
 
 function menuTriggers(row: HTMLElement): HTMLElement[] {
   return within(row)
@@ -44,15 +53,23 @@ function isRowActionDisabled(item: HTMLElement): boolean {
   return item.getAttribute('aria-disabled') === 'true' || item.hasAttribute('data-disabled');
 }
 
-/** Pick `name` from `row`'s actions menu and wait for the menu to close. */
+/** Run `row`'s action `name`, waiting for its menu to close if it has one. */
 export async function clickRowAction(row: HTMLElement, name: string | RegExp): Promise<void> {
+  const inline = inlineRowAction(row, name);
+  if (inline) {
+    await waitForClosingLayers();
+    await fireEvent.click(inline);
+    return;
+  }
   const item = await openRowAction(row, name);
   await fireEvent.click(item);
   await waitForLayerExit(item);
 }
 
-/** Read whether `name` is disabled in `row`'s actions menu, then close the menu. */
+/** Read whether `row`'s action `name` is disabled, leaving any menu closed. */
 export async function rowActionDisabled(row: HTMLElement, name: string | RegExp): Promise<boolean> {
+  const inline = inlineRowAction(row, name);
+  if (inline) return inline.disabled;
   const item = await openRowAction(row, name);
   const disabled = isRowActionDisabled(item);
   await fireEvent.keyDown(item, { key: 'Escape' });
@@ -60,7 +77,7 @@ export async function rowActionDisabled(row: HTMLElement, name: string | RegExp)
   return disabled;
 }
 
-/** Whether any of `row`'s actions menus offers `name`; leaves every menu closed. */
+/** Whether `row` offers the action `name`; leaves every menu closed. */
 export async function hasRowAction(row: HTMLElement, name: string | RegExp): Promise<boolean> {
   try {
     await rowActionDisabled(row, name);
