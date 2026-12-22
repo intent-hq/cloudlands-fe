@@ -60,6 +60,7 @@
     active = true,
     mobileOnly = false,
     initialAdvancedOpen = false,
+    beforeAdvanced,
   }: {
     expanded?: boolean;
     children?: Snippet;
@@ -68,6 +69,8 @@
     mobileOnly?: boolean;
     /** Previews: open Advanced on mount. */
     initialAdvancedOpen?: boolean;
+    /** Sections shown between mobile pairing and Advanced, which stays last. */
+    beforeAdvanced?: Snippet;
   } = $props();
 
   const activeConnectionId$ = selectCurrentConnectionId();
@@ -691,8 +694,9 @@
   {/if}
 {/snippet}
 
-<div class="space-y-5">
+<div class="space-y-6">
   {@render mobilePairing()}
+  {@render beforeAdvanced?.()}
   {#if active && !mobileOnly}
     {@render connectionSettings()}
   {/if}

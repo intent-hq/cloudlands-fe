@@ -19,8 +19,11 @@
       <WebSocketApiSettings
         mobileOnly={$connectionId$ !== LOCAL_CONNECTION_ID}
         {initialAdvancedOpen}
-      />
-      <PushNotificationSettings />
+      >
+        {#snippet beforeAdvanced()}
+          <PushNotificationSettings />
+        {/snippet}
+      </WebSocketApiSettings>
     {/if}
   </div>
 {/key}

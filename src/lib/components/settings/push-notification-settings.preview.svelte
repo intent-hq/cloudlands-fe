@@ -146,7 +146,12 @@
   class="w-full min-w-0 space-y-6 bg-background p-6 text-foreground"
   data-testid="push-notification-settings"
 >
-  {#if initial === 'page'}<WebSocketApiSettings />{/if}
-  <PushNotificationSettings />
+  {#if initial === 'page'}
+    <WebSocketApiSettings>
+      {#snippet beforeAdvanced()}<PushNotificationSettings />{/snippet}
+    </WebSocketApiSettings>
+  {:else}
+    <PushNotificationSettings />
+  {/if}
   <output data-testid="settings-writes" class="sr-only">{JSON.stringify(writes)}</output>
 </div>
