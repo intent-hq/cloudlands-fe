@@ -2888,8 +2888,6 @@
   "sessionImport_picker_note_description": "세션이 기록과 함께 첫 번째 에이전트가 됩니다. 폴더의 커밋되지 않은 변경 사항은 복사되지 않습니다.",
   "settings_push_description": "Intent Mobile이 백그라운드에 있어도 실시간 현황을 받습니다.",
   "settings_push_label": "백그라운드 업데이트",
-  "settings_push_notLinked": "아직 연결된 휴대폰이 없습니다. iPhone의 Intent 앱에서 실시간 현황을 켜세요.",
-  "settings_push_paused": "지금은 보내지 않고 있습니다. Intent가 계속 다시 시도합니다.",
   "settings_push_saveError": "푸시 설정을 저장하지 못했습니다.",
   "settings_push_statusError": "푸시 상태를 읽지 못했습니다.",
   "workspace_compactInitializer_progressBaseRefreshGeneric_label": "기본 브랜치 업데이트 중…",

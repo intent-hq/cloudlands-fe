@@ -2887,8 +2887,6 @@
   "sessionImport_picker_note_description": "The session becomes the first agent, with its history. Uncommitted changes in its folder are not copied.",
   "settings_push_description": "Receive Live Activities even when Intent Mobile is in the background.",
   "settings_push_label": "Background updates",
-  "settings_push_notLinked": "No phone linked yet. Turn on Live Activities in the Intent app on your iPhone.",
-  "settings_push_paused": "Not sending right now. Intent will keep retrying.",
   "settings_push_saveError": "Couldn't save the push setting.",
   "settings_push_statusError": "Couldn't read push status.",
   "workspace_compactInitializer_progressBaseRefreshGeneric_label": "Updating the base branch…",

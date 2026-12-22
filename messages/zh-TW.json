@@ -2888,8 +2888,6 @@
   "sessionImport_picker_note_description": "該工作階段會連同其歷史記錄成為第一個代理。其資料夾中未提交的變更不會被複製。",
   "settings_push_description": "即使 Intent Mobile 在背景中，也能接收即時動態。",
   "settings_push_label": "背景更新",
-  "settings_push_notLinked": "尚未連結手機。請在 iPhone 上的 Intent App 中開啟即時動態。",
-  "settings_push_paused": "目前未傳送，Intent 會持續重試。",
   "settings_push_saveError": "無法儲存推播設定。",
   "settings_push_statusError": "無法讀取推播狀態。",
   "workspace_compactInitializer_progressBaseRefreshGeneric_label": "正在更新基礎分支…",

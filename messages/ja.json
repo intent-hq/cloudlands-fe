@@ -2888,8 +2888,6 @@
   "sessionImport_picker_note_description": "セッションは履歴付きで最初のエージェントになります。フォルダー内のコミットされていない変更はコピーされません。",
   "settings_push_description": "Intent Mobile がバックグラウンドにあるときも、ライブアクティビティを受信します。",
   "settings_push_label": "バックグラウンド更新",
-  "settings_push_notLinked": "まだスマートフォンがリンクされていません。iPhone の Intent アプリでライブアクティビティをオンにしてください。",
-  "settings_push_paused": "現在は送信していません。Intent が再試行を続けます。",
   "settings_push_saveError": "プッシュ通知の設定を保存できませんでした。",
   "settings_push_statusError": "プッシュ通知の状態を読み込めませんでした。",
   "workspace_compactInitializer_progressBaseRefreshGeneric_label": "ベースブランチを更新中…",

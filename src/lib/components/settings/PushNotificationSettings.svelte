@@ -17,7 +17,6 @@
     SettingsForm,
     defineSettings,
   } from '$lib/components/patterns/settings';
-  import { pushStatusLine } from '$features/settings/push-status-line';
 
   const identity = { formId: crypto.randomUUID(), sessionId: crypto.randomUUID() };
   const form$ = selectSettingsForm(identity);
@@ -29,15 +28,6 @@
   const known = $derived(typeof values.enabled === 'boolean');
   const saving = $derived($save$?.status === 'pending');
   const enabled = $derived(draftEnabled ?? values.enabled === true);
-  const status = $derived(
-    saving || !known
-      ? undefined
-      : (pushStatusLine({
-          enabled: values.enabled === true,
-          linkedDevices: typeof values.linkedDevices === 'number' ? values.linkedDevices : null,
-          publishing: values.publishing === true,
-        }) ?? undefined),
-  );
 
   $effect(() => {
     if (!$save$ || $save$.status === 'pending' || draftEnabled === null) return;
@@ -92,8 +82,6 @@
               set: handleToggle,
               busy: () => !loaded,
               disabled: () => !known || saving,
-              status: () => status,
-              statusTone: 'subtle',
               error: () => $error$ || undefined,
             },
           ],

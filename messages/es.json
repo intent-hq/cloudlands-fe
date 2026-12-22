@@ -2888,8 +2888,6 @@
   "sessionImport_picker_note_description": "La sesión pasa a ser el primer agente, con su historial. Los cambios sin confirmar de su carpeta no se copian.",
   "settings_push_description": "Recibe Actividades en vivo incluso cuando Intent Mobile está en segundo plano.",
   "settings_push_label": "Actualizaciones en segundo plano",
-  "settings_push_notLinked": "Aún no hay ningún teléfono vinculado: activa las Actividades en vivo en la app Intent de tu iPhone.",
-  "settings_push_paused": "No se están enviando actualizaciones; Intent seguirá intentándolo.",
   "settings_push_saveError": "No se pudo guardar el ajuste de notificaciones push.",
   "settings_push_statusError": "No se pudo leer el estado de las notificaciones push.",
   "workspace_compactInitializer_progressBaseRefreshGeneric_label": "Actualizando la rama base…",

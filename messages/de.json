@@ -2888,8 +2888,6 @@
   "sessionImport_picker_note_description": "Die Sitzung wird mit ihrem Verlauf zum ersten Agenten. Nicht committete Änderungen in ihrem Ordner werden nicht kopiert.",
   "settings_push_description": "Live-Aktivitäten auch dann erhalten, wenn Intent Mobile im Hintergrund ist.",
   "settings_push_label": "Hintergrundaktualisierungen",
-  "settings_push_notLinked": "Noch kein Telefon verknüpft – aktiviere Live-Aktivitäten in der Intent-App auf deinem iPhone.",
-  "settings_push_paused": "Derzeit keine Übertragung – Intent versucht es weiter.",
   "settings_push_saveError": "Push-Einstellung konnte nicht gespeichert werden.",
   "settings_push_statusError": "Push-Status konnte nicht gelesen werden.",
   "workspace_compactInitializer_progressBaseRefreshGeneric_label": "Basis-Branch wird aktualisiert…",
