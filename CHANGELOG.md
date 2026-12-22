@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.493.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.493.1...v2.493.2) (2026-12-22)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.531 ([#6154](https://github.com/intent-hq/cloudlands-fe/issues/6154)) ([af59460](https://github.com/intent-hq/cloudlands-fe/commit/af594601533fc4b4507b5a6c84bfad1970126543))
+
 ## [2.493.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.493.0...v2.493.1) (2026-12-22)
 
 
