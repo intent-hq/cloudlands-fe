@@ -88,7 +88,6 @@
               id: 'push-relay-enabled',
               label: m.settings_push_label(),
               description: m.settings_push_description(),
-              info: m.settings_push_info(),
               get: () => enabled,
               set: handleToggle,
               busy: () => !loaded,

@@ -10,17 +10,9 @@ describe('pushStatusLine', () => {
     expect(pushStatusLine({ ...off, linkedDevices: 2, publishing: true })).toBeNull();
   });
 
-  it('counts phones while publishing', () => {
-    expect(pushStatusLine({ ...on, publishing: true, linkedDevices: 1 })).toBe(
-      m.settings_push_sendingCount_one({ count: '1' }),
-    );
-    expect(pushStatusLine({ ...on, publishing: true, linkedDevices: 2 })).toBe(
-      m.settings_push_sendingCount_many({ count: '2' }),
-    );
-  });
-
-  it('falls back to a countless line before the relay reports devices', () => {
-    expect(pushStatusLine({ ...on, publishing: true })).toBe(m.settings_push_sending());
+  it('shows nothing while publishing works', () => {
+    expect(pushStatusLine({ ...on, publishing: true, linkedDevices: 2 })).toBeNull();
+    expect(pushStatusLine({ ...on, publishing: true })).toBeNull();
   });
 
   it('says no phone is linked only for a confirmed zero count', () => {
