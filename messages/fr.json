@@ -289,6 +289,8 @@
   "browser_embedded_refresh_tooltip": "Actualiser",
   "browser_embedded_resolveFailed_error": "Impossible d'atteindre cette URL sur l'hôte distant",
   "browser_embedded_screenshotCopied_label": "Capture d'écran copiée dans le presse-papiers",
+  "browser_embedded_annotate_label": "Annoter",
+  "browser_embedded_sendToChat_label": "Envoyer au chat",
   "browser_embedded_screenshotFailed_error": "Impossible de capturer l'écran",
   "browser_embedded_selectElement_ariaLabel": "Sélectionner un élément de la page",
   "browser_embedded_selectElement_tooltip": "Sélectionner un élément",

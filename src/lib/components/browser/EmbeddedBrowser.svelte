@@ -71,6 +71,8 @@
   import BrowserDeviceFrame from './BrowserDeviceFrame.svelte';
   import BrowserViewSlot from './BrowserViewSlot.svelte';
   import { browserPagesMode } from './main-owned-browser-page';
+  import BrowserAnnotation from './BrowserAnnotation.svelte';
+  import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
   import BrowserElementPickerButton from './BrowserElementPickerButton.svelte';
   import BrowserStatusControl from './BrowserStatusControl.svelte';
   import { toWebviewCaptureRect } from './element-picker-coordinates';
@@ -317,7 +319,7 @@
   // on screen paints, so hidden tabs and error states are not offered.
   function composerCapturablePage(): EmbeddedBrowserWebview | null {
     const page = webviewRef;
-    return tabId && page?.capturePage && webviewReady && isActive && !errorMessage ? page : null;
+    return tabId && webviewReady && page?.capturePage && isActive && !errorMessage ? page : null;
   }
   $effect(() => {
     const page = composerCapturablePage();
@@ -559,6 +561,7 @@
 
     // Keyboard shortcuts - use capture phase to intercept before panel shortcuts
     const handleKeydown = (e: KeyboardEvent) => {
+      if (annotation) return;
       // Don't intercept shortcuts when typing in an input field
       const isInInput = isTextEntryTarget(e.target);
 
@@ -1122,33 +1125,70 @@
     return { data, mimeType };
   }
 
+  function captureContext(page: EmbeddedBrowserWebview, pageUrl = currentLoadedUrl()) {
+    return {
+      pageUrl,
+      title: pageTitle || getHostname(pageUrl) || pageUrl,
+      viewport:
+        viewport.mode === 'fit'
+          ? { width: page.clientWidth, height: page.clientHeight }
+          : { width: viewport.width, height: viewport.height },
+    };
+  }
+
   function dispatchBrowserCapture(
     image: { data: string; mimeType: string },
     element?: BrowserElement,
+    context?: ReturnType<typeof captureContext>,
   ) {
-    if (!tabId || !webviewRef) return;
-    const pageUrl = element?.pageUrl || currentLoadedUrl();
+    if (!tabId || !webviewRef) return false;
     const targetAgentId =
       selectMostRecentAgentTab.select(appStore.state, _workspaceId)?.agentId ?? ownerAgentId;
     if (!targetAgentId) {
       notify.error(m.browser_embedded_noTargetAgent_error());
-      return;
+      return false;
     }
     appStore.dispatch(
       browserElementCaptured(_workspaceId, {
         tabId,
         ownerAgentId,
         targetAgentId,
-        pageUrl,
-        title: pageTitle || getHostname(pageUrl) || pageUrl,
-        viewport:
-          viewport.mode === 'fit'
-            ? { width: webviewRef.clientWidth, height: webviewRef.clientHeight }
-            : { width: viewport.width, height: viewport.height },
+        ...(context ?? captureContext(webviewRef, element?.pageUrl || currentLoadedUrl())),
         image,
         ...(element ? { element } : {}),
       }),
     );
+    return true;
+  }
+
+  let annotation = $state(false);
+  $effect(() => {
+    if (
+      !webviewRef ||
+      mainOwned ||
+      errorMessage ||
+      isGuestDestroyed ||
+      isRecreatingWebview ||
+      !isUrlValid
+    )
+      annotation = false;
+  });
+  let annotationBar = $state<HTMLDivElement>();
+  async function captureAnnotation() {
+    const page = composerCapturablePage();
+    if (!page?.capturePage) throw new Error('Browser page unavailable');
+    const context = captureContext(page);
+    const image = new Image();
+    image.src = (await page.capturePage()).toDataURL();
+    await image.decode();
+    if (composerCapturablePage() !== page || currentLoadedUrl() !== context.pageUrl)
+      throw new Error('Browser page changed during capture');
+    return {
+      image,
+      send: (result: { data: string; mimeType: string }) => {
+        if (annotation && dispatchBrowserCapture(result, undefined, context)) annotation = false;
+      },
+    };
   }
 
   async function captureScreenshot() {
@@ -1372,7 +1412,7 @@
   <webview
     bind:this={webviewRef}
     class="w-full h-full border-none"
-    inert={!!errorMessage}
+    inert={!!errorMessage || annotation}
     src={untrack(() => currentWebviewUrl)}
     partition={BROWSER_PANEL_PARTITION}
     allowpopups
@@ -1380,11 +1420,13 @@
   ></webview>
 {/snippet}
 
-<div bind:this={browserRootRef} class="flex flex-col h-full bg-background">
+<div bind:this={browserRootRef} class="relative flex flex-col h-full bg-background">
+  <div bind:this={annotationBar} class="absolute inset-x-0 top-0 z-20"></div>
   <!-- Browser Toolbar -->
   <div
     class="browser-toolbar flex h-12 shrink-0 items-center gap-1 border-b border-border bg-muted/30 px-2"
     data-browser-toolbar
+    inert={!!annotation}
     use:observeToolbarCollapse={handleToolbarCollapse}
   >
     <!-- Navigation controls -->
@@ -1522,6 +1564,18 @@
       </div>
     </div>
 
+    {#if !mainOwned}
+      <Button
+        variant="ghost-light"
+        size="icon-xs"
+        data-browser-annotate
+        aria-label={m.browser_embedded_annotate_label()}
+        tooltip={m.browser_embedded_annotate_label()}
+        disabled={!composerCapturablePage() || isPickingElement}
+        onclick={() => (annotation = true)}><PencilSimpleIcon size={16} /></Button
+      >
+    {/if}
+
     <!-- Element picker -->
     <div class="browser-toolbar-picker h-7 w-7 shrink-0" data-browser-select-element-slot>
       <BrowserElementPickerButton
@@ -1574,6 +1628,15 @@
         onViewportChange={(nextViewport) => onViewportChange?.(nextViewport)}
       >
         {@render browserPage()}
+        {#if annotation && annotationBar && webviewRef && !mainOwned}
+          <BrowserAnnotation
+            bar={annotationBar}
+            width={webviewRef.clientWidth}
+            height={webviewRef.clientHeight}
+            capture={captureAnnotation}
+            onCancel={() => (annotation = false)}
+          />
+        {/if}
       </BrowserDeviceFrame>
     {:else if url && !isRecreatingWebview && !isGuestDestroyed}
       <!-- URL is invalid or blocked - show error with details -->

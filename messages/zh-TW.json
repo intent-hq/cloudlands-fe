@@ -289,6 +289,8 @@
   "browser_embedded_refresh_tooltip": "重新整理",
   "browser_embedded_resolveFailed_error": "無法在遠端主機上連線到此 URL",
   "browser_embedded_screenshotCopied_label": "螢幕截圖已複製到剪貼簿",
+  "browser_embedded_annotate_label": "標註",
+  "browser_embedded_sendToChat_label": "傳送至聊天",
   "browser_embedded_screenshotFailed_error": "無法擷取螢幕截圖",
   "browser_embedded_selectElement_ariaLabel": "從頁面選取元素",
   "browser_embedded_selectElement_tooltip": "選取元素",
