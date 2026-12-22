@@ -6,8 +6,7 @@
   } from '../../../test/api-rtk-settings-preview';
   import { setupUnavailablePublicationPreview } from '../../../test/connection-publication-preview';
 
-  type Scenario =
-    'off' | 'sending' | 'not-linked' | 'paused' | 'error' | 'save-error' | 'saving' | 'page';
+  type Scenario = 'off' | 'sending' | 'error' | 'save-error' | 'saving' | 'page';
 
   function setupPage() {
     const stops = [
@@ -30,8 +29,6 @@
     states: {
       off: previewState('off'),
       sending: previewState('sending'),
-      'not-linked': previewState('not-linked'),
-      paused: previewState('paused'),
       error: previewState('error'),
       'save-error': previewState('save-error'),
       saving: previewState('saving'),
@@ -82,8 +79,6 @@
       linkedDevices: 2,
       publishing: true,
     },
-    'not-linked': { ...off, enabled: true, daemonId: 'preview', linkedDevices: 0 },
-    paused: { ...off, enabled: true, daemonId: 'preview', linked: true, linkedDevices: 2 },
     error: off,
   };
   const previous = {
@@ -146,7 +141,12 @@
   class="w-full min-w-0 space-y-6 bg-background p-6 text-foreground"
   data-testid="push-notification-settings"
 >
-  {#if initial === 'page'}<WebSocketApiSettings />{/if}
-  <PushNotificationSettings />
+  {#if initial === 'page'}
+    <WebSocketApiSettings>
+      {#snippet beforeAdvanced()}<PushNotificationSettings />{/snippet}
+    </WebSocketApiSettings>
+  {:else}
+    <PushNotificationSettings />
+  {/if}
   <output data-testid="settings-writes" class="sr-only">{JSON.stringify(writes)}</output>
 </div>

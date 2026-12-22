@@ -31,6 +31,8 @@
   import AgentBackendSettings from '$lib/components/settings/AgentBackendSettings.svelte';
   import AgentFeaturesSettings from '$lib/components/settings/AgentFeaturesSettings.svelte';
   import ResumeCostSettings from '$lib/components/settings/ResumeCostSettings.svelte';
+  import AgentLimitsSettings from '$lib/components/settings/AgentLimitsSettings.svelte';
+  import ToolApprovalsSettings from '$lib/components/settings/ToolApprovalsSettings.svelte';
   import Button from '$lib/components/ui/button/button.svelte';
   import CopyButton from '$lib/components/ui/CopyButton.svelte';
   import { highlightTarget } from '$lib/components/ui/highlight/highlight-target';
@@ -70,7 +72,6 @@
   import { isMacPlatform } from '$lib/utils/shortcuts';
   import DockLabSettings from '$lib/components/settings/DockLabSettings.svelte';
   import { isDockLabAvailable } from '$lib/utils/dock-lab-availability';
-  import SidebarIconsSettings from '$lib/components/settings/SidebarIconsSettings.svelte';
   import { viewInstallRepository } from '$shared/view-install-link';
   import LabsSettings from '$lib/components/settings/LabsSettings.svelte';
   import CloudAccountSettings from '$features/cloud-accounts/CloudAccountSettings.svelte';
@@ -92,7 +93,9 @@
   import AppearanceSettingsSection from '$features/settings/sections/AppearanceSettingsSection.svelte';
   import FontSettingsSection from '$features/settings/sections/FontSettingsSection.svelte';
   import UpdatesSettingsSection from '$features/settings/sections/UpdatesSettingsSection.svelte';
+  import UpdateStatisticsSettingsSection from '$features/settings/sections/UpdateStatisticsSettingsSection.svelte';
   import AnimationsSettingsSection from '$features/settings/sections/AnimationsSettingsSection.svelte';
+  import WorkspaceNavigationSettings from '$features/settings/WorkspaceNavigationSettings.svelte';
   import DeveloperSettingsSection from '$features/settings/sections/DeveloperSettingsSection.svelte';
   import SettingsSearchField from '$features/settings/search/SettingsSearchField.svelte';
   import SettingsSearchResults from '$features/settings/search/SettingsSearchResults.svelte';
@@ -142,8 +145,8 @@
     if (tabParam === 'behavior' || tabParam === 'notifications') return 'app-behavior';
     if (tabParam === 'agents') return 'agent-behavior';
     if (tabParam === 'machines') return 'devices';
-    if (tabParam === 'system' || tabParam === 'tools' || tabParam === 'git-workspace')
-      return 'setup';
+    if (tabParam === 'git-workspace') return 'app-behavior';
+    if (tabParam === 'system' || tabParam === 'tools' || tabParam === 'setup') return 'storage';
   }
 
   function resolveTabFromUrl(tabParam: string | null, targetId: string): SettingsTab | null {
@@ -341,6 +344,13 @@
   // Hash targets rendered inside the collapsed Inputs › Hardware "Creator Micro" disclosure.
   const HARDWARE_TARGETS = new Set(['hardware', 'hardware-encoder']);
   let hardwareOpen = $state(false);
+  // Hash targets rendered inside a tab's collapsed Advanced disclosure.
+  const ADVANCED_TARGETS = new Set([
+    ...SETTINGS_SEARCH_SECTIONS.filter((entry) => entry.advanced).map((entry) => entry.id),
+    'delegation',
+    'rtk',
+  ]);
+  let advancedOpen = $state(ADVANCED_TARGETS.has(page.url.hash.slice(1)));
 
   // Listen for hash changes while already on the settings page
   let hashScrollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -368,6 +378,7 @@
       requestedTab = targetTab;
     }
     if (HARDWARE_TARGETS.has(targetId)) hardwareOpen = true;
+    if (ADVANCED_TARGETS.has(targetId)) advancedOpen = true;
 
     // Scroll to hash target after tab switch
     hashScrollTimer = setTimeout(() => {
@@ -421,8 +432,6 @@
     switch (id) {
       case 'menu-bar-auto-hide':
         return isElectronPlatform() && !isMacPlatform();
-      case 'machine-rail':
-        return isElectronPlatform();
       case 'dock-lab':
         return isDockLabAvailable();
       case 'intent-apps':
@@ -461,14 +470,14 @@
   const tabSections = $derived(
     SETTINGS_SEARCH_SECTIONS.filter((entry) => entry.tab === activeTab && isAvailable(entry.id)),
   );
+  const advancedTabSections = $derived(tabSections.filter((entry) => entry.advanced));
 
   $effect(() => {
     if (searching) untrack(resetContentScroll);
   });
   $effect(() => {
-    if (searchGroups.some((group) => group.hits.some((hit) => hit.section.id === 'hardware'))) {
-      untrack(() => (hardwareOpen = true));
-    }
+    const hits = searchGroups.flatMap((group) => group.hits.map((hit) => hit.section.id));
+    if (hits.includes('hardware')) untrack(() => (hardwareOpen = true));
   });
 
   function selectTab(tab: SettingsTab) {
@@ -537,9 +546,14 @@
   </div>
 {/snippet}
 
-{#snippet titledCard(id: string, title: string, body: Snippet)}
+{#snippet titledCard(id: string, title: string, body: Snippet, description?: string)}
   <div {id} data-highlight-id={id} use:highlightTarget>
-    <h2 class="type-title mb-3 text-foreground">{title}</h2>
+    {#if description}
+      <h2 class="type-title text-foreground">{title}</h2>
+      <p class="type-body mt-1 mb-4 text-muted-foreground">{description}</p>
+    {:else}
+      <h2 class="type-title mb-3 text-foreground">{title}</h2>
+    {/if}
     <div class="flex flex-col bg-card rounded-xl divide-y divide-border">
       <section data-slot="settings-section-body" class="px-6 py-4">{@render body()}</section>
     </div>
@@ -548,9 +562,9 @@
 
 {#snippet openInBody()}<OpenInAppsSettings />{/snippet}
 {#snippet languageBody()}<LanguageSettings />{/snippet}
-{#snippet sidebarIconsBody()}<SidebarIconsSettings />{/snippet}
 {#snippet agentBackendBody()}<AgentBackendSettings />{/snippet}
 {#snippet rtkBody()}<RtkSettings />{/snippet}
+{#snippet workspaceNavigationBody()}<WorkspaceNavigationSettings />{/snippet}
 
 <!-- Every searchable section; `show` picks the rows of sections that have them. -->
 {#snippet settingsSection(id: string, show: (row: string) => boolean)}
@@ -583,7 +597,11 @@
     </div>
   {:else if id === 'git-workspace'}
     <div id="git-workspace" data-highlight-id="git-workspace" use:highlightTarget>
-      <GitWorkspaceSettings bind:this={gitWorkspaceSettingsRef} />
+      <GitWorkspaceSettings part="machine" bind:this={gitWorkspaceSettingsRef} />
+    </div>
+  {:else if id === 'workspace-storage'}
+    <div id="workspace-storage" data-highlight-id="workspace-storage" use:highlightTarget>
+      <GitWorkspaceSettings part="storage" />
     </div>
   {:else if id === 'storage'}
     <div id="storage" data-highlight-id="storage" use:highlightTarget>
@@ -616,6 +634,8 @@
     </div>
   {:else if id === 'notifications'}
     <NotificationSettings />
+  {:else if id === 'share-update-statistics'}
+    <UpdateStatisticsSettingsSection />
   {:else if id === 'licenses'}
     <SettingsSection id="licenses" title={m.settings_licenses_title_label()}>
       <div class="px-6 py-4">
@@ -656,9 +676,19 @@
     </div>
   {:else if id === 'agent-features'}
     <AgentFeaturesSettings />
+  {:else if id === 'agent-limits'}
+    <AgentLimitsSettings />
+  {:else if id === 'resume-cost'}
     <ResumeCostSettings />
+  {:else if id === 'tool-approvals'}
+    <ToolApprovalsSettings />
   {:else if id === 'sidebar-icons'}
-    {@render titledCard('sidebar-icons', m.settings_sidebarIcons_label(), sidebarIconsBody)}
+    {@render titledCard(
+      'sidebar-icons',
+      m.settings_sidebarIcons_label(),
+      workspaceNavigationBody,
+      m.settings_sidebarIcons_description(),
+    )}
   {:else if id === 'dock-lab'}
     <div id="dock-lab" class="scroll-mt-20">
       <h2 class="type-title mb-3 text-foreground">
@@ -673,11 +703,7 @@
       <h2 class="type-title mb-3 text-foreground">
         {m.settings_section_voice()}
       </h2>
-      <div class="flex flex-col bg-card rounded-xl divide-y divide-border">
-        <section data-slot="settings-section-body" class="px-6 py-4">
-          <VoiceSettings />
-        </section>
-      </div>
+      <VoiceSettings />
     </div>
   {:else if id === 'autocomplete'}
     <AutocompleteSettings />
@@ -840,9 +866,23 @@
             </div>
           </div>
         {:else}
-          {#each tabSections as entry (entry.id)}
+          {#each tabSections.filter((entry) => !entry.advanced) as entry (entry.id)}
             {@render settingsSection(entry.id, isAvailable)}
           {/each}
+          {#if advancedTabSections.length > 0}
+            <SettingsDisclosure
+              label={m.settings_agentBehavior_advanced_label()}
+              bind:open={advancedOpen}
+              flush
+              muted
+            >
+              <div class="-mr-2 flex flex-col gap-6 pt-4">
+                {#each advancedTabSections as entry (entry.id)}
+                  {@render settingsSection(entry.id, isAvailable)}
+                {/each}
+              </div>
+            </SettingsDisclosure>
+          {/if}
           <!-- Developer section (dev mode only; never searchable) -->
           {#if activeTab === 'advanced' && isDevMode}
             <DeveloperSettingsSection />

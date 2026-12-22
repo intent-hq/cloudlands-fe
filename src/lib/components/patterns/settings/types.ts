@@ -10,7 +10,6 @@ export type SettingsTab =
   | 'devices'
   | 'mobile'
   | 'collaboration'
-  | 'setup'
   | 'storage'
   | 'advanced'
   | 'input'
@@ -45,6 +44,8 @@ interface BaseSetting<K extends SettingKind> {
   statusTone?: 'info' | 'subtle';
   danger?: boolean;
   experimental?: boolean;
+  /** Regular-weight label, for a lone row whose section title already names it. */
+  plainLabel?: boolean;
   featureCode?: string;
 }
 
@@ -122,6 +123,8 @@ export interface SettingsSectionSchema {
   id: string;
   title: string;
   description?: string;
+  /** Show the rows in a bordered well, as the Remote settings pages do. */
+  well?: boolean;
   when?: () => boolean;
   entries: SettingEntry[];
 }

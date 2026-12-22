@@ -77,6 +77,7 @@
   import { hydrateSettings } from '$store/renderer/slices/background-agent-settings/background-agent-settings-slice';
   import DefaultAgentModelSettings from './DefaultAgentModelSettings.svelte';
   import BackgroundAgentSettings from './BackgroundAgentSettings.svelte';
+  import { SettingsDisclosure } from '$lib/components/patterns/settings';
   import { m } from '$shared/paraglide/messages.js';
 
   let {
@@ -219,9 +220,10 @@
     <section data-slot="settings-section-body" class="px-6 py-4">
       <DefaultAgentModelSettings workspaceId={null} />
     </section>
-    <section data-slot="settings-section-body" class="px-6 py-4">
-      <h3 class="type-title mb-5 text-foreground">{m.settings_section_quickActions()}</h3>
-      <BackgroundAgentSettings />
+    <section data-slot="settings-section-body" class="px-6 py-2">
+      <SettingsDisclosure label={m.settings_agentBehavior_advanced_label()} open flush muted>
+        <div class="-mr-2"><BackgroundAgentSettings /></div>
+      </SettingsDisclosure>
     </section>
   </div>
   <output data-testid="defaults-state" class="sr-only"

@@ -101,10 +101,10 @@ afterEach(() => {
 describe('GitWorkspaceSettings — Archiving section', () => {
   it('shows auto-archive and purge off by default', async () => {
     listWith({ [AUTO_ARCHIVE_PATH]: 0, [PURGE_PATH]: null }, { [AUTO_ARCHIVE_PATH]: 0 });
-    render(GitWorkspaceSettings);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     const archive = await findToggle(rows.archive.toggle());
-    expect(screen.getByText(m.settings_section_archiving())).toBeTruthy();
+    expect(screen.getByText(m.settings_sidebar_setup_label())).toBeTruthy();
     expect(archive.getAttribute('aria-checked')).toBe('false');
     expect(screen.queryByRole('spinbutton', { name: rows.archive.days() })).toBeNull();
     const purge = await findToggle(rows.purge.toggle());
@@ -114,7 +114,7 @@ describe('GitWorkspaceSettings — Archiving section', () => {
 
   it('reads an absent auto-archive value as off', async () => {
     listWith({ [AUTO_ARCHIVE_PATH]: null, [PURGE_PATH]: null });
-    render(GitWorkspaceSettings);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     const archive = await findToggle(rows.archive.toggle());
     expect(archive.getAttribute('aria-checked')).toBe('false');
@@ -123,7 +123,7 @@ describe('GitWorkspaceSettings — Archiving section', () => {
 
   it('shows auto-archive on with its configured days', async () => {
     listWith({ [AUTO_ARCHIVE_PATH]: 7, [PURGE_PATH]: null });
-    render(GitWorkspaceSettings);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     const archive = await findToggle(rows.archive.toggle());
     expect(archive.getAttribute('aria-checked')).toBe('true');
@@ -132,7 +132,7 @@ describe('GitWorkspaceSettings — Archiving section', () => {
 
   it('reads auto-archive 0 as off', async () => {
     listWith({ [AUTO_ARCHIVE_PATH]: 0, [PURGE_PATH]: 14 });
-    render(GitWorkspaceSettings);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     const archive = await findToggle(rows.archive.toggle());
     expect(archive.getAttribute('aria-checked')).toBe('false');
@@ -142,7 +142,7 @@ describe('GitWorkspaceSettings — Archiving section', () => {
 
   it('explains that purging keeps conversations and skips uncommitted changes', async () => {
     listWith({ [AUTO_ARCHIVE_PATH]: 7, [PURGE_PATH]: null });
-    render(GitWorkspaceSettings);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     const toggle = await findToggle(rows.purge.toggle());
     const descriptionId = toggle.getAttribute('aria-describedby');
@@ -155,21 +155,18 @@ describe('GitWorkspaceSettings — Archiving section', () => {
 
   it('hides the section when the daemon reports neither setting (older daemon)', async () => {
     listWith({});
-    render(GitWorkspaceSettings);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     await waitFor(() =>
-      expect(
-        screen.getByRole('switch', { name: /Enable auto-commit for new workspaces/ }),
-      ).toBeTruthy(),
+      expect(screen.getByText(m.settings_gitWorkspace_worktreesLocation_label())).toBeTruthy(),
     );
-    expect(screen.queryByText(m.settings_section_archiving())).toBeNull();
     expect(screen.queryByRole('switch', { name: rows.archive.toggle() })).toBeNull();
     expect(screen.queryByRole('switch', { name: rows.purge.toggle() })).toBeNull();
   });
 
   it('shows only the reported row', async () => {
     listWith({ [AUTO_ARCHIVE_PATH]: 7 });
-    render(GitWorkspaceSettings);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     await findToggle(rows.archive.toggle());
     expect(screen.queryByRole('switch', { name: rows.purge.toggle() })).toBeNull();
@@ -181,7 +178,7 @@ describe('GitWorkspaceSettings — Archiving section', () => {
       const { path, toggle, days, off } = rows[row];
       listWith({ [AUTO_ARCHIVE_PATH]: 7, [PURGE_PATH]: null, [path]: off });
       mocks.mockSettingsUpdate.mockResolvedValue([{ path, value: 7 }]);
-      render(GitWorkspaceSettings);
+      render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
       await fireEvent.click(await findToggle(toggle()));
 
@@ -196,7 +193,7 @@ describe('GitWorkspaceSettings — Archiving section', () => {
     const { path, toggle, days, off } = rows[row];
     listWith({ [AUTO_ARCHIVE_PATH]: 7, [PURGE_PATH]: null, [path]: 10 });
     mocks.mockSettingsUpdate.mockResolvedValue([{ path, value: off }]);
-    render(GitWorkspaceSettings);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     const switchEl = await findToggle(toggle());
     await fireEvent.click(switchEl);
@@ -214,7 +211,7 @@ describe('GitWorkspaceSettings — Archiving section', () => {
       const { path, days } = rows[row];
       listWith({ [AUTO_ARCHIVE_PATH]: 7, [PURGE_PATH]: 7 });
       mocks.mockSettingsUpdate.mockResolvedValue([{ path, value: 30 }]);
-      render(GitWorkspaceSettings);
+      render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
       const input = await findDays(days());
       await fireEvent.input(input, { target: { value: '30' } });
@@ -234,7 +231,7 @@ describe('GitWorkspaceSettings — Archiving section', () => {
     ['empty', ''],
   ])('rejects a %s number of days without writing it', async (_label, value) => {
     listWith({ [AUTO_ARCHIVE_PATH]: 7, [PURGE_PATH]: 7 });
-    render(GitWorkspaceSettings);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     for (const row of ['archive', 'purge'] as const) {
       const input = await findDays(rows[row].days());
@@ -250,20 +247,16 @@ describe('GitWorkspaceSettings — Archiving section', () => {
 
   it('does not leak a rejected days value into a later unrelated save', async () => {
     listWith({ [AUTO_ARCHIVE_PATH]: 7, [PURGE_PATH]: 7 });
-    mocks.mockSettingsUpdate.mockResolvedValue([{ path: 'git.autoCommit', value: false }]);
-    render(GitWorkspaceSettings);
+    mocks.mockSettingsUpdate.mockResolvedValue([{ path: PURGE_PATH, value: null }]);
+    render(GitWorkspaceSettings, { props: { part: 'storage' } });
 
     const input = await findDays(rows.archive.days());
     await fireEvent.input(input, { target: { value: '0' } });
     await fireEvent.blur(input);
-    await fireEvent.click(
-      screen.getByRole('switch', { name: /Enable auto-commit for new workspaces/ }),
-    );
+    await fireEvent.click(await findToggle(rows.purge.toggle()));
 
     await waitFor(() =>
-      expect(mocks.mockSettingsUpdate).toHaveBeenCalledWith([
-        { path: 'git.autoCommit', value: false },
-      ]),
+      expect(mocks.mockSettingsUpdate).toHaveBeenCalledWith([{ path: PURGE_PATH, value: null }]),
     );
   });
 
@@ -271,7 +264,7 @@ describe('GitWorkspaceSettings — Archiving section', () => {
     listWith({ [AUTO_ARCHIVE_PATH]: 14, [PURGE_PATH]: 7 }, { [AUTO_ARCHIVE_PATH]: 0 });
     mocks.mockSettingsUpdate.mockImplementation(async (changes) => changes);
 
-    const { component } = render(GitWorkspaceSettings);
+    const { component } = render(GitWorkspaceSettings, { props: { part: 'storage' } });
     const archive = await findToggle(rows.archive.toggle());
     const purge = await findToggle(rows.purge.toggle());
     expect(archive.getAttribute('aria-checked')).toBe('true');
@@ -295,7 +288,7 @@ describe('GitWorkspaceSettings — Archiving section', () => {
     listWith({ [AUTO_ARCHIVE_PATH]: 0, [PURGE_PATH]: 7 }, { [AUTO_ARCHIVE_PATH]: 7 });
     mocks.mockSettingsUpdate.mockImplementation(async (changes) => changes);
 
-    const { component } = render(GitWorkspaceSettings);
+    const { component } = render(GitWorkspaceSettings, { props: { part: 'storage' } });
     const purge = await findToggle(rows.purge.toggle());
     expect(purge.getAttribute('aria-checked')).toBe('true');
 

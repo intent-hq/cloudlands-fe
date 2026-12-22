@@ -35,7 +35,9 @@
   <SettingsFieldRow
     id="machine-strategy-field"
     label={m.remoteMachines_strategy_label()}
-    description={m.remoteMachines_strategy_description()}
+    description={strategy === 'order'
+      ? m.remoteMachines_strategy_order_description()
+      : m.remoteMachines_strategy_leastBusy_description()}
     busy={saving}
   >
     <Switch

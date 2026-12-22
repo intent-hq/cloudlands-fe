@@ -12,7 +12,7 @@ export const switchMetadata = {
   callers: [
     'src/features/remote-machines/MachineStrategyPicker.svelte',
     'src/features/settings/sections/AnimationsSettingsSection.svelte',
-    'src/features/settings/sections/UpdatesSettingsSection.svelte',
+    'src/features/settings/sections/UpdateStatisticsSettingsSection.svelte',
     'src/lib/component-catalog/ChatPolishGeometryControls.svelte',
     'src/lib/component-catalog/renderers/BasicCatalogPreview.svelte',
     'src/lib/component-catalog/renderers/FieldPreviewCell.svelte',

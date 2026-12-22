@@ -15,7 +15,8 @@
   import { formatInteger } from '$lib/i18n/format';
   import { onMount, untrack } from 'svelte';
   import { selectPrincipalActionContext } from '$store/renderer/slices/principal/principal-selectors';
-  import { ListView } from '$lib/components/patterns/collection';
+  import { ListView, RowActions, type ActionDefinition } from '$lib/components/patterns/collection';
+  import { faTrash, faUsers } from '$lib/icons/phosphor-icons';
   import { Button, PrincipalAvatar } from '$lib/components/patterns/settings/custom-controls';
   import BulkActionConfirmDialog from '$lib/components/modals/BulkActionConfirmDialog.svelte';
   import { m } from '$shared/paraglide/messages.js';
@@ -51,8 +52,24 @@
   const removingIds$ = selectHostedRemovingPrincipalIds(workspaceId);
   const clearing$ = selectIsHostedWorkspaceClearing(workspaceId);
   const failedRemovals$ = selectHostedFailedRemovals(workspaceId);
+  const canManage$ = selectCanManageHostedWorkspace(workspaceId);
 
   const collaborators = $derived($roster$.members.filter(isWorkspaceGuest));
+  const summary = $derived(
+    [
+      collaborators.length > 0 && $roster$.guestLimit != null
+        ? m.workspace_share_guests_label({
+            count: formatInteger(collaborators.length),
+            limit: formatInteger($roster$.guestLimit),
+          })
+        : null,
+      $pendingCount$
+        ? m.collaboration_lists_pending_label({ count: formatInteger($pendingCount$) })
+        : null,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  );
 
   /** What the *Remove* confirm dialog shows — never what a retry acts on. */
   let removeTarget = $state<WorkspaceMember | null>(null);
@@ -74,6 +91,39 @@
     removeDialogOpen = true;
   }
 
+  const workspaceActions = $derived.by((): ActionDefinition[] => {
+    const items: ActionDefinition[] = [];
+    if ($canManage$)
+      items.push({
+        id: 'manage',
+        label: m.collaboration_lists_manageSharing_label(),
+        icon: faUsers,
+      });
+    if ($roster$.status !== 'withheld')
+      items.push({
+        id: 'removeAll',
+        label: $clearing$
+          ? m.settings_guestSessions_removingAll_label()
+          : m.settings_guestSessions_removeAll_label(),
+        icon: faTrash,
+        destructive: true,
+        disabled: $clearing$,
+      });
+    return items;
+  });
+
+  function handleWorkspaceAction(id: string) {
+    if (id === 'removeAll') removeAllDialogOpen = true;
+    else if (
+      id === 'manage' &&
+      context === selectPrincipalActionContext.select(appStore.state) &&
+      selectCanManageHostedWorkspace.select(appStore.state, workspace.id)
+    )
+      appStore.dispatch(
+        openShareDialog({ workspaceId: workspace.id, workspaceTitle: workspace.title }),
+      );
+  }
+
   function removeMember(member: WorkspaceMember | null) {
     if (!member || context !== selectPrincipalActionContext.select(appStore.state)) return;
     appStore.dispatch(removeHostedMemberRequested(workspace.id, member.principalId));
@@ -84,52 +134,27 @@
   });
 </script>
 
-<section class="py-3" data-testid="hosted-workspace-roster" data-workspace-id={workspace.id}>
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <h3 class="min-w-0 break-words type-body font-medium text-foreground">{workspace.title}</h3>
-    {#if $roster$.status !== 'withheld'}
-      <Button
-        variant="ghost"
-        size="sm"
-        class="shrink-0"
-        disabled={$clearing$}
-        onclick={() => (removeAllDialogOpen = true)}
-        data-testid="hosted-roster-remove-all"
-      >
-        {$clearing$
-          ? m.settings_guestSessions_removingAll_label()
-          : m.settings_guestSessions_removeAll_label()}
-      </Button>
-    {/if}
-  </div>
-  {#if collaborators.length > 0 && $roster$.guestLimit != null}
-    <p class="type-caption text-muted-foreground" data-testid="hosted-guest-seats">
-      {m.workspace_share_guests_label({
-        count: formatInteger(collaborators.length),
-        limit: formatInteger($roster$.guestLimit),
-      })}
-    </p>
-  {/if}
-  {#if $pendingCount$ !== null && $pendingCount$ > 0}
-    <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
-      <p class="type-caption text-muted-foreground">
-        {m.collaboration_lists_pending_label({ count: formatInteger($pendingCount$) })}
-      </p>
-      <Button
-        variant="ghost"
-        size="sm"
-        onclick={() => {
-          if (
-            context === selectPrincipalActionContext.select(appStore.state) &&
-            selectCanManageHostedWorkspace.select(appStore.state, workspace.id)
-          )
-            appStore.dispatch(
-              openShareDialog({ workspaceId: workspace.id, workspaceTitle: workspace.title }),
-            );
-        }}>{m.collaboration_lists_manageSharing_label()}</Button
-      >
+<section
+  class="px-4 py-3 sm:px-5"
+  data-testid="hosted-workspace-roster"
+  data-workspace-id={workspace.id}
+>
+  <div class="group/collection-row flex items-center justify-between gap-3">
+    <div class="min-w-0">
+      <h3 class="min-w-0 break-words type-body font-medium text-foreground">{workspace.title}</h3>
+      {#if summary}
+        <p class="type-caption text-muted-foreground" data-testid="hosted-guest-seats">{summary}</p>
+      {/if}
     </div>
-  {:else if $pendingCount$ === null && $roster$.status === 'loaded' && collaborators.length === 0}
+    {#if workspaceActions.length > 0}<RowActions
+        alwaysVisible={workspaceActions.length > 1}
+        actions={workspaceActions}
+        onAction={handleWorkspaceAction}
+        visibleCount={workspaceActions.length > 1 ? 0 : 1}
+        overflowLabel={m.settings_devices_actionsFor_ariaLabel({ name: workspace.title })}
+      />{/if}
+  </div>
+  {#if $pendingCount$ === null && $roster$.status === 'loaded' && collaborators.length === 0}
     <p role="status" class="mt-2 type-body text-muted-foreground">
       {m.collaboration_lists_sharingUnknown_label()}
     </p>
@@ -161,7 +186,7 @@
       class="mt-2 overflow-visible"
     >
       {#snippet row({ item: member })}
-        <div class="flex flex-wrap items-center justify-between gap-3 py-2">
+        <div class="flex items-center justify-between gap-3 py-2">
           <div class="flex min-w-0 items-center gap-2">
             <PrincipalAvatar
               avatarUrl={member.avatarUrl}
@@ -171,23 +196,26 @@
             />
             <div class="min-w-0">
               <p class="break-words type-body text-foreground">{memberLabel(member)}</p>
-              <p class="break-words type-caption text-muted-foreground">
-                {m.settings_guestSessions_role_collaborator_label()}
-                {#if member.login && member.displayName}
-                  · @{member.login}
-                {/if}
-              </p>
+              {#if member.login && member.displayName}
+                <p class="break-words type-caption text-muted-foreground">@{member.login}</p>
+              {/if}
             </div>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={$removingIds$.includes(member.principalId) ||
-              $roster$.inheritedPrincipalIds?.includes(member.principalId)}
-            onclick={() => requestRemove(member)}
-          >
-            {m.settings_guestSessions_remove_label()}
-          </Button>
+          <RowActions
+            actions={[
+              {
+                id: 'remove',
+                label: m.settings_guestSessions_remove_label(),
+                icon: faTrash,
+                destructive: true,
+                disabled:
+                  $removingIds$.includes(member.principalId) ||
+                  $roster$.inheritedPrincipalIds?.includes(member.principalId),
+              },
+            ]}
+            onAction={() => requestRemove(member)}
+            overflowLabel={m.settings_devices_actionsFor_ariaLabel({ name: memberLabel(member) })}
+          />
         </div>
       {/snippet}
     </ListView>

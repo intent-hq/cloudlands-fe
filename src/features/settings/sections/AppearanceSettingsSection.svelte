@@ -3,7 +3,6 @@
   import ColorThemeSettings from '$lib/components/settings/ColorThemeSettings.svelte';
   import ChatAppearanceSettings from '$lib/components/settings/ChatAppearanceSettings.svelte';
   import MenuBarAutoHideSettings from '$lib/components/settings/MenuBarAutoHideSettings.svelte';
-  import MachineRailSettings from '$lib/components/settings/MachineRailSettings.svelte';
   import { keepToggleSelected } from '$lib/components/settings/utils/keep-toggle-selected';
   import { highlightTarget } from '$lib/components/ui/highlight/highlight-target';
   import * as ToggleGroup from '$lib/components/ui/toggle-group';
@@ -82,17 +81,6 @@
         class="px-6 py-4"
       >
         <MenuBarAutoHideSettings />
-      </section>
-    {/if}
-    {#if show('machine-rail')}
-      <section
-        id="machine-rail"
-        data-highlight-id="machine-rail"
-        use:highlightTarget
-        data-slot="settings-section-body"
-        class="px-6 py-4"
-      >
-        <MachineRailSettings />
       </section>
     {/if}
   </div>

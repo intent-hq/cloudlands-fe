@@ -49,12 +49,11 @@ describe('push status while Settings → Mobile is open', () => {
   it('reloads on a timer, a relay setting change and a reconnect, then stops when the form closes', async () => {
     await vi.waitFor(() => expect(calls).toHaveBeenCalledTimes(1));
 
-    status.linkedDevices = 2;
-    status.publishing = true;
+    status.enabled = !status.enabled;
     await vi.advanceTimersByTimeAsync(PUSH_STATUS_REFRESH_MS);
     await vi.waitFor(() => expect(calls).toHaveBeenCalledTimes(2));
     await vi.waitFor(() =>
-      expect(selectSettingsForm.select(store.state, identity)?.values.linkedDevices).toBe(2),
+      expect(selectSettingsForm.select(store.state, identity)?.values.enabled).toBe(status.enabled),
     );
 
     store.dispatch(settingsChanged([{ path: 'other.setting', value: true }]));

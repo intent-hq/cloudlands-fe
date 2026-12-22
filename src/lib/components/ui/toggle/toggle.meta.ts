@@ -36,6 +36,7 @@ export const toggleMetadata = {
   category: 'primitive',
   owner: '007-B2',
   callers: [
+    'src/features/settings/WorkspaceNavigationSettings.svelte',
     'src/lib/component-catalog/renderers/BasicCatalogPreview.svelte',
     'src/lib/components/workspace/initializer/BranchSelector.svelte',
   ],

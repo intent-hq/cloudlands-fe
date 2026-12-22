@@ -17,6 +17,7 @@
     canSetDefault: true,
     canEdit: true,
     canRemove: true,
+    canTest: true,
   };
   // i18n-ignore (isolated preview data)
   const OPENAI: VoiceProviderRow = {
@@ -27,6 +28,7 @@
     canSetDefault: true,
     canEdit: true,
     canRemove: true,
+    canTest: true,
   };
   // i18n-ignore (isolated preview data)
   const WHISPER: VoiceProviderRow = {
@@ -38,6 +40,7 @@
     canSetDefault: false,
     canEdit: true,
     canRemove: true,
+    canTest: true,
   };
   // i18n-ignore (isolated preview data)
   const OS: VoiceProviderRow = {
@@ -47,6 +50,7 @@
     canSetDefault: true,
     canEdit: false,
     canRemove: false,
+    canTest: true,
   };
 
   export const preview = definePreview<Props>({
