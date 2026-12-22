@@ -1,4 +1,6 @@
 import { call, fork, put, takeEvery, type SagaGenerator } from 'typed-redux-saga';
+import { selectLayoutIdsShowingTerminal } from '../../panel-layout/panel-layout-selectors';
+import { terminalTabsRemoved } from '../../panel-layout/panel-layout-slice';
 
 import {
   DEFAULT_TERMINAL_OVERLAY_HEIGHT,
@@ -265,6 +267,10 @@ function* removeTerminalPersistenceWorker(
   action: ReturnType<typeof removeTerminal>,
 ): SagaGenerator<void> {
   const [workspaceId, terminalId] = action.payload;
+  // A removed terminal loses its tabs in every layout, including undo and reopen history.
+  for (const layoutId of yield* selectLayoutIdsShowingTerminal.effect(terminalId)) {
+    yield* put(terminalTabsRemoved(layoutId, terminalId));
+  }
   const all = yield* call(loadAllCustomNames);
   delete all[LEGACY_CUSTOM_NAMES_BUCKET]?.[terminalId];
   delete all[workspaceId]?.[terminalId];

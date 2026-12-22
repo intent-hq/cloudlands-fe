@@ -22,9 +22,11 @@
     open?: boolean;
     imageUrl: string;
     imageName?: string;
-    onClose?: () => void;
+    onClose?: (details: { handoff: boolean }) => void;
     /** Element that opened the lightbox, to return focus on close */
     openerElement?: HTMLElement | null;
+    /** Gallery position for arrow keys when focus returns elsewhere; defaults to `openerElement`. */
+    galleryOpener?: HTMLElement | null;
     /** Show the image actions (download / copy / info) ellipsis menu. */
     showActionsMenu?: boolean;
     imageLoader?: Action<HTMLImageElement, string>;
@@ -37,6 +39,7 @@
     imageName = m.ui_imageLightbox_image_alt(),
     onClose,
     openerElement = null,
+    galleryOpener = null,
     showActionsMenu = false,
     imageLoader,
     readImage,
@@ -62,7 +65,8 @@
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || imageActionsOpen) return;
     if (e.target instanceof HTMLInputElement) return;
-    const next = adjacentLightboxOpener(openerElement, e.key === 'ArrowLeft' ? -1 : 1);
+    const direction = e.key === 'ArrowLeft' ? -1 : 1;
+    const next = adjacentLightboxOpener(galleryOpener ?? openerElement, direction);
     if (!next) return;
     e.preventDefault();
     mediaLightbox?.handOffTo(next);

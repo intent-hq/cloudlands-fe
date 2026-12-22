@@ -29,6 +29,7 @@ import {
   moveTabToSplitLevel,
   reconcileStaleAgentTabs,
   resetLayout,
+  terminalTabsRemoved,
 } from '../../panel-layout/panel-layout-slice';
 import { fileContentPruneSaga } from './file-content-prune-saga';
 
@@ -162,6 +163,7 @@ const tabRemovalActionCases = [
   goForward(WS_2),
   reconcileStaleAgentTabs(WS_2, [], 'replacement', 'Replacement'),
   removeScript(WS_2, 'script'),
+  terminalTabsRemoved(WS_2, 'terminal'),
   clearPanelLayout(WS_2),
 ];
 

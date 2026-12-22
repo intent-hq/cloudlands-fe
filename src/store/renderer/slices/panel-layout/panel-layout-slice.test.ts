@@ -68,6 +68,7 @@ import {
   reconcilePanelColumnCount,
   setPanelColumnCount,
   goBack,
+  terminalTabsRemoved,
   goForward,
   setPanelPinned,
   PANEL_LAYOUT_HANDLED_ACTION_TYPES,
@@ -5710,6 +5711,46 @@ describe('panelLayoutReducer', () => {
       if (root.type !== 'split') throw new Error('Expected horizontal split');
       expect((root.sizes[0] / 100) * 1042).toBeCloseTo(745);
       expect((root.sizes[1] / 100) * 1042).toBeCloseTo(297);
+    });
+  });
+
+  describe("terminalTabsRemoved destroys a closed terminal's tabs", () => {
+    it('closes the open tab and keeps script tabs that share the id', () => {
+      const state = stateWithPanel('p1', [
+        { id: 'note', type: 'note', title: 'Note', noteId: 'n1' } as any,
+        { id: 'shell', type: 'terminal', title: 'Terminal 1', terminalId: 'term-1' } as any,
+        { id: 'script', type: 'terminal', title: 'Script', scriptId: 'term-1' } as any,
+      ]);
+      state.byWorkspaceId[WS].panels.p1.activeTabId = 'shell';
+
+      const workspace = panelLayoutReducer(state, terminalTabsRemoved(WS, 'term-1')).byWorkspaceId[
+        WS
+      ];
+
+      expect(workspace.panels.p1.tabs.map((tab) => tab.id)).toEqual(['note', 'script']);
+      expect(workspace.panels.p1.activeTabId).toBe('script');
+    });
+
+    it('cannot be reopened or restored by layout undo', () => {
+      const state = stateWithPanel('p1', [
+        { id: 'shell', type: 'terminal', title: 'Terminal 1', terminalId: 'term-1' } as any,
+        { id: 'note', type: 'note', title: 'Note', noteId: 'n1' } as any,
+      ]);
+      const closed = panelLayoutReducer(state, closeTab(WS, 'shell', 'p1', 1000));
+      const removed = panelLayoutReducer(closed, terminalTabsRemoved(WS, 'term-1'));
+
+      expect(removed.byWorkspaceId[WS].recentlyClosed).toEqual([]);
+      const reopened = panelLayoutReducer(removed, reopenClosedTab(WS, 1001, 'terminal'));
+      expect(reopened.byWorkspaceId[WS].panels.p1.tabs.map((tab) => tab.id)).toEqual(['note']);
+      const back = panelLayoutReducer(removed, goBack(WS, 1002));
+      expect(back.byWorkspaceId[WS].panels.p1.tabs.map((tab) => tab.id)).toEqual(['note']);
+    });
+
+    it('leaves state untouched when the layout does not show the terminal', () => {
+      const state = stateWithPanel('p1', [
+        { id: 'note', type: 'note', title: 'Note', noteId: 'n1' } as any,
+      ]);
+      expect(panelLayoutReducer(state, terminalTabsRemoved(WS, 'term-1'))).toBe(state);
     });
   });
 

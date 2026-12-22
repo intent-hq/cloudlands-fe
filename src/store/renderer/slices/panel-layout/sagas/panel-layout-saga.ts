@@ -171,6 +171,7 @@ import {
   updateTabViewport,
   tabMovedToWindow,
   tabReturnedFromWindow,
+  terminalTabsRemoved,
 } from '../panel-layout-slice';
 import {
   HISTORY_PERSIST_DEBOUNCE_MS,
@@ -1469,6 +1470,12 @@ export function* panelLayoutSaga(options?: {
     yield* fork(persistPanelLayout, action);
     yield* queueHistorySaveForAction(action);
   }
+  function* handleTerminalTabsRemoved(
+    action: ReturnType<typeof terminalTabsRemoved>,
+  ): SagaGenerator<void> {
+    yield* fork(persistPanelLayout, action);
+    yield* queueHistorySaveForAction(action);
+  }
   function* handleReopenedPanelColumn(
     action: ReturnType<typeof reopenClosedPanelColumn>,
   ): SagaGenerator<void> {
@@ -1510,6 +1517,7 @@ export function* panelLayoutSaga(options?: {
     yield* takeEvery(revealHiddenTabAvoidingPanel, persistPanelLayout);
     yield* takeEvery(openBlankWorkingPanel, handleBlankWorkingPanel);
     yield* takeEvery(removeScript, handleScriptRemoved);
+    yield* takeEvery(terminalTabsRemoved, handleTerminalTabsRemoved);
     yield* takeEvery(reopenClosedPanelColumn, handleReopenedPanelColumn);
     yield* fork(watchRightmostColumnRequests);
     yield* takeEvery([clearPanelLayout, workspaceDeleted], clearPersistedLayout);

@@ -4,6 +4,28 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.493.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.493.1...v2.493.2) (2026-12-22)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.531 ([#6154](https://github.com/intent-hq/cloudlands-fe/issues/6154)) ([af59460](https://github.com/intent-hq/cloudlands-fe/commit/af594601533fc4b4507b5a6c84bfad1970126543))
+
+## [2.493.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.493.0...v2.493.1) (2026-12-22)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.530 ([#6152](https://github.com/intent-hq/cloudlands-fe/issues/6152)) ([f99737e](https://github.com/intent-hq/cloudlands-fe/commit/f99737e33dba14f46711de4fd24b909ace235cee))
+
+## [2.493.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.492.7...v2.493.0) (2026-12-22)
+
+
+### 🚀 Features
+
+* **notes:** step through note images with arrow keys in the lightbox ([#6149](https://github.com/intent-hq/cloudlands-fe/issues/6149)) ([62b454a](https://github.com/intent-hq/cloudlands-fe/commit/62b454a42555daa0fe09d3a102585c2130f67045))
+* **terminal:** add Close terminal to the panel menu ([#6131](https://github.com/intent-hq/cloudlands-fe/issues/6131)) ([d3b4958](https://github.com/intent-hq/cloudlands-fe/commit/d3b49585b383c6f06432936d2118516343267904))
+
 ## [2.492.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.492.6...v2.492.7) (2026-12-21)
 
 

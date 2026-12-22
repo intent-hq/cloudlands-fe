@@ -296,6 +296,11 @@ export const closeActiveTerminalRequested = createAction<[wsId: string]>(
   'terminals/closeActiveTerminalRequested',
 );
 
+/** Close one terminal (drop its tabs, dispose its PTY), e.g. from a panel's ⋮ menu. */
+export const closeTerminalRequested = createAction<[wsId: string, termId: string]>(
+  'terminals/closeTerminalRequested',
+);
+
 // ============================================================================
 // Reducer helpers
 // ============================================================================
