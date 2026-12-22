@@ -34,6 +34,7 @@ import {
 } from '$shared/types/workspace-home';
 import type {
   CreateWorkspaceRequest,
+  PullRequestInfo,
   UpdateWorkspaceRequest,
   Workspace,
   WorkspaceCreateProposalOutcome,
@@ -620,6 +621,36 @@ export class LiveWorkspacesClient implements WorkspacesClient {
     });
     const usage = result?.tokenUsage;
     return usage && typeof usage === 'object' ? parseTokenUsage(usage) : null;
+  }
+
+  /**
+   * `workspace.listPullRequests` (PROTOCOL §5.1): paged full merged PR pool
+   * (workspace + secondary git roots + non-cancelled PR monitors, unslimmed).
+   * Returns `null` when the daemon predates the method (-32601) so callers
+   * can fall back to `workspace.get`; every other error propagates.
+   */
+  async listPullRequests(workspaceId: string): Promise<PullRequestInfo[] | null> {
+    try {
+      const page = await collectListPages(
+        (params) =>
+          backendRequest<{
+            pullRequests?: PullRequestInfo[];
+            total?: number;
+            nextToken?: string | null;
+          }>('workspace.listPullRequests', params),
+        { workspaceId },
+        'pullRequests',
+      );
+      return Array.isArray(page?.pullRequests) ? page.pullRequests : [];
+    } catch (error) {
+      if (
+        error instanceof BackendError &&
+        (error.rpcCode === -32601 || error.code === 'METHOD_NOT_FOUND')
+      ) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   /**

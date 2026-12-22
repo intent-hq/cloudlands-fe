@@ -662,7 +662,8 @@ describe('getActiveWorkNames', () => {
     expect(backend.requests.map((r) => r.method)).not.toContain('workspace.get');
   });
 
-  const workspaceGetRequests = () => backend.requests.filter((r) => r.method === 'workspace.get');
+  const workspacePullRequestReads = () =>
+    backend.requests.filter((r) => r.method === 'workspace.listPullRequests');
 
   it('counts open PRs from the full pool when the list row is capped (pullRequestsTotal)', async () => {
     const capped = [1, 2, 3, 4, 5].map((n) => makePr(n));
@@ -675,33 +676,30 @@ describe('getActiveWorkNames', () => {
         pullRequestsTotal: 7,
       } as unknown as Workspace),
     );
-    backend.onRequest('workspace.get', () => ({
-      workspace: {
-        id: WS,
-        title: WS,
-        status: 'Active',
-        pullRequests: [...capped, makePr(6), makePr(7, { status: PullRequestStatus.Merged })],
-      },
+    backend.onRequest('workspace.listPullRequests', () => ({
+      pullRequests: [...capped, makePr(6), makePr(7, { status: PullRequestStatus.Merged })],
+      total: 7,
+      nextToken: null,
     }));
 
     const result = await getActiveWorkNames(WS);
 
-    expect(workspaceGetRequests()).toEqual([
-      { method: 'workspace.get', params: { workspaceId: WS } },
+    expect(workspacePullRequestReads()).toEqual([
+      { method: 'workspace.listPullRequests', params: { workspaceId: WS } },
     ]);
     expect(result?.openPrs.map((pr) => pr.number)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
-  it('issues no workspace.get when the stored pool is already complete', async () => {
+  it('issues no workspace.listPullRequests when the stored pool is already complete', async () => {
     seedWorkspace([makePr(1)]);
 
     const result = await getActiveWorkNames(WS);
 
-    expect(workspaceGetRequests()).toHaveLength(0);
+    expect(workspacePullRequestReads()).toHaveLength(0);
     expect(result?.openPrs.map((pr) => pr.number)).toEqual([1]);
   });
 
-  it('fails open to the capped pool when workspace.get rejects', async () => {
+  it('fails open to the capped pool when workspace.listPullRequests rejects', async () => {
     const capped = [1, 2, 3, 4, 5].map((n) => makePr(n));
     appStore.dispatch(
       setWorkspaceEntity({
@@ -712,7 +710,7 @@ describe('getActiveWorkNames', () => {
         pullRequestsTotal: 6,
       } as unknown as Workspace),
     );
-    backend.onRequest('workspace.get', () => {
+    backend.onRequest('workspace.listPullRequests', () => {
       throw new Error('boom');
     });
 
