@@ -109,4 +109,35 @@ describe('NoteImageNodeView', () => {
     expect(screen.getByRole('button', { name: /copy path/i })).toBeTruthy();
     expect(screen.getByRole('button', { name: /open file/i })).toBeTruthy();
   });
+
+  it('moves through an editable note gallery with arrow keys and reselects only the last image', async () => {
+    const gallery = document.createElement('div');
+    gallery.setAttribute('data-lightbox-gallery', '');
+    document.body.appendChild(gallery);
+    const reselected: string[] = [];
+    const mount = (alt: string) => {
+      const props = makeProps(true, { src: `workspace-asset://${alt}`, alt, title: null });
+      const run = vi.fn(() => reselected.push(alt));
+      Object.assign(props.editor, {
+        chain: () => ({ setNodeSelection: () => ({ focus: () => ({ run }) }) }),
+      });
+      render(NoteImageNodeView, { target: gallery, props: { ...props, getPos: () => 0 } });
+    };
+    mount('First');
+    mount('Second');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'First' }));
+    await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'ArrowRight' });
+
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    expect(screen.getByRole('dialog').querySelector('img')?.alt).toBe('Second');
+    expect(reselected).toEqual([]);
+
+    await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'ArrowLeft' });
+    await waitFor(() => expect(screen.getByRole('dialog').querySelector('img')?.alt).toBe('First'));
+    await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(reselected).toEqual(['First']);
+  });
 });
