@@ -335,13 +335,17 @@
   import {
     derivePendingProposalRecoveryState,
     pendingProposalLocalIdResolver,
+    refProposalBody,
     selectPendingProposalTitles,
   } from './proposals/pending-proposal-recovery';
   import {
     classifyPendingProposalRefs,
     effectivelyPendingProposalRefs,
   } from './proposals/pending-proposals';
-  import { reconcileAppliedProposals } from './proposals/proposal-action-handlers';
+  import {
+    dismissProposalWithUndo,
+    reconcileAppliedProposals,
+  } from './proposals/proposal-action-handlers';
   import { selectProposalLifecycleMap } from '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors';
   import {
     questionWizardCollapsedChanged,
@@ -7124,6 +7128,18 @@
     if (ref) void showPendingProposal(ref);
   }
 
+  function dismissTrayProposal(key: string): void {
+    const ref = openPendingProposalRefs.find((candidate) => trayProposalKey(candidate) === key);
+    if (!ref) return;
+    dismissProposalWithUndo({
+      agentId,
+      workspaceId: resolvedWorkspaceId,
+      ref,
+      title: trayProposals.find((proposal) => proposal.key === key)?.title ?? '',
+      proposal: refProposalBody(appStore.state, agentId, ref),
+    });
+  }
+
   type InlineQuestionRevealOutcome =
     'shown' | 'cancelled' | 'seek-failed' | 'message-not-rendered' | 'card-not-found';
 
@@ -11289,6 +11305,7 @@
                   reserveEnd={isActive && showJumpToLatest && !deferTranscriptReveal}
                   proposals={trayProposals}
                   onRevealProposal={revealTrayProposal}
+                  onDismissProposal={dismissTrayProposal}
                   questions={trayQuestions}
                   onRevealQuestions={revealTrayQuestions}
                   bind:visible={hasVisibleTranscriptUtility}

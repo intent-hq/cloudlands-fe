@@ -404,7 +404,6 @@ export const catalogEntries: CatalogEntry[] = [
           'transfer-workspace-modal',
           'harness-features-modal',
           'model-switch-confirm-dialog',
-          'dismiss-proposal-confirm-dialog',
           'dismiss-questions-confirm-dialog',
           'confirm-host-confirm',
           'confirm-host-prompt',

@@ -40,6 +40,7 @@
     faHourglass,
     faTerminal,
     faTriangleExclamation,
+    faXmark,
   } from '@fortawesome/free-solid-svg-icons';
   import type { AgentMessage, Workspace } from '$shared/types';
   import AutomaticInputDetails from './AutomaticInputDetails.svelte';
@@ -112,6 +113,8 @@
     proposals?: Array<{ key: string; title: string }>;
     /** Bring a listed proposal's card into view. */
     onRevealProposal?: (key: string) => void;
+    /** Dismiss a listed proposal, the way its card does. */
+    onDismissProposal?: (key: string) => void;
     /** Pending questions answered in the transcript; the tray lists one row per question. */
     questions?: Array<{ key: string; title: string }>;
     /** Bring the pending questions into view. */
@@ -153,6 +156,7 @@
     reserveEnd = true,
     proposals = [],
     onRevealProposal,
+    onDismissProposal,
     questions = [],
     onRevealQuestions,
     attention = false,
@@ -796,7 +800,20 @@
       watchId={`proposal-${proposal.key}`}
       closesTray
       onclick={() => onRevealProposal?.(proposal.key)}
-    />
+    >
+      {#snippet action()}
+        <Button
+          variant="plain"
+          size="icon-compact"
+          class="size-6 shrink-0 text-muted-foreground hover:text-foreground focus-visible:ring-1"
+          aria-label={m.chat_watchTray_dismissProposal_ariaLabel({ title: proposal.title })}
+          data-testid="watch-tray-proposal-dismiss"
+          onclick={() => onDismissProposal?.(proposal.key)}
+        >
+          <Fa icon={faXmark} class="size-3" />
+        </Button>
+      {/snippet}
+    </WatchPill>
   {/each}
 {/snippet}
 {#snippet questionRows()}

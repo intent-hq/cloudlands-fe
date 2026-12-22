@@ -8,6 +8,8 @@ export type ProposalLifecycleStatus =
   | 'applied'
   | 'undoing'
   | 'failed'
+  // Hidden while the Undo toast is open; not sent to the daemon and never saved.
+  | 'dismissing'
   // Daemon-persisted dismissal (`agent.resolveProposal` outcome 'dismissed',
   // PROTOCOL §5.5) reconciled into local lifecycle state — the proposal never
   // pends again and its transcript card renders the dismissed outcome.

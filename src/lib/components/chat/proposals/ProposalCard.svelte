@@ -1160,6 +1160,11 @@
     emitAction('proposalapply', detail);
   }
 
+  /** Blurring the editor hides the shortcut hint, which would move the pressed button. */
+  function keepEditorFocus(event: MouseEvent) {
+    event.preventDefault();
+  }
+
   function handleDiscard() {
     if (actionDisabled) return;
     const detail = buildDetail();
@@ -1579,13 +1584,18 @@
         <div
           class="flex items-center justify-end gap-2 border-t border-border bg-muted/30 px-5 py-4"
         >
-          <Button variant="outline" size="sm" disabled={actionDisabled} onclick={handleDiscard}
-            >{m.chat_shared_discard_label()}</Button
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={actionDisabled}
+            onmousedown={keepEditorFocus}
+            onclick={handleDiscard}>{m.chat_shared_discard_label()}</Button
           >
           <Button
             variant="primary"
             size="sm"
             disabled={applyDisabled}
+            onmousedown={keepEditorFocus}
             onclick={handleApply}
             aria-keyshortcuts="Enter"
           >

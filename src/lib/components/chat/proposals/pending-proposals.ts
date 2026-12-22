@@ -22,7 +22,7 @@ import { agentScopedProposalKey } from '$store/renderer/slices/proposal-lifecycl
  * Dependency-light on purpose — no stores or components.
  */
 
-export interface PendingProposalEntry {
+interface PendingProposalEntry {
   /** Stable proposal identity (`applyToolCallId ?? preview.title` derived). */
   proposalId: string;
   /** Id of the assistant message carrying the proposal resource block. */
@@ -163,6 +163,7 @@ export function proposalOutcomeOf(
 ): ProposalOutcome | undefined {
   const entry = getProposalLifecycleEntry(sources.lifecycle ?? {}, agentId, proposalId, localId);
   if (entry?.status === 'applied' || entry?.status === 'dismissed') return entry.status;
+  if (entry?.status === 'dismissing') return 'dismissed';
   return sources.resolutions?.[proposalId];
 }
 

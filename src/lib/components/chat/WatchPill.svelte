@@ -30,6 +30,7 @@
     onclick,
     leading,
     trailing,
+    action,
     children,
   }: {
     label: string;
@@ -48,6 +49,8 @@
     onclick?: HTMLButtonAttributes['onclick'];
     leading?: Snippet;
     trailing?: Snippet;
+    /** Tray rows only: a separate button at the row end, inside the row's hover surface. */
+    action?: Snippet;
     children?: Snippet;
   } = $props();
 
@@ -64,39 +67,48 @@
   });
 </script>
 
+{#snippet trayRow(attributes: TriggerAttributes)}
+  <Button
+    {...attributes}
+    {disabled}
+    variant="plain"
+    size="sm"
+    wrapContent={false}
+    class="type-body h-8 min-w-0 justify-start gap-2 rounded-md text-left font-normal text-foreground transition-colors duration-spring-fast focus-visible:ring-1 focus-visible:ring-inset data-[state=open]:bg-muted motion-reduce:transition-none {action
+      ? 'flex-1'
+      : 'w-full shrink-0 hover:bg-muted'} {leading ? 'px-2' : 'px-3'}"
+    aria-label={ariaLabel}
+    data-testid="watch-tray-row"
+    data-watch-id={watchId}
+    data-attention={attention}
+  >
+    {#if leading}<span
+        class="inline-flex w-5 shrink-0 items-center justify-center {attention
+          ? 'text-foreground'
+          : 'text-muted-foreground'}"
+        aria-hidden="true">{@render leading()}</span
+      >{/if}
+    <span class="min-w-0 flex-1 truncate" use:truncatedTitle={description ?? label}>{label}</span>
+    {#if trailing}<span class="inline-flex shrink-0 items-center text-muted-foreground"
+        >{@render trailing()}</span
+      >{/if}
+    {#if status}<span
+        class="shrink-0 whitespace-nowrap {attention ? 'text-foreground' : 'text-muted-foreground'}"
+        data-testid="watch-tray-row-status">{status}</span
+      >{/if}
+  </Button>
+{/snippet}
+
 {#snippet trigger(attributes: TriggerAttributes)}
-  {#if tray}
-    <Button
-      {...attributes}
-      {disabled}
-      variant="plain"
-      size="sm"
-      wrapContent={false}
-      class="type-body h-8 w-full min-w-0 shrink-0 justify-start gap-2 rounded-md text-left font-normal text-foreground transition-colors duration-spring-fast hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset data-[state=open]:bg-muted motion-reduce:transition-none {leading
-        ? 'px-2'
-        : 'px-3'}"
-      aria-label={ariaLabel}
-      data-testid="watch-tray-row"
-      data-watch-id={watchId}
-      data-attention={attention}
+  {#if tray && action}
+    <div
+      class="flex w-full min-w-0 shrink-0 items-center rounded-md pr-1 transition-colors duration-spring-fast hover:bg-muted motion-reduce:transition-none"
     >
-      {#if leading}<span
-          class="inline-flex w-5 shrink-0 items-center justify-center {attention
-            ? 'text-foreground'
-            : 'text-muted-foreground'}"
-          aria-hidden="true">{@render leading()}</span
-        >{/if}
-      <span class="min-w-0 flex-1 truncate" use:truncatedTitle={description ?? label}>{label}</span>
-      {#if trailing}<span class="inline-flex shrink-0 items-center text-muted-foreground"
-          >{@render trailing()}</span
-        >{/if}
-      {#if status}<span
-          class="shrink-0 whitespace-nowrap {attention
-            ? 'text-foreground'
-            : 'text-muted-foreground'}"
-          data-testid="watch-tray-row-status">{status}</span
-        >{/if}
-    </Button>
+      {@render trayRow(attributes)}
+      {@render action()}
+    </div>
+  {:else if tray}
+    {@render trayRow(attributes)}
   {:else}
     <Button
       {...attributes}

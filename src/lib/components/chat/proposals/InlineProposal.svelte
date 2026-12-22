@@ -13,7 +13,6 @@
   import { hydrateMessageContent } from '../block-hydration';
   import ProposalCard from './ProposalCard.svelte';
   import RpcCallProposalCard from './RpcCallProposalCard.svelte';
-  import DismissProposalConfirmDialog from './DismissProposalConfirmDialog.svelte';
   import {
     classifyPendingProposalRefs,
     getProposalLifecycleEntry,
@@ -24,7 +23,7 @@
   } from './pending-proposals';
   import {
     applyProposal,
-    dismissProposal,
+    dismissProposalWithUndo,
     reconcileAppliedProposals,
     rememberProposalIdentity,
     resolveRpcProposal,
@@ -59,7 +58,6 @@
   const lifecycleMap$ = selectProposalLifecycleMap();
   let initialDraft = $state<ProposalCardDraft | null>(null);
   let initialDraftLoaded = $state(false);
-  let confirmingDismiss = $state(false);
   let draftSaveTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingDraft: ProposalCardDraft | null = null;
 
@@ -168,16 +166,6 @@
     draftSaveTimer = setTimeout(flushDraft, 300);
   }
 
-  async function handleConfirmDismiss(): Promise<void> {
-    confirmingDismiss = false;
-    flushDraft();
-    try {
-      await dismissProposal(agentId, workspaceId, { proposalId, messageId, proposal });
-    } catch {
-      // The mutation middleware reports the error. The proposal stays pending.
-    }
-  }
-
   async function handleOpenWorkspace(event: MouseEvent): Promise<void> {
     if (!createdWorkspaceId) return;
     event.preventDefault();
@@ -196,12 +184,19 @@
     });
   });
 
+  // Edits survive an undone dismissal: the remounted card starts from them.
+  $effect(() => {
+    if (lifecycleEntry?.status !== 'dismissing') return;
+    flushDraft();
+    initialDraft = loadProposalDraft(agentId, proposalId);
+  });
+
   // A resolution converging from the daemon (`proposalResolutions` via
   // `agent:updated`, e.g. another client or the agent's own applyProposal)
   // never passes through the local apply/dismiss handlers that clear the
   // stored draft, so retire the edited fields here for either source.
   $effect(() => {
-    if (!isApplied && !isDismissed) return;
+    if (lifecycleEntry?.status === 'dismissing' || (!isApplied && !isDismissed)) return;
     discardDraft();
   });
 
@@ -252,9 +247,13 @@
               applyProposal(agentId, detail, messageId);
             }}
             onDiscard={() =>
-              proposal.kind === 'workspace-transfer'
-                ? handleConfirmDismiss()
-                : (confirmingDismiss = true)}
+              dismissProposalWithUndo({
+                agentId,
+                workspaceId,
+                ref: { proposalId, messageId },
+                title: proposal.preview.title,
+                proposal,
+              })}
             onUndo={undoProposal}
           />
         {/if}
@@ -298,9 +297,3 @@
     </div>
   </div>
 {/if}
-
-<DismissProposalConfirmDialog
-  open={confirmingDismiss}
-  onConfirm={handleConfirmDismiss}
-  onCancel={() => (confirmingDismiss = false)}
-/>

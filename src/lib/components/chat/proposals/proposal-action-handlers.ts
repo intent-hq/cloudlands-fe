@@ -1,17 +1,20 @@
 import type { PendingProposalRef } from '$shared/types';
-import type { ProposalActionDetail } from '$shared/types/proposal';
+import type { Proposal, ProposalActionDetail } from '$shared/types/proposal';
 import { agentProposalResolveRequested } from '$store/renderer/slices/agent-session/agent-session-slice';
 import type { ProposalLifecycleState } from '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-types';
 import {
   applyProposalRequested,
   agentScopedProposalKey,
+  proposalDismissReverted,
+  proposalDismissStarted,
   proposalResolutionReconciled,
 } from '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice';
 import { appClient } from '$lib/client';
+import { notify } from '$lib/components/patterns/notify';
+import { m } from '$shared/paraglide/messages.js';
 import type { RpcProposalResolution } from '$shared/types/rpc-proposal';
 import { applyWorkspaceProposal } from '$store/renderer/slices/workspace-operations/workspace-operations-slice';
 import { store as appStore } from '$store/renderer/store';
-import type { PendingProposalEntry } from './pending-proposals';
 import { pendingProposalKeyOf } from './pending-proposals';
 import { getProposalId } from './proposal-id';
 import { clearProposalDraft } from './proposal-draft-storage';
@@ -131,15 +134,15 @@ function requestResolution(input: {
   return request;
 }
 
-export function dismissProposal(
+function dismissProposal(
   agentId: string,
   workspaceId: string,
-  entry: PendingProposalEntry,
+  ref: PendingProposalRef,
 ): Promise<void> {
   return requestResolution({
     agentId,
     workspaceId,
-    proposalId: entry.proposalId,
+    proposalId: ref.proposalId,
     outcome: 'dismissed',
   });
 }
@@ -204,4 +207,43 @@ export async function resolveRpcProposal(
     );
   }
   return result;
+}
+
+/**
+ * Dismiss at once with an Undo toast. The daemon hears about it only when the
+ * toast's time runs out, because its resolution is final and wakes the agent.
+ * Quitting before then leaves the proposal waiting.
+ */
+export function dismissProposalWithUndo(input: {
+  agentId: string;
+  workspaceId: string;
+  ref: PendingProposalRef;
+  title: string;
+  /** The proposal's body, when loaded. */
+  proposal?: Proposal;
+}): void {
+  const { agentId, workspaceId, ref, title, proposal } = input;
+  const lifecycleId = agentScopedProposalKey(agentId, ref.proposalId);
+  const revert = () => {
+    appStore.dispatch(proposalDismissReverted(lifecycleId));
+  };
+  const commit = async () => {
+    if (proposal?.kind === 'rpc-call') {
+      const result = await resolveRpcProposal(agentId, workspaceId, ref.proposalId, 'reject');
+      if (result.success) return;
+      notify.error(m.chat_rpcProposal_resolveFailed_error({ error: result.error }));
+      revert();
+      return;
+    }
+    // The mutation saga reports the error.
+    await dismissProposal(agentId, workspaceId, ref).catch(revert);
+  };
+  appStore.dispatch(proposalDismissStarted({ proposalId: lifecycleId, startedAt: Date.now() }));
+  notify.undoable(m.chat_proposalTray_dismissed_message(), {
+    key: `proposal-dismiss:${lifecycleId}`,
+    description: title,
+    undoLabel: m.chat_shared_undo_label(),
+    onUndo: revert,
+    onExpire: commit,
+  });
 }
