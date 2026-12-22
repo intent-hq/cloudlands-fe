@@ -1,8 +1,14 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { defineSettings, SettingsForm, SettingsSection } from '$lib/components/patterns/settings';
   import { Button } from '$lib/components/patterns/settings/custom-controls';
-  import { ListView, ListRow } from '$lib/components/patterns/collection';
+  import {
+    ListView,
+    ListRow,
+    RowActions,
+    type ActionDefinition,
+  } from '$lib/components/patterns/collection';
+  import { faCopy, faLinkSlash, faTrash } from '$lib/icons/phosphor-icons';
   import BulkActionConfirmDialog from '$lib/components/modals/BulkActionConfirmDialog.svelte';
   import { formatDateTime } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
@@ -23,11 +29,15 @@
     type HostMembershipCommand,
   } from '$store/renderer/slices/host-membership/host-membership-slice';
   import PresenceAvatarStack from '$features/presence/components/PresenceAvatarStack.svelte';
-  import { instanceUserRows } from './instance-users';
+  import { instanceUserRows, type InstanceUserRow } from './instance-users';
   import HostInvitationDialog from './HostInvitationDialogHost.svelte';
   import { readHostInviteLink } from './invite-links';
 
-  const { context, suspended = false }: { context: string; suspended?: boolean } = $props();
+  const {
+    context,
+    suspended = false,
+    before,
+  }: { context: string; suspended?: boolean; before?: Snippet } = $props();
   const session = $props.id();
   const target = $derived({ session, context });
   // Teardown must not read props: the parent may already have cleared them.
@@ -133,6 +143,44 @@
     confirmation = command;
     confirmOpen = true;
   }
+  function rowLabel(row: InstanceUserRow): string {
+    if (row.kind === 'invite') return `@${row.invite.pinLogin}`;
+    return (
+      row.member.displayName ||
+      (row.member.login
+        ? `@${row.member.login}`
+        : m.settings_collaboration_profileUnavailable_label())
+    );
+  }
+  function rowActions(row: InstanceUserRow): ActionDefinition[] {
+    const disabled = !allowed || $state$.busy;
+    if (row.kind === 'invite')
+      return [
+        { id: 'copy', label: m.workspace_share_copyLink_label(), icon: faCopy, disabled },
+        {
+          id: 'revoke',
+          label: m.workspace_share_revoke_label(),
+          icon: faLinkSlash,
+          destructive: true,
+          disabled,
+        },
+      ];
+    if (row.member.hostRole !== 'member') return [];
+    return [
+      {
+        id: 'remove',
+        label: m.settings_guestSessions_remove_label(),
+        icon: faTrash,
+        destructive: true,
+        disabled,
+      },
+    ];
+  }
+  function handleRowAction(row: InstanceUserRow, id: string) {
+    if (row.kind === 'member') confirm({ kind: 'remove', principalId: row.member.principalId });
+    else if (id === 'copy') send({ kind: 'copy', inviteId: row.invite.id });
+    else confirm({ kind: 'revoke', inviteId: row.invite.id });
+  }
   const schema = $derived(
     defineSettings({
       sections: [
@@ -145,7 +193,6 @@
               kind: 'custom',
               layout: 'full-width',
               label: m.collaboration_host_members_title(),
-              class: 'p-0 first:pt-0 last:pb-0',
             },
           ],
         },
@@ -163,6 +210,7 @@
   title={m.settings_collaboration_sharing_title()}
   description={m.settings_collaboration_sharing_description()}
   busy={$state$.busy || $state$.withheld}
+  well
 >
   {#snippet actions()}
     <Button
@@ -177,12 +225,13 @@
   <SettingsForm {schema} embedded custom={{ 'host-membership-lists': membershipLists }} />
 </SettingsSection>
 {#snippet membershipLists()}
-  <div class="space-y-4 p-4" data-testid="host-membership-settings">
+  <div class="divide-y divide-border" data-testid="host-membership-settings">
+    {@render before?.()}
     {#if $state$.error}
-      <p role="alert" class="type-body text-danger">{$state$.error}</p>
+      <p role="alert" class="px-4 py-3 type-body text-danger sm:px-5">{$state$.error}</p>
     {/if}
     <div>
-      <h3 class="mb-2 type-body font-medium text-foreground">
+      <h3 class="px-4 pt-4 pb-1 type-caption font-medium text-muted-foreground sm:px-5">
         {m.collaboration_host_members_title()}
       </h3>
       <ListView
@@ -190,13 +239,14 @@
         getKey={(row) => row.key}
         virtualize={false}
         ariaLabel={m.collaboration_host_members_title()}
+        class="divide-y divide-border"
       >
-        {#snippet empty()}<p class="type-body text-muted-foreground">
+        {#snippet empty()}<p class="px-4 py-3 type-body text-muted-foreground sm:px-5">
             {m.settings_collaboration_members_empty_description()}
           </p>{/snippet}
         {#snippet row({ item: row })}
           <ListRow
-            class="flex-wrap [&_[data-slot=list-row-title]]:whitespace-normal [&_[data-slot=list-row-title]]:break-words [&_[data-slot=list-row-trailing]]:basis-full sm:[&_[data-slot=list-row-trailing]]:basis-auto"
+            class="flex-wrap px-4 sm:px-5 [&_[data-slot=list-row-title]]:whitespace-normal [&_[data-slot=list-row-title]]:break-words [&_[data-slot=list-row-trailing]]:basis-full sm:[&_[data-slot=list-row-trailing]]:basis-auto"
           >
             {#snippet leading()}
               <span aria-hidden="true">
@@ -224,28 +274,13 @@
                 {/if}
               </span>
             {/snippet}
-            {#snippet title()}
-              {#if row.kind === 'member'}
-                {row.member.displayName ||
-                  (row.member.login
-                    ? `@${row.member.login}`
-                    : m.settings_collaboration_profileUnavailable_label())}
-              {:else}@{row.invite.pinLogin}{/if}
-            {/snippet}
+            {#snippet title()}{rowLabel(row)}{/snippet}
             {#snippet description()}
               {#if row.kind === 'member'}
                 {row.member.hostRole === 'owner'
                   ? m.workspace_share_role_owner_label()
-                  : m.collaboration_host_member_label()}
-                {#if row.member.login}
-                  · @{row.member.login}{/if}
-                {#if row.member.identity}
-                  · {row.member.identity.provider === 'github'
-                    ? m.workspace_share_pinProvider_github_label()
-                    : m.workspace_share_pinProvider_gitlab_label({
-                        host: row.member.identity.host,
-                      })}{/if}
-                <span class="block"
+                  : m.collaboration_host_member_label()} ·
+                <span
                   >{row.online === undefined
                     ? unknownStatus
                     : row.online
@@ -253,41 +288,23 @@
                       : m.presence_status_offline()}</span
                 >
               {:else}
-                {row.invite.pinIdentity.provider === 'github'
-                  ? m.workspace_share_pinProvider_github_label()
-                  : m.workspace_share_pinProvider_gitlab_label({
-                      host: row.invite.pinIdentity.host,
-                    })}
-                <span class="block"
-                  >{m.collaboration_instanceUsers_invited_label()} · {m.collaboration_host_expires_label(
-                    { date: formatDateTime(row.invite.expiresAt) },
-                  )}</span
-                >
+                {m.collaboration_instanceUsers_invited_label()} · {m.collaboration_host_expires_label(
+                  {
+                    date: formatDateTime(row.invite.expiresAt),
+                  },
+                )}
               {/if}
             {/snippet}
             {#snippet trailing()}
-              {#if row.kind === 'member'}
-                {#if row.member.hostRole === 'member'}
-                  <Button
-                    variant="ghost"
-                    disabled={!allowed || $state$.busy}
-                    onclick={() => confirm({ kind: 'remove', principalId: row.member.principalId })}
-                    >{m.settings_guestSessions_remove_label()}</Button
-                  >
-                {/if}
-              {:else}
-                <Button
-                  variant="ghost"
-                  disabled={!allowed || $state$.busy}
-                  onclick={() => send({ kind: 'copy', inviteId: row.invite.id })}
-                  >{m.workspace_share_copyLink_label()}</Button
-                >
-                <Button
-                  variant="ghost"
-                  disabled={!allowed || $state$.busy}
-                  onclick={() => confirm({ kind: 'revoke', inviteId: row.invite.id })}
-                  >{m.workspace_share_revoke_label()}</Button
-                >
+              {@const actions = rowActions(row)}
+              {#if actions.length > 0}
+                <RowActions
+                  alwaysVisible
+                  {actions}
+                  onAction={(id) => handleRowAction(row, id)}
+                  visibleCount={0}
+                  overflowLabel={m.settings_devices_actionsFor_ariaLabel({ name: rowLabel(row) })}
+                />
               {/if}
             {/snippet}
           </ListRow>

@@ -104,7 +104,12 @@
 {:else}
   <div data-slot="settings-form" class="@container/settings-form min-w-0 space-y-10">
     {#each sections as section (section.id)}
-      <SettingsSection id={section.id} title={section.title} description={section.description}>
+      <SettingsSection
+        id={section.id}
+        title={section.title}
+        description={section.description}
+        well={section.well}
+      >
         {@render rows(section.entries)}
       </SettingsSection>
     {/each}

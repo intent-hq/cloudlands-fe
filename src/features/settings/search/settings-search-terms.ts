@@ -302,10 +302,8 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
   ],
   collaboration: () => [
     m.collaboration_lists_joinedInstances_title(),
-    m.settings_guestSessions_description(),
-    m.settings_guestSessions_hosting_empty_description(),
+    m.collaboration_lists_joinedWorkspaces_title(),
     m.settings_guestSessions_hosting_empty_title(),
-    m.settings_guestSessions_hosting_title(),
     m.settings_guestSessions_leaveConfirm_title(),
     m.settings_guestSessions_leaveWorkspaceConfirm_title(),
     m.settings_guestSessions_leaveWorkspace_label(),
@@ -319,7 +317,6 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
     m.settings_guestSessions_remove_label(),
     m.settings_guestSessions_removingAll_label(),
     m.settings_guestSessions_retry_label(),
-    m.settings_guestSessions_role_collaborator_label(),
     m.settings_guestSessions_roster_loading_label(),
     m.settings_guestSessions_status_connected_label(),
     m.settings_guestSessions_status_notConnected_label(),
@@ -331,7 +328,6 @@ export const SETTINGS_SEARCH_TERMS: Readonly<Record<string, () => string[]>> = {
     m.settings_collaboration_sharing_title(),
     m.settings_collaboration_workspaces_title(),
     m.settings_machineName_description(),
-    m.settings_machineName_reset_label(),
     m.settings_machineName_title(),
   ],
   'update-channel': () => [

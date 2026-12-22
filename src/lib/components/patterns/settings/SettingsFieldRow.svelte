@@ -111,6 +111,7 @@
   data-experimental={experimental || undefined}
   data-disabled={disabled || undefined}
   data-orientation={orientation}
+  data-control-only={controlOnly || undefined}
   aria-busy={busy || undefined}
   class={cn(
     'grid min-w-0 gap-3 py-3 first:pt-3 last:pb-3',

@@ -10,6 +10,7 @@ import { hostMembershipSaga } from '$store/renderer/slices/host-membership/sagas
 import { routeDaemonEventsNotification } from '$features/events/daemon-events-bridge.client';
 import HostMembershipSettingsHost from './HostMembershipSettingsHost.svelte';
 import type { LiveClient } from '$shared/types/browser-clients';
+import { m } from '$shared/paraglide/messages.js';
 
 const wire = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('$lib/client/live/backend-transport', async () =>
@@ -86,7 +87,7 @@ afterEach(() => {
 it('reads authenticated instance clients without any workspace and keeps the owner online until the last device disconnects', async () => {
   render(HostMembershipSettingsHost);
   await waitFor(() => expect(wire.request).toHaveBeenCalledWith('client.list'));
-  const list = await screen.findByRole('list', { name: 'Instance Users' });
+  const list = await screen.findByRole('list', { name: m.collaboration_host_members_title() });
   await waitFor(() => expect(within(list).getByText('Online')).toBeTruthy());
   clients = [device('phone')];
   event('client:disconnected');

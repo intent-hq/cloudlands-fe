@@ -52,6 +52,7 @@ const hashToTab: Record<string, SettingsTab> = {
   sharing: 'collaboration',
   'collaboration-sharing': 'collaboration',
   'collaboration-workspaces': 'collaboration',
+  'collaboration-joined-workspaces': 'collaboration',
   'collaboration-joined-instances': 'collaboration',
   'collaboration-machine-name': 'collaboration',
   'host-membership': 'collaboration',

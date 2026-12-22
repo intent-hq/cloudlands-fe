@@ -192,7 +192,6 @@ export const machineTransferRunRequested = createAction<[request: MachineTransfe
 export const machineTransferRunSettled = createAction<[result: MachineTransferRunResult]>(
   'remoteMachines/transferRunSettled',
 );
-export const machineTransferReset = createAction('remoteMachines/transferReset');
 
 function omit<T>(map: Record<string, T>, key: string): Record<string, T> {
   if (!(key in map)) return map;
@@ -326,8 +325,4 @@ remoteMachinesReducer.with(machineTransferRunRequested, (state) => ({
 remoteMachinesReducer.with(machineTransferRunSettled, (state, { payload: [result] }) => ({
   ...state,
   transfer: { ...state.transfer, running: false, result },
-}));
-remoteMachinesReducer.with(machineTransferReset, (state) => ({
-  ...state,
-  transfer: initialTransferState,
 }));

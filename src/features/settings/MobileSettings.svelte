@@ -6,6 +6,7 @@
   import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
   import PersonalDevices from '$features/devices/PersonalDevices.svelte';
 
+  let { initialAdvancedOpen = false }: { initialAdvancedOpen?: boolean } = $props();
   const connectionId$ = selectCurrentConnectionId();
   const denied$ = selectHostAdministrationDenied();
 </script>
@@ -15,7 +16,10 @@
     {#if $denied$}
       <PersonalDevices />
     {:else}
-      <WebSocketApiSettings mobileOnly={$connectionId$ !== LOCAL_CONNECTION_ID} />
+      <WebSocketApiSettings
+        mobileOnly={$connectionId$ !== LOCAL_CONNECTION_ID}
+        {initialAdvancedOpen}
+      />
       <PushNotificationSettings />
     {/if}
   </div>

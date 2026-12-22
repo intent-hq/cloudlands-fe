@@ -36,6 +36,7 @@
     id="machine-strategy-field"
     label={m.remoteMachines_strategy_label()}
     description={m.remoteMachines_strategy_description()}
+    info={m.remoteMachines_strategy_info()}
     busy={saving}
   >
     <Switch

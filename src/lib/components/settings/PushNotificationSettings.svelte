@@ -12,7 +12,11 @@
     selectSettingsFormError,
   } from '$store/renderer/slices/settings-events/settings-events-selectors';
   import { pushSettingsRequested } from '$store/renderer/slices/push-settings/push-settings-slice';
-  import { SettingsForm, defineSettings } from '$lib/components/patterns/settings';
+  import {
+    SETTINGS_WELL_CLASS,
+    SettingsForm,
+    defineSettings,
+  } from '$lib/components/patterns/settings';
   import { pushStatusLine } from '$features/settings/push-status-line';
 
   const identity = { formId: crypto.randomUUID(), sessionId: crypto.randomUUID() };
@@ -84,6 +88,7 @@
               id: 'push-relay-enabled',
               label: m.settings_push_label(),
               description: m.settings_push_description(),
+              info: m.settings_push_info(),
               get: () => enabled,
               set: handleToggle,
               busy: () => !loaded,
@@ -100,7 +105,7 @@
 </script>
 
 {#if values.supported !== false}
-  <div data-push-settings class="min-w-0 w-full">
+  <div data-push-settings class={SETTINGS_WELL_CLASS}>
     <SettingsForm {schema} embedded compact={false} />
   </div>
 {/if}

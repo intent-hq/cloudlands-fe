@@ -2,8 +2,8 @@
   /**
    * Settings → Collaboration.
    *
-   * Instance sharing precedes workspace guest sharing and
-   * separately joined instances. Instance membership never appears as a set of
+   * Shared and joined workspaces come first, then this machine's sharing and
+   * joined machines. Machine membership never appears as a set of
    * individually leaveable workspaces. Saved workspace-only sessions keep their
    * existing per-workspace controls. Every destructive action confirms.
    *
@@ -19,14 +19,22 @@
    */
   import CollaborationMachineNameSettings from './CollaborationMachineNameSettings.svelte';
   import HostMembershipSettingsHost from '$features/host-membership/HostMembershipSettingsHost.svelte';
+  import { selectHostMembershipContext } from '$store/renderer/slices/host-membership/host-membership-selectors';
   import {
     selectCanCreateWorkspace,
     selectHostRole,
     selectCollaborationReady,
     selectPrincipalActionContext,
   } from '$store/renderer/slices/principal/principal-selectors';
-  import { defineSettings, SettingsForm, SettingsSection } from '$lib/components/patterns/settings';
-  import { ListView } from '$lib/components/patterns/collection';
+  import {
+    SETTINGS_WELL_GUTTER_CLASS as GUTTER,
+    SettingsForm,
+    SettingsSection,
+    defineSettings,
+  } from '$lib/components/patterns/settings';
+  import { cn } from '$lib/utils';
+  import { ListView, RowActions, type ActionDefinition } from '$lib/components/patterns/collection';
+  import { faArrowUpRightFromSquare, faRightFromBracket } from '$lib/icons/phosphor-icons';
   import { Button } from '$lib/components/patterns/settings/custom-controls';
   import BulkActionConfirmDialog from '$lib/components/modals/BulkActionConfirmDialog.svelte';
   import HostedWorkspaceRoster from './HostedWorkspaceRoster.svelte';
@@ -48,7 +56,6 @@
     selectJoinedWorkspaceSessions,
     selectGuestSessionsUnavailable,
     selectGuestLeaveConfirmations,
-    selectWindowGuestSession,
     selectInheritedWorkspaceKeys,
     selectGuestSessionsConnectedIds,
     selectGuestSessionsLoaded,
@@ -81,26 +88,39 @@
         {
           id: 'collaboration-workspaces',
           title: m.settings_collaboration_workspaces_title(),
+          well: true,
           entries: [
             {
               id: 'collaboration-workspaces-content',
               kind: 'custom',
               layout: 'full-width',
               label: m.settings_collaboration_workspaces_title(),
-              class: 'py-0 first:pt-0 last:pb-0',
+            },
+          ],
+        },
+        {
+          id: 'collaboration-joined-workspaces',
+          title: m.collaboration_lists_joinedWorkspaces_title(),
+          well: true,
+          entries: [
+            {
+              id: 'collaboration-joined-workspaces-content',
+              kind: 'custom',
+              layout: 'full-width',
+              label: m.collaboration_lists_joinedWorkspaces_title(),
             },
           ],
         },
         {
           id: 'collaboration-joined-instances',
           title: m.collaboration_lists_joinedInstances_title(),
+          well: true,
           entries: [
             {
               id: 'collaboration-joined-instances-content',
               kind: 'custom',
               layout: 'full-width',
               label: m.collaboration_lists_joinedInstances_title(),
-              class: 'py-0 first:pt-0 last:pb-0',
             },
           ],
         },
@@ -115,7 +135,6 @@
   const workspaceSessions$ = selectJoinedWorkspaceSessions();
   const unavailable$ = selectGuestSessionsUnavailable();
   const actionContext$ = selectPrincipalActionContext();
-  const currentSession$ = selectWindowGuestSession();
   const hostRole$ = selectHostRole();
   const openIds$ = selectGuestSessionsOpenIds();
   const connectedIds$ = selectGuestSessionsConnectedIds();
@@ -129,6 +148,8 @@
   const failedLeaveWorkspaces$ = selectGuestFailedWorkspaceLeaves();
   const removeAllReports$ = selectHostedSweepReports();
   const sweepingWorkspaceIds$ = selectHostedClearingIds();
+  const membershipContext$ = selectHostMembershipContext();
+  const sharingVisible = $derived($ready$ && ($canCreateWorkspace$ || $hosted$.length > 0));
 
   /** The host projects an untitled workspace as `title: ""`; name it as the workspace cards do. */
   function workspaceLabel(workspace: Pick<GuestWorkspaceRef, 'title'>): string {
@@ -285,6 +306,31 @@
     return lines;
   }
 
+  function sessionActions(session: GuestSessionRecord, instance: boolean): ActionDefinition[] {
+    const leaving = $leavingIds$.includes(session.id);
+    return [
+      {
+        id: 'open',
+        label: m.settings_guestSessions_open_label(),
+        icon: faArrowUpRightFromSquare,
+        disabled:
+          !$ready$ ||
+          ($openWorkflow$?.phase !== 'settled' && $openWorkflow$?.targetId === session.id),
+      },
+      {
+        id: 'leave',
+        label: leaving
+          ? m.settings_guestSessions_leaving_label()
+          : instance
+            ? m.collaboration_lists_leaveInstance_label()
+            : m.settings_guestSessions_leave_label(),
+        icon: faRightFromBracket,
+        destructive: true,
+        disabled: !$ready$ || leaving,
+      },
+    ];
+  }
+
   function removeAllGuests(workspaceId: string) {
     if (!actionReady()) return;
     appStore.dispatch(removeAllHostedGuestsRequested(workspaceId));
@@ -292,16 +338,13 @@
 </script>
 
 {#snippet joinedRows(sessions: GuestSessionRecord[], instance: boolean)}
-  <div class="p-4" data-testid={instance ? 'guest-sessions-instances' : 'guest-sessions-joined'}>
-    {#if !instance}<h3 class="type-body mb-3 font-medium text-foreground">
-        {m.collaboration_lists_joinedWorkspaces_title()}
-      </h3>{/if}
+  <div data-testid={instance ? 'guest-sessions-instances' : 'guest-sessions-joined'}>
     {#if $unavailable$}
-      <p class="type-body text-muted-foreground" role="status">
+      <p class={cn(GUTTER, 'py-3 type-body text-muted-foreground')} role="status">
         {m.collaboration_lists_joinedUnavailable_label()}
       </p>
     {:else if !$loaded$}
-      <p class="type-body text-muted-foreground" role="status">
+      <p class={cn(GUTTER, 'py-3 type-body text-muted-foreground')} role="status">
         {m.settings_guestSessions_loading_label()}
       </p>
     {:else if sessions.length > 0}
@@ -313,14 +356,14 @@
         ariaLabel={instance
           ? m.collaboration_lists_joinedInstances_title()
           : m.collaboration_lists_joinedWorkspaces_title()}
-        class="overflow-visible rounded-xl bg-card"
+        class="divide-y divide-border overflow-visible"
       >
         {#snippet row({ item: session })}
           {@const open = $openIds$.includes(session.id)}
           {@const connected = open && $connectedIds$.includes(session.id)}
           {@const guestAddress = formatGuestSessionAddress(session)}
-          <div class="py-3" data-session-id={session.id}>
-            <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class={cn(GUTTER, 'py-3')} data-session-id={session.id}>
+            <div class="flex items-center justify-between gap-3">
               <div class="min-w-0">
                 <p class="truncate type-body text-foreground">
                   {formatGuestSessionLabel(session)}
@@ -345,41 +388,17 @@
                   {session.login
                     ? `@${session.login}`
                     : m.settings_collaboration_profileUnavailable_label()}
-                  {#if $currentSession$?.id === session.id && $hostRole$ === 'member'}
-                    · {m.collaboration_host_member_label()}{/if}
-                  {#if session.identity}
-                    ·
-                    {session.identity.provider === 'github'
-                      ? m.workspace_share_pinProvider_github_label()
-                      : m.workspace_share_pinProvider_gitlab_label({
-                          host: session.identity.host,
-                        })}{/if}
                 </p>
               </div>
-              <div class="flex shrink-0 items-center gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!$ready$ ||
-                    ($openWorkflow$?.phase !== 'settled' &&
-                      $openWorkflow$?.targetId === session.id)}
-                  onclick={() => openHost(session)}
-                >
-                  {m.settings_guestSessions_open_label()}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!$ready$ || $leavingIds$.includes(session.id)}
-                  onclick={() => requestLeave(session)}
-                >
-                  {$leavingIds$.includes(session.id)
-                    ? m.settings_guestSessions_leaving_label()
-                    : instance
-                      ? m.collaboration_lists_leaveInstance_label()
-                      : m.settings_guestSessions_leave_label()}
-                </Button>
-              </div>
+              <RowActions
+                alwaysVisible
+                actions={sessionActions(session, instance)}
+                onAction={(id) => (id === 'open' ? openHost(session) : requestLeave(session))}
+                visibleCount={0}
+                overflowLabel={m.settings_devices_actionsFor_ariaLabel({
+                  name: formatGuestSessionLabel(session),
+                })}
+              />
             </div>
             {#if !instance && session.workspaces.length > 0}
               <ul
@@ -392,24 +411,34 @@
                 {#each session.workspaces as workspace (workspace.id)}
                   {@const key = `${session.id}:${workspace.id}`}
                   <li
-                    class="flex items-center justify-between gap-3 py-2"
+                    class="flex items-center justify-between gap-3 py-1.5"
                     data-workspace-id={workspace.id}
                   >
                     <p class="min-w-0 truncate type-body text-foreground">
                       {workspaceLabel(workspace)}
                     </p>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={!$ready$ ||
-                        $leavingWorkspaceKeys$.includes(key) ||
-                        $inheritedWorkspaceKeys$.includes(key)}
-                      onclick={() => requestLeaveWorkspace(session, workspace)}
-                    >
-                      {$leavingWorkspaceKeys$.includes(key)
-                        ? m.settings_guestSessions_leaving_label()
-                        : m.settings_guestSessions_leaveWorkspace_label()}
-                    </Button>
+                    <RowActions
+                      alwaysVisible
+                      actions={[
+                        {
+                          id: 'leave',
+                          label: $leavingWorkspaceKeys$.includes(key)
+                            ? m.settings_guestSessions_leaving_label()
+                            : m.settings_guestSessions_leaveWorkspace_label(),
+                          icon: faRightFromBracket,
+                          destructive: true,
+                          disabled:
+                            !$ready$ ||
+                            $leavingWorkspaceKeys$.includes(key) ||
+                            $inheritedWorkspaceKeys$.includes(key),
+                        },
+                      ]}
+                      onAction={() => requestLeaveWorkspace(session, workspace)}
+                      visibleCount={0}
+                      overflowLabel={m.settings_devices_actionsFor_ariaLabel({
+                        name: workspaceLabel(workspace),
+                      })}
+                    />
                   </li>
                   {#if $inheritedWorkspaceKeys$.includes(key)}
                     <li class="type-caption text-muted-foreground" role="status">
@@ -427,50 +456,34 @@
         {/snippet}
       </ListView>
     {:else}
-      <div class="space-y-1">
-        <p class="type-body font-medium text-foreground">
-          {m.collaboration_lists_noJoinedInstances_title()}
-        </p>
-        <p class="type-body text-muted-foreground">
-          {m.collaboration_lists_noJoinedInstances_description()}
-        </p>
-      </div>
+      <p class={cn(GUTTER, 'py-3 type-body text-muted-foreground')}>
+        {m.collaboration_lists_noJoinedInstances_title()}
+      </p>
     {/if}
   </div>
 {/snippet}
 
 {#if $multiplayer$}
   <div class="space-y-8" data-testid="guest-sessions-settings">
-    <div>
-      <h2 class="type-title mb-3 text-foreground">
-        {m.settings_guestSessions_title()}
-      </h2>
-      <p class="max-w-2xl type-body text-muted-foreground">
-        {m.settings_guestSessions_description()}
-      </p>
-    </div>
-
-    {#if $ready$ && $hostRole$ === 'owner' && $actionContext$}
-      {#key $actionContext$}<CollaborationMachineNameSettings context={$actionContext$} />{/key}
-    {/if}
-    <HostMembershipSettingsHost />
+    {#snippet machineName()}
+      {#if $ready$ && $hostRole$ === 'owner' && $actionContext$}
+        {#key $actionContext$}<CollaborationMachineNameSettings context={$actionContext$} />{/key}
+      {/if}
+    {/snippet}
 
     {#snippet sharedWorkspaces()}
-      <div class="divide-y divide-border">
-        {#if $ready$ && ($canCreateWorkspace$ || $hosted$.length > 0)}
-          <div class="p-4" data-testid="guest-sessions-hosting">
-            <h3 class="type-body mb-3 font-medium text-foreground">
-              {m.settings_guestSessions_hosting_title()}
-            </h3>
+      <div>
+        {#if sharingVisible}
+          <div data-testid="guest-sessions-hosting">
             {#if $sharingLoad$ !== 'loaded'}
-              <p class="type-body text-muted-foreground" role="status">
+              <p class={cn(GUTTER, 'py-3 type-body text-muted-foreground')} role="status">
                 {$sharingLoad$ === 'error'
                   ? m.collaboration_lists_sharingLoad_error()
                   : m.collaboration_lists_sharingLoading_label()}
               </p>
             {/if}
             {#if $hosted$.length > 0}
-              <div class="flex flex-col overflow-hidden rounded-xl bg-card divide-y divide-border">
+              <div class="flex flex-col divide-y divide-border">
                 {#each $hosted$ as workspace (workspace.id)}
                   <HostedWorkspaceRoster
                     {workspace}
@@ -479,19 +492,14 @@
                 {/each}
               </div>
             {:else if $sharingLoad$ === 'loaded'}
-              <div class="space-y-1">
-                <p class="type-body font-medium text-foreground">
-                  {m.settings_guestSessions_hosting_empty_title()}
-                </p>
-                <p class="type-body text-muted-foreground">
-                  {m.settings_guestSessions_hosting_empty_description()}
-                </p>
-              </div>
+              <p class={cn(GUTTER, 'py-3 type-body text-muted-foreground')}>
+                {m.settings_guestSessions_hosting_empty_title()}
+              </p>
             {/if}
             {#each $removeAllReports$ as report (report.workspaceId)}
               {@const failures = removeAllFailureLines(report)}
               <div
-                class="mt-3 flex items-center justify-between gap-3 rounded-md border border-danger/30 bg-danger-background/10 p-3"
+                class="mx-4 mb-3 flex items-center justify-between gap-3 rounded-md border border-danger/30 bg-danger-background/10 p-3 sm:mx-5"
                 role="alert"
                 data-testid="hosted-roster-remove-all-error"
                 data-workspace-id={report.workspaceId}
@@ -521,30 +529,46 @@
             {/each}
           </div>
         {/if}
-
-        {#if $workspaceSessions$.length > 0}
-          {@render joinedRows($workspaceSessions$, false)}
-        {/if}
       </div>
+    {/snippet}
+
+    {#snippet joinedWorkspaces()}
+      {@render joinedRows($workspaceSessions$, false)}
     {/snippet}
 
     {#snippet joinedInstances()}
       {@render joinedRows($instanceSessions$, true)}
     {/snippet}
 
+    <!-- Shared workspaces, joined workspaces, this machine's sharing, joined machines. -->
     {#each sharingSchema.sections as section (section.id)}
-      <SettingsSection id={section.id} title={section.title}>
-        {#if section.id === 'collaboration-joined-instances' || ($ready$ && ($canCreateWorkspace$ || $hosted$.length > 0)) || $workspaceSessions$.length > 0}
+      {#if section.id === 'collaboration-joined-instances'}
+        {#if $membershipContext$}
+          <HostMembershipSettingsHost before={machineName} />
+        {:else if $ready$ && $hostRole$ === 'owner' && $actionContext$}
+          <SettingsSection
+            id="collaboration-sharing"
+            title={m.settings_collaboration_sharing_title()}
+            description={m.settings_collaboration_sharing_description()}
+            well
+          >
+            {@render machineName()}
+          </SettingsSection>
+        {/if}
+      {/if}
+      {#if section.id === 'collaboration-joined-instances' || (section.id === 'collaboration-workspaces' ? sharingVisible : $workspaceSessions$.length > 0)}
+        <SettingsSection id={section.id} title={section.title} well>
           <SettingsForm
             schema={{ sections: [section] }}
             custom={{
               'collaboration-workspaces-content': sharedWorkspaces,
+              'collaboration-joined-workspaces-content': joinedWorkspaces,
               'collaboration-joined-instances-content': joinedInstances,
             }}
             embedded
           />
-        {/if}
-      </SettingsSection>
+        </SettingsSection>
+      {/if}
     {/each}
 
     {#if openError}
