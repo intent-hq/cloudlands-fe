@@ -109,12 +109,16 @@
     workspace?: Workspace | null;
     /** The jump-to-latest button shares the tray row; keep the resting tray clear of it. */
     reserveEnd?: boolean;
-    /** Proposals waiting for the user's decision; the tray lists one row per proposal. */
-    proposals?: Array<{ key: string; title: string }>;
+    /**
+     * Proposals waiting for the user's decision; the tray lists one row per proposal.
+     * A dismissed one keeps its row, with Undo, until it can no longer be undone.
+     */
+    proposals?: Array<{ key: string; title: string; dismissed?: boolean }>;
     /** Bring a listed proposal's card into view. */
     onRevealProposal?: (key: string) => void;
     /** Dismiss a listed proposal, the way its card does. */
     onDismissProposal?: (key: string) => void;
+    onUndoDismissProposal?: (key: string) => void;
     /** Pending questions answered in the transcript; the tray lists one row per question. */
     questions?: Array<{ key: string; title: string }>;
     /** Bring the pending questions into view. */
@@ -157,6 +161,7 @@
     proposals = [],
     onRevealProposal,
     onDismissProposal,
+    onUndoDismissProposal,
     questions = [],
     onRevealQuestions,
     attention = false,
@@ -279,6 +284,7 @@
       : $agentSubscriptionLane$.visible || hasHooks || hasPrs || hasScripts || hasWorkers,
   );
   const hasProposals = $derived(tray && proposals.length > 0);
+  const waitingProposalCount = $derived(proposals.filter((p) => !p.dismissed).length);
   const hasQuestions = $derived(tray && questions.length > 0);
   const hasSubscriptions = $derived(
     hasEventSubscriptions ||
@@ -495,11 +501,11 @@
       {
         id: 'proposals',
         label: m.chat_watchTray_proposals_label(),
-        count: countLabel(proposals.length),
-        attention: hasProposals,
+        count: countLabel(waitingProposalCount),
+        attention: tray && waitingProposalCount > 0,
         visible: hasProposals,
         title: titleFor(
-          proposals.length,
+          waitingProposalCount,
           m.chat_watchTray_proposalsTitle_one,
           m.chat_watchTray_proposalsTitle_many,
         ),
@@ -799,18 +805,31 @@
       label={proposal.title}
       watchId={`proposal-${proposal.key}`}
       closesTray
+      muted={proposal.dismissed}
       onclick={() => onRevealProposal?.(proposal.key)}
     >
       {#snippet action()}
         <Button
           variant="plain"
-          size="icon-compact"
-          class="size-6 shrink-0 text-muted-foreground hover:text-foreground focus-visible:ring-1"
-          aria-label={m.chat_watchTray_dismissProposal_ariaLabel({ title: proposal.title })}
-          data-testid="watch-tray-proposal-dismiss"
-          onclick={() => onDismissProposal?.(proposal.key)}
+          size={proposal.dismissed ? 'sm' : 'icon-compact'}
+          class="h-6 shrink-0 focus-visible:ring-1 {proposal.dismissed
+            ? 'px-2 text-foreground'
+            : 'w-6 text-muted-foreground hover:text-foreground'}"
+          aria-label={proposal.dismissed
+            ? undefined
+            : m.chat_watchTray_dismissProposal_ariaLabel({ title: proposal.title })}
+          data-testid={proposal.dismissed
+            ? 'watch-tray-proposal-undo'
+            : 'watch-tray-proposal-dismiss'}
+          onclick={() =>
+            proposal.dismissed
+              ? onUndoDismissProposal?.(proposal.key)
+              : onDismissProposal?.(proposal.key)}
         >
-          <Fa icon={faXmark} class="size-3" />
+          {#if proposal.dismissed}{m.chat_shared_undo_label()}{:else}<Fa
+              icon={faXmark}
+              class="size-3"
+            />{/if}
         </Button>
       {/snippet}
     </WatchPill>

@@ -50,7 +50,6 @@ describe('dismissProposalWithUndo', () => {
         agentId: 'agent-1',
         workspaceId: 'ws-1',
         ref: { proposalId: 'dismiss-create', messageId: 'message-1' },
-        title: proposal.preview.title,
         proposal,
       });
       await vi.advanceTimersByTimeAsync(NOTIFY_DURATION.undoable);
@@ -61,6 +60,7 @@ describe('dismissProposalWithUndo', () => {
     const types = mocks.dispatch.mock.calls.map(([action]) => (action as { type: string }).type);
     expect(types).toEqual([
       'proposalLifecycle/proposalDismissStarted',
+      'proposalLifecycle/proposalDismissUndoEnded',
       'agentSessions/resolveProposalRequested',
     ]);
   });

@@ -1024,7 +1024,6 @@
   "chat_proposalTray_back_ariaLabel": "Vorheriger Vorschlag",
   "chat_proposalTray_clickToExpand_label": "Zum Erweitern klicken",
   "chat_proposalTray_dismiss_label": "Verwerfen",
-  "chat_proposalTray_dismissed_message": "Vorschlag verworfen",
   "chat_proposalTray_dismiss_tooltip": "Dauerhaft verwerfen ohne anzuwenden",
   "chat_proposalTray_forward_ariaLabel": "Nächster Vorschlag",
   "chat_proposalTray_hide_label": "Ausblenden",

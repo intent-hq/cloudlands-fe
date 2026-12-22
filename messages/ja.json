@@ -1024,7 +1024,6 @@
   "chat_proposalTray_back_ariaLabel": "前の提案",
   "chat_proposalTray_clickToExpand_label": "クリックして展開",
   "chat_proposalTray_dismiss_label": "閉じる",
-  "chat_proposalTray_dismissed_message": "提案を閉じました",
   "chat_proposalTray_dismiss_tooltip": "適用せずに完全に閉じます",
   "chat_proposalTray_forward_ariaLabel": "次の提案",
   "chat_proposalTray_hide_label": "非表示",

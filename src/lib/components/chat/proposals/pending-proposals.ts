@@ -183,6 +183,11 @@ function isPendingProposalRefOpen(
   return proposalOutcomeOf(agentId, sources, ref.proposalId, localId) === undefined;
 }
 
+/** Dismissed here a moment ago, with Undo still on offer. */
+export function isProposalDismissalUndoable(entry: ProposalLifecycleEntry | undefined): boolean {
+  return entry?.status === 'dismissing' && !entry.undoEnded;
+}
+
 /**
  * Metadata refs that are effectively pending (metadata order). `localIdOf`
  * supplies the card-keyed lifecycle id when the ref's proposal body is known.

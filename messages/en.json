@@ -1022,7 +1022,6 @@
   "chat_proposalTray_back_ariaLabel": "Previous proposal",
   "chat_proposalTray_clickToExpand_label": "Click to expand",
   "chat_proposalTray_dismiss_label": "Dismiss",
-  "chat_proposalTray_dismissed_message": "Proposal dismissed",
   "chat_proposalTray_dismiss_tooltip": "Dismiss permanently without applying",
   "chat_proposalTray_forward_ariaLabel": "Next proposal",
   "chat_proposalTray_hide_label": "Hide",

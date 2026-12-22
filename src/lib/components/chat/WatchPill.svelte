@@ -25,6 +25,7 @@
     open = $bindable(false),
     onOpenChange,
     attention = false,
+    muted = false,
     disabled = false,
     closesTray = false,
     onclick,
@@ -43,6 +44,8 @@
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
     attention?: boolean;
+    /** Tray rows only: a row that no longer asks for anything. */
+    muted?: boolean;
     disabled?: boolean;
     /** In the tray, clicking the row closes the tray (the row navigates elsewhere). */
     closesTray?: boolean;
@@ -74,9 +77,11 @@
     variant="plain"
     size="sm"
     wrapContent={false}
-    class="type-body h-8 min-w-0 justify-start gap-2 rounded-md text-left font-normal text-foreground transition-colors duration-spring-fast focus-visible:ring-1 focus-visible:ring-inset data-[state=open]:bg-muted motion-reduce:transition-none {action
-      ? 'flex-1'
-      : 'w-full shrink-0 hover:bg-muted'} {leading ? 'px-2' : 'px-3'}"
+    class="type-body h-8 min-w-0 justify-start gap-2 rounded-md text-left font-normal transition-colors duration-spring-fast focus-visible:ring-1 focus-visible:ring-inset data-[state=open]:bg-muted motion-reduce:transition-none {muted
+      ? 'text-muted-foreground'
+      : 'text-foreground'} {action ? 'flex-1' : 'w-full shrink-0 hover:bg-muted'} {leading
+      ? 'px-2'
+      : 'px-3'}"
     aria-label={ariaLabel}
     data-testid="watch-tray-row"
     data-watch-id={watchId}

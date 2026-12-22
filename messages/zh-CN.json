@@ -1024,7 +1024,6 @@
   "chat_proposalTray_back_ariaLabel": "上一个提议",
   "chat_proposalTray_clickToExpand_label": "点击展开",
   "chat_proposalTray_dismiss_label": "关闭",
-  "chat_proposalTray_dismissed_message": "已关闭提议",
   "chat_proposalTray_dismiss_tooltip": "不应用并永久关闭",
   "chat_proposalTray_forward_ariaLabel": "下一个提议",
   "chat_proposalTray_hide_label": "隐藏",

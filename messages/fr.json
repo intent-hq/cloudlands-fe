@@ -1024,7 +1024,6 @@
   "chat_proposalTray_back_ariaLabel": "Proposition précédente",
   "chat_proposalTray_clickToExpand_label": "Cliquez pour développer",
   "chat_proposalTray_dismiss_label": "Rejeter",
-  "chat_proposalTray_dismissed_message": "Proposition rejetée",
   "chat_proposalTray_dismiss_tooltip": "Rejeter définitivement sans appliquer",
   "chat_proposalTray_forward_ariaLabel": "Proposition suivante",
   "chat_proposalTray_hide_label": "Masquer",

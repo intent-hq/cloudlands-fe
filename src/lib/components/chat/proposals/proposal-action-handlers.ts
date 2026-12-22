@@ -7,10 +7,11 @@ import {
   agentScopedProposalKey,
   proposalDismissReverted,
   proposalDismissStarted,
+  proposalDismissUndoEnded,
   proposalResolutionReconciled,
 } from '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice';
 import { appClient } from '$lib/client';
-import { notify } from '$lib/components/patterns/notify';
+import { notify, NOTIFY_DURATION } from '$lib/components/patterns/notify';
 import { m } from '$shared/paraglide/messages.js';
 import type { RpcProposalResolution } from '$shared/types/rpc-proposal';
 import { applyWorkspaceProposal } from '$store/renderer/slices/workspace-operations/workspace-operations-slice';
@@ -209,25 +210,31 @@ export async function resolveRpcProposal(
   return result;
 }
 
+/** Open undo windows, by agent-scoped proposal key. */
+const undoTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
 /**
- * Dismiss at once with an Undo toast. The daemon hears about it only when the
- * toast's time runs out, because its resolution is final and wakes the agent.
- * Quitting before then leaves the proposal waiting.
+ * Dismiss at once, with Undo offered in place on the card and its tray row.
+ * The daemon hears about it only when the undo window ends, because its
+ * resolution is final and wakes the agent. Quitting before then leaves the
+ * proposal waiting.
  */
 export function dismissProposalWithUndo(input: {
   agentId: string;
   workspaceId: string;
   ref: PendingProposalRef;
-  title: string;
   /** The proposal's body, when loaded. */
   proposal?: Proposal;
 }): void {
-  const { agentId, workspaceId, ref, title, proposal } = input;
+  const { agentId, workspaceId, ref, proposal } = input;
   const lifecycleId = agentScopedProposalKey(agentId, ref.proposalId);
+  if (undoTimers.has(lifecycleId)) return;
   const revert = () => {
     appStore.dispatch(proposalDismissReverted(lifecycleId));
   };
   const commit = async () => {
+    undoTimers.delete(lifecycleId);
+    appStore.dispatch(proposalDismissUndoEnded(lifecycleId));
     if (proposal?.kind === 'rpc-call') {
       const result = await resolveRpcProposal(agentId, workspaceId, ref.proposalId, 'reject');
       if (result.success) return;
@@ -239,11 +246,17 @@ export function dismissProposalWithUndo(input: {
     await dismissProposal(agentId, workspaceId, ref).catch(revert);
   };
   appStore.dispatch(proposalDismissStarted({ proposalId: lifecycleId, startedAt: Date.now() }));
-  notify.undoable(m.chat_proposalTray_dismissed_message(), {
-    key: `proposal-dismiss:${lifecycleId}`,
-    description: title,
-    undoLabel: m.chat_shared_undo_label(),
-    onUndo: revert,
-    onExpire: commit,
-  });
+  undoTimers.set(
+    lifecycleId,
+    setTimeout(() => void commit(), NOTIFY_DURATION.undoable),
+  );
+}
+
+export function undoProposalDismissal(agentId: string, proposalId: string): void {
+  const lifecycleId = agentScopedProposalKey(agentId, proposalId);
+  const timer = undoTimers.get(lifecycleId);
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  undoTimers.delete(lifecycleId);
+  appStore.dispatch(proposalDismissReverted(lifecycleId));
 }

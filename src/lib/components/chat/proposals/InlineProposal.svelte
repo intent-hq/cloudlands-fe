@@ -1,6 +1,6 @@
 <script lang="ts">
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
-  import { getContext, onDestroy, onMount, untrack } from 'svelte';
+  import { getContext, onDestroy, onMount, tick, untrack } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import { m } from '$shared/paraglide/messages.js';
   import type { Proposal } from '$shared/types/proposal';
@@ -17,6 +17,7 @@
     classifyPendingProposalRefs,
     getProposalLifecycleEntry,
     isPendingProposalCard,
+    isProposalDismissalUndoable,
     pendingProposalKeyOf,
     proposalOutcomeOf,
     proposalsOf,
@@ -28,6 +29,7 @@
     rememberProposalIdentity,
     resolveRpcProposal,
     undoProposal,
+    undoProposalDismissal,
   } from './proposal-action-handlers';
   import {
     clearProposalDraft,
@@ -89,6 +91,7 @@
       messageProposals: hydratedCarryingMessage ? proposalsOf(hydratedCarryingMessage) : undefined,
     }),
   );
+  const canUndoDismissal = $derived(isProposalDismissalUndoable(lifecycleEntry));
   const canUndo = $derived(
     lifecycleEntry?.status === 'applied' &&
       (proposal.kind === 'settings-change' || proposal.kind === 'specialist-edit'),
@@ -166,6 +169,56 @@
     draftSaveTimer = setTimeout(flushDraft, 300);
   }
 
+  let hostElement = $state<HTMLElement | null>(null);
+  let undoButton = $state<HTMLElement | null>(null);
+
+  /** How far dismissing scrolled the chat, so Undo can scroll it back. */
+  let dismissScroll = 0;
+  /** Measures the chat before the card and its short outcome swap; returns the step to run after. */
+  let measureSwap: ((scroller: HTMLElement) => () => void) | null = null;
+
+  function findScroller(): HTMLElement | null {
+    let element = hostElement?.parentElement ?? null;
+    while (element && !/auto|scroll/.test(getComputedStyle(element).overflowY))
+      element = element.parentElement;
+    return element;
+  }
+
+  $effect.pre(() => {
+    void canUndoDismissal;
+    const measure = measureSwap;
+    measureSwap = null;
+    const scroller = measure ? findScroller() : null;
+    if (measure && scroller) void tick().then(measure(scroller));
+  });
+
+  function handleDismiss(): void {
+    // Undo takes the place of the button that was pressed: hold the bottom edge still.
+    measureSwap = (scroller) => {
+      const before = scroller.scrollTop;
+      const bottom = hostElement?.getBoundingClientRect().bottom ?? 0;
+      return () => {
+        if (!hostElement) return;
+        const scale = scroller.getBoundingClientRect().height / scroller.offsetHeight || 1;
+        scroller.scrollTop += (hostElement.getBoundingClientRect().bottom - bottom) / scale;
+        dismissScroll = scroller.scrollTop - before;
+        undoButton?.focus({ preventScroll: true });
+      };
+    };
+    dismissProposalWithUndo({ agentId, workspaceId, ref: { proposalId, messageId }, proposal });
+  }
+
+  function handleUndoDismiss(): void {
+    measureSwap = (scroller) => {
+      const target = scroller.scrollTop - dismissScroll;
+      return () => {
+        scroller.scrollTop = target;
+        dismissScroll = 0;
+      };
+    };
+    undoProposalDismissal(agentId, proposalId);
+  }
+
   async function handleOpenWorkspace(event: MouseEvent): Promise<void> {
     if (!createdWorkspaceId) return;
     event.preventDefault();
@@ -212,8 +265,9 @@
        this daemon-parity key (id or title), so id-less cards resolve too. -->
   <div
     class="my-4 {OPERATIONAL_ASSISTANT_PROSE_INSET_CLASS}"
+    bind:this={hostElement}
     data-inline-proposal
-    data-pending-proposal-key={isPending ? proposalId : undefined}
+    data-pending-proposal-key={isPending || canUndoDismissal ? proposalId : undefined}
   >
     <div class="max-w-160">
       {#if isPending && proposal.kind === 'rpc-call'}
@@ -246,14 +300,7 @@
               }
               applyProposal(agentId, detail, messageId);
             }}
-            onDiscard={() =>
-              dismissProposalWithUndo({
-                agentId,
-                workspaceId,
-                ref: { proposalId, messageId },
-                title: proposal.preview.title,
-                proposal,
-              })}
+            onDiscard={handleDismiss}
             onUndo={undoProposal}
           />
         {/if}
@@ -287,6 +334,10 @@
             <a href={`/workspace/${createdWorkspaceId}`} onclick={handleOpenWorkspace}>
               <Button size="sm">{m.chat_proposalCard_openWorkspace_label()}</Button>
             </a>
+          {:else if canUndoDismissal}
+            <Button bind:ref={undoButton} variant="outline" size="sm" onclick={handleUndoDismiss}>
+              {m.chat_shared_undo_label()}
+            </Button>
           {:else if canUndo}
             <Button variant="outline" size="sm" onclick={() => undoProposal(localProposalId)}>
               {m.chat_shared_undo_label()}

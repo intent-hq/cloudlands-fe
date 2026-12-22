@@ -1024,7 +1024,6 @@
   "chat_proposalTray_back_ariaLabel": "이전 제안",
   "chat_proposalTray_clickToExpand_label": "클릭하여 펼치기",
   "chat_proposalTray_dismiss_label": "닫기",
-  "chat_proposalTray_dismissed_message": "제안을 닫았습니다",
   "chat_proposalTray_dismiss_tooltip": "적용하지 않고 영구적으로 닫습니다",
   "chat_proposalTray_forward_ariaLabel": "다음 제안",
   "chat_proposalTray_hide_label": "숨기기",

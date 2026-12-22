@@ -357,7 +357,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** A dismissal reaches the daemon once its Undo toast runs out. */
+/** A dismissal reaches the daemon once it can no longer be undone. */
 async function endUndoWindow(): Promise<void> {
   await vi.advanceTimersByTimeAsync(NOTIFY_DURATION.undoable);
 }
@@ -388,6 +388,7 @@ describe('InlineProposal', () => {
     const proposalId = 'tool-dismiss-retry';
     state.pendingProposals = [{ proposalId, messageId: 'message-inline' }];
     actionMocks.dispatch
+      .mockImplementationOnce((action) => action)
       .mockImplementationOnce((action) => action)
       .mockRejectedValueOnce(new Error('resolution failed'));
     renderProposal(makeBulkProposal(proposalId));
@@ -746,6 +747,7 @@ it('cancels an inline transfer directly, persists dismissal and never starts tra
   });
   expect(actionMocks.dispatch.mock.calls.map(([action]) => action.type)).toEqual([
     'proposalLifecycle/proposalDismissStarted',
+    'proposalLifecycle/proposalDismissUndoEnded',
     'agent/resolve',
   ]);
   expect(screen.queryByRole('dialog')).toBeNull();

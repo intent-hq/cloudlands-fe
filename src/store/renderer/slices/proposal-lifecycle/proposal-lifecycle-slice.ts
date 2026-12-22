@@ -100,6 +100,11 @@ export const proposalDismissStarted = createAction<
   [payload: { proposalId: string; startedAt: number }]
 >('proposalLifecycle/proposalDismissStarted');
 
+/** The time to undo is over: the dismissal is on its way to the daemon. */
+export const proposalDismissUndoEnded = createAction<[proposalId: string]>(
+  'proposalLifecycle/proposalDismissUndoEnded',
+);
+
 /** Undo, or a dismissal the daemon refused: the proposal waits again. */
 export const proposalDismissReverted = createAction<[proposalId: string]>(
   'proposalLifecycle/proposalDismissReverted',
@@ -292,6 +297,11 @@ proposalLifecycleReducer.with(
     return { ...state, [proposalId]: { status: 'dismissing', startedAt, lastAction: 'dismiss' } };
   },
 );
+proposalLifecycleReducer.with(proposalDismissUndoEnded, (state, { payload: [proposalId] }) => {
+  const entry = state[proposalId];
+  if (entry?.status !== 'dismissing') return state;
+  return { ...state, [proposalId]: { ...entry, undoEnded: true } };
+});
 proposalLifecycleReducer.with(proposalDismissReverted, (state, { payload: [proposalId] }) => {
   if (state[proposalId]?.status !== 'dismissing') return state;
   const { [proposalId]: _removed, ...rest } = state;
