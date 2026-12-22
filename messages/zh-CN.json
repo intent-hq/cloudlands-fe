@@ -6040,7 +6040,7 @@
   "settings_section_workspaceApi": "工具输出与保留",
   "settings_shareUpdateStatistics_description": "发送平台、版本、安装来源和国家/地区，不含任何标识符。",
   "settings_shareUpdateStatistics_label": "共享更新统计",
-  "settings_sidebar_advanced_label": "高级",
+  "settings_sidebar_advanced_label": "开发",
   "settings_agentBehavior_advanced_label": "高级",
   "settings_sidebar_agentBehavior_label": "指令",
   "settings_sidebar_agents_label": "智能体",

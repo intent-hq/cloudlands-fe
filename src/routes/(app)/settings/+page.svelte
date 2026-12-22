@@ -145,7 +145,7 @@
     if (tabParam === 'behavior' || tabParam === 'notifications') return 'app-behavior';
     if (tabParam === 'agents') return 'agent-behavior';
     if (tabParam === 'machines') return 'devices';
-    if (tabParam === 'git-workspace') return 'app-behavior';
+    if (tabParam === 'git-workspace') return 'advanced';
     if (tabParam === 'system' || tabParam === 'tools' || tabParam === 'setup') return 'storage';
   }
 

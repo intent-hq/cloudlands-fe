@@ -6040,7 +6040,7 @@
   "settings_section_workspaceApi": "Sortie et rétention des outils",
   "settings_shareUpdateStatistics_description": "Envoie la plateforme, la version, la source d’installation et le pays, sans identifiant.",
   "settings_shareUpdateStatistics_label": "Partager les statistiques de mise à jour",
-  "settings_sidebar_advanced_label": "Avancé",
+  "settings_sidebar_advanced_label": "Développement",
   "settings_agentBehavior_advanced_label": "Avancé",
   "settings_sidebar_agentBehavior_label": "Instructions",
   "settings_sidebar_agents_label": "Agents",
