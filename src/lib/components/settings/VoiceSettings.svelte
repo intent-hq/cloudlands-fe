@@ -474,61 +474,63 @@
 {#snippet dictationBody()}
   {#if $language$ !== null}
     <SettingsFieldRow id="voice-language" label={m.settings_voice_language_label()}>
-      <Select.Root value={$language$} onchange={handleLanguageChange}>
-        <Select.Trigger
-          class="h-7 type-body w-[280px]"
-          aria-label={m.settings_voice_language_ariaLabel()}
-        >
-          {$language$ === VOICE_LANGUAGE_AUTO
-            ? m.settings_voice_language_auto()
-            : languageDisplayName($language$)}
-        </Select.Trigger>
-        <Select.Content>
-          <Select.Item value={VOICE_LANGUAGE_AUTO}>
-            <span class="type-body">{m.settings_voice_language_auto()}</span>
-          </Select.Item>
-          {#each languageOptions as code (code)}
-            <Select.Item value={code}>
-              <span class="type-body">{languageDisplayName(code)}</span>
+      <div class="w-56 max-w-full">
+        <Select.Root value={$language$} onchange={handleLanguageChange}>
+          <Select.Trigger aria-label={m.settings_voice_language_ariaLabel()}>
+            <span class="truncate">
+              {$language$ === VOICE_LANGUAGE_AUTO
+                ? m.settings_voice_language_auto()
+                : languageDisplayName($language$)}
+            </span>
+          </Select.Trigger>
+          <Select.Content>
+            <Select.Item value={VOICE_LANGUAGE_AUTO}>
+              {m.settings_voice_language_auto()}
             </Select.Item>
-          {/each}
-        </Select.Content>
-      </Select.Root>
+            {#each languageOptions as code (code)}
+              <Select.Item value={code}>
+                {languageDisplayName(code)}
+              </Select.Item>
+            {/each}
+          </Select.Content>
+        </Select.Root>
+      </div>
     </SettingsFieldRow>
   {/if}
 
   <SettingsFieldRow id="voice-input-device" label={m.settings_voice_inputDevice_label()}>
-    <Select.Root value={$inputDeviceId$ ?? ''} onchange={handleInputDeviceChange}>
-      <Select.Trigger
-        class="h-7 type-body w-[280px]"
-        aria-label={m.settings_voice_inputDevice_ariaLabel()}
-      >
-        {selectedInputDevice
-          ? inputDeviceLabel(selectedInputDevice, $inputDevices$.indexOf(selectedInputDevice))
-          : $inputDeviceId$
-            ? m.settings_voice_inputDevice_unavailable({ id: $inputDeviceId$ })
-            : m.settings_voice_inputDevice_default()}
-      </Select.Trigger>
-      <Select.Content>
-        <Select.Item value="">
-          <span class="type-body">{m.settings_voice_inputDevice_default()}</span>
-        </Select.Item>
-        {#if $inputDeviceId$ && !selectedInputDevice}
-          <Select.Item value={$inputDeviceId$} disabled>
-            {m.settings_voice_inputDevice_unavailable({ id: $inputDeviceId$ })}
+    <div class="w-56 max-w-full">
+      <Select.Root value={$inputDeviceId$ ?? ''} onchange={handleInputDeviceChange}>
+        <Select.Trigger aria-label={m.settings_voice_inputDevice_ariaLabel()}>
+          <span class="truncate">
+            {selectedInputDevice
+              ? inputDeviceLabel(selectedInputDevice, $inputDevices$.indexOf(selectedInputDevice))
+              : $inputDeviceId$
+                ? m.settings_voice_inputDevice_unavailable({ id: $inputDeviceId$ })
+                : m.settings_voice_inputDevice_default()}
+          </span>
+        </Select.Trigger>
+        <Select.Content>
+          <Select.Item value="">
+            {m.settings_voice_inputDevice_default()}
           </Select.Item>
-        {/if}
-        {#each $inputDevices$ as device, index (device.deviceId)}
-          <Select.Item value={device.deviceId}>
-            <span class="type-body">{inputDeviceLabel(device, index)}</span>
-          </Select.Item>
-        {:else}
-          <p class="type-caption px-2 py-1.5 text-muted-foreground" role="status">
-            {m.settings_voice_inputDevice_empty()}
-          </p>
-        {/each}
-      </Select.Content>
-    </Select.Root>
+          {#if $inputDeviceId$ && !selectedInputDevice}
+            <Select.Item value={$inputDeviceId$} disabled>
+              {m.settings_voice_inputDevice_unavailable({ id: $inputDeviceId$ })}
+            </Select.Item>
+          {/if}
+          {#each $inputDevices$ as device, index (device.deviceId)}
+            <Select.Item value={device.deviceId}>
+              {inputDeviceLabel(device, index)}
+            </Select.Item>
+          {:else}
+            <p class="type-caption px-2 py-1.5 text-muted-foreground" role="status">
+              {m.settings_voice_inputDevice_empty()}
+            </p>
+          {/each}
+        </Select.Content>
+      </Select.Root>
+    </div>
   </SettingsFieldRow>
 
   {#if $vocabulary$ !== null || $workspaceVocabularyMaxTerms$ !== null}

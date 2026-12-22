@@ -432,7 +432,7 @@
         </Button>
 
         <Button
-          variant="destructive"
+          variant="secondary"
           size="compact"
           disabled={$runningCleanup$ || totalItemCount === 0}
           onclick={handleRunCleanup}
