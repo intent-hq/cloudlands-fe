@@ -212,14 +212,14 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_sidebar_passkeys_label(),
   },
   {
-    id: 'workspace-storage',
-    tab: 'storage',
-    title: () => m.settings_sidebar_setup_label(),
-  },
-  {
     id: 'storage',
     tab: 'storage',
     title: () => m.settings_sidebar_storage_label(),
+  },
+  {
+    id: 'workspace-storage',
+    tab: 'storage',
+    title: () => m.settings_sidebar_setup_label(),
   },
   {
     id: 'cloud-account',
