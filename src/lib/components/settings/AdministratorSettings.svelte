@@ -26,7 +26,13 @@
   const pluginsSupported$ = selectAgentPluginsSupported();
   // Per-action models (commit, PR) sit under Advanced; deep links and search open it.
   const QUICK_ACTION_TARGETS = new Set(['quick-actions', 'quickActions.defaultModel']);
-  let advancedOpen = $state(Boolean(only) || QUICK_ACTION_TARGETS.has(page.url.hash.slice(1)));
+  const targetsQuickActions = () =>
+    Boolean(only) || QUICK_ACTION_TARGETS.has(page.url.hash.slice(1));
+  let advancedOpen = $state(targetsQuickActions());
+  // Reopen on each later deep link; a manual collapse stays until the target changes.
+  $effect.pre(() => {
+    if (targetsQuickActions()) advancedOpen = true;
+  });
 </script>
 
 {#if tab === 'providers'}
