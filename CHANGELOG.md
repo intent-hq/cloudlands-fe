@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.497.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.496.1...v2.497.0) (2026-12-22)
+
+
+### 🚀 Features
+
+* annotate browser pages and attach screenshots to chat ([#5867](https://github.com/intent-hq/cloudlands-fe/issues/5867)) ([8e6a227](https://github.com/intent-hq/cloudlands-fe/commit/8e6a227b44b09333ac033d9839a5b35540e9fb5f))
+
 ## [2.496.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.496.0...v2.496.1) (2026-12-22)
 
 
