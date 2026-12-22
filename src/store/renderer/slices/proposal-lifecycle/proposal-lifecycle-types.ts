@@ -8,6 +8,8 @@ export type ProposalLifecycleStatus =
   | 'applied'
   | 'undoing'
   | 'failed'
+  // Dismissed here with Undo on offer; not sent to the daemon and never saved.
+  | 'dismissing'
   // Daemon-persisted dismissal (`agent.resolveProposal` outcome 'dismissed',
   // PROTOCOL §5.5) reconciled into local lifecycle state — the proposal never
   // pends again and its transcript card renders the dismissed outcome.
@@ -54,6 +56,8 @@ export interface ProposalLifecycleEntry {
   startedAt?: number;
   completedAt?: number;
   lastAction?: ProposalLifecycleAction;
+  /** Set on a `dismissing` entry once Undo is over and the daemon is being told. */
+  undoEnded?: boolean;
   result?: ProposalApplyResult;
 }
 

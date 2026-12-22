@@ -19,7 +19,6 @@
   import TransferWorkspaceModal from '$lib/components/modals/TransferWorkspaceModal.svelte';
   import HarnessFeaturesModal from '$lib/components/chat/HarnessFeaturesModal.svelte';
   import ModelSwitchConfirmDialog from '$lib/components/chat/ModelSwitchConfirmDialog.svelte';
-  import DismissProposalConfirmDialog from '$lib/components/chat/proposals/DismissProposalConfirmDialog.svelte';
   import DismissQuestionsConfirmDialog from '$lib/components/chat/questions/DismissQuestionsConfirmDialog.svelte';
   import NewSpaceModal from '$lib/components/modals/NewSpaceModal.svelte';
   import SetupScriptModal from '$lib/components/modals/SetupScriptModal.svelte';
@@ -93,7 +92,6 @@
     ['transfer-workspace-modal', 'TransferWorkspaceModal'],
     ['harness-features-modal', 'HarnessFeaturesModal'],
     ['model-switch-confirm-dialog', 'ModelSwitchConfirmDialog'],
-    ['dismiss-proposal-confirm-dialog', 'DismissProposalConfirmDialog'],
     ['dismiss-questions-confirm-dialog', 'DismissQuestionsConfirmDialog'],
     ['new-space-modal', 'NewSpaceModal'],
     ['setup-script-modal', 'SetupScriptModal'],
@@ -500,8 +498,6 @@
       toProviderId="codex"
       toModelLabel="GPT-5.6"
     />
-  {:else if state === 'dismiss-proposal-confirm-dialog'}
-    <DismissProposalConfirmDialog open static />
   {:else if state === 'dismiss-questions-confirm-dialog'}
     <DismissQuestionsConfirmDialog open static />
   {:else if state === 'new-space-modal'}

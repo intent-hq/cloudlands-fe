@@ -9,7 +9,6 @@
         'switch-provider',
         'switch-model',
         'switch-long',
-        'dismiss-proposal',
         'dismiss-questions',
         'retire',
         'handoff',
@@ -24,7 +23,6 @@
 
 <script lang="ts">
   import ModelSwitchConfirmDialog from '../chat/ModelSwitchConfirmDialog.svelte';
-  import DismissProposalConfirmDialog from '../chat/proposals/DismissProposalConfirmDialog.svelte';
   import DismissQuestionsConfirmDialog from '../chat/questions/DismissQuestionsConfirmDialog.svelte';
   import HarnessFeaturesModal from '../chat/HarnessFeaturesModal.svelte';
   import RetireAgentModal from './RetireAgentModal.svelte';
@@ -49,8 +47,6 @@
     fromProviderId="claude-code"
     toProviderId={state === 'switch-model' ? 'claude-code' : 'codex'}
   />
-{:else if state === 'dismiss-proposal'}
-  <DismissProposalConfirmDialog open />
 {:else if state === 'dismiss-questions'}
   <DismissQuestionsConfirmDialog open />
 {:else if state === 'retire'}

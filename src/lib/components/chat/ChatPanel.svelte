@@ -335,13 +335,20 @@
   import {
     derivePendingProposalRecoveryState,
     pendingProposalLocalIdResolver,
+    refProposalBody,
     selectPendingProposalTitles,
   } from './proposals/pending-proposal-recovery';
   import {
     classifyPendingProposalRefs,
     effectivelyPendingProposalRefs,
+    isProposalDismissalUndoable,
   } from './proposals/pending-proposals';
-  import { reconcileAppliedProposals } from './proposals/proposal-action-handlers';
+  import {
+    dismissProposalWithUndo,
+    reconcileAppliedProposals,
+    undoProposalDismissal,
+  } from './proposals/proposal-action-handlers';
+  import { agentScopedProposalKey } from '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice';
   import { selectProposalLifecycleMap } from '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-selectors';
   import {
     questionWizardCollapsedChanged,
@@ -6183,21 +6190,28 @@
   // instead of floating a pill over the transcript.
   const watchTrayShown = $derived($condensed$ && !!workspace?.id && showTranscriptUtilityCard);
   const trayProposalKey = (ref: PendingProposalRef) => `${ref.messageId}:${ref.proposalId}`;
-  const trayProposalTitles$ = $derived(
-    selectPendingProposalTitles(
-      agentId,
-      watchTrayShown ? openPendingProposalRefs : EMPTY_PENDING_PROPOSAL_REFS,
-    ),
-  );
+  const isRefDismissalUndoable = (ref: PendingProposalRef) =>
+    isProposalDismissalUndoable(
+      $proposalLifecycleMap$?.[agentScopedProposalKey(agentId, ref.proposalId)],
+    );
+  // A dismissed proposal keeps its place in the tray while Undo is on offer.
+  const trayProposalRefs = $derived.by(() => {
+    if (!watchTrayShown) return EMPTY_PENDING_PROPOSAL_REFS;
+    if (!pendingProposalRefs.some(isRefDismissalUndoable)) return openPendingProposalRefs;
+    const open = new Set(openPendingProposalRefs.map(trayProposalKey));
+    return pendingProposalRefs.filter(
+      (ref) => open.has(trayProposalKey(ref)) || isRefDismissalUndoable(ref),
+    );
+  });
+  const trayProposalTitles$ = $derived(selectPendingProposalTitles(agentId, trayProposalRefs));
   const trayProposals = $derived(
     uniqueByKey(
       'ChatPanel.trayProposals',
-      (watchTrayShown ? openPendingProposalRefs : EMPTY_PENDING_PROPOSAL_REFS).map(
-        (ref, index) => ({
-          key: trayProposalKey(ref),
-          title: $trayProposalTitles$[index] || m.chat_watchTray_proposalFallback_label(),
-        }),
-      ),
+      trayProposalRefs.map((ref, index) => ({
+        key: trayProposalKey(ref),
+        title: $trayProposalTitles$[index] || m.chat_watchTray_proposalFallback_label(),
+        dismissed: isRefDismissalUndoable(ref),
+      })),
       (proposal) => proposal.key,
     ),
   );
@@ -7120,8 +7134,24 @@
   }
 
   function revealTrayProposal(key: string): void {
-    const ref = openPendingProposalRefs.find((candidate) => trayProposalKey(candidate) === key);
+    const ref = trayProposalRefs.find((candidate) => trayProposalKey(candidate) === key);
     if (ref) void showPendingProposal(ref);
+  }
+
+  function dismissTrayProposal(key: string): void {
+    const ref = openPendingProposalRefs.find((candidate) => trayProposalKey(candidate) === key);
+    if (!ref) return;
+    dismissProposalWithUndo({
+      agentId,
+      workspaceId: resolvedWorkspaceId,
+      ref,
+      proposal: refProposalBody(appStore.state, agentId, ref),
+    });
+  }
+
+  function undoTrayProposalDismissal(key: string): void {
+    const ref = trayProposalRefs.find((candidate) => trayProposalKey(candidate) === key);
+    if (ref) undoProposalDismissal(agentId, ref.proposalId);
   }
 
   type InlineQuestionRevealOutcome =
@@ -11289,6 +11319,8 @@
                   reserveEnd={isActive && showJumpToLatest && !deferTranscriptReveal}
                   proposals={trayProposals}
                   onRevealProposal={revealTrayProposal}
+                  onDismissProposal={dismissTrayProposal}
+                  onUndoDismissProposal={undoTrayProposalDismissal}
                   questions={trayQuestions}
                   onRevealQuestions={revealTrayQuestions}
                   bind:visible={hasVisibleTranscriptUtility}

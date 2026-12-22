@@ -21,7 +21,8 @@ export interface PendingProposalRecoveryRequest {
   loading: boolean;
 }
 
-function refProposalBody(
+/** A ref's proposal body, from its resident message or the recovery cache. */
+export function refProposalBody(
   state: StoreState,
   agentId: string,
   ref: PendingProposalRef,

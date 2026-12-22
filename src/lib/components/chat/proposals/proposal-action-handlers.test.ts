@@ -17,10 +17,11 @@ vi.mock('$store/renderer/store', async () =>
 
 vi.mock('./proposal-draft-storage', () => ({ clearProposalDraft: vi.fn() }));
 
+import { NOTIFY_DURATION } from '$lib/components/patterns/notify';
 import { agentScopedProposalKey } from '$store/renderer/slices/proposal-lifecycle/proposal-lifecycle-slice';
 import {
   applyProposal,
-  dismissProposal,
+  dismissProposalWithUndo,
   reconcileAppliedProposals,
 } from './proposal-action-handlers';
 
@@ -39,19 +40,29 @@ const proposal: WorkspaceCreateProposal = {
   applyToolCallId: 'dismiss-create',
 };
 
-describe('dismissProposal', () => {
+describe('dismissProposalWithUndo', () => {
   beforeEach(() => mocks.dispatch.mockClear());
 
   it('resolves a dismissed workspace-create proposal without recording its specialist', async () => {
-    await dismissProposal('agent-1', 'ws-1', {
-      proposalId: 'dismiss-create',
-      messageId: 'message-1',
-      proposal,
-    });
+    vi.useFakeTimers();
+    try {
+      dismissProposalWithUndo({
+        agentId: 'agent-1',
+        workspaceId: 'ws-1',
+        ref: { proposalId: 'dismiss-create', messageId: 'message-1' },
+        proposal,
+      });
+      await vi.advanceTimersByTimeAsync(NOTIFY_DURATION.undoable);
+    } finally {
+      vi.useRealTimers();
+    }
 
     const types = mocks.dispatch.mock.calls.map(([action]) => (action as { type: string }).type);
-    expect(types).toEqual(['agentSessions/resolveProposalRequested']);
-    expect(types).not.toContain('workspaceInitializer/rememberRecentSpecialist');
+    expect(types).toEqual([
+      'proposalLifecycle/proposalDismissStarted',
+      'proposalLifecycle/proposalDismissUndoEnded',
+      'agentSessions/resolveProposalRequested',
+    ]);
   });
 });
 
