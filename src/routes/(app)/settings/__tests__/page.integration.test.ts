@@ -623,7 +623,7 @@ describe('settings tab route and focus behavior', () => {
     ['/settings?tab=setup#agent-backend'],
     // Legacy deep link from when the section lived on Performance.
     ['/settings?tab=performance#agent-backend'],
-  ])('routes %s to the Advanced tab that now renders the section', async (url) => {
+  ])('routes %s to the Development tab that now renders the section', async (url) => {
     renderSettings(url);
 
     await waitFor(() =>
@@ -651,6 +651,12 @@ describe('settings tab route and focus behavior', () => {
     ['/settings?tab=agent-behavior#agent-features', 'Token Savings', 'agent-features'],
     ['/settings?tab=behavior#agent-features', 'Token Savings', 'agent-features'],
     ['/settings?tab=setup#rtk', 'Token Savings', 'cli-optimization'],
+    // Git, Shell and Reset moved between General and Development.
+    ['/settings#git', 'Development', 'git-workspace'],
+    ['/settings#shell', 'Development', 'git-workspace'],
+    ['/settings?tab=app-behavior#git-workspace', 'Development', 'git-workspace'],
+    ['/settings#general', 'General', 'reset'],
+    ['/settings?tab=advanced#reset', 'General', 'reset'],
   ])('routes canonical and legacy URL %s to %s', async (url, category, sectionId) => {
     renderSettings(url);
 
