@@ -662,7 +662,9 @@ describe('CommandPalette new actions', () => {
       expect(screen.queryByRole('button', { name: /experimental multiplayer/i })).toBeNull();
 
       await fireEvent.input(input, { target: { value: 'multiplayer' } });
-      await waitFor(() => expect(screen.queryByRole('button', { name: /Development/i })).toBeNull());
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: /Development/i })).toBeNull(),
+      );
       expect(screen.queryByRole('button', { name: /experimental multiplayer/i })).toBeNull();
     },
   );
