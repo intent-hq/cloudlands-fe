@@ -264,7 +264,7 @@
           <div class="flex items-center gap-3">
             {#if tokens !== null}
               <span
-                class="type-body text-muted-foreground/50 tabular-nums opacity-0 transition-opacity duration-spring-fast ease-spring-fast group-focus-within/feature:opacity-100 group-hover/feature:opacity-100 motion-reduce:transition-none"
+                class="type-caption text-ghost tabular-nums opacity-0 transition-opacity duration-spring-fast ease-spring-fast group-focus-within/feature:opacity-100 group-hover/feature:opacity-100 motion-reduce:transition-none"
               >
                 {m.settings_agentFeatures_featureCost({ count: formatInteger(tokens) })}
               </span>
