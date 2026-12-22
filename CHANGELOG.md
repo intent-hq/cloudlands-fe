@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.496.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.495.1...v2.496.0) (2026-12-22)
+
+
+### 🚀 Features
+
+* **chat:** dismiss waiting proposals in one click with Undo ([#6166](https://github.com/intent-hq/cloudlands-fe/issues/6166)) ([82972f4](https://github.com/intent-hq/cloudlands-fe/commit/82972f4ca0ab4cb2f22519c1d147df082eed3d11))
+
 ## [2.495.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.495.0...v2.495.1) (2026-12-22)
 
 
