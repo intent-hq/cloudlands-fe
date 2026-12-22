@@ -25,6 +25,7 @@
   import { store as appStore } from '$store/renderer/store';
   import RemoteMachinesSection from '$features/remote-machines/RemoteMachinesSection.svelte';
   import RemoteMachineRow from '$features/remote-machines/RemoteMachineRow.svelte';
+  import TransferMachinesModal from '$features/remote-machines/TransferMachinesModal.svelte';
   import AddMachineRow from '$features/remote-machines/AddMachineRow.svelte';
   import {
     selectCurrentBackendLabel,
@@ -37,6 +38,7 @@
     selectMachineStrategy,
     selectMachineStrategySaving,
     selectRemoteMachines,
+    selectMachineTransferSupported,
     selectRemoteMachinesVisible,
   } from '$features/remote-machines/remote-machines-selectors';
   import OrderedMachinesList from '$features/remote-machines/OrderedMachinesList.svelte';
@@ -198,6 +200,23 @@
   const roleSaving$ = selectMachineRoleSaving();
   const canAdminister$ = selectCanAdministerHost();
   const backendLabel$ = selectCurrentBackendLabel();
+  const machineTransferSupported$ = selectMachineTransferSupported();
+  const transferTargets = $derived(
+    rows.filter(
+      (device) =>
+        device.daemonMode !== 'node' && !device.displayOnly && device.id !== $currentConnectionId$,
+    ),
+  );
+  const canTransferMachines = $derived(
+    $machineTransferSupported$ && $canAdminister$ && transferTargets.length > 0,
+  );
+  let transferModalOpen = $state(false);
+  let transferTargetId = $state<string | null>(null);
+
+  function openTransferModal(target: ConnectionRecord) {
+    transferTargetId = target.id;
+    transferModalOpen = true;
+  }
   /**
    * Saved connection id of each exposed machine (this computer's own daemon,
    * exposed to another host, is one of them). A saved host stays under Hosts
@@ -323,6 +342,7 @@
               onOpenPanel={(panel) => openPanel(device.id, panel)}
               onClosePanel={closePanel}
               onRequestRemove={requestRemove}
+              onRequestTransferTo={canTransferMachines ? openTransferModal : undefined}
             />
           {:else if item.kind === 'cloud'}
             {@render cloudRow(item, false, undefined, true)}
@@ -551,4 +571,14 @@
   confirmText={removing ? m.settings_devices_removing_label() : m.settings_devices_remove_label()}
   variant="destructive"
   onConfirm={() => removeDevice()}
+/>
+
+<TransferMachinesModal
+  open={transferModalOpen}
+  targets={transferTargets}
+  initialTargetId={transferTargetId}
+  sourceLabel={$backendLabel$}
+  onClose={() => {
+    transferModalOpen = false;
+  }}
 />

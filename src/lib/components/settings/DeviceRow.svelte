@@ -104,6 +104,7 @@
     onOpenPanel: (panel: Exclude<DevicePanelMode, null>) => void;
     onClosePanel: () => void;
     onRequestRemove: (device: ConnectionRecord) => void;
+    onRequestTransferTo?: (device: ConnectionRecord) => void;
     /** Briefly highlighted after it was added. */
     highlighted?: boolean;
     /** First row of a list without the local row on top (no divider above). */
@@ -120,6 +121,7 @@
     onOpenPanel,
     onClosePanel,
     onRequestRemove,
+    onRequestTransferTo,
     highlighted = false,
     first = false,
     last = false,
@@ -431,6 +433,13 @@
         disabled: $openWorkflow$?.phase === 'running',
       });
     }
+    if (canSwitchTo && onRequestTransferTo && !device.displayOnly) {
+      items.push({
+        id: 'transferMachines',
+        label: m.machineTransfer_start_label(),
+        icon: faArrowRightArrowLeft,
+      });
+    }
     if (canUpdateDaemon) {
       items.push({
         id: 'update',
@@ -552,6 +561,7 @@
   function handleRowAction(id: string) {
     if (order?.onAction(id)) return;
     if (id === 'switchTo') switchToHost();
+    else if (id === 'transferMachines') onRequestTransferTo?.(device);
     else if (id === 'update') void requestDaemonUpdate();
     else if (id === 'expose') appStore.dispatch(remoteMachineExposeRequested(device.id));
     else if (id === 'unexpose' && exposedMachine)

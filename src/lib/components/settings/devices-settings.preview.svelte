@@ -190,7 +190,11 @@
    * backend, which currently sees it as disconnected: the row keeps its
    * "Available to" badge and shows the providers its own daemon reports.
    */
-  function setupPlatforms(disabled: Record<string, string[]> = {}, localAvailable = false) {
+  function setupPlatforms(
+    disabled: Record<string, string[]> = {},
+    localAvailable = false,
+    machineTransfer = false,
+  ) {
     const stop = setup();
     const enabledOnly = (connection: ConnectionRecord): ConnectionRecord =>
       connection.providers && disabled[connection.id]
@@ -268,6 +272,7 @@
     appStore.dispatch(
       remoteMachinesLoaded({
         supported: true,
+        machineTransfer,
         localFingerprint: localAvailable ? 'FP:local' : null,
         executorBackends: [],
         machines: [
@@ -363,6 +368,14 @@
           }),
       },
       'platforms-local-available': { props: {}, setup: () => setupPlatforms({}, true) },
+      transfer: {
+        props: {},
+        setup: () => {
+          const stop = setupPlatforms({}, false, true);
+          admitLegacyPrincipal();
+          return stop;
+        },
+      },
       'multiplayer-enabled': { props: {}, setup: () => setup(false, true) },
       'local-expanded': { props: { expanded: true }, setup: () => setup() },
       'remote-window': { props: {}, setup: () => setup(true) },
