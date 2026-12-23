@@ -1713,6 +1713,12 @@ function projectAgentMetadata(
     updates.steerable = data.steerable;
     consumed.add('steerable');
   }
+  // Auto-approve proposed workspaces (`agent:updated { agentId,
+  // autoApproveProposedWorkspaces }`): self-sufficient preference toggle.
+  if (typeof data.autoApproveProposedWorkspaces === 'boolean') {
+    updates.autoApproveProposedWorkspaces = data.autoApproveProposedWorkspaces;
+    consumed.add('autoApproveProposedWorkspaces');
+  }
   if (consumed.size === 1) return false;
   const metadata = applyAgentMetadataPatch(session.metadata, metadataPatch);
   updates.metadataPatch = metadataPatch;

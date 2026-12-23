@@ -571,6 +571,17 @@ export const setAgentPermissionPolicyRequested = createAsyncAction<
   [wsId: string, agentId: string, permissionPolicy: AgentPermissionPolicy | null],
   void
 >('workspaceAgents/setAgentPermissionPolicy', 'workspaceAgents/setAgentPermissionPolicyRequested');
+/**
+ * Toggle automatic approval of future `workspace-create` proposals for an agent
+ * (`agent.update { changes: { autoApproveProposedWorkspaces } }`, §5.5).
+ */
+export const setAgentAutoApproveProposedWorkspacesRequested = createAsyncAction<
+  [wsId: string, agentId: string, autoApproveProposedWorkspaces: boolean],
+  void
+>(
+  'workspaceAgents/setAgentAutoApproveProposedWorkspaces',
+  'workspaceAgents/setAgentAutoApproveProposedWorkspacesRequested',
+);
 /** Persist mode before reconciling the session and scoped agent list. */
 export const setAgentBackgroundRequested = createAsyncAction<
   [wsId: string, agentId: string, isBackground: boolean],

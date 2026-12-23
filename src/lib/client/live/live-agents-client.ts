@@ -173,6 +173,12 @@ export function normalizeAgent(raw: Record<string, unknown>): AgentSession {
       : undefined;
   session.effectivePermissionPolicy =
     typeof raw.effectivePermissionPolicy === 'string' ? raw.effectivePermissionPolicy : undefined;
+  // Auto-approve proposed workspaces (§5.5) is presence-detected: write it
+  // explicitly so a row from an older daemon clears a stale value.
+  session.autoApproveProposedWorkspaces =
+    typeof raw.autoApproveProposedWorkspaces === 'boolean'
+      ? raw.autoApproveProposedWorkspaces
+      : undefined;
   // Canonical booleans override stale metadata, including a persisted false.
   if (typeof raw.isBackground === 'boolean') {
     session.metadata = { ...session.metadata, isBackground: raw.isBackground };
@@ -1202,6 +1208,17 @@ export class LiveAgentsClient implements AgentsClient {
       agentId: params.agentId,
       workspaceId: params.workspaceId,
       changes: { permissionPolicy: params.permissionPolicy },
+    });
+  }
+  async setAutoApproveProposedWorkspaces(params: {
+    agentId: string;
+    workspaceId: string;
+    autoApproveProposedWorkspaces: boolean;
+  }): Promise<MutationResult> {
+    return runMutation('agent.update', {
+      agentId: params.agentId,
+      workspaceId: params.workspaceId,
+      changes: { autoApproveProposedWorkspaces: params.autoApproveProposedWorkspaces },
     });
   }
   async setBackground(params: {

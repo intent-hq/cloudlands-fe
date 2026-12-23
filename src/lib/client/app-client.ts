@@ -1177,6 +1177,17 @@ export interface AgentsClient {
     workspaceId: string;
     permissionPolicy: AgentPermissionPolicy | null;
   }): Promise<MutationResult>;
+  /**
+   * Set the per-agent preference to automatically approve future
+   * `workspace-create` proposals (`agent.update { changes: {
+   * autoApproveProposedWorkspaces } }`, §5.5). Persisted without advancing
+   * `updatedAt`; emits `agent:updated`.
+   */
+  setAutoApproveProposedWorkspaces(params: {
+    agentId: string;
+    workspaceId: string;
+    autoApproveProposedWorkspaces: boolean;
+  }): Promise<MutationResult>;
   /** Persist foreground/background mode through the partial agent.update writer. */
   setBackground(params: {
     agentId: string;
