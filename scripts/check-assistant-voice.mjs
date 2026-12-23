@@ -120,7 +120,7 @@ function writeProbePackage() {
 
 function speechWav(text) {
   const file = path.join(root, 'speech.wav');
-  execFileSync('say', ['-o', file, '--data-format=LEI16@48000', text]);
+  execFileSync('/usr/bin/say', ['-o', file, '--data-format=LEI16@48000', text]);
   return fs.readFileSync(file).toString('base64');
 }
 

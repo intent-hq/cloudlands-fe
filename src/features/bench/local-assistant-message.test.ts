@@ -7,15 +7,20 @@ import {
 function deps(overrides: Partial<LocalAssistantMessageDeps> = {}) {
   let time = 0;
   return {
-    showAssistant: vi.fn(async () => true),
-    currentThread: vi.fn(() => 'thread' as string | null),
-    fallbackThread: vi.fn(() => null as string | null),
-    submit: vi.fn(async () => true),
+    showAssistant: vi.fn<LocalAssistantMessageDeps['showAssistant']>(
+      overrides.showAssistant ?? (async () => true),
+    ),
+    currentThread: vi.fn<LocalAssistantMessageDeps['currentThread']>(
+      overrides.currentThread ?? (() => 'thread'),
+    ),
+    fallbackThread: vi.fn<LocalAssistantMessageDeps['fallbackThread']>(
+      overrides.fallbackThread ?? (() => null),
+    ),
+    submit: vi.fn<LocalAssistantMessageDeps['submit']>(overrides.submit ?? (async () => true)),
     now: () => time,
     sleep: vi.fn(async (ms: number) => {
       time += ms;
     }),
-    ...overrides,
   };
 }
 const message = { text: 'Hello', deadline: 10_000 };

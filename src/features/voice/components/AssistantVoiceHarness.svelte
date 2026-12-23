@@ -1,7 +1,7 @@
 <script lang="ts">
   import { appClient } from '$lib/client';
   import AssistantVoice from './AssistantVoice.svelte';
-  import { createFakeSpeech } from './assistant-voice-fake-audio';
+  import { createFakeSpeech } from './assistant-voice-audio.fixture';
 
   let {
     noise = 0,
@@ -13,7 +13,7 @@
   const speech = createFakeSpeech(noise, transcribeMs);
   const sent: string[] = [];
   navigator.mediaDevices.getUserMedia = speech.getUserMedia;
-  appClient.voice.transcribe = speech.transcribe as typeof appClient.voice.transcribe;
+  appClient.voice.transcribe = speech.transcribe;
   Object.assign(window, { assistantVoice: { speech, sent } });
 </script>
 

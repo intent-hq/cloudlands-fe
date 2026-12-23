@@ -1,3 +1,5 @@
+import type { VoiceTranscribeResult } from '$lib/client/app-client';
+
 /**
  * Fake speech for the Assistant voice browser test. Each phrase is a tone with
  * a syllable rhythm and its own pitch, played into a real MediaStream. The fake
@@ -71,7 +73,7 @@ export function createFakeSpeech(noise: number, transcribeMs: number) {
     await new Promise((resolve) => (tone.onended = resolve));
   }
 
-  async function transcribe(audio: Blob): Promise<{ text: string }> {
+  async function transcribe(audio: Blob): Promise<VoiceTranscribeResult> {
     const decoder = new AudioContext();
     const decoded = await decoder.decodeAudioData(await audio.arrayBuffer());
     await decoder.close();
@@ -93,7 +95,7 @@ export function createFakeSpeech(noise: number, transcribeMs: number) {
       .join(' ');
     await new Promise((resolve) => setTimeout(resolve, transcribeMs));
     heard.push(text);
-    return { text };
+    return { text, provider: 'openai', durationMs: null };
   }
 
   return {
