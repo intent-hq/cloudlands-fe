@@ -104,6 +104,7 @@ describe('renderer app saga registry', () => {
       'powerSaga',
       'devicePasskeysSaga',
       'machineRailSaga',
+      'localAssistantRequestSaga',
       'browserViewsLabSaga',
       'tabWindowSaga',
       'recentAgentsSaga',
